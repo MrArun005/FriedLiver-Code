@@ -6,8 +6,8 @@ the agent core and the scripts. Upstream
 [microsoft/vscode](https://github.com/microsoft/vscode) (MIT) is cloned at build
 time. See the [README](../README.md) for the layout.
 
-Pinned upstream: **1.142.0** (`d956e8a6ac5d904486557eea07e1d6bd62a4d36f`). On
-2026-10-16 this was the newest version on `update.code.visualstudio.com/api/releases/stable`.
+Pinned upstream: **1.149.0** (`fd90a6deb021003d28f232fd2199a70348aa3d28`). On
+2026-12-07 this was the newest version on `update.code.visualstudio.com/api/releases/stable`.
 
 ## Quick start (any OS)
 
