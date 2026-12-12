@@ -1,0 +1,50 @@
+name: Companion app
+
+# The Companion (companion-app/): a separate menu-bar Mac app. Builds it, runs its tests, starts it once to
+# see that it stays up, and keeps the app as an artifact to download and try. Only when its files change.
+on:
+  pull_request:
+    paths: ['companion-app/**', '.github/workflows/companion-app.yml']
+  push:
+    branches: [main]
+    paths: ['companion-app/**', '.github/workflows/companion-app.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: companion-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: companion-app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tests
+        run: swift test
+      - name: Build the app
+        run: scripts/bundle.sh
+      # It has no window to assert on; what can be checked here is that it starts and is still running.
+      - name: It starts and stays up
+        run: |
+          dist/Companion.app/Contents/MacOS/Companion &
+          pid=$!
+          sleep 6
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "::error::Companion exited within 6 seconds of starting"
+            exit 1
+          fi
+          kill "$pid"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: companion-macos
+          path: companion-app/dist/Companion-macos.zip
+          if-no-files-found: error

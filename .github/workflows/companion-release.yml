@@ -1,0 +1,115 @@
+name: Companion release
+
+# One button: Actions > Companion release > Run workflow (on main), with the version (0.2.0). Builds the
+# Companion (companion-app/), signs it with FriedLiver's certificate and publishes it as the release
+# "companion-v<version>". Running copies see it within six hours and offer the update; each checks the
+# download against the release's checksum and against the certificate it is itself signed with.
+# The release is never marked "latest": that stays the editor's, whose own updater reads releases/latest.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, e.g. 0.2.0'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: companion-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: companion-app
+    steps:
+      - name: Main only, a plain version, not yet released
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$REF" != refs/heads/main ]; then
+            echo "::error::Run Companion release on main, not $REF."
+            exit 1
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::A version looks like 0.2.0, not $VERSION"
+            exit 1
+          fi
+          if gh release view "companion-v$VERSION" > /dev/null 2>&1; then
+            echo "::error::companion-v$VERSION is already released; pick the next version."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tests
+        run: swift test
+      # The same certificate as the editor (build.yml): a throwaway keychain, removed below. Without it a
+      # release would be signed for this one build only, and no running copy could check it: refused.
+      - name: Signing keychain
+        working-directory: .
+        env:
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          if [ -z "$MACOS_SIGN_P12" ] || [ -z "$MACOS_SIGN_IDENTITY" ]; then
+            echo "::error::No signing secrets (MACOS_SIGN_P12, MACOS_SIGN_IDENTITY): a Companion release must be signed."
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/companion-signing.keychain-db"
+          kc_pass=$(openssl rand -hex 24)
+          echo "::add-mask::$kc_pass"
+          p12="$RUNNER_TEMP/companion-signing.p12"
+          (umask 077 && printf '%s' "$MACOS_SIGN_P12" | base64 --decode > "$p12")
+          security create-keychain -p "$kc_pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$kc_pass" "$keychain"
+          security import "$p12" -k "$keychain" -P "$MACOS_SIGN_P12_PASSWORD" -f pkcs12 -T /usr/bin/codesign
+          rm -f "$p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$keychain" > /dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          echo "MACOS_SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "MACOS_SIGN_IDENTITY=$MACOS_SIGN_IDENTITY" >> "$GITHUB_ENV"
+      - name: Build and sign
+        env:
+          VERSION: ${{ inputs.version }}
+        run: scripts/bundle.sh
+      - name: Signed with the certificate, not for this build alone
+        run: |
+          codesign --verify --deep --strict --verbose=2 dist/Companion.app
+          requirement=$(codesign -d -r- dist/Companion.app 2>&1)
+          echo "$requirement"
+          if echo "$requirement" | grep -qi cdhash; then
+            echo "::error::The app is ad-hoc signed; running copies could not check this release."
+            exit 1
+          fi
+      - name: Remove the signing keychain
+        if: always()
+        working-directory: .
+        run: |
+          keychain="$RUNNER_TEMP/companion-signing.keychain-db"
+          if [ -f "$keychain" ]; then security delete-keychain "$keychain" || true; fi
+          rm -f "$RUNNER_TEMP/companion-signing.p12"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          gh release create "companion-v$VERSION" dist/Companion-macos.zip --target "$SHA" --latest=false \
+            --title "Companion $VERSION" \
+            --notes "The Companion Mac app, version $VERSION. Unzip and open Companion.app; the first time, allow it in System Settings → Privacy & Security → Open Anyway. Running copies offer this update themselves."
