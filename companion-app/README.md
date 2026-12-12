@@ -11,12 +11,39 @@ your screen and carries a menu.
   - **Clipboard history**: the last 10 pictures and the last 50 pieces of text you copied. Click one to
     copy it again.
   - **Recent apps**: the apps you switched to lately.
+  - **Shelf**: what you have dropped on it (see below).
+  - **Capture**: *Capture a Region* copies the part of the screen you drag over as a picture; *Copy Text from
+    the Screen* reads the text in it and copies that. Both land in the clipboard history.
+  - **Timer**: 1, 5, 15, 25, 45 or 60 minutes. When it is up the character comes out and says so.
+  - **Now playing**: the song in Spotify or Music, with play/pause, next and previous.
   - **Character**: pictures to choose from: the eight that come with it, then your own, a set to each folder.
   - **Do its move**: shown when the character has a move (see below).
   - **Tuck away**: back to peeking.
   - **Updates and Quit**: here too, for when the menu bar's icon is out of sight.
 
 The menu bar has the same things as a menu, for when the character is tucked away or behind something.
+
+## The shelf
+
+Drag files — or a piece of text — onto the character and it holds them. Drop a few now and a few later, from
+different folders and apps; they show in a list beside it. Drag one back out, or **Drag all N files** to
+carry the lot into a folder, an email or an upload box in one go. Click a piece of text to copy it. The
+toolbar's shelf button shows the list and puts it away. Files are remembered across restarts by their paths
+(nothing is copied or moved); text is kept in memory only.
+
+## It reacts
+
+It says hello when it first comes out, nods when you copy something, names the song that starts, tells you
+when a timer is up and when the battery falls to 20% and 10%. What it says shows in a bubble over its head;
+click the bubble to dismiss it. **Reactions**, under Updates and Quit, turns the chatter off (timers and the
+battery still speak).
+
+## What macOS will ask
+
+- **Screen Recording**, the first time you capture: the system's own `screencapture` takes the picture, and
+  the text in it is read on your Mac by the system's recognizer (Vision). Nothing leaves the computer.
+- **Control Spotify / Music**, the first time you open Now playing: that is how the song is read and the
+  buttons work. It only asks a player that is already open, and never before you open Now playing.
 
 ## Your own characters
 

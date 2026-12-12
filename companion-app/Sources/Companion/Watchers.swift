@@ -10,6 +10,8 @@ final class ClipboardWatcher {
     private var stills: [Data: (image: NSImage, size: String)] = [:]
     private var timer: Timer?
     private var seen = NSPasteboard.general.changeCount
+    /// Something you copied was kept: `true` for a picture.
+    var onCopy: (Bool) -> Void = { _ in }
 
     func start() {
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.check() }
@@ -23,9 +25,15 @@ final class ClipboardWatcher {
         let types = (board.types ?? []).map(\.rawValue)
         // A password manager's copy, a one-time code: marked by the app that copied it, and never kept.
         guard !PasteboardMarks.shouldSkip(types: types) else { return }
-        if let text = board.string(forType: .string) { history.add(text) }
+        var kept = false
+        if let text = board.string(forType: .string) { kept = history.add(text) }
         // A file copied in Finder carries its icon as a picture: that is a file, not a picture you copied.
-        if !types.contains(NSPasteboard.PasteboardType.fileURL.rawValue), let picture = ClipboardWatcher.png(on: board) { keep(picture) }
+        if !types.contains(NSPasteboard.PasteboardType.fileURL.rawValue), let picture = ClipboardWatcher.png(on: board) {
+            keep(picture)
+            onCopy(true)
+        } else if kept {
+            onCopy(false)
+        }
     }
 
     /// The picture on the pasteboard as PNG: as it is, or made from the TIFF most apps copy.

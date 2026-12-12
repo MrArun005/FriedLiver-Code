@@ -212,3 +212,65 @@ final class FriedLiverSettingsTests: XCTestCase {
         XCTAssertNil(FriedLiverSettings.companionFolder(inSettings: "{}", home: "/h"))
     }
 }
+
+final class AliveTests: XCTestCase {
+    func testTheShelfTakesAFewNowAndAFewLater() {
+        var shelf = Shelf()
+        XCTAssertEqual(shelf.add(files: ["/tmp/one.txt", "/tmp/two.png"]), 2)
+        XCTAssertEqual(shelf.add(files: ["/tmp/two.png", "/tmp/three.pdf", "relative.txt"]), 1, "a later drop adds only what is new, and only real paths")
+        XCTAssertTrue(shelf.add(text: "  hello   there  "))
+        XCTAssertFalse(shelf.add(text: "  hello   there  "), "the same text twice is kept once")
+        XCTAssertFalse(shelf.add(text: "   "))
+        XCTAssertEqual(shelf.files, ["/tmp/one.txt", "/tmp/two.png", "/tmp/three.pdf"], "files stay in the order they came")
+        XCTAssertEqual(shelf.items.last?.name, "hello there")
+        XCTAssertEqual(shelf.items.first?.name, "one.txt")
+
+        shelf.remove(shelf.items[0].id)
+        XCTAssertEqual(shelf.files.count, 2)
+        shelf.prune { $0.hasSuffix(".png") }
+        XCTAssertEqual(shelf.files, ["/tmp/two.png"], "a file that is gone leaves the shelf")
+        XCTAssertEqual(shelf.items.count, 2, "text is not a file to go missing")
+
+        let again = Shelf(paths: shelf.files)
+        XCTAssertEqual(again.files, ["/tmp/two.png"], "the files come back after a restart, the text does not")
+        XCTAssertEqual(again.items.count, 1)
+
+        var full = Shelf()
+        full.add(files: (0..<(Shelf.limit + 5)).map { "/tmp/f\($0)" })
+        XCTAssertEqual(full.items.count, Shelf.limit)
+        full.clear()
+        XCTAssertTrue(full.items.isEmpty)
+    }
+
+    func testTheTimeLeftReadsAsAClock() {
+        XCTAssertEqual(Countdown.remaining(25 * 60), "25:00")
+        XCTAssertEqual(Countdown.remaining(59.001), "1:00")
+        XCTAssertEqual(Countdown.remaining(3723), "1:02:03")
+        XCTAssertEqual(Countdown.remaining(-5), "0:00")
+        XCTAssertEqual(Countdown.label(minutes: 1), "1 minute")
+        XCTAssertEqual(Countdown.label(minutes: 60), "1 hour")
+        XCTAssertEqual(Countdown.label(minutes: 25), "25 minutes")
+    }
+
+    func testWhatItSays() {
+        XCTAssertEqual(Lines.greeting(hour: 9), "Good morning")
+        XCTAssertEqual(Lines.greeting(hour: 19), "Good evening")
+        XCTAssertEqual(Lines.greeting(hour: 3), "Still up?")
+
+        typealias B = Lines.Battery
+        XCTAssertEqual(Lines.battery(before: B(level: 0.25, charging: false), now: B(level: 0.2, charging: false)), "Battery at 20% — plug me in")
+        XCTAssertNil(Lines.battery(before: B(level: 0.2, charging: false), now: B(level: 0.19, charging: false)), "said once, not at every percent")
+        XCTAssertEqual(Lines.battery(before: B(level: 0.11, charging: false), now: B(level: 0.1, charging: false)), "Battery at 10% — plug me in")
+        XCTAssertNil(Lines.battery(before: B(level: 0.3, charging: false), now: B(level: 0.15, charging: true)), "not while it charges")
+        XCTAssertEqual(Lines.battery(before: nil, now: B(level: 0.15, charging: false)), "Battery at 15% — plug me in", "started already low")
+        XCTAssertEqual(Lines.battery(before: B(level: 0.15, charging: true), now: B(level: 0.15, charging: false)), "Battery at 15% — plug me in", "unplugged while low")
+    }
+
+    func testASongIsReadFromThePlayersAnswer() {
+        XCTAssertEqual(Track(scriptOutput: "Midnight City\nM83\nplaying\n"), Track(title: "Midnight City", artist: "M83", playing: true))
+        XCTAssertEqual(Track(scriptOutput: "Intro\n\npaused")?.line, "Intro")
+        XCTAssertEqual(Track(scriptOutput: "Midnight City\nM83\nplaying")?.line, "Midnight City — M83")
+        XCTAssertNil(Track(scriptOutput: ""), "a stopped player answers nothing")
+        XCTAssertNil(Track(scriptOutput: "only a title"))
+    }
+}

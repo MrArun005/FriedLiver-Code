@@ -8,6 +8,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let store = CharacterStore()
     private let stage = StageController()
     private let updater = Updater()
+    private let battery = BatteryWatcher()
+    private let countdown = TimerKeeper()
+    private let playing = NowPlaying()
+    private var shelf = Shelf(paths: UserDefaults.standard.stringArray(forKey: "shelf") ?? [])
+    private var lastNod = Date.distantPast
     private var statusItem: NSStatusItem?
     private var character: CharacterWindowController?
 
@@ -24,8 +29,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.delegate = self // filled as it opens, the same as the menu bar's
             return menu
         }
+        controller.dropped = { [weak self] files, text in self?.takeDrop(files, text) }
+        controller.cameOut = { [weak self] in
+            guard let self, self.reactions else { return }
+            self.character?.say(Lines.greeting(hour: Calendar.current.component(.hour, from: Date())))
+        }
         controller.show()
         character = controller
+        comeAlive()
 
         // The menu bar has the same things as a menu: the way back to a character tucked away or behind a window.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -44,6 +55,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var actions = [
             ToolbarAction(symbol: "bolt.fill", label: "Shortcuts") { [weak self] view in self?.open(self?.shortcutItems() ?? [], under: view) },
             ToolbarAction(symbol: "doc.on.clipboard", label: "Clipboard history") { [weak self] view in self?.open(self?.clipboardItems() ?? [], under: view) },
+            ToolbarAction(symbol: shelf.items.isEmpty ? "tray" : "tray.full", label: shelf.items.isEmpty ? "Shelf: drop files or text on me" : "Shelf (\(shelf.items.count))") { [weak self] view in self?.shelfButton(view) },
+            ToolbarAction(symbol: "camera.viewfinder", label: "Capture the screen") { [weak self] view in self?.open(self?.captureItems() ?? [], under: view) },
+            ToolbarAction(symbol: "timer", label: timerLabel) { [weak self] view in self?.open(self?.timerItems() ?? [], under: view) },
+            ToolbarAction(symbol: "music.note", label: "Now playing") { [weak self] view in
+                self?.startPlaying()
+                self?.open(self?.playingItems() ?? [], under: view)
+            },
             ToolbarAction(symbol: "clock.arrow.circlepath", label: "Recent apps") { [weak self] view in self?.open(self?.recentAppItems() ?? [], under: view) },
             ToolbarAction(symbol: "person.crop.circle", label: "Character") { [weak self] view in self?.open(self?.characterItems() ?? [], under: view) },
         ]
@@ -80,6 +98,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(submenu("Clipboard", symbol: "doc.on.clipboard", items: clipboardItems()))
         menu.addItem(submenu("Recent Apps", symbol: "clock.arrow.circlepath", items: recentAppItems()))
         menu.addItem(.separator())
+        menu.addItem(submenu(shelf.items.isEmpty ? "Shelf" : "Shelf (\(shelf.items.count))", symbol: "tray", items: shelfItems()))
+        menu.addItem(submenu("Capture", symbol: "camera.viewfinder", items: captureItems()))
+        menu.addItem(submenu(timerLabel, symbol: "timer", items: timerItems()))
+        menu.addItem(submenu("Now Playing", symbol: "music.note", items: playingItems()))
+        menu.addItem(.separator())
         menu.addItem(submenu("Character", symbol: "person.crop.circle", items: characterItems()))
         if character?.hasMove == true {
             menu.addItem(action("Do Its Move", symbol: "sparkles") { [weak self] in self?.character?.showMove() })
@@ -94,7 +117,185 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func appItems() -> [NSMenuItem] {
-        updateItems() + [action("Quit Companion", symbol: "power") { NSApp.terminate(nil) }]
+        let chatter = action("Reactions") { [weak self] in
+            guard let self else { return }
+            UserDefaults.standard.set(self.reactions, forKey: "quiet") // flips it
+        }
+        chatter.state = reactions ? .on : .off
+        return updateItems() + [chatter, .separator(), action("Quit Companion", symbol: "power") { NSApp.terminate(nil) }]
+    }
+
+    // MARK: - Alive: it reacts, holds things, keeps time, names the song, and reads the screen
+
+    /// Whether it nods at a copy, names a song and says hello. Timers and the battery always speak.
+    private var reactions: Bool { !UserDefaults.standard.bool(forKey: "quiet") }
+
+    private func comeAlive() {
+        shelf.prune { FileManager.default.fileExists(atPath: $0) }
+        clipboard.onCopy = { [weak self] picture in
+            // A run of copies gets one nod, not ten.
+            guard let self, self.reactions, Date().timeIntervalSince(self.lastNod) > 4 else { return }
+            self.lastNod = Date()
+            self.character?.say(picture ? "Got the picture" : "Got it", hop: true)
+        }
+        battery.onLine = { [weak self] line in self?.character?.say(line, sticky: true, hop: true) }
+        battery.start()
+        countdown.onDone = { [weak self] minutes in
+            guard let self else { return }
+            if self.character?.isPlaced != true { self.character?.bringOut() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                self.character?.say("Time's up — \(Countdown.label(minutes: minutes))", sticky: true, hop: true)
+            }
+        }
+        playing.onChange = { [weak self] track in
+            guard let self, self.reactions else { return }
+            self.character?.say("♪ \(ClipboardHistory.label(for: track.line, max: 60))")
+        }
+        if UserDefaults.standard.bool(forKey: "nowPlaying") { playing.start() }
+    }
+
+    // The shelf
+
+    private func takeDrop(_ files: [URL], _ text: String?) {
+        var added = shelf.add(files: files.map(\.path))
+        if files.isEmpty, let text, shelf.add(text: text) { added += 1 }
+        guard added > 0 else { return }
+        saveShelf()
+        character?.say(shelf.items.count == 1 ? "Holding it" : "Holding \(shelf.items.count) things", hop: true)
+        // After the hop, so the shelf opens beside where it stands.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.showShelf() }
+    }
+
+    private func saveShelf() {
+        UserDefaults.standard.set(shelf.files, forKey: "shelf")
+    }
+
+    private func showShelf() {
+        shelf.prune { FileManager.default.fileExists(atPath: $0) }
+        character?.showShelf(shelf.items, copy: { [weak self] text in
+            self?.clipboard.copyBack(text)
+            self?.character?.say("Copied")
+        }, remove: { [weak self] id in
+            self?.shelf.remove(id)
+            self?.saveShelf()
+            self?.showShelf()
+        })
+    }
+
+    /// The toolbar's shelf button: shows the shelf beside the character, or puts it away.
+    private func shelfButton(_ view: NSView) {
+        if shelf.items.isEmpty {
+            open([note("Drop files or text on the character"), note("A few now, a few later — then drag them all out")], under: view)
+        } else if character?.shelfShowing == true {
+            character?.hideShelf()
+        } else {
+            showShelf()
+        }
+    }
+
+    private func shelfItems() -> [NSMenuItem] {
+        guard !shelf.items.isEmpty else { return [note("Drop files or text on the character"), note("A few now, a few later — then drag them all out")] }
+        var items: [NSMenuItem] = shelf.items.map { item in
+            switch item.kind {
+            case .file(let path):
+                let entry = action(item.name) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                let icon = NSWorkspace.shared.icon(forFile: path)
+                icon.size = NSSize(width: 16, height: 16)
+                entry.image = icon
+                entry.toolTip = path
+                return entry
+            case .text(let text):
+                return action("“\(item.name)”") { [weak self] in self?.clipboard.copyBack(text) }
+            }
+        }
+        items.append(.separator())
+        items.append(action("Show Beside the Character") { [weak self] in
+            if self?.character?.isPlaced != true { self?.character?.bringOut() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self?.showShelf() }
+        })
+        items.append(action("Clear Shelf") { [weak self] in
+            self?.shelf.clear()
+            self?.saveShelf()
+            self?.character?.hideShelf()
+        })
+        return items
+    }
+
+    // Capture
+
+    private func captureItems() -> [NSMenuItem] {
+        [
+            action("Capture a Region", symbol: "camera.viewfinder") { [weak self] in self?.capture(text: false) },
+            action("Copy Text from the Screen", symbol: "text.viewfinder") { [weak self] in self?.capture(text: true) },
+        ]
+    }
+
+    private func capture(text wanted: Bool) {
+        // The lists close first, so they are not in the picture.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            ScreenCapture.region { png in
+                guard let self, let png else { return } // Escape, or no permission yet: macOS has said so itself
+                guard wanted else {
+                    self.clipboard.copyBack(picture: png)
+                    self.character?.say("Picture copied", hop: true)
+                    return
+                }
+                self.character?.say("Reading…")
+                ScreenCapture.text(in: png) { text in
+                    guard !text.isEmpty else { self.character?.say("No text there that I can read"); return }
+                    self.clipboard.copyBack(text)
+                    self.character?.say("Copied: \(ClipboardHistory.label(for: text, max: 48))", hop: true)
+                }
+            }
+        }
+    }
+
+    // Timers
+
+    private var timerLabel: String {
+        countdown.remaining.map { "Timer  \(Countdown.remaining($0))" } ?? "Timer"
+    }
+
+    private func timerItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        if let left = countdown.remaining {
+            items.append(note("\(Countdown.remaining(left)) left of \(Countdown.label(minutes: countdown.minutes))"))
+            items.append(action("Cancel Timer") { [weak self] in
+                self?.countdown.cancel()
+                self?.character?.say("Timer cancelled")
+            })
+            items.append(.separator())
+        }
+        items += Countdown.presets.map { minutes in
+            action(Countdown.label(minutes: minutes)) { [weak self] in
+                self?.countdown.start(minutes: minutes)
+                self?.character?.say("\(Countdown.label(minutes: minutes)), starting now", hop: true)
+            }
+        }
+        return items
+    }
+
+    // Now playing
+
+    /// The first time you open Now Playing it starts asking the players, and keeps doing so after a restart:
+    /// macOS asks whether Companion may control Spotify or Music, and that should follow something you did.
+    private func startPlaying() {
+        UserDefaults.standard.set(true, forKey: "nowPlaying")
+        playing.start()
+    }
+
+    private func playingItems() -> [NSMenuItem] {
+        guard UserDefaults.standard.bool(forKey: "nowPlaying") else {
+            return [action("Show What Is Playing") { [weak self] in self?.startPlaying() }, note("Spotify and Music; macOS asks once for each")]
+        }
+        guard let track = playing.track else { return [note("Nothing is playing in Spotify or Music")] }
+        return [
+            note(ClipboardHistory.label(for: track.line, max: 60)),
+            .separator(),
+            action(track.playing ? "Pause" : "Play", symbol: track.playing ? "pause.fill" : "play.fill") { [weak self] in self?.playing.send("playpause") },
+            action("Next", symbol: "forward.fill") { [weak self] in self?.playing.send("next track") },
+            action("Previous", symbol: "backward.fill") { [weak self] in self?.playing.send("previous track") },
+        ]
     }
 
     // MARK: - What the lists hold
