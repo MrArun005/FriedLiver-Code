@@ -320,3 +320,49 @@ final class PowersAndAgentsTests: XCTestCase {
         XCTAssertEqual(waiting[0].mark, "● Needs you")
     }
 }
+
+final class ReachTests: XCTestCase {
+    func testConnectionsAreKeptOnceEachAndComeBack() {
+        var connections = Connections()
+        XCTAssertTrue(connections.add(Connection(name: "Antigravity", bundleID: "com.example.antigravity")))
+        XCTAssertFalse(connections.add(Connection(name: "Again", bundleID: "com.example.antigravity")), "an app is connected once")
+        XCTAssertFalse(connections.add(Connection(name: "Nothing", bundleID: "")))
+        XCTAssertTrue(connections.add(Connection(name: "Notes", bundleID: "com.apple.Notes", focusKeys: "cmd+l", submit: .none)))
+        connections.update(bundleID: "com.example.antigravity") { $0.submit = .commandReturn }
+
+        let again = Connections(saved: connections.saved)
+        XCTAssertEqual(again, connections)
+        XCTAssertEqual(again.connection(bundleID: "com.example.antigravity")?.submit, .commandReturn)
+        XCTAssertEqual(again.connection(bundleID: "com.apple.Notes")?.focusKeys, "cmd+l")
+
+        connections.remove(bundleID: "com.apple.Notes")
+        XCTAssertEqual(connections.all.map(\.name), ["Antigravity"])
+        XCTAssertEqual(Connections(saved: Data("not json".utf8)).all, [], "settings it cannot read are no connections, not a crash")
+    }
+
+    func testAShortcutIsReadAsWritten() {
+        XCTAssertEqual(KeyCombo.parse("cmd+shift+l"), KeyCombo(keyCode: 37, command: true, shift: true, option: false, control: false))
+        XCTAssertEqual(KeyCombo.parse("Cmd + L"), KeyCombo(keyCode: 37, command: true, shift: false, option: false, control: false))
+        XCTAssertEqual(KeyCombo.parse("return")?.keyCode, 36)
+        XCTAssertEqual(KeyCombo.parse("ctrl+1"), KeyCombo(keyCode: 18, command: false, shift: false, option: false, control: true))
+        XCTAssertEqual(KeyCombo.paste.keyCode, 9)
+        XCTAssertNil(KeyCombo.parse(""))
+        XCTAssertNil(KeyCombo.parse("cmd"), "modifiers alone are no shortcut")
+        XCTAssertNil(KeyCombo.parse("cmd+f13"), "a key it does not know")
+        XCTAssertNil(KeyCombo.parse("a+b"), "two keys")
+        XCTAssertEqual(Connection.Submit.commandReturn.keys, KeyCombo(keyCode: 36, command: true, shift: false, option: false, control: false))
+        XCTAssertNil(Connection.Submit.none.keys)
+    }
+
+    func testWindowsAreNamedApartAndAPromptIsTrimmed() {
+        let windows = [
+            ReachWindow(bundleID: "a", index: 0, title: "project-one — main.swift"),
+            ReachWindow(bundleID: "a", index: 1, title: ""),
+            ReachWindow(bundleID: "a", index: 2, title: "project-one — main.swift"),
+        ]
+        XCTAssertEqual(Reach.labels(for: windows), ["project-one — main.swift", "Window 2", "project-one — main.swift (2)"])
+        XCTAssertEqual(Reach.prompt("  fix the login page \n"), "fix the login page")
+        XCTAssertNil(Reach.prompt("  \n "))
+        XCTAssertNil(Reach.prompt(String(repeating: "x", count: 50_001)))
+    }
+}

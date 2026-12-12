@@ -303,6 +303,9 @@ final class CharacterWindowController {
     }
 
     func hideShelf() { shelfPanel.hide() }
+
+    /// Where the character shows, for something to be placed over it (the prompt box).
+    var whereItShows: (frame: NSRect, screen: NSRect) { seen }
     var shelfShowing: Bool { shelfPanel.isVisible }
 
     // MARK: - Its power

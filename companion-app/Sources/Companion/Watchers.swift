@@ -64,6 +64,11 @@ final class ClipboardWatcher {
         return made
     }
 
+    /// The clipboard is about to be borrowed (to paste a prompt into an app) or handed back: that is not you copying.
+    func overlook() {
+        DispatchQueue.main.async { [weak self] in self?.seen = NSPasteboard.general.changeCount }
+    }
+
     /// Puts an earlier picture back on the pasteboard, and at the top of the pictures.
     func copyBack(picture: Data) {
         let board = NSPasteboard.general

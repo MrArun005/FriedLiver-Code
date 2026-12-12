@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let countdown = TimerKeeper()
     private let playing = NowPlaying()
     private let agents = AgentsWatcher()
+    private let reacher = Reacher()
+    private let promptBox = PromptPanelController()
     private var awayTimer: Timer?
     private var shelf = Shelf(paths: UserDefaults.standard.stringArray(forKey: "shelf") ?? [])
     private var lastNod = Date.distantPast
@@ -73,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if character?.isPlaced == true {
             actions.append(ToolbarAction(symbol: "wand.and.stars", label: "Use its power") { [weak self] _ in self?.character?.usePower() })
         }
+        actions.append(ToolbarAction(symbol: "paperplane", label: "Prompt an app") { [weak self] view in self?.open(self?.appsItems() ?? [], under: view) })
         actions.append(ToolbarAction(symbol: agents.waiting > 0 ? "person.crop.circle.badge.exclamationmark" : "person.2", label: agentsLabel) { [weak self] view in self?.open(self?.agentItems() ?? [], under: view) })
         if let update = updater.available {
             actions.append(ToolbarAction(symbol: "arrow.down.circle.fill", label: "Update to \(update.version)") { [weak self] view in self?.open(self?.updateItems() ?? [], under: view) })
@@ -104,6 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(submenu("Clipboard", symbol: "doc.on.clipboard", items: clipboardItems()))
         menu.addItem(submenu("Recent Apps", symbol: "clock.arrow.circlepath", items: recentAppItems()))
         menu.addItem(.separator())
+        menu.addItem(submenu("Prompt an App", symbol: "paperplane", items: appsItems()))
         menu.addItem(submenu(agentsLabel, symbol: "person.2", items: agentItems()))
         if character?.isPlaced == true {
             menu.addItem(action("Use Its Power", symbol: "wand.and.stars") { [weak self] in self?.character?.usePower() })
@@ -147,6 +151,114 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var reactions: Bool { !UserDefaults.standard.bool(forKey: "quiet") }
     /// Whether it strolls along the floor when left alone.
     private var wanders: Bool { !UserDefaults.standard.bool(forKey: "stay") }
+
+    // The apps it is connected to: a prompt typed here goes into the window you pick
+
+    private func appsItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        for connection in reacher.connections.all {
+            let open = reacher.isOpen(connection.bundleID)
+            let windows = open ? reacher.windows(of: connection.bundleID) : []
+            var sub: [NSMenuItem] = []
+            if !open {
+                sub.append(note("Not open"))
+            } else if windows.isEmpty {
+                sub.append(action("Prompt Its Front Window…", symbol: "paperplane") { [weak self] in self?.prompt(connection, preferred: nil) })
+            } else {
+                for (window, label) in zip(windows, Reach.labels(for: windows)) {
+                    let entry = action(label, symbol: "macwindow") { [weak self] in self?.prompt(connection, preferred: window.index) }
+                    entry.toolTip = "Type a prompt for this window"
+                    sub.append(entry)
+                    let show = action("Bring Forward") { [weak self] in self?.reacher.bringForward(connection.bundleID, window: window.index) }
+                    show.indentationLevel = 1
+                    show.isAlternate = false
+                    sub.append(show)
+                }
+                if windows.count > 1 {
+                    sub.append(.separator())
+                    sub.append(action("Prompt All \(windows.count) Windows…", symbol: "paperplane.fill") { [weak self] in self?.prompt(connection, preferred: nil, all: true) })
+                }
+            }
+            sub.append(.separator())
+            sub.append(submenu("After Pasting, Press", symbol: "return", items: Connection.Submit.allCases.map { choice in
+                let entry = action(choice.label) { [weak self] in self?.reacher.update(connection.bundleID) { $0.submit = choice } }
+                entry.state = connection.submit == choice ? .on : .off
+                return entry
+            }))
+            sub.append(action(connection.focusKeys.isEmpty ? "Shortcut to Its Prompt Box…" : "Shortcut to Its Prompt Box: \(connection.focusKeys)…") { [weak self] in self?.askFocusKeys(connection) })
+            sub.append(action("Disconnect") { [weak self] in self?.reacher.disconnect(connection.bundleID) })
+            let item = submenu(windows.count > 1 ? "\(connection.name)  (\(windows.count) windows)" : connection.name, symbol: open ? "app.badge.checkmark" : "app", items: sub)
+            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: connection.bundleID).first, let icon = app.icon {
+                icon.size = NSSize(width: 16, height: 16)
+                item.image = icon
+            }
+            items.append(item)
+        }
+        if reacher.connections.all.isEmpty {
+            items.append(note("Connect an app, then type prompts into it from here"))
+        }
+        items.append(.separator())
+        let candidates = reacher.connectable()
+        items.append(submenu("Connect an Open App", symbol: "plus.circle", items: candidates.isEmpty ? [note("No other apps are open")] : candidates.map { app in
+            let entry = action(app.localizedName ?? app.bundleIdentifier ?? "App") { [weak self] in
+                guard let self else { return }
+                self.reacher.connect(app)
+                // The permission is asked for here, when you connect something, not out of the blue.
+                if !self.reacher.allowed(ask: true) {
+                    self.character?.say("Allow Companion under Accessibility in System Settings, so I can reach \(app.localizedName ?? "it")", sticky: true)
+                } else {
+                    self.character?.say("Connected to \(app.localizedName ?? "it")", hop: true)
+                }
+            }
+            if let icon = app.icon {
+                icon.size = NSSize(width: 16, height: 16)
+                entry.image = icon
+            }
+            return entry
+        }))
+        return items
+    }
+
+    private func prompt(_ connection: Connection, preferred: Int?, all: Bool = false) {
+        guard reacher.allowed(ask: true) else {
+            character?.say("Allow Companion under Accessibility in System Settings first", sticky: true)
+            return
+        }
+        if character?.isPlaced != true { character?.bringOut() }
+        // Asked again now: a window may have opened or closed since the list was drawn.
+        let windows = reacher.windows(of: connection.bundleID)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, let place = self.character?.whereItShows else { return }
+            self.promptBox.open(for: connection, windows: all ? windows : windows, preferred: preferred, over: place.frame, on: place.screen) { [weak self] text, targets in
+                guard let self else { return }
+                self.reacher.send(text, to: connection.bundleID, windows: all && targets.count == 1 ? windows.map { Optional($0.index) } : targets, willPaste: { [weak self] in self?.clipboard.overlook() }, done: { [weak self] reached in
+                    self?.clipboard.overlook()
+                    let line = reached == 0 ? "\(connection.name) is not open" : (reached == 1 ? "Sent to \(connection.name)" : "Sent to \(reached) windows of \(connection.name)")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.character?.say(line, hop: reached > 0) }
+                })
+            }
+        }
+    }
+
+    private func askFocusKeys(_ connection: Connection) {
+        let alert = NSAlert()
+        alert.messageText = "Shortcut to \(connection.name)'s prompt box"
+        alert.informativeText = "If \(connection.name) needs a shortcut pressed before you can type a prompt, write it here, like cmd+l or cmd+shift+i. Leave it empty if its prompt box is ready when the window comes forward."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = connection.focusKeys
+        field.placeholderString = "cmd+l"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let keys = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard keys.isEmpty || KeyCombo.parse(keys) != nil else {
+            character?.say("I could not read “\(keys)” as a shortcut", sticky: true)
+            return
+        }
+        reacher.update(connection.bundleID) { $0.focusKeys = keys }
+    }
 
     // The editor's agents
 
