@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, clipboard, screen, shell, safeStorage, nativeTheme, globalShortcut } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, clipboard, screen, safeStorage, nativeTheme, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -246,7 +246,7 @@ if (!single) {
     setInterval(refreshTray, 2000); // the clipboard menu shows what has been copied since
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));
   });
-  app.on('window-all-closed', (e) => { /* a tray app stays up with no windows */ });
+  app.on('window-all-closed', () => { /* a tray app stays up with no windows */ });
   app.on('will-quit', () => globalShortcut.unregisterAll());
 
   // Scratch-only: COMPANION_SHOT=dir makes it bring the character out, photograph it, play a move,
