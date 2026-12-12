@@ -50,6 +50,25 @@ The answer is always given in the editor. The Companion is only told: the editor
 the Companion does goes back. That is on purpose — a file any program of yours can write must never be able
 to approve an agent's command. `friedliver.companion.share` in the editor's settings turns the file off.
 
+## Prompt any app
+
+Connect an app to the character and you can type prompts into it from the character, without hunting for
+its window: **Prompt an app → Connect an Open App**, and pick it (Antigravity, a chat app, a terminal — any
+ordinary app). From then on the list shows that app's open windows. Pick one, type the prompt in the box
+over the character, press Return: the window comes forward, the prompt is pasted into it and sent. With
+several windows open, **Prompt All N Windows** gives every one of them the same prompt, one after the other.
+
+Each connection has two settings, in its own list:
+
+- **After Pasting, Press** — Return, ⌘Return, or nothing (the prompt is left in the box for you to send).
+- **Shortcut to Its Prompt Box** — for an app whose prompt box is not ready when its window comes forward:
+  the shortcut that puts the cursor there (`cmd+l`, `cmd+shift+i`), pressed before the paste.
+
+It needs the **Accessibility** permission (System Settings → Privacy & Security → Accessibility); macOS asks
+when you first connect an app. It only ever acts on your word — the prompt you typed, into the window you
+picked — and it puts back what was on your clipboard. It lists windows, not the tabs inside a window: an app
+that keeps three chats as tabs of one window shows as one window.
+
 ## The shelf
 
 Drag files — or a piece of text — onto the character and it holds them. Drop a few now and a few later, from
