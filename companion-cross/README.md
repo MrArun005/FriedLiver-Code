@@ -11,6 +11,11 @@ tucks back. Drag it anywhere. Right-click it (or use the tray icon) for the menu
 ## The menu
 
 - **Do Its Move** — play the character's move where it stands.
+- **Shelf** — what you have dropped on it (see below).
+- **Capture** — *Capture a Region* copies the part of the screen you drag over as a picture; *Copy Text from
+  the Screen* reads the text in it and copies that. Both land in the clipboard history.
+- **Timer** — 1, 5, 15, 25, 45 or 60 minutes. The time left shows over its head; when it is up it comes out and says so.
+- **Now Playing** — the song, with play/pause, next and previous. Linux only for now (the desktop's MPRIS interface).
 - **Character** — the eight that come with it, then your own, a set to each folder. Pictures.
 - **Clipboard** — the last 10 pictures and 50 pieces of text you copied. Click one to copy it again.
 - **Passwords** — see below.
@@ -18,6 +23,25 @@ tucks back. Drag it anywhere. Right-click it (or use the tray icon) for the menu
 
 One global shortcut summons it from anywhere — **⌘⇧Space** on a Mac, **Ctrl⇧Space** on Windows and Linux:
 the character comes out and does its move.
+
+## The shelf
+
+Drag files — or a piece of text — onto the character and it holds them. Drop a few now and a few later, from
+different folders and apps; they pile up beside it. Drag one back out, or **Drag all N files** to carry the
+lot into a folder, an email or an upload box in one go. Click a piece of text to copy it. The files on the
+shelf are remembered across restarts (as paths; nothing is copied or moved); text is kept in memory only.
+
+## It reacts
+
+It says hello when it first comes out, nods when you copy something, names the song that starts, tells you
+when a timer is up and when the battery falls to 20% and 10%. What it says shows in a bubble over its head;
+click the bubble to dismiss it. **Reactions** in the menu turns the chatter off (timers still speak).
+
+## Reading text on the screen
+
+*Copy Text from the Screen* runs on your computer with tesseract.js and the English data that ships in the
+app; the picture never leaves it. Other languages are not read yet. On macOS the first capture asks for the
+Screen Recording permission; on Linux under Wayland the desktop's own screen-share prompt appears.
 
 ## Passwords
 
@@ -37,7 +61,7 @@ window only, which shows your pictures and draws, with no network and no access 
 
 ## What it keeps
 
-Clipboard history is in memory only and gone when you quit. Where the character sits, which one you chose,
+Clipboard history is in memory only and gone when you quit. The shelf's file paths are in `shelf.json`. Where the character sits, which one you chose,
 the folder you picked and your shortcut are in the app's settings. Passwords are in the OS secure store. Its
 only file on disk besides settings is the encrypted vault; it makes no network requests.
 
@@ -58,6 +82,9 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 - `src/character.html` — the see-through, click-through character window that plays the moves.
 - `src/passwords.html` — the vault's window.
 - `src/characters.js` — finding characters and moves on disk (no Electron; tested).
+- `src/alive.js` — the shelf, timers, what it says, reading what is playing (no Electron; tested).
+- `src/capture.html`, `src/preload-capture.js` — the dimmed screen you drag a region on.
+- `src/ocr.js` — reading the text in a picture.
 - `src/vault.js` — the encrypted password store (no Electron; tested).
 - `src/preload-character.js`, `src/preload-passwords.js` — the only bridges between a window and the app; the character window's has no password access.
 - `test/run.js` — the logic checks.

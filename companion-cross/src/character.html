@@ -15,9 +15,49 @@
   #pet.dragging { cursor: grabbing; }
   #pet img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; -webkit-user-drag: none; }
   .mv-flash { -webkit-mask-image: radial-gradient(circle 480px at var(--cx) var(--cy), #000, transparent); }
+
+  /* Alive: it breathes while it rests, hops when something happens, and lifts when something is held over it. */
+  #pet img { transform-origin: 50% 100%; animation: breathe 4.2s ease-in-out infinite; }
+  @keyframes breathe { 50% { transform: scale(1.015, .985); } }
+  #pet.hop img { animation: hop .5s cubic-bezier(.3, 0, .3, 1); }
+  @keyframes hop { 30% { transform: translateY(-18px) scale(.97, 1.04); } 60% { transform: translateY(0) scale(1.04, .96); } }
+  #pet.over img { animation: none; transform: translateY(-8px) scale(1.06); transition: transform .12s ease-out; filter: drop-shadow(0 0 10px rgba(255, 255, 255, .8)); }
+  @media (prefers-reduced-motion: reduce) { #pet img, #pet.hop img { animation: none; } }
+
+  .ui { position: absolute; z-index: 4; pointer-events: auto; font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1d1d1f; }
+  #bubble { max-width: 260px; padding: 8px 12px; border-radius: 14px; background: #fff; box-shadow: 0 4px 18px rgba(0, 0, 0, .28); cursor: default; overflow-wrap: anywhere; opacity: 0; transform: translateY(6px) scale(.96); transform-origin: 50% 100%; transition: opacity .16s, transform .16s; }
+  #bubble.on { opacity: 1; transform: none; }
+  #bubble::after { content: ""; position: absolute; left: var(--tail, 50%); bottom: -6px; width: 12px; height: 12px; margin-left: -6px; background: inherit; transform: rotate(45deg); border-radius: 2px; }
+  #timer { padding: 2px 8px; border-radius: 10px; background: rgba(20, 20, 20, .82); color: #fff; font-size: 12px; font-variant-numeric: tabular-nums; cursor: default; }
+  #shelf { display: flex; flex-direction: column-reverse; gap: 4px; padding: 6px; border-radius: 12px; background: rgba(250, 250, 250, .94); box-shadow: 0 4px 18px rgba(0, 0, 0, .28); max-height: 60vh; overflow: hidden; }
+  #shelf .chip { display: flex; align-items: center; gap: 6px; width: 168px; height: 30px; padding: 0 4px; border-radius: 7px; cursor: grab; }
+  #shelf .chip:hover { background: rgba(0, 0, 0, .08); }
+  #shelf .chip img, #shelf .chip .letter { flex: none; width: 24px; height: 24px; border-radius: 5px; object-fit: cover; -webkit-user-drag: none; }
+  #shelf .chip .letter { display: grid; place-items: center; background: #e3e3e8; font-size: 12px; font-weight: 600; }
+  #shelf .chip .name { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #shelf .chip .x { flex: none; width: 20px; height: 20px; border: 0; border-radius: 50%; background: none; color: #6e6e73; font-size: 14px; line-height: 1; cursor: pointer; visibility: hidden; }
+  #shelf .chip:hover .x { visibility: visible; }
+  #shelf .chip .x:hover { background: rgba(0, 0, 0, .12); color: #1d1d1f; }
+  #shelf .all { justify-content: center; height: 26px; font-size: 12px; font-weight: 600; color: #fff; background: #1d1d1f; }
+  #shelf .all:hover { background: #3a3a3c; }
+  @media (prefers-color-scheme: dark) {
+    .ui { color: #f5f5f7; }
+    #bubble { background: #2c2c2e; }
+    #shelf { background: rgba(44, 44, 46, .96); }
+    #shelf .chip:hover { background: rgba(255, 255, 255, .12); }
+    #shelf .chip .letter { background: #48484a; }
+    #shelf .chip .x { color: #aeaeb2; }
+    #shelf .chip .x:hover { background: rgba(255, 255, 255, .16); color: #fff; }
+    #shelf .all { background: #f5f5f7; color: #1d1d1f; }
+    #shelf .all:hover { background: #d1d1d6; }
+  }
 </style>
 
-<div id="win"><div id="layer"></div><div id="pet" hidden><img alt=""></div></div>
+<div id="win"><div id="layer"></div><div id="pet" hidden><img alt=""></div>
+  <div id="shelf" class="ui" hidden></div>
+  <div id="timer" class="ui" hidden></div>
+  <div id="bubble" class="ui" hidden></div>
+</div>
 
 <script>
 const layer = document.getElementById('layer');
@@ -46,6 +86,144 @@ function placePet() {
   pet.style.height = SIZE + 'px';
   pet.style.left = petX + 'px';
   pet.style.bottom = (placed ? 8 : -SIZE * (1 - PEEK)) + 'px';
+  layout();
+}
+
+// ---- what sits around it: the bubble over its head, the timer under the bubble, the shelf beside it ----
+const bubble = document.getElementById('bubble');
+const timerEl = document.getElementById('timer');
+const shelfEl = document.getElementById('shelf');
+let shelfItems = [];
+let timerEndsAt = 0;
+
+function seenTop() { return placed ? SIZE + 8 : SIZE * PEEK; } // how far above the bottom edge its head is
+
+function layout() {
+  const gone = !chosen || moving;
+  const mid = petX + SIZE / 2;
+  // The shelf stands to the side with more room.
+  shelfEl.hidden = gone || !shelfItems.length;
+  if (!shelfEl.hidden) {
+    const left = petX + SIZE + 6 + 190 > screenBox.width ? petX - 6 - shelfEl.offsetWidth : petX + SIZE + 6;
+    shelfEl.style.left = Math.max(4, left) + 'px';
+    shelfEl.style.bottom = '8px';
+  }
+  timerEl.hidden = gone || !timerEndsAt;
+  let top = seenTop() + 6;
+  if (!timerEl.hidden) {
+    timerEl.style.left = Math.round(mid - timerEl.offsetWidth / 2) + 'px';
+    timerEl.style.bottom = top + 'px';
+    top += timerEl.offsetHeight + 6;
+  }
+  if (!bubble.hidden) {
+    const w = bubble.offsetWidth;
+    const left = Math.max(6, Math.min(screenBox.width - w - 6, mid - w / 2));
+    bubble.style.left = left + 'px';
+    bubble.style.bottom = top + 8 + 'px';
+    bubble.style.setProperty('--tail', Math.max(14, Math.min(w - 14, mid - left)) + 'px');
+  }
+  reportHot();
+}
+
+// The patches of this see-through window that take the pointer; everywhere else, clicks go to what is under it.
+let hotKey = '';
+function reportHot() {
+  const rects = [];
+  for (const el of [pet, bubble, timerEl, shelfEl]) {
+    if (el.hidden) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width && r.height) rects.push({ x: r.left, y: r.top, width: r.width, height: r.height });
+  }
+  const key = JSON.stringify([rects, moving]);
+  if (key !== hotKey) { hotKey = key; window.companion.hot(rects, moving); }
+}
+
+let sayTimer = null;
+function say(line) {
+  clearTimeout(sayTimer);
+  bubble.textContent = line.text;
+  bubble.hidden = false;
+  layout();
+  requestAnimationFrame(() => bubble.classList.add('on'));
+  if (line.hop) hop();
+  // Long enough to read; a line that matters (a timer, the battery) waits for a click, a minute at most.
+  sayTimer = setTimeout(hush, line.sticky ? 60000 : Math.min(9000, 2200 + line.text.length * 55));
+}
+function hush() {
+  clearTimeout(sayTimer);
+  bubble.classList.remove('on');
+  sayTimer = setTimeout(() => { bubble.hidden = true; layout(); }, 180);
+}
+bubble.addEventListener('click', hush);
+
+function hop() {
+  if (pet.hidden || reduced.matches) return;
+  pet.classList.remove('hop');
+  void pet.offsetWidth; // start it again from the top
+  pet.classList.add('hop');
+}
+pet.addEventListener('animationend', (e) => { if (e.animationName === 'hop') pet.classList.remove('hop'); });
+
+function showTimer() {
+  if (timerEndsAt) {
+    const left = Math.max(0, Math.ceil((timerEndsAt - Date.now()) / 1000));
+    const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), sec = String(left % 60).padStart(2, '0');
+    timerEl.textContent = h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+  }
+  layout();
+}
+setInterval(() => { if (timerEndsAt) showTimer(); }, 1000);
+
+function drawShelf(items) {
+  shelfItems = items || [];
+  shelfEl.replaceChildren();
+  const files = shelfItems.filter((i) => i.kind === 'file');
+  for (const item of shelfItems) {
+    const chip = document.createElement('div');
+    chip.className = 'chip';
+    chip.title = item.kind === 'file' ? 'Drag it out' : 'Click to copy';
+    let face;
+    if (item.icon) { face = new Image(); face.alt = ''; face.src = item.icon; }
+    else { face = document.createElement('span'); face.className = 'letter'; face.textContent = item.kind === 'text' ? 'T' : (item.name[0] || '?').toUpperCase(); }
+    const name = document.createElement('span'); name.className = 'name'; name.textContent = item.name;
+    const x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.title = 'Take off the shelf';
+    x.addEventListener('click', (e) => { e.stopPropagation(); window.companion.shelfRemove(item.id); });
+    chip.append(face, name, x);
+    if (item.kind === 'file') {
+      chip.draggable = true;
+      chip.addEventListener('dragstart', (e) => { e.preventDefault(); window.companion.shelfDrag(item.id); });
+    } else {
+      chip.style.cursor = 'pointer';
+      chip.addEventListener('click', () => window.companion.shelfCopy(item.id));
+    }
+    shelfEl.append(chip);
+  }
+  if (files.length > 1) {
+    const all = document.createElement('div');
+    all.className = 'chip all';
+    all.textContent = `Drag all ${files.length} files`;
+    all.draggable = true;
+    all.addEventListener('dragstart', (e) => { e.preventDefault(); window.companion.shelfDrag('all'); });
+    shelfEl.prepend(all); // column-reverse: first is at the bottom, nearest the hand
+  }
+  layout();
+}
+
+// Something dragged over it: it lifts, comes out if it was peeking, and takes what is dropped.
+let overCount = 0;
+function dragOver(on) {
+  pet.classList.toggle('over', on);
+  if (on && !placed && !moving) { placed = true; placePet(); }
+}
+for (const el of [pet, shelfEl]) {
+  el.addEventListener('dragenter', (e) => { e.preventDefault(); overCount++; dragOver(true); });
+  el.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  el.addEventListener('dragleave', () => { overCount = Math.max(0, overCount - 1); if (!overCount) dragOver(false); });
+  el.addEventListener('drop', (e) => {
+    e.preventDefault();
+    overCount = 0; dragOver(false);
+    window.companion.shelfDrop([...e.dataTransfer.files], e.dataTransfer.getData('text/plain')); // an array: a FileList does not cross the bridge
+  });
 }
 
 function setPet(src) { if (petImg.getAttribute('src') !== src) petImg.src = src; }
@@ -109,6 +287,23 @@ async function boot() {
   const data = await window.companion.stage();
   runMoves(data.moves);
   await setCharacter(data.chosen, true);
+  drawShelf(data.shelf);
+  timerEndsAt = data.timerEndsAt || 0; showTimer();
+  greetingLine = data.greeting || '';
+  watchBattery();
+}
+
+// It says hello the first time it comes out, and speaks up when the battery runs low.
+let greetingLine = '';
+function greet() { if (greetingLine) { say({ text: greetingLine }); greetingLine = ''; } }
+async function watchBattery() {
+  if (!navigator.getBattery) return;
+  try {
+    const b = await navigator.getBattery();
+    const tell = () => window.companion.battery({ level: b.level, charging: b.charging });
+    b.addEventListener('levelchange', tell); b.addEventListener('chargingchange', tell);
+    tell();
+  } catch { /* no battery to watch */ }
 }
 
 async function setCharacter(c, firstBoot) {
@@ -125,16 +320,12 @@ window.companion.onReload(async (s) => { runMoves(s.moves); await setCharacter(s
 window.companion.onDoMove(() => doMove());
 // The global shortcut: come out if peeking, then do the move.
 window.companion.onSummon(async () => { if (!placed) { placed = true; placePet(); } await doMove(); });
+window.companion.onSay((line) => say(line));
+window.companion.onShelf((items) => drawShelf(items));
+window.companion.onTimer((endsAt) => { timerEndsAt = endsAt; showTimer(); });
 window.companion.onFit((b) => { screenBox = { width: b.width, height: b.height }; petX = Math.min(petX, screenBox.width - SIZE); placePet(); });
 
-// ---- the pointer: a full-screen click-through window, with the pet's patch handed back ----
-// With the window ignoring the mouse (forward: true) it still gets move events; near the pet, ask for clicks.
-let overPet = false;
-addEventListener('mousemove', (e) => {
-  const r = pet.hidden ? null : pet.getBoundingClientRect();
-  const on = r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-  if (on !== overPet) { overPet = on; window.companion.setInteractive(on); }
-});
+// ---- the pointer: a full-screen click-through window; the app hands back the patches reported above ----
 
 let press = null, dragged = false;
 pet.addEventListener('mousedown', (e) => {
@@ -142,6 +333,7 @@ pet.addEventListener('mousedown', (e) => {
   press = { x: e.screenX, y: e.screenY, petX };
   dragged = false;
   pet.classList.add('dragging');
+  window.companion.hold(true); // the press stays ours while the pointer runs ahead of the character
 });
 addEventListener('mousemove', (e) => {
   if (!press) return;
@@ -152,7 +344,8 @@ addEventListener('mousemove', (e) => {
 addEventListener('mouseup', () => {
   if (!press) return;
   pet.classList.remove('dragging');
-  if (!dragged) { placed = !placed; placePet(); if (placed && !busy) arrive(); }
+  window.companion.hold(false);
+  if (!dragged) { placed = !placed; placePet(); if (placed && !busy) arrive().then(greet); }
   press = null;
 });
 pet.addEventListener('contextmenu', (e) => { e.preventDefault(); window.companion.contextMenu(); });

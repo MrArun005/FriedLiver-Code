@@ -23,6 +23,10 @@
     "win": { "target": ["nsis", "zip"], "icon": "src/icon.png" },
     "linux": { "target": ["AppImage", "deb"], "category": "Utility", "maintainer": "FriedLiver <MrArun005@users.noreply.github.com>", "icon": "src/icon.png" }
   },
+  "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "tesseract.js": "5.1.1"
+  },
   "devDependencies": {
     "electron": "33.2.1",
     "electron-builder": "25.1.8"
