@@ -32,6 +32,19 @@ final class ClipboardHistoryTests: XCTestCase {
         XCTAssertTrue(long.hasSuffix("…"))
     }
 
+    func testPicturesNewestFirstEachOnceFewAndNotHuge() {
+        var h = PictureHistory(limit: 2)
+        let a = Data([1]), b = Data([2]), c = Data([3])
+        h.add(a); h.add(b); h.add(a)
+        XCTAssertEqual(h.items, [a, b])
+        h.add(c)
+        XCTAssertEqual(h.items, [c, a])
+        XCTAssertFalse(h.add(Data()))
+        XCTAssertFalse(h.add(Data(count: PictureHistory.maxBytes + 1)))
+        h.clear()
+        XCTAssertTrue(h.items.isEmpty)
+    }
+
     func testPasswordsAndOneTimeCodesAreSkipped() {
         XCTAssertTrue(PasteboardMarks.shouldSkip(types: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"]))
         XCTAssertTrue(PasteboardMarks.shouldSkip(types: ["org.nspasteboard.TransientType"]))
@@ -156,6 +169,20 @@ final class LibraryTests: XCTestCase {
         XCTAssertNil(CharacterLibrary.kind(ofFile: ".DS_Store"))
         XCTAssertEqual(CharacterLibrary.characters(in: ["b.png", "readme.md", "A.gif", ".hidden.png"]), ["A.gif", "b.png"])
         XCTAssertEqual(CharacterLibrary.displayName(ofFile: "spider-man_2.png"), "Spider Man 2")
+    }
+
+    func testARunInPictureBelongsToItsCharacter() {
+        let files = ["thor.svg", "thor-run.svg", "Hulk.png", "hulk-run.gif", "fun-run.png", "clip.mp4", "clip-run.mp4"]
+        XCTAssertEqual(files.filter { CharacterLibrary.isRunPicture($0, in: files) }, ["thor-run.svg", "hulk-run.gif", "clip-run.mp4"])
+        XCTAssertEqual(CharacterLibrary.id(ofFile: "Hulk.png"), "hulk")
+        XCTAssertEqual(CharacterLibrary.runFile(for: "Hulk.png", in: files), "hulk-run.gif")
+        XCTAssertNil(CharacterLibrary.runFile(for: "fun-run.png", in: files))
+        XCTAssertNil(CharacterLibrary.runFile(for: "clip.mp4", in: files), "a clip is not a picture the stage can show")
+    }
+
+    func testOnlyFilesNamedAsMovesAreMovesAndTheEngineIsFirst() {
+        let files = ["moves-fun.js", "thor.svg", "moves.js", "tools.js", "moves.mjs", "moves-shots.mjs", "Moves-x.js"]
+        XCTAssertEqual(CharacterLibrary.moves(in: files), ["moves.js", "moves-fun.js"])
     }
 
     func testTheSavedChoiceComesBackOrFallsBack() {

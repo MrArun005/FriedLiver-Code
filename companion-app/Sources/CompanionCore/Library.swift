@@ -34,6 +34,37 @@ public enum CharacterLibrary {
     public static func characters(in files: [String]) -> [String] {
         files.filter { kind(ofFile: $0) != nil }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
+
+    /// `thor-run.svg` beside `thor.svg` is Thor's run-in picture: it is not listed as a character of its own.
+    public static func isRunPicture(_ file: String, in files: [String]) -> Bool {
+        let name = id(ofFile: file)
+        guard name.hasSuffix("-run"), kind(ofFile: file) != nil else { return false }
+        return files.contains { $0 != file && kind(ofFile: $0) != nil && id(ofFile: $0) == name.dropLast(4) }
+    }
+
+    /// "Thor.svg" → "thor": what a character's move is filed under.
+    public static func id(ofFile name: String) -> String {
+        (name.lastIndex(of: ".").map { String(name[..<$0]) } ?? name).lowercased()
+    }
+
+    /// The run-in picture of `file` in the same listing: `<name>-run.<any picture>`. Clips have none.
+    public static func runFile(for file: String, in files: [String]) -> String? {
+        let run = id(ofFile: file) + "-run"
+        return files.first { name in
+            guard id(ofFile: name) == run, let kind = kind(ofFile: name) else { return false }
+            if case .video = kind { return false }
+            return true
+        }
+    }
+
+    /// A moves file is run, so it is small and named on purpose.
+    public static let maxMovesBytes = 1_000_000
+
+    /// The moves files in a folder listing: `moves.js` first (the others build on it), then `moves-*.js` by name.
+    public static func moves(in files: [String]) -> [String] {
+        files.filter { $0 == "moves.js" || ($0.hasPrefix("moves-") && $0.hasSuffix(".js")) }
+            .sorted { ($0 == "moves.js" ? 0 : 1, $0) < ($1 == "moves.js" ? 0 : 1, $1) }
+    }
 }
 
 /// Which character is showing: one that came with the app, or a file of yours.

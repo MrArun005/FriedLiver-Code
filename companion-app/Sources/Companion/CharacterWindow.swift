@@ -2,6 +2,12 @@ import AppKit
 import CompanionCore
 import WebKit
 
+extension NSWindow.Level {
+    /// Just in front of the Dock: the character peeks from the screen's own bottom edge, where the Dock
+    /// would otherwise cover it. Menus still open over it.
+    static let companion = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
+}
+
 /// A borderless, see-through panel that floats over every app and Space without taking the keyboard.
 final class CharacterPanel: NSPanel {
     init(size: NSSize) {
@@ -9,7 +15,7 @@ final class CharacterPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
-        level = .floating
+        level = .companion
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         hidesOnDeactivate = false
         isMovable = false // moved by the character's own drag, so a click and a drag can be told apart
@@ -25,13 +31,15 @@ final class CharacterPanel: NSPanel {
     }
 }
 
-/// Sits over the picture and takes the pointer: hover shows the toolbar, a drag moves the character, a click brings it out.
+/// Sits over the picture and takes the pointer: hover shows the toolbar, a drag moves the character, a click
+/// brings it out, a right click (or Control-click) opens the app's menu, not the web view's picture menu.
 final class PointerView: NSView {
     var onEnter: () -> Void = {}
     var onExit: () -> Void = {}
     var onDown: (NSPoint) -> Void = { _ in }
     var onDrag: (NSPoint) -> Void = { _ in }
     var onUp: (NSPoint) -> Void = { _ in }
+    var onMenu: (NSEvent) -> Void = { _ in }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -42,7 +50,10 @@ final class PointerView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { onEnter() }
     override func mouseExited(with event: NSEvent) { onExit() }
-    override func mouseDown(with event: NSEvent) { onDown(NSEvent.mouseLocation) }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { onMenu(event) } else { onDown(NSEvent.mouseLocation) }
+    }
+    override func rightMouseDown(with event: NSEvent) { onMenu(event) }
     override func mouseDragged(with event: NSEvent) { onDrag(NSEvent.mouseLocation) }
     override func mouseUp(with event: NSEvent) { onUp(NSEvent.mouseLocation) }
 }
@@ -60,6 +71,7 @@ final class CharacterWindowController {
     private let actions: () -> [ToolbarAction]
     private let toolbar = ToolbarController()
     private let store: CharacterStore
+    private let stage: StageController
     private let defaults = UserDefaults.standard
 
     private var placement: Placement = .peek
@@ -73,11 +85,18 @@ final class CharacterWindowController {
     private var pressAt: NSPoint?
     private var originAtPress = NSPoint.zero
     private var dragging = false
+    /// Its move is on the stage: the window here is out of sight and takes nothing from the pointer.
+    private var performing = false
+    /// It has made its entrance. A move is for once: seen each time it comes out, it would be noise.
+    private var entered = false
 
     var isPlaced: Bool { placement != .peek }
+    /// The app's menu, the menu bar's, for a right click on the character.
+    var menu: () -> NSMenu? = { nil }
 
-    init(store: CharacterStore, actions: @escaping () -> [ToolbarAction]) {
+    init(store: CharacterStore, stage: StageController, actions: @escaping () -> [ToolbarAction]) {
         self.store = store
+        self.stage = stage
         self.actions = actions
 
         let configuration = WKWebViewConfiguration()
@@ -103,6 +122,12 @@ final class CharacterWindowController {
         pointer.onDown = { [weak self] at in self?.press(at) }
         pointer.onDrag = { [weak self] at in self?.drag(at) }
         pointer.onUp = { [weak self] at in self?.release(at) }
+        pointer.onMenu = { [weak self] event in
+            guard let self, !self.performing, let menu = self.menu() else { return }
+            self.hover?.cancel()
+            self.toolbar.hide()
+            NSMenu.popUpContextMenu(menu, with: event, for: self.pointer)
+        }
 
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.settle(animated: false)
@@ -121,6 +146,17 @@ final class CharacterWindowController {
         (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     }
 
+    /// The screen it peeks from: where it stands when it is out, clear of the Dock.
+    private var peekScreen: NSRect {
+        (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? screenFrame
+    }
+
+    /// That screen to its very edges. It peeks from the bottom one: the Dock's strip is not an edge, and
+    /// beside a Dock that does not reach the corner the whole character would show.
+    private var peekEdge: NSRect {
+        (NSScreen.main ?? NSScreen.screens.first)?.frame ?? screenFrame
+    }
+
     /// The screen under a point, for a character dropped on another display.
     private func screenFrame(containing point: NSPoint) -> NSRect {
         NSScreen.screens.first { $0.frame.contains(point) }?.visibleFrame ?? screenFrame
@@ -130,7 +166,7 @@ final class CharacterWindowController {
         let origin: NSPoint
         switch placement {
         case .peek:
-            origin = Geometry.peekOrigin(screen: (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? screenFrame, size: panel.frame.size)
+            origin = Geometry.peekOrigin(screen: peekEdge, size: panel.frame.size)
         case .placed(let point):
             let center = NSPoint(x: point.x + panel.frame.width / 2, y: point.y + panel.frame.height / 2)
             origin = Geometry.clamp(point, size: panel.frame.size, to: screenFrame(containing: center))
@@ -163,21 +199,72 @@ final class CharacterWindowController {
 
     /// Back to peeking from the bottom edge, as if untouched.
     func tuckAway() {
+        guard !performing else { return }
         toolbar.hide()
         placement = .peek
         defaults.set(false, forKey: "placed")
         settle(animated: true)
     }
 
-    /// Out whole, straight above where it peeks.
+    /// Out whole, straight above where it peeks. The first time, a character with a move arrives by it.
     func bringOut() {
-        let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? screenFrame
-        place(at: Geometry.risenOrigin(screen: screen, size: panel.frame.size), animated: true)
+        guard !performing else { return }
+        let origin = Geometry.risenOrigin(screen: peekScreen, size: panel.frame.size)
+        if !entered, let art = act { enter(art, at: origin) } else { place(at: origin, animated: true) }
+    }
+
+    // MARK: - Its move
+
+    /// The chosen character has a move and stands where it can show it.
+    var hasMove: Bool { isPlaced && !performing && stage.moves.contains(store.choiceID) }
+
+    /// The chosen character's pictures for the stage, when it has a move and may play it now.
+    private var act: StageArt? {
+        guard !performing, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, stage.moves.contains(store.choiceID) else { return nil }
+        return store.stageArt()
+    }
+
+    /// Its whole move where it stands: off the way it leaves, and back the way it comes.
+    func showMove() {
+        guard isPlaced, let art = act else { return }
+        let origin = panel.frame.origin
+        exit(art) { [weak self] in self?.enter(art, at: origin) }
+    }
+
+    /// The stage plays its entrance to `origin`; the window waits there unseen and is shown when it has landed.
+    private func enter(_ art: StageArt, at origin: NSPoint) {
+        performing = true
+        entered = true
+        toolbar.hide()
+        panel.alphaValue = 0
+        place(at: origin, animated: false)
+        let screen = screenFrame(containing: NSPoint(x: panel.frame.midX, y: panel.frame.midY))
+        stage.perform("enter", art: art, rest: panel.frame, on: screen) { [weak self] in
+            guard let self else { return }
+            self.loadPicture() // from the top, as the stage's copy was just now: its wave is the hello
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                self.panel.alphaValue = 1
+                self.stage.leave()
+                self.performing = false
+            }
+        }
+    }
+
+    /// The stage plays its way out from where it stands; `then` runs when it is gone.
+    private func exit(_ art: StageArt, then: @escaping () -> Void) {
+        performing = true
+        toolbar.hide()
+        // The window goes once the stage's copy is drawn over it, so the character is never missing for a frame.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            if self?.performing == true { self?.panel.alphaValue = 0 }
+        }
+        stage.perform("exit", art: art, rest: panel.frame, on: screenFrame(containing: NSPoint(x: panel.frame.midX, y: panel.frame.midY)), done: then)
     }
 
     // MARK: - The pointer
 
     private func press(_ at: NSPoint) {
+        guard !performing else { return }
         hover?.cancel()
         toolbar.hide()
         pressAt = at
@@ -194,6 +281,7 @@ final class CharacterWindowController {
     }
 
     private func release(_ at: NSPoint) {
+        guard pressAt != nil else { return }
         defer { pressAt = nil; dragging = false }
         if dragging {
             place(at: panel.frame.origin, animated: true)
@@ -208,7 +296,7 @@ final class CharacterWindowController {
     private func scheduleToolbar() {
         hover?.cancel()
         leave?.cancel()
-        guard pressAt == nil, Date() >= quietUntil, !toolbar.isVisible else { return }
+        guard !performing, pressAt == nil, Date() >= quietUntil, !toolbar.isVisible else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.pressAt == nil, NSEvent.pressedMouseButtons == 0 else { return }
             self.showToolbar()
@@ -219,12 +307,13 @@ final class CharacterWindowController {
 
     /// The toolbar, beside the character where it rests now.
     func showToolbar() {
+        guard !performing else { return }
         hover?.cancel()
         leave?.cancel()
         let center = NSPoint(x: panel.frame.midX, y: max(panel.frame.midY, screenFrame.minY + 1))
         // While it peeks, only its top shows: the toolbar sits over what is seen, not over the hidden part.
         var seen = panel.frame
-        let bottom = screenFrame(containing: center).minY
+        let bottom = placement == .peek ? peekEdge.minY : screenFrame(containing: center).minY
         if seen.minY < bottom { seen = NSRect(x: seen.minX, y: bottom, width: seen.width, height: max(1, seen.maxY - bottom)) }
         toolbar.show(actions(), beside: seen, on: screenFrame(containing: center))
     }
@@ -245,6 +334,8 @@ final class CharacterWindowController {
     func setCharacter(_ choice: CharacterChoice) {
         store.choice = choice
         loadPicture()
+        entered = false
+        if isPlaced, let art = act { enter(art, at: panel.frame.origin) } // the new one makes its entrance, here or when it comes out
     }
 
     func loadPicture() {
@@ -254,8 +345,8 @@ final class CharacterWindowController {
 
 enum CharacterArt {
     /// The app's own Resources/characters; beside the sources when run with `swift run`.
-    static func svg(named name: String) -> String? {
-        let file = "\(Cast.valid(name)).svg"
+    static func svg(named name: String, run: Bool = false) -> String? {
+        let file = "\(Cast.valid(name))\(run ? "-run" : "").svg"
         let places = [
             Bundle.main.resourceURL?.appendingPathComponent("characters"),
             URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/characters"),

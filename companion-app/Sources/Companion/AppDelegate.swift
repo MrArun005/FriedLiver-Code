@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let apps = RecentAppsWatcher()
     private let shortcuts = Shortcuts()
     private let store = CharacterStore()
+    private let stage = StageController()
     private let updater = Updater()
     private var statusItem: NSStatusItem?
     private var character: CharacterWindowController?
@@ -16,7 +17,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shortcuts.refresh()
         updater.start()
 
-        let controller = CharacterWindowController(store: store, actions: { [weak self] in self?.toolbarActions() ?? [] })
+        stage.load(store.moves())
+        let controller = CharacterWindowController(store: store, stage: stage, actions: { [weak self] in self?.toolbarActions() ?? [] })
+        controller.menu = { [weak self] in
+            let menu = NSMenu()
+            menu.delegate = self // filled as it opens, the same as the menu bar's
+            return menu
+        }
         controller.show()
         character = controller
 
@@ -40,12 +47,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ToolbarAction(symbol: "clock.arrow.circlepath", label: "Recent apps") { [weak self] view in self?.open(self?.recentAppItems() ?? [], under: view) },
             ToolbarAction(symbol: "person.crop.circle", label: "Character") { [weak self] view in self?.open(self?.characterItems() ?? [], under: view) },
         ]
+        if character?.hasMove == true {
+            actions.append(ToolbarAction(symbol: "sparkles", label: "Do its move") { [weak self] _ in self?.character?.showMove() })
+        }
         if let update = updater.available {
             actions.append(ToolbarAction(symbol: "arrow.down.circle.fill", label: "Update to \(update.version)") { [weak self] view in self?.open(self?.updateItems() ?? [], under: view) })
         }
         if character?.isPlaced == true {
             actions.append(ToolbarAction(symbol: "arrow.down.to.line", label: "Tuck away at the bottom") { [weak self] _ in self?.character?.tuckAway() })
         }
+        // Quit is here too: the menu bar's icon can be out of sight behind the notch.
+        actions.append(ToolbarAction(symbol: "ellipsis.circle", label: "Updates and Quit") { [weak self] view in self?.open(self?.appItems() ?? [], under: view) })
         return actions
     }
 
@@ -69,14 +81,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(submenu("Recent Apps", symbol: "clock.arrow.circlepath", items: recentAppItems()))
         menu.addItem(.separator())
         menu.addItem(submenu("Character", symbol: "person.crop.circle", items: characterItems()))
+        if character?.hasMove == true {
+            menu.addItem(action("Do Its Move", symbol: "sparkles") { [weak self] in self?.character?.showMove() })
+        }
         if character?.isPlaced == true {
             menu.addItem(action("Tuck Away at the Bottom", symbol: "arrow.down.to.line") { [weak self] in self?.character?.tuckAway() })
         } else {
             menu.addItem(action("Bring Out", symbol: "arrow.up.to.line") { [weak self] in self?.character?.bringOut() })
         }
         menu.addItem(.separator())
-        updateItems().forEach(menu.addItem)
-        menu.addItem(action("Quit Companion", symbol: "power") { NSApp.terminate(nil) })
+        appItems().forEach(menu.addItem)
+    }
+
+    private func appItems() -> [NSMenuItem] {
+        updateItems() + [action("Quit Companion", symbol: "power") { NSApp.terminate(nil) }]
     }
 
     // MARK: - What the lists hold
@@ -89,8 +107,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func clipboardItems() -> [NSMenuItem] {
         let texts = clipboard.history.items
-        guard !texts.isEmpty else { return [note("Nothing copied yet"), note("Kept in memory only, until you quit")] }
-        var items = texts.map { text in
+        let pictures = clipboard.pictures.items
+        guard !texts.isEmpty || !pictures.isEmpty else { return [note("Nothing copied yet"), note("Kept in memory only, until you quit")] }
+        var items: [NSMenuItem] = pictures.map { picture in
+            let still = clipboard.still(of: picture)
+            let item = action("Picture  \(still?.size ?? "")") { [weak self] in self?.clipboard.copyBack(picture: picture) }
+            item.image = still?.image
+            return item
+        }
+        if !pictures.isEmpty, !texts.isEmpty { items.append(.separator()) }
+        items += texts.map { text in
             let item = action(ClipboardHistory.label(for: text)) { [weak self] in self?.clipboard.copyBack(text) }
             item.toolTip = String(text.prefix(600))
             return item
@@ -114,27 +140,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// The characters as pictures: the eight that come with it, then yours, a set to each folder.
     private func characterItems() -> [NSMenuItem] {
         let current = store.choice
-        var items: [NSMenuItem] = Cast.names.map { name in
-            let item = action(name.capitalized) { [weak self] in self?.character?.setCharacter(.builtIn(name)) }
-            item.state = current == .builtIn(name) ? .on : .off
-            return item
-        }
-        let own = store.own()
-        items.append(.separator())
-        if own.isEmpty {
-            items.append(note("None of your own yet"))
-        } else {
-            for character in own {
-                let item = action(character.name) { [weak self] in self?.character?.setCharacter(.file(character.file)) }
-                item.state = current == .file(character.file) ? .on : .off
-                items.append(item)
+        var sets = [(title: "Comes with Companion", tiles: Cast.names.map { name in
+            PickerTile(name: name.capitalized, image: store.still(ofBuiltIn: name), chosen: current == .builtIn(name)) { [weak self] in
+                self?.character?.setCharacter(.builtIn(name))
             }
+        })]
+        let own = store.own().filter { !$0.isRun || current == .file($0.file) }
+        for (group, characters) in Dictionary(grouping: own, by: \.group).sorted(by: { $0.key < $1.key }) {
+            sets.append((title: group.isEmpty ? "Yours" : CharacterLibrary.displayName(ofFile: group), tiles: characters.map { character in
+                PickerTile(name: character.name, image: store.still(of: character), chosen: current == .file(character.file)) { [weak self] in
+                    self?.character?.setCharacter(.file(character.file))
+                }
+            }))
         }
+        var items: [NSMenuItem] = []
+        for set in sets {
+            items.append(note(set.title))
+            let pictures = NSMenuItem()
+            pictures.view = CharacterPicker(set.tiles)
+            items.append(pictures)
+        }
+        if own.isEmpty { items.append(note("None of your own yet")) }
         items.append(.separator())
         items.append(action("Choose Characters Folder…") { [weak self] in
-            if self?.store.chooseFolder() == true { self?.character?.loadPicture() }
+            guard let self, self.store.chooseFolder() else { return }
+            self.character?.loadPicture()
+            self.stage.load(self.store.moves())
         })
         items.append(action("Open Characters Folder") { [weak self] in
             guard let self else { return }

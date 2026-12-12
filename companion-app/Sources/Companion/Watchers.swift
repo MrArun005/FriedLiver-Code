@@ -1,10 +1,13 @@
 import AppKit
 import CompanionCore
 
-/// Keeps the text you copy. macOS has no "something was copied" event, so the pasteboard's change count is
+/// Keeps the text and the pictures you copy. macOS has no "something was copied" event, so the pasteboard's change count is
 /// read twice a second; the text itself is read only when that count moved.
 final class ClipboardWatcher {
     private(set) var history = ClipboardHistory()
+    private(set) var pictures = PictureHistory()
+    /// A small still and the size of each picture kept, for the list: made once, not each time it opens.
+    private var stills: [Data: (image: NSImage, size: String)] = [:]
     private var timer: Timer?
     private var seen = NSPasteboard.general.changeCount
 
@@ -19,8 +22,47 @@ final class ClipboardWatcher {
         seen = board.changeCount
         let types = (board.types ?? []).map(\.rawValue)
         // A password manager's copy, a one-time code: marked by the app that copied it, and never kept.
-        guard !PasteboardMarks.shouldSkip(types: types), let text = board.string(forType: .string) else { return }
-        history.add(text)
+        guard !PasteboardMarks.shouldSkip(types: types) else { return }
+        if let text = board.string(forType: .string) { history.add(text) }
+        // A file copied in Finder carries its icon as a picture: that is a file, not a picture you copied.
+        if !types.contains(NSPasteboard.PasteboardType.fileURL.rawValue), let picture = ClipboardWatcher.png(on: board) { keep(picture) }
+    }
+
+    /// The picture on the pasteboard as PNG: as it is, or made from the TIFF most apps copy.
+    // ponytail: read and encoded on the main thread, a blink for a full-screen picture; a background queue if it is ever felt
+    static func png(on board: NSPasteboard) -> Data? {
+        if let png = board.data(forType: .png) { return png }
+        guard let tiff = board.data(forType: .tiff), tiff.count <= 10 * PictureHistory.maxBytes else { return nil }
+        return NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+    }
+
+    private func keep(_ picture: Data) {
+        guard pictures.add(picture) else { return }
+        stills = stills.filter { pictures.items.contains($0.key) }
+    }
+
+    /// A still of a kept picture, 44 points high at most, and its size in pixels.
+    func still(of picture: Data) -> (image: NSImage, size: String)? {
+        if let made = stills[picture] { return made }
+        guard let rep = NSBitmapImageRep(data: picture), rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return nil }
+        let scale = min(44.0 / Double(rep.pixelsHigh), 110.0 / Double(rep.pixelsWide), 1)
+        let size = NSSize(width: max(1, Double(rep.pixelsWide) * scale), height: max(1, Double(rep.pixelsHigh) * scale))
+        let small = NSImage(size: size)
+        small.lockFocus()
+        rep.draw(in: NSRect(origin: .zero, size: size))
+        small.unlockFocus()
+        let made = (image: small, size: "\(rep.pixelsWide) × \(rep.pixelsHigh)")
+        stills[picture] = made
+        return made
+    }
+
+    /// Puts an earlier picture back on the pasteboard, and at the top of the pictures.
+    func copyBack(picture: Data) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setData(picture, forType: .png)
+        seen = board.changeCount
+        keep(picture)
     }
 
     /// Puts an earlier copy back on the pasteboard, and at the top of the history.
@@ -34,6 +76,8 @@ final class ClipboardWatcher {
 
     func clear() {
         history.clear()
+        pictures.clear()
+        stills.removeAll()
     }
 }
 

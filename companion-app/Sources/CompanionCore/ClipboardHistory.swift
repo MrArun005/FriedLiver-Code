@@ -36,6 +36,33 @@ public struct ClipboardHistory {
     }
 }
 
+/// Pictures you copied lately, each as PNG data, newest first. In memory only, and few: each is held whole.
+public struct PictureHistory {
+    public static let defaultLimit = 10
+    public static let maxBytes = 20_000_000
+
+    public private(set) var items: [Data] = []
+    public let limit: Int
+
+    public init(limit: Int = PictureHistory.defaultLimit) {
+        self.limit = max(1, limit)
+    }
+
+    /// Adds `picture` at the top. Copied again, it moves up instead of repeating. Returns whether it was kept.
+    @discardableResult
+    public mutating func add(_ picture: Data) -> Bool {
+        guard !picture.isEmpty, picture.count <= PictureHistory.maxBytes else { return false }
+        items.removeAll { $0 == picture }
+        items.insert(picture, at: 0)
+        if items.count > limit { items.removeLast(items.count - limit) }
+        return true
+    }
+
+    public mutating func clear() {
+        items.removeAll()
+    }
+}
+
 /// What other apps put on the pasteboard to say "do not keep this" (nspasteboard.org): passwords from a
 /// password manager, one-time codes, text an app generated for itself.
 public enum PasteboardMarks {
