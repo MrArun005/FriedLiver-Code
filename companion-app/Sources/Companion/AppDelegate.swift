@@ -5,6 +5,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let clipboard = ClipboardWatcher()
     private let apps = RecentAppsWatcher()
     private let shortcuts = Shortcuts()
+    private let store = CharacterStore()
+    private let updater = Updater()
     private var statusItem: NSStatusItem?
     private var character: CharacterWindowController?
 
@@ -12,12 +14,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clipboard.start()
         apps.start()
         shortcuts.refresh()
+        updater.start()
 
-        let controller = CharacterWindowController(menu: { [weak self] in self?.buildMenu() ?? NSMenu() })
+        let controller = CharacterWindowController(store: store, actions: { [weak self] in self?.toolbarActions() ?? [] })
         controller.show()
         character = controller
 
-        // The same menu from the menu bar: the way back to a character you tucked away or lost behind a window.
+        // The menu bar has the same things as a menu: the way back to a character tucked away or behind a window.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "figure.wave", accessibilityDescription: "Companion")
         let menu = NSMenu()
@@ -26,21 +29,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = item
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        for item in buildMenu().items {
-            item.menu?.removeItem(item)
-            menu.addItem(item)
+    // MARK: - The toolbar beside the character
+
+    /// One button per thing it does; each opens one flat list under itself.
+    private func toolbarActions() -> [ToolbarAction] {
+        shortcuts.refresh() // for the next time; this one shows the names read last
+        var actions = [
+            ToolbarAction(symbol: "bolt.fill", label: "Shortcuts") { [weak self] view in self?.open(self?.shortcutItems() ?? [], under: view) },
+            ToolbarAction(symbol: "doc.on.clipboard", label: "Clipboard history") { [weak self] view in self?.open(self?.clipboardItems() ?? [], under: view) },
+            ToolbarAction(symbol: "clock.arrow.circlepath", label: "Recent apps") { [weak self] view in self?.open(self?.recentAppItems() ?? [], under: view) },
+            ToolbarAction(symbol: "person.crop.circle", label: "Character") { [weak self] view in self?.open(self?.characterItems() ?? [], under: view) },
+        ]
+        if let update = updater.available {
+            actions.append(ToolbarAction(symbol: "arrow.down.circle.fill", label: "Update to \(update.version)") { [weak self] view in self?.open(self?.updateItems() ?? [], under: view) })
         }
+        if character?.isPlaced == true {
+            actions.append(ToolbarAction(symbol: "arrow.down.to.line", label: "Tuck away at the bottom") { [weak self] _ in self?.character?.tuckAway() })
+        }
+        return actions
     }
 
-    // MARK: - The menu
-
-    func buildMenu() -> NSMenu {
-        shortcuts.refresh() // for the next time it opens; this one shows the names read last
+    private func open(_ items: [NSMenuItem], under view: NSView) {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        items.forEach(menu.addItem)
+        character?.listOpen = true
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -6), in: view)
+        character?.listOpen = false
+    }
 
+    // MARK: - The menu bar
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        shortcuts.refresh()
+        menu.removeAllItems()
+        menu.autoenablesItems = false
         menu.addItem(submenu("Shortcuts", symbol: "bolt.fill", items: shortcutItems()))
         menu.addItem(submenu("Clipboard", symbol: "doc.on.clipboard", items: clipboardItems()))
         menu.addItem(submenu("Recent Apps", symbol: "clock.arrow.circlepath", items: recentAppItems()))
@@ -52,9 +75,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(action("Bring Out", symbol: "arrow.up.to.line") { [weak self] in self?.character?.bringOut() })
         }
         menu.addItem(.separator())
+        updateItems().forEach(menu.addItem)
         menu.addItem(action("Quit Companion", symbol: "power") { NSApp.terminate(nil) })
-        return menu
     }
+
+    // MARK: - What the lists hold
 
     private func shortcutItems() -> [NSMenuItem] {
         let names = shortcuts.names
@@ -90,12 +115,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func characterItems() -> [NSMenuItem] {
-        let current = character?.characterName ?? Cast.fallback
-        return Cast.names.map { name in
-            let item = action(name.capitalized) { [weak self] in self?.character?.setCharacter(name) }
-            item.state = name == current ? .on : .off
+        let current = store.choice
+        var items: [NSMenuItem] = Cast.names.map { name in
+            let item = action(name.capitalized) { [weak self] in self?.character?.setCharacter(.builtIn(name)) }
+            item.state = current == .builtIn(name) ? .on : .off
             return item
         }
+        let own = store.own()
+        items.append(.separator())
+        if own.isEmpty {
+            items.append(note("None of your own yet"))
+        } else {
+            for character in own {
+                let item = action(character.name) { [weak self] in self?.character?.setCharacter(.file(character.file)) }
+                item.state = current == .file(character.file) ? .on : .off
+                items.append(item)
+            }
+        }
+        items.append(.separator())
+        items.append(action("Choose Characters Folder…") { [weak self] in
+            if self?.store.chooseFolder() == true { self?.character?.loadPicture() }
+        })
+        items.append(action("Open Characters Folder") { [weak self] in
+            guard let self else { return }
+            NSWorkspace.shared.open(self.store.chosenFolder ?? self.store.editorFolder ?? self.store.ownFolder)
+        })
+        return items
+    }
+
+    private func updateItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        if let update = updater.available {
+            items.append(action("Update to \(update.version) and Restart", symbol: "arrow.down.circle") { [weak self] in self?.updater.install() })
+            items.append(action("What's New") { NSWorkspace.shared.open(update.page) })
+        } else {
+            items.append(action("Check for Updates") { [weak self] in self?.updater.check(userAsked: true) })
+        }
+        items.append(note(updater.status ?? "Version \(updater.current)"))
+        items.append(.separator())
+        return items
     }
 
     // MARK: - Menu pieces
@@ -123,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-/// A menu item that runs a closure: the menu is rebuilt every time it opens, so each item carries its own action.
+/// A menu item that runs a closure: the lists are rebuilt every time they open, so each item carries its own action.
 final class ClosureMenuItem: NSMenuItem {
     private let run: () -> Void
 

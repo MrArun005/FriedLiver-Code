@@ -93,3 +93,95 @@ final class ListTests: XCTestCase {
         XCTAssertEqual(Cast.names.count, 8)
     }
 }
+
+final class UpdateTests: XCTestCase {
+    private func releases(_ entries: [(String, Bool, String, String?)]) -> Data {
+        let list = entries.map { e -> [String: Any] in
+            let (tag, draft, name, digest) = e
+            var asset: [String: Any] = ["name": name, "browser_download_url": "https://github.com/MrArun005/FriedLiver-Code/releases/download/\(tag)/\(name)"]
+            if let digest { asset["digest"] = digest }
+            return ["tag_name": tag, "draft": draft, "prerelease": false, "html_url": "https://github.com/MrArun005/FriedLiver-Code/releases/tag/\(tag)", "assets": [asset]]
+        }
+        return try! JSONSerialization.data(withJSONObject: list)
+    }
+
+    private let sha = "sha256:" + String(repeating: "ab", count: 32)
+
+    func testVersionsCompareByNumber() {
+        XCTAssertTrue(Version("0.9.0")! < Version("0.10.0")!)
+        XCTAssertEqual(Version("companion-v1.2")!, Version("1.2.0")!)
+        XCTAssertNil(Version("1.x"))
+        XCTAssertNil(Version("v1.142.0-17"))
+        XCTAssertEqual(Version("companion-v0.2.0")!.description, "0.2.0")
+    }
+
+    func testTheNewestCompanionReleaseIsOfferedAndTheEditorsAreNot() {
+        let json = releases([
+            ("v1.142.0-17", false, "FriedLiver-darwin-arm64-1.142.0.dmg", sha),
+            ("companion-v0.2.0", false, "Companion-macos.zip", sha),
+            ("companion-v0.3.0", false, "Companion-macos.zip", sha),
+            ("companion-v0.4.0", true, "Companion-macos.zip", sha),
+        ])
+        let found = UpdateCheck.newest(in: json, newerThan: Version("0.1.0")!)
+        XCTAssertEqual(found?.tag, "companion-v0.3.0")
+        XCTAssertEqual(found?.sha256, String(repeating: "ab", count: 32))
+        XCTAssertNil(UpdateCheck.newest(in: json, newerThan: Version("0.3.0")!))
+    }
+
+    func testAReleaseWithoutAChecksumOrFromElsewhereIsNotOffered() {
+        XCTAssertNil(UpdateCheck.newest(in: releases([("companion-v0.2.0", false, "Companion-macos.zip", nil)]), newerThan: Version("0.1.0")!))
+        XCTAssertNil(UpdateCheck.newest(in: releases([("companion-v0.2.0", false, "Other.zip", sha)]), newerThan: Version("0.1.0")!))
+        XCTAssertNil(UpdateCheck.newest(in: Data("not json".utf8), newerThan: Version("0.1.0")!))
+        XCTAssertFalse(UpdateCheck.allowed(URL(string: "https://evil.example/MrArun005/FriedLiver-Code/releases/download/x")!, under: "/MrArun005/FriedLiver-Code/releases/"))
+        XCTAssertFalse(UpdateCheck.allowed(URL(string: "http://github.com/MrArun005/FriedLiver-Code/releases/download/x")!, under: "/MrArun005/FriedLiver-Code/releases/"))
+        XCTAssertNil(UpdateCheck.sha256(fromDigest: "sha256:xyz"))
+    }
+
+    func testOnlyACertificateSignedCopyCanCheckAnUpdate() {
+        let adHoc = "Executable=/x\ndesignated => cdhash H\"0123abcd\""
+        let signed = "designated => identifier \"dev.friedliver.companion\" and certificate leaf = H\"aa11\""
+        XCTAssertEqual(UpdateCheck.requirement(fromCodesignOutput: signed), "identifier \"dev.friedliver.companion\" and certificate leaf = H\"aa11\"")
+        XCTAssertFalse(UpdateCheck.canVerify(requirement: UpdateCheck.requirement(fromCodesignOutput: adHoc)!))
+        XCTAssertTrue(UpdateCheck.canVerify(requirement: UpdateCheck.requirement(fromCodesignOutput: signed)!))
+        XCTAssertNil(UpdateCheck.requirement(fromCodesignOutput: "no such line"))
+    }
+}
+
+final class LibraryTests: XCTestCase {
+    func testPicturesAndClipsAreCharactersOtherFilesAreNot() {
+        XCTAssertEqual(CharacterLibrary.kind(ofFile: "hulk.PNG"), .image(mime: "image/png"))
+        XCTAssertEqual(CharacterLibrary.kind(ofFile: "spider.svg"), .svg)
+        XCTAssertEqual(CharacterLibrary.kind(ofFile: "run.mp4"), .video(mime: "video/mp4"))
+        XCTAssertNil(CharacterLibrary.kind(ofFile: "notes.txt"))
+        XCTAssertNil(CharacterLibrary.kind(ofFile: ".DS_Store"))
+        XCTAssertEqual(CharacterLibrary.characters(in: ["b.png", "readme.md", "A.gif", ".hidden.png"]), ["A.gif", "b.png"])
+        XCTAssertEqual(CharacterLibrary.displayName(ofFile: "spider-man_2.png"), "Spider Man 2")
+    }
+
+    func testTheSavedChoiceComesBackOrFallsBack() {
+        XCTAssertEqual(CharacterChoice(saved: "owl"), .builtIn("owl"))
+        XCTAssertEqual(CharacterChoice(saved: "file:hulk.png"), .file("hulk.png"))
+        XCTAssertEqual(CharacterChoice(saved: "file:../../etc/passwd.png"), .builtIn(Cast.fallback))
+        XCTAssertEqual(CharacterChoice(saved: "file:notes.txt"), .builtIn(Cast.fallback))
+        XCTAssertEqual(CharacterChoice(saved: nil), .builtIn(Cast.fallback))
+        XCTAssertEqual(CharacterChoice.file("hulk.png").saved, "file:hulk.png")
+    }
+}
+
+final class FriedLiverSettingsTests: XCTestCase {
+    func testTheEditorsCharactersFolderIsFoundInItsSettings() {
+        let text = """
+        {
+          // my settings
+          "editor.fontSize": 13,
+          "friedliver.companion.folder": "~/Pictures/heroes",
+          "friedliver.companion.enabled": true
+        }
+        """
+        XCTAssertEqual(FriedLiverSettings.companionFolder(inSettings: text, home: "/Users/arun"), "/Users/arun/Pictures/heroes")
+        XCTAssertEqual(FriedLiverSettings.companionFolder(inSettings: "{\"friedliver.companion.folder\":\"/Volumes/My \\\"Art\\\"\"}", home: "/h"), "/Volumes/My \"Art\"")
+        XCTAssertNil(FriedLiverSettings.companionFolder(inSettings: "{\"friedliver.companion.folder\": \"relative/path\"}", home: "/h"))
+        XCTAssertNil(FriedLiverSettings.companionFolder(inSettings: "{\"friedliver.companion.folder\": 3}", home: "/h"))
+        XCTAssertNil(FriedLiverSettings.companionFolder(inSettings: "{}", home: "/h"))
+    }
+}

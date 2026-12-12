@@ -1,8 +1,18 @@
 #!/bin/bash
-# Builds Companion.app into dist/: the release binary, Info.plist and the characters, signed ad hoc
-# (no certificate needed; macOS asks once before the first open). Run on a Mac: scripts/bundle.sh
+# Builds Companion.app into dist/: the release binary, Info.plist and the characters. Run on a Mac.
+#
+#   scripts/bundle.sh                              ad-hoc signature (no certificate needed)
+#   VERSION=0.2.0 MACOS_SIGN_IDENTITY=… [MACOS_SIGN_KEYCHAIN=…] scripts/bundle.sh
+#                                                  a release: that version, signed with that certificate, so
+#                                                  a running copy can check the next one against it
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+version="${VERSION:-}"
+if [ -n "$version" ] && ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "VERSION looks like 0.2.0, not $version" >&2
+  exit 1
+fi
 
 swift build -c release
 bin="$(swift build -c release --show-bin-path)/Companion"
@@ -13,8 +23,18 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/characters"
 cp "$bin" "$app/Contents/MacOS/Companion"
 cp Info.plist "$app/Contents/Info.plist"
 cp Resources/characters/*.svg "$app/Contents/Resources/characters/"
+if [ -n "$version" ]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Contents/Info.plist"
+fi
 
-codesign --force --sign - "$app"
+identity="${MACOS_SIGN_IDENTITY:-}"
+if [ -n "$identity" ]; then
+  args=(--force --sign "$identity" --timestamp=none --identifier dev.friedliver.companion)
+  if [ -n "${MACOS_SIGN_KEYCHAIN:-}" ]; then args+=(--keychain "$MACOS_SIGN_KEYCHAIN"); fi
+  codesign "${args[@]}" "$app"
+else
+  codesign --force --sign - "$app"
+fi
 codesign --verify --strict "$app"
 (cd dist && ditto -c -k --keepParent Companion.app Companion-macos.zip)
 echo "built $app and dist/Companion-macos.zip"
