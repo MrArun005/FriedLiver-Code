@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Where the character is: peeking from the bottom edge until you touch it, then wherever you left it.
