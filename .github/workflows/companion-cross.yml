@@ -1,0 +1,60 @@
+name: Companion (cross-platform)
+
+# The cross-platform Companion (companion-cross/): an Electron tray app that loads the same moves as the
+# Mac one and builds for macOS, Windows and Linux. Built on each push that touches it, and on demand.
+on:
+  push:
+    paths: ['companion-cross/**', '.github/workflows/companion-cross.yml']
+  pull_request:
+    paths: ['companion-cross/**', '.github/workflows/companion-cross.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: companion-cross-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: mac }
+          - { os: windows-latest, name: win }
+          - { os: ubuntu-latest, name: linux }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: companion-cross
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: companion-cross/package-lock.json
+      - run: npm ci
+      - name: Check the logic
+        run: node test/run.js
+      # No signing certificates in CI: build unsigned. Users open an unsigned app past their OS's first-run prompt.
+      - name: Build
+        run: npm run dist:${{ matrix.name }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GH_TOKEN: ''
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-${{ matrix.name }}
+          path: |
+            companion-cross/dist/*.dmg
+            companion-cross/dist/*.zip
+            companion-cross/dist/*.exe
+            companion-cross/dist/*.AppImage
+            companion-cross/dist/*.deb
+          if-no-files-found: warn

@@ -1,0 +1,157 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Companion</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; -webkit-user-select: none; cursor: default; }
+  #win { position: absolute; inset: 0; }
+  #layer { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none; }
+  .char { position: absolute; bottom: 0; z-index: 2; will-change: transform; }
+  .char .body { position: relative; width: 100%; height: 100%; transform-origin: 50% 100%; }
+  .char .art { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; -webkit-user-drag: none; }
+  /* The resting pet is the only thing the pointer can touch; a move's flash is cut to its corner. */
+  #pet { position: absolute; z-index: 3; pointer-events: auto; cursor: grab; }
+  #pet.dragging { cursor: grabbing; }
+  #pet img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; -webkit-user-drag: none; }
+  .mv-flash { -webkit-mask-image: radial-gradient(circle 480px at var(--cx) var(--cy), #000, transparent); }
+</style>
+
+<div id="win"><div id="layer"></div><div id="pet" hidden><img alt=""></div></div>
+
+<script>
+const layer = document.getElementById('layer');
+const pet = document.getElementById('pet');
+const petImg = pet.querySelector('img');
+
+const SIZE = 150;       // the character's box, in CSS px
+const PEEK = 0.48;      // the share that shows while it peeks from the bottom
+let screenBox = { width: innerWidth, height: innerHeight };
+let chosen = null;      // { id, idle, run, ... }
+let placed = false;     // out whole, or peeking
+let petX = 0;           // left of the pet box
+let moving = false;     // a move is on the stage; the pet is hidden
+let lastEl = null;
+
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+
+function peekX() { return (screenBox.width - SIZE) * 0.82; }
+function layerHeight() { return screenBox.height; }
+
+// Place the resting pet: peeking from the bottom edge, or standing above the Dock's usual strip.
+function placePet() {
+  if (!chosen || moving) { pet.hidden = true; return; }
+  pet.hidden = false;
+  pet.style.width = SIZE + 'px';
+  pet.style.height = SIZE + 'px';
+  pet.style.left = petX + 'px';
+  pet.style.bottom = (placed ? 8 : -SIZE * (1 - PEEK)) + 'px';
+}
+
+function setPet(src) { if (petImg.getAttribute('src') !== src) petImg.src = src; }
+
+// ---- the moves engine wants a .char in #layer and plays enter/exit on it ----
+function setArt(el, src) { const i = new Image(); i.className = 'art'; i.alt = ''; i.src = src; el.querySelector('.body').replaceChildren(i); }
+
+async function play(phase) {
+  if (!chosen || !window.MOVES || !window.MOVES[chosen.id] || !window.playMove || reduced.matches) return false;
+  layer.style.height = layerHeight() + 'px';
+  const cx = petX + SIZE / 2;
+  layer.style.setProperty('--cx', cx + 'px');
+  layer.style.setProperty('--cy', (layerHeight() - SIZE / 2) + 'px');
+  const el = document.createElement('div');
+  el.className = 'char img';
+  el.style.cssText = `left:${petX}px;width:${SIZE}px;height:${SIZE}px`;
+  el.innerHTML = '<div class="body"></div>';
+  setArt(el, chosen.idle);
+  layer.append(el);
+  lastEl = el;
+  try { await window.playMove(phase, { el, id: chosen.id, img: { idle: chosen.idle, run: chosen.run || chosen.idle }, layer, setArt }); }
+  catch (e) { console.error('move', chosen.id, phase, e); }
+  (el._mvKeep || []).forEach((s) => s());
+  el.remove();
+  if (lastEl === el) lastEl = null;
+  return true;
+}
+
+// Its whole move where it stands: off the way it leaves, back the way it comes.
+let busy = false;
+async function doMove() {
+  if (busy || !chosen) return;
+  busy = true;
+  moving = true; placePet();
+  await play('exit');
+  await play('enter');
+  moving = false; placePet();
+  busy = false;
+}
+
+// The first time a character is chosen, it makes its entrance; after that it is just there.
+async function arrive() {
+  if (busy || !chosen) return;
+  busy = true;
+  moving = true; placePet();
+  await play('enter');
+  moving = false; placePet();
+  busy = false;
+}
+
+// ---- loading characters + moves from the app ----
+function runMoves(code) {
+  // The choreography defines window.MOVES / playMove. Run once; re-running is harmless (it reassigns).
+  if (!code) return;
+  try { new Function(code)(); } catch (e) { console.error('moves failed to load', e); }
+}
+
+async function boot() {
+  const data = await window.companion.stage();
+  runMoves(data.moves);
+  await setCharacter(data.chosen, true);
+}
+
+async function setCharacter(c, firstBoot) {
+  chosen = c;
+  if (!chosen) { pet.hidden = true; return; }
+  setPet(chosen.idle);
+  petX = Math.round(peekX());
+  placed = false;
+  placePet();
+}
+
+window.companion.onCharacter(async (c) => { await setCharacter(c); if (placed) arrive(); });
+window.companion.onReload(async (s) => { runMoves(s.moves); await setCharacter(s.chosen); });
+window.companion.onDoMove(() => doMove());
+// The global shortcut: come out if peeking, then do the move.
+window.companion.onSummon(async () => { if (!placed) { placed = true; placePet(); } await doMove(); });
+window.companion.onFit((b) => { screenBox = { width: b.width, height: b.height }; petX = Math.min(petX, screenBox.width - SIZE); placePet(); });
+
+// ---- the pointer: a full-screen click-through window, with the pet's patch handed back ----
+// With the window ignoring the mouse (forward: true) it still gets move events; near the pet, ask for clicks.
+let overPet = false;
+addEventListener('mousemove', (e) => {
+  const r = pet.hidden ? null : pet.getBoundingClientRect();
+  const on = r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  if (on !== overPet) { overPet = on; window.companion.setInteractive(on); }
+});
+
+let press = null, dragged = false;
+pet.addEventListener('mousedown', (e) => {
+  if (e.button === 2) return; // right click opens the menu, handled below
+  press = { x: e.screenX, y: e.screenY, petX };
+  dragged = false;
+  pet.classList.add('dragging');
+});
+addEventListener('mousemove', (e) => {
+  if (!press) return;
+  const dx = e.screenX - press.x;
+  if (Math.abs(dx) > 4) dragged = true;
+  if (dragged) { petX = Math.max(0, Math.min(screenBox.width - SIZE, press.petX + dx)); placePet(); }
+});
+addEventListener('mouseup', () => {
+  if (!press) return;
+  pet.classList.remove('dragging');
+  if (!dragged) { placed = !placed; placePet(); if (placed && !busy) arrive(); }
+  press = null;
+});
+pet.addEventListener('contextmenu', (e) => { e.preventDefault(); window.companion.contextMenu(); });
+
+boot();
+</script>
