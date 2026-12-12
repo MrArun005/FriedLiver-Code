@@ -17,6 +17,7 @@ final class BubbleController {
     private let background = BubbleView()
     private let label = NSTextField(wrappingLabelWithString: "")
     private var hide: DispatchWorkItem?
+    private var onClick: (() -> Void)?
     private(set) var isVisible = false
 
     init() {
@@ -35,7 +36,11 @@ final class BubbleController {
         background.wantsLayer = true
         background.layer?.cornerRadius = 14
         background.layer?.masksToBounds = true
-        background.onClick = { [weak self] in self?.dismiss() }
+        background.onClick = { [weak self] in
+            let lead = self?.onClick
+            self?.dismiss()
+            lead?()
+        }
 
         label.font = .systemFont(ofSize: 13)
         label.textColor = .labelColor
@@ -47,7 +52,9 @@ final class BubbleController {
     }
 
     /// Shows `text` centred over `character`, kept on `screen`. `lift` is room to leave for the toolbar.
-    func say(_ text: String, over character: NSRect, on screen: NSRect, lift: CGFloat = 0, sticky: Bool = false) {
+    /// `onClick` is where a click on it leads (to the editor, for an agent that waits); a click always dismisses it.
+    func say(_ text: String, over character: NSRect, on screen: NSRect, lift: CGFloat = 0, sticky: Bool = false, onClick: (() -> Void)? = nil) {
+        self.onClick = onClick
         label.stringValue = text
         let inner = BubbleController.maxWidth - 24
         let fit = label.sizeThatFits(NSSize(width: inner, height: 200))

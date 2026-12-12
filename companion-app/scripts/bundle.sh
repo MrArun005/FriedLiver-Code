@@ -23,6 +23,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/characters"
 cp "$bin" "$app/Contents/MacOS/Companion"
 cp Info.plist "$app/Contents/Info.plist"
 cp Resources/characters/*.svg "$app/Contents/Resources/characters/"
+# The powers are drawn by the same code as in the cross-platform Companion.
+cp ../companion-cross/src/powers.js "$app/Contents/Resources/powers.js"
 if [ -n "$version" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Contents/Info.plist"
 fi

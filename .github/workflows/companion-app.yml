@@ -4,10 +4,10 @@ name: Companion app
 # see that it stays up, and keeps the app as an artifact to download and try. Only when its files change.
 on:
   pull_request:
-    paths: ['companion-app/**', '.github/workflows/companion-app.yml']
+    paths: ['companion-app/**', 'companion-cross/src/powers.js', '.github/workflows/companion-app.yml']
   push:
     branches: [main]
-    paths: ['companion-app/**', '.github/workflows/companion-app.yml']
+    paths: ['companion-app/**', 'companion-cross/src/powers.js', '.github/workflows/companion-app.yml']
   workflow_dispatch:
 
 permissions:

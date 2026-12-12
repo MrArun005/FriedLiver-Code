@@ -77,6 +77,9 @@ final class NowPlaying {
     private(set) var track: Track?
     private(set) var player: String?
     var onChange: (Track) -> Void = { _ in }
+    /// Whether something is playing right now, told when that changes.
+    var onState: (Bool) -> Void = { _ in }
+    private var wasPlaying = false
     private var timer: Timer?
     private var reading = false
     private var lastLine = ""
@@ -92,7 +95,11 @@ final class NowPlaying {
     func refresh() {
         guard !reading else { return }
         let open = NowPlaying.players.filter { !NSRunningApplication.runningApplications(withBundleIdentifier: $0.id).isEmpty }
-        guard !open.isEmpty else { track = nil; player = nil; lastLine = ""; return }
+        guard !open.isEmpty else {
+            track = nil; player = nil; lastLine = ""
+            if wasPlaying { wasPlaying = false; onState(false) }
+            return
+        }
         reading = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var found: (player: String, track: Track)?
@@ -117,6 +124,8 @@ final class NowPlaying {
                 let line = found.flatMap { $0.track.playing ? $0.track.line : nil } ?? ""
                 if !line.isEmpty, line != self.lastLine, let track = found?.track { self.onChange(track) }
                 self.lastLine = line
+                let isPlaying = found?.track.playing == true
+                if isPlaying != self.wasPlaying { self.wasPlaying = isPlaying; self.onState(isPlaying) }
             }
         }
     }
@@ -178,5 +187,60 @@ enum ScreenCapture {
             let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             DispatchQueue.main.async { done(text) }
         }
+    }
+}
+
+/// Reads FriedLiver's feed files (one to each editor window) and tells what in them is news. One way: the
+/// Companion speaks up and brings the editor forward; approvals are given in the editor.
+final class AgentsWatcher {
+    private static let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".friedliver/companion")
+    private static let editorBundleID = "com.friedliver.app"
+
+    private(set) var chats: [AgentChat] = []
+    var onNews: (AgentFeed.News) -> Void = { _ in }
+    private var seen = false
+    private var timer: Timer?
+
+    var waiting: Int { chats.filter { $0.status == "needs-you" }.count }
+
+    func start() {
+        check()
+        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in self?.check() }
+        timer?.tolerance = 0.3
+    }
+
+    private func check() {
+        let files = ((try? FileManager.default.contentsOfDirectory(at: AgentsWatcher.folder, includingPropertiesForKeys: [.fileSizeKey])) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("feed-") && $0.pathExtension == "json" }
+            .prefix(20)
+        let texts: [String] = files.compactMap { file in
+            guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 200_000 else { return nil }
+            return try? String(contentsOf: file, encoding: .utf8)
+        }
+        let now = AgentFeed.read(texts: texts) { pid in kill(pid_t(pid), 0) == 0 || errno == EPERM }
+        // At the start, a chat already working or done is not news; one already waiting for you is.
+        let news = AgentFeed.news(before: seen ? chats : now.filter { $0.status != "needs-you" }, after: now)
+        chats = now
+        seen = true
+        news.forEach(onNews)
+    }
+
+    /// Brings the editor forward: that is where an agent is answered.
+    static func openEditor() {
+        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: editorBundleID) {
+            NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+        } else if let link = URL(string: "friedliver://open") {
+            NSWorkspace.shared.open(link)
+        }
+    }
+}
+
+/// Whether you have been away from the keyboard and pointer for a while.
+enum Away {
+    static let after: TimeInterval = 180
+
+    static var now: Bool {
+        guard let any = CGEventType(rawValue: ~0) else { return false }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) >= after
     }
 }

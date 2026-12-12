@@ -55,8 +55,30 @@ final class StageController: NSObject, WKNavigationDelegate {
     /// Reads the moves again: at the start, and when the characters folder changes.
     func load(_ scripts: [String]) {
         moves = []
-        guard !scripts.isEmpty else { return }
-        web.loadHTMLString(StagePage.html(scripts), baseURL: nil)
+        // The powers come with the app and are always there, moves or no moves.
+        web.loadHTMLString(StagePage.html(scripts + [StagePage.powers].compactMap { $0 }), baseURL: nil)
+    }
+
+    /// Draws a character's power around it where it rests at `rest`, over `screen`; `done` when it is over.
+    func power(_ kind: String, rest: NSRect, on screen: NSRect, done: @escaping () -> Void = {}) {
+        run += 1
+        let mine = run
+        panel.setFrame(screen, display: true)
+        panel.orderFrontRegardless()
+        var over = false
+        let finish = { [weak self] in
+            guard !over else { return }
+            over = true
+            done()
+            // Unless a move or another power has taken the stage since.
+            if let self, self.run == mine { self.panel.orderOut(nil) }
+        }
+        let place: [String: Any] = [
+            "x": rest.minX - screen.minX, "feet": screen.maxY - rest.minY, "size": rest.width, "w": screen.width,
+            "toward": rest.midX > screen.midX ? -1 : 1,
+        ]
+        web.callAsyncJavaScript("return await power(kind, o)", arguments: ["kind": kind, "o": place], in: nil, in: .page) { _ in finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: finish)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -98,6 +120,18 @@ final class StageController: NSObject, WKNavigationDelegate {
 }
 
 enum StagePage {
+    /// The powers' drawing code: in the app's Resources, or beside the sources when run with `swift run`.
+    static let powers: String? = {
+        let places = [
+            Bundle.main.resourceURL?.appendingPathComponent("powers.js"),
+            URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("companion-cross/src/powers.js"),
+        ]
+        for case let file? in places {
+            if let text = try? String(contentsOf: file, encoding: .utf8) { return text }
+        }
+        return nil
+    }()
+
     /// The page the moves run in. Its policy lets it show pictures handed to it and draw; it cannot fetch,
     /// load or open anything.
     static func html(_ scripts: [String]) -> String {
@@ -151,6 +185,14 @@ enum StagePage {
           layer.append(el);
           last = el;
           await playMove(phase, { el, id: o.id, img: { idle: o.idle, run: o.run }, layer, setArt });
+          return true;
+        }
+        async function power(kind, o) {
+          if (!window.companionPower) return false;
+          for (let i = 0; i < 90 && innerWidth !== o.w; i++) await new Promise(requestAnimationFrame);
+          // The layer ends at the character's feet: the power's floor.
+          layer.style.height = o.feet + 'px';
+          await window.companionPower(kind, { layer, x: o.x, bottom: 0, size: o.size, toward: o.toward });
           return true;
         }
         </script>

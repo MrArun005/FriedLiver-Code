@@ -274,3 +274,49 @@ final class AliveTests: XCTestCase {
         XCTAssertNil(Track(scriptOutput: "only a title"))
     }
 }
+
+final class PowersAndAgentsTests: XCTestCase {
+    func testACharactersPowerGoesWithItsName() {
+        XCTAssertEqual(Powers.kind(for: "thor"), "lightning")
+        XCTAssertEqual(Powers.kind(for: "thunder"), "lightning")
+        XCTAssertEqual(Powers.kind(for: "Spider-Man_2"), "web")
+        XCTAssertEqual(Powers.kind(for: "hulk"), "smash")
+        XCTAssertEqual(Powers.kind(for: "iron-man"), "beam")
+        XCTAssertEqual(Powers.kind(for: "captain-america"), "shield")
+        XCTAssertEqual(Powers.kind(for: "cap"), "shield")
+        XCTAssertEqual(Powers.kind(for: "escape"), "sparkle", "\"cap\" inside a word is not the Captain")
+        XCTAssertEqual(Powers.kind(for: "panda"), "sparkle")
+    }
+
+    func testAStrollGoesSomewhereElse() {
+        XCTAssertEqual(Stroll.target(from: 0, max: 1000, rand: { 0.5 }), 500)
+        XCTAssertEqual(Stroll.target(from: 500, max: 1000, rand: { 0.5 }), 1000, "never a shuffle on the spot: the far side")
+        XCTAssertEqual(Stroll.target(from: 900, max: 1000, rand: { 0.9 }), 0)
+        XCTAssertEqual(Stroll.target(from: 5, max: 0, rand: { 0.3 }), 0)
+    }
+
+    private func feed(_ pid: Int, _ chats: String) -> String {
+        "{\"version\":1,\"pid\":\(pid),\"updatedAt\":1,\"chats\":[\(chats)]}"
+    }
+
+    func testTheEditorsFeedIsReadAndOnlyNewsIsSaid() {
+        let live = { (pid: Int) in pid == 7 }
+        let working = AgentFeed.read(texts: [
+            feed(7, "{\"id\":\"a\",\"title\":\"Fix login\",\"agent\":\"Claude\",\"status\":\"working\"}"),
+            feed(8, "{\"id\":\"z\",\"title\":\"Gone\",\"agent\":\"Codex\",\"status\":\"working\"}"),
+            "not json", "{\"version\":2}",
+        ], alive: live)
+        XCTAssertEqual(working, [AgentChat(id: "7:a", title: "Fix login", agent: "Claude", status: "working")], "only a live editor window, only a feed it understands")
+        XCTAssertEqual(AgentFeed.read(texts: [feed(7, "{\"id\":\"a\",\"status\":\"approved\"},{\"id\":5,\"status\":\"done\"},null")], alive: live), [], "a chat it cannot make sense of is left out")
+
+        let waiting = AgentFeed.read(texts: [feed(7, "{\"id\":\"a\",\"title\":\"Fix login\",\"agent\":\"Claude\",\"status\":\"needs-you\",\"ask\":\"Run npm test\\n\"}")], alive: live)
+        XCTAssertEqual(AgentFeed.news(before: working, after: waiting), [AgentFeed.News(kind: "needs-you", text: "Claude needs you: Run npm test")])
+        XCTAssertEqual(AgentFeed.news(before: waiting, after: waiting), [], "said once")
+
+        let done = AgentFeed.read(texts: [feed(7, "{\"id\":\"a\",\"title\":\"Fix login\",\"agent\":\"Claude\",\"status\":\"done\"}")], alive: live)
+        XCTAssertEqual(AgentFeed.news(before: waiting, after: done), [AgentFeed.News(kind: "done", text: "Claude finished: Fix login")])
+        XCTAssertEqual(AgentFeed.news(before: [], after: done), [], "a chat already done when the Companion starts is not news")
+        XCTAssertEqual(AgentFeed.news(before: [], after: waiting).count, 1, "one already waiting is")
+        XCTAssertEqual(waiting[0].mark, "● Needs you")
+    }
+}

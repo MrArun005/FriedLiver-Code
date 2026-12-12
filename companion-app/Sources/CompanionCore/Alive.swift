@@ -159,3 +159,114 @@ public struct Track: Equatable {
         self.init(title: lines[0], artist: lines[1], playing: lines[2] == "playing")
     }
 }
+
+/// A character's power goes with its name: Thor's lightning, Spider-Man's web, sparks for one without.
+public enum Powers {
+    private static let names: [(power: String, words: [String])] = [
+        ("lightning", ["thor", "thunder", "storm", "zeus", "shazam", "flash"]),
+        ("web", ["spider", "spidey", "venom", "web", "miles", "gwen"]),
+        ("smash", ["hulk", "smash", "thing", "groot", "kong", "juggernaut"]),
+        ("beam", ["iron", "bolt", "robot", "vision", "ultron", "machine", "cyclops", "laser", "super"]),
+        ("shield", ["captain", "shield", "skip", "panther", "wonder"]),
+    ]
+
+    /// The power of a character, from its file name without the ending ("iron-man_2" → beam).
+    public static func kind(for id: String) -> String {
+        let name = id.lowercased()
+        for entry in names where entry.words.contains(where: { name.contains($0) }) { return entry.power }
+        // "cap" alone is the Captain; inside another word ("escape") it is not.
+        let parts = name.split(whereSeparator: { !$0.isLetter }).map(String.init)
+        return parts.contains("cap") ? "shield" : "sparkle"
+    }
+}
+
+public enum Stroll {
+    /// Where a stroll goes next along the floor: somewhere else, not a shuffle on the spot. `rand` gives 0..<1.
+    public static func target(from x: Double, max: Double, rand: () -> Double) -> Double {
+        guard max > 0 else { return 0 }
+        for _ in 0..<6 {
+            let to = (rand() * max).rounded()
+            if abs(to - x) >= Swift.min(120, max / 3) { return to }
+        }
+        return x > max / 2 ? 0 : max
+    }
+}
+
+/// One of the editor's chats, as its feed tells it.
+public struct AgentChat: Equatable {
+    public let id: String
+    public let title: String
+    public let agent: String
+    /// "working", "needs-you", "done" or "error".
+    public let status: String
+    public let ask: String
+
+    public init(id: String, title: String, agent: String, status: String, ask: String = "") {
+        self.id = id
+        self.title = title
+        self.agent = agent
+        self.status = status
+        self.ask = ask
+    }
+
+    /// A line for a menu.
+    public var mark: String {
+        switch status {
+        case "needs-you": return "● Needs you"
+        case "working": return "◌ Working"
+        case "done": return "✓ Done"
+        default: return "! Problem"
+        }
+    }
+}
+
+/// What FriedLiver's feed files say (one to each editor window), and what in them is news. The Companion is
+/// told; nothing it does goes back, and it approves nothing.
+public enum AgentFeed {
+    public struct News: Equatable {
+        public let kind: String
+        public let text: String
+    }
+
+    private static let statuses: Set<String> = ["working", "needs-you", "done", "error"]
+
+    private static func flat(_ value: Any?, max: Int) -> String {
+        let text = (value as? String ?? "").unicodeScalars.map { $0.value < 32 || $0.value == 127 ? " " : String($0) }.joined()
+        return ClipboardHistory.label(for: text, max: max)
+    }
+
+    /// The chats of every live editor window. `alive` says whether a process still runs.
+    public static func read(texts: [String], alive: (Int) -> Bool) -> [AgentChat] {
+        var chats: [AgentChat] = []
+        for text in texts {
+            guard let feed = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+                  feed["version"] as? Int == 1,
+                  let pid = feed["pid"] as? Int, alive(pid),
+                  let list = feed["chats"] as? [Any]
+            else { continue }
+            for case let chat as [String: Any] in list.prefix(30) {
+                guard let id = chat["id"] as? String, let status = chat["status"] as? String, statuses.contains(status) else { continue }
+                let title = flat(chat["title"], max: 60), agent = flat(chat["agent"], max: 30)
+                chats.append(AgentChat(id: "\(pid):\(id)", title: title.isEmpty ? "A chat" : title, agent: agent.isEmpty ? "An agent" : agent, status: status, ask: flat(chat["ask"], max: 90)))
+            }
+        }
+        return chats
+    }
+
+    /// What to say when the chats changed: one that now waits for you, has finished, or hit a problem.
+    public static func news(before: [AgentChat], after: [AgentChat]) -> [News] {
+        let was = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var news: [News] = []
+        for chat in after {
+            let old = was[chat.id]
+            if let old, old.status == chat.status, old.ask == chat.ask { continue }
+            switch chat.status {
+            case "needs-you": news.append(News(kind: "needs-you", text: "\(chat.agent) needs you: \(chat.ask.isEmpty ? chat.title : chat.ask)"))
+            case "done" where old != nil && old?.status != "done": news.append(News(kind: "done", text: "\(chat.agent) finished: \(chat.title)"))
+            case "error" where old != nil: news.append(News(kind: "error", text: "\(chat.agent) hit a problem: \(chat.title)"))
+            default: break
+            }
+        }
+        return news
+    }
+}

@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let battery = BatteryWatcher()
     private let countdown = TimerKeeper()
     private let playing = NowPlaying()
+    private let agents = AgentsWatcher()
+    private var awayTimer: Timer?
     private var shelf = Shelf(paths: UserDefaults.standard.stringArray(forKey: "shelf") ?? [])
     private var lastNod = Date.distantPast
     private var statusItem: NSStatusItem?
@@ -68,6 +70,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if character?.hasMove == true {
             actions.append(ToolbarAction(symbol: "sparkles", label: "Do its move") { [weak self] _ in self?.character?.showMove() })
         }
+        if character?.isPlaced == true {
+            actions.append(ToolbarAction(symbol: "wand.and.stars", label: "Use its power") { [weak self] _ in self?.character?.usePower() })
+        }
+        actions.append(ToolbarAction(symbol: agents.waiting > 0 ? "person.crop.circle.badge.exclamationmark" : "person.2", label: agentsLabel) { [weak self] view in self?.open(self?.agentItems() ?? [], under: view) })
         if let update = updater.available {
             actions.append(ToolbarAction(symbol: "arrow.down.circle.fill", label: "Update to \(update.version)") { [weak self] view in self?.open(self?.updateItems() ?? [], under: view) })
         }
@@ -98,6 +104,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(submenu("Clipboard", symbol: "doc.on.clipboard", items: clipboardItems()))
         menu.addItem(submenu("Recent Apps", symbol: "clock.arrow.circlepath", items: recentAppItems()))
         menu.addItem(.separator())
+        menu.addItem(submenu(agentsLabel, symbol: "person.2", items: agentItems()))
+        if character?.isPlaced == true {
+            menu.addItem(action("Use Its Power", symbol: "wand.and.stars") { [weak self] in self?.character?.usePower() })
+        }
         menu.addItem(submenu(shelf.items.isEmpty ? "Shelf" : "Shelf (\(shelf.items.count))", symbol: "tray", items: shelfItems()))
         menu.addItem(submenu("Capture", symbol: "camera.viewfinder", items: captureItems()))
         menu.addItem(submenu(timerLabel, symbol: "timer", items: timerItems()))
@@ -122,13 +132,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             UserDefaults.standard.set(self.reactions, forKey: "quiet") // flips it
         }
         chatter.state = reactions ? .on : .off
-        return updateItems() + [chatter, .separator(), action("Quit Companion", symbol: "power") { NSApp.terminate(nil) }]
+        let wander = action("Wander About") { [weak self] in
+            guard let self else { return }
+            UserDefaults.standard.set(self.wanders, forKey: "stay") // flips it
+            self.character?.wanders = self.wanders
+        }
+        wander.state = wanders ? .on : .off
+        return updateItems() + [chatter, wander, .separator(), action("Quit Companion", symbol: "power") { NSApp.terminate(nil) }]
     }
 
     // MARK: - Alive: it reacts, holds things, keeps time, names the song, and reads the screen
 
     /// Whether it nods at a copy, names a song and says hello. Timers and the battery always speak.
     private var reactions: Bool { !UserDefaults.standard.bool(forKey: "quiet") }
+    /// Whether it strolls along the floor when left alone.
+    private var wanders: Bool { !UserDefaults.standard.bool(forKey: "stay") }
+
+    // The editor's agents
+
+    private var agentsLabel: String {
+        agents.waiting > 0 ? "Agents (\(agents.waiting) waiting)" : "Agents"
+    }
+
+    private func agentItems() -> [NSMenuItem] {
+        let open = action("Open FriedLiver", symbol: "arrow.up.forward.app") { AgentsWatcher.openEditor() }
+        guard !agents.chats.isEmpty else { return [note("No chats running in FriedLiver"), open] }
+        let order = ["needs-you": 0, "error": 1, "working": 2, "done": 3]
+        let items = agents.chats.sorted { (order[$0.status] ?? 9) < (order[$1.status] ?? 9) }.prefix(15).map { chat in
+            action("\(chat.mark)  ·  \(chat.agent): \(ClipboardHistory.label(for: chat.ask.isEmpty ? chat.title : chat.ask, max: 44))") { AgentsWatcher.openEditor() }
+        }
+        return items + [.separator(), open]
+    }
+
+    private func agentNews(_ news: AgentFeed.News) {
+        switch news.kind {
+        case "needs-you":
+            if character?.isPlaced != true { character?.bringOut() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.character?.say("\(news.text) — click to go there", sticky: true, hop: true) { AgentsWatcher.openEditor() }
+            }
+        case "error":
+            character?.say(news.text) { AgentsWatcher.openEditor() }
+        default:
+            if reactions { character?.say(news.text, hop: true) { AgentsWatcher.openEditor() } }
+        }
+    }
 
     private func comeAlive() {
         shelf.prune { FileManager.default.fileExists(atPath: $0) }
@@ -138,6 +186,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.lastNod = Date()
             self.character?.say(picture ? "Got the picture" : "Got it", hop: true)
         }
+        character?.wanders = wanders
+        agents.onNews = { [weak self] news in self?.agentNews(news) }
+        agents.start()
+        awayTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.character?.asleep = Away.now }
         battery.onLine = { [weak self] line in self?.character?.say(line, sticky: true, hop: true) }
         battery.start()
         countdown.onDone = { [weak self] minutes in
@@ -145,12 +197,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if self.character?.isPlaced != true { self.character?.bringOut() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 self.character?.say("Time's up — \(Countdown.label(minutes: minutes))", sticky: true, hop: true)
+                self.character?.usePower()
             }
         }
         playing.onChange = { [weak self] track in
             guard let self, self.reactions else { return }
             self.character?.say("♪ \(ClipboardHistory.label(for: track.line, max: 60))")
         }
+        playing.onState = { [weak self] isPlaying in self?.character?.dancing = isPlaying }
         if UserDefaults.standard.bool(forKey: "nowPlaying") { playing.start() }
     }
 
@@ -162,6 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard added > 0 else { return }
         saveShelf()
         character?.say(shelf.items.count == 1 ? "Holding it" : "Holding \(shelf.items.count) things", hop: true)
+        if reactions { character?.usePower() }
         // After the hop, so the shelf opens beside where it stands.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.showShelf() }
     }

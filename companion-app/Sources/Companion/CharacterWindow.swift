@@ -175,6 +175,7 @@ final class CharacterWindowController {
         loadPicture()
         settle(animated: false)
         panel.orderFrontRegardless()
+        live()
     }
 
     // MARK: - Where it is
@@ -268,10 +269,11 @@ final class CharacterWindowController {
     }
 
     /// A line in a bubble over its head; with `hop`, it hops as it says it.
-    func say(_ text: String, sticky: Bool = false, hop: Bool = false) {
+    func say(_ text: String, sticky: Bool = false, hop: Bool = false, onClick: (() -> Void)? = nil) {
         guard !performing else { return }
+        stopStroll()
         let place = seen
-        bubble.say(text, over: place.frame, on: place.screen, lift: toolbar.isVisible ? 46 : 0, sticky: sticky)
+        bubble.say(text, over: place.frame, on: place.screen, lift: toolbar.isVisible ? 46 : 0, sticky: sticky, onClick: onClick)
         if hop { self.hop() }
     }
 
@@ -302,6 +304,111 @@ final class CharacterWindowController {
 
     func hideShelf() { shelfPanel.hide() }
     var shelfShowing: Bool { shelfPanel.isVisible }
+
+    // MARK: - Its power
+
+    /// Its power, drawn around it where it stands: lightning for a Thor, a web for a Spider-Man, sparks for one without.
+    func usePower() {
+        guard isPlaced, !performing, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        stopStroll()
+        stage.power(Powers.kind(for: store.choiceID), rest: panel.frame, on: screenFrame(containing: NSPoint(x: panel.frame.midX, y: panel.frame.midY)))
+        hop()
+    }
+
+    // MARK: - Left alone: it strolls, sleeps when you are away, sways to music
+
+    /// Whether it may stroll at all (the menu's Wander About).
+    var wanders = true { didSet { if !wanders { stopStroll() } } }
+    /// You have been away a while: it dims and stays put.
+    var asleep = false {
+        didSet {
+            guard asleep != oldValue else { return }
+            if asleep { stopStroll() }
+            panel.animator().alphaValue = performing ? panel.alphaValue : (asleep ? 0.6 : 1)
+            if !asleep { hop() }
+            pose()
+        }
+    }
+    /// Music is playing: it sways where it stands.
+    var dancing = false { didSet { if dancing != oldValue { if dancing { stopStroll() }; pose() } } }
+
+    private var life: Timer?
+    private var quietSince = Date()
+    private var strollAfter = TimeInterval.random(in: 9...20)
+    private var strollTo: CGFloat?
+    private var facingLeft = false
+    private var sway = 0.0
+
+    /// Thirty times a second: a stroll moves on, a dance sways; once a second's worth of nothing has added up, a stroll starts.
+    private func live() {
+        life = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
+        life?.tolerance = 0.01
+    }
+
+    /// It stands on the floor, where it came out: only there does it stroll. Put anywhere else, it stays put.
+    private var onFloor: Bool {
+        isPlaced && abs(panel.frame.minY - Geometry.risenOrigin(screen: peekScreen, size: panel.frame.size).y) < 12
+    }
+
+    private var undisturbed: Bool {
+        !performing && pressAt == nil && !onCharacter && !toolbar.isVisible && !bubble.isVisible && !shelfPanel.isVisible && !listOpen
+    }
+
+    private func tick() {
+        if dancing, !asleep, isPlaced, undisturbed, strollTo == nil {
+            sway += 1.0 / 30
+            pose()
+        }
+        guard wanders, !asleep, !dancing, onFloor, undisturbed, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            if strollTo != nil { stopStroll() }
+            quietSince = Date()
+            return
+        }
+        if let to = strollTo {
+            var origin = panel.frame.origin
+            let step: CGFloat = 70.0 / 30
+            if abs(to - origin.x) <= step {
+                origin.x = to
+                panel.setFrameOrigin(origin)
+                stopStroll()
+            } else {
+                origin.x += to > origin.x ? step : -step
+                panel.setFrameOrigin(origin)
+            }
+        } else if Date().timeIntervalSince(quietSince) > strollAfter {
+            let floor = peekScreen
+            let to = Stroll.target(from: Double(panel.frame.minX - floor.minX), max: Double(floor.width - panel.frame.width)) { Double.random(in: 0..<1) }
+            strollTo = floor.minX + CGFloat(to)
+            facingLeft = (strollTo ?? 0) < panel.frame.minX
+            pose()
+        }
+    }
+
+    /// The stroll ends where it is; where it stands now is where it will be found next time.
+    private func stopStroll() {
+        guard strollTo != nil else { return }
+        strollTo = nil
+        quietSince = Date()
+        strollAfter = TimeInterval.random(in: 9...20)
+        if isPlaced, !performing, pressAt == nil { place(at: panel.frame.origin, animated: false) }
+        pose()
+    }
+
+    /// The picture's pose: turned the way it walks, tilted as it sways. Turned about the middle of its feet.
+    private func pose() {
+        web.wantsLayer = true
+        guard let layer = web.layer else { return }
+        let width = web.bounds.width
+        let tilt = dancing && !asleep && strollTo == nil ? sin(sway * 2 * .pi / 0.9) * 0.11 : 0
+        var transform = CATransform3DMakeTranslation(width / 2, 0, 0)
+        transform = CATransform3DRotate(transform, tilt, 0, 0, 1)
+        transform = CATransform3DScale(transform, strollTo != nil && facingLeft ? -1 : 1, 1, 1)
+        transform = CATransform3DTranslate(transform, -width / 2, 0, 0)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.transform = transform
+        CATransaction.commit()
+    }
 
     // MARK: - Its move
 
@@ -359,6 +466,7 @@ final class CharacterWindowController {
 
     private func press(_ at: NSPoint) {
         guard !performing else { return }
+        stopStroll()
         hover?.cancel()
         toolbar.hide()
         pressAt = at

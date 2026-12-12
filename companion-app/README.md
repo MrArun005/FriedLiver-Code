@@ -18,10 +18,37 @@ your screen and carries a menu.
   - **Now playing**: the song in Spotify or Music, with play/pause, next and previous.
   - **Character**: pictures to choose from: the eight that come with it, then your own, a set to each folder.
   - **Do its move**: shown when the character has a move (see below).
+  - **Use its power**: see below.
+  - **Agents**: FriedLiver's chats: which work, which wait for you, which are done.
   - **Tuck away**: back to peeking.
   - **Updates and Quit**: here too, for when the menu bar's icon is out of sight.
 
 The menu bar has the same things as a menu, for when the character is tucked away or behind something.
+
+## It strolls
+
+Standing on the floor where it came out and left alone, it strolls along the bottom of the screen every so
+often. Put anywhere else, it stays exactly where you put it. When you have been away three minutes it dims
+and sleeps; while music plays it sways. **Wander About**, under Updates and Quit, keeps it still.
+
+## Its power
+
+Every character has a power, by its name: lightning for a Thor or a Thunder, a web for a Spider-Man, a smash
+for a Hulk, a beam for an Iron Man or a robot, a shield for a Captain, and a burst of sparks for one with no
+power of its own. So your own Avengers get theirs with nothing to set up — name the picture after the hero.
+It uses it when a timer ends, when it takes something you drop on it, and when you ask (**Use Its Power**).
+With Reduce Motion on, powers are not played.
+
+## Agents
+
+When FriedLiver (the editor) is open, the Companion knows which of its chats are working, which wait for you
+and which are done. It says so when one starts waiting — "Claude needs you: Run npm test" — or finishes, and
+the **Agents** list shows them all. Clicking the bubble, or a chat in the list, brings the editor forward.
+
+The answer is always given in the editor. The Companion is only told: the editor writes a small file to
+`~/.friedliver/companion` (readable by you alone) with each chat's title and what it waits on, and nothing
+the Companion does goes back. That is on purpose — a file any program of yours can write must never be able
+to approve an agent's command. `friedliver.companion.share` in the editor's settings turns the file off.
 
 ## The shelf
 

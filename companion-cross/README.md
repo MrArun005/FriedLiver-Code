@@ -11,6 +11,8 @@ tucks back. Drag it anywhere. Right-click it (or use the tray icon) for the menu
 ## The menu
 
 - **Do Its Move** — play the character's move where it stands.
+- **Use Its Power** — see below.
+- **Agents** — FriedLiver's chats: which work, which wait for you, which are done.
 - **Shelf** — what you have dropped on it (see below).
 - **Capture** — *Capture a Region* copies the part of the screen you drag over as a picture; *Copy Text from
   the Screen* reads the text in it and copies that. Both land in the clipboard history.
@@ -23,6 +25,32 @@ tucks back. Drag it anywhere. Right-click it (or use the tray icon) for the menu
 
 One global shortcut summons it from anywhere — **⌘⇧Space** on a Mac, **Ctrl⇧Space** on Windows and Linux:
 the character comes out and does its move.
+
+## It walks, and can be thrown
+
+Out of its corner and left alone, it strolls along the bottom of the screen every so often. Pick it up and
+let go and it falls; fling it and it flies, tumbles, bounces off the floor and the sides, and lands. When you
+have been away three minutes it sleeps; while music plays it dances. **Wander About** in the menu keeps it
+where you put it.
+
+## Its power
+
+Every character has a power, by its name: lightning for a Thor or a Thunder, a web for a Spider-Man, a smash
+for a Hulk, a beam for an Iron Man or a robot, a shield for a Captain, and a burst of sparks for one with no
+power of its own. So your own Avengers get theirs with nothing to set up — name the picture after the hero.
+It uses it when a timer ends, when it takes something you drop on it, and when you ask (**Use Its Power**).
+With Reduce Motion on, powers are not played.
+
+## Agents
+
+When FriedLiver (the editor) is open, the Companion knows which of its chats are working, which wait for you
+and which are done. It says so when one starts waiting — "Claude needs you: Run npm test" — or finishes, and
+the **Agents** list shows them all. Clicking the bubble, or a chat in the list, brings the editor forward.
+
+The answer is always given in the editor. The Companion is only told: the editor writes a small file to
+`~/.friedliver/companion` (readable by you alone) with each chat's title and what it waits on, and nothing
+the Companion does goes back. That is on purpose — a file any program of yours can write must never be able
+to approve an agent's command. `friedliver.companion.share` in the editor's settings turns the file off.
 
 ## The shelf
 
@@ -85,6 +113,7 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 - `src/alive.js` — the shelf, timers, what it says, reading what is playing (no Electron; tested).
 - `src/capture.html`, `src/preload-capture.js` — the dimmed screen you drag a region on.
 - `src/ocr.js` — reading the text in a picture.
+- `src/powers.js` — the powers' drawing code; the Mac app ships the same file.
 - `src/vault.js` — the encrypted password store (no Electron; tested).
 - `src/preload-character.js`, `src/preload-passwords.js` — the only bridges between a window and the app; the character window's has no password access.
 - `test/run.js` — the logic checks.
