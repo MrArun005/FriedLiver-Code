@@ -28,6 +28,7 @@ import { commandNotice, plainText } from './host/notify';
 import { insideRoots } from './host/paths';
 import { ensureFile, importRules, loadRules, PROJECT_MEMORY, PROJECT_RULES, remember } from './host/sharedRules';
 import { StateFile } from './host/persist';
+import { CompanionFeedFile } from './host/companionFeed';
 import { SystemControl, systemSettings } from './host/system';
 import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
@@ -176,6 +177,7 @@ export class Controller {
   private readonly batcher = new ActionBatcher((actions) => this.sendActions(actions));
   /** This folder's saved chats; unset when restoring is off or no folder is open. */
   private stateFile?: StateFile;
+  private companionFeed?: CompanionFeedFile;
   private warnedAgentToAgent = false;
   private warnedApprovals = false;
   /** The day (its local midnight) the daily token warning last showed. */
@@ -417,9 +419,18 @@ export class Controller {
       this.remote?.onAction(action);
       this.batcher.push(action);
       this.stateFile?.schedule();
+      this.companionFeed?.schedule();
       if (action.t === 'turnUsage') this.checkUsage(state);
     });
     context.subscriptions.push({ dispose: unsubscribe });
+    // The separate Companion app reads which chats work, wait for you or are done. It is told; it decides nothing.
+    this.companionFeed = new CompanionFeedFile(
+      () => this.core.snapshot,
+      () => vscode.workspace.getConfiguration('friedliver.companion').get<boolean>('share', true),
+      (line) => this.log.warn(line),
+    );
+    this.companionFeed.schedule();
+    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('friedliver.companion.share') && this.companionFeed?.schedule()));
 
     command('friedliver.newChat', (agent?: unknown) => this.newChat(isAgentKey(agent) ? agent : undefined));
     // The editor title's chat button (every tab, beside Split Editor): the same "New chat with…" picker.
@@ -551,6 +562,7 @@ export class Controller {
     await this.imageStore.flush().catch(() => {});
     // The entry stays (it holds no secret or port); without the token file it answers "FriedLiver isn't running".
     await removeTokenFile(this.context.globalStorageUri.fsPath).catch(() => {});
+    await this.companionFeed?.dispose();
     await this.core.dispose();
   }
 

@@ -1,0 +1,50 @@
+// What the separate Companion app (companion-app/, companion-cross/) is told about your chats: which are
+// working, which wait for you and on what, which are done. It only ever reads this; nothing comes back.
+import { chatStatus, decisions, type AppState, type ChatStatus } from './model';
+
+export interface CompanionChat {
+  id: string;
+  title: string;
+  /** The agent's name as the chat's tab shows it. */
+  agent: string;
+  status: Exclude<ChatStatus, 'idle'>;
+  /** What it waits on you for, when it does: one short line. */
+  ask?: string;
+}
+
+export interface CompanionFeed {
+  version: 1;
+  /** The editor window's process: a feed whose process is gone is stale. */
+  pid: number;
+  updatedAt: number;
+  chats: CompanionChat[];
+}
+
+export const COMPANION_FEED_MAX_CHATS = 30;
+const LINE = 120;
+
+/** One line, no control characters, cut to a length a speech bubble can hold. */
+function line(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  const flat = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return flat.length > LINE ? `${flat.slice(0, LINE - 1)}…` : flat;
+}
+
+/** The feed for a state: chats that have been used, newest last, without their contents. */
+export function companionFeed(state: Pick<AppState, 'chats'>, now: number, pid: number): CompanionFeed {
+  const asks = new Map<string, string>();
+  for (const d of decisions(state)) if (!asks.has(d.chatId)) asks.set(d.chatId, line(d.title));
+  const chats: CompanionChat[] = [];
+  for (const chat of state.chats) {
+    const status = chatStatus(chat);
+    if (chat.readOnly || status === 'idle') continue;
+    const ask = status === 'needs-you' ? asks.get(chat.id) : undefined;
+    chats.push({ id: chat.id, title: line(chat.title) || chat.label, agent: chat.label, status, ...(ask ? { ask } : {}) });
+  }
+  return { version: 1, pid, updatedAt: now, chats: chats.slice(-COMPANION_FEED_MAX_CHATS) };
+}
+
+/** Whether two feeds say the same thing, whenever they were written. */
+export function sameFeed(a: CompanionFeed | undefined, b: CompanionFeed): boolean {
+  return !!a && JSON.stringify(a.chats) === JSON.stringify(b.chats);
+}

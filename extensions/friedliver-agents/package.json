@@ -1020,6 +1020,12 @@
           "scope": "machine",
           "markdownDescription": "Full auto's hard limits. On: even on Full auto (or an \"Always allow\" rule) FriedLiver asks before a browser action that takes a chat from a page on the internet onto this computer or its network (localhost, private and link-local addresses, judged by what the name resolves to), before every download an agent starts, before a command that runs a file the chat downloaded or wrote in its last 3 turns, before package installs, and before piping a download into a shell. Read from your user settings only: a workspace can't turn it off."
         },
+        "friedliver.companion.share": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "Tell the separate Companion app which chats are working, waiting for you or done, so its character can say so and bring you here. Written to a file in your home folder that only you can read (~/.friedliver/companion); it holds each chat's title and what it waits on, never the conversation. The Companion cannot approve anything."
+        },
         "friedliver.notify.decisions": {
           "type": "boolean",
           "default": true,
