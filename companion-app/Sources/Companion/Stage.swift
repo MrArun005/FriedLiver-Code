@@ -36,11 +36,20 @@ final class StageController: NSObject, WKNavigationDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = true // whatever is under it is clicked as if it were not there
-        web = WKWebView(frame: NSRect(origin: .zero, size: frame.size))
+        let configuration = WKWebViewConfiguration()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false // a move cannot open a window
+        web = WKWebView(frame: NSRect(origin: .zero, size: frame.size), configuration: configuration)
         web.setValue(false, forKey: "drawsBackground")
         panel.contentView = web
         super.init()
         web.navigationDelegate = self
+    }
+
+    /// The stage only ever shows the one page it is handed. A move that tries to navigate away — to a URL,
+    /// a file, anything but that first in-memory load — is stopped, so it cannot leave the sandbox.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let url = navigationAction.request.url
+        decisionHandler(url == nil || url?.absoluteString == "about:blank" ? .allow : .cancel)
     }
 
     /// Reads the moves again: at the start, and when the characters folder changes.

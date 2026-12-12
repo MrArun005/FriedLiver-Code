@@ -1,6 +1,8 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Companion</title>
+<!-- No network, no files but data: pictures, no eval: a move from disk can draw and nothing more. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:">
 <style>
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; -webkit-user-select: none; cursor: default; }
   #win { position: absolute; inset: 0; }
@@ -96,9 +98,11 @@ async function arrive() {
 
 // ---- loading characters + moves from the app ----
 function runMoves(code) {
-  // The choreography defines window.MOVES / playMove. Run once; re-running is harmless (it reassigns).
+  // The choreography defines window.MOVES / playMove. Injected as an inline script (no eval), so the CSP
+  // can forbid eval; re-running is harmless (it reassigns). It still has no network and no app access.
   if (!code) return;
-  try { new Function(code)(); } catch (e) { console.error('moves failed to load', e); }
+  try { const s = document.createElement('script'); s.textContent = code; document.body.appendChild(s); s.remove(); }
+  catch (e) { console.error('moves failed to load', e); }
 }
 
 async function boot() {

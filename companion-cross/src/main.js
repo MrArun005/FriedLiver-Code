@@ -41,7 +41,7 @@ function watchClipboard() {
       // A password manager marks its copy concealed (nspasteboard.org); never keep that. macOS only — a
       // best-effort check, since other platforms do not surface the mark.
       const concealed = process.platform === 'darwin' && (clipboard.read('org.nspasteboard.ConcealedType') || clipboard.read('org.nspasteboard.TransientType'));
-      if (!concealed && Buffer.byteLength(text, 'utf8') <= CLIP_TEXT_BYTES) {
+      if (!concealed && !passwordValues.has(text) && Buffer.byteLength(text, 'utf8') <= CLIP_TEXT_BYTES) {
         clip.texts = [text, ...clip.texts.filter((t) => t !== text)].slice(0, CLIP_TEXT_MAX);
       }
     }
@@ -61,6 +61,9 @@ function watchClipboard() {
   }, 500);
 }
 function copyBackText(t) { lastText = t; clipboard.writeText(t); }
+// A password goes to the system clipboard to be pasted, but is never kept in the app's own history.
+const passwordValues = new Set();
+function copyPassword(text) { if (!text) return false; lastText = text; passwordValues.add(text); clipboard.writeText(text); return true; }
 function copyBackImage(dataURL) {
   const img = nativeImage.createFromDataURL(dataURL);
   lastImageHash = `${img.toPNG().length}`;
@@ -72,6 +75,12 @@ let characterWin = null;
 let passwordsWin = null;
 let tray = null;
 
+// A window shows only its own local page: no navigating away, no opening new windows.
+function harden(win) {
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+}
+
 function createCharacterWindow() {
   const display = screen.getPrimaryDisplay();
   characterWin = new BrowserWindow({
@@ -79,8 +88,9 @@ function createCharacterWindow() {
     transparent: true, frame: false, hasShadow: false, resizable: false, movable: false,
     skipTaskbar: true, focusable: false, fullscreenable: false, show: false,
     // ponytail: one window is both the resting pet and the full-screen stage a move flies across
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+    webPreferences: { preload: path.join(__dirname, 'preload-character.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  harden(characterWin);
   characterWin.setAlwaysOnTop(true, 'screen-saver');
   characterWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   characterWin.setIgnoreMouseEvents(true, { forward: true }); // clicks pass through; the renderer asks for the character's patch back
@@ -140,7 +150,7 @@ function buildMenu() {
   const vaultItems = [];
   if (!vault.available()) vaultItems.push({ label: 'No secure store on this computer', enabled: false });
   else {
-    for (const e of vault.list()) vaultItems.push({ label: `${e.site} — ${e.username}`, click: () => { clipboard.writeText(vault.password(e.id)); notify(`Password for ${e.username} copied`); } });
+    for (const e of vault.list()) vaultItems.push({ label: `${e.site} — ${e.username}`, click: () => { if (copyPassword(vault.password(e.id))) notify(`Password for ${e.username} copied`); } });
     if (!vault.list().length) vaultItems.push({ label: 'No passwords saved yet', enabled: false });
     vaultItems.push({ type: 'separator' }, { label: 'Add / Manage Passwords…', click: openPasswords });
   }
@@ -207,8 +217,9 @@ function openPasswords() {
   if (passwordsWin) { passwordsWin.focus(); return; }
   passwordsWin = new BrowserWindow({
     width: 440, height: 560, resizable: false, title: 'Companion Passwords', show: false,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+    webPreferences: { preload: path.join(__dirname, 'preload-passwords.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  harden(passwordsWin);
   passwordsWin.loadFile(path.join(__dirname, 'passwords.html'));
   passwordsWin.once('ready-to-show', () => passwordsWin.show());
   passwordsWin.on('closed', () => { passwordsWin = null; });
@@ -220,11 +231,13 @@ ipcMain.on('interactive', (_e, on) => { if (characterWin) characterWin.setIgnore
 ipcMain.on('context-menu', () => tray?.popUpContextMenu(buildMenu()));
 ipcMain.on('bring-out-state', (_e, placed) => { settings.placed = placed; });
 
-ipcMain.handle('vault:list', () => vault.list());
-ipcMain.handle('vault:available', () => vault.available());
-ipcMain.handle('vault:add', (_e, entry) => { vault.add(entry); refreshTray(); return vault.list(); });
-ipcMain.handle('vault:remove', (_e, id) => { vault.remove(id); refreshTray(); return vault.list(); });
-ipcMain.handle('vault:copy', (_e, id) => { const p = vault.password(id); if (p) { clipboard.writeText(p); notify('Password copied'); } return !!p; });
+// The vault answers only the passwords window — not the character window, and not a page that is not ours.
+const fromPasswords = (e) => passwordsWin && e.sender === passwordsWin.webContents;
+ipcMain.handle('vault:available', (e) => (fromPasswords(e) ? vault.available() : false));
+ipcMain.handle('vault:list', (e) => (fromPasswords(e) ? vault.list() : []));
+ipcMain.handle('vault:add', (e, entry) => { if (!fromPasswords(e)) throw new Error('not allowed'); vault.add(entry); refreshTray(); return vault.list(); });
+ipcMain.handle('vault:remove', (e, id) => { if (!fromPasswords(e)) throw new Error('not allowed'); vault.remove(id); refreshTray(); return vault.list(); });
+ipcMain.handle('vault:copy', (e, id) => { if (!fromPasswords(e)) return false; const ok = copyPassword(vault.password(id)); if (ok) notify('Password copied'); return ok; });
 
 // ---------- app lifecycle ----------
 const single = app.requestSingleInstanceLock();
@@ -240,6 +253,7 @@ if (!single) {
     tray.setToolTip('Companion');
     tray.setContextMenu(buildMenu());
     tray.on('click', () => tray.popUpContextMenu());
+    require('electron').session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
     createCharacterWindow();
     registerShortcut(settings.shortcut);
     watchClipboard();

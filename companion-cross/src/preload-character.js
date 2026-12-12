@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-// The only bridge between a renderer and the app: a named, fixed set of calls. No Node in the pages.
+// The character window's only bridge: drawing and the pointer. It never sees the password vault — the moves
+// it runs come from a folder on disk and are not fully trusted, so they are given nothing to reach.
 contextBridge.exposeInMainWorld('companion', {
   stage: () => ipcRenderer.invoke('stage'),
   setInteractive: (on) => ipcRenderer.send('interactive', on),
@@ -11,12 +12,4 @@ contextBridge.exposeInMainWorld('companion', {
   onSummon: (fn) => ipcRenderer.on('summon', () => fn()),
   onFit: (fn) => ipcRenderer.on('fit', (_e, b) => fn(b)),
   onTheme: (fn) => ipcRenderer.on('theme', (_e, dark) => fn(dark)),
-
-  vault: {
-    available: () => ipcRenderer.invoke('vault:available'),
-    list: () => ipcRenderer.invoke('vault:list'),
-    add: (entry) => ipcRenderer.invoke('vault:add', entry),
-    remove: (id) => ipcRenderer.invoke('vault:remove', id),
-    copy: (id) => ipcRenderer.invoke('vault:copy', id),
-  },
 });

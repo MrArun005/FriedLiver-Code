@@ -58,5 +58,5 @@ each as an artifact. Builds there are unsigned, so the first open needs the OS's
 - `src/passwords.html` — the vault's window.
 - `src/characters.js` — finding characters and moves on disk (no Electron; tested).
 - `src/vault.js` — the encrypted password store (no Electron; tested).
-- `src/preload.js` — the only bridge between a window and the app.
+- `src/preload-character.js`, `src/preload-passwords.js` — the only bridges between a window and the app; the character window's has no password access.
 - `test/run.js` — the logic checks.
