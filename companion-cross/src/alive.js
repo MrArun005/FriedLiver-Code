@@ -122,4 +122,94 @@ function inAny(point, rects) {
   return rects.some((r) => point.x >= r.x && point.x <= r.x + r.width && point.y >= r.y && point.y <= r.y + r.height);
 }
 
-module.exports = { Shelf, SHELF_MAX, label, TIMER_PRESETS, remaining, minutesLabel, greeting, batteryLine, mprisPlayers, mprisTrack, trackLine, cropRect, inAny };
+// ---------- powers: which flourish a character has, by its name ----------
+const POWER_NAMES = [
+  ['lightning', /thor|thunder|storm|zeus|shazam|flash/],
+  ['web', /spider|spidey|venom|web|miles|gwen/],
+  ['smash', /hulk|smash|thing|groot|kong|juggernaut/],
+  ['beam', /iron|bolt|robot|vision|ultron|war.?machine|cyclops|laser|super/],
+  ['shield', /captain|cap\b|shield|skip|panther|wonder/],
+];
+/** The power of a character, from its file name without the ending ("iron-man_2" → beam). */
+function powerFor(id) {
+  const name = String(id || '').toLowerCase();
+  for (const [power, pattern] of POWER_NAMES) if (pattern.test(name)) return power;
+  return 'sparkle';
+}
+
+// ---------- being thrown: one step of falling, bouncing off the floor and the walls ----------
+const GRAVITY = 2600;   // px/s²
+const BOUNCE = 0.38;    // how much speed a bounce keeps
+/**
+ * Moves a thrown character on by `dt` seconds. `x` is its left edge, `y` its height above the floor; `max` is
+ * the furthest right its left edge may go and `top` the highest its feet may rise. `resting` is true once it
+ * lies still on the floor.
+ */
+function fall(s, dt, max, top = Infinity) {
+  let { x, y, vx, vy } = s;
+  vy -= GRAVITY * dt;
+  x += vx * dt;
+  y += vy * dt;
+  if (x < 0) { x = 0; vx = -vx * BOUNCE; }
+  if (x > max) { x = max; vx = -vx * BOUNCE; }
+  if (y > top) { y = top; vy = -Math.abs(vy) * BOUNCE; } // it comes off the ceiling too
+  if (y <= 0) {
+    y = 0;
+    vy = -vy * BOUNCE;
+    vx *= 0.7; // the floor takes some of the slide
+    if (vy < 140) vy = 0;
+  }
+  const resting = y === 0 && vy === 0 && Math.abs(vx) < 25;
+  return { x, y, vx: resting ? 0 : vx, vy, resting };
+}
+
+/** Where a stroll goes next: somewhere else along the floor, not a shuffle on the spot. `rand` is Math.random. */
+function strollTarget(x, max, rand) {
+  if (max <= 0) return 0;
+  for (let i = 0; i < 6; i++) {
+    const to = Math.round(rand() * max);
+    if (Math.abs(to - x) >= Math.min(120, max / 3)) return to;
+  }
+  return x > max / 2 ? 0 : max;
+}
+
+// ---------- the editor's agents: what its feed files say, and what is news ----------
+const FEED_STATUS = new Set(['working', 'needs-you', 'done', 'error']);
+// eslint-disable-next-line no-control-regex
+const flat = (text, max) => label(String(text || '').replace(/[\u0000-\u001f\u007f]+/g, ' '), max);
+
+/** The chats of every live editor window. `texts` are the feed files' contents; `alive` says whether a process still runs. */
+function readFeeds(texts, alive) {
+  const chats = [];
+  for (const text of texts) {
+    let feed;
+    try { feed = JSON.parse(text); } catch { continue; }
+    if (!feed || feed.version !== 1 || !Number.isInteger(feed.pid) || !Array.isArray(feed.chats) || !alive(feed.pid)) continue;
+    for (const c of feed.chats.slice(0, 30)) {
+      if (!c || typeof c.id !== 'string' || !FEED_STATUS.has(c.status)) continue;
+      chats.push({ id: `${feed.pid}:${c.id}`, title: flat(c.title, 60) || 'A chat', agent: flat(c.agent, 30) || 'An agent', status: c.status, ask: c.ask ? flat(c.ask, 90) : '' });
+    }
+  }
+  return chats;
+}
+
+/** What to say when the chats changed: a chat that now waits for you, has finished, or hit a problem. */
+function feedNews(before, after) {
+  const was = new Map(before.map((c) => [c.id, c]));
+  const news = [];
+  for (const c of after) {
+    const old = was.get(c.id);
+    if (old && old.status === c.status && old.ask === c.ask) continue;
+    if (c.status === 'needs-you') news.push({ kind: 'needs-you', text: `${c.agent} needs you: ${c.ask || c.title}` });
+    else if (c.status === 'done' && old && old.status !== 'done') news.push({ kind: 'done', text: `${c.agent} finished: ${c.title}` });
+    else if (c.status === 'error' && old) news.push({ kind: 'error', text: `${c.agent} hit a problem: ${c.title}` });
+  }
+  return news;
+}
+
+/** A mark for a menu line. */
+function statusMark(status) {
+  return { 'needs-you': '● Needs you', working: '◌ Working', done: '✓ Done', error: '! Problem' }[status] || status;
+}
+
+module.exports = { Shelf, SHELF_MAX, label, TIMER_PRESETS, remaining, minutesLabel, greeting, batteryLine, mprisPlayers, mprisTrack, trackLine, cropRect, inAny, powerFor, fall, GRAVITY, BOUNCE, strollTarget, readFeeds, feedNews, statusMark };

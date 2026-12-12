@@ -80,4 +80,43 @@ assert.strictEqual(a.cropRect(null, 1, { width: 100, height: 100 }), null);
 assert.strictEqual(a.inAny({ x: 5, y: 5 }, [{ x: 0, y: 0, width: 10, height: 10 }]), true);
 assert.strictEqual(a.inAny({ x: 15, y: 5 }, [{ x: 0, y: 0, width: 10, height: 10 }]), false);
 
+// ---- powers, a throw, a stroll, the editor's agents ----
+assert.strictEqual(a.powerFor('thor'), 'lightning');
+assert.strictEqual(a.powerFor('thunder'), 'lightning');
+assert.strictEqual(a.powerFor('Spider-Man_2'), 'web');
+assert.strictEqual(a.powerFor('hulk'), 'smash');
+assert.strictEqual(a.powerFor('iron-man'), 'beam');
+assert.strictEqual(a.powerFor('captain-america'), 'shield');
+assert.strictEqual(a.powerFor('escape'), 'sparkle', '"cap" inside a word is not the Captain');
+assert.strictEqual(a.powerFor('panda'), 'sparkle');
+
+let thrown = { x: 100, y: 300, vx: 900, vy: 400 };
+let top = 0, steps = 0;
+while (!thrown.resting && steps < 2000) { thrown = a.fall(thrown, 1 / 60, 500); top = Math.max(top, thrown.y); steps++; assert.ok(thrown.x >= 0 && thrown.x <= 500 && thrown.y >= 0, 'it never leaves the screen'); }
+assert.ok(thrown.resting && thrown.y === 0 && thrown.vx === 0, 'it comes to rest on the floor');
+assert.ok(top > 300, 'thrown upward, it rises first');
+assert.ok(steps > 30 && steps < 600, `and that takes a moment, not forever (${steps} steps)`);
+assert.deepStrictEqual(a.fall({ x: 10, y: 0, vx: 0, vy: 0 }, 1 / 60, 500), { x: 10, y: 0, vx: 0, vy: 0, resting: true });
+const up = a.fall({ x: 10, y: 395, vx: 0, vy: 2000 }, 1 / 60, 500, 400);
+assert.ok(up.y === 400 && up.vy < 0, 'it comes off the ceiling');
+
+assert.strictEqual(a.strollTarget(0, 1000, () => 0.5), 500);
+assert.strictEqual(a.strollTarget(500, 1000, () => 0.5), 1000, 'never a shuffle on the spot: the far side');
+assert.strictEqual(a.strollTarget(900, 1000, () => 0.9), 0);
+assert.strictEqual(a.strollTarget(5, 0, Math.random), 0);
+
+const feedText = (pid, chats) => JSON.stringify({ version: 1, pid, updatedAt: 1, chats });
+const live = (pid) => pid === 7;
+const chatsA = a.readFeeds([feedText(7, [{ id: 'a', title: 'Fix login', agent: 'Claude', status: 'working' }]), feedText(8, [{ id: 'z', title: 'Gone', agent: 'Codex', status: 'working' }]), 'not json', '{"version":2}'], live);
+assert.deepStrictEqual(chatsA, [{ id: '7:a', title: 'Fix login', agent: 'Claude', status: 'working', ask: '' }], 'only a live editor window, only a feed it understands');
+assert.deepStrictEqual(a.readFeeds([feedText(7, [{ id: 'a', status: 'approved' }, { id: 5, status: 'done' }, null])], live), [], 'a chat it cannot make sense of is left out');
+const chatsB = a.readFeeds([feedText(7, [{ id: 'a', title: 'Fix login', agent: 'Claude', status: 'needs-you', ask: 'Run npm test\n\u0007' }])], live);
+assert.deepStrictEqual(a.feedNews(chatsA, chatsB), [{ kind: 'needs-you', text: 'Claude needs you: Run npm test' }]);
+assert.deepStrictEqual(a.feedNews(chatsB, chatsB), [], 'said once');
+const chatsC = a.readFeeds([feedText(7, [{ id: 'a', title: 'Fix login', agent: 'Claude', status: 'done' }])], live);
+assert.deepStrictEqual(a.feedNews(chatsB, chatsC), [{ kind: 'done', text: 'Claude finished: Fix login' }]);
+assert.deepStrictEqual(a.feedNews([], chatsC), [], 'a chat already done when the Companion starts is not news');
+assert.deepStrictEqual(a.feedNews([], chatsB).length, 1, 'one already waiting is');
+assert.strictEqual(a.statusMark('needs-you'), '● Needs you');
+
 console.log('companion-cross logic: all checks pass');

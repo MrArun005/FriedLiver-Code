@@ -22,7 +22,18 @@
   #pet.hop img { animation: hop .5s cubic-bezier(.3, 0, .3, 1); }
   @keyframes hop { 30% { transform: translateY(-18px) scale(.97, 1.04); } 60% { transform: translateY(0) scale(1.04, .96); } }
   #pet.over img { animation: none; transform: translateY(-8px) scale(1.06); transition: transform .12s ease-out; filter: drop-shadow(0 0 10px rgba(255, 255, 255, .8)); }
-  @media (prefers-reduced-motion: reduce) { #pet img, #pet.hop img { animation: none; } }
+  /* Walking it bobs, dancing it sways, asleep it sinks a little and breathes slowly, in the air it has no pose. */
+  #pet.walk img { animation: walk .34s ease-in-out infinite; }
+  @keyframes walk { 50% { transform: translateY(-5px) rotate(2.5deg); } }
+  #pet.dance img { animation: dance .9s ease-in-out infinite; }
+  @keyframes dance { 25% { transform: rotate(-7deg) translateY(-4px); } 75% { transform: rotate(7deg) translateY(-4px); } }
+  #pet.sleep img { animation: breathe 6.5s ease-in-out infinite; filter: saturate(.55) brightness(.9); transform: scale(1.03, .95); }
+  #pet.air img { animation: none; }
+  #pet.left { transform: scaleX(-1); }
+  #zzz { position: absolute; z-index: 4; pointer-events: none; font: 600 18px system-ui, sans-serif; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, .5); animation: zzz 2.6s ease-in-out infinite; }
+  @keyframes zzz { 0% { opacity: 0; transform: translate(0, 6px) scale(.8); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(16px, -26px) scale(1.15); } }
+  @media (prefers-reduced-motion: reduce) { #pet img, #pet.hop img, #pet.walk img, #pet.dance img, #pet.sleep img { animation: none; } #zzz { animation: none; } }
+  #bubble.link { cursor: pointer; }
 
   .ui { position: absolute; z-index: 4; pointer-events: auto; font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1d1d1f; }
   #bubble { max-width: 260px; padding: 8px 12px; border-radius: 14px; background: #fff; box-shadow: 0 4px 18px rgba(0, 0, 0, .28); cursor: default; overflow-wrap: anywhere; opacity: 0; transform: translateY(6px) scale(.96); transform-origin: 50% 100%; transition: opacity .16s, transform .16s; }
@@ -57,6 +68,7 @@
   <div id="shelf" class="ui" hidden></div>
   <div id="timer" class="ui" hidden></div>
   <div id="bubble" class="ui" hidden></div>
+  <div id="zzz" hidden>z z</div>
 </div>
 
 <script>
@@ -70,10 +82,15 @@ let screenBox = { width: innerWidth, height: innerHeight };
 let chosen = null;      // { id, idle, run, ... }
 let placed = false;     // out whole, or peeking
 let petX = 0;           // left of the pet box
+let petY = 0;           // how high its feet are above where it stands: held up, or in the air
+let spin = 0;           // degrees, while it tumbles
+let flying = false;     // thrown: on its way down
+let powering = false;   // its power is being drawn over the whole window
 let moving = false;     // a move is on the stage; the pet is hidden
 let lastEl = null;
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+let STROLL_AFTER = [9000, 20000]; // ms of nothing before a stroll: between these
 
 function peekX() { return (screenBox.width - SIZE) * 0.82; }
 function layerHeight() { return screenBox.height; }
@@ -85,7 +102,8 @@ function placePet() {
   pet.style.width = SIZE + 'px';
   pet.style.height = SIZE + 'px';
   pet.style.left = petX + 'px';
-  pet.style.bottom = (placed ? 8 : -SIZE * (1 - PEEK)) + 'px';
+  pet.style.bottom = (placed ? 8 + petY : -SIZE * (1 - PEEK)) + 'px';
+  pet.style.rotate = spin ? spin + 'deg' : '';
   layout();
 }
 
@@ -96,7 +114,7 @@ const shelfEl = document.getElementById('shelf');
 let shelfItems = [];
 let timerEndsAt = 0;
 
-function seenTop() { return placed ? SIZE + 8 : SIZE * PEEK; } // how far above the bottom edge its head is
+function seenTop() { return placed ? SIZE + 8 + petY : SIZE * PEEK; } // how far above the bottom edge its head is
 
 function layout() {
   const gone = !chosen || moving;
@@ -126,7 +144,7 @@ function layout() {
 }
 
 // The patches of this see-through window that take the pointer; everywhere else, clicks go to what is under it.
-let hotKey = '';
+let hotKey = '', hotAt = 0;
 function reportHot() {
   const rects = [];
   for (const el of [pet, bubble, timerEl, shelfEl]) {
@@ -134,14 +152,23 @@ function reportHot() {
     const r = el.getBoundingClientRect();
     if (r.width && r.height) rects.push({ x: r.left, y: r.top, width: r.width, height: r.height });
   }
-  const key = JSON.stringify([rects, moving]);
-  if (key !== hotKey) { hotKey = key; window.companion.hot(rects, moving); }
+  // In the air, or with a power on: the whole window is its stage (and takes no clicks).
+  const stage = moving || flying || powering;
+  const key = JSON.stringify([rects, stage]);
+  if (key === hotKey) return;
+  // On a stroll the patches move every frame: told ten times a second is enough, the window's cut has room to spare.
+  const now = performance.now();
+  if (!stage && walking && now - hotAt < 100) return;
+  hotKey = key; hotAt = now;
+  window.companion.hot(rects, stage);
 }
 
 let sayTimer = null;
 function say(line) {
   clearTimeout(sayTimer);
   bubble.textContent = line.text;
+  bubble.dataset.action = line.action || '';
+  bubble.classList.toggle('link', !!line.action);
   bubble.hidden = false;
   layout();
   requestAnimationFrame(() => bubble.classList.add('on'));
@@ -154,7 +181,7 @@ function hush() {
   bubble.classList.remove('on');
   sayTimer = setTimeout(() => { bubble.hidden = true; layout(); }, 180);
 }
-bubble.addEventListener('click', hush);
+bubble.addEventListener('click', () => { if (bubble.dataset.action) window.companion.bubble(bubble.dataset.action); hush(); });
 
 function hop() {
   if (pet.hidden || reduced.matches) return;
@@ -286,9 +313,13 @@ function runMoves(code) {
 async function boot() {
   const data = await window.companion.stage();
   runMoves(data.moves);
+  runMoves(data.powers);
   await setCharacter(data.chosen, true);
+  setMood(data.mood || {});
   drawShelf(data.shelf);
   timerEndsAt = data.timerEndsAt || 0; showTimer();
+  if (Array.isArray(data.strollAfter)) STROLL_AFTER = data.strollAfter;
+  rest();
   greetingLine = data.greeting || '';
   watchBattery();
 }
@@ -321,6 +352,10 @@ window.companion.onDoMove(() => doMove());
 // The global shortcut: come out if peeking, then do the move.
 window.companion.onSummon(async () => { if (!placed) { placed = true; placePet(); } await doMove(); });
 window.companion.onSay((line) => say(line));
+window.companion.onPower(() => usePower());
+window.companion.onMood((m) => setMood(m));
+// An agent waits: it comes out, without making a show of it.
+window.companion.onSummonQuiet(() => { if (!placed && !moving) { placed = true; placePet(); } });
 window.companion.onShelf((items) => drawShelf(items));
 window.companion.onTimer((endsAt) => { timerEndsAt = endsAt; showTimer(); });
 window.companion.onFit((b) => { screenBox = { width: b.width, height: b.height }; petX = Math.min(petX, screenBox.width - SIZE); placePet(); });
@@ -328,27 +363,140 @@ window.companion.onFit((b) => { screenBox = { width: b.width, height: b.height }
 // ---- the pointer: a full-screen click-through window; the app hands back the patches reported above ----
 
 let press = null, dragged = false;
+let trail = []; // where the pointer was in the last instants of a drag: how hard it was thrown
 pet.addEventListener('mousedown', (e) => {
-  if (e.button === 2) return; // right click opens the menu, handled below
-  press = { x: e.screenX, y: e.screenY, petX };
+  if (e.button === 2 || flying || powering) return; // right click opens the menu, handled below
+  stopWalk();
+  press = { x: e.screenX, y: e.screenY, petX, petY };
+  trail = [];
   dragged = false;
   pet.classList.add('dragging');
   window.companion.hold(true); // the press stays ours while the pointer runs ahead of the character
 });
 addEventListener('mousemove', (e) => {
   if (!press) return;
-  const dx = e.screenX - press.x;
-  if (Math.abs(dx) > 4) dragged = true;
-  if (dragged) { petX = Math.max(0, Math.min(screenBox.width - SIZE, press.petX + dx)); placePet(); }
+  const dx = e.screenX - press.x, dy = e.screenY - press.y;
+  if (Math.abs(dx) > 4 || Math.abs(dy) > 4) dragged = true;
+  if (!dragged) return;
+  petX = Math.max(0, Math.min(screenBox.width - SIZE, press.petX + dx));
+  // Out whole, it can be lifted off the floor; peeking, it only slides along the edge.
+  if (placed) petY = Math.max(0, Math.min(screenBox.height - SIZE - 16, press.petY - dy));
+  pet.classList.toggle('air', petY > 0);
+  trail.push({ t: performance.now(), x: e.screenX, y: e.screenY });
+  if (trail.length > 6) trail.shift();
+  placePet();
 });
 addEventListener('mouseup', () => {
   if (!press) return;
   pet.classList.remove('dragging');
   window.companion.hold(false);
-  if (!dragged) { placed = !placed; placePet(); if (placed && !busy) arrive().then(greet); }
+  if (!dragged) { placed = !placed; petY = 0; placePet(); if (placed && !busy) arrive().then(greet); }
+  else if (placed) letGo();
   press = null;
+  rest();
 });
 pet.addEventListener('contextmenu', (e) => { e.preventDefault(); window.companion.contextMenu(); });
+// ---- thrown: let go in the air it falls, tumbling, bounces off the floor and the sides, and lands ----
+function letGo() {
+  const a = trail[0], b = trail[trail.length - 1];
+  const dt = a && b ? (b.t - a.t) / 1000 : 0;
+  // How fast the hand was moving at the end; a slow set-down is no throw.
+  let vx = dt > 0.01 ? (b.x - a.x) / dt : 0, vy = dt > 0.01 ? -(b.y - a.y) / dt : 0;
+  if (performance.now() - (b ? b.t : 0) > 120) { vx = 0; vy = 0; }
+  vx = Math.max(-2600, Math.min(2600, vx)); vy = Math.max(-2600, Math.min(2600, vy));
+  if (petY <= 0 && Math.abs(vx) < 500) { petY = 0; pet.classList.remove('air'); placePet(); return; }
+  if (reduced.matches) { petY = 0; pet.classList.remove('air'); placePet(); return; }
+  flying = true;
+  pet.classList.add('air');
+  hush();
+  const hard = Math.hypot(vx, vy) > 1400;
+  let s = { x: petX, y: petY, vx, vy }, last = performance.now();
+  (function step(now) {
+    const dt = Math.min(0.032, (now - last) / 1000); last = now;
+    s = window.COMPANION_FALL(s, dt, screenBox.width - SIZE, screenBox.height - SIZE - 8);
+    petX = s.x; petY = s.y;
+    spin = s.y > 0 ? spin + s.vx * dt * 0.5 : 0;
+    placePet();
+    if (!s.resting) { requestAnimationFrame(step); return; }
+    flying = false; spin = 0; petY = 0;
+    pet.classList.remove('air');
+    placePet();
+    if (hard) say({ text: ['Whee!', 'Again!', 'Oof.', 'I can fly!'][Math.floor(Math.random() * 4)], hop: true });
+    rest();
+  })(last);
+}
+
+// ---- left alone it strolls; asleep when you are away; dancing while music plays ----
+let mood = { asleep: false, dancing: false, wander: true };
+let walking = false, walkRaf = 0, restTimer = 0;
+const zzz = document.getElementById('zzz');
+function setMood(m) {
+  const woke = mood.asleep && !m.asleep;
+  mood = { asleep: !!m.asleep, dancing: !!m.dancing, wander: m.wander !== false };
+  if (mood.asleep) stopWalk();
+  showMood();
+  if (woke && placed && !moving) hop();
+  rest();
+}
+function showMood() {
+  const still = placed && !moving && !flying && !press && !walking;
+  pet.classList.toggle('sleep', still && mood.asleep);
+  pet.classList.toggle('dance', still && !mood.asleep && mood.dancing);
+  zzz.hidden = !(still && mood.asleep);
+  if (!zzz.hidden) { zzz.style.left = petX + SIZE * 0.72 + 'px'; zzz.style.bottom = SIZE + 2 + 'px'; }
+}
+function idleEnough() { return placed && !moving && !flying && !powering && !press && !busy && !overCount && !mood.asleep && !mood.dancing && mood.wander && !reduced.matches && bubble.hidden; }
+// After a while of nothing, a stroll. Called whenever something ends.
+function rest() {
+  clearTimeout(restTimer);
+  showMood();
+  restTimer = setTimeout(() => { if (idleEnough()) stroll(); else rest(); }, STROLL_AFTER[0] + Math.random() * (STROLL_AFTER[1] - STROLL_AFTER[0]));
+}
+function stopWalk() {
+  if (!walking) return;
+  cancelAnimationFrame(walkRaf);
+  walking = false;
+  pet.classList.remove('walk');
+  if (chosen) setPet(chosen.idle);
+  placePet();
+}
+function stroll() {
+  const max = screenBox.width - SIZE;
+  const to = window.COMPANION_STROLL(petX, max);
+  const dir = to > petX ? 1 : -1;
+  walking = true;
+  pet.classList.add('walk');
+  pet.classList.toggle('left', dir < 0);
+  if (chosen && chosen.run) setPet(chosen.run);
+  showMood();
+  let last = performance.now();
+  (function step(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    petX += dir * 70 * dt;
+    const there = dir > 0 ? petX >= to : petX <= to;
+    if (there) petX = to;
+    placePet();
+    if (there || !idleEnoughToKeepWalking()) { stopWalk(); rest(); return; }
+    walkRaf = requestAnimationFrame(step);
+  })(last);
+}
+function idleEnoughToKeepWalking() { return placed && !moving && !press && !overCount && !mood.asleep && !mood.dancing && mood.wander && bubble.hidden; } // spoken to, it stops to say it
+
+// ---- its power: drawn around it where it stands ----
+async function usePower() {
+  if (!chosen || !placed || moving || flying || powering || !window.companionPower || reduced.matches) return;
+  stopWalk();
+  powering = true;
+  layer.style.height = layerHeight() + 'px';
+  layout();
+  await new Promise((r) => setTimeout(r, 60)); // the window is whole again before anything is drawn outside the character
+  hop();
+  await window.companionPower(chosen.power || 'sparkle', { layer, x: petX, bottom: 8, size: SIZE, toward: petX + SIZE / 2 > screenBox.width / 2 ? -1 : 1 });
+  powering = false;
+  layout();
+  rest();
+}
+
 
 boot();
 </script>

@@ -16,6 +16,11 @@ contextBridge.exposeInMainWorld('companion', {
   shelfCopy: (id) => ipcRenderer.send('shelf:copy', id),
   onShelf: (fn) => ipcRenderer.on('shelf', (_e, items) => fn(items)),
   onSay: (fn) => ipcRenderer.on('say', (_e, line) => fn(line)),
+  // A click on a bubble that leads somewhere (to the editor, for an agent that waits).
+  bubble: (action) => ipcRenderer.send('bubble', action),
+  onPower: (fn) => ipcRenderer.on('power', () => fn()),
+  onMood: (fn) => ipcRenderer.on('mood', (_e, mood) => fn(mood)),
+  onSummonQuiet: (fn) => ipcRenderer.on('summon-quiet', () => fn()),
   onTimer: (fn) => ipcRenderer.on('timer', (_e, endsAt) => fn(endsAt)),
   contextMenu: () => ipcRenderer.send('context-menu'),
   onCharacter: (fn) => ipcRenderer.on('character', (_e, c) => fn(c)),

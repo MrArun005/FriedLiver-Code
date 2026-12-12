@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, clipboard, screen, shell, safeStorage, nativeTheme, globalShortcut, desktopCapturer } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, clipboard, screen, shell, safeStorage, nativeTheme, globalShortcut, desktopCapturer, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -18,7 +18,7 @@ const DEFAULT_SHORTCUT = process.platform === 'darwin' ? 'Command+Shift+Space' :
 let settings = loadSettings();
 function loadSettings() {
   try {
-    return { character: null, charactersFolder: null, openAtLogin: false, reactions: true, shortcut: DEFAULT_SHORTCUT, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) };
+    return { character: null, charactersFolder: null, openAtLogin: false, reactions: true, wander: true, shortcut: DEFAULT_SHORTCUT, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) };
   } catch {
     // A friendly default for a fresh install: this user's characters repo, if it is there.
     const guess = path.join(os.homedir(), 'FriedLiverCharacters');
@@ -121,9 +121,18 @@ function fitToScreen() {
 function stageData() {
   const roots = settings.charactersFolder ? [settings.charactersFolder] : [];
   const all = chars.characters(BUILTIN_DIR, roots);
-  const chosen = all.find((c) => c.file === settings.character) || all.find((c) => c.builtIn) || all[0] || null;
+  const chosen = withPower(all.find((c) => c.file === settings.character) || all.find((c) => c.builtIn) || all[0] || null);
   return { chosen, moves: chars.moves(BUILTIN_DIR, roots).join('\n;\n') };
 }
+// A character's power goes with its name: Thor's lightning, Spider-Man's web, sparks for one without.
+function withPower(c) { return c ? { ...c, power: alive.powerFor(c.id) } : c; }
+let powersCode = '';
+try { powersCode = fs.readFileSync(path.join(__dirname, 'powers.js'), 'utf8'); } catch { /* it rests without them */ }
+// The page cannot load modules: the tested throw and stroll are handed to it as their own source.
+powersCode += `\n;window.COMPANION_FALL = (() => { const GRAVITY = ${alive.GRAVITY}, BOUNCE = ${alive.BOUNCE}; return ${alive.fall.toString()}; })();`
+  + `\nwindow.COMPANION_STROLL = (x, max) => (${alive.strollTarget.toString()})(x, max, Math.random);`;
+const STROLL_AFTER = process.env.COMPANION_STROLL_MS ? process.env.COMPANION_STROLL_MS.split(',').map(Number) : null;
+function usePower() { characterWin?.webContents.send('power'); }
 
 function chooseCharacter(file) {
   settings.character = file;
@@ -183,7 +192,9 @@ function buildMenu() {
 
   return Menu.buildFromTemplate([
     { label: 'Do Its Move', click: () => characterWin?.webContents.send('do-move') },
+    { label: 'Use Its Power', click: usePower },
     { type: 'separator' },
+    { label: agentsLabel(), submenu: agentItems() },
     { label: shelf.items.length ? `Shelf (${shelf.items.length})` : 'Shelf', submenu: shelfItems },
     { label: 'Capture', submenu: [
       { label: 'Capture a Region', click: () => capture('picture') },
@@ -200,6 +211,7 @@ function buildMenu() {
     { label: 'Choose Characters Folder…', click: chooseFolder },
     { label: 'Open at Login', type: 'checkbox', checked: settings.openAtLogin, click: toggleLogin },
     { label: 'Reactions', type: 'checkbox', checked: settings.reactions !== false, click: (item) => { settings.reactions = item.checked; saveSettings(); } },
+    { label: 'Wander About', type: 'checkbox', checked: settings.wander !== false, click: (item) => { settings.wander = item.checked; saveSettings(); sendMood(); } },
     { type: 'separator' },
     { label: 'Quit Companion', click: () => app.quit() },
   ]);
@@ -294,7 +306,7 @@ function watchPointer() {
 }
 
 // ---------- what it says, and when it reacts ----------
-function say(text, opts = {}) { characterWin?.webContents.send('say', { text, sticky: !!opts.sticky, hop: !!opts.hop }); }
+function say(text, opts = {}) { characterWin?.webContents.send('say', { text, sticky: !!opts.sticky, hop: !!opts.hop, action: opts.action || '' }); }
 let lastReact = 0;
 function react(kind) {
   if (settings.reactions === false || Date.now() - lastReact < 4000) return; // a run of copies gets one nod, not ten
@@ -342,6 +354,7 @@ function startTimer(minutes) {
     timer = null;
     characterWin?.webContents.send('timer', 0);
     characterWin?.webContents.send('summon');
+    setTimeout(usePower, 900); // once it is out and standing
     say(`Time's up — ${alive.minutesLabel(minutes)}`, { sticky: true });
     refreshTray();
   }, minutes * 60_000) };
@@ -375,6 +388,7 @@ async function readPlaying() {
   const line = found && found.track.playing ? alive.trackLine(found.track) : '';
   if (line && line !== playing.line && settings.reactions !== false) say(`♪ ${alive.label(line, 60)}`);
   playing.line = line;
+  sendMood();
 }
 function watchPlaying() {
   if (process.platform !== 'linux') return;
@@ -386,6 +400,62 @@ async function media(method) {
   await gdbus(['--dest', playing.player, '--object-path', '/org/mpris/MediaPlayer2', '--method', `org.mpris.MediaPlayer2.Player.${method}`]);
   setTimeout(readPlaying, 400);
 }
+
+// ---------- its mood: asleep when you are away, dancing while music plays, strolling otherwise ----------
+const IDLE_SECONDS = Number(process.env.COMPANION_IDLE_SECONDS) || 180;
+let asleep = false;
+function mood() { return { asleep, dancing: !!(playing.track && playing.track.playing), wander: settings.wander !== false }; }
+function sendMood() { characterWin?.webContents.send('mood', mood()); }
+function watchIdle() {
+  setInterval(() => {
+    const now = powerMonitor.getSystemIdleTime() >= IDLE_SECONDS;
+    if (now !== asleep) { asleep = now; sendMood(); }
+  }, 2000);
+}
+
+// ---------- the editor's agents: FriedLiver says which chats work, wait for you or are done ----------
+// Read from the feed files the editor writes (one to each of its windows). The Companion is told; it approves
+// nothing — it speaks up, and a click brings the editor forward, where the answer is given.
+const FEED_DIR = path.join(os.homedir(), '.friedliver', 'companion');
+let agents = [];
+let agentsSeen = false;
+function runs(pid) { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } }
+function readAgents() {
+  let texts = [];
+  try {
+    texts = fs.readdirSync(FEED_DIR).filter((f) => /^feed-\d+\.json$/.test(f)).slice(0, 20).map((f) => {
+      try { const p = path.join(FEED_DIR, f); return fs.statSync(p).size <= 200_000 ? fs.readFileSync(p, 'utf8') : ''; } catch { return ''; }
+    });
+  } catch { /* the editor has not written one: no agents to speak of */ }
+  const now = alive.readFeeds(texts, runs);
+  const news = alive.feedNews(agentsSeen ? agents : now.filter((c) => c.status !== 'needs-you'), now);
+  agents = now;
+  agentsSeen = true;
+  for (const item of news) {
+    if (item.kind === 'needs-you') {
+      characterWin?.webContents.send('summon-quiet');
+      say(`${item.text} — click to go there`, { sticky: true, hop: true, action: 'editor' });
+    } else if (settings.reactions !== false || item.kind === 'error') {
+      say(item.text, { hop: item.kind === 'done', action: 'editor' });
+    }
+  }
+  if (news.length) refreshTray();
+}
+function watchAgents() { readAgents(); setInterval(readAgents, 1500); }
+function agentsLabel() {
+  const waiting = agents.filter((c) => c.status === 'needs-you').length;
+  return waiting ? `Agents (${waiting} waiting)` : 'Agents';
+}
+function agentItems() {
+  if (!agents.length) return [{ label: 'No chats running in FriedLiver', enabled: false }, { label: 'Open FriedLiver', click: openEditor }];
+  const order = { 'needs-you': 0, error: 1, working: 2, done: 3 };
+  const items = [...agents].sort((a, b) => order[a.status] - order[b.status]).slice(0, 15).map((c) => ({
+    label: `${alive.statusMark(c.status)}  ·  ${c.agent}: ${alive.label(c.ask || c.title, 44)}`, click: openEditor,
+  }));
+  return [...items, { type: 'separator' }, { label: 'Open FriedLiver', click: openEditor }];
+}
+// The editor registers this address for itself; opening it brings its window forward.
+function openEditor() { shell.openExternal('friedliver://open').catch(() => say('I could not find FriedLiver to open')); }
 
 // ---------- capture: a region of the screen as a picture, or the text in it ----------
 let captureWin = null;
@@ -447,7 +517,8 @@ async function finishCapture(rect) {
 }
 
 // ---------- IPC from the renderers ----------
-ipcMain.handle('stage', () => ({ ...stageData(), shelf: shelfView, timerEndsAt: timer ? timer.endsAt : 0, greeting: settings.reactions !== false ? alive.greeting(new Date().getHours()) : '' }));
+ipcMain.on('bubble', (e, action) => { if (fromCharacter(e) && action === 'editor') openEditor(); });
+ipcMain.handle('stage', () => ({ ...stageData(), powers: powersCode, strollAfter: STROLL_AFTER, mood: mood(), shelf: shelfView, timerEndsAt: timer ? timer.endsAt : 0, greeting: settings.reactions !== false ? alive.greeting(new Date().getHours()) : '' }));
 // Only the character window speaks on these channels.
 const fromCharacter = (e) => characterWin && e.sender === characterWin.webContents;
 ipcMain.on('hot', (e, rects, stage) => {
@@ -471,6 +542,7 @@ ipcMain.on('shelf:drop', async (e, dropped) => {
   const added = shelf.addFiles(files) + (!files.length && shelf.addText(dropped.text) ? 1 : 0);
   await shelfChanged();
   if (added) say(shelf.items.length === 1 ? 'Holding it' : `Holding ${shelf.items.length} things`, { hop: true });
+  if (added && settings.reactions !== false) usePower();
 });
 ipcMain.on('shelf:remove', (e, id) => { if (fromCharacter(e)) { shelf.remove(id); shelfChanged(); } });
 ipcMain.on('shelf:clear', (e) => { if (fromCharacter(e)) { shelf.clear(); shelfChanged(); } });
@@ -515,6 +587,8 @@ if (!single) {
     watchClipboard();
     watchPointer();
     watchPlaying();
+    watchAgents();
+    watchIdle();
     shelfChanged();
     setInterval(refreshTray, 2000); // the clipboard menu shows what has been copied since
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));
