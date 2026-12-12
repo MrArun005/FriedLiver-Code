@@ -1,8 +1,9 @@
 # Companion (cross-platform)
 
-The Companion as one app for **macOS, Windows and Linux**: an Electron tray app that loads the very same
-`moves.js` as the Mac-native `companion-app/`, so the characters arrive and leave the same way on every
-platform. Built because the native app is Swift/AppKit and only runs on a Mac.
+The Companion for **Windows and Linux**: an Electron tray app that loads the very same `moves.js` as the
+Mac-native `companion-app/`, so the characters arrive and leave the same way. The Mac keeps its own native
+app (`companion-app/`, Swift/AppKit) — this is how the characters reach the other two platforms. It also runs
+on a Mac for development (`npm start`).
 
 A little character peeks from the bottom of your screen. Click it and it comes out whole; click again and it
 tucks back. Drag it anywhere. Right-click it (or use the tray icon) for the menu.
@@ -48,8 +49,8 @@ npm start                 # run it
 npm run dist:mac          # dmg + zip   (also dist:win, dist:linux)
 ```
 
-CI (`.github/workflows/companion-cross.yml`) builds all three on each push that touches this folder and keeps
-each as an artifact. Builds there are unsigned, so the first open needs the OS's "open anyway".
+CI (`.github/workflows/companion-cross.yml`) builds Windows and Linux on each push that touches this folder
+and keeps each as an artifact. Builds there are unsigned, so the first open needs the OS's "open anyway".
 
 ## Layout
 

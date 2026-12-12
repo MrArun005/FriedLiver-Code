@@ -1,7 +1,8 @@
 name: Companion (cross-platform)
 
 # The cross-platform Companion (companion-cross/): an Electron tray app that loads the same moves as the
-# Mac one and builds for macOS, Windows and Linux. Built on each push that touches it, and on demand.
+# Mac-native companion-app and brings the character to Windows and Linux. The Mac has its own native app,
+# so this builds Windows and Linux only. Built on each push that touches it, and on demand.
 on:
   push:
     paths: ['companion-cross/**', '.github/workflows/companion-cross.yml']
@@ -22,7 +23,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, name: mac }
           - { os: windows-latest, name: win }
           - { os: ubuntu-latest, name: linux }
     runs-on: ${{ matrix.os }}
@@ -54,7 +54,6 @@ jobs:
         with:
           name: companion-${{ matrix.name }}
           path: |
-            companion-cross/dist/*.dmg
             companion-cross/dist/*.zip
             companion-cross/dist/*.exe
             companion-cross/dist/*.AppImage
