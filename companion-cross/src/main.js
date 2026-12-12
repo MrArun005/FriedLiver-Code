@@ -34,9 +34,12 @@ const vault = new Vault(path.join(USER_DATA, 'vault.json'), safeStorage);
 // ---------- the clipboard you copied, in memory only ----------
 const clip = { texts: [], images: [] }; // images: { dataURL, size } newest first
 const CLIP_TEXT_MAX = 50, CLIP_IMG_MAX = 10, CLIP_TEXT_BYTES = 100_000;
-let lastText = clipboard.readText();
+let lastText = '';
 let lastImageHash = '';
 function watchClipboard() {
+  // Read for the first time here, once the app is ready: asked any earlier, the clipboard stays empty for good on Linux.
+  lastText = clipboard.readText();
+  { const now = clipboard.readImage(); if (!now.isEmpty()) lastImageHash = `${now.toPNG().length}`; } // what was copied before it started is not news
   setInterval(() => {
     const text = clipboard.readText();
     if (text && text !== lastText) {
