@@ -830,6 +830,12 @@ ipcMain.on('menu:size', (e, height) => {
   const win = characterWin.getBounds();
   const area = screen.getDisplayMatching(win).workArea;
   const pet = petBox ? { x: win.x + petBox.x, y: win.y + petBox.y, width: petBox.width, height: petBox.height } : { x: area.x + area.width - 140, y: area.y + area.height - 140, width: 120, height: 140 };
+  // Beside the notifications too, when it is holding some up: never over them.
+  if (cardsWin && cardsWin.isVisible()) {
+    const held = cardsWin.getBounds();
+    const left = Math.min(pet.x, held.x + 8), right = Math.max(pet.x + pet.width, held.x + held.width - 8);
+    pet.x = left; pet.width = right - left;
+  }
   menuWin.setBounds(menuModel.place(pet, area, MENU_WIDTH, Math.ceil(height)));
   if (!menuWin.isVisible()) { menuShownAt = Date.now(); menuWin.show(); menuWin.focus(); menuWin.webContents.focus(); }
 });
