@@ -9,6 +9,7 @@ const ocr = require('./ocr');
 const reach = require('./reach');
 const reachOS = require('./reach-os');
 const claudeHooks = require('./claude-hooks');
+const menuModel = require('./menu-model');
 const { execFile } = require('child_process');
 
 const BUILTIN_DIR = path.join(__dirname, 'characters');
@@ -145,7 +146,7 @@ function chooseCharacter(file) {
 }
 
 // ---------- the tray menu: everything it does, reliable on all three platforms ----------
-function buildMenu() {
+function menuTemplate() {
   const roots = settings.charactersFolder ? [settings.charactersFolder] : [];
   const all = chars.characters(BUILTIN_DIR, roots);
   const current = settings.character || (all.find((c) => c.builtIn) || {}).file;
@@ -193,37 +194,48 @@ function buildMenu() {
       { label: 'Next', click: () => media('Next') }, { label: 'Previous', click: () => media('Previous') });
   } else playingItems.push({ label: process.platform === 'linux' ? 'Nothing is playing' : 'Shown on Linux for now', enabled: false });
 
-  return Menu.buildFromTemplate([
-    { label: 'Do Its Move', click: () => characterWin?.webContents.send('do-move') },
-    { label: 'Use Its Power', click: usePower },
-    { type: 'separator' },
-    { label: 'Prompt an App', submenu: [
+  // In the order of a busy day: what talks to your agents first, then what it keeps for you, then itself.
+  const sets = characterItems.length > 1 ? characterItems.flatMap((set) => [{ type: 'separator' }, { label: set.label, enabled: false }, ...set.submenu])
+    : characterItems.length ? [{ type: 'separator' }, ...characterItems[0].submenu] : [{ type: 'separator' }, { label: 'No characters found', enabled: false }];
+  return [
+    { ...claudeCodeItem(), glyph: 'bell' },
+    { label: 'Prompt an App', glyph: 'send', submenu: [
       ...connections.all.map((c) => ({ label: `${c.name}…`, click: () => openPrompt({ mode: 'prompt', key: c.key }) })),
       ...(connections.all.length ? [{ type: 'separator' }] : [{ label: 'Connect an app, then type prompts into it from here', enabled: false }]),
       { label: 'Connect an Open App…', click: () => openPrompt({ mode: 'connect' }) },
     ] },
-    { label: agentsLabel(), submenu: agentItems() },
-    { label: shelf.items.length ? `Shelf (${shelf.items.length})` : 'Shelf', submenu: shelfItems },
-    { label: 'Capture', submenu: [
+    { label: agentsLabel(), glyph: 'people', submenu: agentItems() },
+    { type: 'separator' },
+    { label: 'Clipboard', glyph: 'clipboard', submenu: clipItems },
+    { label: shelf.items.length ? `Shelf (${shelf.items.length})` : 'Shelf', glyph: 'tray', submenu: shelfItems },
+    { label: 'Capture', glyph: 'camera', submenu: [
       { label: 'Capture a Region', click: () => capture('picture') },
       { label: 'Copy Text from the Screen', click: () => capture('text') },
     ] },
-    { label: timer ? `Timer  ${alive.remaining(timer.endsAt - Date.now())}` : 'Timer', submenu: timerItems },
-    { label: 'Now Playing', submenu: playingItems },
+    { label: 'Passwords', glyph: 'key', submenu: vaultItems },
     { type: 'separator' },
-    { label: 'Character', submenu: characterItems.length ? characterItems : [{ label: 'No characters found', enabled: false }] },
-    { label: 'Clipboard', submenu: clipItems },
-    { label: 'Passwords', submenu: vaultItems },
+    { label: timer ? `Timer  ${alive.remaining(timer.endsAt - Date.now())}` : 'Timer', glyph: 'timer', submenu: timerItems },
+    { label: 'Now Playing', glyph: 'music', submenu: playingItems },
     { type: 'separator' },
-    { label: `Summon: ${prettyAccel(settings.shortcut)}`, enabled: false },
-    { label: 'Choose Characters Folder…', click: chooseFolder },
-    { label: 'Open at Login', type: 'checkbox', checked: settings.openAtLogin, click: toggleLogin },
-    { label: 'Reactions', type: 'checkbox', checked: settings.reactions !== false, click: (item) => { settings.reactions = item.checked; saveSettings(); } },
-    { label: 'Wander About', type: 'checkbox', checked: settings.wander !== false, click: (item) => { settings.wander = item.checked; saveSettings(); sendMood(); } },
+    { label: 'Character', glyph: 'face', submenu: [
+      { label: 'Do Its Move', click: () => characterWin?.webContents.send('do-move') },
+      { label: 'Use Its Power', click: usePower },
+      { type: 'separator' },
+      { label: 'Reactions', type: 'checkbox', checked: settings.reactions !== false, click: (item) => { settings.reactions = item.checked; saveSettings(); } },
+      { label: 'Wander About', type: 'checkbox', checked: settings.wander !== false, click: (item) => { settings.wander = item.checked; saveSettings(); sendMood(); } },
+      ...sets,
+    ] },
+    { label: 'Settings', glyph: 'sliders', submenu: [
+      { label: 'Open at Login', type: 'checkbox', checked: settings.openAtLogin, click: toggleLogin },
+      { label: 'Choose Characters Folder…', click: chooseFolder },
+      { type: 'separator' },
+      { label: `Summon: ${prettyAccel(settings.shortcut)}`, enabled: false },
+    ] },
     { type: 'separator' },
-    { label: 'Quit Companion', click: () => app.quit() },
-  ]);
+    { label: 'Quit Companion', glyph: 'power', click: () => app.quit() },
+  ];
 }
+function buildMenu() { return Menu.buildFromTemplate(menuModel.native(menuTemplate())); }
 function refreshTray() { if (tray) tray.setContextMenu(buildMenu()); }
 
 // The one global shortcut: pressed anywhere, the character comes out and does its move.
@@ -455,12 +467,12 @@ function agentsLabel() {
   return waiting ? `Agents (${waiting} waiting)` : 'Agents';
 }
 function agentItems() {
-  if (!agents.length) return [{ label: 'No chats running in FriedLiver', enabled: false }, { label: 'Open FriedLiver', click: openEditor }, { type: 'separator' }, claudeCodeItem()];
+  if (!agents.length) return [{ label: 'No chats running in FriedLiver', enabled: false }, { label: 'Open FriedLiver', click: openEditor }];
   const order = { 'needs-you': 0, error: 1, working: 2, done: 3 };
   const items = [...agents].sort((a, b) => order[a.status] - order[b.status]).slice(0, 15).map((c) => ({
     label: `${alive.statusMark(c.status)}  ·  ${c.agent}: ${alive.label(c.ask || c.title, 44)}`, click: openEditor,
   }));
-  return [...items, { type: 'separator' }, { label: 'Open FriedLiver', click: openEditor }, { type: 'separator' }, claudeCodeItem()];
+  return [...items, { type: 'separator' }, { label: 'Open FriedLiver', click: openEditor }];
 }
 // The editor registers this address for itself; opening it brings its window forward.
 function openEditor() { shell.openExternal('friedliver://open').catch(() => say('I could not find FriedLiver to open')); }
@@ -788,8 +800,48 @@ ipcMain.on('hot', (e, rects, stage, pet) => {
   applyHot();
 });
 ipcMain.on('hold', (e, on) => { if (fromCharacter(e)) hot.held = !!on; });
-// Linux has no way to pop the tray's menu open; a menu at the pointer works on all three.
-ipcMain.on('context-menu', (e) => { if (fromCharacter(e)) buildMenu().popup({ window: characterWin }); });
+// The character's own menu is drawn: a panel beside it, in the hand of its notifications. (The tray keeps the
+// system's menu, with the same things in the same order.)
+const MENU_WIDTH = 296;
+let menuWin = null;
+let menuNow = { items: [], handlers: new Map() };
+let menuShownAt = 0;
+function openMenu() {
+  menuNow = menuModel.number(menuTemplate());
+  if (menuWin) { menuWin.webContents.send('menu', menuNow.items); return; } // it says how tall it is, then it is shown
+  menuWin = new BrowserWindow({
+    width: MENU_WIDTH, height: 320, x: 0, y: 0,
+    frame: false, transparent: true, hasShadow: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    skipTaskbar: true, alwaysOnTop: true, show: false, title: 'Companion Menu',
+    webPreferences: { preload: path.join(__dirname, 'preload-menu.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  harden(menuWin);
+  menuWin.setAlwaysOnTop(true, 'screen-saver');
+  menuWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  menuWin.loadFile(path.join(__dirname, 'menu.html'));
+  menuWin.on('blur', () => { if (Date.now() - menuShownAt > 300) closeMenu(); }); // a click anywhere else puts it away
+  menuWin.on('closed', () => { menuWin = null; });
+}
+function closeMenu() { if (menuWin && menuWin.isVisible()) menuWin.hide(); }
+const fromMenu = (e) => menuWin && e.sender === menuWin.webContents;
+ipcMain.handle('menu:state', (e) => (fromMenu(e) ? menuNow.items : null));
+ipcMain.on('menu:size', (e, height) => {
+  if (!fromMenu(e) || !Number.isFinite(height) || !characterWin) return;
+  const win = characterWin.getBounds();
+  const area = screen.getDisplayMatching(win).workArea;
+  const pet = petBox ? { x: win.x + petBox.x, y: win.y + petBox.y, width: petBox.width, height: petBox.height } : { x: area.x + area.width - 140, y: area.y + area.height - 140, width: 120, height: 140 };
+  menuWin.setBounds(menuModel.place(pet, area, MENU_WIDTH, Math.ceil(height)));
+  if (!menuWin.isVisible()) { menuShownAt = Date.now(); menuWin.show(); menuWin.focus(); menuWin.webContents.focus(); }
+});
+ipcMain.on('menu:close', (e) => { if (fromMenu(e)) closeMenu(); });
+ipcMain.on('menu:pick', (e, id, checked) => {
+  if (!fromMenu(e)) return;
+  const chosen = menuNow.handlers.get(id);
+  if (!chosen) return;
+  if (chosen.type !== 'checkbox') closeMenu(); // a switch flips where it is; anything else is done with the menu
+  try { chosen.click({ checked: !!checked }); } catch (err) { console.error('menu', err); }
+});
+ipcMain.on('context-menu', (e) => { if (fromCharacter(e)) openMenu(); });
 ipcMain.on('battery', (e, now) => {
   if (!fromCharacter(e)) return;
   const line = alive.batteryLine(battery, now);

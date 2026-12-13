@@ -105,34 +105,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shortcuts.refresh()
         menu.removeAllItems()
         menu.autoenablesItems = false
-        menu.addItem(submenu("Shortcuts", symbol: "bolt.fill", items: shortcutItems()))
-        menu.addItem(submenu("Clipboard", symbol: "doc.on.clipboard", items: clipboardItems()))
-        menu.addItem(submenu("Recent Apps", symbol: "clock.arrow.circlepath", items: recentAppItems()))
-        menu.addItem(.separator())
+        // In the order of a busy day: what talks to your agents first, then what it keeps for you, then itself.
+        let notify = action("Claude Notifications", symbol: "bell.badge") { [weak self] in
+            guard let self else { return }
+            self.character?.say(self.claude.set(on: !self.claude.isOn), sticky: true)
+        }
+        notify.state = claude.isOn ? .on : .off
+        notify.toolTip = "When Claude Code finishes or needs you, wherever it runs, its answer arrives as a notification you can reply on"
+        menu.addItem(notify)
         menu.addItem(submenu("Prompt an App", symbol: "paperplane", items: appsItems()))
         menu.addItem(submenu(agentsLabel, symbol: "person.2", items: agentItems()))
-        if character?.isPlaced == true {
-            menu.addItem(action("Use Its Power", symbol: "wand.and.stars") { [weak self] in self?.character?.usePower() })
-        }
+        menu.addItem(.separator())
+        menu.addItem(submenu("Clipboard", symbol: "doc.on.clipboard", items: clipboardItems()))
         menu.addItem(submenu(shelf.items.isEmpty ? "Shelf" : "Shelf (\(shelf.items.count))", symbol: "tray", items: shelfItems()))
         menu.addItem(submenu("Capture", symbol: "camera.viewfinder", items: captureItems()))
+        menu.addItem(submenu("Shortcuts", symbol: "bolt.fill", items: shortcutItems()))
+        menu.addItem(submenu("Recent Apps", symbol: "clock.arrow.circlepath", items: recentAppItems()))
+        menu.addItem(.separator())
         menu.addItem(submenu(timerLabel, symbol: "timer", items: timerItems()))
         menu.addItem(submenu("Now Playing", symbol: "music.note", items: playingItems()))
         menu.addItem(.separator())
-        menu.addItem(submenu("Character", symbol: "person.crop.circle", items: characterItems()))
-        if character?.hasMove == true {
-            menu.addItem(action("Do Its Move", symbol: "sparkles") { [weak self] in self?.character?.showMove() })
-        }
-        if character?.isPlaced == true {
-            menu.addItem(action("Tuck Away at the Bottom", symbol: "arrow.down.to.line") { [weak self] in self?.character?.tuckAway() })
-        } else {
-            menu.addItem(action("Bring Out", symbol: "arrow.up.to.line") { [weak self] in self?.character?.bringOut() })
-        }
+        menu.addItem(submenu("Character", symbol: "person.crop.circle", items: characterActions() + characterItems()))
         menu.addItem(.separator())
-        appItems().forEach(menu.addItem)
+        updateItems().forEach(menu.addItem)
+        menu.addItem(action("Quit Companion", symbol: "power") { NSApp.terminate(nil) })
     }
 
-    private func appItems() -> [NSMenuItem] {
+    /// What the character itself does and how it behaves: the top of its own list, above the characters to choose from.
+    private func characterActions() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        if character?.hasMove == true {
+            items.append(action("Do Its Move", symbol: "sparkles") { [weak self] in self?.character?.showMove() })
+        }
+        if character?.isPlaced == true {
+            items.append(action("Use Its Power", symbol: "wand.and.stars") { [weak self] in self?.character?.usePower() })
+            items.append(action("Tuck Away at the Bottom", symbol: "arrow.down.to.line") { [weak self] in self?.character?.tuckAway() })
+        } else {
+            items.append(action("Bring Out", symbol: "arrow.up.to.line") { [weak self] in self?.character?.bringOut() })
+        }
+        return items + [.separator()] + behaviourItems() + [.separator()]
+    }
+
+    /// How it behaves, as two ticks.
+    private func behaviourItems() -> [NSMenuItem] {
         let chatter = action("Reactions") { [weak self] in
             guard let self else { return }
             UserDefaults.standard.set(self.reactions, forKey: "quiet") // flips it
@@ -144,7 +159,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.character?.wanders = self.wanders
         }
         wander.state = wanders ? .on : .off
-        return updateItems() + [chatter, wander, .separator(), action("Quit Companion", symbol: "power") { NSApp.terminate(nil) }]
+        return [chatter, wander]
+    }
+
+    /// The toolbar's last list: updates, how it behaves, and Quit.
+    private func appItems() -> [NSMenuItem] {
+        updateItems() + behaviourItems() + [.separator(), action("Quit Companion", symbol: "power") { NSApp.terminate(nil) }]
     }
 
     // MARK: - Alive: it reacts, holds things, keeps time, names the song, and reads the screen
@@ -270,18 +290,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func agentItems() -> [NSMenuItem] {
         let open = action("Open FriedLiver", symbol: "arrow.up.forward.app") { AgentsWatcher.openEditor() }
-        let notify = action("Claude Notifications") { [weak self] in
-            guard let self else { return }
-            self.character?.say(self.claude.set(on: !self.claude.isOn), sticky: true)
-        }
-        notify.state = claude.isOn ? .on : .off
-        notify.toolTip = "When Claude Code finishes or needs you, wherever it runs, its answer arrives as a notification you can reply on"
-        guard !agents.chats.isEmpty else { return [notify, .separator(), note("No chats running in FriedLiver"), open] }
+        guard !agents.chats.isEmpty else { return [note("No chats running in FriedLiver"), open] }
         let order = ["needs-you": 0, "error": 1, "working": 2, "done": 3]
         let items = agents.chats.sorted { (order[$0.status] ?? 9) < (order[$1.status] ?? 9) }.prefix(15).map { chat in
             action("\(chat.mark)  ·  \(chat.agent): \(ClipboardHistory.label(for: chat.ask.isEmpty ? chat.title : chat.ask, max: 44))") { AgentsWatcher.openEditor() }
         }
-        return [notify, .separator()] + items + [.separator(), open]
+        return items + [.separator(), open]
     }
 
     private func agentNews(_ news: AgentFeed.News) {

@@ -10,18 +10,24 @@ tucks back. Drag it anywhere. Right-click it (or use the tray icon) for the menu
 
 ## The menu
 
-- **Do Its Move** — play the character's move where it stands.
-- **Use Its Power** — see below.
+Right-clicking the character opens its own drawn menu beside it: each thing has its coloured mark, a switch
+is a switch, and a list opens in place with a way back. Arrow keys, Enter and Esc work; a click anywhere else
+puts it away. The tray icon has the same things, in the same order, as the system's menu.
+
+- **Claude Notifications** — the switch at the top (see below).
+- **Prompt an App** — see below.
 - **Agents** — FriedLiver's chats: which work, which wait for you, which are done.
+- **Clipboard** — the last 10 pictures and 50 pieces of text you copied. Click one to copy it again.
 - **Shelf** — what you have dropped on it (see below).
 - **Capture** — *Capture a Region* copies the part of the screen you drag over as a picture; *Copy Text from
   the Screen* reads the text in it and copies that. Both land in the clipboard history.
+- **Passwords** — see below.
 - **Timer** — 1, 5, 15, 25, 45 or 60 minutes. The time left shows over its head; when it is up it comes out and says so.
 - **Now Playing** — the song, with play/pause, next and previous. Linux only for now (the desktop's MPRIS interface).
-- **Character** — the eight that come with it, then your own, a set to each folder. Pictures.
-- **Clipboard** — the last 10 pictures and 50 pieces of text you copied. Click one to copy it again.
-- **Passwords** — see below.
-- **Choose Characters Folder…**, **Open at Login**, **Quit Companion**.
+- **Character** — *Do Its Move*, *Use Its Power*, the *Reactions* and *Wander About* switches, then the
+  characters: the eight that come with it, then your own, a set to each folder.
+- **Settings** — *Open at Login*, *Choose Characters Folder…*.
+- **Quit Companion**.
 
 One global shortcut summons it from anywhere — **⌘⇧Space** on a Mac, **Ctrl⇧Space** on Windows and Linux:
 the character comes out and does its move.
@@ -76,7 +82,7 @@ administrator unless the Companion is too.
 
 ## Claude notifications
 
-**Agents → Claude Notifications.** Turn it on once. From then on, whenever a Claude Code chat finishes — in a
+**Claude Notifications**, at the top of the menu. Turn it on once. From then on, whenever a Claude Code chat finishes — in a
 terminal, in VS Code, in Antigravity — its answer comes to you by itself: the character comes out and holds
 up a notification over its head, built like macOS's own: the project, "Claude Code · finished", and the start of what it said.
 

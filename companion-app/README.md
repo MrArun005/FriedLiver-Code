@@ -23,7 +23,11 @@ your screen and carries a menu.
   - **Tuck away**: back to peeking.
   - **Updates and Quit**: here too, for when the menu bar's icon is out of sight.
 
-The menu bar has the same things as a menu, for when the character is tucked away or behind something.
+The menu bar has the same things as a menu (right-clicking the character opens it too), for when the character
+is tucked away or behind something. It is in the order of a busy day: **Claude Notifications**, **Prompt an App**
+and **Agents** first; then what it keeps for you (Clipboard, Shelf, Capture, Shortcuts, Recent Apps); then Timer
+and Now Playing; then **Character**, which holds its move, its power, tucking away, the *Reactions* and *Wander
+About* ticks and the characters to choose from.
 
 ## It strolls
 
@@ -52,7 +56,7 @@ to approve an agent's command. `friedliver.companion.share` in the editor's sett
 
 ## Claude notifications
 
-**Agents → Claude Notifications.** Turn it on once. From then on, whenever a Claude Code chat finishes — in a
+**Claude Notifications**, at the top of the menu. Turn it on once. From then on, whenever a Claude Code chat finishes — in a
 terminal, in VS Code, in Antigravity — its answer comes to you by itself: the character comes out and holds
 up a notification over its head, built like macOS's own: the project, "Claude Code · finished", and the start of what it said.
 

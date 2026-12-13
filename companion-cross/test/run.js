@@ -237,4 +237,22 @@ assert.deepStrictEqual(h.chipLabels(['only one - Antigravity']), ['only one - An
 assert.deepStrictEqual(h.chipLabels(['alpha', 'beta']), ['alpha', 'beta']);
 assert.deepStrictEqual(h.chipLabels(['main.rs — shop', 'lib.rs — shop']), ['main.rs', 'lib.rs']);
 
+// The menu as data: numbered for the drawn menu, bare for the system's.
+const mm = require('../src/menu-model.js');
+let ran = null;
+const tpl = [{ label: 'A', glyph: 'bell', type: 'checkbox', checked: true, click: (i) => { ran = i.checked; } }, { type: 'separator' }, null,
+  { label: 'B', glyph: 'send', submenu: [{ label: 'B1', click: () => { ran = 'b1'; }, toolTip: 'tip' }, { label: 'note', enabled: false }] }];
+const numbered = mm.number(tpl);
+assert.deepStrictEqual(numbered.items, [{ id: 1, label: 'A', type: 'checkbox', enabled: true, checked: true, glyph: 'bell' }, { type: 'separator' },
+  { id: 2, label: 'B', type: 'submenu', enabled: true, checked: false, glyph: 'send', items: [{ id: 3, label: 'B1', type: 'normal', enabled: true, checked: false, tip: 'tip' }, { id: 4, label: 'note', type: 'normal', enabled: false, checked: false }] }]);
+assert.deepStrictEqual([...numbered.handlers.keys()], [1, 3]);
+numbered.handlers.get(1).click({ checked: false }); assert.strictEqual(ran, false);
+numbered.handlers.get(3).click({}); assert.strictEqual(ran, 'b1');
+assert.strictEqual(JSON.stringify(mm.native(tpl)).includes('glyph'), false);
+assert.strictEqual(mm.native(tpl)[2].submenu[0].label, 'B1');
+const area = { x: 0, y: 0, width: 1280, height: 760 };
+assert.deepStrictEqual(mm.place({ x: 950, y: 640, width: 120, height: 150 }, area, 296, 400), { x: 648, y: 352, width: 296, height: 400 }, 'to the left, foot level with the character');
+assert.strictEqual(mm.place({ x: 40, y: 640, width: 120, height: 150 }, area, 296, 400).x, 166, 'to the right when the left has no room');
+assert.deepStrictEqual(mm.place({ x: 950, y: 640, width: 120, height: 150 }, area, 296, 2000), { x: 648, y: 8, width: 296, height: 744 }, 'never taller than the screen');
+
 console.log('companion-cross logic: all checks pass');
