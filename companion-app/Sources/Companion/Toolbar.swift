@@ -14,11 +14,11 @@ final class ToolbarButton: NSButton {
     convenience init(_ action: ToolbarAction) {
         self.init(frame: NSRect(x: 0, y: 0, width: 32, height: 30))
         run = action.run
-        image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: action.label)
+        image = ToolbarButton.tile(action.symbol, label: action.label)
         imagePosition = .imageOnly
+        imageScaling = .scaleNone
         isBordered = false
         bezelStyle = .regularSquare
-        contentTintColor = .labelColor
         toolTip = action.label
         setAccessibilityLabel(action.label)
         target = self
@@ -30,6 +30,52 @@ final class ToolbarButton: NSButton {
 
     @objc private func fire() {
         run(self)
+    }
+
+    /// Each thing's own colour, the same as its mark in the menu on Windows and Linux.
+    private static func tint(_ symbol: String) -> NSColor {
+        switch symbol {
+        case "bolt.fill": return .systemYellow
+        case "doc.on.clipboard": return .systemTeal
+        case "tray", "tray.full": return .systemGreen
+        case "camera.viewfinder": return .systemOrange
+        case "timer": return .systemPink
+        case "music.note": return .systemPurple
+        case "clock.arrow.circlepath": return .systemBrown
+        case "person.crop.circle": return .systemRed
+        case "sparkles": return .systemMint
+        case "wand.and.stars": return NSColor(calibratedRed: 0.96, green: 0.65, blue: 0, alpha: 1)
+        case "paperplane": return .systemBlue
+        case "person.2", "person.crop.circle.badge.exclamationmark": return .systemIndigo
+        case "arrow.down.circle.fill": return .systemGreen
+        case "arrow.down.to.line": return .systemGray
+        default: return NSColor(calibratedWhite: 0.3, alpha: 1)
+        }
+    }
+
+    /// The symbol in white on a rounded tile of its colour.
+    private static func tile(_ symbol: String, label: String) -> NSImage {
+        let side: CGFloat = 26
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        let white = glyph.map { glyph in
+            NSImage(size: glyph.size, flipped: false) { rect in
+                glyph.draw(in: rect)
+                NSColor.white.set()
+                rect.fill(using: .sourceAtop)
+                return true
+            }
+        }
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 7.5, yRadius: 7.5)
+            NSGradient(starting: tint(symbol).blended(withFraction: 0.14, of: .white) ?? tint(symbol), ending: tint(symbol).blended(withFraction: 0.08, of: .black) ?? tint(symbol))?.draw(in: shape, angle: -90)
+            if let white {
+                white.draw(in: NSRect(x: (side - white.size.width) / 2, y: (side - white.size.height) / 2, width: white.size.width, height: white.size.height))
+            }
+            return true
+        }
+        image.accessibilityDescription = label
+        return image
     }
 }
 
