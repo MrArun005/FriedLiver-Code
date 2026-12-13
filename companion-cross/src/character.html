@@ -388,7 +388,7 @@ window.companion.onSay((line) => say(line));
 window.companion.onPower(() => usePower());
 // Word came from Claude Code (its card shows at the top of the screen): out it comes, with a hop.
 let holding = false; // notifications are showing over its head: it stays where it is
-window.companion.onHolding((on) => { holding = !!on; if (holding) stopWalk(); else rest(); });
+window.companion.onHolding((on) => { holding = !!on; if (holding) { stopWalk(); hideBar(); } else rest(); }); // and no bar of buttons: the notification has the place to itself
 window.companion.onNudge(() => { stopWalk(); if (!placed && !moving) { placed = true; placePet(); } hop(); });
 window.companion.onMood((m) => setMood(m));
 // An agent waits: it comes out, without making a show of it.
@@ -470,7 +470,7 @@ for (const entry of BAR) {
   bar.append(b);
 }
 let barIn = null, barOut = null;
-const barOK = () => chosen && !moving && !flying && !powering && !press && !overCount;
+const barOK = () => chosen && !moving && !flying && !powering && !press && !overCount && !holding;
 function showBar() {
   if (barGoing) { clearTimeout(barGoing); barGoing = null; bar.classList.remove('out'); return; }
   if (!bar.hidden || !barOK()) return;

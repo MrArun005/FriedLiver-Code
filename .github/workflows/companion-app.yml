@@ -52,19 +52,25 @@ jobs:
           dist/Companion.app/Contents/MacOS/Companion &
           pid=$!
           sleep 6
+          # First the bar over its head and the menu its three dots open: a click brings it out with its bar,
+          # the pointer moved as a person would, where the runner allows it. Pictures only.
+          swift scripts/point.swift 793 672 click || true
+          sleep 2
+          screencapture -x shots/macos-bar.png || true
+          swift scripts/point.swift 991 646 click || true
+          sleep 2
+          screencapture -x shots/macos-more.png || true
+          swift scripts/point.swift 300 300 click || true
+          sleep 2
           printf '%s' '{"hook_event_name":"Stop","cwd":"/Users/me/shop","session_id":"live-1","last_assistant_message":"Added the dark mode toggle to settings and wrote two tests. Both pass."}' > "$events/1.json"
           sleep 2
           printf '%s' '{"hook_event_name":"Notification","cwd":"/Users/me/blog","session_id":"live-2","message":"Claude needs your permission to use Bash"}' > "$events/2.json"
           sleep 5
           screencapture -x shots/macos-cards.png || echo "::warning::no picture of the screen could be taken"
-          # The bar over its head, and the menu its three dots open: the pointer is moved there as a person
-          # would, where the runner allows it. Pictures only; nothing here can fail the build.
+          # With a notification up there is no bar of buttons, even with the pointer resting on the character.
           swift scripts/point.swift 793 630 || true
           sleep 2
-          screencapture -x shots/macos-bar.png || true
-          swift scripts/point.swift 991 508 click || true
-          sleep 2
-          screencapture -x shots/macos-more.png || true
+          screencapture -x shots/macos-cards-pointer.png || true
           if ls "$events"/*.json >/dev/null 2>&1; then echo "::error::the Companion did not take the events in"; kill "$pid"; exit 1; fi
           if ! kill -0 "$pid" 2>/dev/null; then echo "::error::Companion exited while showing notifications"; exit 1; fi
           kill "$pid"

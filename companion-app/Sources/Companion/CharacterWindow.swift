@@ -127,7 +127,7 @@ final class CharacterWindowController {
     /// It moved (dragged, brought out, tucked away): what stands on its head follows.
     var moved: () -> Void = {}
     /// Something is held over its head (Claude's notifications): it does not stroll off with it.
-    var holdStill = false { didSet { if holdStill { stopStroll() } } }
+    var holdStill = false { didSet { if holdStill { stopStroll(); hover?.cancel(); toolbar.hide() } } } // and no bar of buttons: the notification has the place to itself
     /// It came out for the first time since the app started.
     var cameOut: () -> Void = {}
     private var greeted = false
@@ -515,7 +515,7 @@ final class CharacterWindowController {
     private func scheduleToolbar() {
         hover?.cancel()
         leave?.cancel()
-        guard !performing, pressAt == nil, Date() >= quietUntil, !toolbar.isVisible else { return }
+        guard !performing, pressAt == nil, Date() >= quietUntil, !toolbar.isVisible, !holdStill else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.pressAt == nil, NSEvent.pressedMouseButtons == 0 else { return }
             self.showToolbar()
@@ -526,7 +526,7 @@ final class CharacterWindowController {
 
     /// The toolbar, beside the character where it rests now.
     func showToolbar() {
-        guard !performing else { return }
+        guard !performing, !holdStill else { return }
         hover?.cancel()
         leave?.cancel()
         let center = NSPoint(x: panel.frame.midX, y: max(panel.frame.midY, screenFrame.minY + 1))
