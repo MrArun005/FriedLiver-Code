@@ -5,7 +5,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('companion', {
   stage: () => ipcRenderer.invoke('stage'),
   // The patches of the window that take the pointer, and whether a press is being held.
-  hot: (rects, stage) => ipcRenderer.send('hot', rects, stage),
+  hot: (rects, stage, pet) => ipcRenderer.send('hot', rects, stage, pet),
   hold: (on) => ipcRenderer.send('hold', on),
   battery: (now) => ipcRenderer.send('battery', now),
   // The shelf: what was dropped (files become their paths here, where the page cannot read them), and dragging out.
@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('companion', {
   onMood: (fn) => ipcRenderer.on('mood', (_e, mood) => fn(mood)),
   onSummonQuiet: (fn) => ipcRenderer.on('summon-quiet', () => fn()),
   onNudge: (fn) => ipcRenderer.on('nudge', () => fn()),
+  onHolding: (fn) => ipcRenderer.on('holding', (_e, on) => fn(on)),
   onTimer: (fn) => ipcRenderer.on('timer', (_e, endsAt) => fn(endsAt)),
   contextMenu: () => ipcRenderer.send('context-menu'),
   onCharacter: (fn) => ipcRenderer.on('character', (_e, c) => fn(c)),

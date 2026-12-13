@@ -310,10 +310,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         agents.onNews = { [weak self] news in self?.agentNews(news) }
         agents.start()
         // Claude Code's answers arrive as notifications; a reply typed on one goes to that project's window.
+        cards.anchor = { [weak self] in self?.character?.whereItShows }
+        character?.moved = { [weak self] in self?.cards.follow() }
         claude.onEvent = { [weak self] event in
-            self?.cards.add(event)
-            self?.character?.hop()
+            guard let self else { return }
+            // Out it comes, so the notification stands on its head and not on a head half below the screen.
+            let wasOut = self.character?.isPlaced == true
+            if !wasOut { self.character?.bringOut() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (wasOut ? 0 : 0.35)) {
+                self.cards.add(event)
+                self.character?.holdStill = true
+                self.character?.hop()
+            }
         }
+        cards.onEmpty = { [weak self] in self?.character?.holdStill = false }
         claude.start()
         cards.onShow = { [weak self] event in
             guard let self, self.reacher.allowed(ask: true), let found = self.reacher.window(showing: event.project), let id = found.app.bundleIdentifier else {

@@ -160,7 +160,9 @@ function reportHot() {
   const now = performance.now();
   if (!stage && walking && now - hotAt < 100) return;
   hotKey = key; hotAt = now;
-  window.companion.hot(rects, stage);
+  // Where it stands, for what is shown over its head from outside this window (Claude's notifications).
+  const box = pet.hidden ? null : pet.getBoundingClientRect();
+  window.companion.hot(rects, stage, box ? { x: box.left, y: box.top, width: box.width, height: box.height } : null);
 }
 
 let sayTimer = null;
@@ -354,6 +356,8 @@ window.companion.onSummon(async () => { if (!placed) { placed = true; placePet()
 window.companion.onSay((line) => say(line));
 window.companion.onPower(() => usePower());
 // Word came from Claude Code (its card shows at the top of the screen): out it comes, with a hop.
+let holding = false; // notifications are showing over its head: it stays where it is
+window.companion.onHolding((on) => { holding = !!on; if (holding) stopWalk(); else rest(); });
 window.companion.onNudge(() => { stopWalk(); if (!placed && !moving) { placed = true; placePet(); } hop(); });
 window.companion.onMood((m) => setMood(m));
 // An agent waits: it comes out, without making a show of it.
@@ -447,7 +451,7 @@ function showMood() {
   zzz.hidden = !(still && mood.asleep);
   if (!zzz.hidden) { zzz.style.left = petX + SIZE * 0.72 + 'px'; zzz.style.bottom = SIZE + 2 + 'px'; }
 }
-function idleEnough() { return placed && !moving && !flying && !powering && !press && !busy && !overCount && !mood.asleep && !mood.dancing && mood.wander && !reduced.matches && bubble.hidden; }
+function idleEnough() { return placed && !moving && !flying && !powering && !press && !busy && !overCount && !mood.asleep && !mood.dancing && mood.wander && !reduced.matches && bubble.hidden && !holding; }
 // After a while of nothing, a stroll. Called whenever something ends.
 function rest() {
   clearTimeout(restTimer);
@@ -482,7 +486,7 @@ function stroll() {
     walkRaf = requestAnimationFrame(step);
   })(last);
 }
-function idleEnoughToKeepWalking() { return placed && !moving && !press && !overCount && !mood.asleep && !mood.dancing && mood.wander && bubble.hidden; } // spoken to, it stops to say it
+function idleEnoughToKeepWalking() { return placed && !moving && !press && !overCount && !mood.asleep && !mood.dancing && mood.wander && bubble.hidden && !holding; } // spoken to, it stops to say it
 
 // ---- its power: drawn around it where it stands ----
 async function usePower() {

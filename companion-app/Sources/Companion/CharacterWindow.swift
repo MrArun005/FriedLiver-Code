@@ -122,6 +122,10 @@ final class CharacterWindowController {
     var menu: () -> NSMenu? = { nil }
     /// Files or text dropped on the character.
     var dropped: ([URL], String?) -> Void = { _, _ in }
+    /// It moved (dragged, brought out, tucked away): what stands on its head follows.
+    var moved: () -> Void = {}
+    /// Something is held over its head (Claude's notifications): it does not stroll off with it.
+    var holdStill = false { didSet { if holdStill { stopStroll() } } }
     /// It came out for the first time since the app started.
     var cameOut: () -> Void = {}
     private var greeted = false
@@ -216,8 +220,10 @@ final class CharacterWindowController {
         let frame = NSRect(origin: origin, size: panel.frame.size)
         guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             panel.setFrame(frame, display: true)
+            moved()
             return
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in self?.moved() } // once it has arrived
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.22
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -354,7 +360,7 @@ final class CharacterWindowController {
     }
 
     private var undisturbed: Bool {
-        !performing && pressAt == nil && !onCharacter && !toolbar.isVisible && !bubble.isVisible && !shelfPanel.isVisible && !listOpen
+        !performing && pressAt == nil && !onCharacter && !toolbar.isVisible && !bubble.isVisible && !shelfPanel.isVisible && !listOpen && !holdStill
     }
 
     private func tick() {
@@ -487,6 +493,7 @@ final class CharacterWindowController {
         guard dragging else { return }
         // It follows the pointer anywhere; where it may rest is decided on release.
         panel.setFrameOrigin(NSPoint(x: originAtPress.x + at.x - start.x, y: originAtPress.y + at.y - start.y))
+        moved()
     }
 
     private func release(_ at: NSPoint) {

@@ -525,10 +525,23 @@ function readClaudeEvents() {
     showCards(true);
   }
 }
-// The cards have a small window of their own at the top right of the screen, like the system's notifications:
-// it can take the keyboard (a reply is typed on the card), which the character's see-through window cannot.
-const CARDS_WIDTH = 392, CARDS_SHOWN = 4;
+// The cards show over the character's head, built like the system's notifications. They have a small window
+// of their own, kept just above the character wherever it stands: it can take the keyboard (a reply is typed
+// on the card), which the character's see-through window cannot.
+const CARDS_WIDTH = 392, CARDS_SHOWN = 3;
 let cardsWin = null;
+let cardsHeight = 140;
+function placeCards() {
+  if (!cardsWin || cardsWin.isDestroyed() || !characterWin) return;
+  const win = characterWin.getBounds();
+  const area = screen.getDisplayMatching(win).workArea;
+  // Centred on the character, its foot just over the character's head; kept on the screen.
+  const head = petBox ? { x: win.x + petBox.x + petBox.width / 2, y: win.y + petBox.y } : { x: area.x + area.width - CARDS_WIDTH / 2 - 8, y: area.y + area.height - 120 };
+  const height = Math.max(60, Math.min(cardsHeight, head.y - area.y - 4));
+  const x = Math.max(area.x + 4, Math.min(area.x + area.width - CARDS_WIDTH - 4, Math.round(head.x - CARDS_WIDTH / 2)));
+  cardsWin.setBounds({ x, y: Math.round(head.y - height + 6), width: CARDS_WIDTH, height: Math.round(height) });
+  cardsWin.webContents.send('tail', Math.round(head.x - x)); // where the character is under it, for the card's tail
+}
 function cardsView() {
   const list = [...cards.entries()].reverse(); // newest first
   return {
@@ -537,12 +550,12 @@ function cardsView() {
   };
 }
 function showCards(fresh) {
+  characterWin?.webContents.send('holding', cards.size > 0); // it stands still while it holds them up
   if (!cards.size) { cardsWin?.hide(); return; }
-  if (fresh) characterWin?.webContents.send('nudge'); // the character hops: something came
-  if (cardsWin) { cardsWin.webContents.send('cards', cardsView()); if (!cardsWin.isVisible()) cardsWin.showInactive(); return; }
-  const area = screen.getPrimaryDisplay().workArea;
+  if (fresh) characterWin?.webContents.send('nudge'); // the character comes out and hops: something came
+  if (cardsWin) { cardsWin.webContents.send('cards', cardsView()); placeCards(); if (!cardsWin.isVisible()) cardsWin.showInactive(); return; }
   cardsWin = new BrowserWindow({
-    width: CARDS_WIDTH, height: 140, x: area.x + area.width - CARDS_WIDTH - 4, y: area.y + 4,
+    width: CARDS_WIDTH, height: 140, x: 0, y: 0,
     frame: false, transparent: true, hasShadow: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     skipTaskbar: true, alwaysOnTop: true, show: false, title: 'Companion Notifications',
     webPreferences: { preload: path.join(__dirname, 'preload-cards.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -551,7 +564,7 @@ function showCards(fresh) {
   cardsWin.setAlwaysOnTop(true, 'screen-saver');
   cardsWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   cardsWin.loadFile(path.join(__dirname, 'cards.html'));
-  cardsWin.once('ready-to-show', () => cardsWin.showInactive()); // it arrives without taking the keyboard from what you are doing
+  cardsWin.once('ready-to-show', () => { placeCards(); cardsWin.showInactive(); }); // it arrives without taking the keyboard from what you are doing
   cardsWin.on('closed', () => { cardsWin = null; });
 }
 function watchClaudeCode() { setInterval(readClaudeEvents, 1000); }
@@ -560,8 +573,8 @@ ipcMain.handle('cards:state', (e) => (fromCards(e) ? cardsView() : null));
 ipcMain.on('cards:focus', (e) => { if (fromCards(e)) { cardsWin.focus(); cardsWin.webContents.focus(); } });
 ipcMain.on('cards:size', (e, height) => {
   if (!fromCards(e) || !Number.isFinite(height)) return;
-  const area = screen.getPrimaryDisplay().workArea;
-  cardsWin.setBounds({ x: area.x + area.width - CARDS_WIDTH - 4, y: area.y + 4, width: CARDS_WIDTH, height: Math.max(60, Math.min(area.height - 8, Math.ceil(height))) });
+  cardsHeight = Math.ceil(height);
+  placeCards();
 });
 // The window that shows a card's project: its folder's name in a window's title, among the apps you connected first.
 async function windowOf(event) {
@@ -764,8 +777,12 @@ ipcMain.on('bubble', (e, action) => { if (fromCharacter(e) && action === 'editor
 ipcMain.handle('stage', () => ({ ...stageData(), powers: powersCode, strollAfter: STROLL_AFTER, mood: mood(), shelf: shelfView, timerEndsAt: timer ? timer.endsAt : 0, greeting: settings.reactions !== false ? alive.greeting(new Date().getHours()) : '' }));
 // Only the character window speaks on these channels.
 const fromCharacter = (e) => characterWin && e.sender === characterWin.webContents;
-ipcMain.on('hot', (e, rects, stage) => {
+let petBox = null; // where the character stands in its window, as its page last said
+ipcMain.on('hot', (e, rects, stage, pet) => {
   if (!fromCharacter(e) || !Array.isArray(rects)) return;
+  const moved = JSON.stringify(pet) !== JSON.stringify(petBox);
+  petBox = pet && [pet.x, pet.y, pet.width, pet.height].every(Number.isFinite) ? pet : null;
+  if (moved) placeCards();
   hot.rects = rects.filter((r) => r && [r.x, r.y, r.width, r.height].every(Number.isFinite)).slice(0, 80);
   hot.stage = !!stage;
   applyHot();

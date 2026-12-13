@@ -77,13 +77,14 @@ administrator unless the Companion is too.
 ## Claude notifications
 
 **Agents → Claude Notifications.** Turn it on once. From then on, whenever a Claude Code chat finishes — in a
-terminal, in VS Code, in Antigravity — its answer comes to you by itself, as a notification at the top right
-of the screen in the manner of macOS: the project, "Claude Code · finished", and the start of what it said.
+terminal, in VS Code, in Antigravity — its answer comes to you by itself: the character comes out and holds
+up a notification over its head, built like macOS's own: the project, "Claude Code · finished", and the start of what it said.
 
 - **Read it.** Click the text for more of the answer.
 - **Reply on it.** Type in the card's reply field and press Enter: the reply goes into that project's chat,
   wherever its window is. There is nothing to find and nothing to pick; the next answer comes back the same way.
-- **Close it** with the × at its corner, or leave it. Several stack, newest on top, with *Clear all*.
+- **Close it** with the × at its corner, or leave it. Several stack, the newest nearest the character, with *Clear all*. They go
+  with the character when you drag it.
 - **When a chat needs your permission**, the card says so and offers **Show**, which brings its window
   forward. Permission is given in Claude Code itself, never from the card.
 

@@ -202,9 +202,10 @@ private final class CardView: NSVisualEffectView, NSTextFieldDelegate {
     @objc private func toggle() { onToggle() }
 }
 
-/// The notifications, stacked at the top right of the screen like the system's own, newest on top.
+/// The notifications, held up over the character's head and built like the system's own: the newest is the
+/// lowest, nearest the character. They follow the character when it is moved.
 final class CardsController {
-    private static let shown = 4
+    private static let shown = 3
     private let panel: CardsPanel
     private var cards: [Card] = []
     private var next = 1
@@ -215,6 +216,11 @@ final class CardsController {
     /// A reply typed on a card: the event it answers, the text, and what to call with an error (nil when sent).
     var onReply: (ClaudeEvent, String, @escaping (String?) -> Void) -> Void = { _, _, _ in }
     var onShow: (ClaudeEvent) -> Void = { _ in }
+    /// The last notification has gone.
+    var onEmpty: () -> Void = {}
+    /// Where the character shows, and the screen it is on: the cards stand on its head.
+    var anchor: () -> (frame: NSRect, screen: NSRect)? = { nil }
+    private var height: CGFloat = 0
 
     init() {
         panel = CardsPanel(contentRect: NSRect(x: 0, y: 0, width: CardView.width, height: 100), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -255,9 +261,10 @@ final class CardsController {
         content.subviews.forEach { $0.removeFromSuperview() }
         guard !cards.isEmpty, let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else {
             panel.orderOut(nil)
+            if cards.isEmpty { onEmpty() }
             return
         }
-        let showing = Array(cards.suffix(CardsController.shown).reversed()) // newest first, from the top
+        let showing = Array(cards.suffix(CardsController.shown)) // oldest first from the top: the newest ends up nearest the character
         var views: [NSView] = showing.map { card in
             let view = CardView(card: card, open: opened.contains(card.id), draft: drafts[card.id] ?? "", note: notes[card.id])
             view.onClose = { [weak self] in self?.remove(card.id) }
@@ -287,7 +294,7 @@ final class CardsController {
             clear.bezelStyle = .rounded
             clear.controlSize = .small
             clear.sizeToFit()
-            views.append(clear)
+            views.insert(clear, at: 0) // at the top, out of the way
         }
 
         let gap: CGFloat = 10
@@ -300,16 +307,21 @@ final class CardsController {
             content.addSubview(view)
             y -= gap
         }
-        let frame = NSRect(x: screen.maxX - CardView.width - 12, y: screen.maxY - height - 10, width: CardView.width, height: height)
+        self.height = height
+        let frame = restingFrame(screen)
         if slideIn, !panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            panel.setFrame(frame.offsetBy(dx: CardView.width + 20, dy: 0), display: true)
+            // It rises out of the character.
+            panel.alphaValue = 0
+            panel.setFrame(frame.offsetBy(dx: 0, dy: -14), display: true)
             panel.orderFrontRegardless()
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.3
+                context.duration = 0.25
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 panel.animator().setFrame(frame, display: true)
+                panel.animator().alphaValue = 1
             }
         } else {
+            panel.alphaValue = 1
             panel.setFrame(frame, display: true)
             panel.orderFrontRegardless()
         }
@@ -317,6 +329,22 @@ final class CardsController {
         if let id = focus ?? typing, let view = content.subviews.compactMap({ $0 as? CardView }).first(where: { $0.id == id }) {
             view.takeKeyboard()
         }
+    }
+
+    /// Over the character's head, centred on it and kept on its screen; at the top right when there is no character to stand on.
+    private func restingFrame(_ fallback: NSRect) -> NSRect {
+        guard let at = anchor() else {
+            return NSRect(x: fallback.maxX - CardView.width - 12, y: fallback.maxY - height - 10, width: CardView.width, height: height)
+        }
+        let x = min(max(at.frame.midX - CardView.width / 2, at.screen.minX + 8), at.screen.maxX - CardView.width - 8)
+        let y = min(at.frame.maxY + 8, at.screen.maxY - height - 8)
+        return NSRect(x: x, y: y, width: CardView.width, height: height)
+    }
+
+    /// The character moved: the cards go with it.
+    func follow() {
+        guard panel.isVisible, let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+        panel.setFrame(restingFrame(screen), display: true)
     }
 
     @objc private func clearAll() {

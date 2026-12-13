@@ -3,17 +3,19 @@
 <title>Companion Notifications</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
 <style>
-  /* The look of a macOS notification: a soft translucent card at the top right, the app's icon, a bold title,
-     a line of who and when, the message, and a reply field on the card itself. */
+  /* Held up over the character's head. The look of a macOS notification: a soft translucent card, the app's
+     icon, a bold title, a line of who and when, the message, and a reply field on the card itself. The newest
+     is the lowest, nearest the character, with a tail down to it. */
   :root { color-scheme: light dark; --card: rgba(246, 246, 248, .94); --edge: rgba(0, 0, 0, .09); --fg: #1d1d1f; --dim: rgba(60, 60, 67, .72); --faint: rgba(60, 60, 67, .5); --field: rgba(118, 118, 128, .14); --field-on: #fff; --accent: #0a7aff; --hover: rgba(0, 0, 0, .06); --x: rgba(232, 232, 236, .98); }
   @media (prefers-color-scheme: dark) { :root { --card: rgba(44, 44, 46, .94); --edge: rgba(255, 255, 255, .13); --fg: #f5f5f7; --dim: rgba(235, 235, 245, .68); --faint: rgba(235, 235, 245, .45); --field: rgba(118, 118, 128, .3); --field-on: rgba(28, 28, 30, .9); --accent: #0a84ff; --hover: rgba(255, 255, 255, .09); --x: rgba(72, 72, 74, .98); } }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   html, body { margin: 0; background: transparent; color: var(--fg); font: 13px/1.38 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", sans-serif; -webkit-user-select: none; overflow: hidden; }
-  #stack { display: flex; flex-direction: column; gap: 10px; padding: 8px 12px 26px; }
-  .card { position: relative; padding: 12px 14px 12px 12px; border-radius: 18px; background: var(--card); border: .5px solid var(--edge); box-shadow: 0 8px 28px rgba(0, 0, 0, .28), 0 1px 3px rgba(0, 0, 0, .14); animation: in .32s cubic-bezier(.2, .9, .25, 1); }
-  @keyframes in { from { transform: translateX(110%); opacity: .4; } }
-  .card.out { transition: transform .22s ease-in, opacity .22s; transform: translateX(110%); opacity: 0; }
+  #stack { display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 16px; }
+  .card:last-child::after { content: ""; position: absolute; left: var(--tail, 50%); bottom: -6px; width: 13px; height: 13px; margin-left: -6px; background: var(--card); border-right: .5px solid var(--edge); border-bottom: .5px solid var(--edge); transform: rotate(45deg); border-radius: 0 0 3px 0; }
+  .card { position: relative; padding: 12px 14px 12px 12px; border-radius: 18px; background: var(--card); border: .5px solid var(--edge); box-shadow: 0 8px 28px rgba(0, 0, 0, .28), 0 1px 3px rgba(0, 0, 0, .14); animation: in .3s cubic-bezier(.2, .9, .25, 1); transform-origin: 50% 100%; }
+  @keyframes in { from { transform: translateY(18px) scale(.94); opacity: 0; } }
+  .card.out { transition: transform .2s ease-in, opacity .2s; transform: translateY(12px) scale(.96); opacity: 0; }
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } .card.out { transition: none; } }
   .top { display: flex; gap: 10px; cursor: default; }
   .icon { flex: none; width: 38px; height: 38px; border-radius: 9px; background: #d97757; display: grid; place-items: center; box-shadow: 0 1px 2px rgba(0, 0, 0, .18); }
@@ -71,7 +73,15 @@ function draw() {
   const caret = document.activeElement && document.activeElement.selectionStart;
   const have = new Set([...stack.querySelectorAll('.card')].map((el) => el.dataset.id));
   stack.replaceChildren();
-  for (const card of view.cards) {
+  // Clear-all sits at the top, out of the way; the cards follow, oldest first, so the newest is nearest the character.
+  if (view.more > 0 || view.cards.length > 1) {
+    const more = document.createElement('button');
+    more.id = 'more';
+    more.textContent = view.more > 0 ? `${view.more} more · Clear all` : 'Clear all';
+    more.addEventListener('click', () => window.cards.act(0, 'clear'));
+    stack.append(more);
+  }
+  for (const card of [...view.cards].reverse()) {
     const el = document.createElement('section');
     el.className = `card ${card.kind === 'needs-you' ? 'needs' : ''} ${opened.has(card.id) ? 'open' : ''}`;
     el.dataset.id = card.id;
@@ -141,13 +151,6 @@ function draw() {
     if (notes.has(card.id)) { const n = document.createElement('div'); n.className = 'note'; n.setAttribute('role', 'alert'); n.textContent = notes.get(card.id); el.append(n); }
     stack.append(el);
   }
-  if (view.more > 0 || view.cards.length > 1) {
-    const more = document.createElement('button');
-    more.id = 'more';
-    more.textContent = view.more > 0 ? `${view.more} more · Clear all` : 'Clear all';
-    more.addEventListener('click', () => window.cards.act(0, 'clear'));
-    stack.append(more);
-  }
   if (focused) {
     const again = stack.querySelector(`.reply[data-id="${focused}"]`);
     if (again) { again.focus(); if (typeof caret === 'number') again.setSelectionRange(caret, caret); }
@@ -157,6 +160,7 @@ function draw() {
 }
 
 window.cards.onCards((next) => { view = next; draw(); });
+window.cards.onTail((x) => stack.style.setProperty('--tail', `${Math.max(30, Math.min(360, x)) - 12}px`));
 window.cards.state().then((first) => { if (first) { view = first; draw(); } });
 setInterval(() => { for (const el of stack.querySelectorAll('.card')) { const c = view.cards.find((v) => String(v.id) === el.dataset.id); if (c) el.querySelector('.when').textContent = ago(c.at); } }, 20000);
 </script>
