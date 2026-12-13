@@ -50,6 +50,28 @@ The answer is always given in the editor. The Companion is only told: the editor
 the Companion does goes back. That is on purpose — a file any program of yours can write must never be able
 to approve an agent's command. `friedliver.companion.share` in the editor's settings turns the file off.
 
+## Claude notifications
+
+**Agents → Claude Notifications.** Turn it on once. From then on, whenever a Claude Code chat finishes — in a
+terminal, in VS Code, in Antigravity — its answer comes to you by itself, as a notification at the top right
+of the screen, built like macOS's own: the project, "Claude Code · finished", and the start of what it said.
+
+- **Read it.** Click the text for more of the answer.
+- **Reply on it.** Type in the card's reply field and press Return: the reply goes into that project's
+  chat, wherever its window is. Nothing to find, nothing to pick; the next answer comes back the same way.
+- **Close it** with the button at its corner (it shows while the pointer is on the card), or leave it.
+  Several stack, newest on top, with **Clear All**.
+- **When a chat needs your permission**, the card says so and offers **Show**, which brings its window
+  forward. Permission is given in Claude Code itself, never from the card.
+
+Turning it on adds two hooks (`Stop`, `Notification`) to Claude Code's own `settings.json`, beside any you
+have; turning it off takes exactly those out again. Each runs a small script that drops what Claude Code
+reports into `~/.friedliver/companion/events`, readable by you alone; the Companion reads it, shows the card
+and deletes it. Nothing leaves the Mac. Chats already open when you turn it on need a restart to start
+telling. Replying and Show use the Accessibility permission (see *Prompt any app*) and find the window by
+the project folder's name in its title. It hears from Claude Code only: an app with no such hooks —
+Antigravity's own agent, Claude on the web — cannot tell it anything.
+
 ## Prompt any app
 
 Connect an app to the character and you can type prompts into it from the character, without hunting for

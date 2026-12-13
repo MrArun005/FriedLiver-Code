@@ -93,6 +93,8 @@ function parseEvent(text) {
     return { kind: 'done', project, cwd: data.cwd, session, text, full: summarise(data.last_assistant_message, 1400) || text };
   }
   if (data.hook_event_name === 'Notification') {
+    // A while after it finishes, Claude Code also says it is "waiting for your input": that it finished was already told.
+    if (/waiting for (your )?input/i.test(String(data.message || ''))) return null;
     const text = summarise(data.message) || 'It is waiting for you.';
     return { kind: 'needs-you', project, cwd: data.cwd, session, text, full: text };
   }

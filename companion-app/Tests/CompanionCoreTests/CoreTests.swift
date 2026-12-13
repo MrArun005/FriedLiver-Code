@@ -405,6 +405,7 @@ final class ClaudeHooksTests: XCTestCase {
         XCTAssertNil(ClaudeEvent(hookFile: "{\"hook_event_name\":\"Stop\",\"cwd\":\"/x\",\"stop_hook_active\":true}"), "kept going by a hook, it has not finished")
         XCTAssertEqual(ClaudeEvent(hookFile: "{\"hook_event_name\":\"Notification\",\"cwd\":\"/x/api\",\"message\":\"Claude needs your permission to use Bash\"}")?.kind, .needsYou)
         XCTAssertNil(ClaudeEvent(hookFile: "{\"hook_event_name\":\"PreToolUse\",\"cwd\":\"/x\"}"))
+        XCTAssertNil(ClaudeEvent(hookFile: "{\"hook_event_name\":\"Notification\",\"cwd\":\"/x/shop\",\"message\":\"Claude is waiting for your input\"}"), "idle after finishing is not news: the answer already came")
         XCTAssertNil(ClaudeEvent(hookFile: "not json"))
         XCTAssertNil(ClaudeEvent(hookFile: "{\"hook_event_name\":\"Stop\"}"))
         XCTAssertEqual(ClaudeHooks.window(for: "shop", titles: ["blog — Antigravity", "shop — Antigravity — Claude Code"]), 1)

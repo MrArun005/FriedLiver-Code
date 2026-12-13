@@ -224,6 +224,7 @@ assert.deepStrictEqual(h.parseEvent('\uFEFF' + stop).project, 'shop', 'a byte-or
 assert.strictEqual(h.parseEvent(JSON.stringify({ hook_event_name: 'Stop', cwd: '/x', stop_hook_active: true })), null, 'kept going by a hook, it has not finished');
 assert.deepStrictEqual(h.parseEvent(JSON.stringify({ hook_event_name: 'Notification', cwd: 'C:\\code\\api', message: 'Claude needs your permission to use Bash' })).kind, 'needs-you');
 assert.strictEqual(h.parseEvent(JSON.stringify({ hook_event_name: 'PreToolUse', cwd: '/x' })), null);
+assert.strictEqual(h.parseEvent(JSON.stringify({ hook_event_name: 'Notification', cwd: '/x/shop', message: 'Claude is waiting for your input' })), null, 'idle after finishing is not news: the answer already came');
 assert.strictEqual(h.parseEvent('not json'), null);
 assert.strictEqual(h.parseEvent(JSON.stringify({ hook_event_name: 'Stop' })), null);
 

@@ -74,20 +74,29 @@ it uses PowerShell (part of Windows); on Linux it needs `wmctrl` and `xdotool` a
 Wayland does not let one app type into another. Windows will not let it type into an app running as
 administrator unless the Companion is too.
 
-## Claude Code tells it when it is done
+## Claude notifications
 
-**Agents → Tell Me When Claude Code Finishes.** From then on, when a Claude Code chat finishes — in a
-terminal, in VS Code, in Antigravity — the character comes out with a card: which project, and the start of
-what it said. **Reply** opens the prompt bar aimed at that project's window, with what it said quoted above
-your prompt; **Show** brings the window forward; **×** puts the card away. When a chat needs your permission,
-the card says so and **Show** comes first: permission is given in Claude Code itself, never from the card.
-Several answers stack; the newest shows, with a count and *clear all*.
+**Agents → Claude Notifications.** Turn it on once. From then on, whenever a Claude Code chat finishes — in a
+terminal, in VS Code, in Antigravity — its answer comes to you by itself, as a notification at the top right
+of the screen in the manner of macOS: the project, "Claude Code · finished", and the start of what it said.
 
-Turning it on adds two hooks (`Stop`, `Notification`) to Claude Code's own `settings.json`, beside any you
-have, and turning it off takes exactly those out again. Each runs a small script that drops what Claude Code
-reports into `~/.friedliver/companion/events`, readable by you alone; the Companion reads it, shows the card
-and deletes it. Nothing leaves the computer. Chats already open when you turn it on need a restart to start
-telling. It hears from Claude Code only — an app that has no such hooks (Antigravity's own agent, a web page)
+- **Read it.** Click the text for more of the answer.
+- **Reply on it.** Type in the card's reply field and press Enter: the reply goes into that project's chat,
+  wherever its window is. There is nothing to find and nothing to pick; the next answer comes back the same way.
+- **Close it** with the × at its corner, or leave it. Several stack, newest on top, with *Clear all*.
+- **When a chat needs your permission**, the card says so and offers **Show**, which brings its window
+  forward. Permission is given in Claude Code itself, never from the card.
+
+The character hops when one arrives. One card to a chat: a chat that speaks again replaces what it said.
+
+How it works: turning it on adds two hooks (`Stop`, `Notification`) to Claude Code's own `settings.json`,
+beside any you have; turning it off takes exactly those out again. Each runs a small script that drops what
+Claude Code reports into `~/.friedliver/companion/events`, readable by you alone; the Companion reads it,
+shows the card and deletes it. Nothing leaves the computer. Chats already open when you turn it on need a
+restart to start telling. A reply is pasted into the window whose title carries the project folder's name
+and sent with that app's key (see *Prompt any app*); if no window carries the name, the card says so.
+
+It hears from Claude Code only. An app with no such hooks — Antigravity's own agent, Claude on the web —
 cannot tell it anything.
 
 ## The shelf
@@ -154,6 +163,7 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 - `src/reach.js`, `src/reach-os.js` — prompting other apps: the logic (tested), and the part that talks to Windows or X11.
 - `src/prompt.html`, `src/preload-prompt.js` — the bar you type the prompt in.
 - `src/claude-hooks.js` — hearing from Claude Code: its settings, what a hook says, which window it is (tested).
+- `src/cards.html`, `src/preload-cards.js` — the notification cards.
 - `src/powers.js` — the powers' drawing code; the Mac app ships the same file.
 - `src/vault.js` — the encrypted password store (no Electron; tested).
 - `src/preload-character.js`, `src/preload-passwords.js` — the only bridges between a window and the app; the character window's has no password access.

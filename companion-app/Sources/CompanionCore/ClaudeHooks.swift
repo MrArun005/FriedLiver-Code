@@ -150,7 +150,10 @@ public struct ClaudeEvent: Equatable {
             let text = ClaudeHooks.summarise(said)
             self.init(kind: .done, project: project, session: session, text: text.isEmpty ? "It has finished." : text, full: text.isEmpty ? "It has finished." : ClaudeHooks.summarise(said, max: 1400))
         case "Notification":
-            let text = ClaudeHooks.summarise(data["message"] as? String ?? "")
+            let message = data["message"] as? String ?? ""
+            // A while after it finishes, Claude Code also says it is "waiting for your input": that it finished was already told.
+            if message.range(of: "waiting for (your )?input", options: [.regularExpression, .caseInsensitive]) != nil { return nil }
+            let text = ClaudeHooks.summarise(message)
             let shown = text.isEmpty ? "It is waiting for you." : text
             self.init(kind: .needsYou, project: project, session: session, text: shown, full: shown)
         default:

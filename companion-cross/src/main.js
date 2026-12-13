@@ -479,7 +479,7 @@ function readClaudeSettings() {
 }
 function claudeCodeOn() { const s = readClaudeSettings(); return !!s && claudeHooks.hasHooks(s); }
 function claudeCodeItem() {
-  return { label: 'Tell Me When Claude Code Finishes', type: 'checkbox', checked: claudeCodeOn(), click: (item) => setClaudeCode(item.checked) };
+  return { label: 'Claude Notifications', type: 'checkbox', checked: claudeCodeOn(), click: (item) => setClaudeCode(item.checked) };
 }
 function setClaudeCode(on) {
   const settingsNow = readClaudeSettings();
@@ -494,7 +494,7 @@ function setClaudeCode(on) {
     const part = `${CLAUDE_SETTINGS}.companion.part`;
     fs.writeFileSync(part, JSON.stringify(next, null, 2) + '\n');
     fs.renameSync(part, CLAUDE_SETTINGS); // whole or not at all
-    say(on ? 'I will tell you when Claude Code finishes. Chats already open need a restart to start telling me.' : 'I will stop listening to Claude Code', { sticky: on });
+    say(on ? 'Claude notifications are on. Chats already open need a restart to start telling me.' : 'Claude notifications are off');
   } catch (err) {
     console.error('claude code settings', err);
     say('I could not change Claude Code\'s settings', { sticky: true });
