@@ -21,7 +21,8 @@ your screen and carries a menu.
   - **Use its power**: see below.
   - **Agents**: FriedLiver's chats: which work, which wait for you, which are done.
   - **Tuck away**: back to peeking.
-  - **Updates and Quit**: here too, for when the menu bar's icon is out of sight.
+  - **More** (the three dots): everything, as the menu bar and a right-click have it: Claude Notifications,
+    the rest of the lists, updates and Quit (for when the menu bar's icon is out of sight).
 
 The menu bar has the same things as a menu (right-clicking the character opens it too), for when the character
 is tucked away or behind something. It is in the order of a busy day: **Claude Notifications**, **Prompt an App**
@@ -33,7 +34,7 @@ About* ticks and the characters to choose from.
 
 Standing on the floor where it came out and left alone, it strolls along the bottom of the screen every so
 often. Put anywhere else, it stays exactly where you put it. When you have been away three minutes it dims
-and sleeps; while music plays it sways. **Wander About**, under Updates and Quit, keeps it still.
+and sleeps; while music plays it sways. **Wander About**, under Character in the menu, keeps it still.
 
 ## Its power
 
@@ -108,7 +109,7 @@ toolbar's shelf button shows the list and puts it away. Files are remembered acr
 
 It says hello when it first comes out, nods when you copy something, names the song that starts, tells you
 when a timer is up and when the battery falls to 20% and 10%. What it says shows in a bubble over its head;
-click the bubble to dismiss it. **Reactions**, under Updates and Quit, turns the chatter off (timers and the
+click the bubble to dismiss it. **Reactions**, under Character in the menu, turns the chatter off (timers and the
 battery still speak).
 
 ## What macOS will ask

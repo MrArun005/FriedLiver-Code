@@ -10,7 +10,9 @@ tucks back. Drag it anywhere. Right-click it (or use the tray icon) for the menu
 
 ## The menu
 
-Right-clicking the character opens its own drawn menu beside it: each thing has its coloured mark, a switch
+Rest the pointer on the character and a bar of buttons shows over its head — Clipboard, Shelf, Capture,
+Timer, Now Playing, Character, its move, its power, Prompt an App, Agents, tuck away — each opening its list.
+The three dots at the end, or a right-click, open the whole menu, drawn beside the character: each thing has its coloured mark, a switch
 is a switch, and a list opens in place with a way back. Arrow keys, Enter and Esc work; a click anywhere else
 puts it away. The tray icon has the same things, in the same order, as the system's menu.
 

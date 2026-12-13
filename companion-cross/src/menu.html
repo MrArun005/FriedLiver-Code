@@ -159,7 +159,8 @@ addEventListener('keydown', (e) => {
   else return;
   e.preventDefault();
 });
-function show(items) { root = items || []; path = []; draw(); }
+// The whole menu, or one of its lists already open (asked for from the bar over the character).
+function show(view) { root = (view && view.items) || []; path = view && view.open && root.some((i) => i.id === view.open) ? [view.open] : []; draw(); }
 window.menu.onMenu(show);
 window.menu.state().then(show);
 </script>

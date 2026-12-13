@@ -54,6 +54,8 @@ final class ToolbarController {
     private let background = HoverView()
     private let stack = NSStackView()
     var onPointerInside: (Bool) -> Void = { _ in }
+    /// It came up, or went: what stands over the character makes room.
+    var onChange: () -> Void = {}
     private(set) var isVisible = false
 
     init() {
@@ -99,12 +101,15 @@ final class ToolbarController {
         if y + size.height > screen.maxY { y = max(screen.minY + 6, character.minY - size.height - 4) }
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
         panel.orderFrontRegardless()
+        let was = isVisible
         isVisible = true
+        if !was { onChange() }
     }
 
     func hide() {
         guard isVisible else { return }
         panel.orderOut(nil)
         isVisible = false
+        onChange()
     }
 }

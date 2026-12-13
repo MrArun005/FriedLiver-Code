@@ -57,6 +57,14 @@ jobs:
           printf '%s' '{"hook_event_name":"Notification","cwd":"/Users/me/blog","session_id":"live-2","message":"Claude needs your permission to use Bash"}' > "$events/2.json"
           sleep 5
           screencapture -x shots/macos-cards.png || echo "::warning::no picture of the screen could be taken"
+          # The bar over its head, and the menu its three dots open: the pointer is moved there as a person
+          # would, where the runner allows it. Pictures only; nothing here can fail the build.
+          swift scripts/point.swift 793 630 || true
+          sleep 2
+          screencapture -x shots/macos-bar.png || true
+          swift scripts/point.swift 994 "${BAR_Y:-560}" click || true
+          sleep 2
+          screencapture -x shots/macos-more.png || true
           if ls "$events"/*.json >/dev/null 2>&1; then echo "::error::the Companion did not take the events in"; kill "$pid"; exit 1; fi
           if ! kill -0 "$pid" 2>/dev/null; then echo "::error::Companion exited while showing notifications"; exit 1; fi
           kill "$pid"

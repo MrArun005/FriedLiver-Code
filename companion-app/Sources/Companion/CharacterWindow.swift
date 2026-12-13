@@ -122,6 +122,8 @@ final class CharacterWindowController {
     var menu: () -> NSMenu? = { nil }
     /// Files or text dropped on the character.
     var dropped: ([URL], String?) -> Void = { _, _ in }
+    /// Its bar of buttons is up.
+    var barShowing: Bool { toolbar.isVisible }
     /// It moved (dragged, brought out, tucked away): what stands on its head follows.
     var moved: () -> Void = {}
     /// Something is held over its head (Claude's notifications): it does not stroll off with it.
@@ -154,6 +156,7 @@ final class CharacterWindowController {
 
         pointer.onEnter = { [weak self] in self?.onCharacter = true; self?.scheduleToolbar() }
         pointer.onExit = { [weak self] in self?.onCharacter = false; self?.hover?.cancel(); self?.scheduleHide() }
+        toolbar.onChange = { [weak self] in self?.moved() }
         toolbar.onPointerInside = { [weak self] inside in self?.onToolbar = inside; if !inside { self?.scheduleHide() } }
         pointer.onDown = { [weak self] at in self?.press(at) }
         pointer.onDrag = { [weak self] at in self?.drag(at) }

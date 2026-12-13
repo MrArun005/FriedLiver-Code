@@ -804,11 +804,13 @@ ipcMain.on('hold', (e, on) => { if (fromCharacter(e)) hot.held = !!on; });
 // system's menu, with the same things in the same order.)
 const MENU_WIDTH = 296;
 let menuWin = null;
-let menuNow = { items: [], handlers: new Map() };
+let menuNow = { items: [], handlers: new Map(), open: null };
 let menuShownAt = 0;
-function openMenu() {
+function openMenu(list) {
   menuNow = menuModel.number(menuTemplate());
-  if (menuWin) { menuWin.webContents.send('menu', menuNow.items); return; } // it says how tall it is, then it is shown
+  // From the bar: straight to that list (the way back leads to everything else).
+  menuNow.open = (menuNow.items.find((i) => list && i.glyph === list && i.type === 'submenu') || {}).id || null;
+  if (menuWin) { menuWin.webContents.send('menu', { items: menuNow.items, open: menuNow.open }); return; } // it says how tall it is, then it is shown
   menuWin = new BrowserWindow({
     width: MENU_WIDTH, height: 320, x: 0, y: 0,
     frame: false, transparent: true, hasShadow: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
@@ -824,7 +826,7 @@ function openMenu() {
 }
 function closeMenu() { if (menuWin && menuWin.isVisible()) menuWin.hide(); }
 const fromMenu = (e) => menuWin && e.sender === menuWin.webContents;
-ipcMain.handle('menu:state', (e) => (fromMenu(e) ? menuNow.items : null));
+ipcMain.handle('menu:state', (e) => (fromMenu(e) ? { items: menuNow.items, open: menuNow.open } : null));
 ipcMain.on('menu:size', (e, height) => {
   if (!fromMenu(e) || !Number.isFinite(height) || !characterWin) return;
   const win = characterWin.getBounds();
@@ -848,6 +850,7 @@ ipcMain.on('menu:pick', (e, id, checked) => {
   try { chosen.click({ checked: !!checked }); } catch (err) { console.error('menu', err); }
 });
 ipcMain.on('context-menu', (e) => { if (fromCharacter(e)) openMenu(); });
+ipcMain.on('bar', (e, name) => { if (fromCharacter(e)) openMenu(typeof name === 'string' ? name : null); });
 ipcMain.on('battery', (e, now) => {
   if (!fromCharacter(e)) return;
   const line = alive.batteryLine(battery, now);

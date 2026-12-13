@@ -85,8 +85,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if character?.isPlaced == true {
             actions.append(ToolbarAction(symbol: "arrow.down.to.line", label: "Tuck away at the bottom") { [weak self] _ in self?.character?.tuckAway() })
         }
-        // Quit is here too: the menu bar's icon can be out of sight behind the notch.
-        actions.append(ToolbarAction(symbol: "ellipsis.circle", label: "Updates and Quit") { [weak self] view in self?.open(self?.appItems() ?? [], under: view) })
+        // The three dots: everything, as the menu bar and a right-click have it (Quit too: the menu bar's icon
+        // can be out of sight behind the notch).
+        actions.append(ToolbarAction(symbol: "ellipsis.circle", label: "More") { [weak self] view in
+            guard let self else { return }
+            let all = NSMenu()
+            self.menuNeedsUpdate(all)
+            let items = all.items
+            all.removeAllItems()
+            self.open(items, under: view)
+        })
         return actions
     }
 
@@ -162,10 +170,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return [chatter, wander]
     }
 
-    /// The toolbar's last list: updates, how it behaves, and Quit.
-    private func appItems() -> [NSMenuItem] {
-        updateItems() + behaviourItems() + [.separator(), action("Quit Companion", symbol: "power") { NSApp.terminate(nil) }]
-    }
 
     // MARK: - Alive: it reacts, holds things, keeps time, names the song, and reads the screen
 
@@ -324,7 +328,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         agents.onNews = { [weak self] news in self?.agentNews(news) }
         agents.start()
         // Claude Code's answers arrive as notifications; a reply typed on one goes to that project's window.
-        cards.anchor = { [weak self] in self?.character?.whereItShows }
+        cards.anchor = { [weak self] in
+            // Over its head, and over its bar of buttons when that is up.
+            guard let character = self?.character else { return nil }
+            var at = character.whereItShows
+            if character.barShowing { at.frame.size.height += 46 }
+            return at
+        }
         character?.moved = { [weak self] in self?.cards.follow() }
         claude.onEvent = { [weak self] event in
             guard let self else { return }

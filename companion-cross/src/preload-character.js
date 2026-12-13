@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('companion', {
   onHolding: (fn) => ipcRenderer.on('holding', (_e, on) => fn(on)),
   onTimer: (fn) => ipcRenderer.on('timer', (_e, endsAt) => fn(endsAt)),
   contextMenu: () => ipcRenderer.send('context-menu'),
+  // A button of the bar over its head: the list it opens, or 'more' for the whole menu.
+  bar: (name) => ipcRenderer.send('bar', name),
   onCharacter: (fn) => ipcRenderer.on('character', (_e, c) => fn(c)),
   onReload: (fn) => ipcRenderer.on('reload', (_e, s) => fn(s)),
   onDoMove: (fn) => ipcRenderer.on('do-move', () => fn()),
