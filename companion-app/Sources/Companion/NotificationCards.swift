@@ -213,6 +213,9 @@ final class CardsController {
     private var drafts: [Int: String] = [:]
     private var opened = Set<Int>()
     private var notes: [Int: String] = [:]
+    /// Each notification clears itself after this long, so the character is not held still by one left on screen.
+    private static let life: TimeInterval = 5
+    private var timers: [Int: Timer] = [:]
 
     /// A reply typed on a card: the event it answers, the text, and what to call with an error (nil when sent).
     var onReply: (ClaudeEvent, String, @escaping (String?) -> Void) -> Void = { _, _, _ in }
@@ -239,19 +242,39 @@ final class CardsController {
 
     /// A chat that speaks again replaces what it said before: one notification to a chat.
     func add(_ event: ClaudeEvent) {
-        if !event.session.isEmpty { cards.removeAll { $0.event.session == event.session } }
-        cards.append(Card(id: next, event: event, at: Date()))
+        if !event.session.isEmpty { cards.filter { $0.event.session == event.session }.forEach { drop($0.id) } }
+        let id = next
         next += 1
-        if cards.count > 12 { cards.removeFirst(cards.count - 12) }
+        cards.append(Card(id: id, event: event, at: Date()))
+        if cards.count > 12 { cards.prefix(cards.count - 12).forEach { drop($0.id) }; cards.removeFirst(cards.count - 12) }
+        scheduleDismiss(id)
         draw(slideIn: true)
     }
 
+    /// A card goes on its own once its time is up — but not while you are reading it or part-way through a reply.
+    private func scheduleDismiss(_ id: Int) {
+        timers[id]?.invalidate()
+        timers[id] = Timer.scheduledTimer(withTimeInterval: CardsController.life, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.timers[id] = nil
+            guard !self.opened.contains(id), (self.drafts[id] ?? "").isEmpty else { return } // being read or answered: it stays
+            self.remove(id)
+        }
+    }
+
     private func remove(_ id: Int) {
+        timers.removeValue(forKey: id)?.invalidate()
         cards.removeAll { $0.id == id }
         drafts[id] = nil
         notes[id] = nil
         opened.remove(id)
         draw()
+    }
+
+    /// Forget a card without a redraw: its timer goes too.
+    private func drop(_ id: Int) {
+        timers.removeValue(forKey: id)?.invalidate()
+        cards.removeAll { $0.id == id }
     }
 
     private func draw(slideIn: Bool = false, focus: Int? = nil) {
@@ -355,6 +378,8 @@ final class CardsController {
     }
 
     @objc private func clearAll() {
+        timers.values.forEach { $0.invalidate() }
+        timers.removeAll()
         cards.removeAll()
         drafts.removeAll()
         notes.removeAll()
