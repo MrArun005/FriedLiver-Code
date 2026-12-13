@@ -69,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.character?.say(self.claude.set(on: !self.claude.isOn), sticky: true)
         }
         notify.state = claude.isOn ? .on : .off
-        notify.toolTip = "When Claude Code finishes or needs you, wherever it runs, its answer arrives as a notification you can reply on"
+        setHelp(notify, "When Claude Code finishes or needs you, its answer arrives as a notification you can reply on")
         menu.addItem(notify)
         menu.addItem(submenu("Prompt an App", symbol: "paperplane", help: "Type a prompt here and send it into any app window you pick — connect an app first", items: appsItems()))
         menu.addItem(submenu(agentsLabel, symbol: "person.2", help: "Your FriedLiver editor chats, with the ones that need you first", items: agentItems()))
@@ -570,7 +570,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func submenu(_ title: String, symbol: String, help: String? = nil, items: [NSMenuItem]) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        item.toolTip = help // shown when the pointer rests on the option
+        setHelp(item, help)
         let sub = NSMenu(title: title)
         sub.autoenablesItems = false
         items.forEach(sub.addItem)
@@ -581,8 +581,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func action(_ title: String, symbol: String? = nil, help: String? = nil, _ run: @escaping () -> Void) -> NSMenuItem {
         let item = ClosureMenuItem(title: title, run: run)
         if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
-        item.toolTip = help // shown when the pointer rests on the option
+        setHelp(item, help)
         return item
+    }
+
+    /// The option's help: a grey second line under it (menu tooltips do not show, least of all on a submenu).
+    private func setHelp(_ item: NSMenuItem, _ help: String?) {
+        guard let help else { return }
+        item.toolTip = help
+        if #available(macOS 14.4, *) { item.subtitle = help }
     }
 
     private func note(_ title: String) -> NSMenuItem {
