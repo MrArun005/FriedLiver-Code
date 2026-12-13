@@ -476,7 +476,7 @@ function openPrompt(what) {
   if (promptWin) { promptWin.reload(); promptWin.show(); promptWin.focus(); return; }
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
   promptWin = new BrowserWindow({
-    width: 460, height: 330, x: Math.round(area.x + area.width / 2 - 230), y: Math.round(area.y + area.height * 0.28),
+    width: 480, height: 480, x: Math.round(area.x + area.width / 2 - 240), y: Math.round(area.y + area.height * 0.28),
     resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, show: false,
     title: 'Prompt an App', autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload-prompt.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
