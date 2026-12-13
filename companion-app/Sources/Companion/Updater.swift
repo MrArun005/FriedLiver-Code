@@ -51,9 +51,18 @@ final class Updater {
             status = "Opened the release page: can't replace the app here"
             return
         }
-        // A real-certificate copy also checks the download carries that same certificate; an ad-hoc copy has no
-        // certificate to match and relies on GitHub's recorded SHA-256 (verified below) alone.
-        let requirement = Updater.ownRequirement().flatMap { UpdateCheck.canVerify(requirement: $0) ? $0 : nil }
+        // How this copy is signed decides what an update must satisfy. Fail closed: if we cannot read the
+        // signature at all (unsigned, or codesign failed/unparseable), we do not self-install — only a copy
+        // confirmed ad-hoc skips the certificate match, and then GitHub's SHA-256 (verified below) is its guarantee.
+        let requirement: String?
+        switch Updater.signing() {
+        case .certificate(let r): requirement = r
+        case .adHoc: requirement = nil
+        case .unverifiable:
+            NSWorkspace.shared.open(release.page)
+            status = "Opened the release page: this copy can't check an update"
+            return
+        }
         working = true
         status = "Downloading \(release.version)…"
         URLSession.shared.downloadTask(with: release.download) { [weak self] file, response, _ in
@@ -107,6 +116,20 @@ final class Updater {
             }
         }
         return .success(newApp)
+    }
+
+    /// How the running copy is signed, which decides what an update has to satisfy.
+    private enum Signing {
+        case certificate(String) // signed by a real certificate: the update must carry the same one
+        case adHoc                // a one-build signature: no certificate to match, SHA-256 is the guarantee
+        case unverifiable         // unsigned, or the signature could not be read: do not self-install
+    }
+
+    private static func signing() -> Signing {
+        guard let requirement = ownRequirement() else { return .unverifiable } // unsigned, or codesign failed
+        if UpdateCheck.canVerify(requirement: requirement) { return .certificate(requirement) }
+        if requirement.lowercased().contains("cdhash") { return .adHoc } // confirmed one-build (ad-hoc) signature
+        return .unverifiable // a requirement we don't recognise: don't guess
     }
 
     /// This copy's designated requirement, as `codesign -d -r-` prints it.
