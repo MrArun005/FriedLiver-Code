@@ -6,6 +6,8 @@ const chars = require('./characters');
 const { Vault } = require('./vault');
 const alive = require('./alive');
 const ocr = require('./ocr');
+const reach = require('./reach');
+const reachOS = require('./reach-os');
 const { execFile } = require('child_process');
 
 const BUILTIN_DIR = path.join(__dirname, 'characters');
@@ -194,6 +196,11 @@ function buildMenu() {
     { label: 'Do Its Move', click: () => characterWin?.webContents.send('do-move') },
     { label: 'Use Its Power', click: usePower },
     { type: 'separator' },
+    { label: 'Prompt an App', submenu: [
+      ...connections.all.map((c) => ({ label: `${c.name}…`, click: () => openPrompt({ mode: 'prompt', key: c.key }) })),
+      ...(connections.all.length ? [{ type: 'separator' }] : [{ label: 'Connect an app, then type prompts into it from here', enabled: false }]),
+      { label: 'Connect an Open App…', click: () => openPrompt({ mode: 'connect' }) },
+    ] },
     { label: agentsLabel(), submenu: agentItems() },
     { label: shelf.items.length ? `Shelf (${shelf.items.length})` : 'Shelf', submenu: shelfItems },
     { label: 'Capture', submenu: [
@@ -457,6 +464,90 @@ function agentItems() {
 // The editor registers this address for itself; opening it brings its window forward.
 function openEditor() { shell.openExternal('friedliver://open').catch(() => say('I could not find FriedLiver to open')); }
 
+// ---------- prompting other apps: a prompt typed here goes into the window you pick ----------
+// Only on your word: what you typed, into windows you chose, of an app you connected. The prompt is pasted
+// (your clipboard is put back) and sent with the key set for that app.
+const connections = new reach.Connections(settings.connections);
+function saveConnections() { settings.connections = connections.toJSON(); saveSettings(); refreshTray(); }
+let promptWin = null;
+let promptFor = { mode: 'connect', key: '', preferred: '' };
+function openPrompt(what) {
+  promptFor = { mode: what.mode, key: what.key || '', preferred: what.preferred || '' };
+  if (promptWin) { promptWin.reload(); promptWin.show(); promptWin.focus(); return; }
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  promptWin = new BrowserWindow({
+    width: 460, height: 330, x: Math.round(area.x + area.width / 2 - 230), y: Math.round(area.y + area.height * 0.28),
+    resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, show: false,
+    title: 'Prompt an App', autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload-prompt.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  promptWin.setMenuBarVisibility(false);
+  harden(promptWin);
+  promptWin.loadFile(path.join(__dirname, 'prompt.html'));
+  promptWin.once('ready-to-show', () => { promptWin.show(); promptWin.focus(); });
+  promptWin.on('closed', () => { promptWin = null; });
+}
+const fromPrompt = (e) => promptWin && e.sender === promptWin.webContents;
+async function promptState() {
+  const available = await reachOS.available();
+  const open = available.ok ? await reachOS.list() : [];
+  if (promptFor.mode === 'connect') {
+    return { mode: 'connect', available, apps: reach.openApps(open).map((a) => ({ ...a, connected: !!connections.get(a.key) })) };
+  }
+  const windows = open.filter((w) => w.app === promptFor.key);
+  return { mode: 'prompt', available, connection: connections.get(promptFor.key), windows, labels: reach.windowLabels(windows), preferred: promptFor.preferred, submits: reach.SUBMITS };
+}
+ipcMain.handle('reach:state', (e) => (fromPrompt(e) ? promptState() : null));
+ipcMain.handle('reach:connect', async (e, key) => {
+  if (!fromPrompt(e)) return null;
+  // Only an app that really has a window open now can be connected.
+  const app = reach.openApps(await reachOS.list()).find((a) => a.key === key);
+  if (app && connections.add({ key: app.key, name: app.name })) { saveConnections(); say(`Connected to ${app.name}`, { hop: true }); promptFor = { mode: 'prompt', key: app.key, preferred: '' }; }
+  return promptState();
+});
+ipcMain.handle('reach:update', async (e, key, change) => {
+  if (!fromPrompt(e) || !change || typeof change !== 'object') return null;
+  const ok = connections.update(key, { ...(typeof change.submit === 'string' ? { submit: change.submit } : {}), ...(typeof change.focusKeys === 'string' ? { focusKeys: change.focusKeys } : {}) });
+  if (!ok) return { refused: true };
+  saveConnections();
+  return promptState();
+});
+ipcMain.handle('reach:raise', (e, id) => (fromPrompt(e) ? reachOS.raise(String(id)) : false));
+ipcMain.handle('reach:disconnect', (e, key) => { if (!fromPrompt(e)) return; connections.remove(String(key)); saveConnections(); promptWin?.close(); });
+ipcMain.on('reach:close', (e) => { if (fromPrompt(e)) promptWin?.close(); });
+let sending = false;
+ipcMain.handle('reach:send', async (e, key, ids, text) => {
+  if (!fromPrompt(e)) return null;
+  const connection = connections.get(String(key));
+  const prompt = reach.cleanPrompt(text);
+  if (!connection || !prompt || !Array.isArray(ids)) return { error: 'Nothing to send.' };
+  if (sending) return { error: 'Still sending the last one.' };
+  // The windows are looked up again: only ones that are open now, and that belong to this app, are typed into.
+  const open = (await reachOS.list()).filter((w) => w.app === connection.key);
+  const targets = open.filter((w) => ids.map(String).includes(w.id));
+  if (!targets.length) return { error: `${connection.name} has no such window open any more.` };
+  sending = true;
+  const kept = clipboard.readText();
+  lastText = prompt; // borrowed for the paste: not something you copied
+  clipboard.writeText(prompt);
+  // The first window is brought forward while this one still has the keyboard (Windows asks for that), then this one goes.
+  setTimeout(() => promptWin?.hide(), 150);
+  let reached = 0;
+  try {
+    for (const target of targets) {
+      if (await reachOS.pasteInto(target.id, { focus: reach.parseCombo(connection.focusKeys), submit: reach.submitCombo(connection.submit) })) reached++;
+    }
+  } finally {
+    await new Promise((r) => setTimeout(r, 500)); // the last paste has been taken
+    lastText = kept;
+    clipboard.writeText(kept);
+    sending = false;
+  }
+  promptWin?.close();
+  say(reached === 0 ? `I could not reach ${connection.name}` : reached === 1 ? `Sent to ${connection.name}` : `Sent to ${reached} windows of ${connection.name}`, { hop: reached > 0 });
+  return { reached };
+});
+
 // ---------- capture: a region of the screen as a picture, or the text in it ----------
 let captureWin = null;
 let pendingShot = null; // { image, dataURL, scale, mode }
@@ -589,6 +680,7 @@ if (!single) {
     watchPlaying();
     watchAgents();
     watchIdle();
+    reachOS.prepare(path.join(USER_DATA, 'reach'));
     shelfChanged();
     setInterval(refreshTray, 2000); // the clipboard menu shows what has been copied since
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));

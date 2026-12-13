@@ -119,4 +119,50 @@ assert.deepStrictEqual(a.feedNews([], chatsC), [], 'a chat already done when the
 assert.deepStrictEqual(a.feedNews([], chatsB).length, 1, 'one already waiting is');
 assert.strictEqual(a.statusMark('needs-you'), '● Needs you');
 
+// ---- reaching into other apps: connections, shortcuts, the window list ----
+const r = require('../src/reach.js');
+const cons = new r.Connections([{ key: 'antigravity.exe', name: 'Antigravity' }, { key: 'antigravity.exe', name: 'Again' }, { key: '' }, null, { key: 'notes', focusKeys: 'ctrl+l', submit: 'none' }, { key: 'bad', focusKeys: 'ctrl+nonsense', submit: 'launch' }]);
+assert.deepStrictEqual(cons.all.map((c) => c.key), ['antigravity.exe', 'notes', 'bad'], 'an app is connected once; nonsense is not a connection');
+assert.deepStrictEqual(cons.get('bad'), { key: 'bad', name: 'bad', focusKeys: '', submit: 'enter' }, 'settings it cannot read fall back');
+assert.strictEqual(cons.update('antigravity.exe', { submit: 'ctrl+enter', focusKeys: ' Ctrl + L ' }), true);
+assert.strictEqual(cons.update('antigravity.exe', { focusKeys: 'ctrl+' }), false, 'a shortcut it cannot read is refused');
+assert.strictEqual(cons.update('antigravity.exe', { submit: 'whatever' }), false);
+assert.deepStrictEqual(new r.Connections(JSON.parse(JSON.stringify(cons))).get('antigravity.exe'), { key: 'antigravity.exe', name: 'Antigravity', focusKeys: 'Ctrl + L', submit: 'ctrl+enter' }, 'they come back after a restart');
+cons.remove('notes');
+assert.strictEqual(cons.get('notes'), null);
+
+assert.deepStrictEqual(r.parseCombo('ctrl+shift+l'), { key: 'l', ctrl: true, shift: true, alt: false });
+assert.deepStrictEqual(r.parseCombo('Cmd + Return'), { key: 'enter', ctrl: true, shift: false, alt: false }, 'written the Mac way, read the Windows way');
+assert.strictEqual(r.parseCombo('ctrl'), null);
+assert.strictEqual(r.parseCombo('a+b'), null);
+assert.strictEqual(r.parseCombo(''), null);
+assert.strictEqual(r.toSendKeys(r.parseCombo('ctrl+shift+l')), '^+l');
+assert.strictEqual(r.toSendKeys(r.parseCombo('enter')), '{ENTER}');
+assert.strictEqual(r.toSendKeys(r.parseCombo('ctrl+enter')), '^{ENTER}');
+assert.strictEqual(r.toSendKeys(r.parseCombo('alt+f4')), '%{F4}');
+assert.strictEqual(r.toSendKeys(r.parseCombo('ctrl+[')), '^{[}', 'a character SendKeys reads as a command goes in braces');
+assert.strictEqual(r.toXdotool(r.parseCombo('ctrl+shift+l')), 'ctrl+shift+l');
+assert.strictEqual(r.toXdotool(r.parseCombo('ctrl+enter')), 'ctrl+Return');
+assert.strictEqual(r.toXdotool(r.parseCombo('ctrl+/')), 'ctrl+slash');
+assert.strictEqual(r.submitCombo('none'), null);
+assert.deepStrictEqual(r.submitCombo('ctrl+enter'), { key: 'enter', ctrl: true, shift: false, alt: false });
+
+const wins = r.parseWindows(JSON.stringify([
+  { id: 1001, pid: 50, app: 'Antigravity.exe', title: 'project-one — Antigravity' },
+  { id: '0x02a00003', pid: 50, app: 'Antigravity.exe', title: 'project-two — Antigravity' },
+  { id: 7, pid: 99, app: 'Companion.exe', title: 'our own window' },
+  { id: 8, pid: 60, app: 'notepad.exe', title: '   ' },
+  { id: 'rm -rf', pid: 61, app: 'evil.exe', title: 'x' },
+  { id: 9, pid: 62, app: 'notepad.exe', title: 'notes.txt\n- Notepad' },
+]), 99);
+assert.deepStrictEqual(wins.map((w) => [w.id, w.app, w.title]), [['1001', 'antigravity.exe', 'project-one — Antigravity'], ['0x02a00003', 'antigravity.exe', 'project-two — Antigravity'], ['9', 'notepad.exe', 'notes.txt - Notepad']], 'our own windows, untitled ones and ids that are not ids are left out');
+assert.deepStrictEqual(r.parseWindows(JSON.stringify({ id: 5, pid: 1, app: 'one.exe', title: 'Only one' }), 0).length, 1, 'PowerShell prints a single window as a bare object');
+assert.deepStrictEqual(r.parseWindows('not json', 0), []);
+assert.deepStrictEqual(r.openApps(wins), [{ key: 'antigravity.exe', name: 'Antigravity', count: 2 }, { key: 'notepad.exe', name: 'Notepad', count: 1 }]);
+assert.strictEqual(r.prettyName('agent-chat'), 'Agent Chat');
+assert.deepStrictEqual(r.windowLabels([{ title: 'same' }, { title: 'same' }, { title: 'x'.repeat(60) }]), ['same', 'same (2)', 'x'.repeat(47) + '…']);
+assert.strictEqual(r.cleanPrompt('  fix the login page \n'), 'fix the login page');
+assert.strictEqual(r.cleanPrompt('  \n'), null);
+assert.strictEqual(r.cleanPrompt('x'.repeat(50_001)), null);
+
 console.log('companion-cross logic: all checks pass');

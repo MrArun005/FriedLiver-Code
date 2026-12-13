@@ -52,6 +52,26 @@ The answer is always given in the editor. The Companion is only told: the editor
 the Companion does goes back. That is on purpose — a file any program of yours can write must never be able
 to approve an agent's command. `friedliver.companion.share` in the editor's settings turns the file off.
 
+## Prompt any app
+
+Connect an app to the character and you can type prompts into it without hunting for its window:
+**Prompt an App → Connect an Open App…**, and pick it from the apps that have a window open (Antigravity, a
+chat app, a terminal). After that the app is in the **Prompt an App** list. Choose it, pick one of its open
+windows — or **All N windows** — type the prompt and press Enter: each window comes forward in turn, the
+prompt is pasted into it and sent. **Show** brings the chosen window forward without sending anything.
+
+Each connected app has two settings, under *Settings for this app* in that window:
+
+- **After pasting, press** — Enter, Ctrl Enter, or nothing (the prompt is left in the box for you to send).
+- **Shortcut to its prompt box** — for an app whose prompt box is not ready when its window comes forward:
+  the shortcut that puts the cursor there (`ctrl+l`), pressed before the paste.
+
+It only ever acts on your word — the prompt you typed, into windows you picked, of an app you connected —
+and it puts back the text that was on your clipboard. It lists windows, not the tabs inside one. On Windows
+it uses PowerShell (part of Windows); on Linux it needs `wmctrl` and `xdotool` and an X11 session, since
+Wayland does not let one app type into another. Windows will not let it type into an app running as
+administrator unless the Companion is too.
+
 ## The shelf
 
 Drag files — or a piece of text — onto the character and it holds them. Drop a few now and a few later, from
@@ -113,7 +133,9 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 - `src/alive.js` — the shelf, timers, what it says, reading what is playing (no Electron; tested).
 - `src/capture.html`, `src/preload-capture.js` — the dimmed screen you drag a region on.
 - `src/ocr.js` — reading the text in a picture.
+- `src/reach.js`, `src/reach-os.js` — prompting other apps: the logic (tested), and the part that talks to Windows or X11.
+- `src/prompt.html`, `src/preload-prompt.js` — the window you type the prompt in.
 - `src/powers.js` — the powers' drawing code; the Mac app ships the same file.
 - `src/vault.js` — the encrypted password store (no Electron; tested).
 - `src/preload-character.js`, `src/preload-passwords.js` — the only bridges between a window and the app; the character window's has no password access.
-- `test/run.js` — the logic checks.
+- `test/run.js` — the logic checks. `test/reach-win.js` — prompting two real windows, on Windows only (CI runs it).
