@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updater.start()
 
         stage.load(store.moves())
-        let controller = CharacterWindowController(store: store, stage: stage, actions: { [weak self] in self?.toolbarActions() ?? [] })
+        let controller = CharacterWindowController(store: store, stage: stage)
         controller.menu = { [weak self] in
             let menu = NSMenu()
             menu.delegate = self // filled as it opens, the same as the menu bar's
@@ -57,60 +57,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = item
     }
 
-    // MARK: - The toolbar beside the character
-
-    /// One button per thing it does; each opens one flat list under itself.
-    private func toolbarActions() -> [ToolbarAction] {
-        shortcuts.refresh() // for the next time; this one shows the names read last
-        var actions = [
-            ToolbarAction(symbol: "bolt.fill", label: "Shortcuts") { [weak self] view in self?.open(self?.shortcutItems() ?? [], under: view) },
-            ToolbarAction(symbol: "doc.on.clipboard", label: "Clipboard history") { [weak self] view in self?.open(self?.clipboardItems() ?? [], under: view) },
-            ToolbarAction(symbol: shelf.items.isEmpty ? "tray" : "tray.full", label: shelf.items.isEmpty ? "Shelf: drop files or text on me" : "Shelf (\(shelf.items.count))") { [weak self] view in self?.shelfButton(view) },
-            ToolbarAction(symbol: "camera.viewfinder", label: "Capture the screen") { [weak self] view in self?.open(self?.captureItems() ?? [], under: view) },
-            ToolbarAction(symbol: "timer", label: timerLabel) { [weak self] view in self?.open(self?.timerItems() ?? [], under: view) },
-            ToolbarAction(symbol: "music.note", label: "Now playing") { [weak self] view in
-                self?.startPlaying()
-                self?.open(self?.playingItems() ?? [], under: view)
-            },
-            ToolbarAction(symbol: "clock.arrow.circlepath", label: "Recent apps") { [weak self] view in self?.open(self?.recentAppItems() ?? [], under: view) },
-            ToolbarAction(symbol: "person.crop.circle", label: "Character") { [weak self] view in self?.open(self?.characterItems() ?? [], under: view) },
-        ]
-        if character?.hasMove == true {
-            actions.append(ToolbarAction(symbol: "sparkles", label: "Do its move") { [weak self] _ in self?.character?.showMove() })
-        }
-        if character?.isPlaced == true {
-            actions.append(ToolbarAction(symbol: "wand.and.stars", label: "Use its power") { [weak self] _ in self?.character?.usePower() })
-        }
-        actions.append(ToolbarAction(symbol: "paperplane", label: "Prompt an app") { [weak self] view in self?.open(self?.appsItems() ?? [], under: view) })
-        actions.append(ToolbarAction(symbol: agents.waiting > 0 ? "person.crop.circle.badge.exclamationmark" : "person.2", label: agentsLabel) { [weak self] view in self?.open(self?.agentItems() ?? [], under: view) })
-        if let update = updater.available {
-            actions.append(ToolbarAction(symbol: "arrow.down.circle.fill", label: "Update to \(update.version)") { [weak self] view in self?.open(self?.updateItems() ?? [], under: view) })
-        }
-        if character?.isPlaced == true {
-            actions.append(ToolbarAction(symbol: "arrow.down.to.line", label: "Tuck away at the bottom") { [weak self] _ in self?.character?.tuckAway() })
-        }
-        // The three dots: everything, as the menu bar and a right-click have it (Quit too: the menu bar's icon
-        // can be out of sight behind the notch).
-        actions.append(ToolbarAction(symbol: "ellipsis.circle", label: "More") { [weak self] view in
-            guard let self else { return }
-            let all = NSMenu()
-            self.menuNeedsUpdate(all)
-            let items = all.items
-            all.removeAllItems()
-            self.open(items, under: view)
-        })
-        return actions
-    }
-
-    private func open(_ items: [NSMenuItem], under view: NSView) {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        items.forEach(menu.addItem)
-        character?.listOpen = true
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -6), in: view)
-        character?.listOpen = false
-    }
-
     // MARK: - The menu bar
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -125,49 +71,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         notify.state = claude.isOn ? .on : .off
         notify.toolTip = "When Claude Code finishes or needs you, wherever it runs, its answer arrives as a notification you can reply on"
         menu.addItem(notify)
-        menu.addItem(submenu("Prompt an App", symbol: "paperplane", items: appsItems()))
-        menu.addItem(submenu(agentsLabel, symbol: "person.2", items: agentItems()))
+        menu.addItem(submenu("Prompt an App", symbol: "paperplane", help: "Type a prompt here and send it into any app window you pick — connect an app first", items: appsItems()))
+        menu.addItem(submenu(agentsLabel, symbol: "person.2", help: "Your FriedLiver editor chats, with the ones that need you first", items: agentItems()))
         menu.addItem(.separator())
-        menu.addItem(submenu("Clipboard", symbol: "doc.on.clipboard", items: clipboardItems()))
-        menu.addItem(submenu(shelf.items.isEmpty ? "Shelf" : "Shelf (\(shelf.items.count))", symbol: "tray", items: shelfItems()))
-        menu.addItem(submenu("Capture", symbol: "camera.viewfinder", items: captureItems()))
-        menu.addItem(submenu("Shortcuts", symbol: "bolt.fill", items: shortcutItems()))
-        menu.addItem(submenu("Recent Apps", symbol: "clock.arrow.circlepath", items: recentAppItems()))
+        menu.addItem(submenu("Clipboard", symbol: "doc.on.clipboard", help: "Recent things you copied — text and pictures; click one to copy it again", items: clipboardItems()))
+        menu.addItem(submenu(shelf.items.isEmpty ? "Shelf" : "Shelf (\(shelf.items.count))", symbol: "tray", help: "Drop files or text on the character to hold them here, then drag them out later", items: shelfItems()))
+        menu.addItem(submenu("Capture", symbol: "camera.viewfinder", help: "Grab a region of the screen, or pull the text out of it", items: captureItems()))
+        menu.addItem(submenu("Shortcuts", symbol: "bolt.fill", help: "Run one of your macOS Shortcuts", items: shortcutItems()))
+        menu.addItem(submenu("Recent Apps", symbol: "clock.arrow.circlepath", help: "Jump back to an app you recently switched to", items: recentAppItems()))
         menu.addItem(.separator())
-        menu.addItem(submenu(timerLabel, symbol: "timer", items: timerItems()))
-        menu.addItem(submenu("Now Playing", symbol: "music.note", items: playingItems()))
+        menu.addItem(submenu(timerLabel, symbol: "timer", help: "Set a countdown; the character tells you when it's up", items: timerItems()))
+        menu.addItem(submenu("Now Playing", symbol: "music.note", help: "What's playing in Spotify or Music, with playback controls", items: playingItems()))
         menu.addItem(.separator())
-        menu.addItem(submenu("Character", symbol: "person.crop.circle", items: characterActions() + characterItems()))
+        menu.addItem(submenu("Character", symbol: "person.crop.circle", help: "Pick a character, choose your own folder, and set how it behaves", items: characterActions() + characterItems()))
         menu.addItem(.separator())
         updateItems().forEach(menu.addItem)
-        menu.addItem(action("Quit Companion", symbol: "power") { NSApp.terminate(nil) })
+        menu.addItem(action("Quit Companion", symbol: "power", help: "Quit Companion") { NSApp.terminate(nil) })
     }
 
     /// What the character itself does and how it behaves: the top of its own list, above the characters to choose from.
     private func characterActions() -> [NSMenuItem] {
         var items: [NSMenuItem] = []
         if character?.hasMove == true {
-            let move = action("Do Its Move", symbol: "sparkles") { [weak self] in self?.character?.showMove() }
+            let move = action("Do Its Move", symbol: "sparkles", help: "Play the character's signature move") { [weak self] in self?.character?.showMove() }
             if hotKey != nil { move.keyEquivalent = " "; move.keyEquivalentModifierMask = [.command, .shift] } // shows ⇧⌘Space; the Carbon key does the work
             items.append(move)
         }
         if character?.isPlaced == true {
-            items.append(action("Use Its Power", symbol: "wand.and.stars") { [weak self] in self?.character?.usePower() })
-            items.append(action("Tuck Away at the Bottom", symbol: "arrow.down.to.line") { [weak self] in self?.character?.tuckAway() })
+            items.append(action("Use Its Power", symbol: "wand.and.stars", help: "Set off the character's power effect where it stands") { [weak self] in self?.character?.usePower() })
+            items.append(action("Tuck Away at the Bottom", symbol: "arrow.down.to.line", help: "Send it back to peek from the bottom edge") { [weak self] in self?.character?.tuckAway() })
         } else {
-            items.append(action("Bring Out", symbol: "arrow.up.to.line") { [weak self] in self?.character?.bringOut() })
+            items.append(action("Bring Out", symbol: "arrow.up.to.line", help: "Bring the character out from the edge") { [weak self] in self?.character?.bringOut() })
         }
         return items + [.separator()] + behaviourItems() + [.separator()]
     }
 
     /// How it behaves, as two ticks.
     private func behaviourItems() -> [NSMenuItem] {
-        let chatter = action("Reactions") { [weak self] in
+        let chatter = action("Reactions", help: "Let it nod at copies, greet you, and name songs") { [weak self] in
             guard let self else { return }
             UserDefaults.standard.set(self.reactions, forKey: "quiet") // flips it
         }
         chatter.state = reactions ? .on : .off
-        let wander = action("Wander About") { [weak self] in
+        let wander = action("Wander About", help: "Let it stroll along the floor when you leave it alone") { [weak self] in
             guard let self else { return }
             UserDefaults.standard.set(self.wanders, forKey: "stay") // flips it
             self.character?.wanders = self.wanders
@@ -337,9 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cards.anchor = { [weak self] in
             // Over its head, and over its bar of buttons when that is up.
             guard let character = self?.character else { return nil }
-            var at = character.whereItShows
-            if character.barShowing { at.frame.size.height += 46 }
-            return at
+            return character.whereItShows
         }
         character?.moved = { [weak self] in self?.cards.follow() }
         claude.onEvent = { [weak self] event in
@@ -421,17 +365,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.saveShelf()
             self?.showShelf()
         })
-    }
-
-    /// The toolbar's shelf button: shows the shelf beside the character, or puts it away.
-    private func shelfButton(_ view: NSView) {
-        if shelf.items.isEmpty {
-            open([note("Drop files or text on the character"), note("A few now, a few later — then drag them all out")], under: view)
-        } else if character?.shelfShowing == true {
-            character?.hideShelf()
-        } else {
-            showShelf()
-        }
     }
 
     private func shelfItems() -> [NSMenuItem] {
@@ -634,9 +567,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Menu pieces
 
-    private func submenu(_ title: String, symbol: String, items: [NSMenuItem]) -> NSMenuItem {
+    private func submenu(_ title: String, symbol: String, help: String? = nil, items: [NSMenuItem]) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        item.toolTip = help // shown when the pointer rests on the option
         let sub = NSMenu(title: title)
         sub.autoenablesItems = false
         items.forEach(sub.addItem)
@@ -644,9 +578,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
-    private func action(_ title: String, symbol: String? = nil, _ run: @escaping () -> Void) -> NSMenuItem {
+    private func action(_ title: String, symbol: String? = nil, help: String? = nil, _ run: @escaping () -> Void) -> NSMenuItem {
         let item = ClosureMenuItem(title: title, run: run)
         if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+        item.toolTip = help // shown when the pointer rests on the option
         return item
     }
 

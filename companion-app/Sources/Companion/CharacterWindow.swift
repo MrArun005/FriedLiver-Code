@@ -31,7 +31,7 @@ final class CharacterPanel: NSPanel {
     }
 }
 
-/// Sits over the picture and takes the pointer: hover shows the toolbar, a drag moves the character, a click
+/// Sits over the picture and takes the pointer: a drag moves the character, a click
 /// brings it out, a right click (or Control-click) opens the app's menu, not the web view's picture menu.
 final class PointerView: NSView {
     var onEnter: () -> Void = {}
@@ -85,16 +85,10 @@ final class PointerView: NSView {
 
 final class CharacterWindowController {
     private static let size = NSSize(width: 160, height: 160)
-    /// The pointer rests this long on the character before the toolbar shows, so passing over it shows nothing.
-    private static let hoverDelay: TimeInterval = 0.3
-    /// And the toolbar stays this long after the pointer leaves, time enough to reach it.
-    private static let leaveDelay: TimeInterval = 0.5
 
     private let panel = CharacterPanel(size: CharacterWindowController.size)
     private let web: WKWebView
     private let pointer = PointerView()
-    private let actions: () -> [ToolbarAction]
-    private let toolbar = ToolbarController()
     private let bubble = BubbleController()
     private let shelfPanel = ShelfController()
     private let store: CharacterStore
@@ -102,13 +96,7 @@ final class CharacterWindowController {
     private let defaults = UserDefaults.standard
 
     private var placement: Placement = .peek
-    private var hover: DispatchWorkItem?
-    private var leave: DispatchWorkItem?
-    private var quietUntil = Date.distantPast
     private var onCharacter = false
-    private var onToolbar = false
-    /// A list opened from a toolbar button is showing: the toolbar stays until it closes.
-    var listOpen = false { didSet { if !listOpen { scheduleHide() } } }
     private var pressAt: NSPoint?
     private var originAtPress = NSPoint.zero
     private var dragging = false
@@ -122,20 +110,17 @@ final class CharacterWindowController {
     var menu: () -> NSMenu? = { nil }
     /// Files or text dropped on the character.
     var dropped: ([URL], String?) -> Void = { _, _ in }
-    /// Its bar of buttons is up.
-    var barShowing: Bool { toolbar.isVisible }
     /// It moved (dragged, brought out, tucked away): what stands on its head follows.
     var moved: () -> Void = {}
     /// Something is held over its head (Claude's notifications): it does not stroll off with it.
-    var holdStill = false { didSet { if holdStill { stopStroll(); hover?.cancel(); toolbar.hide() } } } // and no bar of buttons: the notification has the place to itself
+    var holdStill = false { didSet { if holdStill { stopStroll() } } }
     /// It came out for the first time since the app started.
     var cameOut: () -> Void = {}
     private var greeted = false
 
-    init(store: CharacterStore, stage: StageController, actions: @escaping () -> [ToolbarAction]) {
+    init(store: CharacterStore, stage: StageController) {
         self.store = store
         self.stage = stage
-        self.actions = actions
 
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false // a picture is shown, nothing runs
@@ -154,10 +139,8 @@ final class CharacterWindowController {
             placement = .placed(NSPoint(x: defaults.double(forKey: "placedX"), y: defaults.double(forKey: "placedY")))
         }
 
-        pointer.onEnter = { [weak self] in self?.onCharacter = true; self?.scheduleToolbar() }
-        pointer.onExit = { [weak self] in self?.onCharacter = false; self?.hover?.cancel(); self?.scheduleHide() }
-        toolbar.onChange = { [weak self] in self?.moved() }
-        toolbar.onPointerInside = { [weak self] inside in self?.onToolbar = inside; if !inside { self?.scheduleHide() } }
+        pointer.onEnter = { [weak self] in self?.onCharacter = true }
+        pointer.onExit = { [weak self] in self?.onCharacter = false }
         pointer.onDown = { [weak self] at in self?.press(at) }
         pointer.onDrag = { [weak self] at in self?.drag(at) }
         pointer.onUp = { [weak self] at in self?.release(at) }
@@ -168,8 +151,6 @@ final class CharacterWindowController {
         }
         pointer.onMenu = { [weak self] event in
             guard let self, !self.performing, let menu = self.menu() else { return }
-            self.hover?.cancel()
-            self.toolbar.hide()
             NSMenu.popUpContextMenu(menu, with: event, for: self.pointer)
         }
 
@@ -247,7 +228,6 @@ final class CharacterWindowController {
     /// Back to peeking from the bottom edge, as if untouched.
     func tuckAway() {
         guard !performing else { return }
-        toolbar.hide()
         bubble.dismiss()
         shelfPanel.hide()
         placement = .peek
@@ -282,7 +262,7 @@ final class CharacterWindowController {
         guard !performing else { return }
         stopStroll()
         let place = seen
-        bubble.say(text, over: place.frame, on: place.screen, lift: toolbar.isVisible ? 46 : 0, sticky: sticky, onClick: onClick)
+        bubble.say(text, over: place.frame, on: place.screen, lift: 0, sticky: sticky, onClick: onClick)
         if hop { self.hop() }
     }
 
@@ -315,7 +295,6 @@ final class CharacterWindowController {
 
     /// Where the character shows, for something to be placed over it (the prompt box).
     var whereItShows: (frame: NSRect, screen: NSRect) { seen }
-    var shelfShowing: Bool { shelfPanel.isVisible }
 
     // MARK: - Its power
 
@@ -363,7 +342,7 @@ final class CharacterWindowController {
     }
 
     private var undisturbed: Bool {
-        !performing && pressAt == nil && !onCharacter && !toolbar.isVisible && !bubble.isVisible && !shelfPanel.isVisible && !listOpen && !holdStill
+        !performing && pressAt == nil && !onCharacter && !bubble.isVisible && !shelfPanel.isVisible && !holdStill
     }
 
     private func tick() {
@@ -451,7 +430,6 @@ final class CharacterWindowController {
     private func enter(_ art: StageArt, at origin: NSPoint) {
         performing = true
         entered = true
-        toolbar.hide()
         bubble.dismiss()
         shelfPanel.hide()
         panel.alphaValue = 0
@@ -471,7 +449,6 @@ final class CharacterWindowController {
     /// The stage plays its way out from where it stands; `then` runs when it is gone.
     private func exit(_ art: StageArt, then: @escaping () -> Void) {
         performing = true
-        toolbar.hide()
         bubble.dismiss()
         shelfPanel.hide()
         // The window goes once the stage's copy is drawn over it, so the character is never missing for a frame.
@@ -486,8 +463,6 @@ final class CharacterWindowController {
     private func press(_ at: NSPoint) {
         guard !performing else { return }
         stopStroll()
-        hover?.cancel()
-        toolbar.hide()
         pressAt = at
         originAtPress = panel.frame.origin
         dragging = false
@@ -511,48 +486,10 @@ final class CharacterWindowController {
         defer { pressAt = nil; dragging = false }
         if dragging {
             place(at: panel.frame.origin, animated: true)
-            quietUntil = Date().addingTimeInterval(0.6) // dropped under the pointer: no toolbar until it leaves and returns
             return
         }
-        // A click: out it comes if it was peeking, and the toolbar shows at once.
+        // A click brings it out if it was peeking.
         if placement == .peek { bringOut() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.showToolbar() }
-    }
-
-    private func scheduleToolbar() {
-        hover?.cancel()
-        leave?.cancel()
-        guard !performing, pressAt == nil, Date() >= quietUntil, !toolbar.isVisible, !holdStill else { return }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.pressAt == nil, NSEvent.pressedMouseButtons == 0 else { return }
-            self.showToolbar()
-        }
-        hover = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + CharacterWindowController.hoverDelay, execute: work)
-    }
-
-    /// The toolbar, beside the character where it rests now.
-    func showToolbar() {
-        guard !performing, !holdStill else { return }
-        hover?.cancel()
-        leave?.cancel()
-        let center = NSPoint(x: panel.frame.midX, y: max(panel.frame.midY, screenFrame.minY + 1))
-        // While it peeks, only its top shows: the toolbar sits over what is seen, not over the hidden part.
-        var seen = panel.frame
-        let bottom = placement == .peek ? peekEdge.minY : screenFrame(containing: center).minY
-        if seen.minY < bottom { seen = NSRect(x: seen.minX, y: bottom, width: seen.width, height: max(1, seen.maxY - bottom)) }
-        toolbar.show(actions(), beside: seen, on: screenFrame(containing: center))
-    }
-
-    /// The toolbar goes when the pointer has left the character and the toolbar, and no list is open.
-    private func scheduleHide() {
-        leave?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.onCharacter, !self.onToolbar, !self.listOpen else { return }
-            self.toolbar.hide()
-        }
-        leave = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + CharacterWindowController.leaveDelay, execute: work)
     }
 
     // MARK: - The picture
