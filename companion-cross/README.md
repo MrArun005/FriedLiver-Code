@@ -10,14 +10,123 @@ tucks back. Drag it anywhere. Right-click it (or use the tray icon) for the menu
 
 ## The menu
 
-- **Do Its Move** — play the character's move where it stands.
-- **Character** — the eight that come with it, then your own, a set to each folder. Pictures.
+Rest the pointer on the character and a bar of buttons shows over its head — Clipboard, Shelf, Capture,
+Timer, Now Playing, Character, its move, its power, Prompt an App, Agents, tuck away — each opening its list.
+The three dots at the end, or a right-click, open the whole menu, drawn beside the character. (While it
+holds a notification up there is no bar: the notification has the place to itself.) The menu: each thing has its coloured mark, a switch
+is a switch, and a list opens in place with a way back. Arrow keys, Enter and Esc work; a click anywhere else
+puts it away. The tray icon has the same things, in the same order, as the system's menu.
+
+- **Claude Notifications** — the switch at the top (see below).
+- **Prompt an App** — see below.
+- **Agents** — FriedLiver's chats: which work, which wait for you, which are done.
 - **Clipboard** — the last 10 pictures and 50 pieces of text you copied. Click one to copy it again.
+- **Shelf** — what you have dropped on it (see below).
+- **Capture** — *Capture a Region* copies the part of the screen you drag over as a picture; *Copy Text from
+  the Screen* reads the text in it and copies that. Both land in the clipboard history.
 - **Passwords** — see below.
-- **Choose Characters Folder…**, **Open at Login**, **Quit Companion**.
+- **Timer** — 1, 5, 15, 25, 45 or 60 minutes. The time left shows over its head; when it is up it comes out and says so.
+- **Now Playing** — the song, with play/pause, next and previous. Linux only for now (the desktop's MPRIS interface).
+- **Character** — *Do Its Move*, *Use Its Power*, the *Reactions* and *Wander About* switches, then the
+  characters: the eight that come with it, then your own, a set to each folder.
+- **Settings** — *Open at Login*, *Choose Characters Folder…*.
+- **Quit Companion**.
 
 One global shortcut summons it from anywhere — **⌘⇧Space** on a Mac, **Ctrl⇧Space** on Windows and Linux:
 the character comes out and does its move.
+
+## It walks, and can be thrown
+
+Out of its corner and left alone, it strolls along the bottom of the screen every so often. Pick it up and
+let go and it falls; fling it and it flies, tumbles, bounces off the floor and the sides, and lands. When you
+have been away three minutes it sleeps; while music plays it dances. **Wander About** in the menu keeps it
+where you put it.
+
+## Its power
+
+Every character has a power, by its name: lightning for a Thor or a Thunder, a web for a Spider-Man, a smash
+for a Hulk, a beam for an Iron Man or a robot, a shield for a Captain, and a burst of sparks for one with no
+power of its own. So your own Avengers get theirs with nothing to set up — name the picture after the hero.
+It uses it when a timer ends, when it takes something you drop on it, and when you ask (**Use Its Power**).
+With Reduce Motion on, powers are not played.
+
+## Agents
+
+When FriedLiver (the editor) is open, the Companion knows which of its chats are working, which wait for you
+and which are done. It says so when one starts waiting — "Claude needs you: Run npm test" — or finishes, and
+the **Agents** list shows them all. Clicking the bubble, or a chat in the list, brings the editor forward.
+
+The answer is always given in the editor. The Companion is only told: the editor writes a small file to
+`~/.friedliver/companion` (readable by you alone) with each chat's title and what it waits on, and nothing
+the Companion does goes back. That is on purpose — a file any program of yours can write must never be able
+to approve an agent's command. `friedliver.companion.share` in the editor's settings turns the file off.
+
+## Prompt any app
+
+Connect an app to the character and you can type prompts into it without hunting for its window:
+**Prompt an App → Connect an Open App…**, and pick it from the apps that have a window open (Antigravity, a
+chat app, a terminal). After that the app is in the **Prompt an App** list. Choose it, pick one of its open
+windows from the row of names — or **All N** — type the prompt and press Enter: each window comes forward in turn, the
+prompt is pasted into it and sent. **Show** brings the chosen window forward without sending anything.
+
+Each connected app has its settings behind the gear in that bar:
+
+- **After pasting, press** — Enter, Ctrl Enter, or nothing (the prompt is left in the box for you to send).
+- **Shortcut to its prompt box** — for an app whose prompt box is not ready when its window comes forward:
+  the shortcut that puts the cursor there (`ctrl+l`), pressed before the paste.
+- **Paste with** — for an app that does not paste with Ctrl+V. A terminal running an agent is the usual
+  one: `ctrl+shift+v` in most Linux terminals, `shift+insert` in xterm.
+
+It only ever acts on your word — the prompt you typed, into windows you picked, of an app you connected —
+and it puts back the text that was on your clipboard. It lists windows, not the tabs inside one. On Windows
+it uses PowerShell (part of Windows); on Linux it needs `wmctrl` and `xdotool` and an X11 session, since
+Wayland does not let one app type into another. Windows will not let it type into an app running as
+administrator unless the Companion is too.
+
+## Claude notifications
+
+**Claude Notifications**, at the top of the menu. Turn it on once. From then on, whenever a Claude Code chat finishes — in a
+terminal, in VS Code, in Antigravity — its answer comes to you by itself: the character comes out and holds
+up a notification over its head, built like macOS's own: the project, "Claude Code · finished", and the start of what it said.
+
+- **Read it.** Click the text for more of the answer.
+- **Reply on it.** Type in the card's reply field and press Enter: the reply goes into that project's chat,
+  wherever its window is. There is nothing to find and nothing to pick; the next answer comes back the same way.
+- **Close it** with the × at its corner, or leave it. Several stack, the newest nearest the character, with *Clear all*. They go
+  with the character when you drag it.
+- **When a chat needs your permission**, the card says so and offers **Show**, which brings its window
+  forward. Permission is given in Claude Code itself, never from the card.
+
+The character hops when one arrives. One card to a chat: a chat that speaks again replaces what it said.
+
+How it works: turning it on adds two hooks (`Stop`, `Notification`) to Claude Code's own `settings.json`,
+beside any you have; turning it off takes exactly those out again. Each runs a small script that drops what
+Claude Code reports into `~/.friedliver/companion/events`, readable by you alone; the Companion reads it,
+shows the card and deletes it. Nothing leaves the computer. Chats already open when you turn it on need a
+restart to start telling. A reply is pasted into the window whose title carries the project folder's name
+and sent with that app's key (see *Prompt any app*); if no window carries the name, the card says so.
+
+It hears from Claude Code only. An app with no such hooks — Antigravity's own agent, Claude on the web —
+cannot tell it anything.
+
+## The shelf
+
+Drag files — or a piece of text — onto the character and it holds them. Drop a few now and a few later, from
+different folders and apps; they pile up beside it. Drag one back out, or **Drag all N files** to carry the
+lot into a folder, an email or an upload box in one go. Click a piece of text to copy it. The files on the
+shelf are remembered across restarts (as paths; nothing is copied or moved); text is kept in memory only.
+
+## It reacts
+
+It says hello when it first comes out, nods when you copy something, names the song that starts, tells you
+when a timer is up and when the battery falls to 20% and 10%. What it says shows in a bubble over its head;
+click the bubble to dismiss it. **Reactions** in the menu turns the chatter off (timers still speak).
+
+## Reading text on the screen
+
+*Copy Text from the Screen* runs on your computer with tesseract.js and the English data that ships in the
+app; the picture never leaves it. Other languages are not read yet. On macOS the first capture asks for the
+Screen Recording permission; on Linux under Wayland the desktop's own screen-share prompt appears.
 
 ## Passwords
 
@@ -37,7 +146,7 @@ window only, which shows your pictures and draws, with no network and no access 
 
 ## What it keeps
 
-Clipboard history is in memory only and gone when you quit. Where the character sits, which one you chose,
+Clipboard history is in memory only and gone when you quit. The shelf's file paths are in `shelf.json`. Where the character sits, which one you chose,
 the folder you picked and your shortcut are in the app's settings. Passwords are in the OS secure store. Its
 only file on disk besides settings is the encrypted vault; it makes no network requests.
 
@@ -58,6 +167,14 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 - `src/character.html` — the see-through, click-through character window that plays the moves.
 - `src/passwords.html` — the vault's window.
 - `src/characters.js` — finding characters and moves on disk (no Electron; tested).
+- `src/alive.js` — the shelf, timers, what it says, reading what is playing (no Electron; tested).
+- `src/capture.html`, `src/preload-capture.js` — the dimmed screen you drag a region on.
+- `src/ocr.js` — reading the text in a picture.
+- `src/reach.js`, `src/reach-os.js` — prompting other apps: the logic (tested), and the part that talks to Windows or X11.
+- `src/prompt.html`, `src/preload-prompt.js` — the bar you type the prompt in.
+- `src/claude-hooks.js` — hearing from Claude Code: its settings, what a hook says, which window it is (tested).
+- `src/cards.html`, `src/preload-cards.js` — the notification cards.
+- `src/powers.js` — the powers' drawing code; the Mac app ships the same file.
 - `src/vault.js` — the encrypted password store (no Electron; tested).
 - `src/preload-character.js`, `src/preload-passwords.js` — the only bridges between a window and the app; the character window's has no password access.
-- `test/run.js` — the logic checks.
+- `test/run.js` — the logic checks. `test/reach-win.js` — prompting two real windows, on Windows only (CI runs it).

@@ -40,6 +40,31 @@ final class PointerView: NSView {
     var onDrag: (NSPoint) -> Void = { _ in }
     var onUp: (NSPoint) -> Void = { _ in }
     var onMenu: (NSEvent) -> Void = { _ in }
+    /// Something is being dragged over it (or has left), and what was dropped: files, or a piece of text.
+    var onDragOver: (Bool) -> Void = { _ in }
+    var onDrop: ([URL], String?) -> Void = { _, _ in }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        registerForDraggedTypes([.fileURL, .string])
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDragOver(true)
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { onDragOver(false) }
+    override func draggingEnded(_ sender: NSDraggingInfo) { onDragOver(false) }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let board = sender.draggingPasteboard
+        let files = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        let text = files.isEmpty ? board.string(forType: .string) : nil
+        guard !files.isEmpty || text != nil else { return false }
+        onDrop(files, text)
+        return true
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -70,6 +95,8 @@ final class CharacterWindowController {
     private let pointer = PointerView()
     private let actions: () -> [ToolbarAction]
     private let toolbar = ToolbarController()
+    private let bubble = BubbleController()
+    private let shelfPanel = ShelfController()
     private let store: CharacterStore
     private let stage: StageController
     private let defaults = UserDefaults.standard
@@ -93,6 +120,17 @@ final class CharacterWindowController {
     var isPlaced: Bool { placement != .peek }
     /// The app's menu, the menu bar's, for a right click on the character.
     var menu: () -> NSMenu? = { nil }
+    /// Files or text dropped on the character.
+    var dropped: ([URL], String?) -> Void = { _, _ in }
+    /// Its bar of buttons is up.
+    var barShowing: Bool { toolbar.isVisible }
+    /// It moved (dragged, brought out, tucked away): what stands on its head follows.
+    var moved: () -> Void = {}
+    /// Something is held over its head (Claude's notifications): it does not stroll off with it.
+    var holdStill = false { didSet { if holdStill { stopStroll(); hover?.cancel(); toolbar.hide() } } } // and no bar of buttons: the notification has the place to itself
+    /// It came out for the first time since the app started.
+    var cameOut: () -> Void = {}
+    private var greeted = false
 
     init(store: CharacterStore, stage: StageController, actions: @escaping () -> [ToolbarAction]) {
         self.store = store
@@ -118,10 +156,16 @@ final class CharacterWindowController {
 
         pointer.onEnter = { [weak self] in self?.onCharacter = true; self?.scheduleToolbar() }
         pointer.onExit = { [weak self] in self?.onCharacter = false; self?.hover?.cancel(); self?.scheduleHide() }
+        toolbar.onChange = { [weak self] in self?.moved() }
         toolbar.onPointerInside = { [weak self] inside in self?.onToolbar = inside; if !inside { self?.scheduleHide() } }
         pointer.onDown = { [weak self] at in self?.press(at) }
         pointer.onDrag = { [weak self] at in self?.drag(at) }
         pointer.onUp = { [weak self] at in self?.release(at) }
+        pointer.onDrop = { [weak self] files, text in self?.dropped(files, text) }
+        pointer.onDragOver = { [weak self] over in
+            guard let self, over, !self.performing, self.placement == .peek else { return }
+            self.bringOut() // it comes out to take what is being carried to it
+        }
         pointer.onMenu = { [weak self] event in
             guard let self, !self.performing, let menu = self.menu() else { return }
             self.hover?.cancel()
@@ -138,6 +182,7 @@ final class CharacterWindowController {
         loadPicture()
         settle(animated: false)
         panel.orderFrontRegardless()
+        live()
     }
 
     // MARK: - Where it is
@@ -178,8 +223,10 @@ final class CharacterWindowController {
         let frame = NSRect(origin: origin, size: panel.frame.size)
         guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             panel.setFrame(frame, display: true)
+            moved()
             return
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in self?.moved() } // once it has arrived
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.22
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -201,6 +248,8 @@ final class CharacterWindowController {
     func tuckAway() {
         guard !performing else { return }
         toolbar.hide()
+        bubble.dismiss()
+        shelfPanel.hide()
         placement = .peek
         defaults.set(false, forKey: "placed")
         settle(animated: true)
@@ -211,6 +260,166 @@ final class CharacterWindowController {
         guard !performing else { return }
         let origin = Geometry.risenOrigin(screen: peekScreen, size: panel.frame.size)
         if !entered, let art = act { enter(art, at: origin) } else { place(at: origin, animated: true) }
+        if !greeted {
+            greeted = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.cameOut() }
+        }
+    }
+
+    // MARK: - What it says, and what it holds
+
+    /// The part of it that shows, and the screen that part is on.
+    private var seen: (frame: NSRect, screen: NSRect) {
+        let center = NSPoint(x: panel.frame.midX, y: max(panel.frame.midY, screenFrame.minY + 1))
+        var frame = panel.frame
+        let bottom = placement == .peek ? peekEdge.minY : screenFrame(containing: center).minY
+        if frame.minY < bottom { frame = NSRect(x: frame.minX, y: bottom, width: frame.width, height: max(1, frame.maxY - bottom)) }
+        return (frame, screenFrame(containing: center))
+    }
+
+    /// A line in a bubble over its head; with `hop`, it hops as it says it.
+    func say(_ text: String, sticky: Bool = false, hop: Bool = false, onClick: (() -> Void)? = nil) {
+        guard !performing else { return }
+        stopStroll()
+        let place = seen
+        bubble.say(text, over: place.frame, on: place.screen, lift: toolbar.isVisible ? 46 : 0, sticky: sticky, onClick: onClick)
+        if hop { self.hop() }
+    }
+
+    /// A small hop where it stands.
+    func hop() {
+        guard isPlaced, !performing, pressAt == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let rest = panel.frame
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.14
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(rest.offsetBy(dx: 0, dy: 16), display: true)
+        }, completionHandler: { [weak self] in
+            guard let self, self.pressAt == nil, !self.performing else { return }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.18
+                context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                self.panel.animator().setFrame(rest, display: true)
+            }
+        })
+    }
+
+    /// The shelf beside it; with nothing on it, the shelf goes.
+    func showShelf(_ items: [ShelfItem], copy: @escaping (String) -> Void, remove: @escaping (Int) -> Void) {
+        guard !performing else { return }
+        let place = seen
+        shelfPanel.show(items, beside: place.frame, on: place.screen, copy: copy, remove: remove)
+    }
+
+    func hideShelf() { shelfPanel.hide() }
+
+    /// Where the character shows, for something to be placed over it (the prompt box).
+    var whereItShows: (frame: NSRect, screen: NSRect) { seen }
+    var shelfShowing: Bool { shelfPanel.isVisible }
+
+    // MARK: - Its power
+
+    /// Its power, drawn around it where it stands: lightning for a Thor, a web for a Spider-Man, sparks for one without.
+    func usePower() {
+        guard isPlaced, !performing, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        stopStroll()
+        stage.power(Powers.kind(for: store.choiceID), rest: panel.frame, on: screenFrame(containing: NSPoint(x: panel.frame.midX, y: panel.frame.midY)))
+        hop()
+    }
+
+    // MARK: - Left alone: it strolls, sleeps when you are away, sways to music
+
+    /// Whether it may stroll at all (the menu's Wander About).
+    var wanders = true { didSet { if !wanders { stopStroll() } } }
+    /// You have been away a while: it dims and stays put.
+    var asleep = false {
+        didSet {
+            guard asleep != oldValue else { return }
+            if asleep { stopStroll() }
+            panel.animator().alphaValue = performing ? panel.alphaValue : (asleep ? 0.6 : 1)
+            if !asleep { hop() }
+            pose()
+        }
+    }
+    /// Music is playing: it sways where it stands.
+    var dancing = false { didSet { if dancing != oldValue { if dancing { stopStroll() }; pose() } } }
+
+    private var life: Timer?
+    private var quietSince = Date()
+    private var strollAfter = TimeInterval.random(in: 9...20)
+    private var strollTo: CGFloat?
+    private var facingLeft = false
+    private var sway = 0.0
+
+    /// Thirty times a second: a stroll moves on, a dance sways; once a second's worth of nothing has added up, a stroll starts.
+    private func live() {
+        life = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
+        life?.tolerance = 0.01
+    }
+
+    /// It stands on the floor, where it came out: only there does it stroll. Put anywhere else, it stays put.
+    private var onFloor: Bool {
+        isPlaced && abs(panel.frame.minY - Geometry.risenOrigin(screen: peekScreen, size: panel.frame.size).y) < 12
+    }
+
+    private var undisturbed: Bool {
+        !performing && pressAt == nil && !onCharacter && !toolbar.isVisible && !bubble.isVisible && !shelfPanel.isVisible && !listOpen && !holdStill
+    }
+
+    private func tick() {
+        if dancing, !asleep, isPlaced, undisturbed, strollTo == nil {
+            sway += 1.0 / 30
+            pose()
+        }
+        guard wanders, !asleep, !dancing, onFloor, undisturbed, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            if strollTo != nil { stopStroll() }
+            quietSince = Date()
+            return
+        }
+        if let to = strollTo {
+            var origin = panel.frame.origin
+            let step: CGFloat = 70.0 / 30
+            if abs(to - origin.x) <= step {
+                origin.x = to
+                panel.setFrameOrigin(origin)
+                stopStroll()
+            } else {
+                origin.x += to > origin.x ? step : -step
+                panel.setFrameOrigin(origin)
+            }
+        } else if Date().timeIntervalSince(quietSince) > strollAfter {
+            let floor = peekScreen
+            let to = Stroll.target(from: Double(panel.frame.minX - floor.minX), max: Double(floor.width - panel.frame.width)) { Double.random(in: 0..<1) }
+            strollTo = floor.minX + CGFloat(to)
+            facingLeft = (strollTo ?? 0) < panel.frame.minX
+            pose()
+        }
+    }
+
+    /// The stroll ends where it is; where it stands now is where it will be found next time.
+    private func stopStroll() {
+        guard strollTo != nil else { return }
+        strollTo = nil
+        quietSince = Date()
+        strollAfter = TimeInterval.random(in: 9...20)
+        if isPlaced, !performing, pressAt == nil { place(at: panel.frame.origin, animated: false) }
+        pose()
+    }
+
+    /// The picture's pose: turned the way it walks, tilted as it sways. Turned about the middle of its feet.
+    private func pose() {
+        web.wantsLayer = true
+        guard let layer = web.layer else { return }
+        let width = web.bounds.width
+        let tilt = dancing && !asleep && strollTo == nil ? sin(sway * 2 * .pi / 0.9) * 0.11 : 0
+        var transform = CATransform3DMakeTranslation(width / 2, 0, 0)
+        transform = CATransform3DRotate(transform, tilt, 0, 0, 1)
+        transform = CATransform3DScale(transform, strollTo != nil && facingLeft ? -1 : 1, 1, 1)
+        transform = CATransform3DTranslate(transform, -width / 2, 0, 0)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.transform = transform
+        CATransaction.commit()
     }
 
     // MARK: - Its move
@@ -236,6 +445,8 @@ final class CharacterWindowController {
         performing = true
         entered = true
         toolbar.hide()
+        bubble.dismiss()
+        shelfPanel.hide()
         panel.alphaValue = 0
         place(at: origin, animated: false)
         let screen = screenFrame(containing: NSPoint(x: panel.frame.midX, y: panel.frame.midY))
@@ -254,6 +465,8 @@ final class CharacterWindowController {
     private func exit(_ art: StageArt, then: @escaping () -> Void) {
         performing = true
         toolbar.hide()
+        bubble.dismiss()
+        shelfPanel.hide()
         // The window goes once the stage's copy is drawn over it, so the character is never missing for a frame.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             if self?.performing == true { self?.panel.alphaValue = 0 }
@@ -265,6 +478,7 @@ final class CharacterWindowController {
 
     private func press(_ at: NSPoint) {
         guard !performing else { return }
+        stopStroll()
         hover?.cancel()
         toolbar.hide()
         pressAt = at
@@ -274,10 +488,15 @@ final class CharacterWindowController {
 
     private func drag(_ at: NSPoint) {
         guard let start = pressAt else { return }
-        if !dragging, Geometry.isDrag(from: start, to: at) { dragging = true }
+        if !dragging, Geometry.isDrag(from: start, to: at) {
+            dragging = true
+            bubble.dismiss() // they stay where it was; it says and shows them again where it lands
+            shelfPanel.hide()
+        }
         guard dragging else { return }
         // It follows the pointer anywhere; where it may rest is decided on release.
         panel.setFrameOrigin(NSPoint(x: originAtPress.x + at.x - start.x, y: originAtPress.y + at.y - start.y))
+        moved()
     }
 
     private func release(_ at: NSPoint) {
@@ -296,7 +515,7 @@ final class CharacterWindowController {
     private func scheduleToolbar() {
         hover?.cancel()
         leave?.cancel()
-        guard !performing, pressAt == nil, Date() >= quietUntil, !toolbar.isVisible else { return }
+        guard !performing, pressAt == nil, Date() >= quietUntil, !toolbar.isVisible, !holdStill else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.pressAt == nil, NSEvent.pressedMouseButtons == 0 else { return }
             self.showToolbar()
@@ -307,7 +526,7 @@ final class CharacterWindowController {
 
     /// The toolbar, beside the character where it rests now.
     func showToolbar() {
-        guard !performing else { return }
+        guard !performing, !holdStill else { return }
         hover?.cancel()
         leave?.cancel()
         let center = NSPoint(x: panel.frame.midX, y: max(panel.frame.midY, screenFrame.minY + 1))

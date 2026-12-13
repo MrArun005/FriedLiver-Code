@@ -112,4 +112,55 @@ jobs:
         run: |
           gh release create "companion-v$VERSION" dist/Companion-macos.zip --target "$SHA" --latest=false \
             --title "Companion $VERSION" \
-            --notes "The Companion Mac app, version $VERSION. Unzip and open Companion.app; the first time, allow it in System Settings → Privacy & Security → Open Anyway. Running copies offer this update themselves."
+            --notes "The Companion, version $VERSION. Mac: unzip Companion-macos.zip and open Companion.app; the first time, allow it in System Settings → Privacy & Security → Open Anyway. Running Mac copies offer this update themselves. Windows: run the Setup .exe (More info → Run anyway). Linux: the .AppImage or the .deb."
+
+  # The same version for Windows and Linux (companion-cross/), added to the release the Mac job made.
+  # Unsigned: there are no Windows or Linux signing certificates here.
+  cross:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: win }
+          - { os: ubuntu-latest, name: linux }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: companion-cross
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: companion-cross/package-lock.json
+      - run: npm ci
+      - name: Check the logic
+        run: node test/run.js
+      - name: Build this version
+        env:
+          VERSION: ${{ inputs.version }}
+          TARGET: ${{ matrix.name }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GH_TOKEN: ''
+        run: |
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          npm run "dist:$TARGET"
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          files=()
+          for f in dist/*.exe dist/*.zip dist/*.AppImage dist/*.deb; do [ -f "$f" ] && files+=("$f"); done
+          if [ "${#files[@]}" -eq 0 ]; then echo "::error::Nothing was built to release"; exit 1; fi
+          gh release upload "companion-v$VERSION" "${files[@]}" --clobber
+

@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Capture</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: crosshair; -webkit-user-select: none; font: 13px system-ui, sans-serif; }
+  #shot { position: absolute; inset: 0; width: 100%; height: 100%; -webkit-user-drag: none; }
+  /* The screen dims; the region dragged shows through at full light. */
+  #box { position: absolute; display: none; outline: 1px solid #fff; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .45); }
+  #dim { position: absolute; inset: 0; background: rgba(0, 0, 0, .45); }
+  #hint { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); padding: 7px 12px; border-radius: 8px; background: rgba(20, 20, 20, .88); color: #fff; pointer-events: none; }
+  #size { position: absolute; display: none; padding: 2px 6px; border-radius: 4px; background: rgba(20, 20, 20, .88); color: #fff; font-size: 11px; pointer-events: none; }
+</style>
+<img id="shot" alt="">
+<div id="dim"></div>
+<div id="box"></div>
+<div id="size"></div>
+<div id="hint">Drag over what you want · Esc to cancel</div>
+<script>
+const box = document.getElementById('box'), dim = document.getElementById('dim'), size = document.getElementById('size');
+let from = null, rect = null;
+window.capture.shot().then((url) => { if (url) document.getElementById('shot').src = url; else window.capture.done(null); });
+addEventListener('mousedown', (e) => { if (e.button !== 0) return; from = { x: e.clientX, y: e.clientY }; rect = null; });
+addEventListener('mousemove', (e) => {
+  if (!from) return;
+  rect = { x: Math.min(from.x, e.clientX), y: Math.min(from.y, e.clientY), width: Math.abs(e.clientX - from.x), height: Math.abs(e.clientY - from.y) };
+  dim.style.display = 'none';
+  box.style.cssText = `display:block;left:${rect.x}px;top:${rect.y}px;width:${rect.width}px;height:${rect.height}px`;
+  size.textContent = `${rect.width} × ${rect.height}`;
+  size.style.cssText = `display:block;left:${rect.x}px;top:${Math.max(0, rect.y - 22)}px`;
+});
+addEventListener('mouseup', () => { if (from) { from = null; window.capture.done(rect); } });
+addEventListener('keydown', (e) => { if (e.key === 'Escape') window.capture.done(null); });
+addEventListener('contextmenu', (e) => { e.preventDefault(); window.capture.done(null); });
+</script>

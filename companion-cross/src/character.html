@@ -15,13 +15,86 @@
   #pet.dragging { cursor: grabbing; }
   #pet img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; -webkit-user-drag: none; }
   .mv-flash { -webkit-mask-image: radial-gradient(circle 480px at var(--cx) var(--cy), #000, transparent); }
+
+  /* Alive: it breathes while it rests, hops when something happens, and lifts when something is held over it. */
+  #pet img { transform-origin: 50% 100%; animation: breathe 4.2s ease-in-out infinite; }
+  @keyframes breathe { 50% { transform: scale(1.015, .985); } }
+  #pet.hop img { animation: hop .5s cubic-bezier(.3, 0, .3, 1); }
+  @keyframes hop { 30% { transform: translateY(-18px) scale(.97, 1.04); } 60% { transform: translateY(0) scale(1.04, .96); } }
+  #pet.over img { animation: none; transform: translateY(-8px) scale(1.06); transition: transform .12s ease-out; filter: drop-shadow(0 0 10px rgba(255, 255, 255, .8)); }
+  /* Walking it bobs, dancing it sways, asleep it sinks a little and breathes slowly, in the air it has no pose. */
+  #pet.walk img { animation: walk .34s ease-in-out infinite; }
+  @keyframes walk { 50% { transform: translateY(-5px) rotate(2.5deg); } }
+  #pet.dance img { animation: dance .9s ease-in-out infinite; }
+  @keyframes dance { 25% { transform: rotate(-7deg) translateY(-4px); } 75% { transform: rotate(7deg) translateY(-4px); } }
+  #pet.sleep img { animation: breathe 6.5s ease-in-out infinite; filter: saturate(.55) brightness(.9); transform: scale(1.03, .95); }
+  #pet.air img { animation: none; }
+  #pet.left { transform: scaleX(-1); }
+  #zzz { position: absolute; z-index: 4; pointer-events: none; font: 600 18px system-ui, sans-serif; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, .5); animation: zzz 2.6s ease-in-out infinite; }
+  @keyframes zzz { 0% { opacity: 0; transform: translate(0, 6px) scale(.8); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(16px, -26px) scale(1.15); } }
+  @media (prefers-reduced-motion: reduce) { #pet img, #pet.hop img, #pet.walk img, #pet.dance img, #pet.sleep img { animation: none; } #zzz { animation: none; } }
+  #bubble.link { cursor: pointer; }
+  /* The bar: a strip of buttons over its head while the pointer rests on it. The three dots open the whole menu. */
+  #bar { display: flex; gap: 3px; padding: 6px 8px; border-radius: 15px; background: rgba(246, 246, 248, .97); border: .5px solid rgba(0, 0, 0, .1); box-shadow: 0 6px 22px rgba(0, 0, 0, .3), 0 1px 3px rgba(0, 0, 0, .14); animation: bar .14s ease-out; }
+  @keyframes bar { from { opacity: 0; transform: translateY(5px) scale(.96); } }
+  /* Each button is the coloured mark its list has in the menu; under the pointer it lifts and grows a little. */
+  #bar button { width: 30px; height: 30px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; outline: none; }
+  #bar .tile { width: 26px; height: 26px; border-radius: 7.5px; display: grid; place-items: center; box-shadow: 0 1px 2px rgba(0, 0, 0, .28), inset 0 .5px 0 rgba(255, 255, 255, .28); background-image: linear-gradient(rgba(255, 255, 255, .16), rgba(0, 0, 0, .08)); transition: transform .12s cubic-bezier(.2, .9, .3, 1.3), box-shadow .12s; }
+  #bar button:hover .tile, #bar button:focus-visible .tile { transform: translateY(-2px) scale(1.14); box-shadow: 0 4px 9px rgba(0, 0, 0, .32), inset 0 .5px 0 rgba(255, 255, 255, .28); }
+  #bar button:active .tile { transform: scale(.96); }
+  #bar svg { width: 16px; height: 16px; }
+  #bar .gap { width: .5px; margin: 5px 3px; background: rgba(60, 60, 67, .2); }
+  @media (prefers-color-scheme: dark) { #bar { background: rgba(40, 40, 42, .97); border-color: rgba(255, 255, 255, .14); } #bar .gap { background: rgba(235, 235, 245, .2); } }
+  @media (prefers-reduced-motion: reduce) { #bar { animation: none; } #bar .tile { transition: none; } }
+  #bar[hidden], #bar button[hidden] { display: none; }
+  #bar.out { opacity: 0; pointer-events: none; transition: opacity .1s; }
+  #bar button { width: 30px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: #1d1d1f; cursor: pointer; display: grid; place-items: center; }
+  #bar button:hover, #bar button:focus-visible { background: rgba(0, 0, 0, .08); outline: none; }
+  #bar svg { width: 17px; height: 17px; }
+  @media (prefers-color-scheme: dark) { #bar { background: rgba(40, 40, 42, .97); border-color: rgba(255, 255, 255, .14); } #bar button { color: #f5f5f7; } #bar button:hover, #bar button:focus-visible { background: rgba(255, 255, 255, .12); } }
+  @media (prefers-reduced-motion: reduce) { #bar { animation: none; } }
+
+  .ui { position: absolute; z-index: 4; pointer-events: auto; font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1d1d1f; }
+  #bubble { max-width: 260px; padding: 8px 12px; border-radius: 14px; background: #fff; box-shadow: 0 4px 18px rgba(0, 0, 0, .28); cursor: default; overflow-wrap: anywhere; opacity: 0; transform: translateY(6px) scale(.96); transform-origin: 50% 100%; transition: opacity .16s, transform .16s; }
+  #bubble.on { opacity: 1; transform: none; }
+  #bubble::after { content: ""; position: absolute; left: var(--tail, 50%); bottom: -6px; width: 12px; height: 12px; margin-left: -6px; background: inherit; transform: rotate(45deg); border-radius: 2px; }
+  #timer { padding: 2px 8px; border-radius: 10px; background: rgba(20, 20, 20, .82); color: #fff; font-size: 12px; font-variant-numeric: tabular-nums; cursor: default; }
+  #shelf { display: flex; flex-direction: column-reverse; gap: 4px; padding: 6px; border-radius: 12px; background: rgba(250, 250, 250, .94); box-shadow: 0 4px 18px rgba(0, 0, 0, .28); max-height: 60vh; overflow: hidden; }
+  #shelf .chip { display: flex; align-items: center; gap: 6px; width: 168px; height: 30px; padding: 0 4px; border-radius: 7px; cursor: grab; }
+  #shelf .chip:hover { background: rgba(0, 0, 0, .08); }
+  #shelf .chip img, #shelf .chip .letter { flex: none; width: 24px; height: 24px; border-radius: 5px; object-fit: cover; -webkit-user-drag: none; }
+  #shelf .chip .letter { display: grid; place-items: center; background: #e3e3e8; font-size: 12px; font-weight: 600; }
+  #shelf .chip .name { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #shelf .chip .x { flex: none; width: 20px; height: 20px; border: 0; border-radius: 50%; background: none; color: #6e6e73; font-size: 14px; line-height: 1; cursor: pointer; visibility: hidden; }
+  #shelf .chip:hover .x { visibility: visible; }
+  #shelf .chip .x:hover { background: rgba(0, 0, 0, .12); color: #1d1d1f; }
+  #shelf .all { justify-content: center; height: 26px; font-size: 12px; font-weight: 600; color: #fff; background: #1d1d1f; }
+  #shelf .all:hover { background: #3a3a3c; }
+  @media (prefers-color-scheme: dark) {
+    .ui { color: #f5f5f7; }
+    #bubble { background: #2c2c2e; }
+    #shelf { background: rgba(44, 44, 46, .96); }
+    #shelf .chip:hover { background: rgba(255, 255, 255, .12); }
+    #shelf .chip .letter { background: #48484a; }
+    #shelf .chip .x { color: #aeaeb2; }
+    #shelf .chip .x:hover { background: rgba(255, 255, 255, .16); color: #fff; }
+    #shelf .all { background: #f5f5f7; color: #1d1d1f; }
+    #shelf .all:hover { background: #d1d1d6; }
+  }
 </style>
 
-<div id="win"><div id="layer"></div><div id="pet" hidden><img alt=""></div></div>
+<div id="win"><div id="layer"></div><div id="pet" hidden><img alt=""></div>
+  <div id="shelf" class="ui" hidden></div>
+  <div id="timer" class="ui" hidden></div>
+  <div id="bubble" class="ui" hidden></div>
+  <div id="bar" class="ui" role="toolbar" aria-label="Companion" hidden></div>
+  <div id="zzz" hidden>z z</div>
+</div>
 
 <script>
 const layer = document.getElementById('layer');
 const pet = document.getElementById('pet');
+const bar = document.getElementById('bar');
 const petImg = pet.querySelector('img');
 
 const SIZE = 150;       // the character's box, in CSS px
@@ -30,10 +103,15 @@ let screenBox = { width: innerWidth, height: innerHeight };
 let chosen = null;      // { id, idle, run, ... }
 let placed = false;     // out whole, or peeking
 let petX = 0;           // left of the pet box
+let petY = 0;           // how high its feet are above where it stands: held up, or in the air
+let spin = 0;           // degrees, while it tumbles
+let flying = false;     // thrown: on its way down
+let powering = false;   // its power is being drawn over the whole window
 let moving = false;     // a move is on the stage; the pet is hidden
 let lastEl = null;
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+let STROLL_AFTER = [9000, 20000]; // ms of nothing before a stroll: between these
 
 function peekX() { return (screenBox.width - SIZE) * 0.82; }
 function layerHeight() { return screenBox.height; }
@@ -45,7 +123,167 @@ function placePet() {
   pet.style.width = SIZE + 'px';
   pet.style.height = SIZE + 'px';
   pet.style.left = petX + 'px';
-  pet.style.bottom = (placed ? 8 : -SIZE * (1 - PEEK)) + 'px';
+  pet.style.bottom = (placed ? 8 + petY : -SIZE * (1 - PEEK)) + 'px';
+  pet.style.rotate = spin ? spin + 'deg' : '';
+  layout();
+}
+
+// ---- what sits around it: the bubble over its head, the timer under the bubble, the shelf beside it ----
+const bubble = document.getElementById('bubble');
+const timerEl = document.getElementById('timer');
+const shelfEl = document.getElementById('shelf');
+let shelfItems = [];
+let timerEndsAt = 0;
+
+function seenTop() { return placed ? SIZE + 8 + petY : SIZE * PEEK; } // how far above the bottom edge its head is
+
+function layout() {
+  const gone = !chosen || moving;
+  const mid = petX + SIZE / 2;
+  // The shelf stands to the side with more room.
+  shelfEl.hidden = gone || !shelfItems.length;
+  if (!shelfEl.hidden) {
+    const left = petX + SIZE + 6 + 190 > screenBox.width ? petX - 6 - shelfEl.offsetWidth : petX + SIZE + 6;
+    shelfEl.style.left = Math.max(4, left) + 'px';
+    shelfEl.style.bottom = '8px';
+  }
+  timerEl.hidden = gone || !timerEndsAt;
+  let top = seenTop() + 6;
+  if (gone) bar.hidden = true;
+  if (!bar.hidden) {
+    // The bar is nearest its head; the time left and what it says go above it.
+    const w = bar.offsetWidth;
+    bar.style.left = Math.round(Math.max(6, Math.min(screenBox.width - w - 6, mid - w / 2))) + 'px';
+    bar.style.bottom = top - 2 + 'px';
+    top += bar.offsetHeight + 4;
+  }
+  if (!timerEl.hidden) {
+    timerEl.style.left = Math.round(mid - timerEl.offsetWidth / 2) + 'px';
+    timerEl.style.bottom = top + 'px';
+    top += timerEl.offsetHeight + 6;
+  }
+  if (!bubble.hidden) {
+    const w = bubble.offsetWidth;
+    const left = Math.max(6, Math.min(screenBox.width - w - 6, mid - w / 2));
+    bubble.style.left = left + 'px';
+    bubble.style.bottom = top + 8 + 'px';
+    bubble.style.setProperty('--tail', Math.max(14, Math.min(w - 14, mid - left)) + 'px');
+  }
+  reportHot();
+}
+
+// The patches of this see-through window that take the pointer; everywhere else, clicks go to what is under it.
+let hotKey = '', hotAt = 0;
+function reportHot() {
+  const rects = [];
+  for (const el of [pet, bubble, timerEl, shelfEl, bar]) {
+    if (el.hidden) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width && r.height) rects.push({ x: r.left, y: r.top, width: r.width, height: r.height });
+  }
+  // In the air, or with a power on: the whole window is its stage (and takes no clicks).
+  const stage = moving || flying || powering;
+  const key = JSON.stringify([rects, stage]);
+  if (key === hotKey) return;
+  // On a stroll the patches move every frame: told ten times a second is enough, the window's cut has room to spare.
+  const now = performance.now();
+  if (!stage && walking && now - hotAt < 100) return;
+  hotKey = key; hotAt = now;
+  // Where it stands, for what is shown over its head from outside this window (Claude's notifications).
+  // With the bar up, that is the bar's top: they go above it.
+  const box = pet.hidden ? null : pet.getBoundingClientRect();
+  const lift = box && !bar.hidden ? box.top - bar.getBoundingClientRect().top : 0;
+  window.companion.hot(rects, stage, box ? { x: box.left, y: box.top - lift, width: box.width, height: box.height + lift } : null);
+}
+
+let sayTimer = null;
+function say(line) {
+  clearTimeout(sayTimer);
+  bubble.textContent = line.text;
+  bubble.dataset.action = line.action || '';
+  bubble.classList.toggle('link', !!line.action);
+  bubble.hidden = false;
+  layout();
+  requestAnimationFrame(() => bubble.classList.add('on'));
+  if (line.hop) hop();
+  // Long enough to read; a line that matters (a timer, the battery) waits for a click, a minute at most.
+  sayTimer = setTimeout(hush, line.sticky ? 60000 : Math.min(9000, 2200 + line.text.length * 55));
+}
+function hush() {
+  clearTimeout(sayTimer);
+  bubble.classList.remove('on');
+  sayTimer = setTimeout(() => { bubble.hidden = true; layout(); }, 180);
+}
+bubble.addEventListener('click', () => { if (bubble.dataset.action) window.companion.bubble(bubble.dataset.action); hush(); });
+
+function hop() {
+  if (pet.hidden || reduced.matches) return;
+  pet.classList.remove('hop');
+  void pet.offsetWidth; // start it again from the top
+  pet.classList.add('hop');
+}
+pet.addEventListener('animationend', (e) => { if (e.animationName === 'hop') pet.classList.remove('hop'); });
+
+function showTimer() {
+  if (timerEndsAt) {
+    const left = Math.max(0, Math.ceil((timerEndsAt - Date.now()) / 1000));
+    const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), sec = String(left % 60).padStart(2, '0');
+    timerEl.textContent = h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+  }
+  layout();
+}
+setInterval(() => { if (timerEndsAt) showTimer(); }, 1000);
+
+function drawShelf(items) {
+  shelfItems = items || [];
+  shelfEl.replaceChildren();
+  const files = shelfItems.filter((i) => i.kind === 'file');
+  for (const item of shelfItems) {
+    const chip = document.createElement('div');
+    chip.className = 'chip';
+    chip.title = item.kind === 'file' ? 'Drag it out' : 'Click to copy';
+    let face;
+    if (item.icon) { face = new Image(); face.alt = ''; face.src = item.icon; }
+    else { face = document.createElement('span'); face.className = 'letter'; face.textContent = item.kind === 'text' ? 'T' : (item.name[0] || '?').toUpperCase(); }
+    const name = document.createElement('span'); name.className = 'name'; name.textContent = item.name;
+    const x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.title = 'Take off the shelf';
+    x.addEventListener('click', (e) => { e.stopPropagation(); window.companion.shelfRemove(item.id); });
+    chip.append(face, name, x);
+    if (item.kind === 'file') {
+      chip.draggable = true;
+      chip.addEventListener('dragstart', (e) => { e.preventDefault(); window.companion.shelfDrag(item.id); });
+    } else {
+      chip.style.cursor = 'pointer';
+      chip.addEventListener('click', () => window.companion.shelfCopy(item.id));
+    }
+    shelfEl.append(chip);
+  }
+  if (files.length > 1) {
+    const all = document.createElement('div');
+    all.className = 'chip all';
+    all.textContent = `Drag all ${files.length} files`;
+    all.draggable = true;
+    all.addEventListener('dragstart', (e) => { e.preventDefault(); window.companion.shelfDrag('all'); });
+    shelfEl.prepend(all); // column-reverse: first is at the bottom, nearest the hand
+  }
+  layout();
+}
+
+// Something dragged over it: it lifts, comes out if it was peeking, and takes what is dropped.
+let overCount = 0;
+function dragOver(on) {
+  pet.classList.toggle('over', on);
+  if (on && !placed && !moving) { placed = true; placePet(); }
+}
+for (const el of [pet, shelfEl]) {
+  el.addEventListener('dragenter', (e) => { e.preventDefault(); overCount++; dragOver(true); });
+  el.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  el.addEventListener('dragleave', () => { overCount = Math.max(0, overCount - 1); if (!overCount) dragOver(false); });
+  el.addEventListener('drop', (e) => {
+    e.preventDefault();
+    overCount = 0; dragOver(false);
+    window.companion.shelfDrop([...e.dataTransfer.files], e.dataTransfer.getData('text/plain')); // an array: a FileList does not cross the bridge
+  });
 }
 
 function setPet(src) { if (petImg.getAttribute('src') !== src) petImg.src = src; }
@@ -108,7 +346,28 @@ function runMoves(code) {
 async function boot() {
   const data = await window.companion.stage();
   runMoves(data.moves);
+  runMoves(data.powers);
   await setCharacter(data.chosen, true);
+  setMood(data.mood || {});
+  drawShelf(data.shelf);
+  timerEndsAt = data.timerEndsAt || 0; showTimer();
+  if (Array.isArray(data.strollAfter)) STROLL_AFTER = data.strollAfter;
+  rest();
+  greetingLine = data.greeting || '';
+  watchBattery();
+}
+
+// It says hello the first time it comes out, and speaks up when the battery runs low.
+let greetingLine = '';
+function greet() { if (greetingLine) { say({ text: greetingLine }); greetingLine = ''; } }
+async function watchBattery() {
+  if (!navigator.getBattery) return;
+  try {
+    const b = await navigator.getBattery();
+    const tell = () => window.companion.battery({ level: b.level, charging: b.charging });
+    b.addEventListener('levelchange', tell); b.addEventListener('chargingchange', tell);
+    tell();
+  } catch { /* no battery to watch */ }
 }
 
 async function setCharacter(c, firstBoot) {
@@ -125,37 +384,216 @@ window.companion.onReload(async (s) => { runMoves(s.moves); await setCharacter(s
 window.companion.onDoMove(() => doMove());
 // The global shortcut: come out if peeking, then do the move.
 window.companion.onSummon(async () => { if (!placed) { placed = true; placePet(); } await doMove(); });
+window.companion.onSay((line) => say(line));
+window.companion.onPower(() => usePower());
+// Word came from Claude Code (its card shows at the top of the screen): out it comes, with a hop.
+let holding = false; // notifications are showing over its head: it stays where it is
+window.companion.onHolding((on) => { holding = !!on; if (holding) { stopWalk(); hideBar(); } else rest(); }); // and no bar of buttons: the notification has the place to itself
+window.companion.onNudge(() => { stopWalk(); if (!placed && !moving) { placed = true; placePet(); } hop(); });
+window.companion.onMood((m) => setMood(m));
+// An agent waits: it comes out, without making a show of it.
+window.companion.onSummonQuiet(() => { if (!placed && !moving) { placed = true; placePet(); } });
+window.companion.onShelf((items) => drawShelf(items));
+window.companion.onTimer((endsAt) => { timerEndsAt = endsAt; showTimer(); });
 window.companion.onFit((b) => { screenBox = { width: b.width, height: b.height }; petX = Math.min(petX, screenBox.width - SIZE); placePet(); });
 
-// ---- the pointer: a full-screen click-through window, with the pet's patch handed back ----
-// With the window ignoring the mouse (forward: true) it still gets move events; near the pet, ask for clicks.
-let overPet = false;
-addEventListener('mousemove', (e) => {
-  const r = pet.hidden ? null : pet.getBoundingClientRect();
-  const on = r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-  if (on !== overPet) { overPet = on; window.companion.setInteractive(on); }
-});
+// ---- the pointer: a full-screen click-through window; the app hands back the patches reported above ----
 
 let press = null, dragged = false;
+let trail = []; // where the pointer was in the last instants of a drag: how hard it was thrown
 pet.addEventListener('mousedown', (e) => {
-  if (e.button === 2) return; // right click opens the menu, handled below
-  press = { x: e.screenX, y: e.screenY, petX };
+  if (e.button === 2 || flying || powering) return; // right click opens the menu, handled below
+  stopWalk();
+  press = { x: e.screenX, y: e.screenY, petX, petY };
+  trail = [];
   dragged = false;
   pet.classList.add('dragging');
+  window.companion.hold(true); // the press stays ours while the pointer runs ahead of the character
 });
 addEventListener('mousemove', (e) => {
   if (!press) return;
-  const dx = e.screenX - press.x;
-  if (Math.abs(dx) > 4) dragged = true;
-  if (dragged) { petX = Math.max(0, Math.min(screenBox.width - SIZE, press.petX + dx)); placePet(); }
+  const dx = e.screenX - press.x, dy = e.screenY - press.y;
+  if (Math.abs(dx) > 4 || Math.abs(dy) > 4) dragged = true;
+  if (!dragged) return;
+  petX = Math.max(0, Math.min(screenBox.width - SIZE, press.petX + dx));
+  // Out whole, it can be lifted off the floor; peeking, it only slides along the edge.
+  if (placed) petY = Math.max(0, Math.min(screenBox.height - SIZE - 16, press.petY - dy));
+  pet.classList.toggle('air', petY > 0);
+  trail.push({ t: performance.now(), x: e.screenX, y: e.screenY });
+  if (trail.length > 6) trail.shift();
+  placePet();
 });
 addEventListener('mouseup', () => {
   if (!press) return;
   pet.classList.remove('dragging');
-  if (!dragged) { placed = !placed; placePet(); if (placed && !busy) arrive(); }
+  window.companion.hold(false);
+  if (!dragged) { placed = !placed; petY = 0; placePet(); if (placed && !busy) arrive().then(greet); }
+  else if (placed) letGo();
   press = null;
+  rest();
 });
-pet.addEventListener('contextmenu', (e) => { e.preventDefault(); window.companion.contextMenu(); });
+pet.addEventListener('contextmenu', (e) => { e.preventDefault(); hideBar(); window.companion.contextMenu(); });
+
+// ---- the bar: the pointer rests on the character and a strip of buttons shows over its head ----
+const BAR = [
+  ['clipboard', 'Clipboard', '#30b0c7', 'M9 3.5h6v3H9zM9 5H6.5v15.5h11V5H15M9.5 11h5M9.5 15h5'],
+  ['tray', 'Shelf', '#34c759', 'M4 13l2.5-8h11L20 13v6H4zM4 13h5l1 2.5h4l1-2.5h5'],
+  ['camera', 'Capture the screen', '#ff9f0a', 'M4 8h3l1.5-2.5h7L17 8h3v11H4zM12 16.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'],
+  ['timer', 'Timer', '#ff375f', 'M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 9v4l2.5 2M9.5 2.5h5'],
+  ['music', 'Now playing', '#bf5af2', 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'],
+  null,
+  ['send', 'Prompt an app', '#0a84ff', 'M21 3 10 14M21 3l-7 18-4-7-7-4z'],
+  ['people', 'Agents', '#5e5ce6', 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19a6 6 0 0 1 12 0M16 5.2a3 3 0 0 1 0 5.6M17.5 14a6 6 0 0 1 3.5 5'],
+  null,
+  ['face', 'Character', '#e5484d', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 14.5a4.5 4.5 0 0 0 7 0M9 10h.01M15 10h.01'],
+  ['move', 'Do its move', '#00b8a9', 'M11 4c.5 4 2 5.5 6 6-4 .5-5.5 2-6 6-.5-4-2-5.5-6-6 4-.5 5.5-2 6-6zM18.5 15v5M16 17.5h5', 'fill'],
+  ['power', 'Use its power', '#f5a700', 'M13 2 5 13.5h6L10 22l8-11.5h-6z', 'fill'],
+  ['tuck', 'Tuck away at the bottom', '#8e8e93', 'M12 4v11M7 11l5 5 5-5M5 20h14'],
+  null,
+  ['more', 'More', '#48484a', 'M5.5 12h.01M12 12h.01M18.5 12h.01'],
+];
+for (const entry of BAR) {
+  if (!entry) { const gap = document.createElement('span'); gap.className = 'gap'; bar.append(gap); continue; }
+  const [name, label, tint, d, fill] = entry;
+  const b = document.createElement('button');
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.dataset.name = name;
+  b.innerHTML = `<span class="tile" style="background-color:${tint}"><svg viewBox="0 0 24 24" fill="${fill ? '#fff' : 'none'}" stroke="#fff" stroke-width="${name === 'more' ? 3.2 : fill ? 1.2 : 2.1}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg></span>`;
+  b.addEventListener('click', () => {
+    hideBar();
+    if (name === 'move') doMove();
+    else if (name === 'power') usePower();
+    else if (name === 'tuck') { placed = false; petY = 0; placePet(); }
+    else window.companion.bar(name); // its list, or the whole menu for the three dots
+  });
+  bar.append(b);
+}
+let barIn = null, barOut = null;
+const barOK = () => chosen && !moving && !flying && !powering && !press && !overCount && !holding;
+function showBar() {
+  if (barGoing) { clearTimeout(barGoing); barGoing = null; bar.classList.remove('out'); return; }
+  if (!bar.hidden || !barOK()) return;
+  stopWalk();
+  bar.querySelector('[data-name="tuck"]').hidden = !placed;
+  bar.querySelector('[data-name="power"]').hidden = !placed;
+  bar.hidden = false;
+  layout();
+}
+let barGoing = null;
+function hideBar() {
+  clearTimeout(barIn); clearTimeout(barOut);
+  if (bar.hidden || barGoing) return;
+  // It fades first and is taken away after: its patch of the window is painted clear before it is given up.
+  bar.classList.add('out');
+  barGoing = setTimeout(() => { barGoing = null; bar.classList.remove('out'); bar.hidden = true; layout(); rest(); }, 140);
+}
+// It shows when the pointer has rested a moment (passing over shows nothing) and stays long enough to reach.
+function barEnter() { clearTimeout(barOut); clearTimeout(barIn); if (bar.hidden || barGoing) barIn = setTimeout(showBar, bar.hidden ? 380 : 0); }
+function barLeave() { clearTimeout(barIn); clearTimeout(barOut); barOut = setTimeout(hideBar, 650); }
+for (const el of [pet, bar]) { el.addEventListener('mouseenter', barEnter); el.addEventListener('mouseleave', barLeave); }
+pet.addEventListener('mousedown', hideBar);
+// ---- thrown: let go in the air it falls, tumbling, bounces off the floor and the sides, and lands ----
+function letGo() {
+  const a = trail[0], b = trail[trail.length - 1];
+  const dt = a && b ? (b.t - a.t) / 1000 : 0;
+  // How fast the hand was moving at the end; a slow set-down is no throw.
+  let vx = dt > 0.01 ? (b.x - a.x) / dt : 0, vy = dt > 0.01 ? -(b.y - a.y) / dt : 0;
+  if (performance.now() - (b ? b.t : 0) > 120) { vx = 0; vy = 0; }
+  vx = Math.max(-2600, Math.min(2600, vx)); vy = Math.max(-2600, Math.min(2600, vy));
+  if (petY <= 0 && Math.abs(vx) < 500) { petY = 0; pet.classList.remove('air'); placePet(); return; }
+  if (reduced.matches) { petY = 0; pet.classList.remove('air'); placePet(); return; }
+  flying = true;
+  pet.classList.add('air');
+  hush();
+  const hard = Math.hypot(vx, vy) > 1400;
+  let s = { x: petX, y: petY, vx, vy }, last = performance.now();
+  (function step(now) {
+    const dt = Math.min(0.032, (now - last) / 1000); last = now;
+    s = window.COMPANION_FALL(s, dt, screenBox.width - SIZE, screenBox.height - SIZE - 8);
+    petX = s.x; petY = s.y;
+    spin = s.y > 0 ? spin + s.vx * dt * 0.5 : 0;
+    placePet();
+    if (!s.resting) { requestAnimationFrame(step); return; }
+    flying = false; spin = 0; petY = 0;
+    pet.classList.remove('air');
+    placePet();
+    if (hard) say({ text: ['Whee!', 'Again!', 'Oof.', 'I can fly!'][Math.floor(Math.random() * 4)], hop: true });
+    rest();
+  })(last);
+}
+
+// ---- left alone it strolls; asleep when you are away; dancing while music plays ----
+let mood = { asleep: false, dancing: false, wander: true };
+let walking = false, walkRaf = 0, restTimer = 0;
+const zzz = document.getElementById('zzz');
+function setMood(m) {
+  const woke = mood.asleep && !m.asleep;
+  mood = { asleep: !!m.asleep, dancing: !!m.dancing, wander: m.wander !== false };
+  if (mood.asleep) stopWalk();
+  showMood();
+  if (woke && placed && !moving) hop();
+  rest();
+}
+function showMood() {
+  const still = placed && !moving && !flying && !press && !walking;
+  pet.classList.toggle('sleep', still && mood.asleep);
+  pet.classList.toggle('dance', still && !mood.asleep && mood.dancing);
+  zzz.hidden = !(still && mood.asleep);
+  if (!zzz.hidden) { zzz.style.left = petX + SIZE * 0.72 + 'px'; zzz.style.bottom = SIZE + 2 + 'px'; }
+}
+function idleEnough() { return bar.hidden && placed && !moving && !flying && !powering && !press && !busy && !overCount && !mood.asleep && !mood.dancing && mood.wander && !reduced.matches && bubble.hidden && !holding; }
+// After a while of nothing, a stroll. Called whenever something ends.
+function rest() {
+  clearTimeout(restTimer);
+  showMood();
+  restTimer = setTimeout(() => { if (idleEnough()) stroll(); else rest(); }, STROLL_AFTER[0] + Math.random() * (STROLL_AFTER[1] - STROLL_AFTER[0]));
+}
+function stopWalk() {
+  if (!walking) return;
+  cancelAnimationFrame(walkRaf);
+  walking = false;
+  pet.classList.remove('walk');
+  if (chosen) setPet(chosen.idle);
+  placePet();
+}
+function stroll() {
+  const max = screenBox.width - SIZE;
+  const to = window.COMPANION_STROLL(petX, max);
+  const dir = to > petX ? 1 : -1;
+  walking = true;
+  pet.classList.add('walk');
+  pet.classList.toggle('left', dir < 0);
+  if (chosen && chosen.run) setPet(chosen.run);
+  showMood();
+  let last = performance.now();
+  (function step(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    petX += dir * 70 * dt;
+    const there = dir > 0 ? petX >= to : petX <= to;
+    if (there) petX = to;
+    placePet();
+    if (there || !idleEnoughToKeepWalking()) { stopWalk(); rest(); return; }
+    walkRaf = requestAnimationFrame(step);
+  })(last);
+}
+function idleEnoughToKeepWalking() { return bar.hidden && placed && !moving && !press && !overCount && !mood.asleep && !mood.dancing && mood.wander && bubble.hidden && !holding; } // spoken to, it stops to say it
+
+// ---- its power: drawn around it where it stands ----
+async function usePower() {
+  if (!chosen || !placed || moving || flying || powering || !window.companionPower || reduced.matches) return;
+  stopWalk();
+  powering = true;
+  layer.style.height = layerHeight() + 'px';
+  layout();
+  await new Promise((r) => setTimeout(r, 60)); // the window is whole again before anything is drawn outside the character
+  hop();
+  await window.companionPower(chosen.power || 'sparkle', { layer, x: petX, bottom: 8, size: SIZE, toward: petX + SIZE / 2 > screenBox.width / 2 ? -1 : 1 });
+  powering = false;
+  layout();
+  rest();
+}
+
 
 boot();
 </script>

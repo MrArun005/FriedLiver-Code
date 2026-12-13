@@ -212,3 +212,203 @@ final class FriedLiverSettingsTests: XCTestCase {
         XCTAssertNil(FriedLiverSettings.companionFolder(inSettings: "{}", home: "/h"))
     }
 }
+
+final class AliveTests: XCTestCase {
+    func testTheShelfTakesAFewNowAndAFewLater() {
+        var shelf = Shelf()
+        XCTAssertEqual(shelf.add(files: ["/tmp/one.txt", "/tmp/two.png"]), 2)
+        XCTAssertEqual(shelf.add(files: ["/tmp/two.png", "/tmp/three.pdf", "relative.txt"]), 1, "a later drop adds only what is new, and only real paths")
+        XCTAssertTrue(shelf.add(text: "  hello   there  "))
+        XCTAssertFalse(shelf.add(text: "  hello   there  "), "the same text twice is kept once")
+        XCTAssertFalse(shelf.add(text: "   "))
+        XCTAssertEqual(shelf.files, ["/tmp/one.txt", "/tmp/two.png", "/tmp/three.pdf"], "files stay in the order they came")
+        XCTAssertEqual(shelf.items.last?.name, "hello there")
+        XCTAssertEqual(shelf.items.first?.name, "one.txt")
+
+        shelf.remove(shelf.items[0].id)
+        XCTAssertEqual(shelf.files.count, 2)
+        shelf.prune { $0.hasSuffix(".png") }
+        XCTAssertEqual(shelf.files, ["/tmp/two.png"], "a file that is gone leaves the shelf")
+        XCTAssertEqual(shelf.items.count, 2, "text is not a file to go missing")
+
+        let again = Shelf(paths: shelf.files)
+        XCTAssertEqual(again.files, ["/tmp/two.png"], "the files come back after a restart, the text does not")
+        XCTAssertEqual(again.items.count, 1)
+
+        var full = Shelf()
+        full.add(files: (0..<(Shelf.limit + 5)).map { "/tmp/f\($0)" })
+        XCTAssertEqual(full.items.count, Shelf.limit)
+        full.clear()
+        XCTAssertTrue(full.items.isEmpty)
+    }
+
+    func testTheTimeLeftReadsAsAClock() {
+        XCTAssertEqual(Countdown.remaining(25 * 60), "25:00")
+        XCTAssertEqual(Countdown.remaining(59.001), "1:00")
+        XCTAssertEqual(Countdown.remaining(3723), "1:02:03")
+        XCTAssertEqual(Countdown.remaining(-5), "0:00")
+        XCTAssertEqual(Countdown.label(minutes: 1), "1 minute")
+        XCTAssertEqual(Countdown.label(minutes: 60), "1 hour")
+        XCTAssertEqual(Countdown.label(minutes: 25), "25 minutes")
+    }
+
+    func testWhatItSays() {
+        XCTAssertEqual(Lines.greeting(hour: 9), "Good morning")
+        XCTAssertEqual(Lines.greeting(hour: 19), "Good evening")
+        XCTAssertEqual(Lines.greeting(hour: 3), "Still up?")
+
+        typealias B = Lines.Battery
+        XCTAssertEqual(Lines.battery(before: B(level: 0.25, charging: false), now: B(level: 0.2, charging: false)), "Battery at 20% — plug me in")
+        XCTAssertNil(Lines.battery(before: B(level: 0.2, charging: false), now: B(level: 0.19, charging: false)), "said once, not at every percent")
+        XCTAssertEqual(Lines.battery(before: B(level: 0.11, charging: false), now: B(level: 0.1, charging: false)), "Battery at 10% — plug me in")
+        XCTAssertNil(Lines.battery(before: B(level: 0.3, charging: false), now: B(level: 0.15, charging: true)), "not while it charges")
+        XCTAssertEqual(Lines.battery(before: nil, now: B(level: 0.15, charging: false)), "Battery at 15% — plug me in", "started already low")
+        XCTAssertEqual(Lines.battery(before: B(level: 0.15, charging: true), now: B(level: 0.15, charging: false)), "Battery at 15% — plug me in", "unplugged while low")
+    }
+
+    func testASongIsReadFromThePlayersAnswer() {
+        XCTAssertEqual(Track(scriptOutput: "Midnight City\nM83\nplaying\n"), Track(title: "Midnight City", artist: "M83", playing: true))
+        XCTAssertEqual(Track(scriptOutput: "Intro\n\npaused")?.line, "Intro")
+        XCTAssertEqual(Track(scriptOutput: "Midnight City\nM83\nplaying")?.line, "Midnight City — M83")
+        XCTAssertNil(Track(scriptOutput: ""), "a stopped player answers nothing")
+        XCTAssertNil(Track(scriptOutput: "only a title"))
+    }
+}
+
+final class PowersAndAgentsTests: XCTestCase {
+    func testACharactersPowerGoesWithItsName() {
+        XCTAssertEqual(Powers.kind(for: "thor"), "lightning")
+        XCTAssertEqual(Powers.kind(for: "thunder"), "lightning")
+        XCTAssertEqual(Powers.kind(for: "Spider-Man_2"), "web")
+        XCTAssertEqual(Powers.kind(for: "hulk"), "smash")
+        XCTAssertEqual(Powers.kind(for: "iron-man"), "beam")
+        XCTAssertEqual(Powers.kind(for: "captain-america"), "shield")
+        XCTAssertEqual(Powers.kind(for: "cap"), "shield")
+        XCTAssertEqual(Powers.kind(for: "escape"), "sparkle", "\"cap\" inside a word is not the Captain")
+        XCTAssertEqual(Powers.kind(for: "panda"), "sparkle")
+    }
+
+    func testAStrollGoesSomewhereElse() {
+        XCTAssertEqual(Stroll.target(from: 0, max: 1000, rand: { 0.5 }), 500)
+        XCTAssertEqual(Stroll.target(from: 500, max: 1000, rand: { 0.5 }), 1000, "never a shuffle on the spot: the far side")
+        XCTAssertEqual(Stroll.target(from: 900, max: 1000, rand: { 0.9 }), 0)
+        XCTAssertEqual(Stroll.target(from: 5, max: 0, rand: { 0.3 }), 0)
+    }
+
+    private func feed(_ pid: Int, _ chats: String) -> String {
+        "{\"version\":1,\"pid\":\(pid),\"updatedAt\":1,\"chats\":[\(chats)]}"
+    }
+
+    func testTheEditorsFeedIsReadAndOnlyNewsIsSaid() {
+        let live = { (pid: Int) in pid == 7 }
+        let working = AgentFeed.read(texts: [
+            feed(7, "{\"id\":\"a\",\"title\":\"Fix login\",\"agent\":\"Claude\",\"status\":\"working\"}"),
+            feed(8, "{\"id\":\"z\",\"title\":\"Gone\",\"agent\":\"Codex\",\"status\":\"working\"}"),
+            "not json", "{\"version\":2}",
+        ], alive: live)
+        XCTAssertEqual(working, [AgentChat(id: "7:a", title: "Fix login", agent: "Claude", status: "working")], "only a live editor window, only a feed it understands")
+        XCTAssertEqual(AgentFeed.read(texts: [feed(7, "{\"id\":\"a\",\"status\":\"approved\"},{\"id\":5,\"status\":\"done\"},null")], alive: live), [], "a chat it cannot make sense of is left out")
+
+        let waiting = AgentFeed.read(texts: [feed(7, "{\"id\":\"a\",\"title\":\"Fix login\",\"agent\":\"Claude\",\"status\":\"needs-you\",\"ask\":\"Run npm test\\n\"}")], alive: live)
+        XCTAssertEqual(AgentFeed.news(before: working, after: waiting), [AgentFeed.News(kind: "needs-you", text: "Claude needs you: Run npm test")])
+        XCTAssertEqual(AgentFeed.news(before: waiting, after: waiting), [], "said once")
+
+        let done = AgentFeed.read(texts: [feed(7, "{\"id\":\"a\",\"title\":\"Fix login\",\"agent\":\"Claude\",\"status\":\"done\"}")], alive: live)
+        XCTAssertEqual(AgentFeed.news(before: waiting, after: done), [AgentFeed.News(kind: "done", text: "Claude finished: Fix login")])
+        XCTAssertEqual(AgentFeed.news(before: [], after: done), [], "a chat already done when the Companion starts is not news")
+        XCTAssertEqual(AgentFeed.news(before: [], after: waiting).count, 1, "one already waiting is")
+        XCTAssertEqual(waiting[0].mark, "● Needs you")
+    }
+}
+
+final class ReachTests: XCTestCase {
+    func testConnectionsAreKeptOnceEachAndComeBack() {
+        var connections = Connections()
+        XCTAssertTrue(connections.add(Connection(name: "Antigravity", bundleID: "com.example.antigravity")))
+        XCTAssertFalse(connections.add(Connection(name: "Again", bundleID: "com.example.antigravity")), "an app is connected once")
+        XCTAssertFalse(connections.add(Connection(name: "Nothing", bundleID: "")))
+        XCTAssertTrue(connections.add(Connection(name: "Notes", bundleID: "com.apple.Notes", focusKeys: "cmd+l", submit: .none)))
+        connections.update(bundleID: "com.example.antigravity") { $0.submit = .commandReturn }
+
+        let again = Connections(saved: connections.saved)
+        XCTAssertEqual(again, connections)
+        XCTAssertEqual(again.connection(bundleID: "com.example.antigravity")?.submit, .commandReturn)
+        XCTAssertEqual(again.connection(bundleID: "com.apple.Notes")?.focusKeys, "cmd+l")
+
+        connections.remove(bundleID: "com.apple.Notes")
+        XCTAssertEqual(connections.all.map(\.name), ["Antigravity"])
+        XCTAssertEqual(Connections(saved: Data("not json".utf8)).all, [], "settings it cannot read are no connections, not a crash")
+    }
+
+    func testAShortcutIsReadAsWritten() {
+        XCTAssertEqual(KeyCombo.parse("cmd+shift+l"), KeyCombo(keyCode: 37, command: true, shift: true, option: false, control: false))
+        XCTAssertEqual(KeyCombo.parse("Cmd + L"), KeyCombo(keyCode: 37, command: true, shift: false, option: false, control: false))
+        XCTAssertEqual(KeyCombo.parse("return")?.keyCode, 36)
+        XCTAssertEqual(KeyCombo.parse("ctrl+1"), KeyCombo(keyCode: 18, command: false, shift: false, option: false, control: true))
+        XCTAssertEqual(KeyCombo.paste.keyCode, 9)
+        XCTAssertNil(KeyCombo.parse(""))
+        XCTAssertNil(KeyCombo.parse("cmd"), "modifiers alone are no shortcut")
+        XCTAssertNil(KeyCombo.parse("cmd+f13"), "a key it does not know")
+        XCTAssertNil(KeyCombo.parse("a+b"), "two keys")
+        XCTAssertEqual(Connection.Submit.commandReturn.keys, KeyCombo(keyCode: 36, command: true, shift: false, option: false, control: false))
+        XCTAssertNil(Connection.Submit.none.keys)
+    }
+
+    func testWindowsAreNamedApartAndAPromptIsTrimmed() {
+        let windows = [
+            ReachWindow(bundleID: "a", index: 0, title: "project-one — main.swift"),
+            ReachWindow(bundleID: "a", index: 1, title: ""),
+            ReachWindow(bundleID: "a", index: 2, title: "project-one — main.swift"),
+        ]
+        XCTAssertEqual(Reach.labels(for: windows), ["project-one — main.swift", "Window 2", "project-one — main.swift (2)"])
+        XCTAssertEqual(Reach.prompt("  fix the login page \n"), "fix the login page")
+        XCTAssertNil(Reach.prompt("  \n "))
+        XCTAssertNil(Reach.prompt(String(repeating: "x", count: 50_001)))
+    }
+}
+
+final class ClaudeHooksTests: XCTestCase {
+    private let command = ClaudeHooks.command(script: "/Users/me/.friedliver/companion/friedliver-companion-hook.sh")
+
+    func testTheCompanionsHooksAreAddedOnceAndTakenOutExactly() {
+        XCTAssertEqual(command, "sh '/Users/me/.friedliver/companion/friedliver-companion-hook.sh'")
+        XCTAssertTrue(ClaudeHooks.script(folder: "/Users/me/it's/events").contains("d='/Users/me/it'\\''s/events'"), "a quote in the folder name cannot end the script's string")
+
+        let mine: [String: Any] = [
+            "model": "opus",
+            "hooks": [
+                "Stop": [["hooks": [["type": "command", "command": "say done"]]]],
+                "PreToolUse": [["matcher": "Bash", "hooks": [["type": "command", "command": "audit"]]]],
+            ],
+        ]
+        XCTAssertFalse(ClaudeHooks.hasHooks(mine))
+        let added = ClaudeHooks.addHooks(mine, command: command)
+        XCTAssertTrue(ClaudeHooks.hasHooks(added))
+        XCTAssertEqual(added["model"] as? String, "opus", "the rest of the settings is left alone")
+        let stops = (added["hooks"] as? [String: Any])?["Stop"] as? [Any]
+        XCTAssertEqual(stops?.count, 2, "your own hook stays, the Companion's is beside it")
+        let again = ClaudeHooks.addHooks(added, command: command)
+        XCTAssertEqual(((again["hooks"] as? [String: Any])?["Stop"] as? [Any])?.count, 2, "added once, however often it is asked")
+        XCTAssertEqual(ClaudeHooks.removeHooks(added) as NSDictionary, mine as NSDictionary, "taken out again, the settings are as they were")
+        XCTAssertEqual(ClaudeHooks.removeHooks(ClaudeHooks.addHooks([:], command: command)) as NSDictionary, NSDictionary(), "and nothing is left behind in empty settings")
+    }
+
+    func testAnAnswerBecomesAFewPlainLines() {
+        XCTAssertEqual(ClaudeHooks.summarise("## Done\n\n**Fixed** the `total()` bug.\n\n```js\nconst a = 1;\n```\n- added a test\n- see [the docs](https://x.y)"), "Done Fixed the total() bug. (code) · added a test · see the docs")
+        XCTAssertEqual(ClaudeHooks.summarise("The first sentence is long enough to keep. The second one is cut off somewhere here.", max: 60), "The first sentence is long enough to keep.")
+        XCTAssertEqual(ClaudeHooks.summarise("One. Two is the second sentence and it runs on for a good while longer than that.", max: 40), "One. Two is the second sentence and it…", "cut at a word when no sentence ends late enough")
+    }
+
+    func testAHookFileIsReadAsWhatHappened() {
+        let stop = "{\"hook_event_name\":\"Stop\",\"cwd\":\"/Users/me/code/shop\",\"session_id\":\"s1\",\"stop_hook_active\":false,\"last_assistant_message\":\"Added a **dark mode** toggle.\"}"
+        XCTAssertEqual(ClaudeEvent(hookFile: stop), ClaudeEvent(kind: .done, project: "shop", session: "s1", text: "Added a dark mode toggle.", full: "Added a dark mode toggle."))
+        XCTAssertNil(ClaudeEvent(hookFile: "{\"hook_event_name\":\"Stop\",\"cwd\":\"/x\",\"stop_hook_active\":true}"), "kept going by a hook, it has not finished")
+        XCTAssertEqual(ClaudeEvent(hookFile: "{\"hook_event_name\":\"Notification\",\"cwd\":\"/x/api\",\"message\":\"Claude needs your permission to use Bash\"}")?.kind, .needsYou)
+        XCTAssertNil(ClaudeEvent(hookFile: "{\"hook_event_name\":\"PreToolUse\",\"cwd\":\"/x\"}"))
+        XCTAssertNil(ClaudeEvent(hookFile: "{\"hook_event_name\":\"Notification\",\"cwd\":\"/x/shop\",\"message\":\"Claude is waiting for your input\"}"), "idle after finishing is not news: the answer already came")
+        XCTAssertNil(ClaudeEvent(hookFile: "not json"))
+        XCTAssertNil(ClaudeEvent(hookFile: "{\"hook_event_name\":\"Stop\"}"))
+        XCTAssertEqual(ClaudeHooks.window(for: "shop", titles: ["blog — Antigravity", "shop — Antigravity — Claude Code"]), 1)
+        XCTAssertNil(ClaudeHooks.window(for: "api", titles: ["blog — Antigravity"]))
+    }
+}

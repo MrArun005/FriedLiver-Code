@@ -1,9 +1,16 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, clipboard, screen, safeStorage, nativeTheme, globalShortcut } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, clipboard, screen, shell, safeStorage, nativeTheme, globalShortcut, desktopCapturer, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const chars = require('./characters');
 const { Vault } = require('./vault');
+const alive = require('./alive');
+const ocr = require('./ocr');
+const reach = require('./reach');
+const reachOS = require('./reach-os');
+const claudeHooks = require('./claude-hooks');
+const menuModel = require('./menu-model');
+const { execFile } = require('child_process');
 
 const BUILTIN_DIR = path.join(__dirname, 'characters');
 const USER_DATA = app.getPath('userData');
@@ -15,11 +22,11 @@ const DEFAULT_SHORTCUT = process.platform === 'darwin' ? 'Command+Shift+Space' :
 let settings = loadSettings();
 function loadSettings() {
   try {
-    return { character: null, charactersFolder: null, openAtLogin: false, shortcut: DEFAULT_SHORTCUT, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) };
+    return { character: null, charactersFolder: null, openAtLogin: false, reactions: true, wander: true, shortcut: DEFAULT_SHORTCUT, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) };
   } catch {
     // A friendly default for a fresh install: this user's characters repo, if it is there.
     const guess = path.join(os.homedir(), 'FriedLiverCharacters');
-    return { character: null, charactersFolder: fs.existsSync(guess) ? guess : null, openAtLogin: false, shortcut: DEFAULT_SHORTCUT };
+    return { character: null, charactersFolder: fs.existsSync(guess) ? guess : null, openAtLogin: false, reactions: true, shortcut: DEFAULT_SHORTCUT };
   }
 }
 function saveSettings() {
@@ -31,9 +38,12 @@ const vault = new Vault(path.join(USER_DATA, 'vault.json'), safeStorage);
 // ---------- the clipboard you copied, in memory only ----------
 const clip = { texts: [], images: [] }; // images: { dataURL, size } newest first
 const CLIP_TEXT_MAX = 50, CLIP_IMG_MAX = 10, CLIP_TEXT_BYTES = 100_000;
-let lastText = clipboard.readText();
+let lastText = '';
 let lastImageHash = '';
 function watchClipboard() {
+  // Read for the first time here, once the app is ready: asked any earlier, the clipboard stays empty for good on Linux.
+  lastText = clipboard.readText();
+  { const now = clipboard.readImage(); if (!now.isEmpty()) lastImageHash = `${now.toPNG().length}`; } // what was copied before it started is not news
   setInterval(() => {
     const text = clipboard.readText();
     if (text && text !== lastText) {
@@ -43,6 +53,7 @@ function watchClipboard() {
       const concealed = process.platform === 'darwin' && (clipboard.read('org.nspasteboard.ConcealedType') || clipboard.read('org.nspasteboard.TransientType'));
       if (!concealed && !passwordValues.has(text) && Buffer.byteLength(text, 'utf8') <= CLIP_TEXT_BYTES) {
         clip.texts = [text, ...clip.texts.filter((t) => t !== text)].slice(0, CLIP_TEXT_MAX);
+        react('copy');
       }
     }
     const image = clipboard.readImage();
@@ -55,6 +66,7 @@ function watchClipboard() {
           const size = image.getSize();
           const dataURL = `data:image/png;base64,${buf.toString('base64')}`;
           clip.images = [{ dataURL, size: `${size.width} × ${size.height}` }, ...clip.images.filter((i) => i.dataURL !== dataURL)].slice(0, CLIP_IMG_MAX);
+          react('copy-picture');
         }
       }
     }
@@ -91,9 +103,10 @@ function createCharacterWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload-character.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   harden(characterWin);
+  if (process.env.COMPANION_DEBUG) characterWin.webContents.on('console-message', (_e, _level, message) => console.log('page:', message));
   characterWin.setAlwaysOnTop(true, 'screen-saver');
   characterWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  characterWin.setIgnoreMouseEvents(true, { forward: true }); // clicks pass through; the renderer asks for the character's patch back
+  characterWin.setIgnoreMouseEvents(true, { forward: true }); // clicks pass through, but for the patches the page reports (see watchPointer)
   characterWin.loadFile(path.join(__dirname, 'character.html'));
   characterWin.once('ready-to-show', () => characterWin.show());
   // Follow a screen that changes size or resolution.
@@ -112,9 +125,18 @@ function fitToScreen() {
 function stageData() {
   const roots = settings.charactersFolder ? [settings.charactersFolder] : [];
   const all = chars.characters(BUILTIN_DIR, roots);
-  const chosen = all.find((c) => c.file === settings.character) || all.find((c) => c.builtIn) || all[0] || null;
+  const chosen = withPower(all.find((c) => c.file === settings.character) || all.find((c) => c.builtIn) || all[0] || null);
   return { chosen, moves: chars.moves(BUILTIN_DIR, roots).join('\n;\n') };
 }
+// A character's power goes with its name: Thor's lightning, Spider-Man's web, sparks for one without.
+function withPower(c) { return c ? { ...c, power: alive.powerFor(c.id) } : c; }
+let powersCode = '';
+try { powersCode = fs.readFileSync(path.join(__dirname, 'powers.js'), 'utf8'); } catch { /* it rests without them */ }
+// The page cannot load modules: the tested throw and stroll are handed to it as their own source.
+powersCode += `\n;window.COMPANION_FALL = (() => { const GRAVITY = ${alive.GRAVITY}, BOUNCE = ${alive.BOUNCE}; return ${alive.fall.toString()}; })();`
+  + `\nwindow.COMPANION_STROLL = (x, max) => (${alive.strollTarget.toString()})(x, max, Math.random);`;
+const STROLL_AFTER = process.env.COMPANION_STROLL_MS ? process.env.COMPANION_STROLL_MS.split(',').map(Number) : null;
+function usePower() { characterWin?.webContents.send('power'); }
 
 function chooseCharacter(file) {
   settings.character = file;
@@ -124,7 +146,7 @@ function chooseCharacter(file) {
 }
 
 // ---------- the tray menu: everything it does, reliable on all three platforms ----------
-function buildMenu() {
+function menuTemplate() {
   const roots = settings.charactersFolder ? [settings.charactersFolder] : [];
   const all = chars.characters(BUILTIN_DIR, roots);
   const current = settings.character || (all.find((c) => c.builtIn) || {}).file;
@@ -155,20 +177,65 @@ function buildMenu() {
     vaultItems.push({ type: 'separator' }, { label: 'Add / Manage Passwords…', click: openPasswords });
   }
 
-  return Menu.buildFromTemplate([
-    { label: 'Do Its Move', click: () => characterWin?.webContents.send('do-move') },
+  const shelfItems = shelf.items.map((i) => (i.kind === 'file'
+    ? { label: i.name, toolTip: i.path, click: () => shell.showItemInFolder(i.path) }
+    : { label: `“${i.name}”`, click: () => copyBackText(i.text) }));
+  if (!shelfItems.length) shelfItems.push({ label: 'Drop files or text on the character', enabled: false }, { label: 'A few now, a few later — then drag them all out', enabled: false });
+  else shelfItems.push({ type: 'separator' }, { label: 'Clear Shelf', click: () => { shelf.clear(); shelfChanged(); } });
+
+  const timerItems = [];
+  if (timer) timerItems.push({ label: `${alive.remaining(timer.endsAt - Date.now())} left of ${alive.minutesLabel(timer.minutes)}`, enabled: false }, { label: 'Cancel Timer', click: cancelTimer }, { type: 'separator' });
+  for (const min of alive.TIMER_PRESETS) timerItems.push({ label: alive.minutesLabel(min), click: () => startTimer(min) });
+
+  const playingItems = [];
+  if (playing.track) {
+    playingItems.push({ label: alive.label(alive.trackLine(playing.track) || 'Something is playing', 60), enabled: false }, { type: 'separator' },
+      { label: playing.track.playing ? 'Pause' : 'Play', click: () => media('PlayPause') },
+      { label: 'Next', click: () => media('Next') }, { label: 'Previous', click: () => media('Previous') });
+  } else playingItems.push({ label: process.platform === 'linux' ? 'Nothing is playing' : 'Shown on Linux for now', enabled: false });
+
+  // In the order of a busy day: what talks to your agents first, then what it keeps for you, then itself.
+  const sets = characterItems.length > 1 ? characterItems.flatMap((set) => [{ type: 'separator' }, { label: set.label, enabled: false }, ...set.submenu])
+    : characterItems.length ? [{ type: 'separator' }, ...characterItems[0].submenu] : [{ type: 'separator' }, { label: 'No characters found', enabled: false }];
+  return [
+    { ...claudeCodeItem(), glyph: 'bell' },
+    { label: 'Prompt an App', glyph: 'send', submenu: [
+      ...connections.all.map((c) => ({ label: `${c.name}…`, click: () => openPrompt({ mode: 'prompt', key: c.key }) })),
+      ...(connections.all.length ? [{ type: 'separator' }] : [{ label: 'Connect an app, then type prompts into it from here', enabled: false }]),
+      { label: 'Connect an Open App…', click: () => openPrompt({ mode: 'connect' }) },
+    ] },
+    { label: agentsLabel(), glyph: 'people', submenu: agentItems() },
     { type: 'separator' },
-    { label: 'Character', submenu: characterItems.length ? characterItems : [{ label: 'No characters found', enabled: false }] },
-    { label: 'Clipboard', submenu: clipItems },
-    { label: 'Passwords', submenu: vaultItems },
+    { label: 'Clipboard', glyph: 'clipboard', submenu: clipItems },
+    { label: shelf.items.length ? `Shelf (${shelf.items.length})` : 'Shelf', glyph: 'tray', submenu: shelfItems },
+    { label: 'Capture', glyph: 'camera', submenu: [
+      { label: 'Capture a Region', click: () => capture('picture') },
+      { label: 'Copy Text from the Screen', click: () => capture('text') },
+    ] },
+    { label: 'Passwords', glyph: 'key', submenu: vaultItems },
     { type: 'separator' },
-    { label: `Summon: ${prettyAccel(settings.shortcut)}`, enabled: false },
-    { label: 'Choose Characters Folder…', click: chooseFolder },
-    { label: 'Open at Login', type: 'checkbox', checked: settings.openAtLogin, click: toggleLogin },
+    { label: timer ? `Timer  ${alive.remaining(timer.endsAt - Date.now())}` : 'Timer', glyph: 'timer', submenu: timerItems },
+    { label: 'Now Playing', glyph: 'music', submenu: playingItems },
     { type: 'separator' },
-    { label: 'Quit Companion', click: () => app.quit() },
-  ]);
+    { label: 'Character', glyph: 'face', submenu: [
+      { label: 'Do Its Move', click: () => characterWin?.webContents.send('do-move') },
+      { label: 'Use Its Power', click: usePower },
+      { type: 'separator' },
+      { label: 'Reactions', type: 'checkbox', checked: settings.reactions !== false, click: (item) => { settings.reactions = item.checked; saveSettings(); } },
+      { label: 'Wander About', type: 'checkbox', checked: settings.wander !== false, click: (item) => { settings.wander = item.checked; saveSettings(); sendMood(); } },
+      ...sets,
+    ] },
+    { label: 'Settings', glyph: 'sliders', submenu: [
+      { label: 'Open at Login', type: 'checkbox', checked: settings.openAtLogin, click: toggleLogin },
+      { label: 'Choose Characters Folder…', click: chooseFolder },
+      { type: 'separator' },
+      { label: `Summon: ${prettyAccel(settings.shortcut)}`, enabled: false },
+    ] },
+    { type: 'separator' },
+    { label: 'Quit Companion', glyph: 'power', click: () => app.quit() },
+  ];
 }
+function buildMenu() { return Menu.buildFromTemplate(menuModel.native(menuTemplate())); }
 function refreshTray() { if (tray) tray.setContextMenu(buildMenu()); }
 
 // The one global shortcut: pressed anywhere, the character comes out and does its move.
@@ -225,10 +292,592 @@ function openPasswords() {
   passwordsWin.on('closed', () => { passwordsWin = null; });
 }
 
+// ---------- the pointer: a see-through window that takes clicks only on the patches its page reports ----------
+// The page says where the character, its bubble and its shelf are. On macOS and Windows the window ignores the
+// mouse except while the pointer is on one of them; the pointer is read here, so it is also known while
+// something is dragged over the window. Linux cannot do that (a window that ignores the mouse hears nothing,
+// and the pointer's place is not kept up to date), so there the window is cut to those patches while the
+// character rests, and is whole — and ignores the mouse — while a move is on the stage.
+const hot = { rects: [], stage: false, held: false, on: false };
+const SHAPE_PAD = 14; // room for a shadow
+function applyHot() {
+  if (!characterWin || characterWin.isDestroyed() || process.platform !== 'linux') return;
+  const b = characterWin.getBounds();
+  if (hot.stage || !hot.rects.length) {
+    characterWin.setShape(hot.stage ? [{ x: 0, y: 0, width: b.width, height: b.height }] : [{ x: 0, y: 0, width: 1, height: 1 }]);
+    characterWin.setIgnoreMouseEvents(true);
+    return;
+  }
+  characterWin.setShape(hot.rects.map((r) => {
+    const x = Math.max(0, Math.floor(r.x - SHAPE_PAD)), y = Math.max(0, Math.floor(r.y - SHAPE_PAD));
+    return { x, y, width: Math.max(1, Math.min(b.width, Math.ceil(r.x + r.width + SHAPE_PAD)) - x), height: Math.max(1, Math.min(b.height, Math.ceil(r.y + r.height + SHAPE_PAD)) - y) };
+  }));
+  characterWin.setIgnoreMouseEvents(false);
+}
+function watchPointer() {
+  if (process.platform === 'linux') return;
+  setInterval(() => {
+    if (!characterWin || characterWin.isDestroyed()) return;
+    const p = screen.getCursorScreenPoint();
+    const b = characterWin.getBounds();
+    const on = hot.held || alive.inAny({ x: p.x - b.x, y: p.y - b.y }, hot.rects);
+    if (on !== hot.on) { hot.on = on; characterWin.setIgnoreMouseEvents(!on, { forward: true }); }
+  }, 50);
+}
+
+// ---------- what it says, and when it reacts ----------
+function say(text, opts = {}) { characterWin?.webContents.send('say', { text, sticky: !!opts.sticky, hop: !!opts.hop, action: opts.action || '' }); }
+let lastReact = 0;
+function react(kind) {
+  if (settings.reactions === false || Date.now() - lastReact < 4000) return; // a run of copies gets one nod, not ten
+  lastReact = Date.now();
+  say(kind === 'copy-picture' ? 'Got the picture' : 'Got it', { hop: true });
+}
+let battery = null;
+
+// ---------- the shelf ----------
+const SHELF_FILE = path.join(USER_DATA, 'shelf.json');
+const shelf = new alive.Shelf((() => { try { return JSON.parse(fs.readFileSync(SHELF_FILE, 'utf8')); } catch { return []; } })());
+shelf.prune(fs.existsSync);
+let shelfView = [];
+const dragIcon = nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 48, height: 48 });
+const iconCache = new Map();
+async function iconFor(item) {
+  if (item.kind !== 'file') return null;
+  if (iconCache.has(item.path)) return iconCache.get(item.path);
+  let url = null;
+  try {
+    if (chars.isPicture(item.path) && path.extname(item.path).toLowerCase() !== '.svg' && fs.statSync(item.path).size <= 20_000_000) {
+      const img = nativeImage.createFromPath(item.path);
+      if (!img.isEmpty()) url = img.resize({ height: 64 }).toDataURL();
+    }
+    if (!url) url = (await app.getFileIcon(item.path, { size: 'normal' })).toDataURL();
+  } catch { /* a chip with a letter on it */ }
+  iconCache.set(item.path, url);
+  return url;
+}
+async function shelfChanged() {
+  try { fs.mkdirSync(USER_DATA, { recursive: true }); fs.writeFileSync(SHELF_FILE, JSON.stringify(shelf)); } catch { /* best effort */ }
+  const view = [];
+  for (const item of shelf.items) view.push({ id: item.id, kind: item.kind, name: item.name, icon: await iconFor(item) });
+  shelfView = view;
+  characterWin?.webContents.send('shelf', shelfView);
+  refreshTray();
+}
+
+// ---------- a timer ----------
+let timer = null; // { minutes, endsAt, handle }
+function startTimer(minutes) {
+  cancelTimer(true);
+  const endsAt = Date.now() + minutes * 60_000;
+  timer = { minutes, endsAt, handle: setTimeout(() => {
+    timer = null;
+    characterWin?.webContents.send('timer', 0);
+    characterWin?.webContents.send('summon');
+    setTimeout(usePower, 900); // once it is out and standing
+    say(`Time's up — ${alive.minutesLabel(minutes)}`, { sticky: true });
+    refreshTray();
+  }, minutes * 60_000) };
+  characterWin?.webContents.send('timer', endsAt);
+  say(`${alive.minutesLabel(minutes)}, starting now`, { hop: true });
+  refreshTray();
+}
+function cancelTimer(quiet) {
+  if (!timer) return;
+  clearTimeout(timer.handle);
+  timer = null;
+  characterWin?.webContents.send('timer', 0);
+  if (quiet !== true) say('Timer cancelled');
+  refreshTray();
+}
+
+// ---------- what is playing (Linux, through the desktop's own media interface) ----------
+const playing = { player: null, track: null, line: '' };
+function gdbus(args) {
+  return new Promise((resolve) => execFile('gdbus', ['call', '--session', ...args], { timeout: 3000 }, (err, out) => resolve(err ? '' : out)));
+}
+async function readPlaying() {
+  const players = alive.mprisPlayers(await gdbus(['--dest', 'org.freedesktop.DBus', '--object-path', '/org/freedesktop/DBus', '--method', 'org.freedesktop.DBus.ListNames']));
+  let found = null;
+  for (const player of players) {
+    const track = alive.mprisTrack(await gdbus(['--dest', player, '--object-path', '/org/mpris/MediaPlayer2', '--method', 'org.freedesktop.DBus.Properties.GetAll', 'org.mpris.MediaPlayer2.Player']));
+    if (track && (!found || (track.playing && !found.track.playing))) found = { player, track };
+  }
+  playing.player = found ? found.player : null;
+  playing.track = found ? found.track : null;
+  const line = found && found.track.playing ? alive.trackLine(found.track) : '';
+  if (line && line !== playing.line && settings.reactions !== false) say(`♪ ${alive.label(line, 60)}`);
+  playing.line = line;
+  sendMood();
+}
+function watchPlaying() {
+  if (process.platform !== 'linux') return;
+  readPlaying();
+  setInterval(readPlaying, 5000);
+}
+async function media(method) {
+  if (!playing.player) return;
+  await gdbus(['--dest', playing.player, '--object-path', '/org/mpris/MediaPlayer2', '--method', `org.mpris.MediaPlayer2.Player.${method}`]);
+  setTimeout(readPlaying, 400);
+}
+
+// ---------- its mood: asleep when you are away, dancing while music plays, strolling otherwise ----------
+const IDLE_SECONDS = Number(process.env.COMPANION_IDLE_SECONDS) || 180;
+let asleep = false;
+function mood() { return { asleep, dancing: !!(playing.track && playing.track.playing), wander: settings.wander !== false }; }
+function sendMood() { characterWin?.webContents.send('mood', mood()); }
+function watchIdle() {
+  setInterval(() => {
+    const now = powerMonitor.getSystemIdleTime() >= IDLE_SECONDS;
+    if (now !== asleep) { asleep = now; sendMood(); }
+  }, 2000);
+}
+
+// ---------- the editor's agents: FriedLiver says which chats work, wait for you or are done ----------
+// Read from the feed files the editor writes (one to each of its windows). The Companion is told; it approves
+// nothing — it speaks up, and a click brings the editor forward, where the answer is given.
+const FEED_DIR = path.join(os.homedir(), '.friedliver', 'companion');
+let agents = [];
+let agentsSeen = false;
+function runs(pid) { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } }
+function readAgents() {
+  let texts = [];
+  try {
+    texts = fs.readdirSync(FEED_DIR).filter((f) => /^feed-\d+\.json$/.test(f)).slice(0, 20).map((f) => {
+      try { const p = path.join(FEED_DIR, f); return fs.statSync(p).size <= 200_000 ? fs.readFileSync(p, 'utf8') : ''; } catch { return ''; }
+    });
+  } catch { /* the editor has not written one: no agents to speak of */ }
+  const now = alive.readFeeds(texts, runs);
+  const news = alive.feedNews(agentsSeen ? agents : now.filter((c) => c.status !== 'needs-you'), now);
+  agents = now;
+  agentsSeen = true;
+  for (const item of news) {
+    if (item.kind === 'needs-you') {
+      characterWin?.webContents.send('summon-quiet');
+      say(`${item.text} — click to go there`, { sticky: true, hop: true, action: 'editor' });
+    } else if (settings.reactions !== false || item.kind === 'error') {
+      say(item.text, { hop: item.kind === 'done', action: 'editor' });
+    }
+  }
+  if (news.length) refreshTray();
+}
+function watchAgents() { readAgents(); setInterval(readAgents, 1500); }
+function agentsLabel() {
+  const waiting = agents.filter((c) => c.status === 'needs-you').length;
+  return waiting ? `Agents (${waiting} waiting)` : 'Agents';
+}
+function agentItems() {
+  if (!agents.length) return [{ label: 'No chats running in FriedLiver', enabled: false }, { label: 'Open FriedLiver', click: openEditor }];
+  const order = { 'needs-you': 0, error: 1, working: 2, done: 3 };
+  const items = [...agents].sort((a, b) => order[a.status] - order[b.status]).slice(0, 15).map((c) => ({
+    label: `${alive.statusMark(c.status)}  ·  ${c.agent}: ${alive.label(c.ask || c.title, 44)}`, click: openEditor,
+  }));
+  return [...items, { type: 'separator' }, { label: 'Open FriedLiver', click: openEditor }];
+}
+// The editor registers this address for itself; opening it brings its window forward.
+function openEditor() { shell.openExternal('friedliver://open').catch(() => say('I could not find FriedLiver to open')); }
+
+// ---------- Claude Code: it tells the Companion when it has finished, or needs you ----------
+// Wherever Claude Code runs — a terminal, VS Code, Antigravity — it can run a command when it stops. Turned on
+// from the menu, the Companion adds such a command to Claude Code's own settings (and takes it out again when
+// turned off): a small script that drops what Claude Code says into a folder here. Nothing leaves the computer.
+const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+const CLAUDE_SETTINGS = path.join(CLAUDE_DIR, 'settings.json');
+const HOOK_DIR = path.join(os.homedir(), '.friedliver', 'companion');
+const HOOK_EVENTS = path.join(HOOK_DIR, 'events');
+const HOOK_SCRIPT = path.join(HOOK_DIR, `${claudeHooks.MARKER}.${process.platform === 'win32' ? 'ps1' : 'sh'}`);
+function readClaudeSettings() {
+  try { return JSON.parse(fs.readFileSync(CLAUDE_SETTINGS, 'utf8')); } catch (err) { return err.code === 'ENOENT' ? {} : null; } // null: there, but not ours to rewrite
+}
+function claudeCodeOn() { const s = readClaudeSettings(); return !!s && claudeHooks.hasHooks(s); }
+function claudeCodeItem() {
+  return { label: 'Claude Notifications', type: 'checkbox', checked: claudeCodeOn(), click: (item) => setClaudeCode(item.checked) };
+}
+function setClaudeCode(on) {
+  const settingsNow = readClaudeSettings();
+  if (!settingsNow) { say('I could not read Claude Code\'s settings, so I left them alone', { sticky: true }); refreshTray(); return; }
+  try {
+    if (on) {
+      fs.mkdirSync(HOOK_EVENTS, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(HOOK_SCRIPT, claudeHooks.hookScript(HOOK_EVENTS, process.platform), { mode: 0o700 });
+    }
+    const next = on ? claudeHooks.addHooks(settingsNow, claudeHooks.hookCommand(HOOK_SCRIPT, process.platform)) : claudeHooks.removeHooks(settingsNow);
+    fs.mkdirSync(CLAUDE_DIR, { recursive: true });
+    const part = `${CLAUDE_SETTINGS}.companion.part`;
+    fs.writeFileSync(part, JSON.stringify(next, null, 2) + '\n');
+    fs.renameSync(part, CLAUDE_SETTINGS); // whole or not at all
+    say(on ? 'Claude notifications are on. Chats already open need a restart to start telling me.' : 'Claude notifications are off');
+  } catch (err) {
+    console.error('claude code settings', err);
+    say('I could not change Claude Code\'s settings', { sticky: true });
+  }
+  refreshTray();
+}
+// What Claude Code has said, waiting to be shown: the card on screen and those behind it.
+const cards = new Map();
+let nextCard = 1;
+function readClaudeEvents() {
+  let names;
+  try { names = fs.readdirSync(HOOK_EVENTS).filter((f) => f.endsWith('.json')).sort().slice(0, 50); } catch { return; }
+  for (const name of names) {
+    const file = path.join(HOOK_EVENTS, name);
+    let event = null;
+    try {
+      const stat = fs.statSync(file);
+      // One from long ago (the Companion was not running) is not news any more.
+      if (stat.size <= 400_000 && Date.now() - stat.mtimeMs < 120_000) event = claudeHooks.parseEvent(fs.readFileSync(file, 'utf8'));
+    } catch { /* gone already */ }
+    try { fs.unlinkSync(file); } catch { /* another time */ }
+    if (!event) continue;
+    // A chat that speaks again replaces what it said before: one card to a chat.
+    for (const [id, old] of cards) if (old.session && old.session === event.session) cards.delete(id);
+    const id = nextCard++;
+    cards.set(id, { ...event, at: Date.now() });
+    if (cards.size > 12) cards.delete(cards.keys().next().value);
+    showCards(true);
+  }
+}
+// The cards show over the character's head, built like the system's notifications. They have a small window
+// of their own, kept just above the character wherever it stands: it can take the keyboard (a reply is typed
+// on the card), which the character's see-through window cannot.
+const CARDS_WIDTH = 392, CARDS_SHOWN = 3;
+let cardsWin = null;
+let cardsHeight = 140;
+function placeCards() {
+  if (!cardsWin || cardsWin.isDestroyed() || !characterWin) return;
+  const win = characterWin.getBounds();
+  const area = screen.getDisplayMatching(win).workArea;
+  // Centred on the character, its foot just over the character's head; kept on the screen.
+  const head = petBox ? { x: win.x + petBox.x + petBox.width / 2, y: win.y + petBox.y } : { x: area.x + area.width - CARDS_WIDTH / 2 - 8, y: area.y + area.height - 120 };
+  const height = Math.max(60, Math.min(cardsHeight, head.y - area.y - 4));
+  const x = Math.max(area.x + 4, Math.min(area.x + area.width - CARDS_WIDTH - 4, Math.round(head.x - CARDS_WIDTH / 2)));
+  cardsWin.setBounds({ x, y: Math.round(head.y - height + 6), width: CARDS_WIDTH, height: Math.round(height) });
+  cardsWin.webContents.send('tail', Math.round(head.x - x)); // where the character is under it, for the card's tail
+}
+function cardsView() {
+  const list = [...cards.entries()].reverse(); // newest first
+  return {
+    cards: list.slice(0, CARDS_SHOWN).map(([id, c]) => ({ id, kind: c.kind, project: c.project, text: c.text, full: c.full, at: c.at })),
+    more: Math.max(0, list.length - CARDS_SHOWN),
+  };
+}
+function showCards(fresh) {
+  characterWin?.webContents.send('holding', cards.size > 0); // it stands still while it holds them up
+  if (!cards.size) { cardsWin?.hide(); return; }
+  if (fresh) characterWin?.webContents.send('nudge'); // the character comes out and hops: something came
+  if (cardsWin) { cardsWin.webContents.send('cards', cardsView()); placeCards(); if (!cardsWin.isVisible()) cardsWin.showInactive(); return; }
+  cardsWin = new BrowserWindow({
+    width: CARDS_WIDTH, height: 140, x: 0, y: 0,
+    frame: false, transparent: true, hasShadow: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    skipTaskbar: true, alwaysOnTop: true, show: false, title: 'Companion Notifications',
+    webPreferences: { preload: path.join(__dirname, 'preload-cards.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  harden(cardsWin);
+  cardsWin.setAlwaysOnTop(true, 'screen-saver');
+  cardsWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  cardsWin.loadFile(path.join(__dirname, 'cards.html'));
+  cardsWin.once('ready-to-show', () => { placeCards(); cardsWin.showInactive(); }); // it arrives without taking the keyboard from what you are doing
+  cardsWin.on('closed', () => { cardsWin = null; });
+}
+function watchClaudeCode() { setInterval(readClaudeEvents, 1000); }
+const fromCards = (e) => cardsWin && e.sender === cardsWin.webContents;
+ipcMain.handle('cards:state', (e) => (fromCards(e) ? cardsView() : null));
+ipcMain.on('cards:focus', (e) => { if (fromCards(e)) { cardsWin.focus(); cardsWin.webContents.focus(); } });
+ipcMain.on('cards:size', (e, height) => {
+  if (!fromCards(e) || !Number.isFinite(height)) return;
+  cardsHeight = Math.ceil(height);
+  placeCards();
+});
+// The window that shows a card's project: its folder's name in a window's title, among the apps you connected first.
+async function windowOf(event) {
+  const available = await reachOS.available();
+  if (!available.ok) return { error: available.why };
+  const win = claudeHooks.windowFor(event, await reachOS.list(), connections.all.map((c) => c.key));
+  return win ? { win } : { error: `I could not find a window for ${event.project}` };
+}
+ipcMain.on('cards:act', async (e, id, action) => {
+  if (!fromCards(e)) return;
+  const event = cards.get(id);
+  if (action === 'clear') cards.clear();
+  else if (action === 'dismiss') cards.delete(id);
+  if (action === 'show' && event) {
+    const found = await windowOf(event);
+    if (found.win) { reachOS.raise(found.win.id); cards.delete(id); } else say(found.error);
+  }
+  showCards();
+});
+// A reply typed on the card goes to that project's window, wherever it is: nothing to pick, nothing to open.
+ipcMain.handle('cards:reply', async (e, id, text) => {
+  if (!fromCards(e)) return null;
+  const event = cards.get(id);
+  const prompt = reach.cleanPrompt(text);
+  if (!event || !prompt) return { error: 'Nothing to send.' };
+  if (sending) return { error: 'Still sending the last one.' };
+  const found = await windowOf(event);
+  if (!found.win) return { error: found.error };
+  // Replying is your word to reach into that app: it is connected now if it was not.
+  if (connections.add({ key: found.win.app, name: reach.prettyName(found.win.name), pasteKeys: reach.defaultPaste(`${found.win.app} ${found.win.name}`, process.platform) })) saveConnections();
+  const reached = await sendPrompt(connections.get(found.win.app), [found.win], prompt);
+  if (!reached) return { error: `I could not reach ${event.project}'s window` };
+  cards.delete(id);
+  showCards();
+  return { ok: true };
+});
+
+// ---------- prompting other apps: a prompt typed here goes into the window you pick ----------
+// Only on your word: what you typed, into windows you chose, of an app you connected. The prompt is pasted
+// (your clipboard is put back) and sent with the key set for that app.
+const connections = new reach.Connections(settings.connections);
+function saveConnections() { settings.connections = connections.toJSON(); saveSettings(); refreshTray(); }
+let promptWin = null;
+let promptFor = { mode: 'connect', key: '', preferred: '', quote: '' };
+function openPrompt(what) {
+  promptFor = { mode: what.mode, key: what.key || '', preferred: what.preferred || '', quote: what.quote || '' };
+  if (promptWin) { promptWin.reload(); promptWin.show(); promptWin.focus(); return; }
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  promptWin = new BrowserWindow({
+    width: PROMPT_WIDTH, height: 200, x: Math.round(area.x + area.width / 2 - PROMPT_WIDTH / 2), y: Math.round(area.y + area.height * 0.24),
+    frame: false, transparent: true, hasShadow: false, // the page draws its own rounded card and shadow
+    resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, show: false,
+    title: 'Prompt an App',
+    webPreferences: { preload: path.join(__dirname, 'preload-prompt.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  promptWin.setMenuBarVisibility(false);
+  harden(promptWin);
+  promptWin.loadFile(path.join(__dirname, 'prompt.html'));
+  promptWin.once('ready-to-show', () => { promptWin.show(); promptWin.focus(); });
+  promptWin.on('closed', () => { promptWin = null; });
+}
+const PROMPT_WIDTH = 640;
+const fromPrompt = (e) => promptWin && e.sender === promptWin.webContents;
+// The page says how tall its card is; the window is kept just that tall.
+ipcMain.on('reach:size', (e, height) => {
+  if (!fromPrompt(e) || !Number.isFinite(height)) return;
+  const b = promptWin.getBounds();
+  promptWin.setBounds({ x: b.x, y: b.y, width: PROMPT_WIDTH, height: Math.max(120, Math.min(620, Math.ceil(height))) });
+});
+async function promptState() {
+  const available = await reachOS.available();
+  const open = available.ok ? await reachOS.list() : [];
+  if (promptFor.mode === 'connect') {
+    return { mode: 'connect', available, apps: reach.openApps(open).map((a) => ({ ...a, connected: !!connections.get(a.key) })) };
+  }
+  const windows = open.filter((w) => w.app === promptFor.key);
+  return { mode: 'prompt', available, connection: connections.get(promptFor.key), windows, labels: claudeHooks.chipLabels(windows.map((w) => w.title)), preferred: promptFor.preferred, quote: promptFor.quote, submits: reach.SUBMITS, connected: connections.all.map((c) => ({ key: c.key, name: c.name })) };
+}
+ipcMain.handle('reach:state', (e) => (fromPrompt(e) ? promptState() : null));
+ipcMain.handle('reach:connect', async (e, key) => {
+  if (!fromPrompt(e)) return null;
+  // Only an app that really has a window open now can be connected.
+  const app = reach.openApps(await reachOS.list()).find((a) => a.key === key);
+  if (app && connections.add({ key: app.key, name: app.name, pasteKeys: reach.defaultPaste(`${app.key} ${app.name}`, process.platform) })) { saveConnections(); say(`Connected to ${app.name}`, { hop: true }); promptFor = { mode: 'prompt', key: app.key, preferred: '', quote: '' }; }
+  return promptState();
+});
+ipcMain.handle('reach:update', async (e, key, change) => {
+  if (!fromPrompt(e) || !change || typeof change !== 'object') return null;
+  const ok = connections.update(key, { ...(typeof change.submit === 'string' ? { submit: change.submit } : {}), ...(typeof change.focusKeys === 'string' ? { focusKeys: change.focusKeys } : {}), ...(typeof change.pasteKeys === 'string' ? { pasteKeys: change.pasteKeys } : {}) });
+  if (!ok) return { refused: true };
+  saveConnections();
+  return promptState();
+});
+ipcMain.handle('reach:raise', (e, id) => (fromPrompt(e) ? reachOS.raise(String(id)) : false));
+ipcMain.handle('reach:disconnect', (e, key) => { if (!fromPrompt(e)) return; connections.remove(String(key)); saveConnections(); promptWin?.close(); });
+ipcMain.on('reach:close', (e) => { if (fromPrompt(e)) promptWin?.close(); });
+ipcMain.handle('reach:switch', (e, what) => { if (!fromPrompt(e) || !what) return null; promptFor = { mode: what.mode === 'connect' ? 'connect' : 'prompt', key: String(what.key || ''), preferred: '', quote: '' }; return promptState(); });
+let sending = false;
+/**
+ * Pastes `prompt` into the given windows of a connected app and sends it with that app's key. The clipboard is
+ * borrowed and put back. Returns how many windows took it.
+ */
+async function sendPrompt(connection, targets, prompt) {
+  sending = true;
+  const kept = clipboard.readText();
+  lastText = prompt; // borrowed for the paste: not something you copied
+  clipboard.writeText(prompt);
+  let reached = 0;
+  try {
+    for (const target of targets) {
+      if (await reachOS.pasteInto(target.id, { focus: reach.parseCombo(connection.focusKeys), paste: reach.pasteCombo(connection), submit: reach.submitCombo(connection.submit) })) reached++;
+    }
+  } finally {
+    await new Promise((r) => setTimeout(r, 500)); // the last paste has been taken
+    lastText = kept;
+    clipboard.writeText(kept);
+    sending = false;
+  }
+  return reached;
+}
+ipcMain.handle('reach:send', async (e, key, ids, text) => {
+  if (!fromPrompt(e)) return null;
+  const connection = connections.get(String(key));
+  const prompt = reach.cleanPrompt(text);
+  if (!connection || !prompt || !Array.isArray(ids)) return { error: 'Nothing to send.' };
+  if (sending) return { error: 'Still sending the last one.' };
+  // The windows are looked up again: only ones that are open now, and that belong to this app, are typed into.
+  const open = (await reachOS.list()).filter((w) => w.app === connection.key);
+  const targets = open.filter((w) => ids.map(String).includes(w.id));
+  if (!targets.length) return { error: `${connection.name} has no such window open any more.` };
+  // The first window is brought forward while this one still has the keyboard (Windows asks for that), then this one goes.
+  setTimeout(() => promptWin?.hide(), 150);
+  const reached = await sendPrompt(connection, targets, prompt);
+  promptWin?.close();
+  say(reached === 0 ? `I could not reach ${connection.name}` : reached === 1 ? `Sent to ${connection.name}` : `Sent to ${reached} windows of ${connection.name}`, { hop: reached > 0 });
+  return { reached };
+});
+
+// ---------- capture: a region of the screen as a picture, or the text in it ----------
+let captureWin = null;
+let pendingShot = null; // { image, dataURL, scale, mode }
+async function capture(mode) {
+  if (captureWin) return;
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const scale = display.scaleFactor || 1;
+  // The character is not part of the picture.
+  characterWin?.setOpacity(0);
+  await new Promise((r) => setTimeout(r, 120));
+  let image = null;
+  try {
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: Math.round(display.size.width * scale), height: Math.round(display.size.height * scale) } });
+    const source = sources.find((s) => String(s.display_id) === String(display.id)) || sources[0];
+    if (source && !source.thumbnail.isEmpty()) image = source.thumbnail;
+  } catch { /* told below */ }
+  characterWin?.setOpacity(1);
+  if (!image) { say('I could not see the screen — allow screen recording for Companion', { sticky: true }); return; }
+  pendingShot = { image, dataURL: image.toDataURL(), scale: image.getSize().width / display.bounds.width, mode };
+  captureWin = new BrowserWindow({
+    x: display.bounds.x, y: display.bounds.y, width: display.bounds.width, height: display.bounds.height,
+    frame: false, resizable: false, movable: false, skipTaskbar: true, fullscreenable: false, show: false, backgroundColor: '#000',
+    webPreferences: { preload: path.join(__dirname, 'preload-capture.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  harden(captureWin);
+  captureWin.setAlwaysOnTop(true, 'screen-saver');
+  captureWin.loadFile(path.join(__dirname, 'capture.html'));
+  captureWin.once('ready-to-show', () => { captureWin.show(); captureWin.focus(); });
+  captureWin.on('closed', () => { captureWin = null; });
+}
+async function finishCapture(rect) {
+  const shot = pendingShot;
+  pendingShot = null;
+  captureWin?.close();
+  const crop = shot && alive.cropRect(rect, shot.scale, shot.image.getSize());
+  if (!crop) return;
+  const piece = shot.image.crop(crop);
+  if (shot.mode === 'picture') {
+    copyBackImage(piece.toDataURL());
+    const size = piece.getSize();
+    clip.images = [{ dataURL: piece.toDataURL(), size: `${size.width} × ${size.height}` }, ...clip.images].slice(0, CLIP_IMG_MAX);
+    say('Picture copied', { hop: true });
+    refreshTray();
+    return;
+  }
+  say('Reading…');
+  try {
+    const text = await ocr.readText(piece.toPNG(), path.join(USER_DATA, 'ocr'));
+    if (!text) { say('No text there that I can read'); return; }
+    copyBackText(text);
+    clip.texts = [text, ...clip.texts.filter((t) => t !== text)].slice(0, CLIP_TEXT_MAX);
+    say(`Copied: ${alive.label(text, 48)}`, { hop: true });
+    refreshTray();
+  } catch (err) {
+    console.error('reading text', err);
+    say('I could not read that');
+  }
+}
+
 // ---------- IPC from the renderers ----------
-ipcMain.handle('stage', () => stageData());
-ipcMain.on('interactive', (_e, on) => { if (characterWin) characterWin.setIgnoreMouseEvents(!on, { forward: true }); });
-ipcMain.on('context-menu', () => tray?.popUpContextMenu(buildMenu()));
+ipcMain.on('bubble', (e, action) => { if (fromCharacter(e) && action === 'editor') openEditor(); });
+ipcMain.handle('stage', () => ({ ...stageData(), powers: powersCode, strollAfter: STROLL_AFTER, mood: mood(), shelf: shelfView, timerEndsAt: timer ? timer.endsAt : 0, greeting: settings.reactions !== false ? alive.greeting(new Date().getHours()) : '' }));
+// Only the character window speaks on these channels.
+const fromCharacter = (e) => characterWin && e.sender === characterWin.webContents;
+let petBox = null; // where the character stands in its window, as its page last said
+ipcMain.on('hot', (e, rects, stage, pet) => {
+  if (!fromCharacter(e) || !Array.isArray(rects)) return;
+  const moved = JSON.stringify(pet) !== JSON.stringify(petBox);
+  petBox = pet && [pet.x, pet.y, pet.width, pet.height].every(Number.isFinite) ? pet : null;
+  if (moved) placeCards();
+  hot.rects = rects.filter((r) => r && [r.x, r.y, r.width, r.height].every(Number.isFinite)).slice(0, 80);
+  hot.stage = !!stage;
+  applyHot();
+});
+ipcMain.on('hold', (e, on) => { if (fromCharacter(e)) hot.held = !!on; });
+// The character's own menu is drawn: a panel beside it, in the hand of its notifications. (The tray keeps the
+// system's menu, with the same things in the same order.)
+const MENU_WIDTH = 296;
+let menuWin = null;
+let menuNow = { items: [], handlers: new Map(), open: null };
+let menuShownAt = 0;
+function openMenu(list) {
+  menuNow = menuModel.number(menuTemplate());
+  // From the bar: straight to that list (the way back leads to everything else).
+  menuNow.open = (menuNow.items.find((i) => list && i.glyph === list && i.type === 'submenu') || {}).id || null;
+  if (menuWin) { menuWin.webContents.send('menu', { items: menuNow.items, open: menuNow.open }); return; } // it says how tall it is, then it is shown
+  menuWin = new BrowserWindow({
+    width: MENU_WIDTH, height: 320, x: 0, y: 0,
+    frame: false, transparent: true, hasShadow: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    skipTaskbar: true, alwaysOnTop: true, show: false, title: 'Companion Menu',
+    webPreferences: { preload: path.join(__dirname, 'preload-menu.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  harden(menuWin);
+  menuWin.setAlwaysOnTop(true, 'screen-saver');
+  menuWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  menuWin.loadFile(path.join(__dirname, 'menu.html'));
+  menuWin.on('blur', () => { if (Date.now() - menuShownAt > 300) closeMenu(); }); // a click anywhere else puts it away
+  menuWin.on('closed', () => { menuWin = null; });
+}
+function closeMenu() { if (menuWin && menuWin.isVisible()) menuWin.hide(); }
+const fromMenu = (e) => menuWin && e.sender === menuWin.webContents;
+ipcMain.handle('menu:state', (e) => (fromMenu(e) ? { items: menuNow.items, open: menuNow.open } : null));
+ipcMain.on('menu:size', (e, height) => {
+  if (!fromMenu(e) || !Number.isFinite(height) || !characterWin) return;
+  const win = characterWin.getBounds();
+  const area = screen.getDisplayMatching(win).workArea;
+  const pet = petBox ? { x: win.x + petBox.x, y: win.y + petBox.y, width: petBox.width, height: petBox.height } : { x: area.x + area.width - 140, y: area.y + area.height - 140, width: 120, height: 140 };
+  // Beside the notifications too, when it is holding some up: never over them.
+  if (cardsWin && cardsWin.isVisible()) {
+    const held = cardsWin.getBounds();
+    const left = Math.min(pet.x, held.x + 8), right = Math.max(pet.x + pet.width, held.x + held.width - 8);
+    pet.x = left; pet.width = right - left;
+  }
+  menuWin.setBounds(menuModel.place(pet, area, MENU_WIDTH, Math.ceil(height)));
+  if (!menuWin.isVisible()) { menuShownAt = Date.now(); menuWin.show(); menuWin.focus(); menuWin.webContents.focus(); }
+});
+ipcMain.on('menu:close', (e) => { if (fromMenu(e)) closeMenu(); });
+ipcMain.on('menu:pick', (e, id, checked) => {
+  if (!fromMenu(e)) return;
+  const chosen = menuNow.handlers.get(id);
+  if (!chosen) return;
+  if (chosen.type !== 'checkbox') closeMenu(); // a switch flips where it is; anything else is done with the menu
+  try { chosen.click({ checked: !!checked }); } catch (err) { console.error('menu', err); }
+});
+ipcMain.on('context-menu', (e) => { if (fromCharacter(e)) openMenu(); });
+ipcMain.on('bar', (e, name) => { if (fromCharacter(e)) openMenu(typeof name === 'string' ? name : null); });
+ipcMain.on('battery', (e, now) => {
+  if (!fromCharacter(e)) return;
+  const line = alive.batteryLine(battery, now);
+  battery = now;
+  if (line) say(line, { sticky: true, hop: true });
+});
+ipcMain.on('shelf:drop', async (e, dropped) => {
+  if (!fromCharacter(e) || !dropped) return;
+  const files = (Array.isArray(dropped.files) ? dropped.files : []).filter((p) => typeof p === 'string' && fs.existsSync(p));
+  const added = shelf.addFiles(files) + (!files.length && shelf.addText(dropped.text) ? 1 : 0);
+  await shelfChanged();
+  if (added) say(shelf.items.length === 1 ? 'Holding it' : `Holding ${shelf.items.length} things`, { hop: true });
+  if (added && settings.reactions !== false) usePower();
+});
+ipcMain.on('shelf:remove', (e, id) => { if (fromCharacter(e)) { shelf.remove(id); shelfChanged(); } });
+ipcMain.on('shelf:clear', (e) => { if (fromCharacter(e)) { shelf.clear(); shelfChanged(); } });
+ipcMain.on('shelf:copy', (e, id) => { const item = fromCharacter(e) && shelf.get(id); if (item && item.kind === 'text') { copyBackText(item.text); say('Copied'); } });
+// Dragging out: one file, or every file on the shelf at once. The page names an item it was shown; it never gives a path.
+ipcMain.on('shelf:drag', (e, id) => {
+  if (!fromCharacter(e)) return;
+  shelf.prune(fs.existsSync);
+  const files = id === 'all' ? shelf.files() : [shelf.get(id)].filter((i) => i && i.kind === 'file').map((i) => i.path);
+  if (!files.length) return;
+  e.sender.startDrag({ file: files[0], files, icon: dragIcon });
+});
+ipcMain.handle('capture:shot', (e) => (captureWin && e.sender === captureWin.webContents && pendingShot ? pendingShot.dataURL : null));
+ipcMain.on('capture:done', (e, rect) => { if (captureWin && e.sender === captureWin.webContents) finishCapture(rect); });
 ipcMain.on('bring-out-state', (_e, placed) => { settings.placed = placed; });
 
 // The vault answers only the passwords window — not the character window, and not a page that is not ours.
@@ -257,11 +906,18 @@ if (!single) {
     createCharacterWindow();
     registerShortcut(settings.shortcut);
     watchClipboard();
+    watchPointer();
+    watchPlaying();
+    watchAgents();
+    watchClaudeCode();
+    watchIdle();
+    reachOS.prepare(path.join(USER_DATA, 'reach'));
+    shelfChanged();
     setInterval(refreshTray, 2000); // the clipboard menu shows what has been copied since
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));
   });
   app.on('window-all-closed', () => { /* a tray app stays up with no windows */ });
-  app.on('will-quit', () => globalShortcut.unregisterAll());
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); ocr.stop().catch(() => {}); });
 
   // Scratch-only: COMPANION_SHOT=dir makes it bring the character out, photograph it, play a move,
   // photograph that, and quit — so a headless check can see what renders.

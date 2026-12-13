@@ -4,10 +4,10 @@ name: Companion app
 # see that it stays up, and keeps the app as an artifact to download and try. Only when its files change.
 on:
   pull_request:
-    paths: ['companion-app/**', '.github/workflows/companion-app.yml']
+    paths: ['companion-app/**', 'companion-cross/src/powers.js', '.github/workflows/companion-app.yml']
   push:
     branches: [main]
-    paths: ['companion-app/**', '.github/workflows/companion-app.yml']
+    paths: ['companion-app/**', 'companion-cross/src/powers.js', '.github/workflows/companion-app.yml']
   workflow_dispatch:
 
 permissions:
@@ -43,6 +43,33 @@ jobs:
             exit 1
           fi
           kill "$pid"
+      # Claude's notifications on a real Mac desktop: two events are left where Claude Code's hook leaves them;
+      # the app must take them in and stay up. A picture of the screen is kept.
+      - name: Claude's notifications show
+        run: |
+          events="$HOME/.friedliver/companion/events"
+          mkdir -p "$events" shots
+          dist/Companion.app/Contents/MacOS/Companion &
+          pid=$!
+          sleep 6
+          printf '%s' '{"hook_event_name":"Stop","cwd":"/Users/me/shop","session_id":"live-1","last_assistant_message":"Added the dark mode toggle to settings and wrote two tests. Both pass."}' > "$events/1.json"
+          sleep 2
+          printf '%s' '{"hook_event_name":"Notification","cwd":"/Users/me/blog","session_id":"live-2","message":"Claude needs your permission to use Bash"}' > "$events/2.json"
+          sleep 5
+          screencapture -x shots/macos-cards.png || echo "::warning::no picture of the screen could be taken"
+          # With a notification up there is no bar of buttons, even with the pointer resting on the character.
+          swift scripts/point.swift 793 630 || true
+          sleep 2
+          screencapture -x shots/macos-cards-pointer.png || true
+          if ls "$events"/*.json >/dev/null 2>&1; then echo "::error::the Companion did not take the events in"; kill "$pid"; exit 1; fi
+          if ! kill -0 "$pid" 2>/dev/null; then echo "::error::Companion exited while showing notifications"; exit 1; fi
+          kill "$pid"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: companion-macos-desktop-check
+          path: companion-app/shots/*.png
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: companion-macos

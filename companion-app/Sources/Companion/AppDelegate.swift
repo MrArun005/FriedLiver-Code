@@ -8,6 +8,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let store = CharacterStore()
     private let stage = StageController()
     private let updater = Updater()
+    private let battery = BatteryWatcher()
+    private let countdown = TimerKeeper()
+    private let playing = NowPlaying()
+    private let agents = AgentsWatcher()
+    private let reacher = Reacher()
+    private let promptBox = PromptPanelController()
+    private let claude = ClaudeCodeListener()
+    private let cards = CardsController()
+    private var awayTimer: Timer?
+    private var shelf = Shelf(paths: UserDefaults.standard.stringArray(forKey: "shelf") ?? [])
+    private var lastNod = Date.distantPast
     private var statusItem: NSStatusItem?
     private var character: CharacterWindowController?
 
@@ -24,8 +35,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.delegate = self // filled as it opens, the same as the menu bar's
             return menu
         }
+        controller.dropped = { [weak self] files, text in self?.takeDrop(files, text) }
+        controller.cameOut = { [weak self] in
+            guard let self, self.reactions else { return }
+            self.character?.say(Lines.greeting(hour: Calendar.current.component(.hour, from: Date())))
+        }
         controller.show()
         character = controller
+        comeAlive()
 
         // The menu bar has the same things as a menu: the way back to a character tucked away or behind a window.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -44,20 +61,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var actions = [
             ToolbarAction(symbol: "bolt.fill", label: "Shortcuts") { [weak self] view in self?.open(self?.shortcutItems() ?? [], under: view) },
             ToolbarAction(symbol: "doc.on.clipboard", label: "Clipboard history") { [weak self] view in self?.open(self?.clipboardItems() ?? [], under: view) },
+            ToolbarAction(symbol: shelf.items.isEmpty ? "tray" : "tray.full", label: shelf.items.isEmpty ? "Shelf: drop files or text on me" : "Shelf (\(shelf.items.count))") { [weak self] view in self?.shelfButton(view) },
+            ToolbarAction(symbol: "camera.viewfinder", label: "Capture the screen") { [weak self] view in self?.open(self?.captureItems() ?? [], under: view) },
+            ToolbarAction(symbol: "timer", label: timerLabel) { [weak self] view in self?.open(self?.timerItems() ?? [], under: view) },
+            ToolbarAction(symbol: "music.note", label: "Now playing") { [weak self] view in
+                self?.startPlaying()
+                self?.open(self?.playingItems() ?? [], under: view)
+            },
             ToolbarAction(symbol: "clock.arrow.circlepath", label: "Recent apps") { [weak self] view in self?.open(self?.recentAppItems() ?? [], under: view) },
             ToolbarAction(symbol: "person.crop.circle", label: "Character") { [weak self] view in self?.open(self?.characterItems() ?? [], under: view) },
         ]
         if character?.hasMove == true {
             actions.append(ToolbarAction(symbol: "sparkles", label: "Do its move") { [weak self] _ in self?.character?.showMove() })
         }
+        if character?.isPlaced == true {
+            actions.append(ToolbarAction(symbol: "wand.and.stars", label: "Use its power") { [weak self] _ in self?.character?.usePower() })
+        }
+        actions.append(ToolbarAction(symbol: "paperplane", label: "Prompt an app") { [weak self] view in self?.open(self?.appsItems() ?? [], under: view) })
+        actions.append(ToolbarAction(symbol: agents.waiting > 0 ? "person.crop.circle.badge.exclamationmark" : "person.2", label: agentsLabel) { [weak self] view in self?.open(self?.agentItems() ?? [], under: view) })
         if let update = updater.available {
             actions.append(ToolbarAction(symbol: "arrow.down.circle.fill", label: "Update to \(update.version)") { [weak self] view in self?.open(self?.updateItems() ?? [], under: view) })
         }
         if character?.isPlaced == true {
             actions.append(ToolbarAction(symbol: "arrow.down.to.line", label: "Tuck away at the bottom") { [weak self] _ in self?.character?.tuckAway() })
         }
-        // Quit is here too: the menu bar's icon can be out of sight behind the notch.
-        actions.append(ToolbarAction(symbol: "ellipsis.circle", label: "Updates and Quit") { [weak self] view in self?.open(self?.appItems() ?? [], under: view) })
+        // The three dots: everything, as the menu bar and a right-click have it (Quit too: the menu bar's icon
+        // can be out of sight behind the notch).
+        actions.append(ToolbarAction(symbol: "ellipsis.circle", label: "More") { [weak self] view in
+            guard let self else { return }
+            let all = NSMenu()
+            self.menuNeedsUpdate(all)
+            let items = all.items
+            all.removeAllItems()
+            self.open(items, under: view)
+        })
         return actions
     }
 
@@ -76,25 +113,424 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shortcuts.refresh()
         menu.removeAllItems()
         menu.autoenablesItems = false
-        menu.addItem(submenu("Shortcuts", symbol: "bolt.fill", items: shortcutItems()))
+        // In the order of a busy day: what talks to your agents first, then what it keeps for you, then itself.
+        let notify = action("Claude Notifications", symbol: "bell.badge") { [weak self] in
+            guard let self else { return }
+            self.character?.say(self.claude.set(on: !self.claude.isOn), sticky: true)
+        }
+        notify.state = claude.isOn ? .on : .off
+        notify.toolTip = "When Claude Code finishes or needs you, wherever it runs, its answer arrives as a notification you can reply on"
+        menu.addItem(notify)
+        menu.addItem(submenu("Prompt an App", symbol: "paperplane", items: appsItems()))
+        menu.addItem(submenu(agentsLabel, symbol: "person.2", items: agentItems()))
+        menu.addItem(.separator())
         menu.addItem(submenu("Clipboard", symbol: "doc.on.clipboard", items: clipboardItems()))
+        menu.addItem(submenu(shelf.items.isEmpty ? "Shelf" : "Shelf (\(shelf.items.count))", symbol: "tray", items: shelfItems()))
+        menu.addItem(submenu("Capture", symbol: "camera.viewfinder", items: captureItems()))
+        menu.addItem(submenu("Shortcuts", symbol: "bolt.fill", items: shortcutItems()))
         menu.addItem(submenu("Recent Apps", symbol: "clock.arrow.circlepath", items: recentAppItems()))
         menu.addItem(.separator())
-        menu.addItem(submenu("Character", symbol: "person.crop.circle", items: characterItems()))
-        if character?.hasMove == true {
-            menu.addItem(action("Do Its Move", symbol: "sparkles") { [weak self] in self?.character?.showMove() })
-        }
-        if character?.isPlaced == true {
-            menu.addItem(action("Tuck Away at the Bottom", symbol: "arrow.down.to.line") { [weak self] in self?.character?.tuckAway() })
-        } else {
-            menu.addItem(action("Bring Out", symbol: "arrow.up.to.line") { [weak self] in self?.character?.bringOut() })
-        }
+        menu.addItem(submenu(timerLabel, symbol: "timer", items: timerItems()))
+        menu.addItem(submenu("Now Playing", symbol: "music.note", items: playingItems()))
         menu.addItem(.separator())
-        appItems().forEach(menu.addItem)
+        menu.addItem(submenu("Character", symbol: "person.crop.circle", items: characterActions() + characterItems()))
+        menu.addItem(.separator())
+        updateItems().forEach(menu.addItem)
+        menu.addItem(action("Quit Companion", symbol: "power") { NSApp.terminate(nil) })
     }
 
-    private func appItems() -> [NSMenuItem] {
-        updateItems() + [action("Quit Companion", symbol: "power") { NSApp.terminate(nil) }]
+    /// What the character itself does and how it behaves: the top of its own list, above the characters to choose from.
+    private func characterActions() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        if character?.hasMove == true {
+            items.append(action("Do Its Move", symbol: "sparkles") { [weak self] in self?.character?.showMove() })
+        }
+        if character?.isPlaced == true {
+            items.append(action("Use Its Power", symbol: "wand.and.stars") { [weak self] in self?.character?.usePower() })
+            items.append(action("Tuck Away at the Bottom", symbol: "arrow.down.to.line") { [weak self] in self?.character?.tuckAway() })
+        } else {
+            items.append(action("Bring Out", symbol: "arrow.up.to.line") { [weak self] in self?.character?.bringOut() })
+        }
+        return items + [.separator()] + behaviourItems() + [.separator()]
+    }
+
+    /// How it behaves, as two ticks.
+    private func behaviourItems() -> [NSMenuItem] {
+        let chatter = action("Reactions") { [weak self] in
+            guard let self else { return }
+            UserDefaults.standard.set(self.reactions, forKey: "quiet") // flips it
+        }
+        chatter.state = reactions ? .on : .off
+        let wander = action("Wander About") { [weak self] in
+            guard let self else { return }
+            UserDefaults.standard.set(self.wanders, forKey: "stay") // flips it
+            self.character?.wanders = self.wanders
+        }
+        wander.state = wanders ? .on : .off
+        return [chatter, wander]
+    }
+
+
+    // MARK: - Alive: it reacts, holds things, keeps time, names the song, and reads the screen
+
+    /// Whether it nods at a copy, names a song and says hello. Timers and the battery always speak.
+    private var reactions: Bool { !UserDefaults.standard.bool(forKey: "quiet") }
+    /// Whether it strolls along the floor when left alone.
+    private var wanders: Bool { !UserDefaults.standard.bool(forKey: "stay") }
+
+    // The apps it is connected to: a prompt typed here goes into the window you pick
+
+    private func appsItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        for connection in reacher.connections.all {
+            let open = reacher.isOpen(connection.bundleID)
+            let windows = open ? reacher.windows(of: connection.bundleID) : []
+            var sub: [NSMenuItem] = []
+            if !open {
+                sub.append(note("Not open"))
+            } else if windows.isEmpty {
+                sub.append(action("Prompt Its Front Window…", symbol: "paperplane") { [weak self] in self?.prompt(connection, preferred: nil) })
+            } else {
+                for (window, label) in zip(windows, Reach.labels(for: windows)) {
+                    let entry = action(label, symbol: "macwindow") { [weak self] in self?.prompt(connection, preferred: window.index) }
+                    entry.toolTip = "Type a prompt for this window"
+                    sub.append(entry)
+                    let show = action("Bring Forward") { [weak self] in self?.reacher.bringForward(connection.bundleID, window: window.index) }
+                    show.indentationLevel = 1
+                    show.isAlternate = false
+                    sub.append(show)
+                }
+                if windows.count > 1 {
+                    sub.append(.separator())
+                    sub.append(action("Prompt All \(windows.count) Windows…", symbol: "paperplane.fill") { [weak self] in self?.prompt(connection, preferred: nil, all: true) })
+                }
+            }
+            sub.append(.separator())
+            sub.append(submenu("After Pasting, Press", symbol: "return", items: Connection.Submit.allCases.map { choice in
+                let entry = action(choice.label) { [weak self] in self?.reacher.update(connection.bundleID) { $0.submit = choice } }
+                entry.state = connection.submit == choice ? .on : .off
+                return entry
+            }))
+            sub.append(action(connection.focusKeys.isEmpty ? "Shortcut to Its Prompt Box…" : "Shortcut to Its Prompt Box: \(connection.focusKeys)…") { [weak self] in self?.askFocusKeys(connection) })
+            sub.append(action("Disconnect") { [weak self] in self?.reacher.disconnect(connection.bundleID) })
+            let item = submenu(windows.count > 1 ? "\(connection.name)  (\(windows.count) windows)" : connection.name, symbol: open ? "app.badge.checkmark" : "app", items: sub)
+            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: connection.bundleID).first, let icon = app.icon {
+                icon.size = NSSize(width: 16, height: 16)
+                item.image = icon
+            }
+            items.append(item)
+        }
+        if reacher.connections.all.isEmpty {
+            items.append(note("Connect an app, then type prompts into it from here"))
+        }
+        items.append(.separator())
+        let candidates = reacher.connectable()
+        items.append(submenu("Connect an Open App", symbol: "plus.circle", items: candidates.isEmpty ? [note("No other apps are open")] : candidates.map { app in
+            let entry = action(app.localizedName ?? app.bundleIdentifier ?? "App") { [weak self] in
+                guard let self else { return }
+                self.reacher.connect(app)
+                // The permission is asked for here, when you connect something, not out of the blue.
+                if !self.reacher.allowed(ask: true) {
+                    self.character?.say("Allow Companion under Accessibility in System Settings, so I can reach \(app.localizedName ?? "it")", sticky: true)
+                } else {
+                    self.character?.say("Connected to \(app.localizedName ?? "it")", hop: true)
+                }
+            }
+            if let icon = app.icon {
+                icon.size = NSSize(width: 16, height: 16)
+                entry.image = icon
+            }
+            return entry
+        }))
+        return items
+    }
+
+    private func prompt(_ connection: Connection, preferred: Int?, all: Bool = false) {
+        guard reacher.allowed(ask: true) else {
+            character?.say("Allow Companion under Accessibility in System Settings first", sticky: true)
+            return
+        }
+        if character?.isPlaced != true { character?.bringOut() }
+        // Asked again now: a window may have opened or closed since the list was drawn.
+        let windows = reacher.windows(of: connection.bundleID)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, let place = self.character?.whereItShows else { return }
+            self.promptBox.open(for: connection, windows: all ? windows : windows, preferred: preferred, over: place.frame, on: place.screen) { [weak self] text, targets in
+                guard let self else { return }
+                self.reacher.send(text, to: connection.bundleID, windows: all && targets.count == 1 ? windows.map { Optional($0.index) } : targets, willPaste: { [weak self] in self?.clipboard.overlook() }, done: { [weak self] reached in
+                    self?.clipboard.overlook()
+                    let line = reached == 0 ? "\(connection.name) is not open" : (reached == 1 ? "Sent to \(connection.name)" : "Sent to \(reached) windows of \(connection.name)")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.character?.say(line, hop: reached > 0) }
+                })
+            }
+        }
+    }
+
+    private func askFocusKeys(_ connection: Connection) {
+        let alert = NSAlert()
+        alert.messageText = "Shortcut to \(connection.name)'s prompt box"
+        alert.informativeText = "If \(connection.name) needs a shortcut pressed before you can type a prompt, write it here, like cmd+l or cmd+shift+i. Leave it empty if its prompt box is ready when the window comes forward."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = connection.focusKeys
+        field.placeholderString = "cmd+l"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let keys = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard keys.isEmpty || KeyCombo.parse(keys) != nil else {
+            character?.say("I could not read “\(keys)” as a shortcut", sticky: true)
+            return
+        }
+        reacher.update(connection.bundleID) { $0.focusKeys = keys }
+    }
+
+    // The editor's agents
+
+    private var agentsLabel: String {
+        agents.waiting > 0 ? "Agents (\(agents.waiting) waiting)" : "Agents"
+    }
+
+    private func agentItems() -> [NSMenuItem] {
+        let open = action("Open FriedLiver", symbol: "arrow.up.forward.app") { AgentsWatcher.openEditor() }
+        guard !agents.chats.isEmpty else { return [note("No chats running in FriedLiver"), open] }
+        let order = ["needs-you": 0, "error": 1, "working": 2, "done": 3]
+        let items = agents.chats.sorted { (order[$0.status] ?? 9) < (order[$1.status] ?? 9) }.prefix(15).map { chat in
+            action("\(chat.mark)  ·  \(chat.agent): \(ClipboardHistory.label(for: chat.ask.isEmpty ? chat.title : chat.ask, max: 44))") { AgentsWatcher.openEditor() }
+        }
+        return items + [.separator(), open]
+    }
+
+    private func agentNews(_ news: AgentFeed.News) {
+        switch news.kind {
+        case "needs-you":
+            if character?.isPlaced != true { character?.bringOut() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.character?.say("\(news.text) — click to go there", sticky: true, hop: true) { AgentsWatcher.openEditor() }
+            }
+        case "error":
+            character?.say(news.text) { AgentsWatcher.openEditor() }
+        default:
+            if reactions { character?.say(news.text, hop: true) { AgentsWatcher.openEditor() } }
+        }
+    }
+
+    private func comeAlive() {
+        shelf.prune { FileManager.default.fileExists(atPath: $0) }
+        clipboard.onCopy = { [weak self] picture in
+            // A run of copies gets one nod, not ten.
+            guard let self, self.reactions, Date().timeIntervalSince(self.lastNod) > 4 else { return }
+            self.lastNod = Date()
+            self.character?.say(picture ? "Got the picture" : "Got it", hop: true)
+        }
+        character?.wanders = wanders
+        agents.onNews = { [weak self] news in self?.agentNews(news) }
+        agents.start()
+        // Claude Code's answers arrive as notifications; a reply typed on one goes to that project's window.
+        cards.anchor = { [weak self] in
+            // Over its head, and over its bar of buttons when that is up.
+            guard let character = self?.character else { return nil }
+            var at = character.whereItShows
+            if character.barShowing { at.frame.size.height += 46 }
+            return at
+        }
+        character?.moved = { [weak self] in self?.cards.follow() }
+        claude.onEvent = { [weak self] event in
+            guard let self else { return }
+            // Out it comes, so the notification stands on its head and not on a head half below the screen.
+            let wasOut = self.character?.isPlaced == true
+            if !wasOut { self.character?.bringOut() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (wasOut ? 0 : 0.35)) {
+                self.cards.add(event)
+                self.character?.holdStill = true
+                self.character?.hop()
+            }
+        }
+        cards.onEmpty = { [weak self] in self?.character?.holdStill = false }
+        claude.start()
+        cards.onShow = { [weak self] event in
+            guard let self, self.reacher.allowed(ask: true), let found = self.reacher.window(showing: event.project), let id = found.app.bundleIdentifier else {
+                self?.character?.say("I could not find a window for \(event.project)")
+                return
+            }
+            self.reacher.bringForward(id, window: found.index)
+        }
+        cards.onReply = { [weak self] event, text, done in
+            guard let self else { return }
+            guard self.reacher.allowed(ask: true) else { done("Allow Companion under Accessibility in System Settings, then reply again"); return }
+            guard let found = self.reacher.window(showing: event.project), let id = found.app.bundleIdentifier, let prompt = Reach.prompt(text) else {
+                done("I could not find a window for \(event.project)")
+                return
+            }
+            self.reacher.connect(found.app) // replying is your word to reach into that app
+            self.reacher.send(prompt, to: id, windows: [found.index], willPaste: { [weak self] in self?.clipboard.overlook() }, done: { [weak self] reached in
+                self?.clipboard.overlook()
+                done(reached > 0 ? nil : "I could not reach \(event.project)'s window")
+            })
+        }
+        awayTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.character?.asleep = Away.now }
+        battery.onLine = { [weak self] line in self?.character?.say(line, sticky: true, hop: true) }
+        battery.start()
+        countdown.onDone = { [weak self] minutes in
+            guard let self else { return }
+            if self.character?.isPlaced != true { self.character?.bringOut() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                self.character?.say("Time's up — \(Countdown.label(minutes: minutes))", sticky: true, hop: true)
+                self.character?.usePower()
+            }
+        }
+        playing.onChange = { [weak self] track in
+            guard let self, self.reactions else { return }
+            self.character?.say("♪ \(ClipboardHistory.label(for: track.line, max: 60))")
+        }
+        playing.onState = { [weak self] isPlaying in self?.character?.dancing = isPlaying }
+        if UserDefaults.standard.bool(forKey: "nowPlaying") { playing.start() }
+    }
+
+    // The shelf
+
+    private func takeDrop(_ files: [URL], _ text: String?) {
+        var added = shelf.add(files: files.map(\.path))
+        if files.isEmpty, let text, shelf.add(text: text) { added += 1 }
+        guard added > 0 else { return }
+        saveShelf()
+        character?.say(shelf.items.count == 1 ? "Holding it" : "Holding \(shelf.items.count) things", hop: true)
+        if reactions { character?.usePower() }
+        // After the hop, so the shelf opens beside where it stands.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.showShelf() }
+    }
+
+    private func saveShelf() {
+        UserDefaults.standard.set(shelf.files, forKey: "shelf")
+    }
+
+    private func showShelf() {
+        shelf.prune { FileManager.default.fileExists(atPath: $0) }
+        character?.showShelf(shelf.items, copy: { [weak self] text in
+            self?.clipboard.copyBack(text)
+            self?.character?.say("Copied")
+        }, remove: { [weak self] id in
+            self?.shelf.remove(id)
+            self?.saveShelf()
+            self?.showShelf()
+        })
+    }
+
+    /// The toolbar's shelf button: shows the shelf beside the character, or puts it away.
+    private func shelfButton(_ view: NSView) {
+        if shelf.items.isEmpty {
+            open([note("Drop files or text on the character"), note("A few now, a few later — then drag them all out")], under: view)
+        } else if character?.shelfShowing == true {
+            character?.hideShelf()
+        } else {
+            showShelf()
+        }
+    }
+
+    private func shelfItems() -> [NSMenuItem] {
+        guard !shelf.items.isEmpty else { return [note("Drop files or text on the character"), note("A few now, a few later — then drag them all out")] }
+        var items: [NSMenuItem] = shelf.items.map { item in
+            switch item.kind {
+            case .file(let path):
+                let entry = action(item.name) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                let icon = NSWorkspace.shared.icon(forFile: path)
+                icon.size = NSSize(width: 16, height: 16)
+                entry.image = icon
+                entry.toolTip = path
+                return entry
+            case .text(let text):
+                return action("“\(item.name)”") { [weak self] in self?.clipboard.copyBack(text) }
+            }
+        }
+        items.append(.separator())
+        items.append(action("Show Beside the Character") { [weak self] in
+            if self?.character?.isPlaced != true { self?.character?.bringOut() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self?.showShelf() }
+        })
+        items.append(action("Clear Shelf") { [weak self] in
+            self?.shelf.clear()
+            self?.saveShelf()
+            self?.character?.hideShelf()
+        })
+        return items
+    }
+
+    // Capture
+
+    private func captureItems() -> [NSMenuItem] {
+        [
+            action("Capture a Region", symbol: "camera.viewfinder") { [weak self] in self?.capture(text: false) },
+            action("Copy Text from the Screen", symbol: "text.viewfinder") { [weak self] in self?.capture(text: true) },
+        ]
+    }
+
+    private func capture(text wanted: Bool) {
+        // The lists close first, so they are not in the picture.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            ScreenCapture.region { png in
+                guard let self, let png else { return } // Escape, or no permission yet: macOS has said so itself
+                guard wanted else {
+                    self.clipboard.copyBack(picture: png)
+                    self.character?.say("Picture copied", hop: true)
+                    return
+                }
+                self.character?.say("Reading…")
+                ScreenCapture.text(in: png) { text in
+                    guard !text.isEmpty else { self.character?.say("No text there that I can read"); return }
+                    self.clipboard.copyBack(text)
+                    self.character?.say("Copied: \(ClipboardHistory.label(for: text, max: 48))", hop: true)
+                }
+            }
+        }
+    }
+
+    // Timers
+
+    private var timerLabel: String {
+        countdown.remaining.map { "Timer  \(Countdown.remaining($0))" } ?? "Timer"
+    }
+
+    private func timerItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        if let left = countdown.remaining {
+            items.append(note("\(Countdown.remaining(left)) left of \(Countdown.label(minutes: countdown.minutes))"))
+            items.append(action("Cancel Timer") { [weak self] in
+                self?.countdown.cancel()
+                self?.character?.say("Timer cancelled")
+            })
+            items.append(.separator())
+        }
+        items += Countdown.presets.map { minutes in
+            action(Countdown.label(minutes: minutes)) { [weak self] in
+                self?.countdown.start(minutes: minutes)
+                self?.character?.say("\(Countdown.label(minutes: minutes)), starting now", hop: true)
+            }
+        }
+        return items
+    }
+
+    // Now playing
+
+    /// The first time you open Now Playing it starts asking the players, and keeps doing so after a restart:
+    /// macOS asks whether Companion may control Spotify or Music, and that should follow something you did.
+    private func startPlaying() {
+        UserDefaults.standard.set(true, forKey: "nowPlaying")
+        playing.start()
+    }
+
+    private func playingItems() -> [NSMenuItem] {
+        guard UserDefaults.standard.bool(forKey: "nowPlaying") else {
+            return [action("Show What Is Playing") { [weak self] in self?.startPlaying() }, note("Spotify and Music; macOS asks once for each")]
+        }
+        guard let track = playing.track else { return [note("Nothing is playing in Spotify or Music")] }
+        return [
+            note(ClipboardHistory.label(for: track.line, max: 60)),
+            .separator(),
+            action(track.playing ? "Pause" : "Play", symbol: track.playing ? "pause.fill" : "play.fill") { [weak self] in self?.playing.send("playpause") },
+            action("Next", symbol: "forward.fill") { [weak self] in self?.playing.send("next track") },
+            action("Previous", symbol: "backward.fill") { [weak self] in self?.playing.send("previous track") },
+        ]
     }
 
     // MARK: - What the lists hold

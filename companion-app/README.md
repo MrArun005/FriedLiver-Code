@@ -11,12 +11,113 @@ your screen and carries a menu.
   - **Clipboard history**: the last 10 pictures and the last 50 pieces of text you copied. Click one to
     copy it again.
   - **Recent apps**: the apps you switched to lately.
+  - **Shelf**: what you have dropped on it (see below).
+  - **Capture**: *Capture a Region* copies the part of the screen you drag over as a picture; *Copy Text from
+    the Screen* reads the text in it and copies that. Both land in the clipboard history.
+  - **Timer**: 1, 5, 15, 25, 45 or 60 minutes. When it is up the character comes out and says so.
+  - **Now playing**: the song in Spotify or Music, with play/pause, next and previous.
   - **Character**: pictures to choose from: the eight that come with it, then your own, a set to each folder.
   - **Do its move**: shown when the character has a move (see below).
+  - **Use its power**: see below.
+  - **Agents**: FriedLiver's chats: which work, which wait for you, which are done.
   - **Tuck away**: back to peeking.
-  - **Updates and Quit**: here too, for when the menu bar's icon is out of sight.
+  - **More** (the three dots): everything, as the menu bar and a right-click have it: Claude Notifications,
+    the rest of the lists, updates and Quit (for when the menu bar's icon is out of sight).
 
-The menu bar has the same things as a menu, for when the character is tucked away or behind something.
+The menu bar has the same things as a menu (right-clicking the character opens it too), for when the character
+is tucked away or behind something. It is in the order of a busy day: **Claude Notifications**, **Prompt an App**
+and **Agents** first; then what it keeps for you (Clipboard, Shelf, Capture, Shortcuts, Recent Apps); then Timer
+and Now Playing; then **Character**, which holds its move, its power, tucking away, the *Reactions* and *Wander
+About* ticks and the characters to choose from.
+
+## It strolls
+
+Standing on the floor where it came out and left alone, it strolls along the bottom of the screen every so
+often. Put anywhere else, it stays exactly where you put it. When you have been away three minutes it dims
+and sleeps; while music plays it sways. **Wander About**, under Character in the menu, keeps it still.
+
+## Its power
+
+Every character has a power, by its name: lightning for a Thor or a Thunder, a web for a Spider-Man, a smash
+for a Hulk, a beam for an Iron Man or a robot, a shield for a Captain, and a burst of sparks for one with no
+power of its own. So your own Avengers get theirs with nothing to set up — name the picture after the hero.
+It uses it when a timer ends, when it takes something you drop on it, and when you ask (**Use Its Power**).
+With Reduce Motion on, powers are not played.
+
+## Agents
+
+When FriedLiver (the editor) is open, the Companion knows which of its chats are working, which wait for you
+and which are done. It says so when one starts waiting — "Claude needs you: Run npm test" — or finishes, and
+the **Agents** list shows them all. Clicking the bubble, or a chat in the list, brings the editor forward.
+
+The answer is always given in the editor. The Companion is only told: the editor writes a small file to
+`~/.friedliver/companion` (readable by you alone) with each chat's title and what it waits on, and nothing
+the Companion does goes back. That is on purpose — a file any program of yours can write must never be able
+to approve an agent's command. `friedliver.companion.share` in the editor's settings turns the file off.
+
+## Claude notifications
+
+**Claude Notifications**, at the top of the menu. Turn it on once. From then on, whenever a Claude Code chat finishes — in a
+terminal, in VS Code, in Antigravity — its answer comes to you by itself: the character comes out and holds
+up a notification over its head, built like macOS's own: the project, "Claude Code · finished", and the start of what it said.
+
+- **Read it.** Click the text for more of the answer.
+- **Reply on it.** Type in the card's reply field and press Return: the reply goes into that project's
+  chat, wherever its window is. Nothing to find, nothing to pick; the next answer comes back the same way.
+- **Close it** with the button at its corner (it shows while the pointer is on the card), or leave it.
+  Several stack, the newest nearest the character, with **Clear All**. They go with the character when
+  you drag it.
+- **When a chat needs your permission**, the card says so and offers **Show**, which brings its window
+  forward. Permission is given in Claude Code itself, never from the card.
+
+Turning it on adds two hooks (`Stop`, `Notification`) to Claude Code's own `settings.json`, beside any you
+have; turning it off takes exactly those out again. Each runs a small script that drops what Claude Code
+reports into `~/.friedliver/companion/events`, readable by you alone; the Companion reads it, shows the card
+and deletes it. Nothing leaves the Mac. Chats already open when you turn it on need a restart to start
+telling. Replying and Show use the Accessibility permission (see *Prompt any app*) and find the window by
+the project folder's name in its title. It hears from Claude Code only: an app with no such hooks —
+Antigravity's own agent, Claude on the web — cannot tell it anything.
+
+## Prompt any app
+
+Connect an app to the character and you can type prompts into it from the character, without hunting for
+its window: **Prompt an app → Connect an Open App**, and pick it (Antigravity, a chat app, a terminal — any
+ordinary app). From then on the list shows that app's open windows. Pick one, type the prompt in the box
+over the character, press Return: the window comes forward, the prompt is pasted into it and sent. With
+several windows open, **Prompt All N Windows** gives every one of them the same prompt, one after the other.
+
+Each connection has two settings, in its own list:
+
+- **After Pasting, Press** — Return, ⌘Return, or nothing (the prompt is left in the box for you to send).
+- **Shortcut to Its Prompt Box** — for an app whose prompt box is not ready when its window comes forward:
+  the shortcut that puts the cursor there (`cmd+l`, `cmd+shift+i`), pressed before the paste.
+
+It needs the **Accessibility** permission (System Settings → Privacy & Security → Accessibility); macOS asks
+when you first connect an app. It only ever acts on your word — the prompt you typed, into the window you
+picked — and it puts back what was on your clipboard. It lists windows, not the tabs inside a window: an app
+that keeps three chats as tabs of one window shows as one window.
+
+## The shelf
+
+Drag files — or a piece of text — onto the character and it holds them. Drop a few now and a few later, from
+different folders and apps; they show in a list beside it. Drag one back out, or **Drag all N files** to
+carry the lot into a folder, an email or an upload box in one go. Click a piece of text to copy it. The
+toolbar's shelf button shows the list and puts it away. Files are remembered across restarts by their paths
+(nothing is copied or moved); text is kept in memory only.
+
+## It reacts
+
+It says hello when it first comes out, nods when you copy something, names the song that starts, tells you
+when a timer is up and when the battery falls to 20% and 10%. What it says shows in a bubble over its head;
+click the bubble to dismiss it. **Reactions**, under Character in the menu, turns the chatter off (timers and the
+battery still speak).
+
+## What macOS will ask
+
+- **Screen Recording**, the first time you capture: the system's own `screencapture` takes the picture, and
+  the text in it is read on your Mac by the system's recognizer (Vision). Nothing leaves the computer.
+- **Control Spotify / Music**, the first time you open Now playing: that is how the song is read and the
+  buttons work. It only asks a player that is already open, and never before you open Now playing.
 
 ## Your own characters
 
