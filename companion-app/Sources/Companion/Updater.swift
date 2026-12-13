@@ -3,15 +3,18 @@ import CompanionCore
 import CryptoKit
 
 /// Updates from this repository's GitHub releases. A newer "companion-v…" release is offered; on Install the
-/// zip is downloaded from GitHub only, its SHA-256 must be the one GitHub recorded for the asset, and the app
-/// inside must be signed by the same certificate as the copy that is running. Then a small script swaps the
-/// two once this copy has quit, and opens the new one. A failure at any step leaves the running app as it is.
+/// zip is downloaded from GitHub only and its SHA-256 must be the one GitHub recorded for the asset. A copy
+/// signed with a real certificate also checks the new app is signed by that same certificate; an ad-hoc copy
+/// (run from source, or built without one) trusts the checksum alone. Then a small script swaps the two once
+/// this copy has quit, and opens the new one. A failure at any step leaves the running app as it is.
 final class Updater {
     private(set) var available: ReleaseInfo?
     private(set) var status: String?
     let current: Version
+    /// An update is downloading: for a progress line while it does.
+    var onWorking: (Bool) -> Void = { _ in }
     private var timer: Timer?
-    private var working = false
+    private var working = false { didSet { if working != oldValue { onWorking(working) } } }
 
     init() {
         let text = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -42,12 +45,22 @@ final class Updater {
 
     func install() {
         guard let release = available, !working else { return }
-        // A copy with a one-build signature (run from source, or built without the certificate) has nothing
-        // to check the download against: it shows the release page and you replace the app yourself.
-        guard let requirement = Updater.ownRequirement(), UpdateCheck.canVerify(requirement: requirement),
-              FileManager.default.isWritableFile(atPath: Bundle.main.bundleURL.deletingLastPathComponent().path) else {
+        // It must be able to put the new app where this one lives.
+        guard FileManager.default.isWritableFile(atPath: Bundle.main.bundleURL.deletingLastPathComponent().path) else {
             NSWorkspace.shared.open(release.page)
-            status = "Opened the release page: this copy can't update itself"
+            status = "Opened the release page: can't replace the app here"
+            return
+        }
+        // How this copy is signed decides what an update must satisfy. Fail closed: if we cannot read the
+        // signature at all (unsigned, or codesign failed/unparseable), we do not self-install — only a copy
+        // confirmed ad-hoc skips the certificate match, and then GitHub's SHA-256 (verified below) is its guarantee.
+        let requirement: String?
+        switch Updater.signing() {
+        case .certificate(let r): requirement = r
+        case .adHoc: requirement = nil
+        case .unverifiable:
+            NSWorkspace.shared.open(release.page)
+            status = "Opened the release page: this copy can't check an update"
             return
         }
         working = true
@@ -74,7 +87,8 @@ final class Updater {
     }
 
     /// Checks the download and unpacks it. Returns the new app, in a private temporary folder.
-    private static func prepare(file: URL?, response: URLResponse?, release: ReleaseInfo, requirement: String) -> Result<URL, Problem> {
+    /// `requirement` nil means an ad-hoc copy: the SHA-256 match is the whole guarantee.
+    private static func prepare(file: URL?, response: URLResponse?, release: ReleaseInfo, requirement: String?) -> Result<URL, Problem> {
         guard let file, (response as? HTTPURLResponse)?.statusCode == 200, let data = try? Data(contentsOf: file) else {
             return .failure(Problem(message: "the download failed"))
         }
@@ -94,11 +108,28 @@ final class Updater {
         guard FileManager.default.fileExists(atPath: newApp.appendingPathComponent("Contents/MacOS/Companion").path) else {
             return .failure(Problem(message: "the download holds no Companion app"))
         }
-        // Whole and untampered, and signed by the certificate this copy is signed by.
-        guard run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R=\(requirement)", newApp.path]).status == 0 else {
-            return .failure(Problem(message: "the new app is not signed by the same certificate as this one"))
+        // When this copy carries a real certificate, the new app must carry the same one. (The SHA-256 above
+        // already proves the download is byte-for-byte what GitHub recorded, which is all an ad-hoc copy has.)
+        if let requirement {
+            guard run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R=\(requirement)", newApp.path]).status == 0 else {
+                return .failure(Problem(message: "the new app is not signed by the same certificate as this one"))
+            }
         }
         return .success(newApp)
+    }
+
+    /// How the running copy is signed, which decides what an update has to satisfy.
+    private enum Signing {
+        case certificate(String) // signed by a real certificate: the update must carry the same one
+        case adHoc                // a one-build signature: no certificate to match, SHA-256 is the guarantee
+        case unverifiable         // unsigned, or the signature could not be read: do not self-install
+    }
+
+    private static func signing() -> Signing {
+        guard let requirement = ownRequirement() else { return .unverifiable } // unsigned, or codesign failed
+        if UpdateCheck.canVerify(requirement: requirement) { return .certificate(requirement) }
+        if requirement.lowercased().contains("cdhash") { return .adHoc } // confirmed one-build (ad-hoc) signature
+        return .unverifiable // a requirement we don't recognise: don't guess
     }
 
     /// This copy's designated requirement, as `codesign -d -r-` prints it.
