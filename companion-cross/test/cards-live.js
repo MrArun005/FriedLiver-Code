@@ -24,7 +24,7 @@ fs.writeFileSync(script, claudeHooks.hookScript(events, process.platform), { mod
 const waiting = () => fs.readdirSync(events).filter((f) => f.endsWith('.json'));
 const hook = (event) => execSync(claudeHooks.hookCommand(script, process.platform), { input: JSON.stringify(event), stdio: ['pipe', 'ignore', 'inherit'] });
 
-function takePicture() {
+function takePicture(picture) {
   if (process.platform === 'win32') {
     execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', String.raw`Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing
 $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -59,8 +59,21 @@ $bmp.Save($env:COMPANION_SHOT_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`]
 
     await sleep(2500);
     assert.strictEqual(gone, false, 'and it is still running with the notifications up');
-    takePicture();
+    takePicture(picture);
     assert.ok(fs.statSync(picture).size > 5000, 'a picture of the screen was kept');
+
+    // Its menu, on Windows: a right-click where the character stands (its corner), and a second picture.
+    if (process.platform === 'win32') {
+      execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', String.raw`Add-Type -AssemblyName System.Windows.Forms
+Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.UIntPtr e);'
+$a = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(($a.Width - 229), ($a.Height - 128))
+Start-Sleep -Milliseconds 900
+[W.M]::mouse_event(8, 0, 0, 0, [System.UIntPtr]::Zero); [W.M]::mouse_event(16, 0, 0, 0, [System.UIntPtr]::Zero)
+Start-Sleep -Milliseconds 2500`], { stdio: 'inherit' });
+      takePicture(path.join(shots, 'win32-menu.png'));
+      assert.strictEqual(gone, false, 'still running with its menu open');
+    }
     console.log('cards-live: all checks pass; picture at', picture);
   } finally {
     app.kill();
