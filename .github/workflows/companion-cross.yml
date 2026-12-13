@@ -46,10 +46,20 @@ jobs:
       - name: Check prompting another app's windows (Windows)
         if: runner.os == 'Windows'
         run: node test/reach-win.js reach-shots
+      # Claude's notifications, on a real desktop: the app is started, the hook is run as Claude Code runs it,
+      # and a picture of the screen is kept.
+      - name: Check Claude's notifications on a real desktop (Windows)
+        if: runner.os == 'Windows'
+        run: node test/cards-live.js reach-shots
+      - name: Check Claude's notifications on a real desktop (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb imagemagick openbox
+          xvfb-run -a -s "-screen 0 1280x800x24" sh -c 'openbox & sleep 1; node test/cards-live.js reach-shots'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && runner.os == 'Windows'
+        if: always()
         with:
-          name: companion-win-reach-check
+          name: companion-${{ matrix.name }}-desktop-check
           path: companion-cross/reach-shots/*.png
           if-no-files-found: warn
       # No signing certificates in CI: build unsigned. Users open an unsigned app past their OS's first-run prompt.
