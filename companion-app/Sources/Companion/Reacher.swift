@@ -96,6 +96,18 @@ final class Reacher {
         return true
     }
 
+    /// The window that shows a project — its folder's name in the title — among every open app's windows,
+    /// those of apps you connected first. Nil when none does, or the Accessibility permission is missing.
+    func window(showing project: String) -> (app: NSRunningApplication, index: Int)? {
+        let open = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.bundleIdentifier != nil && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
+        let connected = open.filter { connections.connection(bundleID: $0.bundleIdentifier ?? "") != nil }
+        let others = open.filter { connections.connection(bundleID: $0.bundleIdentifier ?? "") == nil }
+        for app in connected + others {
+            if let index = ClaudeHooks.window(for: project, titles: axWindows(of: app).map(title)) { return (app, index) }
+        }
+        return nil
+    }
+
     // MARK: - Sending a prompt
 
     private func press(_ combo: KeyCombo) {

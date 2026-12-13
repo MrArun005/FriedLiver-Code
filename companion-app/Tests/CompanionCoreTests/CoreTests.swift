@@ -366,3 +366,48 @@ final class ReachTests: XCTestCase {
         XCTAssertNil(Reach.prompt(String(repeating: "x", count: 50_001)))
     }
 }
+
+final class ClaudeHooksTests: XCTestCase {
+    private let command = ClaudeHooks.command(script: "/Users/me/.friedliver/companion/friedliver-companion-hook.sh")
+
+    func testTheCompanionsHooksAreAddedOnceAndTakenOutExactly() {
+        XCTAssertEqual(command, "sh '/Users/me/.friedliver/companion/friedliver-companion-hook.sh'")
+        XCTAssertTrue(ClaudeHooks.script(folder: "/Users/me/it's/events").contains("d='/Users/me/it'\\''s/events'"), "a quote in the folder name cannot end the script's string")
+
+        let mine: [String: Any] = [
+            "model": "opus",
+            "hooks": [
+                "Stop": [["hooks": [["type": "command", "command": "say done"]]]],
+                "PreToolUse": [["matcher": "Bash", "hooks": [["type": "command", "command": "audit"]]]],
+            ],
+        ]
+        XCTAssertFalse(ClaudeHooks.hasHooks(mine))
+        let added = ClaudeHooks.addHooks(mine, command: command)
+        XCTAssertTrue(ClaudeHooks.hasHooks(added))
+        XCTAssertEqual(added["model"] as? String, "opus", "the rest of the settings is left alone")
+        let stops = (added["hooks"] as? [String: Any])?["Stop"] as? [Any]
+        XCTAssertEqual(stops?.count, 2, "your own hook stays, the Companion's is beside it")
+        let again = ClaudeHooks.addHooks(added, command: command)
+        XCTAssertEqual(((again["hooks"] as? [String: Any])?["Stop"] as? [Any])?.count, 2, "added once, however often it is asked")
+        XCTAssertEqual(ClaudeHooks.removeHooks(added) as NSDictionary, mine as NSDictionary, "taken out again, the settings are as they were")
+        XCTAssertEqual(ClaudeHooks.removeHooks(ClaudeHooks.addHooks([:], command: command)) as NSDictionary, NSDictionary(), "and nothing is left behind in empty settings")
+    }
+
+    func testAnAnswerBecomesAFewPlainLines() {
+        XCTAssertEqual(ClaudeHooks.summarise("## Done\n\n**Fixed** the `total()` bug.\n\n```js\nconst a = 1;\n```\n- added a test\n- see [the docs](https://x.y)"), "Done Fixed the total() bug. (code) · added a test · see the docs")
+        XCTAssertEqual(ClaudeHooks.summarise("The first sentence is long enough to keep. The second one is cut off somewhere here.", max: 60), "The first sentence is long enough to keep.")
+        XCTAssertEqual(ClaudeHooks.summarise("One. Two is the second sentence and it runs on for a good while longer than that.", max: 40), "One. Two is the second sentence and it…", "cut at a word when no sentence ends late enough")
+    }
+
+    func testAHookFileIsReadAsWhatHappened() {
+        let stop = "{\"hook_event_name\":\"Stop\",\"cwd\":\"/Users/me/code/shop\",\"session_id\":\"s1\",\"stop_hook_active\":false,\"last_assistant_message\":\"Added a **dark mode** toggle.\"}"
+        XCTAssertEqual(ClaudeEvent(hookFile: stop), ClaudeEvent(kind: .done, project: "shop", session: "s1", text: "Added a dark mode toggle.", full: "Added a dark mode toggle."))
+        XCTAssertNil(ClaudeEvent(hookFile: "{\"hook_event_name\":\"Stop\",\"cwd\":\"/x\",\"stop_hook_active\":true}"), "kept going by a hook, it has not finished")
+        XCTAssertEqual(ClaudeEvent(hookFile: "{\"hook_event_name\":\"Notification\",\"cwd\":\"/x/api\",\"message\":\"Claude needs your permission to use Bash\"}")?.kind, .needsYou)
+        XCTAssertNil(ClaudeEvent(hookFile: "{\"hook_event_name\":\"PreToolUse\",\"cwd\":\"/x\"}"))
+        XCTAssertNil(ClaudeEvent(hookFile: "not json"))
+        XCTAssertNil(ClaudeEvent(hookFile: "{\"hook_event_name\":\"Stop\"}"))
+        XCTAssertEqual(ClaudeHooks.window(for: "shop", titles: ["blog — Antigravity", "shop — Antigravity — Claude Code"]), 1)
+        XCTAssertNil(ClaudeHooks.window(for: "api", titles: ["blog — Antigravity"]))
+    }
+}

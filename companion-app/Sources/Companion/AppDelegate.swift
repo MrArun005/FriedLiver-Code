@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let agents = AgentsWatcher()
     private let reacher = Reacher()
     private let promptBox = PromptPanelController()
+    private let claude = ClaudeCodeListener()
+    private let cards = CardsController()
     private var awayTimer: Timer?
     private var shelf = Shelf(paths: UserDefaults.standard.stringArray(forKey: "shelf") ?? [])
     private var lastNod = Date.distantPast
@@ -268,12 +270,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func agentItems() -> [NSMenuItem] {
         let open = action("Open FriedLiver", symbol: "arrow.up.forward.app") { AgentsWatcher.openEditor() }
-        guard !agents.chats.isEmpty else { return [note("No chats running in FriedLiver"), open] }
+        let notify = action("Claude Notifications") { [weak self] in
+            guard let self else { return }
+            self.character?.say(self.claude.set(on: !self.claude.isOn), sticky: true)
+        }
+        notify.state = claude.isOn ? .on : .off
+        notify.toolTip = "When Claude Code finishes or needs you, wherever it runs, its answer arrives as a notification you can reply on"
+        guard !agents.chats.isEmpty else { return [notify, .separator(), note("No chats running in FriedLiver"), open] }
         let order = ["needs-you": 0, "error": 1, "working": 2, "done": 3]
         let items = agents.chats.sorted { (order[$0.status] ?? 9) < (order[$1.status] ?? 9) }.prefix(15).map { chat in
             action("\(chat.mark)  ·  \(chat.agent): \(ClipboardHistory.label(for: chat.ask.isEmpty ? chat.title : chat.ask, max: 44))") { AgentsWatcher.openEditor() }
         }
-        return items + [.separator(), open]
+        return [notify, .separator()] + items + [.separator(), open]
     }
 
     private func agentNews(_ news: AgentFeed.News) {
@@ -301,6 +309,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         character?.wanders = wanders
         agents.onNews = { [weak self] news in self?.agentNews(news) }
         agents.start()
+        // Claude Code's answers arrive as notifications; a reply typed on one goes to that project's window.
+        claude.onEvent = { [weak self] event in
+            self?.cards.add(event)
+            self?.character?.hop()
+        }
+        claude.start()
+        cards.onShow = { [weak self] event in
+            guard let self, self.reacher.allowed(ask: true), let found = self.reacher.window(showing: event.project), let id = found.app.bundleIdentifier else {
+                self?.character?.say("I could not find a window for \(event.project)")
+                return
+            }
+            self.reacher.bringForward(id, window: found.index)
+        }
+        cards.onReply = { [weak self] event, text, done in
+            guard let self else { return }
+            guard self.reacher.allowed(ask: true) else { done("Allow Companion under Accessibility in System Settings, then reply again"); return }
+            guard let found = self.reacher.window(showing: event.project), let id = found.app.bundleIdentifier, let prompt = Reach.prompt(text) else {
+                done("I could not find a window for \(event.project)")
+                return
+            }
+            self.reacher.connect(found.app) // replying is your word to reach into that app
+            self.reacher.send(prompt, to: id, windows: [found.index], willPaste: { [weak self] in self?.clipboard.overlook() }, done: { [weak self] reached in
+                self?.clipboard.overlook()
+                done(reached > 0 ? nil : "I could not reach \(event.project)'s window")
+            })
+        }
         awayTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.character?.asleep = Away.now }
         battery.onLine = { [weak self] line in self?.character?.say(line, sticky: true, hop: true) }
         battery.start()
