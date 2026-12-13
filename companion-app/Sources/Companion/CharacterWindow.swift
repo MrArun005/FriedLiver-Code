@@ -433,6 +433,13 @@ final class CharacterWindowController {
         return store.stageArt()
     }
 
+    /// Summoned by the global shortcut: out it comes if it is peeking (with its entrance the first time),
+    /// and if it is already out it does its move.
+    func summon() {
+        guard !performing else { return }
+        if isPlaced { showMove() } else { bringOut() }
+    }
+
     /// Its whole move where it stands: off the way it leaves, and back the way it comes.
     func showMove() {
         guard isPlaced, let art = act else { return }
