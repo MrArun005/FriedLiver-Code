@@ -21,9 +21,7 @@ contextBridge.exposeInMainWorld('companion', {
   onPower: (fn) => ipcRenderer.on('power', () => fn()),
   onMood: (fn) => ipcRenderer.on('mood', (_e, mood) => fn(mood)),
   onSummonQuiet: (fn) => ipcRenderer.on('summon-quiet', () => fn()),
-  // What Claude Code said when it finished or needs you, and what you chose to do about it.
-  onCard: (fn) => ipcRenderer.on('card', (_e, card) => fn(card)),
-  card: (id, action) => ipcRenderer.send('card', id, action),
+  onNudge: (fn) => ipcRenderer.on('nudge', () => fn()),
   onTimer: (fn) => ipcRenderer.on('timer', (_e, endsAt) => fn(endsAt)),
   contextMenu: () => ipcRenderer.send('context-menu'),
   onCharacter: (fn) => ipcRenderer.on('character', (_e, c) => fn(c)),

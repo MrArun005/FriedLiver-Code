@@ -150,6 +150,10 @@ assert.strictEqual(r.toXdotool(r.parseCombo('ctrl+shift+l')), 'ctrl+shift+l');
 assert.strictEqual(r.toXdotool(r.parseCombo('ctrl+enter')), 'ctrl+Return');
 assert.strictEqual(r.toXdotool(r.parseCombo('ctrl+/')), 'ctrl+slash');
 assert.strictEqual(r.submitCombo('none'), null);
+assert.strictEqual(r.defaultPaste('gnome-terminal-server Gnome-terminal', 'linux'), 'ctrl+shift+v', 'a terminal on Linux pastes its own way');
+assert.strictEqual(r.defaultPaste('claude-code XTerm', 'linux'), 'shift+insert');
+assert.strictEqual(r.defaultPaste('antigravity ide Antigravity IDE', 'linux'), '');
+assert.strictEqual(r.defaultPaste('windowsterminal.exe', 'win32'), '', 'Windows Terminal takes Ctrl+V');
 assert.deepStrictEqual(r.submitCombo('ctrl+enter'), { key: 'enter', ctrl: true, shift: false, alt: false });
 
 const wins = r.parseWindows(JSON.stringify([
@@ -213,7 +217,9 @@ assert.strictEqual(h.summarise('One. Two is the second sentence and it runs on f
 assert.strictEqual(h.summarise('The first sentence is long enough to keep. The second one is cut off somewhere here.', 60), 'The first sentence is long enough to keep.');
 
 const stop = JSON.stringify({ hook_event_name: 'Stop', cwd: '/home/me/code/shop/', session_id: 's1', stop_hook_active: false, last_assistant_message: 'Added a **dark mode** toggle.' });
-assert.deepStrictEqual(h.parseEvent(stop), { kind: 'done', project: 'shop', cwd: '/home/me/code/shop/', session: 's1', text: 'Added a dark mode toggle.' });
+assert.deepStrictEqual(h.parseEvent(stop), { kind: 'done', project: 'shop', cwd: '/home/me/code/shop/', session: 's1', text: 'Added a dark mode toggle.', full: 'Added a dark mode toggle.' });
+const longAnswer = h.parseEvent(JSON.stringify({ hook_event_name: 'Stop', cwd: '/x/shop', last_assistant_message: 'Sentence one is here. '.repeat(40) }));
+assert.ok(longAnswer.text.length <= 241 && longAnswer.full.length > 600 && longAnswer.full.startsWith(longAnswer.text.replace(/…$/, '')), 'a few lines to show, more to open up to');
 assert.deepStrictEqual(h.parseEvent('\uFEFF' + stop).project, 'shop', 'a byte-order mark from Windows is ignored');
 assert.strictEqual(h.parseEvent(JSON.stringify({ hook_event_name: 'Stop', cwd: '/x', stop_hook_active: true })), null, 'kept going by a hook, it has not finished');
 assert.deepStrictEqual(h.parseEvent(JSON.stringify({ hook_event_name: 'Notification', cwd: 'C:\\code\\api', message: 'Claude needs your permission to use Bash' })).kind, 'needs-you');

@@ -520,33 +520,83 @@ function readClaudeEvents() {
     // A chat that speaks again replaces what it said before: one card to a chat.
     for (const [id, old] of cards) if (old.session && old.session === event.session) cards.delete(id);
     const id = nextCard++;
-    cards.set(id, event);
+    cards.set(id, { ...event, at: Date.now() });
     if (cards.size > 12) cards.delete(cards.keys().next().value);
-    showCards();
+    showCards(true);
   }
 }
-function showCards() {
-  const list = [...cards.entries()];
-  const top = list[list.length - 1];
-  characterWin?.webContents.send('card', top ? { id: top[0], kind: top[1].kind, title: `Claude Code · ${top[1].project}`, text: top[1].text, more: list.length - 1 } : null);
-  if (top) characterWin?.webContents.send('summon-quiet');
+// The cards have a small window of their own at the top right of the screen, like the system's notifications:
+// it can take the keyboard (a reply is typed on the card), which the character's see-through window cannot.
+const CARDS_WIDTH = 392, CARDS_SHOWN = 4;
+let cardsWin = null;
+function cardsView() {
+  const list = [...cards.entries()].reverse(); // newest first
+  return {
+    cards: list.slice(0, CARDS_SHOWN).map(([id, c]) => ({ id, kind: c.kind, project: c.project, text: c.text, full: c.full, at: c.at })),
+    more: Math.max(0, list.length - CARDS_SHOWN),
+  };
+}
+function showCards(fresh) {
+  if (!cards.size) { cardsWin?.hide(); return; }
+  if (fresh) characterWin?.webContents.send('nudge'); // the character hops: something came
+  if (cardsWin) { cardsWin.webContents.send('cards', cardsView()); if (!cardsWin.isVisible()) cardsWin.showInactive(); return; }
+  const area = screen.getPrimaryDisplay().workArea;
+  cardsWin = new BrowserWindow({
+    width: CARDS_WIDTH, height: 140, x: area.x + area.width - CARDS_WIDTH - 4, y: area.y + 4,
+    frame: false, transparent: true, hasShadow: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    skipTaskbar: true, alwaysOnTop: true, show: false, title: 'Companion Notifications',
+    webPreferences: { preload: path.join(__dirname, 'preload-cards.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  harden(cardsWin);
+  cardsWin.setAlwaysOnTop(true, 'screen-saver');
+  cardsWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  cardsWin.loadFile(path.join(__dirname, 'cards.html'));
+  cardsWin.once('ready-to-show', () => cardsWin.showInactive()); // it arrives without taking the keyboard from what you are doing
+  cardsWin.on('closed', () => { cardsWin = null; });
 }
 function watchClaudeCode() { setInterval(readClaudeEvents, 1000); }
-ipcMain.on('card', async (e, id, action) => {
-  if (!fromCharacter(e)) return;
-  const event = cards.get(id);
-  if (action === 'dismiss-all') cards.clear(); else cards.delete(id);
-  showCards();
-  if (!event || (action !== 'reply' && action !== 'show')) return;
-  // The window that shows this project, among the apps you connected first.
+const fromCards = (e) => cardsWin && e.sender === cardsWin.webContents;
+ipcMain.handle('cards:state', (e) => (fromCards(e) ? cardsView() : null));
+ipcMain.on('cards:focus', (e) => { if (fromCards(e)) { cardsWin.focus(); cardsWin.webContents.focus(); } });
+ipcMain.on('cards:size', (e, height) => {
+  if (!fromCards(e) || !Number.isFinite(height)) return;
+  const area = screen.getPrimaryDisplay().workArea;
+  cardsWin.setBounds({ x: area.x + area.width - CARDS_WIDTH - 4, y: area.y + 4, width: CARDS_WIDTH, height: Math.max(60, Math.min(area.height - 8, Math.ceil(height))) });
+});
+// The window that shows a card's project: its folder's name in a window's title, among the apps you connected first.
+async function windowOf(event) {
   const available = await reachOS.available();
-  const open = available.ok ? await reachOS.list() : [];
-  const win = claudeHooks.windowFor(event, open, connections.all.map((c) => c.key));
-  if (!win) { say(available.ok ? `I could not find a window for ${event.project}` : available.why); return; }
-  if (action === 'show') { reachOS.raise(win.id); return; }
+  if (!available.ok) return { error: available.why };
+  const win = claudeHooks.windowFor(event, await reachOS.list(), connections.all.map((c) => c.key));
+  return win ? { win } : { error: `I could not find a window for ${event.project}` };
+}
+ipcMain.on('cards:act', async (e, id, action) => {
+  if (!fromCards(e)) return;
+  const event = cards.get(id);
+  if (action === 'clear') cards.clear();
+  else if (action === 'dismiss') cards.delete(id);
+  if (action === 'show' && event) {
+    const found = await windowOf(event);
+    if (found.win) { reachOS.raise(found.win.id); cards.delete(id); } else say(found.error);
+  }
+  showCards();
+});
+// A reply typed on the card goes to that project's window, wherever it is: nothing to pick, nothing to open.
+ipcMain.handle('cards:reply', async (e, id, text) => {
+  if (!fromCards(e)) return null;
+  const event = cards.get(id);
+  const prompt = reach.cleanPrompt(text);
+  if (!event || !prompt) return { error: 'Nothing to send.' };
+  if (sending) return { error: 'Still sending the last one.' };
+  const found = await windowOf(event);
+  if (!found.win) return { error: found.error };
   // Replying is your word to reach into that app: it is connected now if it was not.
-  if (connections.add({ key: win.app, name: reach.prettyName(win.name) })) saveConnections();
-  openPrompt({ mode: 'prompt', key: win.app, preferred: win.id, quote: event.text });
+  if (connections.add({ key: found.win.app, name: reach.prettyName(found.win.name), pasteKeys: reach.defaultPaste(`${found.win.app} ${found.win.name}`, process.platform) })) saveConnections();
+  const reached = await sendPrompt(connections.get(found.win.app), [found.win], prompt);
+  if (!reached) return { error: `I could not reach ${event.project}'s window` };
+  cards.delete(id);
+  showCards();
+  return { ok: true };
 });
 
 // ---------- prompting other apps: a prompt typed here goes into the window you pick ----------
@@ -595,7 +645,7 @@ ipcMain.handle('reach:connect', async (e, key) => {
   if (!fromPrompt(e)) return null;
   // Only an app that really has a window open now can be connected.
   const app = reach.openApps(await reachOS.list()).find((a) => a.key === key);
-  if (app && connections.add({ key: app.key, name: app.name })) { saveConnections(); say(`Connected to ${app.name}`, { hop: true }); promptFor = { mode: 'prompt', key: app.key, preferred: '', quote: '' }; }
+  if (app && connections.add({ key: app.key, name: app.name, pasteKeys: reach.defaultPaste(`${app.key} ${app.name}`, process.platform) })) { saveConnections(); say(`Connected to ${app.name}`, { hop: true }); promptFor = { mode: 'prompt', key: app.key, preferred: '', quote: '' }; }
   return promptState();
 });
 ipcMain.handle('reach:update', async (e, key, change) => {
@@ -610,22 +660,15 @@ ipcMain.handle('reach:disconnect', (e, key) => { if (!fromPrompt(e)) return; con
 ipcMain.on('reach:close', (e) => { if (fromPrompt(e)) promptWin?.close(); });
 ipcMain.handle('reach:switch', (e, what) => { if (!fromPrompt(e) || !what) return null; promptFor = { mode: what.mode === 'connect' ? 'connect' : 'prompt', key: String(what.key || ''), preferred: '', quote: '' }; return promptState(); });
 let sending = false;
-ipcMain.handle('reach:send', async (e, key, ids, text) => {
-  if (!fromPrompt(e)) return null;
-  const connection = connections.get(String(key));
-  const prompt = reach.cleanPrompt(text);
-  if (!connection || !prompt || !Array.isArray(ids)) return { error: 'Nothing to send.' };
-  if (sending) return { error: 'Still sending the last one.' };
-  // The windows are looked up again: only ones that are open now, and that belong to this app, are typed into.
-  const open = (await reachOS.list()).filter((w) => w.app === connection.key);
-  const targets = open.filter((w) => ids.map(String).includes(w.id));
-  if (!targets.length) return { error: `${connection.name} has no such window open any more.` };
+/**
+ * Pastes `prompt` into the given windows of a connected app and sends it with that app's key. The clipboard is
+ * borrowed and put back. Returns how many windows took it.
+ */
+async function sendPrompt(connection, targets, prompt) {
   sending = true;
   const kept = clipboard.readText();
   lastText = prompt; // borrowed for the paste: not something you copied
   clipboard.writeText(prompt);
-  // The first window is brought forward while this one still has the keyboard (Windows asks for that), then this one goes.
-  setTimeout(() => promptWin?.hide(), 150);
   let reached = 0;
   try {
     for (const target of targets) {
@@ -637,6 +680,21 @@ ipcMain.handle('reach:send', async (e, key, ids, text) => {
     clipboard.writeText(kept);
     sending = false;
   }
+  return reached;
+}
+ipcMain.handle('reach:send', async (e, key, ids, text) => {
+  if (!fromPrompt(e)) return null;
+  const connection = connections.get(String(key));
+  const prompt = reach.cleanPrompt(text);
+  if (!connection || !prompt || !Array.isArray(ids)) return { error: 'Nothing to send.' };
+  if (sending) return { error: 'Still sending the last one.' };
+  // The windows are looked up again: only ones that are open now, and that belong to this app, are typed into.
+  const open = (await reachOS.list()).filter((w) => w.app === connection.key);
+  const targets = open.filter((w) => ids.map(String).includes(w.id));
+  if (!targets.length) return { error: `${connection.name} has no such window open any more.` };
+  // The first window is brought forward while this one still has the keyboard (Windows asks for that), then this one goes.
+  setTimeout(() => promptWin?.hide(), 150);
+  const reached = await sendPrompt(connection, targets, prompt);
   promptWin?.close();
   say(reached === 0 ? `I could not reach ${connection.name}` : reached === 1 ? `Sent to ${connection.name}` : `Sent to ${reached} windows of ${connection.name}`, { hop: reached > 0 });
   return { reached };

@@ -77,7 +77,8 @@ function summarise(text, max = 240) {
 }
 
 /**
- * What a hook file says, as the Companion uses it: { kind: 'done' | 'needs-you', project, cwd, session, text }.
+ * What a hook file says, as the Companion uses it: { kind: 'done' | 'needs-you', project, cwd, session, text, full }
+ * — `text` the few lines a card shows, `full` the longer stretch it opens up to.
  * Null for anything that is not one of the two moments it listens for.
  */
 function parseEvent(text) {
@@ -88,10 +89,12 @@ function parseEvent(text) {
   const session = typeof data.session_id === 'string' ? data.session_id.slice(0, 80) : '';
   if (data.hook_event_name === 'Stop') {
     if (data.stop_hook_active === true) return null; // a hook is keeping it going: it has not finished
-    return { kind: 'done', project, cwd: data.cwd, session, text: summarise(data.last_assistant_message) || 'It has finished.' };
+    const text = summarise(data.last_assistant_message) || 'It has finished.';
+    return { kind: 'done', project, cwd: data.cwd, session, text, full: summarise(data.last_assistant_message, 1400) || text };
   }
   if (data.hook_event_name === 'Notification') {
-    return { kind: 'needs-you', project, cwd: data.cwd, session, text: summarise(data.message) || 'It is waiting for you.' };
+    const text = summarise(data.message) || 'It is waiting for you.';
+    return { kind: 'needs-you', project, cwd: data.cwd, session, text, full: text };
   }
   return null;
 }

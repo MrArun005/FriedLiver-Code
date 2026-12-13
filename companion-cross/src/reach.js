@@ -73,6 +73,17 @@ function toXdotool(combo) {
 }
 
 /** The key pressed to send, as a combo; null for "nothing". */
+/**
+ * The paste shortcut a newly connected app starts with. On Linux a terminal does not paste with Ctrl+V:
+ * Ctrl+Shift+V in most, Shift+Insert in xterm. Everything else, and every app on Windows, starts with Ctrl+V ('').
+ */
+function defaultPaste(appKey, platform) {
+  if (platform !== 'linux') return '';
+  const key = String(appKey).toLowerCase();
+  if (/xterm|rxvt/.test(key)) return 'shift+insert';
+  return /term|konsole|kitty|alacritty|tilix|wezterm|foot|ghostty|claude-code/.test(key) ? 'ctrl+shift+v' : '';
+}
+
 /** The paste shortcut of a connection: its own, or Ctrl+V. */
 function pasteCombo(connection) { return parseCombo(connection && connection.pasteKeys) || { key: 'v', ctrl: true, shift: false, alt: false }; }
 
@@ -129,4 +140,4 @@ function cleanPrompt(text) {
   return !t || Buffer.byteLength(t, 'utf8') > 50_000 ? null : t;
 }
 
-module.exports = { Connections, SUBMITS, MAX_CONNECTIONS, parseCombo, toSendKeys, toXdotool, submitCombo, pasteCombo, parseWindows, openApps, prettyName, windowLabels, cleanPrompt };
+module.exports = { Connections, SUBMITS, MAX_CONNECTIONS, parseCombo, toSendKeys, toXdotool, submitCombo, pasteCombo, defaultPaste, parseWindows, openApps, prettyName, windowLabels, cleanPrompt };
