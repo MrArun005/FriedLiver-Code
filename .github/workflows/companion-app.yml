@@ -52,16 +52,6 @@ jobs:
           dist/Companion.app/Contents/MacOS/Companion &
           pid=$!
           sleep 6
-          # First the bar over its head and the menu its three dots open: a click brings it out with its bar,
-          # the pointer moved as a person would, where the runner allows it. Pictures only.
-          swift scripts/point.swift 793 672 click || true
-          sleep 2
-          screencapture -x shots/macos-bar.png || true
-          swift scripts/point.swift 991 646 click || true
-          sleep 2
-          screencapture -x shots/macos-more.png || true
-          swift scripts/point.swift 300 300 click || true
-          sleep 2
           printf '%s' '{"hook_event_name":"Stop","cwd":"/Users/me/shop","session_id":"live-1","last_assistant_message":"Added the dark mode toggle to settings and wrote two tests. Both pass."}' > "$events/1.json"
           sleep 2
           printf '%s' '{"hook_event_name":"Notification","cwd":"/Users/me/blog","session_id":"live-2","message":"Claude needs your permission to use Bash"}' > "$events/2.json"

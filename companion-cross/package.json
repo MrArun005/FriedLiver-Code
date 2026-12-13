@@ -1,7 +1,7 @@
 {
   "name": "friedliver-companion",
   "productName": "FriedLiver Companion",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A little character that peeks from the bottom of your screen, carries your clipboard and passwords, and does a move.",
   "main": "src/main.js",
   "author": "FriedLiver",
