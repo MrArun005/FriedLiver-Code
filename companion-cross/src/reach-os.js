@@ -96,13 +96,27 @@ function prepare(dir) {
 const ps = (args, timeout) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psFile, ...args], timeout);
 
 // ---------- Linux (X11) ----------
-/** `wmctrl -lpx` prints: id  desktop  pid  class.Class  host  title… */
-function parseWmctrl(out) {
+/**
+ * `wmctrl -lpx` prints: id  desktop  pid  instance.Class  host  title…
+ * The class can hold spaces ("antigravity ide.Antigravity IDE"), so the columns are not simply split on
+ * blanks: the class runs up to this computer's name, which is the next column. `host` is os.hostname().
+ */
+function parseWmctrl(out, host) {
   const rows = [];
   for (const line of out.split('\n')) {
-    const m = line.match(/^(0x[0-9a-f]+)\s+(-?\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s?(.*)$/i);
+    const m = line.match(/^(0x[0-9a-f]+)\s+(-?\d+)\s+(\d+)\s+(.*)$/i);
     if (!m || m[2] === '-1') continue; // desktop -1: a panel or the desktop itself
-    rows.push({ id: m[1], pid: Number(m[3]), app: m[4].split('.')[0], title: m[6] });
+    const rest = m[4];
+    let cls, title;
+    const at = host ? rest.indexOf(` ${host} `) : -1;
+    const atEnd = host && rest.endsWith(` ${host}`) ? rest.length - host.length - 1 : -1;
+    if (at >= 0) { cls = rest.slice(0, at); title = rest.slice(at + host.length + 2); }
+    else if (atEnd >= 0) { cls = rest.slice(0, atEnd); title = ''; }
+    else { const parts = rest.match(/^(\S+)\s+(\S+)\s?(.*)$/); if (!parts) continue; cls = parts[1]; title = parts[3]; } // another computer's window: best effort
+    cls = cls.trim();
+    const dot = cls.indexOf('.');
+    // The instance tells apps apart; the class after the dot is how the app writes its own name.
+    rows.push({ id: m[1], pid: Number(m[3]), app: dot > 0 ? cls.slice(0, dot) : cls, label: dot > 0 ? cls.slice(dot + 1) : '', title });
   }
   return rows;
 }
@@ -128,7 +142,7 @@ async function list(ownPid = process.pid) {
     return res.ok ? reach.parseWindows(res.out, ownPid) : [];
   }
   const res = await run('wmctrl', ['-lpx']);
-  return res.ok ? reach.parseWindows(JSON.stringify(parseWmctrl(res.out)), ownPid) : [];
+  return res.ok ? reach.parseWindows(JSON.stringify(parseWmctrl(res.out, require('os').hostname())), ownPid) : [];
 }
 
 /** Brings a window forward. Returns whether it is in front now. */

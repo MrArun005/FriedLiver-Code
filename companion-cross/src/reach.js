@@ -92,7 +92,7 @@ function parseWindows(text, ownPid) {
     if (!w || typeof w.title !== 'string' || !w.title.trim() || typeof w.app !== 'string' || !w.app) continue;
     const id = String(w.id || ''), pid = Number(w.pid);
     if (!/^(0x[0-9a-f]+|\d+)$/i.test(id) || pid === ownPid) continue;
-    out.push({ id, pid, app: w.app.toLowerCase(), name: w.app, title: w.title.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200) }); // eslint-disable-line no-control-regex
+    out.push({ id, pid, app: w.app.toLowerCase(), name: typeof w.label === 'string' && w.label.trim() ? w.label.trim() : w.app, title: w.title.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200) }); // eslint-disable-line no-control-regex
   }
   return out;
 }

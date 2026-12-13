@@ -170,6 +170,24 @@ assert.strictEqual(r.cleanPrompt('  fix the login page \n'), 'fix the login page
 assert.strictEqual(r.cleanPrompt('  \n'), null);
 assert.strictEqual(r.cleanPrompt('x'.repeat(50_001)), null);
 
+// ---- the window list on Linux, as wmctrl prints it: a class can hold spaces ----
+const ros = require('../src/reach-os.js');
+const listed = ros.parseWmctrl([
+  '0x00600004  0 5761   antigravity ide.Antigravity IDE  vm shop - Antigravity IDE - Claude Code',
+  '0x00c0000c  0 5611   claude-code.XTerm     vm api - Claude Code',
+  '0x00200003 -1 100    panel.Panel  vm Top Panel',
+  '0x00a00008  0 5405   untitled.Untitled  vm',
+  'garbage',
+].join('\n'), 'vm');
+assert.deepStrictEqual(listed, [
+  { id: '0x00600004', pid: 5761, app: 'antigravity ide', label: 'Antigravity IDE', title: 'shop - Antigravity IDE - Claude Code' },
+  { id: '0x00c0000c', pid: 5611, app: 'claude-code', label: 'XTerm', title: 'api - Claude Code' },
+  { id: '0x00a00008', pid: 5405, app: 'untitled', label: 'Untitled', title: '' },
+], 'a class with a space in it stays whole; panels are left out');
+const seenWins = r.parseWindows(JSON.stringify(listed), 0);
+assert.deepStrictEqual(r.openApps(seenWins), [{ key: 'antigravity ide', name: 'Antigravity IDE', count: 1 }, { key: 'claude-code', name: 'XTerm', count: 1 }], 'named as the app names itself');
+assert.strictEqual(ros.parseWmctrl('0x01  0 7 app.App  otherhost A title', 'vm')[0].title, 'A title', 'a window from another computer is still read');
+
 // ---- hearing from Claude Code: its settings, what a hook says, which window it is ----
 const h = require('../src/claude-hooks.js');
 const cmd = h.hookCommand('/home/me/.friedliver/companion/friedliver-companion-hook.sh', 'linux');
