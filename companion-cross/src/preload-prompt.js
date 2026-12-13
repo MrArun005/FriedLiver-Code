@@ -9,4 +9,6 @@ contextBridge.exposeInMainWorld('reach', {
   raise: (id) => ipcRenderer.invoke('reach:raise', id),
   disconnect: (key) => ipcRenderer.invoke('reach:disconnect', key),
   close: () => ipcRenderer.send('reach:close'),
+  size: (height) => ipcRenderer.send('reach:size', height),
+  switchTo: (what) => ipcRenderer.invoke('reach:switch', what),
 });

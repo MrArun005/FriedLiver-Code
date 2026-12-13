@@ -57,10 +57,10 @@ to approve an agent's command. `friedliver.companion.share` in the editor's sett
 Connect an app to the character and you can type prompts into it without hunting for its window:
 **Prompt an App → Connect an Open App…**, and pick it from the apps that have a window open (Antigravity, a
 chat app, a terminal). After that the app is in the **Prompt an App** list. Choose it, pick one of its open
-windows — or **All N windows** — type the prompt and press Enter: each window comes forward in turn, the
+windows from the row of names — or **All N** — type the prompt and press Enter: each window comes forward in turn, the
 prompt is pasted into it and sent. **Show** brings the chosen window forward without sending anything.
 
-Each connected app has two settings, under *Settings for this app* in that window:
+Each connected app has its settings behind the gear in that bar:
 
 - **After pasting, press** — Enter, Ctrl Enter, or nothing (the prompt is left in the box for you to send).
 - **Shortcut to its prompt box** — for an app whose prompt box is not ready when its window comes forward:
@@ -73,6 +73,22 @@ and it puts back the text that was on your clipboard. It lists windows, not the 
 it uses PowerShell (part of Windows); on Linux it needs `wmctrl` and `xdotool` and an X11 session, since
 Wayland does not let one app type into another. Windows will not let it type into an app running as
 administrator unless the Companion is too.
+
+## Claude Code tells it when it is done
+
+**Agents → Tell Me When Claude Code Finishes.** From then on, when a Claude Code chat finishes — in a
+terminal, in VS Code, in Antigravity — the character comes out with a card: which project, and the start of
+what it said. **Reply** opens the prompt bar aimed at that project's window, with what it said quoted above
+your prompt; **Show** brings the window forward; **×** puts the card away. When a chat needs your permission,
+the card says so and **Show** comes first: permission is given in Claude Code itself, never from the card.
+Several answers stack; the newest shows, with a count and *clear all*.
+
+Turning it on adds two hooks (`Stop`, `Notification`) to Claude Code's own `settings.json`, beside any you
+have, and turning it off takes exactly those out again. Each runs a small script that drops what Claude Code
+reports into `~/.friedliver/companion/events`, readable by you alone; the Companion reads it, shows the card
+and deletes it. Nothing leaves the computer. Chats already open when you turn it on need a restart to start
+telling. It hears from Claude Code only — an app that has no such hooks (Antigravity's own agent, a web page)
+cannot tell it anything.
 
 ## The shelf
 
@@ -136,7 +152,8 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 - `src/capture.html`, `src/preload-capture.js` — the dimmed screen you drag a region on.
 - `src/ocr.js` — reading the text in a picture.
 - `src/reach.js`, `src/reach-os.js` — prompting other apps: the logic (tested), and the part that talks to Windows or X11.
-- `src/prompt.html`, `src/preload-prompt.js` — the window you type the prompt in.
+- `src/prompt.html`, `src/preload-prompt.js` — the bar you type the prompt in.
+- `src/claude-hooks.js` — hearing from Claude Code: its settings, what a hook says, which window it is (tested).
 - `src/powers.js` — the powers' drawing code; the Mac app ships the same file.
 - `src/vault.js` — the encrypted password store (no Electron; tested).
 - `src/preload-character.js`, `src/preload-passwords.js` — the only bridges between a window and the app; the character window's has no password access.

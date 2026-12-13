@@ -8,6 +8,7 @@ const alive = require('./alive');
 const ocr = require('./ocr');
 const reach = require('./reach');
 const reachOS = require('./reach-os');
+const claudeHooks = require('./claude-hooks');
 const { execFile } = require('child_process');
 
 const BUILTIN_DIR = path.join(__dirname, 'characters');
@@ -454,15 +455,99 @@ function agentsLabel() {
   return waiting ? `Agents (${waiting} waiting)` : 'Agents';
 }
 function agentItems() {
-  if (!agents.length) return [{ label: 'No chats running in FriedLiver', enabled: false }, { label: 'Open FriedLiver', click: openEditor }];
+  if (!agents.length) return [{ label: 'No chats running in FriedLiver', enabled: false }, { label: 'Open FriedLiver', click: openEditor }, { type: 'separator' }, claudeCodeItem()];
   const order = { 'needs-you': 0, error: 1, working: 2, done: 3 };
   const items = [...agents].sort((a, b) => order[a.status] - order[b.status]).slice(0, 15).map((c) => ({
     label: `${alive.statusMark(c.status)}  ·  ${c.agent}: ${alive.label(c.ask || c.title, 44)}`, click: openEditor,
   }));
-  return [...items, { type: 'separator' }, { label: 'Open FriedLiver', click: openEditor }];
+  return [...items, { type: 'separator' }, { label: 'Open FriedLiver', click: openEditor }, { type: 'separator' }, claudeCodeItem()];
 }
 // The editor registers this address for itself; opening it brings its window forward.
 function openEditor() { shell.openExternal('friedliver://open').catch(() => say('I could not find FriedLiver to open')); }
+
+// ---------- Claude Code: it tells the Companion when it has finished, or needs you ----------
+// Wherever Claude Code runs — a terminal, VS Code, Antigravity — it can run a command when it stops. Turned on
+// from the menu, the Companion adds such a command to Claude Code's own settings (and takes it out again when
+// turned off): a small script that drops what Claude Code says into a folder here. Nothing leaves the computer.
+const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+const CLAUDE_SETTINGS = path.join(CLAUDE_DIR, 'settings.json');
+const HOOK_DIR = path.join(os.homedir(), '.friedliver', 'companion');
+const HOOK_EVENTS = path.join(HOOK_DIR, 'events');
+const HOOK_SCRIPT = path.join(HOOK_DIR, `${claudeHooks.MARKER}.${process.platform === 'win32' ? 'ps1' : 'sh'}`);
+function readClaudeSettings() {
+  try { return JSON.parse(fs.readFileSync(CLAUDE_SETTINGS, 'utf8')); } catch (err) { return err.code === 'ENOENT' ? {} : null; } // null: there, but not ours to rewrite
+}
+function claudeCodeOn() { const s = readClaudeSettings(); return !!s && claudeHooks.hasHooks(s); }
+function claudeCodeItem() {
+  return { label: 'Tell Me When Claude Code Finishes', type: 'checkbox', checked: claudeCodeOn(), click: (item) => setClaudeCode(item.checked) };
+}
+function setClaudeCode(on) {
+  const settingsNow = readClaudeSettings();
+  if (!settingsNow) { say('I could not read Claude Code\'s settings, so I left them alone', { sticky: true }); refreshTray(); return; }
+  try {
+    if (on) {
+      fs.mkdirSync(HOOK_EVENTS, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(HOOK_SCRIPT, claudeHooks.hookScript(HOOK_EVENTS, process.platform), { mode: 0o700 });
+    }
+    const next = on ? claudeHooks.addHooks(settingsNow, claudeHooks.hookCommand(HOOK_SCRIPT, process.platform)) : claudeHooks.removeHooks(settingsNow);
+    fs.mkdirSync(CLAUDE_DIR, { recursive: true });
+    const part = `${CLAUDE_SETTINGS}.companion.part`;
+    fs.writeFileSync(part, JSON.stringify(next, null, 2) + '\n');
+    fs.renameSync(part, CLAUDE_SETTINGS); // whole or not at all
+    say(on ? 'I will tell you when Claude Code finishes. Chats already open need a restart to start telling me.' : 'I will stop listening to Claude Code', { sticky: on });
+  } catch (err) {
+    console.error('claude code settings', err);
+    say('I could not change Claude Code\'s settings', { sticky: true });
+  }
+  refreshTray();
+}
+// What Claude Code has said, waiting to be shown: the card on screen and those behind it.
+const cards = new Map();
+let nextCard = 1;
+function readClaudeEvents() {
+  let names;
+  try { names = fs.readdirSync(HOOK_EVENTS).filter((f) => f.endsWith('.json')).sort().slice(0, 50); } catch { return; }
+  for (const name of names) {
+    const file = path.join(HOOK_EVENTS, name);
+    let event = null;
+    try {
+      const stat = fs.statSync(file);
+      // One from long ago (the Companion was not running) is not news any more.
+      if (stat.size <= 400_000 && Date.now() - stat.mtimeMs < 120_000) event = claudeHooks.parseEvent(fs.readFileSync(file, 'utf8'));
+    } catch { /* gone already */ }
+    try { fs.unlinkSync(file); } catch { /* another time */ }
+    if (!event) continue;
+    // A chat that speaks again replaces what it said before: one card to a chat.
+    for (const [id, old] of cards) if (old.session && old.session === event.session) cards.delete(id);
+    const id = nextCard++;
+    cards.set(id, event);
+    if (cards.size > 12) cards.delete(cards.keys().next().value);
+    showCards();
+  }
+}
+function showCards() {
+  const list = [...cards.entries()];
+  const top = list[list.length - 1];
+  characterWin?.webContents.send('card', top ? { id: top[0], kind: top[1].kind, title: `Claude Code · ${top[1].project}`, text: top[1].text, more: list.length - 1 } : null);
+  if (top) characterWin?.webContents.send('summon-quiet');
+}
+function watchClaudeCode() { setInterval(readClaudeEvents, 1000); }
+ipcMain.on('card', async (e, id, action) => {
+  if (!fromCharacter(e)) return;
+  const event = cards.get(id);
+  if (action === 'dismiss-all') cards.clear(); else cards.delete(id);
+  showCards();
+  if (!event || (action !== 'reply' && action !== 'show')) return;
+  // The window that shows this project, among the apps you connected first.
+  const available = await reachOS.available();
+  const open = available.ok ? await reachOS.list() : [];
+  const win = claudeHooks.windowFor(event, open, connections.all.map((c) => c.key));
+  if (!win) { say(available.ok ? `I could not find a window for ${event.project}` : available.why); return; }
+  if (action === 'show') { reachOS.raise(win.id); return; }
+  // Replying is your word to reach into that app: it is connected now if it was not.
+  if (connections.add({ key: win.app, name: reach.prettyName(win.name) })) saveConnections();
+  openPrompt({ mode: 'prompt', key: win.app, preferred: win.id, quote: event.text });
+});
 
 // ---------- prompting other apps: a prompt typed here goes into the window you pick ----------
 // Only on your word: what you typed, into windows you chose, of an app you connected. The prompt is pasted
@@ -470,15 +555,16 @@ function openEditor() { shell.openExternal('friedliver://open').catch(() => say(
 const connections = new reach.Connections(settings.connections);
 function saveConnections() { settings.connections = connections.toJSON(); saveSettings(); refreshTray(); }
 let promptWin = null;
-let promptFor = { mode: 'connect', key: '', preferred: '' };
+let promptFor = { mode: 'connect', key: '', preferred: '', quote: '' };
 function openPrompt(what) {
-  promptFor = { mode: what.mode, key: what.key || '', preferred: what.preferred || '' };
+  promptFor = { mode: what.mode, key: what.key || '', preferred: what.preferred || '', quote: what.quote || '' };
   if (promptWin) { promptWin.reload(); promptWin.show(); promptWin.focus(); return; }
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
   promptWin = new BrowserWindow({
-    width: 480, height: 480, x: Math.round(area.x + area.width / 2 - 240), y: Math.round(area.y + area.height * 0.28),
+    width: PROMPT_WIDTH, height: 200, x: Math.round(area.x + area.width / 2 - PROMPT_WIDTH / 2), y: Math.round(area.y + area.height * 0.24),
+    frame: false, transparent: true, hasShadow: false, // the page draws its own rounded card and shadow
     resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, show: false,
-    title: 'Prompt an App', autoHideMenuBar: true,
+    title: 'Prompt an App',
     webPreferences: { preload: path.join(__dirname, 'preload-prompt.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   promptWin.setMenuBarVisibility(false);
@@ -487,7 +573,14 @@ function openPrompt(what) {
   promptWin.once('ready-to-show', () => { promptWin.show(); promptWin.focus(); });
   promptWin.on('closed', () => { promptWin = null; });
 }
+const PROMPT_WIDTH = 640;
 const fromPrompt = (e) => promptWin && e.sender === promptWin.webContents;
+// The page says how tall its card is; the window is kept just that tall.
+ipcMain.on('reach:size', (e, height) => {
+  if (!fromPrompt(e) || !Number.isFinite(height)) return;
+  const b = promptWin.getBounds();
+  promptWin.setBounds({ x: b.x, y: b.y, width: PROMPT_WIDTH, height: Math.max(120, Math.min(620, Math.ceil(height))) });
+});
 async function promptState() {
   const available = await reachOS.available();
   const open = available.ok ? await reachOS.list() : [];
@@ -495,14 +588,14 @@ async function promptState() {
     return { mode: 'connect', available, apps: reach.openApps(open).map((a) => ({ ...a, connected: !!connections.get(a.key) })) };
   }
   const windows = open.filter((w) => w.app === promptFor.key);
-  return { mode: 'prompt', available, connection: connections.get(promptFor.key), windows, labels: reach.windowLabels(windows), preferred: promptFor.preferred, submits: reach.SUBMITS };
+  return { mode: 'prompt', available, connection: connections.get(promptFor.key), windows, labels: claudeHooks.chipLabels(windows.map((w) => w.title)), preferred: promptFor.preferred, quote: promptFor.quote, submits: reach.SUBMITS, connected: connections.all.map((c) => ({ key: c.key, name: c.name })) };
 }
 ipcMain.handle('reach:state', (e) => (fromPrompt(e) ? promptState() : null));
 ipcMain.handle('reach:connect', async (e, key) => {
   if (!fromPrompt(e)) return null;
   // Only an app that really has a window open now can be connected.
   const app = reach.openApps(await reachOS.list()).find((a) => a.key === key);
-  if (app && connections.add({ key: app.key, name: app.name })) { saveConnections(); say(`Connected to ${app.name}`, { hop: true }); promptFor = { mode: 'prompt', key: app.key, preferred: '' }; }
+  if (app && connections.add({ key: app.key, name: app.name })) { saveConnections(); say(`Connected to ${app.name}`, { hop: true }); promptFor = { mode: 'prompt', key: app.key, preferred: '', quote: '' }; }
   return promptState();
 });
 ipcMain.handle('reach:update', async (e, key, change) => {
@@ -515,6 +608,7 @@ ipcMain.handle('reach:update', async (e, key, change) => {
 ipcMain.handle('reach:raise', (e, id) => (fromPrompt(e) ? reachOS.raise(String(id)) : false));
 ipcMain.handle('reach:disconnect', (e, key) => { if (!fromPrompt(e)) return; connections.remove(String(key)); saveConnections(); promptWin?.close(); });
 ipcMain.on('reach:close', (e) => { if (fromPrompt(e)) promptWin?.close(); });
+ipcMain.handle('reach:switch', (e, what) => { if (!fromPrompt(e) || !what) return null; promptFor = { mode: what.mode === 'connect' ? 'connect' : 'prompt', key: String(what.key || ''), preferred: '', quote: '' }; return promptState(); });
 let sending = false;
 ipcMain.handle('reach:send', async (e, key, ids, text) => {
   if (!fromPrompt(e)) return null;
@@ -679,6 +773,7 @@ if (!single) {
     watchPointer();
     watchPlaying();
     watchAgents();
+    watchClaudeCode();
     watchIdle();
     reachOS.prepare(path.join(USER_DATA, 'reach'));
     shelfChanged();

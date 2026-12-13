@@ -170,4 +170,46 @@ assert.strictEqual(r.cleanPrompt('  fix the login page \n'), 'fix the login page
 assert.strictEqual(r.cleanPrompt('  \n'), null);
 assert.strictEqual(r.cleanPrompt('x'.repeat(50_001)), null);
 
+// ---- hearing from Claude Code: its settings, what a hook says, which window it is ----
+const h = require('../src/claude-hooks.js');
+const cmd = h.hookCommand('/home/me/.friedliver/companion/friedliver-companion-hook.sh', 'linux');
+assert.strictEqual(cmd, "sh '/home/me/.friedliver/companion/friedliver-companion-hook.sh'");
+assert.ok(h.hookCommand('C:\\Users\\me\\.friedliver\\companion\\friedliver-companion-hook.ps1', 'win32').startsWith('powershell -NoProfile'));
+assert.ok(h.hookScript('/home/me/it\'s/events', 'linux').includes("d='/home/me/it'\\''s/events'"), 'a quote in the folder name cannot end the script\'s string');
+const mine = { model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }], PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'audit' }] }] } };
+assert.strictEqual(h.hasHooks(mine), false);
+const withOurs = h.addHooks(mine, cmd);
+assert.strictEqual(h.hasHooks(withOurs), true);
+assert.strictEqual(withOurs.model, 'opus', 'the rest of the settings is left alone');
+assert.deepStrictEqual(withOurs.hooks.Stop[0], mine.hooks.Stop[0], 'your own hooks stay, first');
+assert.deepStrictEqual(withOurs.hooks.PreToolUse, mine.hooks.PreToolUse);
+assert.strictEqual(h.addHooks(withOurs, cmd).hooks.Stop.length, 2, 'added once, however often it is asked');
+assert.deepStrictEqual(h.removeHooks(withOurs), mine, 'taken out again, the settings are as they were');
+assert.deepStrictEqual(h.removeHooks(h.addHooks({}, cmd)), {}, 'and nothing is left behind in empty settings');
+assert.deepStrictEqual(h.addHooks(null, cmd).hooks.Notification.length, 1);
+
+assert.strictEqual(h.summarise('## Done\n\n**Fixed** the `total()` bug.\n\n```js\nconst a = 1;\n```\n- added a test\n- see [the docs](https://x.y)'), 'Done Fixed the total() bug. (code) · added a test · see the docs');
+const long = h.summarise('First sentence here. ' + 'word '.repeat(80), 60);
+assert.ok(long.length <= 61 && long.endsWith('…'), long);
+assert.strictEqual(h.summarise('One. Two is the second sentence and it runs on for a good while longer than that.', 40), 'One. Two is the second sentence and it…', 'cut at a word when no sentence ends late enough');
+assert.strictEqual(h.summarise('The first sentence is long enough to keep. The second one is cut off somewhere here.', 60), 'The first sentence is long enough to keep.');
+
+const stop = JSON.stringify({ hook_event_name: 'Stop', cwd: '/home/me/code/shop/', session_id: 's1', stop_hook_active: false, last_assistant_message: 'Added a **dark mode** toggle.' });
+assert.deepStrictEqual(h.parseEvent(stop), { kind: 'done', project: 'shop', cwd: '/home/me/code/shop/', session: 's1', text: 'Added a dark mode toggle.' });
+assert.deepStrictEqual(h.parseEvent('\uFEFF' + stop).project, 'shop', 'a byte-order mark from Windows is ignored');
+assert.strictEqual(h.parseEvent(JSON.stringify({ hook_event_name: 'Stop', cwd: '/x', stop_hook_active: true })), null, 'kept going by a hook, it has not finished');
+assert.deepStrictEqual(h.parseEvent(JSON.stringify({ hook_event_name: 'Notification', cwd: 'C:\\code\\api', message: 'Claude needs your permission to use Bash' })).kind, 'needs-you');
+assert.strictEqual(h.parseEvent(JSON.stringify({ hook_event_name: 'PreToolUse', cwd: '/x' })), null);
+assert.strictEqual(h.parseEvent('not json'), null);
+assert.strictEqual(h.parseEvent(JSON.stringify({ hook_event_name: 'Stop' })), null);
+
+const open = [{ id: '1', app: 'firefox', title: 'shop docs - Firefox' }, { id: '2', app: 'antigravity', title: 'shop - Antigravity' }, { id: '3', app: 'antigravity', title: 'blog - Antigravity' }];
+assert.strictEqual(h.windowFor({ project: 'shop' }, open, ['antigravity']).id, '2', 'the connected app\'s window before another that happens to say the name');
+assert.strictEqual(h.windowFor({ project: 'shop' }, open).id, '1');
+assert.strictEqual(h.windowFor({ project: 'api' }, open, ['antigravity']), null);
+assert.deepStrictEqual(h.chipLabels(['shop - Claude Code', 'blog - Claude Code', 'api - Claude Code']), ['shop', 'blog', 'api']);
+assert.deepStrictEqual(h.chipLabels(['only one - Antigravity']), ['only one - Antigravity']);
+assert.deepStrictEqual(h.chipLabels(['alpha', 'beta']), ['alpha', 'beta']);
+assert.deepStrictEqual(h.chipLabels(['main.rs — shop', 'lib.rs — shop']), ['main.rs', 'lib.rs']);
+
 console.log('companion-cross logic: all checks pass');

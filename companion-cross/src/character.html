@@ -34,6 +34,38 @@
   @keyframes zzz { 0% { opacity: 0; transform: translate(0, 6px) scale(.8); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(16px, -26px) scale(1.15); } }
   @media (prefers-reduced-motion: reduce) { #pet img, #pet.hop img, #pet.walk img, #pet.dance img, #pet.sleep img { animation: none; } #zzz { animation: none; } }
   #bubble.link { cursor: pointer; }
+  /* What Claude Code said: a card with the choices on it. */
+  #card { width: 310px; padding: 12px 14px 12px; border-radius: 16px; background: #fff; box-shadow: 0 6px 24px rgba(0, 0, 0, .3); cursor: default; opacity: 0; transform: translateY(8px) scale(.97); transform-origin: 50% 100%; transition: opacity .18s, transform .18s; }
+  #card.on { opacity: 1; transform: none; }
+  #card::after { content: ""; position: absolute; left: var(--tail, 50%); bottom: -6px; width: 12px; height: 12px; margin-left: -6px; background: inherit; transform: rotate(45deg); border-radius: 2px; }
+  #card .head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  #card .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #30a46c; }
+  #card.needs .dot { background: #f5a524; animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform: scale(1.35); opacity: .6; } }
+  #card .title { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #card .x { flex: none; width: 22px; height: 22px; border: 0; border-radius: 50%; background: none; color: #6e6e73; font-size: 16px; line-height: 1; cursor: pointer; }
+  #card .x:hover { background: rgba(0, 0, 0, .1); color: #1d1d1f; }
+  #card .text { margin: 7px 0 11px; color: #3a3a3c; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; overflow-wrap: anywhere; }
+  #card .acts { display: flex; align-items: center; gap: 8px; }
+  #card .acts button { padding: 5px 14px; border: 1px solid #d2d2d7; border-radius: 8px; background: #fff; color: inherit; font: inherit; cursor: pointer; }
+  #card .acts button:hover { background: #f0f0f3; }
+  #card .acts button.go { border-color: #0a64d6; background: #0a64d6; color: #fff; font-weight: 600; }
+  #card .acts button.go:hover { background: #0957bb; }
+  /* Waiting on you, the way there comes first: it is answered in its own window. */
+  #card.needs .acts { flex-direction: row-reverse; justify-content: flex-end; }
+  #card.needs .more { order: -1; }
+  #card .more { flex: 1; text-align: right; color: #6e6e73; font-size: 12px; cursor: pointer; }
+  #card .more:hover { text-decoration: underline; }
+  @media (prefers-color-scheme: dark) {
+    #card { background: #2c2c2e; }
+    #card .text { color: #d1d1d6; }
+    #card .x { color: #aeaeb2; }
+    #card .x:hover { background: rgba(255, 255, 255, .14); color: #fff; }
+    #card .acts button { border-color: #48484a; background: #3a3a3c; }
+    #card .acts button:hover { background: #48484a; }
+    #card .acts button.go { border-color: #2f7df6; background: #2f7df6; }
+    #card .more { color: #aeaeb2; }
+  }
 
   .ui { position: absolute; z-index: 4; pointer-events: auto; font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1d1d1f; }
   #bubble { max-width: 260px; padding: 8px 12px; border-radius: 14px; background: #fff; box-shadow: 0 4px 18px rgba(0, 0, 0, .28); cursor: default; overflow-wrap: anywhere; opacity: 0; transform: translateY(6px) scale(.96); transform-origin: 50% 100%; transition: opacity .16s, transform .16s; }
@@ -67,6 +99,11 @@
 <div id="win"><div id="layer"></div><div id="pet" hidden><img alt=""></div>
   <div id="shelf" class="ui" hidden></div>
   <div id="timer" class="ui" hidden></div>
+  <div id="card" class="ui" hidden>
+    <div class="head"><span class="dot"></span><span class="title"></span><button class="x" title="Dismiss" aria-label="Dismiss">×</button></div>
+    <div class="text"></div>
+    <div class="acts"><button class="go" data-do="reply">Reply</button><button data-do="show">Show</button><span class="more" role="button"></span></div>
+  </div>
   <div id="bubble" class="ui" hidden></div>
   <div id="zzz" hidden>z z</div>
 </div>
@@ -111,6 +148,8 @@ function placePet() {
 const bubble = document.getElementById('bubble');
 const timerEl = document.getElementById('timer');
 const shelfEl = document.getElementById('shelf');
+const cardEl = document.getElementById('card');
+let card = null; // what Claude Code said, on show: { id, kind, title, text, more }
 let shelfItems = [];
 let timerEndsAt = 0;
 
@@ -133,6 +172,15 @@ function layout() {
     timerEl.style.bottom = top + 'px';
     top += timerEl.offsetHeight + 6;
   }
+  cardEl.hidden = gone || !card;
+  if (!cardEl.hidden) {
+    const w = cardEl.offsetWidth;
+    const left = Math.max(6, Math.min(screenBox.width - w - 6, mid - w / 2));
+    cardEl.style.left = left + 'px';
+    cardEl.style.bottom = top + 8 + 'px';
+    cardEl.style.setProperty('--tail', Math.max(16, Math.min(w - 16, mid - left)) + 'px');
+    top += cardEl.offsetHeight + 12;
+  }
   if (!bubble.hidden) {
     const w = bubble.offsetWidth;
     const left = Math.max(6, Math.min(screenBox.width - w - 6, mid - w / 2));
@@ -147,7 +195,7 @@ function layout() {
 let hotKey = '', hotAt = 0;
 function reportHot() {
   const rects = [];
-  for (const el of [pet, bubble, timerEl, shelfEl]) {
+  for (const el of [pet, bubble, cardEl, timerEl, shelfEl]) {
     if (el.hidden) continue;
     const r = el.getBoundingClientRect();
     if (r.width && r.height) rects.push({ x: r.left, y: r.top, width: r.width, height: r.height });
@@ -353,6 +401,25 @@ window.companion.onDoMove(() => doMove());
 window.companion.onSummon(async () => { if (!placed) { placed = true; placePet(); } await doMove(); });
 window.companion.onSay((line) => say(line));
 window.companion.onPower(() => usePower());
+window.companion.onCard((next) => {
+  const fresh = next && (!card || card.id !== next.id);
+  card = next;
+  if (card) {
+    stopWalk();
+    cardEl.classList.toggle('needs', card.kind === 'needs-you');
+    cardEl.querySelector('[data-do="show"]').classList.toggle('go', card.kind === 'needs-you');
+    cardEl.querySelector('[data-do="reply"]').classList.toggle('go', card.kind !== 'needs-you');
+    cardEl.querySelector('.title').textContent = card.title;
+    cardEl.querySelector('.text').textContent = card.text;
+    cardEl.querySelector('.more').textContent = card.more > 0 ? `+${card.more} more · clear all` : '';
+  }
+  layout();
+  if (card) requestAnimationFrame(() => cardEl.classList.add('on')); else cardEl.classList.remove('on');
+  if (fresh) hop();
+});
+cardEl.querySelector('.x').addEventListener('click', () => { if (card) window.companion.card(card.id, 'dismiss'); });
+cardEl.querySelector('.more').addEventListener('click', () => { if (card) window.companion.card(card.id, 'dismiss-all'); });
+for (const button of cardEl.querySelectorAll('[data-do]')) button.addEventListener('click', () => { if (card) window.companion.card(card.id, button.dataset.do); });
 window.companion.onMood((m) => setMood(m));
 // An agent waits: it comes out, without making a show of it.
 window.companion.onSummonQuiet(() => { if (!placed && !moving) { placed = true; placePet(); } });
@@ -445,7 +512,7 @@ function showMood() {
   zzz.hidden = !(still && mood.asleep);
   if (!zzz.hidden) { zzz.style.left = petX + SIZE * 0.72 + 'px'; zzz.style.bottom = SIZE + 2 + 'px'; }
 }
-function idleEnough() { return placed && !moving && !flying && !powering && !press && !busy && !overCount && !mood.asleep && !mood.dancing && mood.wander && !reduced.matches && bubble.hidden; }
+function idleEnough() { return placed && !moving && !flying && !powering && !press && !busy && !overCount && !mood.asleep && !mood.dancing && mood.wander && !reduced.matches && bubble.hidden && !card; }
 // After a while of nothing, a stroll. Called whenever something ends.
 function rest() {
   clearTimeout(restTimer);
@@ -480,7 +547,7 @@ function stroll() {
     walkRaf = requestAnimationFrame(step);
   })(last);
 }
-function idleEnoughToKeepWalking() { return placed && !moving && !press && !overCount && !mood.asleep && !mood.dancing && mood.wander && bubble.hidden; } // spoken to, it stops to say it
+function idleEnoughToKeepWalking() { return placed && !moving && !press && !overCount && !mood.asleep && !mood.dancing && mood.wander && bubble.hidden && !card; } // spoken to, it stops to say it
 
 // ---- its power: drawn around it where it stands ----
 async function usePower() {
