@@ -101,7 +101,8 @@ private final class CardView: NSVisualEffectView, NSTextFieldDelegate {
         body.font = .systemFont(ofSize: 13)
         body.textColor = .labelColor
         body.maximumNumberOfLines = open ? 14 : 3
-        body.lineBreakMode = .byTruncatingTail
+        body.lineBreakMode = .byWordWrapping // truncating here would hold it to a single line
+        body.cell?.truncatesLastVisibleLine = true
         body.isSelectable = false
         body.toolTip = card.event.full.count > card.event.text.count ? "Click to read more" : nil
         let bodyH = min(ceil(body.sizeThatFits(NSSize(width: textW, height: 600)).height), CGFloat(open ? 14 : 3) * 17)
@@ -291,9 +292,15 @@ final class CardsController {
         if cards.count > 1 {
             let hidden = cards.count - showing.count
             let clear = NSButton(title: hidden > 0 ? "\(hidden) more · Clear All" : "Clear All", target: self, action: #selector(clearAll))
-            clear.bezelStyle = .rounded
-            clear.controlSize = .small
+            // A pill of its own colour: a plain button all but disappears over a dark desktop.
+            clear.isBordered = false
+            clear.font = .systemFont(ofSize: 11, weight: .medium)
+            clear.contentTintColor = .secondaryLabelColor
+            clear.wantsLayer = true
+            clear.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.92).cgColor
             clear.sizeToFit()
+            clear.setFrameSize(NSSize(width: clear.frame.width + 22, height: 22))
+            clear.layer?.cornerRadius = 11
             views.insert(clear, at: 0) // at the top, out of the way
         }
 
