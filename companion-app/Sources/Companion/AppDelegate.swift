@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import CompanionCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -21,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastNod = Date.distantPast
     private var statusItem: NSStatusItem?
     private var character: CharacterWindowController?
+    private var hotKey: GlobalHotKey?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         clipboard.start()
@@ -42,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         controller.show()
         character = controller
+        // ⇧⌘Space, from anywhere, summons the character: out it comes, and it does its move.
+        hotKey = GlobalHotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(cmdKey | shiftKey)) { [weak self] in self?.character?.summon() }
         comeAlive()
 
         // The menu bar has the same things as a menu: the way back to a character tucked away or behind a window.
@@ -143,7 +147,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func characterActions() -> [NSMenuItem] {
         var items: [NSMenuItem] = []
         if character?.hasMove == true {
-            items.append(action("Do Its Move", symbol: "sparkles") { [weak self] in self?.character?.showMove() })
+            let move = action("Do Its Move", symbol: "sparkles") { [weak self] in self?.character?.showMove() }
+            if hotKey != nil { move.keyEquivalent = " "; move.keyEquivalentModifierMask = [.command, .shift] } // shows ⇧⌘Space; the Carbon key does the work
+            items.append(move)
         }
         if character?.isPlaced == true {
             items.append(action("Use Its Power", symbol: "wand.and.stars") { [weak self] in self?.character?.usePower() })
