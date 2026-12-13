@@ -62,7 +62,7 @@ jobs:
           swift scripts/point.swift 793 630 || true
           sleep 2
           screencapture -x shots/macos-bar.png || true
-          swift scripts/point.swift 994 "${BAR_Y:-560}" click || true
+          swift scripts/point.swift 991 508 click || true
           sleep 2
           screencapture -x shots/macos-more.png || true
           if ls "$events"/*.json >/dev/null 2>&1; then echo "::error::the Companion did not take the events in"; kill "$pid"; exit 1; fi
