@@ -89,6 +89,7 @@ final class CharacterWindowController {
     private let panel = CharacterPanel(size: CharacterWindowController.size)
     private let web: WKWebView
     private let pointer = PointerView()
+    private let progress = NSProgressIndicator()
     private let bubble = BubbleController()
     private let shelfPanel = ShelfController()
     private let store: CharacterStore
@@ -133,6 +134,14 @@ final class CharacterWindowController {
         pointer.autoresizingMask = [.width, .height]
         content.addSubview(web)
         content.addSubview(pointer, positioned: .above, relativeTo: web)
+        // A thin line across the top while an update downloads; hidden otherwise.
+        progress.frame = NSRect(x: 24, y: CharacterWindowController.size.height - 8, width: CharacterWindowController.size.width - 48, height: 4)
+        progress.style = .bar
+        progress.isIndeterminate = true
+        progress.controlSize = .small
+        progress.isHidden = true
+        progress.autoresizingMask = [.width, .minYMargin]
+        content.addSubview(progress, positioned: .above, relativeTo: pointer)
         panel.contentView = content
 
         if defaults.bool(forKey: "placed") {
@@ -295,6 +304,13 @@ final class CharacterWindowController {
 
     /// Where the character shows, for something to be placed over it (the prompt box).
     var whereItShows: (frame: NSRect, screen: NSRect) { seen }
+
+    /// A thin line across the character while an update downloads. Out it comes, so the line is on screen.
+    func showUpdating(_ on: Bool) {
+        if on, !isPlaced, !performing { bringOut() }
+        progress.isHidden = !on
+        if on { progress.startAnimation(nil) } else { progress.stopAnimation(nil) }
+    }
 
     // MARK: - Its power
 

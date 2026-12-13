@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clipboard.start()
         apps.start()
         shortcuts.refresh()
+        updater.onWorking = { [weak self] downloading in self?.character?.showUpdating(downloading) }
         updater.start()
 
         stage.load(store.moves())
@@ -69,51 +70,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.character?.say(self.claude.set(on: !self.claude.isOn), sticky: true)
         }
         notify.state = claude.isOn ? .on : .off
-        setHelp(notify, "When Claude Code finishes or needs you, its answer arrives as a notification you can reply on")
+        setHelp(notify, "Replies arrive as notifications")
         menu.addItem(notify)
-        menu.addItem(submenu("Prompt an App", symbol: "paperplane", help: "Type a prompt here and send it into any app window you pick — connect an app first", items: appsItems()))
-        menu.addItem(submenu(agentsLabel, symbol: "person.2", help: "Your FriedLiver editor chats, with the ones that need you first", items: agentItems()))
+        menu.addItem(submenu("Prompt an App", symbol: "paperplane", help: "Send a prompt into an app", items: appsItems()))
+        menu.addItem(submenu(agentsLabel, symbol: "person.2", help: "Your editor chats", items: agentItems()))
         menu.addItem(.separator())
-        menu.addItem(submenu("Clipboard", symbol: "doc.on.clipboard", help: "Recent things you copied — text and pictures; click one to copy it again", items: clipboardItems()))
-        menu.addItem(submenu(shelf.items.isEmpty ? "Shelf" : "Shelf (\(shelf.items.count))", symbol: "tray", help: "Drop files or text on the character to hold them here, then drag them out later", items: shelfItems()))
-        menu.addItem(submenu("Capture", symbol: "camera.viewfinder", help: "Grab a region of the screen, or pull the text out of it", items: captureItems()))
-        menu.addItem(submenu("Shortcuts", symbol: "bolt.fill", help: "Run one of your macOS Shortcuts", items: shortcutItems()))
-        menu.addItem(submenu("Recent Apps", symbol: "clock.arrow.circlepath", help: "Jump back to an app you recently switched to", items: recentAppItems()))
+        menu.addItem(submenu("Clipboard", symbol: "doc.on.clipboard", help: "Recent copies", items: clipboardItems()))
+        menu.addItem(submenu(shelf.items.isEmpty ? "Shelf" : "Shelf (\(shelf.items.count))", symbol: "tray", help: "Hold files or text", items: shelfItems()))
+        menu.addItem(submenu("Capture", symbol: "camera.viewfinder", help: "Screenshot or grab text", items: captureItems()))
+        menu.addItem(submenu("Shortcuts", symbol: "bolt.fill", help: "Run a macOS Shortcut", items: shortcutItems()))
+        menu.addItem(submenu("Recent Apps", symbol: "clock.arrow.circlepath", help: "Reopen a recent app", items: recentAppItems()))
         menu.addItem(.separator())
-        menu.addItem(submenu(timerLabel, symbol: "timer", help: "Set a countdown; the character tells you when it's up", items: timerItems()))
-        menu.addItem(submenu("Now Playing", symbol: "music.note", help: "What's playing in Spotify or Music, with playback controls", items: playingItems()))
+        menu.addItem(submenu(timerLabel, symbol: "timer", help: "Countdown with an alert", items: timerItems()))
+        menu.addItem(submenu("Now Playing", symbol: "music.note", help: "Music controls", items: playingItems()))
         menu.addItem(.separator())
-        menu.addItem(submenu("Character", symbol: "person.crop.circle", help: "Pick a character, choose your own folder, and set how it behaves", items: characterActions() + characterItems()))
+        menu.addItem(submenu("Character", symbol: "person.crop.circle", help: "Pick and set up the character", items: characterActions() + characterItems()))
         menu.addItem(.separator())
         updateItems().forEach(menu.addItem)
-        menu.addItem(action("Quit Companion", symbol: "power", help: "Quit Companion") { NSApp.terminate(nil) })
+        menu.addItem(action("Quit Companion", symbol: "power") { NSApp.terminate(nil) })
     }
 
     /// What the character itself does and how it behaves: the top of its own list, above the characters to choose from.
     private func characterActions() -> [NSMenuItem] {
         var items: [NSMenuItem] = []
         if character?.hasMove == true {
-            let move = action("Do Its Move", symbol: "sparkles", help: "Play the character's signature move") { [weak self] in self?.character?.showMove() }
+            let move = action("Do Its Move", symbol: "sparkles", help: "Play its move") { [weak self] in self?.character?.showMove() }
             if hotKey != nil { move.keyEquivalent = " "; move.keyEquivalentModifierMask = [.command, .shift] } // shows ⇧⌘Space; the Carbon key does the work
             items.append(move)
         }
         if character?.isPlaced == true {
-            items.append(action("Use Its Power", symbol: "wand.and.stars", help: "Set off the character's power effect where it stands") { [weak self] in self?.character?.usePower() })
-            items.append(action("Tuck Away at the Bottom", symbol: "arrow.down.to.line", help: "Send it back to peek from the bottom edge") { [weak self] in self?.character?.tuckAway() })
+            items.append(action("Use Its Power", symbol: "wand.and.stars", help: "Trigger its power") { [weak self] in self?.character?.usePower() })
+            items.append(action("Tuck Away at the Bottom", symbol: "arrow.down.to.line", help: "Back to the edge") { [weak self] in self?.character?.tuckAway() })
         } else {
-            items.append(action("Bring Out", symbol: "arrow.up.to.line", help: "Bring the character out from the edge") { [weak self] in self?.character?.bringOut() })
+            items.append(action("Bring Out", symbol: "arrow.up.to.line", help: "Bring it out") { [weak self] in self?.character?.bringOut() })
         }
         return items + [.separator()] + behaviourItems() + [.separator()]
     }
 
     /// How it behaves, as two ticks.
     private func behaviourItems() -> [NSMenuItem] {
-        let chatter = action("Reactions", help: "Let it nod at copies, greet you, and name songs") { [weak self] in
+        let chatter = action("Reactions", help: "Nods and greetings") { [weak self] in
             guard let self else { return }
             UserDefaults.standard.set(self.reactions, forKey: "quiet") // flips it
         }
         chatter.state = reactions ? .on : .off
-        let wander = action("Wander About", help: "Let it stroll along the floor when you leave it alone") { [weak self] in
+        let wander = action("Wander About", help: "Strolls when idle") { [weak self] in
             guard let self else { return }
             UserDefaults.standard.set(self.wanders, forKey: "stay") // flips it
             self.character?.wanders = self.wanders
