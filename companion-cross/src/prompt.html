@@ -46,6 +46,7 @@
     <summary>Settings for this app</summary>
     <div class="row"><label for="submit">After pasting, press</label><select id="submit"></select></div>
     <div class="row"><label for="focus">Shortcut to its prompt box</label><input id="focus" placeholder="none — e.g. ctrl+l" spellcheck="false"></div>
+    <div class="row"><label for="paste">Paste with</label><input id="paste" placeholder="ctrl+v — a terminal: ctrl+shift+v" spellcheck="false"></div>
     <div class="row"><span class="grow dim">The shortcut is pressed before pasting, for an app whose prompt box is not ready when its window comes forward.</span><button id="disconnect">Disconnect</button></div>
   </details>
 </main>
@@ -90,6 +91,7 @@ function drawPrompt() {
   submit.replaceChildren(...Object.entries(state.submits).map(([value, label]) => new Option(label, value)));
   submit.value = c.submit;
   $('focus').value = c.focusKeys;
+  $('paste').value = c.pasteKeys;
   $('text').focus();
 }
 
@@ -116,11 +118,13 @@ $('text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shift
 addEventListener('keydown', (e) => { if (e.key === 'Escape') window.reach.close(); });
 $('raise').addEventListener('click', () => { const id = $('windows').value; if (id && id !== 'all') window.reach.raise(id); });
 $('submit').addEventListener('change', async () => { state = await window.reach.update(state.connection.key, { submit: $('submit').value }); drawPrompt(); });
-$('focus').addEventListener('change', async () => {
-  const next = await window.reach.update(state.connection.key, { focusKeys: $('focus').value });
-  if (next.refused) { note(`I could not read “${$('focus').value}” as a shortcut.`, true); return; }
-  state = next; note('Shortcut saved.');
-});
+for (const [id, field] of [['focus', 'focusKeys'], ['paste', 'pasteKeys']]) {
+  $(id).addEventListener('change', async () => {
+    const next = await window.reach.update(state.connection.key, { [field]: $(id).value });
+    if (next.refused) { note(`I could not read “${$(id).value}” as a shortcut.`, true); return; }
+    state = next; note('Shortcut saved.');
+  });
+}
 $('disconnect').addEventListener('click', () => window.reach.disconnect(state.connection.key));
 
 window.reach.state().then((s) => { state = s; draw(); });

@@ -65,6 +65,8 @@ Each connected app has two settings, under *Settings for this app* in that windo
 - **After pasting, press** — Enter, Ctrl Enter, or nothing (the prompt is left in the box for you to send).
 - **Shortcut to its prompt box** — for an app whose prompt box is not ready when its window comes forward:
   the shortcut that puts the cursor there (`ctrl+l`), pressed before the paste.
+- **Paste with** — for an app that does not paste with Ctrl+V. A terminal running an agent is the usual
+  one: `ctrl+shift+v` in most Linux terminals, `shift+insert` in xterm.
 
 It only ever acts on your word — the prompt you typed, into windows you picked, of an app you connected —
 and it puts back the text that was on your clipboard. It lists windows, not the tabs inside one. On Windows

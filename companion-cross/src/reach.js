@@ -17,6 +17,8 @@ class Connections {
       key: c.key,
       name: typeof c.name === 'string' && c.name ? c.name.slice(0, 60) : c.key,
       focusKeys: typeof c.focusKeys === 'string' && parseCombo(c.focusKeys) ? c.focusKeys : '',
+      // The app's own paste shortcut when it is not Ctrl+V: a terminal's Ctrl+Shift+V or Shift+Insert. Empty for Ctrl+V.
+      pasteKeys: typeof c.pasteKeys === 'string' && parseCombo(c.pasteKeys) ? c.pasteKeys : '',
       submit: Object.prototype.hasOwnProperty.call(SUBMITS, c.submit) ? c.submit : 'enter',
     });
     return true;
@@ -28,18 +30,19 @@ class Connections {
     const c = this.get(key);
     if (!c) return false;
     if (change.submit !== undefined) { if (!Object.prototype.hasOwnProperty.call(SUBMITS, change.submit)) return false; c.submit = change.submit; }
-    if (change.focusKeys !== undefined) {
-      const keys = String(change.focusKeys).trim();
+    for (const field of ['focusKeys', 'pasteKeys']) {
+      if (change[field] === undefined) continue;
+      const keys = String(change[field]).trim();
       if (keys && !parseCombo(keys)) return false;
-      c.focusKeys = keys;
+      c[field] = keys;
     }
     return true;
   }
   toJSON() { return this.all; }
 }
 
-const NAMED = new Set(['enter', 'tab', 'space', 'esc', 'backspace', 'delete', 'home', 'end', 'up', 'down', 'left', 'right', ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`)]);
-const ALIASES = { return: 'enter', escape: 'esc', cmd: 'ctrl', command: 'ctrl', control: 'ctrl', option: 'alt', opt: 'alt', del: 'delete' };
+const NAMED = new Set(['enter', 'tab', 'space', 'esc', 'backspace', 'delete', 'insert', 'home', 'end', 'up', 'down', 'left', 'right', ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`)]);
+const ALIASES = { return: 'enter', escape: 'esc', ins: 'insert', cmd: 'ctrl', command: 'ctrl', control: 'ctrl', option: 'alt', opt: 'alt', del: 'delete' };
 
 /** A shortcut as you would write it ("ctrl+shift+l", "Ctrl + Enter") → { key, ctrl, shift, alt }; null when it names no key. */
 function parseCombo(text) {
@@ -55,7 +58,7 @@ function parseCombo(text) {
 
 /** The shortcut for Windows' SendKeys: ^ is Ctrl, + is Shift, % is Alt; named keys go in braces. */
 function toSendKeys(combo) {
-  const named = { enter: '{ENTER}', tab: '{TAB}', space: ' ', esc: '{ESC}', backspace: '{BACKSPACE}', delete: '{DELETE}', home: '{HOME}', end: '{END}', up: '{UP}', down: '{DOWN}', left: '{LEFT}', right: '{RIGHT}' };
+  const named = { enter: '{ENTER}', tab: '{TAB}', space: ' ', esc: '{ESC}', backspace: '{BACKSPACE}', delete: '{DELETE}', insert: '{INSERT}', home: '{HOME}', end: '{END}', up: '{UP}', down: '{DOWN}', left: '{LEFT}', right: '{RIGHT}' };
   let key = named[combo.key] || (/^f\d+$/.test(combo.key) ? `{${combo.key.toUpperCase()}}` : combo.key);
   if (/^[+^%~(){}[\]]$/.test(key)) key = `{${key}}`; // characters SendKeys reads as commands
   return `${combo.ctrl ? '^' : ''}${combo.shift ? '+' : ''}${combo.alt ? '%' : ''}${key}`;
@@ -63,13 +66,16 @@ function toSendKeys(combo) {
 
 /** The shortcut for xdotool on Linux: "ctrl+shift+l", with its own names for the keys. */
 function toXdotool(combo) {
-  const named = { enter: 'Return', tab: 'Tab', space: 'space', esc: 'Escape', backspace: 'BackSpace', delete: 'Delete', home: 'Home', end: 'End', up: 'Up', down: 'Down', left: 'Left', right: 'Right',
+  const named = { enter: 'Return', tab: 'Tab', space: 'space', esc: 'Escape', backspace: 'BackSpace', delete: 'Delete', insert: 'Insert', home: 'Home', end: 'End', up: 'Up', down: 'Down', left: 'Left', right: 'Right',
     '`': 'grave', '-': 'minus', '=': 'equal', '[': 'bracketleft', ']': 'bracketright', ';': 'semicolon', "'": 'apostrophe', ',': 'comma', '.': 'period', '/': 'slash', '\\': 'backslash' };
   const key = named[combo.key] || (/^f\d+$/.test(combo.key) ? combo.key.toUpperCase() : combo.key);
   return [combo.ctrl && 'ctrl', combo.shift && 'shift', combo.alt && 'alt', key].filter(Boolean).join('+');
 }
 
 /** The key pressed to send, as a combo; null for "nothing". */
+/** The paste shortcut of a connection: its own, or Ctrl+V. */
+function pasteCombo(connection) { return parseCombo(connection && connection.pasteKeys) || { key: 'v', ctrl: true, shift: false, alt: false }; }
+
 function submitCombo(submit) { return submit === 'none' ? null : parseCombo(submit === 'ctrl+enter' ? 'ctrl+enter' : 'enter'); }
 
 /**
@@ -123,4 +129,4 @@ function cleanPrompt(text) {
   return !t || Buffer.byteLength(t, 'utf8') > 50_000 ? null : t;
 }
 
-module.exports = { Connections, SUBMITS, MAX_CONNECTIONS, parseCombo, toSendKeys, toXdotool, submitCombo, parseWindows, openApps, prettyName, windowLabels, cleanPrompt };
+module.exports = { Connections, SUBMITS, MAX_CONNECTIONS, parseCombo, toSendKeys, toXdotool, submitCombo, pasteCombo, parseWindows, openApps, prettyName, windowLabels, cleanPrompt };

@@ -13,7 +13,7 @@ const run = (file, args, timeout = 8000) => new Promise((resolve) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- Windows ----------
-const PS_SCRIPT = String.raw`param([string]$Action = "list", [string]$Hwnd = "0", [string]$Focus = "", [string]$Submit = "", [string]$Paste = "1")
+const PS_SCRIPT = String.raw`param([string]$Action = "list", [string]$Hwnd = "0", [string]$Focus = "", [string]$Submit = "", [string]$PasteKeys = "^v")
 $ErrorActionPreference = "Stop"
 Add-Type @"
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
@@ -79,7 +79,7 @@ if ($Action -eq "raise") { "ok"; exit 0 }
 Add-Type -AssemblyName System.Windows.Forms
 Start-Sleep -Milliseconds 300
 if ($Focus) { [System.Windows.Forms.SendKeys]::SendWait($Focus); Start-Sleep -Milliseconds 250 }
-if ($Paste -eq "1") { [System.Windows.Forms.SendKeys]::SendWait("^v"); Start-Sleep -Milliseconds 300 }
+[System.Windows.Forms.SendKeys]::SendWait($PasteKeys); Start-Sleep -Milliseconds 300
 if ($Submit) { [System.Windows.Forms.SendKeys]::SendWait($Submit); Start-Sleep -Milliseconds 150 }
 "ok"
 `;
@@ -139,14 +139,17 @@ async function raise(id) {
 }
 
 /**
- * Brings a window forward and presses, in order: the app's shortcut to its prompt box (if it has one), paste,
+ * Brings a window forward and presses, in order: the app's shortcut to its prompt box (if it has one), paste
+ * (Ctrl+V, or the app's own paste shortcut),
  * and the key that sends (if any). The prompt must already be on the clipboard. Returns whether the window
  * came forward and the keys were pressed.
  */
-async function pasteInto(id, { focus, submit } = {}) {
+async function pasteInto(id, { focus, submit, paste } = {}) {
+  const pasteKeys = paste || { key: 'v', ctrl: true, shift: false, alt: false };
   if (!validId(id)) return false;
   if (process.platform === 'win32') {
     const args = ['-Action', 'send', '-Hwnd', String(Number(id))];
+    args.push('-PasteKeys', reach.toSendKeys(pasteKeys));
     if (focus) args.push('-Focus', reach.toSendKeys(focus));
     if (submit) args.push('-Submit', reach.toSendKeys(submit));
     return (await ps(args, 15000)).out.trim() === 'ok';
@@ -155,7 +158,7 @@ async function pasteInto(id, { focus, submit } = {}) {
   await sleep(300);
   const key = (combo) => run('xdotool', ['key', '--clearmodifiers', reach.toXdotool(combo)], 4000);
   if (focus) { await key(focus); await sleep(250); }
-  await key({ key: 'v', ctrl: true, shift: false, alt: false });
+  await key(pasteKeys);
   await sleep(300);
   if (submit) { await key(submit); await sleep(150); }
   return true;

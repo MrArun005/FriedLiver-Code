@@ -123,11 +123,16 @@ assert.strictEqual(a.statusMark('needs-you'), '● Needs you');
 const r = require('../src/reach.js');
 const cons = new r.Connections([{ key: 'antigravity.exe', name: 'Antigravity' }, { key: 'antigravity.exe', name: 'Again' }, { key: '' }, null, { key: 'notes', focusKeys: 'ctrl+l', submit: 'none' }, { key: 'bad', focusKeys: 'ctrl+nonsense', submit: 'launch' }]);
 assert.deepStrictEqual(cons.all.map((c) => c.key), ['antigravity.exe', 'notes', 'bad'], 'an app is connected once; nonsense is not a connection');
-assert.deepStrictEqual(cons.get('bad'), { key: 'bad', name: 'bad', focusKeys: '', submit: 'enter' }, 'settings it cannot read fall back');
+assert.deepStrictEqual(cons.get('bad'), { key: 'bad', name: 'bad', focusKeys: '', pasteKeys: '', submit: 'enter' }, 'settings it cannot read fall back');
 assert.strictEqual(cons.update('antigravity.exe', { submit: 'ctrl+enter', focusKeys: ' Ctrl + L ' }), true);
 assert.strictEqual(cons.update('antigravity.exe', { focusKeys: 'ctrl+' }), false, 'a shortcut it cannot read is refused');
 assert.strictEqual(cons.update('antigravity.exe', { submit: 'whatever' }), false);
-assert.deepStrictEqual(new r.Connections(JSON.parse(JSON.stringify(cons))).get('antigravity.exe'), { key: 'antigravity.exe', name: 'Antigravity', focusKeys: 'Ctrl + L', submit: 'ctrl+enter' }, 'they come back after a restart');
+assert.deepStrictEqual(new r.Connections(JSON.parse(JSON.stringify(cons))).get('antigravity.exe'), { key: 'antigravity.exe', name: 'Antigravity', focusKeys: 'Ctrl + L', pasteKeys: '', submit: 'ctrl+enter' }, 'they come back after a restart');
+assert.deepStrictEqual(r.pasteCombo(cons.get('antigravity.exe')), { key: 'v', ctrl: true, shift: false, alt: false }, 'Ctrl+V unless the app has its own');
+assert.strictEqual(cons.update('antigravity.exe', { pasteKeys: 'shift+insert' }), true);
+assert.strictEqual(r.toXdotool(r.pasteCombo(cons.get('antigravity.exe'))), 'shift+Insert', 'a terminal pastes its own way');
+assert.strictEqual(r.toSendKeys(r.pasteCombo(cons.get('antigravity.exe'))), '+{INSERT}');
+assert.strictEqual(cons.update('antigravity.exe', { pasteKeys: 'paste please' }), false);
 cons.remove('notes');
 assert.strictEqual(cons.get('notes'), null);
 

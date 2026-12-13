@@ -507,7 +507,7 @@ ipcMain.handle('reach:connect', async (e, key) => {
 });
 ipcMain.handle('reach:update', async (e, key, change) => {
   if (!fromPrompt(e) || !change || typeof change !== 'object') return null;
-  const ok = connections.update(key, { ...(typeof change.submit === 'string' ? { submit: change.submit } : {}), ...(typeof change.focusKeys === 'string' ? { focusKeys: change.focusKeys } : {}) });
+  const ok = connections.update(key, { ...(typeof change.submit === 'string' ? { submit: change.submit } : {}), ...(typeof change.focusKeys === 'string' ? { focusKeys: change.focusKeys } : {}), ...(typeof change.pasteKeys === 'string' ? { pasteKeys: change.pasteKeys } : {}) });
   if (!ok) return { refused: true };
   saveConnections();
   return promptState();
@@ -535,7 +535,7 @@ ipcMain.handle('reach:send', async (e, key, ids, text) => {
   let reached = 0;
   try {
     for (const target of targets) {
-      if (await reachOS.pasteInto(target.id, { focus: reach.parseCombo(connection.focusKeys), submit: reach.submitCombo(connection.submit) })) reached++;
+      if (await reachOS.pasteInto(target.id, { focus: reach.parseCombo(connection.focusKeys), paste: reach.pasteCombo(connection), submit: reach.submitCombo(connection.submit) })) reached++;
     }
   } finally {
     await new Promise((r) => setTimeout(r, 500)); // the last paste has been taken
