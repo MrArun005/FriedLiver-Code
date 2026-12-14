@@ -2981,7 +2981,7 @@ button.step-main:active {
 .diff {
   max-height: 320px;
   overflow: auto;
-  padding: var(--sp-1) 0;
+  padding: var(--sp-2) 0;
   border-radius: var(--r-4);
   background: var(--code-bg);
   font-family: var(--mono);
@@ -2993,15 +2993,20 @@ button.step-main:active {
 }
 .dl {
   display: flex;
-  gap: 6px;
-  padding: 0 var(--sp-2);
+  gap: var(--sp-2);
+  padding: 0 var(--sp-3);
+  /* Bold v3: a changed line carries its colour down its leading edge as well as in its tint. */
+  border-left: var(--sp-1) solid transparent;
+  line-height: var(--lh-code);
   white-space: pre;
 }
 .dl[data-op='add'] {
-  background: color-mix(in srgb, var(--added) 12%, transparent);
+  border-left-color: var(--added);
+  background: color-mix(in srgb, var(--added) 16%, transparent);
 }
 .dl[data-op='del'] {
-  background: color-mix(in srgb, var(--removed) 12%, transparent);
+  border-left-color: var(--removed);
+  background: color-mix(in srgb, var(--removed) 16%, transparent);
 }
 .dl-op {
   flex: none;
@@ -3549,14 +3554,14 @@ body[data-platform='windows'] .apv-ft > .apv-act {
 .apv-commits {
   overflow: hidden;
   border: var(--line) solid var(--hairline);
-  border-radius: var(--r-ctl);
+  border-radius: var(--r-12);
   background: var(--code-bg);
 }
 .apv-dh {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  min-height: var(--h-lg);
+  min-height: var(--h-xl);
   padding: 0 var(--sp-1) 0 var(--sp-3);
   border-bottom: var(--line) solid var(--hairline);
   background: var(--input-bg);
@@ -4156,9 +4161,9 @@ code.command-line {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: var(--sp-1) var(--sp-2);
-  border-bottom: 1px solid var(--border);
-  background: var(--zone-shell);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--page);
   container: switcher / inline-size;
 }
 /* Narrow (§2.18): the trailing cluster folds so the open tab keeps its title; the count and the

@@ -3495,13 +3495,14 @@ button.cc-pill::after {
      transcript, so the one place you type is never mistaken for a message or a card. */
   background: var(--zone-prompt-bg);
   border: 1px solid var(--zone-prompt-edge);
-  border-radius: var(--r-14);
+  border-radius: var(--r-block);
   box-shadow: var(--rim), var(--zone-prompt-lift);
 }
 /* v2 (§2.27, owner-authorised restyle): the send is the one accent in every mode (the mode button says the
    mode); focus is the neutral ring at 60% with its halo. */
+/* Bold v3 (owner, 2026-12-14): rounder, and focus is the brand's orange, as on the Welcome page's Ask box. */
 .composer {
-  --mode: var(--focus);
+  --mode: var(--brand-loud);
   --mode-send: var(--send-bg);
   --mode-send-fg: var(--send-fg);
 }
@@ -4593,4 +4594,14 @@ button.fl-block__item:hover {
 }
 .apv[data-focus] .fl-btn--primary .fl-kbd {
   color: var(--block-needs-fg);
+}
+
+/* ---- Bold v3: the strip of chats is a row of pills; the open one is raised ---- */
+.switcher .fl-tab {
+  border-radius: var(--r-pill);
+}
+.switcher .fl-tab[aria-selected='true'] {
+  background: var(--tab-on);
+  box-shadow: var(--card-lift);
+  font-weight: var(--w-strong);
 }

@@ -19,7 +19,10 @@ const END = '/* ---- Banners above the composer';
 // marks only sending. DOM and controls unchanged.
 // 2026-11-03: owner-authorised v3 "Mono" restyle (the prompt must look unlike every other place): the prompt-zone
 // tone, edge, lift and focus glow, a two-line resting height, a round send; focus snaps (no animated shadow). DOM and controls unchanged.
-const APPROVED = '871042f844b320843be41ac8d96ea25498c18161d6e19c4f031118c64f72c2b6';
+// 2026-12-14: owner-authorised Bold v3 restyle ("Yes go redesign most", after being asked whether the message box
+// should be redesigned too): a rounder box (--r-block) and the brand's orange for focus; the send's orange comes
+// from the tokens. DOM and controls unchanged.
+const APPROVED = 'fa30b471e370402ef9a0c8a9898c1f7da1603f2ebd30814027e4940a52bcced0';
 
 describe('approved composer', () => {
   it('keeps its styles', () => {
