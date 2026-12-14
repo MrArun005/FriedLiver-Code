@@ -364,7 +364,7 @@ button.count-item .icon {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--zone-prompt-edge);
-  border-radius: var(--r-14);
+  border-radius: var(--r-block);
   background: var(--zone-prompt-bg);
   box-shadow: var(--rim), var(--zone-prompt-lift);
 }
@@ -485,6 +485,34 @@ button.count-item .icon {
   --status-working: var(--block-work-fg);
   background: var(--block-work);
 }
+.column[data-column='error'] > .col-head {
+  --fg: var(--block-problem-fg);
+  --sel-fg: var(--block-problem-fg);
+  --fg-2: var(--block-problem-dim);
+  --status-failed: var(--block-problem-fg);
+  --error: var(--block-problem-fg);
+  background: var(--block-problem);
+}
+.column[data-column='done'] > .col-head {
+  --fg: var(--block-done-fg);
+  --sel-fg: var(--block-done-fg);
+  --fg-2: var(--block-done-dim);
+  --status-done: var(--block-done-fg);
+  background: var(--block-done);
+}
+/* And each card wears its column's colour along its top edge. */
+.column[data-column='needs-you'] .task-card {
+  border-top: var(--sp-1) solid var(--block-needs);
+}
+.column[data-column='working'] .task-card {
+  border-top: var(--sp-1) solid var(--block-work);
+}
+.column[data-column='error'] .task-card {
+  border-top: var(--sp-1) solid var(--block-problem);
+}
+.column[data-column='done'] .task-card {
+  border-top: var(--sp-1) solid var(--block-done);
+}
 .col-sub {
   margin-left: auto;
   min-width: 0;
@@ -552,8 +580,9 @@ button.count-item .icon {
   overflow: hidden;
   margin: 0;
   color: var(--sel-fg);
-  font-size: var(--t-100);
-  font-weight: var(--w-medium);
+  font-size: var(--t-lead);
+  font-weight: var(--w-bold);
+  letter-spacing: var(--track-title);
   line-height: 1.4;
 }
 .title-btn {
@@ -2207,9 +2236,10 @@ body[data-surface='chat'] {
   gap: var(--sp-2);
   margin: 0 0 var(--sp-3);
   color: var(--fg-2);
-  font-size: var(--t-eyebrow);
+  font-family: var(--mono);
+  font-size: var(--t-xs);
   font-weight: var(--w-strong);
-  letter-spacing: var(--track-eyebrow);
+  letter-spacing: var(--track-label);
   text-transform: uppercase;
 }
 .ctx-rail section + section {
@@ -2223,7 +2253,14 @@ body[data-surface='chat'] {
 .ctx-facts {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
+}
+/* Bold v3: each fact is a tile, its value the thing you read. */
+.ctx-facts > div {
+  min-width: 0;
+  padding: var(--sp-3);
+  border-radius: var(--r-tile);
+  background: var(--block-calm-well);
 }
 .ctx-l {
   color: var(--fg-2);
@@ -2238,8 +2275,9 @@ body[data-surface='chat'] {
   /* Room for a working agent's ring under the label. */
   margin-top: var(--sp-1);
   color: var(--sel-fg);
-  font-size: var(--fs);
-  font-weight: var(--w-medium);
+  font-size: var(--t-title);
+  font-weight: var(--w-bold);
+  letter-spacing: var(--track-title);
   font-variant-numeric: tabular-nums;
 }
 .ctx-more,
@@ -3300,6 +3338,17 @@ button.cc-map-node:hover {
   gap: var(--sp-1) var(--sp-2);
   min-height: var(--h-xl);
   padding: var(--sp-2) var(--sp-3);
+}
+/* Bold v3: the decision that is up next wears the needs-you blue across its head. */
+.apv[data-focus] > .apv-hd {
+  --fg: var(--block-needs-fg);
+  --sel-fg: var(--block-needs-fg);
+  --fg-2: var(--block-needs-dim);
+  --decision: var(--block-needs-fg);
+  --status-waiting: var(--block-needs-fg);
+  border-radius: var(--r-box) var(--r-box) 0 0;
+  background: var(--block-needs);
+  color: var(--block-needs-fg);
 }
 .task-card .apv {
   margin: 0;

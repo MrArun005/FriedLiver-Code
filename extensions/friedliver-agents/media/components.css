@@ -3495,7 +3495,7 @@ button.cc-pill::after {
      transcript, so the one place you type is never mistaken for a message or a card. */
   background: var(--zone-prompt-bg);
   border: 1px solid var(--zone-prompt-edge);
-  border-radius: var(--r-14);
+  border-radius: var(--r-block);
   box-shadow: var(--rim), var(--zone-prompt-lift);
 }
 /* v2 (§2.27, owner-authorised restyle): the send is the one accent in every mode (the mode button says the
@@ -4508,4 +4508,32 @@ button.fl-block__item:hover {
   .fl-block {
     border: 1px solid CanvasText;
   }
+}
+
+/* Bold v3 in a chat: edits that wait on you are a bar of the needs-you blue over the composer. */
+.banner.edits-bar {
+  --fg: var(--block-needs-fg);
+  --sel-fg: var(--block-needs-fg);
+  --fg-2: var(--block-needs-dim);
+  --focus: var(--block-needs-fg);
+  padding: var(--sp-2) var(--sp-3);
+  border-color: transparent;
+  border-radius: var(--r-tile);
+  background: var(--block-needs);
+  color: var(--block-needs-fg);
+}
+.edits-bar .fl-btn {
+  --btn-bg: var(--block-needs-well);
+  --btn-bg-hover: var(--block-needs-well-hover);
+  --btn-bg-active: var(--block-needs-well-hover);
+  --btn-fg: var(--block-needs-fg);
+  border-color: transparent;
+  border-radius: var(--r-pill);
+  font-weight: var(--w-bold);
+}
+.edits-bar .fl-btn:first-child {
+  --btn-bg: var(--block-needs-fg);
+  --btn-bg-hover: var(--block-needs-fg);
+  --btn-bg-active: var(--block-needs-dim);
+  --btn-fg: var(--block-needs);
 }
