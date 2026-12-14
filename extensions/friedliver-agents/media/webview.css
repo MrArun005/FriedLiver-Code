@@ -463,13 +463,13 @@ button.count-item .icon {
   margin: 0 0 var(--sp-1);
   padding: 0 var(--sp-3);
   border-radius: var(--r-tile);
-  background: var(--block-calm-well);
   color: var(--sel-fg);
   font-size: var(--t-lead);
   font-weight: var(--w-bold);
   white-space: nowrap;
 }
-/* Bold v3: a column's head is a bar of its status's colour, the same blue and lime as the Welcome page's blocks. */
+/* One colour on the page (owner, 2026-12-14: "less things, more clean"): only what needs you wears the blue;
+   the other columns' heads are plain words on the paper. */
 .column[data-column='needs-you'] > .col-head {
   --fg: var(--block-needs-fg);
   --sel-fg: var(--block-needs-fg);
@@ -480,41 +480,7 @@ button.count-item .icon {
   --status-waiting: var(--block-needs-fg);
   background: var(--block-needs);
 }
-.column[data-column='working'] > .col-head {
-  --fg: var(--block-work-fg);
-  --sel-fg: var(--block-work-fg);
-  --fg-2: var(--block-work-dim);
-  --status-working: var(--block-work-fg);
-  background: var(--block-work);
-}
-.column[data-column='error'] > .col-head {
-  --fg: var(--block-problem-fg);
-  --sel-fg: var(--block-problem-fg);
-  --fg-2: var(--block-problem-dim);
-  --status-failed: var(--block-problem-fg);
-  --error: var(--block-problem-fg);
-  background: var(--block-problem);
-}
-.column[data-column='done'] > .col-head {
-  --fg: var(--block-done-fg);
-  --sel-fg: var(--block-done-fg);
-  --fg-2: var(--block-done-dim);
-  --status-done: var(--block-done-fg);
-  background: var(--block-done);
-}
-/* And each card wears its column's colour along its top edge. */
-.column[data-column='needs-you'] .task-card {
-  border-top: var(--sp-1) solid var(--block-needs);
-}
-.column[data-column='working'] .task-card {
-  border-top: var(--sp-1) solid var(--block-work);
-}
-.column[data-column='error'] .task-card {
-  border-top: var(--sp-1) solid var(--block-problem);
-}
-.column[data-column='done'] .task-card {
-  border-top: var(--sp-1) solid var(--block-done);
-}
+
 .col-sub {
   margin-left: auto;
   min-width: 0;

@@ -1,6 +1,7 @@
 // The Welcome page (COMPONENTS.md v2 §2.38, redrawn Bold v3): the greeting as the page's display line and one
-// sentence of state, the hero Ask box, then three blocks: what needs you (blue), what is working and what got
-// done today (lime), and the calm things, your agents and recent folders. First run (no
+// sentence of state, the hero Ask box, then three blocks: what needs you is the one block of colour (blue); what is
+// working and what got done today, and your agents and recent folders, are calm white cards (owner, 2026-12-14:
+// "less things, more clean"). First run (no
 // folders, no chats): the Ask box, "Connect an agent" and "Try the demo agent" instead of the lists.
 import { render } from 'preact';
 import { useState } from 'preact/hooks';
@@ -156,7 +157,7 @@ function Welcome() {
               <BlockNote>Nothing waits for you. When an agent asks, it shows here first.</BlockNote>
             )}
           </Block>
-          <Block tone="work" label="Working" eyebrow="Working" meta={`${two(sum.working.length)} running`} title="in motion">
+          <Block tone="calm" label="Working" eyebrow="Working" meta={`${two(sum.working.length)} running`} title="in motion">
             {sum.working.length ? (
               sum.working.slice(0, 4).map((c) => {
                 const p = planProgress(c);
