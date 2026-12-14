@@ -4537,3 +4537,10 @@ button.fl-block__item:hover {
   --btn-bg-active: var(--block-needs-dim);
   --btn-fg: var(--block-needs);
 }
+/* On the blue head of the decision that is up next, its risk pill is white on the block's own well. */
+.apv[data-focus] > .apv-hd .fl-pill {
+  --pill-c: var(--block-needs-fg);
+  --pill-fill: var(--block-needs-well);
+  --pill-fill-hover: var(--block-needs-well-hover);
+  --tone: var(--block-needs-fg);
+}
