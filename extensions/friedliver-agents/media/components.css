@@ -4544,3 +4544,53 @@ button.fl-block__item:hover {
   --pill-fill-hover: var(--block-needs-well-hover);
   --tone: var(--block-needs-fg);
 }
+
+/* ---- Bold v3: the chat ---- */
+
+/* On a wide page the agent stands on a tile beside the chat's name, and the status is a solid pill. */
+@container chat-head (min-width: 720px) {
+  .chat-head-row > .fl-avatar {
+    --av: 44px;
+    border-radius: 28%;
+    background: var(--block-chip);
+    box-shadow: var(--card-lift);
+  }
+  .chat-head {
+    padding-top: var(--sp-5);
+    padding-bottom: var(--sp-3);
+  }
+  .chat-head-row {
+    gap: var(--sp-4);
+  }
+}
+.chat-head .status-pill.fl-pill {
+  --pill-h: var(--h-sm);
+  --pill-px: var(--sp-3);
+  font-weight: var(--w-bold);
+}
+.chat-head .status-pill.fl-pill[data-tone='waiting'] {
+  --pill-c: var(--block-needs-fg);
+  --pill-fill: var(--block-needs);
+  --pill-fill-hover: var(--block-needs);
+  --status-waiting: var(--block-needs-fg);
+  --decision: var(--block-needs-fg);
+}
+/* A request is a rounder card; the one that is up next is framed in the needs-you blue and lifts, and its
+   key action is the blue too: on this card, and nowhere else in the transcript. */
+.apv.fl-card {
+  border-radius: var(--r-14);
+}
+.apv.fl-card[data-focus] {
+  border: 2px solid var(--block-needs);
+  background: var(--input-bg);
+  box-shadow: var(--rim), var(--elev-2);
+}
+.apv[data-focus] .fl-btn--primary {
+  --btn-bg: var(--block-needs);
+  --btn-bg-hover: color-mix(in srgb, var(--block-needs) 88%, #ffffff);
+  --btn-bg-active: color-mix(in srgb, var(--block-needs) 88%, #000000);
+  --btn-fg: var(--block-needs-fg);
+}
+.apv[data-focus] .fl-btn--primary .fl-kbd {
+  color: var(--block-needs-fg);
+}

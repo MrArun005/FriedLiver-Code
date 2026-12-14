@@ -2220,12 +2220,12 @@ body[data-surface='chat'] {
 .ctx-rail {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-6);
+  gap: var(--sp-3);
   min-width: 0;
   overflow-y: auto;
-  padding: var(--sp-5) var(--sp-4);
-  border-left: var(--line) solid var(--border);
-  background: var(--zone-shell);
+  padding: var(--sp-4) var(--sp-3);
+  border-left: var(--line) solid var(--hairline);
+  background: var(--page);
   font-size: var(--t-step);
   contain: layout paint;
 }
@@ -2244,9 +2244,12 @@ body[data-surface='chat'] {
   letter-spacing: var(--track-label);
   text-transform: uppercase;
 }
-.ctx-rail section + section {
-  padding-top: var(--sp-5);
-  border-top: var(--line) solid var(--hairline);
+/* Bold v3: the rail is the page's paper, and each section a card lifted off it. */
+.ctx-rail > section {
+  padding: var(--sp-4);
+  border-radius: var(--r-tile);
+  background: var(--block-calm);
+  box-shadow: var(--card-lift);
 }
 .ctx-rail .fl-row {
   margin: 0 calc(var(--sp-2) * -1);
@@ -2418,13 +2421,14 @@ button.msg-more {
 .sticky-prompt .bubble {
   position: relative;
   margin: var(--sp-1) 0;
-  padding: var(--sp-1) var(--sp-3);
+  /* Bold v3: what you asked stays in view as a card of its own, in the text's full colour. */
+  padding: var(--sp-3) var(--sp-4);
   border: 0;
-  border-radius: 0;
-  box-shadow: var(--zone-ask-bar);
-  background: transparent;
-  color: var(--fg-2);
-  font-size: var(--t-step);
+  border-radius: var(--r-tile);
+  box-shadow: none;
+  background: var(--block-calm-well);
+  color: var(--fg);
+  font-size: var(--t-lead);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -3348,9 +3352,11 @@ button.cc-map-node:hover {
   --fg-2: var(--block-needs-dim);
   --decision: var(--block-needs-fg);
   --status-waiting: var(--block-needs-fg);
-  border-radius: var(--r-box) var(--r-box) 0 0;
+  min-height: var(--h-touch);
+  border-radius: var(--r-12) var(--r-12) 0 0;
   background: var(--block-needs);
   color: var(--block-needs-fg);
+  font-size: var(--t-lead);
 }
 .task-card .apv {
   margin: 0;
@@ -4225,7 +4231,7 @@ button.chat-head-title {
 @container chat-head (min-width: 720px) {
   button.chat-head-title {
     /* Bold v3: on a wide page a chat's name is its display line. */
-    font-size: var(--t-display);
+    font-size: var(--t-block);
     font-weight: var(--w-heavy);
     letter-spacing: var(--track-mega);
     line-height: var(--lh-tight);
