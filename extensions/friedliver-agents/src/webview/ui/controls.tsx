@@ -386,9 +386,9 @@ export function selectTrigger(value: ComponentChildren, placeholder = 'Choose…
  * The Ask box (§2.36): the Welcome hero's one input, 52 tall, with an icon and the primary action inside at
  * its end (`children`). Enter submits.
  */
-export function AskBox({ value, onInput, onSubmit, placeholder, label, children }: { value: string; onInput(v: string): void; onSubmit(): void; placeholder: string; label: string; children?: ComponentChildren }) {
+export function AskBox({ value, onInput, onSubmit, placeholder, label, hero, children }: { value: string; onInput(v: string): void; onSubmit(): void; placeholder: string; label: string; /** The page's one place to start: taller, rounder, lit. */ hero?: boolean; children?: ComponentChildren }) {
   return (
-    <label class="fl-ask">
+    <label class={hero ? 'fl-ask fl-ask--hero' : 'fl-ask'}>
       <Icon name="agents" />
       <input
         value={value}

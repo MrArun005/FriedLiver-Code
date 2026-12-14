@@ -310,6 +310,39 @@
   --shadow-sheet: 0 -8px 32px #00000066;
   --shadow-flash: 0 0 0 4px var(--focus);
   --shadow-flash-end: 0 0 0 4px transparent;
+
+  /* Bold (v3, owner 2026-12-14): display type that fills the page, and blocks of solid colour that say what a
+     thing is before a word is read. Needs-you is blue, working is lime, the calm things stay on the page. */
+  --t-mega: clamp(40px, 5.4vw, 76px);
+  --t-block: clamp(24px, 2.3vw, 34px);
+  --track-mega: -0.045em;
+  --track-label: 0.14em;
+  --w-heavy: 800;
+  --lh-mega: 0.98;
+  --r-block: 26px;
+  --r-tile: 16px;
+  --h-ask: 72px;
+  --h-tile: 60px;
+  --sp-block: 22px;
+  --brand-loud: #ff6a2b;
+  /* White reads at 5.9:1 on this blue, and the dimmer second line at 4.5:1 or better. */
+  --block-needs: #2457e6;
+  --block-needs-fg: #ffffff;
+  --block-needs-dim: #ffffffe0;
+  --block-needs-well: #ffffff24;
+  --block-needs-well-hover: #ffffff38;
+  --block-work: #c8f63a;
+  --block-work-fg: #10140a;
+  --block-work-dim: #10140ab3;
+  --block-work-well: #0a0e0417;
+  --block-work-well-hover: #0a0e0426;
+  --block-calm: color-mix(in srgb, var(--fg) 4%, var(--bg));
+  --block-calm-well: color-mix(in srgb, var(--fg) 6%, transparent);
+  --block-calm-well-hover: color-mix(in srgb, var(--fg) 10%, transparent);
+  --block-chip: #101014;
+  --ask-glow: 0 0 0 5px color-mix(in srgb, var(--brand-loud) 12%, transparent), var(--elev-3);
+  --ask-glow-focus: 0 0 0 5px color-mix(in srgb, var(--brand-loud) 26%, transparent), var(--elev-3);
+  --hero-wash: radial-gradient(60% 70% at 88% -12%, color-mix(in srgb, var(--brand-loud) 20%, transparent), transparent 70%);
   /* The top-edge light on a filled button (primary, brand). */
   --sheen: inset 0 1px 0 #ffffff26;
 
@@ -367,6 +400,9 @@ body.vscode-high-contrast-light {
   --shadow-thumb: 0 0 0 1px #00000026, 0 1px 2px #00000029;
   --mic-idle: var(--fg);
   --brand: #c4622a;
+  --brand-loud: #f2591a;
+  --block-chip: #ffffff;
+  --hero-wash: radial-gradient(60% 70% at 88% -12%, color-mix(in srgb, var(--brand-loud) 13%, transparent), transparent 70%);
   /* Neutral text at 62% lands at 4.48:1 on the light page; 66% keeps menu titles and key hints at 4.5:1+. */
   --fg-50: color-mix(in srgb, var(--fg) 66%, transparent);
   --rim: inset 0 0 0 0 transparent;

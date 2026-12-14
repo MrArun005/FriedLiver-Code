@@ -1,5 +1,6 @@
-// The Welcome page (COMPONENTS.md v2 §2.38): the greeting and one sentence of state, the Ask box, recent
-// folders, your agents, and what needs you, what's working and what got done today. First run (no
+// The Welcome page (COMPONENTS.md v2 §2.38, redrawn Bold v3): the greeting as the page's display line and one
+// sentence of state, the hero Ask box, then three blocks: what needs you (blue), what is working and what got
+// done today (lime), and the calm things, your agents and recent folders. First run (no
 // folders, no chats): the Ask box, "Connect an agent" and "Try the demo agent" instead of the lists.
 import { render } from 'preact';
 import { useState } from 'preact/hooks';
@@ -7,10 +8,10 @@ import type { RecentFolder } from '../shared/messages';
 import type { AgentKey, ChatView } from '../shared/model';
 import { agentFace } from '../shared/model';
 import { isVendor, preselectAgents } from '../shared/accounts';
-import { ago, cardLine, needsYou, openChats, planProgress, statusOf } from '../shared/view';
+import { ago, cardLine, needsYou, openChats, planProgress } from '../shared/view';
 import { connectStatus, welcomeSummary } from '../shared/welcome';
 import { Dot, send, useHost, useNow, useRoster } from './common';
-import { AskBox, Avatar, BrandMark, Button, Card, Count, Icon, Keycaps, Progress, Row, type IconName } from './ui';
+import { AskBox, Avatar, Block, BlockItem, BlockNote, BlockSub, BrandMark, Button, Card, Eyebrow, Icon, Keycaps, Mega, Progress, type IconName } from './ui';
 
 /** First run: what happens after you connect an agent (V17). */
 const NEXT_STEPS: { icon: IconName; title: string; text: string }[] = [
@@ -19,6 +20,9 @@ const NEXT_STEPS: { icon: IconName; title: string; text: string }[] = [
   { icon: 'hand', title: 'Decide when it asks', text: 'Before it runs a command or changes files, it asks. Requests wait in Needs you.' },
   { icon: 'diff', title: 'Review and keep', text: 'Read the changes, then keep them or send them back.' },
 ];
+
+/** A count as the labels print it: two digits, so 3 reads 03. */
+const two = (n: number) => String(n).padStart(2, '0');
 
 const greeting = (d: Date) => (d.getHours() < 12 ? 'Good morning' : d.getHours() < 18 ? 'Good afternoon' : 'Good evening');
 
@@ -45,9 +49,11 @@ function Welcome() {
   return (
     <main class="welcome">
       <header class="wl-hero">
-        <BrandMark size={48} class="wl-mark" />
         <div class="wl-hello">
-          <h1>{greeting(new Date(now))}</h1>
+          <Eyebrow>
+            <BrandMark size={16} class="wl-mark" /> FriedLiver
+          </Eyebrow>
+          <Mega>{greeting(new Date(now)).toLowerCase()}</Mega>
           <p>{sum.sentence}</p>
         </div>
         <span class="wl-grow" />
@@ -57,10 +63,15 @@ function Welcome() {
         <Button variant="quiet" icon="branch" onClick={() => send({ type: 'cloneRepo' })}>
           Get a project from GitHub
         </Button>
+        {!firstRun && (
+          <Button variant="secondary" icon="agents" onClick={() => send({ type: 'openTasks' })}>
+            Agent Manager
+          </Button>
+        )}
       </header>
 
       <div class="wl-ask-row">
-        <AskBox value={text} onInput={setText} onSubmit={start} label="Describe a task" placeholder={`What do you want to build or change? ${agentFace(agent).name} will start on it.`}>
+        <AskBox hero value={text} onInput={setText} onSubmit={start} label="Describe a task" placeholder={`What do you want to build or change? ${agentFace(agent).name} will start on it.`}>
           <Button variant="primary" kbd="⏎" disabled={!text.trim()} onClick={start}>
             Start
           </Button>
@@ -124,115 +135,100 @@ function Welcome() {
           </div>
         </div>
       ) : (
-        <div class="wl-cols">
-          <div class="wl-col">
-            <section aria-label="Recent">
-              <h2 class="wl-h">Recent</h2>
-              {recent.length ? (
-                recent.map((r, i) => (
-                  <Row key={r.path} class="wl-row" icon="folder" title={r.path} meta={r.current ? 'this window' : undefined} onPress={() => send({ type: 'openRecent', index: i })}>
-                    <span class="wl-name">{r.name}</span> <span class="wl-sub">{r.path}</span>
-                  </Row>
-                ))
-              ) : (
-                <p class="wl-empty">Folders you open show here.</p>
-              )}
-            </section>
-            <section aria-label="Agents">
-              <h2 class="wl-h">
-                Agents <span class="wl-grow" />
-                <Button variant="link" muted onClick={() => send({ type: 'openAccounts' })}>
-                  Agents &amp; Accounts
-                </Button>
-              </h2>
-              <div class="wl-agents">
-                {roster.agents.map((a) => {
-                  const mine = chats.filter((c) => c.agent === a);
-                  const working = mine.filter((c) => c.busy).length;
-                  const waiting = mine.filter(needsYou).length;
-                  const words = [working && `${working} working`, waiting && `${waiting} need${waiting === 1 ? 's' : ''} you`].filter(Boolean).join(', ') || 'idle';
-                  return (
-                    <Row key={a} class="wl-agent" label={`${agentFace(a).name}: ${words}`} onPress={() => send({ type: 'openAccounts', agent: a })}>
-                      <span class="wl-who">
-                        <Avatar agent={a} working={working > 0} />
-                        <span class="wl-two">
-                          <b>{agentFace(a).name}</b>
-                          <span>{words}</span>
-                        </span>
-                      </span>
-                    </Row>
-                  );
-                })}
-              </div>
-            </section>
-          </div>
-          <div class="wl-col">
-            <section aria-label="Needs you">
-              <h2 class="wl-h">
-                Needs you <Count n={sum.needs.length} loud={sum.needs.length > 0} />
-                <span class="wl-grow" />
-                <Button variant="link" muted onClick={() => send({ type: 'openTasks' })}>
-                  Agent Manager
-                </Button>
-              </h2>
-              {sum.needs.length ? (
-                sum.needs.slice(0, 4).map((c) => (
-                  <div key={c.id} class="wl-row wl-live">
-                    <Avatar agent={c.agent} />
+        <div class="wl-blocks">
+          <Block tone="needs" label="Needs you" eyebrow="Needs you" meta={`${two(sum.needs.length)} waiting`} title="your call">
+            {sum.needs.length ? (
+              sum.needs.slice(0, 4).map((c) => (
+                <BlockItem key={c.id}>
+                  <Avatar agent={c.agent} />
+                  <span class="wl-two">
+                    <b>{c.title}</b>
+                    <span>
+                      {cardLine(state, c).text} · {ago(c.lastActivity, now)}
+                    </span>
+                  </span>
+                  <Button size="sm" aria-label={`Open ${c.title}`} onClick={() => open(c)}>
+                    Open
+                  </Button>
+                </BlockItem>
+              ))
+            ) : (
+              <BlockNote>Nothing waits for you. When an agent asks, it shows here first.</BlockNote>
+            )}
+          </Block>
+          <Block tone="work" label="Working" eyebrow="Working" meta={`${two(sum.working.length)} running`} title="in motion">
+            {sum.working.length ? (
+              sum.working.slice(0, 4).map((c) => {
+                const p = planProgress(c);
+                return (
+                  <BlockItem key={c.id} label={c.title} onPress={() => open(c)}>
+                    <Avatar agent={c.agent} working />
                     <span class="wl-two">
                       <b>{c.title}</b>
-                      <span>
-                        {cardLine(state, c).text} · {ago(c.lastActivity, now)}
-                      </span>
-                    </span>
-                    <Dot state={statusOf(c)} still />
-                    <Button size="sm" onClick={() => open(c)}>
-                      Open
-                    </Button>
-                  </div>
-                ))
-              ) : (
-                <p class="wl-empty">Nothing waits for you. When an agent asks, it shows here first.</p>
-              )}
-            </section>
-            {sum.working.length > 0 && (
-              <section aria-label="Working">
-                <h2 class="wl-h">
-                  Working <Count n={sum.working.length} />
-                </h2>
-                {sum.working.slice(0, 4).map((c) => {
-                  const p = planProgress(c);
-                  return (
-                    <Row key={c.id} class="wl-row wl-live" label={c.title} onPress={() => open(c)} meta={p ? <span class="wl-bar"><Progress value={p.done} max={p.steps.length} label={`${p.done} of ${p.steps.length} steps`} /></span> : undefined}>
-                      <span class="wl-who">
-                        <Avatar agent={c.agent} working />
-                        <span class="wl-two">
-                          <b>{c.title}</b>
-                          <span>{p?.currentText ? `${p.currentText} · step ${p.current} of about ${p.steps.length}` : cardLine(state, c).text}</span>
+                      <span>{p?.currentText ? `${p.currentText} · step ${p.current} of about ${p.steps.length}` : cardLine(state, c).text}</span>
+                      {p && (
+                        <span class="wl-bar">
+                          <Progress value={p.done} max={p.steps.length} label={`${p.done} of ${p.steps.length} steps`} />
                         </span>
-                      </span>
-                    </Row>
-                  );
-                })}
-              </section>
+                      )}
+                    </span>
+                  </BlockItem>
+                );
+              })
+            ) : (
+              <BlockNote>Nothing is running. Describe a task above and an agent starts on it.</BlockNote>
             )}
             {sum.done.length > 0 && (
-              <section aria-label="Done today">
-                <h2 class="wl-h">
-                  Done today <Count n={sum.done.length} />
-                </h2>
+              <>
+                <BlockSub>Done today · {two(sum.done.length)}</BlockSub>
                 {sum.done.slice(0, 3).map((c) => (
-                  <Row key={c.id} class="wl-row" label={c.title} onPress={() => open(c)} meta={new Date(c.lastActivity).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}>
-                    <span class="wl-who">
-                      <Dot state="done" still />
-                      <span class="wl-name">{c.title}</span> <span class="wl-sub">{agentFace(c.agent).name}</span>
-                    </span>
-                  </Row>
+                  <BlockItem key={c.id} slim label={c.title} onPress={() => open(c)}>
+                    <Dot state="done" still />
+                    <span class="wl-name">{c.title}</span> <span class="wl-sub">{agentFace(c.agent).name}</span>
+                    <span class="wl-grow" />
+                    <span class="wl-meta">{new Date(c.lastActivity).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+                  </BlockItem>
                 ))}
-                {sum.done.length > 3 && <p class="wl-empty">and {sum.done.length - 3} more</p>}
-              </section>
+                {sum.done.length > 3 && <BlockNote>and {sum.done.length - 3} more</BlockNote>}
+              </>
             )}
-          </div>
+          </Block>
+          <Block tone="calm" label="Agents" eyebrow="Agents" meta={`${two(roster.agents.length)} here`} title="the team">
+            <div class="wl-agents">
+              {roster.agents.map((a) => {
+                const mine = chats.filter((c) => c.agent === a);
+                const working = mine.filter((c) => c.busy).length;
+                const waiting = mine.filter(needsYou).length;
+                const words = [working && `${working} working`, waiting && `${waiting} need${waiting === 1 ? 's' : ''} you`].filter(Boolean).join(', ') || 'idle';
+                return (
+                  <BlockItem key={a} label={`${agentFace(a).name}: ${words}`} onPress={() => send({ type: 'openAccounts', agent: a })}>
+                    <Avatar agent={a} working={working > 0} />
+                    <span class="wl-two">
+                      <b>{agentFace(a).name}</b>
+                      <span>{words}</span>
+                    </span>
+                  </BlockItem>
+                );
+              })}
+            </div>
+            <BlockSub>Recent</BlockSub>
+            {recent.length ? (
+              recent.slice(0, 5).map((r, i) => (
+                <BlockItem key={r.path} slim title={r.path} label={r.name} onPress={() => send({ type: 'openRecent', index: i })}>
+                  <Icon name="folder" />
+                  <span class="wl-name">{r.name}</span> <span class="wl-sub">{r.path}</span>
+                  {r.current && (
+                    <>
+                      <span class="wl-grow" />
+                      <span class="wl-meta">this window</span>
+                    </>
+                  )}
+                </BlockItem>
+              ))
+            ) : (
+              <BlockNote>Folders you open show here.</BlockNote>
+            )}
+          </Block>
         </div>
       )}
       <p class="wl-keys">
