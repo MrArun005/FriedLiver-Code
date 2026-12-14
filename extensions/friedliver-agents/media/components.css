@@ -1512,7 +1512,7 @@ textarea.fl-input {
   border: var(--line) solid var(--hairline);
   border-radius: var(--r-box);
   background: var(--input-bg);
-  box-shadow: var(--rim);
+  box-shadow: var(--rim), var(--card-lift);
   color: var(--fg);
   transition: border-color var(--dur-out) var(--ease-out);
 }
@@ -3495,7 +3495,7 @@ button.cc-pill::after {
      transcript, so the one place you type is never mistaken for a message or a card. */
   background: var(--zone-prompt-bg);
   border: 1px solid var(--zone-prompt-edge);
-  border-radius: var(--r-block);
+  border-radius: var(--r-14);
   box-shadow: var(--rim), var(--zone-prompt-lift);
 }
 /* v2 (§2.27, owner-authorised restyle): the send is the one accent in every mode (the mode button says the
@@ -4398,7 +4398,7 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   color: var(--fg);
 }
 .fl-block--calm {
-  box-shadow: inset 0 0 0 var(--line) var(--hairline);
+  box-shadow: inset 0 0 0 var(--line) var(--hairline), var(--card-lift);
 }
 .fl-block--needs {
   --block-bg: var(--block-needs);

@@ -474,7 +474,9 @@ button.count-item .icon {
   --fg: var(--block-needs-fg);
   --sel-fg: var(--block-needs-fg);
   --fg-2: var(--block-needs-dim);
+  /* Its count is the block turned inside out: a white badge with the blue number. */
   --decision: var(--block-needs-fg);
+  --decision-fg: var(--block-needs);
   --status-waiting: var(--block-needs-fg);
   background: var(--block-needs);
 }
@@ -5357,7 +5359,10 @@ button.inbox-entry[data-waiting] {
 /* ---- Welcome (§2.38, webview/welcome.tsx): the hero, the Ask box, two columns; the whole width ---- */
 
 body[data-surface='welcome'] {
-  background: var(--hero-wash), var(--bg);
+  background: var(--hero-wash), var(--page);
+}
+body[data-surface='tasks'] {
+  background: var(--page);
 }
 .welcome {
   display: flex;
