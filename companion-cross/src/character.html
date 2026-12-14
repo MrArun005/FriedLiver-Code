@@ -318,9 +318,20 @@ async function doMove() {
   if (busy || !chosen) return;
   busy = true;
   moving = true; placePet();
-  await play('exit');
-  await play('enter');
+  // Its act where it stands, when it has one (then its catchphrase); otherwise off and back on.
+  if (window.MOVES?.[chosen.id]?.act) await play('act');
+  else { await play('exit'); await play('enter'); }
   moving = false; placePet();
+  busy = false;
+}
+
+// A show from the characters folder: window.SHOWS[name] = { title, run({ cast, layer, setArt }) }.
+async function playShow(name, cast) {
+  const s = window.SHOWS?.[name];
+  if (busy || !s?.run || reduced.matches) return;
+  busy = true;
+  layer.style.height = layerHeight() + 'px';
+  try { await s.run({ cast, layer, setArt }); } catch (e) { console.error('show', name, e); }
   busy = false;
 }
 
@@ -341,6 +352,7 @@ function runMoves(code) {
   if (!code) return;
   try { const s = document.createElement('script'); s.textContent = code; document.body.appendChild(s); s.remove(); }
   catch (e) { console.error('moves failed to load', e); }
+  window.companion.shows(Object.entries(window.SHOWS || {}).filter(([, s]) => s?.run).map(([k, s]) => [k, String(s.title || k)]));
 }
 
 async function boot() {
@@ -382,6 +394,7 @@ async function setCharacter(c, firstBoot) {
 window.companion.onCharacter(async (c) => { await setCharacter(c); if (placed) arrive(); });
 window.companion.onReload(async (s) => { runMoves(s.moves); await setCharacter(s.chosen); });
 window.companion.onDoMove(() => doMove());
+window.companion.onShow((name, cast) => playShow(name, cast));
 // The global shortcut: come out if peeking, then do the move.
 window.companion.onSummon(async () => { if (!placed) { placed = true; placePet(); } await doMove(); });
 window.companion.onSay((line) => say(line));

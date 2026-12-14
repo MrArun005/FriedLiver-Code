@@ -128,6 +128,18 @@ function stageData() {
   const chosen = withPower(all.find((c) => c.file === settings.character) || all.find((c) => c.builtIn) || all[0] || null);
   return { chosen, moves: chars.moves(BUILTIN_DIR, roots).join('\n;\n') };
 }
+// Shows the characters folder supplies, as [name, menu title], told by the page; it is a folder's script, so checked.
+let shows = [];
+ipcMain.on('shows', (_e, list) => {
+  shows = Array.isArray(list) ? list.filter((s) => Array.isArray(s) && typeof s[0] === 'string' && typeof s[1] === 'string').slice(0, 20) : [];
+  refreshTray();
+});
+// A show gets every character's pictures; it picks its own cast from them.
+function playShow(name) {
+  const roots = settings.charactersFolder ? [settings.charactersFolder] : [];
+  const cast = chars.characters(BUILTIN_DIR, roots).map((c) => ({ id: c.id, idle: c.idle, run: c.run || c.idle }));
+  characterWin?.webContents.send('show', name, cast);
+}
 // A character's power goes with its name: Thor's lightning, Spider-Man's web, sparks for one without.
 function withPower(c) { return c ? { ...c, power: alive.powerFor(c.id) } : c; }
 let powersCode = '';
@@ -220,6 +232,7 @@ function menuTemplate() {
     { label: 'Character', glyph: 'face', submenu: [
       { label: 'Do Its Move', click: () => characterWin?.webContents.send('do-move') },
       { label: 'Use Its Power', click: usePower },
+      ...shows.map(([name, title]) => ({ label: title, click: () => playShow(name) })),
       { type: 'separator' },
       { label: 'Reactions', type: 'checkbox', checked: settings.reactions !== false, click: (item) => { settings.reactions = item.checked; saveSettings(); } },
       { label: 'Wander About', type: 'checkbox', checked: settings.wander !== false, click: (item) => { settings.wander = item.checked; saveSettings(); sendMood(); } },
