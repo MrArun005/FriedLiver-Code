@@ -1512,7 +1512,7 @@ textarea.fl-input {
   border: var(--line) solid var(--hairline);
   border-radius: var(--r-box);
   background: var(--input-bg);
-  box-shadow: var(--rim);
+  box-shadow: var(--rim), var(--card-lift);
   color: var(--fg);
   transition: border-color var(--dur-out) var(--ease-out);
 }
@@ -3495,13 +3495,14 @@ button.cc-pill::after {
      transcript, so the one place you type is never mistaken for a message or a card. */
   background: var(--zone-prompt-bg);
   border: 1px solid var(--zone-prompt-edge);
-  border-radius: var(--r-14);
+  border-radius: var(--r-block);
   box-shadow: var(--rim), var(--zone-prompt-lift);
 }
 /* v2 (§2.27, owner-authorised restyle): the send is the one accent in every mode (the mode button says the
    mode); focus is the neutral ring at 60% with its halo. */
+/* Bold v3 (owner, 2026-12-14): rounder, and focus is the brand's orange, as on the Welcome page's Ask box. */
 .composer {
-  --mode: var(--focus);
+  --mode: var(--brand-loud);
   --mode-send: var(--send-bg);
   --mode-send-fg: var(--send-fg);
 }
@@ -4319,4 +4320,288 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
     outline: 3px solid CanvasText;
     outline-offset: 2px;
   }
+}
+
+/* ---- Bold (v3): the label, the display line, the hero Ask box and the coloured block ---- */
+
+.fl-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--fg-2);
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  font-weight: var(--w-strong);
+  letter-spacing: var(--track-label);
+  line-height: 1;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+}
+.fl-mega {
+  margin: 0;
+  color: var(--sel-fg);
+  font-size: var(--t-mega);
+  font-weight: var(--w-heavy);
+  letter-spacing: var(--track-mega);
+  line-height: var(--lh-mega);
+}
+.fl-mega > i {
+  color: var(--brand-loud);
+  font-style: normal;
+}
+.fl-ask--hero {
+  height: var(--h-ask);
+  padding: 0 var(--sp-3) 0 var(--sp-6);
+  border-color: var(--ctl-border);
+  border-radius: var(--r-block);
+  box-shadow: var(--rim), var(--ask-glow);
+}
+.fl-ask--hero:focus-within {
+  border-color: var(--brand-loud);
+  box-shadow: var(--rim), var(--ask-glow-focus);
+}
+.fl-ask--hero > .icon {
+  color: var(--brand-loud);
+}
+.fl-ask--hero > input {
+  font-size: var(--t-hero);
+}
+/* Nothing typed yet: the button waits in the block's own grey, and takes its colour when there is something to start. */
+.fl-ask--hero > .fl-btn:disabled {
+  --btn-bg: var(--pill-bg);
+  --btn-fg: var(--fg-2);
+  opacity: 1;
+}
+.fl-ask--hero > .fl-btn {
+  --btn-bg: var(--brand-loud);
+  --btn-bg-hover: color-mix(in srgb, var(--brand-loud) 88%, #ffffff);
+  --btn-bg-active: color-mix(in srgb, var(--brand-loud) 88%, #000000);
+  --btn-fg: #ffffff;
+  height: var(--sp-12);
+  padding: 0 var(--sp-5);
+  border-radius: var(--r-pill);
+  font-size: var(--t-lead);
+  font-weight: var(--w-bold);
+}
+
+/* A block is one solid colour. Inside it the text tokens are the block's own, so whatever is placed in it
+   (rows, avatars, progress, buttons) reads on that colour without knowing which block it is in. */
+.fl-block {
+  --block-bg: var(--block-calm);
+  --block-well: var(--block-calm-well);
+  --block-well-hover: var(--block-calm-well-hover);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--sp-block);
+  border-radius: var(--r-block);
+  background: var(--block-bg);
+  color: var(--fg);
+}
+.fl-block--calm {
+  box-shadow: inset 0 0 0 var(--line) var(--hairline), var(--card-lift);
+}
+.fl-block--needs {
+  --block-bg: var(--block-needs);
+  --block-well: var(--block-needs-well);
+  --block-well-hover: var(--block-needs-well-hover);
+  --fg: var(--block-needs-fg);
+  --sel-fg: var(--block-needs-fg);
+  --fg-2: var(--block-needs-dim);
+  --focus: var(--block-needs-fg);
+}
+.fl-block--work {
+  --status-done: var(--block-work-fg);
+  --block-bg: var(--block-work);
+  --block-well: var(--block-work-well);
+  --block-well-hover: var(--block-work-well-hover);
+  --fg: var(--block-work-fg);
+  --sel-fg: var(--block-work-fg);
+  --fg-2: var(--block-work-dim);
+  --focus: var(--block-work-fg);
+}
+.fl-block__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+.fl-block__title {
+  margin: var(--sp-3) 0 var(--sp-4);
+  color: var(--sel-fg);
+  font-size: var(--t-block);
+  font-weight: var(--w-heavy);
+  letter-spacing: var(--track-mega);
+  line-height: 1;
+}
+.fl-block__sub {
+  margin: var(--sp-5) 0 var(--sp-2);
+}
+.fl-block__note {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--t-lg);
+}
+.fl-block__item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  min-height: var(--h-tile);
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-radius: var(--r-tile);
+  background: var(--block-well);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.fl-block__item + .fl-block__item {
+  margin-top: var(--sp-2);
+}
+button.fl-block__item {
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+button.fl-block__item:hover {
+  background: var(--block-well-hover);
+}
+.fl-block__item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.fl-block__item--slim {
+  min-height: var(--h-xl);
+  background: transparent;
+}
+.fl-block__item--slim + .fl-block__item--slim {
+  margin-top: 0;
+}
+/* On a coloured block an agent's logo sits on its own dark chip; a puck's ring would only muddy the colour. */
+.fl-block:is(.fl-block--needs, .fl-block--work) .fl-avatar {
+  --av: 36px;
+  border-radius: 28%;
+  background: var(--block-chip);
+  outline: 0;
+}
+.fl-block--calm .fl-block__item > .fl-avatar,
+.fl-block--calm .fl-block__item .fl-avatar {
+  --av: 36px;
+  border-radius: 28%;
+}
+.fl-block--needs .fl-btn {
+  --btn-bg: var(--block-needs-fg);
+  --btn-bg-hover: var(--block-needs-fg);
+  --btn-bg-active: var(--block-needs-dim);
+  --btn-fg: var(--block-needs);
+  border-color: transparent;
+  border-radius: var(--r-pill);
+  font-weight: var(--w-bold);
+}
+.fl-block--work .fl-progress {
+  background: var(--block-work-well-hover);
+  outline: 0;
+}
+.fl-block--work .fl-progress > i {
+  background: var(--block-work-fg);
+}
+@media (forced-colors: active) {
+  .fl-block {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* Bold v3 in a chat: edits that wait on you are a bar of the needs-you blue over the composer. */
+.banner.edits-bar {
+  --fg: var(--block-needs-fg);
+  --sel-fg: var(--block-needs-fg);
+  --fg-2: var(--block-needs-dim);
+  --focus: var(--block-needs-fg);
+  padding: var(--sp-2) var(--sp-3);
+  border-color: transparent;
+  border-radius: var(--r-tile);
+  background: var(--block-needs);
+  color: var(--block-needs-fg);
+}
+.edits-bar .fl-btn {
+  --btn-bg: var(--block-needs-well);
+  --btn-bg-hover: var(--block-needs-well-hover);
+  --btn-bg-active: var(--block-needs-well-hover);
+  --btn-fg: var(--block-needs-fg);
+  border-color: transparent;
+  border-radius: var(--r-pill);
+  font-weight: var(--w-bold);
+}
+.edits-bar .fl-btn:first-child {
+  --btn-bg: var(--block-needs-fg);
+  --btn-bg-hover: var(--block-needs-fg);
+  --btn-bg-active: var(--block-needs-dim);
+  --btn-fg: var(--block-needs);
+}
+/* On the blue head of the decision that is up next, its risk pill is white on the block's own well. */
+.apv[data-focus] > .apv-hd .fl-pill {
+  --pill-c: var(--block-needs-fg);
+  --pill-fill: var(--block-needs-well);
+  --pill-fill-hover: var(--block-needs-well-hover);
+  --tone: var(--block-needs-fg);
+}
+
+/* ---- Bold v3: the chat ---- */
+
+/* On a wide page the agent stands on a tile beside the chat's name, and the status is a solid pill. */
+@container chat-head (min-width: 720px) {
+  .chat-head-row > .fl-avatar {
+    --av: 44px;
+    border-radius: 28%;
+    background: var(--block-chip);
+    box-shadow: var(--card-lift);
+  }
+  .chat-head {
+    padding-top: var(--sp-5);
+    padding-bottom: var(--sp-3);
+  }
+  .chat-head-row {
+    gap: var(--sp-4);
+  }
+}
+.chat-head .status-pill.fl-pill {
+  --pill-h: var(--h-sm);
+  --pill-px: var(--sp-3);
+  font-weight: var(--w-bold);
+}
+.chat-head .status-pill.fl-pill[data-tone='waiting'] {
+  --pill-c: var(--block-needs-fg);
+  --pill-fill: var(--block-needs);
+  --pill-fill-hover: var(--block-needs);
+  --status-waiting: var(--block-needs-fg);
+  --decision: var(--block-needs-fg);
+}
+/* A request is a rounder card; the one that is up next is framed in the needs-you blue and lifts, and its
+   key action is the blue too: on this card, and nowhere else in the transcript. */
+.apv.fl-card {
+  border-radius: var(--r-14);
+}
+.apv.fl-card[data-focus] {
+  border: 2px solid var(--block-needs);
+  background: var(--input-bg);
+  box-shadow: var(--rim), var(--elev-2);
+}
+.apv[data-focus] .fl-btn--primary {
+  --btn-bg: var(--block-needs);
+  --btn-bg-hover: color-mix(in srgb, var(--block-needs) 88%, #ffffff);
+  --btn-bg-active: color-mix(in srgb, var(--block-needs) 88%, #000000);
+  --btn-fg: var(--block-needs-fg);
+}
+.apv[data-focus] .fl-btn--primary .fl-kbd {
+  color: var(--block-needs-fg);
+}
+
+/* ---- Bold v3: the strip of chats is a row of pills; the open one is raised ---- */
+.switcher .fl-tab {
+  border-radius: var(--r-pill);
+}
+.switcher .fl-tab[aria-selected='true'] {
+  background: var(--tab-on);
+  box-shadow: var(--card-lift);
+  font-weight: var(--w-strong);
 }

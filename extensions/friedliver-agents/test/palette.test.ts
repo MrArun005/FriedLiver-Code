@@ -235,7 +235,8 @@ describe('the design tokens keep WCAG contrast in the 2026 themes and the v2 Fri
           const inQ = Object.assign({}, d, ...nested.filter(([a, b]) => q !== p && applies(a, q) && applies(b, p)).map(([, , n]) => n)) as Record<string, string>;
           const t = inQ['color'] === 'inherit' ? textToken(e['color'], e) : textToken(inQ['color'], inQ);
           if (!t) continue;
-          const text = resolve(`var(${t})`, vars);
+          // A fill's rule may set the text tokens for everything inside it (a coloured block does): they resolve there.
+          const text = resolve(`var(${t})`, { ...vars, ...e });
           const min = GLYPH.test(p) ? 3 : 4.5;
           for (const s of surfaces) {
             const under = over(fill, s);

@@ -86,8 +86,9 @@
   --accent-hover: var(--vscode-button-hoverBackground, #ffffff);
   --accent-press: color-mix(in srgb, var(--accent-bg) 88%, var(--bg));
   --accent: var(--fl-accent, var(--accent-bg));
-  --send-bg: var(--fl-accent, var(--accent-bg));
-  --send-fg: var(--accent-fg);
+  /* Bold v3 (owner, 2026-12-14): the send is the brand's orange with a dark arrow (white on it reads under 3:1). */
+  --send-bg: var(--fl-accent, var(--brand-loud));
+  --send-fg: #160a03;
   --focus-border: var(--vscode-focusBorder, #e4e4e4);
   /* Switches, checkboxes and radios take the accent when on, with a white knob or check (every platform's convention). */
   --button-bg: var(--accent-bg);
@@ -204,12 +205,13 @@
   --r-14: 14px;
   --r-pill: 9999px;
   --r-round: 50%;
-  /* Families (COMPONENTS.md v2 §1.4): controls and rows r6, containers r10, floating r12, dialogs and the palette r14. */
-  --r-ctl: var(--r-6);
-  --r-row: var(--r-6);
-  --r-box: var(--r-10);
-  --r-float: var(--r-12);
-  --r-dialog: var(--r-14);
+  /* Families (COMPONENTS.md v2 §1.4, rounder in Bold v3): controls and rows r8, containers r14, floating r14,
+     dialogs and the palette r18. */
+  --r-ctl: var(--r-8);
+  --r-row: var(--r-8);
+  --r-box: var(--r-14);
+  --r-float: var(--r-14);
+  --r-dialog: 18px;
   --sp-half: 2px;
   --sp-1: 4px;
   --sp-2: 8px;
@@ -269,8 +271,8 @@
   --zone-shell: var(--vscode-sideBar-background, #0b0b0b);
   --zone-prompt-bg: color-mix(in srgb, var(--sel-fg) 5%, var(--input-bg));
   --zone-prompt-edge: color-mix(in srgb, var(--sel-fg) 16%, transparent);
-  --zone-prompt-edge-focus: color-mix(in srgb, var(--sel-fg) 42%, transparent);
-  --zone-prompt-glow: 0 0 0 4px color-mix(in srgb, var(--sel-fg) 8%, transparent);
+  --zone-prompt-edge-focus: var(--brand-loud);
+  --zone-prompt-glow: 0 0 0 4px color-mix(in srgb, var(--brand-loud) 20%, transparent);
   --zone-prompt-lift: 0 -12px 32px -8px #000000cc, 0 2px 6px #00000066;
   --zone-prompt-fade: 40px;
   --zone-you-bg: color-mix(in srgb, var(--sel-fg) 10%, var(--bg));
@@ -310,6 +312,55 @@
   --shadow-sheet: 0 -8px 32px #00000066;
   --shadow-flash: 0 0 0 4px var(--focus);
   --shadow-flash-end: 0 0 0 4px transparent;
+
+  /* Bold (v3, owner 2026-12-14): display type that fills the page, and blocks of solid colour that say what a
+     thing is before a word is read. Needs-you is blue, working is lime, the calm things stay on the page. */
+  --t-mega: clamp(40px, 5.4vw, 76px);
+  --t-block: clamp(24px, 2.3vw, 34px);
+  --track-mega: -0.045em;
+  --track-label: 0.14em;
+  --w-heavy: 800;
+  --lh-mega: 0.98;
+  --r-block: 26px;
+  --r-tile: 16px;
+  --h-ask: 72px;
+  --h-tile: 60px;
+  --sp-block: 22px;
+  --brand-loud: #ff6a2b;
+  /* White reads at 5.9:1 on this blue, and the dimmer second line at 4.5:1 or better. */
+  --block-needs: #2457e6;
+  --block-needs-fg: #ffffff;
+  --block-needs-dim: #ffffffe0;
+  --block-needs-well: #ffffff24;
+  --block-needs-well-hover: #ffffff38;
+  --block-work: #c8f63a;
+  --block-work-fg: #10140a;
+  --block-work-dim: #10140ab3;
+  --block-work-well: #0a0e0417;
+  --block-work-well-hover: #0a0e0426;
+  /* A problem is red, a finished thing violet: the four statuses each have one colour, wherever they show. */
+  --block-problem: #d92352;
+  --block-problem-fg: #ffffff;
+  --block-problem-dim: #ffffffe6;
+  --block-done: #6d4aff;
+  --block-done-fg: #ffffff;
+  --block-done-dim: #ffffffe6;
+  --block-calm: color-mix(in srgb, var(--fg) 4%, var(--bg));
+  --block-calm-well: color-mix(in srgb, var(--fg) 6%, transparent);
+  --block-calm-well-hover: color-mix(in srgb, var(--fg) 10%, transparent);
+  --block-chip: #101014;
+  --ask-glow: 0 0 0 5px color-mix(in srgb, var(--brand-loud) 12%, transparent), var(--elev-3);
+  --ask-glow-focus: 0 0 0 5px color-mix(in srgb, var(--brand-loud) 26%, transparent), var(--elev-3);
+  --hero-wash: radial-gradient(60% 70% at 88% -12%, color-mix(in srgb, var(--brand-loud) 20%, transparent), transparent 70%);
+  /* The page a whole-window surface sits on (Welcome, the Agent Manager), and how a card lifts off it. In the
+     dark the page is the editor's own ground and cards are told apart by tone; the light theme is paper with
+     white cards that cast a soft shadow. */
+  --page: var(--bg);
+  /* A settings page's column: wide enough for a table, narrow enough to read. */
+  --w-page: 1040px;
+  --card-lift: 0 0 0 0 transparent;
+  /* The open tab in a strip: a raised pill. */
+  --tab-on: color-mix(in srgb, var(--fg) 13%, var(--bg));
   /* The top-edge light on a filled button (primary, brand). */
   --sheen: inset 0 1px 0 #ffffff26;
 
@@ -367,6 +418,18 @@ body.vscode-high-contrast-light {
   --shadow-thumb: 0 0 0 1px #00000026, 0 1px 2px #00000029;
   --mic-idle: var(--fg);
   --brand: #c4622a;
+  --brand-loud: #f2591a;
+  --block-chip: #ffffff;
+  /* Paper (owner, 2026-12-14): warm paper under the page, white cards that lift, shadows tinted with the ink. */
+  --page: var(--vscode-sideBar-background, #f6f3ee);
+  --tab-on: #ffffff;
+  --card-lift: 0 1px 2px #3a2a1012, 0 10px 28px -14px #3a2a1038;
+  --block-calm: #ffffff;
+  --block-calm-well: color-mix(in srgb, var(--fg) 5%, transparent);
+  --block-calm-well-hover: color-mix(in srgb, var(--fg) 9%, transparent);
+  --ask-glow: 0 0 0 5px color-mix(in srgb, var(--brand-loud) 10%, transparent), 0 2px 4px #3a2a1012, 0 18px 44px -18px #3a2a1047;
+  --ask-glow-focus: 0 0 0 5px color-mix(in srgb, var(--brand-loud) 22%, transparent), 0 2px 4px #3a2a1012, 0 18px 44px -18px #3a2a1047;
+  --hero-wash: radial-gradient(60% 70% at 88% -12%, color-mix(in srgb, var(--brand-loud) 16%, transparent), transparent 70%);
   /* Neutral text at 62% lands at 4.48:1 on the light page; 66% keeps menu titles and key hints at 4.5:1+. */
   --fg-50: color-mix(in srgb, var(--fg) 66%, transparent);
   --rim: inset 0 0 0 0 transparent;
@@ -382,8 +445,8 @@ body.vscode-high-contrast-light {
   --zone-shell: var(--vscode-sideBar-background, #f5f5f5);
   --zone-prompt-bg: #ffffff;
   --zone-prompt-edge: color-mix(in srgb, var(--sel-fg) 18%, transparent);
-  --zone-prompt-edge-focus: color-mix(in srgb, var(--sel-fg) 55%, transparent);
-  --zone-prompt-glow: 0 0 0 4px color-mix(in srgb, var(--sel-fg) 7%, transparent);
+  --zone-prompt-edge-focus: var(--brand-loud);
+  --zone-prompt-glow: 0 0 0 4px color-mix(in srgb, var(--brand-loud) 20%, transparent);
   --zone-prompt-lift: 0 -8px 24px -10px #00000026, 0 1px 3px #0000001a;
   --zone-you-bg: color-mix(in srgb, var(--sel-fg) 6%, var(--bg));
   --zone-ask-bar: inset 2px 0 0 var(--zone-prompt-edge-focus);
@@ -432,7 +495,7 @@ body.vscode-high-contrast-light {
   --primary-bg: var(--fg);
   --primary-fg: var(--bg);
   --zone-prompt-edge: var(--border);
-  --zone-prompt-edge-focus: var(--ctl-border-active);
+  --zone-prompt-edge-focus: var(--brand-loud);
   --zone-prompt-lift: none;
   --zone-prompt-glow: 0 0 0 0 transparent;
   --zone-you-edge: var(--border);

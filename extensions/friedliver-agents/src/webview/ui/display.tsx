@@ -187,6 +187,53 @@ export const Spinner = ({ size, label = 'Working' }: { size?: 'sm' | 'md' | 'lg'
   <span class={cx('fl-spinner', size && size !== 'md' && `fl-spinner--${size}`)} role="status" aria-label={label} />
 );
 
+/** A small mono label in capitals: what a block is, or a count beside it (Bold v3). */
+export const Eyebrow = ({ children }: { children: ComponentChildren }) => <span class="fl-eyebrow">{children}</span>;
+
+/** The page's display line; a trailing full stop is drawn in the brand's colour. */
+export const Mega = ({ children }: { children: string }) => (
+  <h1 class="fl-mega">
+    {children}
+    <i aria-hidden="true">.</i>
+  </h1>
+);
+
+/** A block of one solid colour (Bold v3): blue for what needs you, lime for what is working, the page's own for the calm things. */
+export function Block({ tone, label, eyebrow, meta, title, children }: { tone: 'needs' | 'work' | 'calm'; label: string; eyebrow: string; meta?: ComponentChildren; title: string; children?: ComponentChildren }) {
+  return (
+    <section class={`fl-block fl-block--${tone}`} aria-label={label}>
+      <header class="fl-block__head">
+        <Eyebrow>{eyebrow}</Eyebrow>
+        {meta !== undefined && <Eyebrow>{meta}</Eyebrow>}
+      </header>
+      <h2 class="fl-block__title">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+/** A second label inside a block, over a further list. */
+export const BlockSub = ({ children }: { children: ComponentChildren }) => (
+  <h3 class="fl-eyebrow fl-block__sub">{children}</h3>
+);
+
+/** A line of plain words in a block: what it says when it has nothing to list. */
+export const BlockNote = ({ children }: { children: ComponentChildren }) => <p class="fl-block__note">{children}</p>;
+
+/** One thing in a block. With `onPress` the whole tile is the button; without, it holds its own. */
+export function BlockItem({ onPress, label, title, slim, children }: { onPress?: () => void; label?: string; title?: string; slim?: boolean; children: ComponentChildren }) {
+  const cls = cx('fl-block__item', slim && 'fl-block__item--slim');
+  return onPress ? (
+    <button type="button" class={cls} aria-label={label} title={title} onClick={onPress}>
+      {children}
+    </button>
+  ) : (
+    <div class={cls} title={title}>
+      {children}
+    </div>
+  );
+}
+
 /** Done of total; no `value` is indeterminate. */
 export function Progress({ value, max = 1, label }: { value?: number; max?: number; label: string }) {
   const pct = value === undefined ? undefined : Math.max(0, Math.min(100, (value / max) * 100));

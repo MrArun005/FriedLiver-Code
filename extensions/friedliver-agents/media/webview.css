@@ -321,9 +321,10 @@ button.ref:hover:not(:disabled) {
 .mgr-title h1 {
   margin: 0;
   color: var(--sel-fg);
-  font-size: var(--t-hero);
-  font-weight: var(--w-strong);
-  letter-spacing: var(--track-title);
+  /* Bold v3: the page's name is its display line. */
+  font-size: var(--t-block);
+  font-weight: var(--w-heavy);
+  letter-spacing: var(--track-mega);
   line-height: var(--lh-tight);
 }
 .mgr-counts {
@@ -363,7 +364,7 @@ button.count-item .icon {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--zone-prompt-edge);
-  border-radius: var(--r-14);
+  border-radius: var(--r-block);
   background: var(--zone-prompt-bg);
   box-shadow: var(--rim), var(--zone-prompt-lift);
 }
@@ -458,15 +459,28 @@ button.count-item .icon {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  height: var(--h-md);
+  height: var(--h-xl);
   margin: 0 0 var(--sp-1);
-  padding-bottom: var(--sp-1);
-  border-bottom: 1px solid var(--hairline);
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-tile);
   color: var(--sel-fg);
-  font-size: var(--t-100);
-  font-weight: var(--w-strong);
+  font-size: var(--t-lead);
+  font-weight: var(--w-bold);
   white-space: nowrap;
 }
+/* One colour on the page (owner, 2026-12-14: "less things, more clean"): only what needs you wears the blue;
+   the other columns' heads are plain words on the paper. */
+.column[data-column='needs-you'] > .col-head {
+  --fg: var(--block-needs-fg);
+  --sel-fg: var(--block-needs-fg);
+  --fg-2: var(--block-needs-dim);
+  /* Its count is the block turned inside out: a white badge with the blue number. */
+  --decision: var(--block-needs-fg);
+  --decision-fg: var(--block-needs);
+  --status-waiting: var(--block-needs-fg);
+  background: var(--block-needs);
+}
+
 .col-sub {
   margin-left: auto;
   min-width: 0;
@@ -534,8 +548,9 @@ button.count-item .icon {
   overflow: hidden;
   margin: 0;
   color: var(--sel-fg);
-  font-size: var(--t-100);
-  font-weight: var(--w-medium);
+  font-size: var(--t-lead);
+  font-weight: var(--w-bold);
+  letter-spacing: var(--track-title);
   line-height: 1.4;
 }
 .title-btn {
@@ -2171,12 +2186,12 @@ body[data-surface='chat'] {
 .ctx-rail {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-6);
+  gap: var(--sp-3);
   min-width: 0;
   overflow-y: auto;
-  padding: var(--sp-5) var(--sp-4);
-  border-left: var(--line) solid var(--border);
-  background: var(--zone-shell);
+  padding: var(--sp-4) var(--sp-3);
+  border-left: var(--line) solid var(--hairline);
+  background: var(--page);
   font-size: var(--t-step);
   contain: layout paint;
 }
@@ -2189,14 +2204,18 @@ body[data-surface='chat'] {
   gap: var(--sp-2);
   margin: 0 0 var(--sp-3);
   color: var(--fg-2);
-  font-size: var(--t-eyebrow);
+  font-family: var(--mono);
+  font-size: var(--t-xs);
   font-weight: var(--w-strong);
-  letter-spacing: var(--track-eyebrow);
+  letter-spacing: var(--track-label);
   text-transform: uppercase;
 }
-.ctx-rail section + section {
-  padding-top: var(--sp-5);
-  border-top: var(--line) solid var(--hairline);
+/* Bold v3: the rail is the page's paper, and each section a card lifted off it. */
+.ctx-rail > section {
+  padding: var(--sp-4);
+  border-radius: var(--r-tile);
+  background: var(--block-calm);
+  box-shadow: var(--card-lift);
 }
 .ctx-rail .fl-row {
   margin: 0 calc(var(--sp-2) * -1);
@@ -2205,7 +2224,14 @@ body[data-surface='chat'] {
 .ctx-facts {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
+}
+/* Bold v3: each fact is a tile, its value the thing you read. */
+.ctx-facts > div {
+  min-width: 0;
+  padding: var(--sp-3);
+  border-radius: var(--r-tile);
+  background: var(--block-calm-well);
 }
 .ctx-l {
   color: var(--fg-2);
@@ -2220,8 +2246,9 @@ body[data-surface='chat'] {
   /* Room for a working agent's ring under the label. */
   margin-top: var(--sp-1);
   color: var(--sel-fg);
-  font-size: var(--fs);
-  font-weight: var(--w-medium);
+  font-size: var(--t-title);
+  font-weight: var(--w-bold);
+  letter-spacing: var(--track-title);
   font-variant-numeric: tabular-nums;
 }
 .ctx-more,
@@ -2360,13 +2387,14 @@ button.msg-more {
 .sticky-prompt .bubble {
   position: relative;
   margin: var(--sp-1) 0;
-  padding: var(--sp-1) var(--sp-3);
+  /* Bold v3: what you asked stays in view as a card of its own, in the text's full colour. */
+  padding: var(--sp-3) var(--sp-4);
   border: 0;
-  border-radius: 0;
-  box-shadow: var(--zone-ask-bar);
-  background: transparent;
-  color: var(--fg-2);
-  font-size: var(--t-step);
+  border-radius: var(--r-tile);
+  box-shadow: none;
+  background: var(--block-calm-well);
+  color: var(--fg);
+  font-size: var(--t-lead);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -2919,7 +2947,7 @@ button.step-main:active {
 .diff {
   max-height: 320px;
   overflow: auto;
-  padding: var(--sp-1) 0;
+  padding: var(--sp-2) 0;
   border-radius: var(--r-4);
   background: var(--code-bg);
   font-family: var(--mono);
@@ -2931,15 +2959,20 @@ button.step-main:active {
 }
 .dl {
   display: flex;
-  gap: 6px;
-  padding: 0 var(--sp-2);
+  gap: var(--sp-2);
+  padding: 0 var(--sp-3);
+  /* Bold v3: a changed line carries its colour down its leading edge as well as in its tint. */
+  border-left: var(--sp-1) solid transparent;
+  line-height: var(--lh-code);
   white-space: pre;
 }
 .dl[data-op='add'] {
-  background: color-mix(in srgb, var(--added) 12%, transparent);
+  border-left-color: var(--added);
+  background: color-mix(in srgb, var(--added) 16%, transparent);
 }
 .dl[data-op='del'] {
-  background: color-mix(in srgb, var(--removed) 12%, transparent);
+  border-left-color: var(--removed);
+  background: color-mix(in srgb, var(--removed) 16%, transparent);
 }
 .dl-op {
   flex: none;
@@ -3283,6 +3316,19 @@ button.cc-map-node:hover {
   min-height: var(--h-xl);
   padding: var(--sp-2) var(--sp-3);
 }
+/* Bold v3: the decision that is up next wears the needs-you blue across its head. */
+.apv[data-focus] > .apv-hd {
+  --fg: var(--block-needs-fg);
+  --sel-fg: var(--block-needs-fg);
+  --fg-2: var(--block-needs-dim);
+  --decision: var(--block-needs-fg);
+  --status-waiting: var(--block-needs-fg);
+  min-height: var(--h-touch);
+  border-radius: var(--r-12) var(--r-12) 0 0;
+  background: var(--block-needs);
+  color: var(--block-needs-fg);
+  font-size: var(--t-lead);
+}
 .task-card .apv {
   margin: 0;
 }
@@ -3474,14 +3520,14 @@ body[data-platform='windows'] .apv-ft > .apv-act {
 .apv-commits {
   overflow: hidden;
   border: var(--line) solid var(--hairline);
-  border-radius: var(--r-ctl);
+  border-radius: var(--r-12);
   background: var(--code-bg);
 }
 .apv-dh {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  min-height: var(--h-lg);
+  min-height: var(--h-xl);
   padding: 0 var(--sp-1) 0 var(--sp-3);
   border-bottom: var(--line) solid var(--hairline);
   background: var(--input-bg);
@@ -4081,9 +4127,9 @@ code.command-line {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: var(--sp-1) var(--sp-2);
-  border-bottom: 1px solid var(--border);
-  background: var(--zone-shell);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--page);
   container: switcher / inline-size;
 }
 /* Narrow (§2.18): the trailing cluster folds so the open tab keeps its title; the count and the
@@ -4155,8 +4201,10 @@ button.chat-head-title {
 }
 @container chat-head (min-width: 720px) {
   button.chat-head-title {
-    font-size: var(--t-hero);
-    letter-spacing: var(--track-title);
+    /* Bold v3: on a wide page a chat's name is its display line. */
+    font-size: var(--t-block);
+    font-weight: var(--w-heavy);
+    letter-spacing: var(--track-mega);
     line-height: var(--lh-tight);
   }
 }
@@ -4531,18 +4579,32 @@ button.new-chat kbd {
   margin-bottom: 8px;
 }
 .perms h1 {
-  margin: 0 0 var(--sp-1);
-  font-size: var(--t-hero);
-  font-weight: var(--w-strong);
-  letter-spacing: var(--track-title);
+  margin: 0 0 var(--sp-2);
+  /* Bold v3: the page's name is its display line. */
+  font-size: var(--t-block);
+  font-weight: var(--w-heavy);
+  letter-spacing: var(--track-mega);
   line-height: var(--lh-tight);
   color: var(--sel-fg);
 }
 .perms h2 {
-  margin: var(--sp-6) 0 2px;
-  font-size: var(--t-100);
-  font-weight: var(--w-strong);
+  margin: 0 0 var(--sp-half);
+  font-size: var(--t-title);
+  font-weight: var(--w-bold);
+  letter-spacing: var(--track-title);
   color: var(--sel-fg);
+}
+/* The page is a column on the paper; each kind of permission is a white card lifted off it. */
+.perms > * {
+  max-width: var(--w-page);
+  margin-inline: auto;
+}
+.perms-group {
+  margin-top: var(--sp-4);
+  padding: var(--sp-5);
+  border-radius: var(--r-tile);
+  background: var(--block-calm);
+  box-shadow: var(--card-lift);
 }
 .perms .hint {
   margin: 0;
@@ -4683,11 +4745,17 @@ button.new-chat kbd {
 .acct-head h1 {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--t-hero);
-  font-weight: var(--w-strong);
-  letter-spacing: var(--track-title);
+  gap: var(--sp-3);
+  /* Bold v3: the page's name is its display line. */
+  font-size: var(--t-block);
+  font-weight: var(--w-heavy);
+  letter-spacing: var(--track-mega);
+  line-height: var(--lh-tight);
   color: var(--sel-fg);
+}
+.acct-page > * {
+  max-width: var(--w-page);
+  margin-inline: auto;
 }
 /* The mark over an empty state (§2.26: the 40 line mark). */
 .empty-mark {
@@ -4700,11 +4768,12 @@ button.new-chat kbd {
   text-wrap: pretty;
 }
 .acct-card {
-  margin-bottom: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
-  border: 1px solid var(--border);
-  border-radius: var(--r-8);
-  background: var(--input-bg);
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5);
+  border: 0;
+  border-radius: var(--r-tile);
+  background: var(--block-calm);
+  box-shadow: var(--card-lift);
   scroll-margin-top: var(--sp-3);
 }
 /* "Open links in": a setting row on the page's own card style, the choice as a segmented control. */
@@ -5288,7 +5357,12 @@ button.inbox-entry[data-waiting] {
 /* ---- Welcome (§2.38, webview/welcome.tsx): the hero, the Ask box, two columns; the whole width ---- */
 
 body[data-surface='welcome'] {
-  background: var(--bg);
+  background: var(--hero-wash), var(--page);
+}
+body[data-surface='tasks'],
+body[data-surface='accounts'],
+body[data-surface='permissions'] {
+  background: var(--page);
 }
 .welcome {
   display: flex;
@@ -5300,31 +5374,46 @@ body[data-surface='welcome'] {
 }
 .wl-hero {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   flex-wrap: wrap;
-  gap: var(--sp-2) var(--sp-4);
+  gap: var(--sp-2) var(--sp-3);
 }
 .wl-mark {
   flex: none;
-  width: var(--sp-12);
-  height: var(--sp-12);
   color: var(--brand);
 }
-.wl-hello h1 {
-  margin: 0;
-  color: var(--sel-fg);
-  font-size: var(--t-display);
-  font-weight: var(--w-strong);
-  letter-spacing: var(--track-display);
-  line-height: var(--lh-tight);
+.wl-hello {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
 }
 .wl-hello p {
-  margin: var(--sp-1) 0 0;
+  margin: 0;
   color: var(--fg-2);
-  font-size: var(--t-lg);
+  font-size: var(--t-title);
 }
 .wl-grow {
   flex: 1;
+}
+.wl-blocks {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 0.95fr);
+  align-items: start;
+  gap: var(--sp-4);
+}
+/* First run: two blocks, where to start and what happens next. */
+.wl-blocks.wl-first {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+}
+.wl-steps > li + li {
+  margin-top: var(--sp-2);
+}
+@media (max-width: 1100px) {
+  .wl-blocks,
+  .wl-blocks.wl-first {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .wl-cols {
   display: grid;
@@ -5433,12 +5522,16 @@ body[data-surface='welcome'] {
 }
 .wl-bar {
   display: block;
-  width: 72px;
+  width: 100%;
+  margin-top: var(--sp-2);
 }
 .wl-agents {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--sp-3) var(--sp-6);
+  gap: var(--sp-2);
+}
+.wl-agents > .fl-block__item + .fl-block__item {
+  margin-top: 0;
 }
 .wl-agent .wl-two b {
   color: var(--sel-fg);
@@ -5460,6 +5553,10 @@ body[data-surface='welcome'] {
   .wl-first .wl-agents {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+.wl-demo {
+  display: flex;
+  margin: var(--sp-4) 0 var(--sp-2);
 }
 .wl-col > .wl-demo {
   flex-direction: row;
