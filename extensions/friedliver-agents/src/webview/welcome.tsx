@@ -12,7 +12,7 @@ import { isVendor, preselectAgents } from '../shared/accounts';
 import { ago, cardLine, needsYou, openChats, planProgress } from '../shared/view';
 import { connectStatus, welcomeSummary } from '../shared/welcome';
 import { Dot, send, useHost, useNow, useRoster } from './common';
-import { AskBox, Avatar, Block, BlockItem, BlockNote, BlockSub, BrandMark, Button, Card, Eyebrow, Icon, Keycaps, Mega, Progress, type IconName } from './ui';
+import { AskBox, Avatar, Block, BlockItem, BlockNote, BlockSub, BrandMark, Button, Eyebrow, Icon, Keycaps, Mega, Progress, type IconName } from './ui';
 
 /** First run: what happens after you connect an agent (V17). */
 const NEXT_STEPS: { icon: IconName; title: string; text: string }[] = [
@@ -80,60 +80,54 @@ function Welcome() {
       </div>
 
       {firstRun ? (
-        <div class="wl-cols wl-first">
-          <div class="wl-col">
-            <section aria-label="Connect an agent">
-              <h2 class="wl-h">
-                Connect an agent <span class="wl-grow" />
-                <Button variant="link" muted onClick={() => send({ type: 'openAccounts' })}>
-                  Agents &amp; Accounts
-                </Button>
-              </h2>
-              <div class="wl-agents">
-                {roster.agents.filter(isVendor).map((a) => {
-                  const s = connectStatus(roster.signIn[a]);
-                  return (
-                    <Card key={a} as="div" variant="flat" class="wl-tile">
-                      <Avatar agent={a} size="lg" />
-                      <span class="wl-two">
-                        <b>{agentFace(a).name}</b>
-                        <span>{s.words}</span>
-                      </span>
-                      {s.connected ? (
-                        <Dot state="done" still />
-                      ) : (
-                        <Button size="sm" aria-label={`Connect ${agentFace(a).name}`} onClick={() => send({ type: 'openAccounts', agent: a })}>
-                          Connect
-                        </Button>
-                      )}
-                    </Card>
-                  );
-                })}
-              </div>
-            </section>
+        <div class="wl-blocks wl-first">
+          <Block tone="calm" label="Connect an agent" eyebrow="Start here" meta={`${two(roster.agents.filter(isVendor).length)} agents`} title="connect an agent">
+            <div class="wl-agents">
+              {roster.agents.filter(isVendor).map((a) => {
+                const s = connectStatus(roster.signIn[a]);
+                return (
+                  <BlockItem key={a}>
+                    <Avatar agent={a} size="lg" />
+                    <span class="wl-two">
+                      <b>{agentFace(a).name}</b>
+                      <span>{s.words}</span>
+                    </span>
+                    {s.connected ? (
+                      <Dot state="done" still />
+                    ) : (
+                      <Button size="sm" aria-label={`Connect ${agentFace(a).name}`} onClick={() => send({ type: 'openAccounts', agent: a })}>
+                        Connect
+                      </Button>
+                    )}
+                  </BlockItem>
+                );
+              })}
+            </div>
             <section aria-label="Try the demo agent" class="wl-demo">
               <Button variant="quiet" icon="play" onClick={() => send({ type: 'createTask', agent: 'demo', prompt: 'Show me what you can do', worktree: false })}>
                 Try the demo agent
               </Button>
               <p class="wl-empty">It runs on this machine with no account, so you can see a chat, a request and a review before you sign in.</p>
             </section>
-          </div>
-          <div class="wl-col">
-            <section aria-label="What happens next">
-              <h2 class="wl-h">What happens next</h2>
-              <ol class="wl-steps">
-                {NEXT_STEPS.map((step) => (
-                  <li key={step.title} class="wl-row wl-live">
+            <Button variant="link" muted onClick={() => send({ type: 'openAccounts' })}>
+              Agents &amp; Accounts
+            </Button>
+          </Block>
+          <Block tone="calm" label="What happens next" eyebrow="How it goes" meta={`${two(NEXT_STEPS.length)} steps`} title="what happens next">
+            <ol class="wl-steps">
+              {NEXT_STEPS.map((step) => (
+                <li key={step.title}>
+                  <BlockItem>
                     <Icon name={step.icon} />
                     <span class="wl-two">
                       <b>{step.title}</b>
                       <span>{step.text}</span>
                     </span>
-                  </li>
-                ))}
-              </ol>
-            </section>
-          </div>
+                  </BlockItem>
+                </li>
+              ))}
+            </ol>
+          </Block>
         </div>
       ) : (
         <div class="wl-blocks">

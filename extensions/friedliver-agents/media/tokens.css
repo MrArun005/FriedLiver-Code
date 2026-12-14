@@ -356,6 +356,8 @@
      dark the page is the editor's own ground and cards are told apart by tone; the light theme is paper with
      white cards that cast a soft shadow. */
   --page: var(--bg);
+  /* A settings page's column: wide enough for a table, narrow enough to read. */
+  --w-page: 1040px;
   --card-lift: 0 0 0 0 transparent;
   /* The open tab in a strip: a raised pill. */
   --tab-on: color-mix(in srgb, var(--fg) 13%, var(--bg));

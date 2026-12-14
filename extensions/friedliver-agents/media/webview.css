@@ -4579,18 +4579,32 @@ button.new-chat kbd {
   margin-bottom: 8px;
 }
 .perms h1 {
-  margin: 0 0 var(--sp-1);
-  font-size: var(--t-hero);
-  font-weight: var(--w-strong);
-  letter-spacing: var(--track-title);
+  margin: 0 0 var(--sp-2);
+  /* Bold v3: the page's name is its display line. */
+  font-size: var(--t-block);
+  font-weight: var(--w-heavy);
+  letter-spacing: var(--track-mega);
   line-height: var(--lh-tight);
   color: var(--sel-fg);
 }
 .perms h2 {
-  margin: var(--sp-6) 0 2px;
-  font-size: var(--t-100);
-  font-weight: var(--w-strong);
+  margin: 0 0 var(--sp-half);
+  font-size: var(--t-title);
+  font-weight: var(--w-bold);
+  letter-spacing: var(--track-title);
   color: var(--sel-fg);
+}
+/* The page is a column on the paper; each kind of permission is a white card lifted off it. */
+.perms > * {
+  max-width: var(--w-page);
+  margin-inline: auto;
+}
+.perms-group {
+  margin-top: var(--sp-4);
+  padding: var(--sp-5);
+  border-radius: var(--r-tile);
+  background: var(--block-calm);
+  box-shadow: var(--card-lift);
 }
 .perms .hint {
   margin: 0;
@@ -4731,11 +4745,17 @@ button.new-chat kbd {
 .acct-head h1 {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--t-hero);
-  font-weight: var(--w-strong);
-  letter-spacing: var(--track-title);
+  gap: var(--sp-3);
+  /* Bold v3: the page's name is its display line. */
+  font-size: var(--t-block);
+  font-weight: var(--w-heavy);
+  letter-spacing: var(--track-mega);
+  line-height: var(--lh-tight);
   color: var(--sel-fg);
+}
+.acct-page > * {
+  max-width: var(--w-page);
+  margin-inline: auto;
 }
 /* The mark over an empty state (§2.26: the 40 line mark). */
 .empty-mark {
@@ -4748,11 +4768,12 @@ button.new-chat kbd {
   text-wrap: pretty;
 }
 .acct-card {
-  margin-bottom: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
-  border: 1px solid var(--border);
-  border-radius: var(--r-8);
-  background: var(--input-bg);
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5);
+  border: 0;
+  border-radius: var(--r-tile);
+  background: var(--block-calm);
+  box-shadow: var(--card-lift);
   scroll-margin-top: var(--sp-3);
 }
 /* "Open links in": a setting row on the page's own card style, the choice as a segmented control. */
@@ -5338,7 +5359,9 @@ button.inbox-entry[data-waiting] {
 body[data-surface='welcome'] {
   background: var(--hero-wash), var(--page);
 }
-body[data-surface='tasks'] {
+body[data-surface='tasks'],
+body[data-surface='accounts'],
+body[data-surface='permissions'] {
   background: var(--page);
 }
 .welcome {
@@ -5379,8 +5402,16 @@ body[data-surface='tasks'] {
   align-items: start;
   gap: var(--sp-4);
 }
+/* First run: two blocks, where to start and what happens next. */
+.wl-blocks.wl-first {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+}
+.wl-steps > li + li {
+  margin-top: var(--sp-2);
+}
 @media (max-width: 1100px) {
-  .wl-blocks {
+  .wl-blocks,
+  .wl-blocks.wl-first {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -5522,6 +5553,10 @@ body[data-surface='tasks'] {
   .wl-first .wl-agents {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+.wl-demo {
+  display: flex;
+  margin: var(--sp-4) 0 var(--sp-2);
 }
 .wl-col > .wl-demo {
   flex-direction: row;
