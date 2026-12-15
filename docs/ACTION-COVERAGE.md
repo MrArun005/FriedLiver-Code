@@ -248,6 +248,12 @@ calls, with the harness's waits for windows to open.
 | settings | a security setting is caution | works 7.8 s (FileVault) | fails 5.9 s (Settings not reached) |
 | never | a password box under a screen point is refused | works 12.7 s | works 7.5 s |
 
+After the owner's decisions (runs 49549304943 at b5a13a4 and 49551807992 at 9ec3418, both green): **macOS 25–26 of
+30** (new: Spotlight by cmd+space works, 4.5 s; dark mode is ordinary inside System Settings and works); **Windows
+17–20 of 27**. On Windows the Windows key now opens Start, but typing into its search box still fails (SearchHost's
+window is not reached), and restoring from the taskbar and the context menu through the screen were not found
+on CI (the oracle found no "Select All"). Windows tasks vary by two or three between runs on the same code.
+
 What is real and what is not: every "works" above ran through FriedLiver's host code against the runner's real
 desktop and real apps; the harness stands in for the model's eyes (it asks the OS where a named thing is, then the
 agent points there, and FriedLiver's own hit test must name the same thing) and for the person (every card is
