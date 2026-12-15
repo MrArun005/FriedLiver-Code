@@ -15,6 +15,8 @@ import { asksEveryTime, controlRisk, isUiMode, keysRisk, questionRisk, worse, ty
 import { checkBrowserUrl, screenshotFile } from './browserRules';
 import { isSensitive } from './permissions';
 import { userSetting, type InspectedSetting } from './settings';
+import { actShow, keysShow, pointed, pointShow, typeShow, type PointerOverlay } from './pointerOverlay';
+import { prepareAnnotate } from './annotate';
 
 export type Platform = 'mac' | 'win';
 
@@ -244,6 +246,18 @@ public static class FlUi {
 
   static bool Secure(AutomationElement e) { try { return e.Current.IsPassword; } catch (Exception) { return false; } }
 
+  [DllImport("user32.dll", EntryPoint = "SetThreadDpiAwarenessContext")] static extern IntPtr FrameDpiAware(IntPtr context);
+  /// Where a control is on screen, for the FriedLiver pointer (pointerOverlay.ts): [x, y, width, height] in physical
+  /// pixels (per-monitor aware, as the overlay and the pointer tools count them), or null when it has no place.
+  static int[] FrameOf(AutomationElement e) {
+    try { FrameDpiAware(new IntPtr(-4)); } catch (Exception) { }
+    try {
+      var r = e.Current.BoundingRectangle;
+      if (r.IsEmpty || double.IsInfinity(r.Width) || double.IsInfinity(r.Height) || r.Width < 1 || r.Height < 1) return null;
+      return new int[] { (int)Math.Round(r.X), (int)Math.Round(r.Y), (int)Math.Round(r.Width), (int)Math.Round(r.Height) };
+    } catch (Exception) { return null; }
+  }
+
   static string RoleOf(AutomationElement e) {
     var type = e.Current.ControlType;
     string word;
@@ -377,7 +391,7 @@ public static class FlUi {
       if (e == null) return Answer("error", "gone");
       if (Secure(e)) return Answer("secure", true);
       var role = RoleOf(e);
-      return Answer("role", role, "name", NameOf(e), "secure", false, "disabled", !e.Current.IsEnabled, "dialog", Question(e));
+      return Answer("role", role, "name", NameOf(e), "secure", false, "disabled", !e.Current.IsEnabled, "dialog", Question(e), "frame", FrameOf(e));
     } catch (Exception x) { return Failed(x); }
   }
 
@@ -802,7 +816,7 @@ const PS_UI_POINTER_CS = String.raw`
       var e = FocusIn(pid);
       if (e == null) return Answer("none", true);
       if (Secure(e)) return Answer("secure", true);
-      return Answer("role", RoleOf(e), "name", NameOf(e), "secure", false);
+      return Answer("role", RoleOf(e), "name", NameOf(e), "secure", false, "frame", FrameOf(e));
     } catch (Exception x) { return Failed(x); }
   }
 
@@ -1061,6 +1075,8 @@ export interface SystemDeps {
   onHalt?(message: string): void;
   /** The macOS helper that reads and uses an app's controls (bin/friedliver-ui); without it the system_ui_* tools say so there. Windows needs none (PowerShell and UI Automation). */
   uiHelper?: string;
+  /** The FriedLiver pointer (pointerOverlay.ts): shows where and what app control acts on, draws system_ui_annotate's notes. */
+  pointer?: PointerOverlay;
 }
 
 export const NOT_SUPPORTED = "Mac & Windows control isn't supported on this system: FriedLiver can act on macOS and Windows only.";
@@ -1123,6 +1139,14 @@ export class SystemControl {
     this.deps.onHalt?.(reason);
   }
 
+  /**
+   * The person clicked Stop on the FriedLiver pointer's pill (pointerOverlay.ts). The host decides what that does
+   * (extension.ts calls stop()); returns how to stop listening. Nothing without a pointer overlay.
+   */
+  onStop(listener: () => void): () => void {
+    return this.deps.pointer?.onStop(listener) ?? (() => {});
+  }
+
   /** Why app control is halted, if it is: an agent's next action is asked for, saying so. */
   paused(): string | undefined {
     return this.halted;
@@ -1145,7 +1169,7 @@ export class SystemControl {
     try {
       return await run(AbortSignal.any([signal, stopper]));
     } catch (err) {
-      if (stopper.aborted) throw new Error(`${this.halted ?? 'Stopped.'} It was cut off part way; nothing more was done. Ask the person before you continue.`);
+      if (stopper.aborted) throw new Error(`${this.halted ?? 'Stopped.'} It was cut off part way; nothing more was done. Ask the person before you continue.`, { cause: err });
       throw err;
     } finally {
       this.acting--;
@@ -1342,7 +1366,7 @@ export class SystemControl {
       }
       case 'system_ui_act': {
         const app = await this.uiApp(call.app);
-        const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string }>(['describe', String(app.pid), call.id], new AbortController().signal);
+        const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string; frame?: unknown }>(['describe', String(app.pid), call.id], new AbortController().signal);
         if (c.secure) throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
         const role = plain(c.role ?? 'control', 40);
@@ -1356,7 +1380,9 @@ export class SystemControl {
         // The Mac helper names the window the id was read in; acting checks it is still the one in front.
         const inWindow = typeof c.window === 'string' && /^[0-9a-f]{16}$/.test(c.window) ? [c.window] : [];
         const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, 'set', ...inWindow], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...inWindow]);
-        const act = async (signal: AbortSignal) => (await this.guarded(signal, (s) => this.ui(exec, s)), `Done: ${text} in ${app.name}.`);
+        // Shown on screen by the FriedLiver pointer while it acts (pointerOverlay.ts), started now while the user is asked.
+        const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), (s) => this.ui(exec, s));
+        const act = async (signal: AbortSignal) => (await this.guarded(signal, shown), `Done: ${text} in ${app.name}.`);
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
         const risk = worse(appRisk(app.name), call.action === 'focus' ? 'none' : worse(controlRisk(label), questionRisk(question)));
         return {
@@ -1374,12 +1400,15 @@ export class SystemControl {
         const words = p === 'win' ? winKeysWords(keys) : keysWords(keys);
         // Return and Space press what has the keyboard: in a dialog, its question decides (Return on "replace it?" replaces).
         let question = '';
+        let focusFrame: unknown;
         if (keysRisk(keys.key) === 'send') {
-          const f = await this.ui<{ dialog?: string }>(['describe', String(app.pid), '-'], new AbortController().signal);
+          const f = await this.ui<{ dialog?: string; frame?: unknown }>(['describe', String(app.pid), '-'], new AbortController().signal);
           question = plain(typeof f.dialog === 'string' ? f.dialog : '', 400);
+          focusFrame = f.frame;
         }
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
-        const press = async (signal: AbortSignal) => (await this.guarded(signal, (s) => this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s)), `Pressed ${words} in ${app.name}.`);
+        const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), (s) => this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s));
+        const press = async (signal: AbortSignal) => (await this.guarded(signal, shown), `Pressed ${words} in ${app.name}.`);
         const risk = worse(appRisk(app.name), worse(keysRisk(keys.key), questionRisk(question)));
         return {
           ...done(`app:${app.name}`, text, `${text} in ${app.name}`, press),
@@ -1392,6 +1421,14 @@ export class SystemControl {
         return this.preparePoint(call);
       case 'system_ui_type':
         return this.prepareType(call);
+      case 'system_ui_annotate':
+        // Draws only: never a click or a key (annotate.ts).
+        return prepareAnnotate(call, {
+          pointer: this.deps.pointer,
+          uiApp: (name) => this.uiApp(name),
+          describe: (pid, id) => this.ui(['describe', String(pid), id], new AbortController().signal),
+          point: (pid, x, y) => this.pointer<PointUnder>(this.uiExec(['point', String(pid), String(x), String(y)]), call.app ?? '', { tool: 'system_ui_point', app: call.app ?? '', action: 'move', x, y }, new AbortController().signal),
+        });
     }
   }
 
@@ -1630,6 +1667,7 @@ export class SystemControl {
     // drag, at either end). In a browser, an unnamed or vaguely named spot is the browser's risk only: the owner's
     // decision of 2026-12-15 (appControlMode.ts), so careful asks and "Do it" goes on.
     const risk = worse(appRisk(app.name), call.action === 'move' ? 'none' : worse(controlRisk(label), controlRisk(endName)));
+    const shown = pointed(this.deps.pointer, pointShow({ pid: app.pid, app: app.name }, call, at.area || !at.role ? '' : role, label), (s) => this.pointer<PointUnder>(exec, app.name, call, s));
     return {
       tool: call.tool,
       target: `app:${app.name}`,
@@ -1638,7 +1676,7 @@ export class SystemControl {
       risk,
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
-        const done = await this.guarded(signal, (s) => this.pointer<PointUnder>(exec, app.name, call, s));
+        const done = await this.guarded(signal, shown);
         // The id system_screenshot_window takes: the CGWindowID on the Mac, the process id on Windows ("shot").
         const id = [done.shot, at.shot, done.window, at.window].find((n) => Number.isSafeInteger(n));
         return `Done: ${text} in ${app.name}. Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) before the next step: what is on screen has likely changed.`;
@@ -1650,13 +1688,14 @@ export class SystemControl {
   private async prepareType(call: Extract<PointerCall, { tool: 'system_ui_type' }>): Promise<Prepared> {
     const app = await this.uiApp(call.app);
     const pid = String(app.pid);
-    const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean }>(this.uiExec(['focused', pid]), app.name, call, new AbortController().signal);
+    const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; frame?: unknown }>(this.uiExec(['focused', pid]), app.name, call, new AbortController().signal);
     if (f.secure) throw new Error(PASSWORD_FIELD);
     const role = plain(f.role ?? '', 40);
     const label = plain(f.name ?? '', 120);
     const where = f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}`;
     const text = `Type ${quote(call.text, 400)} ${where}`;
     const exec = this.uiExec(['type', pid], call.text);
+    const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer(exec, app.name, call, s));
     // A newline is the Return key, which sends in a chat or a form.
     const risk = worse(appRisk(app.name), call.text.includes('\n') ? 'send' : 'none');
     return {
@@ -1667,7 +1706,7 @@ export class SystemControl {
       risk,
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
-        await this.guarded(signal, (s) => this.pointer(exec, app.name, call, s));
+        await this.guarded(signal, shown);
         return `Typed ${call.text.length} characters in ${app.name}. Take a new screenshot (system_screenshot_window) before the next step.`;
       },
     };
@@ -1794,11 +1833,13 @@ export function auditLine(e: { at: number; agent: string; chat: string; call: Sy
  * friedliver.system.* from the user's own settings only (a repository's settings never turn these on):
  * on by default, Full auto never covering them unless the user says so, every tool on unless turned off.
  */
-export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'tools') => InspectedSetting<unknown> | undefined): {
+export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'tools' | 'showPointer') => InspectedSetting<unknown> | undefined): {
   enabled: boolean;
   fullAutoAllowed: boolean;
   appControl: UiMode;
   tools: Record<SystemTool, boolean>;
+  /** friedliver.system.showPointer: the FriedLiver pointer shows what app control acts on (pointerOverlay.ts). */
+  showPointer: boolean;
 } {
   const enabled = userSetting(inspect('enabled')).value;
   const fullAuto = userSetting(inspect('fullAutoAllowed')).value;
@@ -1813,5 +1854,7 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
     appControl: isUiMode(appControl) ? appControl : 'careful',
     // The tools that act inside other apps are off until the user turns each on.
     tools: Object.fromEntries(SYSTEM_TOOLS.map((k) => [k, DEFAULT_OFF.has(k) ? t[k] === true : t[k] !== false])) as Record<SystemTool, boolean>,
+    // On unless the user's own settings turn it off: a repository never hides what an agent does on the desktop.
+    showPointer: userSetting(inspect('showPointer')).value !== false,
   };
 }

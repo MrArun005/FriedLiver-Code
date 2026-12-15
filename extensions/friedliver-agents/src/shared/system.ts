@@ -17,6 +17,7 @@ export const SYSTEM_TOOLS = [
   'system_ui_keys',
   'system_ui_point',
   'system_ui_type',
+  'system_ui_annotate',
 ] as const;
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
@@ -38,6 +39,7 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_ui_keys: 'Press keys in an app',
   system_ui_point: 'Click, drag and scroll in an app',
   system_ui_type: 'Type text in an app',
+  system_ui_annotate: 'Draw on the screen to explain (circles, arrows, notes)',
 };
 
 /** "Wants to …" on an approval card. */
@@ -56,6 +58,7 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_ui_keys: 'press keys in',
   system_ui_point: 'use the pointer in',
   system_ui_type: 'type in',
+  system_ui_annotate: 'draw on the screen over',
 };
 
 export const SYSTEM_LIMITS = {
@@ -200,7 +203,7 @@ export function unsupportedOn(platform: SystemSettingsView['platform']): SystemT
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----
 
-export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type'] as const satisfies readonly SystemTool[];
+export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_annotate'] as const satisfies readonly SystemTool[];
 export const isUiTool = (tool: SystemTool): boolean => (UI_TOOLS as readonly SystemTool[]).includes(tool);
 
 /** Off until the user turns them on: new, and they act inside other apps. */

@@ -1158,6 +1158,50 @@
           "scope": "machine",
           "markdownDescription": "How much agents do inside your apps (`system_ui_*`) before they ask. Never on Full auto either way. Only your user settings count. See docs/SYSTEM-CONTROL.md, \"Careful and Do it\"."
         },
+        "friedliver.system.showPointer": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "markdownDescription": "Show the FriedLiver pointer while agents act in your apps: a ring around the control it is about to use (or a pointer at the point) with a label like `Click · button \"Save\"`, a moment before it acts. It never takes a click or the focus, and is never in the agent's window screenshots. Only your user settings count."
+        },
+        "friedliver.system.pointerSpeed": {
+          "type": "string",
+          "enum": [
+            "slow",
+            "normal",
+            "fast"
+          ],
+          "enumDescriptions": [
+            "Slow: shown about 0.9 s before each action, moving gently.",
+            "Normal: shown about 0.35 s before each action.",
+            "Fast: shown about 0.08 s before each action."
+          ],
+          "default": "normal",
+          "scope": "machine",
+          "markdownDescription": "How long the FriedLiver pointer shows what it is about to do, and how fast it moves between controls. It changes only what you see and that short wait; the safety checks are the same."
+        },
+        "friedliver.system.pointerColor": {
+          "type": "string",
+          "default": "#2457e6",
+          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
+          "patternErrorMessage": "A colour like #2457e6.",
+          "scope": "machine",
+          "markdownDescription": "The FriedLiver pointer's colour (ring, pointer, label and notes), like `#2457e6`. The label's text is white or black, whichever reads at 4.5:1 or better on it."
+        },
+        "friedliver.system.whileIWork": {
+          "type": "string",
+          "enum": [
+            "background",
+            "pause"
+          ],
+          "enumDescriptions": [
+            "Background: agents work in their app beside you. The pointer shows only over that app's window where it is on top; a small pill in the corner says what it is working in, with Stop.",
+            "Pause: agents pause for you while you use the computer. The pointer shows over the app it uses, with a Stop pill; Esc twice also stops."
+          ],
+          "default": "background",
+          "scope": "machine",
+          "markdownDescription": "What app control does while you use your computer. Only your user settings count. See docs/SYSTEM-CONTROL.md."
+        },
         "friedliver.system.tools": {
           "type": "object",
           "scope": "machine",
@@ -1232,6 +1276,11 @@
               "type": "boolean",
               "default": false,
               "description": "Type text as keys into what has the focus in an app (macOS and Windows; asked per app, and every time for text with a newline)"
+            },
+            "system_ui_annotate": {
+              "type": "boolean",
+              "default": false,
+              "description": "Draw on the screen to explain: circles, arrows, highlights and short notes over an app's window (never clicks or types, so not asked)"
             }
           },
           "additionalProperties": false,

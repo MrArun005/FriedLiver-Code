@@ -13,6 +13,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { SystemControl, winPowerShell } from '../src/host/system';
+import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
 import { controlRisk, type UiRisk } from '../src/shared/appControlMode';
 
 const MAC = process.platform === 'darwin';
@@ -277,7 +278,9 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
         if (process.env.FRIEDLIVER_REQUIRE_AX) throw new Error(`${blocked} (FRIEDLIVER_REQUIRE_AX is set: CI's runner grants it, so this is a regression.)`);
       }
     }
-    sys = new SystemControl({ home: os.homedir(), shotsBase: dir, ...(uiHelper ? { uiHelper } : {}) });
+    // The FriedLiver pointer shows each action in the recording, as it would for a person (its own checks: systemOverlay.test.ts).
+    const pointer = new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
+    sys = new SystemControl({ home: os.homedir(), shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), pointer });
     const apps = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(signal)) as { installed: string[]; running: string[] };
     console.log(`Installed apps here (${apps.installed.length}): ${apps.installed.join(', ')}`);
     console.log(`Running with windows: ${apps.running.join(', ')}`);

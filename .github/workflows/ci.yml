@@ -88,6 +88,25 @@ jobs:
         env:
           FRIEDLIVER_SYSTEM_SMOKE: '1'
         run: npx vitest run test/systemPointer.test.ts
+      # The FriedLiver pointer (pointerOverlay.ts) over a real window: full-screen screenshots show its ring in the
+      # accent colour around the control and none in the window screenshot the agent reads; a click goes through it to
+      # the app (the pointer tool's own "covered" check passes with it up; on Windows WindowFromPoint never returns
+      # it); a note in a chosen colour; its Stop pill takes a real click. The screenshots go up as an artifact.
+      - name: The FriedLiver pointer on a real window
+        if: always() && runner.os != 'Linux'
+        timeout-minutes: 30
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_SYSTEM_SMOKE: '1'
+          FRIEDLIVER_POINTER_DIR: ${{ runner.temp }}/app-control-pointer
+        run: npx vitest run test/systemOverlay.test.ts
+      - name: The FriedLiver pointer's screenshots
+        if: always() && runner.os != 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-control-pointer-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/app-control-pointer
+          if-no-files-found: warn
       # The composer mic's Swift helper compiles (build.yml builds and bundles it).
       - name: Compile the dictation helper
         if: runner.os == 'macOS'

@@ -31,6 +31,7 @@ Windows control".
 | `system_ui_keys` | One key combination to that app (`cmd+s`, `return`, `escape`): modifiers and one key from a fixed list | A key event posted to that app's process | `SendKeys`, after the app's window is brought to the front; nothing is sent if it does not come to the front. `cmd` is Ctrl |
 | `system_ui_point` | The pointer at a pixel of the app's front window as its screenshot shows it: click, double click, right click, move, drag, scroll | Real mouse events (CGEvent), after the app is brought to the front | `SendInput` mouse events, after the app's window is brought to the front (nothing is sent if it does not come) |
 | `system_ui_type` | Text typed as keys into what has the keyboard focus in that app (up to 2,000 characters) | Key events with the text, posted to that app's process | `SendInput` Unicode key events, only while that app's window is in front |
+| `system_ui_annotate` | Draws on screen over an app's window to explain: a circle, an arrow, a highlight or a short note; never clicks or types (see "The FriedLiver pointer") | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
 
 No brightness: neither OS has a built-in way without extra programs.
 
@@ -182,6 +183,61 @@ asks first).
 - The status bar shows "Agent used: Open Spotify" for a few seconds after each
   action.
 
+### The FriedLiver pointer (what it is doing, on screen)
+
+While an agent acts in an app (`system_ui_act`, `_point`, `_type`, `_keys`),
+the **FriedLiver pointer** shows where and what: a soft ring in the accent
+colour around the control (or a pointer and a ring at the point; a line for a
+drag) with a label like `Click · button "Save"`, `Type · text field "To"` or
+`Keys · ⌘S`. It shows a moment before the action, stays during it and fades
+about 0.6 s after; the next action moves it from where it was. Labels are a
+role and a name only (40 characters at most), never what is typed; password
+fields are refused before anything is drawn.
+
+It never takes the focus or a click: on macOS borderless non-activating panels
+that ignore the mouse, above other windows, on every Space, not in the Dock or
+the app switcher (`native/friedliver-pointer.swift`, an accessory app); on
+Windows layered, topmost, `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
+WS_EX_TOOLWINDOW` tool windows owned by a hidden window, answering
+`WM_NCHITTEST` with `HTTRANSPARENT`, so `WindowFromPoint` (the pointer tools'
+"covered" check) and every click go to the app under it (`PS_POINTER` in
+`src/host/pointerOverlay.ts`). It shows in screen recordings, but not in
+`system_screenshot_window` PNGs (a window screenshot is that window alone), so
+the agent sees the real app.
+
+One small process per session, started on the first action (while you are
+asked) and fed one line of JSON per message on stdin, like the rest: a fixed
+path, no shell, fixed script text, data only on stdin. It quits when FriedLiver
+goes away or after a minute with nothing to show. If it cannot start, the
+action goes on without it (logged in **FriedLiver: System Actions**).
+
+- `friedliver.system.showPointer` (on): off shows nothing and waits for nothing.
+- `friedliver.system.pointerSpeed` (`normal`): how long it shows before acting
+  and how fast it moves: `slow` about 0.9 s, `normal` 0.35 s, `fast` 0.08 s.
+  Only what you see and that wait change; the checks are the same.
+- `friedliver.system.pointerColor` (`#2457e6`): the ring, pointer, label and
+  notes; the label's text is white or black, whichever reads at 4.5:1 or better.
+- `friedliver.system.whileIWork` (`background`): in the background nothing is
+  drawn over your own work: the ring shows only where the app's window is the
+  one on top, and a small pill in the corner (top right on a Mac, by the tray on
+  Windows) says "FriedLiver · working in Mail ■ Stop". With `pause` the ring
+  always shows and the Stop pill sits at the bottom of the screen with "Esc Esc".
+
+**Stop.** The pill is the one part that takes a click (without activating
+anything). A click prints `{"event":"stop"}` from the overlay;
+`SystemControl.onStop(listener)` passes it on, and the extension calls
+`SystemControl.stop()` with it, as the Stop command does. A stop takes the
+pointer, the notes and the pill away at once.
+
+**Notes (`system_ui_annotate`, off until you turn it on).** An agent can draw to
+explain without acting: `circle` a control (an id from `system_ui_read`) or a
+point of the window's screenshot, an `arrow` between two, `highlight` a control
+or an area, a `text` note (140 characters), or `clear`. Notes stay until
+`clear`, the next action or `seconds` (20 by default, 120 at most). It never
+clicks or types, so it is never asked for (unless app control was stopped);
+FriedLiver's own windows and password fields are refused, and in the background
+nothing is drawn where another window covers the app.
+
 ## macOS permissions
 
 - Listing apps and windows and bringing apps forward use NSWorkspace,
@@ -208,6 +264,11 @@ and a clipboard round trip, and drives a small form it opens with the
 `system_ui_*` scripts (read, fill, press, a key, a password box refused, a
 stale id refused). CI's Mac runs the `system_ui_*` helper on TextEdit. On both, whole tasks run in real
 apps through the host code (`test/appControlTasks.test.ts`: TextEdit, Calculator, Notepad, Character Map),
-recorded and timed as the app-control benchmark. Still to try by hand on each OS: opening apps,
+recorded and timed as the app-control benchmark (with the FriedLiver pointer showing each action). The pointer itself
+(`test/systemOverlay.test.ts`) is shown over a real window on both: full-screen screenshots must show its ring's
+colour around the control and the window screenshot must not; a click goes through it (the pointer tool's
+"covered" check passes with it up, and on Windows `WindowFromPoint` on the ring returns the app, never the overlay);
+a note in another colour; a real click on its Stop pill. The screenshots are kept as the `app-control-pointer-*`
+artifacts. Still to try by hand on each OS: opening apps,
 files and links, focus, notifications, volume, Shortcuts and window
 screenshots, with the permissions above.

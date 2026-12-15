@@ -7,6 +7,7 @@
 // runtime itself; written out here, it holds next to nothing.
 import { AGENT_KEYS } from '../shared/model';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID } from '../shared/system';
+import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
@@ -377,7 +378,40 @@ function systemTools() {
       inputSchema: schema({ app: NAME, keys: { type: 'string', minLength: 1, maxLength: 40 } }, ['app', 'keys']),
     },
     ...pointerTools(NAME, ASKS, schema),
+    annotateTool(NAME, schema),
   ];
+}
+
+/** Drawing on the screen to explain (shared/annotate.ts): the FriedLiver pointer's notes, never a click or a key. */
+function annotateTool(NAME: object, schema: (properties: Record<string, object>, required?: string[]) => object): { name: string; title: string; description: string; inputSchema: object; annotations?: { readOnlyHint: boolean } } {
+  const PIXEL = { type: 'integer', minimum: 0, maximum: POINTER_LIMITS.coord };
+  const ID = { type: 'string', pattern: UI_ID.source };
+  return {
+    name: 'system_ui_annotate',
+    title: 'Draw on the screen to explain',
+    description:
+      "Draws on the screen over a running app's front window to show the person something, without acting: `circle` a control (`id` from system_ui_read) or a point (`x`, `y`: pixels of that window's system_screenshot_window PNG), " +
+      '`arrow` from one (`id` or `x`, `y`) to another (`to_id` or `to_x`, `to_y`), `highlight` a control or an area (`x`, `y`, `width`, `height`), `text` a short note (at a control or point, else at the top of the window), or `clear` them. ' +
+      `Any shape can carry \`text\` (at most ${ANNOTATE_LIMITS.text} characters). Notes stay until \`clear\`, the next action in an app, or \`seconds\` (default ${ANNOTATE_LIMITS.defaultSeconds}). ` +
+      'It never clicks or types, so it does not ask; password fields and FriedLiver\'s own windows are refused, and nothing is drawn where another window covers the app while the person works. macOS and Windows; the user turns this on in Agents & Accounts.',
+    inputSchema: schema(
+      {
+        app: NAME,
+        shape: { type: 'string', enum: [...NOTE_SHAPES] },
+        id: { ...ID, description: 'A control id from system_ui_read.' },
+        x: { ...PIXEL, description: "Pixels from the left of the window's screenshot." },
+        y: { ...PIXEL, description: "Pixels from the top of the window's screenshot." },
+        width: { ...PIXEL, minimum: 1, description: 'For "highlight" at a point: the area\'s width in pixels.' },
+        height: { ...PIXEL, minimum: 1, description: 'For "highlight" at a point.' },
+        to_id: { ...ID, description: 'For "arrow": the control it points at.' },
+        to_x: { ...PIXEL, description: 'For "arrow": where it points.' },
+        to_y: { ...PIXEL, description: 'For "arrow".' },
+        text: { type: 'string', minLength: 1, maxLength: ANNOTATE_LIMITS.text },
+        seconds: { type: 'integer', minimum: 1, maximum: ANNOTATE_LIMITS.seconds },
+      },
+      ['shape'],
+    ),
+  };
 }
 
 export interface ToolResult {

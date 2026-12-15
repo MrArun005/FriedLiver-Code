@@ -384,7 +384,9 @@ export class BridgeRequests {
     const fullAuto = !!caller && caller.approval === 'full' && settings.fullAutoAllowed && !isUiTool(call.tool);
     // "Do it": a task is not stopped to ask about each app it passes through; what still asks is `once` above.
     const doit = mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk);
-    const auto = !once && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit);
+    // Drawing a note on the screen (system_ui_annotate) never clicks or types: it is not asked for, unless app control was stopped.
+    const drawsOnly = call.tool === 'system_ui_annotate' && !halted;
+    const auto = drawsOnly || (!once && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit));
     // Why it stops, in the owner's words, on the card.
     const why = halted ? `${halted} Allow to let the agent go on.` : once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined;
     // Names come from disk (an app's folder name): no control or direction characters that could make it read as another.
