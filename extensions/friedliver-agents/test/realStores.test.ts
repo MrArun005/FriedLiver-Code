@@ -253,7 +253,7 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         const dialogs: string[] = [];
         const inDialog = (n: OutlineNode) => {
           if (/dialog/.test(n.role)) dialogs.push(n.id);
-          return n.role === 'button' && /^(close|close dialog|close sign up|dismiss|no thanks)\b/i.test(n.name.trim()) && dialogs.some((d) => n.id.startsWith(`${d}.`));
+          return n.role === 'button' && /^(close|close dialog|close sign up|dismiss|no thanks|not now|got it|never allow|don't allow|block)\b/i.test(n.name.trim()) && dialogs.some((d) => n.id.startsWith(`${d}.`));
         };
         const x = await find(inDialog, 'a pop-up over the page', 6, 1);
         if (x) {
@@ -266,7 +266,8 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
       const cannot = (why: string): Error => (site.required ? new Error(why) : new Skipped(why));
       const blocked = async () => {
         const page = await read().catch(() => ({ text: '', title: '' }));
-        return ROBOT.test(`${page.title} ${page.text}`) ? page.title || 'a robot check' : '';
+        const hit = ROBOT.exec(`${page.title} ${page.text}`);
+        return hit ? `${page.title || 'a robot check'}, saying "${hit[0]}"` : '';
       };
       try {
         if (!chrome) {
@@ -274,7 +275,13 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
           await sleep(5000);
           chrome = MAC ? 'Google Chrome' : 'chrome';
           await tool('system_window', { app: chrome, action: 'maximize' }).catch(() => undefined);
-        } else await tool('system_ui_keys', { app: chrome, keys: 'cmd+t' });
+        } else {
+          // A new tab; Chrome quit with the last shop's tab (Windows): opened again.
+          await tool('system_ui_keys', { app: chrome, keys: 'cmd+t' }).catch(async () => {
+            await tool('system_open', { app: 'Google Chrome' });
+            await sleep(5000);
+          });
+        }
         // 1. The product: the shop's search (or the product itself), then a result whose name has the words searched for.
         await go(site.url);
         await banners();
@@ -294,7 +301,9 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         const isProduct = (n: OutlineNode) => n.role === 'link' && n.name.length >= 8 && n.name.length <= 300 && want.every((w) => ` ${plainWords(n.name)} `.includes(` ${w}`));
         // Up to three results, in order: one can show no Add to Cart (sold out, a pre-order, a choice to make first).
         const tried = new Set<string>();
-        let add: OutlineNode | undefined = await find(isAdd, 'Add to Cart on the page itself', 4, 1);
+        // On the page itself (a product page, or results with their own buttons): one that names another product is not it.
+        const named = (n: OutlineNode) => !/["“]/.test(n.name) || want.every((w) => ` ${plainWords(n.name)} `.includes(` ${w}`));
+        let add: OutlineNode | undefined = await find((n) => isAdd(n) && named(n), 'Add to Cart on the page itself', 4, 1);
         for (let k = 0; !add && k < 3; k++) {
           if (k > 0) {
             await go(site.url);
@@ -400,6 +409,8 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         still('failed', true);
         throw err;
       } finally {
+        // The shop's tab closed, so the next shop's reads do not see its title in the tab strip.
+        if (chrome) await c.requests.call(c.chatId, { tool: 'system_ui_keys', app: chrome, keys: 'cmd+w' }, signal).catch(() => undefined);
         r.seconds = (Date.now() - started) / 1000;
         results.push(r);
         c.stop();
