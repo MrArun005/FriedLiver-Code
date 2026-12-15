@@ -120,7 +120,8 @@ jobs:
         env:
           FRIEDLIVER_SYSTEM_SMOKE: '1'
         run: |
-          [ -d node_modules ] || npm ci
+          # Its own install: the step that installs it may not have run (these run whatever came before).
+          npm ci
           npx vitest run test/systemWindow.test.ts
       # The owner's scenario (test/scenario.test.ts, docs/APP-CONTROL-PLAN.md): five requests spoken with a wake word
       # ("Hey Thor"), heard by the Companion's own on-device recognizer, through FriedLiver's voice link, chat, queue and
@@ -159,7 +160,8 @@ jobs:
           FRIEDLIVER_SCENARIO: '1'
           FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/scenario
         run: |
-          [ -d node_modules ] || npm ci
+          # Its own install: the step that installs it may not have run (these run whatever came before).
+          npm ci
           npx vitest run test/scenario.test.ts
       - name: The owner's scenario, recorded
         if: always() && runner.os != 'Linux'
