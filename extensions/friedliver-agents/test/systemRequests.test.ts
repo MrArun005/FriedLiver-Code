@@ -580,13 +580,18 @@ describe('while the person works, and after a stop', () => {
     expect(s.last().screen).toBeUndefined();
   });
 
-  it('the agent is told it works in the background, before the window\'s own words', async () => {
+  it('the agent is told which mode it works in (background or pause), before the window\'s own words', async () => {
     const s = setup();
     s.settings.appControl = 'doit';
     s.settings.whileIWork = 'background';
     s.setPrepared(() => ({ risk: 'none', run: async () => 'What Notes\'s window shows.' }));
     const text = await s.requests.call('chat-1', { tool: 'system_ui_read', app: 'Notes' }, s.signal);
     expect(text).toMatch(/works in the background here[\s\S]*Everything below is the app's\.\)\n\nWhat Notes's window shows\.$/);
+    // And in pause mode, that the person may take over.
+    s.settings.whileIWork = 'pause';
+    const paused = await s.requests.call('chat-1', { tool: 'system_ui_read', app: 'Notes' }, s.signal);
+    expect(paused).toMatch(/^[\s\S]*acts in the foreground here[\s\S]*Everything below is the app's\.\)\n\nWhat Notes's window shows\.$/);
+    expect(paused).not.toMatch(/works in the background/);
   });
 
   it('after a stop, the next action asks, saying why, whatever was allowed; allowing it lets the agent go on', async () => {
