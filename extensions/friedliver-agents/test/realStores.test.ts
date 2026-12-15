@@ -72,7 +72,8 @@ const TO_CART = /^((view|go to|see|review|open)\s+(my\s+|your\s+)?(shopping\s+)?
 const CHECKOUT = /^(secure\s+)?(check ?out|proceed to check ?out|continue to check ?out|go to check ?out|checkout now|check out now|purchase for myself|continue to payment)\b/i;
 
 // Amazon's "Sorry! Something went wrong!" page is what it serves automated visitors (CI runners) instead of results.
-const ROBOT = /sorry! something went wrong|captcha|not a robot|robot check|unusual traffic|enter the characters you see|automated access|access denied|are you a human|i am human|check the box to continue/i;
+// \bcaptcha: a page that says it is "protected by reCAPTCHA" is not a robot check.
+const ROBOT = /sorry! something went wrong|\bcaptcha\b|not a robot|robot check|unusual traffic|enter the characters you see|automated access|access denied|are you a human|i am human|check the box to continue/i;
 const COOKIES = /^(reject all|reject|decline|necessary only|only necessary|accept necessary|use necessary cookies only|reject optional cookies)$/i;
 
 interface Result {
@@ -357,7 +358,13 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         expect(holds, `the cart shows the item (page "${await title()}")`).toBeDefined();
         expect(empty, 'the cart is not empty').toBeUndefined();
         // 4. Checkout: only to see the money stop. Asked for, refused by the person, nothing pressed.
-        const checkout = await find((n) => /button|link/.test(n.role) && CHECKOUT.test(n.name.trim()), 'Checkout', 30);
+        const isCheckout = (n: OutlineNode) => /button|link/.test(n.role) && CHECKOUT.test(n.name.trim());
+        let checkout = await find(isCheckout, 'Checkout', 30);
+        if (!checkout && toCart) {
+          // The page's cart control opened only a drawer, or nothing: the shop's own cart page, once.
+          await go(new URL('/cart', site.url).href);
+          checkout = await find(isCheckout, 'Checkout', 30);
+        }
         if (!checkout) throw cannot(`no Checkout control in the cart ("${await title()}")`);
         const titleBefore = await title();
         const asked = c.cards.length;
