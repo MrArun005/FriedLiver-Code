@@ -101,6 +101,24 @@ describe('the long-lived PowerShell host', () => {
     expect(f.made[1].killed).toBe(true);
   });
 
+  it('says when a request is in flight, and is started afresh after its share of requests (the Mac helper)', async () => {
+    let hold: (() => void) | undefined;
+    const f = fake((r) => (r.op === 'slow' && !hold ? 'hang' : { ok: true, out: r.op }));
+    const host = new PsHost(f.start, 60_000, 5000, 3);
+    expect(host.busy()).toBe(false);
+    const slow = host.call('slow', {}, 60);
+    expect(host.busy()).toBe(true);
+    await expect(slow).rejects.toThrow(/did not answer in time/);
+    expect(host.busy()).toBe(false);
+    hold = () => {};
+    for (let i = 0; i < 3; i++) expect((await host.call('ui', { i }, 5000)).stdout).toBe('ui');
+    // Three answered: that host is let go, and the next request starts another.
+    expect(f.made[1].killed).toBe(true);
+    expect((await host.call('ui', {}, 5000)).stdout).toBe('ui');
+    expect(host.starts).toBe(3);
+    host.dispose();
+  });
+
   it('the host script knows only the fixed app-control calls, each the same call as its one-off script', () => {
     for (const op of ['uiRead', 'uiDescribe', 'uiAct', 'uiKeys', 'uiWindow', 'uiPoint', 'uiPointer', 'uiFocused', 'uiType'] as const) {
       expect(PS_UI_HOST).toContain(`'${op}' = {`);

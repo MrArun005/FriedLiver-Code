@@ -19,7 +19,7 @@ import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName } from '../shared/riskWords';
 import { cleanSites, siteFromOutline } from '../shared/doitSites';
 import { fileMenuUndo, findUndoItem, restorableValue, windowUndoable, type MenuUndoKind } from '../shared/appUndo';
-import { PsHost, type PsChild } from './psHost';
+import { PS_HOST_IDLE_MS, PsHost, type PsChild } from './psHost';
 import { isSensitive } from './permissions';
 import { userSetting, type InspectedSetting } from './settings';
 import { actShow, keysShow, pointed, pointShow, typeShow, type PointerOverlay } from './pointerOverlay';
@@ -1189,6 +1189,11 @@ const UI_CALLS = {
 } as const;
 export type UiOp = keyof typeof UI_CALLS;
 
+/** How long the Mac's long-lived helper may take to say it is ready. */
+const MAC_HOST_START_MS = 15_000;
+/** The Mac's long-lived helper is started afresh after this many requests (each leaves a little behind). */
+const MAC_HOST_CALLS = 25;
+
 /** Runs the host script given as the first line of stdin, then the host reads the rest of stdin itself. */
 const PS_HOST_LOADER = String.raw`$ErrorActionPreference = 'Stop'
 . ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadLine().Trim()))))`;
@@ -1432,7 +1437,7 @@ export interface SystemDeps {
   home: string;
   /** The private folder screenshots go in (the extension's global storage). */
   shotsBase: string;
-  /** Windows: false runs each app-control request as its own PowerShell instead of the long-lived host. */
+  /** false runs each app-control request as its own process (PowerShell on Windows, friedliver-ui on the Mac) instead of the long-lived host. */
   uiHost?: boolean;
   /** Where window screenshots for the model go: a fresh 0700 folder under it (the system's temp folder when not given). */
   windowShots?: string;
@@ -1553,6 +1558,17 @@ export class SystemControl {
         const op = this.uiOps.get(e);
         return op ? host.call(op.op, op.data, e.timeoutMs ?? 30_000, signal) : run(e, signal);
       };
+    } else if (!deps.run && this.platform === 'mac' && deps.uiHelper && deps.uiHost !== false) {
+      // On the Mac the same: friedliver-ui kept running (`serve`), a request a line, instead of a new process each call.
+      // A request that comes while another is in flight runs as its own process, as before, so nothing waits behind
+      // a long one (typing); "watch" always runs on its own.
+      const helper = deps.uiHelper;
+      const host = new PsHost(() => this.startMacHost(helper), PS_HOST_IDLE_MS, MAC_HOST_START_MS, MAC_HOST_CALLS);
+      this.uiHost = host;
+      this.run = (e, signal) =>
+        e.file === helper && e.args[0] !== 'watch' && !host.busy()
+          ? host.call('ui', { args: e.args, ...(e.input !== undefined ? { input: e.input } : {}), ...(e.env ? { env: e.env } : {}) }, e.timeoutMs ?? 15_000, signal)
+          : run(e, signal);
     } else this.run = run;
     // The whole screen, the shell's processes and OCR (screen.ts; docs/ACTION-COVERAGE.md).
     this.screen = new ScreenControl({
@@ -1605,7 +1621,15 @@ export class SystemControl {
     return child;
   }
 
-  /** Whether the long-lived Windows host is running, and how many times it started (tests, the benchmark). */
+  /** Starts friedliver-ui as the long-lived helper on the Mac (`serve`). */
+  private startMacHost(helper: string): PsChild {
+    const child = spawn(helper, ['serve'], { shell: false, env: baseEnv('mac', this.env), stdio: ['pipe', 'pipe', 'ignore'] });
+    child.unref();
+    for (const stream of [child.stdin, child.stdout]) (stream as unknown as { unref?: () => void }).unref?.();
+    return child;
+  }
+
+  /** Whether the long-lived app-control host (PowerShell on Windows, friedliver-ui on the Mac) is running, and how many times it started (tests, the benchmark). */
   uiHostState(): { running: boolean; starts: number } | undefined {
     return this.uiHost ? { running: this.uiHost.running(), starts: this.uiHost.starts } : undefined;
   }
