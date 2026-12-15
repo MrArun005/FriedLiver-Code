@@ -255,7 +255,7 @@ export class Controller {
       sensitive: [appBundle(vscode.env.appRoot), userDataDir(context.globalStorageUri.fsPath)],
       links: () => (vscode.workspace.getConfiguration('friedliver.links').get('openIn') === 'external' ? 'external' : 'builtin'),
       openInBrowser: (url, signal) => this.browser.call({ tool: 'browser_open', url }, signal),
-      // Built on macOS only (native/build.sh); elsewhere, or in a build without it, the system_ui_* tools say so.
+      // The Mac's helper, built on macOS only (native/build.sh); a Mac build without it says so. Windows uses PowerShell instead.
       ...(process.platform === 'darwin' && existsSync(path.join(context.extensionPath, 'bin', 'friedliver-ui')) ? { uiHelper: path.join(context.extensionPath, 'bin', 'friedliver-ui') } : {}),
     });
     this.customSecrets = new CustomSecrets(context.secrets);

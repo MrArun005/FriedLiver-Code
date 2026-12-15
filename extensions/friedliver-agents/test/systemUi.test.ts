@@ -102,14 +102,15 @@ describe('what is asked for every time', () => {
     expect(alwaysAllowable('system_ui_act', 'app:Notes')).toBe(true);
   });
 
-  it('the tools are off until turned on, and not offered off the Mac', () => {
+  it('the tools are off until turned on, and offered on the Mac and Windows', () => {
     const s = systemSettings(() => undefined);
     for (const t of UI_TOOLS) expect(s.tools[t], t).toBe(false);
     expect(s.tools.system_open).toBe(true);
     const on = systemSettings((key) => (key === 'tools' ? { globalValue: { system_ui_read: true } } : undefined));
     expect(on.tools.system_ui_read).toBe(true);
     expect(on.tools.system_ui_act).toBe(false);
-    expect(unsupportedOn('win')).toEqual(expect.arrayContaining([...UI_TOOLS]));
+    expect(unsupportedOn('win')).toEqual(['system_shortcut']);
+    expect(unsupportedOn('other')).toEqual(expect.arrayContaining([...UI_TOOLS]));
     expect(unsupportedOn('mac')).toEqual([]);
   });
 });
@@ -229,9 +230,9 @@ describe('SystemControl: inside an app', () => {
     await expect(control(() => ({ error: 'that control does not take this action' })).sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press' })).rejects.toThrow(/did not take it/);
   });
 
-  it('never acts on FriedLiver itself, never off the Mac, never without its helper', async () => {
+  it('never acts on FriedLiver itself, never on Linux, never on the Mac without its helper', async () => {
     await expect(control().sys.prepare({ tool: 'system_ui_read', app: 'FriedLiver' })).rejects.toThrow(/its own windows/);
-    await expect(control(undefined, { platform: 'win32' }).sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).rejects.toThrow(/macOS only/);
+    // Windows needs no helper: see "on Windows" below.
     await expect(control(undefined, { platform: 'linux' }).sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).rejects.toThrow(/isn't supported/);
     await expect(control(undefined, { helper: null }).sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+s' })).rejects.toThrow(/no helper/);
   });

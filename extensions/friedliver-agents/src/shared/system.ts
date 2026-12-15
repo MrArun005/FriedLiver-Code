@@ -131,6 +131,20 @@ const DANGEROUS_APPS = new Set([
   'proton pass',
   'nordpass',
   'keeper password manager',
+  // The same on Windows, by the process names system_apps lists there.
+  'windowsterminal',
+  'wt',
+  'conhost',
+  'openconsole',
+  'mintty',
+  'powershell_ise',
+  'taskmgr',
+  'systemsettings',
+  'control',
+  'msconfig',
+  'keepass',
+  'protonpass',
+  'keeper',
 ]);
 const DANGEROUS_WORDS = /terminal|powershell|pwsh|command prompt|\bcmd\b|registry|regedit|keychain|\bshell\b|\bbash\b|\bzsh\b|\bwsl\b|ubuntu|task manager|system (settings|preferences)|policy/i;
 
@@ -172,8 +186,7 @@ export interface SystemSettingsView {
 
 /** Tools that don't exist on a platform: the page shows them off, and they answer "not supported". */
 export function unsupportedOn(platform: SystemSettingsView['platform']): SystemTool[] {
-  // Acting inside apps is the Mac's Accessibility API for now; Windows (UI Automation) is phase 3 of the plan.
-  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut', ...UI_TOOLS] : [...SYSTEM_TOOLS];
+  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut'] : [...SYSTEM_TOOLS];
 }
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----
@@ -193,8 +206,10 @@ export type UiAction = (typeof UI_ACTIONS)[number];
  * Browsers show any site, so "always allow Safari" would be "always allow every site": each use in
  * one is asked for (the plan's per-site rule comes with reading the page's address, later).
  */
-const BROWSERS = new Set(['safari', 'google chrome', 'chrome', 'chromium', 'firefox', 'arc', 'brave browser', 'microsoft edge', 'opera', 'vivaldi', 'orion', 'duckduckgo', 'zen browser', 'zen', 'tor browser', 'safari technology preview']);
-export const isBrowserApp = (name: string): boolean => BROWSERS.has(name.replace(/\.app$/i, '').trim().toLowerCase());
+const BROWSERS = new Set(['safari', 'google chrome', 'chrome', 'chromium', 'firefox', 'arc', 'brave browser', 'microsoft edge', 'opera', 'vivaldi', 'orion', 'duckduckgo', 'zen browser', 'zen', 'tor browser', 'safari technology preview',
+  // Windows process names (system_apps there).
+  'msedge', 'brave', 'iexplore', 'opera_gx', 'waterfox', 'librewolf', 'floorp', 'thorium']);
+export const isBrowserApp = (name: string): boolean => BROWSERS.has(name.replace(/\.(app|exe)$/i, '').trim().toLowerCase());
 
 /**
  * A control whose name says it sends, deletes or pays: pressing it is asked for every time, whatever
@@ -203,7 +218,8 @@ export const isBrowserApp = (name: string): boolean => BROWSERS.has(name.replace
 const RISKY = /\b(send|sent|post|publish|reply all|submit|delete|remove|erase|trash|discard|empty|pay|buy|purchase|order|checkout|check out|confirm|transfer|donate|subscribe|unsubscribe|sign out|log out|install|uninstall|format|reset|share|invite|accept|approve|merge|deploy|allow|grant|authori[sz]e)\b/i;
 export const isRiskyControl = (name: string): boolean => RISKY.test(name);
 
-const KEY_NAMES = new Set(['return', 'enter', 'tab', 'space', 'escape', 'delete', 'forwarddelete', 'up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown', ...'abcdefghijklmnopqrstuvwxyz0123456789'.split(''), ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`), ',', '.', '/', ';', "'", '[', ']', '-', '=', '`', '\\']);
+/** The keys system_ui_keys sends, besides modifiers. */
+export const KEY_NAMES: ReadonlySet<string> = new Set(['return', 'enter', 'tab', 'space', 'escape', 'delete', 'forwarddelete', 'up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown', ...'abcdefghijklmnopqrstuvwxyz0123456789'.split(''), ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`), ',', '.', '/', ';', "'", '[', ']', '-', '=', '`', '\\']);
 const MODIFIERS = ['cmd', 'ctrl', 'alt', 'shift'] as const;
 export interface KeyCombo {
   mods: (typeof MODIFIERS)[number][];
@@ -224,12 +240,21 @@ export function parseKeys(text: string): KeyCombo | undefined {
   if (key.length === 1 && !ordered.some((m) => m !== 'shift')) return undefined;
   const combo = [...ordered, key].join('+');
   if (['cmd+q', 'cmd+w', 'cmd+tab', 'cmd+space', 'cmd+ctrl+q', 'cmd+alt+escape', 'cmd+shift+q', 'cmd+h', 'cmd+m', 'cmd+alt+w', 'cmd+shift+w'].includes(combo)) return undefined;
+  // Windows' own, where cmd is Ctrl: close (Alt+F4, Ctrl+F4, Ctrl+W), quit (Ctrl+Q), switch (Alt+Tab, Alt+Esc),
+  // the Start menu and Task Manager (Ctrl+Esc, Ctrl+Shift+Esc), the window menu (Alt+Space) and Ctrl+Alt+Del.
+  // Refused on every platform, so a combination means the same wherever it is asked for.
+  const ctrl = ordered.includes('cmd') || ordered.includes('ctrl');
+  const alt = ordered.includes('alt');
+  if ((key === 'f4' && (ctrl || alt)) || ((key === 'w' || key === 'q') && ctrl) || (key === 'tab' && alt) || (key === 'escape' && (ctrl || alt)) || (key === 'space' && alt) || (ctrl && alt && (key === 'delete' || key === 'forwarddelete'))) return undefined;
   return { mods: ordered, key: key === 'enter' ? 'return' : key };
 }
 
 const GLYPH: Record<string, string> = { cmd: '⌘', ctrl: '⌃', alt: '⌥', shift: '⇧', return: 'Return', tab: 'Tab', space: 'Space', escape: 'Esc', delete: 'Delete', forwarddelete: 'Forward Delete', up: '↑', down: '↓', left: '←', right: '→', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down' };
 /** "⌘S", "⇧Tab", "Return": how a card names a combination. */
 export const keysWords = (k: KeyCombo): string => k.mods.map((m) => GLYPH[m]).join('') + (GLYPH[k.key] ?? k.key.toUpperCase());
+const WIN_WORD: Record<string, string> = { cmd: 'Ctrl', ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', return: 'Enter', tab: 'Tab', space: 'Space', escape: 'Esc', delete: 'Backspace', forwarddelete: 'Delete', up: 'Up', down: 'Down', left: 'Left', right: 'Right', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down' };
+/** "Ctrl+Shift+S", "Enter": the same combination as Windows names it (cmd is Ctrl there). */
+export const winKeysWords = (k: KeyCombo): string => [...new Set(k.mods.map((m) => WIN_WORD[m]))].concat(WIN_WORD[k.key] ?? k.key.toUpperCase()).join('+');
 /** Return sends in a chat or a form, and Delete deletes: asked for every time. */
 export const isRiskyKeys = (k: KeyCombo): boolean => k.key === 'return' || k.key === 'delete' || k.key === 'forwarddelete';
 

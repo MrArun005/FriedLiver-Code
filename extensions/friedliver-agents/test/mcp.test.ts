@@ -107,8 +107,8 @@ describe('tools/list carries only what a session can use', () => {
 
   it('leaves out system_* where unsupported or turned off, and index_* with the index off', () => {
     expect(omittedTools({ platform: 'mac', system: { enabled: true, tools: allOn }, index: true })).toEqual([]);
-    // Windows has no Shortcuts, and acting inside apps is the Mac's for now.
-    expect(omittedTools({ platform: 'win', system: { enabled: true, tools: allOn }, index: true })).toEqual(['system_shortcut', 'system_ui_read', 'system_ui_act', 'system_ui_keys']);
+    // Windows has no Shortcuts.
+    expect(omittedTools({ platform: 'win', system: { enabled: true, tools: allOn }, index: true })).toEqual(['system_shortcut']);
     expect(omittedTools({ platform: 'other', system: { enabled: true, tools: allOn }, index: true }).sort()).toEqual([...SYSTEM_TOOLS].sort());
     expect(omittedTools({ platform: 'mac', system: { enabled: false, tools: allOn }, index: true }).sort()).toEqual([...SYSTEM_TOOLS].sort());
     expect(omittedTools({ platform: 'mac', index: true }).sort()).toEqual([...SYSTEM_TOOLS].sort());
