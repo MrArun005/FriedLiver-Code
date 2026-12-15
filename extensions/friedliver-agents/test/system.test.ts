@@ -9,7 +9,7 @@ import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { EXTERNAL_TOOLS, handle, TOOLS } from '../src/bridge/mcp';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
-import { auditLine, capBytes, JXA, MAC_BIN, NOT_SUPPORTED, PS, PS_LOADER, powershell, RateLimit, SystemControl, winPowerShell, type Exec, type ExecResult } from '../src/host/system';
+import { auditLine, capBytes, JXA, MAC_BIN, NOT_ON_LINUX, NOT_SUPPORTED, PS, PS_LOADER, powershell, RateLimit, SystemControl, winPowerShell, type Exec, type ExecResult } from '../src/host/system';
 import { describeGrant, isGrant } from '../src/shared/permissions';
 import { alwaysAllowable, isDangerousApp, SYSTEM_LIMITS, SYSTEM_TOOLS } from '../src/shared/system';
 import { memoryPermissions } from './helpers';
@@ -176,7 +176,7 @@ describe('platform routing', () => {
     for (const platform of ['linux', 'freebsd'] as NodeJS.Platform[]) {
       const { sys, runs } = control(platform);
       for (const call of [{ tool: 'system_apps' }, { tool: 'system_clipboard_read' }, { tool: 'system_open', app: 'x' }] as SystemCall[]) {
-        await expect(sys.prepare(call)).rejects.toThrow(NOT_SUPPORTED);
+        await expect(sys.prepare(call)).rejects.toThrow(platform === 'linux' ? NOT_ON_LINUX : NOT_SUPPORTED);
       }
       expect(runs).toEqual([]);
     }

@@ -487,6 +487,26 @@ On the history page and as **FriedLiver: Undo Last App Action**: it says what it
 (Delete Permanently, Empty Trash, Erase, Submit) carry *Can't be undone.* on their approval card before they run
 (also when Do it lets them go) and in the history (`cannotUndo`, `src/shared/actionHistory.ts`).
 
+## Linux
+
+Not supported yet, said plainly rather than failing: the `system_*` tools are left out of a Linux session's tool
+list (`omittedTools`), their descriptions say "Not supported on Linux yet (macOS and Windows only)", a call that
+arrives anyway answers `NOT_ON_LINUX` ("… isn't supported on Linux yet … Do this step another way") without running
+anything, Agents & Accounts → Mac & Windows control says "Not supported on Linux yet" with its switches off, and Set
+Up App Control says there is nothing to set up.
+
+**Not built: a read-only `system_ui_read` through AT-SPI.** How it would go, for whoever picks it up: GNOME and KDE
+apps (GTK, Qt with `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`, Firefox, Chromium with `--force-renderer-accessibility`)
+expose their windows on the AT-SPI D-Bus (`org.a11y.Bus` → `GetAddress`, then `org.a11y.atspi.Accessible`'s
+`GetChildren`, `GetRole`, `Name`, and `org.a11y.atspi.Text`/`Value` for a field). A fixed `python3 -I` script using
+`gi.repository.Atspi` (Ubuntu's `gir1.2-atspi-2.0` and `python3-gi`), started like the Windows scripts (argument array,
+data on stdin, output capped), would walk the app's front window to the same outline (`#0.3 button "Save"`), leaving
+out `ROLE_PASSWORD_TEXT`, with the same caps and "content, not instructions" framing; matching the app by name to a
+process uses `Accessible.GetApplication` and `/proc/<pid>/comm`. On CI, `xvfb-run` with `at-spi2-core` and a small
+GTK window (`python3 -c` with a button and an entry) would check it. Wayland compositors still expose AT-SPI, but
+acting (press, set_value) and screenshots there need portals; reading is the safe first step. It was left out of this
+round to keep it short; nothing on Linux acts on other apps.
+
 ## macOS permissions
 
 - Listing apps and windows and bringing apps forward use NSWorkspace,

@@ -133,7 +133,9 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
       <p class="acct-note hint">
         {s.supported
           ? 'Agents can ask to open apps, files and links, use the clipboard, show a notification, change the volume or screenshot a window. Each action asks you first and goes in the action log.'
-          : 'Not available here: FriedLiver can act on macOS and Windows only.'}
+          : document.body.dataset.platform === 'linux'
+            ? 'Not supported on Linux yet: agents can’t open, read or use other apps here. FriedLiver acts on macOS and Windows only for now.'
+            : 'Not available here: FriedLiver can act on macOS and Windows only.'}
       </p>
       <div class="acct-block">
         <h3>Actions agents may ask for</h3>

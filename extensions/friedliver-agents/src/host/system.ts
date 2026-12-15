@@ -1430,6 +1430,8 @@ export async function sweepWindowShots(base = os.tmpdir(), now = Date.now()): Pr
 }
 
 export const NOT_SUPPORTED = "Mac & Windows control isn't supported on this system: FriedLiver can act on macOS and Windows only.";
+/** On Linux, said plainly: not yet (docs/SYSTEM-CONTROL.md, "Linux"). */
+export const NOT_ON_LINUX = "Mac & Windows control isn't supported on Linux yet: FriedLiver can open, read and use other apps on macOS and Windows only. Do this step another way (a terminal command, or ask the user).";
 
 /** Text a program printed, safe in a message: no control characters, short. */
 function said(r: ExecResult): string {
@@ -1727,7 +1729,7 @@ export class SystemControl {
 
   private async prepareCall(call: SystemCall): Promise<Prepared> {
     const p = this.platform;
-    if (!p) throw new Error(NOT_SUPPORTED);
+    if (!p) throw new Error((this.deps.platform ?? process.platform) === 'linux' ? NOT_ON_LINUX : NOT_SUPPORTED);
     const tool = call.tool;
     const done = (target: string, text: string, summary: string, run: Prepared['run']): Prepared => ({ tool, target, text, summary, run });
     // Teach mode ("Show me how"): the agent shows, the person does. Checked here, so a plan's steps are refused too.

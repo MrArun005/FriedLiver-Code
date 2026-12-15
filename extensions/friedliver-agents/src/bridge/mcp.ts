@@ -272,7 +272,7 @@ function browserTools() {
 }
 
 function systemTools() {
-  const ASKS = ' The user is asked to allow it first; on Linux it is not supported.';
+  const ASKS = ' The user is asked to allow it first. Not supported on Linux yet (macOS and Windows only).';
   const NAME = { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name };
   const WINDOW = { type: 'integer', minimum: 1, maximum: 0x7fffffff, description: 'A window id from system_apps.' };
   // No top-level oneOf (Claude's API refuses it): "exactly one of" is in the words and checked by parseCall.
