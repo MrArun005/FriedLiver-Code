@@ -29,7 +29,7 @@ import { insideRoots } from './host/paths';
 import { ensureFile, importRules, loadRules, PROJECT_MEMORY, PROJECT_RULES, remember } from './host/sharedRules';
 import { StateFile } from './host/persist';
 import { CompanionFeedFile } from './host/companionFeed';
-import { SystemControl, systemSettings } from './host/system';
+import { SystemControl, sweepWindowShots, systemSettings } from './host/system';
 import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
@@ -267,6 +267,10 @@ export class Controller {
       },
     });
     this.systemControl = system;
+    // Window screenshots taken for the model live in a temp folder and go when FriedLiver closes; any a FriedLiver
+    // that did not close cleanly left there go now.
+    context.subscriptions.push({ dispose: () => void system.dispose() });
+    void sweepWindowShots().catch(() => {});
     this.customSecrets = new CustomSecrets(context.secrets);
     void this.customSecrets.load(this.customConfig.map((c) => c.id)).catch((err: unknown) => this.log.warn(`Custom agents' variables: ${messageOf(err)}`));
     this.accountsPage = new AccountsPage(context.extensionUri, this.accounts, () => this.core, () => testAgentsOn(), (line) => this.log.warn(line), {

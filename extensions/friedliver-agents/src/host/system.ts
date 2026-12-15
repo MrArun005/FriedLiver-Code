@@ -5,14 +5,15 @@
 // `;`, backtick or newline in them can become code. No vscode here, so all of it is tested with a
 // mocked runner (bridgeRequests.ts asks the user before anything here acts).
 import { spawn } from 'node:child_process';
-import { chmod, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
+import { chmod, lstat, mkdtemp, readdir, realpath, rm, stat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
 import { asksEveryTime, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
-import { checkBrowserUrl, screenshotFile } from './browserRules';
+import { checkBrowserUrl } from './browserRules';
 import { isSensitive } from './permissions';
 import { userSetting, type InspectedSetting } from './settings';
 
@@ -1129,6 +1130,8 @@ export interface SystemDeps {
   home: string;
   /** The private folder screenshots go in (the extension's global storage). */
   shotsBase: string;
+  /** Where window screenshots for the model go: a fresh 0700 folder under it (the system's temp folder when not given). */
+  windowShots?: string;
   /** More places never opened: the app bundle and FriedLiver's user data (permissions.ts). */
   sensitive?: string[];
   platform?: NodeJS.Platform;
@@ -1158,8 +1161,27 @@ export interface SystemDeps {
   uiHelper?: string;
 }
 
-/** How long a window screenshot taken for the model is kept (imageStore.ts's sweep removes any left from before). */
+/** How long, at most, a window screenshot taken for the model is kept when no step uses it. */
 export const WINDOW_SHOT_MS = 10 * 60_000;
+/** The temp folders window screenshots go in (one per FriedLiver window, made with mkdtemp). */
+export const WINDOW_SHOTS_PREFIX = 'friedliver-window-shots-';
+
+/**
+ * At start: window screenshot folders left in `base` (the system's temp folder) by a FriedLiver that did not close
+ * cleanly, once older than WINDOW_SHOT_MS (a newer one may be another FriedLiver window's). Real folders only, not links.
+ */
+export async function sweepWindowShots(base = os.tmpdir(), now = Date.now()): Promise<number> {
+  let gone = 0;
+  for (const name of await readdir(base).catch(() => [] as string[])) {
+    if (!name.startsWith(WINDOW_SHOTS_PREFIX)) continue;
+    const dir = path.join(base, name);
+    const st = await lstat(dir).catch(() => undefined);
+    if (!st?.isDirectory() || now - st.mtimeMs <= WINDOW_SHOT_MS) continue;
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) continue;
+    await rm(dir, { recursive: true, force: true }).then(() => gone++, () => {});
+  }
+  return gone;
+}
 
 export const NOT_SUPPORTED = "Mac & Windows control isn't supported on this system: FriedLiver can act on macOS and Windows only.";
 
@@ -1343,6 +1365,56 @@ export class SystemControl {
     };
   }
 
+  // ---- Window screenshots taken for the model: temp only, deleted after use (docs/SYSTEM-CONTROL.md, "Privacy") ----
+
+  private shotDir?: Promise<string>;
+  private shotCount = 0;
+  /** Each screenshot still on disk: the app (pid) it shows and its deadline. */
+  private readonly shots = new Map<string, { pid: number; timer: ReturnType<typeof setTimeout> }>();
+
+  /** A new file in this FriedLiver's own temp folder for window screenshots (mkdtemp: 0700, made once). */
+  private async windowShotFile(): Promise<string> {
+    if (!this.shotDir) {
+      this.shotDir = mkdtemp(path.join(this.deps.windowShots ?? os.tmpdir(), WINDOW_SHOTS_PREFIX));
+      this.shotDir.catch(() => (this.shotDir = undefined));
+    }
+    return path.join(await this.shotDir, `window-${++this.shotCount}.png`);
+  }
+
+  private keepShot(file: string, pid: number): void {
+    const timer = setTimeout(() => this.dropShot(file), WINDOW_SHOT_MS);
+    timer.unref?.();
+    this.shots.set(file, { pid, timer });
+  }
+
+  private dropShot(file: string): void {
+    const s = this.shots.get(file);
+    if (s) clearTimeout(s.timer);
+    this.shots.delete(file);
+    void rm(file, { force: true }).catch(() => {});
+  }
+
+  /** A pointer or typing step in that app used what the screenshots showed: they are stale now, and deleted. */
+  private usedShots(pid: number): void {
+    for (const [file, s] of [...this.shots]) if (s.pid === pid) this.dropShot(file);
+  }
+
+  /** The window screenshots still kept, for tests. */
+  windowShots(): string[] {
+    return [...this.shots.keys()];
+  }
+
+  /** FriedLiver is closing: every window screenshot and their folder go, and the input watcher stops. */
+  async dispose(): Promise<void> {
+    for (const file of [...this.shots.keys()]) this.dropShot(file);
+    const w = this.watching;
+    this.watching = undefined;
+    if (w?.idle) clearTimeout(w.idle);
+    w?.stop();
+    const dir = await this.shotDir?.catch(() => undefined);
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+
   /**
    * Checks the call and works out what it would act on, without acting: an app must be installed
    * (or running), a path must exist and be a document or folder outside the private places, a URL
@@ -1450,17 +1522,17 @@ export class SystemControl {
         if (!w) throw new Error(`There is no window ${call.window} on screen. Use system_apps to see the windows.`);
         const what = `${w.app}${w.title ? ` — ${w.title}` : ''}`;
         return done(`app:${w.app}`, what, `Screenshot ${w.app}`, async (signal) => {
-          await mkdir(this.deps.shotsBase, { recursive: true, mode: 0o700 });
-          const file = await screenshotFile(this.deps.shotsBase, 'window');
+          const file = await this.windowShotFile();
           await this.checked(
             p === 'mac' ? { file: MAC_BIN.screencapture, args: ['-x', '-o', `-l${w.id}`, file], timeoutMs: 20_000 } : { ...powershell(PS.screenshot, { pid: w.pid, file }, this.env), timeoutMs: 30_000 },
             signal,
           );
           if (!(await exists(file))) throw new Error('No screenshot was taken. On macOS, FriedLiver needs Screen Recording permission (System Settings → Privacy & Security).');
           if (p === 'mac') await chmod(file, 0o600);
-          // A window of the person's, taken for the model: deleted once read (WINDOW_SHOT_MS), never logged.
-          setTimeout(() => void rm(file, { force: true }).catch(() => {}), WINDOW_SHOT_MS).unref?.();
-          return `Screenshot of ${what}\nSaved to ${file}. Read that file to see it now: it is deleted in ${WINDOW_SHOT_MS / 60_000} minutes.`;
+          // A window of the person's, taken for the model: in a private temp folder, deleted once used (the next
+          // pointer or typing step in that app), after WINDOW_SHOT_MS at most, and when FriedLiver closes; never logged.
+          this.keepShot(file, w.pid);
+          return `Screenshot of ${what}\nSaved to ${file}. Read that file to see it now: it is deleted after your next pointer or typing step in ${w.app}, or in ${WINDOW_SHOT_MS / 60_000} minutes.`;
         });
       }
       case 'system_ui_read': {
@@ -1492,8 +1564,10 @@ export class SystemControl {
         const act = async (signal: AbortSignal) => (await this.guarded(signal, (s) => this.ui(exec, s)), `Done: ${text} in ${app.name}.`);
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
         const risk = worse(appRisk(app.name), call.action === 'focus' ? 'none' : worse(controlRisk(label), questionRisk(question)));
+        // The status bar and the audit log name the action and its target, never what was filled (its length only).
+        const summary = call.action === 'set_value' ? `${verb} ${thing} with ${call.value.length} characters${asks} in ${app.name}` : `${text} in ${app.name}`;
         return {
-          ...done(`app:${app.name}`, text, `${text} in ${app.name}`, async (signal) => `${await act(signal)} ${READ_AGAIN}`),
+          ...done(`app:${app.name}`, text, summary, async (signal) => `${await act(signal)} ${READ_AGAIN}`),
           risk,
           once: asksEveryTime('careful', risk),
           thenRead: this.thenRead(app, act),
@@ -1791,7 +1865,7 @@ export class SystemControl {
       risk,
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
-        const done = await this.guarded(signal, (s) => this.pointer<PointUnder>(exec, app.name, call, s));
+        const done = await this.guarded(signal, (s) => this.pointer<PointUnder>(exec, app.name, call, s)).finally(() => this.usedShots(app.pid));
         // The id system_screenshot_window takes: the CGWindowID on the Mac, the process id on Windows ("shot").
         const id = [done.shot, at.shot, done.window, at.window].find((n) => Number.isSafeInteger(n));
         return `Done: ${text} in ${app.name}. Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) before the next step: what is on screen has likely changed.`;
@@ -1920,7 +1994,7 @@ export class SystemControl {
       risk,
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
-        await this.guarded(signal, (s) => this.pointer(exec, app.name, call, s));
+        await this.guarded(signal, (s) => this.pointer(exec, app.name, call, s)).finally(() => this.usedShots(app.pid));
         return `Typed ${call.text.length} characters in ${app.name}. Take a new screenshot (system_screenshot_window) before the next step.`;
       },
     };
