@@ -874,11 +874,17 @@ case "arrange":
         var origin = r.origin
         var extent = r.size
         guard let p = AXValueCreate(.cgPoint, &origin), let z = AXValueCreate(.cgSize, &extent) else { return }
-        AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, p)
-        AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, z)
-        // Again: a window that could not grow where it was is moved and then grows.
-        AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, p)
-        AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, z)
+        // Some apps (Chrome) settle their own bounds a moment later: placed again until it holds, a few times at most.
+        for _ in 0..<4 {
+            AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, p)
+            AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, z)
+            // Again: a window that could not grow where it was is moved and then grows.
+            AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, p)
+            AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, z)
+            usleep(400_000)
+            let now = frame()
+            if abs(now.minX - r.minX) <= 8 && abs(now.minY - r.minY) <= 8 && abs(now.width - r.width) <= 24 { return }
+        }
     }
     func state() -> [String: Any] {
         let f = frame()

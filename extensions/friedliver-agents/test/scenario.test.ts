@@ -110,6 +110,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   beforeAll(async () => {
     dir = realpathSync(mkdtempSync(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'fl-scenario-')));
+    // The apps it opens (Chrome, the editor) inherit the temp folder and keep files open in it after the run: not the
+    // per-file one vitest's setup removes when the file ends (Windows refuses to delete a file in use).
+    process.env.TMPDIR = process.env.TEMP = process.env.TMP = dir;
     rec = new Recorder(OUT);
     if (MAC) {
       const bin = mkdtempSync(path.join(os.tmpdir(), 'fl-ui-bin-'));
@@ -138,13 +141,18 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         showReview: () => {},
         closeReview: () => {},
         askCommand: () => {},
-        // A request asked outside the chat's cards: the person answers it the same way.
+        // A notification of a request: its card in the chat is answered by the loop below, which sees why it asks; one
+        // that never shows as a card is answered here after a moment, never allowing what spends or was not asked for.
         askBridge: (ask) => {
-          if (answered.has(ask.requestId)) return;
-          const answer = /spends money|You didn't ask for this/.test(`${ask.title} ${ask.detail ?? ''}`) ? 'deny' : ask.once ? 'allow' : 'allowChat';
-          answered.set(ask.requestId, answer);
-          mark('ask', { title: ask.title.slice(0, 160), answer });
-          setTimeout(() => core.answerBridge(ask.requestId, answer), 50);
+          setTimeout(() => {
+            if (answered.has(ask.requestId)) return;
+            const card = core.chat(chatId)?.items.find((i) => i.kind === 'bridge' && i.requestId === ask.requestId) as BridgeItem | undefined;
+            const why = `${ask.title} ${ask.detail ?? ''} ${card?.guard ?? ''}`;
+            const answer = /spends money|You didn't ask for this|money/i.test(why) || ask.careful ? 'deny' : ask.once ? 'allow' : 'allowChat';
+            answered.set(ask.requestId, answer);
+            mark('ask', { title: ask.title.slice(0, 160), guard: card?.guard ?? '', answer });
+            core.answerBridge(ask.requestId, answer);
+          }, 1500);
         },
       },
       // The person's settings for this run: app control on, every tool allowed, "Do it", pause when they use the computer.
@@ -396,20 +404,33 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         const top = await read(app);
         const seen = new Set<string>();
         const q: string[] = [];
-        const take = (nodes: OutlineNode[], title: string) => {
-          for (const n of nodes) {
+        const take = (r: { nodes: OutlineNode[]; text: string }, title: string) => {
+          for (const n of r.nodes) {
             if (want(n, title)) return n;
             if (n.more && !seen.has(n.id)) {
               seen.add(n.id);
               q.push(n.id);
             }
           }
+          // A read cut short ("More than fits"): what comes after the last control listed, next. Those are the next
+          // siblings of it and of each control it is inside, as the outline's ids number them.
+          if (/More than fits/.test(r.text) && r.nodes.length) {
+            const parts = r.nodes[r.nodes.length - 1].id.split('.').map(Number);
+            const next: string[] = [];
+            for (let k = parts.length - 1; k >= 1; k--) next.push([...parts.slice(0, k), parts[k] + 1].join('.'));
+            for (const id of next.reverse()) if (!seen.has(id)) {
+              seen.add(id);
+              q.unshift(id);
+            }
+          }
           return undefined;
         };
-        let hit = take(top.nodes, top.title);
+        let hit = take(top, top.title);
         for (let r = 0; !hit && r < (o.reads ?? 12) && q.length; r++) {
-          const inner = await read(app, q.shift()!);
-          hit = take(inner.nodes, top.title);
+          const id = q.shift()!;
+          // An id worked out from a cut read may not exist: then there is nothing there.
+          const inner = await read(app, id).catch(() => undefined);
+          if (inner) hit = take(inner, top.title);
         }
         if (hit) return hit;
       } catch (err) {
@@ -503,7 +524,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         let look = await read(app);
         mark('antigravity', { title: look.title, outline: look.text.slice(0, 2500) });
         // Its first-run pages, as a person gets past them without an account: skip, next, start fresh; never sign in.
-        const past = /^(skip|next|continue|start fresh|get started|use defaults|not now|later|maybe later|dismiss|close|ok|got it)$/i;
+        const past = /^(skip|next|continue|start fresh|get started|use defaults|not now|later|maybe later|dismiss|ok|got it)$/i;
         for (let i = 0; i < 8; i++) {
           const b = look.nodes.find((n) => n.role === 'button' && past.test(n.name.trim()) && !/sign|log ?in|google/i.test(n.name));
           if (!b) break;
@@ -568,11 +589,21 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     // And it plays: opened in Chrome, X takes the top row.
     await openChrome();
     await go(`file://${MAC ? '' : '/'}${gamePath.replace(/\\/g, '/')}`);
-    const cells = await collect(chrome, (n) => n.role === 'button' && /^Cell [1-9]$/.test(n.name), 9, 'the game\'s nine cells');
+    const cellsNow = () => collect(chrome, (n) => n.role === 'button' && /^Cell [1-9]$/.test(n.name), 9, 'the game\'s nine cells');
+    let cells = await cellsNow();
     for (const k of [1, 4, 2, 5, 3]) {
-      const c = cells.find((n) => n.name === `Cell ${k}`);
-      if (!c) throw new Error(`The game's cell ${k} was not found in Chrome (found ${cells.map((n) => n.name).join(', ')})`);
-      await act(chrome, c.id);
+      for (let again = 0; ; again++) {
+        const c = cells.find((n) => n.name === `Cell ${k}`);
+        if (!c) throw new Error(`The game's cell ${k} was not found in Chrome (found ${cells.map((n) => n.name).join(', ')})`);
+        try {
+          await act(chrome, c.id);
+          break;
+        } catch (err) {
+          // The page's tree moved under it (ids change when a window does): read it again, as FriedLiver says to.
+          if (again >= 2 || !/not there any more/.test(String(err))) throw err;
+          cells = await cellsNow();
+        }
+      }
     }
     const won = await find(chrome, (n) => /X wins!/.test(`${n.name} ${n.value ?? ''}`), { what: 'X wins!' });
     mark('played', { inChrome: !!won });
@@ -582,9 +613,17 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   async function split() {
     if (!editor) throw new Error('No editor window to split with');
-    await tool('system_window', { app: editor, action: 'tile_left' });
+    // The tool says where the window is now: an app that puts its window back (Chrome, just brought forward) is placed again.
+    const place = async (app: string, action: 'tile_left' | 'tile_right', want: RegExp) => {
+      for (let i = 0; i < 3; i++) {
+        if (want.test(await tool('system_window', { app, action }))) return;
+        await sleep(1500);
+      }
+    };
+    await place(editor, 'tile_left', /the left half/);
     await openChrome();
-    await tool('system_window', { app: chrome, action: 'tile_right' });
+    await sleep(1500);
+    await place(chrome, 'tile_right', /the right half/);
     const [l, r] = [await sys.windowState(editor), await sys.windowState(chrome)];
     mark('tiled', { editor: l, chrome: r, places: [windowPlace(l), windowPlace(r)] });
     expect(windowPlace(l), JSON.stringify(l)).toBe('the left half');
@@ -594,7 +633,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   async function github() {
     await openChrome();
-    const repo = (n: OutlineNode) => n.role === 'link' && /github/i.test(n.name) && /interview/i.test(n.name);
+    // A result on github.com itself (Google shows its address in the link), about interview questions.
+    const repo = (n: OutlineNode) => n.role === 'link' && /github\.com/i.test(n.name) && /interview/i.test(n.name);
     let via = 'Google';
     await go('github repositories with the best interview questions', true);
     let hit = await find(chrome, repo, { reads: 30, what: 'a GitHub result about interview questions' });
@@ -612,7 +652,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       // Google gave this runner a robot check, or nothing: GitHub's own search instead.
       via = 'GitHub search';
       await go('https://github.com/search?q=interview+questions&type=repositories&s=stars');
-      hit = await find(chrome, (n) => n.role === 'link' && /\/.*interview|interview.*/i.test(n.name) && !/^(sign|search)/i.test(n.name), { reads: 30, what: 'a repository about interview questions' });
+      hit = await find(chrome, (n) => n.role === 'link' && /^[\w.-]+\/[\w.-]*interview/i.test(n.name), { reads: 30, what: 'a repository about interview questions' });
     }
     if (!hit) {
       const t = await title(chrome);
@@ -621,7 +661,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     }
     mark('result', { via, link: hit.name });
     await act(chrome, hit.id);
-    const on = await waitFor(async () => /github/i.test(await title(chrome)) && /interview/i.test(await title(chrome)), 30_000, 3000);
+    // GitHub's own page titles: "GitHub - owner/repo: …" or "… · GitHub".
+    const onGithub = (t: string) => /(^|\s)GitHub - |· GitHub/.test(t) && /interview/i.test(t);
+    const on = await waitFor(async () => onGithub(await title(chrome)), 30_000, 3000);
     const t = await title(chrome);
     mark('github', { title: t, via });
     if (!on && BLOCKED.test(t)) return { blocked: `github.com did not load here (${t})` };
@@ -666,13 +708,19 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         mark('flights-typed-failed', { error: String(err).slice(0, 300) });
       }
     }
+    // Searched, but not for Delhi (the page kept its own form): the destination in the address instead.
+    if (typed && !/delhi/i.test(await title(chrome))) {
+      mark('flights-typed', { title: await title(chrome), then: 'the address' });
+      typed = false;
+    }
     if (!typed) {
       via = 'Google Flights, the destination in its address';
       await go('https://www.google.com/travel/flights?q=Flights%20to%20Delhi');
     }
     await sleep(6000);
     const price = /(\$|₹|US\$|USD|rupees|dollars)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees)/i;
-    const shown = await find(chrome, (n) => price.test(`${n.name} ${n.value ?? ''}`), { reads: 20, what: 'a flight with a price' });
+    // Results come in over several seconds: looked for again, as a person waits for them.
+    const shown = await find(chrome, (n) => price.test(`${n.name} ${n.value ?? ''}`), { reads: 40, tries: 4, wait: 5000, what: 'a flight with a price' });
     const t = await title(chrome);
     mark('flights', { title: t, via, result: shown?.name.slice(0, 200) ?? '' });
     if (!shown) {

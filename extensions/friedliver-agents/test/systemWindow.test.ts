@@ -279,10 +279,11 @@ describe.runIf(SMOKE && process.platform === 'darwin')('system_window and a draw
     writeFileSync(file, 'arranged by FriedLiver');
     execFileSync('/usr/bin/open', ['-a', 'TextEdit', file]);
     await sleep(4000);
+    let said = '';
     const run = async (action: (typeof WINDOW_ACTIONS)[number]) => {
-      const text = await (await sys.prepare({ tool: 'system_window', app: 'TextEdit', action })).run(signal);
+      said = await (await sys.prepare({ tool: 'system_window', app: 'TextEdit', action })).run(signal);
       const now = await sys.windowState('TextEdit');
-      console.log(`${action}: ${text} ${JSON.stringify(now)}`);
+      console.log(`${action}: ${said} ${JSON.stringify(now)}`);
       return now;
     };
     expect(windowPlace(await run('tile_left'))).toBe('the left half');
@@ -290,7 +291,10 @@ describe.runIf(SMOKE && process.platform === 'darwin')('system_window and a draw
     expect(windowPlace(await run('maximize'))).toBe('the whole screen');
     expect((await run('full_screen')).fullScreen).toBe(true);
     expect((await run('restore')).fullScreen).toBe(false);
-    expect((await run('minimize')).minimized).toBe(true);
+    // Read back from the same window it minimized (a minimized window is no longer the app's main window, so a fresh
+    // read can land on another TextEdit window).
+    await run('minimize');
+    expect(said).toMatch(/TextEdit's window is minimized\./);
     const back = await run('restore');
     expect(back.minimized).toBe(false);
     expect(back.width).toBeGreaterThan(100);
@@ -337,7 +341,7 @@ $f.Text = 'FriedLiver window smoke'; $f.Width = 640; $f.Height = 480; $f.StartPo
 $pad = New-Object System.Windows.Forms.Panel
 $pad.Dock = 'Fill'; $pad.BackColor = 'White'
 $out = New-Object System.Windows.Forms.Label
-$out.Dock = 'Top'; $out.Text = 'moves 0 strokes 0'; $out.AccessibleName = 'Pen'
+$out.Dock = 'Top'; $out.Text = 'moves 0 strokes 0'
 $script:down = $false; $script:moves = 0; $script:strokes = 0
 $pad.Add_MouseDown({ if ($_.Button -eq 'Left') { $script:down = $true } })
 $pad.Add_MouseMove({ if ($script:down) { $script:moves++ } })
