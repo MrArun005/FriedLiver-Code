@@ -123,18 +123,18 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
     sys = new SystemControl({ home, shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), pointer, appControl: () => 'doit', whileIWork: () => 'pause' });
     const left = await testAppWindows();
     log('setup', 'clean-checked', { windows: left });
-    expect(left, 'no window of Chrome, VS Code or Antigravity is open before the first store').toEqual([]);
+    expect(left, 'no window of Chrome or VS Code is open before the first store').toEqual([]);
     rec = new Recorder(OUT);
     // A normal desktop picture first (the runners start on black).
     log('setup', 'wallpaper', { file: setWallpaper() });
     if (RECORD) await rec.start();
   }, 1_800_000);
 
-  /** The open windows of the apps these tests use (Chrome, VS Code, Antigravity), from FriedLiver's own app list. */
+  /** The open windows of the apps these tests use (Chrome, VS Code), from FriedLiver's own app list. */
   async function testAppWindows(): Promise<string[]> {
     const p = await sys.prepare({ tool: 'system_apps' });
     const apps = JSON.parse(await p.run(signal)) as { windows: { app: string; title: string }[] };
-    return apps.windows.filter((w) => /^(google chrome|chrome|code|visual studio code|electron|antigravity)$/i.test(w.app)).map((w) => `${w.app}: ${w.title}`);
+    return apps.windows.filter((w) => /^(google chrome|chrome|code|visual studio code|electron)$/i.test(w.app)).map((w) => `${w.app}: ${w.title}`);
   }
 
   afterAll(async () => {

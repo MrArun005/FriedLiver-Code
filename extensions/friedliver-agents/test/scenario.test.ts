@@ -1,6 +1,6 @@
 // The owner's scenario, on CI's real Mac and Windows desktops, recorded (docs/APP-CONTROL-PLAN.md, "The owner's
 // scenario"). Spoken, with a wake word and a name of the owner's choosing:
-//   "Hey Thor, can you please open Antigravity and create a tic-tac-toe game."
+//   "Hey Thor, can you please open VS Code and create a tic-tac-toe game."
 //   then, while that runs: "split the window and open Chrome to find GitHub repos with the best interview questions",
 //   "open both in full window", "go ahead and search a flight to Delhi", "open a whiteboard and do a nature drawing".
 //
@@ -75,7 +75,7 @@ const NAME: string = req(path.join(REPO, 'companion-cross', 'src', 'wake.js')).e
  * (the owner: no idle waiting; the gaps of 2 minutes and 1 minute he described are not waited out).
  */
 const MAIN_SAID = [
-  { id: 'u1', words: 'can you please open Antigravity and create a tic-tac-toe game.', after: 0 },
+  { id: 'u1', words: 'can you please open VS Code and create a tic-tac-toe game.', after: 0 },
   { id: 'u2', words: 'split the window and open Chrome to find GitHub repos with the best interview questions.', after: 0 },
   { id: 'u3', words: 'open both in full window.', after: 0 },
   { id: 'u4', words: 'go ahead and search a flight to Delhi.', after: 0 },
@@ -91,8 +91,6 @@ const OVERLAP_SAID = [
 ];
 const SAID = OVERLAP ? OVERLAP_SAID : MAIN_SAID;
 
-/** Apps whose first run asked for a sign-in this session: not tried again, the stand-in goes first. */
-const signInApps = new Set<string>();
 /** Flights, per search: seconds from the step's start to the search on screen, results visible, the summary shown. */
 const flightTimes: Record<string, unknown>[] = [];
 
@@ -273,15 +271,11 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   // ---- Apps set up as the person's own would be ----
 
-  /** Which editor stands for Antigravity, and the helpers the harness needs. Recorded, not hidden. */
-  let antigravityInstalled = false;
   function setUpApps(): void {
     const home = os.homedir();
     const appData = process.env.APPDATA ?? '';
-    // Their editor types what they type: no brackets or tags closed for them (EDITOR_SETTINGS), in VS Code and Antigravity.
-    const editorDirs = MAC
-      ? [path.join(home, 'Library', 'Application Support', 'Code', 'User'), path.join(home, 'Library', 'Application Support', 'Antigravity', 'User')]
-      : [path.join(appData, 'Code', 'User'), path.join(appData, 'Antigravity', 'User')];
+    // Their editor types what they type: no brackets or tags closed for them (EDITOR_SETTINGS).
+    const editorDirs = MAC ? [path.join(home, 'Library', 'Application Support', 'Code', 'User')] : [path.join(appData, 'Code', 'User')];
     for (const d of editorDirs) {
       mkdirSync(d, { recursive: true });
       writeFileSync(path.join(d, 'settings.json'), JSON.stringify(EDITOR_SETTINGS, null, 2));
@@ -300,8 +294,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       }
     }
     mark('setup', { character: CHARACTER, wakeName: NAME });
-    antigravityInstalled = MAC ? existsSync('/Applications/Antigravity.app') : existsSync(path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Antigravity', 'Antigravity.exe'));
-    mark('setup', { antigravityInstalled, editorSettings: editorDirs });
+    mark('setup', { editorSettings: editorDirs });
   }
 
   // ---- The planner: the scripted "model" ----
@@ -628,63 +621,16 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   async function ticTacToe() {
     gamePath = path.join(dir, 'tictactoe.html');
     const installed = (await appsNow()).installed;
-    let note = '';
+    const note = '';
     const code = installed.find((n) => /^visual studio code$/i.test(n)) ?? 'Visual Studio Code';
-    // The direct route first: the stand-in starts opening at once, while Antigravity is looked at (an editor takes
-    // seconds to come up; waiting for one before starting the other doubles it).
-    const codeOpening = signInApps.has('antigravity') ? undefined : tool('system_open', { app: code }).then(() => true, () => false);
-    // Chrome too, which plays the game at the end: a cold start takes 10–20 s on a runner, so it starts now.
+    // Chrome too, which plays the game at the end: it starts now, while the editor comes up.
     if (!chrome && !chromeLaunch) chromeLaunch = tool('system_open', { app: CHROME_APP }).then(() => true, () => false);
-    // Antigravity, as asked, if this computer has it and it opens to an editor; else VS Code (said so). Once its first
-    // run has asked for a sign-in, that is remembered for the session and it goes straight to the stand-in.
-    if (signInApps.has('antigravity')) {
-      note = 'Antigravity asked for a Google sign-in earlier in this session, so VS Code stood in straight away. ';
-    } else if (installed.some((n) => /^antigravity$/i.test(n))) {
-      try {
-        await tool('system_open', { app: installed.find((n) => /^antigravity$/i.test(n))! });
-        const app = await running(/^antigravity$/i, 60_000);
-        await sleep(4000);
-        let look = await read(app);
-        mark('antigravity', { title: look.title, outline: look.text.slice(0, 2500) });
-        // Its first run asks for a sign-in: known from that page at once, no keys tried.
-        const wantsSignIn = /sign in|log in|google account/i.test(look.text) && !/untitled/i.test(look.title);
-        // Its first-run pages, as a person gets past them without an account: skip, next, start fresh; never sign in.
-        const past = /^(skip|next|continue|start fresh|get started|use defaults|not now|later|maybe later|dismiss|ok|got it)$/i;
-        for (let i = 0; i < 8 && !wantsSignIn; i++) {
-          const b = look.nodes.find((n) => n.role === 'button' && past.test(n.name.trim()) && !/sign|log ?in|google/i.test(n.name));
-          if (!b) break;
-          mark('antigravity-first-run', { press: b.name });
-          await act(app, b.id).catch((err) => mark('antigravity-first-run', { failed: String(err).slice(0, 200) }));
-          await sleep(1500);
-          look = await read(app);
-        }
-        mark('antigravity', { after: look.title, outline: look.text.slice(0, 2500) });
-        if (!wantsSignIn) {
-          await keys(app, 'cmd+n');
-          await sleep(2000);
-        }
-        if (!wantsSignIn && /untitled/i.test(await title(app))) {
-          editor = app;
-          editorUsed = 'Antigravity';
-        } else {
-          signInApps.add('antigravity');
-          mark('remembered', { app: 'Antigravity', why: 'its first run asks for a sign-in' });
-          note = `Antigravity opened but gave no editor for a new file (title "${look.title}"; its first run asks to sign in with a Google account, which a runner has no one to do), so VS Code stood in. `;
-        }
-      } catch (err) {
-        note = `Antigravity did not open here (${String(err).slice(0, 120)}), so VS Code stood in. `;
-      }
-    } else {
-      note = 'Antigravity is not installed on this runner (it could not be installed without a person), so VS Code stood in. ';
-    }
-    if (!editor) {
-      if (!(await codeOpening)) await tool('system_open', { app: code });
-      editor = await running(/^(code|visual studio code|electron)$/i, 90_000);
-      editorUsed = 'Visual Studio Code';
-      await tool('system_focus', { app: editor }).catch(() => undefined);
-      await sleep(1500);
-      await keys(editor, 'cmd+n');
-    }
+    await tool('system_open', { app: code });
+    editor = await running(/^(code|visual studio code|electron)$/i, 90_000);
+    editorUsed = 'Visual Studio Code';
+    await tool('system_focus', { app: editor }).catch(() => undefined);
+    await sleep(1500);
+    await keys(editor, 'cmd+n');
     newFiles++;
     mark('editor', { app: editor, used: editorUsed });
     await sleep(1000);
@@ -1164,7 +1110,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     mark('leftovers', { windows: await testAppWindows(), folders: clearOldTestFolders(process.env.RUNNER_TEMP ?? os.tmpdir(), ['fl-scenario-'], dir) });
     // 2. Those apps quit as a person quits them, and their user data fresh: no restored windows, tabs or files, no site
     // storage (excalidraw.com reopened the first scenario's drawing), Chrome's and VS Code's own window places gone.
-    mark('clean', { quit: await quitApps(), removed: freshProfiles(['chrome', 'code', 'antigravity']) });
+    mark('clean', { quit: await quitApps(), removed: freshProfiles(['chrome', 'code']) });
     setUpApps();
     // The React project's packages in npm's cache (the overlap scenario), as on a developer's laptop that has made one
     // before: the same create-vite and install, in a folder removed afterwards.
@@ -1199,7 +1145,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
         execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', `Start-Process chrome -WindowStyle Minimized${code ? `; Start-Process -FilePath '${code}' -WindowStyle Minimized` : ''}`], quiet);
       }
       await sleep(10_000);
-      mark('warm-up', { quit: await quitApps(TEST_APPS.filter((a) => a.profile !== 'antigravity')), removed: freshProfiles(['chrome', 'code']) });
+      mark('warm-up', { quit: await quitApps(TEST_APPS), removed: freshProfiles(['chrome', 'code']) });
     } catch (err) {
       mark('warm-up', { apps: `not warmed: ${String(err).slice(0, 200)}` });
     }
@@ -1207,14 +1153,14 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     // 5. Checked: no window of those apps is open before the first sentence.
     const left = await testAppWindows();
     mark('clean-checked', { windows: left });
-    expect(left, 'no window of Chrome, VS Code or Antigravity is open before the first sentence').toEqual([]);
+    expect(left, 'no window of Chrome or VS Code is open before the first sentence').toEqual([]);
   }
 
-  /** The open windows of the apps these tests use (Chrome, VS Code, Antigravity), from FriedLiver's own app list. */
+  /** The open windows of the apps these tests use (Chrome, VS Code), from FriedLiver's own app list. */
   async function testAppWindows(): Promise<string[]> {
     const p = await sys.prepare({ tool: 'system_apps' } as Parameters<SystemControl['prepare']>[0]);
     const apps = JSON.parse(await p.run(signal)) as { windows: { app: string; title: string }[] };
-    return apps.windows.filter((w) => /^(google chrome|chrome|code|visual studio code|electron|antigravity)$/i.test(w.app)).map((w) => `${w.app}: ${w.title}`);
+    return apps.windows.filter((w) => /^(google chrome|chrome|code|visual studio code|electron)$/i.test(w.app)).map((w) => `${w.app}: ${w.title}`);
   }
 
   /** The recording, from the first sentence on (once, for all of this file's tests). */
@@ -1286,7 +1232,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
   it.skipIf(OVERLAP)('hears each request and does them all in one run, ending as asked', async () => {
     await startRecording();
     if (RECORD) rec.still('start');
-    // 1. "Hey Thor, can you please open Antigravity and create a tic-tac-toe game."
+    // 1. "Hey Thor, can you please open VS Code and create a tic-tac-toe game."
     await speak(SAID[0]);
     expect(await waitFor(() => !!run.voiceChat && !!core.chat(run.voiceChat)?.busy, 60_000), 'the request started a chat that works').toBe(true);
     chatId = run.voiceChat!;

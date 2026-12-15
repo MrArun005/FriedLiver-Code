@@ -629,7 +629,6 @@ export class TitleWatch {
 export const TEST_APPS = [
   { mac: 'Google Chrome', win: 'chrome', profile: 'chrome' },
   { mac: 'Visual Studio Code', win: 'Code', profile: 'code' },
-  { mac: 'Antigravity', win: 'Antigravity', profile: 'antigravity' },
 ] as const;
 export type TestProfile = (typeof TEST_APPS)[number]['profile'];
 
@@ -680,8 +679,7 @@ export function profileDirs(which: TestProfile): string[] {
   const home = os.homedir();
   const support = MAC ? path.join(home, 'Library', 'Application Support') : process.env.APPDATA ?? '';
   if (which === 'chrome') return [MAC ? path.join(support, 'Google', 'Chrome') : path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data')];
-  if (which === 'code') return [path.join(support, 'Code'), path.join(home, '.vscode', 'extensions')];
-  return [path.join(support, 'Antigravity'), path.join(home, '.antigravity')];
+  return [path.join(support, 'Code'), path.join(home, '.vscode', 'extensions')];
 }
 
 /** Each app's user data removed (its restored windows, tabs, files and site storage with it). Returns what was there. */
