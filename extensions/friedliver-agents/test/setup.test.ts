@@ -97,6 +97,8 @@ function ancestry(): string[] {
 
 describe.runIf(smoke && process.platform === 'darwin')('on a real Mac: detection matches the TCC state the runner grants', () => {
   it('Accessibility, Screen Recording, Microphone, Speech Recognition', async () => {
+    const raw = execFileSync(checkExec('mac').file, checkExec('mac').args, { encoding: 'utf8' });
+    console.log('the check printed', raw.trim());
     const view = await checkPermissions();
     const got = Object.fromEntries(view.rows.map((r) => [r.key, r.state]));
     console.log('setup check said', got);

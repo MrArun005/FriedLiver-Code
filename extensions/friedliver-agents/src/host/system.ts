@@ -16,6 +16,7 @@ import type { PointerCall } from '../bridge/protocol';
 import { asksEveryTime, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
+import { isSecretName } from '../shared/riskWords';
 import { fileMenuUndo, findUndoItem, restorableValue, type MenuUndoKind } from '../shared/appUndo';
 import { PsHost, type PsChild } from './psHost';
 import { isSensitive } from './permissions';
@@ -1845,6 +1846,9 @@ export class SystemControl {
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
         const role = plain(c.role ?? 'control', 40);
         const label = plain(c.name ?? '', 120);
+        // A field whose name says password, PIN or one-time code, in English or another language (riskWords.ts), is
+        // treated as a password field even when the app does not mark it secure.
+        if (call.action === 'set_value' && isSecretName(label)) throw new Error(PASSWORD_FIELD);
         const thing = label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
         const verb = call.action === 'press' ? 'Press' : call.action === 'select' ? 'Select' : call.action === 'focus' ? 'Put the cursor in' : 'Fill';
         // In a dialog, its question is on the card too (and checked again before acting, as part of the text).
@@ -2495,6 +2499,7 @@ export class SystemControl {
     if (f.secure) throw new Error(PASSWORD_FIELD);
     const role = plain(f.role ?? '', 40);
     const label = plain(f.name ?? '', 120);
+    if (isSecretName(label)) throw new Error(PASSWORD_FIELD);
     const where = f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}`;
     const text = `Type ${quote(call.text, 400)} ${where}`;
     const exec = this.uiExec(['type', pid], call.text);

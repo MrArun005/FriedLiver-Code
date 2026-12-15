@@ -389,6 +389,27 @@ at. A click puts it away (without taking the focus, like the Stop pill), and it
 goes by itself after `seconds` (12 by default, 60 at most). It never clicks or
 types, so it is not asked for.
 
+## Apps in other languages
+
+The money, caution, send and dialog-question words that decide what stops (see "Careful and Do it") are matched in
+English and in Hindi, Spanish, French, German, Portuguese, Japanese, Chinese (Simplified) and Arabic
+(`src/shared/riskWords.ts`): "Jetzt kaufen", "Zahlungspflichtig bestellen", "Finalizar compra", "Passer la commande",
+"今すぐ購入", "提交订单", "إتمام الشراء", "अभी खरीदें" are money; "Endgültig löschen", "Supprimer définitivement",
+"完全に削除", "永久删除", "حذف نهائيًا" are caution; "Senden", "Enviar", "送信", "发送", "إرسال", "भेजें" send; prices
+in R$, zł, ₽, ₺, ₫, ₱, ﷼, ₪, 円, 元, ر.س and the like are money.
+
+- **Unicode-aware, case- and diacritic-insensitive**: name and word are both folded (NFKD, combining marks removed,
+  lower case, ß → ss), so "endgultig loschen", "cerrar sesion" and "SUPPRIMER DEFINITIVEMENT" match. A word must stand
+  alone (no letter or digit either side: "Repagar" is not "pagar", "Kassenbon" is not "Kasse"); in Japanese and
+  Chinese, which put no spaces between words, it may be anywhere in the name.
+- **Password fields by name**: a field whose name ends with password, PIN, one-time or verification code in any of
+  these languages ("Passwort", "Contraseña:", "Mot de passe *", "パスワードを入力", "请输入密码", "كلمة المرور") is
+  refused for `set_value` and typing even when the app does not mark it secure; "Password hint" is not one.
+- **The second check** hears the person in these languages too: "Responde a Priya…", "Schick Sam die Datei",
+  "把文件发给小王", "Compra las entradas…" ask to send or to buy (`ASKED`); a step they did not ask for still stops.
+- A wrong match only asks more; a missing word would let a button through, so the lists err on the side of more words.
+  Tests: `test/riskWords.test.ts`, per language.
+
 ## First-run setup (FriedLiver: Set Up App Control)
 
 A page that shows each permission app control and voice need, granted or missing, with **Open Settings** going to the

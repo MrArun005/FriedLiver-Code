@@ -196,7 +196,8 @@ describe('SystemControl: inside an app', () => {
     await expect(disabled.sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press' })).rejects.toThrow(/disabled/);
     const gone = control(() => ({ error: 'gone' }));
     await expect(gone.sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press' })).rejects.toThrow(/not there any more/);
-    const late = control((e) => (e.args[0] === 'describe' ? { role: 'text field', name: 'Pin' } : { error: 'secure' }));
+    // A field the app reports secure only when acting (a name like "PIN" itself is refused up front: riskWords.ts).
+    const late = control((e) => (e.args[0] === 'describe' ? { role: 'text field', name: 'Number' } : { error: 'secure' }));
     await expect((await late.sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'set_value', value: '1' })).run(signal)).rejects.toThrow(/password field/);
   });
 
@@ -525,7 +526,7 @@ describe('SystemControl: inside an app, on Windows', () => {
     const secure = winControl(() => ({ secure: true }));
     await expect(secure.sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.1', action: 'set_value', value: 'hunter2' })).rejects.toThrow(/password field/);
     expect(secure.ui()).toHaveLength(1);
-    const late = winControl((call) => (call === 'Describe' ? { role: 'text field', name: 'Pin' } : { error: 'secure' }));
+    const late = winControl((call) => (call === 'Describe' ? { role: 'text field', name: 'Number' } : { error: 'secure' }));
     await expect((await late.sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.1', action: 'set_value', value: '1' })).run(signal)).rejects.toThrow(/password field/);
     await expect(winControl(() => ({ role: 'button', name: 'Save', disabled: true })).sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.1', action: 'press' })).rejects.toThrow(/disabled/);
     await expect(winControl(() => ({ error: 'gone' })).sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.1', action: 'press' })).rejects.toThrow(/not there any more/);

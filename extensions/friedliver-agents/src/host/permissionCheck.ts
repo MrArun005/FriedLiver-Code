@@ -24,8 +24,18 @@ try {
     out.screen = others.length ? (others.some((w) => !!w.kCGWindowName) ? 'granted' : 'missing') : 'unknown';
   } catch (e2) { out.screen = 'unknown'; }
 }
-try { out.microphone = $.AVCaptureDevice.authorizationStatusForMediaType($.AVMediaTypeAudio) === 3 ? 'granted' : 'missing'; } catch (e) { out.microphone = 'unknown'; }
-try { ObjC.import('Speech'); out.speech = $.SFSpeechRecognizer.authorizationStatus === 3 ? 'granted' : 'missing'; } catch (e) { out.speech = 'unknown'; }
+const why = [];
+// AVMediaTypeAudio is the string "soun"; the bridge may not export the constant, so the literal is tried too.
+for (const media of [() => $.AVMediaTypeAudio, () => $('soun'), () => 'soun']) {
+  try {
+    const m = media();
+    if (m === undefined || m === null) continue;
+    out.microphone = Number($.AVCaptureDevice.authorizationStatusForMediaType(m)) === 3 ? 'granted' : 'missing';
+    break;
+  } catch (e) { why.push(String(e)); }
+}
+if (!out.microphone) { out.microphone = 'unknown'; out.why = why.join('; ').slice(0, 300); }
+try { ObjC.import('Speech'); out.speech = Number($.SFSpeechRecognizer.authorizationStatus) === 3 ? 'granted' : 'missing'; } catch (e) { out.speech = 'unknown'; }
 JSON.stringify(out);`;
 
 /**

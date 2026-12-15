@@ -1,6 +1,7 @@
 // How much an agent may do inside other apps before it asks (docs/APP-CONTROL-PLAN.md, the owner's rule of
 // 2026-12-15: "for money or caution ask, otherwise do it"). Pure: the host, the settings page and the tests
 // agree on what each control's name means and what each mode does with it.
+import { OTHER_LANGUAGES, OTHER_PRICE } from './riskWords';
 
 /**
  * careful: asked per app, and every time for anything that sends, deletes or pays (how it ships).
@@ -37,9 +38,10 @@ const SEND = words(['send', 'send now', 'post', 'publish', 'reply', 'reply all',
 
 /** What a control's own name says pressing it risks. Money before caution: "Confirm purchase" spends. */
 export function controlRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
-  if (MONEY.test(name) || PRICE.test(name)) return 'money';
-  if (CAUTION.test(name)) return 'caution';
-  if (SEND.test(name)) return 'send';
+  // English, then Hindi, Spanish, French, German, Portuguese, Japanese, Chinese and Arabic (riskWords.ts).
+  if (MONEY.test(name) || PRICE.test(name) || OTHER_LANGUAGES.money.test(name) || OTHER_PRICE.test(name)) return 'money';
+  if (CAUTION.test(name) || OTHER_LANGUAGES.caution.test(name)) return 'caution';
+  if (SEND.test(name) || OTHER_LANGUAGES.send.test(name)) return 'send';
   return 'none';
 }
 
@@ -49,7 +51,7 @@ export function controlRisk(name: string): 'money' | 'caution' | 'send' | 'none'
  * or losing changes, or not saving.
  */
 const QUESTION = /\b(replace|replacing|overwrite|overwriting|delete|deleting|deleted|erase|erasing|discard|discarding|lose|losing|lost|don.?t save|unsaved|not saved|trash|permanently)\b/i;
-export const questionRisk = (question: string): 'caution' | 'none' => (QUESTION.test(question) ? 'caution' : 'none');
+export const questionRisk = (question: string): 'caution' | 'none' => (QUESTION.test(question) || OTHER_LANGUAGES.question.test(question) ? 'caution' : 'none');
 
 /** Return and Space act on whatever has the keyboard (they send, or press a button); Delete deletes. */
 export function keysRisk(key: string): 'caution' | 'send' | 'none' {
