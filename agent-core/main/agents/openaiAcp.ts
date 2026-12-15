@@ -134,13 +134,13 @@ function fitted(messages: Message[], budget: number): Message[] {
   return [system, ...rest.slice(from)];
 }
 
-/** How to work in the user's apps with the system_* tools: what a small model gets wrong without being told. */
+/** General habits for working in the user's apps with the system_* tools (nothing about any one app or site). */
 const COMPUTER = [
-  'Working in apps: start an app or open a web page with system_open (an app by its name; a page by its url, in a browser with `in`). Afterwards name the app as system_apps lists it.',
-  'Read a window with system_ui_read before acting in it; act on the ids it shows (system_ui_act), type with system_ui_type, press keys with system_ui_keys',
-  process.platform === 'darwin' ? '(cmd+l: the address bar, cmd+t: a new tab).' : '(ctrl+l: the address bar, ctrl+t: a new tab).',
-  'Arrange windows with system_window. Do not guess web addresses or file paths: search on a site you know (https://www.google.com/search?q=…) or look first.',
-  'A new message from the user while you work adds to the work: do it as well.',
+  'Habits when working in apps:',
+  '1. Look before you open: list the running apps and windows (system_apps) and use an app by the name listed there; open one (system_open) only when it is not running.',
+  '2. Do not guess web addresses or file paths: search the web for what you need, or look first.',
+  '3. Read a window (system_ui_read) before acting in it, and act only on what it shows.',
+  '4. After each step, check that it did what you meant (read again) before the next one, and say plainly what did not work.',
 ].join(' ');
 
 interface Session {
