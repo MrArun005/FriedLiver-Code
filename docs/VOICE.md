@@ -22,6 +22,12 @@ first clause and gets "and then save it as notes" as more for the same request.
   chat itself is an ordinary FriedLiver chat, so you can type into it in the editor too.
 - **Esc or ×** drops what was not sent yet and closes the panel.
 - **Linux**: the mic shows greyed out: "Voice isn't available on Linux yet".
+- **Or say its name: "Hey FriedLiver"** — or any name you give it ("Hey Thor", "Hey IronMan"). Off until you turn
+  it on: *Character › Wake Word* on a Mac, *Settings › Wake Word* on Windows, where *Name…* sets the name (one to
+  three words). While it is on the Companion says "Listening for “Hey Thor”", the menu-bar icon (Mac) or the tray's
+  tooltip (Windows) says so, and the system shows its own microphone-in-use indicator. Say the name, then what you
+  want, as if you had clicked the mic; once that request is sent it listens for its name again. More words while the
+  agent works go into that request, as for hold-to-talk. It pauses while you take notes of a call.
 
 The request goes to the FriedLiver window that was in front most recently, to the agent in
 `friedliver.voice.agent` (`auto`: the agent of the chat you used last, else Claude). It starts a chat of its
@@ -58,6 +64,22 @@ raises it, and nothing on this channel can approve an edit or a command.
   you type.
 - `friedliver.voice.companion: false` in the editor turns the socket off.
 
+### The wake word, on the device
+
+- **Windows** (`companion-cross/src/voice-win.js`, `wake.js`): a second System.Speech recognizer whose only grammar
+  is "hey" (or hi, okay) and your name's spellings ("Fried Liver", "FriedLiver"), from a file in the Companion's own
+  folder. A grammar that small is cheap to run, far cheaper than dictation; when it hears the phrase (confidence at
+  least 0.5) it stops, the request is heard by the dictation recognizer as for hold-to-talk, and it starts again after.
+- **macOS** (`companion-app/Sources/Companion/WakeListener.swift`, `CompanionCore/Wake.swift`): macOS has no public
+  keyword-spotting API ("Hey Siri" is not open to apps), so it is the on-device `SFSpeechRecognizer`
+  (`requiresOnDeviceRecognition`) in rolling short requests, with the name as a contextual string. To keep the
+  battery cost down it recognizes only while someone is speaking: the microphone's loudness is summed per buffer
+  (cheap), a request starts with a second of audio from before the voice and ends after 2.5 s of quiet or 12 s, then
+  a fresh one. In a quiet room nothing is recognized; while people talk near it, the Neural Engine runs the dictation
+  model, roughly what dictation costs (a few percent of one core). That is why it is off unless you turn it on.
+- Matching is on words, any case or accent, the last time the phrase was said: "Hey Thor, open Notes" gives
+  "open Notes"; "they thought" and "hey thorough" do not wake it.
+
 ## How the editor decides when to start
 
 The Companion streams each utterance (one press of the mic) as the recognizer revises it: the whole transcript
@@ -76,8 +98,9 @@ so far, again and again, then a final one when you let go. The editor (`src/shar
 
 ## Stopping other things: the hook for app control
 
-A spoken "stop" should also stop an agent acting in other apps (rule 7 of the app-control plan). That code is
-on `feat/app-control`, not on main, and has no single stop entry yet. The interface it should use:
+A spoken "stop" also stops an agent acting in other apps (rule 7 of the app-control plan): on `feat/scenario`, where
+voice and app control are merged, extension.ts registers `SystemControl.stop()` through this hook, next to the Stop
+command and the pointer's Stop pill. The interface:
 
 ```ts
 // extensions/friedliver-agents/src/host/voiceRun.ts
@@ -87,9 +110,8 @@ export interface VoiceStopListener {
 // extension.ts: FriedLiver.onVoiceStop(listener): vscode.Disposable
 ```
 
-On the app-control branch, once `SystemControl` has a stop (for example `stop()` ending every `system_ui_*`
-action in flight and refusing new ones until the next turn), register it next to where `SystemControl` is made:
-`context.subscriptions.push(this.onVoiceStop({ voiceStop: () => system.stop() }))`.
+Registered where `SystemControl` is made:
+`context.subscriptions.push(this.onVoiceStop({ voiceStop: () => system.stop('Stopped by the person (said "stop").') }))`.
 
 ## The protocol
 
@@ -124,5 +146,10 @@ the token is closed. Anything else is ignored: there is no message that approves
   must hear 3 in 4 of the words and the app's name spelled right (the log shows what the recognizer heard
   before correction, from which grammar, and how sure it was); the helper must start, answer and stop; a picture of the listening
   state is kept (`companion-win-voice-listening`). Skipped with the reason where no recognizer is installed.
+- **The wake word on CI**: `scripts/wake-check.sh` (Mac) and `test/voice-win.js` (Windows) speak "Hey Thor, open …"
+  into a file; "Hey Thor" must be heard with the name chosen there, and the request after it. On Windows the wake
+  grammar says where the phrase ends in the audio and the rest is heard by dictation; a sentence without it must not
+  wake it. The owner's scenario (`extensions/friedliver-agents/test/scenario.test.ts`) does this for five sentences
+  and sends each to FriedLiver.
 - **Not checked by a person yet**: a real microphone, hold-to-talk with real keys, the whole loop against a
   real agent, and how the Windows desktop recognizer copes with real voices and accents.

@@ -29,9 +29,10 @@ Windows control".
 | `system_ui_read` | The front window of a running app as an outline: one control a line (`#0.3 button "New Note"`), with values and states; the menu bar on request; inside one control with `from` | The Accessibility API, through `bin/friedliver-ui` | UI Automation (`System.Windows.Automation`), from a fixed PowerShell script: the app's window in front, else its main window |
 | `system_ui_act` | One action on one control from that outline: `press`, `set_value` (replaces a field's text), `select`, `focus` | The same | The control's Invoke, Toggle, SelectionItem, ExpandCollapse or Value pattern, or `SetFocus` |
 | `system_ui_keys` | One key combination to that app (`cmd+s`, `return`, `escape`): modifiers and one key from a fixed list | A key event posted to that app's process | `SendInput` key events (marked as FriedLiver's), after the app's window is brought to the front; nothing is sent if it does not come to the front. `cmd` is Ctrl |
-| `system_ui_point` | The pointer at a pixel of the app's front window as its screenshot shows it: click, double click, right click, move, drag, scroll | Real mouse events (CGEvent), after the app is brought to the front | `SendInput` mouse events, after the app's window is brought to the front (nothing is sent if it does not come) |
+| `system_ui_point` | The pointer at a pixel of the app's front window as its screenshot shows it: click, double click, right click, move, drag, scroll, and `path`, a drawn stroke (up to 200 points, smoothed: mouse down, through each, up) | Real mouse events (CGEvent), after the app is brought to the front | `SendInput` mouse events, after the app's window is brought to the front (nothing is sent if it does not come) |
 | `system_ui_type` | Text typed as keys into what has the keyboard focus in that app (up to 2,000 characters) | Key events with the text, posted to that app's process | `SendInput` Unicode key events, only while that app's window is in front |
 | `system_ui_annotate` | Draws on screen over an app's window to explain: a circle, an arrow, a highlight or a short note; never clicks or types (see "The FriedLiver pointer") | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
+| `system_window` | An app's front window on its screen: `tile_left`, `tile_right` (half the usable area), `maximize`, `full_screen`, `restore`, `minimize` | `AXPosition`, `AXSize`, `AXFullScreen`, `AXMinimized` on the window, through `bin/friedliver-ui`, on the screen's visible frame (no menu bar or Dock); never keys | `SetWindowPos` / `ShowWindow` on the process's main window, on the monitor's work area (no taskbar), the visible frame measured by DWM; `full_screen` covers the whole monitor (Windows has no full-screen mode for any window) |
 | `system_ui_plan` | Up to 20 steps in one app (`press`, `select`, `focus`, `set_value`, `keys`, `type`), approved once, each with an optional check of the window afterwards; stops at the first failed check and before any step that spends, cannot be taken back or holds secrets | The same helper, step by step | The same scripts, step by step |
 
 No brightness: neither OS has a built-in way without extra programs.
@@ -95,6 +96,22 @@ agent takes a screenshot of the window (`system_screenshot_window`), decides whe
   per-monitor DPI aware, so the pixels are the monitor's real pixels at any scaling. The thing under a point is
   named through UI Automation; a scroll is in wheel notches (Windows scrolls about three lines a notch).
   Typing stops if another app takes the front while it types.
+
+- **A drawn stroke (`path`).** `points` is a list of `[x, y]` pixels of the same screenshot (2 to 200); FriedLiver
+  smooths it (a Catmull-Rom curve with a point every few pixels) and the helper presses the button at the first,
+  moves through each, and lets go at the last, so a drawing app sees a pen. Every point must be inside the window,
+  with the app on top there (Windows checks each point, the Mac every fifth and both ends); the end must not be a
+  password field. It is asked like a drag: a stroke that ends on a Pay or Send button asks every time.
+
+### Arranging windows (`system_window`)
+
+For "split the window", "full screen", "both in full window": an app's front window, moved and sized by the window
+system's own attributes, never by keys or the pointer, so nothing inside the app is pressed and its risk is none. Off
+until you turn it on, like the other tools that act inside apps; FriedLiver's own windows are refused. **While you
+work** (`whileIWork` "background"), moving your windows is yours to ask for: unless your own words in the chat ask to
+split, tile, maximize, minimize, restore, resize, arrange or full-screen windows, it asks, saying "You didn't ask for
+this" (the second check). The answer says where the window is now and the screen's usable area, so the agent can
+check its work.
 
 ### Careful and Do it (`friedliver.system.appControl`)
 
