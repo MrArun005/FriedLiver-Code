@@ -13,7 +13,14 @@ final class VoiceController {
     var say: (String) -> Void = { _ in }
 
     private let listener = VoiceListener()
-    private let link = VoiceLinkClient()
+    /// The connection to the editor; taking notes uses it too, so the editor's answers come back on one line.
+    let link = VoiceLinkClient()
+    /// An answer about notes: true when the notes took it.
+    var onNotesReply: (VoiceReply) -> Bool = { _ in false }
+    /// "Take notes", "stop taking notes", "notes so far", said into the mic.
+    var onNotesCommand: (NotesCommand) -> Void = { _ in }
+    /// Why the mic can't be used now (notes have it), or nil.
+    var busy: () -> String? = { nil }
     private let panel = VoicePanelController()
     private var ids = UtteranceIDs()
     private var utterance: String?
@@ -36,7 +43,10 @@ final class VoiceController {
             self?.character?.setVoiceLevel(level)
         }
         listener.onProblem = { [weak self] problem in self?.problem(problem.line) }
-        link.onReply = { [weak self] reply in self?.replied(reply) }
+        link.onReply = { [weak self] reply in
+            guard let self, !self.onNotesReply(reply) else { return }
+            self.replied(reply)
+        }
         panel.onClose = { [weak self] in self?.close() }
         panel.onType = { [weak self] text in self?.type(text) }
     }
@@ -67,6 +77,7 @@ final class VoiceController {
 
     func start(_ mode: Mode) {
         hideLater?.cancel()
+        if let why = busy() { return say(why) }
         guard link.connect() else { return problem("Open FriedLiver first: I pass what you say to its agents.") }
         self.mode = mode
         pressedAt = Date()
@@ -114,6 +125,14 @@ final class VoiceController {
 
     private func heard(_ text: String, final: Bool) {
         guard let id = utterance else { return }
+        // The Companion's own commands are never sent as a request (the editor holds them back while they may be one).
+        if final, let command = NotesCommand(text) {
+            link.send(VoiceWire.cancel(utterance: id))
+            stopListening()
+            panel.hide()
+            onNotesCommand(command)
+            return
+        }
         panel.setTranscript(text)
         if !text.isEmpty, !final {
             heardAny = true

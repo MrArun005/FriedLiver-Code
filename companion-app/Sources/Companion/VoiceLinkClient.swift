@@ -102,7 +102,7 @@ final class VoiceLinkClient {
                 let n = chunk.withUnsafeMutableBytes { Darwin.read(sock, $0.baseAddress, 4096) }
                 if n <= 0 { break }
                 buffer.append(contentsOf: chunk[0..<n])
-                if buffer.count > 64 * 1024 { break }
+                if buffer.count > 2 * 1024 * 1024 { break } // a call's notes fit in one line
                 while let newline = buffer.firstIndex(of: 10) {
                     let line = String(decoding: buffer[..<newline], as: UTF8.self)
                     buffer.removeSubrange(...newline)

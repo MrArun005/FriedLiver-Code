@@ -96,6 +96,8 @@ final class CharacterWindowController {
     private let progress = NSProgressIndicator()
     /// A blue ring behind the character while it listens to you.
     private let ring = CAShapeLayer()
+    /// A red dot on the character while it takes notes of a call: always there until it stops.
+    private let recordDot = CALayer()
     private let actions: () -> [ToolbarAction]
     private let toolbar = ToolbarController()
     private let bubble = BubbleController()
@@ -169,6 +171,14 @@ final class CharacterWindowController {
         ring.lineWidth = 3
         ring.opacity = 0
         content.layer?.insertSublayer(ring, at: 0)
+        recordDot.frame = CGRect(x: size.width - 30, y: size.height - 34, width: 14, height: 14)
+        recordDot.cornerRadius = 7
+        recordDot.backgroundColor = NSColor.systemRed.cgColor
+        recordDot.borderColor = NSColor.white.cgColor
+        recordDot.borderWidth = 2.5
+        recordDot.opacity = 0
+        recordDot.zPosition = 10
+        content.layer?.addSublayer(recordDot)
 
         if defaults.bool(forKey: "placed") {
             placement = .placed(NSPoint(x: defaults.double(forKey: "placedX"), y: defaults.double(forKey: "placedY")))
@@ -365,6 +375,25 @@ final class CharacterWindowController {
         ring.opacity = on ? 1 : 0
         CATransaction.commit()
         if !on { setVoiceLevel(0) }
+    }
+
+    /// Taking notes: the red dot, and the character out where it can be seen.
+    private(set) var recording = false
+
+    func setRecording(_ on: Bool) {
+        recording = on
+        if on, !isPlaced { bringOut() }
+        recordDot.removeAllAnimations()
+        recordDot.opacity = on ? 1 : 0
+        if on, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 1
+            pulse.toValue = 0.5
+            pulse.duration = 0.8
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            recordDot.add(pulse, forKey: "pulse")
+        }
     }
 
     func setVoiceLevel(_ level: Float) {

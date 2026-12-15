@@ -6,6 +6,12 @@ if let at = CommandLine.arguments.firstIndex(of: "--voice-check") {
     VoiceCheckRun.main(Array(CommandLine.arguments[(at + 1)...]))
 }
 
+// CI's check of taking notes: `Companion --notes-check <audio> --out <json> --expect "<words>" --folder <dir>`
+// captures what the Mac plays (ScreenCaptureKit) while the file plays, and writes what it heard.
+if let at = CommandLine.arguments.firstIndex(of: "--notes-check") {
+    NotesCheckRun.main(Array(CommandLine.arguments[(at + 1)...]))
+}
+
 // A menu-bar app: no Dock icon, no main window (LSUIElement in Info.plist says the same to the system).
 let app = NSApplication.shared
 let delegate = AppDelegate()

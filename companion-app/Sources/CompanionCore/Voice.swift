@@ -48,6 +48,10 @@ public enum VoiceReply: Equatable {
     case sent(text: String, into: String)
     case stopped
     case error(String)
+    /// Meeting notes: an agent is on them; here they are (Markdown); or why not.
+    case notesWorking(id: String, agent: String)
+    case notes(id: String, partial: Bool, markdown: String)
+    case notesError(id: String, message: String)
 }
 
 public enum VoiceWire {
@@ -72,15 +76,33 @@ public enum VoiceWire {
     public static func ended(utterance: String, seq: Int, text: String) -> String { line(["type": "final", "utterance": utterance, "seq": seq, "text": clean(text)]) }
     public static func cancel(utterance: String) -> String { line(["type": "cancel", "utterance": utterance]) }
     public static func typed(_ text: String) -> String { line(["type": "typed", "text": clean(text)]) }
+    /// A call's transcript (text only), for the editor's agent to make notes of.
+    public static func notes(id: String, partial: Bool, started: Date, ended: Date, segments: [NotesSegment]) -> String {
+        let ms = { (d: Date) in Int((d.timeIntervalSince1970 * 1000).rounded()) }
+        return line(["type": "notes", "id": id, "partial": partial, "started": ms(started), "ended": ms(ended),
+                     "segments": segments.map { ["who": $0.who.rawValue, "at": $0.at, "text": clean($0.text)] as [String: Any] }])
+    }
+
+    /// Notes may be long Markdown; everything else is short.
+    public static let maxNotes = 1024 * 1024
 
     /// A line from the editor, or nil for anything else.
     public static func reply(_ line: String) -> VoiceReply? {
-        guard line.utf8.count <= 16 * 1024,
+        guard line.utf8.count <= maxNotes,
               let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
-              o["v"] as? Int == 1, let type = o["type"] as? String
+              o["v"] as? Int == 1, let type = o["type"] as? String,
+              line.utf8.count <= 16 * 1024 || type == "notes"
         else { return nil }
         let text = { (key: String) in clean(o[key] as? String ?? "") }
+        let id = (o["id"] as? String).flatMap { $0.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression) != nil ? $0 : nil }
         switch type {
+        case "notes-working": return id.map { VoiceReply.notesWorking(id: $0, agent: text("agent")) }
+        case "notes-error": return id.map { VoiceReply.notesError(id: $0, message: String(text("message").prefix(300))) }
+        case "notes":
+            guard let id, let markdown = o["markdown"] as? String else { return nil }
+            // The Markdown keeps its lines; other control characters go.
+            let kept = markdown.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars.filter { $0 == "\n" || $0 == "\t" || ($0.value >= 32 && $0.value != 127) }
+            return .notes(id: id, partial: o["partial"] as? Bool == true, markdown: String(String.UnicodeScalarView(kept)))
         case "ready": return .ready(workspace: text("workspace"))
         case "started": return .started(agent: text("agent"), text: text("text"))
         case "sent":
@@ -100,6 +122,9 @@ public enum VoiceWire {
         case .sent(_, let into): return into == "turn" ? "Added to the running request" : into == "queue" ? "Comes right after this step" : "Sent"
         case .stopped: return "Stopped"
         case .error(let message): return message.isEmpty ? "FriedLiver could not take that" : message
+        case .notesWorking(_, let agent): return "\(agent.isEmpty ? "The agent" : agent) is making the notes…"
+        case .notes(_, let partial, _): return partial ? "Notes so far ready" : "Notes ready"
+        case .notesError(_, let message): return "No notes: \(message)"
         }
     }
 }

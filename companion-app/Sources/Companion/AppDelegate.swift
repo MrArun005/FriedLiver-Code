@@ -25,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotKey: GlobalHotKey?
     private let voice = VoiceController()
     private var voiceKey: GlobalHotKey?
+    private let notes = NotesController()
+    private var notesKey: GlobalHotKey?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         clipboard.start()
@@ -58,6 +60,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let words = ProcessInfo.processInfo.environment["COMPANION_VOICE_DEMO"], !words.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.voice.demo(words) }
         }
+        // Taking notes of a call: the menu, the red tile on the bar, ⌃⌥N, or say "take notes".
+        notes.character = controller
+        notes.link = voice.link
+        notes.say = { [weak self] line in self?.character?.say(line, sticky: true) }
+        notes.ready = { [weak self] title, file in self?.notesReady(title, file) }
+        notes.changed = { [weak self] in self?.notesChanged() }
+        voice.onNotesReply = { [weak self] reply in self?.notes.handle(reply) ?? false }
+        voice.onNotesCommand = { [weak self] command in
+            switch command {
+            case .start: self?.notes.start()
+            case .stop: self?.notes.stop()
+            case .soFar: self?.notes.soFar()
+            }
+        }
+        voice.busy = { [weak self] in self?.notes.isOn == true ? "Taking notes: say \"stop taking notes\", or click the red dot" : nil }
+        notesKey = GlobalHotKey(keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(controlKey | optionKey)) { [weak self] in self?.notes.toggle() }
+        notes.watchPending()
+        if let what = ProcessInfo.processInfo.environment["COMPANION_NOTES_DEMO"], !what.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.notes.demo(what) }
+        }
 
         // The menu bar has the same things as a menu: the way back to a character tucked away or behind a window.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -75,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shortcuts.refresh() // for the next time; this one shows the names read last
         var actions = [
             ToolbarAction(symbol: "mic.fill", label: voiceLabel) { [weak self] _ in self?.voice.toggle() },
+            ToolbarAction(symbol: notes.isOn ? "stop.circle.fill" : "record.circle", label: notes.isOn ? "Stop taking notes" : "Take notes of a call (⌃⌥N)") { [weak self] _ in self?.notes.toggle() },
             ToolbarAction(symbol: "bolt.fill", label: "Shortcuts") { [weak self] view in self?.open(self?.shortcutItems() ?? [], under: view) },
             ToolbarAction(symbol: "doc.on.clipboard", label: "Clipboard history") { [weak self] view in self?.open(self?.clipboardItems() ?? [], under: view) },
             ToolbarAction(symbol: shelf.items.isEmpty ? "tray" : "tray.full", label: shelf.items.isEmpty ? "Shelf: drop files or text on me" : "Shelf (\(shelf.items.count))") { [weak self] view in self?.shelfButton(view) },
@@ -161,6 +184,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return submenu("Voice Shortcut", symbol: "mic", help: "Hold to talk to FriedLiver", items: items)
     }
 
+    // MARK: - Meeting notes
+
+    private func notesItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        if notes.isOn {
+            items.append(action("Stop Taking Notes  \(NotesClock.text(notes.elapsed))", symbol: "stop.circle", help: "The notes are made from what was heard") { [weak self] in self?.notes.stop() })
+            items.append(action("Notes So Far", symbol: "doc.text") { [weak self] in self?.notes.soFar() })
+        } else {
+            items.append(action("Take Notes of a Call", symbol: "record.circle", help: "⌃⌥N · both sides, heard on this Mac") { [weak self] in self?.notes.toggle() })
+        }
+        let folder = notes.folder
+        items.append(submenu("Meeting Notes", symbol: "folder", help: "Where notes are saved", items: [
+            action("Save Notes in “\(folder.lastPathComponent)”…") { [weak self] in self?.chooseNotesFolder() },
+            action("Open the Notes Folder") {
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                NSWorkspace.shared.open(folder)
+            },
+            .separator(),
+            note("Heard on this Mac only; the audio is never kept"),
+        ]))
+        return items
+    }
+
+    private func chooseNotesFolder() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.title = "Folder for meeting notes"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = notes.folder
+        if panel.runModal() == .OK, let url = panel.url { notes.folder = url }
+    }
+
+    /// "Notes ready": a card that opens the file.
+    private func notesReady(_ title: String, _ file: URL) {
+        if character?.isPlaced != true { character?.bringOut() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.cards.add(ClaudeEvent(kind: .done, project: title, session: "notes:" + file.path, text: file.lastPathComponent, full: file.path))
+            self?.character?.holdStill = true
+            self?.character?.hop()
+        }
+    }
+
+    /// The menu-bar icon turns into a red dot while notes are taken.
+    private func notesChanged() {
+        let button = statusItem?.button
+        if notes.isOn {
+            button?.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "Companion is taking notes")?.withSymbolConfiguration(.init(paletteColors: [.systemRed]))
+        } else {
+            button?.image = NSImage(systemSymbolName: "figure.wave", accessibilityDescription: "Companion")
+        }
+    }
+
     // MARK: - The menu bar
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -176,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setHelp(notify, "Replies arrive as notifications")
         menu.addItem(notify)
         menu.addItem(action("Talk to FriedLiver", symbol: "mic", help: voiceShortcut.map { "\($0.title) and speak" } ?? "Speak a request") { [weak self] in self?.voice.toggle() })
+        notesItems().forEach(menu.addItem)
         menu.addItem(submenu("Prompt an App", symbol: "paperplane", help: "Send a prompt into an app", items: appsItems()))
         menu.addItem(submenu(agentsLabel, symbol: "person.2", help: "Your editor chats", items: agentItems()))
         menu.addItem(.separator())
@@ -395,6 +473,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         character?.moved = { [weak self] in
             self?.cards.follow()
             self?.voice.follow()
+            self?.notes.follow()
         }
         claude.onEvent = { [weak self] event in
             guard let self else { return }
@@ -410,6 +489,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cards.onEmpty = { [weak self] in self?.character?.holdStill = false }
         claude.start()
         cards.onShow = { [weak self] event in
+            if event.session.hasPrefix("notes:") {
+                NSWorkspace.shared.open(URL(fileURLWithPath: String(event.session.dropFirst(6))))
+                return
+            }
             guard let self, self.reacher.allowed(ask: true), let found = self.reacher.window(showing: event.project), let id = found.app.bundleIdentifier else {
                 self?.character?.say("I could not find a window for \(event.project)")
                 return
