@@ -935,6 +935,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const shownAt = await titles.when(new RegExp(key, 'i'), began);
     const times: Record<string, number | null> = { search: shownAt ? (shownAt - began) / 1000 : null };
     mark('search-shown', { query: q, url, seconds: times.search, observedBy: 'the window title, watched outside the agent' }, shownAt ?? Date.now());
+    // What the title went through on the way (ms after the step began), and when it was looked at: where the time went.
+    mark('search-titles', titles.around(began, (shownAt ?? Date.now()) + 300));
     const price = /(\$|₹|£|€|US\$|USD|rupees|dollars|pounds)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees|British pounds|pounds|euros)/i;
     // Not "Cheapest from Fetching results 627 US dollars": the list is still coming in.
     const priced = (n: OutlineNode) => price.test(`${n.name} ${n.value ?? ''}`) && !/fetching results/i.test(n.name);

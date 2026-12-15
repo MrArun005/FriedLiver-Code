@@ -554,6 +554,8 @@ if (-not [FlWall]::SystemParametersInfo(20, 0, $env:FL_WALL, 3)) { exit 1 }`], {
 export class TitleWatch {
   /** [epoch ms, title] at each change. */
   readonly seen: [number, string][] = [];
+  /** When each look at the title finished (epoch ms; the last 400): how finely `seen` was sampled around a moment. */
+  readonly looks: number[] = [];
   private proc?: ChildProcess;
   private timer?: NodeJS.Timeout;
   private busy = false;
@@ -562,6 +564,8 @@ export class TitleWatch {
 
   start(): void {
     const note = (title: string) => {
+      this.looks.push(Date.now());
+      if (this.looks.length > 400) this.looks.shift();
       if (this.seen.at(-1)?.[1] !== title) this.seen.push([Date.now(), title]);
     };
     if (MAC) {
@@ -614,6 +618,14 @@ export class TitleWatch {
       if (Date.now() > end) return undefined;
       await new Promise((r) => setTimeout(r, 50));
     }
+  }
+
+  /** The title's changes and the looks taken from `from` to `to` (epoch ms), as ms after `from`: for the timeline. */
+  around(from: number, to: number): { changes: [number, string][]; looks: number[] } {
+    return {
+      changes: this.seen.filter(([t]) => t >= from - 3000 && t <= to).map(([t, title]): [number, string] => [t - from, title.slice(0, 80)]),
+      looks: this.looks.filter((t) => t >= from && t <= to).map((t) => t - from),
+    };
   }
 
   stop(): void {
