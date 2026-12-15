@@ -445,6 +445,18 @@ describe('app control: careful and Do it', () => {
     expect(s.last()).toMatchObject({ state: 'awaiting' });
   });
 
+  it(`window reads have a budget of their own (${SYSTEM_LIMITS.readsPerMinute} a minute): they never use up the actions'`, async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    risky(s, 'none');
+    const read = { tool: 'system_ui_read' as const, app: 'Notes' };
+    for (let i = 0; i < SYSTEM_LIMITS.readsPerMinute; i++) await s.requests.call('chat-1', read, s.signal);
+    await expect(s.requests.call('chat-1', read, s.signal)).rejects.toThrow(/Too many window reads/);
+    // The actions' own 30 are all still there.
+    for (let i = 0; i < SYSTEM_LIMITS.perMinute; i++) await s.requests.call('chat-1', press, s.signal);
+    await expect(s.requests.call('chat-1', press, s.signal)).rejects.toThrow(/Too many system actions/);
+  });
+
   it('Do it is still rate limited, and never covers the other system tools', async () => {
     const s = setup();
     s.settings.appControl = 'doit';

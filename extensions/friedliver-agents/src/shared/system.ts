@@ -80,6 +80,11 @@ export const SYSTEM_LIMITS = {
   name: 1024,
   /** Actions one chat (or external session) may take per minute. */
   perMinute: 30,
+  /**
+   * Reads of a window (system_ui_read) one chat may make per minute, counted apart from the actions: reading changes
+   * nothing, and a long web page takes many reads, which the action limit made wait (CI's Google Flights step).
+   */
+  readsPerMinute: 120,
   /** system_ui_read: how deep and how much of a window is described. */
   uiDepth: 14,
   uiNodes: 400,

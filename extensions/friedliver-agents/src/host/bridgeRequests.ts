@@ -112,6 +112,8 @@ export class BridgeRequests {
   private readonly pending = new Map<string, { chatId: string; allowKey: string; always?: Always; careful?: boolean; once?: boolean; resolve(answer: Answer): void }>();
   /** System actions per chat or external session, per minute. */
   private readonly systemRate = new RateLimit();
+  /** Reads are counted on their own (SYSTEM_LIMITS.readsPerMinute). */
+  private readonly readRate = new RateLimit(SYSTEM_LIMITS.readsPerMinute);
   /**
    * What "Allow for this chat" allowed for the rest of this window: `<chatId>`, `<chatId> browser`, or for an
    * external MCP session `<callerId> browser <origin>`, so a new session or another site asks again.
@@ -382,7 +384,9 @@ export class BridgeRequests {
       return s;
     };
     const settings = on();
-    if (!this.systemRate.take(id)) throw new Error(`Too many system actions: at most ${SYSTEM_LIMITS.perMinute} a minute. Wait a moment before the next.`);
+    if (call.tool === 'system_ui_read') {
+      if (!this.readRate.take(id)) throw new Error(`Too many window reads: at most ${SYSTEM_LIMITS.readsPerMinute} a minute. Wait a moment before the next.`);
+    } else if (!this.systemRate.take(id)) throw new Error(`Too many system actions: at most ${SYSTEM_LIMITS.perMinute} a minute. Wait a moment before the next.`);
     const prepared = await sys.prepare(call);
     // Inside apps, the user's mode (appControlMode.ts) decides what a risk stops for; a call without a risk keeps its own `once`.
     const mode: UiMode = isUiTool(call.tool) ? (settings.appControl ?? 'careful') : 'careful';
@@ -563,6 +567,7 @@ export class BridgeRequests {
     this.allowedChats.delete(chatId);
     for (const key of [...this.allowedChats]) if (key.startsWith(`${chatId} `)) this.allowedChats.delete(key);
     this.systemRate.forget(chatId);
+    this.readRate.forget(chatId);
     this.waits.delete(chatId);
   }
 

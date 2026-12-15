@@ -501,7 +501,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     if (newTab) await keys(chrome, 'cmd+t');
     await keys(chrome, 'cmd+l');
     await type(chrome, `${url}\n`);
-    await sleep(3500);
+    await sleep(2500);
   }
   /** A page that did not come: the network, a block, a robot check. */
   const BLOCKED = /can.t be reached|ERR_[A-Z_]+|unusual traffic|not a robot|captcha|Access denied|blocked/i;
@@ -564,7 +564,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const lines = TICTACTOE.split('\n');
     let chunk = '';
     for (const line of lines) {
-      if (chunk.length + line.length + 1 > 1500) {
+      if (chunk.length + line.length + 1 > 1950) {
         await type(editor, chunk);
         chunk = '';
       }
@@ -686,43 +686,14 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   async function flight() {
     await openChrome();
-    let via = 'Google Flights, typed';
-    await go('https://www.google.com/travel/flights', true);
-    // "Where to?": the destination, as a person types it, then the suggestion for Delhi.
-    const where = await find(chrome, (n) => /combo box|text field|search field/.test(n.role) && /where to/i.test(n.name), { reads: 14, what: 'Google Flights\' "Where to?"' });
-    let typed = false;
-    if (where) {
-      try {
-        await act(chrome, where.id, 'focus');
-        await act(chrome, where.id);
-        await sleep(800);
-        await type(chrome, 'Delhi');
-        await sleep(2500);
-        const pick = await find(chrome, (n) => /option|list item|button|menu item/.test(n.role) && /delhi/i.test(n.name), { reads: 10, what: 'the Delhi suggestion' });
-        if (pick) {
-          await act(chrome, pick.id);
-          await sleep(1500);
-          const search = await find(chrome, (n) => n.role === 'button' && /^(search|explore)$/i.test(n.name), { reads: 10, what: 'Search' });
-          if (search) await act(chrome, search.id);
-          typed = true;
-        }
-      } catch (err) {
-        mark('flights-typed-failed', { error: String(err).slice(0, 300) });
-      }
-    }
-    // Searched, but not for Delhi (the page kept its own form): the destination in the address instead.
-    if (typed && !/delhi/i.test(await title(chrome))) {
-      mark('flights-typed', { title: await title(chrome), then: 'the address' });
-      typed = false;
-    }
-    if (!typed) {
-      via = 'Google Flights, the destination in its address';
-      await go('https://www.google.com/travel/flights?q=Flights%20to%20Delhi');
-    }
-    await sleep(6000);
+    // Delhi as the destination, the way Google Flights takes it straight from its address (the typed form needed the
+    // address anyway on CI, after 20–40 s of trying).
+    const via = 'Google Flights, the destination in its address';
+    await go('https://www.google.com/travel/flights?q=Flights%20to%20Delhi', true);
+    await sleep(2500);
     const price = /(\$|₹|US\$|USD|rupees|dollars)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees)/i;
     // Results come in over several seconds: looked for again, as a person waits for them.
-    const shown = await find(chrome, (n) => price.test(`${n.name} ${n.value ?? ''}`), { reads: 40, tries: 6, wait: 5000, what: 'a flight with a price' });
+    const shown = await find(chrome, (n) => price.test(`${n.name} ${n.value ?? ''}`), { reads: 60, tries: 6, wait: 3000, what: 'a flight with a price' });
     const t = await title(chrome);
     mark('flights', { title: t, via, result: shown?.name.slice(0, 200) ?? '' });
     if (!shown) {
@@ -791,6 +762,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       pen = await find(chrome, (n) => /button|radio button|checkbox/.test(n.role) && /^draw\b/i.test(n.name), { reads: 20, tries: 2, what: 'Excalidraw\'s Draw tool' });
       if (pen) await act(chrome, pen.id);
       else await type(chrome, 'p');
+      // "Keep selected tool active" (its Q key): the pen stays for every stroke, with nothing between them.
+      await type(chrome, 'q');
     }
     const win = (await appsNow()).windows.find((w) => w.app === chrome);
     if (!win) throw new Error('Chrome has no window');
@@ -805,11 +778,6 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     for (const s of natureStrokes()) {
       const points = s.points.map(([x, y]) => px(x, y)).filter((p, i, all) => i === 0 || p[0] !== all[i - 1][0] || p[1] !== all[i - 1][1]);
       if (points.length < 2) continue;
-      // Excalidraw goes back to its selection tool after some strokes: the pen again first.
-      if (board === 'excalidraw.com') {
-        if (pen) await act(chrome, pen.id).catch(() => type(chrome, 'p'));
-        else await type(chrome, 'p');
-      }
       await tool('system_ui_point', { app: chrome, action: 'path', x: points[0][0], y: points[0][1], points: points.slice(0, 200) });
     }
     await sleep(2000);

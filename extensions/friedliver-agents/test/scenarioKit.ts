@@ -296,10 +296,8 @@ const circle = (cx: number, cy: number, r: number, n = 40, from = 0, to = Math.P
 export function natureStrokes(): { what: string; points: [number, number][] }[] {
   const out: { what: string; points: [number, number][] }[] = [];
   out.push({ what: 'the sun', points: circle(0.82, 0.18, 0.07) });
-  for (let i = 0; i < 8; i++) {
-    const t = (i * Math.PI) / 4;
-    out.push({ what: 'a ray of the sun', points: [[0.82 + 0.09 * Math.cos(t), 0.18 + 0.09 * Math.sin(t)], [0.82 + 0.13 * Math.cos(t), 0.18 + 0.13 * Math.sin(t)]] });
-  }
+  // The rays in one stroke: out and back along each, round the sun.
+  out.push({ what: 'the rays of the sun', points: Array.from({ length: 8 }, (_, i) => (i * Math.PI) / 4).flatMap((t) => [[0.82 + 0.09 * Math.cos(t), 0.18 + 0.09 * Math.sin(t)], [0.82 + 0.13 * Math.cos(t), 0.18 + 0.13 * Math.sin(t)], [0.82 + 0.09 * Math.cos(t), 0.18 + 0.09 * Math.sin(t)]] as [number, number][]) });
   out.push({ what: 'a hill', points: circle(0.3, 0.95, 0.32, 40, Math.PI, Math.PI * 2) });
   out.push({ what: 'another hill', points: circle(0.72, 0.98, 0.3, 40, Math.PI, Math.PI * 2) });
   out.push({ what: 'the trunk of a tree', points: [[0.47, 0.72], [0.47, 0.5], [0.53, 0.5], [0.53, 0.72]] });
