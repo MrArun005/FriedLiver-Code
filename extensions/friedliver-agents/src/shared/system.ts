@@ -1,6 +1,6 @@
 // "Mac & Windows control": the fixed set of OS actions agents may ask for (docs/SYSTEM-CONTROL.md).
 // Pure, so the host, the webviews and the tests agree on names, words and what may be always allowed.
-import { controlRisk, keysRisk, type UiMode } from './appControlMode';
+import { controlRisk, keysRisk, type UiMode, type WorkMode } from './appControlMode';
 
 export const SYSTEM_TOOLS = [
   'system_open',
@@ -190,6 +190,8 @@ export interface SystemSettingsView {
   fullAutoAllowed: boolean;
   /** friedliver.system.appControl: how much the system_ui_* tools do before they ask (appControlMode.ts). */
   appControl: UiMode;
+  /** friedliver.system.whileIWork: in the background (default), or pause when the person uses the computer. */
+  whileIWork: WorkMode;
   tools: Record<SystemTool, boolean>;
 }
 

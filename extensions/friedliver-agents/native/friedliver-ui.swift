@@ -32,7 +32,15 @@
 import AppKit
 import ApplicationServices
 
+/// Set when FriedLiver works in the background (FL_UI_RESTORE): puts the person's app, focus and pointer back
+/// before the answer, however the command ends.
+var putBack: (() -> Void)? = nil
+
 func finish(_ object: [String: Any]) -> Never {
+    if let put = putBack {
+        putBack = nil
+        put()
+    }
     let data = (try? JSONSerialization.data(withJSONObject: object, options: [])) ?? Data("{}".utf8)
     FileHandle.standardOutput.write(data)
     FileHandle.standardOutput.write(Data("\n".utf8))
@@ -419,6 +427,24 @@ guard AXIsProcessTrustedWithOptions(prompt) else { finish(["trusted": false]) }
 
 let app = AXUIElementCreateApplication(pid)
 AXUIElementSetMessagingTimeout(app, 4)
+// In the background (FriedLiver's friedliver.system.whileIWork): act without bringing the app forward, and after a
+// step that needed the screen, put back the app that was in front, what had its keyboard focus, and the pointer.
+let inBackground = ProcessInfo.processInfo.environment["FL_UI_BACKGROUND"] == "1"
+if ProcessInfo.processInfo.environment["FL_UI_RESTORE"] == "1" && ["act", "keys", "pointer", "type"].contains(command) {
+    let front = NSWorkspace.shared.frontmostApplication
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 2)
+    let focus: AXUIElement? = attribute(system, kAXFocusedUIElementAttribute as String)
+    let mouseAt = CGEvent(source: nil)?.location
+    putBack = {
+        if let front = front, NSWorkspace.shared.frontmostApplication?.processIdentifier != front.processIdentifier {
+            front.activate(options: [])
+            usleep(150_000)
+        }
+        if let focus = focus { AXUIElementSetAttributeValue(focus, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
+        if let at = mouseAt, let now = CGEvent(source: nil)?.location, abs(now.x - at.x) > 0.5 || abs(now.y - at.y) > 0.5 { CGWarpMouseCursorPosition(at) }
+    }
+}
 // Electron and Chromium apps build their tree only when an assistive tool asks.
 AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
 
@@ -490,8 +516,10 @@ case "act":
     guard let found = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
     if found.secure { finish(["trusted": true, "error": "secure"]) }
     let element = found.element
-    NSRunningApplication(processIdentifier: pid)?.activate(options: [])
-    usleep(120_000)
+    if !inBackground {
+        NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+        usleep(120_000)
+    }
     var result = AXError.failure
     switch arguments[4] {
     case "press":
@@ -505,7 +533,7 @@ case "act":
         result = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     case "set":
         let value = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        if !inBackground { AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
         result = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString)
     default:
         usage()

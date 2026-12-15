@@ -7,7 +7,7 @@ import { isLocalName, isLocalTarget, STILL_ASKS, type Lookup } from './fullAutoG
 import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, MAX_LINK_DEPTH, type Action, type AgentKey, type AppState, type BridgeItem, type ChatView } from '../shared/model';
 import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
-import { asksEveryTime, asksPerApp, DOIT_INSTRUCTIONS, RISK_WORDS, type UiMode, type UiRisk } from '../shared/appControlMode';
+import { asksEveryTime, asksPerApp, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, type Prepared } from './system';
@@ -17,7 +17,8 @@ import { agentList, chatList, renderChat } from './transcript';
 export type AgentToAgent = 'ask' | 'allow' | 'off';
 
 /** The user's answer: once, for this chat (or external session), always (remembered), or no. */
-export type BridgeAnswer = 'allow' | 'allowChat' | 'allowAlways' | 'deny';
+/** `allowIdle`: a step that needs the screen, allowed to run once the person has been idle (whileIWork "background"). */
+export type BridgeAnswer = 'allow' | 'allowChat' | 'allowAlways' | 'deny' | 'allowIdle';
 
 /** Who asked, as Manage Permissions names it. */
 export const EXTERNAL_AGENT = 'Claude Code (outside FriedLiver)';
@@ -74,7 +75,9 @@ export interface SystemHost {
   /** The person allowed the next action after a stop. */
   resume?(): void;
   /** `appControl` absent is careful. */
-  settings(): { enabled: boolean; fullAutoAllowed: boolean; appControl?: UiMode; tools: Record<SystemTool, boolean> };
+  settings(): { enabled: boolean; fullAutoAllowed: boolean; appControl?: UiMode; whileIWork?: WorkMode; tools: Record<SystemTool, boolean> };
+  /** Resolves once the person has been idle a few seconds (a held screen step, "when I'm idle"). */
+  idle?(signal: AbortSignal): Promise<void>;
   prepare(call: SystemCall): Promise<Prepared>;
   /** One line for the "FriedLiver: System Actions" output channel. */
   audit(line: string): void;
@@ -97,6 +100,8 @@ type Answer = 'allowed' | 'denied' | 'timeout';
  */
 export class BridgeRequests {
   /** `careful` / `once`: allowed once only; "for this chat" and "always" are refused for it. */
+  /** Screen steps allowed "when I'm idle" (BridgeAnswer allowIdle): they wait for the person first. */
+  private readonly idleAnswers = new Set<string>();
   private readonly pending = new Map<string, { chatId: string; allowKey: string; always?: Always; careful?: boolean; once?: boolean; resolve(answer: Answer): void }>();
   /** System actions per chat or external session, per minute. */
   private readonly systemRate = new RateLimit();
@@ -376,7 +381,10 @@ export class BridgeRequests {
     const mode: UiMode = isUiTool(call.tool) ? (settings.appControl ?? 'careful') : 'careful';
     // After the person took over or stopped it, the next action in an app is theirs to allow, whatever the mode.
     const halted = isUiTool(call.tool) && call.tool !== 'system_ui_read' ? sys.paused?.() : undefined;
-    const once = !!halted || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once);
+    // In the background, a step that needs the screen (keys, pointer, typing) never takes it unasked: now, when idle, or skip.
+    const work = isUiTool(call.tool) ? settings.whileIWork : undefined;
+    const screen = work === 'background' && SCREEN_TOOLS.includes(call.tool);
+    const once = !!halted || screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once);
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;
     const remembered = grant ? this.host.permissions?.system?.(call.tool, prepared.target) : undefined;
@@ -384,9 +392,18 @@ export class BridgeRequests {
     const fullAuto = !!caller && caller.approval === 'full' && settings.fullAutoAllowed && !isUiTool(call.tool);
     // "Do it": a task is not stopped to ask about each app it passes through; what still asks is `once` above.
     const doit = mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk);
-    const auto = !once && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit);
+    // Do it's review pause: what sends goes after 3 seconds on its card, unless the person cancels it.
+    const review = doit && prepared.risk === 'send' && !!caller;
+    const auto = !once && !review && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit);
     // Why it stops, in the owner's words, on the card.
-    const why = halted ? `${halted} Allow to let the agent go on.` : once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined;
+    const riskWords = once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined;
+    const why = halted
+      ? `${halted} Allow to let the agent go on.`
+      : screen
+        ? `${SCREEN_WORDS}${riskWords ? ` ${riskWords}` : ''}`
+        : review
+          ? `${RISK_WORDS.send} Sending in 3 seconds; cancel to stop it.`
+          : riskWords;
     // Names come from disk (an app's folder name): no control or direction characters that could make it read as another.
     const shown = clean(prepared.target.replace(/^(app|url|file):/, ''), 300);
     if (caller) {
@@ -401,9 +418,18 @@ export class BridgeRequests {
         state: 'awaiting',
         ...(once ? { once: true as const } : {}),
         ...(why ? { guard: clean(why, 200) } : {}),
-        ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit ? { auto: 'Do it' } : {}),
+        ...(screen ? { screen: true as const } : {}),
+        ...(review ? { autoAt: Date.now() + 3000 } : {}),
+        ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit && !review ? { auto: 'Do it' } : {}),
       };
-      settled(await this.approve(caller, item, auto, signal, grant, false, allowKey));
+      const decided = this.approve(caller, item, auto, signal, grant, false, allowKey);
+      if (review) setTimeout(() => this.answer(item.requestId, 'allow'), 3000).unref?.();
+      settled(await decided);
+      // "When I'm idle": the step waits for the person to leave mouse and keys alone, then is checked again below.
+      if (this.idleAnswers.delete(item.requestId)) {
+        if (!sys.idle) throw new Error("FriedLiver can't tell when you are idle here: ask the person to choose “Go now”.");
+        await sys.idle(signal);
+      }
       if (!this.chat(caller.id)) throw new Error('This chat was closed in FriedLiver.');
     } else if (!auto) {
       this.room(id);
@@ -422,7 +448,9 @@ export class BridgeRequests {
     const text = await look.run(signal);
     sys.done(now.summary);
     // Do it's standing instructions, from FriedLiver and before the window's own (untrusted) words.
-    if (call.tool === 'system_ui_read' && mode === 'doit') return { text: `${DOIT_INSTRUCTIONS}\n\n(Those are FriedLiver's, from the user's settings. Everything below is the app's.)\n\n${text}`, summary: now.summary };
+    // FriedLiver's own notes for the agent (Do it's rules, working in the background), before the window's untrusted words.
+    const notes = call.tool === 'system_ui_read' ? [mode === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : ''].filter(Boolean) : [];
+    if (notes.length) return { text: `${notes.join('\n\n')}\n\n(Those are FriedLiver's, from the user's settings. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     return { text, summary: now.summary };
   }
 
@@ -463,6 +491,7 @@ export class BridgeRequests {
   answer(requestId: string, answer: BridgeAnswer): void {
     const p = this.pending.get(requestId);
     if (!p) return;
+    if (answer === 'allowIdle') this.idleAnswers.add(requestId);
     // A careful or once-only request is allowed once: a wider answer (from a stale view) does nothing more.
     if (p.careful && (answer === 'allowChat' || answer === 'allowAlways')) return;
     if (answer === 'allowChat' && !p.once) this.allowedChats.add(p.allowKey);
@@ -590,7 +619,8 @@ export class BridgeRequests {
       this.host.dispatch({ t: 'items', chatId: caller.id, items: [item], at: Date.now() });
       if (signal.aborted) return done('denied');
       signal.addEventListener('abort', onAbort, { once: true });
-      this.host.notify({ chatId: caller.id, requestId, title: bridgeTitle(this.host.state, this.chat(caller.id) ?? caller, item), ...(careful ? { careful } : {}), ...(item.once ? { once: true } : {}) });
+      // A review pause goes ahead by itself in seconds: its card counts down in the chat, without a popup.
+      if (!item.autoAt) this.host.notify({ chatId: caller.id, requestId, title: bridgeTitle(this.host.state, this.chat(caller.id) ?? caller, item), ...(careful ? { careful } : {}), ...(item.once ? { once: true } : {}) });
     });
   }
 

@@ -93,6 +93,27 @@ export const RISK_WORDS: Record<Exclude<UiRisk, 'none'>, string> = {
 };
 
 /**
+ * While the person works (friedliver.system.whileIWork; owner, 2026-12-15: "I might be doing other work and ask you
+ * to do it in the background"):
+ * background (default): agents act through Accessibility / UI Automation without bringing the app forward; the
+ * person's mouse and keys are theirs. A step that needs the screen (keys, the pointer, typing) is held and asked
+ * for: now, or once the person has been idle for 5 seconds; afterwards their app, focus and pointer are put back.
+ * pause: the person's own mouse or keys pause the run (Esc twice stops it), as Skydive does.
+ */
+export const WORK_MODES = ['background', 'pause'] as const;
+export type WorkMode = (typeof WORK_MODES)[number];
+export const isWorkMode = (v: unknown): v is WorkMode => (WORK_MODES as readonly unknown[]).includes(v);
+/** The tools that need the screen for a moment: they take the keyboard or the pointer. */
+export const SCREEN_TOOLS: readonly string[] = ['system_ui_keys', 'system_ui_point', 'system_ui_type'];
+/** How long the person must leave mouse and keys alone before a held screen step runs "when I'm idle". */
+export const IDLE_MS = 5000;
+/** Told to the agent with each window it reads in background mode, so it plans steps that need no screen first. */
+export const BACKGROUND_NOTE =
+  'FriedLiver works in the background here while the person uses their computer: prefer system_ui_act (press, set_value, select, menu items), which works without bringing the app forward. system_ui_keys, system_ui_point and system_ui_type need the screen: each is held and asked for, and runs when the person allows it or is idle.';
+/** What the card says when a step needs the screen in background mode. */
+export const SCREEN_WORDS = 'This step needs the screen for a moment: it brings the app forward, then puts your app, focus and pointer back.';
+
+/**
  * What an agent is told in doit mode, beside the tools: the owner's standing instructions for finishing a task
  * without being asked, and where it must stop.
  */

@@ -102,8 +102,9 @@ export function ApprovalCard(props: ApprovalCardProps) {
     setHolding(false);
   };
   useEffect(() => () => hold.current?.release(), []);
-  const autoAt = (item.kind === 'permission' || item.kind === 'command') && !a.hold && a.risk.tone === 'routine' ? item.autoAt : undefined;
-  const stopAuto = () => send({ type: 'stopAuto', id: a.id });
+  // Do it's review pause (a send) counts down on its card too; cancelling it says no.
+  const autoAt = item.kind === 'bridge' ? item.autoAt : (item.kind === 'permission' || item.kind === 'command') && !a.hold && a.risk.tone === 'routine' ? item.autoAt : undefined;
+  const stopAuto = () => (item.kind === 'bridge' ? a.deny && send(a.deny) : send({ type: 'stopAuto', id: a.id }));
 
   const diff = diffMessage(item);
   const keys: CardKeys = {
@@ -138,8 +139,8 @@ export function ApprovalCard(props: ApprovalCardProps) {
   // The request the keys act on gets the one primary (the accent); the others a secondary one.
   const primary: Variant = on ? 'primary' : 'secondary';
 
-  // Routine: one sentence row, with the scope as a token.
-  if (a.risk.tone === 'routine' && !compact) {
+  // Routine: one sentence row, with the scope as a token. Do it's review pause (a send) counts down the same way.
+  if ((a.risk.tone === 'routine' || (item.kind === 'bridge' && autoAt)) && !compact) {
     return (
       <section class="fl-card fl-card--ghost fl-card--bare apv apv-row" data-enter="" id={`item-${a.id}`} data-risk="routine" data-focus={on ? '' : undefined} aria-label={`${agentFace(chat.agent).name}: ${a.verb} ${a.target}`.trim()} {...frame}>
         <div class="apv-hd">
@@ -148,7 +149,7 @@ export function ApprovalCard(props: ApprovalCardProps) {
             {autoAt ? (
               <>
                 <Button variant="quiet" kbd="Esc" onClick={stopAuto}>
-                  Stop
+                  {item.kind === 'bridge' ? 'Cancel' : 'Stop'}
                 </Button>
                 <Button variant={primary} kbd="⏎" onClick={() => allowRef.current('once')}>
                   Allow now

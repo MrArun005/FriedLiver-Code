@@ -106,6 +106,11 @@ function Page() {
  * "Mac & Windows control": the system_* tools on or off, one by one, and whether Full auto covers them.
  * Built from the page's existing classes only (acct-card, acct-top, acct-key, acct-block, acct-tag) and the design system's Toggle.
  */
+const WORK_WORDS = {
+  background: 'In the background: agents use your apps without taking the screen, so you can keep working. A step that needs the screen asks first.',
+  pause: 'Pause when I use it: your mouse or keyboard pauses the agent at once; Esc twice stops it.',
+};
+
 const APP_CONTROL_WORDS = {
   careful: 'Careful: ask before each app and before anything that sends, deletes or pays.',
   doit: "Do it: finish the task; stop only for money, for anything that can't be taken back, and for passwords.",
@@ -149,6 +154,17 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
           ]}
         />
         <p class="hint">{s.appControl === 'doit' ? APP_CONTROL_WORDS.doit : APP_CONTROL_WORDS.careful}</p>
+        <h3>While you work</h3>
+        <Segmented
+          label="While you work"
+          value={s.whileIWork}
+          onChange={(mode) => send({ type: 'setWhileIWork', mode })}
+          options={[
+            { value: 'background', label: 'In the background', disabled: !on },
+            { value: 'pause', label: 'Pause when I use it', disabled: !on },
+          ]}
+        />
+        <p class="hint">{s.whileIWork === 'pause' ? WORK_WORDS.pause : WORK_WORDS.background}</p>
       </div>
       <div class="acct-block">
         <div class="acct-top">

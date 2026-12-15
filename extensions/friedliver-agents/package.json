@@ -1158,6 +1158,20 @@
           "scope": "machine",
           "markdownDescription": "How much agents do inside your apps (`system_ui_*`) before they ask. Never on Full auto either way. Only your user settings count. See docs/SYSTEM-CONTROL.md, \"Careful and Do it\"."
         },
+        "friedliver.system.whileIWork": {
+          "type": "string",
+          "enum": [
+            "background",
+            "pause"
+          ],
+          "enumDescriptions": [
+            "In the background: agents use your apps through Accessibility or UI Automation without taking the screen; a step that needs the screen (keys, the pointer, typing) asks first and can wait until you are idle, then puts your app, focus and pointer back.",
+            "Pause when I use it: your own mouse or keyboard pauses the agent at once, and Esc twice stops it."
+          ],
+          "default": "background",
+          "scope": "machine",
+          "markdownDescription": "What agents acting in your apps (`system_ui_*`) do while you use the computer. The Stop command stops them in either case. Only your user settings count."
+        },
         "friedliver.system.tools": {
           "type": "object",
           "scope": "machine",

@@ -6,6 +6,7 @@ import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, unlink, wr
 import path from 'node:path';
 import { MAX_IMAGE_FILE_BYTES, THUMB_PX, readVetted, scaleHere, type Scaler } from './imageAccess';
 import { pngSize } from './png';
+import { WINDOW_SHOT_MS } from './system';
 
 const RASTER = /\.(png|jpe?g|gif|webp)$/i;
 const EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
@@ -104,7 +105,9 @@ export async function sweepOld(base: string, maxAgeMs: number, keep: ReadonlySet
     for (const f of await readdir(dir).catch(() => [] as string[])) {
       const file = path.join(dir, f);
       const id = await identity(file);
-      if (id && now - id.mtimeMs > maxAgeMs && !keep.has(file) && (await removeTemp(file, [dir], id))) gone++;
+      // A window screenshot taken for the model (system_screenshot_window) is kept minutes, not days.
+      const limit = /^window-\d+\.png$/.test(f) ? Math.min(maxAgeMs, WINDOW_SHOT_MS) : maxAgeMs;
+      if (id && now - id.mtimeMs > limit && !keep.has(file) && (await removeTemp(file, [dir], id))) gone++;
     }
   }
   return gone;
