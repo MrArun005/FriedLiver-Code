@@ -118,18 +118,19 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
       execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'ignore', timeout: 900_000 });
       uiHelper = path.join(bin, 'friedliver-ui');
     }
+    const home = os.homedir();
+    const pointer = new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
+    // FriedLiver's own app list (testAppWindows) needs it: made before the leftovers are looked for.
+    sys = new SystemControl({ home, shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), pointer, appControl: () => 'doit', whileIWork: () => 'pause' });
     // A clean start: what earlier steps of this job left (windows, test folders) found and said, the apps quit as a
     // person quits them, and Chrome on a fresh profile (no restored tabs, no cart or site data from before).
     const stray = await testAppWindows();
     const folders = clearOldTestFolders(process.env.RUNNER_TEMP ?? os.tmpdir(), ['fl-stores-', 'fl-scenario-'], dir);
     log('setup', 'leftovers', { windows: stray, folders });
     log('setup', 'clean', { quit: await quitApps(), removed: freshProfiles(['chrome']) });
-    const home = os.homedir();
     const profile = MAC ? path.join(home, 'Library', 'Application Support', 'Google', 'Chrome') : path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data');
     mkdirSync(profile, { recursive: true });
     writeFileSync(path.join(profile, 'First Run'), '');
-    const pointer = new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
-    sys = new SystemControl({ home, shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), pointer, appControl: () => 'doit', whileIWork: () => 'pause' });
     const left = await testAppWindows();
     log('setup', 'clean-checked', { windows: left });
     expect(left, 'no window of Chrome or VS Code is open before the first store').toEqual([]);
