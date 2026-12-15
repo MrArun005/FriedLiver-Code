@@ -1162,7 +1162,7 @@
           "type": "boolean",
           "default": true,
           "scope": "machine",
-          "markdownDescription": "Show the FriedLiver pointer while agents act in your apps: a ring around the control it is about to use (or a pointer at the point) with a label like `Click · button \"Save\"`, a moment before it acts. It never takes a click or the focus, and is never in the agent's window screenshots. Only your user settings count."
+          "markdownDescription": "Show the FriedLiver pointer while agents act in your apps: FriedLiver's own cursor glides to the control it is about to use (or the exact point), with a small label like `Click · button \"Save\"` beside it, a moment before it acts. It never takes a click or the focus, and is never in the agent's window screenshots. Only your user settings count."
         },
         "friedliver.system.pointerSpeed": {
           "type": "string",
@@ -1186,7 +1186,7 @@
           "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
           "patternErrorMessage": "A colour like #2457e6.",
           "scope": "machine",
-          "markdownDescription": "The FriedLiver pointer's colour (ring, pointer, label and notes), like `#2457e6`. The label's text is white or black, whichever reads at 4.5:1 or better on it."
+          "markdownDescription": "The FriedLiver pointer's colour (cursor, label and notes), like `#2457e6`. The label's text is white or black, whichever reads at 4.5:1 or better on it."
         },
         "friedliver.system.whileIWork": {
           "type": "string",

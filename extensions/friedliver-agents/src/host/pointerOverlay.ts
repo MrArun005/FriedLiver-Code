@@ -1,10 +1,12 @@
 // The FriedLiver pointer (docs/SYSTEM-CONTROL.md, "Seeing what it does"): while app control acts on the desktop
-// (system_ui_act, system_ui_point, system_ui_type, system_ui_keys), a soft ring around the control it acts on, or a
-// pointer and a ring at the point, with a small label ("Click · button “Save”"). Shown a moment before the action,
-// kept during it, faded after; the next action moves it from where it was. Also the notes an agent draws to explain
-// (system_ui_annotate), and a Stop pill: the one part that takes a click.
+// (system_ui_act, system_ui_point, system_ui_type, system_ui_keys), FriedLiver's own cursor (an arrow in the accent
+// colour) glides to where the action lands: a control's middle, a text field's left edge, the exact point; a drag
+// travels its path. A small label beside it ("Click · button “Save”") never covers the target, and a click shows a
+// brief ripple at the tip. No box or fill over the control. Shown a moment before the action, kept during it, faded
+// after; the next action glides from where it was. Also the notes an agent draws to explain (system_ui_annotate), and
+// a Stop pill: the one part that takes a click.
 //
-// While the person works ("background", friedliver.system.whileIWork), nothing is drawn over their work: the ring
+// While the person works ("background", friedliver.system.whileIWork), nothing is drawn over their work: the cursor
 // shows only when the target app's window is the one on top there, and a small pill in the corner says what
 // FriedLiver is working in, with Stop.
 //
@@ -18,7 +20,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { winPowerShell, type Platform } from './system';
 import { userSetting, type InspectedSetting } from './settings';
 
-/** FriedLiver's accent: the ring, the pointer and the label, unless friedliver.system.pointerColor says otherwise. */
+/** FriedLiver's accent: the cursor and the label, unless friedliver.system.pointerColor says otherwise. */
 export const POINTER_ACCENT = '#2457e6';
 
 export const POINTER_TIMING = {
@@ -46,7 +48,7 @@ export type WhileIWork = 'background' | 'pause';
 export interface PointerSettings {
   show: boolean;
   speed: PointerSpeed;
-  /** The ring, pointer and label colour, `#rrggbb`. */
+  /** The cursor and label colour (and the notes'), `#rrggbb`. */
   color: string;
   /** The label's text colour: white or black, whichever reads at 4.5:1 or better on `color`. */
   ink: string;
@@ -110,14 +112,16 @@ export type Point = [x: number, y: number];
 
 /**
  * What to draw. `rect` is in screen coordinates (points from the top-left of the main display on macOS, physical
- * pixels on Windows); `at` and `to` are pixels of a system_screenshot_window PNG of the app's front window (`pid`),
- * which the overlay places on screen itself. `app` names the app in the corner pill.
+ * pixels on Windows): the cursor's tip goes to its middle, or with `aim: 'left'` (typing) its left edge. `at` and `to`
+ * are pixels of a system_screenshot_window PNG of the app's front window (`pid`), which the overlay places on screen
+ * itself: the tip goes exactly there. `click` adds a brief ripple at the tip when the action happens. `app` names the
+ * app in the corner pill.
  */
-export type PointerShow = { pid: number; app: string; label: string } & (
-  | { kind: 'frame'; rect: Rect }
+export type PointerShow = { pid: number; app: string; label: string; click?: true } & (
+  | { kind: 'frame'; rect: Rect; aim?: 'left' }
   | { kind: 'point'; at: Point }
   | { kind: 'drag'; at: Point; to: Point }
-  /** No control to ring: the label at the app's front window. */
+  /** No control to point at: only the label, at the top of the app's front window. */
   | { kind: 'window' }
 );
 
@@ -181,15 +185,18 @@ interface Target {
   app: string;
 }
 /** The control's frame when the helper gave one; else the label at the app's window. */
-function framed(t: Target, label: string, frame: unknown): PointerShow {
+function framed(t: Target, label: string, frame: unknown, how: { aim?: 'left'; click?: true } = {}): PointerShow {
   const rect = asRect(frame);
   const base = { pid: t.pid, app: clean(t.app, 40), label };
-  return rect ? { ...base, kind: 'frame', rect } : { ...base, kind: 'window' };
+  return rect ? { ...base, ...(how.click ? { click: true } : {}), kind: 'frame', rect, ...(how.aim ? { aim: how.aim } : {}) } : { ...base, kind: 'window' };
 }
 
-/** system_ui_act: the control describe named, by its frame. A value being filled in is never shown. */
+/** Actions that click where the cursor is: a ripple at the tip. */
+const CLICKS = new Set(['press', 'select', 'click', 'double_click', 'right_click']);
+
+/** system_ui_act: the control describe named, by its frame (a field being filled at its left edge). A value being filled in is never shown. */
 export function actShow(t: Target, action: string, role: string, name: string, frame: unknown): PointerShow {
-  return framed(t, pointerLabel(ACT_VERBS[action] ?? 'Use', role, name), frame);
+  return framed(t, pointerLabel(ACT_VERBS[action] ?? 'Use', role, name), frame, action === 'set_value' ? { aim: 'left' } : CLICKS.has(action) ? { click: true } : {});
 }
 
 /** system_ui_point: the point (and where a drag ends) in the window's screenshot, named as the helper named what is under it. */
@@ -197,17 +204,17 @@ export function pointShow(t: Target, call: { action: string; x: number; y: numbe
   const label = pointerLabel(POINT_VERBS[call.action] ?? 'Point', role, name);
   const base = { pid: t.pid, app: clean(t.app, 40), label };
   if (call.action === 'drag' && call.toX !== undefined && call.toY !== undefined) return { ...base, kind: 'drag', at: [call.x, call.y], to: [call.toX, call.toY] };
-  return { ...base, kind: 'point', at: [call.x, call.y] };
+  return { ...base, ...(CLICKS.has(call.action) ? { click: true as const } : {}), kind: 'point', at: [call.x, call.y] };
 }
 
-/** system_ui_type: where the keyboard focus is ("Type · text field “To”"); the text itself never. */
+/** system_ui_type: the cursor parks at the left edge of where the keyboard focus is ("Type · text field “To”"); the text itself never. */
 export function typeShow(t: Target, role: string, name: string, frame: unknown): PointerShow {
-  return framed(t, pointerLabel('Type', role, name), frame);
+  return framed(t, pointerLabel('Type', role, name), frame, { aim: 'left' });
 }
 
-/** system_ui_keys: the combination, as the card names it ("Keys · ⌘S"), at what has the focus when known. */
+/** system_ui_keys: the combination, as the card names it ("Keys · ⌘S"), at the left edge of what has the focus when known. */
 export function keysShow(t: Target, words: string, frame: unknown): PointerShow {
-  return framed(t, `Keys · ${clean(words, 30)}`, frame);
+  return framed(t, `Keys · ${clean(words, 30)}`, frame, { aim: 'left' });
 }
 
 /** One message as a line of ASCII-only JSON (Windows reads stdin in its console code page). */
@@ -243,7 +250,8 @@ $ProgressPreference = 'SilentlyContinue'
  * (WS_EX_NOACTIVATE, MA_NOACTIVATE), tool windows owned by a hidden window (so nobody's main window: not in the
  * taskbar, Alt-Tab or system_apps). The pointer and the notes are also WS_EX_TRANSPARENT and answer WM_NCHITTEST with
  * HTTRANSPARENT, so WindowFromPoint and every click go to what is under them; the Stop pill alone takes a click.
- * Per-monitor DPI aware, so it counts the same physical pixels as the pointer tools. The UI has its own thread; the
+ * Per-monitor DPI aware, so it counts the same physical pixels as the pointer tools, and the cursor and label are
+ * drawn at the monitor's scale (sharp at 150% and 200%). The UI has its own thread; the
  * script's thread reads the messages. C# 5 (what Add-Type compiles in Windows PowerShell 5.1).
  */
 export const PS_POINTER = String.raw`Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -273,6 +281,8 @@ static class FlNative {
   [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(PT p, uint flags);
+  [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
 }
 
 /// One overlay window: layered, topmost, never activated, owned by a hidden window; click-through unless it is the Stop pill.
@@ -315,10 +325,10 @@ public static class FlPointer {
   static int idleMs = 60000;
   static DateTime last = DateTime.UtcNow;
 
-  // The pointer: animated from where it last was to the target.
+  // The cursor: glides from where it last was to the tip (where the action lands); the label stays off what it names.
   static string kind = "", label = "";
   static Color color = Color.FromArgb(0x24, 0x57, 0xe6), ink = Color.White;
-  static RectangleF from, to, now; static PointF dragTo; static bool showing; static int shownId;
+  static PointF from, to, now, dragTo; static RectangleF avoid; static bool hasTip, click, showing, wasTip; static int shownId;
   static DateTime moved = DateTime.MinValue, doneAt = DateTime.MaxValue, lastShown = DateTime.MinValue;
   static int holdMs = 600, moveMs = 260, leadMs = 350;
   static readonly List<Drawn> notes = new List<Drawn>();
@@ -372,27 +382,38 @@ public static class FlPointer {
 
   static PointF Center(RectangleF r) { return new PointF(r.X + r.Width / 2, r.Y + r.Height / 2); }
 
-  public static void Show(int id, string k, double[] rect, double[] at, double[] dto, int pid, string a, string text, string c, string i, int move, int lead, string m) {
+  public static void Show(int id, string k, double[] rect, double[] at, double[] dto, int pid, string a, string text, string c, string i, int move, int lead, string m, string aim, bool clicks) {
     OnUi(() => {
-      RectangleF target; var win = RectangleF.Empty;
-      if (k == "frame" && rect != null && rect.Length == 4) target = new RectangleF((float)rect[0], (float)rect[1], (float)rect[2], (float)rect[3]);
-      else if ((k == "point" || k == "drag") && at != null && at.Length == 2) {
+      // The tip: a control's middle (a text field's left edge), or the exact pixel; "box" is what the label must not cover.
+      PointF tip = PointF.Empty; bool hasT = true; RectangleF box; var win = RectangleF.Empty;
+      if (k == "frame" && rect != null && rect.Length == 4 && rect[2] > 0 && rect[3] > 0) {
+        box = new RectangleF((float)rect[0], (float)rect[1], (float)rect[2], (float)rect[3]);
+        tip = aim == "left" ? new PointF(box.X + Math.Min(8f * Dpi(Center(box)), box.Width / 2), Center(box).Y) : Center(box);
+      } else if ((k == "point" || k == "drag") && at != null && at.Length == 2) {
         win = WindowOf(pid); if (win.IsEmpty) { Say("{\"shown\":" + id + ",\"error\":\"nowindow\"}"); return; }
-        target = new RectangleF(win.X + (float)at[0], win.Y + (float)at[1], 0, 0);
-      } else if (k == "window") { target = WindowOf(pid); if (target.IsEmpty) { Say("{\"shown\":" + id + ",\"error\":\"nowindow\"}"); return; } }
-      else return;
+        tip = new PointF(win.X + (float)at[0], win.Y + (float)at[1]); box = new RectangleF(tip.X - 2, tip.Y - 2, 0, 0);
+      } else if (k == "window") {
+        win = WindowOf(pid); if (win.IsEmpty) { Say("{\"shown\":" + id + ",\"error\":\"nowindow\"}"); return; }
+        hasT = false; box = new RectangleF(win.X + 12, win.Y + 34, 0, 0);
+      } else return;
+      if (hasT) box = RectangleF.Union(box, CursorBox(tip));
       ClearNotes();
       mode = m == "pause" ? "pause" : "background"; app = a ?? "";
       stopUntil = DateTime.UtcNow.AddSeconds(20);
       // In the background, nothing over the person's work: only where that app's window is the one on top.
-      if (mode == "background" && !OnTop(pid, Center(target))) { showing = false; pointer.Off(); shownId = id; Say("{\"shown\":" + id + ",\"hidden\":true}"); return; }
+      if (mode == "background" && !OnTop(pid, hasT ? tip : Center(box))) { showing = false; pointer.Off(); shownId = id; Say("{\"shown\":" + id + ",\"hidden\":true}"); return; }
       dragTo = k == "drag" && dto != null && dto.Length == 2 && !win.IsEmpty ? new PointF(win.X + (float)dto[0], win.Y + (float)dto[1]) : PointF.Empty;
-      from = showing || (DateTime.UtcNow - lastShown).TotalMilliseconds < 3000 ? now : target;
-      to = target; kind = k; label = text ?? ""; shownId = id;
-      color = Hex(c, color); ink = Hex(i, ink); moveMs = Math.Max(0, Math.Min(3000, move)); leadMs = Math.Max(0, Math.Min(3000, lead));
+      bool glide = hasT && wasTip && (showing || (DateTime.UtcNow - lastShown).TotalMilliseconds < 3000);
+      from = glide ? now : tip; to = tip; now = from; avoid = box; hasTip = hasT; wasTip = hasT; click = clicks && hasT;
+      kind = k; label = text ?? ""; shownId = id;
+      color = Hex(c, color); ink = Hex(i, ink); moveMs = glide ? Math.Max(0, Math.Min(3000, move)) : 0; leadMs = Math.Max(0, Math.Min(3000, lead));
       moved = DateTime.UtcNow; doneAt = DateTime.MaxValue; showing = true;
       Step();
-      Say("{\"shown\":" + id + "}");
+      var pill = LabelAt(to);
+      string answer = "{\"shown\":" + id;
+      if (hasT) answer += ",\"tip\":[" + (int)Math.Round(to.X) + "," + (int)Math.Round(to.Y) + "]";
+      if (label.Length > 0) answer += ",\"label\":[" + (int)Math.Round(pill.X) + "," + (int)Math.Round(pill.Y) + "," + (int)Math.Round(pill.Width) + "," + (int)Math.Round(pill.Height) + "]";
+      Say(answer + "}");
     });
   }
 
@@ -455,15 +476,91 @@ public static class FlPointer {
 
   static void Step() {
     double el = (DateTime.UtcNow - moved).TotalMilliseconds;
-    double t = moveMs <= 0 ? 1 : Math.Min(1.0, el / moveMs), e = 1 - Math.Pow(1 - t, 3);
-    now = new RectangleF(Lerp(from.X, to.X, e), Lerp(from.Y, to.Y, e), Lerp(from.Width, to.Width, e), Lerp(from.Height, to.Height, e));
+    double t = moveMs <= 0 ? 1 : Math.Min(1.0, el / moveMs), e = t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;
+    now = new PointF(Lerp(from.X, to.X, e), Lerp(from.Y, to.Y, e));
     double since = (DateTime.UtcNow - doneAt).TotalMilliseconds;
     double alpha = since < holdMs ? Math.Min(1.0, el / 120.0 + 0.35) : Math.Max(0, 1 - (since - holdMs) / 300.0);
     if (alpha <= 0) { showing = false; lastShown = DateTime.UtcNow; pointer.Off(); return; }
-    // A drag: the pointer travels to where it lets go while the drag happens.
-    PointF tip = new PointF(now.X, now.Y);
-    if (kind == "drag" && el > leadMs) { double d = Math.Min(1.0, (el - leadMs) / 600.0); tip = new PointF(Lerp(now.X, dragTo.X, d), Lerp(now.Y, dragTo.Y, d)); }
-    PaintPointer(tip, alpha);
+    // A drag: the cursor travels the path to where it lets go while the drag happens.
+    PointF tip = now;
+    if (kind == "drag" && el > leadMs) { double d = Math.Min(1.0, (el - leadMs) / 600.0); d = d < 0.5 ? 4 * d * d * d : 1 - Math.Pow(-2 * d + 2, 3) / 2; tip = new PointF(Lerp(now.X, dragTo.X, d), Lerp(now.Y, dragTo.Y, d)); }
+    // A click: a brief ripple at the tip (220 ms) once the cursor is there, when the action happens.
+    double rippleAt = Math.Max(leadMs, moveMs), r = click ? (el - rippleAt) / 220.0 : -1;
+    PaintPointer(tip, alpha, r >= 0 && r <= 1 ? r : -1);
+  }
+
+  /// Screen pixels per 96-DPI pixel where p is (1 on CI, 1.5 or 2 on scaled monitors).
+  static float Dpi(PointF p) {
+    try {
+      uint x, y; var mon = FlNative.MonitorFromPoint(new FlNative.PT { X = (int)p.X, Y = (int)p.Y }, 2);
+      if (FlNative.GetDpiForMonitor(mon, 0, out x, out y) == 0 && x >= 48) return x / 96f;
+    } catch (Exception) { }
+    return 1f;
+  }
+
+  /// The cursor's outline, tip first, about 24 px tall at 96 DPI.
+  static readonly PointF[] Arrow = new PointF[] { new PointF(0, 0), new PointF(0, 21), new PointF(5.4f, 16), new PointF(9.2f, 24), new PointF(12.4f, 22.6f), new PointF(8.8f, 14.8f), new PointF(15.4f, 14.8f) };
+
+  /// Where the cursor is drawn with its tip at p, with room for its outline and shadow.
+  static RectangleF CursorBox(PointF p) { float s = Dpi(p); return new RectangleF(p.X - 2 * s, p.Y - 2 * s, 20 * s, 29 * s); }
+
+  static Font LabelFont(float s) { return new Font("Segoe UI Semibold", 9f * s, FontStyle.Regular, GraphicsUnit.Point); }
+
+  /// The label beside the cursor at "tip": below what it names, else above it, else beside the cursor; never over the tip.
+  static RectangleF LabelAt(PointF tip) {
+    if (label.Length == 0) return RectangleF.Empty;
+    PointF anchor = hasTip ? tip : new PointF(avoid.X, avoid.Y);
+    float s = Dpi(anchor);
+    // While the cursor glides, the label keeps its place relative to what it names.
+    var box = hasTip ? RectangleF.Union(new RectangleF(avoid.X + (tip.X - to.X), avoid.Y + (tip.Y - to.Y), avoid.Width, avoid.Height), CursorBox(tip)) : avoid;
+    using (var font = LabelFont(s)) using (var probe = new Bitmap(1, 1)) using (var g = Graphics.FromImage(probe)) {
+      var size = g.MeasureString(label, font);
+      var pill = new RectangleF(anchor.X + 4 * s, box.Bottom + 8 * s, (float)Math.Ceiling(size.Width) + 18 * s, (float)Math.Ceiling(size.Height) + 8 * s);
+      var screen = Screen.FromPoint(new Point((int)anchor.X, (int)anchor.Y)).Bounds;
+      if (pill.Bottom > screen.Bottom - 6) pill.Y = box.Y - 8 * s - pill.Height;
+      if (pill.Y < screen.Y + 6 && hasTip) { pill.X = tip.X + 22 * s; pill.Y = tip.Y + 8 * s; }
+      pill.X = Math.Max(screen.X + 6, Math.Min(pill.X, screen.Right - 6 - pill.Width));
+      return pill;
+    }
+  }
+
+  static void PaintPointer(PointF tip, double alpha, double ripple) {
+    float s = Dpi(tip);
+    var pill = LabelAt(tip);
+    var all = hasTip ? RectangleF.Inflate(CursorBox(tip), 4 * s, 4 * s) : RectangleF.Empty;
+    if (ripple >= 0) all = RectangleF.Union(all, new RectangleF(tip.X - 20 * s, tip.Y - 20 * s, 40 * s, 40 * s));
+    if (!pill.IsEmpty) all = all.IsEmpty ? RectangleF.Inflate(pill, 4, 4) : RectangleF.Union(all, RectangleF.Inflate(pill, 4, 4));
+    if (all.IsEmpty) { pointer.Off(); return; }
+    int x0, y0;
+    using (var bmp = Canvas(all, out x0, out y0)) {
+      if (bmp == null) return;
+      using (var g = Graphics.FromImage(bmp)) {
+        g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        g.TranslateTransform(-x0, -y0);
+        if (ripple >= 0) {
+          float rad = (float)((6 + 10 * ripple) * s); int a = (int)Math.Round(230 * (1 - ripple));
+          using (var fill = new SolidBrush(Color.FromArgb(a / 4, color))) g.FillEllipse(fill, tip.X - rad, tip.Y - rad, 2 * rad, 2 * rad);
+          using (var pen = new Pen(Color.FromArgb(a, color), 2f * s)) g.DrawEllipse(pen, tip.X - rad, tip.Y - rad, 2 * rad, 2 * rad);
+        }
+        if (hasTip) {
+          // FriedLiver's cursor: a crisp arrow in the accent colour with a thin white outline and a soft shadow.
+          var arrow = new PointF[Arrow.Length];
+          for (int k = 0; k < Arrow.Length; k++) arrow[k] = new PointF(tip.X + Arrow[k].X * s, tip.Y + Arrow[k].Y * s);
+          using (var path = new GraphicsPath()) {
+            path.AddPolygon(arrow);
+            for (int k = 3; k >= 1; k--) {
+              g.TranslateTransform(0, 1.5f * s);
+              using (var soft = new Pen(Color.FromArgb(22, 0, 0, 0), k * 2f * s)) { soft.LineJoin = LineJoin.Round; g.DrawPath(soft, path); }
+              g.TranslateTransform(0, -1.5f * s);
+            }
+            using (var b = new SolidBrush(color)) g.FillPath(b, path);
+            using (var pen = new Pen(Color.White, 1.5f * s)) { pen.LineJoin = LineJoin.Round; g.DrawPath(pen, path); }
+          }
+        }
+        if (!pill.IsEmpty) using (var font = LabelFont(s)) DrawPill(g, pill, label, font, color, ink);
+      }
+      pointer.Put(bmp, x0, y0, (byte)Math.Round(255 * alpha));
+    }
   }
 
   static GraphicsPath Round(RectangleF r, float radius) {
@@ -471,12 +568,6 @@ public static class FlPointer {
     p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
     p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); p.CloseFigure();
     return p;
-  }
-  static GraphicsPath Ellipse(RectangleF r) { var p = new GraphicsPath(); p.AddEllipse(r); return p; }
-
-  static RectangleF Pill(Graphics g, string text, Font font, PointF at, out SizeF size) {
-    size = g.MeasureString(text, font);
-    return new RectangleF(at.X, at.Y, (float)Math.Ceiling(size.Width) + 18, (float)Math.Ceiling(size.Height) + 8);
   }
 
   static void DrawPill(Graphics g, RectangleF pill, string text, Font font, Color back, Color fore) {
@@ -492,45 +583,6 @@ public static class FlPointer {
     int w = (int)Math.Ceiling(all.Right) - x0, h = (int)Math.Ceiling(all.Bottom) - y0;
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return null;
     return new Bitmap(w, h, PixelFormat.Format32bppArgb);
-  }
-
-  static void PaintPointer(PointF tip, double alpha) {
-    bool point = kind == "point" || kind == "drag";
-    RectangleF ring = point ? new RectangleF(now.X - 18, now.Y - 18, 36, 36) : RectangleF.Inflate(now, 4, 4);
-    using (var font = new Font("Segoe UI Semibold", 9f, FontStyle.Regular, GraphicsUnit.Point))
-    using (var probe = new Bitmap(1, 1)) using (var pg = Graphics.FromImage(probe)) {
-      SizeF size;
-      var pill = Pill(pg, label, font, point ? new PointF(now.X + 16, now.Y + 26) : new PointF(ring.X, ring.Bottom + 8), out size);
-      var screen = Screen.FromPoint(new Point((int)now.X, (int)now.Y)).Bounds;
-      if (pill.Bottom > screen.Bottom - 4) pill.Y = (point ? now.Y - 26 : ring.Y - 8) - pill.Height;
-      if (pill.Right > screen.Right - 4) pill.X = screen.Right - 4 - pill.Width;
-      var all = RectangleF.Union(RectangleF.Inflate(ring, 16, 16), pill);
-      if (point) all = RectangleF.Union(all, new RectangleF(tip.X - 4, tip.Y - 4, 30, 34));
-      if (kind == "drag") all = RectangleF.Union(all, RectangleF.FromLTRB(Math.Min(now.X, dragTo.X) - 24, Math.Min(now.Y, dragTo.Y) - 24, Math.Max(now.X, dragTo.X) + 24, Math.Max(now.Y, dragTo.Y) + 24));
-      int x0, y0;
-      using (var bmp = Canvas(all, out x0, out y0)) {
-        if (bmp == null) return;
-        using (var g = Graphics.FromImage(bmp)) {
-          g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-          g.TranslateTransform(-x0, -y0);
-          if (kind == "drag") using (var line = new Pen(Color.FromArgb(180, color), 3f)) { line.DashStyle = DashStyle.Dash; g.DrawLine(line, now.X, now.Y, dragTo.X, dragTo.Y); }
-          // A soft glow, a light fill, then the ring.
-          for (int k = 3; k >= 1; k--) using (var glow = new Pen(Color.FromArgb(30, color), 2f + k * 4f)) using (var p = point ? Ellipse(ring) : Round(ring, 8)) g.DrawPath(glow, p);
-          using (var fill = new SolidBrush(Color.FromArgb(point ? 40 : 26, color))) using (var p = point ? Ellipse(ring) : Round(ring, 8)) g.FillPath(fill, p);
-          using (var pen = new Pen(color, 3f)) using (var p = point ? Ellipse(ring) : Round(ring, 8)) g.DrawPath(pen, p);
-          if (kind == "drag") using (var pen = new Pen(color, 3f)) g.DrawEllipse(pen, dragTo.X - 10, dragTo.Y - 10, 20, 20);
-          if (point) {
-            // FriedLiver's pointer: an arrow with its tip on the point.
-            var arrow = new PointF[] { new PointF(0, 0), new PointF(0, 17), new PointF(4.5f, 13), new PointF(7.5f, 20), new PointF(10, 19), new PointF(7, 12.5f), new PointF(12.5f, 12.5f) };
-            for (int k = 0; k < arrow.Length; k++) arrow[k] = new PointF(arrow[k].X + tip.X, arrow[k].Y + tip.Y);
-            using (var b = new SolidBrush(color)) g.FillPolygon(b, arrow);
-            using (var pen = new Pen(Color.White, 1.5f)) { pen.LineJoin = LineJoin.Round; g.DrawPolygon(pen, arrow); }
-          }
-          if (label.Length > 0) DrawPill(g, pill, label, font, color, ink);
-        }
-        pointer.Put(bmp, x0, y0, (byte)Math.Round(255 * alpha));
-      }
-    }
   }
 
   static void PaintNotes() {
@@ -634,7 +686,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   if ($op -eq 'halt') { [FlPointer]::Halt(); continue }
   if ($op -eq 'run') { [FlPointer]::Run([bool]$m.on); continue }
   if ($op -eq 'show') {
-    [FlPointer]::Show([int]$m.id, [string]$m.kind, (FlNums $m.rect), (FlNums $m.at), (FlNums $m.to), [int]$m.pid, [string]$m.app, [string]$m.label, [string]$m.color, [string]$m.ink, [int]$m.moveMs, [int]$m.leadMs, [string]$m.mode)
+    [FlPointer]::Show([int]$m.id, [string]$m.kind, (FlNums $m.rect), (FlNums $m.at), (FlNums $m.to), [int]$m.pid, [string]$m.app, [string]$m.label, [string]$m.color, [string]$m.ink, [int]$m.moveMs, [int]$m.leadMs, [string]$m.mode, [string]$m.aim, [bool]$m.click)
     continue
   }
   if ($op -eq 'note') {

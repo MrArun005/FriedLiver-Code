@@ -1,11 +1,12 @@
 // friedliver-pointer: the FriedLiver pointer on macOS (src/host/pointerOverlay.ts; docs/SYSTEM-CONTROL.md, "Seeing
-// what it does"). While app control acts, a soft ring around the control (or a pointer and a ring at a point), with a
-// label naming the action; the notes an agent draws to explain (system_ui_annotate); and a small Stop pill.
+// what it does"). While app control acts, FriedLiver's own cursor glides to where it acts (a control's middle, a text
+// field's left edge, the exact point) with a small label naming the action beside it, and a brief ripple at the tip on a
+// click; the notes an agent draws to explain (system_ui_annotate); and a small Stop pill.
 //
 //   friedliver-pointer <idle ms>
 //
 // Reads one JSON message a line on standard input (the host's data, nothing else) and answers one JSON line each on
-// standard output: {"ready":true}, {"shown":id[,"hidden"|"error"]}, {"noted":id[,"hidden"|"error"]}, {"stop":[x,y,w,h]}
+// standard output: {"ready":true}, {"shown":id[,"tip":[x,y]][,"label":[x,y,w,h]][,"hidden"|"error"]}, {"noted":id[,"hidden"|"error"]}, {"stop":[x,y,w,h]}
 // when the Stop pill shows, {"event":"stop"} when it is clicked. Coordinates: `rect` in screen points from the top-left
 // of the main display (as CGEvent and the Accessibility API use them); `at`, `to` and sizes in pixels of a screenshot
 // of the app's front window (`pid`), placed on screen here as friedliver-ui places them. Quits when standard input
@@ -15,7 +16,7 @@
 // windows, on every Space, not in the Dock, the app switcher or Mission Control (an accessory app). Only the Stop pill
 // takes a click, without activating anything. They show in screen recordings, but a window screenshot (screencapture
 // -l, system_screenshot_window) is of that window alone, so the agent sees the real app. While the person works
-// ("background"), the ring shows only where the app's window is the one on top; the corner pill says the rest.
+// ("background"), the cursor shows only where the app's window is the one on top; the corner pill says the rest.
 
 import AppKit
 
@@ -163,15 +164,18 @@ func textSize(_ string: String, _ font: NSFont, width: CGFloat) -> CGSize {
 
 // ---- The overlay ----
 
+/// The cursor's outline, tip first, in points with y going down: an arrow about 24 points tall.
+let cursorShape: [(CGFloat, CGFloat)] = [(0, 0), (0, 21), (5.4, 16), (9.2, 24), (12.4, 22.6), (8.8, 14.8), (15.4, 14.8)]
+
+/// Where the cursor is drawn when its tip is at `tip` (top-left screen points), with room for its outline and shadow.
+func cursorBox(_ tip: CGPoint) -> CGRect { CGRect(x: tip.x - 2, y: tip.y - 2, width: 20, height: 29) }
+
 final class Overlay {
     let panel = makePanel(clickable: false)
     let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
     let pointerRoot = CALayer()
     let notesRoot = CALayer()
-    let ring = CAShapeLayer()
-    let pulse = CAShapeLayer()
-    let line = CAShapeLayer()
-    let endRing = CAShapeLayer()
+    let ripple = CAShapeLayer()
     let cursor = CAShapeLayer()
     let pill = CALayer()
     var pillText = CATextLayer()
@@ -200,37 +204,32 @@ final class Overlay {
         let root = canvas.layer!
         root.addSublayer(notesRoot)
         root.addSublayer(pointerRoot)
-        for layer in [pulse, line, endRing, ring, cursor] { pointerRoot.addSublayer(layer) }
+        for layer in [ripple, cursor] { pointerRoot.addSublayer(layer) }
         pointerRoot.addSublayer(pill)
         pill.addSublayer(pillText)
         pointerRoot.opacity = 0
-        line.fillColor = nil
-        line.lineWidth = 3
-        line.lineDashPattern = [7, 5]
-        line.lineCap = .round
-        endRing.fillColor = nil
-        endRing.lineWidth = 3
-        ring.lineWidth = 3
-        ring.shadowRadius = 9
-        ring.shadowOpacity = 0.75
-        ring.shadowOffset = .zero
-        pulse.fillColor = nil
-        pulse.lineWidth = 2
+        // The click ripple: a small circle at the tip that grows and fades in under 250 ms.
+        ripple.bounds = CGRect(x: 0, y: 0, width: 32, height: 32)
+        ripple.path = CGPath(ellipseIn: ripple.bounds.insetBy(dx: 1, dy: 1), transform: nil)
+        ripple.lineWidth = 2
+        ripple.opacity = 0
+        // FriedLiver's cursor: a crisp arrow (vector, drawn at the screen's scale) about 24 points tall, in the accent
+        // colour with a thin white outline and a soft shadow, its tip on the point (AppKit's y goes up).
         cursor.lineWidth = 1.5
         cursor.strokeColor = NSColor.white.cgColor
         cursor.lineJoin = .round
         cursor.shadowColor = NSColor.black.cgColor
-        cursor.shadowOpacity = 0.35
-        cursor.shadowRadius = 2
-        cursor.shadowOffset = CGSize(width: 0, height: -1)
-        // FriedLiver's pointer: an arrow with its tip on the point (AppKit's y goes up).
+        cursor.shadowOpacity = 0.4
+        cursor.shadowRadius = 3
+        cursor.shadowOffset = CGSize(width: 0, height: -1.5)
         let arrow = CGMutablePath()
-        let points: [(CGFloat, CGFloat)] = [(0, 0), (0, -17), (4.5, -13), (7.5, -20), (10, -19), (7, -12.5), (12.5, -12.5)]
-        arrow.move(to: CGPoint(x: points[0].0, y: points[0].1))
-        for p in points.dropFirst() { arrow.addLine(to: CGPoint(x: p.0, y: p.1)) }
+        let points = cursorShape.map { CGPoint(x: $0.0, y: -$0.1) }
+        arrow.move(to: points[0])
+        for p in points.dropFirst() { arrow.addLine(to: p) }
         arrow.closeSubpath()
         cursor.path = arrow
         cursor.bounds = .zero
+        cursor.opacity = 0
         pill.shadowColor = NSColor.black.cgColor
         pill.shadowOpacity = 0.25
         pill.shadowRadius = 4
@@ -290,24 +289,31 @@ final class Overlay {
         let ink = hexColor(m["ink"], .white)
         let moveMs = max(0, min(3000, (m["moveMs"] as? NSNumber)?.doubleValue ?? 260))
         let leadMs = max(0, min(3000, (m["leadMs"] as? NSNumber)?.doubleValue ?? 350))
-        var target: CGRect
-        var point: CGPoint? = nil
+        let click = (m["click"] as? Bool) == true
+        // The tip: where the action lands (a control's middle, a text field's left edge, the exact point). `avoid` is
+        // what the label must not cover: the control, or the cursor at a point.
+        var tip: CGPoint? = nil
+        var avoid: CGRect
         var dragTo: CGPoint? = nil
         switch kind {
         case "frame":
             guard let n = numbers(m["rect"], 4), n[2] > 0, n[3] > 0 else { return }
-            target = CGRect(x: n[0], y: n[1], width: n[2], height: n[3])
+            avoid = CGRect(x: n[0], y: n[1], width: n[2], height: n[3])
+            tip = (m["aim"] as? String) == "left" ? CGPoint(x: avoid.minX + min(8, avoid.width / 2), y: avoid.midY) : CGPoint(x: avoid.midX, y: avoid.midY)
         case "point", "drag":
             guard let at = numbers(m["at"], 2), let p = place(pid, at) else { reply(["shown": id, "error": "nowindow"]); return }
-            point = p.point
-            target = CGRect(x: p.point.x - 18, y: p.point.y - 18, width: 36, height: 36)
+            tip = p.point
+            avoid = CGRect(x: p.point.x - 2, y: p.point.y - 2, width: 0, height: 0)
             if kind == "drag", let to = numbers(m["to"], 2), let q = place(pid, to) { dragTo = q.point }
         case "window":
+            // No control to point at: only the label, inside the top of the app's window.
             guard let w = windowOf(pid) else { reply(["shown": id, "error": "nowindow"]); return }
-            target = w.frame
+            avoid = CGRect(x: w.frame.minX + 12, y: w.frame.minY + 34, width: 0, height: 0)
         default:
             return
         }
+        if let t = tip { avoid = avoid.union(cursorBox(t)) }
+        let center = tip ?? CGPoint(x: avoid.midX, y: avoid.midY)
         // The next action takes the notes away.
         clearNotes()
         mode = (m["mode"] as? String) == "pause" ? "pause" : "background"
@@ -315,49 +321,36 @@ final class Overlay {
         stopUntil = Date().addingTimeInterval(20)
         shownId = id
         // In the background, nothing over the person's work: only where that app's window is the one on top.
-        if mode == "background" && !onTop(pid, CGPoint(x: target.midX, y: target.midY)) {
+        if mode == "background" && !onTop(pid, center) {
             hidePointer(after: 0)
             reply(["shown": id, "hidden": true])
             return
         }
-        let moved = onScreen(CGPoint(x: target.midX, y: target.midY))
-        let scale = screenFor(CGPoint(x: target.midX, y: target.midY))?.backingScaleFactor ?? 2
+        let moved = onScreen(center)
+        let scale = screenFor(center)?.backingScaleFactor ?? 2
         // From where the last one was (still showing, or gone less than 3 s ago); else it appears in place.
-        let animate = !moved && current != nil && (pointerVisible || Date().timeIntervalSince(lastShown) < 3)
-        let ringRect = local(point != nil ? target : target.insetBy(dx: -4, dy: -4))
-        let radius: CGFloat = point != nil ? 18 : 8
+        let animate = !moved && current != nil && cursor.opacity > 0 && (pointerVisible || Date().timeIntervalSince(lastShown) < 3)
+
+        // The label: below what it names, else above it, else beside the cursor; never over the tip.
+        let size = textSize(label, labelFont, width: 600)
+        let pillSize = CGSize(width: min(size.width, 420) + 20, height: size.height + 8)
+        let area = CGRect(x: screenFrame.minX, y: primaryHeight - screenFrame.maxY, width: screenFrame.width, height: screenFrame.height)
+        var pillRect = CGRect(origin: CGPoint(x: (tip?.x ?? avoid.minX) + 4, y: avoid.maxY + 8), size: pillSize)
+        if pillRect.maxY > area.maxY - 6 { pillRect.origin.y = avoid.minY - 8 - pillSize.height }
+        if pillRect.minY < area.minY + 6, let t = tip { pillRect.origin = CGPoint(x: t.x + 22, y: t.y + 8) }
+        pillRect.origin.x = max(area.minX + 6, min(pillRect.minX, area.maxX - pillSize.width - 6))
 
         CATransaction.begin()
         CATransaction.setDisableActions(!animate)
         CATransaction.setAnimationDuration(moveMs / 1000)
-        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
-        ring.path = roundedPath(ringRect, radius)
-        ring.strokeColor = color.cgColor
-        ring.fillColor = color.withAlphaComponent(point != nil ? 0.16 : 0.1).cgColor
-        ring.shadowColor = color.cgColor
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
         cursor.fillColor = color.cgColor
-        cursor.opacity = point != nil ? 1 : 0
-        if let p = point { cursor.position = local(p) }
-        line.strokeColor = color.withAlphaComponent(0.7).cgColor
-        endRing.strokeColor = color.cgColor
-        if let p = point, let to = dragTo {
-            let path = CGMutablePath()
-            path.move(to: local(p))
-            path.addLine(to: local(to))
-            line.path = path
-            endRing.path = CGPath(ellipseIn: CGRect(x: local(to).x - 10, y: local(to).y - 10, width: 20, height: 20), transform: nil)
-        } else {
-            line.path = nil
-            endRing.path = nil
-        }
-        // The label: under the target, or above it near the bottom of the screen.
-        let size = textSize(label, labelFont, width: 600)
-        let pillSize = CGSize(width: min(size.width, 420) + 20, height: size.height + 8)
-        var origin = point != nil ? CGPoint(x: ringRect.midX + 14, y: ringRect.minY - 14 - pillSize.height) : CGPoint(x: ringRect.minX, y: ringRect.minY - 8 - pillSize.height)
-        if origin.y < 6 { origin.y = ringRect.maxY + 8 }
-        origin.x = max(6, min(origin.x, canvas.bounds.width - pillSize.width - 6))
+        cursor.contentsScale = scale
+        cursor.opacity = tip != nil ? 1 : 0
+        if let t = tip { cursor.position = local(t) }
+        let localPill = local(pillRect)
         pill.bounds = CGRect(origin: .zero, size: pillSize)
-        pill.position = CGPoint(x: origin.x + pillSize.width / 2, y: origin.y + pillSize.height / 2)
+        pill.position = CGPoint(x: localPill.midX, y: localPill.midY)
         pill.cornerRadius = pillSize.height / 2
         pill.backgroundColor = color.withAlphaComponent(0.97).cgColor
         pill.opacity = label.isEmpty ? 0 : 1
@@ -369,34 +362,41 @@ final class Overlay {
         pillText = textLayer(label, labelFont, ink, scale: scale, wrap: false)
         pillText.frame = CGRect(x: 10, y: 4, width: pillSize.width - 20, height: size.height)
         pill.addSublayer(pillText)
-        pulse.removeAllAnimations()
-        if point != nil {
-            pulse.frame = ringRect
-            pulse.path = CGPath(ellipseIn: CGRect(origin: .zero, size: ringRect.size), transform: nil)
-            pulse.strokeColor = color.cgColor
-            let grow = CABasicAnimation(keyPath: "transform.scale")
-            grow.fromValue = 1
-            grow.toValue = 1.7
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0.7
-            fade.toValue = 0
-            let group = CAAnimationGroup()
-            group.animations = [grow, fade]
-            group.duration = 1.1
-            group.repeatCount = .infinity
-            pulse.add(group, forKey: "pulse")
-            pulse.opacity = 0
-        } else {
-            pulse.path = nil
-        }
+        ripple.removeAllAnimations()
+        ripple.opacity = 0
+        ripple.strokeColor = color.cgColor
+        ripple.fillColor = color.withAlphaComponent(0.22).cgColor
+        ripple.contentsScale = scale
         CATransaction.commit()
 
-        // A drag: the pointer travels to where it lets go while the drag happens.
+        // A click: a small, brief ripple at the tip once the cursor is there, when the action happens.
+        if click, let t = tip {
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(leadMs, animate ? moveMs : 0) / 1000) { [weak self] in
+                guard let self = self, self.shownId == id else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.ripple.position = self.local(t)
+                CATransaction.commit()
+                let grow = CABasicAnimation(keyPath: "transform.scale")
+                grow.fromValue = 0.4
+                grow.toValue = 1
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0.9
+                fade.toValue = 0
+                let group = CAAnimationGroup()
+                group.animations = [grow, fade]
+                group.duration = 0.22
+                group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                self.ripple.add(group, forKey: "ripple")
+            }
+        }
+        // A drag: the cursor travels the path to where it lets go while the drag happens.
         if let to = dragTo {
             DispatchQueue.main.asyncAfter(deadline: .now() + leadMs / 1000) { [weak self] in
                 guard let self = self, self.shownId == id else { return }
                 CATransaction.begin()
                 CATransaction.setAnimationDuration(0.6)
+                CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
                 self.cursor.position = self.local(to)
                 CATransaction.commit()
             }
@@ -406,11 +406,14 @@ final class Overlay {
         CATransaction.setAnimationDuration(0.12)
         pointerRoot.opacity = 1
         CATransaction.commit()
-        current = target
+        current = tip.map { cursorBox($0) } ?? avoid
         lastShown = Date()
         pointerVisible = true
-        // Answered once it is on screen.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { reply(["shown": id]) }
+        // Answered once it is on screen: where the tip is and where the label went (top-left screen points).
+        var answer: [String: Any] = ["shown": id]
+        if let t = tip { answer["tip"] = [Double(t.x), Double(t.y)] }
+        if !label.isEmpty { answer["label"] = [Double(pillRect.minX), Double(pillRect.minY), Double(pillRect.width), Double(pillRect.height)] }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { reply(answer) }
         tick()
     }
 
@@ -434,7 +437,7 @@ final class Overlay {
             self.lastShown = Date()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 guard let self = self, !self.pointerVisible, self.notes.isEmpty else { return }
-                self.pulse.removeAllAnimations()
+                self.ripple.removeAllAnimations()
                 self.panel.orderOut(nil)
             }
         }

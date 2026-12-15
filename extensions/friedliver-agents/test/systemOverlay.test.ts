@@ -2,7 +2,8 @@
 // (shared/annotate.ts, host/annotate.ts): what is sent to the overlay, that nothing secret is, that the setting turns it
 // off, that a broken overlay never stops an action, the colours, speeds and Stop event. The overlay process is faked
 // here; on CI's Mac and Windows runners (FRIEDLIVER_SYSTEM_SMOKE) the block at the end shows the real one over a real
-// window, takes full-screen screenshots, checks the ring's pixels, clicks through it and clicks its Stop pill.
+// window, takes full-screen screenshots, checks the cursor's pixels at the target (and no box around the control), clicks
+// through it and clicks its Stop pill.
 import { EventEmitter } from 'node:events';
 import { execFileSync, spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -27,6 +28,7 @@ import {
   pointerLabel,
   PointerOverlay,
   pointerSettings,
+  pointShow,
   POINTER_ACCENT,
   POINTER_SPEEDS,
   PS_POINTER,
@@ -34,6 +36,7 @@ import {
   type OverlayReply,
   type PointerSettings,
   type PointerShow,
+  typeShow,
 } from '../src/host/pointerOverlay';
 import { PS, powershell, spawnRunner, SystemControl, systemSettings, winPowerShell, type Exec, type ExecResult } from '../src/host/system';
 import { DEFAULT_OFF, SYSTEM_TOOLS, UI_TOOLS } from '../src/shared/system';
@@ -130,9 +133,16 @@ describe('what the pointer says', () => {
     expect(JSON.parse(line).label).toBe('Keys · ⌘S “名前”');
   });
 
-  it('rings a control by its frame, else labels its window; a point is a pixel of the screenshot', () => {
+  it('points the cursor at a control by its frame (a field at its left edge), else labels its window; a click ripples', () => {
     const t = { pid: 9, app: 'Mail' };
-    expect(actShow(t, 'press', 'button', 'Send', [10, 20, 30, 40])).toEqual({ pid: 9, app: 'Mail', label: 'Click · button “Send”', kind: 'frame', rect: [10, 20, 30, 40] });
+    expect(actShow(t, 'press', 'button', 'Send', [10, 20, 30, 40])).toEqual({ pid: 9, app: 'Mail', label: 'Click · button “Send”', click: true, kind: 'frame', rect: [10, 20, 30, 40] });
+    expect(actShow(t, 'set_value', 'text field', 'To', [10, 20, 30, 40])).toEqual({ pid: 9, app: 'Mail', label: 'Type · text field “To”', kind: 'frame', rect: [10, 20, 30, 40], aim: 'left' });
+    expect(actShow(t, 'focus', 'text field', 'To', [10, 20, 30, 40])).not.toHaveProperty('click');
+    expect(typeShow(t, 'text field', 'To', [10, 20, 30, 40])).toMatchObject({ kind: 'frame', aim: 'left', label: 'Type · text field “To”' });
+    expect(typeShow(t, 'text field', 'To', [10, 20, 30, 40])).not.toHaveProperty('click');
+    expect(pointShow(t, { action: 'click', x: 1, y: 2 }, 'button', 'Go')).toMatchObject({ kind: 'point', at: [1, 2], click: true });
+    expect(pointShow(t, { action: 'move', x: 1, y: 2 }, '', '')).not.toHaveProperty('click');
+    expect(pointShow(t, { action: 'drag', x: 1, y: 2, toX: 3, toY: 4 }, '', '')).toEqual({ pid: 9, app: 'Mail', label: 'Drag', kind: 'drag', at: [1, 2], to: [3, 4] });
     expect(actShow(t, 'set_value', 'text field', 'To', 'nope')).toEqual({ pid: 9, app: 'Mail', label: 'Type · text field “To”', kind: 'window' });
     expect(actShow(t, 'press', 'button', 'x', [1, 2, 0, 4]).kind).toBe('window');
     expect(actShow(t, 'press', 'button', 'x', [1, 2, Infinity, 4]).kind).toBe('window');
@@ -151,7 +161,7 @@ describe('the pointer around an action', () => {
     expect(await p.run(signal)).toMatch(/^Done: Fill text field “Password hint” with “my secret plans 1234” in Mail\./);
     expect(Date.now() - before).toBeGreaterThanOrEqual(POINTER_SPEEDS.fast.leadMs - 5);
     const [show, done] = fake.lines();
-    expect(show).toMatchObject({ op: 'show', kind: 'frame', rect: [100, 200, 300, 24], pid: 501, app: 'Mail', label: 'Type · text field “Password hint”', color: POINTER_ACCENT, ink: '#ffffff', mode: 'background', ...POINTER_SPEEDS.fast });
+    expect(show).toMatchObject({ op: 'show', kind: 'frame', rect: [100, 200, 300, 24], aim: 'left', pid: 501, app: 'Mail', label: 'Type · text field “Password hint”', color: POINTER_ACCENT, ink: '#ffffff', mode: 'background', ...POINTER_SPEEDS.fast });
     expect(done).toMatchObject({ op: 'done', id: show.id, holdMs: 600 });
     expect(order).toEqual(['show', 'done']);
     expect(fake.raw()).not.toContain('secret');
@@ -163,7 +173,7 @@ describe('the pointer around an action', () => {
     const { sys } = control((e) => (e.args[0] === 'focused' ? { role: 'text field', name: 'To', secure: false, frame: [5, 6, 7, 8] } : { ok: true }), o);
     const p = await sys.prepare({ tool: 'system_ui_type', app: 'Mail', text: 'hunter2 is my password' });
     await p.run(signal);
-    expect(fake.lines()[0]).toMatchObject({ op: 'show', kind: 'frame', rect: [5, 6, 7, 8], label: 'Type · text field “To”' });
+    expect(fake.lines()[0]).toMatchObject({ op: 'show', kind: 'frame', rect: [5, 6, 7, 8], aim: 'left', label: 'Type · text field “To”' });
     expect(fake.raw()).not.toMatch(/hunter2|password/);
   });
 
@@ -173,7 +183,7 @@ describe('the pointer around an action', () => {
     await (await sys.prepare({ tool: 'system_ui_point', app: 'Mail', action: 'click', x: 40, y: 50 })).run(signal);
     await (await sys.prepare({ tool: 'system_ui_point', app: 'Mail', action: 'drag', x: 1, y: 2, toX: 300, toY: 400 })).run(signal);
     const shows = fake.lines().filter((l) => l.op === 'show');
-    expect(shows[0]).toMatchObject({ kind: 'point', at: [40, 50], pid: 501, label: 'Click · button “Export”' });
+    expect(shows[0]).toMatchObject({ kind: 'point', at: [40, 50], pid: 501, label: 'Click · button “Export”', click: true });
     expect(shows[1]).toMatchObject({ kind: 'drag', at: [1, 2], to: [300, 400], label: 'Drag · button “Export”' });
   });
 
@@ -328,6 +338,11 @@ describe('the overlay process', () => {
     expect(PS_POINTER).toContain('cp.Parent = owner');
     expect(PS_POINTER).toContain('ShowWithoutActivation { get { return true; } }');
     expect(PS_POINTER).toMatch(/pointer = new FlLayer\(oh, false\); notesWin = new FlLayer\(oh, false\); stopWin = new FlLayer\(oh, true\)/);
+    // The cursor, not a box: PaintPointer draws the arrow, the label and a ripple of at most 220 ms; no rounded rectangle.
+    const paint = PS_POINTER.slice(PS_POINTER.indexOf('static void PaintPointer('), PS_POINTER.indexOf('static GraphicsPath Round('));
+    expect(paint).toContain('g.FillPath(b, path)');
+    expect(paint).not.toMatch(/[^.]Round\(|DashStyle|\bring\b/);
+    expect(PS_POINTER).toContain('(el - rippleAt) / 220.0');
     // C# 5, as Windows PowerShell 5.1 compiles it.
     const cs = PS_POINTER.slice(PS_POINTER.indexOf("@'"), PS_POINTER.indexOf("'@"));
     expect(cs).not.toMatch(/\?\.|\$"|\bnameof\(|=> \{ get|\bout var\b/);
@@ -344,6 +359,9 @@ describe('the overlay process', () => {
     expect(swift).toContain('[.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]');
     expect(swift).toMatch(/override var canBecomeKey: Bool \{ false \}/);
     expect(swift).not.toMatch(/\.activate\(|makeKeyAndOrderFront|sharingType/);
+    // The cursor, not a box: no ring layer, a ripple under 250 ms.
+    expect(swift).not.toMatch(/\bring\b|endRing|lineDashPattern/);
+    expect(swift).toContain('group.duration = 0.22');
     const build = readFileSync(path.join(__dirname, '..', 'native', 'build.sh'), 'utf8');
     expect(build).toContain('-typecheck "$here/friedliver-pointer.swift"');
     expect(build).toContain('codesign --force --sign - --identifier com.friedliver.pointer "$pointer"');
@@ -475,11 +493,13 @@ function decodePng(bytes: Buffer): { width: number; height: number; px: (x: numb
 }
 
 /** Pixels of a colour (within a tolerance) in a rectangle of an image. */
-function countColour(img: ReturnType<typeof decodePng>, r: { x: number; y: number; w: number; h: number }, hex: string, tol = 48): number {
+type Box = { x: number; y: number; w: number; h: number };
+function countColour(img: ReturnType<typeof decodePng>, r: Box, hex: string, tol = 48, skip: Box[] = []): number {
   const want = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   let n = 0;
   for (let y = Math.max(0, Math.floor(r.y)); y < Math.min(img.height, r.y + r.h); y++) {
     for (let x = Math.max(0, Math.floor(r.x)); x < Math.min(img.width, r.x + r.w); x++) {
+      if (skip.some((k) => x >= k.x && x < k.x + k.w && y >= k.y && y < k.y + k.h)) continue;
       const p = img.px(x, y);
       if (Math.abs(p[0] - want[0]) <= tol && Math.abs(p[1] - want[1]) <= tol && Math.abs(p[2] - want[2]) <= tol) n++;
     }
@@ -517,6 +537,10 @@ describe.runIf(SMOKE && (MAC || WIN))(`the real FriedLiver pointer on ${MAC ? 'm
   const save = (name: string) => path.join(OUT, name);
   const img = (file: string) => decodePng(readFileSync(file));
   const band = (r: [number, number, number, number], pad: number) => ({ x: (r[0] - pad) * scale, y: (r[1] - pad) * scale, w: (r[2] + 2 * pad) * scale, h: (r[3] + 2 * pad) * scale });
+  /** Where the cursor is drawn with its tip at `t` (screen pixels of a full-screen screenshot), outline and shadow included. */
+  const cursorAt = (t: number[], pad = 0) => ({ x: (t[0] - 4 - pad) * scale, y: (t[1] - 4 - pad) * scale, w: (26 + 2 * pad) * scale, h: (34 + 2 * pad) * scale });
+  const pixels = (r: number[]) => ({ x: r[0] * scale, y: r[1] * scale, w: r[2] * scale, h: r[3] * scale });
+  const overlaps = (a: number[], b: number[]) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
 
   /** Shows `show`, takes the screenshots while it is up, then lets it fade. */
   async function showAndShoot(show: PointerShow, name: string, also?: () => Promise<void> | void): Promise<OverlayReply> {
@@ -666,7 +690,7 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
           const sx = Math.round(frame[0] + frame[2] / 2);
           const sy = Math.round(frame[1] + frame[3] / 2);
           const owner = windowFromPoint(sx, sy);
-          console.log(`WindowFromPoint at the ring's centre: pid ${owner} (form ${pid}, overlay ${pointer.pid})`);
+          console.log(`WindowFromPoint at the cursor's tip: pid ${owner} (form ${pid}, overlay ${pointer.pid})`);
           expect(owner).toBe(pid);
           return call(PS.uiPointer, { action: 'click', ...at, a: 0, b: 0, expected: { window: under.window, role: under.role, name: under.name } });
         });
@@ -693,39 +717,67 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     }
   });
 
-  it('rings the control in the accent colour on screen, and the window screenshot the agent reads is without it', async () => {
+  it('points the cursor at the control in the accent colour, with no box around it, and the window screenshot the agent reads is without it', async () => {
     settings = { ...DEFAULT_POINTER, mode: 'background' };
     let stop: OverlayReply | undefined;
     const stopShown = pointer.reply((r) => Array.isArray(r.stop), 30_000).then((r) => (stop = r));
     const frontBefore = frontPid();
     let frontWhileShown = 0;
-    const reply = await showAndShoot({ kind: 'frame', rect: frame, pid: target.pid, app: target.app, label: `Click · ${MAC ? 'text area' : 'button “Count”'}` }, 'pointer-ring', async () => {
+    const middle = [frame[0] + frame[2] / 2, frame[1] + frame[3] / 2];
+    const reply = await showAndShoot({ kind: 'frame', rect: frame, click: true, pid: target.pid, app: target.app, label: `Click · ${MAC ? 'text area' : 'button “Count”'}` }, 'pointer-cursor', async () => {
       frontWhileShown = frontPid();
       shootWindow(save('pointer-window-shot.png'));
       if (WIN) {
-        // The ring itself: WindowFromPoint goes through it to the form.
-        const owner = windowFromPoint(Math.round(frame[0] - 4), Math.round(frame[1] + frame[3] / 2));
-        console.log(`WindowFromPoint on the ring: pid ${owner} (overlay ${pointer.pid})`);
+        // The cursor itself: WindowFromPoint goes through it to the form.
+        const owner = windowFromPoint(Math.round(middle[0] + 3), Math.round(middle[1] + 10));
+        console.log(`WindowFromPoint on the cursor: pid ${owner} (overlay ${pointer.pid})`);
         expect(owner).not.toBe(pointer.pid);
         expect(owner).toBe(target.pid);
       }
     });
-    expect(reply, 'shown over the app, which is on top').toEqual({ shown: expect.any(Number) });
-    const full = img(save('pointer-ring.png'));
+    console.log('shown:', JSON.stringify(reply));
+    expect(reply, 'shown over the app, which is on top').toMatchObject({ shown: expect.any(Number), tip: expect.any(Array), label: expect.any(Array) });
+    const tip = reply.tip as number[];
+    const label = reply.label as number[];
+    // The tip is on the control's middle (its click point), and the label never covers the tip or the cursor.
+    expect(Math.abs(tip[0] - middle[0]), 'tip x').toBeLessThanOrEqual(1);
+    expect(Math.abs(tip[1] - middle[1]), 'tip y').toBeLessThanOrEqual(1);
+    expect(overlaps(label, [tip[0] - 2, tip[1] - 2, 20, 29]), 'the label is off the cursor').toBe(false);
+    // A control that leaves room above or below (the button on Windows): the label is off it altogether.
+    if (frame[3] < 200) expect(overlaps(label, frame), 'the label is off the control').toBe(false);
+    const full = img(save('pointer-cursor.png'));
     screen = { w: full.width / scale, h: full.height / scale };
-    const near = countColour(full, band(frame, 12), POINTER_ACCENT);
-    console.log(`accent pixels around the control: ${near} (screen ${full.width} × ${full.height}, scale ${scale})`);
+    const near = countColour(full, cursorAt(tip), POINTER_ACCENT);
+    console.log(`accent cursor pixels at the tip: ${near} (screen ${full.width} × ${full.height}, scale ${scale})`);
     expect(near).toBeGreaterThan(60);
+    // No box or ring: around the control's edges, away from the cursor and the label, nothing in the accent colour.
+    const edge = countColour(full, band(frame, 12), POINTER_ACCENT, 48, [{ ...band(frame, -12) }, cursorAt(tip, 4), pixels([label[0] - 4, label[1] - 4, label[2] + 8, label[3] + 8])]);
+    console.log(`accent pixels around the control's edges: ${edge}`);
+    expect(edge).toBeLessThan(60);
     const shot = img(save('pointer-window-shot.png'));
-    const inShot = countColour(shot, { x: (frame[0] - windowRect.x - 12) * scale, y: (frame[1] - windowRect.y - 12) * scale, w: (frame[2] + 24) * scale, h: (frame[3] + 24) * scale }, POINTER_ACCENT);
-    console.log(`accent pixels there in the window screenshot: ${inShot}`);
-    expect(inShot).toBeLessThan(near / 4);
+    const inShot = countColour(shot, { x: (tip[0] - windowRect.x - 4) * scale, y: (tip[1] - windowRect.y - 4) * scale, w: 26 * scale, h: 34 * scale }, POINTER_ACCENT);
+    console.log(`accent pixels where the cursor is, in the window screenshot: ${inShot}`);
+    expect(inShot).toBe(0);
     await stopShown;
     expect(stop?.stop, 'the Stop pill showed').toHaveLength(4);
-    // Never the focus: the app in front is the same with the ring and the pill up, and it is never the overlay.
+    // Never the focus: the app in front is the same with the cursor and the pill up, and it is never the overlay.
     console.log(`front app: pid ${frontBefore} before, ${frontWhileShown} while shown (overlay ${pointer.pid})`);
     expect(frontWhileShown).not.toBe(pointer.pid);
     expect(frontWhileShown).toBe(frontBefore);
+  }, 300_000);
+
+  it('typing parks the cursor at the field\'s left edge, the label beside it', async () => {
+    settings = { ...DEFAULT_POINTER, mode: 'pause' };
+    const reply = await showAndShoot({ kind: 'frame', rect: frame, aim: 'left', pid: target.pid, app: target.app, label: `Type · ${MAC ? 'text area' : 'button “Count”'}` }, 'pointer-type');
+    console.log('shown:', JSON.stringify(reply));
+    const tip = reply.tip as number[];
+    expect(tip, 'a tip').toHaveLength(2);
+    expect(Math.abs(tip[0] - (frame[0] + Math.min(8, frame[2] / 2))), 'at the left edge').toBeLessThanOrEqual(1);
+    expect(Math.abs(tip[1] - (frame[1] + frame[3] / 2))).toBeLessThanOrEqual(1);
+    const near = countColour(img(save('pointer-type.png')), cursorAt(tip), POINTER_ACCENT);
+    console.log(`accent cursor pixels at the field's left edge: ${near}`);
+    expect(near).toBeGreaterThan(60);
+    expect(overlaps(reply.label as number[], [tip[0] - 2, tip[1] - 2, 20, 29])).toBe(false);
   }, 300_000);
 
   it('clicks through the overlay: the click reaches the app underneath', async () => {
@@ -765,7 +817,7 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     await sleep(500);
     let rect: number[] = [];
     const stopShown = pointer.reply((r) => Array.isArray(r.stop), 30_000).then((r) => (rect = (r?.stop as number[]) ?? []));
-    await showAndShoot({ kind: 'frame', rect: frame, pid: target.pid, app: target.app, label: 'Click' }, 'pointer-stop-pill-ring', async () => {
+    await showAndShoot({ kind: 'frame', rect: frame, pid: target.pid, app: target.app, label: 'Click' }, 'pointer-stop-pill-cursor', async () => {
       await stopShown;
       await sleep(300);
       shoot(save('pointer-stop-pill.png'));
@@ -784,6 +836,6 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     console.log(`front app: pid ${frontBefore} before the click on Stop, ${frontAfter} after (overlay ${pointer.pid})`);
     expect(frontAfter).not.toBe(pointer.pid);
     expect(frontAfter).toBe(frontBefore);
-    if (existsSync(save('pointer-ring.png'))) console.log(`Screenshots in ${OUT}`);
+    if (existsSync(save('pointer-cursor.png'))) console.log(`Screenshots in ${OUT}`);
   }, 300_000);
 });

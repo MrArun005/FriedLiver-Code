@@ -221,13 +221,19 @@ asks first).
 ### The FriedLiver pointer (what it is doing, on screen)
 
 While an agent acts in an app (`system_ui_act`, `_point`, `_type`, `_keys`),
-the **FriedLiver pointer** shows where and what: a soft ring in the accent
-colour around the control (or a pointer and a ring at the point; a line for a
-drag) with a label like `Click · button "Save"`, `Type · text field "To"` or
-`Keys · ⌘S`. It shows a moment before the action, stays during it and fades
-about 0.6 s after; the next action moves it from where it was. Labels are a
-role and a name only (40 characters at most), never what is typed; password
-fields are refused before anything is drawn.
+the **FriedLiver pointer** shows where and what: FriedLiver's own cursor, a
+crisp arrow about 24 px tall in the accent colour with a thin white outline and
+a soft shadow (drawn at the screen's scale, so sharp on Retina and scaled
+monitors), glides from where it last was to where the action lands: the middle
+of the control, the left edge of a field being typed into, or the exact point
+of a pointer action. A drag moves it along the path. A click shows a small
+ripple at the tip (0.22 s). There is no box, ring or fill over the control (the
+owner's call: "the mouse pointer is enough"). A small label sits beside it,
+below or above what it names and never over the tip: `Click · button "Save"`,
+`Type · text field "To"` or `Keys · ⌘S`. It shows a moment before the action,
+stays during it and fades about 0.6 s after. Labels are a role and a name only
+(40 characters at most), never what is typed; password fields are refused
+before anything is drawn.
 
 It never takes the focus or a click: on macOS borderless non-activating panels
 that ignore the mouse, above other windows, on every Space, not in the Dock or
@@ -250,12 +256,12 @@ action goes on without it (logged in **FriedLiver: System Actions**).
 - `friedliver.system.pointerSpeed` (`normal`): how long it shows before acting
   and how fast it moves: `slow` about 0.9 s, `normal` 0.35 s, `fast` 0.08 s.
   Only what you see and that wait change; the checks are the same.
-- `friedliver.system.pointerColor` (`#2457e6`): the ring, pointer, label and
-  notes; the label's text is white or black, whichever reads at 4.5:1 or better.
+- `friedliver.system.pointerColor` (`#2457e6`): the cursor, label and notes;
+  the label's text is white or black, whichever reads at 4.5:1 or better.
 - `friedliver.system.whileIWork` (`background`): in the background nothing is
-  drawn over your own work: the ring shows only where the app's window is the
+  drawn over your own work: the cursor shows only where the app's window is the
   one on top, and a small pill in the corner (top right on a Mac, by the tray on
-  Windows) says "FriedLiver · working in Mail ■ Stop". With `pause` the ring
+  Windows) says "FriedLiver · working in Mail ■ Stop". With `pause` the cursor
   always shows and the Stop pill sits at the bottom of the screen with "Esc Esc".
 
 **Stop.** The pill is the one part that takes a click (without activating
@@ -300,10 +306,12 @@ and a clipboard round trip, and drives a small form it opens with the
 stale id refused). CI's Mac runs the `system_ui_*` helper on TextEdit. On both, whole tasks run in real
 apps through the host code (`test/appControlTasks.test.ts`: TextEdit, Calculator, Notepad, Character Map),
 recorded and timed as the app-control benchmark (with the FriedLiver pointer showing each action). The pointer itself
-(`test/systemOverlay.test.ts`) is shown over a real window on both: full-screen screenshots must show its ring's
-colour around the control and the window screenshot must not; a click goes through it (the pointer tool's
-"covered" check passes with it up, and on Windows `WindowFromPoint` on the ring returns the app, never the overlay);
-a note in another colour; a real click on its Stop pill. The screenshots are kept as the `app-control-pointer-*`
+(`test/systemOverlay.test.ts`) is shown over a real window on both: the overlay reports the cursor's tip on the
+control's middle (or a field's left edge) and its label off the cursor; full-screen screenshots must show the cursor's
+accent pixels at the tip and none around the control's edges (no box), and the window screenshot none where the cursor
+is; the app in front stays in front; a click goes through it (the pointer tool's "covered" check passes with it up, and
+on Windows `WindowFromPoint` on the cursor returns the app, never the overlay); a note in another colour; a real click
+on its Stop pill. The screenshots are kept as the `app-control-pointer-*`
 artifacts. Still to try by hand on each OS: opening apps,
 files and links, focus, notifications, volume, Shortcuts and window
 screenshots, with the permissions above.

@@ -88,10 +88,11 @@ jobs:
         env:
           FRIEDLIVER_SYSTEM_SMOKE: '1'
         run: npx vitest run test/systemPointer.test.ts
-      # The FriedLiver pointer (pointerOverlay.ts) over a real window: full-screen screenshots show its ring in the
-      # accent colour around the control and none in the window screenshot the agent reads; a click goes through it to
-      # the app (the pointer tool's own "covered" check passes with it up; on Windows WindowFromPoint never returns
-      # it); a note in a chosen colour; its Stop pill takes a real click. The screenshots go up as an artifact.
+      # The FriedLiver pointer (pointerOverlay.ts) over a real window: full-screen screenshots show its cursor in the
+      # accent colour at the control's click point, no box around the control, and none of it in the window screenshot
+      # the agent reads; a click goes through it to the app (the pointer tool's own "covered" check passes with it up;
+      # on Windows WindowFromPoint never returns it); a note in a chosen colour; its Stop pill takes a real click. The
+      # screenshots go up as an artifact.
       - name: The FriedLiver pointer on a real window
         if: always() && runner.os != 'Linux'
         timeout-minutes: 30
