@@ -3,8 +3,9 @@
 //
 //   friedliver-ui read <pid> <from id | -> <menus 0|1> <depth> <max nodes>
 //   friedliver-ui describe <pid> <id>
-//   friedliver-ui act <pid> <id> press|select|focus
-//   friedliver-ui act <pid> <id> set          (the new text on standard input)
+//   friedliver-ui act <pid> <id> press|select|focus [window]
+//   friedliver-ui act <pid> <id> set [window]  (the new text on standard input)
+//       window: the token describe returned; if window "0" is another window now, the answer is "gone"
 //   friedliver-ui keys <pid> <mods, comma separated | -> <key>
 //
 // Screen and pointer (system_ui_point, system_ui_type), for what an app draws itself. A point is in pixels of
@@ -125,16 +126,46 @@ func roots(_ app: AXUIElement) -> [AXUIElement?] {
     return [window, menuBar]
 }
 
-/// The control an id names, or nil when the window has changed under it.
-func resolve(_ app: AXUIElement, _ id: String) -> AXUIElement? {
-    let parts = id.split(separator: ".").compactMap { Int($0) }
-    guard let first = parts.first, first < 2, parts.count == id.split(separator: ".").count, var element = roots(app)[first] else { return nil }
+/// An id's parts, or nil unless it is 1 to 24 dot-separated numbers of 1 to 3 digits ("0..1", "0.", "+1" are not ids).
+func idParts(_ id: String) -> [Int]? {
+    let pieces = id.split(separator: ".", omittingEmptySubsequences: false)
+    guard !pieces.isEmpty, pieces.count <= 24 else { return nil }
+    var parts: [Int] = []
+    for piece in pieces {
+        guard !piece.isEmpty, piece.count <= 3, piece.allSatisfy({ $0 >= "0" && $0 <= "9" }), let number = Int(piece) else { return nil }
+        parts.append(number)
+    }
+    return parts
+}
+
+/// The control an id names, or nil when the window has changed under it (or the id is not one). `secure`:
+/// it is a password field or inside one, which is never described, read or filled.
+func resolve(_ app: AXUIElement, _ id: String) -> (element: AXUIElement, secure: Bool)? {
+    guard let parts = idParts(id), let first = parts.first, first < 2, var element = roots(app)[first] else { return nil }
+    var secure = isSecure(element)
     for index in parts.dropFirst() {
         let kids = children(element)
-        guard index >= 0, index < kids.count else { return nil }
+        guard index < kids.count else { return nil }
         element = kids[index]
+        if isSecure(element) { secure = true }
     }
-    return element
+    return (element, secure)
+}
+
+/// Which window "0" is, as a short token: describe hands it out and act checks it, so an id read in one window
+/// is never used in another (a dialog that took the focus in between). Its title and size, hashed (FNV-1a).
+func windowIdentity(_ app: AXUIElement) -> String {
+    guard let window = roots(app)[0] else { return "none" }
+    let subrole: String = attribute(window, kAXSubroleAttribute as String) ?? ""
+    let title: String = attribute(window, kAXTitleAttribute as String) ?? ""
+    var size = CGSize.zero
+    if let value: AXValue = attribute(window, kAXSizeAttribute as String) { AXValueGetValue(value, .cgSize, &size) }
+    var hash: UInt64 = 0xcbf29ce484222325
+    for byte in "\(subrole)|\(Int(size.width))x\(Int(size.height))|\(title)".utf8 {
+        hash ^= UInt64(byte)
+        hash = hash &* 0x100000001b3
+    }
+    return String(format: "%016llx", hash)
 }
 
 // ---- Screen and pointer ----
@@ -347,15 +378,19 @@ case "read":
     var nodes: [[String: Any]] = []
     var truncated = false
     let perParent = 80 // a long list or table: its first rows, then "more inside"
+    // A slow app answers each question within 4 s: the whole read stops in time for the host (20 s), with
+    // what it has and `truncated` set.
+    let deadline = Date().addingTimeInterval(12)
 
     func walk(_ element: AXUIElement, _ id: String, _ depth: Int) {
-        if nodes.count >= nodeLimit { truncated = true; return }
+        if nodes.count >= nodeLimit || Date() > deadline { truncated = true; return }
         if isSecure(element) { return }
         let role = roleWord(element)
         let name = nameOf(element, role: role)
         let kids = children(element)
         let cut = depth >= depthLimit && !kids.isEmpty
-        if !name.isEmpty || shownUnnamed.contains(role) {
+        // Anything left out is said: an unnamed group that was cut is shown, with "more inside", so it can be read.
+        if !name.isEmpty || shownUnnamed.contains(role) || cut || kids.count > perParent {
             var node: [String: Any] = ["id": id, "role": role, "name": name]
             if let value = valueOf(element, role: role), value != name { node["value"] = value }
             if let enabled: Bool = attribute(element, kAXEnabledAttribute as String), !enabled { node["disabled"] = true }
@@ -364,8 +399,10 @@ case "read":
             nodes.append(node)
         }
         if cut { return }
-        // A closed menu's items are read only when asked for by id: a menu bar lists its menus, not every item.
-        if role == "menu" && depth > 0 && from == "-" { return }
+        // A menu bar lists its menus, not every item: a closed menu's items are read only when asked for by id.
+        // An open menu in the window (a context menu, a popup's list) is read like the rest.
+        let axRole: String = attribute(element, kAXRoleAttribute as String) ?? ""
+        if axRole == "AXMenuBarItem" && from == "-" { return }
         for (index, kid) in kids.prefix(perParent).enumerated() { walk(kid, "\(id).\(index)", depth + 1) }
     }
 
@@ -374,7 +411,8 @@ case "read":
     if let window = all[0] { title = text(attribute(window, kAXTitleAttribute as String) as String?, max: 200) ?? "" }
     if from != "-" {
         guard let start = resolve(app, from) else { finish(["trusted": true, "error": "gone"]) }
-        walk(start, from, 0)
+        if start.secure { finish(["trusted": true, "error": "secure"]) }
+        walk(start.element, from, 0)
     } else {
         if let window = all[0] { walk(window, "0", 0) }
         if menus, let bar = all[1] { walk(bar, "1", 0) }
@@ -383,16 +421,20 @@ case "read":
 
 case "describe":
     guard arguments.count == 4 else { usage() }
-    guard let element = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
-    if isSecure(element) { finish(["trusted": true, "secure": true]) }
+    guard let found = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
+    if found.secure { finish(["trusted": true, "secure": true]) }
+    let element = found.element
     let role = roleWord(element)
     let enabled: Bool = attribute(element, kAXEnabledAttribute as String) ?? true
-    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled])
+    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled, "window": windowIdentity(app)])
 
 case "act":
-    guard arguments.count == 5 else { usage() }
-    guard let element = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
-    if isSecure(element) { finish(["trusted": true, "error": "secure"]) }
+    // An optional sixth argument: the window describe named. Another window in front now means the id is stale.
+    guard arguments.count == 5 || arguments.count == 6 else { usage() }
+    if arguments.count == 6 && arguments[5] != windowIdentity(app) { finish(["trusted": true, "error": "gone"]) }
+    guard let found = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
+    if found.secure { finish(["trusted": true, "error": "secure"]) }
+    let element = found.element
     NSRunningApplication(processIdentifier: pid)?.activate(options: [])
     usleep(120_000)
     var result = AXError.failure

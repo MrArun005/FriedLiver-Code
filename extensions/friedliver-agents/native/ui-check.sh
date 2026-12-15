@@ -54,6 +54,39 @@ inside = run("read", pid, area["id"], "0", "14", "400")
 assert inside["nodes"] and inside["nodes"][0]["id"] == area["id"], "reading from a control starts at it"
 print("friedliver-ui: read, describe, set, keys and a stale id all behave on a real window")
 PY
+# The helper's own guards on ids, the window an id belongs to, and what a read leaves out.
+python3 - "$ui" "$pid" <<'PY'
+import json, subprocess, sys
+ui, pid = sys.argv[1], sys.argv[2]
+def run(*args, text=None):
+    r = subprocess.run([ui, *args], input=text, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, (args, r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+first = run("read", pid, "-", "1", "14", "400")
+area = next(n for n in first["nodes"] if n["role"] == "text area")
+# Malformed ids are refused by the helper itself, not only by the host.
+for bad in ["0..0", "0.", ".0", "+0", "0.-1", "0.1234", "0" + ".0" * 24, "", "a"]:
+    assert run("describe", pid, bad).get("error") == "gone", bad
+# describe names the window the id was read in; act refuses the id once another window is "0".
+d = run("describe", pid, area["id"])
+token = d.get("window", "")
+assert len(token) == 16 and all(c in "0123456789abcdef" for c in token), d
+assert run("describe", pid, area["id"])["window"] == token, "the same window gives the same token"
+assert run("act", pid, area["id"], "focus", "0" * 16).get("error") == "gone"
+assert run("act", pid, area["id"], "focus", token).get("ok") is True
+# A menu bar lists its menus, not their items; reading from one menu shows its items.
+bar = [n for n in first["nodes"] if n["id"].startswith("1")]
+assert bar and all(len(n["id"].split(".")) <= 2 for n in bar), [n["id"] for n in bar][:20]
+menu = next(n for n in bar if n["id"].count(".") == 1 and n["name"] not in ("", "Apple"))
+inside = run("read", pid, menu["id"], "0", "14", "400")
+assert any(n["role"] == "menu item" for n in inside["nodes"]), (menu, inside["nodes"][:10])
+# Cut at the depth limit, an unnamed container is still shown, marked as having more inside.
+shallow = run("read", pid, "-", "0", "1", "400")
+parent = area["id"].rsplit(".", 1)[0]
+cut = next((n for n in shallow["nodes"] if n["id"] == parent), None)
+assert cut and cut.get("more") is True, ("the text area's container, cut at depth 1", shallow["nodes"])
+print("friedliver-ui: malformed ids, a stale window, the menu bar and a cut container all behave on a real window")
+PY
 # Screen and pointer (system_ui_point, system_ui_type): pixels of the window's screenshot, the real mouse.
 python3 - "$ui" "$pid" "$bin" <<'PY'
 import functools, json, os, struct, subprocess, sys, time
@@ -120,6 +153,10 @@ assert far.get("error") == "outside" and far.get("width") == pw, far
 assert run("pointer", pid, "click", str(pw + 5), "5", "0", "0", text=expect).get("error") == "outside"
 assert run("pointer", pid, "drag", str(cx), str(cy), str(pw * 2), str(cy), text=expect).get("error") == "outside"
 assert "error" in run("type", pid, text="")
-print("friedliver-ui: window, point, click, type, scroll, double click, move, drag, a changed target and points outside all behave on a real window")
+# Last, as it opens a menu: a right click, then Escape closes it.
+assert run("pointer", pid, "right_click", str(cx), str(cy), "0", "0", text=expect).get("ok") is True
+time.sleep(0.5)
+assert run("keys", pid, "-", "escape").get("ok") is True
+print("friedliver-ui: window, point, click, type, scroll, double click, move, drag, right click, a changed target and points outside all behave on a real window")
 PY
 kill "$pid" 2>/dev/null || true
