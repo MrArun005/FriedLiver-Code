@@ -51,16 +51,33 @@ jobs:
       # Mac & Windows control on each OS: its tests (programs mocked), the macOS scripts compiled with
       # osacompile, and on Windows the real PowerShell templates with harmless inputs (parse every
       # template, list processes, a clipboard round trip, and the system_ui_* templates on a small form
-      # the test opens).
+      # the test opens). On macOS and Windows, whole tasks in real apps (appControlTasks.test.ts: TextEdit,
+      # Calculator, Notepad, Character Map), timed: the app-control benchmark, kept as an artifact.
+      # The Mac runner grants Accessibility, so there "not granted" fails instead of skipping.
       - name: System control tests
         working-directory: extensions/friedliver-agents
         env:
-          FRIEDLIVER_SYSTEM_SMOKE: ${{ runner.os == 'Windows' && '1' || '' }}
+          FRIEDLIVER_SYSTEM_SMOKE: ${{ runner.os != 'Linux' && '1' || '' }}
+          FRIEDLIVER_REQUIRE_AX: ${{ runner.os == 'macOS' && '1' || '' }}
+          FRIEDLIVER_TASKS_OUT: ${{ runner.temp }}/app-control-tasks-${{ runner.os }}.json
         run: |
           npm ci
-          npx vitest run test/system.test.ts test/systemRequests.test.ts test/systemUi.test.ts
-          # The pointer tools on a form of their own, alone: they move the real mouse and take the foreground.
-          npx vitest run test/systemPointer.test.ts
+          npx vitest run test/system.test.ts test/systemRequests.test.ts test/systemUi.test.ts test/appControlTasks.test.ts
+      - name: App-control benchmark
+        if: always() && runner.os != 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-control-tasks-${{ runner.os }}
+          path: ${{ runner.temp }}/app-control-tasks-${{ runner.os }}.json
+          if-no-files-found: warn
+      # The pointer tools (system_ui_point, system_ui_type) on a WinForms form of their own, alone, whatever the
+      # step above did: they move the real mouse and take the foreground. The Mac's are in ui-check.sh.
+      - name: Pointer tools on a real window
+        if: always() && runner.os == 'Windows'
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_SYSTEM_SMOKE: '1'
+        run: npx vitest run test/systemPointer.test.ts
       # The composer mic's Swift helper compiles (build.yml builds and bundles it).
       - name: Compile the dictation helper
         if: runner.os == 'macOS'
