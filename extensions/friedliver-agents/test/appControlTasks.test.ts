@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { SystemCall } from '../src/bridge/protocol';
+import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { SystemControl, winPowerShell } from '../src/host/system';
 import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
 import { controlRisk, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
@@ -404,6 +404,19 @@ ConvertTo-Json -Compress @{ front = (Get-Process -Id $p).ProcessName; pointer = 
       expect(textOf(f)).toBe('original text');
     }, ['TextEdit']);
 
+    task('add two numbers in one plan', 'Calculator', async (a) => {
+      await a.do({ tool: 'system_open', app: 'Calculator' });
+      const words: Record<string, RegExp> = { '1': /^(1|one)$/i, '2': /^(2|two)$/i, '3': /^(3|three)$/i, '0': /^(0|zero)$/i, '+': /^(\+|add|plus)$/i, '=': /^(=|equals?)$/i, C: /^(all clear|clear|ac|c)$/i };
+      await a.find('Calculator', (n) => n.role === 'button' && words['1'].test(n.name), { what: 'a "1" button' });
+      const outline = await a.read('Calculator');
+      const id = (k: string) => outline.nodes.find((n) => n.role === 'button' && words[k].test(n.name))!.id;
+      // The same presses as "add two numbers", as one call on one approval.
+      const steps = ['C', '1', '2', '+', '3', '0', '='].filter((k) => k !== 'C' || outline.nodes.some((n) => n.role === 'button' && words.C.test(n.name))).map((k) => ({ do: 'press', id: id(k) }));
+      const text = await a.do(parseCall('system_ui_plan', { app: 'Calculator', steps }) as SystemCall, 'none');
+      expect(text).toMatch(/^Done: all \d+ steps in Calculator\./);
+      expect(text).toMatch(/(^|\D)42(\D|$)/m);
+    }, ['Calculator']);
+
     task('add two numbers', 'Calculator', async (a) => {
       await a.do({ tool: 'system_open', app: 'Calculator' });
       const words: Record<string, RegExp> = { '1': /^(1|one)$/i, '2': /^(2|two)$/i, '3': /^(3|three)$/i, '0': /^(0|zero)$/i, '+': /^(\+|add|plus)$/i, '=': /^(=|equals?)$/i, C: /^(all clear|clear|ac|c)$/i };
@@ -643,6 +656,23 @@ ConvertTo-Json -Compress @{ front = (Get-Process -Id $p).ProcessName; pointer = 
       expect(textOf(keep)).toBe('keep me');
       expect(textOf(draft)).toBe('a draft');
     }, [NOTEPAD]);
+
+    task('add two numbers in one plan', 'Calculator', async (a) => {
+      await a.do({ tool: 'system_open', app: 'Calculator' });
+      let host = '';
+      for (let i = 0; i < 20 && !host; i++) {
+        host = (JSON.parse(await a.do({ tool: 'system_apps' })) as { windows: { app: string; title: string }[] }).windows.find((w) => /^Calculator$/.test(w.title))?.app ?? '';
+        if (!host) await sleep(1000);
+      }
+      const words: Record<string, RegExp> = { '1': /^(1|one)$/i, '2': /^(2|two)$/i, '3': /^(3|three)$/i, '0': /^(0|zero)$/i, '+': /^(\+|add|plus)$/i, '=': /^(=|equals?)$/i, C: /^(clear|c)$/i };
+      await a.find(host, (n) => n.role === 'button' && words['1'].test(n.name), { what: 'a "1" button' });
+      const outline = await a.read(host);
+      const id = (k: string) => outline.nodes.find((n) => n.role === 'button' && words[k].test(n.name))!.id;
+      const steps = ['C', '1', '2', '+', '3', '0', '='].map((k) => ({ do: 'press', id: id(k) }));
+      const text = await a.do(parseCall('system_ui_plan', { app: host, steps }) as SystemCall, 'none');
+      expect(text).toMatch(/^Done: all 7 steps in win32calc\./);
+      expect(text).toMatch(/(^|\D)42(\D|$)/m);
+    }, ['win32calc']);
 
     task('add two numbers', 'Calculator', async (a) => {
       await a.do({ tool: 'system_open', app: 'Calculator' });
