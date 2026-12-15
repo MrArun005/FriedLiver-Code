@@ -262,6 +262,36 @@ public static class FlUi {
     return list;
   }
 
+  /// What a read asks of each control, fetched with the control as the walk reaches it (UI Automation's cache)
+  /// instead of one call to the app a property: the same properties, read at the same moment of the walk.
+  static CacheRequest readCache;
+  static CacheRequest ReadCache() {
+    if (readCache != null) return readCache;
+    var r = new CacheRequest();
+    r.TreeFilter = Automation.ControlViewCondition;
+    foreach (var p in new AutomationProperty[] {
+      AutomationElement.ControlTypeProperty, AutomationElement.NameProperty, AutomationElement.LabeledByProperty, AutomationElement.HelpTextProperty,
+      AutomationElement.IsEnabledProperty, AutomationElement.HasKeyboardFocusProperty, AutomationElement.IsPasswordProperty,
+      AutomationElement.NativeWindowHandleProperty, AutomationElement.ClassNameProperty,
+      AutomationElement.IsTogglePatternAvailableProperty, TogglePattern.ToggleStateProperty,
+      AutomationElement.IsSelectionItemPatternAvailableProperty, SelectionItemPattern.IsSelectedProperty,
+      AutomationElement.IsValuePatternAvailableProperty, ValuePattern.ValueProperty, ValuePattern.IsReadOnlyProperty,
+      AutomationElement.IsRangeValuePatternAvailableProperty, RangeValuePattern.ValueProperty,
+      AutomationElement.IsWindowPatternAvailableProperty, WindowPattern.IsModalProperty }) r.Add(p);
+    readCache = r;
+    return r;
+  }
+
+  /// The children as Kids finds them, each with ReadCache's properties.
+  static List<AutomationElement> Kids(AutomationElement e, int max, CacheRequest r) {
+    var list = new List<AutomationElement>();
+    var k = Walker.GetFirstChild(e, r);
+    while (k != null && list.Count < max) { list.Add(k); k = Walker.GetNextSibling(k, r); }
+    return list;
+  }
+
+  static object Cached(AutomationElement e, AutomationProperty p) { return e.GetCachedPropertyValue(p); }
+
   /// The control an id names, or null when the window has changed under it.
   static AutomationElement Resolve(int pid, string id) {
     var parts = id.Split('.');
@@ -304,26 +334,34 @@ public static class FlUi {
     } catch (Exception) { return null; }
   }
 
-  static string RoleOf(AutomationElement e) {
-    var type = e.Current.ControlType;
+  static string RoleOf(AutomationElement e) { return RoleOf(e, false); }
+  /// cached: from what the read fetched with the control (ReadCache), else asked of the app now.
+  static string RoleOf(AutomationElement e, bool cached) {
+    var type = cached ? e.Cached.ControlType : e.Current.ControlType;
     string word;
     if (!Roles.TryGetValue(type, out word)) word = type.ProgrammaticName.Replace("ControlType.", "").ToLowerInvariant();
-    if (word == "window" && IsDialog(e)) word = "dialog";
+    if (word == "window" && IsDialog(e, cached)) word = "dialog";
     if (word == "text field") {
       // A multi-line Win32 edit (ES_MULTILINE) is a text area, as on the Mac.
-      IntPtr h = Handle(e);
+      IntPtr h = IntPtr.Zero;
+      if (cached) { try { h = new IntPtr(e.Cached.NativeWindowHandle); } catch (Exception) { } } else h = Handle(e);
       if (h != IntPtr.Zero && (GetWindowLong(h, -16) & 0x4) != 0) word = "text area";
     }
     if (word == "combo box") {
-      object p;
-      if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) word = "popup";
+      if (cached) {
+        if (!(bool)Cached(e, AutomationElement.IsValuePatternAvailableProperty) || (bool)Cached(e, ValuePattern.IsReadOnlyProperty)) word = "popup";
+      } else {
+        object p;
+        if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) word = "popup";
+      }
     }
     return word;
   }
 
   /// What a person would call it: its name, else the label that names it, else its help text.
-  static string NameOf(AutomationElement e) {
-    var c = e.Current;
+  static string NameOf(AutomationElement e) { return NameOf(e, false); }
+  static string NameOf(AutomationElement e, bool cached) {
+    var c = cached ? e.Cached : e.Current;
     var name = Short(c.Name, 160);
     if (name == null && c.LabeledBy != null) { try { name = Short(c.LabeledBy.Current.Name, 160); } catch (Exception) { } }
     if (name == null) name = Short(c.HelpText, 160);
@@ -340,6 +378,21 @@ public static class FlUi {
     if (role == "radio button" && e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) return ((SelectionItemPattern)p).Current.IsSelected ? "on" : "off";
     if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p)) return Short(((ValuePattern)p).Current.Value, 300);
     if (e.TryGetCurrentPattern(RangeValuePattern.Pattern, out p)) return ((RangeValuePattern)p).Current.Value.ToString(CultureInfo.InvariantCulture);
+    if (role == "text area" && e.TryGetCurrentPattern(TextPattern.Pattern, out p)) return Short(((TextPattern)p).DocumentRange.GetText(400), 300);
+    return null;
+  }
+
+  /// ValueOf, from what the read fetched with the control (ReadCache); a text area's text is still asked of it now.
+  static string CachedValueOf(AutomationElement e, string role) {
+    if (NoValue.Contains(role)) return null;
+    if ((bool)Cached(e, AutomationElement.IsTogglePatternAvailableProperty)) {
+      var s = (ToggleState)Cached(e, TogglePattern.ToggleStateProperty);
+      return s == ToggleState.On ? "on" : s == ToggleState.Off ? "off" : "mixed";
+    }
+    if (role == "radio button" && (bool)Cached(e, AutomationElement.IsSelectionItemPatternAvailableProperty)) return (bool)Cached(e, SelectionItemPattern.IsSelectedProperty) ? "on" : "off";
+    if ((bool)Cached(e, AutomationElement.IsValuePatternAvailableProperty)) return Short(Cached(e, ValuePattern.ValueProperty) as string, 300);
+    if ((bool)Cached(e, AutomationElement.IsRangeValuePatternAvailableProperty)) return ((double)Cached(e, RangeValuePattern.ValueProperty)).ToString(CultureInfo.InvariantCulture);
+    object p;
     if (role == "text area" && e.TryGetCurrentPattern(TextPattern.Pattern, out p)) return Short(((TextPattern)p).DocumentRange.GetText(400), 300);
     return null;
   }
@@ -452,6 +505,8 @@ public static class FlUi {
     AutomationElement start = window;
     string startId = "0";
     if (from != "-") { start = Resolve(pid, from); startId = from; if (start == null) return Answer("error", "gone"); }
+    // Gone, or not answering, as the read starts: nothing read (as the walk itself would find).
+    try { start = start.GetUpdatedCache(ReadCache()); } catch (Exception) { return Answer("title", title, "nodes", nodes, "truncated", false); }
     Walk(start, startId, 0, menus, depthLimit, nodeLimit, nodes, ref truncated);
     return Answer("title", title, "nodes", nodes, "truncated", truncated);
   }
@@ -460,20 +515,23 @@ public static class FlUi {
     if (nodes.Count >= nodeLimit) { truncated = true; return; }
     string role; string name; List<AutomationElement> kids;
     try {
-      if (Secure(e)) return;
-      var type = e.Current.ControlType;
+      // Each control comes with ReadCache's properties (the walk's start, and every child Kids finds).
+      bool secure = false;
+      try { secure = e.Cached.IsPassword; } catch (Exception) { }
+      if (secure) return;
+      var type = e.Cached.ControlType;
       // Below where the reading starts: the title bar, scroll bars and the menu bar (unless asked for) are noise.
       if (depth > 0 && (type == ControlType.TitleBar || type == ControlType.ScrollBar || (!menus && type == ControlType.MenuBar))) return;
-      role = RoleOf(e);
-      name = NameOf(e);
-      kids = Kids(e, PerParent + 1);
+      role = RoleOf(e, true);
+      name = NameOf(e, true);
+      kids = Kids(e, PerParent + 1, ReadCache());
       bool cut = depth >= depthLimit && kids.Count > 0;
       if (name.Length > 0 || ShownUnnamed.Contains(role)) {
         var node = new Dictionary<string, object> { { "id", id }, { "role", role }, { "name", name } };
-        var value = ValueOf(e, role);
+        var value = CachedValueOf(e, role);
         if (value != null && value != name) node["value"] = value;
-        if (!e.Current.IsEnabled) node["disabled"] = true;
-        if (e.Current.HasKeyboardFocus) node["focused"] = true;
+        if (!e.Cached.IsEnabled) node["disabled"] = true;
+        if (e.Cached.HasKeyboardFocus) node["focused"] = true;
         if (cut || kids.Count > PerParent) node["more"] = true;
         nodes.Add(node);
       }
@@ -499,10 +557,13 @@ public static class FlUi {
   }
 
   /// A dialog: a modal window, or a Win32 dialog box (class #32770, as message boxes and "Confirm Save As" are).
-  static bool IsDialog(AutomationElement e) {
+  static bool IsDialog(AutomationElement e) { return IsDialog(e, false); }
+  static bool IsDialog(AutomationElement e, bool cached) {
     try {
-      if (e.Current.ControlType != ControlType.Window) return false;
-      if (e.Current.ClassName == "#32770") return true;
+      var c = cached ? e.Cached : e.Current;
+      if (c.ControlType != ControlType.Window) return false;
+      if (c.ClassName == "#32770") return true;
+      if (cached) return (bool)Cached(e, AutomationElement.IsWindowPatternAvailableProperty) && (bool)Cached(e, WindowPattern.IsModalProperty);
       object p;
       return e.TryGetCurrentPattern(WindowPattern.Pattern, out p) && ((WindowPattern)p).Current.IsModal;
     } catch (Exception) { return false; }
