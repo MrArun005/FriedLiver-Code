@@ -31,6 +31,7 @@ Windows control".
 | `system_ui_keys` | One key combination to that app (`cmd+s`, `return`, `escape`): modifiers and one key from a fixed list | A key event posted to that app's process | `SendInput` key events (marked as FriedLiver's), after the app's window is brought to the front; nothing is sent if it does not come to the front. `cmd` is Ctrl |
 | `system_ui_point` | The pointer at a pixel of the app's front window as its screenshot shows it: click, double click, right click, move, drag, scroll | Real mouse events (CGEvent), after the app is brought to the front | `SendInput` mouse events, after the app's window is brought to the front (nothing is sent if it does not come) |
 | `system_ui_type` | Text typed as keys into what has the keyboard focus in that app (up to 2,000 characters) | Key events with the text, posted to that app's process | `SendInput` Unicode key events, only while that app's window is in front |
+| `system_screen` | A PNG of each display (the whole desktop), with each display's place and scale; off until turned on, asked every time | `bin/friedliver-screen shot` (CGWindowListCreateImageFromArray without FriedLiver's windows; `screencapture -D` if that is refused) | `CopyFromScreen` per monitor, per-monitor DPI aware |
 | `system_ui_plan` | Up to 20 steps in one app (`press`, `select`, `focus`, `set_value`, `keys`, `type`), approved once, each with an optional check of the window afterwards; stops at the first failed check and before any step that spends, cannot be taken back or holds secrets | The same helper, step by step | The same scripts, step by step |
 
 No brightness: neither OS has a built-in way without extra programs.
@@ -99,6 +100,42 @@ agent takes a screenshot of the window (`system_screenshot_window`), decides whe
   per-monitor DPI aware, so the pixels are the monitor's real pixels at any scaling. The thing under a point is
   named through UI Automation; a scroll is in wheel notches (Windows scrolls about three lines a notch).
   Typing stops if another app takes the front while it types.
+
+### Outside one app's window: the whole screen, the shell and OCR
+
+What a person does outside one app (the Dock or taskbar, menu bar extras or the tray, notifications, Spotlight or
+Start, dragging a file from one app into another) and in apps that draw themselves. Catalogue and status:
+[ACTION-COVERAGE.md](ACTION-COVERAGE.md). Code: `src/host/screen.ts`, `src/shared/screenRisk.ts`,
+`native/friedliver-screen.swift`.
+
+- **`system_screen`**: one PNG a display, its origin and scale. Points on it are pixels of that display's PNG.
+- **`system_ui_point` with `screen: true`**, `display`, `x`, `y` (and `to_display`, `to_x`, `to_y` for a drag):
+  whatever is there. `app` names the app the agent expects under the point; another there is refused before
+  asking. The card names the app and the control (the OS's hit test); the helper checks both again just before
+  acting. Refused: password fields, FriedLiver's own windows, the OS's security and permission prompts
+  (`SecurityAgent`, `coreautha`, `UserNotificationCenter`, `universalAccessAuthWarn`, `loginwindow`; `consent`,
+  `CredentialUIBroker`, `LogonUI`, `LockApp`). No app is brought forward first: the click goes where the person's
+  would. A drag between apps is slower than one inside a window (a file drag starts only after a hold).
+- **Risk**: the app's own (secrets, browser), the words of what is pressed, security settings (caution), and for a
+  drag into another app what the drop does there: caution when the target says it attaches, uploads or sends, or is
+  a browser or mail app that names nothing at that point (the second check cannot see what a file is).
+- **The shell as apps**: `system_ui_read`/`act` take `Dock`, `NotificationCenter`, `ControlCenter`,
+  `SystemUIServer`, `Spotlight` on the Mac (the menu bar extras read as `menu extra`, the Dock's items as
+  `dock item`), and `explorer` (the taskbar, the tray), `ShellExperienceHost`, `StartMenuExperienceHost`,
+  `SearchHost` on Windows. They are not in `system_apps`.
+- **`system_ui_read` with `ocr: true`**: the app's front window, read from a picture (Vision's
+  `VNRecognizeTextRequest` on the Mac, `Windows.Media.Ocr` on Windows), each line with the point at its centre in
+  the window's screenshot pixels, for `system_ui_point`. Password fields the app reports are blacked out first; the
+  picture is deleted at once. Words OCR read at a point give a pointer step its risk and its card ("the screen says
+  “Pay £20” there"), and are read again from a new picture just before acting. Limit: a password box an app draws
+  itself is not known to be one. Windows needs an OCR language installed (most have one).
+- **Security settings** (firewall, FileVault/BitLocker, accounts, privacy and permissions, sharing, remote access,
+  sign-in, security software) are caution in every mode, in System Settings, Settings and Control Center / Quick
+  Settings. Appearance, sound and brightness stay as they were: in System Settings asked every time (an app that
+  changes settings), in Control Center an ordinary toggle.
+- **Displays**: each display has its own scale (2 on Retina); the helper converts. Windows counts physical pixels
+  everywhere (per-monitor DPI aware), so its scale is 1. CI has one display, unscaled: more than one, and scaled
+  ones, are not checked there.
 
 ### Careful and Do it (`friedliver.system.appControl`)
 

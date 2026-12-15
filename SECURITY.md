@@ -300,6 +300,19 @@ read the clipboard or screenshot a window. What stands in the way:
   What remains: the rules compare words, so a recipient or amount you did mention in another sense passes, and
   a send to someone you named but on a page you did not mean is still a send you asked for; an optional model
   check ("rules+model") can add stops but is not wired in this build.
+- **The whole screen, OCR and the shell** (`system_screen`, `system_ui_point` with `screen: true`, `system_ui_read`
+  with `ocr: true`; docs/ACTION-COVERAGE.md). Off until turned on. A whole-screen picture is asked for every time
+  (never remembered), kept like window screenshots (a private temp folder, deleted after the next screen step or
+  10 minutes) and, on the Mac, leaves FriedLiver's own windows out; on Windows it cannot (a window is left out
+  only when it asks the OS itself, which FriedLiver's overlay must do). A point anywhere on the screen names the
+  app and control under it (Accessibility / UI Automation hit test), must be in the app the agent named, is
+  checked again just before acting, and is refused over a password field, over FriedLiver's own windows and over
+  the processes that draw the OS's own security and permission prompts. Dragging into another app is caution when
+  the target attaches, uploads or sends, or is a browser or mail app that names nothing there. OCR reads a picture
+  of one window with password fields blacked out first, deletes the picture at once, and gives a drawn button the
+  risk of its words (a canvas "Pay" is money), read again before acting; **an app that draws its own password box
+  (a canvas, a game, a remote desktop) cannot be told apart, so its text can be read**. Settings that change who
+  can get in (firewall, disk encryption, accounts, privacy, sharing, remote access) are caution in every mode.
 - **Retention.** Window screenshots for the model: deleted once used or after 10 minutes at most (above).
   Voice: the dictation helper streams audio to the on-device recognizer and writes none; meeting notes keep
   their transcript text, never the audio. The action log keeps actions and targets, not what was typed.
