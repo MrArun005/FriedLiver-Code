@@ -727,6 +727,8 @@ const PS_UI_POINTER_CS = String.raw`
   [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
 
   [StructLayout(LayoutKind.Sequential)] public struct PtRect { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct PtGui { public int Size, Flags; public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret; public PtRect CaretRect; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref PtGui info);
 
   static readonly List<string> Pointable = new List<string> { "button", "link", "checkbox", "radio button", "popup", "menu button", "menu item", "menu", "tab", "row", "cell", "switch", "combo box", "text field", "text area", "slider", "stepper" };
 
@@ -953,7 +955,20 @@ const PS_UI_POINTER_CS = String.raw`
 
   /// The element with the keyboard focus, when it is this app's (Windows has one focus, the foreground app's).
   static AutomationElement FocusIn(int pid) {
-    try { var e = AutomationElement.FocusedElement; if (e != null && e.Current.ProcessId == pid) return e; } catch (Exception) { }
+    try {
+      var e = AutomationElement.FocusedElement;
+      if (e == null || e.Current.ProcessId != pid) return null;
+      // A tooltip never has the keyboard: UI Automation names one when the pointer rests on a control (Character Map's
+      // grid). The keyboard's window is then the foreground thread's own focus.
+      if (e.Current.ControlType == ControlType.ToolTip) {
+        uint owner;
+        var gui = new PtGui(); gui.Size = Marshal.SizeOf(typeof(PtGui));
+        if (!GetGUIThreadInfo(GetWindowThreadProcessId(GetForegroundWindow(), out owner), ref gui) || gui.Focus == IntPtr.Zero) return null;
+        var f = AutomationElement.FromHandle(gui.Focus);
+        return f != null && f.Current.ProcessId == pid ? f : null;
+      }
+      return e;
+    } catch (Exception) { }
     return null;
   }
 
