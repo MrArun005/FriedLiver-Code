@@ -5,6 +5,7 @@
 // `;`, backtick or newline in them can become code. No vscode here, so all of it is tested with a
 // mocked runner (bridgeRequests.ts asks the user before anything here acts).
 import { spawn } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import { chmod, lstat, mkdtemp, readdir, realpath, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -1391,7 +1392,12 @@ export class SystemControl {
     const s = this.shots.get(file);
     if (s) clearTimeout(s.timer);
     this.shots.delete(file);
-    void rm(file, { force: true }).catch(() => {});
+    // At once, before the step's answer goes back: the agent never sees a screenshot that is stale.
+    try {
+      rmSync(file, { force: true });
+    } catch {
+      // Gone already, or its folder is.
+    }
   }
 
   /** A pointer or typing step in that app used what the screenshots showed: they are stale now, and deleted. */
