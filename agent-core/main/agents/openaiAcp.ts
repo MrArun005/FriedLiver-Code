@@ -16,6 +16,8 @@
 //   FRIEDLIVER_OPENAI_RPM        at most this many requests a minute (a provider's free limits), default no limit
 //   FRIEDLIVER_OPENAI_CONTEXT_CHARS  the conversation sent with each request, in characters (about 4 a token), default
 //                                40000: keep it under the model's context (Ollama's OLLAMA_CONTEXT_LENGTH)
+//   FRIEDLIVER_OPENAI_CHECKS     when the model stops after using tools, ask it this many times whether everything asked is
+//                                done (small models often say what they will do next and stop), default 1; 0 turns it off
 //   FRIEDLIVER_OPENAI_LOG        a file each request is appended to as one JSON line (step, tool calls, tokens, ms)
 //   FRIEDLIVER_OPENAI_SYSTEM     added to the system prompt
 import { appendFileSync } from 'node:fs';
@@ -33,6 +35,7 @@ export interface OpenAiAgentOptions {
   maxTokens: number;
   rpm: number;
   contextChars: number;
+  checks: number;
   log?: string;
   system?: string;
 }
@@ -48,6 +51,7 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv): OpenAiAgentOptions {
     maxTokens: num(env.FRIEDLIVER_OPENAI_MAX_TOKENS, 1024),
     rpm: num(env.FRIEDLIVER_OPENAI_RPM, 0),
     contextChars: num(env.FRIEDLIVER_OPENAI_CONTEXT_CHARS, 40_000),
+    checks: env.FRIEDLIVER_OPENAI_CHECKS === '0' ? 0 : num(env.FRIEDLIVER_OPENAI_CHECKS, 1),
     ...(env.FRIEDLIVER_OPENAI_LOG ? { log: env.FRIEDLIVER_OPENAI_LOG } : {}),
     ...(env.FRIEDLIVER_OPENAI_SYSTEM ? { system: env.FRIEDLIVER_OPENAI_SYSTEM } : {}),
   };
@@ -154,6 +158,9 @@ function fitted(messages: Message[], budget: number): Message[] {
   while (from < rest.length && rest[from].role !== 'user') from++;
   return [system, ...rest.slice(from)];
 }
+
+/** Asked when the model stops after using tools: is everything done, or was that a plan it did not carry out? */
+const CHECK = '[FriedLiver] Before you finish: is everything the user asked in this conversation done? If something is left, call the tool for the next step now. If all of it is done, or cannot be done, reply with one short summary and no tool call.';
 
 /** General habits for working in the user's apps with the system_* tools (nothing about any one app or site). */
 const COMPUTER = [
@@ -294,6 +301,8 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
       const turnStarted = Date.now();
       let tokensIn = 0;
       let tokensOut = 0;
+      let used = 0;
+      let checks = opts.checks;
 
       const callTool = async (name: string, args: Record<string, unknown>): Promise<{ text: string; ok: boolean }> => {
         if (!s.tools.some((t) => t.function.name === name)) return { text: `There is no tool named ${name}.`, ok: false };
@@ -323,11 +332,18 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
           s.messages.push({ role: 'assistant', content: inText ? '' : content, ...(calls.length ? { tool_calls: calls } : {}) });
           const entry: Record<string, unknown> = { kind: 'request', sessionId: params.sessionId, step, ms: Date.now() - started, promptTokens: usage?.prompt_tokens, completionTokens: usage?.completion_tokens, requests, said: inText ? '' : content.slice(0, 500), calls: calls.map((c) => ({ name: c.function.name, args: c.function.arguments.slice(0, 400) })) };
           if (content && !inText) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: calls.length ? `${content}\n\n` : content } });
+          if (!calls.length && used > 0 && checks > 0) {
+            checks--;
+            s.messages.push({ role: 'user', content: CHECK });
+            log({ ...entry, end: 'checked', check: CHECK });
+            continue;
+          }
           if (!calls.length) {
             log({ ...entry, end: 'answered', turnSeconds: (Date.now() - turnStarted) / 1000, tokensIn, tokensOut });
             if (!content) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
             return { stopReason: 'end_turn' };
           }
+          used += calls.length;
           const results: Record<string, unknown>[] = [];
           for (const c of calls) {
             let args: Record<string, unknown> = {};
