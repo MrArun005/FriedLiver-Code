@@ -1,7 +1,7 @@
 // The two modes of app control (shared/appControlMode.ts): what a control's name risks, and what each mode
 // stops for. The owner's rule: for money or caution ask, otherwise do it.
 import { describe, expect, it } from 'vitest';
-import { asksEveryTime, asksPerApp, controlRisk, DOIT_INSTRUCTIONS, isUiMode, keysRisk, worse } from '../src/shared/appControlMode';
+import { asksEveryTime, asksPerApp, controlRisk, DOIT_INSTRUCTIONS, isUiMode, keysRisk, questionRisk, worse } from '../src/shared/appControlMode';
 
 describe('what a control risks, from its name', () => {
   it('money: anything that spends, and any button with a price on it', () => {
@@ -10,7 +10,7 @@ describe('what a control risks, from its name', () => {
   });
 
   it('caution: anything that destroys, signs out, installs or grants', () => {
-    for (const n of ['Delete', 'Delete Note', 'Remove', 'Empty Trash', 'Erase', "Don't Save", 'Discard Changes', 'Replace', 'Overwrite', 'Reset', 'Uninstall', 'Install', 'Sign Out', 'Log out', 'Allow', 'Authorize', 'Accept', 'Agree', 'Confirm', 'Merge pull request', 'Deploy', 'Cancel subscription', 'Restart'])
+    for (const n of ['Delete', 'Delete Note', 'Remove', 'Empty Trash', 'Erase', "Don't Save", 'Discard Changes', 'Replace', 'Overwrite', 'Reset', 'Uninstall', 'Install', 'Sign Out', 'Log out', 'Allow', 'Authorize', 'Accept', 'Agree', 'Confirm', 'Merge pull request', 'Deploy', 'Cancel subscription', 'Restart', 'Close', 'Close Window', 'Close All', 'Revert To', 'Revert', 'Quit TextEdit', 'Exit', 'Move to Trash'])
       expect(controlRisk(n), n).toBe('caution');
   });
 
@@ -19,7 +19,7 @@ describe('what a control risks, from its name', () => {
   });
 
   it('none: the everyday controls, and words that only contain a risky one', () => {
-    for (const n of ['New Note', 'Search', 'Bold', 'Save', 'Save As…', 'Export', 'Open', 'Next', 'Continue', 'Back', 'Sender', 'Payload', 'Resend', 'Ordering', 'Bookmarks', 'Postcode', 'Deleted Items folder'.replace('Deleted', 'Archived'), 'Play', 'Cut', 'Copy', 'Paste', 'Undo', 'Blade', 'Add Transition', 'Cancel', 'Close', 'Type a message', 'Message', 'Email', 'Add a comment', ''])
+    for (const n of ['New Note', 'Search', 'Bold', 'Save', 'Save As…', 'Export', 'Open', 'Next', 'Continue', 'Back', 'Sender', 'Payload', 'Resend', 'Ordering', 'Bookmarks', 'Postcode', 'Deleted Items folder'.replace('Deleted', 'Archived'), 'Play', 'Cut', 'Copy', 'Paste', 'Undo', 'Blade', 'Add Transition', 'Cancel', 'Type a message', 'Message', 'Email', 'Add a comment', ''])
       expect(controlRisk(n), n).toBe('none');
   });
 
@@ -39,6 +39,14 @@ describe('what a control risks, from its name', () => {
     expect(keysRisk('space')).toBe('send');
     expect(keysRisk('s')).toBe('none');
     expect(keysRisk('tab')).toBe('none');
+  });
+});
+
+describe('what a dialog asks', () => {
+  it('replacing, overwriting, deleting, erasing, discarding or losing changes is caution for every button in it', () => {
+    for (const q of ['first.txt already exists. Do you want to replace it?', '“a.txt” already exists. Do you want to replace it? Replacing it will overwrite its current contents.', 'Do you want to save the changes you made? Your changes will be lost if you don’t save them.', 'Are you sure you want to permanently delete this file?', 'Discard changes?', 'Do you want to move it to the Trash?', 'This will erase all content.'])
+      expect(questionRisk(q), q).toBe('caution');
+    for (const q of ['', 'Do you want to continue?', 'Saved.', 'Would you like to open this file?', 'The operation completed successfully.']) expect(questionRisk(q), q).toBe('none');
   });
 });
 

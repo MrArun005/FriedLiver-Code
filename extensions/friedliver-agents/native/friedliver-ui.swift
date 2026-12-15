@@ -80,6 +80,8 @@ func roleWord(_ element: AXUIElement) -> String {
     let subrole: String = attribute(element, kAXSubroleAttribute as String) ?? ""
     if subrole == "AXSearchField" { return "search field" }
     if subrole == "AXSwitch" || subrole == "AXToggle" { return "switch" }
+    // An alert or a dialog window: what it asks decides what pressing its buttons risks (dialogQuestion).
+    if role == "AXWindow" && (subrole == "AXDialog" || subrole == "AXSystemDialog") { return "dialog" }
     if let word = roleWords[role] { return word }
     return role.hasPrefix("AX") ? String(role.dropFirst(2)).lowercased() : (role.isEmpty ? "control" : role.lowercased())
 }
@@ -116,7 +118,35 @@ func valueOf(_ element: AXUIElement, role: String) -> String? {
 }
 
 /// Roles worth a line of their own even without a name; a group or a scroll area is only shown when named.
-let shownUnnamed: Set<String> = ["button", "text field", "text area", "search field", "checkbox", "switch", "radio button", "popup", "menu button", "slider", "combo box", "tab", "tabs", "stepper", "web page", "row", "table", "list", "outline", "toolbar", "sheet", "window", "menu bar"]
+let shownUnnamed: Set<String> = ["button", "text field", "text area", "search field", "checkbox", "switch", "radio button", "popup", "menu button", "slider", "combo box", "tab", "tabs", "stepper", "web page", "row", "table", "list", "outline", "toolbar", "sheet", "dialog", "window", "menu bar"]
+
+/// What the sheet, alert or dialog holding this control says ("“a.txt” already exists. Do you want to replace
+/// it?"), from its static text; "" when the control is in an ordinary window. The host weighs it with the button.
+func dialogQuestion(_ element: AXUIElement) -> String {
+    var up: AXUIElement? = element
+    var holder: AXUIElement?
+    for _ in 0..<40 {
+        guard let current = up else { break }
+        let role: String = attribute(current, kAXRoleAttribute as String) ?? ""
+        let word = roleWord(current)
+        if word == "sheet" || word == "dialog" { holder = current; break }
+        if role == "AXWindow" || role == "AXApplication" { break }
+        up = attribute(current, kAXParentAttribute as String)
+    }
+    guard let dialog = holder else { return "" }
+    var said: [String] = []
+    var queue = [dialog]
+    var seen = 0
+    while !queue.isEmpty && seen < 200 && said.count < 20 {
+        let next = queue.removeFirst()
+        seen += 1
+        let role: String = attribute(next, kAXRoleAttribute as String) ?? ""
+        if role == "AXStaticText", let words = text(attribute(next, kAXValueAttribute as String) as String?, max: 300) { said.append(words) }
+        if !isSecure(next) { queue.append(contentsOf: children(next)) }
+    }
+    let all = said.joined(separator: " ")
+    return all.count > 400 ? String(all.prefix(399)) + "…" : all
+}
 
 func roots(_ app: AXUIElement) -> [AXUIElement?] {
     var window: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
@@ -420,13 +450,16 @@ case "read":
     finish(["trusted": true, "title": title, "nodes": nodes, "truncated": truncated])
 
 case "describe":
+    // The id "-" is what has the keyboard focus (for keys: what Return or Space would press).
     guard arguments.count == 4 else { usage() }
-    guard let found = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
+    let focusedElement: AXUIElement? = arguments[3] == "-" ? attribute(app, kAXFocusedUIElementAttribute as String) : nil
+    if arguments[3] == "-" && focusedElement == nil { finish(["trusted": true, "role": "", "name": "", "secure": false, "disabled": false, "dialog": ""]) }
+    guard let found = focusedElement.map({ (element: $0, secure: isSecure($0)) }) ?? resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
     if found.secure { finish(["trusted": true, "secure": true]) }
     let element = found.element
     let role = roleWord(element)
     let enabled: Bool = attribute(element, kAXEnabledAttribute as String) ?? true
-    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled, "window": windowIdentity(app)])
+    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled, "window": windowIdentity(app), "dialog": dialogQuestion(element)])
 
 case "act":
     // An optional sixth argument: the window describe named. Another window in front now means the id is stale.

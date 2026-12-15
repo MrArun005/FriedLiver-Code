@@ -11,7 +11,7 @@ import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
-import { asksEveryTime, controlRisk, isUiMode, keysRisk, worse, type UiMode, type UiRisk } from '../shared/appControlMode';
+import { asksEveryTime, controlRisk, isUiMode, keysRisk, questionRisk, worse, type UiMode, type UiRisk } from '../shared/appControlMode';
 import { checkBrowserUrl, screenshotFile } from './browserRules';
 import { isSensitive } from './permissions';
 import { userSetting, type InspectedSetting } from './settings';
@@ -180,7 +180,7 @@ public static class FlUi {
     { ControlType.Calendar, "calendar" }, { ControlType.Thumb, "thumb" }
   };
   // Roles worth a line of their own even without a name; a group is only shown when named.
-  static readonly List<string> ShownUnnamed = new List<string> { "button", "text field", "text area", "checkbox", "radio button", "popup", "menu button", "slider", "combo box", "tab", "tabs", "stepper", "row", "table", "list", "outline", "toolbar", "window", "menu bar" };
+  static readonly List<string> ShownUnnamed = new List<string> { "button", "text field", "text area", "checkbox", "radio button", "popup", "menu button", "slider", "combo box", "tab", "tabs", "stepper", "row", "table", "list", "outline", "toolbar", "dialog", "window", "menu bar" };
   static readonly List<string> NoValue = new List<string> { "text", "link", "button", "menu button", "menu item", "menu", "menu bar", "image", "group", "window", "tabs", "toolbar" };
 
   static string Short(string s, int max) {
@@ -236,6 +236,7 @@ public static class FlUi {
     var type = e.Current.ControlType;
     string word;
     if (!Roles.TryGetValue(type, out word)) word = type.ProgrammaticName.Replace("ControlType.", "").ToLowerInvariant();
+    if (word == "window" && IsDialog(e)) word = "dialog";
     if (word == "text field") {
       // A multi-line Win32 edit (ES_MULTILINE) is a text area, as on the Mac.
       IntPtr h = Handle(e);
@@ -355,12 +356,45 @@ public static class FlUi {
   // ---- describe ----
   public static string Describe(int pid, string id) {
     try {
-      var e = Resolve(pid, id);
+      // The id "-" is what has the keyboard focus in the app (for keys: what Enter or Space would press).
+      AutomationElement e;
+      if (id == "-") {
+        e = AutomationElement.FocusedElement;
+        if (e == null || e.Current.ProcessId != pid) return Answer("role", "", "name", "", "secure", false, "disabled", false, "dialog", "");
+      } else e = Resolve(pid, id);
       if (e == null) return Answer("error", "gone");
       if (Secure(e)) return Answer("secure", true);
       var role = RoleOf(e);
-      return Answer("role", role, "name", NameOf(e), "secure", false, "disabled", !e.Current.IsEnabled);
+      return Answer("role", role, "name", NameOf(e), "secure", false, "disabled", !e.Current.IsEnabled, "dialog", Question(e));
     } catch (Exception x) { return Failed(x); }
+  }
+
+  /// A dialog: a modal window, or a Win32 dialog box (class #32770, as message boxes and "Confirm Save As" are).
+  static bool IsDialog(AutomationElement e) {
+    try {
+      if (e.Current.ControlType != ControlType.Window) return false;
+      if (e.Current.ClassName == "#32770") return true;
+      object p;
+      return e.TryGetCurrentPattern(WindowPattern.Pattern, out p) && ((WindowPattern)p).Current.IsModal;
+    } catch (Exception) { return false; }
+  }
+
+  /// What the dialog holding this control says ("first.txt already exists. Do you want to replace it?"), from its
+  /// text; "" in an ordinary window. The host weighs it with the button's own name.
+  static string Question(AutomationElement e) {
+    var root = AutomationElement.RootElement;
+    for (var up = e; up != null && !Automation.Compare(up, root); up = Walker.GetParent(up)) {
+      if (!IsDialog(up)) { if (up.Current.ControlType == ControlType.Window) return ""; continue; }
+      var said = new List<string>();
+      foreach (AutomationElement t in up.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text))) {
+        if (said.Count >= 20) break;
+        var words = Short(t.Current.Name, 300);
+        if (words != null) said.Add(words);
+      }
+      var all = string.Join(" ", said.ToArray());
+      return all.Length > 400 ? all.Substring(0, 399) + "\u2026" : all;
+    }
+    return "";
   }
 
   /// Brings the app's window to the front; true when it is there.
@@ -825,20 +859,23 @@ export class SystemControl {
       }
       case 'system_ui_act': {
         const app = await this.uiApp(call.app);
-        const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string }>(['describe', String(app.pid), call.id], new AbortController().signal);
+        const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string }>(['describe', String(app.pid), call.id], new AbortController().signal);
         if (c.secure) throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
         const role = plain(c.role ?? 'control', 40);
         const label = plain(c.name ?? '', 120);
         const thing = label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
         const verb = call.action === 'press' ? 'Press' : call.action === 'select' ? 'Select' : call.action === 'focus' ? 'Put the cursor in' : 'Fill';
-        const text = call.action === 'set_value' ? `${verb} ${thing} with ${quote(call.value, 400)}` : `${verb} ${thing}`;
+        // In a dialog, its question is on the card too (and checked again before acting, as part of the text).
+        const question = plain(typeof c.dialog === 'string' ? c.dialog : '', 400);
+        const asks = question ? ` in a dialog that says ${quote(question, 200)}` : '';
+        const text = call.action === 'set_value' ? `${verb} ${thing} with ${quote(call.value, 400)}${asks}` : `${verb} ${thing}${asks}`;
         // The Mac helper names the window the id was read in; acting checks it is still the one in front.
         const inWindow = typeof c.window === 'string' && /^[0-9a-f]{16}$/.test(c.window) ? [c.window] : [];
         const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, 'set', ...inWindow], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...inWindow]);
         const act = async (signal: AbortSignal) => (await this.ui(exec, signal), `Done: ${text} in ${app.name}.`);
-        // A focus moves nothing; the rest of a risky control's actions do what its name says.
-        const risk = worse(appRisk(app.name), call.action === 'focus' ? 'none' : controlRisk(label));
+        // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
+        const risk = worse(appRisk(app.name), call.action === 'focus' ? 'none' : worse(controlRisk(label), questionRisk(question)));
         return {
           ...done(`app:${app.name}`, text, `${text} in ${app.name}`, async (signal) => `${await act(signal)} ${READ_AGAIN}`),
           risk,
@@ -852,9 +889,15 @@ export class SystemControl {
         if (!keys) throw new Error(`${quote(call.keys)} isn't a key combination FriedLiver sends. Use modifiers (cmd, ctrl, alt, shift) and one key, like "cmd+s" or "return".`);
         // Windows names them its own way (cmd is Ctrl there).
         const words = p === 'win' ? winKeysWords(keys) : keysWords(keys);
-        const text = `Press ${words}`;
+        // Return and Space press what has the keyboard: in a dialog, its question decides (Return on "replace it?" replaces).
+        let question = '';
+        if (keysRisk(keys.key) === 'send') {
+          const f = await this.ui<{ dialog?: string }>(['describe', String(app.pid), '-'], new AbortController().signal);
+          question = plain(typeof f.dialog === 'string' ? f.dialog : '', 400);
+        }
+        const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
         const press = async (signal: AbortSignal) => (await this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], signal), `Pressed ${words} in ${app.name}.`);
-        const risk = worse(appRisk(app.name), keysRisk(keys.key));
+        const risk = worse(appRisk(app.name), worse(keysRisk(keys.key), questionRisk(question)));
         return {
           ...done(`app:${app.name}`, text, `${text} in ${app.name}`, press),
           risk,

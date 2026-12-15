@@ -29,6 +29,8 @@ const CAUTION = words([
   'delete', 'remove', 'erase', 'trash', 'discard', 'empty', 'wipe', 'format', 'reset', 'restore', 'revert', 'overwrite', 'replace', "don't save", 'dont save', 'uninstall', 'install',
   'sign out', 'log out', 'logout', 'deactivate', 'close account', 'cancel (subscription|membership|order|booking)', 'unsubscribe', 'block', 'report', 'revoke',
   'allow', 'grant', 'authori[sz]e', 'approve', 'accept', 'agree', 'confirm', 'merge', 'deploy', 'force', 'shut down', 'restart', 'erase all',
+  // Closing can save or convert a file by itself (CI saw TextEdit turn a .txt into an .rtf on Close).
+  'close', 'close window', 'close all', 'revert', 'revert to', 'quit', 'exit', 'move to trash',
 ]);
 // Verbs only: a box named "Type a message" or "Email" is where you write, not what sends.
 const SEND = words(['send', 'send now', 'post', 'publish', 'reply', 'reply all', 'forward', 'submit', 'share', 'invite', 'tweet']);
@@ -40,6 +42,14 @@ export function controlRisk(name: string): 'money' | 'caution' | 'send' | 'none'
   if (SEND.test(name)) return 'send';
   return 'none';
 }
+
+/**
+ * What a dialog's own words ask, for every button in it: a harmless "Yes" in "a.txt already exists. Do you want to
+ * replace it?" replaces the file. Caution when it asks about replacing, overwriting, deleting, erasing, discarding
+ * or losing changes, or not saving.
+ */
+const QUESTION = /\b(replace|replacing|overwrite|overwriting|delete|deleting|deleted|erase|erasing|discard|discarding|lose|losing|lost|don.?t save|unsaved|not saved|trash|permanently)\b/i;
+export const questionRisk = (question: string): 'caution' | 'none' => (QUESTION.test(question) ? 'caution' : 'none');
 
 /** Return and Space act on whatever has the keyboard (they send, or press a button); Delete deletes. */
 export function keysRisk(key: string): 'caution' | 'send' | 'none' {

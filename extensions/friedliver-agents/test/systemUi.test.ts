@@ -216,7 +216,9 @@ describe('SystemControl: inside an app', () => {
     expect(helper()[0].args).toEqual(['keys', '501', 'cmd,shift', 's']);
     expect((await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'return' })).once).toBe(true);
     await (await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'escape' })).run(signal);
-    expect(helper()[1].args).toEqual(['keys', '501', '-', 'escape']);
+    // Return first asked what has the keyboard (its dialog's question, if any); Escape did not need to.
+    expect(helper()[1].args).toEqual(['describe', '501', '-']);
+    expect(helper()[2].args).toEqual(['keys', '501', '-', 'escape']);
   });
 
   it('asks every time in a browser, whatever the control', async () => {
@@ -285,6 +287,52 @@ describe('what acting risks, and the window read again after acting', () => {
     const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Close' } : e.args[0] === 'read' ? { error: 'gone' } : { ok: true }));
     const text = await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).thenRead!.run(signal);
     expect(text).toMatch(/^Done: Press button “Close” in Notes\. FriedLiver could not read Notes's window afterwards \(.*\)\. Read it with system_ui_read/);
+  });
+});
+
+describe('what a dialog asks', () => {
+  const REPLACE = '“first.txt” already exists. Do you want to replace it?';
+  /** Mac (helper) and Windows (PowerShell): describe answers with the control and its dialog's question. */
+  const both = (answer: (id: string) => object) => [
+    { os: 'mac', app: 'Notes', sys: control((e) => (e.args[0] === 'describe' ? answer(e.args[2]) : { ok: true })).sys },
+    { os: 'win', app: 'notepad', sys: winControl((call, d) => (call === 'Describe' ? answer(String(d.id)) : { ok: true })).sys },
+  ];
+
+  it('a harmless "Yes" in a dialog asking to replace a file is caution, in every mode, with the question on the card', async () => {
+    for (const { os: where, app, sys } of both(() => ({ role: 'button', name: 'Yes', dialog: REPLACE }))) {
+      const p = await sys.prepare({ tool: 'system_ui_act', app, id: '0.0.2', action: 'press' });
+      expect(p, where).toMatchObject({ risk: 'caution', once: true, text: `Press button “Yes” in a dialog that says “${REPLACE}”` });
+      // Only putting the cursor there moves nothing.
+      expect((await sys.prepare({ tool: 'system_ui_act', app, id: '0.0.2', action: 'focus' })).risk, where).toBe('none');
+    }
+  });
+
+  it('"Yes" in a plain dialog is nothing in particular; Replace, Close and Revert are caution by their own name', async () => {
+    for (const { os: where, app, sys } of both((id) => ({ role: 'button', name: { '0.1': 'Yes', '0.2': 'Replace', '0.3': 'Close', '0.4': 'Revert To' }[id], dialog: id === '0.1' ? 'Do you want to continue?' : '' }))) {
+      const act = (id: string) => sys.prepare({ tool: 'system_ui_act', app, id, action: 'press' });
+      expect(await act('0.1'), where).toMatchObject({ risk: 'none', once: false, text: 'Press button “Yes” in a dialog that says “Do you want to continue?”' });
+      for (const id of ['0.2', '0.3', '0.4']) expect((await act(id)).risk, `${where} ${id}`).toBe('caution');
+    }
+  });
+
+  it('a question that changed after approval is a different request (the text is checked again before acting)', async () => {
+    let dialog = 'Do you want to continue?';
+    const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Yes', dialog } : { ok: true }));
+    const before = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press' });
+    dialog = REPLACE;
+    const after = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press' });
+    expect(after.text).not.toBe(before.text);
+    expect(after.risk).toBe('caution');
+  });
+
+  it('Return or Space in such a dialog is caution too: they press its default button', async () => {
+    for (const { os: where, app, sys } of both((id) => ({ role: 'button', name: 'Replace', dialog: id === '-' ? REPLACE : '' }))) {
+      expect(await sys.prepare({ tool: 'system_ui_keys', app, keys: 'return' }), where).toMatchObject({ risk: 'caution', text: expect.stringContaining('in a dialog that says') });
+      expect((await sys.prepare({ tool: 'system_ui_keys', app, keys: 'space' })).risk, where).toBe('caution');
+      expect((await sys.prepare({ tool: 'system_ui_keys', app, keys: 'tab' })).risk, where).toBe('none');
+    }
+    const plain = control((e) => (e.args[0] === 'describe' ? { role: 'text area', name: '', dialog: '' } : { ok: true }));
+    expect((await plain.sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'return' })).risk).toBe('send');
   });
 });
 

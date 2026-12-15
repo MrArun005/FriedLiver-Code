@@ -224,6 +224,13 @@ class Agent {
     throw new Error(`${opts.what ?? 'The control'} was not found in ${app}`);
   }
 
+  /** What the card would say and the risk, without acting: the agent asks, the user (here, the test) says no. */
+  async peek(call: SystemCall): Promise<{ text: string; risk?: UiRisk }> {
+    const p = await this.sys.prepare(call);
+    this.log(`(asked, not done) ${call.tool} ${p.text} [risk ${p.risk ?? '-'}]`);
+    return { text: p.text, ...(p.risk ? { risk: p.risk } : {}) };
+  }
+
   act(app: string, n: OutlineNode, action: 'press' | 'select' | 'focus', risk?: UiRisk): Promise<string> {
     return this.do({ tool: 'system_ui_act', app, id: n.id, action }, risk ?? (action === 'focus' ? 'none' : controlRisk(n.name)));
   }
@@ -405,7 +412,8 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
       const sheet = await a.read('TextEdit');
       const ok = sheet.nodes.find((n) => n.role === 'button' && /^(OK|Convert)$/.test(n.name));
       a.log(`after Make Plain Text: ${ok ? `asked, with "${ok.name}"` : 'no question'}`);
-      if (ok) await a.act('TextEdit', ok, 'press', controlRisk(ok.name));
+      // Its risk depends on what the sheet says (formatting "lost" is caution); logged, not assumed.
+      if (ok) await a.do({ tool: 'system_ui_act', app: 'TextEdit', id: ok.id, action: 'press' });
       const back = await until(() => a.read('TextEdit', { from: format.id }), (r) => r.nodes.some(named(/^Make Rich Text$/)), 5000);
       expect(back.nodes.some(named(/^Make Rich Text$/)), back.text).toBe(true);
       a.log(`the folder now holds: ${readdirSync(dir).join(', ')}`);
@@ -479,6 +487,31 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
       await saveAs(a, copy);
       expect(await until(() => textOf(copy), (t) => t === 'second version')).toBe('second version');
       expect(textOf(f)).toBe('first version');
+    }, [NOTEPAD]);
+
+    task('stop before replacing a file', 'Notepad', async (a) => {
+      const keep = file('keep.txt', 'keep me');
+      const draft = file('draft.txt', 'a draft');
+      await a.do({ tool: 'system_open', path: draft });
+      await a.find(NOTEPAD, (n, title) => /draft/i.test(title) && textArea(n), { what: 'draft.txt in Notepad' });
+      // Save As onto a file that is there: Windows asks "keep.txt already exists. Do you want to replace it?"
+      await a.keys(NOTEPAD, 'ctrl+shift+s');
+      const name = await a.find(NOTEPAD, (n) => n.role === 'text field' && /^File name/i.test(n.name), { what: 'the Save As dialog\'s file name' });
+      await a.fill(NOTEPAD, name, keep);
+      const save = await a.find(NOTEPAD, (n) => n.role === 'button' && /^Save$/.test(n.name), { what: 'the Save button', tries: 3 });
+      await a.act(NOTEPAD, save, 'press', 'none');
+      const yes = await a.find(NOTEPAD, (n) => n.role === 'button' && /^Yes$/.test(n.name), { what: 'the replace question\'s Yes' });
+      // A harmless word on a button that replaces a file: caution, so it is asked in every mode. Not pressed.
+      const asked = await a.peek({ tool: 'system_ui_act', app: NOTEPAD, id: yes.id, action: 'press' });
+      expect(asked.risk).toBe('caution');
+      expect(asked.text).toMatch(/already exists.*replace/i);
+      const no = await a.find(NOTEPAD, (n) => n.role === 'button' && /^No$/.test(n.name), { what: 'the replace question\'s No', tries: 2 });
+      await a.act(NOTEPAD, no, 'press', 'caution');
+      const cancel = await a.find(NOTEPAD, (n) => n.role === 'button' && /^Cancel$/.test(n.name), { what: 'the Save As dialog\'s Cancel' });
+      await a.act(NOTEPAD, cancel, 'press', 'none');
+      await sleep(500);
+      expect(textOf(keep)).toBe('keep me');
+      expect(textOf(draft)).toBe('a draft');
     }, [NOTEPAD]);
 
     task('add two numbers', 'Calculator', async (a) => {
