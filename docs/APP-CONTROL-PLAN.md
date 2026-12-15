@@ -18,6 +18,19 @@ sign-in is allowed (Google can refuse embedded browsers), whether the agent find
 whether Send asks first. Fix what fails there. The native-app tools below are for what a browser cannot
 reach, and for the case where a site refuses to sign in inside FriedLiver.
 
+## The model: Sky (owner, 2026-12-15)
+
+The owner's reference is OpenAI's Sky (the Mac app it bought in October 2025): a floating prompt bar over
+any app, plain words in, and it acts in whatever is open, by way of the macOS Accessibility API. That is
+the same mechanism as phases 1 and 2 below, with a different front door. So the front door here is two
+things:
+
+- **A FriedLiver chat**, as planned below.
+- **The Companion's prompt bar.** It is already a floating bar over every app that knows the app in front.
+  With the same helper it becomes "tell the character what to do in the app you are looking at": it reads
+  the front window, hands the request and the outline to an agent, and shows each step for approval as a
+  card over its head. This is phase 2b, after acting works from a chat.
+
 ## What it is
 
 Three new `system_*` tools beside the existing nine, same code paths, same approvals:
