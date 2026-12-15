@@ -7,7 +7,7 @@ import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { encodeVoice, MAX_VOICE_LINE, parseVoiceMessage, type VoiceIn, type VoiceOut } from '../shared/voice';
+import { encodeVoice, MAX_NOTES_LINE, MAX_VOICE_LINE, parseVoiceMessage, type VoiceIn, type VoiceOut } from '../shared/voice';
 
 export interface VoiceLinkFile {
   version: 1;
@@ -142,7 +142,8 @@ export class VoiceLink {
     });
     socket.on('data', (chunk: string) => {
       buffer += chunk;
-      if (buffer.length > MAX_VOICE_LINE * 4) return void socket.destroy();
+      // Before the token, short lines only; after it, a whole call's transcript fits in one.
+      if (buffer.length > (hello ? MAX_NOTES_LINE + MAX_VOICE_LINE : MAX_VOICE_LINE * 4)) return void socket.destroy();
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
       for (const line of lines) {

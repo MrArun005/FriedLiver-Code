@@ -29,6 +29,7 @@ import { insideRoots } from './host/paths';
 import { ensureFile, importRules, loadRules, PROJECT_MEMORY, PROJECT_RULES, remember } from './host/sharedRules';
 import { StateFile } from './host/persist';
 import { CompanionFeedFile } from './host/companionFeed';
+import { NotesRun } from './host/notesRun';
 import { VoiceLink } from './host/voiceLink';
 import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
 import { SystemControl, systemSettings } from './host/system';
@@ -2189,8 +2190,15 @@ export class Controller {
       error: (err) => this.log.warn(`Voice: ${messageOf(err)}`),
     });
     for (const l of this.voiceStops) run.onStop(l);
+    // A call's transcript from the Companion's "Take notes": an agent makes the notes, the Companion saves them.
+    const notes = new NotesRun({
+      core: this.core,
+      agent: () => this.voiceAgent(),
+      reply: (m) => this.voiceLink?.reply(m),
+      error: (err) => this.log.warn(`Meeting notes: ${messageOf(err)}`),
+    });
     const link = new VoiceLink({
-      message: (m) => void run.take(m),
+      message: (m) => void (m.type === 'notes' ? notes.take(m) : run.take(m)),
       workspace: () => vscode.workspace.name ?? '',
       log: (line) => this.log.warn(line),
     });
