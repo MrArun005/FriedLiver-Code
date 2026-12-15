@@ -31,7 +31,7 @@ import { VoiceRun } from '../src/host/voiceRun';
 import type { BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import type { VoiceOut } from '../src/shared/voice';
-import { muxVoice, setWallpaper, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
+import { muxVoice, setWallpaper, TitleWatch, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -99,8 +99,8 @@ const flightTimes: Record<string, unknown>[] = [];
 
 const t0 = Date.now();
 const timeline: { t: number; kind: string; [k: string]: unknown }[] = [];
-function mark(kind: string, more: Record<string, unknown> = {}): void {
-  const e = { t: Math.round((Date.now() - t0) / 100) / 10, kind, ...more };
+function mark(kind: string, more: Record<string, unknown> = {}, at = Date.now()): void {
+  const e = { t: Math.round((at - t0) / 100) / 10, kind, ...more };
   timeline.push(e);
   console.log(`[scenario ${e.t.toFixed(1)}s] ${kind} ${JSON.stringify(more).slice(0, 600)}`);
 }
@@ -117,6 +117,7 @@ const results: StepResult[] = [];
 
 describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} desktop`, () => {
   let rec: Recorder;
+  let titles: TitleWatch;
   let sys: SystemControl;
   let core: AgentCore;
   let link: VoiceLink;
@@ -153,6 +154,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     server = createServer((rq, rs) => void onPlanner(rq, rs));
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     process.env.FL_SCENARIO_PLANNER = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    // The overlap scenario's agent takes a message while it works, as Claude's adapter does.
+    if (OVERLAP) process.env.FL_SCENARIO_STEERING = '1';
     const tools = Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) as Record<SystemTool, boolean>;
     const agent = path.join(__dirname, 'fixtures', 'scenarioAgent.mjs');
     core = new AgentCore({
@@ -220,6 +223,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     });
     await link.start(true);
     await warmUp();
+    titles = new TitleWatch(uiHelper);
+    titles.start();
   }, 1_800_000);
 
   /**
@@ -239,6 +244,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   }
 
   afterAll(async () => {
+    titles?.stop();
     await rec?.stop();
     // The owner hears the sentences: the same files the recognizer heard, at the moments it heard them, with subtitles.
     try {
@@ -300,6 +306,19 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       rq.on('data', (c: Buffer) => (s += c.toString('utf8')));
       rq.on('end', () => r(s));
     });
+    if (rq.url === '/steer') {
+      // A steering agent's new message, while the turn runs: the overlap planner starts it at once.
+      const { text } = JSON.parse(body) as { text: string };
+      const running = OVERLAP && turns > 0 && !overlapDone;
+      if (running) {
+        mark('steered', { words: text, during: current });
+        incoming.push(...stepsFor(text, utterOf(text)));
+        wake();
+      }
+      rs.setHeader('content-type', 'application/json');
+      rs.end(JSON.stringify({ outcome: running ? 'steered' : 'promptRequired' }));
+      return;
+    }
     if (rq.url === '/cancel') {
       rs.end('{}');
       return;
@@ -370,15 +389,17 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         done.push(await runStep(step));
         continue;
       }
-      await tool('system_ui_read', { app: editor }).catch(() => undefined);
+      // Only background work now: nothing for the screen until a new request comes (it wakes this at once) or the
+      // background work ends; meanwhile both tasks' progress is kept on the screen.
+      await Promise.race([new Promise<void>((r) => (wake = r)), Promise.race([...background]), sleep(4000)]);
       if (incoming.length) continue;
       if (Date.now() - card > 4000) {
         card = Date.now();
         await showProgress();
       }
-      await sleep(200);
     }
     await showProgress();
+    overlapDone = true;
     current = '';
     return `Done, both at once: ${done.join('; ')}.`;
   }
@@ -736,6 +757,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   // ---- The overlap scenario: the game written in the background, beside what owns the screen ----
 
   const incoming: Step[] = [];
+  /** Wakes the overlap planner when a request comes in by steering. */
+  let wake: () => void = () => {};
+  let overlapDone = false;
   const background = new Set<Promise<void>>();
   /** Characters of the game written to its file so far. */
   let gameWritten = 0;
@@ -904,11 +928,11 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     // Straight there: Chrome opens the search itself (a new tab, or Chrome started on it), no focus, tab or typing first.
     await go(url, true, 0);
     const key = q.split(' ').find((w) => w.length > 3 && w !== 'flights') ?? 'flights';
-    // On screen once Chrome's window carries the search's title: seen in the apps' window list (a light call, about
-    // 0.4 s), not a full read of the page (1–1.5 s on Windows), so the moment measured is close to the moment shown.
-    const showing = await waitFor(async () => (await appsNow()).windows.some((w) => new RegExp(`^${MAC ? 'Google Chrome' : 'chrome'}$`, 'i').test(w.app) && new RegExp(key, 'i').test(w.title)), 10_000, 150);
-    const times: Record<string, number | null> = { search: showing ? (Date.now() - began) / 1000 : null };
-    mark('search-shown', { query: q, url, seconds: times.search });
+    // On screen when Chrome's window carries the search's title, as the test's own observer sees it (outside the agent,
+    // about every 150 ms), so no tool call's time is added to the moment.
+    const shownAt = await titles.when(new RegExp(key, 'i'), began);
+    const times: Record<string, number | null> = { search: shownAt ? (shownAt - began) / 1000 : null };
+    mark('search-shown', { query: q, url, seconds: times.search, observedBy: 'the window title, watched outside the agent' }, shownAt ?? Date.now());
     const price = /(\$|₹|£|€|US\$|USD|rupees|dollars|pounds)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees|British pounds|pounds|euros)/i;
     // Not "Cheapest from Fetching results 627 US dollars": the list is still coming in.
     const priced = (n: OutlineNode) => price.test(`${n.name} ${n.value ?? ''}`) && !/fetching results/i.test(n.name);

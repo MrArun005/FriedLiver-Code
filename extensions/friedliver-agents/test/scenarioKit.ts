@@ -545,3 +545,79 @@ if (-not [FlWall]::SystemParametersInfo(20, 0, $env:FL_WALL, 3)) { exit 1 }`], {
     return `not set: ${String(err).slice(0, 160)}`;
   }
 }
+
+/**
+ * Watches Chrome's window title from outside the agent (the test's own observer, not one of FriedLiver's tools), about
+ * every 150 ms, to time when a page is on screen without adding a tool call's duration to it. macOS: FriedLiver's
+ * helper reads only the window's title (depth 0); Windows: one PowerShell loop over chrome's main window titles.
+ */
+export class TitleWatch {
+  /** [epoch ms, title] at each change. */
+  readonly seen: [number, string][] = [];
+  private proc?: ChildProcess;
+  private timer?: NodeJS.Timeout;
+  private busy = false;
+
+  constructor(private readonly macHelper?: string) {}
+
+  start(): void {
+    const note = (title: string) => {
+      if (this.seen.at(-1)?.[1] !== title) this.seen.push([Date.now(), title]);
+    };
+    if (MAC) {
+      if (!this.macHelper) return;
+      this.timer = setInterval(() => {
+        if (this.busy) return;
+        this.busy = true;
+        const pg = spawn('/usr/bin/pgrep', ['-x', 'Google Chrome']);
+        let pid = '';
+        pg.stdout.on('data', (c: Buffer) => (pid += c.toString()));
+        pg.on('close', () => {
+          const first = pid.trim().split('\n')[0];
+          if (!first) return void (this.busy = false);
+          const r = spawn(this.macHelper!, ['read', first, '-', '0', '0', '1']);
+          let out = '';
+          r.stdout.on('data', (c: Buffer) => (out += c.toString()));
+          r.on('close', () => {
+            this.busy = false;
+            try {
+              const v = JSON.parse(out.trim().split('\n').pop() || '{}') as { title?: string };
+              if (typeof v.title === 'string') note(v.title);
+            } catch {
+              // A read that did not answer: the next one will.
+            }
+          });
+        });
+      }, 150);
+      this.timer.unref();
+      return;
+    }
+    const script = String.raw`while ($true) { $t = (Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle; [Console]::Out.WriteLine([string]$t); [Console]::Out.Flush(); Start-Sleep -Milliseconds 150 }`;
+    this.proc = spawn(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    let buf = '';
+    this.proc.stdout?.on('data', (c: Buffer) => {
+      buf += c.toString();
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        note(buf.slice(0, i).trim());
+        buf = buf.slice(i + 1);
+      }
+    });
+  }
+
+  /** The first moment after `since` (epoch ms) that the title matched, within `ms`; undefined if it did not. */
+  async when(re: RegExp, since: number, ms = 10_000): Promise<number | undefined> {
+    const end = Date.now() + ms;
+    for (;;) {
+      const hit = this.seen.find(([t, title]) => t >= since && re.test(title));
+      if (hit) return hit[0];
+      if (Date.now() > end) return undefined;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.proc?.kill();
+  }
+}
