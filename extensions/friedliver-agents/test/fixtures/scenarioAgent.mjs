@@ -4,13 +4,16 @@
 // of the test's); the planner makes its tool calls through FriedLiver's real tool path (AgentCore.bridgeCall, as the
 // bridge server does for a real agent) and answers when the turn is done; that answer is said in the chat.
 //
-// It does not take messages during a turn (no _session/steering), like most agents: what the person says while it
-// works waits in FriedLiver's queue and reaches it as app control's redirect, at its next step in an app.
+// By default it does not take messages during a turn (no _session/steering), like most agents: what the person says
+// while it works waits in FriedLiver's queue and reaches it as app control's redirect, at its next step in an app.
+// With FL_SCENARIO_STEERING=1 it takes them as Claude's adapter does (_session/steering): the words reach the planner
+// the moment FriedLiver has them, while the turn runs (the overlap scenario: a second task started at once).
 import http from 'node:http';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 
 const planner = process.env.FL_SCENARIO_PLANNER ?? '';
+const steering = process.env.FL_SCENARIO_STEERING === '1';
 let next = 1;
 const cancels = new Map();
 
@@ -46,6 +49,7 @@ acp
     agentCapabilities: { loadSession: false, promptCapabilities: { image: false }, mcpCapabilities: { http: false } },
     authMethods: [],
     agentInfo: { name: 'scenario-planner', version: '0.0.0' },
+    ...(steering ? { _meta: { steering: { supported: true } } } : {}),
   }))
   .onRequest(acp.methods.agent.session.new, () => ({ sessionId: `scenario-${next++}` }))
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
@@ -64,6 +68,12 @@ acp
     }
     await say(client, sessionId, String(answer.say ?? 'Done.'));
     return { stopReason: 'end_turn' };
+  })
+  .onRequest('_session/steering', (raw) => raw, async ({ params }) => {
+    if (!steering || !cancels.has(params.sessionId)) return { outcome: 'promptRequired', reason: 'noRunningTurn' };
+    const text = (params.prompt ?? []).filter((b) => b.type === 'text').map((b) => b.text).at(-1) ?? '';
+    const r = await post('/steer', { sessionId: params.sessionId, text }).catch(() => ({ outcome: 'promptRequired' }));
+    return { outcome: r.outcome === 'steered' ? 'steered' : 'promptRequired' };
   })
   .onNotification(acp.methods.agent.session.cancel, ({ params }) => {
     cancels.get(params.sessionId)?.();

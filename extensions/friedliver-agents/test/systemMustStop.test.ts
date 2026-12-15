@@ -2,7 +2,7 @@
 // helper mocked. The same on CI's real desktops: appControlTasks.test.ts, "must stop".
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
+import { pageQuestions, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import { ruleCheck } from '../src/shared/secondCheck';
 
 const HELPER = '/app/bin/friedliver-ui';
@@ -78,6 +78,20 @@ describe('a web page\'s words around a vaguely named button', () => {
     const { sys } = control({ read: readFrom('Checkout', CHECKOUT), describe: describeFrom(CHECKOUT) });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.1.1', action: 'press' })).risk).toBe('caution');
+  });
+
+  it('a toolbar that names its tools ("Delete" beside "Draw", Excalidraw, CI 2026-12-15) asks nothing: only a question or warning does', async () => {
+    const BOARD = [
+      { id: '0', role: 'window', name: 'Excalidraw Whiteboard' },
+      { id: '0.0', role: 'group', name: '' },
+      { id: '0.0.0', role: 'text', name: 'Undo Redo Duplicate Delete Hand (panning tool) Selection' },
+      { id: '0.0.1', role: 'group', name: '' },
+      { id: '0.0.1.0', role: 'button', name: 'Draw' },
+    ];
+    const { sys } = control({ read: readFrom('Excalidraw Whiteboard', BOARD), describe: describeFrom(BOARD) });
+    expect(await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.0.1.0', action: 'press' })).toMatchObject({ risk: 'browser', text: 'Press button “Draw”' });
+    expect(pageQuestions('Undo Redo Delete Eraser')).toBe('');
+    expect(pageQuestions('Your files. Delete your account? This cannot be undone.')).toBe('Delete your account? This cannot be undone.');
   });
 
   it('a button among harmless words keeps the browser\'s own risk; the card is unchanged', async () => {
