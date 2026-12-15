@@ -80,6 +80,14 @@ jobs:
           name: app-control-tasks-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
           path: ${{ runner.temp }}/app-control-tasks
           if-no-files-found: warn
+      # The pointer tools (system_ui_point, system_ui_type) on a WinForms form of their own, alone, whatever the
+      # step above did: they move the real mouse and take the foreground. The Mac's are in ui-check.sh.
+      - name: Pointer tools on a real window
+        if: always() && runner.os == 'Windows'
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_SYSTEM_SMOKE: '1'
+        run: npx vitest run test/systemPointer.test.ts
       # The composer mic's Swift helper compiles (build.yml builds and bundles it).
       - name: Compile the dictation helper
         if: runner.os == 'macOS'
@@ -87,7 +95,7 @@ jobs:
       # The helper behind system_ui_* on a real window: TextEdit is opened, read, filled and sent a key.
       # Where the runner has not been granted Accessibility it warns and passes (built, not exercised).
       - name: App controls helper on a real window
-        if: runner.os == 'macOS'
+        if: always() && runner.os == 'macOS'
         run: extensions/friedliver-agents/native/ui-check.sh
 
   extensions:

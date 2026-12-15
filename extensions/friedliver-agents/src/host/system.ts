@@ -125,7 +125,11 @@ public static class FlShot {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   public static void Save(IntPtr hWnd, string file) {
+    // Physical pixels on any monitor, as the pointer tools count them (system_ui_point; per-monitor aware v2).
+    try { if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) SetProcessDPIAware(); } catch (Exception) { try { SetProcessDPIAware(); } catch (Exception) { } }
     RECT r;
     if (!GetWindowRect(hWnd, out r)) throw new Exception("The window is gone.");
     int w = r.Right - r.Left, h = r.Bottom - r.Top;
@@ -491,6 +495,270 @@ public static class FlUi {
 '@
 `;
 
+/**
+ * system_ui_point and system_ui_type on Windows: more of FlUi (spliced into PS_UI_TYPE's class, so the read/act/keys
+ * templates stay as they are), answering in the Mac helper's JSON. A point is a pixel of the PNG PS.screenshot saves:
+ * the process's main window, its whole GetWindowRect (the invisible resize borders included, as PrintWindow draws
+ * them), in physical pixels. Both run per-monitor DPI aware, so the PNG, the frame, WindowFromPoint, the cursor and
+ * SendInput all count the same pixels on any monitor.
+ */
+const PS_UI_POINTER_CS = String.raw`
+  // ---- Screen and pointer (system_ui_point, system_ui_type) ----
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out PtRect r);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PtXY p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out PtXY p);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, PtInput[] inputs, int size);
+  [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+
+  [StructLayout(LayoutKind.Sequential)] public struct PtRect { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct PtXY { public int X, Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct PtMouse { public int Dx, Dy; public uint Data, Flags, Time; public IntPtr Extra; }
+  [StructLayout(LayoutKind.Sequential)] public struct PtKey { public ushort Vk, Scan; public uint Flags, Time; public IntPtr Extra; }
+  [StructLayout(LayoutKind.Explicit)] public struct PtUnion { [FieldOffset(0)] public PtMouse Mouse; [FieldOffset(0)] public PtKey Key; }
+  [StructLayout(LayoutKind.Sequential)] public struct PtInput { public uint Type; public PtUnion U; }
+
+  static readonly List<string> Pointable = new List<string> { "button", "link", "checkbox", "radio button", "popup", "menu button", "menu item", "menu", "tab", "row", "cell", "switch", "combo box", "text field", "text area", "slider", "stepper" };
+
+  /// Physical pixels on every monitor (per-monitor aware v2, else the older system-aware switch).
+  static void Aware() {
+    try { if (SetThreadDpiAwarenessContext(new IntPtr(-4)) != IntPtr.Zero) return; } catch (Exception) { }
+    try { SetProcessDPIAware(); } catch (Exception) { }
+  }
+
+  /// The window PS.screenshot captures: the process's main window.
+  static IntPtr ShotWindow(int pid) { try { using (var p = Process.GetProcessById(pid)) return p.MainWindowHandle; } catch (Exception) { return IntPtr.Zero; } }
+  static bool Frame(IntPtr h, out PtRect r) {
+    r = new PtRect();
+    if (h == IntPtr.Zero || !IsWindow(h) || !IsWindowVisible(h) || IsIconic(h)) return false;
+    return GetWindowRect(h, out r) && r.Right > r.Left && r.Bottom > r.Top;
+  }
+  static int Id(IntPtr h) { return unchecked((int)h.ToInt64()); }
+  static bool In(int x, int y, int w, int h) { return x >= 0 && y >= 0 && x < w && y < h; }
+  /// An answer with the window's size in screenshot pixels; "shot" is the id system_screenshot_window takes (the pid).
+  static string Sized(int pid, IntPtr h, PtRect r, params object[] more) {
+    var pairs = new List<object> { "window", Id(h), "shot", pid, "width", r.Right - r.Left, "height", r.Bottom - r.Top, "scale", 1 };
+    pairs.AddRange(more);
+    return Answer(pairs.ToArray());
+  }
+
+  class Seen { public string Role = ""; public string Name = ""; public bool Area = true; public bool Secure = false; }
+
+  /// What is under a screen pixel in that app, named as describe names it. The topmost element there when it is the
+  /// app's; else (another window covers it) the app's own tree is searched, as the Mac asks the app itself.
+  static Seen Look(int pid, IntPtr h, int sx, int sy) {
+    var seen = new Seen();
+    var pt = new System.Windows.Point(sx, sy);
+    AutomationElement e = null;
+    try { e = AutomationElement.FromPoint(pt); if (e != null && e.Current.ProcessId != pid) e = null; } catch (Exception) { e = null; }
+    if (e == null) {
+      try { e = AutomationElement.FromHandle(h); } catch (Exception) { return seen; }
+      for (int depth = 0; depth < 40; depth++) {
+        AutomationElement next = null;
+        foreach (var k in Kids(e, 300)) { try { var b = k.Current.BoundingRectangle; if (!b.IsEmpty && b.Contains(pt)) next = k; } catch (Exception) { } }
+        if (next == null) break;
+        e = next;
+      }
+    }
+    bool secure = Secure(e);
+    string role = RoleOf(e);
+    var up = e;
+    // The words or picture inside a button are that button.
+    for (int i = 0; i < 3 && !Pointable.Contains(role); i++) {
+      AutomationElement parent = null;
+      try { parent = Walker.GetParent(up); } catch (Exception) { }
+      if (parent == null || parent == AutomationElement.RootElement) break;
+      up = parent;
+      if (Secure(parent)) secure = true;
+      var parentRole = RoleOf(parent);
+      if (Pointable.Contains(parentRole)) { e = parent; role = parentRole; }
+    }
+    if (secure) { seen.Secure = true; seen.Role = "text field"; return seen; }
+    seen.Role = role;
+    seen.Name = NameOf(e);
+    seen.Area = seen.Name.Length == 0 && !Pointable.Contains(role);
+    return seen;
+  }
+
+  /// Whose top-level window is really on top at a screen pixel.
+  static int OwnerAt(int sx, int sy) {
+    PtXY p; p.X = sx; p.Y = sy;
+    var top = WindowFromPoint(p);
+    if (top == IntPtr.Zero) return 0;
+    var root = GetAncestor(top, 2);
+    if (root == IntPtr.Zero) root = top;
+    uint owner;
+    GetWindowThreadProcessId(root, out owner);
+    return (int)owner;
+  }
+  static bool Ours(int pid) { uint owner; GetWindowThreadProcessId(GetForegroundWindow(), out owner); return owner == (uint)pid; }
+  static string ProcessName(int id) { try { using (var p = Process.GetProcessById(id)) return p.ProcessName; } catch (Exception) { return ""; } }
+
+  const uint MMove = 0x0001, MLeftDown = 0x0002, MLeftUp = 0x0004, MRightDown = 0x0008, MRightUp = 0x0010, MWheel = 0x0800, MHWheel = 0x1000, MVirtualDesk = 0x4000, MAbsolute = 0x8000;
+  static bool SendMouse(uint flags, int dx, int dy, int data) {
+    var i = new PtInput[1];
+    i[0].Type = 0; i[0].U.Mouse.Dx = dx; i[0].U.Mouse.Dy = dy; i[0].U.Mouse.Data = unchecked((uint)data); i[0].U.Mouse.Flags = flags;
+    return SendInput(1, i, Marshal.SizeOf(typeof(PtInput))) == 1;
+  }
+  /// The pointer to a screen pixel: SendInput over the whole virtual desktop, then checked where the cursor is.
+  static bool MoveTo(int sx, int sy) {
+    int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+    bool sent = vw > 1 && vh > 1 && SendMouse(MMove | MAbsolute | MVirtualDesk, (int)Math.Round((sx - vx) * 65535.0 / (vw - 1)), (int)Math.Round((sy - vy) * 65535.0 / (vh - 1)), 0);
+    System.Threading.Thread.Sleep(15);
+    PtXY c;
+    if (!GetCursorPos(out c)) return false;
+    // The 0..65535 scale can land a pixel off on a wide desktop: put it exactly where it was asked.
+    if (c.X != sx || c.Y != sy) { SetCursorPos(sx, sy); System.Threading.Thread.Sleep(10); GetCursorPos(out c); }
+    return sent && c.X == sx && c.Y == sy;
+  }
+  static bool Press(uint down, uint up) { bool ok = SendMouse(down, 0, 0, 0); System.Threading.Thread.Sleep(40); return SendMouse(up, 0, 0, 0) && ok; }
+
+  static bool Mouse(string action, int sx, int sy, int ex, int ey, int dx, int dy) {
+    if (!MoveTo(sx, sy)) return false;
+    System.Threading.Thread.Sleep(60);
+    switch (action) {
+      case "click": return Press(MLeftDown, MLeftUp);
+      case "double_click": { bool one = Press(MLeftDown, MLeftUp); System.Threading.Thread.Sleep(80); return Press(MLeftDown, MLeftUp) && one; }
+      case "right_click": return Press(MRightDown, MRightUp);
+      case "move": return true;
+      case "drag": {
+        bool ok = SendMouse(MLeftDown, 0, 0, 0);
+        System.Threading.Thread.Sleep(100);
+        for (int i = 1; i <= 16 && ok; i++) { ok = MoveTo(sx + (ex - sx) * i / 16, sy + (ey - sy) * i / 16); System.Threading.Thread.Sleep(16); }
+        System.Threading.Thread.Sleep(80);
+        // Let go even when a step failed: a button left down would stay down.
+        return SendMouse(MLeftUp, 0, 0, 0) && ok;
+      }
+      case "scroll": {
+        bool ok = true;
+        int n = Math.Max(Math.Abs(dx), Math.Abs(dy));
+        for (int i = 0; i < n && ok; i++) {
+          // One wheel notch (WHEEL_DELTA) a step; a positive wheel scrolls up, and right: the tools' positive is down, and right.
+          if (i < Math.Abs(dy)) ok = SendMouse(MWheel, 0, 0, dy > 0 ? -120 : 120);
+          if (ok && i < Math.Abs(dx)) ok = SendMouse(MHWheel, 0, 0, dx > 0 ? 120 : -120);
+          System.Threading.Thread.Sleep(12);
+        }
+        return ok;
+      }
+    }
+    return false;
+  }
+
+  public static string PtWindow(int pid) {
+    try {
+      Aware();
+      PtRect r;
+      var h = ShotWindow(pid);
+      if (!Frame(h, out r)) return Answer("error", "nowindow");
+      int dpi = 96;
+      try { dpi = (int)GetDpiForWindow(h); } catch (Exception) { }
+      return Answer("id", Id(h), "shot", pid, "x", r.Left, "y", r.Top, "width", r.Right - r.Left, "height", r.Bottom - r.Top, "scale", 1, "dpi", dpi);
+    } catch (Exception x) { return Failed(x); }
+  }
+
+  public static string PtPoint(int pid, int x, int y) {
+    try {
+      Aware();
+      PtRect r;
+      var h = ShotWindow(pid);
+      if (!Frame(h, out r)) return Answer("error", "nowindow");
+      if (!In(x, y, r.Right - r.Left, r.Bottom - r.Top)) return Sized(pid, h, r, "error", "outside");
+      var seen = Look(pid, h, r.Left + x, r.Top + y);
+      if (seen.Secure) return Sized(pid, h, r, "secure", true);
+      return Sized(pid, h, r, "role", seen.Role, "name", seen.Name, "area", seen.Area, "secure", false);
+    } catch (Exception x2) { return Failed(x2); }
+  }
+
+  public static string PtPointer(int pid, string action, int x, int y, int a, int b, bool expect, int expWindow, string expRole, string expName) {
+    try {
+      Aware();
+      if (Array.IndexOf(new string[] { "click", "double_click", "right_click", "move", "drag", "scroll" }, action) < 0) return Answer("error", "not an action FriedLiver takes");
+      PtRect r;
+      var h = ShotWindow(pid);
+      if (!Frame(h, out r)) return Answer("error", "nowindow");
+      if (!Front(h)) return Answer("error", "background");
+      System.Threading.Thread.Sleep(150);
+      // In front now: the window and the point are worked out again, as they are on screen.
+      h = ShotWindow(pid);
+      if (!Frame(h, out r)) return Answer("error", "nowindow");
+      int w = r.Right - r.Left, ht = r.Bottom - r.Top;
+      bool drag = action == "drag";
+      if (!In(x, y, w, ht) || (drag && !In(a, b, w, ht))) return Sized(pid, h, r, "error", "outside");
+      int sx = r.Left + x, sy = r.Top + y, ex = drag ? r.Left + a : sx, ey = drag ? r.Top + b : sy;
+      var seen = Look(pid, h, sx, sy);
+      if (seen.Secure || (drag && Look(pid, h, ex, ey).Secure)) return Answer("error", "secure");
+      if (expect && (expWindow != Id(h) || (expRole ?? "") != seen.Role || (expName ?? "") != seen.Name)) return Answer("error", "changed");
+      // Never through to another app: what is on top at the point (and where a drag ends) must be this app's.
+      int first = OwnerAt(sx, sy);
+      if (first != pid) return Answer("error", "covered", "by", ProcessName(first));
+      if (drag) { int last = OwnerAt(ex, ey); if (last != pid) return Answer("error", "covered", "by", ProcessName(last)); }
+      if (!Ours(pid)) return Answer("error", "background");
+      bool ok = Mouse(action, sx, sy, ex, ey, a, b);
+      System.Threading.Thread.Sleep(60);
+      return ok ? Sized(pid, h, r, "ok", true) : Answer("error", "the mouse event could not be made");
+    } catch (Exception x2) { return Failed(x2); }
+  }
+
+  /// The element with the keyboard focus, when it is this app's (Windows has one focus, the foreground app's).
+  static AutomationElement FocusIn(int pid) {
+    try { var e = AutomationElement.FocusedElement; if (e != null && e.Current.ProcessId == pid) return e; } catch (Exception) { }
+    return null;
+  }
+
+  public static string PtFocused(int pid) {
+    try {
+      var e = FocusIn(pid);
+      if (e == null) return Answer("none", true);
+      if (Secure(e)) return Answer("secure", true);
+      return Answer("role", RoleOf(e), "name", NameOf(e), "secure", false);
+    } catch (Exception x) { return Failed(x); }
+  }
+
+  static bool TypeOne(char ch) {
+    var i = new PtInput[2];
+    i[0].Type = 1; i[1].Type = 1;
+    if (ch == (char)10) { i[0].U.Key.Vk = 0x0D; i[1].U.Key.Vk = 0x0D; i[1].U.Key.Flags = 0x0002; }
+    else { i[0].U.Key.Scan = ch; i[0].U.Key.Flags = 0x0004; i[1].U.Key.Scan = ch; i[1].U.Key.Flags = 0x0004 | 0x0002; }
+    return SendInput(2, i, Marshal.SizeOf(typeof(PtInput))) == 2;
+  }
+
+  public static string PtType(int pid, string text) {
+    try {
+      Aware();
+      if (string.IsNullOrEmpty(text)) return Answer("error", "nothing to type");
+      foreach (char ch in text) if ((ch < (char)32 && ch != (char)10) || ch == (char)127) return Answer("error", "not text FriedLiver types");
+      var before = FocusIn(pid);
+      if (before != null && Secure(before)) return Answer("error", "secure");
+      var window = Window(pid);
+      if (window == null) return Answer("error", "nowindow");
+      if (!Front(Handle(window))) return Answer("error", "background");
+      System.Threading.Thread.Sleep(200);
+      // Checked again in front: the focus may be in a password field now.
+      var now = FocusIn(pid);
+      if (now != null && Secure(now)) return Answer("error", "secure");
+      for (int i = 0; i < text.Length; i++) {
+        // Never into another app: checked before the first key and every 20 after.
+        if (i % 20 == 0 && !Ours(pid)) return i == 0 ? Answer("error", "background") : Answer("error", "its window lost the front after " + i.ToString(CultureInfo.InvariantCulture) + " characters, so typing stopped");
+        if (!TypeOne(text[i])) return Answer("error", "the key events could not be made");
+        System.Threading.Thread.Sleep(3);
+      }
+      return Answer("ok", true);
+    } catch (Exception x) { return Failed(x); }
+  }`;
+
+/** FlUi with the pointer methods: PS_UI_TYPE's class, with PS_UI_POINTER_CS before its closing brace. */
+const PS_UI_POINTER_TYPE = (() => {
+  const end = PS_UI_TYPE.lastIndexOf("\n}\n'@");
+  if (end < 0) throw new Error('PS_UI_TYPE changed shape: the pointer methods have nowhere to go.');
+  return PS_UI_TYPE.slice(0, end) + PS_UI_POINTER_CS + PS_UI_TYPE.slice(end);
+})();
+
+
 /** The scripts PowerShell runs after PS_PRELUDE: `$d` is the data. Each prints JSON or nothing. */
 export const PS = {
   running: String.raw`$r = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [pscustomobject]@{ id = $_.Id; name = $_.ProcessName; title = $_.MainWindowTitle } })
@@ -524,6 +792,12 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
   uiDescribe: `${PS_UI_TYPE}${String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`}`,
   uiAct: `${PS_UI_TYPE}${String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value)`}`,
   uiKeys: `${PS_UI_TYPE}${String.raw`[FlUi]::Keys([int]$d.pid, [string]$d.send)`}`,
+  /** system_ui_point and system_ui_type: the Mac helper's window, point, pointer, focused and type. */
+  uiWindow: `${PS_UI_POINTER_TYPE}${String.raw`[FlUi]::PtWindow([int]$d.pid)`}`,
+  uiPoint: `${PS_UI_POINTER_TYPE}${String.raw`[FlUi]::PtPoint([int]$d.pid, [int]$d.x, [int]$d.y)`}`,
+  uiPointer: `${PS_UI_POINTER_TYPE}${String.raw`[FlUi]::PtPointer([int]$d.pid, [string]$d.action, [int]$d.x, [int]$d.y, [int]$d.a, [int]$d.b, ($null -ne $d.expected), [int]$d.expected.window, [string]$d.expected.role, [string]$d.expected.name)`}`,
+  uiFocused: `${PS_UI_POINTER_TYPE}${String.raw`[FlUi]::PtFocused([int]$d.pid)`}`,
+  uiType: `${PS_UI_POINTER_TYPE}${String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`}`,
 };
 
 /** SendKeys' names for the keys system_ui_keys sends (KEY_NAMES); a character SendKeys reads as a command goes in braces. */
@@ -969,6 +1243,17 @@ export class SystemControl {
         if (!send) throw new Error(`${quote(b)} isn't a key FriedLiver sends on Windows.`);
         return ps(PS.uiKeys, { send });
       }
+      // system_ui_point and system_ui_type: the same requests as the Mac helper's; text and expectations only as data.
+      case 'window':
+        return ps(PS.uiWindow, {});
+      case 'point':
+        return ps(PS.uiPoint, { x: Number(args[2]), y: Number(args[3]) });
+      case 'pointer':
+        return ps(PS.uiPointer, { action: args[2], x: Number(args[3]), y: Number(args[4]), a: Number(args[5]), b: Number(args[6]), expected: input === undefined ? null : (JSON.parse(input) as object) });
+      case 'focused':
+        return ps(PS.uiFocused, {});
+      case 'type':
+        return ps(PS.uiType, { text: input ?? '' });
       default:
         throw new Error(`Not an app-control request: ${command}`);
     }
@@ -1088,7 +1373,6 @@ export class SystemControl {
    * only if it is the same and nothing of another app's is on top.
    */
   private async preparePoint(call: Extract<PointerCall, { tool: 'system_ui_point' }>): Promise<Prepared> {
-    if (this.platform !== 'mac') throw new Error(POINTER_MAC_ONLY);
     const app = await this.uiApp(call.app);
     const pid = String(app.pid);
     const ask = new AbortController().signal;
@@ -1145,8 +1429,9 @@ export class SystemControl {
       risk,
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
-        const done = await this.pointer<{ window?: number }>(exec, app.name, call, signal);
-        const id = Number.isSafeInteger(done.window) ? done.window : at.window;
+        const done = await this.pointer<PointUnder>(exec, app.name, call, signal);
+        // The id system_screenshot_window takes: the CGWindowID on the Mac, the process id on Windows ("shot").
+        const id = [done.shot, at.shot, done.window, at.window].find((n) => Number.isSafeInteger(n));
         return `Done: ${text} in ${app.name}. Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) before the next step: what is on screen has likely changed.`;
       },
     };
@@ -1154,7 +1439,6 @@ export class SystemControl {
 
   /** Text typed as keys into what has the keyboard focus in the app: for canvases and other places with no field to fill. */
   private async prepareType(call: Extract<PointerCall, { tool: 'system_ui_type' }>): Promise<Prepared> {
-    if (this.platform !== 'mac') throw new Error(POINTER_MAC_ONLY);
     const app = await this.uiApp(call.app);
     const pid = String(app.pid);
     const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean }>(this.uiExec(['focused', pid]), app.name, call, new AbortController().signal);
@@ -1201,12 +1485,13 @@ const READ_AGAIN = 'Read the window again before the next step: ids change when 
 /** What an app itself risks: one that holds secrets or runs commands, a browser (any site), or neither. */
 const appRisk = (name: string): UiRisk => (isDangerousApp(name) ? 'secrets' : isBrowserApp(name) ? 'browser' : 'none');
 
-const POINTER_MAC_ONLY = 'Clicking, dragging, scrolling and typing at a point of a window works on macOS only for now.';
 const PASSWORD_FIELD = 'That is a password field. FriedLiver does not click into, read or fill those: the user types it.';
 
 /** What the helper says is under a point. `area`: nothing a person would name there (a canvas). */
 interface PointUnder {
   window?: number;
+  /** Windows: the id system_screenshot_window takes for this window (the process id). */
+  shot?: number;
   role?: string;
   name?: string;
   area?: boolean;
@@ -1216,13 +1501,15 @@ interface PointerReply {
   trusted?: boolean;
   error?: string;
   window?: number;
+  shot?: number;
   width?: number;
   height?: number;
   by?: string;
 }
 
 function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string {
-  const size = Number.isSafeInteger(v.width) && Number.isSafeInteger(v.height) ? `, which is ${v.width} × ${v.height} pixels in its screenshot${Number.isSafeInteger(v.window) ? ` (window ${v.window})` : ''}` : '';
+  const shot = Number.isSafeInteger(v.shot) ? v.shot : v.window;
+  const size = Number.isSafeInteger(v.width) && Number.isSafeInteger(v.height) ? `, which is ${v.width} × ${v.height} pixels in its screenshot${Number.isSafeInteger(shot) ? ` (window ${shot})` : ''}` : '';
   switch (v.error) {
     case 'outside':
       return `That point is outside ${app}'s front window${size}, so nothing was done. x and y are pixels of a system_screenshot_window PNG of that window at its full size, from its top-left corner.`;
@@ -1236,6 +1523,8 @@ function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string
       return `What is under that point in ${app} changed after the user approved it, so nothing was done. Take a new screenshot and ask again.`;
     case 'secure':
       return PASSWORD_FIELD;
+    case 'gone':
+      return `What was under that point in ${app} is not there any more, so nothing was done. Take a new screenshot and ask again.`;
     default:
       return `The app did not take it: ${plain(v.error ?? '', 200)}${call.tool === 'system_ui_type' ? '' : '. Take a new screenshot before trying again.'}`;
   }

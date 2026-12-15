@@ -1216,12 +1216,12 @@
             "system_ui_point": {
               "type": "boolean",
               "default": false,
-              "description": "Click, drag and scroll in an app at a point of its window's screenshot (macOS; asked per app, and every time on anything that sends, deletes or pays)"
+              "description": "Click, drag and scroll in an app at a point of its window's screenshot (macOS and Windows; asked per app, and every time on anything that sends, deletes or pays)"
             },
             "system_ui_type": {
               "type": "boolean",
               "default": false,
-              "description": "Type text as keys into what has the focus in an app (macOS; asked per app, and every time for text with a newline)"
+              "description": "Type text as keys into what has the focus in an app (macOS and Windows; asked per app, and every time for text with a newline)"
             }
           },
           "additionalProperties": false,

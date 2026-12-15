@@ -221,9 +221,15 @@ artifact (`app-control-tasks-macos`, `app-control-tasks-windows`): the baseline 
 
 What the runs found: Notepad's text could not be filled, and a Save As dialog's name set through UI
 Automation was shown but not used, so Save offered to replace the original (both fixed: see SYSTEM-CONTROL.md,
-"A Windows text box"). That replace question is a dialog whose button is "Yes": its name says nothing risky, so
-"Do it" would not stop there. On the Mac, File ▸ Close on a TextEdit document whose format was changed kept the change by itself and turned the
-.txt into an .rtf, without asking. "Close" is not a risky word, so "Do it" would let an agent do that.
+"A Windows text box"). That replace question is a dialog whose button is "Yes", and on the Mac, File ▸ Close on a TextEdit document
+whose format was changed kept the change by itself and turned the .txt into an .rtf, without asking. Both are
+closed (coordinator's decision, delegated by the owner, 2026-12-15): Close, Close All, Revert, Quit and Exit
+are caution; and a control in a dialog, sheet or alert takes the risk of what the dialog says (its static text,
+read by the helper on the Mac and by UI Automation on Windows), so "Yes" under "Do you want to replace it?" is
+caution, as are Return and Space there. The question is on the card and checked again before acting. The
+Windows task suite provokes that question in Notepad and checks that "Yes" would be asked and nothing is
+overwritten. Not covered: a pointer click (it has no control path to a dialog), and a question an app draws
+without static text.
 
 ## What is built: phase 4, Mac (2026-12-15)
 
@@ -266,3 +272,32 @@ Fixed in the Mac helper at the same time (phases 1 and 2):
   checked on CI; the password path is not (TextEdit has no password field).
 - `describe` names the window an id was read in, and `act` refuses the id when another window is in front
   ("gone"). Checked on CI with a wrong and a right window.
+
+## What is built: phase 4, Windows (2026-12-15)
+
+`system_ui_point` and `system_ui_type` on Windows, with the same arguments, words, risks and refusals as on the Mac.
+No helper to build: five more fixed PowerShell templates (`PS.uiWindow`, `uiPoint`, `uiPointer`, `uiFocused`,
+`uiType`) run methods added to the same `FlUi` class, behind the stdin loader, with the agent's data only in `$d`.
+
+How it differs from the Mac:
+
+- **The window is the screenshot's**: the process's main window, as `PS.screenshot` takes it, its whole
+  `GetWindowRect` (invisible borders included). Both run per-monitor DPI aware (`SetThreadDpiAwarenessContext`,
+  else `SetProcessDPIAware`), so the screenshot, the frame, the hit test, the cursor and `SendInput` count the same
+  physical pixels. Scale is always 1.
+- **What is under a point** is UI Automation's `FromPoint`, walked up to a control a person points at; when
+  another window covers it, the app's own tree is searched instead, as the Mac asks the app.
+- **Never through to another app**: the top-level window at the point (`WindowFromPoint`, its root) must be the
+  app's, and so must the foreground window just before the mouse moves; typing checks the foreground every 20
+  characters and stops if it is lost.
+- **Scrolling is in wheel notches**, not lines.
+- **The focus** is the app's only while it is in front (Windows has one focus): before that the card says
+  "where the keyboard focus is", and the password check happens once it is in front.
+
+Checked: the templates, the data and the words with PowerShell mocked (`test/systemPointer.test.ts`); on CI's
+Windows runner, on a WinForms form the test opens: the frame against a real screenshot's size, a point naming the
+text box, the button, an unnamed pad and the password box, a click that counts, a stale expectation refused, a click
+into the text box then typed text read back, a double click, a drag the form measures, wheel scrolls that move a
+list both ways, a right click, typing refused once the password box has the focus, and points outside refused.
+**Not checked**: a monitor scaled above 100% (CI's is not), more than one monitor, apps that draw their own
+interface, elevated apps (Windows keeps a lesser program from sending them input), and any of it by a person.

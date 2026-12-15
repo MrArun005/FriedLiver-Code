@@ -29,8 +29,8 @@ Windows control".
 | `system_ui_read` | The front window of a running app as an outline: one control a line (`#0.3 button "New Note"`), with values and states; the menu bar on request; inside one control with `from` | The Accessibility API, through `bin/friedliver-ui` | UI Automation (`System.Windows.Automation`), from a fixed PowerShell script: the app's window in front, else its main window |
 | `system_ui_act` | One action on one control from that outline: `press`, `set_value` (replaces a field's text), `select`, `focus` | The same | The control's Invoke, Toggle, SelectionItem, ExpandCollapse or Value pattern, or `SetFocus` |
 | `system_ui_keys` | One key combination to that app (`cmd+s`, `return`, `escape`): modifiers and one key from a fixed list | A key event posted to that app's process | `SendKeys`, after the app's window is brought to the front; nothing is sent if it does not come to the front. `cmd` is Ctrl |
-| `system_ui_point` | The pointer at a pixel of the app's front window as its screenshot shows it: click, double click, right click, move, drag, scroll | Real mouse events (CGEvent), after the app is brought to the front | Not yet |
-| `system_ui_type` | Text typed as keys into what has the keyboard focus in that app (up to 2,000 characters) | Key events with the text, posted to that app's process | Not yet |
+| `system_ui_point` | The pointer at a pixel of the app's front window as its screenshot shows it: click, double click, right click, move, drag, scroll | Real mouse events (CGEvent), after the app is brought to the front | `SendInput` mouse events, after the app's window is brought to the front (nothing is sent if it does not come) |
+| `system_ui_type` | Text typed as keys into what has the keyboard focus in that app (up to 2,000 characters) | Key events with the text, posted to that app's process | `SendInput` Unicode key events, only while that app's window is in front |
 
 No brightness: neither OS has a built-in way without extra programs.
 
@@ -87,6 +87,12 @@ agent takes a screenshot of the window (`system_screenshot_window`), decides whe
 - **Never**: password fields (refused under the point, at either end of a drag, and as the focus when typing),
   FriedLiver's own windows, Full auto.
 - After each action the agent is told to take a new screenshot before the next.
+- **On Windows** the PNG is of the process's main window (the window `system_apps` lists, by process id), its
+  whole rectangle as Windows reports it: that includes the thin invisible resize borders around the visible
+  frame, so a point there is over whatever is behind and is refused. Both the screenshot and the pointer run
+  per-monitor DPI aware, so the pixels are the monitor's real pixels at any scaling. The thing under a point is
+  named through UI Automation; a scroll is in wheel notches (Windows scrolls about three lines a notch).
+  Typing stops if another app takes the front while it types.
 
 ### Careful and Do it (`friedliver.system.appControl`)
 
@@ -100,7 +106,8 @@ it". Set on Agents & Accounts → Mac & Windows control → Inside apps, from yo
 | A control or key that sends (Send, Reply, Post, Submit, Return, Space), typed text with a newline | asked every time | done |
 | Anything in a browser | asked every time | done, unless its name says money or caution |
 | Money (Pay, Buy, Book, Subscribe, a price on the button) | asked every time | asked every time |
-| Caution (Delete, Overwrite, Don't Save, Sign Out, Install, Allow, Confirm) | asked every time | asked every time |
+| Caution (Delete, Overwrite, Don't Save, Sign Out, Install, Allow, Confirm; Close, Revert, Quit, Exit) | asked every time | asked every time |
+| Any button, or Return or Space, in a dialog or sheet whose text asks about replacing, overwriting, deleting, erasing, discarding or losing changes ("first.txt already exists. Do you want to replace it?" → "Yes") | asked every time | asked every time |
 | Apps that hold secrets or run commands (terminals, password managers, settings) | asked every time | asked every time |
 | A web page's button with a vague name ("Continue") or none | asked every time | done (owner, 2026-12-15: a page that hides a payment behind such a button is not caught) |
 
