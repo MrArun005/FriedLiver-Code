@@ -1,6 +1,6 @@
 // The Companion's Windows self-update on a real Windows machine (.github/workflows/win-update.yml). node test/update-win.js
 // 1. The install script, started as the Companion starts it (WMI), against a stand-in setup: success, a failing setup,
-//    a setup that leaves another version. The stand-ins are copies of Windows' own exes, so versions are real ones.
+//    a setup that leaves another version. The installed exes are copies of node.exe and whoami.exe, so versions are real ones.
 // 2. COMPANION_UPDATE_E2E=1: a real published Companion (COMPANION_E2E_FROM, default 0.2.1) is installed with its own
 //    setup and started; the newest release is found, downloaded and checked as the Companion does it (GitHub's API and
 //    recorded SHA-256, GitHub's redirects); the running Companion is ended, and the script must install the new setup,
@@ -47,10 +47,13 @@ async function standIn(name, setupBody, expect) {
     fs.mkdirSync(work);
     const argsFile = path.join(root, 'args.txt');
     const setup = path.join(work, 'setup.cmd');
-    fs.writeFileSync(setup, setupBody(exe, argsFile));
+    // The "new version": a copy of whoami.exe (a copy, so its version is its own, not System32's language resources').
+    const fresh = path.join(root, 'new.exe');
+    fs.copyFileSync(path.join(SYS, 'whoami.exe'), fresh);
+    fs.writeFileSync(setup, setupBody(exe, argsFile, fresh));
     const log = path.join(root, 'update.log');
     const app = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 600000)'], { stdio: 'ignore' });
-    const version = productVersion(path.join(SYS, 'whoami.exe'));
+    const version = productVersion(fresh);
     const script = path.join(work, 'install.ps1');
     fs.writeFileSync(script, u.windowsInstallScript({ pid: app.pid, dir, exe, setup, work, log, version, page: `${u.RELEASES_PAGE}/tag/companion-v9.9.9` }));
     const started = u.launchWindowsScript(script, { execFileSync, spawn });
@@ -130,7 +133,7 @@ async function realUpdate() {
 }
 
 (async () => {
-  await standIn('installs', (exe, argsFile) => `@echo off\r\n>>"${argsFile}" echo %*\r\ncopy /y "${path.join(SYS, 'whoami.exe')}" "${exe}" >nul\r\nexit /b 0\r\n`, ({ result, text, exe, version, argsFile }) => {
+  await standIn('installs', (exe, argsFile, fresh) => `@echo off\r\n>>"${argsFile}" echo %*\r\ncopy /y "${fresh}" "${exe}" >nul\r\nexit /b 0\r\n`, ({ result, text, exe, version, argsFile }) => {
     assert.deepStrictEqual(result, { ok: true, detail: version });
     assert.strictEqual(productVersion(exe), version);
     assert.strictEqual(fs.readFileSync(argsFile, 'utf8').trim(), u.WINDOWS_SETUP_ARGS);

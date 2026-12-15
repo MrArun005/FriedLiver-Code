@@ -67,8 +67,53 @@ release job gets a token that can write (`contents: write`).
      (the release page) and **Show log** (`$TMPDIR/friedliver-update.log`,
      with the mount's exit codes). If the `.app` or its folder isn't
      writable, the verified DMG is opened instead.
-   - On Windows and Linux, Install opens the release page.
+   - **Install** on Windows (x64, arm64 when a release has one) downloads
+     `FriedLiverUserSetup-<arch>-*.exe` with the same rules (https, this repo's
+     release downloads and GitHub's asset hosts only, every redirect checked,
+     size and SHA-256 from `SHA256SUMS.txt`, missing or different: it refuses),
+     then offers **Restart to update**. Only a copy installed by that setup
+     updates itself (Inno Setup's `unins000.exe` beside `FriedLiver.exe`, in a
+     folder it can write); the portable zip gets the release page. A PowerShell
+     script in a private temp folder, started through WMI (`Win32_Process.Create`,
+     hidden; a detached child where WMI is off) so it isn't part of FriedLiver's
+     process tree, waits for FriedLiver to quit (300 s, then 60 s for anything
+     else running from its folder; it never kills FriedLiver), runs the setup
+     with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /MERGETASKS=!runcode
+     /DIR="<install folder>" /LOG=…` (upstream's `build/win32/code.iss`; not the
+     `/update=` background mode, which needs upstream's update service), checks
+     that `product.json` now says the new `friedliverVersion`, and starts
+     FriedLiver again (the old one if anything failed). Nothing touches the
+     install before the setup runs, and a setup that fails rolls back its own
+     changes (Inno Setup). The next launch says how it went, with **Download
+     manually** and **Show log** (`%TEMP%\friedliver-update.log`: the setup's exit
+     code and the tail of its own log).
+   - On Linux, Install opens the release page (the `.deb` needs root).
    - `friedliver.update.mode: "off"` (or `update.mode: "none"`) turns this off.
+
+The cross-platform Companion (`companion-cross/`, Windows and Linux) updates from
+the `companion-v…` releases that `companion-release.yml` makes (the Mac Companion
+has its own updater, `companion-app/Sources/Companion/Updater.swift`). 20 s after
+start and every 6 hours it reads `api.github.com/…/releases?per_page=30` and
+offers the newest published `companion-v…` newer than itself in its menu
+(**Update to X and Restart**, **What's New**; **Check for Updates** otherwise).
+The installer must be this release's own asset and carry GitHub's recorded
+`digest` (`sha256:…`, set at upload); the download is held to the same host and
+redirect rules and refused on a size or SHA-256 mismatch. On Windows only an NSIS
+setup install (`Uninstall FriedLiver Companion.exe` beside the exe) updates
+itself: a script like the editor's waits for the Companion to quit, runs the
+setup with `/S --updated`, checks the exe's ProductVersion and starts it again.
+On Linux an AppImage (`$APPIMAGE`) is replaced by a rename beside it and
+relaunched; a `.deb` or the zip gets the release page. The next start says how
+it went (`%TEMP%\friedliver-companion-update.log`). **Settings → Check for
+Updates Automatically** turns the timed checks off.
+
+`.github/workflows/win-update.yml` checks both on a Windows runner (on pushes
+that touch the updaters, or by hand): the install scripts against stand-in setups
+(success, a failing setup, the wrong version), then a real update: an older
+published release (`v1.142.0-17`, Companion `0.2.1` by default) is installed
+with its own setup and started, the latest release is found, downloaded and
+verified exactly as the app does it, the running app is ended, and the new
+version must be installed and running.
 
 Drafts and pre-releases are ignored.
 
