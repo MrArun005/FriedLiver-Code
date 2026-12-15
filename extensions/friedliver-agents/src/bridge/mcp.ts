@@ -581,7 +581,9 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
       const name = params.name;
       const tool = tools.find((t) => t.name === name);
       if (!tool) return { reply: result(id, toolError(`MCP error -32602: Tool ${String(name)} not found`)) };
-      const args = params.arguments === undefined ? {} : params.arguments;
+      const raw = params.arguments === undefined ? {} : params.arguments;
+      // A control's id as the outline prints it ("#0.3"): the same id, so a model that copies it as shown is understood.
+      const args = isObj(raw) ? Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, (k === 'id' || k === 'from') && typeof v === 'string' && /^#\d/.test(v) ? v.slice(1) : v])) : raw;
       // The editor checks every call again; this is so the agent hears what is wrong at once.
       if (!isObj(args) || !parseCall(tool.name, args)) {
         const why = isObj(args) ? schemaProblems(tool.inputSchema as JsonSchema, args) : ['the arguments must be an object'];
