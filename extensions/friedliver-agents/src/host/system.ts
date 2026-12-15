@@ -1937,12 +1937,15 @@ export class SystemControl {
         const inWindow = typeof c.window === 'string' && /^[0-9a-f]{16}$/.test(c.window) ? [c.window] : [];
         const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, 'set', ...inWindow], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...inWindow]);
         // Shown on screen by the FriedLiver pointer while it acts (pointerOverlay.ts), started now while the user is asked.
-        const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), (s) => this.ui(exec, s));
+        // For "Undo last action": the field's value just before it is filled (appUndo.ts says what can be put back). Read
+        // while the pointer shows where it acts, and always finished before the action itself.
+        let reading: Promise<string | undefined> = Promise.resolve(undefined);
+        const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), async (s) => (await reading, this.ui(exec, s)));
         const act = async (signal: AbortSignal) => {
           if (call.action === 'set_value') this.noteWritten(app.pid, call.value);
-          // For "Undo last action": the field's value just before it is filled (appUndo.ts says what can be put back).
-          const before = call.action === 'set_value' ? await this.valueBefore(app, call.id, signal) : undefined;
+          reading = call.action === 'set_value' ? this.valueBefore(app, call.id, signal) : Promise.resolve(undefined);
           await this.guarded(signal, shown);
+          const before = await reading;
           this.noteUndo(app, call.action === 'set_value' ? { kind: 'value', id: call.id, before, after: call.value, what: thing } : { kind: 'menu', menu: call.action === 'press' ? fileMenuUndo(app.name, label) : undefined, what: thing });
           return `Done: ${text} in ${app.name}.`;
         };
