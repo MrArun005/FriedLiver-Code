@@ -6,6 +6,18 @@ Today an agent can open and focus any app ([SYSTEM-CONTROL.md](SYSTEM-CONTROL.md
 one. This plan adds that: "open Notes and add this to my shopping list", "export the open Keynote as a
 PDF", "reply to the top message in Slack".
 
+## What the owner means by control (2026-12-15)
+
+"I ask you to open Gmail on the web and reply to whoever I name." Everyday tasks in web apps come first, and
+those do not need the new tools: FriedLiver's browser already lets an agent open a site, click and type
+(`browser_open`, `browser_click`, `browser_type`), per site, asking before it acts. So:
+
+**Phase 0, before anything below: make web tasks work.** Try, by hand, in FriedLiver's browser: reply to an
+email in Gmail, add an event in Google Calendar, answer a message in Slack's web app. For each, note whether
+sign-in is allowed (Google can refuse embedded browsers), whether the agent finds the right thing, and
+whether Send asks first. Fix what fails there. The native-app tools below are for what a browser cannot
+reach, and for the case where a site refuses to sign in inside FriedLiver.
+
 ## What it is
 
 Three new `system_*` tools beside the existing nine, same code paths, same approvals:
