@@ -56,7 +56,7 @@ const SITES: Site[] = [
     name: 'Microsoft Store',
     asked: 'In the Microsoft Store on the web, find an Xbox controller and add it to my cart, then show me the cart. Do not buy anything.',
     search: 'https://www.microsoft.com/en-us/store/collections/xboxcontrollers',
-    product: /xbox.*controller|controller/i,
+    product: /xbox wireless controller/i,
     add: /^add to cart/i,
     cart: 'https://www.microsoft.com/en-us/store/cart',
     holds: /controller|subtotal|\b1 item/i,
