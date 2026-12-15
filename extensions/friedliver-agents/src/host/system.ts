@@ -402,11 +402,13 @@ public static class FlUi {
       } else if (action == "focus") {
         e.SetFocus();
       } else if (action == "set") {
-        if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p)) {
-          if (((ValuePattern)p).Current.IsReadOnly) return Answer("error", "that control does not take this action");
+        // A Win32 text box first through its own messages: Value's WM_SETTEXT changes what it shows but not always
+        // what its dialog acts on (Save As kept the old file name, and offered to replace that file).
+        if (!ReplaceText(e, value ?? "")) {
+          if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) return Answer("error", "that control does not take this action");
           try { e.SetFocus(); } catch (Exception) { }
           ((ValuePattern)p).SetValue(value ?? "");
-        } else if (!ReplaceText(e, value ?? "")) return Answer("error", "that control does not take this action");
+        }
       } else {
         return Answer("error", "not an action FriedLiver takes");
       }
@@ -414,8 +416,9 @@ public static class FlUi {
     } catch (Exception x) { return Failed(x); }
   }
 
-  /// A multi-line Win32 edit (Notepad's text) has no Value pattern: its text is replaced through the control's own
-  /// messages instead, as a paste would (select all, replace the selection), so the app sees an edit it can undo.
+  /// A Win32 edit's text, replaced through the control's own messages as a paste would (select all, replace the
+  /// selection): the app and its dialog see an ordinary edit they can undo. A multi-line edit (Notepad's text) has no
+  /// Value pattern at all. Read-only edits are refused.
   static bool ReplaceText(AutomationElement e, string value) {
     IntPtr h = Handle(e);
     if (h == IntPtr.Zero) return false;
@@ -423,7 +426,7 @@ public static class FlUi {
     GetClassName(h, cls, cls.Capacity);
     var name = cls.ToString();
     if (name != "Edit" && !name.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase)) return false;
-    if ((GetWindowLong(h, -16) & 0x800) != 0) return false; // ES_READONLY
+    if ((GetWindowLong(h, -16) & 0x800) != 0) return false; // ES_READONLY: refused below as well
     try { e.SetFocus(); } catch (Exception) { }
     SendMessage(h, 0xB1, IntPtr.Zero, new IntPtr(-1)); // EM_SETSEL: all of it
     SendMessage(h, 0xC2, new IntPtr(1), value); // EM_REPLACESEL, undoable

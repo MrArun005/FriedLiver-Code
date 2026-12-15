@@ -58,10 +58,13 @@ plan and what is still to come: [APP-CONTROL-PLAN.md](APP-CONTROL-PLAN.md).
   `msedge`; `.exe` and case don't matter). Keys are sent the Windows way: `cmd` is Ctrl, so `cmd+s` and
   `ctrl+s` are the same. Each call starts PowerShell and compiles its script, so it can take a few seconds.
 - **What Windows does not show**: the title bar and scroll bars are left out (their ids are kept, so other
-  ids don't move); the menu bar is part of the window there, shown with `menus`. Menus and pop-ups that open
-  as windows of their own, and apps hosted by another process (Store apps such as Calculator), are not
-  reached, and most likely neither are apps running as administrator (Windows keeps a lesser program from
-  using them).
+  ids don't move); the menu bar is part of the window there, shown with `menus`, and in Notepad an open menu
+  shows under its menu bar item. A dialog (Save As) shows inside the window that opened it. A Store app such
+  as Calculator is reached under the process that frames its window, which `system_apps` names
+  (`ApplicationFrameHost`). Pop-ups that open as windows of their own are not reached, and most likely
+  neither are apps running as administrator (Windows keeps a lesser program from using them).
+- **Notepad's text** has no UI Automation value to set: `set_value` replaces it through the text box's own
+  messages (select all, then replace, which Notepad can undo), never by typing.
 
 ### By screen and pointer (`system_ui_point`, `system_ui_type`)
 
@@ -194,6 +197,8 @@ The tests mock every program and compile the macOS scripts with `osacompile`;
 CI's Windows runner parses every PowerShell script and runs the process list
 and a clipboard round trip, and drives a small form it opens with the
 `system_ui_*` scripts (read, fill, press, a key, a password box refused, a
-stale id refused). CI's Mac runs the `system_ui_*` helper on TextEdit. Still to try by hand on each OS: opening apps,
+stale id refused). CI's Mac runs the `system_ui_*` helper on TextEdit. On both, whole tasks run in real
+apps through the host code (`test/appControlTasks.test.ts`: TextEdit, Calculator, Notepad, Character Map),
+recorded and timed as the app-control benchmark. Still to try by hand on each OS: opening apps,
 files and links, focus, notifications, volume, Shortcuts and window
 screenshots, with the permissions above.

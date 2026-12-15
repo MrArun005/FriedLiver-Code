@@ -60,7 +60,11 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+      - name: A screen recorder for the app-control tasks (macOS)
+        if: runner.os == 'macOS'
+        run: command -v ffmpeg || brew install ffmpeg
       - name: System control tests
+        timeout-minutes: 40
         working-directory: extensions/friedliver-agents
         env:
           FRIEDLIVER_SYSTEM_SMOKE: ${{ runner.os != 'Linux' && '1' || '' }}

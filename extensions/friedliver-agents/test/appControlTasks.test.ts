@@ -126,8 +126,10 @@ async function startVideo(): Promise<void> {
   const ffmpeg = onPath('ffmpeg');
   const tries: { kind: string; file: string; cmd: string; args: string[] }[] = [];
   const small = ['-vf', "scale='min(1280,iw)':-2", '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+frag_keyframe+empty_moov'];
-  if (MAC) tries.push({ kind: 'screencapture -v', file: path.join(OUT, 'desktop.mov'), cmd: '/usr/sbin/screencapture', args: ['-v', '-V', '1800', '-x', '-k', path.join(OUT, 'desktop.mov')] });
+  // ffmpeg first on the Mac too: screencapture -v wrote no file when stopped early (Ctrl-C), and with a key on its
+  // input it did not stop at all, which held the test run open.
   if (MAC && ffmpeg) tries.push({ kind: 'ffmpeg avfoundation', file: path.join(OUT, 'desktop.mp4'), cmd: ffmpeg, args: ['-y', '-loglevel', 'error', '-f', 'avfoundation', '-framerate', '10', '-capture_cursor', '1', '-i', 'Capture screen 0:none', ...small, path.join(OUT, 'desktop.mp4')] });
+  if (MAC) tries.push({ kind: 'screencapture -v (10 minutes at most)', file: path.join(OUT, 'desktop.mov'), cmd: '/usr/sbin/screencapture', args: ['-v', '-V', '600', '-x', '-k', path.join(OUT, 'desktop.mov')] });
   if (WIN && ffmpeg) tries.push({ kind: 'ffmpeg gdigrab', file: path.join(OUT, 'desktop.mp4'), cmd: ffmpeg, args: ['-y', '-loglevel', 'error', '-f', 'gdigrab', '-framerate', '10', '-draw_mouse', '1', '-i', 'desktop', ...small, path.join(OUT, 'desktop.mp4')] });
   for (const t of tries) {
     const proc = spawn(t.cmd, t.args, { stdio: ['pipe', 'ignore', 'inherit'], windowsHide: true });
@@ -146,14 +148,17 @@ async function startVideo(): Promise<void> {
   console.log(`::warning::No video recorder here (${MAC ? 'screencapture -v failed' : 'no ffmpeg'}): a still after every step instead.`);
 }
 
-/** Stops the video so its file is finished: screencapture -v and ffmpeg both stop at a key on standard input. */
+/** Stops the video so its file is finished ("q" for ffmpeg); whatever does not stop in time is killed, so it cannot hold the run. */
 async function stopVideo(): Promise<void> {
   if (!video) return;
   const { proc, file } = video;
   const done = new Promise<void>((r) => (proc.exitCode !== null ? r() : proc.on('exit', () => r())));
   proc.stdin?.end('q\n');
-  await Promise.race([done, sleep(30_000)]);
-  if (proc.exitCode === null) proc.kill();
+  await Promise.race([done, sleep(20_000)]);
+  if (proc.exitCode === null) proc.kill('SIGINT');
+  await Promise.race([done, sleep(5_000)]);
+  if (proc.exitCode === null) proc.kill('SIGKILL');
+  proc.unref();
   console.log(`Video: ${file} (${existsSync(file) ? `${Math.round(statSync(file).size / 1024)} KB` : 'not written'})`);
 }
 
@@ -161,6 +166,8 @@ class Agent {
   readonly steps: Step[] = [];
   /** Time spent taking stills for the recording, left out of the task's seconds. */
   overheadMs = 0;
+  /** What the last tool said, for the log when a task fails. */
+  last = '';
   constructor(
     private readonly sys: SystemControl,
     private readonly task: string,
@@ -176,6 +183,7 @@ class Agent {
     const p = await this.sys.prepare(call);
     if (risk !== undefined) expect(p.risk, `${call.tool} ${p.text}`).toBe(risk);
     const text = p.thenRead ? await p.thenRead.run(signal) : await p.run(signal);
+    this.last = text;
     const ms = Math.round(performance.now() - t);
     this.steps.push({ tool: call.tool, what: p.text || p.summary, ...(p.risk ? { risk: p.risk } : {}), ms });
     this.log(`${call.tool} ${p.text || p.summary} [risk ${p.risk ?? '-'}] ${ms} ms`);
@@ -292,6 +300,7 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
         await run(a);
       } catch (err) {
         result = `failed: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`.slice(0, 160);
+        a.log(`failed; the last tool said:\n${a.last.slice(0, 3000)}`);
         throw err;
       } finally {
         results.push({ platform: MAC ? 'macOS' : 'Windows', task: name, app, steps: a.steps.length, seconds: (performance.now() - t - a.overheadMs) / 1000, result });
@@ -432,7 +441,16 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
     async function saveAs(a: Agent, target: string) {
       await a.keys(NOTEPAD, 'ctrl+shift+s');
       // The dialog shows inside Notepad's window, as its child "Save As".
-      const name = await a.find(NOTEPAD, (n) => n.role === 'text field' && /^File name/i.test(n.name), { what: 'the Save As dialog\'s file name' });
+      const field = (n: OutlineNode) => n.role === 'text field' && /^File name/i.test(n.name);
+      let name = await a.find(NOTEPAD, field, { what: 'the Save As dialog\'s file name', tries: 4 }).catch(() => undefined);
+      if (!name) {
+        // The shortcut did not open it (seen once on CI): File ▸ Save As… from the menu bar, as a person would.
+        const fileMenu = await a.find(NOTEPAD, (n) => n.role === 'menu item' && /^File$/.test(n.name), { menus: true, what: 'the File menu' });
+        await a.act(NOTEPAD, fileMenu, 'press', 'none');
+        const item = await a.find(NOTEPAD, (n) => n.id.startsWith(`${fileMenu.id}.`) && n.role === 'menu item' && /^Save As/i.test(n.name), { menus: true, what: 'File ▸ Save As', tries: 6 });
+        await a.act(NOTEPAD, item, 'press', 'none');
+        name = await a.find(NOTEPAD, field, { what: 'the Save As dialog\'s file name' });
+      }
       await a.fill(NOTEPAD, name, target);
       const save = await a.find(NOTEPAD, (n) => n.role === 'button' && /^Save$/.test(n.name), { what: 'the Save button', tries: 3 });
       await a.act(NOTEPAD, save, 'press', 'none');

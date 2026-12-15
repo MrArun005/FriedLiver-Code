@@ -175,8 +175,9 @@ How it differs from the Mac:
   knows.
 - **Every-time apps** include the Windows names: browsers as processes (`msedge`, `chrome`, `firefox`,
   `brave`), terminals (`WindowsTerminal`, `wt`, `cmd`, `conhost`, `powershell`, `pwsh`) and password managers.
-- **Not reached**: menus and pop-ups that are windows of their own, Store apps hosted by another process, and
-  most likely apps running as administrator (Windows keeps a lesser program from using them).
+- **Not reached**: pop-ups that are windows of their own, and most likely apps running as administrator
+  (Windows keeps a lesser program from using them). Store apps are reached under the process that frames their
+  window (`ApplicationFrameHost`; checked with Calculator on CI).
 
 Checked: the host and the rules with PowerShell mocked (`test/systemUi.test.ts`: the data goes in on stdin and
 never into the command, the SendKeys table is complete and escaped, the answers become the same words); and
@@ -198,6 +199,23 @@ Checked: the rules, the decision and the settings with the helpers mocked (`test
 `test/systemRequests.test.ts`, `test/systemUi.test.ts`, `test/systemPointer.test.ts`, `test/system.test.ts`).
 **Not checked: either mode by a person on a real task**, such as the owner's examples (a flight booked up to
 the payment, a video edited and saved as a copy).
+
+## The benchmark: whole tasks on CI (2026-12-15)
+
+`test/appControlTasks.test.ts` runs whole tasks in real apps on CI's Mac and Windows runners, through the host
+code, with a scripted agent that sees only what the tools return: it reads the outline, picks controls by role
+and name, acts, and reads again. Each step's risk is checked against the rules above. The runner's desktop is
+recorded (a video, and stills at the end of each task) and the steps and seconds of each task are kept as an
+artifact (`app-control-tasks-macos`, `app-control-tasks-windows`): the baseline to measure against.
+
+- macOS: TextEdit (edit and save; save a copy through File ▸ Duplicate and the save sheet, the original left
+  as it was; Format ▸ Make Rich Text and back; a click and typing by pointer), Calculator (12 + 30).
+- Windows: Notepad (type and Save As; save a copy under a new name; Edit ▸ Time/Date), Calculator, Character
+  Map. The runner's Notepad is the classic one (Win32, menu bar, status bar).
+
+What the runs found: Notepad's text could not be filled (fixed: see SYSTEM-CONTROL.md, "Notepad's text"); on
+the Mac, File ▸ Close on a TextEdit document whose format was changed kept the change by itself and turned the
+.txt into an .rtf, without asking. "Close" is not a risky word, so "Do it" would let an agent do that.
 
 ## What is built: phase 4, Mac (2026-12-15)
 
