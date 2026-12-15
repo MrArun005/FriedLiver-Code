@@ -183,3 +183,45 @@ never into the command, the SendKeys table is complete and escaped, the answers 
 on CI's Windows runner, every script parsed and, on a WinForms form the test opens: read, a field filled and read
 back, a button pressed, a key sent, a password box left out and refused, a stale id refused. **Not checked: any
 of it by a person on a real Windows machine**, in Notepad, Explorer, Edge or Slack.
+
+## What is built: phase 4, Mac (2026-12-15)
+
+`system_ui_point` and `system_ui_type` ([SYSTEM-CONTROL.md](SYSTEM-CONTROL.md), "By screen and pointer"), in the
+same helper (`native/friedliver-ui.swift`: `window`, `point`, `pointer`, `focused`, `type`), off until turned
+on, Mac only.
+
+How it differs from the plan above:
+
+- **No vendor's computer-use model.** Any agent that can read an image uses it: it screenshots the window with
+  `system_screenshot_window`, picks a pixel, and FriedLiver moves the real pointer there. No video, so not
+  Skydive's speed: one screenshot per step.
+- **Pixels of the screenshot, not screen points.** The helper finds the window the screenshot shows (the app's
+  frontmost on-screen window, the first `system_apps` lists for it) and divides by the display's scale, so a
+  Retina screenshot cannot put a click off by 2x. An agent shown a scaled-down image still has to scale back up.
+- **Rule 4 holds for points.** The card names what the app's Accessibility tree says is under the point, and the
+  helper checks it again with the app in front; a change, another app's window on top, or a point outside the
+  window does nothing.
+- **Typing as keys** exists now, for places with no field to fill. It shows the text on the card, refuses
+  password fields, and asks every time when the text has a newline.
+- **Rule 7 is still partly there**: no pause when you touch the mouse while an agent acts.
+
+Checked: the arguments, the card's words, the ask-every-time rules and the helper's refusals with the helper
+mocked (`test/systemPointer.test.ts`); on CI's Mac, against a real TextEdit window (`native/ui-check.sh`): the
+window's frame against a real screenshot of it, what is under its centre, a click (typed text then adds to the
+text instead of replacing the selection), typed text read back, scroll, double click, drag, right click, a changed
+target and points outside the window. **Not checked**: any of it by a person on a
+real Mac; a Retina display (CI's is not); apps that draw their own interface (a video editor, a canvas, a game),
+which is what it is for; scroll direction with natural scrolling; typing into Electron and Java apps.
+
+Fixed in the Mac helper at the same time (phases 1 and 2):
+
+- A read stops after about 12 seconds with what it has, marked as cut, instead of running past the host's
+  20-second limit on a slow app. Not checked on CI: it needs an app that answers slowly.
+- An unnamed container cut at the depth limit, or with more than 80 children, is shown with "more inside"
+  instead of being left out without a word. Checked on TextEdit with a depth of 1.
+- Only the menu bar's closed menus are skipped; an open menu inside the window is read. Checked: the menu bar
+  still lists only its menus, and reading from one shows its items. An open menu in a window is not on CI.
+- The helper refuses malformed ids itself ("0..1") and anything at or below a password field. The ids are
+  checked on CI; the password path is not (TextEdit has no password field).
+- `describe` names the window an id was read in, and `act` refuses the id when another window is in front
+  ("gone"). Checked on CI with a wrong and a right window.

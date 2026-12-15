@@ -14,6 +14,8 @@ export const SYSTEM_TOOLS = [
   'system_ui_read',
   'system_ui_act',
   'system_ui_keys',
+  'system_ui_point',
+  'system_ui_type',
 ] as const;
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
@@ -33,6 +35,8 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_ui_read: "See what is in an app's window",
   system_ui_act: 'Press, fill and choose things in an app',
   system_ui_keys: 'Press keys in an app',
+  system_ui_point: 'Click, drag and scroll in an app',
+  system_ui_type: 'Type text in an app',
 };
 
 /** "Wants to …" on an approval card. */
@@ -49,6 +53,8 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_ui_read: 'see what is on screen in',
   system_ui_act: 'use',
   system_ui_keys: 'press keys in',
+  system_ui_point: 'use the pointer in',
+  system_ui_type: 'type in',
 };
 
 export const SYSTEM_LIMITS = {
@@ -186,12 +192,12 @@ export interface SystemSettingsView {
 
 /** Tools that don't exist on a platform: the page shows them off, and they answer "not supported". */
 export function unsupportedOn(platform: SystemSettingsView['platform']): SystemTool[] {
-  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut'] : [...SYSTEM_TOOLS];
+  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut', ...POINTER_TOOLS] : [...SYSTEM_TOOLS];
 }
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----
 
-export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys'] as const satisfies readonly SystemTool[];
+export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type'] as const satisfies readonly SystemTool[];
 export const isUiTool = (tool: SystemTool): boolean => (UI_TOOLS as readonly SystemTool[]).includes(tool);
 
 /** Off until the user turns them on: new, and they act inside other apps. */
@@ -291,3 +297,20 @@ export function uiOutline(app: string, title: string, nodes: UiNode[], truncated
   if (cut) lines.push('(More than fits: read again with `from` set to a control marked "more inside", or one whose children you need.)');
   return lines.join('\n');
 }
+
+// ---- Screen and pointer (docs/APP-CONTROL-PLAN.md, phase 4): system_ui_point, system_ui_type ----
+
+/** Mac only for now: Windows has no pointer or typing helper yet. */
+export const POINTER_TOOLS = ['system_ui_point', 'system_ui_type'] as const satisfies readonly SystemTool[];
+
+export const POINTER_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll'] as const;
+export type PointerAction = (typeof POINTER_ACTIONS)[number];
+
+export const POINTER_LIMITS = {
+  /** A point's x or y: pixels in a screenshot of the window. */
+  coord: 32_767,
+  /** Lines scrolled by one call, each way. */
+  scroll: 50,
+  /** Characters typed as keys by system_ui_type (fields take longer text through system_ui_act). */
+  text: 2_000,
+};

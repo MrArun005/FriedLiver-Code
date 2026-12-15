@@ -112,7 +112,7 @@ describe('what is asked for every time', () => {
     const on = systemSettings((key) => (key === 'tools' ? { globalValue: { system_ui_read: true } } : undefined));
     expect(on.tools.system_ui_read).toBe(true);
     expect(on.tools.system_ui_act).toBe(false);
-    expect(unsupportedOn('win')).toEqual(['system_shortcut']);
+    expect(unsupportedOn('win')).toEqual(['system_shortcut', 'system_ui_point', 'system_ui_type']);
     expect(unsupportedOn('other')).toEqual(expect.arrayContaining([...UI_TOOLS]));
     expect(unsupportedOn('mac')).toEqual([]);
   });

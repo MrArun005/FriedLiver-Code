@@ -3,9 +3,23 @@
 //
 //   friedliver-ui read <pid> <from id | -> <menus 0|1> <depth> <max nodes>
 //   friedliver-ui describe <pid> <id>
-//   friedliver-ui act <pid> <id> press|select|focus
-//   friedliver-ui act <pid> <id> set          (the new text on standard input)
+//   friedliver-ui act <pid> <id> press|select|focus [window]
+//   friedliver-ui act <pid> <id> set [window]  (the new text on standard input)
+//       window: the token describe returned; if window "0" is another window now, the answer is "gone"
 //   friedliver-ui keys <pid> <mods, comma separated | -> <key>
+//
+// Screen and pointer (system_ui_point, system_ui_type), for what an app draws itself. A point is in pixels of
+// a screenshot of the app's front window (screencapture -o -l<id>, the first of its on-screen windows),
+// from its top-left corner; the helper divides by the display's scale (2 on Retina) to get screen points.
+//
+//   friedliver-ui window <pid>                       the front window: id, x, y, width, height (points), scale
+//   friedliver-ui point <pid> <x> <y>                what is under that pixel, named as describe names it
+//   friedliver-ui pointer <pid> <action> <x> <y> <a> <b>
+//       click|double_click|right_click|move (a b unused), drag (a b: where to), scroll (a b: dx dy lines,
+//       positive right and down). Standard input: {"window", "role", "name"} as point reported them; if
+//       the window or what is under the point differs after the app comes to the front, nothing happens.
+//   friedliver-ui focused <pid>                      what has the keyboard focus in that app
+//   friedliver-ui type <pid>                         types the text on standard input there ("\n" is Return)
 //
 // One line of JSON on standard output, always; exit 0 unless the arguments are wrong. A control's id is
 // its path from the root, child by child: "0" is the front window, "1" the menu bar, "0.3.1" the second
@@ -112,16 +126,235 @@ func roots(_ app: AXUIElement) -> [AXUIElement?] {
     return [window, menuBar]
 }
 
-/// The control an id names, or nil when the window has changed under it.
-func resolve(_ app: AXUIElement, _ id: String) -> AXUIElement? {
-    let parts = id.split(separator: ".").compactMap { Int($0) }
-    guard let first = parts.first, first < 2, parts.count == id.split(separator: ".").count, var element = roots(app)[first] else { return nil }
+/// An id's parts, or nil unless it is 1 to 24 dot-separated numbers of 1 to 3 digits ("0..1", "0.", "+1" are not ids).
+func idParts(_ id: String) -> [Int]? {
+    let pieces = id.split(separator: ".", omittingEmptySubsequences: false)
+    guard !pieces.isEmpty, pieces.count <= 24 else { return nil }
+    var parts: [Int] = []
+    for piece in pieces {
+        guard !piece.isEmpty, piece.count <= 3, piece.allSatisfy({ $0 >= "0" && $0 <= "9" }), let number = Int(piece) else { return nil }
+        parts.append(number)
+    }
+    return parts
+}
+
+/// The control an id names, or nil when the window has changed under it (or the id is not one). `secure`:
+/// it is a password field or inside one, which is never described, read or filled.
+func resolve(_ app: AXUIElement, _ id: String) -> (element: AXUIElement, secure: Bool)? {
+    guard let parts = idParts(id), let first = parts.first, first < 2, var element = roots(app)[first] else { return nil }
+    var secure = isSecure(element)
     for index in parts.dropFirst() {
         let kids = children(element)
-        guard index >= 0, index < kids.count else { return nil }
+        guard index < kids.count else { return nil }
         element = kids[index]
+        if isSecure(element) { secure = true }
     }
-    return element
+    return (element, secure)
+}
+
+/// Which window "0" is, as a short token: describe hands it out and act checks it, so an id read in one window
+/// is never used in another (a dialog that took the focus in between). Its title and size, hashed (FNV-1a).
+func windowIdentity(_ app: AXUIElement) -> String {
+    guard let window = roots(app)[0] else { return "none" }
+    let subrole: String = attribute(window, kAXSubroleAttribute as String) ?? ""
+    let title: String = attribute(window, kAXTitleAttribute as String) ?? ""
+    var size = CGSize.zero
+    if let value: AXValue = attribute(window, kAXSizeAttribute as String) { AXValueGetValue(value, .cgSize, &size) }
+    var hash: UInt64 = 0xcbf29ce484222325
+    for byte in "\(subrole)|\(Int(size.width))x\(Int(size.height))|\(title)".utf8 {
+        hash ^= UInt64(byte)
+        hash = hash &* 0x100000001b3
+    }
+    return String(format: "%016llx", hash)
+}
+
+// ---- Screen and pointer ----
+
+/// The window a screenshot shows: its CGWindowID, its frame in screen points (top-left origin, as CGEvent
+/// uses) and how many screenshot pixels make one point.
+struct FrontWindow {
+    let id: Int
+    let frame: CGRect
+    let scale: CGFloat
+    var pixelWidth: Int { Int((frame.width * scale).rounded()) }
+    var pixelHeight: Int { Int((frame.height * scale).rounded()) }
+}
+
+func onScreenWindows() -> [[String: Any]] {
+    (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+}
+
+func boundsOf(_ info: [String: Any]) -> CGRect? {
+    guard let bounds = info[kCGWindowBounds as String] as? NSDictionary else { return nil }
+    return CGRect(dictionaryRepresentation: bounds as CFDictionary)
+}
+
+func visible(_ info: [String: Any]) -> Bool {
+    if let alpha = info[kCGWindowAlpha as String] as? Double, alpha <= 0 { return false }
+    return true
+}
+
+/// Screenshot pixels per point where that point is: 2 on a Retina display (also in its scaled modes), else 1.
+func scaleAt(_ point: CGPoint) -> CGFloat {
+    var display: CGDirectDisplayID = 0
+    var count: UInt32 = 0
+    if CGGetDisplaysWithPoint(point, 1, &display, &count) != .success || count == 0 { display = CGMainDisplayID() }
+    guard let mode = CGDisplayCopyDisplayMode(display), mode.width > 0, mode.pixelWidth > 0 else { return 1 }
+    return CGFloat(mode.pixelWidth) / CGFloat(mode.width)
+}
+
+/// The app's frontmost window on screen (the list is front to back): the one system_apps lists first for it.
+func frontWindow(_ pid: pid_t) -> FrontWindow? {
+    for info in onScreenWindows() {
+        guard (info[kCGWindowOwnerPID as String] as? Int) == Int(pid), (info[kCGWindowLayer as String] as? Int) == 0, visible(info),
+              let id = info[kCGWindowNumber as String] as? Int, let frame = boundsOf(info), frame.width >= 2, frame.height >= 2 else { continue }
+        return FrontWindow(id: id, frame: frame, scale: scaleAt(CGPoint(x: frame.midX, y: frame.midY)))
+    }
+    return nil
+}
+
+/// A screenshot pixel as a point on the screen, or nil when it is outside the window.
+func screenPoint(_ window: FrontWindow, _ x: Int, _ y: Int) -> CGPoint? {
+    guard x >= 0, y >= 0, x < window.pixelWidth, y < window.pixelHeight else { return nil }
+    return CGPoint(x: window.frame.minX + CGFloat(x) / window.scale, y: window.frame.minY + CGFloat(y) / window.scale)
+}
+
+/// Controls a person points at; the words or picture inside one are that control.
+let pointable: Set<String> = ["button", "link", "checkbox", "radio button", "popup", "menu button", "menu item", "menu", "tab", "row", "cell", "switch", "disclosure", "combo box", "text field", "search field", "text area", "slider", "stepper", "colour well", "incrementor"]
+
+struct Under {
+    let role: String
+    let name: String
+    /// Nothing a person would name: a canvas, a timeline, the window's own background.
+    let area: Bool
+    let secure: Bool
+}
+
+/// What is under a point in that app, as describe names it. Asked of the app itself, so it answers even
+/// while another window covers it; the act checks what is really on top.
+func under(_ app: AXUIElement, _ point: CGPoint) -> Under {
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success, var element = hit else {
+        return Under(role: "", name: "", area: true, secure: false)
+    }
+    var secure = isSecure(element)
+    var role = roleWord(element)
+    var up = element
+    var steps = 0
+    while !pointable.contains(role) && steps < 3 {
+        guard let parent: AXUIElement = attribute(up, kAXParentAttribute as String) else { break }
+        up = parent
+        steps += 1
+        if isSecure(parent) { secure = true }
+        let parentRole = roleWord(parent)
+        if pointable.contains(parentRole) { element = parent; role = parentRole }
+    }
+    if secure { return Under(role: "text field", name: "", area: false, secure: true) }
+    let name = nameOf(element, role: role)
+    return Under(role: role, name: name, area: name.isEmpty && !pointable.contains(role), secure: false)
+}
+
+func focusedPid() -> pid_t? {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 2)
+    guard let focused: AXUIElement = attribute(system, kAXFocusedApplicationAttribute as String) else { return nil }
+    var owner: pid_t = 0
+    return AXUIElementGetPid(focused, &owner) == .success ? owner : nil
+}
+
+/// Brings the app to the front and waits (at most about 1.5 s) until macOS says it is.
+func bringToFront(_ app: AXUIElement, _ pid: pid_t) -> Bool {
+    if focusedPid() == pid { return true }
+    NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+    AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    for _ in 0..<15 {
+        usleep(100_000)
+        if focusedPid() == pid { usleep(100_000); return true }
+    }
+    return false
+}
+
+/// Whose window is really on top at a point: the system-wide hit test, else the window list front to back.
+func ownerAt(_ point: CGPoint) -> pid_t? {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 2)
+    var hit: AXUIElement?
+    if AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success, let element = hit {
+        var owner: pid_t = 0
+        if AXUIElementGetPid(element, &owner) == .success { return owner }
+    }
+    for info in onScreenWindows() where visible(info) {
+        guard let frame = boundsOf(info), frame.contains(point), let owner = info[kCGWindowOwnerPID as String] as? Int else { continue }
+        return pid_t(owner)
+    }
+    return nil
+}
+
+let mouseSource = CGEventSource(stateID: .hidSystemState)
+
+@discardableResult
+func mouse(_ type: CGEventType, _ at: CGPoint, _ button: CGMouseButton = .left, clicks: Int64 = 1) -> Bool {
+    guard let event = CGEvent(mouseEventSource: mouseSource, mouseType: type, mouseCursorPosition: at, mouseButton: button) else { return false }
+    event.setIntegerValueField(.mouseEventClickState, value: clicks)
+    event.post(tap: .cghidEventTap)
+    return true
+}
+
+func press(_ down: CGEventType, _ up: CGEventType, _ at: CGPoint, _ button: CGMouseButton, clicks: Int64) -> Bool {
+    guard mouse(down, at, button, clicks: clicks) else { return false }
+    usleep(40_000)
+    return mouse(up, at, button, clicks: clicks)
+}
+
+/// One wheel event per line, so apps that cap a single event still move the whole way.
+func scroll(_ at: CGPoint, dx: Int, dy: Int) -> Bool {
+    for step in 0..<max(abs(dx), abs(dy)) {
+        // A wheel's positive value shows what is above (or left): the tools' positive is down (and right).
+        let wheelY: Int32 = step < abs(dy) ? (dy > 0 ? -1 : 1) : 0
+        let wheelX: Int32 = step < abs(dx) ? (dx > 0 ? -1 : 1) : 0
+        guard let event = CGEvent(scrollWheelEvent2Source: mouseSource, units: .line, wheelCount: 2, wheel1: wheelY, wheel2: wheelX, wheel3: 0) else { return false }
+        event.location = at
+        event.post(tap: .cghidEventTap)
+        usleep(12_000)
+    }
+    return true
+}
+
+/// Text as key events to that app only: up to 20 UTF-16 units an event (the most one event carries), a
+/// newline as the Return key.
+func typeText(_ value: String, to pid: pid_t) -> Bool {
+    let source = CGEventSource(stateID: .combinedSessionState)
+    var chunk: [UniChar] = []
+    func send(_ code: CGKeyCode, _ units: [UniChar]) -> Bool {
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return false }
+        down.flags = []
+        up.flags = []
+        if !units.isEmpty {
+            down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+        }
+        down.postToPid(pid)
+        usleep(6_000)
+        up.postToPid(pid)
+        usleep(10_000)
+        return true
+    }
+    func flush() -> Bool {
+        if chunk.isEmpty { return true }
+        defer { chunk.removeAll() }
+        return send(0, chunk)
+    }
+    for character in value {
+        if character == "\n" {
+            guard flush(), send(36, []) else { return false }
+            continue
+        }
+        let units = Array(String(character).utf16)
+        if chunk.count + units.count > 20 { guard flush() else { return false } }
+        chunk.append(contentsOf: units)
+    }
+    return flush()
 }
 
 let arguments = CommandLine.arguments
@@ -145,15 +378,19 @@ case "read":
     var nodes: [[String: Any]] = []
     var truncated = false
     let perParent = 80 // a long list or table: its first rows, then "more inside"
+    // A slow app answers each question within 4 s: the whole read stops in time for the host (20 s), with
+    // what it has and `truncated` set.
+    let deadline = Date().addingTimeInterval(12)
 
     func walk(_ element: AXUIElement, _ id: String, _ depth: Int) {
-        if nodes.count >= nodeLimit { truncated = true; return }
+        if nodes.count >= nodeLimit || Date() > deadline { truncated = true; return }
         if isSecure(element) { return }
         let role = roleWord(element)
         let name = nameOf(element, role: role)
         let kids = children(element)
         let cut = depth >= depthLimit && !kids.isEmpty
-        if !name.isEmpty || shownUnnamed.contains(role) {
+        // Anything left out is said: an unnamed group that was cut is shown, with "more inside", so it can be read.
+        if !name.isEmpty || shownUnnamed.contains(role) || cut || kids.count > perParent {
             var node: [String: Any] = ["id": id, "role": role, "name": name]
             if let value = valueOf(element, role: role), value != name { node["value"] = value }
             if let enabled: Bool = attribute(element, kAXEnabledAttribute as String), !enabled { node["disabled"] = true }
@@ -162,8 +399,10 @@ case "read":
             nodes.append(node)
         }
         if cut { return }
-        // A closed menu's items are read only when asked for by id: a menu bar lists its menus, not every item.
-        if role == "menu" && depth > 0 && from == "-" { return }
+        // A menu bar lists its menus, not every item: a closed menu's items are read only when asked for by id.
+        // An open menu in the window (a context menu, a popup's list) is read like the rest.
+        let axRole: String = attribute(element, kAXRoleAttribute as String) ?? ""
+        if axRole == "AXMenuBarItem" && from == "-" { return }
         for (index, kid) in kids.prefix(perParent).enumerated() { walk(kid, "\(id).\(index)", depth + 1) }
     }
 
@@ -172,7 +411,8 @@ case "read":
     if let window = all[0] { title = text(attribute(window, kAXTitleAttribute as String) as String?, max: 200) ?? "" }
     if from != "-" {
         guard let start = resolve(app, from) else { finish(["trusted": true, "error": "gone"]) }
-        walk(start, from, 0)
+        if start.secure { finish(["trusted": true, "error": "secure"]) }
+        walk(start.element, from, 0)
     } else {
         if let window = all[0] { walk(window, "0", 0) }
         if menus, let bar = all[1] { walk(bar, "1", 0) }
@@ -181,16 +421,20 @@ case "read":
 
 case "describe":
     guard arguments.count == 4 else { usage() }
-    guard let element = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
-    if isSecure(element) { finish(["trusted": true, "secure": true]) }
+    guard let found = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
+    if found.secure { finish(["trusted": true, "secure": true]) }
+    let element = found.element
     let role = roleWord(element)
     let enabled: Bool = attribute(element, kAXEnabledAttribute as String) ?? true
-    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled])
+    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled, "window": windowIdentity(app)])
 
 case "act":
-    guard arguments.count == 5 else { usage() }
-    guard let element = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
-    if isSecure(element) { finish(["trusted": true, "error": "secure"]) }
+    // An optional sixth argument: the window describe named. Another window in front now means the id is stale.
+    guard arguments.count == 5 || arguments.count == 6 else { usage() }
+    if arguments.count == 6 && arguments[5] != windowIdentity(app) { finish(["trusted": true, "error": "gone"]) }
+    guard let found = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
+    if found.secure { finish(["trusted": true, "error": "secure"]) }
+    let element = found.element
     NSRunningApplication(processIdentifier: pid)?.activate(options: [])
     usleep(120_000)
     var result = AXError.failure
@@ -255,6 +499,104 @@ case "keys":
     down.postToPid(pid)
     usleep(20_000)
     up.postToPid(pid)
+    finish(["trusted": true, "ok": true])
+
+case "window":
+    guard arguments.count == 3 else { usage() }
+    guard let window = frontWindow(pid) else { finish(["trusted": true, "error": "nowindow"]) }
+    finish(["trusted": true, "id": window.id, "x": Double(window.frame.minX), "y": Double(window.frame.minY), "width": Double(window.frame.width), "height": Double(window.frame.height), "scale": Double(window.scale)])
+
+case "point":
+    guard arguments.count == 5, let x = Int(arguments[3]), let y = Int(arguments[4]) else { usage() }
+    guard let window = frontWindow(pid) else { finish(["trusted": true, "error": "nowindow"]) }
+    let size: [String: Any] = ["window": window.id, "width": window.pixelWidth, "height": window.pixelHeight, "scale": Double(window.scale)]
+    guard let at = screenPoint(window, x, y) else { finish(size.merging(["trusted": true, "error": "outside"]) { $1 }) }
+    let found = under(app, at)
+    if found.secure { finish(size.merging(["trusted": true, "secure": true]) { $1 }) }
+    finish(size.merging(["trusted": true, "role": found.role, "name": found.name, "area": found.area, "secure": false]) { $1 })
+
+case "pointer":
+    guard arguments.count == 8, let x = Int(arguments[4]), let y = Int(arguments[5]), let a = Int(arguments[6]), let b = Int(arguments[7]) else { usage() }
+    let action = arguments[3]
+    guard ["click", "double_click", "right_click", "move", "drag", "scroll"].contains(action) else { usage() }
+    let input = FileHandle.standardInput.readDataToEndOfFile()
+    var expected: [String: Any]? = nil
+    if !input.isEmpty {
+        guard let parsed = (try? JSONSerialization.jsonObject(with: input, options: [])) as? [String: Any] else { usage() }
+        expected = parsed
+    }
+    guard frontWindow(pid) != nil else { finish(["trusted": true, "error": "nowindow"]) }
+    guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
+    // In front now: the window and the point are worked out again, as they are on screen.
+    guard let window = frontWindow(pid) else { finish(["trusted": true, "error": "nowindow"]) }
+    let size: [String: Any] = ["window": window.id, "width": window.pixelWidth, "height": window.pixelHeight, "scale": Double(window.scale)]
+    guard let start = screenPoint(window, x, y) else { finish(size.merging(["trusted": true, "error": "outside"]) { $1 }) }
+    var end = start
+    if action == "drag" {
+        guard let to = screenPoint(window, a, b) else { finish(size.merging(["trusted": true, "error": "outside"]) { $1 }) }
+        end = to
+    }
+    let found = under(app, start)
+    if found.secure { finish(["trusted": true, "error": "secure"]) }
+    if action == "drag" && under(app, end).secure { finish(["trusted": true, "error": "secure"]) }
+    if let expected = expected {
+        let same = (expected["window"] as? Int) == window.id && (expected["role"] as? String) == found.role && (expected["name"] as? String) == found.name
+        if !same { finish(["trusted": true, "error": "changed"]) }
+    }
+    // Never through to another app: what is on top at the point (and where a drag ends) must be this app's.
+    for spot in action == "drag" ? [start, end] : [start] {
+        if let owner = ownerAt(spot), owner != pid {
+            finish(["trusted": true, "error": "covered", "by": NSRunningApplication(processIdentifier: owner)?.localizedName ?? ""])
+        }
+    }
+    var posted = mouse(.mouseMoved, start)
+    usleep(60_000)
+    switch action {
+    case "click":
+        posted = posted && press(.leftMouseDown, .leftMouseUp, start, .left, clicks: 1)
+    case "double_click":
+        // The second press says it is the second (click state 2): that is what makes it a double click.
+        posted = posted && press(.leftMouseDown, .leftMouseUp, start, .left, clicks: 1)
+        usleep(80_000)
+        posted = posted && press(.leftMouseDown, .leftMouseUp, start, .left, clicks: 2)
+    case "right_click":
+        posted = posted && press(.rightMouseDown, .rightMouseUp, start, .right, clicks: 1)
+    case "drag":
+        posted = posted && mouse(.leftMouseDown, start)
+        usleep(100_000)
+        let steps = 16
+        for step in 1...steps where posted {
+            let t = CGFloat(step) / CGFloat(steps)
+            posted = mouse(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+            usleep(16_000)
+        }
+        usleep(80_000)
+        // Let go even when a step failed: a button left down would stay down.
+        posted = mouse(.leftMouseUp, end) && posted
+    case "scroll":
+        posted = posted && scroll(start, dx: max(-50, min(50, a)), dy: max(-50, min(50, b)))
+    default:
+        break
+    }
+    usleep(60_000)
+    if !posted { finish(["trusted": true, "error": "the mouse event could not be made"]) }
+    finish(size.merging(["trusted": true, "ok": true]) { $1 })
+
+case "focused":
+    guard arguments.count == 3 else { usage() }
+    guard let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String) else { finish(["trusted": true, "none": true]) }
+    if isSecure(element) { finish(["trusted": true, "secure": true]) }
+    let role = roleWord(element)
+    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false])
+
+case "type":
+    guard arguments.count == 3 else { usage() }
+    let value = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    if value.isEmpty { finish(["trusted": true, "error": "nothing to type"]) }
+    guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
+    // Checked again in front: focus may have moved to a password field.
+    if let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String), isSecure(element) { finish(["trusted": true, "error": "secure"]) }
+    if !typeText(value, to: pid) { finish(["trusted": true, "error": "the key events could not be made"]) }
     finish(["trusted": true, "ok": true])
 
 default:
