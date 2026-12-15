@@ -473,6 +473,8 @@ export class AgentCore {
       browserPage: options.browserPage,
       index: options.index,
       system: options.system,
+      redirectWaiting: (chatId) => this.redirectWaiting(chatId),
+      takeRedirect: (chatId) => this.takeRedirect(chatId),
       get remember() {
         return options.remember;
       },
@@ -756,6 +758,31 @@ export class AgentCore {
     queue.splice(queue.indexOf(item), 1);
     this.publishQueue(chatId);
     await this.sendMessage(chatId, item.text, item.attachments, item.options).then(item.done, item.failed);
+  }
+
+  /** Queued messages that can go to a running agent as words: text, no images. */
+  private redirectable(chatId: string): Queued[] {
+    return (this.queues.get(chatId) ?? []).filter((q) => q.text.trim() && !q.attachments.length);
+  }
+
+  /** App control (bridgeRequests.ts): whether the person typed (or said) something while the agent works. */
+  redirectWaiting(chatId: string): boolean {
+    return this.redirectable(chatId).length > 0;
+  }
+
+  /**
+   * App control: the person's waiting messages go to the agent at its next step, inside the running turn (a
+   * redirect), not after it: out of the queue, into the transcript as theirs; returns their words.
+   */
+  takeRedirect(chatId: string): string[] {
+    const taken = this.redirectable(chatId);
+    if (!taken.length) return [];
+    const queue = this.queues.get(chatId)!;
+    for (const q of taken) queue.splice(queue.indexOf(q), 1);
+    this.publishQueue(chatId);
+    this.items(chatId, taken.map((q) => ({ kind: 'user' as const, text: q.text, images: [], ...(q.options.refs?.length ? { refs: q.options.refs } : {}) })));
+    for (const q of taken) q.done();
+    return taken.map((q) => q.text);
   }
 
   /** The next queued message, once a turn ended normally. */

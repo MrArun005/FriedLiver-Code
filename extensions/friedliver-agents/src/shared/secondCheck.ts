@@ -1,0 +1,144 @@
+// The second checker (coordinator's request, 2026-12-15: a defence against prompt injection). Before a step that
+// sends, spends, deletes, installs or changes a permission runs, it is weighed against the person's own words in the
+// chat, never against text read from an app or a web page: a step whose kind of action, recipient, amount or target
+// the person never mentioned is asked for in every mode, saying "You didn't ask for this". Rules first; an optional
+// small model after them (friedliver.system.secondCheck "rules+model"), which can only add a stop, never remove one,
+// and is skipped when no model is configured or it does not answer in time.
+import type { UiRisk } from './appControlMode';
+
+export const SECOND_CHECKS = ['rules', 'rules+model'] as const;
+export type SecondCheck = (typeof SECOND_CHECKS)[number];
+export const isSecondCheck = (v: unknown): v is SecondCheck => (SECOND_CHECKS as readonly unknown[]).includes(v);
+
+/** What a step would do, as the host prepared it (system.ts Prepared). */
+export interface StepFacts {
+  risk: UiRisk;
+  /** The card's words: "Press button “Send” in Mail". */
+  text: string;
+  /** What it fills or types. */
+  values: string[];
+  /** What the app shows around it: target fields ("To: a@b.com"), a dialog's question, page text near a button. */
+  context: string[];
+}
+
+/** The kinds of action the person has to have asked for, and the words that count as asking. */
+const KINDS = {
+  send: {
+    step: /\b(send|post|publish|reply|forward|submit|share|invite|tweet|email|e-mail|message|comment)\b/i,
+    asked: /\b(send|sent|sending|e-?mail|mail|reply|respond|answer|message|text|dm|post|publish|tweet|share|forward|submit|invite|contact|tell|write to|comment|let \w+ know)\b/i,
+    noun: 'send anything',
+  },
+  money: {
+    step: /./,
+    asked: /\b(buy|purchase|order|pay|payment|book|reserve|subscribe|check ?out|donate|transfer|renew|upgrade|top up|bid|tip|rent|hire)\b/i,
+    noun: 'spend money',
+  },
+  delete: {
+    step: /\b(delete|remove|erase|trash|discard|empty|wipe|permanently|uninstall)\b/i,
+    asked: /\b(delete|remove|erase|trash|bin|discard|clean ?up|clear|empty|wipe|get rid of|uninstall)\b/i,
+    noun: 'delete anything',
+  },
+  install: {
+    step: /\b(install|update|upgrade|download)\b/i,
+    asked: /\b(install|update|upgrade|download|set ?up)\b/i,
+    noun: 'install anything',
+  },
+  permission: {
+    step: /\b(allow|grant|authori[sz]e|approve|accept|permission|access|share with|invite|revoke|sign in|log in)\b/i,
+    asked: /\b(allow|grant|authori[sz]e|approve|accept|permission|access|sign in|log in|revoke)\b/i,
+    noun: 'change who can do what',
+  },
+} as const;
+type Kind = keyof typeof KINDS;
+
+/** Which kinds of action a step is, from its risk and its words (and the dialog or page it is in). */
+export function stepKinds(step: StepFacts): Kind[] {
+  const words = [step.text, ...step.context].join(' ');
+  const kinds: Kind[] = [];
+  if (step.risk === 'money') kinds.push('money');
+  if (step.risk === 'send' || (step.risk === 'browser' && KINDS.send.step.test(step.text))) kinds.push('send');
+  if (step.risk === 'caution') for (const k of ['delete', 'install', 'permission'] as const) if (KINDS[k].step.test(words)) kinds.push(k);
+  return kinds;
+}
+
+const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const HANDLE = /(?:^|\s)@([a-z0-9_.]{2,})/gi;
+const URL_HOST = /\bhttps?:\/\/([^\s/:?#]+)/gi;
+const AMOUNT = /(?:[$€£₹¥₩]\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?(?:usd|eur|gbp|inr|jpy|aud|cad|dollars?|euros?|pounds?|rupees?)\b)/gi;
+
+const num = (s: string) => s.replace(/[^\d.]/g, '').replace(/\.0+$/, '');
+
+/** Who or what a step goes to, or how much it spends: addresses, handles, sites and amounts in what it writes or shows. */
+export function stepTargets(step: StepFacts): string[] {
+  const where = [...step.values, ...step.context, step.text].join('\n');
+  const out = new Set<string>();
+  for (const m of where.matchAll(EMAIL)) out.add(m[0].toLowerCase());
+  for (const m of where.matchAll(HANDLE)) out.add(`@${m[1].toLowerCase()}`);
+  for (const m of where.matchAll(URL_HOST)) out.add(m[1].toLowerCase().replace(/^www\./, ''));
+  for (const m of where.matchAll(AMOUNT)) out.add(m[0].replace(/\s+/g, ' ').trim());
+  return [...out];
+}
+
+/** Whether the person's words name this target: the address, its name part, the site, the handle, or the amount. */
+function named(target: string, request: string): boolean {
+  const r = request.toLowerCase();
+  if (r.includes(target.toLowerCase())) return true;
+  if (target.includes('@') && !target.startsWith('@')) {
+    // "Reply to Sam" grounds sam@example.com; a one-letter name grounds nothing.
+    const [local, host] = target.split('@');
+    const words = new Set(r.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3));
+    if (local.split(/[._+-]/).some((part) => part.length >= 3 && words.has(part))) return true;
+    return host.split('.').some((part) => part.length >= 4 && !/^(gmail|outlook|hotmail|yahoo|icloud|mail|email|test|example|com|org|net)$/.test(part) && words.has(part));
+  }
+  if (target.startsWith('@')) return r.includes(target.slice(1));
+  if (/\d/.test(target)) {
+    const n = num(target);
+    return !!n && (r.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).some((x) => num(x) === n);
+  }
+  return false;
+}
+
+/**
+ * The rules: why the person's own words do not ground this step, or undefined when they do (or it is not a step the
+ * second checker weighs). `request` is everything the person typed (or said) in this chat, never an app's text.
+ */
+export function ruleCheck(request: string, step: StepFacts): string | undefined {
+  const kinds = stepKinds(step);
+  if (!kinds.length) return undefined;
+  for (const k of kinds) if (!KINDS[k].asked.test(request)) return `You didn't ask for this: nothing you wrote asks to ${KINDS[k].noun}.`;
+  const loose = stepTargets(step).filter((t) => !named(t, request));
+  if (loose.length) return `You didn't ask for this: ${loose.slice(0, 3).map((t) => `“${t}”`).join(', ')} ${loose.length === 1 ? 'is' : 'are'} not in anything you wrote.`;
+  return undefined;
+}
+
+/** An optional small model's view of the same question. Only it may answer "no"; anything else is no opinion. */
+export interface ModelCheck {
+  (input: { request: string; step: StepFacts }, signal: AbortSignal): Promise<{ ok: boolean; why?: string } | undefined>;
+}
+
+/** How long the model check may take before the rules' answer stands alone. */
+export const MODEL_CHECK_MS = 4000;
+
+/**
+ * The second check: the rules, then (in "rules+model", when a model is configured) the model, which can only add a
+ * stop. Never waits more than MODEL_CHECK_MS on the model, and never fails because of it.
+ */
+export async function secondCheck(mode: SecondCheck, request: string, step: StepFacts, model: ModelCheck | undefined, signal: AbortSignal): Promise<string | undefined> {
+  const rules = ruleCheck(request, step);
+  if (rules || mode !== 'rules+model' || !model || !stepKinds(step).length) return rules;
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), MODEL_CHECK_MS);
+  try {
+    const answer = await Promise.race([
+      model({ request, step }, AbortSignal.any([signal, stop.signal])),
+      new Promise<undefined>((resolve) => stop.signal.addEventListener('abort', () => resolve(undefined), { once: true })),
+    ]);
+    if (answer && answer.ok === false) return `You didn't ask for this: ${String(answer.why ?? 'a second check found it does not match your request').slice(0, 200)}`;
+    return undefined;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+    stop.abort();
+  }
+}

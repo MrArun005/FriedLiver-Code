@@ -7,6 +7,7 @@ import { isLocalName, isLocalTarget, STILL_ASKS, type Lookup } from './fullAutoG
 import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, MAX_LINK_DEPTH, type Action, type AgentKey, type AppState, type BridgeItem, type ChatView } from '../shared/model';
 import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
+import { type ModelCheck, type SecondCheck, secondCheck } from '../shared/secondCheck';
 import { asksEveryTime, asksPerApp, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, PAUSE_NOTE, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
@@ -66,6 +67,10 @@ export interface ToolHost {
   permissions?: Pick<Permissions, 'site' | 'tool' | 'add'> & Partial<Pick<Permissions, 'system'>>;
   /** The system_* tools (system.ts, with the user's settings); absent when this editor has none. */
   system?: SystemHost;
+  /** Whether the person sent this busy chat a message that waits (it would go when the turn ends): a redirect. */
+  redirectWaiting?(chatId: string): boolean;
+  /** Takes those messages out of the queue, into the transcript as the person's, and returns their words. */
+  takeRedirect?(chatId: string): string[];
 }
 
 /** What the system_* tools need: the user's settings, the checks and actions (system.ts), the audit log and the status bar. */
@@ -75,7 +80,9 @@ export interface SystemHost {
   /** The person allowed the next action after a stop. */
   resume?(): void;
   /** `appControl` absent is careful. */
-  settings(): { enabled: boolean; fullAutoAllowed: boolean; appControl?: UiMode; whileIWork?: WorkMode; tools: Record<SystemTool, boolean> };
+  settings(): { enabled: boolean; fullAutoAllowed: boolean; appControl?: UiMode; whileIWork?: WorkMode; secondCheck?: SecondCheck; tools: Record<SystemTool, boolean> };
+  /** The optional small model for the second check ("rules+model"); absent when no model is configured. */
+  secondCheckModel?: ModelCheck;
   /** Resolves once the person has been idle a few seconds (a held screen step, "when I'm idle"). */
   idle?(signal: AbortSignal): Promise<void>;
   prepare(call: SystemCall): Promise<Prepared>;
@@ -384,7 +391,12 @@ export class BridgeRequests {
     // In the background, a step that needs the screen (keys, pointer, typing) never takes it unasked: now, when idle, or skip.
     const work = isUiTool(call.tool) ? settings.whileIWork : undefined;
     const screen = work === 'background' && (SCREEN_TOOLS.includes(call.tool) || !!prepared.screen);
-    const once = !!halted || screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once);
+    // The second check: a step that sends, spends, deletes, installs or grants, weighed against the person's own words
+    // in this chat (never an app's): what they never asked for is asked, in every mode, saying so.
+    const unasked = isUiTool(call.tool) && prepared.facts
+      ? await secondCheck(settings.secondCheck ?? 'rules', this.personsWords(caller), { risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }, sys.secondCheckModel, signal)
+      : undefined;
+    const once = !!unasked || !!halted || screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once);
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;
     const remembered = grant ? this.host.permissions?.system?.(call.tool, prepared.target) : undefined;
@@ -396,7 +408,7 @@ export class BridgeRequests {
     const review = doit && prepared.risk === 'send' && !!caller;
     const auto = !once && !review && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit);
     // Why it stops, in the owner's words, on the card.
-    const riskWords = once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined;
+    const riskWords = unasked ?? (once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined);
     const why = halted
       ? `${halted} Allow to let the agent go on.`
       : screen
@@ -444,13 +456,37 @@ export class BridgeRequests {
     if (now.target !== prepared.target || now.text !== prepared.text || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');
     // After acting in an app, the window read again comes back with the result, but only where reading that app
     // would have gone ahead without asking: an action allowed once is not a way to read what was never allowed.
-    const look = now.thenRead && this.readCovered(id, settings, mode, now.target, now.thenRead.risk) ? now.thenRead : now;
-    const text = await look.run(signal);
+    // A new instruction typed while the agent works goes to it at the next step boundary, as a redirect: a step not
+    // started yet is not started, a plan drops its steps not run, and the agent plans again from the person's words.
+    const redirected = () => !!caller && !!this.host.redirectWaiting?.(caller.id);
+    if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
+    const covered = !!now.thenRead && this.readCovered(id, settings, mode, now.target, now.thenRead.risk);
+    let text = covered ? await now.thenRead!.run(signal) : await now.run(signal, { redirected });
+    if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);
     // FriedLiver's own notes for the agent (Do it's rules, working in the background), before the window's untrusted words.
     const notes = call.tool === 'system_ui_read' ? [mode === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? PAUSE_NOTE : ''].filter(Boolean) : [];
     if (notes.length) return { text: `${notes.join('\n\n')}\n\n(Those are FriedLiver's, from the user's settings. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     return { text, summary: now.summary };
+  }
+
+  /** Everything the person typed (or said) in this chat, newest last: the second check's ground truth. Never an app's text. */
+  private personsWords(caller: ChatView | undefined): string {
+    if (!caller) return '';
+    const items = this.chat(caller.id)?.items ?? caller.items;
+    return items
+      .filter((i): i is Extract<typeof i, { kind: 'user' }> => i.kind === 'user')
+      .slice(-20)
+      .map((i) => i.text)
+      .join('\n');
+  }
+
+  /** The person's new instruction, for the agent, after a step (or instead of one). */
+  private redirect(chatId: string): string {
+    const said = this.host.takeRedirect?.(chatId) ?? [];
+    if (!said.length) return '';
+    const words = said.map((t) => `“${clean(t, 2000)}”`).join('\n');
+    return `\n\nThe person sent a new instruction while you worked (their own words, typed in this chat):\n${words}\nIt comes before what you were doing: drop the steps you had not run yet, look at the window as it is now, and do what they say. Steps already done stay done.`;
   }
 
   /** Waits for the user's answer to a request no chat holds. */

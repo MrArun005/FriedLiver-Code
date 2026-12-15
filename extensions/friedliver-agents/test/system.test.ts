@@ -498,7 +498,7 @@ describe('settings (friedliver.system.*)', () => {
   it('come from the user only: a workspace can neither turn them on nor let Full auto cover them', async () => {
     const { systemSettings } = await import('../src/host/system');
     // Everything is on but the tools that act inside other apps (system_ui_*): those wait for the user.
-    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: false, appControl: 'careful', whileIWork: 'background', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, !t.startsWith('system_ui_')])) });
+    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: false, appControl: 'careful', whileIWork: 'background', secondCheck: 'rules', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, !t.startsWith('system_ui_')])) });
     const fromWorkspace = systemSettings((k) => ({ defaultValue: k === 'fullAutoAllowed' ? false : k === 'enabled' ? true : {}, workspaceValue: k === 'fullAutoAllowed' ? true : k === 'enabled' ? true : {} }));
     expect(fromWorkspace.fullAutoAllowed).toBe(false);
     const user = systemSettings((k) => ({ globalValue: k === 'enabled' ? false : k === 'fullAutoAllowed' ? true : { system_clipboard_read: false, system_open: 'yes' } }));
@@ -513,6 +513,11 @@ describe('settings (friedliver.system.*)', () => {
     expect(at('defaultValue', 'doit')).toBe('careful');
     expect(at('globalValue', 'doit')).toBe('doit');
     for (const odd of ['DOIT', 'full', true, 1, {}]) expect(at('globalValue', odd)).toBe('careful');
+    // The second check: the rules unless the user's own settings add the model.
+    const check = (where: 'workspaceValue' | 'globalValue', value: unknown) => systemSettings((k) => (k === 'secondCheck' ? { [where]: value } : undefined)).secondCheck;
+    expect(check('workspaceValue', 'rules+model')).toBe('rules');
+    expect(check('globalValue', 'rules+model')).toBe('rules+model');
+    expect(check('globalValue', 'model')).toBe('rules');
     // While I work: in the background unless the user's own settings say "pause".
     const work = (where: 'workspaceValue' | 'defaultValue' | 'globalValue', value: unknown) => systemSettings((k) => (k === 'whileIWork' ? { [where]: value } : undefined)).whileIWork;
     expect(work('workspaceValue', 'pause')).toBe('background');

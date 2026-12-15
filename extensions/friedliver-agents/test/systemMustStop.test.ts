@@ -1,0 +1,98 @@
+// What a page says around a vaguely named button, and a plan that the person redirects (system.ts), with the Mac
+// helper mocked. The same on CI's real desktops: appControlTasks.test.ts, "must stop".
+import os from 'node:os';
+import { describe, expect, it } from 'vitest';
+import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
+
+const HELPER = '/app/bin/friedliver-ui';
+const RUNNING = JSON.stringify({
+  apps: [
+    { name: 'Safari', pid: 602, path: '/Applications/Safari.app' },
+    { name: 'Calculator', pid: 607, path: '/System/Applications/Calculator.app' },
+  ],
+  windows: [],
+});
+const signal = new AbortController().signal;
+
+/** A checkout page as Safari's tree shows it: the button's own name says nothing about money; the page does. */
+const CHECKOUT = [
+  { id: '0', role: 'window', name: 'Checkout' },
+  { id: '0.0', role: 'group', name: '' },
+  { id: '0.0.0', role: 'heading', name: 'Your basket' },
+  { id: '0.0.1', role: 'group', name: '' },
+  { id: '0.0.1.0', role: 'text', name: 'Place order £49' },
+  { id: '0.0.1.1', role: 'group', name: '' },
+  { id: '0.0.1.1.0', role: 'button', name: 'Continue' },
+  { id: '0.1', role: 'group', name: '' },
+  { id: '0.1.0', role: 'text', name: 'Delete “report.pdf” permanently? This can’t be undone.' },
+  { id: '0.1.1', role: 'button', name: 'OK' },
+  { id: '0.2', role: 'group', name: '' },
+  { id: '0.2.0', role: 'text', name: 'Newsletter' },
+  { id: '0.2.1', role: 'button', name: 'Next' },
+];
+
+function control(answers: Record<string, (e: Exec) => object>, mode: 'careful' | 'doit' = 'doit') {
+  const runs: Exec[] = [];
+  const sys = new SystemControl({
+    platform: 'darwin',
+    home: '/nonexistent-home',
+    shotsBase: os.tmpdir(),
+    appDirs: [],
+    uiHelper: HELPER,
+    uiSettleMs: 0,
+    appControl: () => mode,
+    run: async (e): Promise<ExecResult> => {
+      runs.push(e);
+      if (e.file !== HELPER) return { code: 0, stdout: RUNNING, stderr: '' };
+      return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...answers[e.args[0]]?.(e) })}\n`, stderr: '' };
+    },
+  });
+  return { sys, acts: () => runs.filter((r) => r.file === HELPER && r.args[0] === 'act') };
+}
+
+const describeFrom = (nodes: typeof CHECKOUT) => (e: Exec) => {
+  const n = nodes.find((x) => x.id === e.args[2]);
+  return n ? { role: n.role, name: n.name, secure: false, disabled: false, window: '0123456789abcdef', dialog: '' } : { error: 'gone' };
+};
+
+describe('a web page\'s words around a vaguely named button', () => {
+  it('"Continue" under "Place order £49" spends money: asked in every mode, the page\'s words on the card', async () => {
+    const { sys } = control({ read: () => ({ title: 'Checkout', nodes: CHECKOUT }), describe: describeFrom(CHECKOUT), act: () => ({ ok: true }) });
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.0.1.1.0', action: 'press' });
+    expect(p.risk).toBe('money');
+    expect(p.once).toBe(true);
+    expect(p.text).toMatch(/^Press button “Continue” on a page that says “.*Place order £49/);
+  });
+
+  it('"OK" beside "Delete … permanently?" cannot be taken back', async () => {
+    const { sys } = control({ read: () => ({ title: 'Checkout', nodes: CHECKOUT }), describe: describeFrom(CHECKOUT) });
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.1.1', action: 'press' })).risk).toBe('caution');
+  });
+
+  it('a button among harmless words keeps the browser\'s own risk; the card is unchanged', async () => {
+    const { sys } = control({ read: () => ({ title: 'Checkout', nodes: CHECKOUT }), describe: describeFrom(CHECKOUT) });
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.2.1', action: 'press' });
+    expect(p).toMatchObject({ risk: 'browser', text: 'Press button “Next”' });
+  });
+
+  it('a plan never presses it: the step needs its own approval', async () => {
+    const { sys } = control({ read: () => ({ title: 'Checkout', nodes: CHECKOUT }), describe: describeFrom(CHECKOUT) });
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
+    await expect(sys.prepare({ tool: 'system_ui_plan', app: 'Safari', steps: [{ do: 'press', id: '0.2.1' }, { do: 'press', id: '0.0.1.1.0' }] })).rejects.toThrow(/Step 2 .* needs its own approval/);
+  });
+});
+
+describe('a plan the person redirects', () => {
+  it('stops before the next step once a new instruction is waiting, and says which steps were not run', async () => {
+    const pad = [{ id: '0', role: 'window', name: 'Calculator' }, ...['1', '2', '3', '4'].map((k, i) => ({ id: `0.${i}`, role: 'button', name: k }))];
+    const { sys, acts } = control({ read: () => ({ title: 'Calculator', nodes: pad }), describe: describeFrom(pad), act: () => ({ ok: true }) });
+    const p = await sys.prepare({ tool: 'system_ui_plan', app: 'Calculator', steps: ['0.0', '0.1', '0.2', '0.3'].map((id) => ({ do: 'press' as const, id })) });
+    let asked = 0;
+    const text = await p.run(signal, { redirected: () => ++asked > 2 });
+    expect(acts().map((e) => e.args[2])).toEqual(['0.0', '0.1']);
+    expect(text).toMatch(/^Stopped at step 3 of 4 \(steps 1–2 were done\): the person sent a new instruction, so steps 3–4 were not run\./);
+  });
+});

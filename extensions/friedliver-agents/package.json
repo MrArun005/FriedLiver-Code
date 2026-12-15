@@ -1172,6 +1172,20 @@
           "scope": "machine",
           "markdownDescription": "What agents acting in your apps (`system_ui_*`) do while you use the computer. The Stop command stops them in either case. Only your user settings count."
         },
+        "friedliver.system.secondCheck": {
+          "type": "string",
+          "enum": [
+            "rules",
+            "rules+model"
+          ],
+          "enumDescriptions": [
+            "Rules: a step that sends, spends, deletes, installs or changes a permission, whose kind of action, recipient, amount or site you never mentioned in the chat, is asked for in every mode (\"You didn't ask for this\").",
+            "Rules, then a small model when one is configured: it can only add a stop, and when there is none or it does not answer within 4 seconds the rules' answer stands."
+          ],
+          "default": "rules",
+          "scope": "machine",
+          "markdownDescription": "The second check before an agent acting in your apps (`system_ui_*`) sends, spends, deletes, installs or changes a permission: the step is weighed against your own words in the chat, never against what an app or web page says. Only your user settings count."
+        },
         "friedliver.system.tools": {
           "type": "object",
           "scope": "machine",
