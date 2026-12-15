@@ -1996,12 +1996,12 @@ export class SystemControl {
       run: async (signal) => {
         // For "Undo last action": full screen and minimize (and maximize on Windows) are taken back by the window's own
         // restore, when the window was in neither state before (appUndo.ts windowUndoable).
-        // Minimize needs no look first (a minimized window cannot be minimized again), and one would come in the middle
-        // of the window system's animation after a restore; full screen (and Windows' maximize) is looked at first.
-        const mayUndo = call.action !== 'minimize' && windowUndoable(this.platform, call.action, {}) !== undefined;
-        const before = mayUndo ? await this.ui<WindowState>(this.uiExec(['arrange', String(app.pid), 'frame']), signal).catch(() => undefined) : undefined;
+        // No extra look at the window before acting (it would come in the middle of the window system's animations):
+        // what it was is what the last arrange in this session left, else taken as neither full screen nor minimized.
+        const before = this.windowStates.get(app.pid) ?? {};
         const r = await this.ui<WindowState>(this.uiExec(['arrange', String(app.pid), call.action]), signal);
-        const undo = windowUndoable(this.platform, call.action, call.action === 'minimize' ? {} : before);
+        this.windowStates.set(app.pid, r);
+        const undo = windowUndoable(this.platform, call.action, before);
         this.lastAction = { seq: ++this.undoSeq, at: Date.now(), app, what: `${app.name}'s window`, ...(undo ? { how: { kind: 'window' as const, state: undo } } : {}) };
         return `Done: ${text}. ${windowWords(app.name, r)}`;
       },
@@ -2551,6 +2551,8 @@ export class SystemControl {
   // ---- Undo last action (shared/appUndo.ts) ----
 
   private undoSeq = 0;
+  /** What each app's window was left as by the last system_window here (for Undo). */
+  private readonly windowStates = new Map<number, WindowState>();
   /** The last action in an app, and how it could be taken back (nothing when it cannot). */
   private lastAction?: { seq: number; at: number; app: RunningApp; what: string; how?: { kind: 'value'; id: string; before: string; after: string } | { kind: 'menu'; menu: MenuUndoKind } | { kind: 'window'; state: 'fullScreen' | 'minimized' | 'maximized' } };
 

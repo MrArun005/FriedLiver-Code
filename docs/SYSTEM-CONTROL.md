@@ -478,7 +478,7 @@ On the history page and as **FriedLiver: Undo Last App Action**: it says what it
   the app's own Edit ▸ Undo menu item, pressed only when its title names that action ("Undo Typing", "Undo Rename",
   "Undo Move of …"). macOS only: Windows' Undo items do not say what they undo, so FriedLiver does not press them.
 - **Windows arranged with `system_window`**: full screen and minimize (and maximize on Windows) are taken back by the
-  window's own restore, when the window was in none of those states before and is still as the agent left it. Tiling
+  window's own restore, when the window was in none of those states before (as FriedLiver last left it) and is still as the agent left it. Tiling
   to a half and the Mac's maximize move it to a new frame; putting the old frame back would need a new helper call, so
   they are not offered.
 - Only the last action, once, within 10 minutes. The undo goes in the action log.
