@@ -300,6 +300,37 @@ describe.runIf(SMOKE && process.platform === 'darwin')('system_window and a draw
     expect(back.width).toBeGreaterThan(100);
   }, 120_000);
 
+  it('50 reads of Chrome in a row: its page stays in the outline and Chrome still comes to the front', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-chrome-reads-'));
+    const page = path.join(dir, 'probe.html');
+    writeFileSync(page, '<!doctype html><title>Probe page</title><h1>Probe heading</h1><button>Probe button</button>');
+    // Its own profile, so nothing of the runner's Chrome comes into it.
+    execFileSync('/usr/bin/open', ['-na', 'Google Chrome', '--args', `--user-data-dir=${path.join(dir, 'profile')}`, '--no-first-run', '--no-default-browser-check', page]);
+    try {
+      let first = -1;
+      for (let i = 0; i < 40 && first < 0; i++, await sleep(250)) {
+        const out = await (await sys.prepare({ tool: 'system_ui_read', app: 'Google Chrome' })).run(signal).catch(() => '');
+        if (out.includes('Probe button')) first = i;
+      }
+      expect(first, 'Chrome\'s page came into the outline').toBeGreaterThanOrEqual(0);
+      const missing: number[] = [];
+      for (let i = 0; i < 50; i++) {
+        const out = await (await sys.prepare({ tool: 'system_ui_read', app: 'Google Chrome' })).run(signal);
+        if (!out.includes('Probe button')) missing.push(i);
+      }
+      expect(missing, 'reads whose outline lost the page').toEqual([]);
+      execFileSync('/usr/bin/open', ['-a', 'Finder']);
+      await sleep(1000);
+      expect(await (await sys.prepare({ tool: 'system_focus', app: 'Google Chrome' })).run(signal)).toMatch(/in front/);
+    } finally {
+      try {
+        execFileSync('/usr/bin/pkill', ['-TERM', '-f', `user-data-dir=${path.join(dir, 'profile')}`]);
+      } catch {
+        // Gone already.
+      }
+    }
+  }, 300_000);
+
   it('draws a stroke in a canvas: the pen goes down, moves along it and comes up', async () => {
     const { buildMacWhiteboard } = await import('./scenarioKit');
     const app = buildMacWhiteboard(os.homedir());
