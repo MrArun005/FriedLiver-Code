@@ -1,0 +1,483 @@
+// Voice from the Companion: the messages it sends, when spoken words start a request, follow it up or stop it,
+// the editor's side of the link (a real socket), and a whole spoken request run against the Demo agent.
+import { readFileSync, statSync } from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { VoiceLink, voiceAddress, voiceLinkPath, type VoiceLinkFile } from '../src/host/voiceLink';
+import { VOICE_CONTINUE_MS, VoiceRun, type VoiceCore } from '../src/host/voiceRun';
+import {
+  DEFAULT_VOICE_TIMING,
+  MAX_VOICE_LINE,
+  MAX_VOICE_TEXT,
+  Utterance,
+  VoiceSession,
+  cleanSpoken,
+  encodeVoice,
+  isNoise,
+  isStopPhrase,
+  letters,
+  parseVoiceMessage,
+  tailStart,
+  type VoiceAction,
+  type VoiceIn,
+  type VoiceOut,
+} from '../src/shared/voice';
+import { disposeCores, gitRepo, makeCore, tmpDir, waitFor } from './helpers';
+
+afterEach(disposeCores);
+
+const TOKEN = 'ab'.repeat(24);
+const line = (o: object) => JSON.stringify({ v: 1, ...o });
+
+describe('voice messages', () => {
+  it('reads each kind the Companion sends', () => {
+    expect(parseVoiceMessage(line({ type: 'hello', token: TOKEN, client: 'companion-mac' }))).toEqual({ type: 'hello', token: TOKEN, client: 'companion-mac' });
+    expect(parseVoiceMessage(line({ type: 'partial', utterance: 'u-1', seq: 0, text: 'open TextEdit' }))).toEqual({ type: 'partial', utterance: 'u-1', seq: 0, text: 'open TextEdit' });
+    expect(parseVoiceMessage(line({ type: 'final', utterance: 'u_2', seq: 9, text: 'open TextEdit and type hello' }))).toMatchObject({ type: 'final', seq: 9 });
+    expect(parseVoiceMessage(line({ type: 'cancel', utterance: 'u3' }))).toEqual({ type: 'cancel', utterance: 'u3' });
+    expect(parseVoiceMessage(line({ type: 'typed', text: 'and make it bold' }))).toEqual({ type: 'typed', text: 'and make it bold' });
+  });
+
+  it('refuses anything else: another version, bad ids, a negative or fractional seq, an unknown client, junk', () => {
+    const bad = [
+      JSON.stringify({ v: 2, type: 'typed', text: 'x' }),
+      JSON.stringify({ type: 'typed', text: 'x' }),
+      line({ type: 'partial', utterance: '../x', seq: 1, text: 'x' }),
+      line({ type: 'partial', utterance: 'x'.repeat(41), seq: 1, text: 'x' }),
+      line({ type: 'partial', utterance: 'u1', seq: -1, text: 'x' }),
+      line({ type: 'partial', utterance: 'u1', seq: 1.5, text: 'x' }),
+      line({ type: 'partial', utterance: 'u1', seq: 1, text: 7 }),
+      line({ type: 'hello', token: 'short', client: 'companion-mac' }),
+      line({ type: 'hello', token: TOKEN, client: 'someone-else' }),
+      line({ type: 'approve', id: 'c1' }), // there is no such thing: words only
+      line({ type: 'typed' }),
+      '[1,2]',
+      'null',
+      'not json',
+      line({ type: 'typed', text: 'x'.repeat(MAX_VOICE_LINE) }),
+    ];
+    for (const b of bad) expect(parseVoiceMessage(b), b.slice(0, 80)).toBeNull();
+  });
+
+  it('keeps words to one clean line of bounded length', () => {
+    expect(cleanSpoken('open\nTextEdit\u0007 and\t type   hello\u2028')).toBe('open TextEdit and type hello');
+    expect(parseVoiceMessage(line({ type: 'typed', text: 'y'.repeat(MAX_VOICE_TEXT + 50) }))).toEqual({ type: 'typed', text: 'y'.repeat(MAX_VOICE_TEXT) });
+  });
+
+  it('encodes one line the other side reads back', () => {
+    const msgs: VoiceIn[] = [
+      { type: 'partial', utterance: 'u1', seq: 3, text: 'say "hi" \\ there' },
+      { type: 'typed', text: 'ünïcödé and 日本語' },
+    ];
+    for (const m of msgs) {
+      const out = encodeVoice(m);
+      expect(out.endsWith('\n')).toBe(true);
+      expect(out.slice(0, -1)).not.toContain('\n');
+      expect(parseVoiceMessage(out.trim())).toEqual(m);
+    }
+    const reply: VoiceOut = { type: 'sent', text: 'and then reply to her', into: 'turn' };
+    expect(JSON.parse(encodeVoice(reply))).toEqual({ v: 1, ...reply });
+  });
+});
+
+describe('words', () => {
+  it('knows a stop said on its own from a request that mentions stopping', () => {
+    for (const s of ['stop', 'Stop.', 'STOP!', 'okay, stop', 'no no stop', 'cancel that please', 'stop stop stop', 'never mind', 'Nevermind.', 'wait, cancel', 'abort', 'stop it now']) expect(isStopPhrase(s), s).toBe(true);
+    for (const s of ['stop the server', 'cancel my subscription email', 'open TextEdit', 'please', '', 'um', 'don’t stop', 'stop and then open notes']) expect(isStopPhrase(s), s).toBe(false);
+  });
+
+  it('treats "um" and punctuation as nothing', () => {
+    expect(isNoise('um, uh... hmm')).toBe(true);
+    expect(isNoise(' .,! ')).toBe(true);
+    expect(isNoise('um open notes')).toBe(false);
+  });
+
+  it('finds where new words start even when the recognizer respelled the old ones', () => {
+    const handled = letters('open TextEdit and');
+    expect('open text edit and type hello'.slice(tailStart('open text edit and type hello', handled))).toBe('type hello');
+    expect('Open TextEdit, and then type hello.'.slice(tailStart('Open TextEdit, and then type hello.', letters('Open TextEdit,')))).toBe('and then type hello.');
+    expect(tailStart('short', letters('much longer than this'))).toBe(5);
+    expect(tailStart('  hello', '')).toBe(2);
+    expect(letters('Café TextEdit 2!')).toBe('cafetextedit2');
+  });
+});
+
+/** Feeds partials at the given times; returns every action with when it happened. */
+function speak(u: Utterance, steps: [number, string, 'partial' | 'final' | 'tick'][]): [number, VoiceAction][] {
+  const out: [number, VoiceAction][] = [];
+  let seq = 0;
+  for (const [at, text, kind] of steps) {
+    const got = kind === 'tick' ? u.tick(at) : kind === 'final' ? u.final(seq++, text, at) : u.partial(seq++, text, at);
+    for (const a of got) out.push([at, a]);
+  }
+  return out;
+}
+
+describe('when spoken words start a request', () => {
+  it('starts once the first clause has been stable for 1.2 s, not before', () => {
+    const u = new Utterance();
+    const got = speak(u, [
+      [0, 'open', 'partial'],
+      [300, 'open TextEdit', 'partial'],
+      [700, 'open TextEdit and type', 'partial'],
+      [1000, 'open TextEdit and type hello', 'partial'],
+      [2100, '', 'tick'], // 1.1 s after the last change: not yet
+      [2200, '', 'tick'],
+    ]);
+    expect(got).toEqual([[2200, { kind: 'send', text: 'open TextEdit and type hello', first: true }]]);
+    expect(u.nextDeadline()).toBeUndefined(); // nothing left to wait for
+  });
+
+  it('says when the next check is due', () => {
+    const u = new Utterance();
+    u.partial(0, 'open TextEdit', 500);
+    expect(u.nextDeadline()).toBe(500 + DEFAULT_VOICE_TIMING.stableMs);
+    u.partial(1, 'stop', 900);
+    expect(u.nextDeadline()).toBe(900 + DEFAULT_VOICE_TIMING.stopStableMs);
+  });
+
+  it('does not start on a lone word, however long the pause, until the utterance ends', () => {
+    const u = new Utterance();
+    expect(speak(u, [[0, 'open', 'partial'], [5000, '', 'tick']])).toEqual([]);
+    expect(speak(u, [[6000, 'open', 'final']])).toEqual([[6000, { kind: 'send', text: 'open', first: true }]]);
+  });
+
+  it('starts at once on a finished sentence the speaker has moved past', () => {
+    const u = new Utterance();
+    const got = speak(u, [
+      [0, 'Open TextEdit and type hello.', 'partial'],
+      [200, 'Open TextEdit and type hello. Then', 'partial'],
+    ]);
+    expect(got).toEqual([[200, { kind: 'send', text: 'Open TextEdit and type hello.', first: true }]]);
+  });
+
+  it('sends later speech as follow-ups to the same request, never again what was sent', () => {
+    const u = new Utterance();
+    const got = speak(u, [
+      [0, 'open TextEdit and type hello', 'partial'],
+      [1300, '', 'tick'],
+      // The recognizer respells what was sent while more comes.
+      [1500, 'Open text edit and type hello and then', 'partial'],
+      [1900, 'Open text edit and type hello and then reply to her', 'partial'],
+      [3200, '', 'tick'],
+      [3500, 'Open text edit and type hello and then reply to her', 'final'],
+    ]);
+    expect(got).toEqual([
+      [1300, { kind: 'send', text: 'open TextEdit and type hello', first: true }],
+      [3200, { kind: 'send', text: 'and then reply to her', first: false }],
+    ]);
+  });
+
+  it('sends what is left when the utterance ends, and nothing empty or repeated', () => {
+    const u = new Utterance();
+    const got = speak(u, [
+      [0, 'open notes', 'partial'],
+      [1300, '', 'tick'],
+      [1400, 'open notes um', 'partial'],
+      [1500, 'open notes, um.', 'final'],
+    ]);
+    expect(got).toEqual([[1300, { kind: 'send', text: 'open notes', first: true }]]);
+    expect(u.final(99, 'open notes and add milk', 2000)).toEqual([]); // ended: later lines change nothing
+    expect(u.partial(100, 'open notes and add milk', 2000)).toEqual([]);
+  });
+
+  it('ignores lines that arrive out of order', () => {
+    const u = new Utterance();
+    expect(u.partial(5, 'open notes', 0)).toEqual([]);
+    expect(u.partial(3, 'something older', 100)).toEqual([]);
+    expect(u.tick(1300)).toEqual([{ kind: 'send', text: 'open notes', first: true }]);
+  });
+
+  it('drops what was not sent when the utterance is cancelled', () => {
+    const u = new Utterance();
+    u.partial(0, 'delete all my files', 0);
+    u.cancel();
+    expect(u.tick(5000)).toEqual([]);
+    expect(u.final(1, 'delete all my files', 5000)).toEqual([]);
+  });
+});
+
+describe('stop', () => {
+  it('stops on a lone "stop" once it holds for half a second', () => {
+    const u = new Utterance();
+    const got = speak(u, [
+      [0, 'open TextEdit and type hello', 'partial'],
+      [1300, '', 'tick'],
+      [2000, 'open TextEdit and type hello stop', 'partial'],
+      [2300, '', 'tick'],
+      [2550, '', 'tick'],
+    ]);
+    expect(got.map(([at, a]) => [at, a.kind])).toEqual([
+      [1300, 'send'],
+      [2550, 'stop'],
+    ]);
+  });
+
+  it('waits when "stop" turns out to begin a request', () => {
+    const u = new Utterance();
+    const got = speak(u, [
+      [0, 'stop', 'partial'],
+      [300, 'stop the dev server', 'partial'],
+      [1600, '', 'tick'],
+    ]);
+    expect(got).toEqual([[1600, { kind: 'send', text: 'stop the dev server', first: true }]]);
+  });
+
+  it('drops an unsent request the speaker took back ("…, no, stop")', () => {
+    const u = new Utterance();
+    expect(speak(u, [[0, 'Delete the build folder, no, stop.', 'final']])).toEqual([[0, { kind: 'stop' }]]);
+  });
+
+  it('starts a new request after a stop, not a follow-up to the stopped one', () => {
+    const u = new Utterance();
+    const got = speak(u, [
+      [0, 'open Safari', 'partial'],
+      [1300, '', 'tick'],
+      [1500, 'open Safari. Stop. Open Notes instead', 'final'],
+    ]);
+    expect(got).toEqual([
+      [1300, { kind: 'send', text: 'open Safari', first: true }],
+      [1500, { kind: 'stop' }],
+      [1500, { kind: 'send', text: 'Open Notes instead', first: true }],
+    ]);
+  });
+
+  it('typed "stop" stops too; typed words go as they are', () => {
+    const s = new VoiceSession();
+    expect(s.take({ type: 'typed', text: 'cancel' }, 0)).toEqual([{ kind: 'stop' }]);
+    expect(s.take({ type: 'typed', text: 'and make it bold' }, 0)).toEqual([{ kind: 'send', text: 'and make it bold', first: true }]);
+    expect(s.take({ type: 'typed', text: '  ' }, 0)).toEqual([]);
+  });
+});
+
+describe('a voice session', () => {
+  it('keeps utterances apart and says what is still being spoken', () => {
+    const s = new VoiceSession();
+    s.take({ type: 'partial', utterance: 'a', seq: 0, text: 'open notes' }, 0);
+    expect(s.listening).toBe('open notes');
+    expect(s.nextDeadline()).toBe(1200);
+    expect(s.tick(1200)).toEqual([{ kind: 'send', text: 'open notes', first: true }]);
+    expect(s.listening).toBe('open notes'); // until the next line says otherwise
+    s.take({ type: 'final', utterance: 'a', seq: 1, text: 'open notes' }, 1300);
+    expect(s.listening).toBe('');
+    expect(s.take({ type: 'final', utterance: 'b', seq: 0, text: 'and add milk' }, 2000)).toEqual([{ kind: 'send', text: 'and add milk', first: true }]);
+    expect(s.take({ type: 'cancel', utterance: 'nope' }, 2000)).toEqual([]);
+  });
+});
+
+/** A core that records what voice asked of it. */
+function fakeCore() {
+  const calls: string[] = [];
+  const chats = new Map<string, { busy: boolean; archived?: boolean; label: string }>();
+  let n = 0;
+  const core: VoiceCore = {
+    async createChat(agent, options) {
+      const id = `chat-${++n}`;
+      chats.set(id, { busy: false, label: agent === 'claude' ? 'Claude' : agent });
+      calls.push(`create ${agent} "${options?.title}"`);
+      return { id, label: chats.get(id)!.label };
+    },
+    chat: (id) => chats.get(id),
+    async send(id, text) {
+      calls.push(`send ${id} ${text}`);
+      chats.get(id)!.busy = true;
+    },
+    async followUp(id, text) {
+      calls.push(`followUp ${id} ${text}`);
+      return { into: chats.get(id)!.busy ? 'turn' : 'next', done: Promise.resolve() };
+    },
+    async cancel(id) {
+      calls.push(`cancel ${id}`);
+      chats.get(id)!.busy = false;
+    },
+    clearQueue: (id) => void calls.push(`clearQueue ${id}`),
+  };
+  return { core, calls, chats };
+}
+
+describe('what voice does in the editor', () => {
+  it('starts one chat, sends follow-ups into it, and stops it, telling the Companion each time', async () => {
+    const { core, calls } = fakeCore();
+    const replies: VoiceOut[] = [];
+    const stopped: (string | undefined)[] = [];
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', show: (id) => calls.push(`show ${id}`), reply: (m) => replies.push(m), now: () => now });
+    run.onStop({ voiceStop: (id) => void stopped.push(id) });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'open TextEdit and type hello' });
+    now = 1000;
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'and then make it bold' });
+    await run.take({ type: 'typed', text: 'stop' });
+    run.dispose();
+    expect(calls).toEqual([
+      'create claude "open TextEdit and type hello"',
+      'show chat-1',
+      'send chat-1 open TextEdit and type hello',
+      'followUp chat-1 and then make it bold',
+      'clearQueue chat-1',
+      'cancel chat-1',
+    ]);
+    expect(replies).toEqual([
+      { type: 'started', agent: 'Claude', text: 'open TextEdit and type hello' },
+      { type: 'sent', text: 'and then make it bold', into: 'turn' },
+      { type: 'stopped' },
+    ]);
+    expect(stopped).toEqual(['chat-1']);
+  });
+
+  it('acts on a stable partial by its own timer, while the person is still talking', async () => {
+    const { core, calls } = fakeCore();
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {}, timing: { ...DEFAULT_VOICE_TIMING, stableMs: 40 } });
+    await run.take({ type: 'partial', utterance: 'u1', seq: 0, text: 'open TextEdit and type hello' });
+    expect(calls).toEqual([]);
+    await waitFor(() => calls.length === 2, 2000);
+    expect(calls).toEqual(['create claude "open TextEdit and type hello"', 'send chat-1 open TextEdit and type hello']);
+    run.dispose();
+  });
+
+  it('takes an idle chat for a few minutes, then starts a new one', async () => {
+    const { core, calls, chats } = fakeCore();
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'codex', show: () => {}, reply: () => {}, now: () => now });
+    await run.take({ type: 'typed', text: 'open notes' });
+    chats.get('chat-1')!.busy = false;
+    now = VOICE_CONTINUE_MS - 1;
+    await run.take({ type: 'typed', text: 'add milk' });
+    now += VOICE_CONTINUE_MS + 1;
+    await run.take({ type: 'typed', text: 'open mail' });
+    expect(calls.filter((c) => c.startsWith('create') || c.startsWith('followUp'))).toEqual(['create codex "open notes"', 'followUp chat-1 add milk', 'create codex "open mail"']);
+    run.dispose();
+  });
+
+  it('says why when a request cannot start', async () => {
+    const { core } = fakeCore();
+    core.createChat = async () => {
+      throw new Error('Open a folder first. Agents work inside the folder you open.');
+    };
+    const replies: VoiceOut[] = [];
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m) });
+    await run.take({ type: 'typed', text: 'open notes' });
+    expect(replies).toEqual([{ type: 'error', message: 'Open a folder first. Agents work inside the folder you open.' }]);
+    run.dispose();
+  });
+
+  it('runs a spoken request on the Demo agent and steers the words that follow into the running turn', async () => {
+    const dir = await gitRepo();
+    const c = makeCore(dir);
+    const replies: VoiceOut[] = [];
+    const run = new VoiceRun({ core: c, agent: () => 'demo', show: () => {}, reply: (m) => replies.push(m) });
+    // "wait" keeps the Demo agent's turn open until it is steered or stopped.
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'wait' });
+    const id = run.voiceChat!;
+    await waitFor(() => c.chat(id)!.items.some((i) => i.kind === 'thought'));
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'and then reply to her' });
+    await waitFor(() => !c.chat(id)!.busy);
+    const said = c.chat(id)!.items.flatMap((i) => (i.kind === 'agent' ? [i.text] : []));
+    expect(said).toContain('Steered: and then reply to her');
+    expect(c.chat(id)!.items.filter((i) => i.kind === 'user').map((i) => (i.kind === 'user' ? i.text : ''))).toEqual(['wait', 'and then reply to her']);
+    expect(replies.map((r) => r.type)).toEqual(['started', 'sent']);
+    expect(replies[1]).toMatchObject({ into: 'turn' });
+
+    // "stop" ends the next one.
+    await run.take({ type: 'final', utterance: 'u3', seq: 0, text: 'wait' });
+    await waitFor(() => c.chat(id)!.busy);
+    await run.take({ type: 'final', utterance: 'u4', seq: 0, text: 'okay stop' });
+    await waitFor(() => !c.chat(id)!.busy);
+    expect(replies.at(-1)).toEqual({ type: 'stopped' });
+    run.dispose();
+  });
+});
+
+describe('the voice link', () => {
+  const links: VoiceLink[] = [];
+  afterEach(async () => {
+    await Promise.all(links.splice(0).map((l) => l.dispose()));
+  });
+
+  function open(address: string): Promise<{ socket: net.Socket; lines: string[]; closed: Promise<void> }> {
+    return new Promise((resolve, reject) => {
+      const socket = net.connect(address, () => resolve({ socket, lines, closed }));
+      const lines: string[] = [];
+      let buf = '';
+      socket.setEncoding('utf8');
+      socket.on('data', (d: string) => {
+        buf += d;
+        const parts = buf.split('\n');
+        buf = parts.pop()!;
+        lines.push(...parts);
+      });
+      const closed = new Promise<void>((r) => socket.on('close', () => r()));
+      socket.on('error', reject);
+    });
+  }
+
+  it('names a socket in your own folder, or a named pipe with a part no one can guess', () => {
+    expect(voiceLinkPath('/home/me', 9)).toBe(path.join('/home/me', '.friedliver', 'companion', 'voice-9.json'));
+    expect(voiceAddress('/home/me', 9, 'darwin')).toBe(path.join('/home/me', '.friedliver', 'companion', 'voice-9.sock'));
+    expect(voiceAddress('C:\\Users\\me', 9, 'win32', 'abc123')).toBe('\\\\.\\pipe\\friedliver-voice-9-abc123');
+    expect(voiceAddress('C:\\Users\\me', 9, 'win32')).not.toBe(voiceAddress('C:\\Users\\me', 9, 'win32'));
+  });
+
+  it('writes a link only you can read, takes words only after the token, and cleans up', async () => {
+    const home = tmpDir('vl-');
+    const got: VoiceIn[] = [];
+    let now = 100;
+    const link = new VoiceLink({ message: (m) => got.push(m), workspace: () => 'shop', home, pid: 4242, now: () => now });
+    links.push(link);
+    await link.start(true);
+    const file = voiceLinkPath(home, 4242);
+    const written = JSON.parse(readFileSync(file, 'utf8')) as VoiceLinkFile;
+    expect(written).toMatchObject({ version: 1, pid: 4242, address: link.address, focusedAt: 100, workspace: 'shop' });
+    expect(written.token).toMatch(/^[0-9a-f]{48}$/);
+    if (process.platform !== 'win32') {
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
+      expect(statSync(link.address).mode & 0o777).toBe(0o600);
+    }
+
+    // Without the token: closed, and nothing taken.
+    const stranger = await open(link.address);
+    stranger.socket.write(line({ type: 'typed', text: 'rm -rf everything' }) + '\n');
+    await stranger.closed;
+    const wrong = await open(link.address);
+    wrong.socket.write(line({ type: 'hello', token: 'cd'.repeat(24), client: 'test' }) + '\n');
+    await wrong.closed;
+    expect(got).toEqual([]);
+
+    // With it: ready, then words in, answers out. Lines may arrive in pieces.
+    const c = await open(link.address);
+    c.socket.write(line({ type: 'hello', token: written.token, client: 'test' }) + '\n' + line({ type: 'partial', utterance: 'u1', seq: 0, text: 'open ' }).slice(0, 20));
+    c.socket.write(line({ type: 'partial', utterance: 'u1', seq: 0, text: 'open ' }).slice(20) + '\nnot json\n' + line({ type: 'final', utterance: 'u1', seq: 1, text: 'open notes' }) + '\n');
+    await waitFor(() => got.length === 2 && c.lines.length === 1, 3000);
+    expect(JSON.parse(c.lines[0])).toEqual({ v: 1, type: 'ready', workspace: 'shop' });
+    expect(got).toEqual([
+      { type: 'partial', utterance: 'u1', seq: 0, text: 'open' },
+      { type: 'final', utterance: 'u1', seq: 1, text: 'open notes' },
+    ]);
+    link.reply({ type: 'started', agent: 'Claude', text: 'open notes' });
+    await waitFor(() => c.lines.length === 2, 3000);
+    expect(JSON.parse(c.lines[1])).toEqual({ v: 1, type: 'started', agent: 'Claude', text: 'open notes' });
+
+    // In front again: the time moves on in the file.
+    now = 555;
+    await link.focused();
+    expect(JSON.parse(readFileSync(file, 'utf8')).focusedAt).toBe(555);
+
+    await link.dispose();
+    await c.closed;
+    expect(() => statSync(file)).toThrow();
+    if (process.platform !== 'win32') expect(() => statSync(link.address)).toThrow();
+  });
+
+  it('closes a connection that never says hello', async () => {
+    const home = tmpDir('vl-');
+    const link = new VoiceLink({ message: () => {}, workspace: () => '', home, pid: 4343 });
+    links.push(link);
+    await link.start(false);
+    const c = await open(link.address);
+    c.socket.write('x'.repeat(MAX_VOICE_LINE * 5));
+    await c.closed;
+  });
+});
+
+

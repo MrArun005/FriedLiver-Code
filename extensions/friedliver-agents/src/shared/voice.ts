@@ -1,0 +1,349 @@
+// Voice from the Companion: what it says to the editor, and when spoken words become an agent's work.
+//
+// The Companion (companion-app/ on the Mac, companion-cross/ on Windows) turns speech into text on the
+// computer itself and streams the words here as they come, one JSON object per line (see docs/VOICE.md):
+//
+//   {"v":1,"type":"hello","token":"…","client":"companion-mac"}   first, with the token from the link file
+//   {"v":1,"type":"partial","utterance":"u7","seq":3,"text":"open TextEdit and"}   the whole utterance so far
+//   {"v":1,"type":"final","utterance":"u7","seq":9,"text":"open TextEdit and type hello"}   the end of it
+//   {"v":1,"type":"cancel","utterance":"u7"}   the person dropped it: what was not sent is not sent
+//   {"v":1,"type":"typed","text":"and make it bold"}   typed in the Companion instead of spoken
+//
+// The editor answers on the same connection with `ready`, `started`, `sent`, `stopped` and `error` (VoiceOut).
+// Nothing on this channel can approve anything: it can only say what a person said, or stop.
+//
+// The endpointing below is pure (time comes in as an argument), so it is tested without a clock: a
+// request starts once its first clause is stable (unchanged for `stableMs`, or a finished sentence the
+// speaker has moved past), and later speech in the same utterance goes to the same run as follow-ups.
+
+export const VOICE_PROTOCOL = 1;
+/** Characters one transcript may carry; longer ones are cut. */
+export const MAX_VOICE_TEXT = 4000;
+/** A longer line than this is dropped unread. */
+export const MAX_VOICE_LINE = 16 * 1024;
+
+export type VoiceIn =
+  | { type: 'hello'; token: string; client: string }
+  | { type: 'partial' | 'final'; utterance: string; seq: number; text: string }
+  | { type: 'cancel'; utterance: string }
+  | { type: 'typed'; text: string };
+
+export type VoiceOut =
+  | { type: 'ready'; workspace: string }
+  /** A new request began with these words. */
+  | { type: 'started'; agent: string; text: string }
+  /** Words went to the running request (`turn`: into it now; `queue`: right after it) or as the chat's next turn (`next`). */
+  | { type: 'sent'; text: string; into: 'turn' | 'queue' | 'next' }
+  | { type: 'stopped' }
+  | { type: 'error'; message: string };
+
+const ID = /^[A-Za-z0-9_-]{1,40}$/;
+const CLIENTS = new Set(['companion-mac', 'companion-win', 'companion-linux', 'test']);
+
+/** No control characters, one line, cut to MAX_VOICE_TEXT. */
+export function cleanSpoken(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_VOICE_TEXT);
+}
+
+/** One line from the Companion, checked: anything else is null and ignored. */
+export function parseVoiceMessage(line: string): VoiceIn | null {
+  if (line.length > MAX_VOICE_LINE) return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  if (o.v !== VOICE_PROTOCOL) return null;
+  switch (o.type) {
+    case 'hello':
+      return typeof o.token === 'string' && /^[0-9a-f]{32,128}$/.test(o.token) && typeof o.client === 'string' && CLIENTS.has(o.client) ? { type: 'hello', token: o.token, client: o.client } : null;
+    case 'partial':
+    case 'final':
+      if (typeof o.utterance !== 'string' || !ID.test(o.utterance) || !Number.isSafeInteger(o.seq) || (o.seq as number) < 0 || typeof o.text !== 'string') return null;
+      return { type: o.type, utterance: o.utterance, seq: o.seq as number, text: cleanSpoken(o.text) };
+    case 'cancel':
+      return typeof o.utterance === 'string' && ID.test(o.utterance) ? { type: 'cancel', utterance: o.utterance } : null;
+    case 'typed':
+      return typeof o.text === 'string' ? { type: 'typed', text: cleanSpoken(o.text) } : null;
+    default:
+      return null;
+  }
+}
+
+/** A message for the Companion, as one line. */
+export function encodeVoice(message: VoiceOut | VoiceIn): string {
+  return `${JSON.stringify({ v: VOICE_PROTOCOL, ...message })}\n`;
+}
+
+// ---- Words ----
+
+/** Letters and digits only, lowercased, accents off: what two spellings of the same words share. */
+export function letters(text: string): string {
+  return text.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+/** Lowercase words without punctuation. */
+function words(text: string): string[] {
+  return text
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[^\p{L}\p{N}' ]+/gu, ' ')
+    .split(/\s+/)
+    .map((w) => w.replace(/^'+|'+$/g, ''))
+    .filter(Boolean);
+}
+
+/** Sounds that carry no request: a transcript of only these is never sent. */
+const NOISE = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'hmm', 'hm', 'mm', 'mmm', 'ah', 'eh', 'oh']);
+/** Words around a stop that do not change it: "okay stop", "no, cancel that please". */
+const AROUND_STOP = new Set([...NOISE, 'okay', 'ok', 'no', 'nope', 'wait', 'please', 'now', 'hey', 'actually', 'just', 'right', 'oops']);
+const STOPS = new Set([
+  'stop',
+  'cancel',
+  'abort',
+  'halt',
+  'stop it',
+  'stop that',
+  'stop this',
+  'stop everything',
+  'stop working',
+  'cancel it',
+  'cancel that',
+  'cancel this',
+  'cancel everything',
+  'never mind',
+  'nevermind',
+]);
+
+/** Whether the words are only something empty: no letters, or only "um" and "uh". */
+export function isNoise(text: string): boolean {
+  return words(text).every((w) => NOISE.has(w));
+}
+
+/**
+ * Whether these words, on their own, tell the run to stop: "stop", "cancel that", "okay stop", "stop stop".
+ * "Stop the server" is a request, not a stop.
+ */
+export function isStopPhrase(text: string): boolean {
+  const w = words(text).filter((x, i, all) => i === 0 || x !== all[i - 1]); // "stop stop" says it once
+  while (w.length && AROUND_STOP.has(w[0])) w.shift();
+  while (w.length && AROUND_STOP.has(w[w.length - 1])) w.pop();
+  return w.length > 0 && w.length <= 3 && STOPS.has(w.join(' '));
+}
+
+/**
+ * Where the words not yet handled begin. `handled` is the letters of what was handled already; a recognizer
+ * may have respelled those words since ("TextEdit" → "text edit"), so they are counted by letters, not words.
+ */
+export function tailStart(text: string, handled: string): number {
+  let at = 0;
+  if (handled) {
+    let count = 0;
+    at = text.length;
+    for (const m of text.matchAll(/\S+/g)) {
+      count += letters(m[0]).length;
+      if (count >= handled.length) {
+        at = m.index + m[0].length;
+        break;
+      }
+    }
+  }
+  while (at < text.length && /[\s.,;:!?…]/.test(text[at])) at++;
+  return at;
+}
+
+/** A finished sentence (or clause cut by `;`) inside `tail` the speaker has moved past: its end, or -1. */
+function lastSentenceEnd(tail: string): number {
+  let end = -1;
+  for (const m of tail.matchAll(/[.!?;…]+(?=\s+\S)/g)) end = m.index + m[0].length;
+  return end;
+}
+
+// ---- One utterance ----
+
+export interface VoiceTiming {
+  /** A partial unchanged this long is stable enough to act on. */
+  stableMs: number;
+  /** A lone "stop" unchanged this long stops (shorter: stopping should be quick). */
+  stopStableMs: number;
+  /** A stable partial needs this many words before it starts anything ("open" alone could be the start of anything). */
+  minWords: number;
+}
+
+export const DEFAULT_VOICE_TIMING: VoiceTiming = { stableMs: 1200, stopStableMs: 500, minWords: 2 };
+
+export type VoiceAction = { kind: 'send'; text: string; first: boolean } | { kind: 'stop' };
+
+/**
+ * One utterance (one press of the mic): the latest whole transcript, what of it was handled, and when it last
+ * changed. Each method returns what to do now.
+ */
+export class Utterance {
+  private text = '';
+  private changedAt = 0;
+  private handled = '';
+  private lastSeq = -1;
+  private sentLetters: string[] = [];
+  ended = false;
+  /** Something of it was sent: the next send is a follow-up. */
+  sent = false;
+
+  constructor(private readonly timing: VoiceTiming = DEFAULT_VOICE_TIMING) {}
+
+  partial(seq: number, text: string, now: number): VoiceAction[] {
+    if (this.ended || seq <= this.lastSeq) return [];
+    this.lastSeq = seq;
+    if (text !== this.text) {
+      this.text = text;
+      this.changedAt = now;
+    }
+    return this.evaluate(now, false);
+  }
+
+  final(seq: number, text: string, now: number): VoiceAction[] {
+    if (this.ended || seq < this.lastSeq) return [];
+    this.lastSeq = seq;
+    if (text !== this.text) {
+      this.text = text;
+      this.changedAt = now;
+    }
+    const out = this.evaluate(now, true);
+    this.ended = true;
+    return out;
+  }
+
+  /** Time passed: a partial may have become stable. */
+  tick(now: number): VoiceAction[] {
+    return this.ended ? [] : this.evaluate(now, false);
+  }
+
+  /** Dropped: nothing more from it. */
+  cancel(): void {
+    this.ended = true;
+  }
+
+  /** When `tick` could next have something to do, or undefined when only new words can change anything. */
+  nextDeadline(): number | undefined {
+    if (this.ended) return undefined;
+    const tail = this.text.slice(tailStart(this.text, this.handled));
+    if (!tail || isNoise(tail)) return undefined;
+    return this.changedAt + (isStopPhrase(tail) ? this.timing.stopStableMs : this.timing.stableMs);
+  }
+
+  /** The words not yet handled, for showing. */
+  get pending(): string {
+    return this.text.slice(tailStart(this.text, this.handled));
+  }
+
+  private evaluate(now: number, final: boolean): VoiceAction[] {
+    const out: VoiceAction[] = [];
+    const stable = (ms: number) => final || now - this.changedAt >= ms;
+    for (let guard = 0; guard < 20; guard++) {
+      const start = tailStart(this.text, this.handled);
+      const tail = this.text.slice(start);
+      if (!tail || isNoise(tail)) return out;
+      // A stop said on its own: the whole tail, or a clause of it ("open Notes. No, stop.").
+      if (isStopPhrase(tail)) {
+        if (!stable(this.timing.stopStableMs)) return out;
+        this.handle(this.text.length);
+        this.stopped(out);
+        continue;
+      }
+      const clauses = [...tail.matchAll(/[^.!?;,…]+[.!?;,…]*/g)];
+      const stopAt = clauses.findIndex((c, i) => isStopPhrase(c[0]) && (i < clauses.length - 1 || stable(this.timing.stopStableMs)));
+      if (stopAt >= 0) {
+        // What came before the stop is dropped with it: the person changed their mind.
+        const c = clauses[stopAt];
+        this.handle(start + c.index + c[0].length);
+        this.stopped(out);
+        continue;
+      }
+      if (final) {
+        this.send(tail, this.text.length, out);
+        return out;
+      }
+      // A sentence the speaker has moved past is stable enough: it goes now, the rest keeps coming.
+      const sentence = lastSentenceEnd(tail);
+      if (sentence > 0 && words(tail.slice(0, sentence)).length >= this.timing.minWords) {
+        this.send(tail.slice(0, sentence), start + sentence, out);
+        continue;
+      }
+      if (stable(this.timing.stableMs) && words(tail).length >= this.timing.minWords) {
+        this.send(tail, this.text.length, out);
+        continue;
+      }
+      return out;
+    }
+    return out;
+  }
+
+  /** A stop: what is said after it is a new request, not a follow-up to the stopped one. */
+  private stopped(out: VoiceAction[]): void {
+    out.push({ kind: 'stop' });
+    this.sent = false;
+    this.sentLetters = [];
+  }
+
+  private handle(end: number): void {
+    this.handled = letters(this.text.slice(0, end));
+  }
+
+  /** Sends `piece` (never empty, never what this utterance just sent) and marks the transcript handled up to `end`. */
+  private send(piece: string, end: number, out: VoiceAction[]): void {
+    this.handle(end);
+    const text = piece.replace(/^[\s,;:]+|[\s,;:]+$/g, '').trim();
+    const key = letters(text);
+    if (!key || isNoise(text) || this.sentLetters.at(-1) === key) return;
+    this.sentLetters.push(key);
+    out.push({ kind: 'send', text, first: !this.sent });
+    this.sent = true;
+  }
+}
+
+// ---- A session: the utterances of one Companion connection, and what it typed ----
+
+export class VoiceSession {
+  private readonly utterances = new Map<string, Utterance>();
+  /** The latest utterance's words not yet handled, for a "Listening…" line. */
+  listening = '';
+
+  constructor(private readonly timing: VoiceTiming = DEFAULT_VOICE_TIMING) {}
+
+  /** A message from the Companion (already parsed): what to do now. `hello` is the link's business, not this. */
+  take(message: VoiceIn, now: number): VoiceAction[] {
+    if (message.type === 'hello') return [];
+    if (message.type === 'typed') {
+      if (!message.text || isNoise(message.text)) return [];
+      return isStopPhrase(message.text) ? [{ kind: 'stop' }] : [{ kind: 'send', text: message.text, first: true }];
+    }
+    let u = this.utterances.get(message.utterance);
+    if (!u) {
+      if (message.type === 'cancel') return [];
+      u = new Utterance(this.timing);
+      this.utterances.set(message.utterance, u);
+      // Only the last few are kept: a late line for an old one starts nothing.
+      for (const key of [...this.utterances.keys()].slice(0, -8)) this.utterances.delete(key);
+    }
+    let out: VoiceAction[] = [];
+    if (message.type === 'cancel') u.cancel();
+    else out = message.type === 'partial' ? u.partial(message.seq, message.text, now) : u.final(message.seq, message.text, now);
+    this.listening = u.ended ? '' : u.pending;
+    return out;
+  }
+
+  tick(now: number): VoiceAction[] {
+    const out: VoiceAction[] = [];
+    for (const u of this.utterances.values()) out.push(...u.tick(now));
+    return out;
+  }
+
+  nextDeadline(): number | undefined {
+    const all = [...this.utterances.values()].map((u) => u.nextDeadline()).filter((d): d is number => d !== undefined);
+    return all.length ? Math.min(...all) : undefined;
+  }
+}

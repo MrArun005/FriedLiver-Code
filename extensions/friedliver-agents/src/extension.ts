@@ -29,6 +29,8 @@ import { insideRoots } from './host/paths';
 import { ensureFile, importRules, loadRules, PROJECT_MEMORY, PROJECT_RULES, remember } from './host/sharedRules';
 import { StateFile } from './host/persist';
 import { CompanionFeedFile } from './host/companionFeed';
+import { VoiceLink } from './host/voiceLink';
+import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
 import { SystemControl, systemSettings } from './host/system';
 import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
@@ -178,6 +180,12 @@ export class Controller {
   /** This folder's saved chats; unset when restoring is off or no folder is open. */
   private stateFile?: StateFile;
   private companionFeed?: CompanionFeedFile;
+  /** Voice from the Companion (host/voiceLink.ts, host/voiceRun.ts), while `friedliver.voice.companion` is on. */
+  private voiceLink?: VoiceLink;
+  private voiceRun?: VoiceRun;
+  private readonly voiceItem = vscode.window.createStatusBarItem('friedliver.voice', vscode.StatusBarAlignment.Right, 102);
+  /** What else a spoken "stop" stops (app control registers here; see docs/VOICE.md). */
+  private readonly voiceStops = new Set<VoiceStopListener>();
   private warnedAgentToAgent = false;
   private warnedApprovals = false;
   /** The day (its local midnight) the daily token warning last showed. */
@@ -431,6 +439,13 @@ export class Controller {
     );
     this.companionFeed.schedule();
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('friedliver.companion.share') && this.companionFeed?.schedule()));
+    // Spoken requests from the Companion: words in, a chat's work out. Nothing on that channel approves anything.
+    void this.setVoice();
+    context.subscriptions.push(
+      this.voiceItem,
+      vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('friedliver.voice.companion') && void this.setVoice()),
+      vscode.window.onDidChangeWindowState((w) => w.focused && void this.voiceLink?.focused()),
+    );
 
     command('friedliver.newChat', (agent?: unknown) => this.newChat(isAgentKey(agent) ? agent : undefined));
     // The editor title's chat button (every tab, beside Split Editor): the same "New chat with…" picker.
@@ -563,6 +578,7 @@ export class Controller {
     // The entry stays (it holds no secret or port); without the token file it answers "FriedLiver isn't running".
     await removeTokenFile(this.context.globalStorageUri.fsPath).catch(() => {});
     await this.companionFeed?.dispose();
+    await this.stopVoice();
     await this.core.dispose();
   }
 
@@ -2145,6 +2161,73 @@ export class Controller {
       this.accountsPage.refresh();
     }
     void this.core.reconfigure(restart);
+  }
+
+  // ---- Voice from the Companion ----
+
+  /** Something else voice "stop" should stop (the app-control work registers its actions here). */
+  onVoiceStop(listener: VoiceStopListener): vscode.Disposable {
+    this.voiceStops.add(listener);
+    const off = this.voiceRun?.onStop(listener);
+    return new vscode.Disposable(() => {
+      this.voiceStops.delete(listener);
+      off?.();
+    });
+  }
+
+  /** Listens for the Companion's voice when the setting is on, and stops listening when it is off. */
+  private async setVoice(): Promise<void> {
+    const on = vscode.workspace.getConfiguration('friedliver.voice').get<boolean>('companion', true);
+    if (!on) return this.stopVoice();
+    if (this.voiceLink) return;
+    const run = new VoiceRun({
+      core: this.core,
+      agent: () => this.voiceAgent(),
+      show: (chatId) => void this.showChat(chatId),
+      reply: (m) => this.voiceLink?.reply(m),
+      listening: (text) => this.showListening(text),
+      error: (err) => this.log.warn(`Voice: ${messageOf(err)}`),
+    });
+    for (const l of this.voiceStops) run.onStop(l);
+    const link = new VoiceLink({
+      message: (m) => void run.take(m),
+      workspace: () => vscode.workspace.name ?? '',
+      log: (line) => this.log.warn(line),
+    });
+    this.voiceRun = run;
+    this.voiceLink = link;
+    try {
+      await link.start(vscode.window.state.focused);
+    } catch (err) {
+      this.log.warn(`Voice from the Companion is off: ${messageOf(err)}`);
+      await this.stopVoice();
+    }
+  }
+
+  private async stopVoice(): Promise<void> {
+    const link = this.voiceLink;
+    this.voiceLink = undefined;
+    this.voiceRun?.dispose();
+    this.voiceRun = undefined;
+    this.voiceItem.hide();
+    await link?.dispose().catch(() => undefined);
+  }
+
+  /** `friedliver.voice.agent`, or else the agent of the chat used last, or else Claude. */
+  private voiceAgent(): AgentKey {
+    const set = vscode.workspace.getConfiguration('friedliver.voice').get<string>('agent', 'auto');
+    if (isAgentKey(set)) return set;
+    const last = this.lastSelected ? this.core.chat(this.lastSelected) : undefined;
+    return last?.agent ?? 'claude';
+  }
+
+  /** The status bar's mic while the Companion streams words, with the words not yet sent. */
+  private showListening(text: string): void {
+    if (!text) return this.voiceItem.hide();
+    const flat = text.length > 48 ? `…${text.slice(-47)}` : text;
+    this.voiceItem.text = `$(mic-filled) ${flat}`;
+    this.voiceItem.tooltip = 'Listening through the Companion. Words are turned into text on this computer; no audio is kept.';
+    this.voiceItem.show();
   }
 
   error(err: unknown): void {

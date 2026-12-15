@@ -758,6 +758,26 @@ export class AgentCore {
     await this.sendMessage(chatId, item.text, item.attachments, item.options).then(item.done, item.failed);
   }
 
+  /**
+   * More for a request that may still be running (voice: "…and then reply to her"): into the running turn
+   * where the agent takes that, else queued right after it; as the next turn when the chat is idle.
+   * `done` settles when the message's own turn ends (or it is dropped).
+   */
+  async followUp(chatId: string, text: string): Promise<{ into: 'turn' | 'queue' | 'next'; done: Promise<void> }> {
+    const chat = this.requireChat(chatId);
+    if (!chat.busy || this.discussions.runningIn(chatId)) return { into: 'next', done: this.send(chatId, text) };
+    const done = this.enqueue(chatId, text, [], {});
+    const id = this.queues.get(chatId)?.at(-1)?.id;
+    if (!id || !chat.session?.steering) return { into: 'queue', done };
+    await this.sendNow(chatId, id);
+    return { into: this.queues.get(chatId)?.some((q) => q.id === id) ? 'queue' : 'turn', done };
+  }
+
+  /** Every message waiting for this chat is dropped (voice "stop" means the whole request). */
+  clearQueue(chatId: string): void {
+    for (const q of [...(this.queues.get(chatId) ?? [])]) this.unqueue(chatId, q.id);
+  }
+
   /** The next queued message, once a turn ended normally. */
   private drainQueue(chatId: string): void {
     const queue = this.queues.get(chatId);

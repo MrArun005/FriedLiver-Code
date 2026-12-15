@@ -778,6 +778,32 @@
           "scope": "application",
           "description": "The composer's mic stops after this many seconds without new words. It always stops after 60 seconds."
         },
+        "friedliver.voice.companion": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "Take spoken requests from the separate Companion app (its mic button, or holding ⌥Space on a Mac / Ctrl+Alt+Space on Windows). The Companion turns speech into text on your computer and never keeps the audio; this window starts the agent once your first words are clear and passes what you say next to the same request. Saying \"stop\" stops it. The words reach this window over a local socket only you can open. See docs/VOICE.md."
+        },
+        "friedliver.voice.agent": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "claude",
+            "codex",
+            "gemini",
+            "antigravity"
+          ],
+          "enumDescriptions": [
+            "The agent of the chat you used last, else Claude",
+            "Claude",
+            "Codex",
+            "Gemini",
+            "Antigravity"
+          ],
+          "scope": "application",
+          "description": "Which agent a spoken request from the Companion starts."
+        },
         "friedliver.agents.claude.command": {
           "scope": "machine",
           "type": "string",
