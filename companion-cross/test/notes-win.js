@@ -42,6 +42,93 @@ function audioIn(dir, depth = 3) {
   return out;
 }
 
+// The WAV, rendered to the default output with WASAPI (shared mode, Windows converting its format), after
+// unmuting that output and turning it up. Test-only: says what it found and did.
+const PLAYER_PS = String.raw`Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Enumerator { }
+[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IDevices { [PreserveSig] int EnumAudioEndpoints(int f, int m, out IntPtr d); [PreserveSig] int GetDefaultAudioEndpoint(int f, int r, out IDevice d); }
+[ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IDevice { [PreserveSig] int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+[ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IClient {
+  [PreserveSig] int Initialize(int mode, int flags, long buffer, long period, IntPtr format, IntPtr session);
+  [PreserveSig] int GetBufferSize(out uint frames);
+  [PreserveSig] int GetStreamLatency(out long l);
+  [PreserveSig] int GetCurrentPadding(out uint padding);
+  [PreserveSig] int IsFormatSupported(int mode, IntPtr f, out IntPtr c);
+  [PreserveSig] int GetMixFormat(out IntPtr f);
+  [PreserveSig] int GetDevicePeriod(out long d, out long m);
+  [PreserveSig] int Start();
+  [PreserveSig] int Stop();
+  [PreserveSig] int Reset();
+  [PreserveSig] int SetEventHandle(IntPtr h);
+  [PreserveSig] int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+}
+[ComImport, Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IRender { [PreserveSig] int GetBuffer(uint frames, out IntPtr data); [PreserveSig] int ReleaseBuffer(uint frames, uint flags); }
+[ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IVolume {
+  [PreserveSig] int RegisterControlChangeNotify(IntPtr n);
+  [PreserveSig] int UnregisterControlChangeNotify(IntPtr n);
+  [PreserveSig] int GetChannelCount(out uint c);
+  [PreserveSig] int SetMasterVolumeLevel(float db, ref Guid g);
+  [PreserveSig] int SetMasterVolumeLevelScalar(float v, ref Guid g);
+  [PreserveSig] int GetMasterVolumeLevel(out float db);
+  [PreserveSig] int GetMasterVolumeLevelScalar(out float v);
+  [PreserveSig] int SetChannelVolumeLevel(uint c, float db, ref Guid g);
+  [PreserveSig] int SetChannelVolumeLevelScalar(uint c, float v, ref Guid g);
+  [PreserveSig] int GetChannelVolumeLevel(uint c, out float db);
+  [PreserveSig] int GetChannelVolumeLevelScalar(uint c, out float v);
+  [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid g);
+  [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+}
+public static class FlPlay {
+  public static string Play(string wav) {
+    byte[] file = File.ReadAllBytes(wav);
+    int at = 12, fmtAt = -1, fmtLen = 0, dataAt = -1, dataLen = 0;
+    while (at + 8 <= file.Length) {
+      string id = System.Text.Encoding.ASCII.GetString(file, at, 4); int len = BitConverter.ToInt32(file, at + 4);
+      if (id == "fmt ") { fmtAt = at + 8; fmtLen = len; } else if (id == "data") { dataAt = at + 8; dataLen = Math.Min(len, file.Length - at - 8); }
+      at += 8 + len + (len & 1);
+    }
+    if (fmtAt < 0 || dataAt < 0) return "not a WAV";
+    int align = BitConverter.ToInt16(file, fmtAt + 12);
+    IntPtr fmt = Marshal.AllocHGlobal(Math.Max(fmtLen, 18));
+    Marshal.Copy(file, fmtAt, fmt, fmtLen); if (fmtLen < 18) Marshal.WriteInt16(fmt, 16, 0);
+    IDevice dev; ((IDevices)new Enumerator()).GetDefaultAudioEndpoint(0, 0, out dev);
+    object o; Guid g = Guid.Empty;
+    Guid iv = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A"); dev.Activate(ref iv, 23, IntPtr.Zero, out o);
+    var vol = (IVolume)o; bool mute; float level; vol.GetMute(out mute); vol.GetMasterVolumeLevelScalar(out level);
+    string report = "output was " + (mute ? "muted" : "not muted") + " at volume " + level.ToString("0.00");
+    vol.SetMute(false, ref g); vol.SetMasterVolumeLevelScalar(1f, ref g);
+    Guid ic = new Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"); dev.Activate(ref ic, 23, IntPtr.Zero, out o);
+    var client = (IClient)o;
+    int hr = client.Initialize(0, unchecked((int)0x88000000), 2000000, 0, fmt, IntPtr.Zero); // shared; Windows converts the WAV's format
+    if (hr != 0) return report + "; render setup failed " + hr.ToString("X");
+    uint total; client.GetBufferSize(out total);
+    Guid ir = new Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"); client.GetService(ref ir, out o);
+    var render = (IRender)o;
+    int frames = dataLen / align, sent = 0;
+    client.Start();
+    while (sent < frames) {
+      uint padding; client.GetCurrentPadding(out padding);
+      int room = (int)(total - padding), n = Math.Min(room, frames - sent);
+      if (n > 0) { IntPtr buf; if (render.GetBuffer((uint)n, out buf) == 0) { Marshal.Copy(file, dataAt + sent * align, buf, n * align); render.ReleaseBuffer((uint)n, 0); sent += n; } }
+      Thread.Sleep(10);
+    }
+    for (int i = 0; i < 100; i++) { uint padding; client.GetCurrentPadding(out padding); if (padding == 0) break; Thread.Sleep(20); }
+    client.Stop();
+    return report + "; rendered " + sent + " frames (" + (sent * 1000L / Math.Max(1, BitConverter.ToInt32(file, fmtAt + 4))) + " ms)";
+  }
+}
+'@
+[FlPlay]::Play($env:VOICE_WAV)`;
+
 function takePicture(picture) {
   ps(String.raw`Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing
 $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -112,15 +199,11 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: SAID });
     for (let i = 0; i < 32 && !both(); i++) await sleep(250);
     console.log('notes-win: while it played (SoundPlayer):', JSON.stringify(seen));
     if (seen.others.loudest === 0 && !events.some((e) => e.kind === 'said')) {
-      // Nothing came through: Windows' own voice, speaking straight to the default output, as a second way to play.
-      ps(String.raw`Add-Type -AssemblyName System.Speech
-$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$s.Rate = -1
-$s.SetOutputToDefaultAudioDevice()
-$s.Speak($env:VOICE_SAID)
-$s.Dispose()`, { VOICE_SAID: SAID });
+      // Nothing came through: the default output's mute and volume are set (and said), and the WAV is rendered
+      // straight to that output through WASAPI, the same API the loopback listens with.
+      console.log('notes-win: WASAPI render:', ps(PLAYER_PS, { VOICE_WAV: wave }).trim());
       for (let i = 0; i < 32 && !both(); i++) await sleep(250);
-      console.log('notes-win: while it played (SpeechSynthesizer to the default output):', JSON.stringify(seen));
+      console.log('notes-win: while it played (WASAPI to the default output):', JSON.stringify(seen));
     }
     listener.stop();
     for (let i = 0; i < 80 && !events.some((e) => e.kind === 'stopped' || e.kind === 'exit'); i++) await sleep(250);
