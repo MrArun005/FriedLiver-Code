@@ -56,7 +56,8 @@ print("friedliver-ui: read, describe, set, keys and a stale id all behave on a r
 PY
 # Screen and pointer (system_ui_point, system_ui_type): pixels of the window's screenshot, the real mouse.
 python3 - "$ui" "$pid" "$bin" <<'PY'
-import json, os, struct, subprocess, sys, time
+import functools, json, os, struct, subprocess, sys, time
+print = functools.partial(print, flush=True)
 ui, pid, tmp = sys.argv[1], sys.argv[2], sys.argv[3]
 def run(*args, text=None):
     r = subprocess.run([ui, *args], input=text, capture_output=True, text=True, timeout=30)
@@ -87,6 +88,17 @@ assert at["role"] == "text area" and at["secure"] is False and at["window"] == w
 expect = json.dumps({"window": at["window"], "role": at["role"], "name": at["name"]})
 # Nothing happens when what is under the point is not what was approved.
 assert run("pointer", pid, "click", str(cx), str(cy), "0", "0", text=json.dumps({"window": at["window"], "role": "button", "name": "Send"})).get("error") == "changed"
+# Typing replaces a selection: with everything selected, the text becomes what was typed.
+assert run("keys", pid, "cmd", "a").get("ok") is True
+time.sleep(0.3)
+assert run("type", pid, text="replaced").get("ok") is True
+time.sleep(0.6)
+value = area_value()
+print("typed over a selection", repr(value))
+assert value == "replaced", value
+# A real click below the text puts the caret at its end and clears the selection: typing then adds to it.
+assert run("keys", pid, "cmd", "a").get("ok") is True
+time.sleep(0.3)
 assert run("pointer", pid, "click", str(cx), str(cy), "0", "0", text=expect).get("ok") is True
 time.sleep(0.4)
 focused = run("focused", pid)
@@ -95,8 +107,8 @@ assert focused.get("role") == "text area" and focused.get("secure") is False, fo
 assert run("type", pid, text=" typed by pointer").get("ok") is True
 time.sleep(0.6)
 value = area_value()
-print("value", repr(value))
-assert "typed by pointer" in value, value
+print("typed after a click", repr(value))
+assert value == "replaced typed by pointer", value
 assert run("pointer", pid, "scroll", str(cx), str(cy), "0", "3", text=expect).get("ok") is True
 assert run("pointer", pid, "scroll", str(cx), str(cy), "0", "-3", text=expect).get("ok") is True
 assert run("pointer", pid, "double_click", str(cx), str(cy), "0", "0", text=expect).get("ok") is True
