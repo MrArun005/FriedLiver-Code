@@ -110,6 +110,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   beforeAll(async () => {
     dir = realpathSync(mkdtempSync(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'fl-scenario-')));
+    // The apps it opens (Chrome, the editor) inherit the temp folder and keep files open in it after the run: not the
+    // per-file one vitest's setup removes when the file ends (Windows refuses to delete a file in use).
+    process.env.TMPDIR = process.env.TEMP = process.env.TMP = dir;
     rec = new Recorder(OUT);
     if (MAC) {
       const bin = mkdtempSync(path.join(os.tmpdir(), 'fl-ui-bin-'));
@@ -138,13 +141,18 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         showReview: () => {},
         closeReview: () => {},
         askCommand: () => {},
-        // A request asked outside the chat's cards: the person answers it the same way.
+        // A notification of a request: its card in the chat is answered by the loop below, which sees why it asks; one
+        // that never shows as a card is answered here after a moment, never allowing what spends or was not asked for.
         askBridge: (ask) => {
-          if (answered.has(ask.requestId)) return;
-          const answer = /spends money|You didn't ask for this/.test(`${ask.title} ${ask.detail ?? ''}`) ? 'deny' : ask.once ? 'allow' : 'allowChat';
-          answered.set(ask.requestId, answer);
-          mark('ask', { title: ask.title.slice(0, 160), answer });
-          setTimeout(() => core.answerBridge(ask.requestId, answer), 50);
+          setTimeout(() => {
+            if (answered.has(ask.requestId)) return;
+            const card = core.chat(chatId)?.items.find((i) => i.kind === 'bridge' && i.requestId === ask.requestId) as BridgeItem | undefined;
+            const why = `${ask.title} ${ask.detail ?? ''} ${card?.guard ?? ''}`;
+            const answer = /spends money|You didn't ask for this|money/i.test(why) || ask.careful ? 'deny' : ask.once ? 'allow' : 'allowChat';
+            answered.set(ask.requestId, answer);
+            mark('ask', { title: ask.title.slice(0, 160), guard: card?.guard ?? '', answer });
+            core.answerBridge(ask.requestId, answer);
+          }, 1500);
         },
       },
       // The person's settings for this run: app control on, every tool allowed, "Do it", pause when they use the computer.
@@ -503,7 +511,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         let look = await read(app);
         mark('antigravity', { title: look.title, outline: look.text.slice(0, 2500) });
         // Its first-run pages, as a person gets past them without an account: skip, next, start fresh; never sign in.
-        const past = /^(skip|next|continue|start fresh|get started|use defaults|not now|later|maybe later|dismiss|close|ok|got it)$/i;
+        const past = /^(skip|next|continue|start fresh|get started|use defaults|not now|later|maybe later|dismiss|ok|got it)$/i;
         for (let i = 0; i < 8; i++) {
           const b = look.nodes.find((n) => n.role === 'button' && past.test(n.name.trim()) && !/sign|log ?in|google/i.test(n.name));
           if (!b) break;
@@ -594,7 +602,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   async function github() {
     await openChrome();
-    const repo = (n: OutlineNode) => n.role === 'link' && /github/i.test(n.name) && /interview/i.test(n.name);
+    // A result on github.com itself (Google shows its address in the link), about interview questions.
+    const repo = (n: OutlineNode) => n.role === 'link' && /github\.com/i.test(n.name) && /interview/i.test(n.name);
     let via = 'Google';
     await go('github repositories with the best interview questions', true);
     let hit = await find(chrome, repo, { reads: 30, what: 'a GitHub result about interview questions' });
@@ -612,7 +621,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       // Google gave this runner a robot check, or nothing: GitHub's own search instead.
       via = 'GitHub search';
       await go('https://github.com/search?q=interview+questions&type=repositories&s=stars');
-      hit = await find(chrome, (n) => n.role === 'link' && /\/.*interview|interview.*/i.test(n.name) && !/^(sign|search)/i.test(n.name), { reads: 30, what: 'a repository about interview questions' });
+      hit = await find(chrome, (n) => n.role === 'link' && /^[\w.-]+\/[\w.-]*interview/i.test(n.name), { reads: 30, what: 'a repository about interview questions' });
     }
     if (!hit) {
       const t = await title(chrome);
@@ -621,7 +630,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     }
     mark('result', { via, link: hit.name });
     await act(chrome, hit.id);
-    const on = await waitFor(async () => /github/i.test(await title(chrome)) && /interview/i.test(await title(chrome)), 30_000, 3000);
+    // GitHub's own page titles: "GitHub - owner/repo: …" or "… · GitHub".
+    const onGithub = (t: string) => /(^|\s)GitHub - |· GitHub/.test(t) && /interview/i.test(t);
+    const on = await waitFor(async () => onGithub(await title(chrome)), 30_000, 3000);
     const t = await title(chrome);
     mark('github', { title: t, via });
     if (!on && BLOCKED.test(t)) return { blocked: `github.com did not load here (${t})` };

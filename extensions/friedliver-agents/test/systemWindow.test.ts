@@ -337,7 +337,7 @@ $f.Text = 'FriedLiver window smoke'; $f.Width = 640; $f.Height = 480; $f.StartPo
 $pad = New-Object System.Windows.Forms.Panel
 $pad.Dock = 'Fill'; $pad.BackColor = 'White'
 $out = New-Object System.Windows.Forms.Label
-$out.Dock = 'Top'; $out.Text = 'moves 0 strokes 0'; $out.AccessibleName = 'Pen'
+$out.Dock = 'Top'; $out.Text = 'moves 0 strokes 0'
 $script:down = $false; $script:moves = 0; $script:strokes = 0
 $pad.Add_MouseDown({ if ($_.Button -eq 'Left') { $script:down = $true } })
 $pad.Add_MouseMove({ if ($script:down) { $script:moves++ } })
