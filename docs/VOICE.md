@@ -235,6 +235,10 @@ the token is closed. Anything else is ignored: there is no message that approves
     the companion-cross workflow (and only it, on its ephemeral runner) installs the VB-CABLE virtual cable
     through LABSN's sound-ci-helpers, pinned to a commit. Its playback side becomes the default output, heard
     through loopback as "Others", and its recording side the default microphone, so the "You" channel hears the
-    same sentence; the check also asserts that echo is kept once, as Others.
+    same sentence; the check also asserts that echo is kept once, as Others. On GitHub's Windows Server runner
+    the cable installs and its loopback streams, but the audio engine mixes only silence onto it: a direct
+    WASAPI render's own loopback reads all zeros. Opening the input there is also refused (E_ACCESSDENIED, the
+    microphone privacy setting). The check then skips the recognition part with those findings as its warning;
+    whenever sound does arrive, it must be recognized correctly.
 - **Not checked by a person yet**: a real microphone, hold-to-talk with real keys, the whole loop against a
   real agent, and how the Windows desktop recognizer copes with real voices and accents.
