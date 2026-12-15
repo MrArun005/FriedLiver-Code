@@ -386,6 +386,8 @@ describe('Mac & Windows control on the page', () => {
     for (const mode of ['full', 'DOIT', '', true, undefined]) expect(parseAccountsMessage({ type: 'setAppControl', mode }, []), String(mode)).toBeNull();
     for (const mode of ['background', 'pause']) expect(parseAccountsMessage({ type: 'setWhileIWork', mode }, [])).toEqual({ type: 'setWhileIWork', mode });
     for (const mode of ['foreground', '', undefined]) expect(parseAccountsMessage({ type: 'setWhileIWork', mode }, [])).toBeNull();
+    for (const mode of ['rules', 'rules+model']) expect(parseAccountsMessage({ type: 'setSecondCheck', mode }, [])).toEqual({ type: 'setSecondCheck', mode });
+    for (const mode of ['model', 'none', '', undefined]) expect(parseAccountsMessage({ type: 'setSecondCheck', mode }, [])).toBeNull();
   });
 });
 

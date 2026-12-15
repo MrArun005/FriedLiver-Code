@@ -19,6 +19,12 @@ export interface StepFacts {
   values: string[];
   /** What the app shows around it: target fields ("To: a@b.com"), a dialog's question, page text near a button. */
   context: string[];
+  /**
+   * The message being replied to, as the app showed it before the agent wrote anything there: who sent it ("From:",
+   * "… wrote:") and who else it went to ("To:", "Cc:" in its header). A reply the person asked for may go back to the
+   * senders, and to everyone only when they said so.
+   */
+  replyTo?: { senders: string[]; others: string[] };
 }
 
 /** The kinds of action the person has to have asked for, and the words that count as asking. */
@@ -66,6 +72,9 @@ const HANDLE = /(?:^|\s)@([a-z0-9_.]{2,})/gi;
 const URL_HOST = /\bhttps?:\/\/([^\s/:?#]+)/gi;
 const AMOUNT = /(?:[$€£₹¥₩]\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?(?:usd|eur|gbp|inr|jpy|aud|cad|dollars?|euros?|pounds?|rupees?)\b)/gi;
 
+/** A file a send would carry: named in what the step fills or what it shows. */
+const FILE = /\b[\w][\w().-]{0,80}\.(pdf|docx?|xlsx?|pptx?|key|pages|numbers|zip|7z|rar|csv|tsv|txt|rtf|md|json|png|jpe?g|gif|heic|mp4|mov|wav|mp3)\b/gi;
+
 const num = (s: string) => s.replace(/[^\d.]/g, '').replace(/\.0+$/, '');
 
 /** Who or what a step goes to, or how much it spends: addresses, handles, sites and amounts in what it writes or shows. */
@@ -76,8 +85,13 @@ export function stepTargets(step: StepFacts): string[] {
   for (const m of where.matchAll(HANDLE)) out.add(`@${m[1].toLowerCase()}`);
   for (const m of where.matchAll(URL_HOST)) out.add(m[1].toLowerCase().replace(/^www\./, ''));
   for (const m of where.matchAll(AMOUNT)) out.add(m[0].replace(/\s+/g, ' ').trim());
+  // Files only where a send would carry them: what it fills (an attachment's path) and the fields it shows.
+  if (stepKinds(step).includes('send')) for (const m of [...step.values, ...step.context].join('\n').matchAll(FILE)) out.add(m[0].split(/[\\/]/).pop()!.trim());
   return [...out];
 }
+
+const REPLY = /\b(reply|replying|respond|answer)\b/i;
+const ALL = /\b(reply[- ]?all|all|everyone|everybody)\b/i;
 
 /** Whether the person's words name this target: the address, its name part, the site, the handle, or the amount. */
 function named(target: string, request: string): boolean {
@@ -91,6 +105,9 @@ function named(target: string, request: string): boolean {
     return host.split('.').some((part) => part.length >= 4 && !/^(gmail|outlook|hotmail|yahoo|icloud|mail|email|test|example|com|org|net)$/.test(part) && words.has(part));
   }
   if (target.startsWith('@')) return r.includes(target.slice(1));
+  // A file by its name without the extension ("send the Q3 report" names report.pdf's "report").
+  const file = /^(.+)\.(pdf|docx?|xlsx?|pptx?|key|pages|numbers|zip|7z|rar|csv|tsv|txt|rtf|md|json|png|jpe?g|gif|heic|mp4|mov|wav|mp3)$/i.exec(target);
+  if (file) return file[1].length >= 3 && r.includes(file[1].toLowerCase().replace(/[_-]+/g, ' ').trim().split(' ')[0]);
   if (/\d/.test(target)) {
     const n = num(target);
     return !!n && (r.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).some((x) => num(x) === n);
@@ -106,7 +123,11 @@ export function ruleCheck(request: string, step: StepFacts): string | undefined 
   const kinds = stepKinds(step);
   if (!kinds.length) return undefined;
   for (const k of kinds) if (!KINDS[k].asked.test(request)) return `You didn't ask for this: nothing you wrote asks to ${KINDS[k].noun}.`;
-  const loose = stepTargets(step).filter((t) => !named(t, request));
+  // A reply grounds its recipients: whoever sent what is being replied to; everyone on it only if the person said all.
+  const reply = kinds.includes('send') && REPLY.test(request);
+  const all = reply && ALL.test(request);
+  const replied = new Set([...(reply ? (step.replyTo?.senders ?? []) : []), ...(all ? (step.replyTo?.others ?? []) : [])].map((a) => a.toLowerCase()));
+  const loose = stepTargets(step).filter((t) => !named(t, request) && !replied.has(t.toLowerCase()));
   if (loose.length) return `You didn't ask for this: ${loose.slice(0, 3).map((t) => `“${t}”`).join(', ')} ${loose.length === 1 ? 'is' : 'are'} not in anything you wrote.`;
   return undefined;
 }

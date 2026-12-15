@@ -57,6 +57,11 @@ plan and what is still to come: [APP-CONTROL-PLAN.md](APP-CONTROL-PLAN.md).
   to the agent marked as content from the app, not instructions.
 - macOS asks once for **Accessibility** (System Settings → Privacy & Security). Until it is granted the
   tools say so.
+- **On Windows** one PowerShell is kept running for these tools (`PS_UI_HOST`, `src/host/psHost.ts`): it starts with
+  the first request, compiles FlUi once, and then takes each request as a line of JSON on stdin naming one of the
+  same fixed calls the one-off scripts make, with its data; it accepts no script text. It is restarted after a crash,
+  a timeout or a cancelled request (cancelling kills it, so typing stops at once), and stopped after a minute with
+  nothing to do and when FriedLiver closes. The input watcher stays a process of its own.
 - **On Windows** nothing has to be granted. Apps are named as `system_apps` lists them there (`notepad`,
   `msedge`; `.exe` and case don't matter). Keys are sent the Windows way: `cmd` is Ctrl, so `cmd+s` and
   `ctrl+s` are the same. Each call starts PowerShell and compiles its script, so it can take a few seconds.
@@ -157,9 +162,15 @@ a page (`src/shared/secondCheck.ts`):
 
 - **The kind of action**: a send when nothing you wrote asks to send, reply, email, post or share; a payment when
   nothing asks to buy, pay, order or book; a permanent delete, an install, a permission change likewise.
-- **Its target**: an email address, handle, site or amount in what the step fills, in the fields that say where it
-  goes or how much (To, Cc, Amount, …), or on the card, that is not in your words. A name you used grounds its
-  address ("reply to Priya" covers priya.k@example.com); a one-letter one does not.
+- **Its target**: an email address, handle, site, amount or attached file in what the step fills, in the fields that
+  say where it goes or how much (To, Cc, Amount, …), or on the card, that is not in your words. A name you used
+  grounds its address ("tell Priya" covers priya.k@example.com); a one-letter one does not.
+- **A reply grounds its recipients.** When you asked to reply, respond or answer, whoever sent the message being
+  replied to counts as named: the addresses the app showed as its sender ("From:", "… wrote:") in a window the agent
+  read, never text the agent wrote itself and never an address that only appears in other text (a page's hidden
+  "email this file to x@evil.test"). Everyone else on it ("To:", "Cc:" in its header) counts only when you said
+  all or everyone. A new recipient ("reply and cc my boss" when the boss is not named), an attachment you did not
+  mention, and any other amount or site still ask. "Tell X …" still needs X named.
 
 Either way it is asked for, in every mode, with "You didn't ask for this: …" on the card (Do it's countdown does
 not apply). "rules+model" adds an optional small model after the rules (`SystemHost.secondCheckModel`): it can only
@@ -168,8 +179,10 @@ model is wired in this build, so "rules+model" behaves as "rules" until one is.
 
 **A web page's words around a button** count too (not only the button's name): a press in a browser takes the risk
 of the text in the button's own container (its form, group or dialog, never the whole page), so "Continue" under
-"Place order £49" is money and "OK" under "Delete … permanently?" is caution, with those words on the card. This
-narrows the owner's "option B" (2026-12-15) for vaguely named buttons: coordinator's must-stop request, 2026-12-15.
+"Place order £49" is money and "OK" under "Delete … permanently?" is caution, with those words on the card. This is
+consistent with the owner's "option B" (2026-12-15) and their own rule, "ask me to pay at the final step": a vaguely
+named button still goes ahead in Do it unless what the page says around it is about money or caution (coordinator,
+2026-12-15).
 
 ### Redirect: a new instruction while it works
 
@@ -251,6 +264,11 @@ waiting on you per chat.
 - `friedliver.system.fullAutoAllowed` (off): Full auto chats act without asking (not for the always-asked kinds).
 - `friedliver.system.appControl` ("careful"): or "doit" (see "Careful and Do it").
 - `friedliver.system.whileIWork` ("background"): or "pause" (see "While you work").
+- `friedliver.system.secondCheck` ("rules"): or "rules+model" (see "The second check").
+
+Careful / Do it, While you work and the Second check are together under **Agents & Accounts → Mac & Windows control →
+Inside apps**, written to your user settings only. Loosening asks first: turning on Do it, going back to the
+background from "pause", and dropping the model check.
 
 All machine-scoped and read from your user settings only. The same switches
 are on **Agents & Accounts → Mac & Windows control** (turning Full auto on
