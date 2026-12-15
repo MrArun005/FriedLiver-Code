@@ -102,15 +102,15 @@ describe('the long-lived PowerShell host', () => {
   });
 
   it('says when a request is in flight, and is started afresh after its share of requests (the Mac helper)', async () => {
-    let hold: (() => void) | undefined;
-    const f = fake((r) => (r.op === 'slow' && !hold ? 'hang' : { ok: true, out: r.op }));
+    const slowHangs = { now: true };
+    const f = fake((r) => (r.op === 'slow' && slowHangs.now ? 'hang' : { ok: true, out: r.op }));
     const host = new PsHost(f.start, 60_000, 5000, 3);
     expect(host.busy()).toBe(false);
     const slow = host.call('slow', {}, 60);
     expect(host.busy()).toBe(true);
     await expect(slow).rejects.toThrow(/did not answer in time/);
     expect(host.busy()).toBe(false);
-    hold = () => {};
+    slowHangs.now = false;
     for (let i = 0; i < 3; i++) expect((await host.call('ui', { i }, 5000)).stdout).toBe('ui');
     // Three answered: that host is let go, and the next request starts another.
     expect(f.made[1].killed).toBe(true);
