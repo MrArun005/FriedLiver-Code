@@ -17,7 +17,7 @@ Windows control".
 
 | Tool | What it does | macOS | Windows |
 |---|---|---|---|
-| `system_open` | One of: an installed app by name (`app`), a document, image, media file or folder by absolute path (`path`), an http(s) link (`url`) | `/usr/bin/open -a <bundle>` / `open <real path>` / `open <url>` | `Invoke-Item -LiteralPath` (Start Menu shortcut or file) / `Start-Process <url>` |
+| `system_open` | One of: an installed app by name (`app`), a document, image, media file or folder by absolute path (`path`), an http(s) link (`url`; with `in`, an installed browser by name, the link opens straight there: the quickest way to a page or a search, same link checks) | `/usr/bin/open -a <bundle>` / `open <real path>` / `open <url>` / `open -a <browser> <url>` | `Invoke-Item -LiteralPath` (Start Menu shortcut or file) / `Start-Process <url>` / `Start-Process <browser> -ArgumentList <url>` |
 | `system_apps` | Installed apps, running apps and their windows (ids for focus and screenshots) | `.app` bundles in /Applications, ~/Applications, /System/Applications (+ Utilities); running apps and windows from NSWorkspace and CGWindowList (JXA) | Start Menu `.lnk` shortcuts; `Get-Process` with a main window (the window id is the process id) |
 | `system_focus` | Brings a running app, or a window's app, to the front | `open -a <bundle>` | `AppActivate(pid)` |
 | `system_shortcut` | Runs an Apple Shortcut by exact name from `shortcuts list` | `/usr/bin/shortcuts run -- <name>` | Not supported (Power Automate may come later) |
