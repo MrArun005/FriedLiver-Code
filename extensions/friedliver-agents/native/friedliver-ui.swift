@@ -78,7 +78,14 @@ func nameOf(_ element: AXUIElement, role: String) -> String {
        let value = text(attribute(label, kAXValueAttribute as String) as String?, max: 160) { return value }
     if role == "text" || role == "heading" || role == "link", let value = text(attribute(element, kAXValueAttribute as String) as String?, max: 160) { return value }
     if let placeholder = text(attribute(element, kAXPlaceholderValueAttribute as String) as String?, max: 160) { return placeholder }
-    return ""
+    // A window's own buttons have no title: their kind says what they are.
+    let subrole: String = attribute(element, kAXSubroleAttribute as String) ?? ""
+    switch subrole {
+    case "AXCloseButton": return "Close window"
+    case "AXMinimizeButton": return "Minimize window"
+    case "AXZoomButton", "AXFullScreenButton": return "Zoom window"
+    default: return ""
+    }
 }
 
 func valueOf(_ element: AXUIElement, role: String) -> String? {
