@@ -177,6 +177,8 @@ jobs:
         env:
           FRIEDLIVER_SCENARIO: '1'
           FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/scenario
+          # Recorded (video, sound, subtitles) unless a manual run says otherwise while iterating.
+          FRIEDLIVER_SCENARIO_RECORD: ${{ vars.FRIEDLIVER_SCENARIO_RECORD || '1' }}
         run: |
           # Its own install: the step that installs it may not have run (these run whatever came before).
           npm ci

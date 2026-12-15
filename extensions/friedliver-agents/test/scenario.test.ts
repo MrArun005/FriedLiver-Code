@@ -36,6 +36,8 @@ import { muxVoice, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTIN
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
 const ON = !!process.env.FRIEDLIVER_SCENARIO && (MAC || WIN);
+/** FRIEDLIVER_SCENARIO_RECORD=0: no video, sound or subtitles, and stills only where a step failed (for iterating). */
+const RECORD = process.env.FRIEDLIVER_SCENARIO_RECORD !== '0';
 const OUT = process.env.FRIEDLIVER_SCENARIO_DIR ?? path.join(os.tmpdir(), 'scenario');
 const REPO = path.resolve(__dirname, '..', '..', '..');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -194,14 +196,14 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       error: (err) => mark('voice-error', { error: String(err) }),
     });
     await link.start(true);
-    await rec.start();
+    if (RECORD) await rec.start();
   }, 1_800_000);
 
   afterAll(async () => {
     await rec?.stop();
     // The owner hears the sentences: the same files the recognizer heard, at the moments it heard them, with subtitles.
     try {
-      const made = rec ? muxVoice(rec, clips) : '';
+      const made = rec && RECORD ? muxVoice(rec, clips) : '';
       mark('voice-video', { file: made || 'not made' });
     } catch (err) {
       mark('voice-video', { error: String(err).slice(0, 500) });
@@ -321,7 +323,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         mark('step-failed', { step: step.name, error: String(err).slice(0, 1500) });
       }
       results.push(r);
-      rec.still(`${r.result}-${step.name}`);
+      if (RECORD || r.result !== 'passed') rec.still(`${r.result}-${step.name}`);
       mark('step-done', { ...r });
       done.push(`${step.name}: ${r.result}`);
     }
@@ -897,7 +899,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
   }
 
   it('hears each request and does them all in one run, ending as asked', async () => {
-    rec.still('start');
+    if (RECORD) rec.still('start');
     // 1. "Hey Thor, can you please open Antigravity and create a tic-tac-toe game."
     await speak(SAID[0]);
     expect(await waitFor(() => !!run.voiceChat && !!core.chat(run.voiceChat)?.busy, 60_000), 'the request started a chat that works').toBe(true);
@@ -912,7 +914,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     await waitFor(() => reached >= SAID.length, 120_000, 500);
     expect(await waitFor(() => !core.chat(chatId)?.busy, 40 * 60_000, 2000), 'the run ended').toBe(true);
     await turnDone;
-    rec.still('end');
+    if (RECORD) rec.still('end');
 
     // Every sentence heard and understood.
     for (const u of SAID) expect(understood.get(u.id)?.length ?? 0, `${u.id} ("${u.words}") was understood as steps`).toBeGreaterThan(0);
