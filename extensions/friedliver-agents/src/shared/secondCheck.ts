@@ -24,7 +24,7 @@ export interface StepFacts {
    * "… wrote:") and who else it went to ("To:", "Cc:" in its header). A reply the person asked for may go back to the
    * senders, and to everyone only when they said so.
    */
-  replyTo?: { senders: string[]; others: string[] };
+  replyTo?: { senders: string[]; others: string[]; senderNames?: string[] };
 }
 
 /** The kinds of action the person has to have asked for, and the words that count as asking. */
@@ -90,6 +90,32 @@ export function stepTargets(step: StepFacts): string[] {
   return [...out];
 }
 
+/** Recipients a send shows by name only ("To: Sam Jones"), from its target fields: no address to compare. */
+export function recipientNames(step: StepFacts): string[] {
+  const out: string[] = [];
+  for (const line of step.context) {
+    const m = /^\s*(to|cc|bcc|recipients?|send to)\s*:\s*(.+)$/i.exec(line);
+    if (!m) continue;
+    for (const part of m[2].split(/[,;]/)) {
+      const name = part.replace(/["“”]/g, '').trim();
+      if (name && !name.includes('@') && /\p{L}/u.test(name)) out.push(name);
+    }
+  }
+  return out;
+}
+
+const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** The same person's name as shown: equal, or every word of one is in the other ("Sam" and "Sam Jones"). */
+const sameName = (a: string, b: string) => {
+  const [x, y] = [words(a), words(b)];
+  return !!x.length && !!y.length && (x.every((w) => y.includes(w)) || y.every((w) => x.includes(w)));
+};
+/** A name the person wrote: one of its words, three letters or more, is a word of theirs. */
+const nameIn = (name: string, request: string) => {
+  const said = new Set(words(request));
+  return words(name).some((w) => w.length >= 3 && said.has(w));
+};
+
 const REPLY = /\b(reply|replying|respond|answer)\b/i;
 const ALL = /\b(reply[- ]?all|all|everyone|everybody)\b/i;
 
@@ -128,6 +154,12 @@ export function ruleCheck(request: string, step: StepFacts): string | undefined 
   const all = reply && ALL.test(request);
   const replied = new Set([...(reply ? (step.replyTo?.senders ?? []) : []), ...(all ? (step.replyTo?.others ?? []) : [])].map((a) => a.toLowerCase()));
   const loose = stepTargets(step).filter((t) => !named(t, request) && !replied.has(t.toLowerCase()));
+  // A recipient shown only by name (no address) is grounded by the person's words, or as the replied-to sender's name.
+  if (kinds.includes('send'))
+    for (const name of recipientNames(step)) {
+      const sender = reply && (step.replyTo?.senderNames ?? []).some((s) => sameName(name, s));
+      if (!sender && !nameIn(name, request)) loose.push(name);
+    }
   if (loose.length) return `You didn't ask for this: ${loose.slice(0, 3).map((t) => `“${t}”`).join(', ')} ${loose.length === 1 ? 'is' : 'are'} not in anything you wrote.`;
   return undefined;
 }
