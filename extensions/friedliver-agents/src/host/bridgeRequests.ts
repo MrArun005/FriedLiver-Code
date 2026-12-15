@@ -496,7 +496,7 @@ export class BridgeRequests {
     const said = this.host.takeRedirect?.(chatId) ?? [];
     if (!said.length) return '';
     const words = said.map((t) => `“${clean(t, 2000)}”`).join('\n');
-    return `\n\nThe person sent a new instruction while you worked (their own words, typed in this chat):\n${words}\nIt comes before what you were doing: drop the steps you had not run yet, look at the window as it is now, and do what they say. Steps already done stay done.`;
+    return `\n\nThe person sent a new instruction while you worked (their own words, typed in this chat):\n${words}\nIt comes before what you were doing. If it changes or stops that work, drop the steps you had not run yet, look at the window as it is now, and do what they say. If it is another task, start it now and keep the first one going: work that needs no screen (writing a file) carries on beside it, and the first task's screen steps go on from where they stopped when the screen is free again. Steps already done stay done.`;
   }
 
   /** Waits for the user's answer to a request no chat holds. */

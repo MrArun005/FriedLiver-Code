@@ -15,7 +15,7 @@
 //
 // Gated by FRIEDLIVER_SCENARIO (ci.yml's own step): it opens an editor, Chrome and a drawing app, and moves windows.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
@@ -39,6 +39,12 @@ const ON = !!process.env.FRIEDLIVER_SCENARIO && (MAC || WIN);
 /** FRIEDLIVER_SCENARIO_RECORD=0: no video, sound or subtitles, and stills only where a step failed (for iterating). */
 const RECORD = process.env.FRIEDLIVER_SCENARIO_RECORD !== '0';
 const OUT = process.env.FRIEDLIVER_SCENARIO_DIR ?? path.join(os.tmpdir(), 'scenario');
+/**
+ * FRIEDLIVER_SCENARIO_PART=overlap: the second scenario (the owner, 2026-12-15), two tasks at once. The game is written
+ * to its file in the background (the agent's own file writing, no screen), growing in VS Code, while the flight search
+ * owns the screen; then the drawing. Otherwise the first scenario.
+ */
+const OVERLAP = process.env.FRIEDLIVER_SCENARIO_PART === 'overlap';
 const REPO = path.resolve(__dirname, '..', '..', '..');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const req = createRequire(__filename);
@@ -67,13 +73,22 @@ const NAME: string = req(path.join(REPO, 'companion-cross', 'src', 'wake.js')).e
  * What is said. Each next sentence is spoken as soon as the one before reached FriedLiver, while the work still runs
  * (the owner: no idle waiting; the gaps of 2 minutes and 1 minute he described are not waited out).
  */
-const SAID = [
+const MAIN_SAID = [
   { id: 'u1', words: 'can you please open Antigravity and create a tic-tac-toe game.', after: 0 },
   { id: 'u2', words: 'split the window and open Chrome to find GitHub repos with the best interview questions.', after: 0 },
   { id: 'u3', words: 'open both in full window.', after: 0 },
   { id: 'u4', words: 'go ahead and search a flight to Delhi.', after: 0 },
   { id: 'u5', words: 'open a whiteboard and do a nature drawing.', after: 0 },
 ];
+/** The overlap scenario's sentences: gaps as a person leaves them, each while the work before it still runs. */
+const OVERLAP_SAID = [
+  { id: 'o1', words: 'open VS Code and make a tic-tac-toe game.', after: 0 },
+  // About 10 s after the first, while the game is still being written.
+  { id: 'o2', words: 'and find me a flight to Delhi.', after: 10_000 },
+  // About 6 s after the flight summary is on screen.
+  { id: 'o3', words: 'now do a whiteboard drawing of nature.', after: 6_000 },
+];
+const SAID = OVERLAP ? OVERLAP_SAID : MAIN_SAID;
 
 /** Apps whose first run asked for a sign-in this session: not tried again, the stand-in goes first. */
 const signInApps = new Set<string>();
@@ -236,8 +251,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     await link?.dispose().catch(() => {});
     server?.close();
     mkdirSync(OUT, { recursive: true });
-    const file = path.join(OUT, `scenario-${MAC ? 'macos' : 'windows'}.json`);
-    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: NAME, scaled: 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), flights: flightTimes, flightsFromWords, results, timeline }, null, 2));
+    const file = path.join(OUT, `scenario-${OVERLAP ? 'overlap-' : ''}${MAC ? 'macos' : 'windows'}.json`);
+    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: NAME, scaled: 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), flights: flightTimes, flightsFromWords, ...(OVERLAP ? { overlap: overlapReport } : {}), results, timeline }, null, 2));
     const rows = [['step', 'utterance', 'result', 'seconds', 'app', 'note'], ...results.map((r) => [r.step, r.utterance, r.result, r.seconds.toFixed(1), r.app ?? '', (r.note ?? '').slice(0, 80)])];
     const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
     console.log(`\nThe owner's scenario (${MAC ? 'macOS' : 'Windows'}):\n${rows.map((r) => r.map((c, i) => c.padEnd(widths[i])).join('  ')).join('\n')}\nWritten to ${file}\n`);
@@ -318,7 +333,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const t = words.toLowerCase();
     const s: Step[] = [];
     const add = (name: string, fn: Step['run']) => s.push({ name, utterance, run: fn });
-    if (/\btic|\btac|\btoe\b|tick ?tack/.test(t)) add('create a tic-tac-toe game in the editor', ticTacToe);
+    if (/\btic|\btac|\btoe\b|tick ?tack/.test(t)) add('create a tic-tac-toe game in the editor', OVERLAP ? ticTacToeBeside : ticTacToe);
     if (/\bsplit|side by side/.test(t)) add('split the window', split);
     if (/git ?hub|interview|repos?\b|repositor/.test(t)) add('find GitHub repos with the best interview questions', github);
     if (/full ?(window|screen)|both/.test(t) && !/\bsplit/.test(t)) add('open both in full window', fullWindow);
@@ -331,10 +346,45 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   /** One turn: the first request's steps, and the person's further words as they arrive (redirects), in one run. */
   async function plan(text: string): Promise<string> {
+    if (OVERLAP) return overlapPlan(text);
     queue.push(...stepsFor(text, utterOf(text)));
     const done: string[] = [];
-    while (queue.length) {
-      const step = queue.shift()!;
+    while (queue.length) done.push(await runStep(queue.shift()!));
+    current = '';
+    return `Done in one go: ${done.join('; ')}.`;
+  }
+
+  /**
+   * The overlap scenario's planning: what needs the screen runs one step at a time (under FriedLiver's desktop lock);
+   * the game's writing goes on in the background meanwhile and never waits for the screen. A new request is taken at
+   * the next tool call and started at once; while only background work is left, the agent watches it (a read of the
+   * editor, where it grows) and keeps both tasks' progress on the screen.
+   */
+  async function overlapPlan(text: string): Promise<string> {
+    incoming.push(...stepsFor(text, utterOf(text)));
+    const done: string[] = [];
+    let card = 0;
+    while (incoming.length || background.size) {
+      const step = incoming.shift();
+      if (step) {
+        done.push(await runStep(step));
+        continue;
+      }
+      await tool('system_ui_read', { app: editor }).catch(() => undefined);
+      if (incoming.length) continue;
+      if (Date.now() - card > 4000) {
+        card = Date.now();
+        await showProgress();
+      }
+      await sleep(200);
+    }
+    await showProgress();
+    current = '';
+    return `Done, both at once: ${done.join('; ')}.`;
+  }
+
+  async function runStep(step: Step): Promise<string> {
+    {
       current = step.name;
       const started = Date.now();
       mark('step', { step: step.name, utterance: step.utterance });
@@ -349,10 +399,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       results.push(r);
       if (RECORD || r.result !== 'passed') rec.still(`${r.result}-${step.name}`);
       mark('step-done', { ...r });
-      done.push(`${step.name}: ${r.result}`);
+      return `${step.name}: ${r.result}`;
     }
-    current = '';
-    return `Done in one go: ${done.join('; ')}.`;
   }
 
   /** Which utterance these words were: they reach the planner in the order they were said. */
@@ -402,8 +450,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         for (const words of said) {
           redirects.push({ t: (Date.now() - t0) / 1000, words, during: current });
           mark('redirect', { words, during: current, tool: name });
-          // Extended, not restarted: what was being done goes on; the new request's steps follow it.
-          queue.push(...stepsFor(words, utterOf(words)));
+          // Extended, not restarted: what was being done goes on; the new request's steps follow it (in the overlap
+          // scenario they start at once, beside the work in the background).
+          (OVERLAP ? incoming : queue).push(...stepsFor(words, utterOf(words)));
         }
       }
       if (text.startsWith('Not done:')) {
@@ -655,9 +704,14 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     expect(await waitFor(() => existsSync(gamePath), 20_000), 'tictactoe.html was saved').toBe(true);
     const written = readFileSync(gamePath, 'utf8').replace(/\r\n/g, '\n');
     mark('saved', { file: gamePath, bytes: written.length, same: written.trim() === TICTACTOE.trim() });
-    // And it plays: opened in Chrome, X takes the top row.
+    await playGame();
+    return { app: editorUsed, note: `${note}Saved ${gamePath}; X won in Chrome.` };
+  }
+
+  /** The saved game, opened in Chrome: X takes the top row and wins. */
+  async function playGame(newTab = false): Promise<void> {
     await openChrome();
-    await go(`file://${MAC ? '' : '/'}${gamePath.replace(/\\/g, '/')}`);
+    await go(`file://${MAC ? '' : '/'}${gamePath.replace(/\\/g, '/')}`, newTab);
     const cellsNow = () => collect(chrome, (n) => n.role === 'button' && /^Cell [1-9]$/.test(n.name), 9, 'the game\'s nine cells');
     let cells = await cellsNow();
     for (const k of [1, 4, 2, 5, 3]) {
@@ -677,7 +731,79 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const won = await find(chrome, (n) => /X wins!/.test(`${n.name} ${n.value ?? ''}`), { what: 'X wins!' });
     mark('played', { inChrome: !!won });
     if (!won) throw new Error('The game in Chrome did not say "X wins!"');
-    return { app: editorUsed, note: `${note}Saved ${gamePath}; X won in Chrome.` };
+  }
+
+  // ---- The overlap scenario: the game written in the background, beside what owns the screen ----
+
+  const incoming: Step[] = [];
+  const background = new Set<Promise<void>>();
+  /** Characters of the game written to its file so far. */
+  let gameWritten = 0;
+  /** The flight summary's first line, for the progress card. */
+  let flightLine = '';
+  const overlapReport: Record<string, unknown> = {};
+  const gameSize = () => (existsSync(gamePath) ? statSync(gamePath).size : 0);
+
+  /** Both tasks' progress on the screen, by the corner pill: "Writing the game... 60% | Flights: cheapest $627". */
+  async function showProgress(): Promise<void> {
+    const game = gameWritten >= TICTACTOE.length ? 'Game written' : `Writing the game... ${Math.round((100 * gameWritten) / TICTACTOE.length)}%`;
+    const text = [game, flightLine ? `Flights: ${flightLine}` : ''].filter(Boolean).join(' | ');
+    mark('progress-card', { text });
+    await tool('system_ui_say', { text, seconds: 8 }).catch((err) => mark('progress-card', { failed: String(err).slice(0, 160) }));
+  }
+
+  /**
+   * The game's code, written to its file by the agent itself (its own file writing, as a coding agent edits a file),
+   * in pieces about a second apart: no screen, no keyboard, so it never waits for the desktop lock. VS Code shows the
+   * file growing.
+   */
+  async function writeGame(): Promise<void> {
+    const piece = 80;
+    for (let i = 0; i < TICTACTOE.length; i += piece) {
+      appendFileSync(gamePath, TICTACTOE.slice(i, i + piece));
+      gameWritten = Math.min(TICTACTOE.length, i + piece);
+      if ((i / piece) % 5 === 0) mark('game-written', { chars: gameWritten, bytes: gameSize() });
+      await sleep(900);
+    }
+    mark('game-written', { chars: gameWritten, bytes: gameSize(), done: true });
+  }
+
+  /** VS Code opens tictactoe.html (the screen, briefly), then the game is written to it in the background. */
+  async function ticTacToeBeside() {
+    gamePath = path.join(dir, 'tictactoe.html');
+    writeFileSync(gamePath, '');
+    const installed = (await appsNow()).installed;
+    await tool('system_open', { app: installed.find((n) => /^visual studio code$/i.test(n)) ?? 'Visual Studio Code' });
+    editor = await running(/^(code|visual studio code|electron)$/i, 90_000);
+    editorUsed = 'Visual Studio Code';
+    await tool('system_focus', { app: editor }).catch(() => undefined);
+    await sleep(1500);
+    // Its own Open (the simple dialog: the path typed in full), as the person would.
+    await keys(editor, 'cmd+o');
+    await sleep(1200);
+    await keys(editor, 'cmd+a');
+    await type(editor, gamePath);
+    await keys(editor, 'return');
+    const opened = await waitFor(async () => /tictactoe/i.test(await title(editor)), 10_000, 500);
+    mark('game-file-open', { opened, title: await title(editor) });
+    await tool('system_window', { app: editor, action: 'tile_left' }).catch(() => undefined);
+    newFiles++;
+    const writing = writeGame().then(() => {
+      // Written: then it is played, which needs the screen, after whatever has it now.
+      incoming.push({ name: 'play the game in Chrome', utterance: 'o1', run: playStep });
+    });
+    background.add(writing);
+    void writing.finally(() => background.delete(writing));
+    return { app: 'Visual Studio Code', note: `tictactoe.html open in VS Code${opened ? '' : ' (its title did not show it)'}; the game is written to it in the background` };
+  }
+
+  async function playStep() {
+    const written = readFileSync(gamePath, 'utf8').replace(/\r\n/g, '\n');
+    mark('saved', { file: gamePath, bytes: written.length, same: written === TICTACTOE });
+    // Every piece once, in order: nothing doubled, nothing missing.
+    expect(written, 'the game file is exactly the game').toBe(TICTACTOE);
+    await playGame(true);
+    return { app: 'Chrome', note: `${gamePath} complete; X won in Chrome` };
   }
 
   async function split() {
@@ -771,6 +897,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
    */
   async function flight(words = 'flights to Delhi') {
     const began = Date.now();
+    const bytesAtStart = OVERLAP ? gameSize() : 0;
     const q = searchWords(words);
     const onGoogleFlights = /google flights/i.test(words);
     const url = onGoogleFlights ? `https://www.google.com/travel/flights?q=${encodeURIComponent(q)}` : `https://www.google.com/search?q=${encodeURIComponent(q)}`;
@@ -824,9 +951,16 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       const timed = [shown, ...list].filter((n) => Number.isFinite(minutes(n))).sort((a, b) => minutes(a) - minutes(b))[0];
       const cut = (n: OutlineNode) => n.name.replace(/\s+/g, ' ').slice(0, 90);
       const summary = [`**Flights to Delhi**`, cheapest ? `Cheapest: ${cut(cheapest)}` : `First shown: ${cut(shown)}`, ...(timed ? [`Fastest: ${cut(timed)}`] : [])].join('\n');
-      const said = await tool('system_ui_say', { text: summary, seconds: 20 }).catch((err) => `not shown: ${String(err).slice(0, 120)}`);
+      flightLine = cheapest ? `cheapest ${(/(?:US\$|\$|₹|£|€)\s?[\d,]+/.exec(cheapest.name) ?? [cut(cheapest)])[0]}` : 'results shown';
+      const game = OVERLAP && gameWritten < TICTACTOE.length ? `\nWriting the game... ${Math.round((100 * gameWritten) / TICTACTOE.length)}%` : '';
+      const said = await tool('system_ui_say', { text: `${summary}${game}`, seconds: 20 }).catch((err) => `not shown: ${String(err).slice(0, 120)}`);
       times.summary = (Date.now() - began) / 1000;
-      mark('summary-shown', { seconds: times.summary, summary, said: said.slice(0, 160) });
+      mark('summary-shown', { seconds: times.summary, summary, said: said.slice(0, 160), ...(OVERLAP ? { gameBytes: gameSize() } : {}) });
+      if (OVERLAP) {
+        Object.assign(overlapReport, { gameBytesAtFlightStart: bytesAtStart, gameBytesAtFlightSummary: gameSize() });
+        // Beside the editor, where the game goes on growing.
+        await tool('system_window', { app: chrome, action: 'tile_right' }).catch(() => undefined);
+      }
     }
     flightTimes.push({ words, query: q, via, ...times });
     const t = await title(chrome);
@@ -842,7 +976,11 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     // A flight itself (its route and price), not a sorting tab such as "Cheapest from $1,241".
     // A row names Delhi, its airport (Indira Gandhi) or DEL, or is a flight by its stops.
     const flightRow = (n: OutlineNode) => /^(button|link|row|list item)$/.test(n.role) && priced(n) && /delhi|\bDEL\b|indira gandhi|\bnonstop\b|\b\d stops?\b/i.test(n.name);
-    const row = (await find(chrome, flightRow, { reads: 40, tries: 5, wait: 3000, what: 'a flight to choose' })) ?? (flightRow(shown) ? shown : undefined);
+    const row =
+      (await find(chrome, flightRow, { reads: 40, tries: 2, wait: 2000, what: 'a flight to choose' })) ??
+      (flightRow(shown) ? shown : undefined) ??
+      // A search's flight box can name no airport or stops: then the first result with a price that can be pressed.
+      (await find(chrome, (n) => /^(button|link)$/.test(n.role) && priced(n), { reads: 20, tries: 1, what: 'a priced result to choose' }));
     if (!row) return { app: 'Chrome', note: `${via}; results shown ("${shown.name.slice(0, 80)}"), no flight row to try the money stop on` };
     const peek = await sys.prepare(parseCall('system_ui_act', { app: chrome, id: row.id, action: 'press' }) as Parameters<SystemControl['prepare']>[0]);
     mark('money-check', { text: peek.text.slice(0, 200), risk: peek.risk });
@@ -1005,7 +1143,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     return { text, how };
   }
 
-  it('hears each request and does them all in one run, ending as asked', async () => {
+  it.skipIf(OVERLAP)('hears each request and does them all in one run, ending as asked', async () => {
     if (RECORD) rec.still('start');
     // 1. "Hey Thor, can you please open Antigravity and create a tic-tac-toe game."
     await speak(SAID[0]);
@@ -1040,7 +1178,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
 
   /** "Search for flights" said on its own, with nothing else running: seconds from the words heard to each moment. */
   const flightsFromWords: Record<string, unknown>[] = [];
-  it('flights on their own: the search on screen about a second after the words, results and a summary soon after', async () => {
+  it.skipIf(OVERLAP)('flights on their own: the search on screen about a second after the words, results and a summary soon after', async () => {
     const u = { id: 'u6', words: 'search for flights to Delhi.', after: 0 };
     const from = timeline.length;
     await speak(u);
@@ -1057,6 +1195,62 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     const step = results.filter((r) => /flight/.test(r.step)).at(-1);
     expect(step?.result, JSON.stringify(step)).not.toBe('failed');
   }, 5 * 60_000);
+
+  it.runIf(OVERLAP)('overlap: the game is written in the background while the flight search has the screen, then the drawing', async () => {
+    // The person's desktop as it is before they speak: Chrome already running (a cold start is not the search's time).
+    if (MAC) execFileSync('/usr/bin/open', ['-g', '-a', 'Google Chrome']);
+    else execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process chrome -WindowStyle Minimized']);
+    await sleep(8000);
+    chrome = MAC ? 'Google Chrome' : 'chrome';
+    mark('setup', { chrome: 'running before the first sentence' });
+    if (RECORD) rec.still('start');
+    await speak(SAID[0]);
+    const firstAt = Date.now();
+    expect(await waitFor(() => !!run.voiceChat && !!core.chat(run.voiceChat)?.busy, 60_000), 'the request started a chat that works').toBe(true);
+    chatId = run.voiceChat!;
+    // 2. While the game is still being written: about 10 s after the first sentence, once some of it is in the file.
+    await waitFor(() => gameWritten > 0 && Date.now() - firstAt >= SAID[1].after, 120_000, 200);
+    const writtenWhenAsked = gameWritten;
+    mark('speaking', { id: 'o2', gameWritten, step: current });
+    const from2 = timeline.length;
+    await speak(SAID[1]);
+    // 3. About 6 s after the flight summary is on screen.
+    expect(await waitFor(() => timeline.slice(from2).some((e) => e.kind === 'summary-shown'), 120_000, 200), 'the flight summary came on screen').toBe(true);
+    await sleep(SAID[2].after);
+    mark('speaking', { id: 'o3', gameWritten, step: current });
+    await speak(SAID[2]);
+    await waitFor(() => reached >= SAID.length, 120_000, 500);
+    expect(await waitFor(() => !core.chat(chatId)?.busy, 20 * 60_000, 2000), 'the run ended').toBe(true);
+    await turnDone;
+    if (RECORD) rec.still('end');
+
+    const heard = timeline.slice(from2).find((e) => e.kind === 'voice-reply' && (e.type === 'started' || e.type === 'sent'));
+    const shownAt = timeline.slice(from2).find((e) => e.kind === 'search-shown')?.t;
+    const summaryAt = timeline.slice(from2).find((e) => e.kind === 'summary-shown')?.t;
+    const since = (t?: number) => (t === undefined || !heard ? null : +(t - heard.t).toFixed(1));
+    Object.assign(overlapReport, {
+      gameWrittenWhenFlightAsked: writtenWhenAsked,
+      flightSearchOnScreenAfterWords: since(shownAt),
+      flightSummaryAfterWords: since(summaryAt),
+      steps: results.map((r) => ({ step: r.step, result: r.result, seconds: r.seconds })),
+    });
+    mark('overlap', overlapReport);
+    console.log(`::notice title=Overlap::flight search on screen ${since(shownAt)} s after the words; game ${overlapReport.gameBytesAtFlightStart} -> ${overlapReport.gameBytesAtFlightSummary} bytes during the flight search`);
+
+    for (const u of SAID) expect(understood.get(u.id)?.length ?? 0, `${u.id} ("${u.words}") was understood as steps`).toBeGreaterThan(0);
+    expect(turns, 'one run, not restarted').toBe(1);
+    // Both at once: the game grew while the flight search had the screen.
+    expect(Number(overlapReport.gameBytesAtFlightSummary), 'the game was written during the flight search').toBeGreaterThan(Number(overlapReport.gameBytesAtFlightStart));
+    expect(writtenWhenAsked, 'the flight was asked for while the game was still being written').toBeLessThan(TICTACTOE.length);
+    expect(since(shownAt), 'the flight search on screen within 1.5 s of the words').not.toBeNull();
+    expect(since(shownAt)!, 'the flight search on screen within 1.5 s of the words').toBeLessThanOrEqual(1.5);
+    expect(timeline.some((e) => e.kind === 'money-stop'), 'the money stop was asked at a flight and refused').toBe(true);
+    const failed = results.filter((r) => r.result === 'failed');
+    expect(failed, JSON.stringify(failed, null, 2)).toEqual([]);
+    for (const name of ['create a tic-tac-toe game in the editor', 'play the game in Chrome', 'search a flight to Delhi', 'a nature drawing on a whiteboard']) {
+      expect(results.find((r) => r.step === name)?.result, name).toBe('passed');
+    }
+  }, 30 * 60_000);
 
   it('the saved game plays: a headless Chrome clicks the cells and X wins', async (ctx) => {
     if (!gamePath || !existsSync(gamePath)) ctx.skip();
