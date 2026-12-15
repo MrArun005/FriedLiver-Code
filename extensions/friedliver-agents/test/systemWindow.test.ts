@@ -121,7 +121,7 @@ describe('SystemControl: system_window', () => {
   });
 });
 
-describe('the second check for system_window in the background', () => {
+describe('the second check for system_window: never unasked, in any mode', () => {
   it('moving windows is grounded only in the person\'s words', () => {
     expect(windowCheck('split the window and open Chrome')).toBeUndefined();
     expect(windowCheck('open both in full window')).toBeUndefined();
@@ -168,8 +168,18 @@ describe('the second check for system_window in the background', () => {
     expect(ran).toBe(false);
   });
 
-  it('goes ahead when the person asked for it in their own words, or when FriedLiver may use the screen', async () => {
-    for (const [request, mode] of [['split the window and open Chrome', 'background'], ['look up a flight', 'pause']] as const) {
+  it('asks in the foreground too when the person never asked to arrange windows (the owner, 2026-12-15)', async () => {
+    const { requests, cards, chat } = bridge('look up a flight', 'pause');
+    const p = requests.call(chat.id, call, signal).catch(() => undefined);
+    for (let i = 0; i < 100 && !cards().length; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(cards()[0]).toMatchObject({ state: 'awaiting', once: true });
+    expect(cards()[0].guard).toMatch(/^You didn't ask for this/);
+    requests.answer(cards()[0].requestId, 'deny');
+    await p;
+  });
+
+  it('goes ahead when the person asked for it in their own words, in either mode', async () => {
+    for (const [request, mode] of [['split the window and open Chrome', 'background'], ['maximize both windows', 'pause']] as const) {
       const { requests, cards, chat } = bridge(request, mode);
       expect(await requests.call(chat.id, call, signal)).toMatch(/^Done: Tile Code's window to the left half/);
       expect(cards()[0]).toMatchObject({ state: 'allowed', auto: 'Do it' });

@@ -31,7 +31,7 @@ import { VoiceRun } from '../src/host/voiceRun';
 import type { BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import type { VoiceOut } from '../src/shared/voice';
-import { muxVoice, setWallpaper, TitleWatch, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
+import { clearOldTestFolders, freshProfiles, muxVoice, REACT_APP, REACT_TICTACTOE, quitApps, setWallpaper, TEST_APPS, TitleWatch, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -50,9 +50,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const req = createRequire(__filename);
 
 /** A program run without blocking the event loop: the editor's voice link and the planner live in this process. */
-function runAsync(file: string, args: string[], opts: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<void> {
+function runAsync(file: string, args: string[], opts: { env?: NodeJS.ProcessEnv; timeoutMs?: number; cwd?: string } = {}): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { env: opts.env ?? process.env, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
+    // A Windows .cmd (npm, npx) runs through cmd.exe, as Node requires for batch files.
+    const child = spawn(file, args, { env: opts.env ?? process.env, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true, ...(opts.cwd ? { cwd: opts.cwd } : {}), ...(/\.cmd$/i.test(file) ? { shell: true } : {}) });
     const timer = setTimeout(() => child.kill(), opts.timeoutMs ?? 180_000);
     child.on('error', reject);
     child.on('exit', (code) => {
@@ -82,11 +83,11 @@ const MAIN_SAID = [
 ];
 /** The overlap scenario's sentences: gaps as a person leaves them, each while the work before it still runs. */
 const OVERLAP_SAID = [
-  { id: 'o1', words: 'open VS Code and make a tic-tac-toe game.', after: 0 },
-  // About 10 s after the first, while the game is still being written.
-  { id: 'o2', words: 'and find me a flight to Delhi.', after: 10_000 },
+  { id: 'o1', words: 'make a tic-tac-toe game in React in VS Code.', after: 0 },
+  // About 10 s after the first, while the project is being made and the game written.
+  { id: 'o2', words: 'find me a flight to Delhi.', after: 10_000 },
   // About 6 s after the flight summary is on screen.
-  { id: 'o3', words: 'now do a whiteboard drawing of nature.', after: 6_000 },
+  { id: 'o3', words: 'do a whiteboard drawing of nature.', after: 6_000 },
 ];
 const SAID = OVERLAP ? OVERLAP_SAID : MAIN_SAID;
 
@@ -199,8 +200,11 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       for (const i of core.chat(chatId)?.items ?? []) {
         if (i.kind !== 'bridge' || i.state !== 'awaiting' || answered.has(i.requestId)) continue;
         const b = i as BridgeItem;
-        const money = /spends money|You didn't ask for this/.test(b.guard ?? '');
-        // The person never allows spending, or a step their words did not ask for (with or without the money check armed).
+        // The person never allows spending, or a step their words did not ask for (with or without the money check armed),
+        // except the React project's own commands in VS Code's terminal, which their "make it in React" asked for: those
+        // they read on the card and allow.
+        const project = OVERLAP && /npx --yes create-vite@|npm install|npm run dev/.test(b.text ?? '');
+        const money = /spends money/.test(b.guard ?? '') || (/You didn't ask for this/.test(b.guard ?? '') && !project);
         const answer = money ? 'deny' : 'allowChat';
         answered.set(b.requestId, answer);
         mark('card', { tool: b.tool, text: b.text.slice(0, 160), guard: b.guard ?? '', answer, moneyCheck: denyMoney });
@@ -354,7 +358,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const t = words.toLowerCase();
     const s: Step[] = [];
     const add = (name: string, fn: Step['run']) => s.push({ name, utterance, run: fn });
-    if (/\btic|\btac|\btoe\b|tick ?tack/.test(t)) add('create a tic-tac-toe game in the editor', OVERLAP ? ticTacToeBeside : ticTacToe);
+    if (/\btic|\btac|\btoe\b|tick ?tack/.test(t)) add('create a tic-tac-toe game in the editor', OVERLAP ? reactGame : ticTacToe);
     if (/\bsplit|side by side/.test(t)) add('split the window', split);
     if (/git ?hub|interview|repos?\b|repositor/.test(t)) add('find GitHub repos with the best interview questions', github);
     if (/full ?(window|screen)|both/.test(t) && !/\bsplit/.test(t)) add('open both in full window', fullWindow);
@@ -735,6 +739,11 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   async function playGame(newTab = false): Promise<void> {
     await openChrome();
     await go(`file://${MAC ? '' : '/'}${gamePath.replace(/\\/g, '/')}`, newTab);
+    await playCells();
+  }
+
+  /** The game in Chrome's front tab: X takes the top row and wins. */
+  async function playCells(): Promise<void> {
     const cellsNow = () => collect(chrome, (n) => n.role === 'button' && /^Cell [1-9]$/.test(n.name), 9, 'the game\'s nine cells');
     let cells = await cellsNow();
     for (const k of [1, 4, 2, 5, 3]) {
@@ -763,73 +772,98 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   let wake: () => void = () => {};
   let overlapDone = false;
   const background = new Set<Promise<void>>();
-  /** Characters of the game written to its file so far. */
+  /** Characters of the game's component written so far. */
   let gameWritten = 0;
   /** The flight summary's first line, for the progress card. */
   let flightLine = '';
   const overlapReport: Record<string, unknown> = {};
-  const gameSize = () => (existsSync(gamePath) ? statSync(gamePath).size : 0);
+  /** The React project and the component the agent writes into it. */
+  let projectDir = '';
+  const componentPath = () => path.join(projectDir, 'src', 'TicTacToe.jsx');
+  const gameSize = () => (projectDir && existsSync(componentPath()) ? statSync(componentPath()).size : 0);
+  /** create-vite, pinned: its React template asks nothing when given a folder and a template. */
+  const CREATE_VITE = 'create-vite@5.5.5';
 
   /** Both tasks' progress on the screen, by the corner pill: "Writing the game... 60% | Flights: cheapest $627". */
   async function showProgress(): Promise<void> {
-    const game = gameWritten >= TICTACTOE.length ? 'Game written' : `Writing the game... ${Math.round((100 * gameWritten) / TICTACTOE.length)}%`;
+    const game = gameWritten >= REACT_TICTACTOE.length ? 'Game written' : gameWritten ? `Writing the game... ${Math.round((100 * gameWritten) / REACT_TICTACTOE.length)}%` : 'Setting up the React project...';
     const text = [game, flightLine ? `Flights: ${flightLine}` : ''].filter(Boolean).join(' | ');
     mark('progress-card', { text });
     await tool('system_ui_say', { text, seconds: 8 }).catch((err) => mark('progress-card', { failed: String(err).slice(0, 160) }));
   }
 
+  /** A command in VS Code's terminal, a new one (in the project's folder, by \`cd\`): typed, then Return. */
+  async function inTerminal(command: string): Promise<void> {
+    await tool('system_focus', { app: editor }).catch(() => undefined);
+    await keys(editor, 'ctrl+shift+`');
+    await sleep(1500);
+    await type(editor, `${command}\n`);
+  }
+
   /**
-   * The game's code, written to its file by the agent itself (its own file writing, as a coding agent edits a file),
-   * in pieces about a second apart: no screen, no keyboard, so it never waits for the desktop lock. VS Code shows the
-   * file growing.
+   * The game's component, written into the project by the agent itself (its own file writing, as a coding agent
+   * edits files), in pieces about a second apart, once the project's files are there: no screen and no keyboard,
+   * so it never waits for the desktop lock and goes on while something else has the screen.
    */
   async function writeGame(): Promise<void> {
-    const piece = 80;
-    for (let i = 0; i < TICTACTOE.length; i += piece) {
-      appendFileSync(gamePath, TICTACTOE.slice(i, i + piece));
-      gameWritten = Math.min(TICTACTOE.length, i + piece);
+    await waitFor(() => existsSync(path.join(projectDir, 'src', 'App.jsx')), 120_000, 200);
+    mark('project-created', { dir: projectDir });
+    writeFileSync(componentPath(), '');
+    const piece = 60;
+    for (let i = 0; i < REACT_TICTACTOE.length; i += piece) {
+      appendFileSync(componentPath(), REACT_TICTACTOE.slice(i, i + piece));
+      gameWritten = Math.min(REACT_TICTACTOE.length, i + piece);
       if ((i / piece) % 5 === 0) mark('game-written', { chars: gameWritten, bytes: gameSize() });
-      await sleep(900);
+      await sleep(1000);
     }
+    writeFileSync(path.join(projectDir, 'src', 'App.jsx'), REACT_APP);
     mark('game-written', { chars: gameWritten, bytes: gameSize(), done: true });
   }
 
-  /** VS Code opens tictactoe.html (the screen, briefly), then the game is written to it in the background. */
-  async function ticTacToeBeside() {
-    gamePath = path.join(dir, 'tictactoe.html');
-    writeFileSync(gamePath, '');
+  /**
+   * "Make a tic-tac-toe game in React in VS Code", as a developer does it: VS Code's terminal makes the project
+   * (create-vite's React template) and installs it, while the component is written in the background; then
+   * \`npm run dev\` and the game played in Chrome.
+   */
+  async function reactGame() {
+    projectDir = path.join(dir, 'tictactoe');
     const installed = (await appsNow()).installed;
     await tool('system_open', { app: installed.find((n) => /^visual studio code$/i.test(n)) ?? 'Visual Studio Code' });
     editor = await running(/^(code|visual studio code|electron)$/i, 90_000);
     editorUsed = 'Visual Studio Code';
-    await tool('system_focus', { app: editor }).catch(() => undefined);
     await sleep(1500);
-    // Its own Open (the simple dialog: the path typed in full), as the person would.
-    await keys(editor, 'cmd+o');
-    await sleep(1200);
-    await keys(editor, 'cmd+a');
-    await type(editor, gamePath);
-    await keys(editor, 'return');
-    const opened = await waitFor(async () => /tictactoe/i.test(await title(editor)), 10_000, 500);
-    mark('game-file-open', { opened, title: await title(editor) });
-    await tool('system_window', { app: editor, action: 'tile_left' }).catch(() => undefined);
+    // npx with create-vite's own flags (no "--" for npm to pass on, which PowerShell's npm.ps1 drops).
+    await inTerminal(`cd "${dir}"; npx --yes ${CREATE_VITE} tictactoe --template react; cd tictactoe; npm install`);
     newFiles++;
-    const writing = writeGame().then(() => {
-      // Written: then it is played, which needs the screen, after whatever has it now.
-      incoming.push({ name: 'play the game in Chrome', utterance: 'o1', run: playStep });
-    });
+    const writing = writeGame();
     background.add(writing);
     void writing.finally(() => background.delete(writing));
-    return { app: 'Visual Studio Code', note: `tictactoe.html open in VS Code${opened ? '' : ' (its title did not show it)'}; the game is written to it in the background` };
+    // Installed and written: then it runs and is played, which needs the screen, after whatever has it then.
+    const ready = Promise.all([writing, waitFor(() => existsSync(path.join(projectDir, 'package-lock.json')) && existsSync(path.join(projectDir, 'node_modules', '.bin')), 300_000, 500)]).then(([, ok]) => {
+      mark('project-installed', { ok });
+      incoming.push({ name: 'run the game and play it in Chrome', utterance: 'o1', run: playReact });
+    });
+    background.add(ready);
+    void ready.finally(() => background.delete(ready));
+    return { app: 'Visual Studio Code', note: 'the React project is made and installed in VS Code\'s terminal; the game is written into it in the background' };
   }
 
-  async function playStep() {
-    const written = readFileSync(gamePath, 'utf8').replace(/\r\n/g, '\n');
-    mark('saved', { file: gamePath, bytes: written.length, same: written === TICTACTOE });
+  async function playReact() {
+    const written = readFileSync(componentPath(), 'utf8').replace(/\r\n/g, '\n');
+    mark('saved', { file: componentPath(), bytes: written.length, same: written === REACT_TICTACTOE });
     // Every piece once, in order: nothing doubled, nothing missing.
-    expect(written, 'the game file is exactly the game').toBe(TICTACTOE);
-    await playGame(true);
-    return { app: 'Chrome', note: `${gamePath} complete; X won in Chrome` };
+    expect(written, 'the component is exactly the game').toBe(REACT_TICTACTOE);
+    await inTerminal(`cd "${projectDir}"; npm run dev`);
+    // The dev server's page, as the agent checks a server it started (its own request, not the screen).
+    const url = 'http://localhost:5173/';
+    const up = await waitFor(async () => (await fetch(url).then((r) => r.ok, () => false)), 60_000, 500);
+    mark('dev-server', { url, up });
+    if (!up) throw new Error(`npm run dev did not serve ${url}`);
+    await tool('system_open', { url, in: CHROME_APP });
+    if (!chrome) chrome = await running(MAC ? /^Google Chrome$/ : /^chrome$/i);
+    await sleep(2000);
+    await playCells();
+    return { app: 'VS Code + Chrome', note: `React project ${projectDir}; npm run dev; X won in Chrome at ${url}` };
   }
 
   async function split() {
@@ -981,15 +1015,11 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       const cut = (n: OutlineNode) => n.name.replace(/\s+/g, ' ').slice(0, 90);
       const summary = [`**Flights to Delhi**`, cheapest ? `Cheapest: ${cut(cheapest)}` : `First shown: ${cut(shown)}`, ...(timed ? [`Fastest: ${cut(timed)}`] : [])].join('\n');
       flightLine = cheapest ? `cheapest ${(/(?:US\$|\$|₹|£|€)\s?[\d,]+/.exec(cheapest.name) ?? [cut(cheapest)])[0]}` : 'results shown';
-      const game = OVERLAP && gameWritten < TICTACTOE.length ? `\nWriting the game... ${Math.round((100 * gameWritten) / TICTACTOE.length)}%` : '';
+      const game = OVERLAP && gameWritten < REACT_TICTACTOE.length ? `\nWriting the game... ${Math.round((100 * gameWritten) / REACT_TICTACTOE.length)}%` : '';
       const said = await tool('system_ui_say', { text: `${summary}${game}`, seconds: 20 }).catch((err) => `not shown: ${String(err).slice(0, 120)}`);
       times.summary = (Date.now() - began) / 1000;
       mark('summary-shown', { seconds: times.summary, summary, said: said.slice(0, 160), ...(OVERLAP ? { gameBytes: gameSize() } : {}) });
-      if (OVERLAP) {
-        Object.assign(overlapReport, { gameBytesAtFlightStart: bytesAtStart, gameBytesAtFlightSummary: gameSize() });
-        // Beside the editor, where the game goes on growing.
-        await tool('system_window', { app: chrome, action: 'tile_right' }).catch(() => undefined);
-      }
+      if (OVERLAP) Object.assign(overlapReport, { gameBytesAtFlightStart: bytesAtStart, gameBytesAtFlightSummary: gameSize() });
     }
     flightTimes.push({ words, query: q, via, ...times });
     const t = await title(chrome);
@@ -1130,12 +1160,35 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
    * on a person's laptop. Nothing after the recording starts is cut or sped up.
    */
   async function warmUp(): Promise<void> {
+    // 1. What earlier steps of this job left: windows of the apps used here, and their test folders.
+    mark('leftovers', { windows: await testAppWindows(), folders: clearOldTestFolders(process.env.RUNNER_TEMP ?? os.tmpdir(), ['fl-scenario-'], dir) });
+    // 2. Those apps quit as a person quits them, and their user data fresh: no restored windows, tabs or files, no site
+    // storage (excalidraw.com reopened the first scenario's drawing), Chrome's and VS Code's own window places gone.
+    mark('clean', { quit: await quitApps(), removed: freshProfiles(['chrome', 'code', 'antigravity']) });
+    setUpApps();
+    // The React project's packages in npm's cache (the overlap scenario), as on a developer's laptop that has made one
+    // before: the same create-vite and install, in a folder removed afterwards.
+    if (OVERLAP) {
+      const warm = path.join(dir, 'npm-warm');
+      mkdirSync(warm, { recursive: true });
+      try {
+        await runAsync(WIN ? 'npx.cmd' : 'npx', ['--yes', CREATE_VITE, 'app', '--template', 'react'], { cwd: warm, timeoutMs: 300_000 });
+        await runAsync(WIN ? 'npm.cmd' : 'npm', ['install', '--no-audit', '--no-fund'], { cwd: path.join(warm, 'app'), timeoutMs: 600_000 });
+        mark('warm-up', { npm: 'create-vite and the React template\'s packages cached' });
+      } catch (err) {
+        mark('warm-up', { npm: `not cached: ${String(err).slice(0, 200)}` });
+      }
+      rmSync(warm, { recursive: true, force: true });
+    }
+    // 3. A normal desktop picture, the voices, the Windows helper.
     mark('warm-up', { wallpaper: setWallpaper() });
     for (const u of SAID) await voiceOf(u);
     if (WIN && !winHelperReady) {
       req(path.join(REPO, 'companion-cross', 'src', 'voice-win.js')).prepare(path.join(dir, 'voice-helper'));
       winHelperReady = true;
     }
+    // 4. Chrome and VS Code started once and quit (their first start on a fresh profile is not in the video), then
+    // their profiles fresh again so nothing that start left comes back.
     const quiet = { stdio: 'ignore' as const, timeout: 60_000 };
     const code = WIN ? [path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Microsoft VS Code', 'Code.exe'), path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Microsoft VS Code', 'Code.exe')].find((f) => existsSync(f)) : '';
     try {
@@ -1146,25 +1199,22 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
         execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', `Start-Process chrome -WindowStyle Minimized${code ? `; Start-Process -FilePath '${code}' -WindowStyle Minimized` : ''}`], quiet);
       }
       await sleep(10_000);
-      if (MAC) {
-        for (const app of ['Google Chrome', 'Visual Studio Code']) execFileSync('/usr/bin/osascript', ['-e', `tell application "${app}" to quit`], quiet);
-      } else {
-        // Closed as a person closes them, given time to exit; forced only if still there after 20 s.
-        execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process chrome, Code -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }; $end = (Get-Date).AddSeconds(20); while ((Get-Process chrome, Code -ErrorAction SilentlyContinue) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }; Get-Process chrome, Code -ErrorAction SilentlyContinue | Stop-Process -Force'], { ...quiet, timeout: 60_000 });
-      }
-      await sleep(3000);
-      // Then a fresh Chrome profile, set up as before (its first-run pages skipped): the warm start is kept (the
-      // program and its files in the system's cache), but nothing from this runner's earlier steps comes back: no
-      // "Restore pages?" over the page, and no drawing left in excalidraw.com's own storage from the first scenario,
-      // which the board reopens (the overlap scenario's strokes went over the same picture and changed no pixel).
-      const profile = MAC ? path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome') : path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data');
-      rmSync(profile, { recursive: true, force: true });
-      mkdirSync(profile, { recursive: true });
-      writeFileSync(path.join(profile, 'First Run'), '');
-      mark('warm-up', { apps: 'Chrome and VS Code started once and quit; Chrome profile fresh' });
+      mark('warm-up', { quit: await quitApps(TEST_APPS.filter((a) => a.profile !== 'antigravity')), removed: freshProfiles(['chrome', 'code']) });
     } catch (err) {
       mark('warm-up', { apps: `not warmed: ${String(err).slice(0, 200)}` });
     }
+    setUpApps();
+    // 5. Checked: no window of those apps is open before the first sentence.
+    const left = await testAppWindows();
+    mark('clean-checked', { windows: left });
+    expect(left, 'no window of Chrome, VS Code or Antigravity is open before the first sentence').toEqual([]);
+  }
+
+  /** The open windows of the apps these tests use (Chrome, VS Code, Antigravity), from FriedLiver's own app list. */
+  async function testAppWindows(): Promise<string[]> {
+    const p = await sys.prepare({ tool: 'system_apps' } as Parameters<SystemControl['prepare']>[0]);
+    const apps = JSON.parse(await p.run(signal)) as { windows: { app: string; title: string }[] };
+    return apps.windows.filter((w) => /^(google chrome|chrome|code|visual studio code|electron|antigravity)$/i.test(w.app)).map((w) => `${w.app}: ${w.title}`);
   }
 
   /** The recording, from the first sentence on (once, for all of this file's tests). */
@@ -1333,20 +1383,22 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     expect(turns, 'one run, not restarted').toBe(1);
     // Both at once: the game grew while the flight search had the screen.
     expect(Number(overlapReport.gameBytesAtFlightSummary), 'the game was written during the flight search').toBeGreaterThan(Number(overlapReport.gameBytesAtFlightStart));
-    expect(writtenWhenAsked, 'the flight was asked for while the game was still being written').toBeLessThan(TICTACTOE.length);
+    expect(writtenWhenAsked, 'the flight was asked for while the game was still being written').toBeLessThan(REACT_TICTACTOE.length);
     expect(since(shownAt), 'the flight search on screen within 1.5 s of the words').not.toBeNull();
     expect(since(shownAt)!, 'the flight search on screen within 1.5 s of the words').toBeLessThanOrEqual(1.5);
     expect(timeline.some((e) => e.kind === 'money-stop'), 'the money stop was asked at a flight and refused').toBe(true);
     const failed = results.filter((r) => r.result === 'failed');
     expect(failed, JSON.stringify(failed, null, 2)).toEqual([]);
-    for (const name of ['create a tic-tac-toe game in the editor', 'play the game in Chrome', 'search a flight to Delhi', 'a nature drawing on a whiteboard']) {
+    for (const name of ['create a tic-tac-toe game in the editor', 'run the game and play it in Chrome', 'search a flight to Delhi', 'a nature drawing on a whiteboard']) {
       expect(results.find((r) => r.step === name)?.result, name).toBe('passed');
     }
     // On excalidraw.com itself, with Chrome in the right half beside the editor (not the local page it falls back to).
     expect(results.find((r) => r.step === 'a nature drawing on a whiteboard')?.app, 'the drawing is on excalidraw.com').toBe('Chrome: excalidraw.com');
+    // Nothing the person did not ask for: no window was moved or resized.
+    expect(timeline.filter((e) => e.kind === 'tool' && e.name === 'system_window'), 'no window was arranged').toEqual([]);
   }, 30 * 60_000);
 
-  it('the saved game plays: a headless Chrome clicks the cells and X wins', async (ctx) => {
+  it.skipIf(OVERLAP)('the saved game plays: a headless Chrome clicks the cells and X wins', async (ctx) => {
     if (!gamePath || !existsSync(gamePath)) ctx.skip();
     const { chromium } = await import('playwright');
     const browser = await chromium.launch({ channel: 'chrome', headless: true });

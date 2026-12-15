@@ -113,10 +113,10 @@ agent takes a screenshot of the window (`system_screenshot_window`), decides whe
 
 For "split the window", "full screen", "both in full window": an app's front window, moved and sized by the window
 system's own attributes, never by keys or the pointer, so nothing inside the app is pressed and its risk is none. Off
-until you turn it on, like the other tools that act inside apps; FriedLiver's own windows are refused. **While you
-work** (`whileIWork` "background"), moving your windows is yours to ask for: unless your own words in the chat ask to
-split, tile, maximize, minimize, restore, resize, arrange or full-screen windows, it asks, saying "You didn't ask for
-this" (the second check). The answer says where the window is now and the screen's usable area, so the agent can
+until you turn it on, like the other tools that act inside apps; FriedLiver's own windows are refused. Moving your
+windows is yours to ask for, in every mode (the owner, 2026-12-15: an agent never rearranges windows to make room for
+its work): unless your own words in the chat ask to split, tile, maximize, minimize, restore, resize, arrange or
+full-screen windows, it asks, saying "You didn't ask for this" (the second check). The answer says where the window is now and the screen's usable area, so the agent can
 check its work.
 
 ### Careful and Do it (`friedliver.system.appControl`)
