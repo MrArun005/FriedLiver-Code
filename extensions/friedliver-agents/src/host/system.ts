@@ -939,6 +939,50 @@ const PS_UI_POINTER_TYPE = (() => {
 })();
 
 
+/** The app-control requests on Windows: the fixed call after FlUi's type, for one-off scripts and the long-lived host alike. */
+const UI_CALLS = {
+  uiRead: String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`,
+  uiDescribe: String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`,
+  uiAct: psHeld(String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value, [bool]$d.background)`),
+  uiKeys: psHeld(String.raw`[FlUi]::Keys([int]$d.pid, [string]$d.send)`),
+  uiWindow: String.raw`[FlUi]::PtWindow([int]$d.pid)`,
+  uiPoint: String.raw`[FlUi]::PtPoint([int]$d.pid, [int]$d.x, [int]$d.y)`,
+  uiPointer: psHeld(String.raw`[FlUi]::PtPointer([int]$d.pid, [string]$d.action, [int]$d.x, [int]$d.y, [int]$d.a, [int]$d.b, ($null -ne $d.expected), [int]$d.expected.window, [string]$d.expected.role, [string]$d.expected.name)`),
+  uiFocused: String.raw`[FlUi]::PtFocused([int]$d.pid)`,
+  uiType: psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`),
+} as const;
+export type UiOp = keyof typeof UI_CALLS;
+
+/**
+ * One PowerShell kept running for app control on Windows (PsHost below): FlUi is compiled once, then each request is a
+ * line of base64 JSON on stdin, {id, op, data}, where `op` picks one of UI_CALLS' fixed calls and `data` is only `$d`
+ * to it, as for the one-off scripts. No script text is accepted on the line; an unknown op is refused. Each answer is a
+ * line of base64 JSON, {id, ok, out}: `out` is what the one-off script would have printed, or the error.
+ */
+export const PS_UI_HOST = `${String.raw`$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+`}${PS_UI_POINTER_TYPE}
+$ops = @{
+${Object.entries(UI_CALLS).map(([op, call]) => `  '${op}' = {\n${call}\n  }`).join('\n')}
+}
+${String.raw`function Send-Answer($answer) { [Console]::Out.WriteLine([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($answer | ConvertTo-Json -Compress)))); [Console]::Out.Flush() }
+Send-Answer @{ id = 'ready'; ok = $true; out = '' }
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $id = ''
+  try {
+    $req = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line.Trim())) | ConvertFrom-Json
+    $id = [string]$req.id
+    $run = $ops[[string]$req.op]
+    if ($null -eq $run) { throw 'not an app-control request' }
+    $d = $req.data
+    $out = (& $run | Out-String)
+    Send-Answer @{ id = $id; ok = $true; out = [string]$out }
+  } catch {
+    Send-Answer @{ id = $id; ok = $false; out = [string]$_ }
+  }
+}`}`;
+
 /** The scripts PowerShell runs after PS_PRELUDE: `$d` is the data. Each prints JSON or nothing. */
 export const PS = {
   running: String.raw`$r = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [pscustomobject]@{ id = $_.Id; name = $_.ProcessName; title = $_.MainWindowTitle } })
@@ -968,18 +1012,18 @@ ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ level = [int][Math]::R
 if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
 [FlShot]::Save($p.MainWindowHandle, [string]$d.file)`}`,
   /** system_ui_*: each prints the one line of JSON the Mac helper would. */
-  uiRead: `${PS_UI_TYPE}${String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`}`,
-  uiDescribe: `${PS_UI_TYPE}${String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`}`,
-  uiAct: `${PS_UI_TYPE}${psHeld(String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value, [bool]$d.background)`)}`,
-  uiKeys: `${PS_UI_TYPE}${psHeld(String.raw`[FlUi]::Keys([int]$d.pid, [string]$d.send)`)}`,
+  uiRead: `${PS_UI_TYPE}${UI_CALLS.uiRead}`,
+  uiDescribe: `${PS_UI_TYPE}${UI_CALLS.uiDescribe}`,
+  uiAct: `${PS_UI_TYPE}${UI_CALLS.uiAct}`,
+  uiKeys: `${PS_UI_TYPE}${UI_CALLS.uiKeys}`,
   /** Runs until FriedLiver goes away or stops it: a line for the person's mouse or keys ([FlUi]::Watch). */
   uiWatch: `${PS_UI_TYPE}${String.raw`[FlUi]::Watch([int]$d.parent)`}`,
   /** system_ui_point and system_ui_type: the Mac helper's window, point, pointer, focused and type. */
-  uiWindow: `${PS_UI_POINTER_TYPE}${String.raw`[FlUi]::PtWindow([int]$d.pid)`}`,
-  uiPoint: `${PS_UI_POINTER_TYPE}${String.raw`[FlUi]::PtPoint([int]$d.pid, [int]$d.x, [int]$d.y)`}`,
-  uiPointer: `${PS_UI_POINTER_TYPE}${psHeld(String.raw`[FlUi]::PtPointer([int]$d.pid, [string]$d.action, [int]$d.x, [int]$d.y, [int]$d.a, [int]$d.b, ($null -ne $d.expected), [int]$d.expected.window, [string]$d.expected.role, [string]$d.expected.name)`)}`,
-  uiFocused: `${PS_UI_POINTER_TYPE}${String.raw`[FlUi]::PtFocused([int]$d.pid)`}`,
-  uiType: `${PS_UI_POINTER_TYPE}${psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)}`,
+  uiWindow: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiWindow}`,
+  uiPoint: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPoint}`,
+  uiPointer: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPointer}`,
+  uiFocused: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiFocused}`,
+  uiType: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiType}`,
 };
 
 /** SendKeys' names for the keys system_ui_keys sends (KEY_NAMES); a character SendKeys reads as a command goes in braces. */
