@@ -195,7 +195,7 @@ export interface SystemSettingsView {
 
 /** Tools that don't exist on a platform: the page shows them off, and they answer "not supported". */
 export function unsupportedOn(platform: SystemSettingsView['platform']): SystemTool[] {
-  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut', ...POINTER_TOOLS] : [...SYSTEM_TOOLS];
+  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut'] : [...SYSTEM_TOOLS];
 }
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----
@@ -302,7 +302,7 @@ export function uiOutline(app: string, title: string, nodes: UiNode[], truncated
 
 // ---- Screen and pointer (docs/APP-CONTROL-PLAN.md, phase 4): system_ui_point, system_ui_type ----
 
-/** Mac only for now: Windows has no pointer or typing helper yet. */
+/** The tools that act at a point of a window's screenshot, and type there (macOS and Windows). */
 export const POINTER_TOOLS = ['system_ui_point', 'system_ui_type'] as const satisfies readonly SystemTool[];
 
 export const POINTER_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll'] as const;

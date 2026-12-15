@@ -499,9 +499,9 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
       description:
         "Clicks, drags or scrolls in a running app's front window, for what system_ui_read cannot name: a canvas, a timeline, a map, a game. " +
         "First screenshot that window: the app's first window in system_apps, with system_screenshot_window. `x` and `y` are pixels of that PNG at its full size, from its top-left corner. " +
-        'On a Retina Mac the PNG is twice the window\'s size in points; FriedLiver does that conversion, so do not halve them (and if the image you were shown was scaled down, scale back up to the PNG\'s size). ' +
-        '`action`: click, double_click, right_click, move (only moves the pointer), drag (from x, y to `to_x`, `to_y`), scroll (`dy` lines, positive scrolls down; `dx`, positive scrolls right). ' +
-        'The user sees what the app says is under the point and is asked; a point outside the window, under another app\'s window or on a password field is refused. Take a new screenshot after each action. macOS only.' +
+        'On a Retina Mac the PNG is twice the window\'s size in points, and on Windows it is in the monitor\'s real pixels whatever its scaling; FriedLiver does those conversions, so do not halve or scale them (but if the image you were shown was scaled down, scale back up to the PNG\'s size). ' +
+        '`action`: click, double_click, right_click, move (only moves the pointer), drag (from x, y to `to_x`, `to_y`), scroll (`dy`, positive scrolls down; `dx`, positive scrolls right; lines on a Mac, wheel notches on Windows). ' +
+        'The user sees what the app says is under the point and is asked; a point outside the window, under another app\'s window or on a password field is refused. Take a new screenshot after each action. macOS and Windows.' +
         ASKS,
       inputSchema: schema(
         {
@@ -511,8 +511,8 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
           action: { type: 'string', enum: [...POINTER_ACTIONS] },
           to_x: { ...PIXEL, description: 'For "drag" only (required there): where to let go.' },
           to_y: { ...PIXEL, description: 'For "drag" only (required there).' },
-          dy: { ...LINES, description: 'For "scroll" only: lines, positive scrolls down.' },
-          dx: { ...LINES, description: 'For "scroll" only: lines, positive scrolls right.' },
+          dy: { ...LINES, description: 'For "scroll" only: lines (wheel notches on Windows), positive scrolls down.' },
+          dx: { ...LINES, description: 'For "scroll" only: lines (wheel notches on Windows), positive scrolls right.' },
         },
         ['app', 'x', 'y', 'action'],
       ),
@@ -522,7 +522,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
       title: 'Type in an app',
       description:
         'Types text as keystrokes into whatever has the keyboard focus in a running app (click there first with system_ui_point), for apps with no field system_ui_act can fill. ' +
-        `Prefer system_ui_act set_value for a text field. Up to ${POINTER_LIMITS.text.toLocaleString('en-US')} characters; a newline presses Return and is asked for every time. Password fields are refused. Take a new screenshot afterwards. macOS only.` +
+        `Prefer system_ui_act set_value for a text field. Up to ${POINTER_LIMITS.text.toLocaleString('en-US')} characters; a newline presses Return and is asked for every time. Password fields are refused. Take a new screenshot afterwards. macOS and Windows.` +
         ASKS,
       inputSchema: schema({ app: NAME, text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text } }, ['app', 'text']),
     },

@@ -59,6 +59,8 @@ jobs:
         run: |
           npm ci
           npx vitest run test/system.test.ts test/systemRequests.test.ts test/systemUi.test.ts
+          # The pointer tools on a form of their own, alone: they move the real mouse and take the foreground.
+          npx vitest run test/systemPointer.test.ts
       # The composer mic's Swift helper compiles (build.yml builds and bundles it).
       - name: Compile the dictation helper
         if: runner.os == 'macOS'
