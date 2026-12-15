@@ -506,7 +506,10 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   let chrome = '';
   async function openChrome(): Promise<string> {
-    if (!chrome) {
+    if (!chrome && chromeLaunch && (await chromeLaunch)) {
+      chrome = await running(MAC ? /^Google Chrome$/ : /^chrome$/i);
+      await tool('system_focus', { app: chrome });
+    } else if (!chrome) {
       // Launch Services can refuse a launch that comes while another is under way (-10673): once more, a moment later.
       await tool('system_open', { app: 'Google Chrome' }).catch(async (err) => {
         mark('chrome-open-again', { error: String(err).slice(0, 200) });
@@ -534,6 +537,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     await sleep(settle);
   }
   const CHROME_APP = 'Google Chrome';
+  /** Chrome, started early by a step that will need it later. */
+  let chromeLaunch: Promise<boolean> | undefined;
   /** A page that did not come: the network, a block, a robot check. */
   const BLOCKED = /can.t be reached|ERR_[A-Z_]+|unusual traffic|not a robot|captcha|Access denied|blocked/i;
 
@@ -552,6 +557,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     // The direct route first: the stand-in starts opening at once, while Antigravity is looked at (an editor takes
     // seconds to come up; waiting for one before starting the other doubles it).
     const codeOpening = signInApps.has('antigravity') ? undefined : tool('system_open', { app: code }).then(() => true, () => false);
+    // Chrome too, which plays the game at the end: a cold start takes 10–20 s on a runner, so it starts now.
+    if (!chrome && !chromeLaunch) chromeLaunch = tool('system_open', { app: CHROME_APP }).then(() => true, () => false);
     // Antigravity, as asked, if this computer has it and it opens to an editor; else VS Code (said so). Once its first
     // run has asked for a sign-in, that is remembered for the session and it goes straight to the stand-in.
     if (signInApps.has('antigravity')) {
@@ -563,9 +570,11 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         await sleep(4000);
         let look = await read(app);
         mark('antigravity', { title: look.title, outline: look.text.slice(0, 2500) });
+        // Its first run asks for a sign-in: known from that page at once, no keys tried.
+        const wantsSignIn = /sign in|log in|google account/i.test(look.text) && !/untitled/i.test(look.title);
         // Its first-run pages, as a person gets past them without an account: skip, next, start fresh; never sign in.
         const past = /^(skip|next|continue|start fresh|get started|use defaults|not now|later|maybe later|dismiss|ok|got it)$/i;
-        for (let i = 0; i < 8; i++) {
+        for (let i = 0; i < 8 && !wantsSignIn; i++) {
           const b = look.nodes.find((n) => n.role === 'button' && past.test(n.name.trim()) && !/sign|log ?in|google/i.test(n.name));
           if (!b) break;
           mark('antigravity-first-run', { press: b.name });
@@ -574,9 +583,11 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
           look = await read(app);
         }
         mark('antigravity', { after: look.title, outline: look.text.slice(0, 2500) });
-        await keys(app, 'cmd+n');
-        await sleep(2000);
-        if (/untitled/i.test(await title(app))) {
+        if (!wantsSignIn) {
+          await keys(app, 'cmd+n');
+          await sleep(2000);
+        }
+        if (!wantsSignIn && /untitled/i.test(await title(app))) {
           editor = app;
           editorUsed = 'Antigravity';
         } else {
@@ -601,22 +612,30 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     newFiles++;
     mark('editor', { app: editor, used: editorUsed });
     await sleep(1000);
-    // Typed as a person types, in pieces (system_ui_type takes 2,000 characters a call).
-    const lines = TICTACTOE.split('\n');
-    let chunk = '';
-    for (const line of lines) {
-      if (chunk.length + line.length + 1 > 1950) {
-        await type(editor, chunk);
-        chunk = '';
+    // The whole game at once, as a person pastes code they have: the clipboard, then Paste. Typing it key by key took
+    // 10–15 s; where the clipboard is not to be had, it is typed in pieces (system_ui_type takes 2,000 a call).
+    const pasted = await tool('system_clipboard_write', { text: TICTACTOE })
+      .then(() => keys(editor, 'cmd+v'))
+      .then(() => true, (err) => (mark('paste-failed', { error: String(err).slice(0, 200) }), false));
+    if (!pasted) {
+      const lines = TICTACTOE.split('\n');
+      let chunk = '';
+      for (const line of lines) {
+        if (chunk.length + line.length + 1 > 1950) {
+          await type(editor, chunk);
+          chunk = '';
+        }
+        chunk += `${line}\n`;
       }
-      chunk += `${line}\n`;
+      if (chunk.trim()) await type(editor, chunk.replace(/\n+$/, ''));
     }
-    if (chunk.trim()) await type(editor, chunk.replace(/\n+$/, ''));
     // Save as tictactoe.html: the editor's own Save As (its simple dialog: the path typed in full).
     await keys(editor, 'cmd+s');
     await sleep(1500);
     await keys(editor, 'cmd+a');
-    await type(editor, `${gamePath}\n`);
+    // The path, then Return as its own key: a newline typed with it can land before the dialog has taken the path in.
+    await type(editor, gamePath);
+    await keys(editor, 'return');
     let saved = await waitFor(() => existsSync(gamePath) && readFileSync(gamePath, 'utf8').includes('</html>'), 6000);
     if (!saved) {
       // The Return can land before the simple dialog has taken the path in (seen on the Mac): its own OK button.

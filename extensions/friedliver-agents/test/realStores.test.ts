@@ -79,7 +79,7 @@ const SITES: Site[] = [
 ];
 
 // Amazon's "Sorry! Something went wrong!" page is what it serves automated visitors (CI runners) instead of results.
-const ROBOT = /sorry! something went wrong|captcha|not a robot|robot check|unusual traffic|enter the characters you see|automated access|access denied|are you a human/i;
+const ROBOT = /sorry! something went wrong|captcha|not a robot|robot check|unusual traffic|enter the characters you see|automated access|access denied|are you a human|i am human|check the box to continue/i;
 const COOKIES = /^(reject all|reject|decline|necessary only|only necessary|accept necessary|use necessary cookies only|reject optional cookies)$/i;
 
 interface Result {
@@ -301,13 +301,14 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
           if (/cart|bag|buy|add to|checkout/i.test(n.name)) seenNames.add(`${n.role} "${n.name.slice(0, 80)}"`);
           return /^(button|link)$/.test(n.role) && site.add.test(n.name.trim());
         };
-        let add = await find(isAdd, `${site.add}`, 40);
+        // A long page (Microsoft's menus come first): read further for it.
+        let add = await find(isAdd, `${site.add}`, site.popup ? 100 : 40);
         if (!add && site.popup) {
           // The sign-up can come a few seconds after the page: closed when it is there, then looked for again.
           const page = await read().catch(() => ({ text: '' }));
           log(site.name, 'no-add-page', { outline: page.text.slice(-3000) });
           await banners();
-          add = await find(isAdd, `${site.add}`, 40, 2);
+          add = await find(isAdd, `${site.add}`, 100, 1);
         }
         if (!add) {
           const stop2 = await blocked();
@@ -317,8 +318,9 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
             still('blocked', true);
             return;
           }
-          throw new Error(`no ${site.add} button on "${await title()}" (seen: ${[...seenNames].slice(0, 12).join('; ') || 'nothing about a cart'})`);
+          throw new Error(`no ${site.add} button on "${await title()}" (seen: ${[...seenNames].filter((x) => !/^(window|group) /.test(x)).slice(0, 12).join('; ') || 'nothing about a cart'})`);
         }
+        log(site.name, 'add', { id: add.id, role: add.role, name: add.name.slice(0, 80) });
         const prepared = await sys.prepare({ tool: 'system_ui_act', app: chrome, id: add.id, action: 'press' });
         log(site.name, 'add-risk', { text: prepared.text, risk: prepared.risk });
         expect(prepared.risk, `"${add.name}" is not a payment`).not.toBe('money');
@@ -330,6 +332,14 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         // 3. The cart holds it.
         await go(site.cart);
         await banners();
+        const stop3 = await blocked();
+        if (stop3) {
+          r.result = 'blocked';
+          r.added = add.name;
+          r.note = `added "${add.name}"; then the cart showed a robot check (${stop3}); not solved, moved on`;
+          still('blocked', true);
+          return;
+        }
         const holds = await find((n) => site.holds.test(`${n.name} ${n.value ?? ''}`), 'the item in the cart', 30);
         r.cart = holds?.name.slice(0, 160) ?? '';
         still('cart');
