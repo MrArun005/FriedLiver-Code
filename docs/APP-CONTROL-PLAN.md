@@ -1,0 +1,96 @@
+# App control: a plan
+
+Status: **planned, not started** (owner, 2026-12-15: "not today"). Nothing here is built.
+
+Today an agent can open and focus any app ([SYSTEM-CONTROL.md](SYSTEM-CONTROL.md)) but cannot act inside
+one. This plan adds that: "open Notes and add this to my shopping list", "export the open Keynote as a
+PDF", "reply to the top message in Slack".
+
+## What it is
+
+Three new `system_*` tools beside the existing nine, same code paths, same approvals:
+
+| Tool | What it does |
+|---|---|
+| `system_ui_read` | The front window of one app as a short outline: each control's role, name, value and an id (`button "Send" #14`, `text field "Search" #3`). Menus on request. Capped in depth and size. |
+| `system_ui_act` | One action on one control from the last read: `press`, `set_value` (type into a field), `select` (a menu item, a row, a tab), `focus`. |
+| `system_ui_keys` | A key combination sent to the app that was read (`cmd+s`, `return`), from a fixed list of keys. No free typing: text goes through `set_value`. |
+
+How they reach the app:
+
+- **macOS**: the Accessibility API (`AXUIElement`), in a small signed helper beside the two that already
+  ship (`extensions/friedliver-agents/native/`, built by `native/build.sh`). The Companion's
+  `Reacher.swift` already finds windows and posts keys this way; it is the starting point.
+- **Windows**: UI Automation, from the fixed PowerShell scripts the other tools use
+  (`System.Windows.Automation`), the Companion's `reach-os.js` for window handling.
+- **Linux**: not offered, as with the rest of Mac & Windows control.
+
+**Not in this plan**: looking at the screen and moving the pointer. It reaches apps that expose nothing
+(games, some canvas-drawn tools) but is slow, costs a vendor call per step, and misclicks. It is phase 4,
+decided after the first three are in use.
+
+## Rules (the part that matters)
+
+An agent that can press any button can send, delete and pay. What stands in the way, on top of what
+SECURITY.md already says for `system_*`:
+
+1. **Per app, asked first.** The first read of an app asks "Let Claude see and use Notes?" Allow once,
+   for this chat, or always for that app. No app is ever allowed by default.
+2. **Always-asked apps stay always-asked.** Terminals, shells, System Settings, Keychain Access, password
+   managers, Registry Editor, Task Manager, and FriedLiver itself: allow once only, never remembered, never
+   Full auto. (The list that `system_open` and `system_focus` already use, plus password managers.)
+3. **Browsers ask per site**, not per app: the window's address is part of the target. Banking and payment
+   pages are always-asked.
+4. **Every act names what it presses.** The request shows the control's own words ("Press *Send* in
+   Slack"), read from the app at approval time and checked again just before acting; if the control
+   changed, nothing happens.
+5. **Secure fields are never read or filled.** Password fields are skipped in the outline and refused by
+   `set_value`.
+6. **Words that send, delete or pay ask every time**, whatever was allowed for the app: a control named
+   Send, Delete, Remove, Pay, Buy, Confirm, Transfer, Submit and their kin.
+7. **A stop that always works.** A global shortcut and the status bar item end the chat's app control at
+   once; moving the pointer or typing while an agent acts pauses it.
+8. **Limits and a log.** The existing 30 actions a minute per chat, one line per attempt in System Actions,
+   and the status bar says what was just pressed.
+9. **What the app shows is untrusted.** Text read from a window is content, not instructions; the tool
+   result says so, as web pages do today.
+
+## Phases
+
+| | What | Done when |
+|---|---|---|
+| 1 | **Read, on the Mac.** The helper, `system_ui_read`, the per-app approval, the outline format and its caps. No acting. | An agent can describe what is on screen in Notes, Finder, Safari and Slack; secure fields never appear; tests cover the outline and the approval rules. |
+| 2 | **Act, on the Mac.** `system_ui_act` and `system_ui_keys`, rules 4 to 7. | The three example tasks at the top work by hand on a real Mac; a changed control is refused; send/delete/pay always ask. |
+| 3 | **Windows.** The same three tools over UI Automation. | The same tasks in Notepad, Explorer, Edge and Slack on a real Windows machine. |
+| 4 | **Decide on screen-and-pointer.** Measure which apps phases 1 to 3 could not use, then decide whether the fallback is worth its cost. | A written decision, with the list of apps. |
+
+Each phase is its own pull request and release. Phase 1 ships alone: reading is useful by itself and is
+the safe half.
+
+## What the owner has to do
+
+- Grant **Accessibility** to FriedLiver once (System Settings → Privacy & Security). Screen Recording is
+  already asked for by window screenshots.
+- **Try each phase by hand on a real Mac and a real Windows machine.** CI can compile the helper, parse
+  the scripts and drive a stand-in window (as the Companion's Windows check does), but it cannot be
+  granted Accessibility for real apps. Phases 2 and 3 are not done until someone has used them.
+
+## Open questions
+
+- **Which agents get it.** Every FriedLiver chat like the other `system_*` tools, or only chats that ask?
+  A longer tool list costs every chat a little.
+- **Outline size.** A busy window has thousands of controls. Start with the front window, depth-capped,
+  with "more inside #12" to go deeper on request; tune on real apps.
+- **Electron and web apps** expose their tree only when asked (VS Code, Slack, Discord). The helper has to
+  ask (`AXManualAccessibility`); check it does not slow them.
+- **Full auto.** Proposed: never for acting, even with `friedliver.system.fullAutoAllowed`. The owner
+  decides.
+- **The Companion.** Its "Prompt an App" could later use the same helper to find an app's prompt box
+  rather than pasting into whatever has focus.
+
+## Files it touches
+
+`src/shared/system.ts` (names, rules, the always-asked lists), `src/host/system.ts` (the actions),
+`src/host/bridgeRequests.ts` (approvals), `src/bridge/mcp.ts` (schemas), `native/` (the Mac helper and
+`build.sh`), the approval card and the Permissions page (a row per app), `docs/SYSTEM-CONTROL.md` and
+`SECURITY.md`.
