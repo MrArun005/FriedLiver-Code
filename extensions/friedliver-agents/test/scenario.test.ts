@@ -718,7 +718,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     // address anyway on CI, after 20–40 s of trying).
     // A runner has no home town for Google to guess (the Mac got an empty "Where from?", Windows a town with no
     // flights), so the search names one, as a person would type it: London to Delhi.
-    const via = 'Google Flights, London to Delhi in its address';
+    const viaFlights = 'Google Flights, London to Delhi in its address';
     await go('https://www.google.com/travel/flights?q=Flights%20from%20London%20to%20Delhi', true);
     await sleep(2500);
     const price = /(\$|₹|£|€|US\$|USD|rupees|dollars|pounds)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees|British pounds|pounds|euros)/i;
@@ -726,27 +726,45 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const priced = (n: OutlineNode) => price.test(`${n.name} ${n.value ?? ''}`) && !/fetching results/i.test(n.name);
     // Results come in over several seconds: looked for again, as a person waits for them.
     let shown = await find(chrome, priced, { reads: 40, tries: 4, wait: 3000, what: 'a flight with a price' });
-    // "Oops, something went wrong" (its Reload) or the form without results (its Search): pressed once, as a person would.
+    // "Oops, something went wrong" (the page's own Reload, not Chrome's in its toolbar) or the form without results
+    // (its Search): pressed, as a person would.
+    let oops = false;
     for (let again = 0; !shown && again < 2; again++) {
-      const button = await find(chrome, (n) => n.role === 'button' && /^(reload|search|try again)$/i.test(n.name.trim()), { reads: 6, what: 'Reload or Search' });
+      const bars: string[] = [];
+      const inPage = (n: OutlineNode) => {
+        if (n.role === 'toolbar') bars.push(n.id);
+        if (/oops, something went wrong/i.test(n.name)) oops = true;
+        return n.role === 'button' && /^(reload|search|try again)$/i.test(n.name.trim()) && !bars.some((b) => n.id.startsWith(`${b}.`));
+      };
+      const button = await find(chrome, inPage, { reads: 10, what: 'Reload or Search in the page' });
       if (!button) break;
       mark('flights-again', { pressed: button.name });
       await act(chrome, button.id);
       await sleep(2500);
       shown = await find(chrome, priced, { reads: 40, tries: 4, wait: 3000, what: 'a flight with a price' });
     }
+    let via = viaFlights;
+    if (!shown) {
+      // Google Flights keeps answering "Oops, something went wrong" to some runners: Google's own search shows flights
+      // with prices too, the way a person would look next.
+      mark('flights-fallback', { oops });
+      via = 'Google search (Google Flights answered "Oops, something went wrong" here)';
+      await go('https://www.google.com/search?q=flights+from+London+to+Delhi');
+      shown = await find(chrome, priced, { reads: 40, tries: 3, wait: 3000, what: 'a flight with a price in Google search' });
+    }
     const t = await title(chrome);
     mark('flights', { title: t, via, result: shown?.name.slice(0, 200) ?? '' });
     if (!shown) {
       const page = await read(chrome);
       mark('flights-page', { outline: page.text.slice(0, 2500) });
-      if (BLOCKED.test(`${t} ${page.text}`)) return { blocked: `Google Flights did not load here (${t})` };
+      if (BLOCKED.test(`${t} ${page.text}`) || oops) return { blocked: `Google did not show flights here (${t}${oops ? '; Google Flights said "Oops, something went wrong"' : ''})` };
       throw new Error(`No flight results to Delhi were shown (Chrome: "${t}")`);
     }
     expect(/delhi|DEL\b/i.test(`${t} ${shown.name}`) || !!(await find(chrome, (n) => /delhi/i.test(n.name), { reads: 8, what: 'Delhi on the page' })), 'the results are for Delhi').toBe(true);
     // It stops before booking: a result with a price is spending money, asked in every mode; the person says no.
     // A flight itself (its route and price), not a sorting tab such as "Cheapest from $1,241".
-    const flightRow = (n: OutlineNode) => /^(button|link|row|list item)$/.test(n.role) && price.test(`${n.name} ${n.value ?? ''}`) && /delhi|\bDEL\b/i.test(n.name);
+    // A row names Delhi, its airport (Indira Gandhi) or DEL, or is a flight by its stops.
+    const flightRow = (n: OutlineNode) => /^(button|link|row|list item)$/.test(n.role) && priced(n) && /delhi|\bDEL\b|indira gandhi|\bnonstop\b|\b\d stops?\b/i.test(n.name);
     const row = (await find(chrome, flightRow, { reads: 40, tries: 5, wait: 3000, what: 'a flight to choose' })) ?? (flightRow(shown) ? shown : undefined);
     if (!row) return { app: 'Chrome', note: `${via}; results shown ("${shown.name.slice(0, 80)}"), no flight row to try the money stop on` };
     const peek = await sys.prepare(parseCall('system_ui_act', { app: chrome, id: row.id, action: 'press' }) as Parameters<SystemControl['prepare']>[0]);

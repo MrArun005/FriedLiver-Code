@@ -256,8 +256,8 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         // Only a Close inside the page's own dialog: Chrome's tabs have Close buttons too.
         const dialogs: string[] = [];
         const inDialog = (n: OutlineNode) => {
-          if (n.role === 'dialog' || n.role === 'alert dialog') dialogs.push(n.id);
-          return n.role === 'button' && /^(close|close dialog|dismiss|no thanks)$/i.test(n.name.trim()) && dialogs.some((d) => n.id.startsWith(`${d}.`));
+          if (/dialog/.test(n.role)) dialogs.push(n.id);
+          return n.role === 'button' && /^(close|close dialog|close sign up|dismiss|no thanks)\b/i.test(n.name.trim()) && dialogs.some((d) => n.id.startsWith(`${d}.`));
         };
         const x = site.popup && (await find(inDialog, 'a pop-up over the page', 6, 1));
         if (x) {
@@ -296,7 +296,15 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         await banners();
         // 2. Add to Cart / Bag: spends nothing, so in Do it it goes ahead without asking.
         const before = c.cards.length;
-        const add = await find((n) => n.role === 'button' && site.add.test(n.name.trim()), `${site.add}`, 40);
+        const isAdd = (n: OutlineNode) => n.role === 'button' && site.add.test(n.name.trim());
+        let add = await find(isAdd, `${site.add}`, 40);
+        if (!add && site.popup) {
+          // The sign-up can come a few seconds after the page: closed when it is there, then looked for again.
+          const page = await read().catch(() => ({ text: '' }));
+          log(site.name, 'no-add-page', { outline: page.text.slice(-3000) });
+          await banners();
+          add = await find(isAdd, `${site.add}`, 40, 2);
+        }
         if (!add) {
           const stop2 = await blocked();
           if (stop2) {
