@@ -27,6 +27,10 @@ contextBridge.exposeInMainWorld('companion', {
   contextMenu: () => ipcRenderer.send('context-menu'),
   // A button of the bar over its head: the list it opens, or 'more' for the whole menu.
   bar: (name) => ipcRenderer.send('bar', name),
+  // Talking to FriedLiver: 'toggle' (the mic), 'finish' (a click on it while it listens).
+  voice: (action) => ipcRenderer.send('voice', action),
+  onListening: (fn) => ipcRenderer.on('listening', (_e, on) => fn(on)),
+  onVoiceLevel: (fn) => ipcRenderer.on('voice-level', (_e, level) => fn(level)),
   onCharacter: (fn) => ipcRenderer.on('character', (_e, c) => fn(c)),
   onReload: (fn) => ipcRenderer.on('reload', (_e, s) => fn(s)),
   onDoMove: (fn) => ipcRenderer.on('do-move', () => fn()),

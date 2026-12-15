@@ -10,6 +10,9 @@ const reach = require('./reach');
 const reachOS = require('./reach-os');
 const claudeHooks = require('./claude-hooks');
 const menuModel = require('./menu-model');
+const voice = require('./voice');
+const voiceWin = require('./voice-win');
+const { VoiceLink } = require('./voice-link');
 const { execFile } = require('child_process');
 
 const BUILTIN_DIR = path.join(__dirname, 'characters');
@@ -22,11 +25,11 @@ const DEFAULT_SHORTCUT = process.platform === 'darwin' ? 'Command+Shift+Space' :
 let settings = loadSettings();
 function loadSettings() {
   try {
-    return { character: null, charactersFolder: null, openAtLogin: false, reactions: true, wander: true, shortcut: DEFAULT_SHORTCUT, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) };
+    return { character: null, charactersFolder: null, openAtLogin: false, reactions: true, wander: true, shortcut: DEFAULT_SHORTCUT, voiceShortcut: voice.DEFAULT_SHORTCUT, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) };
   } catch {
     // A friendly default for a fresh install: this user's characters repo, if it is there.
     const guess = path.join(os.homedir(), 'FriedLiverCharacters');
-    return { character: null, charactersFolder: fs.existsSync(guess) ? guess : null, openAtLogin: false, reactions: true, shortcut: DEFAULT_SHORTCUT };
+    return { character: null, charactersFolder: fs.existsSync(guess) ? guess : null, openAtLogin: false, reactions: true, shortcut: DEFAULT_SHORTCUT, voiceShortcut: voice.DEFAULT_SHORTCUT };
   }
 }
 function saveSettings() {
@@ -198,6 +201,7 @@ function menuTemplate() {
   const sets = characterItems.length > 1 ? characterItems.flatMap((set) => [{ type: 'separator' }, { label: set.label, enabled: false }, ...set.submenu])
     : characterItems.length ? [{ type: 'separator' }, ...characterItems[0].submenu] : [{ type: 'separator' }, { label: 'No characters found', enabled: false }];
   return [
+    { label: VOICE.ok ? 'Talk to FriedLiver' : `Talk to FriedLiver — ${VOICE.why}`, glyph: 'mic', enabled: VOICE.ok, click: () => voiceToggle() },
     { ...claudeCodeItem(), glyph: 'bell' },
     { label: 'Prompt an App', glyph: 'send', submenu: [
       ...connections.all.map((c) => ({ label: `${c.name}…`, click: () => openPrompt({ mode: 'prompt', key: c.key }) })),
@@ -230,6 +234,10 @@ function menuTemplate() {
       { label: 'Choose Characters Folder…', click: chooseFolder },
       { type: 'separator' },
       { label: `Summon: ${prettyAccel(settings.shortcut)}`, enabled: false },
+      ...(VOICE.ok ? [{ type: 'separator' }, { label: 'Hold to Talk', enabled: false },
+        ...voice.SHORTCUTS.map((accel) => ({ label: prettyAccel(accel), type: 'radio', checked: voice.voiceShortcut(settings.voiceShortcut) === accel, click: () => setVoiceShortcut(accel) })),
+        { label: 'Off', type: 'radio', checked: voice.voiceShortcut(settings.voiceShortcut) === '', click: () => setVoiceShortcut('off') },
+        { label: 'Heard on this PC only; the audio is never kept', enabled: false }] : []),
     ] },
     { type: 'separator' },
     { label: 'Quit Companion', glyph: 'power', click: () => app.quit() },
@@ -784,9 +792,204 @@ async function finishCapture(rect) {
   }
 }
 
+// ---------- voice: talk to FriedLiver through the character ----------
+// Hold the shortcut (Ctrl+Alt+Space unless changed) or click the mic on the bar and say what to do. The words are
+// recognized on this PC (voice-win.js) and stream to the FriedLiver window most recently in front as they come;
+// the editor starts the agent once the first clause is clear and passes the rest to the same request. "Stop"
+// stops it. The audio is never kept. Not on Linux yet: the mic shows, greyed, and says so.
+const VOICE = voice.support();
+const nextUtterance = voice.utteranceIds();
+const voiceNow = { utterance: null, seq: 0, mode: 'toggle', pressedAt: 0, startedAt: 0, lastWords: 0, heardAny: false, words: '', status: '', listening: false, level: 0 };
+let voiceLink = null;
+let listener = null;
+let voiceWatch = null;
+let voiceHide = null;
+let voiceFinishing = null;
+let voicePanel = null;
+let voicePanelHeight = 170;
+let activeVoiceShortcut = null;
+const VOICE_WIDTH = 372;
+
+function registerVoiceShortcut() {
+  if (activeVoiceShortcut) { globalShortcut.unregister(activeVoiceShortcut); activeVoiceShortcut = null; }
+  const accel = VOICE.ok ? voice.voiceShortcut(settings.voiceShortcut) : '';
+  if (!accel) return;
+  try {
+    // Down starts listening; the helper says when Space is let go (Electron hears only the press). Held keys repeat: ignored.
+    if (globalShortcut.register(accel, () => { if (!voiceNow.utterance) voiceStart('hold'); else if (voiceNow.mode === 'toggle') voiceFinish(); })) activeVoiceShortcut = accel;
+    else say(`${prettyAccel(accel)} is taken by another app. Pick another under Settings › Hold to Talk.`, { sticky: true });
+  } catch { /* an accelerator this Electron cannot register */ }
+}
+function setVoiceShortcut(accel) { settings.voiceShortcut = accel; saveSettings(); registerVoiceShortcut(); refreshTray(); }
+
+function voiceState() { return { listening: voiceNow.listening, words: voice.tail(voiceNow.words), status: voiceNow.status, level: voiceNow.level, tail: voiceTail }; }
+function voiceUpdate() { if (voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:state', voiceState()); }
+
+async function voiceStart(mode) {
+  if (!VOICE.ok) { say(VOICE.why, { sticky: true }); return; }
+  if (voiceNow.utterance) return;
+  clearTimeout(voiceHide);
+  voiceLink = voiceLink || new VoiceLink(voiceReply);
+  if (!(await voiceLink.connect())) { say('Open FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
+  listener = listener || new voiceWin.WinListener(voiceEvent);
+  const now = Date.now();
+  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, words: '', listening: true, level: 0,
+    status: voiceLink.workspace ? `Talking to FriedLiver · ${voiceLink.workspace}` : 'Talking to FriedLiver' });
+  characterWin?.webContents.send('listening', true);
+  showVoicePanel();
+  listener.start(mode === 'hold');
+  clearInterval(voiceWatch);
+  // Hands-free (a click on the mic): done after a pause once something was said, or a long silence; never past two minutes.
+  voiceWatch = setInterval(() => {
+    if (!voiceNow.utterance || voiceFinishing) return;
+    const quiet = Date.now() - voiceNow.lastWords;
+    if (Date.now() - voiceNow.startedAt > 120_000 || (voiceNow.mode === 'toggle' && (voiceNow.heardAny ? quiet > 2500 : quiet > 8000))) voiceFinish();
+  }, 250);
+}
+function voiceToggle() { if (voiceNow.utterance) voiceFinish(); else voiceStart('toggle'); }
+/** That's all: the helper sends what it heard as the end of this utterance. */
+function voiceFinish() {
+  if (!voiceNow.utterance || voiceFinishing) return;
+  listener?.stop();
+  voiceFinishing = setTimeout(() => { voiceFinishing = null; if (voiceNow.utterance) voiceEvent({ kind: 'final', text: voiceNow.words }); }, 5000);
+}
+/** Dropped: what was not sent is not sent, and the panel goes. */
+function voiceClose() {
+  if (voiceNow.utterance) { listener?.cancel(); voiceLink?.send(voice.wire.cancel(voiceNow.utterance)); }
+  voiceStopped();
+  hideVoicePanel();
+}
+function voiceStopped() {
+  clearInterval(voiceWatch); voiceWatch = null;
+  clearTimeout(voiceFinishing); voiceFinishing = null;
+  voiceNow.utterance = null;
+  voiceNow.listening = false;
+  voiceNow.level = 0;
+  characterWin?.webContents.send('listening', false);
+  voiceUpdate();
+}
+let lastVoiceLevel = 0;
+function voiceEvent(e) {
+  const id = voiceNow.utterance;
+  switch (e.kind) {
+    case 'partial':
+      if (!id) return;
+      voiceNow.words = e.text;
+      if (e.text) { voiceNow.heardAny = true; voiceNow.lastWords = Date.now(); }
+      voiceLink?.send(voice.wire.partial(id, voiceNow.seq++, e.text));
+      voiceUpdate();
+      return;
+    case 'final':
+      if (!id) return;
+      if (e.text) voiceNow.words = e.text;
+      voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words));
+      if (!voiceNow.words) voiceNow.status = "I didn't catch that";
+      voiceStopped();
+      voiceHideSoon();
+      return;
+    case 'level':
+      if (!id || Date.now() - lastVoiceLevel < 33) return;
+      lastVoiceLevel = Date.now();
+      voiceNow.level = e.level;
+      characterWin?.webContents.send('voice-level', e.level);
+      voiceUpdate();
+      return;
+    case 'released':
+      if (!id || voiceNow.mode !== 'hold') return;
+      // A quick tap keeps listening hands-free, as a click on the mic does.
+      if (Date.now() - voiceNow.pressedAt < 350) { voiceNow.mode = 'toggle'; voiceNow.lastWords = Date.now(); return; }
+      voiceFinish();
+      return;
+    case 'error':
+      if (id) { listener?.cancel(); voiceLink?.send(voice.wire.cancel(id)); }
+      voiceStopped();
+      hideVoicePanel();
+      say(e.message, { sticky: true });
+      return;
+    default:
+  }
+}
+function voiceReply(r) {
+  const line = voice.sayReply(r);
+  if (r.type === 'ready' && voiceNow.listening) return; // it already says where it talks to
+  if (voicePanel && voicePanel.isVisible()) {
+    voiceNow.status = line;
+    voiceUpdate();
+    if (!voiceNow.listening) voiceHideSoon();
+  } else if (r.type !== 'ready') say(line);
+}
+/** Typed into the panel: the same request gets it, as spoken words would. */
+async function voiceType(text) {
+  const t = voice.clean(text);
+  if (!t) return;
+  voiceLink = voiceLink || new VoiceLink(voiceReply);
+  if (!(await voiceLink.connect())) { voiceNow.status = 'Open FriedLiver first'; voiceUpdate(); return; }
+  voiceLink.send(voice.wire.typed(t));
+  voiceNow.words = t;
+  voiceNow.status = 'Sending…';
+  voiceUpdate();
+  voiceHideSoon(20_000);
+}
+function voiceHideSoon(ms = 8000) {
+  clearTimeout(voiceHide);
+  voiceHide = setTimeout(() => { if (!voiceNow.listening && !(voicePanel && voicePanel.isFocused())) hideVoicePanel(); }, ms);
+}
+
+// The panel: a small window of its own just over the character's head (it can take the keyboard for typing,
+// which the character's see-through window cannot), shown without taking the keyboard.
+let voiceTail = VOICE_WIDTH / 2;
+function placeVoicePanel() {
+  if (!voicePanel || voicePanel.isDestroyed() || !characterWin) return;
+  const win = characterWin.getBounds();
+  const area = screen.getDisplayMatching(win).workArea;
+  const head = petBox ? { x: win.x + petBox.x + petBox.width / 2, y: win.y + petBox.y } : { x: area.x + area.width - VOICE_WIDTH / 2 - 8, y: area.y + area.height - 150 };
+  const height = Math.max(100, Math.min(voicePanelHeight, head.y - area.y - 4));
+  const x = Math.max(area.x + 4, Math.min(area.x + area.width - VOICE_WIDTH - 4, Math.round(head.x - VOICE_WIDTH / 2)));
+  voicePanel.setBounds({ x, y: Math.round(head.y - height + 4), width: VOICE_WIDTH, height: Math.round(height) });
+  voiceTail = Math.round(head.x - x);
+}
+function showVoicePanel() {
+  if (voicePanel && !voicePanel.isDestroyed()) { placeVoicePanel(); voiceUpdate(); if (!voicePanel.isVisible()) voicePanel.showInactive(); return; }
+  voicePanel = new BrowserWindow({
+    width: VOICE_WIDTH, height: voicePanelHeight, x: 0, y: 0,
+    frame: false, transparent: true, hasShadow: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    skipTaskbar: true, alwaysOnTop: true, show: false, title: 'Talk to FriedLiver',
+    webPreferences: { preload: path.join(__dirname, 'preload-voice.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  harden(voicePanel);
+  voicePanel.setAlwaysOnTop(true, 'screen-saver');
+  voicePanel.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  voicePanel.loadFile(path.join(__dirname, 'voice.html'));
+  voicePanel.once('ready-to-show', () => { placeVoicePanel(); voicePanel.showInactive(); voiceUpdate(); });
+  voicePanel.on('closed', () => { voicePanel = null; });
+}
+function hideVoicePanel() { clearTimeout(voiceHide); if (voicePanel && !voicePanel.isDestroyed()) voicePanel.hide(); }
+const fromVoice = (e) => voicePanel && e.sender === voicePanel.webContents;
+ipcMain.handle('voice:state', (e) => (fromVoice(e) ? voiceState() : null));
+ipcMain.on('voice:size', (e, height) => { if (fromVoice(e) && Number.isFinite(height)) { voicePanelHeight = Math.ceil(height); placeVoicePanel(); voiceUpdate(); } });
+ipcMain.on('voice:focus', (e) => { if (fromVoice(e)) { clearTimeout(voiceHide); voicePanel.focus(); voicePanel.webContents.focus(); } });
+ipcMain.on('voice:type', (e, text) => { if (fromVoice(e) && typeof text === 'string') voiceType(text); });
+ipcMain.on('voice:close', (e) => { if (fromVoice(e)) voiceClose(); });
+ipcMain.on('voice:finish', (e) => { if (fromVoice(e)) voiceFinish(); });
+
+/** COMPANION_VOICE_DEMO: the listening state with these words arriving, without a microphone or an editor, for CI's picture. */
+function voiceDemo(words) {
+  Object.assign(voiceNow, { utterance: 'demo', listening: true, words: '', status: 'Talking to FriedLiver · shop', level: 0.5, mode: 'toggle' });
+  characterWin?.webContents.send('listening', true);
+  showVoicePanel();
+  const parts = words.split(/\s+/).filter(Boolean);
+  parts.forEach((_, i) => setTimeout(() => {
+    voiceNow.words = parts.slice(0, i + 1).join(' ');
+    voiceNow.level = 0.35 + 0.5 * Math.abs(Math.sin(i + 1));
+    characterWin?.webContents.send('voice-level', voiceNow.level);
+    if (i === parts.length - 1) voiceNow.status = `Claude is on it: ${words}`;
+    voiceUpdate();
+  }, 300 * (i + 1)));
+}
+
 // ---------- IPC from the renderers ----------
 ipcMain.on('bubble', (e, action) => { if (fromCharacter(e) && action === 'editor') openEditor(); });
-ipcMain.handle('stage', () => ({ ...stageData(), powers: powersCode, strollAfter: STROLL_AFTER, mood: mood(), shelf: shelfView, timerEndsAt: timer ? timer.endsAt : 0, greeting: settings.reactions !== false ? alive.greeting(new Date().getHours()) : '' }));
+ipcMain.handle('stage', () => ({ ...stageData(), voice: { ...VOICE, shortcut: prettyAccel(voice.voiceShortcut(settings.voiceShortcut)) }, powers: powersCode, strollAfter: STROLL_AFTER, mood: mood(), shelf: shelfView, timerEndsAt: timer ? timer.endsAt : 0, greeting: settings.reactions !== false ? alive.greeting(new Date().getHours()) : '' }));
 // Only the character window speaks on these channels.
 const fromCharacter = (e) => characterWin && e.sender === characterWin.webContents;
 let petBox = null; // where the character stands in its window, as its page last said
@@ -794,7 +997,7 @@ ipcMain.on('hot', (e, rects, stage, pet) => {
   if (!fromCharacter(e) || !Array.isArray(rects)) return;
   const moved = JSON.stringify(pet) !== JSON.stringify(petBox);
   petBox = pet && [pet.x, pet.y, pet.width, pet.height].every(Number.isFinite) ? pet : null;
-  if (moved) placeCards();
+  if (moved) { placeCards(); if (voicePanel && voicePanel.isVisible()) { placeVoicePanel(); voiceUpdate(); } }
   hot.rects = rects.filter((r) => r && [r.x, r.y, r.width, r.height].every(Number.isFinite)).slice(0, 80);
   hot.stage = !!stage;
   applyHot();
@@ -851,6 +1054,11 @@ ipcMain.on('menu:pick', (e, id, checked) => {
 });
 ipcMain.on('context-menu', (e) => { if (fromCharacter(e)) openMenu(); });
 ipcMain.on('bar', (e, name) => { if (fromCharacter(e)) openMenu(typeof name === 'string' ? name : null); });
+ipcMain.on('voice', (e, action) => {
+  if (!fromCharacter(e)) return;
+  if (action === 'toggle') voiceToggle();
+  else if (action === 'finish') voiceFinish();
+});
 ipcMain.on('battery', (e, now) => {
   if (!fromCharacter(e)) return;
   const line = alive.batteryLine(battery, now);
@@ -912,12 +1120,15 @@ if (!single) {
     watchClaudeCode();
     watchIdle();
     reachOS.prepare(path.join(USER_DATA, 'reach'));
+    if (VOICE.ok) voiceWin.prepare(path.join(USER_DATA, 'voice'));
+    registerVoiceShortcut();
+    if (process.env.COMPANION_VOICE_DEMO) setTimeout(() => voiceDemo(process.env.COMPANION_VOICE_DEMO), 2500);
     shelfChanged();
     setInterval(refreshTray, 2000); // the clipboard menu shows what has been copied since
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));
   });
   app.on('window-all-closed', () => { /* a tray app stays up with no windows */ });
-  app.on('will-quit', () => { globalShortcut.unregisterAll(); ocr.stop().catch(() => {}); });
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); ocr.stop().catch(() => {}); listener?.dispose(); voiceLink?.close(); });
 
   // Scratch-only: COMPANION_SHOT=dir makes it bring the character out, photograph it, play a move,
   // photograph that, and quit — so a headless check can see what renders.
