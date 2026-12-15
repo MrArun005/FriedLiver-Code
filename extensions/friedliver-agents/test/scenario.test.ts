@@ -225,7 +225,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     });
     await link.start(true);
     await warmUp();
-    titles = new TitleWatch(uiHelper);
+    titles = new TitleWatch();
     titles.start();
   }, 1_800_000);
 

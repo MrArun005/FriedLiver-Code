@@ -549,52 +549,35 @@ if (-not [FlWall]::SystemParametersInfo(20, 0, $env:FL_WALL, 3)) { exit 1 }`], {
 
 /**
  * Watches Chrome's window title from outside the agent (the test's own observer, not one of FriedLiver's tools), about
- * every 150 ms, to time when a page is on screen without adding a tool call's duration to it. macOS: FriedLiver's
- * helper reads only the window's title (depth 0); Windows: one PowerShell loop over chrome's main window titles.
+ * every 150 ms, to time when a page is on screen without adding a tool call's duration to it. macOS: the window
+ * server's list of windows (CGWindowList); Windows: one PowerShell loop over chrome's main window titles.
  */
 export class TitleWatch {
   /** [epoch ms, title] at each change. */
   readonly seen: [number, string][] = [];
   private proc?: ChildProcess;
-  private timer?: NodeJS.Timeout;
-  private busy = false;
-
-  constructor(private readonly macHelper?: string) {}
 
   start(): void {
     const note = (title: string) => {
       if (this.seen.at(-1)?.[1] !== title) this.seen.push([Date.now(), title]);
     };
-    if (MAC) {
-      if (!this.macHelper) return;
-      this.timer = setInterval(() => {
-        if (this.busy) return;
-        this.busy = true;
-        const pg = spawn('/usr/bin/pgrep', ['-x', 'Google Chrome']);
-        let pid = '';
-        pg.stdout.on('data', (c: Buffer) => (pid += c.toString()));
-        pg.on('close', () => {
-          const first = pid.trim().split('\n')[0];
-          if (!first) return void (this.busy = false);
-          const r = spawn(this.macHelper!, ['read', first, '-', '0', '0', '1']);
-          let out = '';
-          r.stdout.on('data', (c: Buffer) => (out += c.toString()));
-          r.on('close', () => {
-            this.busy = false;
-            try {
-              const v = JSON.parse(out.trim().split('\n').pop() || '{}') as { title?: string };
-              if (typeof v.title === 'string') note(v.title);
-            } catch {
-              // A read that did not answer: the next one will.
-            }
-          });
-        });
-      }, 150);
-      this.timer.unref();
-      return;
-    }
-    const script = String.raw`while ($true) { $t = (Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle; [Console]::Out.WriteLine([string]$t); [Console]::Out.Flush(); Start-Sleep -Milliseconds 150 }`;
-    this.proc = spawn(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    // One long-lived process per platform that prints the front Chrome window's title about every 150 ms. On the Mac it
+    // asks the window server (CGWindowList), never the app: each read through FriedLiver's helper sets Chrome's
+    // accessibility switches (AXManualAccessibility, AXEnhancedUserInterface), and with that every 150 ms the Mac runs
+    // (49618075755, 49623570459) lost Chrome's page from its outline and Chrome "did not come to the front"; the run
+    // before the watcher was added (49607011890) had neither.
+    const [cmd, args] = MAC
+      ? ['/usr/bin/osascript', ['-l', 'JavaScript', '-e', String.raw`ObjC.import('CoreGraphics'); ObjC.import('Foundation');
+const out = $.NSFileHandle.fileHandleWithStandardOutput;
+for (;;) {
+  const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))) || [];
+  const w = all.find((x) => x.kCGWindowOwnerName === 'Google Chrome' && x.kCGWindowLayer === 0 && x.kCGWindowName);
+  out.writeData($((w ? w.kCGWindowName : '') + '
+').dataUsingEncoding($.NSUTF8StringEncoding));
+  delay(0.15);
+}`]]
+      : [winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`while ($true) { $t = (Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle; [Console]::Out.WriteLine([string]$t); [Console]::Out.Flush(); Start-Sleep -Milliseconds 150 }`]];
+    this.proc = spawn(cmd as string, args as string[], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     let buf = '';
     this.proc.stdout?.on('data', (c: Buffer) => {
       buf += c.toString();
@@ -618,7 +601,6 @@ export class TitleWatch {
   }
 
   stop(): void {
-    if (this.timer) clearInterval(this.timer);
     this.proc?.kill();
   }
 }
