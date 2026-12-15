@@ -5,6 +5,7 @@
 // (press, set a value through Accessibility / UI Automation), reads, files and terminals never take it.
 import type { SystemCall } from '../bridge/protocol';
 import { SCREEN_TOOLS, type WorkMode } from '../shared/appControlMode';
+import type { MachineLock } from './machineLock';
 
 /** A step may hold the screen this long; then it is cut off and the next agent goes. */
 export const MAX_HOLD_MS = 90_000;
@@ -18,10 +19,12 @@ export interface DesktopOwner {
 export interface Lease {
   /** Aborted when the step held the screen past the longest hold. */
   readonly signal: AbortSignal;
-  release(): void;
+  /** Lets go; resolves once the screen is free for others (the lock file gone too). Twice is once. */
+  release(): Promise<void>;
 }
 
 interface Waiter extends DesktopOwner {
+  signal: AbortSignal;
   grant(lease: Lease): void;
   fail(err: Error): void;
   told?: string;
@@ -31,6 +34,8 @@ interface Waiter extends DesktopOwner {
 export interface DesktopLockState {
   holder?: DesktopOwner & { since: number };
   waiting: DesktopOwner[];
+  /** Who uses the screen from another FriedLiver window, while the first in line here waits for it. */
+  elsewhere?: string;
 }
 
 /**
@@ -39,14 +44,19 @@ export interface DesktopLockState {
  */
 export class DesktopLock {
   private holder?: DesktopOwner & { since: number; lease: Lease; timer: ReturnType<typeof setTimeout> };
+  /** First in line here, waiting for another window to let go of the machine's lock (machineLock.ts). */
+  private taking?: Waiter;
+  private elsewhere?: string;
   private readonly queue: Waiter[] = [];
   private readonly listeners = new Set<(s: DesktopLockState) => void>();
 
-  constructor(private readonly opts: { maxHoldMs?: number; now?: () => number } = {}) {}
+  /** `machine`: the lock file every FriedLiver window on this computer shares; without it, this window only. */
+  constructor(private readonly opts: { maxHoldMs?: number; now?: () => number; machine?: MachineLock } = {}) {}
 
   state(): DesktopLockState {
     const h = this.holder;
-    return { ...(h ? { holder: { chatId: h.chatId, name: h.name, since: h.since } } : {}), waiting: this.queue.map(({ chatId, name }) => ({ chatId, name })) };
+    const waiting = [...(this.taking ? [this.taking] : []), ...this.queue].map(({ chatId, name }) => ({ chatId, name }));
+    return { ...(h ? { holder: { chatId: h.chatId, name: h.name, since: h.since } } : {}), waiting, ...(this.taking && this.elsewhere ? { elsewhere: this.elsewhere } : {}) };
   }
 
   onChange(listener: (s: DesktopLockState) => void): () => void {
@@ -70,6 +80,7 @@ export class DesktopLock {
       };
       const waiter: Waiter = {
         ...owner,
+        signal,
         onWait,
         grant: (lease) => {
           signal.removeEventListener('abort', onAbort);
@@ -95,7 +106,7 @@ export class DesktopLock {
       if (held.aborted) throw reasonOf(held);
       return await step(held);
     } finally {
-      lease.release();
+      await lease.release();
     }
   }
 
@@ -104,30 +115,61 @@ export class DesktopLock {
   }
 
   private next(): void {
-    if (this.holder) {
+    if (this.holder || this.taking) {
       this.tellWaiting();
       return;
     }
     const w = this.queue.shift();
     if (!w) return this.changed();
+    const machine = this.opts.machine;
+    if (!machine) return this.grant(w);
+    // This window's turn: now the machine's, across windows.
+    this.taking = w;
+    this.changed();
+    machine
+      .acquire(w.name, w.signal, (who) => {
+        this.elsewhere = `${who} (another window)`;
+        this.tellWaiting();
+      })
+      .then(
+        (letGo) => {
+          this.taking = undefined;
+          this.elsewhere = undefined;
+          this.grant(w, letGo);
+        },
+        (err: unknown) => {
+          this.taking = undefined;
+          this.elsewhere = undefined;
+          w.fail(err instanceof Error ? err : new Error(String(err)));
+          this.next();
+        },
+      );
+  }
+
+  private grant(w: Waiter, letGo?: () => Promise<void>): void {
     const cut = new AbortController();
     let released = false;
     const lease: Lease = {
       signal: cut.signal,
-      release: () => {
+      release: async () => {
         if (released) return;
         released = true;
         if (this.holder?.lease === lease) {
           clearTimeout(this.holder.timer);
           this.holder = undefined;
         }
-        this.next();
+        // The machine's lock goes first, so another window can take it while this one's line moves on.
+        try {
+          if (letGo) await letGo();
+        } finally {
+          this.next();
+        }
       },
     };
     const max = this.opts.maxHoldMs ?? MAX_HOLD_MS;
     const timer = setTimeout(() => {
       cut.abort(new Error(`${w.name} held the screen for more than ${Math.round(max / 1000)} seconds, so its step was cut off and the next agent went.`));
-      lease.release();
+      void lease.release();
     }, max);
     timer.unref?.();
     this.holder = { chatId: w.chatId, name: w.name, since: this.now(), lease, timer };
@@ -137,9 +179,9 @@ export class DesktopLock {
 
   /** Every waiter hears who holds the screen, once per holder. */
   private tellWaiting(): void {
-    const name = this.holder?.name;
+    const name = this.holder?.name ?? this.elsewhere;
     if (name) {
-      for (const w of this.queue) {
+      for (const w of [...(this.taking ? [this.taking] : []), ...this.queue]) {
         if (w.told === name) continue;
         w.told = name;
         try {

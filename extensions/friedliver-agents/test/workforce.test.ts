@@ -2,12 +2,15 @@
 // first served, and never deadlocks (a waiter that is cancelled leaves, a step that throws or runs too long lets go);
 // a sentence goes to the agent it names and to no other, similar names included; "Hey Pilot, stop" stops only Pilot;
 // and on the Demo agent two named agents work at the same time, each in its own folder, and both finish.
-import { existsSync, readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
 import { DesktopLock, needsDesktop, screenWaitText } from '../src/host/desktopLock';
+import { MachineLock } from '../src/host/machineLock';
 import type { Prepared } from '../src/host/system';
 import { VoiceRun } from '../src/host/voiceRun';
 import { Workforce } from '../src/host/workforce';
@@ -500,4 +503,93 @@ describe('two named agents on the Demo agent', () => {
     const said = JSON.stringify(core.chat(r.chatId)!.items);
     expect(said).toMatch(/Warden is a Reviewer: it may not edit files or run commands/);
   }, 60_000);
+});
+
+describe('the desktop lock across FriedLiver windows (a lock file)', () => {
+  const lockFile = () => path.join(mkdtempSync(path.join(os.tmpdir(), 'fl-mlock-')), 'desktop.lock');
+  /** Another process that holds the lock file like a FriedLiver window would, until killed or `ms` pass. */
+  const otherWindow = (file: string, ms: number) => {
+    const child = spawn(process.execPath, ['-e', `
+      const fs = require('fs');
+      fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify({ pid: process.pid, token: 'other', name: 'Scout', since: Date.now(), beat: Date.now() }), { flag: 'wx' });
+      const beat = setInterval(() => fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify({ pid: process.pid, token: 'other', name: 'Scout', since: Date.now(), beat: Date.now() })), 50);
+      process.stdout.write('held\\n');
+      setTimeout(() => { clearInterval(beat); fs.unlinkSync(${JSON.stringify(file)}); process.exit(0); }, ${ms});
+    `], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const held = new Promise<void>((r) => child.stdout.once('data', () => r()));
+    return { child, held, exited: new Promise<void>((r) => child.once('exit', () => r())) };
+  };
+
+  it('two windows take turns: a step in one never runs while the other’s does, and the waiting one says who has it', async () => {
+    const file = lockFile();
+    const a = new DesktopLock({ machine: new MachineLock({ file, pollMs: 10 }) });
+    const b = new DesktopLock({ machine: new MachineLock({ file, pollMs: 10 }) });
+    const spans: { who: string; start: number; end: number }[] = [];
+    const told: string[] = [];
+    const step = (lock: DesktopLock, who: string) =>
+      lock.hold({ chatId: who, name: who }, never, async () => {
+        const s = { who, start: Date.now(), end: 0 };
+        spans.push(s);
+        await sleep(40);
+        s.end = Date.now();
+      }, (h) => told.push(`${who} waits for ${h}`));
+    await Promise.all([step(a, 'Pilot'), step(b, 'Forge'), step(a, 'Scout'), step(b, 'Warden')]);
+    const sorted = [...spans].sort((x, y) => x.start - y.start);
+    for (let i = 1; i < sorted.length; i++) expect(sorted[i].start).toBeGreaterThanOrEqual(sorted[i - 1].end);
+    expect(sorted).toHaveLength(4);
+    expect(told.some((t) => / waits for \w+ \(another window\)$/.test(t))).toBe(true);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('waits for another process holding it, then goes; shows it as held elsewhere meanwhile', async () => {
+    const file = lockFile();
+    const other = otherWindow(file, 400);
+    await other.held;
+    const lock = new DesktopLock({ machine: new MachineLock({ file, pollMs: 10 }) });
+    const told: string[] = [];
+    const t = Date.now();
+    const went = lock.hold({ chatId: 'p', name: 'Pilot' }, never, async () => Date.now(), (h) => told.push(h));
+    await waitFor(() => lock.state().elsewhere === 'Scout (another window)', 2000);
+    expect(lock.state().waiting.map((w) => w.name)).toEqual(['Pilot']);
+    const at = await went;
+    await other.exited;
+    expect(at - t).toBeGreaterThanOrEqual(300);
+    expect(told).toEqual(['Scout (another window)']);
+  });
+
+  it('a window that crashed while holding it never blocks the others', async () => {
+    const file = lockFile();
+    const other = otherWindow(file, 60_000);
+    await other.held;
+    other.child.kill('SIGKILL');
+    await other.exited;
+    expect(existsSync(file)).toBe(true);
+    const lock = new DesktopLock({ machine: new MachineLock({ file, pollMs: 10 }) });
+    await expect(lock.hold({ chatId: 'p', name: 'Pilot' }, never, async () => 'went')).resolves.toBe('went');
+  });
+
+  it('a holder whose heartbeat stopped (frozen) is taken over once it is stale', async () => {
+    const file = lockFile();
+    writeFileSync(file, JSON.stringify({ pid: process.pid, token: 'frozen', name: 'Scout', since: Date.now() - 60_000, beat: Date.now() - 300 }));
+    const lock = new DesktopLock({ machine: new MachineLock({ file, pollMs: 10, staleMs: 500 }) });
+    const t = Date.now();
+    await lock.hold({ chatId: 'p', name: 'Pilot' }, never, async () => {});
+    expect(Date.now() - t).toBeGreaterThanOrEqual(150);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('a step stopped while another window has the screen leaves the line; the next one here goes once it is free', async () => {
+    const file = lockFile();
+    const other = otherWindow(file, 300);
+    await other.held;
+    const lock = new DesktopLock({ machine: new MachineLock({ file, pollMs: 10 }) });
+    const stop = new AbortController();
+    const first = lock.hold({ chatId: 'p', name: 'Pilot' }, stop.signal, async () => 'Pilot went');
+    const second = lock.hold({ chatId: 'f', name: 'Forge' }, never, async () => 'Forge went');
+    await waitFor(() => !!lock.state().elsewhere, 2000);
+    stop.abort(new Error('Stopped by the person.'));
+    await expect(first).rejects.toThrow('Stopped by the person.');
+    await expect(second).resolves.toBe('Forge went');
+    await other.exited;
+  });
 });

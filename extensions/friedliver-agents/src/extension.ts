@@ -37,6 +37,7 @@ import { NotesRun } from './host/notesRun';
 import { VoiceLink } from './host/voiceLink';
 import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
 import { DesktopLock } from './host/desktopLock';
+import { MachineLock } from './host/machineLock';
 import { Workforce } from './host/workforce';
 import type { CrewMember } from './shared/workforce';
 import { SystemControl, sweepWindowShots, systemPlatform, systemSettings } from './host/system';
@@ -154,8 +155,8 @@ export class Controller {
   private tasksPanel?: vscode.WebviewPanel;
   /** The Command Center: the named agents at a glance (docs/WORKFORCE.md). */
   private commandPanel?: vscode.WebviewPanel;
-  /** The one real screen, mouse and keyboard: every agent's screen steps take turns (desktopLock.ts). */
-  private readonly desktop = new DesktopLock();
+  /** The one real screen, mouse and keyboard: every agent's screen steps take turns, in every FriedLiver window (desktopLock.ts, machineLock.ts). */
+  private readonly desktop = new DesktopLock({ machine: new MachineLock() });
   private workforce!: Workforce;
   /** The Welcome page (COMPONENTS.md v2 §2.38) and the recent folders it was last sent, by index. */
   private welcomePanel?: vscode.WebviewPanel;
@@ -1526,7 +1527,7 @@ export class Controller {
       members,
       folders: Object.fromEntries(views.map((v) => [v.id, v.folder])),
       agents: Object.fromEntries(views.map((v) => [v.id, v.agent])),
-      screen: { ...(lock.holder ? { holder: lock.holder.name } : {}), waiting: lock.waiting.map((w) => w.name) },
+      screen: { ...(lock.holder ? { holder: lock.holder.name } : lock.elsewhere ? { holder: lock.elsewhere } : {}), waiting: lock.waiting.map((w) => w.name) },
       ...(said ? { said } : {}),
     };
     for (const s of surfaces) post(s, message);

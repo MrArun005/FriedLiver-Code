@@ -57,7 +57,15 @@ One screen, one mouse, one keyboard. A step that needs them holds a host-wide lo
   (on its Command Center card, and to "how's it going").
 - Released when the step ends however it ends: finished, failed, stopped (the chat cancelled, Stop, "Hey Pilot, stop"),
   or after **90 s**, when the step is cut off and the next agent goes. A step stopped while it waits never runs.
-- One lock per editor window (extension host). Two FriedLiver windows driving apps at once do not share it.
+- **Machine-wide**: every FriedLiver window is its own extension host, so a window's turn also takes a lock file in the
+  person's temp folder (`friedliver-desktop-<uid>.lock`, `src/host/machineLock.ts`): created exclusively, naming the
+  process, the agent and a heartbeat renewed every 2 s. A window waiting for another shows "Waiting for the screen
+  (Scout (another window) is using it)". A lock whose process is gone, or whose heartbeat is 10 s old, is stale and is
+  taken over (moved aside, then checked, so two windows never both take it); a crashed window never blocks the others.
+- **After a wait**, a step is checked again as always, except for the wording that depends on which app is in front
+  (Windows names the focused field only while its app is in front). Typing then brings its app forward and refuses,
+  typing nothing, unless the focused field there is the one on the card (a card that named no field approved typing
+  wherever the focus is).
 
 ## The Command Center
 
@@ -78,7 +86,11 @@ Screenshots (UI harness, `node scripts/ui-harness.mjs --only command --out <dir>
   `BridgeRequests` take turns and show the wait, background value sets run side by side; routing by name, similar names
   included; "Hey Pilot, stop" stops only Pilot; "how's it going"; a new agent; pause and resume; on the **Demo agent**,
   two named agents run at once in their own folders and chats, words reach only the one named, both build a project and
-  finish; a Reviewer's write is refused.
+  finish; a Reviewer's write is refused; across windows (a lock file): two locks on one file never overlap, another
+  process holding it is waited for and named, a killed holder and a frozen one (stale heartbeat) are taken over, a step
+  stopped while another window holds it leaves the line.
+- `test/systemPointer.test.ts`: after a wait, typing is refused (nothing typed) when the field in front is not the one
+  on the card, and goes when it is.
 - `test/desktopLockReal.test.ts`, its own CI step on the **Mac and Windows** runners: two agents focus and type into two
   apps' windows at the same time (TextEdit and Script Editor; Notepad and Character Map) through the host code; each
   window ends with exactly its own sentence, the screen changed hands, and a wait was shown.
@@ -88,7 +100,6 @@ Screenshots (UI harness, `node scripts/ui-harness.mjs --only command --out <dir>
 
 - **Mac Companion**: wake on the named agents' names and show `said` (Swift `Wake.swift` / `Voice.swift`); not done
   here (no Swift toolchain to build it on this branch's checks).
-- **Across windows**: the lock is per editor window; a file lock in `~/.friedliver` would make it machine-wide.
 - **Pause** stops the running turn (the agent is told to go on when resumed) rather than freezing it mid-step.
 - **Roles** for an agent's own built-in tools are enforced where FriedLiver sees them (permission requests, writes,
   terminals, FriedLiver's tools); an agent on Full access that runs a command without asking is outside that.
