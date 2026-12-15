@@ -266,6 +266,8 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
   let working: (mode: WorkMode) => SystemControl;
   let dir = '';
   let blocked = '';
+  /** The Mac helper, for the harness's own look at the person's focus. */
+  let helper = '';
 
   beforeAll(async () => {
     // A fresh folder outside the private places system_open refuses (AppData on Windows: the runner's temp is not there).
@@ -275,6 +277,7 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
       const bin = mkdtempSync(path.join(os.tmpdir(), 'fl-ui-bin-'));
       execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'ignore', timeout: 600_000 });
       uiHelper = path.join(bin, 'friedliver-ui');
+      helper = uiHelper;
       // Whether macOS lets this process use Accessibility (the harness asks, not the agent).
       const trusted = !execFileSync(uiHelper, ['read', String(process.pid), '-', '0', '1', '1'], { encoding: 'utf8' }).includes('"trusted":false');
       if (!trusted) {
@@ -344,20 +347,34 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
   };
   const named = (re: RegExp) => (n: OutlineNode) => re.test(n.name);
 
-  /** What the person has: the app in front, the pointer, the clipboard (read by the harness, not the agent). */
-  function personState(): { front: string; pointer: string; clipboard: string } {
+  /** What the person has: the app in front, what has its keyboard focus, the pointer, the clipboard (read by the harness, not the agent). */
+  function personState(): { front: string; focus: string; pointer: string; clipboard: string } {
     if (MAC) {
       const asn = execFileSync('/usr/bin/lsappinfo', ['front'], { encoding: 'utf8' }).trim();
       const front = /"LSDisplayName"="([^"]*)"/.exec(execFileSync('/usr/bin/lsappinfo', ['info', '-only', 'name', asn], { encoding: 'utf8' }))?.[1] ?? '';
+      const pid = /"pid"\s*=\s*(\d+)/.exec(execFileSync('/usr/bin/lsappinfo', ['info', '-only', 'pid', asn], { encoding: 'utf8' }))?.[1];
+      // What has the keyboard in the front app, as the helper names it (role and name; none when nothing has it).
+      const f = pid && helper ? (JSON.parse(execFileSync(helper, ['focused', pid], { encoding: 'utf8' }).trim().split('\n').pop() || '{}') as { role?: string; name?: string; none?: boolean }) : {};
+      const focus = f.none ? 'none' : `${f.role ?? ''} ${JSON.stringify(f.name ?? '')}`;
       const pointer = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', "ObjC.import('AppKit'); var p = $.NSEvent.mouseLocation; Math.round(p.x) + ',' + Math.round(p.y)"], { encoding: 'utf8' }).trim();
-      return { front, pointer, clipboard: execFileSync('/usr/bin/pbpaste', { encoding: 'utf8' }) };
+      return { front, focus, pointer, clipboard: execFileSync('/usr/bin/pbpaste', { encoding: 'utf8' }) };
     }
-    const out = execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded(String.raw`Add-Type -AssemblyName System.Windows.Forms
+    // ASCII only on the way out (the console's code page is not UTF-8): one line, "state" and four base64 fields.
+    const out = execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded(String.raw`$ProgressPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient; Add-Type -AssemblyName UIAutomationTypes
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlFront { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); }'
 $p = 0; [void][FlFront]::GetWindowThreadProcessId([FlFront]::GetForegroundWindow(), [ref]$p)
 $c = [System.Windows.Forms.Cursor]::Position
-ConvertTo-Json -Compress @{ front = (Get-Process -Id $p).ProcessName; pointer = "$($c.X),$($c.Y)"; clipboard = [string](Get-Clipboard -Raw) }`)], { encoding: 'utf8', windowsHide: true });
-    return JSON.parse(out.trim().split('\n').pop()!) as { front: string; pointer: string; clipboard: string };
+$front = ''; try { $front = [string](Get-Process -Id $p -ErrorAction Stop).ProcessName } catch { }
+$clip = [string](Get-Clipboard -Raw)
+$focus = 'none'; try { $f = [System.Windows.Automation.AutomationElement]::FocusedElement; if ($f) { $focus = '' + $f.Current.ProcessId + ' ' + $f.Current.ControlType.ProgrammaticName + ' ' + $f.Current.Name } } catch { }
+$b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$s)) }
+[Console]::Out.WriteLine('state ' + (& $b $front) + ' ' + (& $b $focus) + ' ' + (& $b "$($c.X),$($c.Y)") + ' ' + (& $b $clip))`)], { encoding: 'utf8', windowsHide: true });
+    const line = out.split(/\r?\n/).find((l) => l.startsWith('state '));
+    if (!line) throw new Error(`The person's state could not be read; PowerShell printed: ${JSON.stringify(out.slice(0, 500))}`);
+    const [front, focus, pointer, clipboard] = line.split(' ').slice(1).map((f) => Buffer.from(f ?? '', 'base64').toString('utf8'));
+    return { front, focus, pointer, clipboard };
   }
   const setClipboard = (text: string) =>
     MAC ? execFileSync('/usr/bin/pbcopy', { input: text }) : execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -Value $env:FL_CLIP'], { env: { ...process.env, FL_CLIP: text }, windowsHide: true });
@@ -494,10 +511,18 @@ ConvertTo-Json -Compress @{ front = (Get-Process -Id $p).ProcessName; pointer = 
       expect((await a.read('TextEdit')).nodes.find((n) => n.role === 'text area')?.value).toBe('saved from behind');
       expect(personState(), 'filled from behind').toEqual(before);
       // Saving acts on the current document, which an app in the background does not have: CI saw File ▸ Save
-      // disabled there. So it is a step that needs the screen (held and asked for in FriedLiver; here, "go now"):
+      // disabled there. So it is a step that needs the screen (held and asked for in FriedLiver; here, "when I'm idle"):
       // TextEdit comes forward for ⌘S, then Calculator, its focus and the pointer are put back.
       const fileMenu = await a.find('TextEdit', (n) => n.id.startsWith('1.') && n.role === 'menu' && n.name === 'File', { menus: true, what: 'the File menu' });
       a.log(`File ▸ Save in the background: ${(await a.read('TextEdit', { from: fileMenu.id })).nodes.find(named(/^Save$/))?.disabled ? 'disabled' : 'enabled'}`);
+      // "When I'm idle": the real input watcher, until nobody has touched mouse or keys for 5 s (nobody does on CI).
+      const idleFrom = performance.now();
+      await a.control.idle(signal);
+      const waited = performance.now() - idleFrom;
+      a.log(`idle after ${Math.round(waited)} ms`);
+      expect(waited).toBeGreaterThanOrEqual(4900);
+      // Waiting for the person is not the task's speed.
+      a.overheadMs += waited;
       await a.keys('TextEdit', 'cmd+s');
       expect(await until(() => textOf(f), (t) => t === 'saved from behind')).toBe('saved from behind');
       // Calculator is in front again, the pointer has not moved, the clipboard is the person's.

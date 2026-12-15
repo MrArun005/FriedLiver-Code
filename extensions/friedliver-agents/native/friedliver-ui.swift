@@ -431,15 +431,29 @@ AXUIElementSetMessagingTimeout(app, 4)
 // step that needed the screen, put back the app that was in front, what had its keyboard focus, and the pointer.
 let inBackground = ProcessInfo.processInfo.environment["FL_UI_BACKGROUND"] == "1"
 if ProcessInfo.processInfo.environment["FL_UI_RESTORE"] == "1" && ["act", "keys", "pointer", "type"].contains(command) {
-    let front = NSWorkspace.shared.frontmostApplication
+    // Who is in front, asked of Accessibility: NSWorkspace's frontmostApplication is only updated by notifications
+    // on a run loop, which this helper never runs, so after the step it still named the person's app (CI saw the
+    // app the step brought forward left in front).
+    let frontPid = focusedPid() ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
     let system = AXUIElementCreateSystemWide()
     AXUIElementSetMessagingTimeout(system, 2)
     let focus: AXUIElement? = attribute(system, kAXFocusedUIElementAttribute as String)
     let mouseAt = CGEvent(source: nil)?.location
     putBack = {
-        if let front = front, NSWorkspace.shared.frontmostApplication?.processIdentifier != front.processIdentifier {
-            front.activate(options: [])
-            usleep(150_000)
+        if let frontPid = frontPid, focusedPid() != frontPid {
+            let person = AXUIElementCreateApplication(frontPid)
+            AXUIElementSetMessagingTimeout(person, 2)
+            // Asked both ways, again every half second, for up to 2 s: a helper that is not itself in front may be
+            // refused one of them.
+            for attempt in 0..<20 {
+                if attempt % 5 == 0 {
+                    NSRunningApplication(processIdentifier: frontPid)?.activate(options: [])
+                    AXUIElementSetAttributeValue(person, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+                }
+                usleep(100_000)
+                if focusedPid() == frontPid { break }
+            }
+            usleep(100_000)
         }
         if let focus = focus { AXUIElementSetAttributeValue(focus, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
         if let at = mouseAt, let now = CGEvent(source: nil)?.location, abs(now.x - at.x) > 0.5 || abs(now.y - at.y) > 0.5 { CGWarpMouseCursorPosition(at) }
