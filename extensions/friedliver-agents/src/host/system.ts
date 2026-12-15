@@ -482,12 +482,28 @@ export function winSendKeys(k: KeyCombo): string | undefined {
   return ['^', '%', '+'].filter((m) => mods.includes(m)).join('') + key;
 }
 
+/**
+ * For a script too long for a command line (Windows stops at 32,767 characters, and -EncodedCommand is base64 of
+ * UTF-16, so 2.7 characters a character): this fixed loader goes in -EncodedCommand instead, and the script follows
+ * on stdin. Two base64 lines: the fixed script, then the data. The script is still FriedLiver's own text and the data
+ * is still only ever `$d`; the loader does what PS_PRELUDE does, then runs the script in its scope.
+ */
+export const PS_LOADER = String.raw`$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+$fl = [Console]::In.ReadToEnd().Split([char]10)
+$d = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($fl[1].Trim())) | ConvertFrom-Json
+. ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($fl[0].Trim()))))
+`;
+/** Past this many characters of -EncodedCommand a script goes on stdin behind PS_LOADER (the whole command line stays far under 32,767). */
+const PS_INLINE_MAX = 24_000;
+
 export function powershell(script: string, data: unknown = {}, env: NodeJS.ProcessEnv = process.env): Exec {
-  return {
-    file: winPowerShell(env),
-    args: ['-NoProfile', '-NonInteractive', '-NoLogo', '-EncodedCommand', Buffer.from(PS_PRELUDE + script, 'utf16le').toString('base64')],
-    input: Buffer.from(JSON.stringify(data), 'utf8').toString('base64'),
-  };
+  const json = Buffer.from(JSON.stringify(data), 'utf8').toString('base64');
+  const inline = Buffer.from(PS_PRELUDE + script, 'utf16le').toString('base64');
+  const args = ['-NoProfile', '-NonInteractive', '-NoLogo', '-EncodedCommand'];
+  if (inline.length <= PS_INLINE_MAX) return { file: winPowerShell(env), args: [...args, inline], input: json };
+  return { file: winPowerShell(env), args: [...args, Buffer.from(PS_LOADER, 'utf16le').toString('base64')], input: `${Buffer.from(script, 'utf8').toString('base64')}\n${json}` };
 }
 
 // ---- Running programs ----

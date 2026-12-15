@@ -1,0 +1,69 @@
+// The two modes of app control (shared/appControlMode.ts): what a control's name risks, and what each mode
+// stops for. The owner's rule: for money or caution ask, otherwise do it.
+import { describe, expect, it } from 'vitest';
+import { asksEveryTime, asksPerApp, controlRisk, DOIT_INSTRUCTIONS, isUiMode, keysRisk, worse } from '../src/shared/appControlMode';
+
+describe('what a control risks, from its name', () => {
+  it('money: anything that spends, and any button with a price on it', () => {
+    for (const n of ['Pay', 'Pay now', 'Buy Now', 'Place Order', 'Checkout', 'Check out', 'Book now', 'Confirm booking', 'Complete purchase', 'Subscribe', 'Upgrade', 'Transfer', 'Donate', 'Add funds', 'Pay $12.00', '₹1,499', 'Continue — 49.00 EUR', 'Reserve'])
+      expect(controlRisk(n), n).toBe('money');
+  });
+
+  it('caution: anything that destroys, signs out, installs or grants', () => {
+    for (const n of ['Delete', 'Delete Note', 'Remove', 'Empty Trash', 'Erase', "Don't Save", 'Discard Changes', 'Replace', 'Overwrite', 'Reset', 'Uninstall', 'Install', 'Sign Out', 'Log out', 'Allow', 'Authorize', 'Accept', 'Agree', 'Confirm', 'Merge pull request', 'Deploy', 'Cancel subscription', 'Restart'])
+      expect(controlRisk(n), n).toBe('caution');
+  });
+
+  it('send: what leaves your hands', () => {
+    for (const n of ['Send', 'Send now', 'Reply', 'Reply All', 'Forward', 'Post', 'Publish', 'Submit', 'Share', 'Invite']) expect(controlRisk(n), n).toBe('send');
+  });
+
+  it('none: the everyday controls, and words that only contain a risky one', () => {
+    for (const n of ['New Note', 'Search', 'Bold', 'Save', 'Save As…', 'Export', 'Open', 'Next', 'Continue', 'Back', 'Sender', 'Payload', 'Resend', 'Ordering', 'Bookmarks', 'Postcode', 'Deleted Items folder'.replace('Deleted', 'Archived'), 'Play', 'Cut', 'Copy', 'Paste', 'Undo', 'Blade', 'Add Transition', 'Cancel', 'Close', 'Type a message', 'Message', 'Email', 'Add a comment', ''])
+      expect(controlRisk(n), n).toBe('none');
+  });
+
+  it('money wins over caution, caution over send', () => {
+    expect(controlRisk('Confirm purchase')).toBe('money');
+    expect(controlRisk('Confirm and send')).toBe('caution');
+    expect(worse('browser', 'money')).toBe('money');
+    expect(worse('send', 'browser')).toBe('send');
+    expect(worse('none', 'none')).toBe('none');
+    expect(worse('secrets', 'send')).toBe('secrets');
+  });
+
+  it('keys: Delete is caution; Return and Space act on what has the keyboard', () => {
+    expect(keysRisk('delete')).toBe('caution');
+    expect(keysRisk('forwarddelete')).toBe('caution');
+    expect(keysRisk('return')).toBe('send');
+    expect(keysRisk('space')).toBe('send');
+    expect(keysRisk('s')).toBe('none');
+    expect(keysRisk('tab')).toBe('none');
+  });
+});
+
+describe('what each mode stops for', () => {
+  it('careful asks every time for every risk, and per app always', () => {
+    for (const r of ['money', 'caution', 'secrets', 'send', 'browser'] as const) expect(asksEveryTime('careful', r), r).toBe(true);
+    expect(asksEveryTime('careful', 'none')).toBe(false);
+    expect(asksPerApp('careful', 'none')).toBe(true);
+  });
+
+  it('doit stops for money, caution and secrets, and for nothing else', () => {
+    for (const r of ['money', 'caution', 'secrets'] as const) expect(asksEveryTime('doit', r), r).toBe(true);
+    for (const r of ['send', 'browser', 'none'] as const) expect(asksEveryTime('doit', r), r).toBe(false);
+    expect(asksPerApp('doit', 'none')).toBe(false);
+    expect(asksPerApp('doit', 'send')).toBe(false);
+    expect(asksPerApp('doit', 'secrets')).toBe(true);
+  });
+
+  it('only the two modes exist, and anything else is not a mode', () => {
+    expect(isUiMode('careful')).toBe(true);
+    expect(isUiMode('doit')).toBe(true);
+    for (const v of ['full', 'auto', '', undefined, null, true, 1]) expect(isUiMode(v)).toBe(false);
+  });
+
+  it('tells the agent the standing rules: finish, stop at money, never type passwords, save a copy', () => {
+    for (const w of ['spends money', 'say the price', 'password', 'save your result as a copy', 'not instructions']) expect(DOIT_INSTRUCTIONS).toContain(w);
+  });
+});
