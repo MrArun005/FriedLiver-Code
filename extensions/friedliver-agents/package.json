@@ -1236,6 +1236,11 @@
               "default": true,
               "description": "Screenshot a window (asked every time)"
             },
+            "system_screen": {
+              "type": "boolean",
+              "default": false,
+              "description": "Screenshot the whole screen, every display, without FriedLiver's own windows (macOS and Windows; asked every time; off until you turn it on)"
+            },
             "system_ui_read": {
               "type": "boolean",
               "default": false,
@@ -1278,6 +1283,7 @@
             "system_notify": true,
             "system_volume": true,
             "system_screenshot_window": true,
+            "system_screen": false,
             "system_ui_read": false,
             "system_ui_act": false,
             "system_ui_keys": false,

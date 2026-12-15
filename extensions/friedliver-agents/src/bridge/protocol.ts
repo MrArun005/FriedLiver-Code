@@ -51,7 +51,7 @@ export type SystemCall =
   | { tool: 'system_open'; app: string }
   | { tool: 'system_open'; path: string }
   | { tool: 'system_open'; url: string }
-  | { tool: 'system_apps' | 'system_clipboard_read' }
+  | { tool: 'system_apps' | 'system_clipboard_read' | 'system_screen' }
   | { tool: 'system_focus'; app: string }
   | { tool: 'system_focus'; window: number }
   | { tool: 'system_shortcut'; name: string }
@@ -61,12 +61,13 @@ export type SystemCall =
   | { tool: 'system_volume'; action: 'set'; level: number }
   | { tool: 'system_screenshot_window'; window: number }
   /** Inside an app (docs/APP-CONTROL-PLAN.md): its front window's controls, one action on one, or a key combination. */
-  | { tool: 'system_ui_read'; app: string; from?: string; menus?: boolean }
+  | { tool: 'system_ui_read'; app: string; from?: string; menus?: boolean; ocr?: boolean }
   | { tool: 'system_ui_act'; app: string; id: string; action: 'press' | 'select' | 'focus' }
   | { tool: 'system_ui_act'; app: string; id: string; action: 'set_value'; value: string }
   | { tool: 'system_ui_keys'; app: string; keys: string }
   | { tool: 'system_ui_plan'; app: string; steps: PlanStep[] }
-  | PointerCall;
+  | PointerCall
+  | ScreenPointerCall;
 
 export type BrowserCall = Extract<BridgeCall, { tool: `browser_${string}` }>;
 
@@ -183,6 +184,7 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       return relPath(a.path) ? { tool, path: a.path } : null;
     case 'system_apps':
     case 'system_clipboard_read':
+    case 'system_screen':
       return { tool };
     case 'system_open': {
       const key = oneOf(a, ['app', 'path', 'url']);
@@ -211,8 +213,10 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     case 'system_screenshot_window':
       return windowId(a.window) ? { tool, window: a.window } : null;
     case 'system_ui_read':
-      if (!name(a.app) || (a.from !== undefined && !uiId(a.from)) || (a.menus !== undefined && typeof a.menus !== 'boolean')) return null;
-      return { tool, app: a.app, ...(a.from !== undefined ? { from: a.from } : {}), ...(a.menus ? { menus: true } : {}) };
+      if (!name(a.app) || (a.from !== undefined && !uiId(a.from)) || (a.menus !== undefined && typeof a.menus !== 'boolean') || (a.ocr !== undefined && typeof a.ocr !== 'boolean')) return null;
+      // OCR reads the whole window's picture: not inside one control, not the menus.
+      if (a.ocr && (a.from !== undefined || a.menus)) return null;
+      return { tool, app: a.app, ...(a.from !== undefined ? { from: a.from } : {}), ...(a.menus ? { menus: true } : {}), ...(a.ocr ? { ocr: true } : {}) };
     case 'system_ui_act':
       if (!name(a.app) || !uiId(a.id)) return null;
       if (a.action === 'set_value') {
@@ -226,6 +230,9 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     case 'system_ui_keys':
       return name(a.app) && typeof a.keys === 'string' && a.keys.length <= 40 && parseKeys(a.keys) ? { tool, app: a.app, keys: a.keys } : null;
     case 'system_ui_point':
+      // The whole screen (`screen: true`): `app` is the app expected under the point; another there is refused.
+      if (a.screen !== undefined) return a.screen === true && name(a.app) ? parseScreenPointer(a.app, a) : null;
+      return name(a.app) ? parsePointer(tool, a.app, a) : null;
     case 'system_ui_type':
       return name(a.app) ? parsePointer(tool, a.app, a) : null;
     case 'system_ui_plan': {
@@ -269,6 +276,35 @@ export type PointerCall =
   | { tool: 'system_ui_point'; app: string; action: 'drag'; x: number; y: number; toX: number; toY: number }
   | { tool: 'system_ui_point'; app: string; action: 'scroll'; x: number; y: number; dx: number; dy: number }
   | { tool: 'system_ui_type'; app: string; text: string };
+
+/**
+ * The pointer anywhere on the desktop (docs/ACTION-COVERAGE.md): a pixel of one display's system_screen PNG. For the
+ * Dock and the taskbar, menu bar extras and the tray, notifications, and a drag from one app into another.
+ */
+export type ScreenPointerCall =
+  | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: Exclude<PointerAction, 'drag' | 'scroll'>; x: number; y: number }
+  | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: 'drag'; x: number; y: number; toDisplay: number; toX: number; toY: number }
+  | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: 'scroll'; x: number; y: number; dx: number; dy: number };
+
+const displayIndex = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 16;
+
+function parseScreenPointer(app: string, a: Obj): ScreenPointerCall | null {
+  const action = a.action;
+  const display = a.display ?? 0;
+  if (!(POINTER_ACTIONS as readonly unknown[]).includes(action) || !coord(a.x) || !coord(a.y) || !displayIndex(display)) return null;
+  const { x, y } = a as { x: number; y: number };
+  const base = { tool: 'system_ui_point' as const, app, screen: true as const, display };
+  if (action === 'drag') {
+    const toDisplay = a.to_display ?? display;
+    return coord(a.to_x) && coord(a.to_y) && displayIndex(toDisplay) && only(a, ['app', 'screen', 'display', 'action', 'x', 'y', 'to_x', 'to_y', 'to_display']) ? { ...base, action, x, y, toDisplay, toX: a.to_x, toY: a.to_y } : null;
+  }
+  if (action === 'scroll') {
+    const dx = a.dx ?? 0;
+    const dy = a.dy ?? 0;
+    return lines(dx) && lines(dy) && (dx !== 0 || dy !== 0) && only(a, ['app', 'screen', 'display', 'action', 'x', 'y', 'dx', 'dy']) ? { ...base, action, x, y, dx, dy } : null;
+  }
+  return only(a, ['app', 'screen', 'display', 'action', 'x', 'y']) ? { ...base, action: action as Exclude<PointerAction, 'drag' | 'scroll'>, x, y } : null;
+}
 
 const coord = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= POINTER_LIMITS.coord;
 const lines = (v: unknown): v is number => Number.isInteger(v) && Math.abs(v as number) <= POINTER_LIMITS.scroll;
