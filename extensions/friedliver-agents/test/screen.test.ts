@@ -263,6 +263,14 @@ describe('OCR (read ocr, and the pointer over what it read)', () => {
   });
 });
 
+describe('OCR inside a named control', () => {
+  it('a canvas in a page the tree names ("FL canvas" document) still takes the risk of its drawn words (CI saw Edge name it)', async () => {
+    const { sys } = control(by({ ocr: { width: 800, height: 600, lines: [{ text: 'Pay £20', x: 100, y: 200, width: 80, height: 24 }] } }), by({ point: { window: 91, width: 800, height: 600, scale: 1, role: 'text area', name: 'FL canvas', area: false, secure: false } }));
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Canvas', ocr: true })).run(signal);
+    expect((await sys.prepare({ tool: 'system_ui_point', app: 'Canvas', action: 'click', x: 140, y: 210 })).risk).toBe('money');
+  });
+});
+
 describe('the Windows side (PowerShell mocked)', () => {
   it('the screen point goes to PowerShell with its data only on stdin', async () => {
     const runs: Exec[] = [];

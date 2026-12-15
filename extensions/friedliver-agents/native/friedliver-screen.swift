@@ -276,7 +276,9 @@ func capture(_ d: Display, without exclude: Set<pid_t>, to file: String) -> (ok:
                   let number = info[kCGWindowNumber as String] as? Int else { return nil }
             return CGWindowID(number)
         }
-        let array = ids.map { NSNumber(value: $0) } as CFArray
+        // A CFArray of the window ids themselves (as pointer-sized values), not of CFNumbers: what the call reads.
+        var values: [UnsafeRawPointer?] = ids.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+        guard let array = CFArrayCreate(nil, &values, values.count, nil) else { return (false, false) }
         // kCGWindowImageBestResolution (8): the display's own pixels.
         if !ids.isEmpty, let image = make(d.frame, array, 8)?.takeRetainedValue(), image.width > 1, writePng(image, file) { return (true, true) }
     }

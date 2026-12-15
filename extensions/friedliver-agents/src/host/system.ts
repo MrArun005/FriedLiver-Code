@@ -1304,7 +1304,8 @@ export class SystemControl {
       run: (e, signal) => this.run(e, signal),
       ps: (script, data, timeoutMs) => ({ ...powershell(script, data, this.env), timeoutMs: timeoutMs ?? 30_000 }),
       jxa,
-      helper: deps.screenHelper ?? (deps.uiHelper ? path.join(path.dirname(deps.uiHelper), 'friedliver-screen') : undefined),
+      // Beside friedliver-ui (a macOS path, whatever system the tests run on).
+      helper: deps.screenHelper ?? (deps.uiHelper ? `${deps.uiHelper.replace(/[^/]*$/, '')}friedliver-screen` : undefined),
       running: (signal) => this.running(signal),
       windowPicture: (app, file, signal) => this.windowPicture(app, file, signal),
       guarded: (signal, run) => this.guarded(signal, run),
@@ -2112,7 +2113,8 @@ export class SystemControl {
     // drag, at either end). In a browser, an unnamed or vaguely named spot is the browser's risk only: the owner's
     // decision of 2026-12-15 (appControlMode.ts), so careful asks and "Do it" goes on.
     // What OCR read there (system_ui_read with ocr), for an app that draws its own buttons: a canvas "Pay" is money.
-    const said = at.area ? this.screen.wordsAt(app.pid, call.x, call.y) : '';
+    // Whatever the tree names there: a page's canvas can sit inside a named document, and its drawn words still count.
+    const said = this.screen.wordsAt(app.pid, call.x, call.y);
     const saidEnd = call.action === 'drag' ? this.screen.wordsAt(app.pid, call.toX, call.toY) : '';
     if (said) text += ` (the screen says ${quote(said, 80)} there)`;
     const risk = worse(appRisk(app.name), call.action === 'move' ? 'none' : worse(worse(controlRisk(label), controlRisk(endName)), worse(ScreenControl.risk(said), ScreenControl.risk(saidEnd))));

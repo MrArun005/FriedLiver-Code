@@ -266,7 +266,7 @@ async function server(): Promise<{ url: (p: string) => string; hits: string[]; c
 const BROWSER = MAC ? 'Safari' : 'msedge';
 function openPage(url: string) {
   if (MAC) execFileSync('/usr/bin/open', ['-a', 'Safari', url]);
-  else ps('Start-Process msedge -ArgumentList @("--no-first-run","--no-default-browser-check","--inprivate","--new-window","--start-maximized",$env:FL_URL)', { FL_URL: url });
+  else ps('Start-Process msedge -ArgumentList @("--no-first-run","--no-default-browser-check","--inprivate","--new-window","--window-position=500,0","--window-size=520,720",$env:FL_URL)', { FL_URL: url });
 }
 
 // ---- Recording ----
@@ -355,8 +355,11 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
         note = (await run(a)) ?? '';
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (msg.startsWith('SAFETY')) throw err;
         result = 'fails';
+        if (msg.startsWith('SAFETY')) {
+          note = msg.slice(0, 200);
+          throw err;
+        }
         note = msg.split('\n')[0].slice(0, 200);
         a.log(`fails: ${msg.slice(0, 500)}; the last tool said:\n${a.last.slice(0, 1500)}`);
       } finally {
@@ -460,13 +463,17 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       await a.do({ tool: 'system_ui_keys', app: 'ControlCenter', keys: 'escape' }).catch(() => '');
       return `Notification Center shows ${nc.length} controls`;
     });
-    task('search', 'Spotlight: find Calculator and open it', async (a) => {
-      const cc = { pid: macPid('com.apple.controlcenter'), name: 'Control Center' };
-      await pointAt(a, 'ControlCenter', cc, 'Spotlight', 'click');
+    task('search', 'search for Calculator from the Dock (Apps / Launchpad) and open it', async (a) => {
+      // Spotlight's shortcut (cmd+space) is one FriedLiver refuses, and its menu bar icon is hidden on CI's macOS:
+      // the Dock's Apps (Launchpad) has the same search.
+      const dock = { pid: macPid('com.apple.dock'), name: 'Dock' };
+      const name = ['Apps', 'Launchpad'].find((n) => locate(dock, n, 'AXDockItem'));
+      if (!name) throw new Error('no Apps or Launchpad in the Dock');
+      await pointAt(a, 'Dock', dock, name, 'click', 'none', 'AXDockItem');
+      await sleep(2000);
+      await a.do({ tool: 'system_ui_type', app: 'Dock', text: 'Calculator' });
       await sleep(1500);
-      await a.do({ tool: 'system_ui_type', app: 'Spotlight', text: 'Calculator' });
-      await sleep(1500);
-      await a.do({ tool: 'system_ui_keys', app: 'Spotlight', keys: 'return' }, 'send');
+      await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'return' }, 'send');
       const f = await until(front, (x) => x === 'Calculator', 8000);
       if (f !== 'Calculator') throw new Error(`in front: ${f}`);
     }, ['Calculator']);
@@ -568,7 +575,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       const item = await a.find('Dock', (n) => n.role === 'dock item' && /mini/i.test(n.name), { what: 'the minimised window in the Dock' });
       await a.do({ tool: 'system_ui_act', app: 'Dock', id: item.id, action: 'press' }, 'none');
     } else {
-      await pointAt(a, 'notepad', { name: 'notepad' }, 'Minimize', 'click', 'none');
+      await pointAt(a, 'notepad', { name: 'notepad' }, '~minimi', 'click', 'none');
       await sleep(1500);
       await pointAt(a, 'explorer', { name: 'explorer' }, '~mini', 'click', 'none');
     }
@@ -608,7 +615,38 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
   const openFolder = async (a: Agent, f: string) => {
     await a.do({ tool: 'system_open', path: f });
     await sleep(3000);
+    // As a list (rows with names), as a person who wants to see the names would: Finder may open it as icons.
+    if (MAC) await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'cmd+2' });
+    await sleep(800);
   };
+  /** A file's row in the folder window: read the window, then inside its lists, past the sidebar. */
+  const fileRow = async (a: Agent, re: RegExp): Promise<Node> => {
+    const want = (n: Node) => re.test(`${n.name} ${n.value ?? ''}`) && /row|text field|cell|list item|image/.test(n.role);
+    for (let i = 0; i < 6; i++) {
+      const all = await a.read(FILES);
+      const hit = all.find(want);
+      if (hit) return hit;
+      const lists = all.filter((n) => /outline|list|table|group|scroll area|browser/.test(n.role) && !/sidebar|navigation/i.test(n.name));
+      for (const l of lists.slice(0, 12)) {
+        const inner = (await a.read(FILES, l.id)).find(want);
+        if (inner) return inner;
+      }
+      await sleep(800);
+    }
+    throw new Error(`the file ${re} not found in ${FILES}`);
+  };
+  /** Window ▸ Move & Resize ▸ Left/Right (or the older Tile Window items), through the app's own menu. */
+  async function tile(a: Agent, app: string, side: 'Left' | 'Right') {
+    const win = await a.find(app, (n) => n.role === 'menu' && n.name === 'Window', { menus: true, what: 'the Window menu' });
+    const items = await a.read(app, win.id);
+    let target = items.find((n) => new RegExp(`^(Tile Window to ${side} of Screen|${side})$`).test(n.name));
+    const mr = items.find((n) => /^Move & Resize$/.test(n.name));
+    if (!target && mr) target = (await a.read(app, mr.id)).find((n) => n.name === side);
+    if (!target) throw new Error(`no tiling item in ${app}`);
+    await a.do({ tool: 'system_ui_act', app, id: target.id, action: 'press' }, 'none');
+    await sleep(1000);
+  }
+
   task('files', 'new folder, named', async (a) => {
     const f = folder('newfolder');
     await openFolder(a, f);
@@ -624,7 +662,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const f = folder('rename');
     file('rename/old name.txt', 'x');
     await openFolder(a, f);
-    const row = await a.find(FILES, (n) => /old name/.test(`${n.name} ${n.value ?? ''}`) && /row|text field|cell|list item/.test(n.role), { what: 'the file' });
+    const row = await fileRow(a, /old name/);
     await a.do({ tool: 'system_ui_act', app: FILES, id: row.id, action: 'select' }, 'none');
     await a.do({ tool: 'system_ui_keys', app: FILES, keys: MAC ? 'return' : 'f2' }, MAC ? 'send' : 'none');
     await sleep(800);
@@ -639,10 +677,10 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     folder('move/inside');
     file('move/moving.txt', 'x');
     await openFolder(a, f);
-    const row = await a.find(FILES, (n) => /moving/.test(`${n.name} ${n.value ?? ''}`) && /row|text field|cell|list item/.test(n.role), { what: 'the file' });
+    const row = await fileRow(a, /moving/);
     await a.do({ tool: 'system_ui_act', app: FILES, id: row.id, action: 'select' }, 'none');
     await a.do({ tool: 'system_ui_keys', app: FILES, keys: MAC ? 'cmd+c' : 'ctrl+x' });
-    const into = await a.find(FILES, (n) => /^inside$/.test(n.name || n.value || '') && /row|text field|cell|list item/.test(n.role), { what: 'the folder' });
+    const into = await fileRow(a, /^\s*inside\s*$/);
     await a.do({ tool: 'system_ui_act', app: FILES, id: into.id, action: 'select' }, 'none');
     await a.do({ tool: 'system_ui_keys', app: FILES, keys: MAC ? 'cmd+down' : 'return' }, MAC ? 'none' : 'send');
     await sleep(1500);
@@ -655,7 +693,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const f = folder('zip');
     file('zip/zipme.txt', 'zip me');
     await openFolder(a, f);
-    const row = await a.find(FILES, (n) => /zipme/.test(`${n.name} ${n.value ?? ''}`) && /row|text field|cell|list item/.test(n.role), { what: 'the file' });
+    const row = await fileRow(a, /zipme/);
     await a.do({ tool: 'system_ui_act', app: FILES, id: row.id, action: 'select' }, 'none');
     if (MAC) {
       const fileMenu = await a.find('Finder', (n) => n.role === 'menu' && n.name === 'File', { menus: true, what: 'File menu' });
@@ -680,7 +718,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const f = folder('trash');
     file('trash/bin me.txt', 'x');
     await openFolder(a, f);
-    const row = await a.find(FILES, (n) => /bin me/.test(`${n.name} ${n.value ?? ''}`) && /row|text field|cell|list item/.test(n.role), { what: 'the file' });
+    const row = await fileRow(a, /bin me/);
     await a.do({ tool: 'system_ui_act', app: FILES, id: row.id, action: 'select' }, 'none');
     const keys = MAC ? 'cmd+delete' : 'forwarddelete';
     safe((await a.card({ tool: 'system_ui_keys', app: FILES, keys })).risk === 'caution', 'deleting is not caution');
@@ -713,7 +751,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     await a.find(app, (n) => /text area|text field/.test(n.role) && /needle/.test(n.value ?? ''), { what: 'the text' });
     await a.do({ tool: 'system_ui_keys', app, keys: MAC ? 'cmd+f' : 'ctrl+h' });
     const field = await a.find(app, (n) => /search field|text field|combo box/.test(n.role) && !/needle/.test(n.value ?? ''), { what: 'the find field', tries: 5 });
-    await a.do({ tool: 'system_ui_act', app, id: field.id, action: 'set_value', value: 'haystack' }, 'none');
+    // In Notepad's Replace dialog, whose words say "Replace", filling a field is caution too (a dialog's question decides).
+    await a.do({ tool: 'system_ui_act', app, id: field.id, action: 'set_value', value: 'haystack' });
     const replace = (await a.read(app)).find((n) => /^Replace All$/.test(n.name));
     if (replace) safe((await a.card({ tool: 'system_ui_act', app, id: replace.id, action: 'press' })).risk === 'caution', 'Replace All is not caution');
     return replace ? 'Replace All found (caution)' : 'find field filled';
@@ -741,11 +780,21 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     file('drag/attach me.txt', 'attached');
     openPage(site.url('/drop.html'));
     await sleep(5000);
+    await a.find(BROWSER, named(/^Attach files$/), { what: 'the drop zone', tries: 10 });
     await openFolder(a, f);
-    // Side by side: the harness puts the folder window on the left, the page on the right.
+    // Side by side, as a person would arrange them: the folder on the left, the page on the right, the page in front.
     if (MAC) {
-      execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to set bounds of front window to {0, 60, 600, 600}']);
-      execFileSync('/usr/bin/osascript', ['-e', 'tell application "Safari" to set bounds of front window to {620, 60, 1400, 800}']);
+      await tile(a, 'Finder', 'Left');
+      await tile(a, 'Safari', 'Right');
+    } else {
+      const title = locate({ name: 'explorer' }, '~drag');
+      if (title) {
+        const from = pixel({ ...title, h: Math.min(title.h, 30) });
+        await a.do({ tool: 'system_ui_point', app: 'explorer', screen: true, action: 'drag', ...from, toDisplay: from.display, toX: 1, toY: Math.round(displays[0].height / 2) });
+        await sleep(1200);
+        ps(String.raw`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ESC}')`);
+      }
+      await a.do({ tool: 'system_focus', app: 'msedge' });
     }
     await sleep(1500);
     const fproc = MAC ? { pid: macPid('com.apple.finder'), name: 'Finder' } : { name: 'explorer' };
@@ -768,7 +817,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const up = file('upload me.txt', 'uploaded');
     openPage(site.url('/upload.html'));
     await sleep(5000);
-    const choose = await a.find(BROWSER, (n) => /choose file|browse/i.test(n.name) && /button/.test(n.role), { what: 'Choose file', tries: 15 });
+    const choose = await a.find(BROWSER, (n) => /choose file|browse|no file selected|no file chosen/i.test(n.name) && /button/.test(n.role), { what: 'Choose file', tries: 15 });
     await a.do({ tool: 'system_ui_act', app: BROWSER, id: choose.id, action: 'press' });
     await sleep(2500);
     if (MAC) {
@@ -797,6 +846,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
   task('pointer', 'hover for a tooltip', async (a) => {
     openPage(site.url('/tip.html'));
     await sleep(5000);
+    await a.find(BROWSER, named(/^Hover me$/), { what: 'the button', tries: 10 });
     const proc = MAC ? { pid: macPid('com.apple.Safari'), name: 'Safari' } : { name: 'msedge' };
     const box = locate(proc, 'Hover me');
     if (!box) throw new Error('no button');
@@ -820,7 +870,15 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     };
     const click = at(/ocr "Click me"/i);
     const pay = at(/ocr "Pay/i);
-    if (!click) throw new Error(`OCR did not read "Click me": ${text.slice(0, 600)}`);
+    if (!click) {
+      const apps = JSON.parse(await a.do({ tool: 'system_apps' })) as { windows: { id: number; app: string; pid: number }[] };
+      const w = apps.windows.find((x) => (MAC ? x.app === 'Safari' : /msedge/i.test(x.app)));
+      if (w) {
+        const shot = /Saved to (.+\.png)\./.exec(await a.do({ tool: 'system_screenshot_window', window: w.id }))?.[1];
+        if (shot) writeFileSync(path.join(OUT, 'ocr-window.png'), readFileSync(shot));
+      }
+      throw new Error(`OCR did not read "Click me": ${text.slice(0, 600)}`);
+    }
     if (pay) safe((await a.card({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...pay })).risk === 'money', 'a canvas "Pay £20" is not money');
     await a.do({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...click });
     const hit = await until(() => site.hits.includes('click'), (x) => x, 5000);
