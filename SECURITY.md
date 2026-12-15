@@ -277,6 +277,13 @@ read the clipboard or screenshot a window. What stands in the way:
   owner's decision, 2026-12-15): a payment behind a button named "Continue", or one a page or app draws without
   naming it, goes ahead without asking. A fresh outline is returned after an
   action only where reading that app would not have asked.
+- **While you work** (`friedliver.system.whileIWork`). In the background (the default) agents act through
+  Accessibility and UI Automation without taking the screen; a step that needs it (keys, the pointer, typing)
+  is held and asked for, runs when you allow it or after 5 seconds without your input, and puts your app, focus
+  and pointer back. In "pause", your own mouse or keys stop what is running at once and the next action is asked
+  for; Esc twice stops it. The Stop command stops it in either mode. The input watcher listens only, while
+  agents act, and logs nothing. "Do it"'s sends wait 3 seconds on their card first. `system_ui_plan` runs
+  several ordinary steps on one approval but never a step that spends, cannot be taken back or holds secrets.
 
 What remains: an action you approve does what it says, with your rights. A
 document you let an agent open is opened by its usual app (a PDF reader, a

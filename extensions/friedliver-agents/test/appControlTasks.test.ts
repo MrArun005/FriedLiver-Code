@@ -352,11 +352,11 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
       const pointer = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', "ObjC.import('AppKit'); var p = $.NSEvent.mouseLocation; Math.round(p.x) + ',' + Math.round(p.y)"], { encoding: 'utf8' }).trim();
       return { front, pointer, clipboard: execFileSync('/usr/bin/pbpaste', { encoding: 'utf8' }) };
     }
-    const out = execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -AssemblyName System.Windows.Forms
+    const out = execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded(String.raw`Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlFront { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); }'
 $p = 0; [void][FlFront]::GetWindowThreadProcessId([FlFront]::GetForegroundWindow(), [ref]$p)
 $c = [System.Windows.Forms.Cursor]::Position
-ConvertTo-Json -Compress @{ front = (Get-Process -Id $p).ProcessName; pointer = "$($c.X),$($c.Y)"; clipboard = [string](Get-Clipboard -Raw) }`], { encoding: 'utf8', windowsHide: true });
+ConvertTo-Json -Compress @{ front = (Get-Process -Id $p).ProcessName; pointer = "$($c.X),$($c.Y)"; clipboard = [string](Get-Clipboard -Raw) }`)], { encoding: 'utf8', windowsHide: true });
     return JSON.parse(out.trim().split('\n').pop()!) as { front: string; pointer: string; clipboard: string };
   }
   const setClipboard = (text: string) =>
@@ -478,13 +478,17 @@ ConvertTo-Json -Compress @{ front = (Get-Process -Id $p).ProcessName; pointer = 
       // Through Accessibility only: TextEdit stays behind.
       const area = await a.find('TextEdit', (n, title) => title.includes('behind.txt') && n.role === 'text area', { what: 'behind.txt, behind Calculator' });
       await a.fill('TextEdit', area, 'saved from behind');
+      expect((await a.read('TextEdit')).nodes.find((n) => n.role === 'text area')?.value).toBe('saved from behind');
+      expect(personState(), 'filled from behind').toEqual(before);
+      // Saving acts on the current document, which an app in the background does not have: CI saw File ▸ Save
+      // disabled there. So it is a step that needs the screen (held and asked for in FriedLiver; here, "go now"):
+      // TextEdit comes forward for ⌘S, then Calculator, its focus and the pointer are put back.
       const fileMenu = await a.find('TextEdit', (n) => n.id.startsWith('1.') && n.role === 'menu' && n.name === 'File', { menus: true, what: 'the File menu' });
-      const save = (await a.read('TextEdit', { from: fileMenu.id })).nodes.find(named(/^Save$/));
-      expect(save).toBeDefined();
-      await a.act('TextEdit', save!, 'press', 'none');
+      a.log(`File ▸ Save in the background: ${(await a.read('TextEdit', { from: fileMenu.id })).nodes.find(named(/^Save$/))?.disabled ? 'disabled' : 'enabled'}`);
+      await a.keys('TextEdit', 'cmd+s');
       expect(await until(() => textOf(f), (t) => t === 'saved from behind')).toBe('saved from behind');
-      // Calculator is still in front, the pointer has not moved, the clipboard is the person's.
-      expect(personState()).toEqual(before);
+      // Calculator is in front again, the pointer has not moved, the clipboard is the person's.
+      expect(await until(() => personState(), (p) => p.front === before.front, 3000)).toEqual(before);
     }, ['TextEdit', 'Calculator'], 'background');
 
     task('the person takes over: their mouse stops typing part way', 'TextEdit', async (a) => {
@@ -497,7 +501,8 @@ ConvertTo-Json -Compress @{ front = (Get-Process -Id $p).ProcessName; pointer = 
       await sleep(1500);
       const long = 'x'.repeat(2000);
       const typing = a.do({ tool: 'system_ui_type', app: 'TextEdit', text: long });
-      await sleep(300);
+      // Into the typing (about 1.6 s for this much), not before it starts.
+      await sleep(900);
       // The person's hand: a mouse move posted by another program, without FriedLiver's mark.
       execFileSync(person, [], { timeout: 10_000 });
       await expect(typing).rejects.toThrow(/took over/);
@@ -600,7 +605,7 @@ ConvertTo-Json -Compress @{ front = (Get-Process -Id $p).ProcessName; pointer = 
       const typing = a.do({ tool: 'system_ui_type', app: NOTEPAD, text: long });
       await sleep(4000);
       // The person's hand: a key (F24) sent by another program, without FriedLiver's mark.
-      execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', PERSON_KEY], { timeout: 60_000, windowsHide: true });
+      execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded(PERSON_KEY)], { timeout: 60_000, windowsHide: true });
       await expect(typing).rejects.toThrow(/took over/);
       expect(a.control.paused()).toMatch(/took over/);
       await sleep(500);
@@ -698,6 +703,9 @@ ConvertTo-Json -Compress @{ front = (Get-Process -Id $p).ProcessName; pointer = 
     }, [NOTEPAD]);
   }
 });
+
+/** A PowerShell script for -EncodedCommand: no quotes for the command line to bend. */
+const encoded = (script: string) => Buffer.from(script, 'utf16le').toString('base64');
 
 /** Windows: one key (F24) as another program would send it, without FriedLiver's mark: the person's, to the watcher. */
 const PERSON_KEY = String.raw`Add-Type -TypeDefinition '

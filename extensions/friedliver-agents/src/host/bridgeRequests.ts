@@ -383,7 +383,7 @@ export class BridgeRequests {
     const halted = isUiTool(call.tool) && call.tool !== 'system_ui_read' ? sys.paused?.() : undefined;
     // In the background, a step that needs the screen (keys, pointer, typing) never takes it unasked: now, when idle, or skip.
     const work = isUiTool(call.tool) ? settings.whileIWork : undefined;
-    const screen = work === 'background' && SCREEN_TOOLS.includes(call.tool);
+    const screen = work === 'background' && (SCREEN_TOOLS.includes(call.tool) || !!prepared.screen);
     const once = !!halted || screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once);
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;

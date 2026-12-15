@@ -450,7 +450,9 @@ AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBoolea
 
 switch command {
 case "read":
-    guard arguments.count == 7, let depthLimit = Int(arguments[5]), let nodeLimit = Int(arguments[6]) else { usage() }
+    // An optional eighth argument: settle for up to that many ms, reading again until two reads agree (after an action).
+    guard arguments.count == 7 || arguments.count == 8, let depthLimit = Int(arguments[5]), let nodeLimit = Int(arguments[6]) else { usage() }
+    let settleMs = arguments.count == 8 ? max(0, min(5000, Int(arguments[7]) ?? 0)) : 0
     let from = arguments[3]
     let menus = arguments[4] == "1"
     var nodes: [[String: Any]] = []
@@ -484,16 +486,36 @@ case "read":
         for (index, kid) in kids.prefix(perParent).enumerated() { walk(kid, "\(id).\(index)", depth + 1) }
     }
 
-    let all = roots(app)
     var title = ""
-    if let window = all[0] { title = text(attribute(window, kAXTitleAttribute as String) as String?, max: 200) ?? "" }
-    if from != "-" {
-        guard let start = resolve(app, from) else { finish(["trusted": true, "error": "gone"]) }
-        if start.secure { finish(["trusted": true, "error": "secure"]) }
-        walk(start.element, from, 0)
-    } else {
-        if let window = all[0] { walk(window, "0", 0) }
-        if menus, let bar = all[1] { walk(bar, "1", 0) }
+    func readOnce() {
+        nodes = []
+        truncated = false
+        let all = roots(app)
+        title = ""
+        if let window = all[0] { title = text(attribute(window, kAXTitleAttribute as String) as String?, max: 200) ?? "" }
+        if from != "-" {
+            guard let start = resolve(app, from) else { finish(["trusted": true, "error": "gone"]) }
+            if start.secure { finish(["trusted": true, "error": "secure"]) }
+            walk(start.element, from, 0)
+        } else {
+            if let window = all[0] { walk(window, "0", 0) }
+            if menus, let bar = all[1] { walk(bar, "1", 0) }
+        }
+    }
+    func fingerprint() -> Data { (try? JSONSerialization.data(withJSONObject: ["t": title, "n": nodes], options: [.sortedKeys])) ?? Data() }
+    readOnce()
+    // Settling: the window is read again every 120 ms until it reads the same twice (or the time is up), instead
+    // of a fixed wait after every action.
+    let settleUntil = Date().addingTimeInterval(Double(settleMs) / 1000)
+    if settleMs > 0 {
+        var last = fingerprint()
+        while Date() < settleUntil && Date() < deadline {
+            usleep(120_000)
+            readOnce()
+            let now = fingerprint()
+            if now == last { break }
+            last = now
+        }
     }
     finish(["trusted": true, "title": title, "nodes": nodes, "truncated": truncated])
 

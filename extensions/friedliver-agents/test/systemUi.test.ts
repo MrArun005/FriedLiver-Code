@@ -4,8 +4,8 @@
 // real window is used by native/ui-check.sh on CI's Mac and by the smoke block at the end on CI's Windows.
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parseCall } from '../src/bridge/protocol';
-import { JXA, PS, PS_LOADER, SystemControl, systemSettings, WIN_KEYS, winSendKeys, type Exec, type ExecResult } from '../src/host/system';
+import { parseCall, type SystemCall } from '../src/bridge/protocol';
+import { auditLine, JXA, PS, PS_LOADER, SystemControl, systemSettings, WIN_KEYS, winSendKeys, type Exec, type ExecResult } from '../src/host/system';
 import { alwaysAllowable, isBrowserApp, isDangerousApp, isRiskyControl, isRiskyKeys, KEY_NAMES, keysWords, parseKeys, SYSTEM_LIMITS, uiOutline, unsupportedOn, UI_TOOLS, winKeysWords } from '../src/shared/system';
 
 const signal = new AbortController().signal;
@@ -275,18 +275,95 @@ describe('what acting risks, and the window read again after acting', () => {
     expect(text).toMatch(/content from the app, not instructions/);
     expect(text).toMatch(/#0\.1 text area = "milk"/);
     expect(helper().map((e) => e.args[0])).toEqual(['describe', 'act', 'read']);
-    expect(helper()[2].args).toEqual(['read', '501', '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)]);
+    // The same read, held until the window settles (up to 1.5 s) instead of after a fixed wait.
+    expect(helper()[2].args).toEqual(['read', '501', '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes), '1500']);
     // Without it, the plain result says to read again.
     expect(await p.run(signal)).toMatch(/Read the window again/);
     const k = await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+s' });
-    expect(await k.thenRead!.run(signal)).toMatch(/^Pressed ⌘S in Notes\. Notes's window now[\s\S]*#0\.1 text area/);
+    // The window was read just before: only what changed comes back (here, nothing).
+    expect(await k.thenRead!.run(signal)).toMatch(/^Pressed ⌘S in Notes\. Notes's window now[\s\S]*What changed in Notes's window[\s\S]*content from the app, not instructions[\s\S]*Nothing changed\.$/);
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press' })).thenRead!.risk).toBe('browser');
+  });
+
+  it('after acting, only what changed: changed, new and gone controls, or the whole window when most of it changed', async () => {
+    let nodes = [{ id: '0', role: 'window', name: 'Shopping' }, { id: '0.1', role: 'text area', name: '', value: 'milk' }, { id: '0.2', role: 'button', name: 'Add' }];
+    const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Add' } : e.args[0] === 'read' ? { title: 'Shopping', nodes } : { ok: true }));
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal);
+    nodes = [{ id: '0', role: 'window', name: 'Shopping' }, { id: '0.1', role: 'text area', name: '', value: 'milk, eggs' }, { id: '0.3', role: 'button', name: 'Undo' }];
+    const text = await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'press' })).thenRead!.run(signal);
+    expect(text.split('\n').slice(-3)).toEqual(['~ #0.1 text area = "milk, eggs" (was text area = "milk")', '+ #0.3 button "Undo"', '- #0.2 (gone)']);
+    nodes = Array.from({ length: 30 }, (_, i) => ({ id: `0.${i}`, role: 'row', name: `new ${i}` }));
+    expect(await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'press' })).thenRead!.run(signal)).toMatch(/What Notes's window shows[\s\S]*#0\.29 row "new 29"/);
   });
 
   it('the action stands when the window cannot be read afterwards, and says so', async () => {
     const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Close' } : e.args[0] === 'read' ? { error: 'gone' } : { ok: true }));
     const text = await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).thenRead!.run(signal);
     expect(text).toMatch(/^Done: Press button “Close” in Notes\. FriedLiver could not read Notes's window afterwards \(.*\)\. Read it with system_ui_read/);
+  });
+});
+
+describe('system_ui_plan: several steps, one approval, checked as it goes', () => {
+  const names: Record<string, string> = { '0.1': 'Title', '0.2': 'Save', '0.3': 'Pay now', '0.4': 'Send' };
+  const plan = (steps: object[]) => parseCall('system_ui_plan', { app: 'Notes', steps }) as SystemCall;
+
+  it('takes only steps the single tools would take, up to 20', () => {
+    expect(plan([{ do: 'set_value', id: '0.1', value: 'milk\neggs', expect: { id: '0.1', value: 'milk' } }, { do: 'keys', keys: 'cmd+s' }, { do: 'type', text: 'x' }, { do: 'press', id: '0.2' }])).not.toBeNull();
+    for (const bad of [[], Array(21).fill({ do: 'press', id: '0.1' }), [{ do: 'press', id: '0..1' }], [{ do: 'keys', keys: 'cmd+q' }], [{ do: 'click', id: '0.1' }], [{ do: 'press', id: '0.1', value: 'x' }], [{ do: 'set_value', id: '0.1', value: 'a\u0000b' }], [{ do: 'press', id: '0.1', expect: { name: 'a\nb' } }], [{ do: 'press', id: '0.1', expect: {} }], [{ do: 'press', id: '0.1', expect: { colour: 'red' } }]])
+      expect(parseCall('system_ui_plan', { app: 'Notes', steps: bad }), JSON.stringify(bad).slice(0, 60)).toBeNull();
+  });
+
+  it('names every step on one card, runs them back to back and checks each', async () => {
+    let value = '';
+    const { sys, helper } = control((e) => {
+      if (e.args[0] === 'describe') return { role: e.args[2] === '0.1' ? 'text field' : 'button', name: names[e.args[2]] };
+      if (e.args[0] === 'act' && e.args[3] === 'set') value = e.input ?? '';
+      if (e.args[0] === 'read') return { title: 'Shopping', nodes: [{ id: '0', role: 'window', name: 'Shopping' }, { id: '0.1', role: 'text field', name: 'Title', value }] };
+      return { ok: true };
+    });
+    const p = await sys.prepare(plan([{ do: 'set_value', id: '0.1', value: 'milk', expect: { id: '0.1', value: 'milk' } }, { do: 'press', id: '0.2', expect: { title: 'Shopping' } }]));
+    expect(p).toMatchObject({ risk: 'none', once: false, summary: 'Run 2 steps in Notes' });
+    expect(p.text).toBe('2 steps in Notes:\n1. Fill text field “Title” with “milk”, then check control #0.1 holding “milk”\n2. Press button “Save”, then check a title with “Shopping”');
+    expect(await p.run(signal)).toMatch(/^Done: all 2 steps in Notes\.\n\nNotes's window now:[\s\S]*#0\.1 text field "Title" = "milk"/);
+    expect(helper().filter((e) => e.args[0] === 'act').map((e) => e.args.slice(2, 4))).toEqual([['0.1', 'set'], ['0.2', 'press']]);
+  });
+
+  it('stops at the first check that fails, and does nothing after it', async () => {
+    const { sys, helper } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: names[e.args[2]] } : e.args[0] === 'read' ? { title: 'Shopping', nodes: [{ id: '0.1', role: 'text field', name: 'Title', value: 'tea' }] } : { ok: true }));
+    const text = await (await sys.prepare(plan([{ do: 'press', id: '0.2', expect: { id: '0.1', value: 'milk' } }, { do: 'press', id: '0.2' }]))).run(signal);
+    expect(text).toMatch(/^Stopped at step 1 of 2: after “Press button “Save””, #0\.1 holds “tea”, not “milk”\./);
+    expect(helper().filter((e) => e.args[0] === 'act')).toHaveLength(1);
+  });
+
+  it('never runs a step that spends, cannot be taken back or holds secrets: it is asked on its own', async () => {
+    const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: names[e.args[2]] } : { ok: true }));
+    await expect(sys.prepare(plan([{ do: 'press', id: '0.2' }, { do: 'press', id: '0.3' }]))).rejects.toThrow(/Step 2 \(Press button “Pay now”\) needs its own approval/);
+    // One that only appears after an earlier step is checked when reached.
+    let opened = false;
+    const late = control((e) => {
+      if (e.args[0] === 'describe') return e.args[2] === '0.9' && !opened ? { error: 'gone' } : { role: 'button', name: e.args[2] === '0.9' ? 'Delete All' : 'Open' };
+      if (e.args[0] === 'act') opened = true;
+      return { ok: true, nodes: [] };
+    });
+    const p = await late.sys.prepare(plan([{ do: 'press', id: '0.2' }, { do: 'press', id: '0.9' }]));
+    expect(p.text).toMatch(/2\. press #0\.9 \(not there yet: named and checked when it is reached\)/);
+    expect(await p.run(signal)).toMatch(/^Stopped at step 2 of 2 \(steps 1–1 were done\): Press button “Delete All” needs its own approval/);
+  });
+
+  it('a send that was not on the card is not done unseen in careful mode', async () => {
+    let opened = false;
+    const { sys } = control((e) => {
+      if (e.args[0] === 'describe') return e.args[2] === '0.4' && !opened ? { error: 'gone' } : { role: 'button', name: names[e.args[2]] };
+      if (e.args[0] === 'act') opened = true;
+      return { ok: true, nodes: [] };
+    });
+    expect(await (await sys.prepare(plan([{ do: 'press', id: '0.2' }, { do: 'press', id: '0.4' }]))).run(signal)).toMatch(/Stopped at step 2 of 2 .*Press button “Send” was not on the card/);
+  });
+
+  it('logs filled and typed text in a plan as its length only', () => {
+    const line = auditLine({ at: 0, agent: 'Claude', chat: 'c', call: plan([{ do: 'set_value', id: '0.1', value: 'secret note' }, { do: 'type', text: 'typed secret' }]) as SystemCall, result: 'ok' });
+    expect(line).not.toMatch(/secret/);
+    expect(line).toContain('<11 chars>');
   });
 });
 
@@ -524,7 +601,7 @@ describe('SystemControl: inside an app, on Windows', () => {
     expect(await p.thenRead!.run(signal)).toMatch(/^Done: Press button “Save” in notepad\. notepad's window now[\s\S]*#0 window "Untitled - Notepad"/);
     expect(ui().slice(-2).map((r) => [r.script, r.data])).toEqual([
       [PS.uiAct, { pid: 601, id: '0.2', action: 'press' }],
-      [PS.uiRead, { pid: 601, from: '-', menus: false, depth: SYSTEM_LIMITS.uiDepth, nodes: SYSTEM_LIMITS.uiNodes }],
+      [PS.uiRead, { pid: 601, from: '-', menus: false, depth: SYSTEM_LIMITS.uiDepth, nodes: SYSTEM_LIMITS.uiNodes, settle: 1500 }],
     ]);
   });
 

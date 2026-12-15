@@ -6,7 +6,7 @@
 // With the MCP SDK, zod and ajv in it, each one held about 10 MB more than the
 // runtime itself; written out here, it holds next to nothing.
 import { AGENT_KEYS } from '../shared/model';
-import { SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID } from '../shared/system';
+import { PLAN_MAX, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID } from '../shared/system';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
@@ -525,6 +525,42 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
         `Prefer system_ui_act set_value for a text field. Up to ${POINTER_LIMITS.text.toLocaleString('en-US')} characters; a newline presses Return and is asked for every time. Password fields are refused. Take a new screenshot afterwards. macOS and Windows.` +
         ASKS,
       inputSchema: schema({ app: NAME, text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text } }, ['app', 'text']),
+    },
+    {
+      name: 'system_ui_plan',
+      title: 'Run several steps in an app',
+      description:
+        `Runs up to ${PLAN_MAX} steps in one app back to back, approved once: each \`press\`, \`select\`, \`focus\` or \`set_value\` on a control id from system_ui_read, \`keys\` (as system_ui_keys) or \`type\` (as system_ui_type), each with an optional \`expect\` checked in the window afterwards (a control by id, role or name, its value, or words in the title). ` +
+        'It stops at the first check that fails, and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that step on its own. Ids for controls that appear only after an earlier step (a dialog) are named and checked when reached. Returns what was done and the window as it is now. macOS and Windows.' +
+        ASKS,
+      inputSchema: schema(
+        {
+          app: NAME,
+          steps: {
+            type: 'array',
+            minItems: 1,
+            maxItems: PLAN_MAX,
+            items: {
+              type: 'object',
+              properties: {
+                do: { type: 'string', enum: ['press', 'select', 'focus', 'set_value', 'keys', 'type'] },
+                id: { type: 'string', pattern: UI_ID.source },
+                value: { type: 'string', maxLength: SYSTEM_LIMITS.uiValue },
+                keys: { type: 'string', maxLength: 40 },
+                text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text },
+                expect: {
+                  type: 'object',
+                  properties: { id: { type: 'string', pattern: UI_ID.source }, role: { type: 'string' }, name: { type: 'string' }, value: { type: 'string' }, title: { type: 'string' } },
+                  additionalProperties: false,
+                },
+              },
+              required: ['do'],
+              additionalProperties: false,
+            },
+          },
+        },
+        ['app', 'steps'],
+      ),
     },
   ];
 }

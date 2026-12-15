@@ -1246,6 +1246,11 @@
               "type": "boolean",
               "default": false,
               "description": "Type text as keys into what has the focus in an app (macOS and Windows; asked per app, and every time for text with a newline)"
+            },
+            "system_ui_plan": {
+              "type": "boolean",
+              "default": false,
+              "description": "Run several steps in an app with one approval, checking the window after each (macOS and Windows; stops before anything that spends, cannot be taken back, or holds secrets)"
             }
           },
           "additionalProperties": false,
@@ -1263,7 +1268,8 @@
             "system_ui_act": false,
             "system_ui_keys": false,
             "system_ui_point": false,
-            "system_ui_type": false
+            "system_ui_type": false,
+            "system_ui_plan": false
           }
         },
         "friedliver.inlineEdit.agent": {

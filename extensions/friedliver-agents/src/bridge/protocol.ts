@@ -6,7 +6,7 @@ import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
 import type { IndexCall } from '../host/projectIndex';
 import { isAgentKey, type AgentKey } from '../shared/model';
-import { SYSTEM_LIMITS, parseKeys, UI_ID } from '../shared/system';
+import { SYSTEM_LIMITS, parseKeys, PLAN_MAX, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
 import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction } from '../shared/system';
 
 /** Where the host listens: a Unix socket path or a Windows pipe name. */
@@ -65,6 +65,7 @@ export type SystemCall =
   | { tool: 'system_ui_act'; app: string; id: string; action: 'press' | 'select' | 'focus' }
   | { tool: 'system_ui_act'; app: string; id: string; action: 'set_value'; value: string }
   | { tool: 'system_ui_keys'; app: string; keys: string }
+  | { tool: 'system_ui_plan'; app: string; steps: PlanStep[] }
   | PointerCall;
 
 export type BrowserCall = Extract<BridgeCall, { tool: `browser_${string}` }>;
@@ -227,6 +228,11 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     case 'system_ui_point':
     case 'system_ui_type':
       return name(a.app) ? parsePointer(tool, a.app, a) : null;
+    case 'system_ui_plan': {
+      if (!name(a.app) || !only(a, ['app', 'steps']) || !Array.isArray(a.steps) || a.steps.length < 1 || a.steps.length > PLAN_MAX) return null;
+      const steps = a.steps.map(planStep);
+      return steps.every((s): s is PlanStep => s !== null) ? { tool, app: a.app, steps } : null;
+    }
     case 'index_changes':
       if (a.since === undefined) return { tool };
       return typeof a.since === 'string' && /^([0-9a-fA-F]{8,64}|last_turn)$/.test(a.since) ? { tool, since: a.since } : null;
@@ -266,6 +272,32 @@ export type PointerCall =
 
 const coord = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= POINTER_LIMITS.coord;
 const lines = (v: unknown): v is number => Number.isInteger(v) && Math.abs(v as number) <= POINTER_LIMITS.scroll;
+// Text for a field or typed: newlines and tabs are text; other control characters and direction overrides are not.
+// eslint-disable-next-line no-control-regex
+const fieldText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(v);
+const plainText = (v: unknown, max = 200): v is string => fieldText(v, max) && !/[\n\r\t]/.test(v);
+
+/** One step of system_ui_plan, checked as the single tools check theirs; null for anything else. */
+function planStep(raw: unknown): PlanStep | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const s = raw as Obj;
+  let check: PlanCheck | undefined;
+  if (s.expect !== undefined) {
+    const e = s.expect;
+    if (typeof e !== 'object' || e === null || Array.isArray(e)) return null;
+    const x = e as Obj;
+    if (!only(x, ['id', 'role', 'name', 'value', 'title']) || (x.id !== undefined && !uiId(x.id)) || !['role', 'name', 'value', 'title'].every((k) => x[k] === undefined || plainText(x[k], k === 'value' ? SYSTEM_LIMITS.uiValue : 200))) return null;
+    check = Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined)) as PlanCheck;
+    if (!Object.keys(check).length) return null;
+  }
+  const withCheck = <T extends object>(step: T) => ({ ...step, ...(check ? { expect: check } : {}) });
+  if (s.do === 'press' || s.do === 'select' || s.do === 'focus') return only(s, ['do', 'id', 'expect']) && uiId(s.id) ? withCheck({ do: s.do as 'press' | 'select' | 'focus', id: s.id }) : null;
+  if (s.do === 'set_value') return only(s, ['do', 'id', 'value', 'expect']) && uiId(s.id) && fieldText(s.value, SYSTEM_LIMITS.uiValue) ? withCheck({ do: 'set_value' as const, id: s.id, value: s.value }) : null;
+  if (s.do === 'keys') return only(s, ['do', 'keys', 'expect']) && typeof s.keys === 'string' && s.keys.length <= 40 && parseKeys(s.keys) ? withCheck({ do: 'keys' as const, keys: s.keys }) : null;
+  if (s.do === 'type') return only(s, ['do', 'text', 'expect']) && typeof s.text === 'string' && s.text.length >= 1 && fieldText(s.text, POINTER_LIMITS.text) ? withCheck({ do: 'type' as const, text: s.text }) : null;
+  return null;
+}
+
 /** Only these arguments, and nothing else, are given. */
 const only = (a: Obj, keys: string[]): boolean => Object.keys(a).every((k) => a[k] === undefined || keys.includes(k));
 

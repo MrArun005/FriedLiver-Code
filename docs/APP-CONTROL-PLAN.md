@@ -301,3 +301,30 @@ into the text box then typed text read back, a double click, a drag the form mea
 list both ways, a right click, typing refused once the password box has the focus, and points outside refused.
 **Not checked**: a monitor scaled above 100% (CI's is not), more than one monitor, apps that draw their own
 interface, elevated apps (Windows keeps a lesser program from sending them input), and any of it by a person.
+
+## Skydive parity (2026-12-15)
+
+The owner wants every Skydive feature. Where each stands; "checked" means on CI's real Mac or Windows desktop
+(`test/appControlTasks.test.ts`, recorded), never by a person.
+
+| Feature | Skydive | FriedLiver | Status |
+|---|---|---|---|
+| Any app | Any app, by watching the screen | Any app with an Accessibility / UI Automation tree (outline, ids); the pointer and typing for the rest | Built; checked in TextEdit, Calculator, Notepad, Character Map |
+| Mac | Yes (only) | Yes | Built, checked |
+| Windows | No | Yes (UI Automation from PowerShell) | Built, checked |
+| Speed | Live video, 17–26× its earlier computer use | Actions by name, no screenshot round trip; a window that settles is read at once (not after a fixed wait); only what changed comes back; `system_ui_plan` runs many steps on one approval | Built; benchmark in the CI artifacts |
+| Voice | Spoken to | Another engineer is building it | Not here |
+| Start while speaking | Yes | Waits for voice | Not here |
+| Overlay pointer | Shows where it acts | Another engineer's overlay (feat/app-control-overlay) | Not here |
+| Annotations | Marks what it looks at | Not yet | Not here |
+| Cursor speed, colours | Settings for its pointer | Not yet (the overlay's) | Not here |
+| Working while you work | No: it uses the screen, your mouse takes over | **Yes, by default**: acts in the background without the screen; steps that need the screen wait for you to be idle and put your app, focus and pointer back | Built; checked: Calculator in the background behind Notepad, TextEdit saved behind Calculator, front app, pointer and clipboard unchanged |
+| Take over by mouse | Your mouse takes over | In "pause when I use it": your mouse or keys pause the run at once | Built; checked: a key or mouse move from another program stops typing part way on both runners |
+| Esc-Esc / stop button / shortcut | Yes | Esc twice (pause mode), the Stop command and shortcut, the overlay's Stop pill (`SystemControl.stop`) | Built; the Stop pill is the overlay's to wire |
+| Review pause before send / delete | Pauses before sending or deleting | Careful asks before both; Do it asks before deleting, and counts down 3 s on the card before a send (Cancel refuses) | Built (mocked tests) |
+| Safety checks | Pauses at risky steps | Money, caution (deletes, overwrites, closes, replace questions in dialogs), secrets, password fields: asked every time in every mode; per-app approval in careful | Built, checked |
+| Privacy | Screen video to OpenAI | No screen video; window screenshots only when the agent asks, deleted after 10 minutes; typed and filled text logged as its length | Built |
+
+Speed, before and after (wall clock per task on CI, from the benchmark artifact): see the table in this
+section's commit and the report of the run that added it; the fixed 400 ms wait after each action is gone, and
+`system_ui_plan` is new (the tasks still take one step a call, so the comparison is like for like).
