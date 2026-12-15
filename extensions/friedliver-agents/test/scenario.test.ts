@@ -590,9 +590,17 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   async function split() {
     if (!editor) throw new Error('No editor window to split with');
-    await tool('system_window', { app: editor, action: 'tile_left' });
+    // The tool says where the window is now: an app that puts its window back (Chrome, just brought forward) is placed again.
+    const place = async (app: string, action: 'tile_left' | 'tile_right', want: RegExp) => {
+      for (let i = 0; i < 3; i++) {
+        if (want.test(await tool('system_window', { app, action }))) return;
+        await sleep(1500);
+      }
+    };
+    await place(editor, 'tile_left', /the left half/);
     await openChrome();
-    await tool('system_window', { app: chrome, action: 'tile_right' });
+    await sleep(1500);
+    await place(chrome, 'tile_right', /the right half/);
     const [l, r] = [await sys.windowState(editor), await sys.windowState(chrome)];
     mark('tiled', { editor: l, chrome: r, places: [windowPlace(l), windowPlace(r)] });
     expect(windowPlace(l), JSON.stringify(l)).toBe('the left half');
@@ -677,13 +685,19 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         mark('flights-typed-failed', { error: String(err).slice(0, 300) });
       }
     }
+    // Searched, but not for Delhi (the page kept its own form): the destination in the address instead.
+    if (typed && !/delhi/i.test(await title(chrome))) {
+      mark('flights-typed', { title: await title(chrome), then: 'the address' });
+      typed = false;
+    }
     if (!typed) {
       via = 'Google Flights, the destination in its address';
       await go('https://www.google.com/travel/flights?q=Flights%20to%20Delhi');
     }
     await sleep(6000);
     const price = /(\$|₹|US\$|USD|rupees|dollars)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees)/i;
-    const shown = await find(chrome, (n) => price.test(`${n.name} ${n.value ?? ''}`), { reads: 20, what: 'a flight with a price' });
+    // Results come in over several seconds: looked for again, as a person waits for them.
+    const shown = await find(chrome, (n) => price.test(`${n.name} ${n.value ?? ''}`), { reads: 30, tries: 4, wait: 5000, what: 'a flight with a price' });
     const t = await title(chrome);
     mark('flights', { title: t, via, result: shown?.name.slice(0, 200) ?? '' });
     if (!shown) {

@@ -369,3 +369,30 @@ stopped as caution; the password box was not in the outline; the page's server s
 What is left: on Windows each step still starts PowerShell and compiles FlUi (about 1.5 s of every press), so a
 plan saves approvals and agent turns, not much wall clock; a PowerShell kept running between steps is the next
 win. The tasks time tool calls only: a real agent's own thinking between calls, which a plan removes, is not in it.
+
+## The owner's scenario (2026-12-15)
+
+Spoken, with a wake word: "Hey Thunder, can you please open Antigravity and create a tic-tac-toe game", then, while
+that runs, "split the window and open Chrome to find GitHub repos with the best interview questions", "open both in
+full window", "go ahead and search a flight to Delhi", "open a whiteboard and do a nature drawing".
+`extensions/friedliver-agents/test/scenario.test.ts`, its own CI step on the Mac and Windows runners, recorded as
+`scenario-macos` / `scenario-windows` (`desktop.mp4`; `desktop-with-voice.mp4` with the spoken sentences mixed in at the
+moment the recognizer got them and "You: … / Heard: …" subtitles; stills; `scenario-*.json`, the timeline).
+
+- **Real**: each sentence is synthesized (`say`, System.Speech) and heard by the Companion's own on-device recognizer,
+  wake word included (Mac: `Companion --wake-check --send`; Windows: the helper's wake grammar, then dictation on the
+  audio after it). The wake word is the chosen character's name ("thunder" → "Hey Thunder"), as the Companion does by
+  default. The words go over the Companion's voice link to `VoiceLink` → `VoiceRun` → `AgentCore`: one chat, one turn;
+  the later sentences wait in the queue and reach the running work as app control's redirect at its next step, which
+  extends the plan. Every step is a real tool call through `BridgeRequests` (cards, Do it, the second check, the money
+  stop) and `SystemControl`, with the FriedLiver pointer on screen.
+- **Scripted**: the agent's thinking (no model key on CI): a planner behind a real ACP agent
+  (`test/fixtures/scenarioAgent.mjs`) turns each request into the calls a model would make, seeing only the tools' text.
+- **Scaled**: 20 s and 10 s between sentences instead of about 2 minutes and 1 minute.
+- **Stand-ins**: Antigravity installs on both runners (Homebrew cask, winget) and is tried first; its first run wants a
+  Google sign-in, which a runner has no one to do, so VS Code types the game when Antigravity gives no editor. The
+  whiteboard is excalidraw.com in Chrome (no account), else a local canvas page when the site's pen cannot be reached.
+- **Checked**: tictactoe.html saved, and a headless Chrome clicks the cells until "X wins!"; the windows tiled left and
+  right, then both maximized; Chrome on a github.com page about interview questions; Google Flights results for Delhi
+  with a price, and pressing one stops at the money card (denied: nothing pressed); ink on the canvas (changed pixels
+  in Chrome's window screenshots); one turn, no restart, each later sentence a redirect.
