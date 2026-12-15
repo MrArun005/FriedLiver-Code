@@ -612,12 +612,10 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     newFiles++;
     mark('editor', { app: editor, used: editorUsed });
     await sleep(1000);
-    // The whole game at once, as a person pastes code they have: the clipboard, then Paste. Typing it key by key took
-    // 10–15 s; where the clipboard is not to be had, it is typed in pieces (system_ui_type takes 2,000 a call).
-    const pasted = await tool('system_clipboard_write', { text: TICTACTOE })
-      .then(() => keys(editor, 'cmd+v'))
-      .then(() => true, (err) => (mark('paste-failed', { error: String(err).slice(0, 200) }), false));
-    if (!pasted) {
+    // Typed in large pieces (system_ui_type takes 2,000 characters a call). Never through the clipboard: app control
+    // does not touch the person's clipboard (SECURITY.md). With Return in an editor no longer a send, no piece waits
+    // for a review.
+    {
       const lines = TICTACTOE.split('\n');
       let chunk = '';
       for (const line of lines) {

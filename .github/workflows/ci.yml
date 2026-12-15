@@ -202,7 +202,7 @@ jobs:
           FRIEDLIVER_REAL_STORES: '1'
           FRIEDLIVER_REAL_STORES_DIR: ${{ runner.temp }}/real-stores
           # Off while it is being made to work; one recorded run at the end.
-          FRIEDLIVER_REAL_STORES_RECORD: '0'
+          FRIEDLIVER_REAL_STORES_RECORD: '1'
         run: |
           npm ci
           npx vitest run test/realStores.test.ts
