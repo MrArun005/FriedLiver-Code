@@ -436,6 +436,20 @@ checks (`parseCall`, `src/host/bridgeRequests.ts`).
   else: not the agent-to-agent tools, not the index, not `system_*`. Every
   action asks (docs/CONNECTIONS.md).
 
+### Voice from the Companion
+
+- **Words only.** Each editor window listens on a local socket (a named pipe with a random name on Windows)
+  that `~/.friedliver/companion/voice-<pid>.json` (0600, in a 0700 folder) names, with a 48-hex token. A
+  connection whose first line is not `hello` with that token is closed. After it, the only messages are
+  spoken or typed words and "cancel": they start or add to a chat as your own messages would. There is no
+  message that approves, answers a question or changes a chat's approval level; a voice chat starts at your
+  usual level for that agent. `friedliver.voice.companion: false` turns the socket off.
+- **What it does not protect against.** A program running as you can read the token, as it could read any
+  of your files, and start a request this way, as it could by running an agent's CLI itself.
+- **Audio.** Recognition runs on the computer only (macOS: `requiresOnDeviceRecognition`; Windows: the desktop
+  System.Speech recognizer, not the online Windows.Media dictation). The audio is never written to disk or
+  sent anywhere (docs/VOICE.md).
+
 ### FriedLiver Remote
 
 FriedLiver Remote (docs/REMOTE.md, `src/remote/`) lets a paired phone control
