@@ -168,6 +168,9 @@ jobs:
         run: |
           # The server, started in each step that needs it (Windows ends a step's processes with the step).
           curl -sf http://127.0.0.1:11434/api/version || { (ollama serve >> "$OUT/ollama-serve.log" 2>&1 &); for i in $(seq 1 60); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done; }
+          # The model below the person's apps: on a 4-CPU runner it would otherwise starve the speech recognizer, which
+          # then hears nothing (seen with qwen2.5:14b). Its runner process inherits this when the model loads.
+          if [ "$RUNNER_OS" = Windows ]; then powershell -NoProfile -Command "Get-Process ollama* | ForEach-Object { \$_.PriorityClass = 'BelowNormal' }"; else renice -n 10 -p $(pgrep ollama) || true; fi
           npm ci
           node esbuild.mjs
           npx vitest run test/scenario.test.ts
