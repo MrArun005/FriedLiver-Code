@@ -18,6 +18,9 @@ const RUNNING = JSON.stringify({
     { name: 'Safari', pid: 602 },
     { name: 'Terminal', pid: 603 },
     { name: 'FriedLiver', pid: 604 },
+    { name: 'Code', pid: 605 },
+    { name: 'Microsoft Teams', pid: 606 },
+    { name: 'Slack', pid: 607 },
   ],
   windows: [],
 });
@@ -214,6 +217,16 @@ describe('SystemControl: the pointer', () => {
     expect(await sys.prepare({ tool: 'system_ui_type', app: 'Safari', text: 'hello' })).toMatchObject({ risk: 'browser', once: true });
     // No outline after typing or pointing: a canvas has none worth reading; the result says to take a screenshot.
     expect((await sys.prepare({ tool: 'system_ui_type', app: 'Final Cut Pro', text: 'x' })).thenRead).toBeUndefined();
+  });
+
+  it('typing code into an editor is no send, even with "send(" and newlines in it; Return in a Teams composer is', async () => {
+    const code = 'function go() {\n  socket.send("post");\n}\n';
+    const vs = control(by({ focused: { role: 'text area', name: 'Untitled-1' } }));
+    expect(await vs.sys.prepare({ tool: 'system_ui_type', app: 'Code', text: code })).toMatchObject({ risk: 'none', once: false });
+    const teams = control(by({ focused: { role: 'text area', name: 'Type a message' } }));
+    expect(await teams.sys.prepare({ tool: 'system_ui_type', app: 'Microsoft Teams', text: 'see you\n' })).toMatchObject({ risk: 'send' });
+    const slack = control(by({ focused: { role: 'text area', name: 'Message #general' } }));
+    expect(await slack.sys.prepare({ tool: 'system_ui_type', app: 'Slack', text: 'hi\n' })).toMatchObject({ risk: 'send' });
   });
 
   it('what the user approved is what runs: a control that changed under the point is a different request', async () => {

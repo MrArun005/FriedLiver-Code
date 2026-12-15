@@ -79,6 +79,31 @@ export function keysRisk(key: string): 'caution' | 'send' | 'none' {
   return 'none';
 }
 
+/** Apps where Return in the box you write in sends a message. */
+const MESSAGING = /^(slack|microsoft teams|teams|ms-teams|discord|messages|whatsapp|telegram|signal|mail|outlook|new outlook|thunderbird|skype|zoom|zoom\.us|messenger|wechat|line)$/i;
+/** A box for a message, a reply or a comment: Return there can send it. */
+const COMPOSER = /\b(message|messages|reply|compose|chat|comment|tweet|post|send|to:|subject)\b/i;
+/** Editors and word processors, where Return starts a new line and sends nothing. */
+const EDITORS = /^(code|visual studio code|code - insiders|antigravity|cursor|windsurf|zed|notepad|notepad\+\+|textedit|sublime text|xcode|bbedit|nova|vim|gvim|macvim|emacs|microsoft word|word|winword|pages|wordpad|libreoffice|soffice|intellij idea|pycharm|webstorm|android studio)$/i;
+
+/**
+ * What a Return (a typed newline, or the key) risks where it lands. It sends in a message composer (a messaging app, or
+ * a box named for a message, reply or comment) and submits a one-line field; in an editor or a document it only starts
+ * a new line, so code with "send(" in it, typed into VS Code, is no send. What the text says is the second check's
+ * business, not this.
+ */
+export function returnRisk(app: string, role: string, name: string): 'send' | 'none' {
+  const a = app.trim();
+  if (MESSAGING.test(a) || COMPOSER.test(name)) return 'send';
+  // A browser's address bar: Return goes to the address (the browser's own risk, asked as a browser), it sends no message.
+  if (/^(address and search bar|address bar|search or enter (web )?address|search or type (a )?(web address|url)|smart search field|url)$/i.test(name.trim())) return 'none';
+  // An editor's own terminal or command box runs what Return ends.
+  if (/\b(terminal|console|command|shell|prompt)\b/i.test(name)) return 'send';
+  // An editor app, or its editing area by name; a text area elsewhere (a title in a video app) can still commit on Return.
+  if (EDITORS.test(a) || (/^(text area|text field|document|edit)$/i.test(role.trim()) && /\beditor\b|^untitled(-\d+)?$/i.test(name))) return 'none';
+  return 'send';
+}
+
 const ORDER: UiRisk[] = ['none', 'browser', 'send', 'secrets', 'caution', 'money'];
 /** The worse of two risks: an action in a browser on a "Pay" button is money. */
 export const worse = (a: UiRisk, b: UiRisk): UiRisk => (ORDER.indexOf(a) >= ORDER.indexOf(b) ? a : b);

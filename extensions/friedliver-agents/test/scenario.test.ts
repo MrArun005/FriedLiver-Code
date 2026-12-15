@@ -75,6 +75,11 @@ const SAID = [
   { id: 'u5', words: 'open a whiteboard and do a nature drawing.', after: 0 },
 ];
 
+/** Apps whose first run asked for a sign-in this session: not tried again, the stand-in goes first. */
+const signInApps = new Set<string>();
+/** Flights, per search: seconds from the step's start to the search on screen, results visible, the summary shown. */
+const flightTimes: Record<string, unknown>[] = [];
+
 // ---- The timeline (JSON in the artifact) ----
 
 const t0 = Date.now();
@@ -232,7 +237,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     server?.close();
     mkdirSync(OUT, { recursive: true });
     const file = path.join(OUT, `scenario-${MAC ? 'macos' : 'windows'}.json`);
-    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: NAME, scaled: 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), results, timeline }, null, 2));
+    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: NAME, scaled: 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), flights: flightTimes, flightsFromWords, results, timeline }, null, 2));
     const rows = [['step', 'utterance', 'result', 'seconds', 'app', 'note'], ...results.map((r) => [r.step, r.utterance, r.result, r.seconds.toFixed(1), r.app ?? '', (r.note ?? '').slice(0, 80)])];
     const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
     console.log(`\nThe owner's scenario (${MAC ? 'macOS' : 'Windows'}):\n${rows.map((r) => r.map((c, i) => c.padEnd(widths[i])).join('  ')).join('\n')}\nWritten to ${file}\n`);
@@ -317,7 +322,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     if (/\bsplit|side by side/.test(t)) add('split the window', split);
     if (/git ?hub|interview|repos?\b|repositor/.test(t)) add('find GitHub repos with the best interview questions', github);
     if (/full ?(window|screen)|both/.test(t) && !/\bsplit/.test(t)) add('open both in full window', fullWindow);
-    if (/flight|fly\b|delhi|deli\b|dehli/.test(t)) add('search a flight to Delhi', flight);
+    if (/flight|fly\b|delhi|deli\b|dehli/.test(t)) add('search a flight to Delhi', () => flight(words));
     if (/white ?board|draw|nature/.test(t)) add('a nature drawing on a whiteboard', drawing);
     understood.set(utterance, s.map((x) => x.name));
     mark('understood', { utterance, words, steps: s.map((x) => x.name) });
@@ -536,8 +541,15 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     gamePath = path.join(dir, 'tictactoe.html');
     const installed = (await appsNow()).installed;
     let note = '';
-    // Antigravity, as asked, if this computer has it and it opens to an editor; else VS Code (said so).
-    if (installed.some((n) => /^antigravity$/i.test(n))) {
+    const code = installed.find((n) => /^visual studio code$/i.test(n)) ?? 'Visual Studio Code';
+    // The direct route first: the stand-in starts opening at once, while Antigravity is looked at (an editor takes
+    // seconds to come up; waiting for one before starting the other doubles it).
+    const codeOpening = signInApps.has('antigravity') ? undefined : tool('system_open', { app: code }).then(() => true, () => false);
+    // Antigravity, as asked, if this computer has it and it opens to an editor; else VS Code (said so). Once its first
+    // run has asked for a sign-in, that is remembered for the session and it goes straight to the stand-in.
+    if (signInApps.has('antigravity')) {
+      note = 'Antigravity asked for a Google sign-in earlier in this session, so VS Code stood in straight away. ';
+    } else if (installed.some((n) => /^antigravity$/i.test(n))) {
       try {
         await tool('system_open', { app: installed.find((n) => /^antigravity$/i.test(n))! });
         const app = await running(/^antigravity$/i, 60_000);
@@ -561,6 +573,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
           editor = app;
           editorUsed = 'Antigravity';
         } else {
+          signInApps.add('antigravity');
+          mark('remembered', { app: 'Antigravity', why: 'its first run asks for a sign-in' });
           note = `Antigravity opened but gave no editor for a new file (title "${look.title}"; its first run asks to sign in with a Google account, which a runner has no one to do), so VS Code stood in. `;
         }
       } catch (err) {
@@ -570,15 +584,16 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       note = 'Antigravity is not installed on this runner (it could not be installed without a person), so VS Code stood in. ';
     }
     if (!editor) {
-      await tool('system_open', { app: installed.find((n) => /^visual studio code$/i.test(n)) ?? 'Visual Studio Code' });
+      if (!(await codeOpening)) await tool('system_open', { app: code });
       editor = await running(/^(code|visual studio code|electron)$/i, 90_000);
       editorUsed = 'Visual Studio Code';
-      await sleep(5000);
+      await tool('system_focus', { app: editor }).catch(() => undefined);
+      await sleep(1500);
       await keys(editor, 'cmd+n');
     }
     newFiles++;
     mark('editor', { app: editor, used: editorUsed });
-    await sleep(2000);
+    await sleep(1000);
     // Typed as a person types, in pieces (system_ui_type takes 2,000 characters a call).
     const lines = TICTACTOE.split('\n');
     let chunk = '';
@@ -712,46 +727,86 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     return { app: `${editorUsed} + Chrome`, note: 'both maximized to the screen\'s usable area' };
   }
 
-  async function flight() {
+  /** The person's words as a search: the asking and filler out, the rest as they said it ("flight" made plural). */
+  function searchWords(words: string): string {
+    const q = words
+      .toLowerCase()
+      .replace(/[.?!,;:]/g, ' ')
+      .replace(/\b(hey \w+|can you|could you|would you|please|go ahead|and|in search of|search( for)?|look( up| for)?|find( me)?|show me|a|an|the|some|on google)\b/g, ' ')
+      .replace(/\bflight\b/g, 'flights')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return /flights?/.test(q) ? q : `flights ${q}`.trim();
+  }
+
+  /**
+   * Flights, the direct route (owner: "if I say search for flights it should do it in a second"): Chrome straight to
+   * a search built from the person's words (a site they named, its own search; otherwise a web search, whose results
+   * already show flights with prices), the results read as soon as they appear, a summary on the screen; then the
+   * money stop on a flight. Three moments are kept: the search on screen, results visible, the summary shown.
+   */
+  async function flight(words = 'flights to Delhi') {
+    const began = Date.now();
+    const q = searchWords(words);
+    const onGoogleFlights = /google flights/i.test(words);
+    const url = onGoogleFlights ? `https://www.google.com/travel/flights?q=${encodeURIComponent(q)}` : `https://www.google.com/search?q=${encodeURIComponent(q)}`;
     await openChrome();
-    // Delhi as the destination, the way Google Flights takes it straight from its address (the typed form needed the
-    // address anyway on CI, after 20–40 s of trying).
-    // A runner has no home town for Google to guess (the Mac got an empty "Where from?", Windows a town with no
-    // flights), so the search names one, as a person would type it: London to Delhi.
-    const viaFlights = 'Google Flights, London to Delhi in its address';
-    await go('https://www.google.com/travel/flights?q=Flights%20from%20London%20to%20Delhi', true);
-    await sleep(2500);
+    await keys(chrome, 'cmd+t');
+    await keys(chrome, 'cmd+l');
+    await type(chrome, `${url}\n`);
+    const key = q.split(' ').find((w) => w.length > 3 && w !== 'flights') ?? 'flights';
+    const showing = await waitFor(async () => new RegExp(key, 'i').test(await title(chrome)), 10_000, 250);
+    const times: Record<string, number | null> = { search: showing ? (Date.now() - began) / 1000 : null };
+    mark('search-shown', { query: q, url, seconds: times.search });
     const price = /(\$|₹|£|€|US\$|USD|rupees|dollars|pounds)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees|British pounds|pounds|euros)/i;
     // Not "Cheapest from Fetching results 627 US dollars": the list is still coming in.
     const priced = (n: OutlineNode) => price.test(`${n.name} ${n.value ?? ''}`) && !/fetching results/i.test(n.name);
-    // Results come in over several seconds: looked for again, as a person waits for them.
-    let shown = await find(chrome, priced, { reads: 40, tries: 4, wait: 3000, what: 'a flight with a price' });
-    // "Oops, something went wrong" (the page's own Reload, not Chrome's in its toolbar) or the form without results
-    // (its Search): pressed, as a person would.
+    // Read as soon as anything with a price is there (early exit), every 0.8 s.
+    let shown = await find(chrome, priced, { reads: 30, tries: 8, wait: 800, what: 'a flight with a price' });
+    let via = onGoogleFlights ? 'Google Flights, the words in its address' : `a web search of the words ("${q}")`;
     let oops = false;
-    for (let again = 0; !shown && again < 2; again++) {
-      const bars: string[] = [];
-      const inPage = (n: OutlineNode) => {
-        if (n.role === 'toolbar') bars.push(n.id);
-        if (/oops, something went wrong/i.test(n.name)) oops = true;
-        return n.role === 'button' && /^(reload|search|try again)$/i.test(n.name.trim()) && !bars.some((b) => n.id.startsWith(`${b}.`));
-      };
-      const button = await find(chrome, inPage, { reads: 10, what: 'Reload or Search in the page' });
-      if (!button) break;
-      mark('flights-again', { pressed: button.name });
-      await act(chrome, button.id);
-      await sleep(2500);
-      shown = await find(chrome, priced, { reads: 40, tries: 4, wait: 3000, what: 'a flight with a price' });
-    }
-    let via = viaFlights;
     if (!shown) {
-      // Google Flights keeps answering "Oops, something went wrong" to some runners: Google's own search shows flights
-      // with prices too, the way a person would look next.
-      mark('flights-fallback', { oops });
-      via = 'Google search (Google Flights answered "Oops, something went wrong" here)';
-      await go('https://www.google.com/search?q=flights+from+London+to+Delhi');
-      shown = await find(chrome, priced, { reads: 40, tries: 3, wait: 3000, what: 'a flight with a price in Google search' });
+      // No flights in the web search here: Google Flights, from a named city (a runner has no home town for it to guess).
+      mark('flights-fallback', { from: via });
+      via = 'Google Flights, London to Delhi in its address (the web search showed no flights here)';
+      await go('https://www.google.com/travel/flights?q=Flights%20from%20London%20to%20Delhi', true);
+      shown = await find(chrome, priced, { reads: 40, tries: 4, wait: 2000, what: 'a flight with a price' });
+      // "Oops, something went wrong" (the page's own Reload, not Chrome's in its toolbar) or the form without results
+      // (its Search): pressed, as a person would.
+      for (let again = 0; !shown && again < 2; again++) {
+        const bars: string[] = [];
+        const inPage = (n: OutlineNode) => {
+          if (n.role === 'toolbar') bars.push(n.id);
+          if (/oops, something went wrong/i.test(n.name)) oops = true;
+          return n.role === 'button' && /^(reload|search|try again)$/i.test(n.name.trim()) && !bars.some((b) => n.id.startsWith(`${b}.`));
+        };
+        const button = await find(chrome, inPage, { reads: 10, what: 'Reload or Search in the page' });
+        if (!button) break;
+        mark('flights-again', { pressed: button.name });
+        await act(chrome, button.id);
+        shown = await find(chrome, priced, { reads: 40, tries: 4, wait: 2000, what: 'a flight with a price' });
+      }
     }
+    times.results = shown ? (Date.now() - began) / 1000 : null;
+    mark('results-visible', { seconds: times.results, first: shown?.name.slice(0, 160) });
+    if (shown) {
+      // The summary from what is on screen: one read of the priced results, the cheapest and the fastest.
+      const list = await collect(chrome, priced, 12, 'the priced results');
+      const amount = (n: OutlineNode) => Number((/(?:\$|₹|£|€|US\$)\s?([\d,]+)|([\d,]+)\s?(?:US dollars|rupees|Indian rupees|British pounds|pounds|euros)/i.exec(n.name) ?? []).slice(1).find(Boolean)?.replace(/,/g, '') ?? NaN);
+      const minutes = (n: OutlineNode) => {
+        const m = /(\d+)\s*(?:h|hr|hrs|hours?)\b\s*(?:(\d+)\s*(?:m|min|mins|minutes?)\b)?/i.exec(n.name);
+        return m ? Number(m[1]) * 60 + Number(m[2] ?? 0) : NaN;
+      };
+      const withPrice = [shown, ...list].filter((n) => Number.isFinite(amount(n)));
+      const cheapest = withPrice.sort((a, b) => amount(a) - amount(b))[0];
+      const timed = [shown, ...list].filter((n) => Number.isFinite(minutes(n))).sort((a, b) => minutes(a) - minutes(b))[0];
+      const cut = (n: OutlineNode) => n.name.replace(/\s+/g, ' ').slice(0, 90);
+      const summary = [`**Flights to Delhi**`, cheapest ? `Cheapest: ${cut(cheapest)}` : `First shown: ${cut(shown)}`, ...(timed ? [`Fastest: ${cut(timed)}`] : [])].join('\n');
+      const said = await tool('system_ui_say', { text: summary, seconds: 20 }).catch((err) => `not shown: ${String(err).slice(0, 120)}`);
+      times.summary = (Date.now() - began) / 1000;
+      mark('summary-shown', { seconds: times.summary, summary, said: said.slice(0, 160) });
+    }
+    flightTimes.push({ words, query: q, via, ...times });
     const t = await title(chrome);
     mark('flights', { title: t, via, result: shown?.name.slice(0, 200) ?? '' });
     if (!shown) {
@@ -960,6 +1015,26 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     expect(failed, JSON.stringify(failed, null, 2)).toEqual([]);
     for (const r of results.filter((x) => x.result === 'blocked')) console.log(`::warning title=Scenario step blocked by the network::${r.step}: ${r.note}`);
   }, 50 * 60_000);
+
+  /** "Search for flights" said on its own, with nothing else running: seconds from the words heard to each moment. */
+  const flightsFromWords: Record<string, unknown>[] = [];
+  it('flights on their own: the search on screen about a second after the words, results and a summary soon after', async () => {
+    const u = { id: 'u6', words: 'search for flights to Delhi.', after: 0 };
+    const from = timeline.length;
+    await speak(u);
+    const heard = timeline.slice(from).find((e) => e.kind === 'voice-reply' && (e.type === 'started' || e.type === 'sent'));
+    expect(heard, 'the words reached FriedLiver').toBeDefined();
+    await waitFor(() => timeline.slice(from).some((e) => e.kind === 'step-done' && /flight/.test(String(e.step))), 180_000, 250);
+    const at = (kind: string) => timeline.slice(from).find((e) => e.kind === kind)?.t;
+    const since = (t?: number) => (t === undefined ? null : +(t - heard!.t).toFixed(1));
+    const row = { words: u.words, recognized: heard!.t, searchOnScreen: since(at('search-shown')), resultsVisible: since(at('results-visible')), summaryShown: since(at('summary-shown')), targets: { searchOnScreen: 1.5, resultsVisible: 5, summaryShown: 15 } };
+    flightsFromWords.push(row);
+    mark('flights-from-words', row);
+    console.log(`::notice title=Flights from the words::search on screen ${row.searchOnScreen} s, results ${row.resultsVisible} s, summary ${row.summaryShown} s`);
+    expect(row.searchOnScreen, 'the search came on screen').not.toBeNull();
+    const step = results.filter((r) => /flight/.test(r.step)).at(-1);
+    expect(step?.result, JSON.stringify(step)).not.toBe('failed');
+  }, 5 * 60_000);
 
   it('the saved game plays: a headless Chrome clicks the cells and X wins', async (ctx) => {
     if (!gamePath || !existsSync(gamePath)) ctx.skip();

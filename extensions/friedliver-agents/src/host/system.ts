@@ -13,7 +13,7 @@ import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
-import { isVagueControl, asksEveryTime, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { isVagueControl, asksEveryTime, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, returnRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { PsHost, type PsChild } from './psHost';
@@ -1893,15 +1893,18 @@ export class SystemControl {
         // Return and Space press what has the keyboard: in a dialog, its question decides (Return on "replace it?" replaces).
         let question = '';
         let focusFrame: unknown;
-        if (keysRisk(keys.key) === 'send') {
-          const f = await this.ui<{ dialog?: string; frame?: unknown }>(['describe', String(app.pid), '-'], new AbortController().signal);
+        let keyRisk = keysRisk(keys.key);
+        if (keyRisk === 'send') {
+          const f = await this.ui<{ dialog?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal);
           question = plain(typeof f.dialog === 'string' ? f.dialog : '', 400);
           focusFrame = f.frame;
+          // A bare Return in an editor, outside any dialog, is a new line; in a dialog it answers it, so it keeps its risk.
+          if (keys.key === 'return' && !keys.mods.length && !question) keyRisk = returnRisk(app.name, plain(f.role ?? '', 40), plain(f.name ?? '', 120));
         }
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
         const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), (s) => this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s));
         const press = async (signal: AbortSignal) => (await this.guarded(signal, shown), `Pressed ${words} in ${app.name}.`);
-        const risk = worse(appRisk(app.name), worse(keysRisk(keys.key), questionRisk(question)));
+        const risk = worse(appRisk(app.name), worse(keyRisk, questionRisk(question)));
         return {
           ...done(`app:${app.name}`, text, `${text} in ${app.name}`, press),
           risk,
@@ -2502,8 +2505,8 @@ export class SystemControl {
     const text = `Type ${quote(call.text, 400)} ${where}`;
     const exec = this.uiExec(['type', pid], call.text);
     const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer(exec, app.name, call, s));
-    // A newline is the Return key, which sends in a chat or a form.
-    const risk = worse(appRisk(app.name), call.text.includes('\n') ? 'send' : 'none');
+    // A newline is the Return key: it sends in a chat and submits a form, but in an editor it is a new line.
+    const risk = worse(appRisk(app.name), call.text.includes('\n') ? returnRisk(app.name, f.none ? '' : role, label) : 'none');
     return {
       tool: call.tool,
       target: `app:${app.name}`,

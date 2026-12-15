@@ -128,7 +128,7 @@ it". Set on Agents & Accounts → Mac & Windows control → Inside apps, from yo
 | | Careful (default) | Do it |
 |---|---|---|
 | The first use of an app | asked (once, this chat, or always) | not asked |
-| A control or key that sends (Send, Reply, Post, Submit, Return, Space), typed text with a newline | asked every time | done |
+| A control or key that sends (Send, Reply, Post, Submit, Return, Space), typed text with a newline. Return (or a typed newline) is a send in a message composer (a messaging app, or a box named for a message, reply, comment or chat), an editor's terminal, and a one-line field; in an editor or word processor (VS Code, Antigravity, Notepad, TextEdit, Word…) it is a new line, and in a browser's address bar it goes to the address (the browser's own risk), so neither is a send. What the text says never makes it one. | asked every time | done |
 | Anything in a browser | asked every time | done, unless its name says money or caution |
 | Money (Pay, Buy, Book, Subscribe, a price on the button) | asked every time | asked every time |
 | Caution (Delete, Overwrite, Don't Save, Sign Out, Install, Allow, Confirm; Close, Revert, Quit, Exit) | asked every time | asked every time |

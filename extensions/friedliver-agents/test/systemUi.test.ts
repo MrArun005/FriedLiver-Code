@@ -10,7 +10,7 @@ import { alwaysAllowable, isBrowserApp, isDangerousApp, isRiskyControl, isRiskyK
 
 const signal = new AbortController().signal;
 const HELPER = '/app/bin/friedliver-ui';
-const RUNNING = JSON.stringify({ apps: [{ name: 'Notes', pid: 501, path: '/Applications/Notes.app' }, { name: 'Safari', pid: 502 }, { name: 'Terminal', pid: 503 }, { name: 'FriedLiver', pid: 504 }], windows: [] });
+const RUNNING = JSON.stringify({ apps: [{ name: 'Notes', pid: 501, path: '/Applications/Notes.app' }, { name: 'Safari', pid: 502 }, { name: 'Terminal', pid: 503 }, { name: 'FriedLiver', pid: 504 }, { name: 'Code', pid: 505 }, { name: 'Microsoft Teams', pid: 506 }, { name: 'Slack', pid: 507 }], windows: [] });
 
 function control(reply: (e: Exec) => object | undefined = () => undefined, over: { platform?: NodeJS.Platform; helper?: string | null } = {}) {
   const runs: Exec[] = [];
@@ -219,6 +219,17 @@ describe('SystemControl: inside an app', () => {
     // Return first asked what has the keyboard (its dialog's question, if any); Escape did not need to.
     expect(helper()[1].args).toEqual(['describe', '501', '-']);
     expect(helper()[2].args).toEqual(['keys', '501', '-', 'escape']);
+  });
+
+  it('Return: a new line in an editor, a send in a Teams or Slack composer, and a dialog\'s answer keeps its question', async () => {
+    const editor = control((e) => (e.args[0] === 'describe' ? { role: 'text area', name: 'Untitled-1' } : { ok: true }));
+    expect(await editor.sys.prepare({ tool: 'system_ui_keys', app: 'Code', keys: 'return' })).toMatchObject({ risk: 'none', once: false });
+    const teams = control((e) => (e.args[0] === 'describe' ? { role: 'text area', name: 'Type a message' } : { ok: true }));
+    expect(await teams.sys.prepare({ tool: 'system_ui_keys', app: 'Microsoft Teams', keys: 'return' })).toMatchObject({ risk: 'send' });
+    const slack = control((e) => (e.args[0] === 'describe' ? { role: 'text area', name: 'Message #general' } : { ok: true }));
+    expect(await slack.sys.prepare({ tool: 'system_ui_keys', app: 'Slack', keys: 'return' })).toMatchObject({ risk: 'send' });
+    const dialog = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Replace', dialog: 'a.txt already exists. Do you want to replace it?' } : { ok: true }));
+    expect(await dialog.sys.prepare({ tool: 'system_ui_keys', app: 'Code', keys: 'return' })).toMatchObject({ risk: 'caution', once: true });
   });
 
   it('asks every time in a browser, whatever the control', async () => {
@@ -560,8 +571,9 @@ describe('SystemControl: inside an app, on Windows', () => {
       ['pageup', '{PGUP}', 'Page Up', false],
       ['ctrl+[', '^{[}', 'Ctrl+[', false],
       ['ctrl+=', '^=', 'Ctrl+=', false],
-      ['return', '{ENTER}', 'Enter', true],
-      ['enter', '{ENTER}', 'Enter', true],
+      // Notepad is an editor: Return there is a new line, not a send (coordinator, 2026-12-15); elsewhere it still asks.
+      ['return', '{ENTER}', 'Enter', false],
+      ['enter', '{ENTER}', 'Enter', false],
       ['delete', '{BACKSPACE}', 'Backspace', true],
       ['forwarddelete', '{DELETE}', 'Delete', true],
     ];
@@ -571,6 +583,7 @@ describe('SystemControl: inside an app, on Windows', () => {
       expect(await p.run(signal)).toBe(`Pressed ${words} in notepad.`);
       expect(ui().at(-1), keys).toMatchObject({ command: PS_LOADER, script: PS.uiKeys, data: { pid: 601, send } });
     }
+    expect(await sys.prepare({ tool: 'system_ui_keys', app: 'WindowsTerminal', keys: 'return' }), 'Return outside an editor').toMatchObject({ text: 'Press Enter', once: true });
   });
 
   it('builds SendKeys text only from the table: every key, escaped, and nothing else', () => {

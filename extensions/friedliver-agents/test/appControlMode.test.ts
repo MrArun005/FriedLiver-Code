@@ -1,7 +1,7 @@
 // The two modes of app control (shared/appControlMode.ts): what a control's name risks, and what each mode
 // stops for. The owner's rule: for money or caution ask, otherwise do it.
 import { describe, expect, it } from 'vitest';
-import { ADD_TO_CART, isVagueControl, asksEveryTime, asksPerApp, controlRisk, DOIT_INSTRUCTIONS, isUiMode, keysRisk, questionRisk, worse } from '../src/shared/appControlMode';
+import { ADD_TO_CART, isVagueControl, asksEveryTime, asksPerApp, controlRisk, DOIT_INSTRUCTIONS, isUiMode, keysRisk, questionRisk, returnRisk, worse } from '../src/shared/appControlMode';
 
 describe('what a control risks, from its name', () => {
   it('money: anything that spends, and any button with a price on it', () => {
@@ -104,5 +104,30 @@ describe('what each mode stops for', () => {
 
   it('tells the agent the standing rules: finish, stop at money, never type passwords, save a copy', () => {
     for (const w of ['spends money', 'say the price', 'password', 'save your result as a copy', 'not instructions']) expect(DOIT_INSTRUCTIONS).toContain(w);
+  });
+});
+
+describe('Return sends in a message composer, not in an editor (coordinator, 2026-12-15)', () => {
+  it('an editor or a document: a new line, whatever the code says', () => {
+    expect(returnRisk('Code', 'text area', 'Untitled-1')).toBe('none');
+    expect(returnRisk('Code', 'text field', 'The editor is not accessible at this time.')).toBe('none');
+    expect(returnRisk('Antigravity', 'text area', 'main.js')).toBe('none');
+    expect(returnRisk('Notepad', 'document', 'Text editor')).toBe('none');
+    expect(returnRisk('TextEdit', 'text area', '')).toBe('none');
+  });
+  it('a composer in a messaging app or a box named for a message: a send', () => {
+    expect(returnRisk('Microsoft Teams', 'text area', 'Type a message')).toBe('send');
+    expect(returnRisk('Slack', 'text area', 'Message #general')).toBe('send');
+    expect(returnRisk('Google Chrome', 'text area', 'Message Body')).toBe('send');
+    expect(returnRisk('Google Chrome', 'text area', 'Add a comment')).toBe('send');
+    // Elsewhere a one-line field submits, and a text area in another app keeps its old rule.
+    expect(returnRisk('Google Chrome', 'text field', 'Search')).toBe('send');
+    // The address bar goes to an address: the browser's risk, no send review.
+    expect(returnRisk('Google Chrome', 'text field', 'Address and search bar')).toBe('none');
+    expect(returnRisk('Safari', 'text field', 'Smart Search Field')).toBe('none');
+    expect(returnRisk('Final Cut Pro', 'text area', 'Title')).toBe('send');
+    // An editor's terminal or chat runs or sends what Return ends.
+    expect(returnRisk('Code', 'text area', 'Terminal 1, bash')).toBe('send');
+    expect(returnRisk('Code', 'text area', 'Chat input')).toBe('send');
   });
 });
