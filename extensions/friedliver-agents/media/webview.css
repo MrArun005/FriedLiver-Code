@@ -5726,11 +5726,6 @@ body[data-surface='command'] {
   align-items: start;
   gap: var(--sp-4);
 }
-.cc-asks {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
-}
 .cc-who {
   flex: none;
   color: var(--sel-fg);

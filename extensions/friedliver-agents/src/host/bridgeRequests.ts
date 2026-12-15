@@ -544,7 +544,9 @@ export class BridgeRequests {
     if (now.target !== prepared.target || !same || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');
     if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
     const covered = !!now.thenRead && this.readCovered(id, settings, mode, now.target, now.thenRead.risk);
-    let text = covered ? await now.thenRead!.run(signal) : await now.run(signal, { redirected });
+    // Only the wording that depends on the front app may differ after a wait; the step checks the field once in front.
+    const approved = waited && now.text !== prepared.text ? { approved: prepared.text } : {};
+    let text = covered ? await now.thenRead!.run(signal) : await now.run(signal, { redirected, ...approved });
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);
     // FriedLiver's own notes for the agent (Do it's rules, working in the background), before the window's untrusted words.

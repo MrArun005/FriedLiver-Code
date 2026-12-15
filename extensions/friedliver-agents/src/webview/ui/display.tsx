@@ -230,6 +230,13 @@ export const BlockSub = ({ children }: { children: ComponentChildren }) => (
 );
 
 /** A line of plain words in a block: what it says when it has nothing to list. */
+/** Whole cards inside a block (approval cards in Needs you): they keep the page's colours, not the block's. */
+export const BlockSurface = ({ children, label }: { children: ComponentChildren; label?: string }) => (
+  <div class="fl-block__surface" role={label ? 'group' : undefined} aria-label={label}>
+    {children}
+  </div>
+);
+
 export const BlockNote = ({ children }: { children: ComponentChildren }) => <p class="fl-block__note">{children}</p>;
 
 /** One thing in a block. With `onPress` the whole tile is the button; without, it holds its own. */

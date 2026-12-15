@@ -1361,6 +1361,12 @@ export interface Prepared {
 export interface RunHooks {
   /** The person sent a new instruction for this chat (a redirect): what is not started yet is not started. */
   redirected?(): boolean;
+  /**
+   * What the approved card said, when the step waited for another agent's screen step and the wording that depends on
+   * the front app differs now (Prepared.steady): typing brings its app forward first and refuses unless the focused
+   * field there is the one on the card.
+   */
+  approved?: string;
 }
 
 export interface SystemDeps {
@@ -2591,12 +2597,15 @@ export class SystemControl {
   private async prepareType(call: Extract<PointerCall, { tool: 'system_ui_type' }>): Promise<Prepared> {
     const app = await this.uiApp(call.app);
     const pid = String(app.pid);
-    const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; frame?: unknown }>(this.uiExec(['focused', pid]), app.name, call, new AbortController().signal);
-    if (f.secure) throw new Error(PASSWORD_FIELD);
-    const role = plain(f.role ?? '', 40);
-    const label = plain(f.name ?? '', 120);
-    if (isSecretName(label)) throw new Error(PASSWORD_FIELD);
-    const where = f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}`;
+    const focused = async (signal: AbortSignal) => {
+      const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; frame?: unknown }>(this.uiExec(['focused', pid]), app.name, call, signal);
+      if (f.secure) throw new Error(PASSWORD_FIELD);
+      const role = plain(f.role ?? '', 40);
+      const label = plain(f.name ?? '', 120);
+      if (isSecretName(label)) throw new Error(PASSWORD_FIELD);
+      return { f, role, label, where: f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}` };
+    };
+    const { f, role, label, where } = await focused(new AbortController().signal);
     const steady = `Type ${quote(call.text, 400)}`;
     const text = `${steady} ${where}`;
     const exec = this.uiExec(['type', pid], call.text);
@@ -2611,7 +2620,15 @@ export class SystemControl {
       summary: `Type ${call.text.length} characters in ${app.name}`,
       risk,
       once: asksEveryTime('careful', risk),
-      run: async (signal) => {
+      run: async (signal, hooks) => {
+        if (hooks?.approved !== undefined && hooks.approved !== text) {
+          // Approved while another app was in front (or this one was): bring it forward and look at its focus there.
+          if (this.platform === 'win') await this.checked(powershell(PS.focus, { pid: app.pid }, this.env), signal);
+          const there = await focused(signal);
+          // A card that named no field ("where the keyboard focus is") approved typing at the focus, whatever it is.
+          const anyField = hooks.approved === `${steady} where the keyboard focus is`;
+          if (!anyField && `${steady} ${there.where}` !== hooks.approved) throw new Error(`What this would type into changed after the user approved it (now: ${there.where}). Nothing was typed. Ask again.`);
+        }
         this.noteWritten(app.pid, call.text);
         await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
         this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });

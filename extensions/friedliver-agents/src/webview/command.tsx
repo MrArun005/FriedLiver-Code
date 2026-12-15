@@ -11,7 +11,7 @@ import { ago } from '../shared/view';
 import { crewView, greeting, ROLE_KEYS, ROLES, type CrewMember, type CrewState, type CrewView, type RoleKey } from '../shared/workforce';
 import { send, useHost, useNow } from './common';
 import { ApprovalCard } from './approval';
-import { AskBox, Block, BlockItem, BlockNote, Button, Card, Eyebrow, FilterPill, Input, Mega, NameMark, Pill, Segmented, type Tone } from './ui';
+import { AskBox, Block, BlockItem, BlockNote, BlockSurface, Button, Card, Eyebrow, FilterPill, Input, Mega, NameMark, Pill, Segmented, type Tone } from './ui';
 
 type Crew = Extract<HostMessage, { type: 'crew' }>;
 
@@ -179,17 +179,21 @@ function CommandCenter() {
       <div class="cc-blocks">
         <Block tone="needs" label={`Pending approval (${asks.length})`} eyebrow="Needs you" meta={`${two(asks.length)} waiting`} title={`pending approval (${asks.length})`}>
           {asks.length ? (
-            <div class="cc-asks">
-              {cards.map(({ e, item }) => (
-                <ApprovalCard key={e.id} item={item} chat={byId.get(e.chatId)!} state={state} />
-              ))}
+            <>
+              {cards.length > 0 && (
+                <BlockSurface label="Requests">
+                  {cards.map(({ e, item }) => (
+                    <ApprovalCard key={e.id} item={item} chat={byId.get(e.chatId)!} state={state} />
+                  ))}
+                </BlockSurface>
+              )}
               {questions.map((e) => (
                 <BlockItem key={e.id} label={`Answer: ${e.title}`} onPress={() => send({ type: 'openChat', chatId: e.chatId })}>
                   <b class="cc-who">{crew.members.find((m) => m.chatId === e.chatId)?.name}</b>
                   <span class="cc-step">asks: {e.title}</span>
                 </BlockItem>
               ))}
-            </div>
+            </>
           ) : (
             <BlockNote>Nothing waits for you. When a named agent asks, its card shows here.</BlockNote>
           )}
