@@ -1095,8 +1095,8 @@ acp
         ? [{ id: 'fake-login', name: 'Fake login' }]
         : [],
     agentInfo: { name: 'fake-agent', version: '0.0.0' },
-    // Like Claude's adapter: a message can join a running turn through _session/steering.
-    _meta: { steering: { supported: true } },
+    // Like Claude's adapter: a message can join a running turn through _session/steering (FAKE_AGENT_STEERING=0: like Codex, it can't).
+    ...(process.env.FAKE_AGENT_STEERING === '0' ? {} : { _meta: { steering: { supported: true } } }),
     };
   })
   .onRequest(acp.methods.agent.authenticate, async ({ params, client }) => {

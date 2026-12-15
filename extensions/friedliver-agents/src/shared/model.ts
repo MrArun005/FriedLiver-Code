@@ -260,7 +260,8 @@ export interface CodeRef {
 export type Item =
   /** `refs` (optional, added with the editor commands) is the code the message points at. */
   /** `checkpoint` (optional): the turn this message started, when its files were snapshotted ("Rewind to here"). */
-  | { kind: 'user'; text: string; images: string[]; refs?: CodeRef[]; at?: number; checkpoint?: string }
+  /** `steered`: sent into a turn already running ("sent while working"); it started no turn of its own. */
+  | { kind: 'user'; text: string; images: string[]; refs?: CodeRef[]; at?: number; checkpoint?: string; steered?: boolean }
   /** `at` (optional, on user and agent messages): when it was sent or began, by the host's clock. `end`: when the reply's last words came. */
   | { kind: 'agent'; text: string; at?: number; end?: number }
   | { kind: 'thought'; text: string }
@@ -537,7 +538,7 @@ export function reduce(state: AppState, action: Action): AppState {
       });
     case 'checkpoint':
       return editChat(state, action.chatId, (c) => {
-        const at = c.items.findLastIndex((i) => i.kind === 'user');
+        const at = c.items.findLastIndex((i) => i.kind === 'user' && !i.steered);
         const msg = c.items[at];
         // Only a message the agent hasn't answered yet: a consultation's turn has none of its own.
         if (msg?.kind !== 'user' || msg.checkpoint || c.items.slice(at).some((i) => i.kind === 'agent' || i.kind === 'changes')) return c;

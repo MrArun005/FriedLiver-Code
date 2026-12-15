@@ -134,9 +134,9 @@ check from install to two agents talking to each other.
    Shift+Tab switches), the **model** (with switches such as Fast mode) and
    the **effort**, all as the agent offers them. Your last choices for each
    agent apply to its next chats. `/` lists the agent's commands, `#` names a
-   file for it, and the bar shows how full its context is. Messages you send
-   while it works wait in a queue (Send now adds one to the running turn
-   where the agent allows it).
+   file for it, and the bar shows how full its context is. You can give a
+   new instruction while it works (see [Instructions while the agent
+   works](#instructions-while-the-agent-works)).
    On a Mac, the **mic** in the message box dictates: click it and talk, and
    the words appear at the caret as you speak, while the mic turns into a
    blue pill whose bars move with your voice. It stops after 2.5 s without
@@ -163,6 +163,31 @@ where it stays Toggle Block Comment), Agents & Accounts, Set API Key…, Stop Al
 commands below. `friedliver.connections.agentToAgent` (ask, allow or off) and
 `friedliver.approvals.default` (ask or edits) are read from your user settings
 only. `friedliver.notify.decisions` and `.finished` choose the notifications.
+
+### Instructions while the agent works
+
+Type (or dictate) a message while an agent is busy and it takes it into
+account without starting over:
+
+- **Agents that take a message mid-turn (Claude):** it goes into the running
+  turn at once, no click needed. It shows in the chat as yours with a small
+  *sent while working* mark. A message with images still waits for the end
+  of the turn, and so does one the agent turns down (for example while its
+  turn is still starting), keeping its place in the queue. While an
+  app-control step runs, your words wait for that step's redirect, which
+  stops the steps the agent had not run yet.
+- **Other agents (Codex, Gemini, …):** the message waits on a card above the
+  message box and goes when the turn ends. **Stop and send now** on the card
+  stops the turn the way Stop does, then sends your message with a short
+  note in front: what the agent was working on, that its progress so far
+  stands, and your new instruction, so it carries on instead of starting
+  over. Nothing is stopped unless you click it.
+- `friedliver.agents.whileWorking`: `steer` (the default) as above, or
+  `queue` to hold every such message for the end of the turn, as before.
+  **Send now** on a waiting card still sends it into the running turn.
+
+Anything that ends up in a chat's queue gets this behaviour, however it got
+there: typed, dictated, or sent from a paired phone.
 
 ### What FriedLiver controls for each agent
 

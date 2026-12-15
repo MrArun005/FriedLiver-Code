@@ -2437,6 +2437,12 @@ button.rewind-btn {
 .user-msg .bubble:has(.rewind-btn) .msg-when {
   right: calc(var(--sp-2) + var(--h-sm) + var(--sp-1));
 }
+/* "sent while working": a message that went into a running turn, on a line of its own under the text. */
+.user-msg .steered-mark {
+  display: flex;
+  width: fit-content;
+  margin-top: var(--sp-1);
+}
 
 /* The agent's reply: plain text, Claude Code's paragraph rhythm. */
 /* Reply zone (v3): no box; the largest reading type on the page and a long line height. */

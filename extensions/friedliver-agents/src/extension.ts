@@ -355,6 +355,7 @@ export class Controller {
         done: (summary) => void vscode.window.setStatusBarMessage(`$(device-desktop) Agent used: ${plainText(summary).replace(/\$\(/g, '$ (')}`, 5000),
       },
       approvalDefault: () => this.approvalDefault(),
+      whileWorking: () => (vscode.workspace.getConfiguration('friedliver.agents').get<string>('whileWorking') === 'queue' ? 'queue' : 'steer'),
       // User settings only: a repository must not lift Full auto's hard limits.
       fullAutoGuards: () => userSetting(vscode.workspace.getConfiguration('friedliver.approvals').inspect<unknown>('fullAutoGuards')).value !== false,
       // Codex keeps which models the account may use; the other agents list only those already.
@@ -1233,6 +1234,9 @@ export class Controller {
           return;
         case 'steer':
           await this.core.sendNow(m.chatId, m.id);
+          return;
+        case 'stopAndSend':
+          await this.core.stopAndSend(m.chatId, m.id);
           return;
         case 'copy':
           await vscode.env.clipboard.writeText(m.text);

@@ -188,10 +188,14 @@ export function WaitingCard({ item, chat, state }: { item: Approvable; chat: Cha
 }
 
 
-/** Messages waiting for the agent to finish; Send now joins the running turn where the agent allows it. */
+/**
+ * Messages waiting for the agent to finish. Send now joins the running turn where the agent allows it; where it
+ * doesn't, Stop and send now stops the turn and sends the message with what it was doing in front.
+ */
 export function QueueList({ chat }: { chat: ChatView }) {
   if (!chat.queue?.length) return null;
   const now = chat.busy ? (chat.session?.steering ? 'Send now' : undefined) : 'Send';
+  const stopFirst = chat.busy && !chat.session?.steering;
   return (
     <>
       {chat.queue.map((q) => (
@@ -205,6 +209,11 @@ export function QueueList({ chat }: { chat: ChatView }) {
             {now && (
               <Button variant="quiet" icon="send" size="sm" title={chat.busy ? `Give it to ${agentName(chat.agent)} while it works` : 'Send it now'} onClick={() => send({ type: 'steer', chatId: chat.id, id: q.id })}>
                 {now}
+              </Button>
+            )}
+            {stopFirst && (
+              <Button variant="quiet" icon="stop" size="sm" title={`Stop ${agentName(chat.agent)}'s turn and send this; it carries on from its progress`} onClick={() => send({ type: 'stopAndSend', chatId: chat.id, id: q.id })}>
+                Stop and send now
               </Button>
             )}
             <IconButton icon="close" label="Remove from the queue" muted size="sm" title="Don't send" onClick={() => send({ type: 'unqueue', chatId: chat.id, id: q.id })} />

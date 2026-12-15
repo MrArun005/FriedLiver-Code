@@ -412,7 +412,8 @@ describe('messages while the agent works', () => {
 
   it('steers a queued message into the running turn where the agent takes that', async () => {
     const dir = await gitRepo();
-    const { core: c } = core(dir);
+    // "queue": the message waits for Send now (steer.test.ts has the default, which sends it at once).
+    const { core: c } = core(dir, { whileWorking: () => 'queue' });
     const chat = await c.createChat('demo');
     const turn = c.send(chat.id, 'wait');
     // The agent has the turn once it says it waits.

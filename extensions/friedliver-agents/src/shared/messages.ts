@@ -124,9 +124,10 @@ export type WebviewMessage =
   | { type: 'revokePermission'; id: string }
   | { type: 'revokeAllPermissions' }
   | { type: 'reviewAll'; chatId: string; action: 'accept' | 'reject' }
-  /** A queued message: drop it, or send it now into the running turn. */
+  /** A queued message: drop it, send it now into the running turn, or (an agent that can't take that) stop the turn and send it. */
   | { type: 'unqueue'; chatId: string; id: string }
   | { type: 'steer'; chatId: string; id: string }
+  | { type: 'stopAndSend'; chatId: string; id: string }
   | { type: 'copy'; text: string }
   /** Puts code from a reply into the active editor at the cursor. */
   | { type: 'insert'; text: string }
@@ -390,6 +391,7 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
       return id(m.chatId) && (m.action === 'accept' || m.action === 'reject') ? { type: 'reviewAll', chatId: m.chatId, action: m.action } : null;
     case 'unqueue':
     case 'steer':
+    case 'stopAndSend':
       return id(m.chatId) && id(m.id) ? { type: m.type, chatId: m.chatId, id: m.id } : null;
     case 'openLink': {
       const t = typeof m.url === 'string' ? linkTarget(m.url) : null;

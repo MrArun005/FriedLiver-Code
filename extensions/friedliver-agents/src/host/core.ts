@@ -16,7 +16,7 @@ import { visibleText, type TerminalListener } from '@friedliver/main/agents/term
 import { TurnLog } from '@friedliver/main/agents/turnLog';
 import { commandGuard, downloadTargets, FileTrail } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
-import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, type BridgeCall } from '../bridge/protocol';
+import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall } from '../bridge/protocol';
 import { OMIT_ENV, omittedTools } from '../bridge/mcp';
 import type { Attachment } from '../shared/messages';
 import { describeRule, matchesRule } from '../shared/rules';
@@ -215,6 +215,11 @@ export interface CoreOptions {
   agentToAgent?(): AgentToAgent;
   /** The level new chats start at, from the user's own settings (never a workspace's). Ask when not given. */
   approvalDefault?(): Exclude<ApprovalLevel, 'full'>;
+  /**
+   * What a message typed while the agent works does (friedliver.agents.whileWorking): "steer" (the default) sends it
+   * into the running turn at once where the agent takes that; "queue" holds it for the end of the turn (or Send now).
+   */
+  whileWorking?(): 'steer' | 'queue';
   /** Full auto's hard limits (fullAutoGuards.ts); on unless the user's own settings say false. */
   fullAutoGuards?(): boolean;
   /** Which models the agent's own records let this account use (Codex's models cache), to keep pickers to them. */
@@ -273,7 +278,8 @@ export interface SendOptions {
 }
 
 type Pending<T> = { chatId?: string; resolve(value: T): void };
-type Queued = QueuedMessage & { attachments: Attachment[]; options: SendOptions; done(): void; failed(err: unknown): void };
+/** `steering`: on its way into the running turn; the queue's drain leaves it until the agent answers. */
+type Queued = QueuedMessage & { attachments: Attachment[]; options: SendOptions; done(): void; failed(err: unknown): void; steering?: boolean };
 /** A tool call as the agent last described it, before compaction, while it is open. */
 type OpenTool = Partial<Pick<acp.ToolCall, 'title' | 'kind' | 'status' | 'content' | 'locations' | 'rawInput'>>;
 type TaskWorktree = git.Worktree & { repo: string; title: string };
@@ -316,6 +322,11 @@ export class AgentCore {
   /** Chats where the user confirmed Full auto once. */
   private readonly confirmedFull = new Set<string>();
   private readonly queues = new Map<string, Queued[]>();
+  /** Chats whose waiting messages are being steered into the running turn, and those whose drain waits for that. */
+  private readonly steeringNow = new Set<string>();
+  private readonly drainAfterSteer = new Set<string>();
+  /** App-control (system_*) steps in flight per chat: their redirect takes typed words at the step boundary. */
+  private readonly appSteps = new Map<string, number>();
   private readonly openTools = new Map<string, Map<string, OpenTool>>();
   /** Bytes of shared rules each chat's session got, so the project map fits beside them. */
   private readonly rulesBytes = new Map<string, number>();
@@ -661,7 +672,8 @@ export class AgentCore {
     if (name) this.dispatch({ t: 'title', chatId, title: titleFrom(name), pinned: true });
   }
 
-  private async sendMessage(chatId: string, text: string, images: Attachment[] = [], options: SendOptions = {}): Promise<void> {
+  /** `agentText`: what the agent gets in place of `text`, which the chat shows (Stop and send now's preface). */
+  private async sendMessage(chatId: string, text: string, images: Attachment[] = [], options: SendOptions = {}, agentText?: string): Promise<void> {
     const chat = this.requireChat(chatId);
     if (chat.busy) return this.enqueue(chatId, text, images, options);
     const ids: string[] = [];
@@ -677,7 +689,7 @@ export class AgentCore {
     this.items(chatId, [{ kind: 'user', text, images: ids, ...(options.refs?.length ? { refs: options.refs } : {}) }]);
     const blocks: acp.ContentBlock[] = [];
     if (options.context) blocks.push({ type: 'text', text: options.context });
-    if (text) blocks.push({ type: 'text', text });
+    if (agentText ?? text) blocks.push({ type: 'text', text: agentText ?? text });
     for (const img of images) blocks.push({ type: 'image', data: img.data, mimeType: img.mimeType });
     blocks.push(...this.fileLinks(chat.cwd, text));
     await this.promptBlocks(chatId, blocks);
@@ -709,7 +721,59 @@ export class AgentCore {
       queue.push({ id: this.id('queued'), text, images: images.length, ...(options.refs?.length ? { refs: options.refs.length } : {}), attachments: images, options, done: resolve, failed: reject });
       this.queues.set(chatId, queue);
       this.publishQueue(chatId);
+      void this.steerWaiting(chatId);
     });
+  }
+
+  /** Whether a message typed now goes into the chat's running turn: the setting says steer and the agent takes that. */
+  private steers(chat: ChatView): boolean {
+    return (this.options.whileWorking?.() ?? 'steer') === 'steer' && !!chat.session?.steering;
+  }
+
+  /**
+   * "Steer" (the default): waiting messages join the running turn at once, in the order typed, without a click. One
+   * with images waits for the turn to end; so do all while an app-control step runs (its redirect takes them at the
+   * step boundary), and from the first the agent didn't take (its turn still on its way): each keeps its place.
+   */
+  private async steerWaiting(chatId: string): Promise<void> {
+    if (this.steeringNow.has(chatId)) return;
+    this.steeringNow.add(chatId);
+    try {
+      for (;;) {
+        const chat = this.chat(chatId);
+        const head = this.queues.get(chatId)?.[0];
+        if (!chat?.busy || !head || !this.steers(chat) || head.attachments.length || !head.text.trim() || this.appSteps.has(chatId)) return;
+        head.steering = true;
+        const taken = await this.hub.steer(chatId, this.queuedBlocks(head)).catch(() => false);
+        head.steering = false;
+        if (!taken) return;
+        this.steered(chatId, head);
+      }
+    } finally {
+      this.steeringNow.delete(chatId);
+      // The turn ended while the agent was asked, and what it didn't take goes as the next turn.
+      if (this.drainAfterSteer.delete(chatId)) this.drainQueue(chatId);
+    }
+  }
+
+  /** What the agent gets for a queued message. */
+  private queuedBlocks(item: Queued): acp.ContentBlock[] {
+    return [
+      ...(item.options.context ? [{ type: 'text' as const, text: item.options.context }] : []),
+      ...(item.text ? [{ type: 'text' as const, text: item.text }] : []),
+      ...item.attachments.map((img) => ({ type: 'image' as const, data: img.data, mimeType: img.mimeType })),
+    ];
+  }
+
+  /** A queued message the running turn took: out of the queue, into the transcript as the person's, marked as sent while it worked. */
+  private steered(chatId: string, item: Queued): void {
+    const queue = this.queues.get(chatId) ?? [];
+    if (queue.includes(item)) {
+      queue.splice(queue.indexOf(item), 1);
+      this.publishQueue(chatId);
+    }
+    this.items(chatId, [{ kind: 'user', text: item.text, images: [], steered: true, ...(item.options.refs?.length ? { refs: item.options.refs } : {}) }]);
+    item.done();
   }
 
   private publishQueue(chatId: string): void {
@@ -738,26 +802,64 @@ export class AgentCore {
     if (!item) return;
     const chat = this.requireChat(chatId);
     if (chat.busy) {
-      const blocks: acp.ContentBlock[] = [
-        ...(item.options.context ? [{ type: 'text' as const, text: item.options.context }] : []),
-        ...(item.text ? [{ type: 'text' as const, text: item.text }] : []),
-        ...item.attachments.map((img) => ({ type: 'image' as const, data: img.data, mimeType: img.mimeType })),
-      ];
       if (!chat.session?.steering) {
-        this.items(chatId, [{ kind: 'notice', tone: 'info', text: `${chat.label} can't take a message while it works, so this one waits for the turn to end.` }]);
+        this.items(chatId, [{ kind: 'notice', tone: 'info', text: `${chat.label} can't take a message while it works, so this one waits for the turn to end. Stop and send now stops the turn first.` }]);
         return;
       }
+      if (item.steering) return;
       // False while the turn is still on its way to the agent: the message keeps its place and goes after it.
-      if (!(await this.hub.steer(chatId, blocks).catch(() => false))) return;
-      queue.splice(queue.indexOf(item), 1);
-      this.publishQueue(chatId);
-      this.items(chatId, [{ kind: 'user', text: item.text, images: [], ...(item.options.refs?.length ? { refs: item.options.refs } : {}) }]);
-      item.done();
+      item.steering = true;
+      const taken = await this.hub.steer(chatId, this.queuedBlocks(item)).catch(() => false);
+      item.steering = false;
+      if (taken) this.steered(chatId, item);
       return;
     }
     queue.splice(queue.indexOf(item), 1);
     this.publishQueue(chatId);
     await this.sendMessage(chatId, item.text, item.attachments, item.options).then(item.done, item.failed);
+  }
+
+  /**
+   * For an agent that can't take a message while it works: stops the turn the way Stop does, waits for it to end,
+   * then sends the message with what the agent was doing in front, so it carries on from its progress, not afresh.
+   */
+  async stopAndSend(chatId: string, id: string): Promise<void> {
+    const queue = this.queues.get(chatId) ?? [];
+    const item = queue.find((q) => q.id === id);
+    if (!item || item.steering) return;
+    const chat = this.requireChat(chatId);
+    if (!chat.busy) return this.sendNow(chatId, id);
+    queue.splice(queue.indexOf(item), 1);
+    this.publishQueue(chatId);
+    const previous = this.currentRequest(chat);
+    const ended = this.whenIdle(chatId);
+    await this.cancel(chatId);
+    await ended;
+    if (!this.chat(chatId)) return item.done();
+    await this.sendMessage(chatId, item.text, item.attachments, item.options, interruptedPreface(previous, item.text)).then(item.done, item.failed);
+  }
+
+  /** The request the running turn is working on: the person's latest message that started a turn (or the turn's prompt). */
+  private currentRequest(chat: ChatView): string {
+    const asked = chat.items.findLast((i): i is Extract<Item, { kind: 'user' }> => i.kind === 'user' && !i.steered && !!i.text.trim());
+    if (asked) return asked.text;
+    const prompt = this.lastPrompt.get(chat.id) ?? [];
+    const last = prompt.findLast((b) => b.type === 'text');
+    return last?.type === 'text' ? last.text : '';
+  }
+
+  /** Resolves once the chat is not busy, or is gone. */
+  private whenIdle(chatId: string): Promise<void> {
+    return new Promise((resolve) => {
+      const check = () => {
+        if (this.chat(chatId)?.busy) return false;
+        off();
+        resolve();
+        return true;
+      };
+      const off = this.onAction(() => void check());
+      check();
+    });
   }
 
   /** Queued messages that can go to a running agent as words: text, no images. */
@@ -807,6 +909,8 @@ export class AgentCore {
 
   /** The next queued message, once a turn ended normally. */
   private drainQueue(chatId: string): void {
+    // A message on its way into the turn that just ended: once the agent answers, the rest go.
+    if (this.steeringNow.has(chatId)) return void this.drainAfterSteer.add(chatId);
     const queue = this.queues.get(chatId);
     const next = queue?.shift();
     if (!next) return;
@@ -1196,8 +1300,9 @@ export class AgentCore {
     this.trail.forget(chatId);
     void this.checkpoints.forget(chatId);
     for (const q of this.queues.get(chatId) ?? []) q.done();
-    for (const map of [this.queues, this.chosen, this.openTools, this.approvedWrites, this.turnDecision, this.reported]) map.delete(chatId);
+    for (const map of [this.queues, this.chosen, this.openTools, this.approvedWrites, this.turnDecision, this.reported, this.appSteps]) map.delete(chatId);
     this.confirmedFull.delete(chatId);
+    this.drainAfterSteer.delete(chatId);
     this.hub.removeChat(chatId);
     this.dispatch({ t: 'closed', chatId });
   }
@@ -1231,7 +1336,15 @@ export class AgentCore {
 
   bridgeCall(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
     if (this.discussing.has(chatId) && !discussionAllowsBridge(call)) return Promise.reject(new Error(DISCUSS_READ_ONLY));
-    return this.requests.call(chatId, call, signal);
+    if (!isSystemCall(call)) return this.requests.call(chatId, call, signal);
+    // While an app-control step runs, typed words wait for its redirect; what it didn't take joins the turn after it.
+    this.appSteps.set(chatId, (this.appSteps.get(chatId) ?? 0) + 1);
+    return this.requests.call(chatId, call, signal).finally(() => {
+      const left = (this.appSteps.get(chatId) ?? 1) - 1;
+      if (left > 0) this.appSteps.set(chatId, left);
+      else this.appSteps.delete(chatId);
+      void this.steerWaiting(chatId);
+    });
   }
 
   /** Files the chat proposed or made changes to, as absolute paths. */
@@ -2609,6 +2722,20 @@ function stopNotice(reason: acp.StopReason, agent: string): Item {
     default:
       return { kind: 'notice', tone: 'info', text: `Stopped (${reason}).` };
   }
+}
+
+/** Longest stretch of the interrupted request quoted back to the agent by Stop and send now. */
+export const INTERRUPTED_REQUEST_CHARS = 300;
+
+/**
+ * What an agent that was stopped for a new instruction gets: what it was doing, that its progress stands, and the
+ * person's words, so it carries on rather than starting over.
+ */
+export function interruptedPreface(previous: string, text: string): string {
+  const flat = (s: string) => s.replace(/\s+/g, ' ').trim().replace(/\.+$/, '');
+  const was = flat(previous);
+  const short = was.length > INTERRUPTED_REQUEST_CHARS ? `${was.slice(0, INTERRUPTED_REQUEST_CHARS - 1).trimEnd()}…` : was || 'your last task';
+  return `You were interrupted while working on: ${short}. Your progress so far is above. New instruction from the person: ${text.trim().replace(/\.+$/, '')}. Carry on with this in mind.`;
 }
 
 /** A title for a permission request that came without one. */
