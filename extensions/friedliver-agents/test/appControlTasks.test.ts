@@ -149,7 +149,7 @@ async function startVideo(): Promise<void> {
 /** Stops the video so its file is finished: screencapture -v and ffmpeg both stop at a key on standard input. */
 async function stopVideo(): Promise<void> {
   if (!video) return;
-  const { proc, file, kind } = video;
+  const { proc, file } = video;
   const done = new Promise<void>((r) => (proc.exitCode !== null ? r() : proc.on('exit', () => r())));
   proc.stdin?.end('q\n');
   await Promise.race([done, sleep(30_000)]);
