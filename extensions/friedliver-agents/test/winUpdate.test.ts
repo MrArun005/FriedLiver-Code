@@ -64,10 +64,12 @@ const killTree = (pid: number) => {
 describe.runIf(isWin)('Windows install script (stand-in setup, started through WMI)', () => {
   const roots: string[] = [];
   const apps: ChildProcess[] = [];
-  afterEach(() => {
+  afterEach(async () => {
     for (const a of apps.splice(0)) a.kill();
-    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-  });
+    // The relaunched stand-in may still hold its folder for a moment.
+    await sleep(1000);
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
+  }, 60_000);
 
   /** An installed FriedLiver (a harmless stand-in exe, the uninstaller's name, product.json) and a stand-in setup. */
   const fixture = (setupBody: (productJson: string, argsFile: string) => string) => {
@@ -211,7 +213,13 @@ describe.runIf(e2e)('Windows self-update end to end (real releases)', () => {
 
     // 2. The update check, as the app runs it: the latest release is newer than the installed one.
     const offered: Release[] = [];
-    expect(await checkForUpdate({ current: before.version, fetch, offered: new Set(), notify: (r) => offered.push(r), log: (l) => console.log(l) })).toBe('newer');
+    // Retried a few times: a runner's network can drop one request (the app's own retry is its next check).
+    let check = 'failed';
+    for (let attempt = 0; attempt < 4 && check === 'failed'; attempt++) {
+      if (attempt) await sleep(10_000);
+      check = await checkForUpdate({ current: before.version, fetch, offered: new Set(), notify: (r) => offered.push(r), log: (l) => console.log(l) });
+    }
+    expect(check).toBe('newer');
     const latest = offered[0];
     console.log(`updating ${before.version} -> ${latest.version}`);
 

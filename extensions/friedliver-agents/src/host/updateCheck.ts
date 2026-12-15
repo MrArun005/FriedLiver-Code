@@ -201,7 +201,9 @@ export async function checkForUpdate(deps: CheckDeps): Promise<CheckResult> {
   try {
     release = await fetchLatestRelease(deps.fetch);
   } catch (err) {
-    deps.log?.(`Update check failed: ${err instanceof Error ? err.message : String(err)}`);
+    // fetch's own "fetch failed" says why only in its cause (ENOTFOUND, a timeout…).
+    const cause = err instanceof Error && err.cause instanceof Error ? ` (${(err.cause as Error & { code?: string }).code ?? err.cause.message})` : '';
+    deps.log?.(`Update check failed: ${err instanceof Error ? err.message : String(err)}${cause}`);
     return 'failed';
   }
   if (!release) {

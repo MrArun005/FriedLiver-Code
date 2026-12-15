@@ -68,7 +68,7 @@ async function standIn(name, setupBody, expect) {
     expect({ result, text: readLog(), exe, version, argsFile, oldVersion: productVersion(process.execPath) });
     console.log(`update-win ${name}: ok`);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
   }
 }
 
@@ -128,7 +128,7 @@ async function realUpdate() {
     for (const p of runningFrom(install.dir)) killTree(p.Id);
     const uninstaller = path.join(install.dir, 'Uninstall FriedLiver Companion.exe');
     if (fs.existsSync(uninstaller)) { try { execFileSync(uninstaller, ['/S'], { timeout: 180_000 }); } catch (err) { console.warn(`uninstall: ${err}`); } }
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
   }
 }
 
