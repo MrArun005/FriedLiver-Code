@@ -83,7 +83,12 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: SAID });
   const before = new Set([...audioIn(os.tmpdir()), wave]);
 
   const events = [];
-  const listener = new notesWin.NotesListener((e) => { if (e.kind !== 'level' && e.kind !== 'hearing') events.push(e); });
+  const seen = { you: { loudest: 0, levels: 0, hearing: 0 }, others: { loudest: 0, levels: 0, hearing: 0 } };
+  const listener = new notesWin.NotesListener((e) => {
+    if (e.kind === 'level') { seen[e.who].levels++; seen[e.who].loudest = Math.max(seen[e.who].loudest, e.level); return; }
+    if (e.kind === 'hearing') { seen[e.who].hearing++; return; }
+    events.push(e);
+  });
   listener.start();
   for (let i = 0; i < 120 && !events.some((e) => e.kind === 'listening' || e.kind === 'exit'); i++) await sleep(250);
   console.log('notes-win: helper said', JSON.stringify(events.slice(0, 6)));
@@ -100,10 +105,14 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: SAID });
   } else {
     console.log(`notes-win: listening — others (loopback) ${up.others}, you (microphone) ${up.you}, recognizer ${up.recognizer}`);
     // Played as a call app plays the other side: through the default output.
+    await sleep(1500);
     ps('$p = New-Object System.Media.SoundPlayer $env:VOICE_WAV; $p.PlaySync()', { VOICE_WAV: wave });
-    await sleep(2500);
+    // The recognizers finish a phrase after a pause: give them one.
+    for (let i = 0; i < 32 && !(events.some((e) => e.kind === 'said' && e.who === 'others') && (!up.you || events.some((e) => e.kind === 'said' && e.who === 'you'))); i++) await sleep(250);
+    console.log('notes-win: while it played:', JSON.stringify(seen));
     listener.stop();
     for (let i = 0; i < 80 && !events.some((e) => e.kind === 'stopped' || e.kind === 'exit'); i++) await sleep(250);
+    console.log('notes-win: helper said after start', JSON.stringify(events.slice(1, 12)));
     const others = events.filter((e) => e.kind === 'said' && e.who === 'others').map((e) => e.text).join(' ');
     const yours = events.filter((e) => e.kind === 'said' && e.who === 'you').map((e) => e.text).join(' ');
     console.log(`notes-win: played "${SAID}"; others heard "${others}"; you (microphone) heard "${yours}"`);
