@@ -217,6 +217,7 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: SAID });
   const before = new Set([...audioIn(os.tmpdir()), wave]);
 
   const events = [];
+  let playedReport = '';
   const seen = { you: { loudest: 0, levels: 0, hearing: 0 }, others: { loudest: 0, levels: 0, hearing: 0 } };
   const listener = new notesWin.NotesListener((e) => {
     if (e.kind === 'level') { seen[e.who].levels++; seen[e.who].loudest = Math.max(seen[e.who].loudest, e.level); return; }
@@ -248,7 +249,8 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: SAID });
     if (seen.others.loudest === 0 && !events.some((e) => e.kind === 'said')) {
       // Nothing came through: the default output's mute and volume are set (and said), and the WAV is rendered
       // straight to that output through WASAPI, the same API the loopback listens with.
-      console.log('notes-win: WASAPI render:', ps(PLAYER_PS, { VOICE_WAV: wave }).trim());
+      playedReport = ps(PLAYER_PS, { VOICE_WAV: wave }).trim();
+      console.log('notes-win: WASAPI render:', playedReport);
       for (let i = 0; i < 32 && !both(); i++) await sleep(250);
       console.log('notes-win: while it played (WASAPI to the default output):', JSON.stringify(seen));
     }
@@ -256,8 +258,14 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: SAID });
     for (let i = 0; i < 80 && !events.some((e) => e.kind === 'stopped' || e.kind === 'exit'); i++) await sleep(250);
     console.log('notes-win: helper said after start', JSON.stringify(events.slice(1, 12)));
     const others = events.filter((e) => e.kind === 'said' && e.who === 'others').map((e) => e.text).join(' ');
+    const silent = /own loopback read \d+ frames, peak 0\.000/.test(playedReport) && seen.others.loudest === 0;
     const yours = events.filter((e) => e.kind === 'said' && e.who === 'you').map((e) => e.text).join(' ');
     console.log(`notes-win: played "${SAID}"; others heard "${others}"; you (microphone) heard "${yours}"`);
+    if (silent && !others) {
+      // The sound card is there and listened to, but nothing played on this runner reaches it: even the player's own
+      // loopback of the output it renders to reads only zeros. Nothing to recognize, so this part can't be checked.
+      skip(`the virtual sound card is installed and the loopback runs, but this runner's audio engine mixes only silence onto it (${playedReport})`);
+    } else {
     assert.ok(voice.heard(others, SAID), `the loopback side heard what was played (got "${others}")`);
     // A virtual cable routes what is played into its recording side, the default microphone: then the "You"
     // channel hears the same sentence, through a recognizer of its own.
@@ -272,6 +280,7 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: SAID });
     console.log('notes-win: transcript:', JSON.stringify(lines));
     assert.ok(t.ordered().some((g) => g.who === 'others' && voice.heard(g.text, SAID)), 'the sentence is an "Others" piece');
     if (up.you) assert.ok(!t.ordered().some((g) => g.who === 'you' && voice.heard(g.text, SAID)), 'its echo on the microphone is not put down as "You"');
+    }
   }
   for (let i = 0; i < 40 && listener.running; i++) await sleep(250);
 
