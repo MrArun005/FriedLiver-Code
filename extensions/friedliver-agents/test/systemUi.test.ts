@@ -53,7 +53,9 @@ describe('system_ui_* arguments (parseCall)', () => {
 
   it('takes only key combinations from the fixed list', () => {
     expect(parseCall('system_ui_keys', { app: 'Notes', keys: 'cmd+s' })).toEqual({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+s' });
-    for (const bad of ['', 'a', 'hello', 'cmd+q', 'cmd+w', 'cmd+tab', 'cmd+space', 'cmd+', 'super+s', 'cmd+s+d', 'cmd+ss', 'x'.repeat(41)]) expect(parseCall('system_ui_keys', { app: 'Notes', keys: bad }), bad).toBeNull();
+    // cmd+space (Spotlight) is taken, as its own search shortcut (screen.test.ts; owner's decision, delegated, 2026-12-15).
+    expect(parseCall('system_ui_keys', { app: 'Notes', keys: 'cmd+space' })).toEqual({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+space' });
+    for (const bad of ['', 'a', 'hello', 'cmd+q', 'cmd+w', 'cmd+tab', 'win+r', 'win+l', 'ctrl+win', 'cmd+', 'super+s', 'cmd+s+d', 'cmd+ss', 'x'.repeat(41)]) expect(parseCall('system_ui_keys', { app: 'Notes', keys: bad }), bad).toBeNull();
   });
 });
 

@@ -213,6 +213,24 @@ jobs:
           name: real-stores-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
           path: ${{ runner.temp }}/real-stores
           if-no-files-found: warn
+      # The coverage suite (docs/ACTION-COVERAGE.md): what a person does on a computer, one task an action group, on the
+      # real desktop, through the host code (appControlCoverage.test.ts). Each task is reported works or fails with its
+      # seconds; only a broken safety rule fails the step. Recorded like the benchmark.
+      - name: Action coverage suite
+        if: always() && runner.os != 'Linux'
+        timeout-minutes: 45
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_COVERAGE: '1'
+          FRIEDLIVER_COVERAGE_DIR: ${{ runner.temp }}/app-control-coverage
+        run: npx vitest run test/appControlCoverage.test.ts
+      - name: Action coverage
+        if: always() && runner.os != 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-control-coverage-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/app-control-coverage
+          if-no-files-found: warn
       # The composer mic's Swift helper compiles (build.yml builds and bundles it).
       - name: Compile the dictation helper
         if: runner.os == 'macOS'

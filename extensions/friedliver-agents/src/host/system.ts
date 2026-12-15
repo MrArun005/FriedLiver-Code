@@ -25,6 +25,8 @@ import { userSetting, type InspectedSetting } from './settings';
 import { actShow, keysShow, pointed, pointShow, typeShow, type PointerOverlay } from './pointerOverlay';
 import { prepareAnnotate } from './annotate';
 import { SAY_LIMITS, sayRuns } from '../shared/say';
+import { ScreenControl } from './screen';
+import { isSettingsApp, searchKeys, settingsRisk } from '../shared/screenRisk';
 
 export type Platform = 'mac' | 'win';
 
@@ -1399,6 +1401,8 @@ export interface SystemDeps {
   teach?(): boolean;
   /** How often a lesson's step looks at the window for the person's change (ms; 600 when not given). */
   teachPollMs?: number;
+  /** The macOS helper for the whole screen and OCR (bin/friedliver-screen, beside uiHelper when not given). */
+  screenHelper?: string;
 }
 
 /** What teach mode turns on: showing, not doing. */
@@ -1478,6 +1482,32 @@ export class SystemControl {
         return op ? host.call(op.op, op.data, e.timeoutMs ?? 30_000, signal) : run(e, signal);
       };
     } else this.run = run;
+    // The whole screen, the shell's processes and OCR (screen.ts; docs/ACTION-COVERAGE.md).
+    this.screen = new ScreenControl({
+      platform: this.platform ?? 'mac',
+      run: (e, signal) => this.run(e, signal),
+      ps: (script, data, timeoutMs) => ({ ...powershell(script, data, this.env), timeoutMs: timeoutMs ?? 30_000 }),
+      jxa,
+      // Beside friedliver-ui (a macOS path, whatever system the tests run on).
+      helper: deps.screenHelper ?? (deps.uiHelper ? `${deps.uiHelper.replace(/[^/]*$/, '')}friedliver-screen` : undefined),
+      running: (signal) => this.running(signal),
+      windowPicture: (app, file, signal) => this.windowPicture(app, file, signal),
+      guarded: (signal, run) => this.guarded(signal, run),
+      ...(deps.windowShots ? { base: deps.windowShots } : {}),
+    });
+  }
+
+  /** The whole screen, the shell's processes and OCR. */
+  readonly screen: ScreenControl;
+
+  /** A PNG of the app's front window, as system_screenshot_window takes it (the pixels the pointer tools count in). */
+  private async windowPicture(app: RunningApp, file: string, signal: AbortSignal): Promise<void> {
+    if (this.platform === 'mac') {
+      const w = (await this.running(signal)).windows.find((x) => x.pid === app.pid);
+      if (!w) throw new Error(`${app.name} has no window on screen. Bring it to the front with system_focus.`);
+      await this.checked({ file: MAC_BIN.screencapture, args: ['-x', '-o', `-l${w.id}`, file], timeoutMs: 20_000 }, signal);
+    } else await this.checked({ ...powershell(PS.screenshot, { pid: app.pid, file }, this.env), timeoutMs: 30_000 }, signal);
+    if (!(await exists(file))) throw new Error('No picture of the window was taken. On macOS, FriedLiver needs Screen Recording permission (System Settings → Privacy & Security).');
   }
 
   /** The long-lived PowerShell for app control on Windows, when used. */
@@ -1709,6 +1739,7 @@ export class SystemControl {
     if (w?.idle) clearTimeout(w.idle);
     w?.stop();
     this.uiHost?.dispose();
+    await this.screen.dispose();
     const dir = await this.shotDir?.catch(() => undefined);
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
@@ -1854,6 +1885,7 @@ export class SystemControl {
       }
       case 'system_ui_read': {
         const app = await this.uiApp(call.app);
+        if (call.ocr) return this.screen.prepareOcr(app);
         const what = call.from ? `Read inside #${call.from} in ${app.name}` : `Read ${app.name}'s window`;
         const risk = appRisk(app.name);
         return {
@@ -1902,7 +1934,7 @@ export class SystemControl {
           return `Done: ${text} in ${app.name}.`;
         };
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
-        const risk = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(controlRisk(label), questionRisk(question)));
+        const risk = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(controlRisk(label), questionRisk(question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
         const replyTo = this.replyTo(app.pid);
         const facts = { values: call.action === 'set_value' ? [call.value] : [], context: [label, question, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(replyTo ? { replyTo } : {}) };
         // The status bar and the audit log name the action and its target, never what was filled (its length only).
@@ -1917,6 +1949,8 @@ export class SystemControl {
       }
       case 'system_ui_keys': {
         const app = await this.uiApp(call.app);
+        const search = searchKeys(call.keys);
+        if (search) return this.screen.prepareSearchKeys(app, search);
         const keys = parseKeys(call.keys);
         if (!keys) throw new Error(`${quote(call.keys)} isn't a key combination FriedLiver sends. Use modifiers (cmd, ctrl, alt, shift) and one key, like "cmd+s" or "return".`);
         // Windows names them its own way (cmd is Ctrl there).
@@ -1945,7 +1979,9 @@ export class SystemControl {
         };
       }
       case 'system_ui_point':
-        return this.preparePoint(call);
+        return 'screen' in call ? this.screen.preparePoint(call) : this.preparePoint(call);
+      case 'system_screen':
+        return this.screen.prepareShot();
       case 'system_ui_type':
         return this.prepareType(call);
       case 'system_ui_plan':
@@ -2171,7 +2207,7 @@ export class SystemControl {
     // Windows lists process names ("notepad", "msedge"): any case, with or without ".exe".
     const key = (n: string) => (this.platform === 'win' ? n.replace(/\.exe$/i, '').trim() : n).toLowerCase();
     const want = key(name);
-    const app = (await this.running(new AbortController().signal)).apps.find((a) => key(a.name) === want);
+    const app = (await this.running(new AbortController().signal)).apps.find((a) => key(a.name) === want) ?? (await this.screen.shellApp(name, new AbortController().signal));
     if (!app) throw new Error(`${quote(name)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
     if (/^friedliver\b/i.test(app.name) || app.pid === process.pid || app.pid === process.ppid) throw new Error('FriedLiver does not act on its own windows this way.');
     return app;
@@ -2409,7 +2445,12 @@ export class SystemControl {
     // Moving the pointer presses nothing; anything else on a control named Send, Delete or Pay does what it says (a
     // drag, at either end). In a browser, an unnamed or vaguely named spot is the browser's risk only: the owner's
     // decision of 2026-12-15 (appControlMode.ts), so careful asks and "Do it" goes on.
-    const risk = worse(appRisk(app.name), call.action === 'move' ? 'none' : worse(controlRisk(label), controlRisk(endName)));
+    // What OCR read there (system_ui_read with ocr), for an app that draws its own buttons: a canvas "Pay" is money.
+    // Whatever the tree names there: a page's canvas can sit inside a named document, and its drawn words still count.
+    const said = this.screen.wordsAt(app.pid, call.x, call.y);
+    const saidEnd = call.action === 'drag' ? this.screen.wordsAt(app.pid, call.toX, call.toY) : '';
+    if (said) text += ` (the screen says ${quote(said, 80)} there)`;
+    const risk = worse(appRisk(app.name), call.action === 'move' ? 'none' : worse(worse(controlRisk(label), controlRisk(endName)), worse(ScreenControl.risk(said), ScreenControl.risk(saidEnd))));
     const shown = pointed(this.deps.pointer, pointShow({ pid: app.pid, app: app.name }, call, at.area || !at.role ? '' : role, label), (s) => this.pointer<PointUnder>(exec, app.name, call, s));
     return {
       tool: call.tool,
@@ -2419,6 +2460,8 @@ export class SystemControl {
       risk,
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
+        // Words read from a picture are checked again from a new picture just before acting.
+        if (said) await this.screen.recheck(app, call.x, call.y, said, signal);
         const done = await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
         // The id system_screenshot_window takes: the CGWindowID on the Mac, the process id on Windows ("shot").
         const id = [done.shot, at.shot, done.window, at.window].find((n) => Number.isSafeInteger(n));
@@ -2682,7 +2725,7 @@ const checkWords = (c: PlanCheck): string =>
   [c.role ?? (c.id || c.name ? 'control' : ''), c.id ? `#${c.id}` : '', c.name ? `“${c.name}”` : '', c.value !== undefined ? `holding “${c.value}”` : '', c.title ? `a title with “${c.title}”` : ''].filter(Boolean).join(' ');
 
 /** What an app itself risks: one that holds secrets or runs commands, a browser (any site), or neither. */
-const appRisk = (name: string): UiRisk => (isDangerousApp(name) ? 'secrets' : isBrowserApp(name) ? 'browser' : 'none');
+const appRisk = (name: string): UiRisk => (isDangerousApp(name) && !isSettingsApp(name) ? 'secrets' : isBrowserApp(name) ? 'browser' : 'none');
 
 const PASSWORD_FIELD = 'That is a password field. FriedLiver does not click into, read or fill those: the user types it.';
 

@@ -34,6 +34,7 @@ Windows control".
 | `system_ui_annotate` | Draws on screen over an app's window to explain: a circle, an arrow, a highlight or a short note; never clicks or types. With `step` and `wait`, a lesson step that waits for the person to do it (see "Show me how") | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
 | `system_window` | An app's front window on its screen: `tile_left`, `tile_right` (half the usable area), `maximize`, `full_screen`, `restore`, `minimize` | `AXPosition`, `AXSize`, `AXFullScreen`, `AXMinimized` on the window, through `bin/friedliver-ui`, on the screen's visible frame (no menu bar or Dock); never keys | `SetWindowPos` / `ShowWindow` on the process's main window, on the monitor's work area (no taskbar), the visible frame measured by DWM; `full_screen` covers the whole monitor (Windows has no full-screen mode for any window) |
 | `system_ui_say` | A short reply on screen (280 characters, bold, code, line breaks) in a card by the corner pill; never clicks or types | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
+| `system_screen` | A PNG of each display (the whole desktop), with each display's place and scale; off until turned on, asked every time | `bin/friedliver-screen shot` (CGWindowListCreateImageFromArray without FriedLiver's windows; `screencapture -D` if that is refused) | `CopyFromScreen` per monitor, per-monitor DPI aware |
 | `system_ui_plan` | Up to 20 steps in one app (`press`, `select`, `focus`, `set_value`, `keys`, `type`), approved once, each with an optional check of the window afterwards; stops at the first failed check and before any step that spends, cannot be taken back or holds secrets | The same helper, step by step | The same scripts, step by step |
 
 No brightness: neither OS has a built-in way without extra programs.
@@ -118,6 +119,55 @@ work** (`whileIWork` "background"), moving your windows is yours to ask for: unl
 split, tile, maximize, minimize, restore, resize, arrange or full-screen windows, it asks, saying "You didn't ask for
 this" (the second check). The answer says where the window is now and the screen's usable area, so the agent can
 check its work.
+### Outside one app's window: the whole screen, the shell and OCR
+
+What a person does outside one app (the Dock or taskbar, menu bar extras or the tray, notifications, Spotlight or
+Start, dragging a file from one app into another) and in apps that draw themselves. Catalogue and status:
+[ACTION-COVERAGE.md](ACTION-COVERAGE.md). Code: `src/host/screen.ts`, `src/shared/screenRisk.ts`,
+`native/friedliver-screen.swift`.
+
+- **`system_screen`**: one PNG a display, its origin and scale. Points on it are pixels of that display's PNG.
+- **`system_ui_point` with `screen: true`**, `display`, `x`, `y` (and `to_display`, `to_x`, `to_y` for a drag):
+  whatever is there. `app` names the app the agent expects under the point; another there is refused before
+  asking. The card names the app and the control (the OS's hit test); the helper checks both again just before
+  acting. Refused: password fields, FriedLiver's own windows, the OS's security and permission prompts
+  (`SecurityAgent`, `coreautha`, `UserNotificationCenter`, `universalAccessAuthWarn`, `loginwindow`; `consent`,
+  `CredentialUIBroker`, `LogonUI`, `LockApp`). No app is brought forward first: the click goes where the person's
+  would. A drag between apps is slower than one inside a window (a file drag starts only after a hold).
+- **Risk**: the app's own (secrets, browser), the words of what is pressed, security settings (caution), and for a
+  drag into another app what the drop does there: caution when the target says it attaches, uploads or sends, or is
+  a browser or mail app that names nothing at that point (the second check cannot see what a file is).
+- **The shell as apps**: `system_ui_read`/`act` take `Dock`, `NotificationCenter`, `ControlCenter`,
+  `SystemUIServer`, `Spotlight` on the Mac (the menu bar extras read as `menu extra`, the Dock's items as
+  `dock item`), and `explorer` (the taskbar, the tray), `ShellExperienceHost`, `StartMenuExperienceHost`,
+  `SearchHost` on Windows. They are not in `system_apps`.
+- **`system_ui_read` with `ocr: true`**: the app's front window, read from a picture (Vision's
+  `VNRecognizeTextRequest` on the Mac, `Windows.Media.Ocr` on Windows), each line with the point at its centre in
+  the window's screenshot pixels, for `system_ui_point`. Password fields the app reports are blacked out first; the
+  picture is deleted at once. Words OCR read at a point give a pointer step its risk and its card ("the screen says
+  “Pay £20” there"), and are read again from a new picture just before acting. Limit: a password box an app draws
+  itself is not known to be one. Windows needs an OCR language installed (most have one).
+- **Settings** (owner's decision, delegated, 2026-12-15): inside System Settings and Windows' Settings, app control
+  is ordinary, per the mode (careful asks per app, Do it goes ahead): appearance, sound, display, brightness,
+  wallpaper. **Security settings** (firewall, FileVault/BitLocker, accounts, privacy and permissions, sharing and
+  network sharing, remote access, sign-in, security software, updates) are caution in every mode, by the control's
+  name or the pane's title, there and in Control Center / Quick Settings. Opening or focusing a settings app is still
+  asked every time.
+- **Search shortcuts** (same decision): `system_ui_keys` takes `cmd+space` (Spotlight) on the Mac and `win` or
+  `win+s` (Start search) on Windows, with no risk of their own: they only open search, sent to the system rather than
+  to one app; what is typed and opened next is checked as usual. No other combination with the Windows key is sent.
+- **OCR and secrets** (same decision): OCR is refused in remote desktops and virtual machines (Microsoft Remote
+  Desktop / mstsc, Windows App, Parallels, VMware, VirtualBox, TeamViewer, AnyDesk, Citrix, Screen Sharing and the
+  like), in password managers, and in a window whose title asks for a password, PIN or passcode. Elsewhere, the text
+  OCR reads next to such a label (the rest of its line, the line to its right, the line just below) is replaced by
+  "[hidden: next to a password label]" before the agent sees it.
+- **FriedLiver in whole-screen pictures on Windows**: the Companion's windows (and the overlay's, on its branch) set
+  content protection (`setContentProtection`, WDA_EXCLUDEFROMCAPTURE), so `system_screen` shows what is under them.
+  Never the IDE's main window: the person's own screen sharing would show it black. On the Mac FriedLiver leaves its
+  own processes out of the picture itself.
+- **Displays**: each display has its own scale (2 on Retina); the helper converts. Windows counts physical pixels
+  everywhere (per-monitor DPI aware), so its scale is 1. CI has one display, unscaled: more than one, and scaled
+  ones, are not checked there.
 
 ### Careful and Do it (`friedliver.system.appControl`)
 

@@ -414,3 +414,12 @@ moment the recognizer got them and "You: … / Heard: …" subtitles; stills; `s
 and amazon.com in Chrome, no sign-in and no personal details: an accessory into the bag or cart without asking (Do it),
 the cart checked, then Checkout pressed only to see the money stop refuse it with nothing pressed. Cookie banners get
 their reject choice; a robot check or block is recorded and left unsolved (amazon.com blocks the runners).
+
+## What is built: outside one app's window (2026-12-15)
+
+The owner: "Every action I can do must be able to be done by the app." The catalogue of what a person does and what
+FriedLiver does of it, with real results from CI's desktops: [ACTION-COVERAGE.md](ACTION-COVERAGE.md). Built:
+`system_screen` (the whole desktop, one PNG a display), `system_ui_point` with `screen: true` (the Dock and taskbar,
+menu bar extras and the tray, a drag from one app into another), `system_ui_read` with `ocr: true` (apps that draw
+themselves), the shell's processes as apps, and caution for security settings ([SYSTEM-CONTROL.md](SYSTEM-CONTROL.md),
+"Outside one app's window"). The coverage suite: macOS 24 of 29 tasks, Windows 19–20 of 27.

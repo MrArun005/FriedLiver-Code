@@ -285,6 +285,14 @@ function finishMacApp(appPath, signing) {
 	} else {
 		log('no pointer overlay helper in the app (native/build.sh not run): app control acts without showing the FriedLiver pointer');
 	}
+	const screen = path.join(appPath, 'Contents', 'Resources', 'app', 'extensions', 'friedliver-agents', 'bin', 'friedliver-screen');
+	if (fs.existsSync(screen)) {
+		fs.chmodSync(screen, 0o755);
+		run('codesign', codesignArgs(screen, { ...signing, identifier: 'com.friedliver.screen' }));
+		log('whole-screen helper signed');
+	} else {
+		log('no whole-screen helper in the app (native/build.sh not run): system_screen and OCR say so');
+	}
 }
 
 /**

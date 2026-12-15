@@ -2,6 +2,7 @@
 // Pure, so the host, the webviews and the tests agree on names, words and what may be always allowed.
 import type { SecondCheck } from './secondCheck';
 import { controlRisk, keysRisk, type UiMode, type WorkMode } from './appControlMode';
+import { isSettingsApp } from './screenRisk';
 
 export const SYSTEM_TOOLS = [
   'system_open',
@@ -13,6 +14,7 @@ export const SYSTEM_TOOLS = [
   'system_notify',
   'system_volume',
   'system_screenshot_window',
+  'system_screen',
   'system_ui_read',
   'system_ui_act',
   'system_ui_keys',
@@ -47,6 +49,7 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_ui_annotate: 'Draw on the screen to explain (circles, arrows, notes)',
   system_window: "Arrange an app's window (tile, full screen, maximize)",
   system_ui_say: 'Show short replies on the screen',
+  system_screen: 'Screenshot the whole screen',
 };
 
 /** "Wants to …" on an approval card. */
@@ -69,6 +72,7 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_ui_annotate: 'draw on the screen over',
   system_window: 'arrange the window of',
   system_ui_say: 'show a reply on the screen',
+  system_screen: 'screenshot your whole screen',
 };
 
 export const SYSTEM_LIMITS = {
@@ -94,7 +98,7 @@ export const SYSTEM_LIMITS = {
 };
 
 /** Tools never remembered, and never allowed for a whole chat: each use is asked for (Allow once). */
-export const NEVER_ALWAYS: ReadonlySet<SystemTool> = new Set(['system_clipboard_read', 'system_screenshot_window']);
+export const NEVER_ALWAYS: ReadonlySet<SystemTool> = new Set(['system_clipboard_read', 'system_screenshot_window', 'system_screen']);
 
 /**
  * Apps that run commands, change system settings or hold secrets: opening or focusing one is
@@ -189,7 +193,9 @@ export function isDangerousApp(name: string): boolean {
  */
 export function alwaysAllowable(tool: SystemTool, target: string): boolean {
   if (NEVER_ALWAYS.has(tool)) return false;
-  if (target.startsWith('app:') && isDangerousApp(target.slice(4))) return false;
+  // Inside a settings app, app control is ordinary (its security settings are caution, asked every time anyway);
+  // opening or focusing one is still asked every time.
+  if (target.startsWith('app:') && isDangerousApp(target.slice(4)) && !(isUiTool(tool) && isSettingsApp(target.slice(4)))) return false;
   return true;
 }
 
@@ -225,7 +231,7 @@ export function unsupportedOn(platform: SystemSettingsView['platform']): SystemT
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----
 
-export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_annotate', 'system_ui_say', 'system_window'] as const satisfies readonly SystemTool[];
+export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_annotate', 'system_ui_say', 'system_window', 'system_screen'] as const satisfies readonly SystemTool[];
 
 /**
  * system_window: an app's front window on its screen's usable area (the Mac's visible frame, Windows' work area),

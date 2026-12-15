@@ -91,6 +91,8 @@ let roleWords: [String: String] = [
     "AXOutline": "outline", "AXTable": "table", "AXScrollArea": "scroll area", "AXWebArea": "web page",
     "AXWindow": "window", "AXSheet": "sheet", "AXDisclosureTriangle": "disclosure", "AXIncrementor": "stepper",
     "AXColorWell": "colour well", "AXSplitGroup": "split view", "AXTab": "tab", "AXSwitch": "switch", "AXToggle": "switch",
+    // The Dock's own items (apps, folders, the Trash), read from the Dock process (docs/ACTION-COVERAGE.md).
+    "AXDockItem": "dock item",
 ]
 
 func roleWord(_ element: AXUIElement) -> String {
@@ -98,6 +100,8 @@ func roleWord(_ element: AXUIElement) -> String {
     let subrole: String = attribute(element, kAXSubroleAttribute as String) ?? ""
     if subrole == "AXSearchField" { return "search field" }
     if subrole == "AXSwitch" || subrole == "AXToggle" { return "switch" }
+    // A menu bar extra (Wi-Fi, the clock, a third-party icon): ControlCenter's and SystemUIServer's.
+    if subrole == "AXMenuExtra" { return "menu extra" }
     // An alert or a dialog window: what it asks decides what pressing its buttons risks (dialogQuestion).
     if role == "AXWindow" && (subrole == "AXDialog" || subrole == "AXSystemDialog") { return "dialog" }
     if let word = roleWords[role] { return word }
@@ -136,7 +140,7 @@ func valueOf(_ element: AXUIElement, role: String) -> String? {
 }
 
 /// Roles worth a line of their own even without a name; a group or a scroll area is only shown when named.
-let shownUnnamed: Set<String> = ["button", "text field", "text area", "search field", "checkbox", "switch", "radio button", "popup", "menu button", "slider", "combo box", "tab", "tabs", "stepper", "web page", "row", "table", "list", "outline", "toolbar", "sheet", "dialog", "window", "menu bar"]
+let shownUnnamed: Set<String> = ["button", "text field", "text area", "search field", "checkbox", "switch", "radio button", "popup", "menu button", "slider", "combo box", "tab", "tabs", "stepper", "web page", "row", "table", "list", "outline", "toolbar", "sheet", "dialog", "window", "menu bar", "dock item", "menu extra"]
 
 /// What the sheet, alert or dialog holding this control says ("“a.txt” already exists. Do you want to replace
 /// it?"), from its static text; "" when the control is in an ordinary window. The host weighs it with the button.
@@ -170,6 +174,13 @@ func roots(_ app: AXUIElement) -> [AXUIElement?] {
     var window: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
     if window == nil { window = attribute(app, kAXMainWindowAttribute as String) }
     if window == nil { window = (attribute(app, kAXWindowsAttribute as String) as [AXUIElement]?)?.first }
+    // The shell's processes have no window: the menu bar extras (ControlCenter, SystemUIServer) or their first child
+    // (the Dock's list of items) stand in for it.
+    if window == nil { window = attribute(app, "AXExtrasMenuBar") }
+    if window == nil {
+        let barRole = "AXMenuBar"
+        window = children(app).first { (attribute($0, kAXRoleAttribute as String) as String?) != barRole }
+    }
     let menuBar: AXUIElement? = attribute(app, kAXMenuBarAttribute as String)
     return [window, menuBar]
 }
