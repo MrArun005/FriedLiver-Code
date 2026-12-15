@@ -54,12 +54,18 @@ jobs:
       # the test opens). On macOS and Windows, whole tasks in real apps (appControlTasks.test.ts: TextEdit,
       # Calculator, Notepad, Character Map), timed: the app-control benchmark, kept as an artifact.
       # The Mac runner grants Accessibility, so there "not granted" fails instead of skipping.
+      # The desktop is recorded while those tasks run (screencapture -v on the Mac, ffmpeg on Windows) so
+      # they can be watched: video, stills and the timings go up as an artifact.
+      - name: A screen recorder for the app-control tasks
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
       - name: System control tests
         working-directory: extensions/friedliver-agents
         env:
           FRIEDLIVER_SYSTEM_SMOKE: ${{ runner.os != 'Linux' && '1' || '' }}
           FRIEDLIVER_REQUIRE_AX: ${{ runner.os == 'macOS' && '1' || '' }}
-          FRIEDLIVER_TASKS_OUT: ${{ runner.temp }}/app-control-tasks-${{ runner.os }}.json
+          FRIEDLIVER_TASKS_DIR: ${{ runner.temp }}/app-control-tasks
         run: |
           npm ci
           npx vitest run test/system.test.ts test/systemRequests.test.ts test/systemUi.test.ts test/appControlTasks.test.ts
@@ -67,8 +73,8 @@ jobs:
         if: always() && runner.os != 'Linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: app-control-tasks-${{ runner.os }}
-          path: ${{ runner.temp }}/app-control-tasks-${{ runner.os }}.json
+          name: app-control-tasks-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/app-control-tasks
           if-no-files-found: warn
       # The composer mic's Swift helper compiles (build.yml builds and bundles it).
       - name: Compile the dictation helper

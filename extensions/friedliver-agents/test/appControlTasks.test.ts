@@ -7,7 +7,7 @@
 // Gated like the other real-machine checks (FRIEDLIVER_SYSTEM_SMOKE): it opens TextEdit, Calculator, Notepad.
 // Only files in a fresh temp folder are touched, and what it opens is closed.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -350,12 +350,10 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
       await a.keys('TextEdit', 'cmd+s');
       const name = await a.find('TextEdit', (n) => n.role === 'text field' && /^Save As/i.test(n.name), { what: 'the save sheet\'s name field' });
       await a.fill('TextEdit', name, 'copy.txt');
-      // Into the task's folder: Go to Folder (⇧⌘G), its path, Return.
-      await a.keys('TextEdit', 'cmd+shift+g');
-      const go = await a.find('TextEdit', (n) => (n.role === 'text field' || n.role === 'combo box') && n.focused && !/^Save As/i.test(n.name), { what: 'the Go to Folder field' });
-      await a.fill('TextEdit', go, dir);
-      await a.keys('TextEdit', 'return', 'send');
-      await sleep(800);
+      // Into the task's folder: the sheet says where it saves ("Where:"); it starts in the original's folder.
+      const where = (await a.read('TextEdit')).nodes.find((n) => n.role === 'popup' && /^Where/i.test(n.name));
+      a.log(`the sheet saves in "${where?.value}"`);
+      expect(where?.value).toBe(path.basename(dir));
       const save = await a.find('TextEdit', (n) => n.role === 'button' && n.name === 'Save' && !n.disabled, { what: 'the Save button' });
       await a.act('TextEdit', save, 'press', 'none');
       expect(await until(() => textOf(copy), (t) => t === 'edited, saved as a copy')).toBe('edited, saved as a copy');
@@ -391,17 +389,18 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
       await a.act('TextEdit', rich!, 'press', 'none');
       const after = await until(() => a.read('TextEdit', { from: format.id }), (r) => r.nodes.some(named(/^Make Plain Text$/)), 5000);
       expect(after.nodes.some(named(/^Make Plain Text$/)), after.text).toBe(true);
-      // Closing without keeping the change: "Don't Save" (or "Revert") is caution, by the owner's rules.
-      const fileMenu = (await a.read('TextEdit', { menus: true })).nodes.find((n) => n.id.startsWith('1.') && n.role === 'menu' && n.name === 'File')!;
-      const close = (await a.read('TextEdit', { from: fileMenu.id })).nodes.find(named(/^Close$/));
-      expect(close).toBeDefined();
-      await a.act('TextEdit', close!, 'press', 'none');
+      // And back, from the same menu: TextEdit asks first, in a sheet, before it drops the formatting.
+      // (Not File ▸ Close: on CI, TextEdit then kept the change by itself and the .txt became an .rtf.)
+      const plainItem = after.nodes.find(named(/^Make Plain Text$/))!;
+      await a.act('TextEdit', plainItem, 'press', 'none');
       await sleep(800);
       const sheet = await a.read('TextEdit');
-      const dont = sheet.nodes.find((n) => n.role === 'button' && /^(Don.t Save|Delete|Revert Changes)$/.test(n.name));
-      a.log(`after Close: ${dont ? `asked, with "${dont.name}"` : 'closed without asking'}`);
-      if (dont) await a.act('TextEdit', dont, 'press', 'caution');
-      expect(await until(() => textOf(f), (t) => t === 'plain to rich', 3000)).toBe('plain to rich');
+      const ok = sheet.nodes.find((n) => n.role === 'button' && /^(OK|Convert)$/.test(n.name));
+      a.log(`after Make Plain Text: ${ok ? `asked, with "${ok.name}"` : 'no question'}`);
+      if (ok) await a.act('TextEdit', ok, 'press', controlRisk(ok.name));
+      const back = await until(() => a.read('TextEdit', { from: format.id }), (r) => r.nodes.some(named(/^Make Rich Text$/)), 5000);
+      expect(back.nodes.some(named(/^Make Rich Text$/)), back.text).toBe(true);
+      a.log(`the folder now holds: ${readdirSync(dir).join(', ')}`);
     }, ['TextEdit']);
 
     task('click and type by pointer', 'TextEdit', async (a) => {
@@ -464,6 +463,32 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
       expect(textOf(f)).toBe('first version');
     }, [NOTEPAD]);
 
+    task('add two numbers', 'Calculator', async (a) => {
+      await a.do({ tool: 'system_open', app: 'Calculator' });
+      // A Store app: its window belongs to the process that frames it, which system_apps names.
+      let host = '';
+      for (let i = 0; i < 20 && !host; i++) {
+        const apps = JSON.parse(await a.do({ tool: 'system_apps' })) as { windows: { app: string; title: string }[] };
+        host = apps.windows.find((w) => /^Calculator$/.test(w.title))?.app ?? '';
+        if (!host) await sleep(1000);
+      }
+      a.log(`Calculator's window belongs to "${host}"`);
+      expect(host).not.toBe('');
+      const words: Record<string, RegExp> = { '1': /^(1|one)$/i, '2': /^(2|two)$/i, '3': /^(3|three)$/i, '0': /^(0|zero)$/i, '+': /^(\+|add|plus)$/i, '=': /^(=|equals?)$/i, C: /^(clear|c)$/i };
+      await a.find(host, (n) => n.role === 'button' && words['1'].test(n.name), { what: 'a "One" button' });
+      let outline = await a.read(host);
+      a.log(`the window's buttons: ${outline.nodes.filter((n) => n.role === 'button').map((n) => n.name).join(' | ')}`);
+      const clear = outline.nodes.find((n) => n.role === 'button' && words.C.test(n.name));
+      if (clear) await a.act(host, clear, 'press', 'none');
+      for (const k of ['1', '2', '+', '3', '0', '=']) {
+        const b = outline.nodes.find((n) => n.role === 'button' && words[k].test(n.name));
+        expect(b, `a "${k}" button in\n${outline.text}`).toBeDefined();
+        outline = parseOutlineAfter(await a.act(host, b!, 'press', 'none')) ?? (await a.read(host));
+      }
+      const shown = await until(() => a.read(host), (r) => r.nodes.some((n) => n.role !== 'button' && /(^|\D)42(\D|$)/.test(`${n.name} ${n.value ?? ''}`)), 5000);
+      expect(shown.nodes.some((n) => n.role !== 'button' && /(^|\D)42(\D|$)/.test(`${n.name} ${n.value ?? ''}`)), shown.text).toBe(true);
+    }, ['CalculatorApp', 'Calculator', 'ApplicationFrameHost']);
+
     task('press buttons and read the result', 'Character Map', async (a) => {
       const apps = JSON.parse(await a.do({ tool: 'system_apps' })) as { installed: string[] };
       a.log(`a calculator here: ${apps.installed.filter((n) => /calc/i.test(n)).join(', ') || 'none'}; character map: ${apps.installed.filter((n) => /character map/i.test(n)).join(', ') || 'none'}`);
@@ -488,7 +513,8 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
       const area = await a.find(NOTEPAD, (n, title) => /menu/i.test(title) && textArea(n), { what: 'menu.txt in Notepad' });
       const edit = await a.find(NOTEPAD, (n) => n.role === 'menu item' && /^Edit$/.test(n.name), { menus: true, what: 'the Edit menu' });
       await a.act(NOTEPAD, edit, 'press', 'none');
-      const stamp = await a.find(NOTEPAD, (n) => n.id.startsWith('1') && n.role === 'menu item' && /^Time\/Date/.test(n.name), { menus: true, what: 'Edit ▸ Time/Date', tries: 6 });
+      // The open menu shows inside the window's tree, under its menu bar item.
+      const stamp = await a.find(NOTEPAD, (n) => n.id.startsWith(`${edit.id}.`) && n.role === 'menu item' && /^Time\/Date/.test(n.name), { menus: true, what: 'Edit ▸ Time/Date', tries: 6 });
       await a.act(NOTEPAD, stamp, 'press', 'none');
       const after = await until(() => a.read(NOTEPAD), (r) => /\d{1,2}[:.]\d{2}/.test(r.nodes.find((n) => n.id === area.id)?.value ?? ''), 5000);
       const v = after.nodes.find((n) => n.id === area.id)?.value ?? '';
