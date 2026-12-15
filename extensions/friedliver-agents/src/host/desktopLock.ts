@@ -1,0 +1,184 @@
+// One screen, one mouse, one keyboard: the desktop lock. Several agents work at once (docs/WORKFORCE.md), but a step
+// that needs the real screen — the pointer, keys, typing, a step that takes the focus or brings an app forward,
+// arranging windows — must not run while another agent's does, or one's typing lands in the other's window. Such a
+// step holds this lock while it runs, one step at a time, first come first served. Steps that act in the background
+// (press, set a value through Accessibility / UI Automation), reads, files and terminals never take it.
+import type { SystemCall } from '../bridge/protocol';
+import { SCREEN_TOOLS, type WorkMode } from '../shared/appControlMode';
+
+/** A step may hold the screen this long; then it is cut off and the next agent goes. */
+export const MAX_HOLD_MS = 90_000;
+
+export interface DesktopOwner {
+  chatId: string;
+  /** Who, in the person's words: a named agent ("Pilot") or the chat's agent. */
+  name: string;
+}
+
+export interface Lease {
+  /** Aborted when the step held the screen past the longest hold. */
+  readonly signal: AbortSignal;
+  release(): void;
+}
+
+interface Waiter extends DesktopOwner {
+  grant(lease: Lease): void;
+  fail(err: Error): void;
+  told?: string;
+  onWait?(holder: string): void;
+}
+
+export interface DesktopLockState {
+  holder?: DesktopOwner & { since: number };
+  waiting: DesktopOwner[];
+}
+
+/**
+ * The host-wide lock for the real screen. FIFO; held for one step; released when the step ends however it ends
+ * (finished, failed, stopped, its chat cancelled), and taken back after `maxHoldMs` whatever the step does.
+ */
+export class DesktopLock {
+  private holder?: DesktopOwner & { since: number; lease: Lease; timer: ReturnType<typeof setTimeout> };
+  private readonly queue: Waiter[] = [];
+  private readonly listeners = new Set<(s: DesktopLockState) => void>();
+
+  constructor(private readonly opts: { maxHoldMs?: number; now?: () => number } = {}) {}
+
+  state(): DesktopLockState {
+    const h = this.holder;
+    return { ...(h ? { holder: { chatId: h.chatId, name: h.name, since: h.since } } : {}), waiting: this.queue.map(({ chatId, name }) => ({ chatId, name })) };
+  }
+
+  onChange(listener: (s: DesktopLockState) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /**
+   * Waits for the screen, then holds it until the lease is released. `onWait` is told who holds it while this waits
+   * (again when that changes). Rejects when `signal` aborts first: the waiter leaves the line, nothing is held.
+   */
+  acquire(owner: DesktopOwner, signal: AbortSignal, onWait?: (holder: string) => void): Promise<Lease> {
+    if (signal.aborted) return Promise.reject(reasonOf(signal));
+    return new Promise<Lease>((resolve, reject) => {
+      const onAbort = () => {
+        const i = this.queue.indexOf(waiter);
+        if (i < 0) return;
+        this.queue.splice(i, 1);
+        reject(reasonOf(signal));
+        this.changed();
+      };
+      const waiter: Waiter = {
+        ...owner,
+        onWait,
+        grant: (lease) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(lease);
+        },
+        fail: (err) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(err);
+        },
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.queue.push(waiter);
+      this.next();
+    });
+  }
+
+  /** Runs `step` holding the screen; its signal is aborted when the person cancels or the hold runs too long. */
+  async hold<T>(owner: DesktopOwner, signal: AbortSignal, step: (signal: AbortSignal) => Promise<T>, onWait?: (holder: string) => void): Promise<T> {
+    const lease = await this.acquire(owner, signal, onWait);
+    try {
+      return await step(AbortSignal.any([signal, lease.signal]));
+    } finally {
+      lease.release();
+    }
+  }
+
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
+  }
+
+  private next(): void {
+    if (this.holder) {
+      this.tellWaiting();
+      return;
+    }
+    const w = this.queue.shift();
+    if (!w) return this.changed();
+    const cut = new AbortController();
+    let released = false;
+    const lease: Lease = {
+      signal: cut.signal,
+      release: () => {
+        if (released) return;
+        released = true;
+        if (this.holder?.lease === lease) {
+          clearTimeout(this.holder.timer);
+          this.holder = undefined;
+        }
+        this.next();
+      },
+    };
+    const max = this.opts.maxHoldMs ?? MAX_HOLD_MS;
+    const timer = setTimeout(() => {
+      cut.abort(new Error(`${w.name} held the screen for more than ${Math.round(max / 1000)} seconds, so its step was cut off and the next agent went.`));
+      lease.release();
+    }, max);
+    timer.unref?.();
+    this.holder = { chatId: w.chatId, name: w.name, since: this.now(), lease, timer };
+    w.grant(lease);
+    this.tellWaiting();
+  }
+
+  /** Every waiter hears who holds the screen, once per holder. */
+  private tellWaiting(): void {
+    const name = this.holder?.name;
+    if (name) {
+      for (const w of this.queue) {
+        if (w.told === name) continue;
+        w.told = name;
+        try {
+          w.onWait?.(name);
+        } catch {
+          // A view that cannot show it changes nothing here.
+        }
+      }
+    }
+    this.changed();
+  }
+
+  private changed(): void {
+    const s = this.state();
+    for (const l of this.listeners) l(s);
+  }
+}
+
+function reasonOf(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new Error('Stopped while waiting for the screen.');
+}
+
+/**
+ * Whether this call needs the real screen, mouse or keyboard while it runs. `screen`: what prepare said of a plan.
+ * In the background (friedliver.system.whileIWork) a press or a value set through Accessibility / UI Automation does
+ * not bring the app forward; in "pause" mode every act in an app does.
+ */
+export function needsDesktop(call: SystemCall, work: WorkMode | undefined, screen?: boolean): boolean {
+  if (SCREEN_TOOLS.includes(call.tool)) return true;
+  switch (call.tool) {
+    case 'system_window':
+    case 'system_focus':
+    case 'system_open':
+      return true;
+    case 'system_ui_act':
+      return call.action === 'focus' || work !== 'background';
+    case 'system_ui_plan':
+      return !!screen || work !== 'background' || call.steps.some((s) => s.do === 'focus');
+    default:
+      return false;
+  }
+}
+
+/** What a waiting chat shows. */
+export const screenWaitText = (holder: string): string => `Waiting for the screen (${holder} is using it)`;

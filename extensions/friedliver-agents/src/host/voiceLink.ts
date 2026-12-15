@@ -20,6 +20,8 @@ export interface VoiceLinkFile {
   focusedAt: number;
   /** The open folder's name, for the Companion to say where the words went. */
   workspace: string;
+  /** The named agents (docs/WORKFORCE.md): their names wake the Companion too ("Hey Pilot"). */
+  agents?: string[];
 }
 
 /** One file to each editor window, as with the feed. */
@@ -40,6 +42,8 @@ export interface VoiceLinkDeps {
   /** A checked message from a connection that said hello. */
   message(message: VoiceIn): void;
   workspace(): string;
+  /** The named agents' names, for the link file. */
+  agents?(): string[];
   log?(line: string): void;
   home?: string;
   pid?: number;
@@ -93,6 +97,11 @@ export class VoiceLink {
     return this.write();
   }
 
+  /** The named agents changed: the link file says so, and the Companion's wake word listens for them. */
+  renamed(): Promise<void> {
+    return this.write();
+  }
+
   /** Tells the Companion that spoke last what happened. */
   reply(message: VoiceOut): void {
     const s = this.last;
@@ -115,7 +124,7 @@ export class VoiceLink {
   private write(): Promise<void> {
     this.writing = this.writing.then(async () => {
       if (this.stopped || !this.server) return;
-      const link: VoiceLinkFile = { version: 1, pid: this.deps.pid ?? process.pid, address: this.address, token: this.token, focusedAt: this.focusedAt, workspace: this.deps.workspace() };
+      const link: VoiceLinkFile = { version: 1, pid: this.deps.pid ?? process.pid, address: this.address, token: this.token, focusedAt: this.focusedAt, workspace: this.deps.workspace(), ...(this.deps.agents ? { agents: this.deps.agents().slice(0, 12) } : {}) };
       try {
         const part = `${this.file}.part`;
         await writeFile(part, JSON.stringify(link), { mode: 0o600 });

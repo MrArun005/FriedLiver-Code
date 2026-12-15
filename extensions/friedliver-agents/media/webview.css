@@ -5590,3 +5590,165 @@ body[data-surface='permissions'] {
   color: var(--fg-2);
   font-size: var(--t-85);
 }
+
+/* ---- Command Center (webview/command.tsx, docs/WORKFORCE.md): the named agents; the whole width ---- */
+
+body[data-surface='command'] {
+  background: var(--hero-wash), var(--page);
+}
+.command {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--sp-8);
+}
+.cc-hero {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.cc-hello {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.cc-hello p {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--t-title);
+}
+.cc-grow {
+  flex: 1;
+}
+.cc-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.cc-to {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.cc-said {
+  min-height: var(--h-sm);
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--t-90);
+}
+.cc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: var(--sp-4);
+}
+.cc-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cc-card__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.cc-card__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: var(--sp-1);
+  margin: var(--sp-3) 0;
+  min-width: 0;
+}
+.cc-card__foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.cc-two {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  line-height: var(--lh-tight);
+}
+.cc-two b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sel-fg);
+  font-size: var(--t-title);
+  font-weight: var(--w-strong);
+}
+.cc-two span,
+.cc-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-2);
+  font-size: var(--t-85);
+}
+.cc-meta {
+  margin: 0;
+}
+.cc-task {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--fg);
+  font-weight: var(--w-medium);
+}
+.cc-activity {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-2);
+  font-size: var(--t-90);
+}
+.cc-card[data-state='waiting-screen'] .cc-activity {
+  color: var(--status-waiting);
+}
+.cc-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.cc-blocks {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--sp-4);
+}
+.cc-asks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.cc-who {
+  flex: none;
+  color: var(--sel-fg);
+  font-weight: var(--w-medium);
+}
+.cc-step {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-2);
+  font-size: var(--t-90);
+}
+@media (max-width: 900px) {
+  .command {
+    padding: var(--sp-4);
+  }
+  .cc-blocks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

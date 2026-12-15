@@ -153,6 +153,18 @@ export function Avatar({ agent, size, mark = true, working }: { agent: AgentKey;
 }
 
 /** An agent's mark as an <svg>; `box` places it inside another SVG (the map). */
+/**
+ * A named agent's mark (the Command Center, docs/WORKFORCE.md): its initial on a tile in one of the agent hues, chosen
+ * by its place among the named agents so neighbours differ. `working` rings it, as Avatar does.
+ */
+export function NameMark({ name, hue, size, working }: { name: string; hue: number; size?: 'md' | 'lg'; working?: boolean }) {
+  return (
+    <span class={cx('fl-namemark', size === 'lg' && 'fl-namemark--lg')} data-hue={String(hue % 4)} data-working={working ? '' : undefined} aria-hidden="true">
+      {(name.trim()[0] ?? '?').toUpperCase()}
+    </span>
+  );
+}
+
 export function MarkSvg({ agent, box, glyph }: { agent: string; box?: { x: number; y: number; size: number }; glyph?: AgentGlyph }) {
   const m = glyph ? GLYPHS[glyph] : markFor(agent);
   const at = box ? { x: box.x, y: box.y, width: box.size, height: box.size } : {};

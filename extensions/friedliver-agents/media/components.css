@@ -4605,3 +4605,57 @@ button.fl-block__item:hover {
   box-shadow: var(--card-lift);
   font-weight: var(--w-strong);
 }
+
+/* ---- Name mark (the Command Center's named agents, docs/WORKFORCE.md): an initial on a hue tile ---- */
+.fl-namemark {
+  --nm: var(--h-md);
+  --hue: var(--hue-claude);
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--nm);
+  height: var(--nm);
+  border-radius: var(--r-tile);
+  background: color-mix(in srgb, var(--hue) 18%, var(--input-bg));
+  color: var(--hue);
+  font-size: var(--t-100);
+  font-weight: var(--w-heavy);
+  line-height: 1;
+  outline: var(--line) solid color-mix(in srgb, var(--hue) 35%, transparent);
+  outline-offset: -1px;
+}
+.fl-namemark--lg {
+  --nm: var(--h-xl);
+  font-size: var(--t-title);
+}
+.fl-namemark[data-hue='1'] {
+  --hue: var(--hue-codex);
+}
+.fl-namemark[data-hue='2'] {
+  --hue: var(--hue-gemini);
+}
+.fl-namemark[data-hue='3'] {
+  --hue: var(--hue-demo);
+}
+.fl-namemark[data-working]::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--line) * -3);
+  border-radius: inherit;
+  outline: var(--line) solid var(--status-working);
+  animation: fl-namemark-pulse var(--dur-slow) var(--ease-in-out) infinite alternate;
+}
+@keyframes fl-namemark-pulse {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fl-namemark[data-working]::after {
+    animation: none;
+  }
+}

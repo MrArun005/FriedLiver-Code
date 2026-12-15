@@ -36,6 +36,9 @@ import { isUiTool } from './shared/system';
 import { NotesRun } from './host/notesRun';
 import { VoiceLink } from './host/voiceLink';
 import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
+import { DesktopLock } from './host/desktopLock';
+import { Workforce } from './host/workforce';
+import type { CrewMember } from './shared/workforce';
 import { SystemControl, sweepWindowShots, systemPlatform, systemSettings } from './host/system';
 import { PointerOverlay, pointerSettings } from './host/pointerOverlay';
 import { ReviewUi, type ReviewPlacement } from './host/review';
@@ -149,6 +152,11 @@ export class Controller {
     this.adoptPanel(panel, 'chat', chatId);
   });
   private tasksPanel?: vscode.WebviewPanel;
+  /** The Command Center: the named agents at a glance (docs/WORKFORCE.md). */
+  private commandPanel?: vscode.WebviewPanel;
+  /** The one real screen, mouse and keyboard: every agent's screen steps take turns (desktopLock.ts). */
+  private readonly desktop = new DesktopLock();
+  private workforce!: Workforce;
   /** The Welcome page (COMPONENTS.md v2 §2.38) and the recent folders it was last sent, by index. */
   private welcomePanel?: vscode.WebviewPanel;
   private recent: vscode.Uri[] = [];
@@ -350,6 +358,7 @@ export class Controller {
         paused: () => system.paused(),
         idle: (signal) => system.idle(signal),
         resume: () => system.resume(),
+        desktop: this.desktop,
         audit: (line) => this.systemLog.appendLine(line),
         // Codicon syntax in an agent's words stays text.
         done: (summary) => void vscode.window.setStatusBarMessage(`$(device-desktop) Agent used: ${plainText(summary).replace(/\$\(/g, '$ (')}`, 5000),
@@ -461,6 +470,7 @@ export class Controller {
       { dispose: () => this.scaler.dispose() },
       vscode.window.registerWebviewPanelSerializer('friedliver.tasks', { deserializeWebviewPanel: async (panel) => this.adoptPanel(panel, 'tasks') }),
       vscode.window.registerWebviewPanelSerializer('friedliver.welcome', { deserializeWebviewPanel: async (panel) => this.adoptPanel(panel, 'welcome') }),
+      vscode.window.registerWebviewPanelSerializer('friedliver.command', { deserializeWebviewPanel: async (panel) => this.adoptPanel(panel, 'command') }),
       vscode.window.registerWebviewPanelSerializer('friedliver.chatPanel', { deserializeWebviewPanel: async (panel, state) => this.restoreChatTab(panel, state) }),
       vscode.workspace.onDidChangeConfiguration((e) => this.onConfig(e)),
       registerBeforeProvider(() => this.core),
@@ -478,6 +488,20 @@ export class Controller {
     const saved = (chatId: string, naive: number, sent: number) => this.core.noteTokens(chatId, { naive, sent });
     this.projectIndex!.onSaved = saved;
     this.browser.onSaved = saved;
+    // The named agents: each its own chat and folder, several at once (docs/WORKFORCE.md).
+    this.workforce = new Workforce({
+      core: this.core,
+      load: () => context.workspaceState.get<CrewMember[]>('friedliver.workforce'),
+      save: (members) => context.workspaceState.update('friedliver.workforce', members),
+      folders: () => this.folders(),
+      defaultAgent: () => this.voiceAgent(),
+      changed: () => {
+        this.postCrew();
+        void this.voiceLink?.renamed();
+      },
+      error: (err) => this.error(err),
+    });
+    context.subscriptions.push({ dispose: this.desktop.onChange(() => this.postCrew()) });
     const unsubscribe = this.core.onAction((action, state) => {
       this.remote?.onAction(action);
       this.batcher.push(action);
@@ -539,6 +563,7 @@ export class Controller {
     if (context.extensionMode !== vscode.ExtensionMode.Test) void this.connectClaude(false);
     command('friedliver.toggleCodeAndChat', () => this.toggleCodeAndChat());
     command('friedliver.openTasks', () => this.openTasks());
+    command('friedliver.commandCenter', () => this.openCommandCenter());
     command('friedliver.welcome', () => this.openWelcome());
     // The title bar's Needs-you pill (§2.33) opens the Agent Manager, where Needs you is the first column.
     command('friedliver.needsYou.open', () => this.openTasks());
@@ -838,6 +863,7 @@ export class Controller {
         if (e.webviewPanel.active) this.lastSelected = chatId;
       });
     } else if (kind === 'welcome') this.welcomePanel = panel;
+    else if (kind === 'command') this.commandPanel = panel;
     else this.tasksPanel = panel;
     const icon = (name: string) => vscode.Uri.joinPath(this.context.extensionUri, 'media', `${name}.svg`);
     panel.iconPath = kind === 'welcome' ? { dark: icon('agent-demo'), light: icon('agent-demo-light') } : icon('agents');
@@ -862,6 +888,7 @@ export class Controller {
       if (chatId) this.chatTabs.closed(chatId, panel);
       if (this.tasksPanel === panel) this.tasksPanel = undefined;
       if (this.welcomePanel === panel) this.welcomePanel = undefined;
+      if (this.commandPanel === panel) this.commandPanel = undefined;
     });
   }
 
@@ -949,6 +976,7 @@ export class Controller {
             this.refreshClaudeSessions();
           }
           if (surface.kind === 'welcome') void this.sendRecent(surface);
+          if (surface.kind === 'command') this.postCrew();
           if (surface.kind === 'chat') {
             this.replay = this.replay.filter((r) => r.until > Date.now());
             for (const r of this.replay) post(surface, r.message);
@@ -956,6 +984,22 @@ export class Controller {
           return;
         case 'newChat':
           await this.newChat(m.agent, surface.list ? undefined : surface);
+          return;
+        case 'crewCommand':
+          return this.crewCommand(m.text, m.to);
+        case 'crewAct': {
+          const member = this.workforce.get(m.id);
+          if (!member) return;
+          if (m.act === 'stop') await this.workforce.stop(m.id);
+          else if (m.act === 'pause') await this.workforce.pause(m.id);
+          else if (m.act === 'resume') await this.workforce.resume(m.id);
+          else if (m.act === 'remove') this.workforce.remove(m.id);
+          else if (member.chatId && this.core.chat(member.chatId)) await this.showChat(member.chatId);
+          else this.postCrew(`${member.name} has no task yet.`);
+          return;
+        }
+        case 'crewAdd':
+          this.postCrew(`${this.workforce.add(m.name, { role: m.role, ...(m.agent ? { agent: m.agent } : {}) }).name} is ready.`);
           return;
         case 'select':
           if (surface.single) return;
@@ -1458,6 +1502,56 @@ export class Controller {
         ...(u.toString() === current ? { current: true } : {}),
       })),
     });
+  }
+
+  /** The Command Center: the named agents, what each does, and what waits for you (docs/WORKFORCE.md). */
+  openCommandCenter(): void {
+    if (this.commandPanel) {
+      this.commandPanel.reveal();
+      return;
+    }
+    const panel = vscode.window.createWebviewPanel('friedliver.command', 'Command Center', vscode.ViewColumn.Active, { retainContextWhenHidden: false });
+    this.adoptPanel(panel, 'command');
+  }
+
+  /** The named agents, to every Command Center; `said` answers the command just given. */
+  private postCrew(said?: string): void {
+    const surfaces = [...this.surfaces].filter((s) => s.kind === 'command');
+    if (!surfaces.length || !this.workforce) return;
+    const members = this.workforce.list();
+    const views = this.workforce.views();
+    const lock = this.desktop.state();
+    const message: HostMessage = {
+      type: 'crew',
+      members,
+      folders: Object.fromEntries(views.map((v) => [v.id, v.folder])),
+      agents: Object.fromEntries(views.map((v) => [v.id, v.agent])),
+      screen: { ...(lock.holder ? { holder: lock.holder.name } : {}), waiting: lock.waiting.map((w) => w.name) },
+      ...(said ? { said } : {}),
+    };
+    for (const s of surfaces) post(s, message);
+  }
+
+  /** A command typed in the Command Center: to the agent it names, else to the one picked beside the box. */
+  private async crewCommand(text: string, to?: string): Promise<void> {
+    const wf = this.workforce;
+    const picked = to ? wf.get(to) : undefined;
+    const r = wf.route(text, picked?.name);
+    if (r.kind === 'none') return this.postCrew('Start with a name (“Pilot, …”), or pick an agent beside the box.');
+    if (r.kind === 'create') {
+      const made = wf.add(r.name);
+      if (r.text) await wf.assign(made.id, r.text);
+      return this.postCrew(r.text ? `${made.name} is new, and on it.` : `${made.name} is ready. What should ${made.name} do?`);
+    }
+    const m = wf.find(r.name)!;
+    if (r.kind === 'stop') {
+      await wf.stop(m.id);
+      return this.postCrew(`${m.name} stopped. The others keep working.`);
+    }
+    if (r.kind === 'status') return this.postCrew(wf.status(m.id));
+    if (!r.text) return this.postCrew(`What should ${m.name} do?`);
+    const { into } = await wf.assign(m.id, r.text);
+    this.postCrew(into === 'new' ? `${m.name} is on it.` : `${m.name} got that while working.`);
   }
 
   openTasks(): void {
@@ -2261,6 +2355,7 @@ export class Controller {
     const run = new VoiceRun({
       core: this.core,
       agent: () => this.voiceAgent(),
+      crew: this.workforce,
       show: (chatId) => void this.showChat(chatId),
       reply: (m) => this.voiceLink?.reply(m),
       listening: (text) => this.showListening(text),
@@ -2277,6 +2372,7 @@ export class Controller {
     const link = new VoiceLink({
       message: (m) => void (m.type === 'notes' ? notes.take(m) : run.take(m)),
       workspace: () => vscode.workspace.name ?? '',
+      agents: () => this.workforce.names(),
       log: (line) => this.log.warn(line),
     });
     this.voiceRun = run;

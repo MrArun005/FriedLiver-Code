@@ -14,7 +14,7 @@ const voice = require('./voice');
 const voiceWin = require('./voice-win');
 const wake = require('./wake');
 const wakeControls = require('./wake-controls');
-const { VoiceLink } = require('./voice-link');
+const { VoiceLink, current: voiceLinkCurrent } = require('./voice-link');
 const notes = require('./notes');
 const notesWin = require('./notes-win');
 const { execFile } = require('child_process');
@@ -833,7 +833,7 @@ async function finishCapture(rect) {
 // stops it. The audio is never kept. Not on Linux yet: the mic shows, greyed, and says so.
 const VOICE = voice.support();
 const nextUtterance = voice.utteranceIds();
-const voiceNow = { utterance: null, seq: 0, mode: 'toggle', pressedAt: 0, startedAt: 0, lastWords: 0, heardAny: false, words: '', status: '', listening: false, level: 0 };
+const voiceNow = { utterance: null, seq: 0, mode: 'toggle', to: null, pressedAt: 0, startedAt: 0, lastWords: 0, heardAny: false, words: '', status: '', listening: false, level: 0 };
 let voiceLink = null;
 let listener = null;
 let voiceWatch = null;
@@ -859,7 +859,7 @@ function setVoiceShortcut(accel) { settings.voiceShortcut = accel; saveSettings(
 function voiceState() { return { listening: voiceNow.listening, words: voice.tail(voiceNow.words), status: voiceNow.status, level: voiceNow.level, tail: voiceTail }; }
 function voiceUpdate() { if (voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:state', voiceState()); }
 
-async function voiceStart(mode) {
+async function voiceStart(mode, to = null) {
   if (!VOICE.ok) { say(VOICE.why, { sticky: true }); return; }
   if (voiceNow.utterance) return;
   if (notesNow.id) { say('Taking notes: say "stop taking notes", or click the red dot', { sticky: true }); return; }
@@ -868,7 +868,7 @@ async function voiceStart(mode) {
   if (!(await voiceLink.connect())) { say('Open FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
   listener = listener || new voiceWin.WinListener(voiceEvent);
   const now = Date.now();
-  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, words: '', listening: true, level: 0,
+  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, words: '', listening: true, level: 0,
     status: voiceLink.workspace ? `Talking to FriedLiver · ${voiceLink.workspace}` : 'Talking to FriedLiver' });
   characterWin?.webContents.send('listening', true);
   showVoicePanel();
@@ -910,11 +910,17 @@ function wakeRename() {
 }
 function wakeListen() {
   if (!VOICE.ok || !settings.wakeWord || settings.wakeMuted || voiceNow.utterance || notesNow.id) { listener?.wakeOff(); wakeListening = false; wakeShown(); return; }
-  voiceWin.setWakeName(wakeNameNow());
+  voiceWin.setWakeName(wakeNames());
   listener = listener || new voiceWin.WinListener(voiceEvent);
   listener.wakeOn();
   wakeListening = true;
   wakeShown();
+}
+/** Every name that wakes it: its own, and the named agents of the FriedLiver window voice goes to ("Hey Pilot"). */
+function wakeNames() {
+  let agents = [];
+  try { agents = (voiceLinkCurrent() || {}).agents || []; } catch { /* no window: its own name only */ }
+  return [wakeNameNow(), ...agents];
 }
 let wakeListening = false;
 /** The tray says whether the wake word listens, always (wake-controls.js). */
@@ -994,7 +1000,7 @@ function voiceEvent(e) {
       if (!id) return;
       voiceNow.words = e.text;
       if (e.text) { voiceNow.heardAny = true; voiceNow.lastWords = Date.now(); }
-      voiceLink?.send(voice.wire.partial(id, voiceNow.seq++, e.text));
+      voiceLink?.send(voice.wire.partial(id, voiceNow.seq++, e.text, voiceNow.to));
       voiceUpdate();
       return;
     case 'final': {
@@ -1009,7 +1015,7 @@ function voiceEvent(e) {
         if (cmd === 'start') notesStart(); else if (cmd === 'stop') notesStop(); else notesSoFar();
         return;
       }
-      voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words));
+      voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words, voiceNow.to));
       if (!voiceNow.words) voiceNow.status = "I didn't catch that";
       voiceStopped();
       voiceHideSoon();
@@ -1026,7 +1032,11 @@ function voiceEvent(e) {
       // "Hey <name>": the request is heard as when the mic is clicked (the helper turned the wake word off), once its
       // confidence reaches the chosen sensitivity; below it, the wake word listens again.
       wakeListening = false;
-      if (!id && wakeControls.wakePasses(settings.wakeSensitivity, e.confidence)) voiceStart('toggle');
+      if (!id && wakeControls.wakePasses(settings.wakeSensitivity, e.confidence)) {
+        // A named agent's name ("Hey Pilot") sends the request to that agent; the Companion's own name, to the usual one.
+        const heard = wake.matchWakeAny(e.heard, wakeNames());
+        voiceStart('toggle', heard && heard.name !== wakeNameNow() ? heard.name : null);
+      }
       else if (!id) setTimeout(wakeListen, 200);
       return;
     case 'released':
