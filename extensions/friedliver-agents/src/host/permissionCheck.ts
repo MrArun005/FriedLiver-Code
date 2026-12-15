@@ -25,12 +25,20 @@ try {
   } catch (e2) { out.screen = 'unknown'; }
 }
 const why = [];
+// The bridge does not always load AVFoundation's classes from ObjC.import: load the framework and look the class up.
+let AVCD = $.AVCaptureDevice;
+try {
+  if (!AVCD || AVCD.isNil && AVCD.isNil()) {
+    $.NSBundle.bundleWithPath('/System/Library/Frameworks/AVFoundation.framework').load;
+    AVCD = $.NSClassFromString('AVCaptureDevice');
+  }
+} catch (e) { why.push(String(e)); }
 // AVMediaTypeAudio is the string "soun"; the bridge may not export the constant, so the literal is tried too.
 for (const media of [() => $.AVMediaTypeAudio, () => $('soun'), () => 'soun']) {
   try {
     const m = media();
     if (m === undefined || m === null) continue;
-    out.microphone = Number($.AVCaptureDevice.authorizationStatusForMediaType(m)) === 3 ? 'granted' : 'missing';
+    out.microphone = Number(AVCD.authorizationStatusForMediaType(m)) === 3 ? 'granted' : 'missing';
     break;
   } catch (e) { why.push(String(e)); }
 }

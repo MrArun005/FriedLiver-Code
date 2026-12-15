@@ -1996,10 +1996,12 @@ export class SystemControl {
       run: async (signal) => {
         // For "Undo last action": full screen and minimize (and maximize on Windows) are taken back by the window's own
         // restore, when the window was in neither state before (appUndo.ts windowUndoable).
-        const mayUndo = windowUndoable(this.platform, call.action, {}) !== undefined;
+        // Minimize needs no look first (a minimized window cannot be minimized again), and one would come in the middle
+        // of the window system's animation after a restore; full screen (and Windows' maximize) is looked at first.
+        const mayUndo = call.action !== 'minimize' && windowUndoable(this.platform, call.action, {}) !== undefined;
         const before = mayUndo ? await this.ui<WindowState>(this.uiExec(['arrange', String(app.pid), 'frame']), signal).catch(() => undefined) : undefined;
         const r = await this.ui<WindowState>(this.uiExec(['arrange', String(app.pid), call.action]), signal);
-        const undo = windowUndoable(this.platform, call.action, before);
+        const undo = windowUndoable(this.platform, call.action, call.action === 'minimize' ? {} : before);
         this.lastAction = { seq: ++this.undoSeq, at: Date.now(), app, what: `${app.name}'s window`, ...(undo ? { how: { kind: 'window' as const, state: undo } } : {}) };
         return `Done: ${text}. ${windowWords(app.name, r)}`;
       },
