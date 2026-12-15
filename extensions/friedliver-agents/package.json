@@ -884,6 +884,19 @@
           ],
           "description": "Arguments for the OpenCode program."
         },
+        "friedliver.agents.whileWorking": {
+          "type": "string",
+          "enum": [
+            "steer",
+            "queue"
+          ],
+          "enumDescriptions": [
+            "A message you send while the agent works goes into its running turn at once, where the agent takes that (Claude). Others queue it, with Stop and send now on the card.",
+            "A message you send while the agent works waits for the turn to end; Send now (or Stop and send now) on its card sends it sooner."
+          ],
+          "default": "steer",
+          "markdownDescription": "What a message sent while an agent works does. `steer`: it joins the running turn right away where the agent takes that, shown as yours with a *sent while working* mark; messages with images, and agents that can't take one mid-turn, still queue. `queue`: every such message waits for the turn to end."
+        },
         "friedliver.agents.custom": {
           "scope": "machine",
           "type": "array",
