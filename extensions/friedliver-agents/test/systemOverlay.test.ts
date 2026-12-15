@@ -718,7 +718,8 @@ describe.runIf(SMOKE && (MAC || WIN))(`the real FriedLiver pointer on ${MAC ? 'm
       helper = path.join(bin, 'friedliver-ui');
       pointer = new PointerOverlay({ platform: 'mac', helper: path.join(bin, 'friedliver-pointer'), settings: () => settings, timing: { readyMs: 10_000 }, log: (l) => console.log(l) });
       const file = path.join(dir, 'pointer.txt');
-      writeFileSync(file, 'The FriedLiver pointer rings this text.');
+      // A long document: the text view's own frame is far taller than what shows, so the pointer must use the visible part.
+      writeFileSync(file, `The FriedLiver pointer rings this text.\n${Array.from({ length: 400 }, (_, i) => `line ${i + 2}`).join('\n')}\n`);
       execFileSync('/usr/bin/open', ['-a', 'TextEdit', file]);
       let pid = 0;
       for (let i = 0; i < 40 && !pid; i++, await sleep(500)) pid = Number(execFileSync('/usr/bin/pgrep', ['-x', 'TextEdit'], { encoding: 'utf8' }).split('\n')[0]) || 0;
@@ -748,17 +749,18 @@ describe.runIf(SMOKE && (MAC || WIN))(`the real FriedLiver pointer on ${MAC ? 'm
       execFileSync('/usr/bin/swiftc', ['-o', clicker, `${clicker}.swift`], { stdio: 'inherit', timeout: 600_000 });
       clickAt = (x, y) => execFileSync(clicker, [String(x), String(y)]);
       frontPid = () => Number(execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', "ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier"], { encoding: 'utf8' }).trim());
-      // Click through the ring with the pointer tool itself: its "covered" check runs with the overlay up, and a
-      // click below the text moves the caret off a selection, so typing then adds instead of replacing.
+      // Click through the cursor with the pointer tool itself, in the middle of the visible text: its "covered" check
+      // runs with the overlay up, and a click moves the caret off a selection, so typing then adds instead of replacing.
       clickThrough = async () => {
         ui('keys', String(pid), 'cmd', 'a');
         await sleep(300);
         const cx = Math.round((frame[0] - w.x + frame[2] / 2) * w.scale);
-        const cy = Math.round((frame[1] - w.y + frame[3] - 6) * w.scale);
+        const cy = Math.round((frame[1] - w.y + frame[3] / 2) * w.scale);
         const under = ui('point', String(pid), String(cx), String(cy)) as { window: number; role: string; name: string };
         const shown = pointer.reply((r) => 'shown' in r, 15_000);
         const clicked = pointer.around({ kind: 'point', pid, app: 'TextEdit', at: [cx, cy], label: 'Click · text area' }, async () => {
           await shown;
+          await sleep(150);
           shoot(save('pointer-click.png'));
           const r = execFileSync(helper, ['pointer', String(pid), 'click', String(cx), String(cy), '0', '0'], { input: JSON.stringify({ window: under.window, role: under.role, name: under.name }), encoding: 'utf8' });
           return JSON.parse(r.trim().split('\n').pop()!) as { ok?: boolean; error?: string; by?: string };
@@ -770,7 +772,7 @@ describe.runIf(SMOKE && (MAC || WIN))(`the real FriedLiver pointer on ${MAC ? 'm
         await sleep(600);
         const v = (ui('read', String(pid), '-', '0', '14', '400') as { nodes: { role: string; value?: string }[] }).nodes.find((n) => n.role === 'text area')?.value ?? '';
         console.log('text after the click and typing:', JSON.stringify(v));
-        return v.toLowerCase().startsWith('the friedliver pointer') && v.endsWith('+click');
+        return v.toLowerCase().startsWith('the friedliver pointer') && v.includes('+click') && v.includes('line 400');
       };
     } else {
       pointer = new PointerOverlay({ platform: 'win', settings: () => settings, timing: { readyMs: 60_000 }, log: (l) => console.log(l) });
@@ -841,6 +843,7 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
         const shown = pointer.reply((r) => 'shown' in r, 30_000);
         const result = await pointer.around({ kind: 'point', pid, app: 'powershell', at: [at.x, at.y], label: 'Click · button “Count”' }, async () => {
           await shown;
+          await sleep(150);
           shoot(save('pointer-click.png'));
           const sx = Math.round(frame[0] + frame[2] / 2);
           const sy = Math.round(frame[1] + frame[3] / 2);
@@ -894,7 +897,15 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     expect(reply, 'shown over the app, which is on top').toMatchObject({ shown: expect.any(Number), tip: expect.any(Array), label: expect.any(Array) });
     const tip = reply.tip as number[];
     const label = reply.label as number[];
-    // The tip is on the control's middle (its click point), and the label never covers the tip or the cursor.
+    // The control's frame is the part that shows (a long document's text view is clipped to its scroll area and window),
+    // and the tip is on its middle (the click point): within the central third of the visible control.
+    console.log(`visible control ${JSON.stringify(frame)} in window ${JSON.stringify(windowRect)}`);
+    expect(frame[0], 'visible: left').toBeGreaterThanOrEqual(windowRect.x - 1);
+    expect(frame[1], 'visible: top').toBeGreaterThanOrEqual(windowRect.y - 1);
+    expect(frame[0] + frame[2], 'visible: right').toBeLessThanOrEqual(windowRect.x + windowRect.w + 1);
+    expect(frame[1] + frame[3], 'visible: bottom').toBeLessThanOrEqual(windowRect.y + windowRect.h + 1);
+    expect(Math.abs(tip[0] - middle[0]), 'tip x in the central third').toBeLessThanOrEqual(frame[2] / 6);
+    expect(Math.abs(tip[1] - middle[1]), 'tip y in the central third').toBeLessThanOrEqual(frame[3] / 6);
     expect(Math.abs(tip[0] - middle[0]), 'tip x').toBeLessThanOrEqual(1);
     expect(Math.abs(tip[1] - middle[1]), 'tip y').toBeLessThanOrEqual(1);
     expect(overlaps(label, [tip[0] - 2, tip[1] - 2, 20, 29]), 'the label is off the cursor').toBe(false);
@@ -939,7 +950,11 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     settings = { ...DEFAULT_POINTER, mode: 'pause' };
     expect(await clickThrough()).toBe(true);
     const img0 = img(save('pointer-click.png'));
-    console.log(`accent pixels on the click screenshot: ${countColour(img0, { x: 0, y: 0, w: img0.width, h: img0.height }, POINTER_ACCENT)}`);
+    // The cursor sat where the click went: the middle of the visible control.
+    const middle = [frame[0] + frame[2] / 2, frame[1] + frame[3] / 2];
+    const at = countColour(img0, cursorAt(middle), POINTER_ACCENT);
+    console.log(`accent cursor pixels at the click point (the visible control's middle): ${at}`);
+    expect(at).toBeGreaterThan(60);
   }, 300_000);
 
   it('draws an annotation in the chosen colour, and nothing over another app\'s window while the person works', async () => {

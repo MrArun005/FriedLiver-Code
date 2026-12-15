@@ -225,9 +225,11 @@ While an agent acts in an app (`system_ui_act`, `_point`, `_type`, `_keys`),
 the **FriedLiver pointer** shows where and what: FriedLiver's own cursor, a
 crisp arrow about 24 px tall in the accent colour with a thin white outline and
 a soft shadow (drawn at the screen's scale, so sharp on Retina and scaled
-monitors), glides from where it last was to where the action lands: the middle
-of the control, the left edge of a field being typed into, or the exact point
-of a pointer action. A drag moves it along the path. A click shows a small
+monitors), glides from where it last was (or, the first time, in from a little
+up and to the left, so it never just pops up) to where the action lands: the
+middle of the visible part of the control (a long document's text view is
+clipped to its scroll area and window), the left edge of a field being typed
+into, or the exact point of a pointer action. A drag moves it along the path. A click shows a small
 ripple at the tip (0.22 s). There is no box, ring or fill over the control (the
 owner's call: "the mouse pointer is enough"). A small label sits beside it,
 below or above what it names and never over the tip: `Click · button "Save"`,

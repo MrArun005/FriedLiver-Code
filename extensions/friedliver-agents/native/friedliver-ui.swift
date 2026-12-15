@@ -209,14 +209,33 @@ func windowIdentity(_ app: AXUIElement) -> String {
     return String(format: "%016llx", hash)
 }
 
-/// Where a control is on screen, for the FriedLiver pointer (friedliver-pointer draws its ring there): ["frame": [x, y,
-/// width, height]] in points from the top-left of the main display, or nothing when the app does not say.
-func framed(_ element: AXUIElement) -> [String: Any] {
-    guard let position: AXValue = attribute(element, kAXPositionAttribute as String), let extent: AXValue = attribute(element, kAXSizeAttribute as String) else { return [:] }
+/// An element's frame on screen (points from the top-left of the main display), or nil when the app does not say.
+func rectOf(_ element: AXUIElement) -> CGRect? {
+    guard let position: AXValue = attribute(element, kAXPositionAttribute as String), let extent: AXValue = attribute(element, kAXSizeAttribute as String) else { return nil }
     var origin = CGPoint.zero
     var size = CGSize.zero
-    guard AXValueGetValue(position, .cgPoint, &origin), AXValueGetValue(extent, .cgSize, &size), size.width > 0, size.height > 0 else { return [:] }
-    return ["frame": [Double(origin.x), Double(origin.y), Double(size.width), Double(size.height)]]
+    guard AXValueGetValue(position, .cgPoint, &origin), AXValueGetValue(extent, .cgSize, &size), size.width > 0, size.height > 0 else { return nil }
+    return CGRect(origin: origin, size: size)
+}
+
+/// Where a control is on screen, for the FriedLiver pointer (friedliver-pointer points its cursor there): ["frame": [x,
+/// y, width, height]] in points from the top-left of the main display, or nothing when the app does not say. Only the
+/// part that shows: a text view's frame is its whole document, so it is clipped to each scroll area and the window
+/// around it, and a control scrolled out of sight has no frame.
+func framed(_ element: AXUIElement) -> [String: Any] {
+    guard var rect = rectOf(element) else { return [:] }
+    var up: AXUIElement? = attribute(element, kAXParentAttribute as String)
+    for _ in 0..<40 {
+        guard let parent = up else { break }
+        let role: String = attribute(parent, kAXRoleAttribute as String) ?? ""
+        if role == kAXScrollAreaRole as String || role == kAXWindowRole as String || role == "AXSheet", let clip = rectOf(parent) {
+            rect = rect.intersection(clip)
+            if rect.isNull || rect.width < 1 || rect.height < 1 { return [:] }
+        }
+        if role == kAXWindowRole as String { break }
+        up = attribute(parent, kAXParentAttribute as String)
+    }
+    return ["frame": [Double(rect.minX), Double(rect.minY), Double(rect.width), Double(rect.height)]]
 }
 
 // ---- Screen and pointer ----

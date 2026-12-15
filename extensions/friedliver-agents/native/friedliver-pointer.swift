@@ -382,6 +382,16 @@ final class Overlay {
         pill.opacity = label.isEmpty ? 0 : 1
         CATransaction.commit()
 
+        // Never popping up in place: the first time (or after a pause) the cursor glides in from a little up and to the left.
+        if !animate, let t = tip {
+            let glide = CABasicAnimation(keyPath: "position")
+            glide.fromValue = NSValue(point: local(CGPoint(x: t.x - 70, y: t.y - 50)))
+            glide.toValue = NSValue(point: local(t))
+            glide.duration = max(0.12, moveMs / 1000)
+            glide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            cursor.add(glide, forKey: "glideIn")
+        }
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         pillText.removeFromSuperlayer()
@@ -397,7 +407,7 @@ final class Overlay {
 
         // A click: a small, brief ripple at the tip once the cursor is there, when the action happens.
         if click, let t = tip {
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(leadMs, animate ? moveMs : 0) / 1000) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(leadMs, moveMs) / 1000) { [weak self] in
                 guard let self = self, self.shownId == id else { return }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)

@@ -272,11 +272,25 @@ public static class FlUi {
   [DllImport("user32.dll", EntryPoint = "SetThreadDpiAwarenessContext")] static extern IntPtr FrameDpiAware(IntPtr context);
   /// Where a control is on screen, for the FriedLiver pointer (pointerOverlay.ts): [x, y, width, height] in physical
   /// pixels (per-monitor aware, as the overlay and the pointer tools count them), or null when it has no place.
+  /// Only the part that shows: clipped to each scrolling ancestor and the window around it (a long document's text
+  /// area is taller than its view); null when it is scrolled out of sight.
   static int[] FrameOf(AutomationElement e) {
     try { FrameDpiAware(new IntPtr(-4)); } catch (Exception) { }
     try {
       var r = e.Current.BoundingRectangle;
       if (r.IsEmpty || double.IsInfinity(r.Width) || double.IsInfinity(r.Height) || r.Width < 1 || r.Height < 1) return null;
+      var up = TreeWalker.RawViewWalker.GetParent(e);
+      for (int n = 0; up != null && n < 40 && !Automation.Compare(up, AutomationElement.RootElement); n++) {
+        bool clips = up.Current.ControlType == ControlType.Window;
+        try { clips = clips || (bool)up.GetCurrentPropertyValue(AutomationElement.IsScrollPatternAvailableProperty); } catch (Exception) { }
+        var c = up.Current.BoundingRectangle;
+        if (clips && !c.IsEmpty && !double.IsInfinity(c.Width) && !double.IsInfinity(c.Height)) {
+          r.Intersect(c);
+          if (r.IsEmpty || r.Width < 1 || r.Height < 1) return null;
+        }
+        if (up.Current.ControlType == ControlType.Window) break;
+        up = TreeWalker.RawViewWalker.GetParent(up);
+      }
       return new int[] { (int)Math.Round(r.X), (int)Math.Round(r.Y), (int)Math.Round(r.Width), (int)Math.Round(r.Height) };
     } catch (Exception) { return null; }
   }

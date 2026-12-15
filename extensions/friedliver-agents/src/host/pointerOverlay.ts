@@ -410,9 +410,11 @@ public static class FlPointer {
       if (mode == "background" && !OnTop(pid, hasT ? tip : Center(box))) { showing = false; pointer.Off(); shownId = id; Say("{\"shown\":" + id + ",\"hidden\":true}"); return; }
       dragTo = k == "drag" && dto != null && dto.Length == 2 && !win.IsEmpty ? new PointF(win.X + (float)dto[0], win.Y + (float)dto[1]) : PointF.Empty;
       bool glide = hasT && wasTip && (showing || (DateTime.UtcNow - lastShown).TotalMilliseconds < 3000);
-      from = glide ? now : tip; to = tip; now = from; avoid = box; hasTip = hasT; wasTip = hasT; click = clicks && hasT;
+      // Never popping up in place: from where it was, else gliding in from a little up and to the left.
+      float s0 = hasT ? Dpi(tip) : 1f;
+      from = glide ? now : new PointF(tip.X - 70 * s0, tip.Y - 50 * s0); to = tip; now = from; avoid = box; hasTip = hasT; wasTip = hasT; click = clicks && hasT;
       kind = k; label = text ?? ""; shownId = id;
-      color = Hex(c, color); ink = Hex(i, ink); moveMs = glide ? Math.Max(0, Math.Min(3000, move)) : 0; leadMs = Math.Max(0, Math.Min(3000, lead));
+      color = Hex(c, color); ink = Hex(i, ink); moveMs = Math.Max(0, Math.Min(3000, move)); leadMs = Math.Max(0, Math.Min(3000, lead));
       moved = DateTime.UtcNow; doneAt = DateTime.MaxValue; showing = true;
       Step();
       var pill = LabelAt(to);
