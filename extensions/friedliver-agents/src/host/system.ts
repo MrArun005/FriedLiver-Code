@@ -148,6 +148,7 @@ const PS_UI_TYPE = String.raw`Add-Type -AssemblyName UIAutomationClient, UIAutom
 Add-Type -ReferencedAssemblies ([System.Windows.Automation.AutomationElement].Assembly.Location), ([System.Windows.Automation.ControlType].Assembly.Location), ([System.Windows.Rect].Assembly.Location), ([System.Windows.Forms.SendKeys].Assembly.Location) -IgnoreWarnings -TypeDefinition @'
 using System; using System.Collections; using System.Collections.Generic; using System.Diagnostics; using System.Globalization;
 using System.Runtime.InteropServices; using System.Text; using System.Text.RegularExpressions; using System.Windows.Automation;
+// Only mscorlib and System.dll besides the assemblies named above: Add-Type references no more (so no HashSet, no LINQ).
 public static class FlUi {
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c);
@@ -174,8 +175,8 @@ public static class FlUi {
     { ControlType.Calendar, "calendar" }, { ControlType.Thumb, "thumb" }
   };
   // Roles worth a line of their own even without a name; a group is only shown when named.
-  static readonly HashSet<string> ShownUnnamed = new HashSet<string> { "button", "text field", "text area", "checkbox", "radio button", "popup", "menu button", "slider", "combo box", "tab", "tabs", "stepper", "row", "table", "list", "outline", "toolbar", "window", "menu bar" };
-  static readonly HashSet<string> NoValue = new HashSet<string> { "text", "link", "button", "menu button", "menu item", "menu", "menu bar", "image", "group", "window", "tabs", "toolbar" };
+  static readonly List<string> ShownUnnamed = new List<string> { "button", "text field", "text area", "checkbox", "radio button", "popup", "menu button", "slider", "combo box", "tab", "tabs", "stepper", "row", "table", "list", "outline", "toolbar", "window", "menu bar" };
+  static readonly List<string> NoValue = new List<string> { "text", "link", "button", "menu button", "menu item", "menu", "menu bar", "image", "group", "window", "tabs", "toolbar" };
 
   static string Short(string s, int max) {
     if (s == null) return null;
@@ -406,7 +407,7 @@ public static class FlUi {
 
   public static string Keys(int pid, string send) {
     try {
-      if (send == null || !Combo.IsMatch(send)) return Answer("error", "not a key FriedLiver sends");
+      if (send == null || send.IndexOf((char)10) >= 0 || !Combo.IsMatch(send)) return Answer("error", "not a key FriedLiver sends");
       var window = Window(pid);
       if (window == null) return Answer("error", "the app has no window to send keys to");
       var h = Handle(window);
@@ -460,9 +461,14 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
 };
 
 /** SendKeys' names for the keys system_ui_keys sends (KEY_NAMES); a character SendKeys reads as a command goes in braces. */
-const WIN_KEY_NAMES: Record<string, string> = { return: '{ENTER}', tab: '{TAB}', space: ' ', escape: '{ESC}', delete: '{BACKSPACE}', forwarddelete: '{DELETE}', up: '{UP}', down: '{DOWN}', left: '{LEFT}', right: '{RIGHT}', home: '{HOME}', end: '{END}', pageup: '{PGUP}', pagedown: '{PGDN}' };
+const WIN_KEY_NAMES: Record<string, string> = { return: '{ENTER}', enter: '{ENTER}', tab: '{TAB}', space: ' ', escape: '{ESC}', delete: '{BACKSPACE}', forwarddelete: '{DELETE}', up: '{UP}', down: '{DOWN}', left: '{LEFT}', right: '{RIGHT}', home: '{HOME}', end: '{END}', pageup: '{PGUP}', pagedown: '{PGDN}' };
 export const WIN_KEYS: ReadonlyMap<string, string> = new Map(
-  [...KEY_NAMES].map((k) => [k, WIN_KEY_NAMES[k] ?? (/^f\d+$/.test(k) ? `{${k.toUpperCase()}}` : /^[+^%~(){}[\]]$/.test(k) ? `{${k}}` : k)]),
+  [...KEY_NAMES].flatMap((k): [string, string][] => {
+    if (Object.hasOwn(WIN_KEY_NAMES, k)) return [[k, WIN_KEY_NAMES[k]]];
+    if (/^f\d+$/.test(k)) return [[k, `{${k.toUpperCase()}}`]];
+    // One character stands for itself; a longer name with no entry above is never sent as text.
+    return k.length === 1 ? [[k, /^[+^%~(){}[\]]$/.test(k) ? `{${k}}` : k]] : [];
+  }),
 );
 /** cmd is Ctrl on Windows: agents say cmd+s. */
 const WIN_MODS: ReadonlyMap<string, string> = new Map([['cmd', '^'], ['ctrl', '^'], ['alt', '%'], ['shift', '+']]);
