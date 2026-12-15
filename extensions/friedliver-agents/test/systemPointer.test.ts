@@ -547,6 +547,8 @@ $go.Text = 'Count'; $go.Left = 10; $go.Top = 80; $go.Width = 100
 $go.Add_Click({ $script:n++; $out.Text = 'clicks ' + $script:n })
 $pad = New-Object System.Windows.Forms.Panel
 $pad.Left = 10; $pad.Top = 120; $pad.Width = 300; $pad.Height = 80; $pad.BorderStyle = 'FixedSingle'; $pad.BackColor = 'LightGray'
+# Blank, like a canvas: without it Windows names a pane after the label before it.
+$pad.AccessibleName = ' '
 $script:downX = 0
 $pad.Add_MouseDown({ $script:downX = $_.X; if ($_.Button -eq 'Right') { $out.Text = 'right'; [void]$pw.Focus() } })
 $pad.Add_MouseUp({ if ($_.Button -eq 'Left' -and [Math]::Abs($_.X - $script:downX) -ge 20) { $out.Text = 'dragged ' + ($_.X - $script:downX) } })
@@ -606,7 +608,9 @@ $f.Add_Shown({
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([win.width, win.height]);
     expect(await point(at('name'))).toMatchObject({ role: 'text field', name: 'Name', secure: false, window: win.id, width: win.width, height: win.height });
     expect(await point(at('go'))).toMatchObject({ role: 'button', name: 'Count', secure: false });
-    expect(await point(at('pad'))).toMatchObject({ area: true, secure: false });
+    const pad = await point(at('pad'));
+    console.log('under the pad', JSON.stringify(pad));
+    expect(pad).toMatchObject({ role: 'group', name: '', area: true, secure: false });
     expect(await point(at('pw'))).toMatchObject({ secure: true });
     expect(await point({ x: win.width + 5, y: 5 })).toMatchObject({ error: 'outside', width: win.width, height: win.height, shot: pid });
   }, 300_000);
