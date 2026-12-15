@@ -16,6 +16,9 @@ import type { PointerCall } from '../bridge/protocol';
 import { isVagueControl, asksEveryTime, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, returnRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
+import { isSecretName } from '../shared/riskWords';
+import { cleanSites, siteFromOutline } from '../shared/doitSites';
+import { fileMenuUndo, findUndoItem, restorableValue, windowUndoable, type MenuUndoKind } from '../shared/appUndo';
 import { PsHost, type PsChild } from './psHost';
 import { isSensitive } from './permissions';
 import { userSetting, type InspectedSetting } from './settings';
@@ -1342,6 +1345,8 @@ export interface Prepared {
   thenRead?: { risk: UiRisk; run(signal: AbortSignal): Promise<string> };
   /** A plan with keys or typing: it needs the screen for a moment (held in the background, like those tools). */
   screen?: boolean;
+  /** In a browser: the site its window showed when last read (doitSites.ts); absent when it cannot be told. */
+  site?: string;
 }
 
 /** What the host can say while a call runs: a plan checks it between its steps. */
@@ -1426,6 +1431,8 @@ export async function sweepWindowShots(base = os.tmpdir(), now = Date.now()): Pr
 }
 
 export const NOT_SUPPORTED = "Mac & Windows control isn't supported on this system: FriedLiver can act on macOS and Windows only.";
+/** On Linux, said plainly: not yet (docs/SYSTEM-CONTROL.md, "Linux"). */
+export const NOT_ON_LINUX = "Mac & Windows control isn't supported on Linux yet: FriedLiver can open, read and use other apps on macOS and Windows only. Do this step another way (a terminal command, or ask the user).";
 
 /** Text a program printed, safe in a message: no control characters, short. */
 function said(r: ExecResult): string {
@@ -1711,9 +1718,19 @@ export class SystemControl {
    * (or running), a path must exist and be a document or folder outside the private places, a URL
    * http(s). Throws a message for the agent. Called again just before acting, after the user's OK.
    */
+  /** The site each browser (by app name) last showed in its address bar, from its last whole read. */
+  private readonly sites = new Map<string, string | undefined>();
+
   async prepare(call: SystemCall): Promise<Prepared> {
+    const prepared = await this.prepareCall(call);
+    // In a browser, the site its window shows, for Do it's per-site list (doitSites.ts); undefined when unknown.
+    if (prepared.risk === 'browser' && 'app' in call && typeof call.app === 'string') return { ...prepared, site: this.sites.get(call.app.toLowerCase()) };
+    return prepared;
+  }
+
+  private async prepareCall(call: SystemCall): Promise<Prepared> {
     const p = this.platform;
-    if (!p) throw new Error(NOT_SUPPORTED);
+    if (!p) throw new Error((this.deps.platform ?? process.platform) === 'linux' ? NOT_ON_LINUX : NOT_SUPPORTED);
     const tool = call.tool;
     const done = (target: string, text: string, summary: string, run: Prepared['run']): Prepared => ({ tool, target, text, summary, run });
     // Teach mode ("Show me how"): the agent shows, the person does. Checked here, so a plan's steps are refused too.
@@ -1852,6 +1869,9 @@ export class SystemControl {
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
         const role = plain(c.role ?? 'control', 40);
         const label = plain(c.name ?? '', 120);
+        // A field whose name says password, PIN or one-time code, in English or another language (riskWords.ts), is
+        // treated as a password field even when the app does not mark it secure.
+        if (call.action === 'set_value' && isSecretName(label)) throw new Error(PASSWORD_FIELD);
         const thing = label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
         const verb = call.action === 'press' ? 'Press' : call.action === 'select' ? 'Select' : call.action === 'focus' ? 'Put the cursor in' : 'Fill';
         // In a dialog, its question is on the card too (and checked again before acting, as part of the text).
@@ -1875,7 +1895,10 @@ export class SystemControl {
         const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), (s) => this.ui(exec, s));
         const act = async (signal: AbortSignal) => {
           if (call.action === 'set_value') this.noteWritten(app.pid, call.value);
+          // For "Undo last action": the field's value just before it is filled (appUndo.ts says what can be put back).
+          const before = call.action === 'set_value' ? await this.valueBefore(app, call.id, signal) : undefined;
           await this.guarded(signal, shown);
+          this.noteUndo(app, call.action === 'set_value' ? { kind: 'value', id: call.id, before, after: call.value, what: thing } : { kind: 'menu', menu: call.action === 'press' ? fileMenuUndo(app.name, label) : undefined, what: thing });
           return `Done: ${text} in ${app.name}.`;
         };
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
@@ -1986,7 +2009,15 @@ export class SystemControl {
       risk: 'none',
       once: asksEveryTime('careful', 'none'),
       run: async (signal) => {
+        // For "Undo last action": full screen and minimize (and maximize on Windows) are taken back by the window's own
+        // restore, when the window was in neither state before (appUndo.ts windowUndoable).
+        // No extra look at the window before acting (it would come in the middle of the window system's animations):
+        // what it was is what the last arrange in this session left, else taken as neither full screen nor minimized.
+        const before = this.windowStates.get(app.pid) ?? {};
         const r = await this.ui<WindowState>(this.uiExec(['arrange', String(app.pid), call.action]), signal);
+        this.windowStates.set(app.pid, r);
+        const undo = windowUndoable(this.platform, call.action, before);
+        this.lastAction = { seq: ++this.undoSeq, at: Date.now(), app, what: `${app.name}'s window`, ...(undo ? { how: { kind: 'window' as const, state: undo } } : {}) };
         return `Done: ${text}. ${windowWords(app.name, r)}`;
       },
     };
@@ -2006,7 +2037,10 @@ export class SystemControl {
     const title = plain(v.title ?? '', 200);
     // The last whole window each app showed: after an action, only what changed is handed back.
     const before = this.seen.get(app.pid);
-    if (!from && !menus) this.seen.set(app.pid, { title, nodes });
+    if (!from && !menus) {
+      this.seen.set(app.pid, { title, nodes });
+      if (appRisk(app.name) === 'browser') this.sites.set(app.name.toLowerCase(), siteFromOutline(nodes));
+    }
     // Everything read of this window since its last whole read, by id: what is around a control, for its risk.
     const known = from ? (this.known.get(app.pid) ?? new Map<string, UiNode>()) : new Map<string, UiNode>();
     for (const n of nodes) known.set(n.id, n);
@@ -2509,6 +2543,7 @@ export class SystemControl {
     if (f.secure) throw new Error(PASSWORD_FIELD);
     const role = plain(f.role ?? '', 40);
     const label = plain(f.name ?? '', 120);
+    if (isSecretName(label)) throw new Error(PASSWORD_FIELD);
     const where = f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}`;
     const text = `Type ${quote(call.text, 400)} ${where}`;
     const exec = this.uiExec(['type', pid], call.text);
@@ -2525,9 +2560,74 @@ export class SystemControl {
       run: async (signal) => {
         this.noteWritten(app.pid, call.text);
         await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
+        this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
         return `Typed ${call.text.length} characters in ${app.name}. Take a new screenshot (system_screenshot_window) before the next step.`;
       },
     };
+  }
+
+  // ---- Undo last action (shared/appUndo.ts) ----
+
+  private undoSeq = 0;
+  /** What each app's window was left as by the last system_window here (for Undo). */
+  private readonly windowStates = new Map<number, WindowState>();
+  /** The last action in an app, and how it could be taken back (nothing when it cannot). */
+  private lastAction?: { seq: number; at: number; app: RunningApp; what: string; how?: { kind: 'value'; id: string; before: string; after: string } | { kind: 'menu'; menu: MenuUndoKind } | { kind: 'window'; state: 'fullScreen' | 'minimized' | 'maximized' } };
+
+  private async valueBefore(app: RunningApp, id: string, signal: AbortSignal): Promise<string | undefined> {
+    try {
+      const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), id, '0', '0', '1'], signal);
+      return restorableValue(v.nodes?.[0]);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private noteUndo(app: RunningApp, a: { kind: 'value'; id: string; before: string | undefined; after: string; what: string } | { kind: 'menu'; menu: MenuUndoKind | undefined; what: string }): void {
+    const how = a.kind === 'value' ? (a.before !== undefined ? { kind: 'value' as const, id: a.id, before: a.before, after: a.after } : undefined) : a.menu ? { kind: 'menu' as const, menu: a.menu } : undefined;
+    this.lastAction = { seq: ++this.undoSeq, at: Date.now(), app, what: a.what, ...(how ? { how } : {}) };
+  }
+
+  /** What "Undo last action" would take back now: the last action in an app, if it can be (within WINDOW_SHOT_MS). */
+  undoable(now = Date.now()): { seq: number; kind: 'value' | 'menu' | 'window'; app: string; words: string } | undefined {
+    const a = this.lastAction;
+    if (!a?.how || now - a.at > WINDOW_SHOT_MS) return undefined;
+    const words = a.how.kind === 'value' ? `Put back what ${a.what} held before, in ${a.app.name}` : a.how.kind === 'window' ? `Restore ${a.what}` : `Undo ${a.what} in ${a.app.name} (its Edit ▸ Undo)`;
+    return { seq: a.seq, kind: a.how.kind, app: a.app.name, words };
+  }
+
+  /**
+   * Takes back the last action, as the person asked (their own click, after a confirmation): the field's old value
+   * through the same path it was filled by, once it is checked to still hold what the agent put there; or the app's
+   * own Undo menu item, once its title is checked to name the action. Once only.
+   */
+  async undo(signal: AbortSignal): Promise<string> {
+    const a = this.lastAction;
+    if (!a?.how || Date.now() - a.at > WINDOW_SHOT_MS) throw new Error('There is nothing FriedLiver can undo now.');
+    this.lastAction = undefined;
+    const pid = String(a.app.pid);
+    if (a.how.kind === 'value') {
+      const now = await this.ui<{ nodes?: UiNode[] }>(['read', pid, a.how.id, '0', '0', '1'], signal);
+      const node = now.nodes?.[0];
+      if (!node || (node.value ?? '') !== plain(a.how.after, 300)) throw new Error(`${a.what} in ${a.app.name} changed since the agent filled it, so FriedLiver left it alone.`);
+      await this.ui(this.uiExec(['act', pid, a.how.id, 'set'], a.how.before), signal);
+      return `Put back what ${a.what} held before, in ${a.app.name}.`;
+    }
+    if (a.how.kind === 'window') {
+      const now = await this.ui<WindowState>(this.uiExec(['arrange', pid, 'frame']), signal);
+      if (!now[a.how.state]) throw new Error(`${a.what} changed since the agent arranged it, so FriedLiver left it alone.`);
+      await this.ui(this.uiExec(['arrange', pid, 'restore']), signal);
+      return `Restored ${a.what}.`;
+    }
+    if (this.platform !== 'mac') throw new Error("Windows' Undo items don't say what they undo, so FriedLiver doesn't press them.");
+    const top = await this.ui<{ nodes?: UiNode[] }>(['read', pid, '-', '1', '2', String(SYSTEM_LIMITS.uiNodes)], signal);
+    const edit = (top.nodes ?? []).find((n) => n.id.startsWith('1.') && /^edit$/i.test(String(n.name).trim()));
+    if (!edit) throw new Error(`${a.app.name} shows no Edit menu, so nothing was undone.`);
+    const menu = await this.ui<{ nodes?: UiNode[] }>(['read', pid, edit.id, '0', '3', '80'], signal);
+    const item = findUndoItem((menu.nodes ?? []).map((n) => ({ id: String(n.id), role: String(n.role ?? ''), name: String(n.name ?? ''), ...(n.disabled ? { disabled: true } : {}) })), a.how.menu);
+    if ('why' in item) throw new Error(item.why);
+    await this.ui(this.uiExec(['act', pid, item.id, 'press']), signal);
+    return `Pressed “${plain(item.name, 80)}” in ${a.app.name}.`;
   }
 
   /** Runs the helper for the pointer tools; its refusals become messages that say what to do next. */
@@ -2719,7 +2819,7 @@ export function auditLine(e: { at: number; agent: string; chat: string; call: Sy
  * friedliver.system.* from the user's own settings only (a repository's settings never turn these on):
  * on by default, Full auto never covering them unless the user says so, every tool on unless turned off.
  */
-export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools' | 'showPointer' | 'showMeHow') => InspectedSetting<unknown> | undefined): {
+export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools' | 'showPointer' | 'showMeHow' | 'doitSites' | 'doitOnlyListedSites') => InspectedSetting<unknown> | undefined): {
   enabled: boolean;
   fullAutoAllowed: boolean;
   appControl: UiMode;
@@ -2730,6 +2830,10 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
   showPointer: boolean;
   /** friedliver.system.showMeHow: teach mode; agents show each step and the person does it (acting in apps is refused). */
   showMeHow: boolean;
+  /** friedliver.system.doitOnlyListedSites: Do it presses vaguely named web buttons only on doitSites (doitSites.ts). */
+  doitOnlyListedSites: boolean;
+  /** friedliver.system.doitSites: the sites Do it may do that on. */
+  doitSites: string[];
 } {
   const enabled = userSetting(inspect('enabled')).value;
   const fullAuto = userSetting(inspect('fullAutoAllowed')).value;
@@ -2756,5 +2860,8 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
     // On unless the user's own settings turn it off: a repository never hides what an agent does on the desktop.
     showPointer: userSetting(inspect('showPointer')).value !== false,
     showMeHow: teach,
+    // The user's own values only: a repository never widens (or narrows) where Do it goes ahead.
+    doitOnlyListedSites: inspect('doitOnlyListedSites')?.globalValue === true,
+    doitSites: cleanSites(inspect('doitSites')?.globalValue),
   };
 }

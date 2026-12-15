@@ -507,3 +507,22 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
   assert.ok(!/SetOutputToWaveFile|WaveFileWriter|File\.Write|FileStream|Out-File|Set-Content|Invoke-Expression|iex\b|Start-Process/i.test(nw.NOTES_PS), 'no audio written, nothing run');
   console.log('companion-cross logic: all checks pass');
 })().catch((err) => { console.error(err); process.exitCode = 1; });
+
+// The wake word's controls (wake-controls.js): sensitivity → confidence threshold, mute, what the tray says.
+{
+  const w = require('../src/wake-controls.js');
+  assert.strictEqual(w.sensitivity('loud'), 'normal');
+  assert.ok(w.THRESHOLDS.low > w.THRESHOLDS.normal && w.THRESHOLDS.normal > w.THRESHOLDS.high);
+  assert.strictEqual(w.wakePasses('high', 0.1), true);
+  assert.strictEqual(w.wakePasses('normal', 0.4), false);
+  assert.strictEqual(w.wakePasses('normal', 0.5), true);
+  assert.strictEqual(w.wakePasses('low', 0.7), false);
+  assert.strictEqual(w.wakePasses('low', undefined), false, 'an unknown confidence counts only on high');
+  assert.strictEqual(w.wakePasses('high', undefined), true);
+  assert.strictEqual(w.indicator({ on: true, muted: true, listening: true }), 'muted');
+  assert.strictEqual(w.indicator({ on: true, muted: false, listening: false }), 'paused');
+  assert.strictEqual(w.indicator({ on: false, muted: false, listening: true }), 'off');
+  assert.ok(w.trayWords('listening', 'Hey Thor').includes('Hey Thor'));
+  assert.ok(w.trayWords('muted', 'Hey Thor').includes('muted'));
+}
+console.log('wake controls: ok');

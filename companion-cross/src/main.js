@@ -13,6 +13,7 @@ const menuModel = require('./menu-model');
 const voice = require('./voice');
 const voiceWin = require('./voice-win');
 const wake = require('./wake');
+const wakeControls = require('./wake-controls');
 const { VoiceLink } = require('./voice-link');
 const notes = require('./notes');
 const notesWin = require('./notes-win');
@@ -248,6 +249,8 @@ function menuTemplate() {
         { label: settings.wakeWord ? wake.listeningLine(wakeNameNow()) : `Listen for “${wake.wakePhrase(wakeNameNow())}”`, type: 'checkbox', checked: !!settings.wakeWord, click: (item) => setWake(item.checked) },
         { label: "Use the Character's Name", type: 'checkbox', checked: !String(settings.wakeName || '').trim(), click: (item) => setWakeOverride(item.checked ? '' : wakeNameNow()) },
         { label: `Name: ${wakeNameNow()}…`, click: openWakeName },
+        ...(settings.wakeWord ? [{ label: settings.wakeMuted ? 'Unmute Wake Word' : 'Mute Wake Word', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
+        { label: 'Sensitivity', submenu: wakeControls.SENSITIVITIES.map((s) => ({ label: wakeControls.TITLES[s], type: 'radio', checked: wakeControls.sensitivity(settings.wakeSensitivity) === s, click: () => { settings.wakeSensitivity = s; saveSettings(); } })) },
         { label: 'Its own small recognizer listens while on', enabled: false }] : []),
       ...notesSettingsItems(),
     ] },
@@ -890,13 +893,28 @@ function wakeRename() {
   say(warn || wake.listeningLine(wakeNameNow()), { sticky: true });
 }
 function wakeListen() {
-  if (!VOICE.ok || !settings.wakeWord || voiceNow.utterance || notesNow.id) { listener?.wakeOff(); wakeShown(); return; }
+  if (!VOICE.ok || !settings.wakeWord || settings.wakeMuted || voiceNow.utterance || notesNow.id) { listener?.wakeOff(); wakeListening = false; wakeShown(); return; }
   voiceWin.setWakeName(wakeNameNow());
   listener = listener || new voiceWin.WinListener(voiceEvent);
   listener.wakeOn();
+  wakeListening = true;
   wakeShown();
 }
-function wakeShown() { tray?.setToolTip(settings.wakeWord && VOICE.ok ? `Companion · ${wake.listeningLine(wakeNameNow())}` : 'Companion'); }
+let wakeListening = false;
+/** The tray says whether the wake word listens, always (wake-controls.js). */
+function wakeShown() {
+  const state = wakeControls.indicator({ on: !!settings.wakeWord && VOICE.ok, muted: !!settings.wakeMuted, listening: wakeListening });
+  tray?.setToolTip(wakeControls.trayWords(state, wake.wakePhrase(wakeNameNow())));
+}
+/** One click in the menu, or Ctrl+Alt+M from any app: stop listening at once, or listen again. */
+function toggleWakeMute() {
+  settings.wakeMuted = !settings.wakeMuted;
+  saveSettings();
+  listener?.wakeOff();
+  wakeListen();
+  if (settings.wakeWord) say(settings.wakeMuted ? `Muted: I'm not listening for “${wake.wakePhrase(wakeNameNow())}”. Ctrl+Alt+M to listen again.` : wake.listeningLine(wakeNameNow()), { sticky: true });
+}
+app.whenReady().then(() => { try { globalShortcut.register(wakeControls.MUTE_SHORTCUT, toggleWakeMute); } catch { /* taken: the menu item still mutes */ } });
 function setWake(on) {
   settings.wakeWord = !!on;
   saveSettings();
@@ -989,8 +1007,11 @@ function voiceEvent(e) {
       voiceUpdate();
       return;
     case 'wake':
-      // "Hey <name>": the request is heard as when the mic is clicked (the helper turned the wake word off).
-      if (!id) voiceStart('toggle');
+      // "Hey <name>": the request is heard as when the mic is clicked (the helper turned the wake word off), once its
+      // confidence reaches the chosen sensitivity; below it, the wake word listens again.
+      wakeListening = false;
+      if (!id && wakeControls.wakePasses(settings.wakeSensitivity, e.confidence)) voiceStart('toggle');
+      else if (!id) setTimeout(wakeListen, 200);
       return;
     case 'released':
       if (!id || voiceNow.mode !== 'hold') return;

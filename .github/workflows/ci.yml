@@ -73,7 +73,7 @@ jobs:
         run: |
           npm ci
           # One file at a time: the real-desktop checks share one screen and would take its front window from each other.
-          npx vitest run --no-file-parallelism test/system.test.ts test/systemRequests.test.ts test/systemUi.test.ts test/systemTakeover.test.ts test/appControlTasks.test.ts
+          npx vitest run --no-file-parallelism test/system.test.ts test/setup.test.ts test/systemRequests.test.ts test/systemUi.test.ts test/systemTakeover.test.ts test/appControlTasks.test.ts
       - name: App-control benchmark
         if: always() && runner.os != 'Linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

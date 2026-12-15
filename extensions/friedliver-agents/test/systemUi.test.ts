@@ -180,7 +180,9 @@ describe('SystemControl: inside an app', () => {
     const p = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'set_value', value: nasty });
     expect(p.text).toBe(`Fill text field “Title” with “${nasty}”`);
     await p.run(signal);
-    const act = helper()[1];
+    // The field's value is read first, for "Undo last action" (appUndo.ts); then it is filled.
+    expect(helper()[1].args).toEqual(['read', '501', '0.2', '0', '0', '1']);
+    const act = helper()[2];
     expect(act.args).toEqual(['act', '501', '0.2', 'set']);
     expect(act.input).toBe(nasty);
     expect(act.args.join(' ')).not.toContain('rm -rf');
@@ -194,7 +196,8 @@ describe('SystemControl: inside an app', () => {
     await expect(disabled.sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press' })).rejects.toThrow(/disabled/);
     const gone = control(() => ({ error: 'gone' }));
     await expect(gone.sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press' })).rejects.toThrow(/not there any more/);
-    const late = control((e) => (e.args[0] === 'describe' ? { role: 'text field', name: 'Pin' } : { error: 'secure' }));
+    // A field the app reports secure only when acting (a name like "PIN" itself is refused up front: riskWords.ts).
+    const late = control((e) => (e.args[0] === 'describe' ? { role: 'text field', name: 'Number' } : { error: 'secure' }));
     await expect((await late.sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'set_value', value: '1' })).run(signal)).rejects.toThrow(/password field/);
   });
 
@@ -534,7 +537,7 @@ describe('SystemControl: inside an app, on Windows', () => {
     const secure = winControl(() => ({ secure: true }));
     await expect(secure.sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.1', action: 'set_value', value: 'hunter2' })).rejects.toThrow(/password field/);
     expect(secure.ui()).toHaveLength(1);
-    const late = winControl((call) => (call === 'Describe' ? { role: 'text field', name: 'Pin' } : { error: 'secure' }));
+    const late = winControl((call) => (call === 'Describe' ? { role: 'text field', name: 'Number' } : { error: 'secure' }));
     await expect((await late.sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.1', action: 'set_value', value: '1' })).run(signal)).rejects.toThrow(/password field/);
     await expect(winControl(() => ({ role: 'button', name: 'Save', disabled: true })).sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.1', action: 'press' })).rejects.toThrow(/disabled/);
     await expect(winControl(() => ({ error: 'gone' })).sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.1', action: 'press' })).rejects.toThrow(/not there any more/);
@@ -741,4 +744,57 @@ $f.Controls.AddRange(@($name, $pw, $go, $out))
     expect(await call(PS.uiDescribe, { id: '0.77' })).toEqual({ trusted: true, error: 'gone' });
     expect(await call(PS.uiAct, { id: '0.0.0.0.9', action: 'press' })).toEqual({ trusted: true, error: 'gone' });
   }, 180_000);
+});
+
+describe('Undo last action (appUndo.ts): the same path back, checked first', () => {
+  it('puts a filled field back through set_value, only while it still holds what the agent put there', async () => {
+    let field = 'old@example.com';
+    const { sys, helper } = control((e) => {
+      if (e.args[0] === 'describe') return { role: 'text field', name: 'To' };
+      if (e.args[0] === 'read') return { title: 'New Message', nodes: [{ id: '0.2', role: 'text field', name: 'To', value: field }] };
+      if (e.args[0] === 'act' && e.args[3] === 'set') field = e.input ?? '';
+      return { ok: true };
+    });
+    await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'set_value', value: 'new@example.com' })).run(signal);
+    expect(sys.undoable()).toMatchObject({ kind: 'value', app: 'Notes' });
+    expect(await sys.undo(signal)).toMatch(/^Put back what text field “To” held before/);
+    expect(helper().at(-1)).toMatchObject({ args: ['act', '501', '0.2', 'set'], input: 'old@example.com' });
+    expect(field).toBe('old@example.com');
+    // Once only.
+    expect(sys.undoable()).toBeUndefined();
+    await expect(sys.undo(signal)).rejects.toThrow(/nothing FriedLiver can undo/);
+    // Changed since (the person typed in it): left alone.
+    await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'set_value', value: 'b@example.com' })).run(signal);
+    field = 'the person typed this';
+    const before = helper().length;
+    await expect(sys.undo(signal)).rejects.toThrow(/changed since/);
+    expect(helper().slice(before).some((e) => e.args[0] === 'act')).toBe(false);
+  });
+
+  it('a press, a long field or a text area cannot be undone that way', async () => {
+    const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'text area', name: 'Body' } : e.args[0] === 'read' ? { nodes: [{ id: '0.3', role: 'text area', name: 'Body', value: 'x' }] } : { ok: true }));
+    await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.3', action: 'set_value', value: 'y' })).run(signal);
+    expect(sys.undoable()).toBeUndefined();
+    await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.3', action: 'press' })).run(signal);
+    expect(sys.undoable()).toBeUndefined();
+  });
+});
+
+describe("a browser's site, for Do it's per-site list (doitSites.ts)", () => {
+  it('comes from the address bar of the window last read; unknown before', async () => {
+    const { sys } = control((e) =>
+      e.args[0] === 'read'
+        ? { title: 'Basket', nodes: [{ id: '0.1', role: 'text field', name: 'Address and search bar', value: 'shop.test/basket' }, { id: '0.4', role: 'button', name: 'Continue' }] }
+        : e.args[0] === 'describe'
+          ? { role: 'button', name: 'Continue' }
+          : { ok: true },
+    );
+    const before = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press' });
+    expect(before.risk).toBe('browser');
+    expect(before.site).toBeUndefined();
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press' })).site).toBe('shop.test');
+    // Not for an app that is not a browser.
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).site).toBeUndefined();
+  });
 });

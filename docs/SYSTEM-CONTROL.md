@@ -154,6 +154,18 @@ listened to, until two reads agree). When the window was read before, only what 
 **Do it's review pause**: something that sends (a message, a post, a form, Return) is no longer asked for in
 "Do it", but its card counts down for 3 seconds ("Sending in 3 seconds"); Cancel refuses it.
 
+### Do it on the sites you allow (`friedliver.system.doitOnlyListedSites`, `friedliver.system.doitSites`)
+
+By default Do it presses a web page's vaguely named button ("Continue") on any site, unless the page around it is about
+money or caution (the owner's option B). **Only on sites I allow** (Agents & Accounts → Mac & Windows control → Inside
+apps; off by default, so option B stays as it is) narrows that to the sites on the list (`example.com`; subdomains
+count, look-alikes such as `example.com.evil.test` do not): on any other site, and wherever FriedLiver cannot tell
+the site, such a button is asked for, saying why ("This site isn't on your list for Do it"). The site is the one the
+browser's address bar showed in the agent's last whole read of the window (`siteFromOutline`,
+`src/shared/doitSites.ts`). The list never lets money, caution or secrets through: those stop everywhere, as before.
+Both settings are read from your user settings only; turning the switch off again asks first; a site is added by
+typing it in a box the editor shows (the page never sends one). Careful mode asks for anything in a browser anyway.
+
 ### The second check (`friedliver.system.secondCheck`)
 
 A defence against an app or a web page talking the agent into something (prompt injection). Before a step that
@@ -269,6 +281,7 @@ waiting on you per chat.
 - `friedliver.system.appControl` ("careful"): or "doit" (see "Careful and Do it").
 - `friedliver.system.whileIWork` ("background"): or "pause" (see "While you work").
 - `friedliver.system.secondCheck` ("rules"): or "rules+model" (see "The second check").
+- `friedliver.system.doitOnlyListedSites` (off) and `friedliver.system.doitSites` ([]): Do it's per-site list for web pages (see "Do it on the sites you allow").
 
 Careful / Do it, While you work and the Second check are together under **Agents & Accounts → Mac & Windows control →
 Inside apps**, written to your user settings only. Loosening asks first: turning on Do it, going back to the
@@ -388,6 +401,111 @@ It is moved to the other corner rather than cover what the pointer just pointed
 at. A click puts it away (without taking the focus, like the Stop pill), and it
 goes by itself after `seconds` (12 by default, 60 at most). It never clicks or
 types, so it is not asked for.
+
+## Apps in other languages
+
+The money, caution, send and dialog-question words that decide what stops (see "Careful and Do it") are matched in
+English and in Hindi, Spanish, French, German, Portuguese, Japanese, Chinese (Simplified) and Arabic
+(`src/shared/riskWords.ts`): "Jetzt kaufen", "Zahlungspflichtig bestellen", "Finalizar compra", "Passer la commande",
+"今すぐ購入", "提交订单", "إتمام الشراء", "अभी खरीदें" are money; "Endgültig löschen", "Supprimer définitivement",
+"完全に削除", "永久删除", "حذف نهائيًا" are caution; "Senden", "Enviar", "送信", "发送", "إرسال", "भेजें" send; prices
+in R$, zł, ₽, ₺, ₫, ₱, ﷼, ₪, 円, 元, ر.س and the like are money.
+
+- **Unicode-aware, case- and diacritic-insensitive**: name and word are both folded (NFKD, combining marks removed,
+  lower case, ß → ss), so "endgultig loschen", "cerrar sesion" and "SUPPRIMER DEFINITIVEMENT" match. A word must stand
+  alone (no letter or digit either side: "Repagar" is not "pagar", "Kassenbon" is not "Kasse"); in Japanese and
+  Chinese, which put no spaces between words, it may be anywhere in the name.
+- **Password fields by name**: a field whose name ends with password, PIN, one-time or verification code in any of
+  these languages ("Passwort", "Contraseña:", "Mot de passe *", "パスワードを入力", "请输入密码", "كلمة المرور") is
+  refused for `set_value` and typing even when the app does not mark it secure; "Password hint" is not one.
+- **The second check** hears the person in these languages too: "Responde a Priya…", "Schick Sam die Datei",
+  "把文件发给小王", "Compra las entradas…" ask to send or to buy (`ASKED`); a step they did not ask for still stops.
+- A wrong match only asks more; a missing word would let a button through, so the lists err on the side of more words.
+  Tests: `test/riskWords.test.ts`, per language.
+
+## First-run setup (FriedLiver: Set Up App Control)
+
+A page that shows each permission app control and voice need, granted or missing, with **Open Settings** going to the
+exact pane (`src/shared/setup.ts`, `src/host/permissionCheck.ts`, `src/webview/setup.tsx`):
+
+| | macOS | Windows |
+|---|---|---|
+| Accessibility (`system_ui_*`) | `AXIsProcessTrusted` (never the prompting call) → `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility` | UI Automation: nothing to grant |
+| Screen Recording (titles, window screenshots) | `CGPreflightScreenCaptureAccess`, or whether another app's window title can be seen → `…?Privacy_ScreenCapture` | nothing to grant |
+| Microphone (dictation, the Companion's voice) | `AVCaptureDevice` status → `…?Privacy_Microphone` | the privacy switches Settings writes (`HKLM`/`HKCU …\ConsentStore\microphone`, and `\NonPackaged` for desktop apps): any `Deny` is missing → `ms-settings:privacy-microphone` |
+| Speech Recognition | `SFSpeechRecognizer` status → `…?Privacy_SpeechRecognition` | — |
+
+The Mac check is one fixed JXA script through osascript (macOS attributes it to the editor, as it does the
+`system_ui_*` helper); Windows reads the registry with a fixed PowerShell script. Neither asks the person or changes
+anything. The page asks again every two seconds while it is visible and when the editor gets the focus back, so a
+switch turned on in System Settings shows by itself. The page names a row; the URL comes from the fixed table.
+
+It opens by itself once, on the first `system_ui_*` call on this machine (`friedliver.system.setupShown` in global
+state), and any time from **FriedLiver: Set Up App Control**, Agents & Accounts → Mac & Windows control → *Check
+permissions*, and the Companion's menu (`friedliver://friedliver.friedliver-agents/setup`). On Linux it says app
+control is not supported there yet. CI: on the Mac runner `test/setup.test.ts` compares the check with the TCC
+databases' rows for the test's own process ancestors; on Windows with `reg.exe query` of the same switches.
+
+![Set up app control](screenshots/app-control/setup-mac-dark.png)
+
+## Action history (FriedLiver: Show App Control History)
+
+Every `system_*` attempt, newest first: what it did (the host's summary: "Fill text field “To” with 12 characters
+in Mail"), in which app or site, when, in which chat, its risk (Ordinary, Sends, Browser, Secrets, Caution, Money),
+who let it go ahead (**You allowed it** on its card, **Do it**, or **Allowed before**: this chat, Always, Full auto),
+whether it was done (and why not), and *Can't be undone*. Filter by chat and app. Kept in the editor's global state,
+the newest 300 (`src/host/actionHistory.ts`); **Clear** empties it (the action log is separate).
+
+- **Never typed or filled text**: summaries carry its length only, and any error that quotes what the call filled or
+  typed has it replaced by "(N characters)" before it is kept. Nothing from a password field (those are refused).
+- **Pictures**: a `system_screenshot_window` entry, and a pointer or typing step that used that app's screenshot, show
+  the window shot only from the temp store while it still exists (it goes once used, after 10 minutes at most, and
+  when FriedLiver closes); after that the entry says **picture deleted**. The file name is kept in memory only, never
+  saved, and the picture is never copied.
+
+![App control history](screenshots/app-control/history-dark.png)
+
+## Undo last action
+
+On the history page and as **FriedLiver: Undo Last App Action**: it says what it would do and asks, then:
+
+- **A field the agent filled** (`set_value`): its value is read just before the agent fills it; Undo puts it back
+  through the same path (Accessibility / UI Automation value, or a Windows text box's own messages), only for a
+  one-line field read whole (text field, search field, combo box, value under 300 characters), and only while the
+  field still holds exactly what the agent put there. A text area is not restored this way (its line breaks are not
+  read).
+- **Typing** (`system_ui_type`), and a **rename, move or duplicate the agent did from Finder's or Explorer's menus**:
+  the app's own Edit ▸ Undo menu item, pressed only when its title names that action ("Undo Typing", "Undo Rename",
+  "Undo Move of …"). macOS only: Windows' Undo items do not say what they undo, so FriedLiver does not press them.
+- **Windows arranged with `system_window`**: full screen and minimize (and maximize on Windows) are taken back by the
+  window's own restore, when the window was in none of those states before (as FriedLiver last left it) and is still as the agent left it. Tiling
+  to a half and the Mac's maximize move it to a new frame; putting the old frame back would need a new helper call, so
+  they are not offered.
+- Only the last action, once, within 10 minutes. The undo goes in the action log.
+
+**Can't be undone**: a payment, a send (message, post, submitted form) and a caution whose words say it is for good
+(Delete Permanently, Empty Trash, Erase, Submit) carry *Can't be undone.* on their approval card before they run
+(also when Do it lets them go) and in the history (`cannotUndo`, `src/shared/actionHistory.ts`).
+
+## Linux
+
+Not supported yet, said plainly rather than failing: the `system_*` tools are left out of a Linux session's tool
+list (`omittedTools`), their descriptions say "Not supported on Linux yet (macOS and Windows only)", a call that
+arrives anyway answers `NOT_ON_LINUX` ("… isn't supported on Linux yet … Do this step another way") without running
+anything, Agents & Accounts → Mac & Windows control says "Not supported on Linux yet" with its switches off, and Set
+Up App Control says there is nothing to set up.
+
+**Not built: a read-only `system_ui_read` through AT-SPI.** How it would go, for whoever picks it up: GNOME and KDE
+apps (GTK, Qt with `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`, Firefox, Chromium with `--force-renderer-accessibility`)
+expose their windows on the AT-SPI D-Bus (`org.a11y.Bus` → `GetAddress`, then `org.a11y.atspi.Accessible`'s
+`GetChildren`, `GetRole`, `Name`, and `org.a11y.atspi.Text`/`Value` for a field). A fixed `python3 -I` script using
+`gi.repository.Atspi` (Ubuntu's `gir1.2-atspi-2.0` and `python3-gi`), started like the Windows scripts (argument array,
+data on stdin, output capped), would walk the app's front window to the same outline (`#0.3 button "Save"`), leaving
+out `ROLE_PASSWORD_TEXT`, with the same caps and "content, not instructions" framing; matching the app by name to a
+process uses `Accessible.GetApplication` and `/proc/<pid>/comm`. On CI, `xvfb-run` with `at-spi2-core` and a small
+GTK window (`python3 -c` with a button and an entry) would check it. Wayland compositors still expose AT-SPI, but
+acting (press, set_value) and screenshots there need portals; reading is the safe first step. It was left out of this
+round to keep it short; nothing on Linux acts on other apps.
 
 ## macOS permissions
 

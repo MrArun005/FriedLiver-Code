@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let notes = NotesController()
     private let wake = WakeListener()
     private var notesKey: GlobalHotKey?
+    /// ⌃⌥M mutes or unmutes the wake word from any app.
+    private var wakeMuteKey: GlobalHotKey?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         clipboard.start()
@@ -189,6 +191,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - The wake word ("Hey <name>", off until turned on)
 
     private var wakeOn: Bool { UserDefaults.standard.bool(forKey: "wakeWord") }
+    /// Muted: the wake word stays on but does not listen until unmuted (one click in the menu, or ⌃⌥M).
+    private var wakeMuted: Bool { UserDefaults.standard.bool(forKey: "wakeMuted") }
+    private var wakeSensitivity: WakeSensitivity { WakeSensitivity(stored: UserDefaults.standard.string(forKey: "wakeSensitivity")) }
     /// The chosen character's name unless the person named it themselves (Wake Word › Name).
     private var wakeName: String { Wake.effectiveName(override: UserDefaults.standard.string(forKey: "wakeName"), character: store.choice.displayName) }
     private var wakeFollowsCharacter: Bool { (UserDefaults.standard.string(forKey: "wakeName") ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
@@ -212,17 +217,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.character?.say(problem.line, sticky: true)
             self?.wakeChanged()
         }
+        // The menu-bar icon follows whether it really listens (it starts once macOS has said yes).
+        wake.onState = { [weak self] in DispatchQueue.main.async { self?.wakeChanged() } }
+        wakeMuteKey = GlobalHotKey(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(controlKey | optionKey)) { [weak self] in self?.toggleWakeMute() }
         // After each request it listens for the wake word again.
         voice.onIdle = { [weak self] in self?.listenForWake() }
         listenForWake()
     }
 
+    /// One click (or ⌃⌥M): stop listening at once, or listen again. Turning the wake word off is under Wake Word.
+    private func toggleWakeMute() {
+        UserDefaults.standard.set(!wakeMuted, forKey: "wakeMuted")
+        wake.stop()
+        listenForWake()
+        guard wakeOn else { return }
+        character?.say(wakeMuted ? "Muted: I'm not listening for “\(Wake.phrase(wakeName))”. ⌃⌥M to listen again." : Wake.listeningLine(wakeName), sticky: true)
+    }
+
+    private func setWakeSensitivity(_ s: WakeSensitivity) {
+        UserDefaults.standard.set(s.rawValue, forKey: "wakeSensitivity")
+        wake.stop()
+        listenForWake()
+    }
+
     /// On when the setting is, and the microphone is free (not hearing a request, not taking notes).
     private func listenForWake() {
-        if !wakeOn || notes.isOn {
+        if !wakeOn || wakeMuted || notes.isOn {
             wake.stop()
         } else if !voice.isListening {
             wake.name = wakeName
+            wake.sensitivity = wakeSensitivity
             wake.start()
         }
         wakeChanged()
@@ -271,21 +295,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return follow
             }(),
             action("Name: \(wakeName)…", help: "Your own name for it: Thor, IronMan…") { [weak self] in self?.askWakeName() },
+            submenu("Sensitivity", symbol: "dial.medium", help: wakeSensitivity.title, items: WakeSensitivity.allCases.map { level in
+                let item = action(level.title) { [weak self] in self?.setWakeSensitivity(level) }
+                item.state = level == wakeSensitivity ? .on : .off
+                return item
+            }),
             .separator(),
             note("Heard on this Mac only; the audio is never kept"),
             note("Listens while on, so it uses some battery"),
         ])
     }
 
-    /// The menu-bar icon: a red dot while notes are taken, a mic wave while the wake word listens.
+    /// The menu-bar icon, always visible: a red dot while notes are taken; with the wake word on, a filled wave while
+    /// it listens, a crossed-out mic while muted, an empty wave while the microphone is busy (WakeIndicator).
     private func wakeChanged() {
         guard !notes.isOn else { return }
         let button = statusItem?.button
-        if wakeOn {
-            button?.image = NSImage(systemSymbolName: "waveform.circle.fill", accessibilityDescription: Wake.listeningLine(wakeName))
-        } else {
-            button?.image = NSImage(systemSymbolName: "figure.wave", accessibilityDescription: "Companion")
+        let shown = WakeIndicator.state(on: wakeOn, muted: wakeMuted, listening: wake.isOn).symbol(phrase: Wake.phrase(wakeName))
+        button?.image = NSImage(systemSymbolName: shown.name, accessibilityDescription: shown.words)
+        button?.toolTip = shown.words
+    }
+
+    /// FriedLiver's own pages for app control, opened in the editor (its URI handler): the permission check and the history.
+    private func appControlItem() -> NSMenuItem {
+        let open = { (page: String) in
+            if let url = URL(string: "friedliver://friedliver.friedliver-agents/\(page)") { NSWorkspace.shared.open(url) }
         }
+        return submenu("App Control", symbol: "cursorarrow.click.2", help: "What agents may do in your apps", items: [
+            action("Set Up App Control…", symbol: "lock.shield", help: "Which macOS permissions FriedLiver has, with a button to each") { open("setup") },
+            action("App Control History…", symbol: "clock.arrow.circlepath", help: "What agents did in your apps") { open("history") },
+        ])
+    }
+
+    /// One click to mute or unmute, at the top of the menu while the wake word is on.
+    private func wakeMuteItem() -> NSMenuItem {
+        let item = action(wakeMuted ? "Unmute Wake Word" : "Mute Wake Word", symbol: wakeMuted ? "mic.slash" : "mic", help: "⌃⌥M from any app") { [weak self] in self?.toggleWakeMute() }
+        item.state = wakeMuted ? .on : .off
+        return item
     }
 
     // MARK: - Meeting notes
@@ -392,7 +438,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             items.append(action("Bring Out", symbol: "arrow.up.to.line", help: "Bring it out") { [weak self] in self?.character?.bringOut() })
         }
-        return items + [.separator()] + behaviourItems() + [voiceShortcutItem(), wakeItem(), .separator()]
+        return items + [.separator()] + behaviourItems() + [voiceShortcutItem(), wakeItem()] + (wakeOn ? [wakeMuteItem()] : []) + [appControlItem(), .separator()]
     }
 
     /// How it behaves, as two ticks.

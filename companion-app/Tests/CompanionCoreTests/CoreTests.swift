@@ -679,3 +679,44 @@ final class WakeTests: XCTestCase {
         XCTAssertNil(Wake.nameWarning("Thor"))
     }
 }
+
+final class WakeControlsTests: XCTestCase {
+    func testSensitivityThresholdsAndStoredValue() {
+        XCTAssertEqual(WakeSensitivity(stored: nil), .normal)
+        XCTAssertEqual(WakeSensitivity(stored: "loud"), .normal)
+        XCTAssertEqual(WakeSensitivity(stored: "low"), .low)
+        XCTAssertGreaterThan(WakeSensitivity.low.threshold, WakeSensitivity.normal.threshold)
+        XCTAssertGreaterThan(WakeSensitivity.normal.threshold, WakeSensitivity.high.threshold)
+    }
+
+    func testHighWakesOnTheFirstPartialResult() {
+        var gate = WakeGate(.high)
+        XCTAssertTrue(gate.heard(matched: true, isFinal: false, confidences: [0, 0]))
+    }
+
+    func testNormalNeedsTwoPartialResultsInARow() {
+        var gate = WakeGate(.normal)
+        XCTAssertFalse(gate.heard(matched: true, isFinal: false, confidences: []))
+        XCTAssertFalse(gate.heard(matched: false, isFinal: false, confidences: []))
+        XCTAssertFalse(gate.heard(matched: true, isFinal: false, confidences: []))
+        XCTAssertTrue(gate.heard(matched: true, isFinal: false, confidences: []))
+    }
+
+    func testLowWaitsForAConfidentFinalResult() {
+        var gate = WakeGate(.low)
+        XCTAssertFalse(gate.heard(matched: true, isFinal: false, confidences: []))
+        XCTAssertFalse(gate.heard(matched: true, isFinal: false, confidences: []))
+        XCTAssertFalse(gate.heard(matched: true, isFinal: true, confidences: [0.9, 0.5]))
+        XCTAssertTrue(gate.heard(matched: true, isFinal: true, confidences: [0.9, 0.8]))
+        XCTAssertFalse(gate.heard(matched: false, isFinal: true, confidences: [1]))
+    }
+
+    func testTheIndicatorAlwaysSaysWhetherItListens() {
+        XCTAssertEqual(WakeIndicator.state(on: false, muted: true, listening: true), .off)
+        XCTAssertEqual(WakeIndicator.state(on: true, muted: true, listening: true), .muted)
+        XCTAssertEqual(WakeIndicator.state(on: true, muted: false, listening: true), .listening)
+        XCTAssertEqual(WakeIndicator.state(on: true, muted: false, listening: false), .paused)
+        XCTAssertEqual(WakeIndicator.muted.symbol(phrase: "Hey Thor").name, "mic.slash.circle.fill")
+        XCTAssertTrue(WakeIndicator.listening.symbol(phrase: "Hey Thor").words.contains("Hey Thor"))
+    }
+}

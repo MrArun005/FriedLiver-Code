@@ -9,7 +9,7 @@ import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { EXTERNAL_TOOLS, handle, TOOLS } from '../src/bridge/mcp';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
-import { auditLine, capBytes, JXA, MAC_BIN, NOT_SUPPORTED, PS, PS_LOADER, powershell, RateLimit, SystemControl, winPowerShell, type Exec, type ExecResult } from '../src/host/system';
+import { auditLine, capBytes, JXA, MAC_BIN, NOT_ON_LINUX, NOT_SUPPORTED, PS, PS_LOADER, powershell, RateLimit, SystemControl, winPowerShell, type Exec, type ExecResult } from '../src/host/system';
 import { describeGrant, isGrant } from '../src/shared/permissions';
 import { alwaysAllowable, isDangerousApp, SYSTEM_LIMITS, SYSTEM_TOOLS } from '../src/shared/system';
 import { memoryPermissions } from './helpers';
@@ -180,7 +180,7 @@ describe('platform routing', () => {
     for (const platform of ['linux', 'freebsd'] as NodeJS.Platform[]) {
       const { sys, runs } = control(platform);
       for (const call of [{ tool: 'system_apps' }, { tool: 'system_clipboard_read' }, { tool: 'system_open', app: 'x' }] as SystemCall[]) {
-        await expect(sys.prepare(call)).rejects.toThrow(NOT_SUPPORTED);
+        await expect(sys.prepare(call)).rejects.toThrow(platform === 'linux' ? NOT_ON_LINUX : NOT_SUPPORTED);
       }
       expect(runs).toEqual([]);
     }
@@ -517,7 +517,7 @@ describe('settings (friedliver.system.*)', () => {
   it('come from the user only: a workspace can neither turn them on nor let Full auto cover them', async () => {
     const { systemSettings } = await import('../src/host/system');
     // Everything is on but the tools that act inside other apps (system_ui_*): those wait for the user.
-    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: false, appControl: 'careful', whileIWork: 'background', secondCheck: 'rules', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, !t.startsWith('system_ui_') && t !== 'system_window'])), showPointer: true, showMeHow: false });
+    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: false, appControl: 'careful', whileIWork: 'background', secondCheck: 'rules', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, !t.startsWith('system_ui_') && t !== 'system_window'])), showPointer: true, showMeHow: false, doitOnlyListedSites: false, doitSites: [] });
     const fromWorkspace = systemSettings((k) => ({ defaultValue: k === 'fullAutoAllowed' ? false : k === 'enabled' ? true : {}, workspaceValue: k === 'fullAutoAllowed' ? true : k === 'enabled' ? true : {} }));
     expect(fromWorkspace.fullAutoAllowed).toBe(false);
     const user = systemSettings((k) => ({ globalValue: k === 'enabled' ? false : k === 'fullAutoAllowed' ? true : { system_clipboard_read: false, system_open: 'yes' } }));

@@ -221,6 +221,8 @@ export interface BridgeItem {
   screen?: true;
   /** Do it's review pause: it goes ahead at this time (host clock) unless cancelled. */
   autoAt?: number;
+  /** It can't be taken back once it runs (a send, a payment, a delete for good): said on its card first. */
+  final?: true;
 }
 
 /**

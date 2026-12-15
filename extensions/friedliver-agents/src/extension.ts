@@ -29,6 +29,10 @@ import { insideRoots } from './host/paths';
 import { ensureFile, importRules, loadRules, PROJECT_MEMORY, PROJECT_RULES, remember } from './host/sharedRules';
 import { StateFile } from './host/persist';
 import { CompanionFeedFile } from './host/companionFeed';
+import { SetupPage } from './host/setupPage';
+import { ActionHistory } from './host/actionHistory';
+import { HistoryPage } from './host/historyPage';
+import { isUiTool } from './shared/system';
 import { NotesRun } from './host/notesRun';
 import { VoiceLink } from './host/voiceLink';
 import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
@@ -121,6 +125,10 @@ export class Controller {
   private readonly systemLog = vscode.window.createOutputChannel('FriedLiver: System Actions');
   /** Mac & Windows control, for the Stop command (and the overlay's Stop pill). */
   private systemControl?: SystemControl;
+  /** Set Up App Control (host/setupPage.ts), the action history and its page (host/historyPage.ts). */
+  private readonly setupPage: SetupPage;
+  private readonly actionHistory: ActionHistory;
+  private readonly historyPage: HistoryPage;
   /** The built-in browser on the right (host/browser.ts). */
   private readonly browser: BrowserPanel;
   /** The last code editor shown in the left group, for the code/chat toggle. */
@@ -290,6 +298,10 @@ export class Controller {
       },
     });
     this.systemControl = system;
+    this.setupPage = new SetupPage(context.extensionUri, context.globalState);
+    this.actionHistory = new ActionHistory(context.globalState, (file) => system.windowShots().includes(file), () => system.undoable(), () => void this.historyPage?.refresh());
+    this.historyPage = new HistoryPage(context.extensionUri, this.actionHistory, system, (line) => this.systemLog.appendLine(line));
+    context.subscriptions.push(this.setupPage, this.historyPage);
     // A spoken "stop" (voiceRun.ts) also ends an agent's acting in other apps, like the Stop command.
     context.subscriptions.push(this.onVoiceStop({ voiceStop: () => system.stop('Stopped by the person (said "stop").') }));
     // Window screenshots taken for the model live in a temp folder and go when FriedLiver closes; any a FriedLiver
@@ -329,7 +341,12 @@ export class Controller {
       primer: async (_chatId, text, maxTokens) => this.projectIndex?.primer(text, maxTokens),
       system: {
         settings: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)),
-        prepare: (call) => system.prepare(call),
+        prepare: (call) => {
+          // The first use of app control on this machine opens the setup screen once (the command opens it again).
+          if (isUiTool(call.tool) && system.platform) this.setupPage.showOnce();
+          return system.prepare(call);
+        },
+        record: (e) => void this.actionHistory.add(e),
         paused: () => system.paused(),
         idle: (signal) => system.idle(signal),
         resume: () => system.resume(),
@@ -495,6 +512,18 @@ export class Controller {
     this.browser.registerLinkOpener(linkMode);
     command('friedliver.system.showLog', () => this.systemLog.show(true));
     command('friedliver.system.stop', () => this.systemControl?.stop('Stopped by the person (the Stop command).'));
+    command('friedliver.system.setup', () => this.setupPage.show());
+    command('friedliver.system.history', () => this.historyPage.show());
+    command('friedliver.system.undo', () => this.historyPage.undo());
+    // The Companion's "Set Up App Control…" and "App Control History…" open these through friedliver://friedliver.friedliver-agents/<page>.
+    context.subscriptions.push(
+      vscode.window.registerUriHandler({
+        handleUri: (uri) => {
+          if (uri.path === '/setup') this.setupPage.show();
+          else if (uri.path === '/history') this.historyPage.show();
+        },
+      }),
+    );
     // "Show me how" (teach mode): agents show each step and the person does it. The user's own setting, flipped.
     command('friedliver.system.showMeHow', async () => {
       const config = vscode.workspace.getConfiguration('friedliver.system');

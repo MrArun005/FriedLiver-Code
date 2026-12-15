@@ -83,6 +83,25 @@ raises it, and nothing on this channel can approve an edit or a command.
 - Matching is on words, any case or accent, the last time the phrase was said: "Hey Thor, open Notes" gives
   "open Notes"; "they thought" and "hey thorough" do not wake it.
 
+### The wake word's controls: indicator, mute, sensitivity
+
+- **Always-visible indicator.** The Mac's menu-bar icon says whether the wake word listens (`CompanionCore/WakeControls.swift`
+  `WakeIndicator`): a filled wave while it listens, a crossed-out mic while muted, an empty wave while the microphone is
+  busy (a request, notes), the Companion figure when the wake word is off; its tooltip and VoiceOver label say the same
+  in words. It follows the listener itself (`WakeListener.onState`), not only the setting. On Windows the tray's tooltip
+  says it (`companion-cross/src/wake-controls.js`).
+- **One-click mute.** While the wake word is on, *Mute Wake Word* sits at the top level of the menu (no submenu), and
+  **⌃⌥M** (Ctrl+Alt+M on Windows) mutes or unmutes it from any app. Muted, the microphone is let go at once and the
+  wake word stays on, so unmuting needs no other setting.
+- **Sensitivity** (*Wake Word › Sensitivity*: Low, Normal, High; Normal by default) → the recognizer's confidence:
+  - Mac: Apple's recognizer gives word confidences only on its final result. **High** takes the first partial result
+    that holds the phrase (how it always worked); **Normal** two partial results in a row, or a final result at 0.45
+    or more; **Low** only a final result whose words reach 0.75 on average (it answers a breath later, after you stop
+    speaking: a request ended for quiet now finishes rather than is cancelled, so that result arrives). `WakeGate`.
+  - Windows: the wake grammar's own confidence: Low 0.75, Normal 0.45, High any (the helper already ignores matches
+    under 0.5, so High and Normal differ little there). A wake below the threshold is dropped and it listens again.
+- Swift tests: `WakeControlsTests` (CoreTests.swift, `swift test` on the Companion workflow); Windows: `companion-cross/test/run.js`.
+
 ## How the editor decides when to start
 
 The Companion streams each utterance (one press of the mic) as the recognizer revises it: the whole transcript

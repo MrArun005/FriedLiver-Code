@@ -394,3 +394,24 @@ $f.Controls.AddRange(@($pad, $out))
     expect(Number(/moves (\d+)/.exec(label)![1])).toBeGreaterThan(20);
   }, 120_000);
 });
+
+describe('Undo last action for system_window (appUndo.ts windowUndoable)', () => {
+  it('full screen is taken back by restore, only while the window is still full screen', async () => {
+    let full = false;
+    const { sys, helper } = control((e) => {
+      if (e.args[2] === 'full_screen') full = true;
+      if (e.args[2] === 'restore') full = false;
+      return { ok: true, x: 0, y: 0, width: 1920, height: 1080, screen: SCREEN, fullScreen: full, minimized: false };
+    });
+    await (await sys.prepare({ tool: 'system_window', app: 'Code', action: 'full_screen' })).run(signal);
+    expect(sys.undoable()).toMatchObject({ kind: 'window' });
+    expect(await sys.undo(signal)).toMatch(/^Restored Code's window/);
+    expect(helper().at(-1)!.args).toEqual(['arrange', '602', 'restore']);
+    // Already full screen before: nothing to take back. Tiling: not offered.
+    full = true;
+    await (await sys.prepare({ tool: 'system_window', app: 'Code', action: 'full_screen' })).run(signal);
+    expect(sys.undoable()).toBeUndefined();
+    await (await sys.prepare({ tool: 'system_window', app: 'Code', action: 'tile_left' })).run(signal);
+    expect(sys.undoable()).toBeUndefined();
+  });
+});

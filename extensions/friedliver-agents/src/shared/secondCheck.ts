@@ -4,6 +4,7 @@
 // the person never mentioned is asked for in every mode, saying "You didn't ask for this". Rules first; an optional
 // small model after them (friedliver.system.secondCheck "rules+model"), which can only add a stop, never remove one,
 // and is skipped when no model is configured or it does not answer in time.
+import { ASKED } from './riskWords';
 import type { UiRisk } from './appControlMode';
 
 export const SECOND_CHECKS = ['rules', 'rules+model'] as const;
@@ -148,7 +149,7 @@ function named(target: string, request: string): boolean {
 export function ruleCheck(request: string, step: StepFacts): string | undefined {
   const kinds = stepKinds(step);
   if (!kinds.length) return undefined;
-  for (const k of kinds) if (!KINDS[k].asked.test(request)) return `You didn't ask for this: nothing you wrote asks to ${KINDS[k].noun}.`;
+  for (const k of kinds) if (!KINDS[k].asked.test(request) && !(k in ASKED && ASKED[k as keyof typeof ASKED].test(request))) return `You didn't ask for this: nothing you wrote asks to ${KINDS[k].noun}.`;
   // A reply grounds its recipients: whoever sent what is being replied to; everyone on it only if the person said all.
   const reply = kinds.includes('send') && REPLY.test(request);
   const all = reply && ALL.test(request);

@@ -335,7 +335,7 @@ describe('SystemControl: an id is used in the window it was read in', () => {
     await (await sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal);
     expect(helper()[1].args).toEqual(['act', '601', '0.3', 'press', token]);
     await (await sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.4', action: 'set_value', value: 'v' })).run(signal);
-    expect(helper()[3]).toMatchObject({ args: ['act', '601', '0.4', 'set', token], input: 'v' });
+    expect(helper()[4]).toMatchObject({ args: ['act', '601', '0.4', 'set', token], input: 'v' }); // [3] reads the field's value first, for Undo
     const odd = control(by({ describe: { role: 'button', name: 'Export', window: '--evil' }, act: { ok: true } }));
     await (await odd.sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal);
     expect(odd.helper()[1].args).toEqual(['act', '601', '0.3', 'press']);
