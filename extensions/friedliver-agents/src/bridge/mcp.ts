@@ -371,7 +371,7 @@ function systemTools() {
       name: 'system_ui_keys',
       title: 'Press keys in an app',
       description:
-        'Sends one key combination to a running app: modifiers (cmd, ctrl, alt, shift) then one key, like "cmd+s", "shift+tab", "return", "escape", "down". Not for typing text (use system_ui_act set_value), and not for quitting, closing or switching apps. Return and Delete are asked for every time. macOS and Windows; on Windows cmd is Ctrl.' +
+        'Sends one key combination to a running app: modifiers (cmd, ctrl, alt, shift) then one key, like "cmd+s", "shift+tab", "return", "escape", "down". Not for typing text (use system_ui_act set_value), and not for quitting, closing or switching apps. Return, Delete and Space are asked for every time. macOS and Windows; on Windows cmd is Ctrl.' +
         ASKS,
       inputSchema: schema({ app: NAME, keys: { type: 'string', minLength: 1, maxLength: 40 } }, ['app', 'keys']),
     },

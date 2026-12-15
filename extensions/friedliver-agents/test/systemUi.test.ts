@@ -82,6 +82,9 @@ describe('key combinations', () => {
     expect(isRiskyKeys(parseKeys('return')!)).toBe(true);
     expect(isRiskyKeys(parseKeys('cmd+return')!)).toBe(true);
     expect(isRiskyKeys(parseKeys('cmd+delete')!)).toBe(true);
+    // Space presses the focused control: with the keyboard on a "Send" button it sends.
+    expect(isRiskyKeys(parseKeys('space')!)).toBe(true);
+    expect(isRiskyKeys(parseKeys('shift+space')!)).toBe(true);
     expect(isRiskyKeys(parseKeys('cmd+s')!)).toBe(false);
     expect(isRiskyKeys(parseKeys('tab')!)).toBe(false);
   });

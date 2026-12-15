@@ -42,7 +42,7 @@ plan and what is still to come: [APP-CONTROL-PLAN.md](APP-CONTROL-PLAN.md).
 - **The request names the control in the app's own words** ("Press button “New Note” in Notes"), read from
   the app when asked and again just before acting. If it changed, nothing happens.
 - **Asked every time**, whatever was allowed: anything in a browser; a control whose name says it sends,
-  deletes, pays, confirms, shares, installs, signs out or grants; Return and Delete; and, as for opening
+  deletes, pays, confirms, shares, installs, signs out or grants; Return, Delete and Space (Space presses whatever has the keyboard); and, as for opening
   them, terminals, System Settings, Keychain Access and password managers.
 - **Never**: password fields (left out of the outline, refused by `set_value`), FriedLiver's own windows,
   typing text as keys (text goes through `set_value`, where you see it), and the combinations that quit,

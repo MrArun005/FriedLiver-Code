@@ -255,8 +255,11 @@ export const keysWords = (k: KeyCombo): string => k.mods.map((m) => GLYPH[m]).jo
 const WIN_WORD: Record<string, string> = { cmd: 'Ctrl', ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', return: 'Enter', tab: 'Tab', space: 'Space', escape: 'Esc', delete: 'Backspace', forwarddelete: 'Delete', up: 'Up', down: 'Down', left: 'Left', right: 'Right', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down' };
 /** "Ctrl+Shift+S", "Enter": the same combination as Windows names it (cmd is Ctrl there). */
 export const winKeysWords = (k: KeyCombo): string => [...new Set(k.mods.map((m) => WIN_WORD[m]))].concat(WIN_WORD[k.key] ?? k.key.toUpperCase()).join('+');
-/** Return sends in a chat or a form, and Delete deletes: asked for every time. */
-export const isRiskyKeys = (k: KeyCombo): boolean => k.key === 'return' || k.key === 'delete' || k.key === 'forwarddelete';
+/**
+ * Return sends in a chat or a form, Delete deletes, and Space presses whatever has the keyboard: a
+ * focused "Send" would go out with it. Each is asked for every time.
+ */
+export const isRiskyKeys = (k: KeyCombo): boolean => k.key === 'return' || k.key === 'delete' || k.key === 'forwarddelete' || k.key === 'space';
 
 /** One control, as the helper reports it. */
 export interface UiNode {
