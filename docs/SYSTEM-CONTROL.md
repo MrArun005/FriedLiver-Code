@@ -63,8 +63,10 @@ plan and what is still to come: [APP-CONTROL-PLAN.md](APP-CONTROL-PLAN.md).
   as Calculator is reached under the process that frames its window, which `system_apps` names
   (`ApplicationFrameHost`). Pop-ups that open as windows of their own are not reached, and most likely
   neither are apps running as administrator (Windows keeps a lesser program from using them).
-- **Notepad's text** has no UI Automation value to set: `set_value` replaces it through the text box's own
-  messages (select all, then replace, which Notepad can undo), never by typing.
+- **A Windows text box** (Notepad's text, a dialog's "File name") is filled through its own messages (select
+  all, then replace, which the app can undo), never by typing. Notepad's text has no UI Automation value to set,
+  and setting a Save As dialog's name that way changed what it showed but not what it saved: it offered to
+  replace the original file. Other controls are filled through UI Automation's value.
 
 ### By screen and pointer (`system_ui_point`, `system_ui_type`)
 

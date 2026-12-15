@@ -213,8 +213,10 @@ artifact (`app-control-tasks-macos`, `app-control-tasks-windows`): the baseline 
 - Windows: Notepad (type and Save As; save a copy under a new name; Edit ▸ Time/Date), Calculator, Character
   Map. The runner's Notepad is the classic one (Win32, menu bar, status bar).
 
-What the runs found: Notepad's text could not be filled (fixed: see SYSTEM-CONTROL.md, "Notepad's text"); on
-the Mac, File ▸ Close on a TextEdit document whose format was changed kept the change by itself and turned the
+What the runs found: Notepad's text could not be filled, and a Save As dialog's name set through UI
+Automation was shown but not used, so Save offered to replace the original (both fixed: see SYSTEM-CONTROL.md,
+"A Windows text box"). That replace question is a dialog whose button is "Yes": its name says nothing risky, so
+"Do it" would not stop there. On the Mac, File ▸ Close on a TextEdit document whose format was changed kept the change by itself and turned the
 .txt into an .rtf, without asking. "Close" is not a risky word, so "Do it" would let an agent do that.
 
 ## What is built: phase 4, Mac (2026-12-15)
