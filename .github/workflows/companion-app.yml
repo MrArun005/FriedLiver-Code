@@ -79,11 +79,6 @@ jobs:
           screencapture -x shots/macos-voice-listening.png || echo "::warning::no picture of the screen could be taken"
           if ! kill -0 "$pid" 2>/dev/null; then echo "::error::Companion exited while showing the listening state"; exit 1; fi
           kill "$pid"
-      # Taking notes of a call: what the Mac plays (the others' side) is captured with ScreenCaptureKit while a
-      # sentence plays, and must be heard on the Mac alone; no audio file may appear. Skipped, with the reason as a
-      # warning, where the runner can't (no Screen & System Audio Recording, no sound output, no on-device model).
-      - name: The other side of a call is heard on the Mac itself
-        run: scripts/notes-check.sh
       # The one-time consent sheet and the "Taking notes" indicator, and pictures of them kept.
       - name: Taking notes shows
         run: |
@@ -97,6 +92,12 @@ jobs:
             kill "$pid"
             sleep 1
           done
+      # After the pictures: macOS's own prompt about capturing the screen's sound may stay up on screen.
+      # Taking notes of a call: what the Mac plays (the others' side) is captured with ScreenCaptureKit while a
+      # sentence plays, and must be heard on the Mac alone; no audio file may appear. Skipped, with the reason as a
+      # warning, where the runner can't (no Screen & System Audio Recording, no sound output, no on-device model).
+      - name: The other side of a call is heard on the Mac itself
+        run: scripts/notes-check.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
