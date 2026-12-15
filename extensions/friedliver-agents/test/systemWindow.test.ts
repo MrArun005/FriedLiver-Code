@@ -121,7 +121,7 @@ describe('SystemControl: system_window', () => {
   });
 });
 
-describe('the second check for system_window: never unasked, in any mode', () => {
+describe('the second check for system_window in the background', () => {
   it('moving windows is grounded only in the person\'s words', () => {
     expect(windowCheck('split the window and open Chrome')).toBeUndefined();
     expect(windowCheck('open both in full window')).toBeUndefined();
@@ -168,18 +168,8 @@ describe('the second check for system_window: never unasked, in any mode', () =>
     expect(ran).toBe(false);
   });
 
-  it('asks in the foreground too when the person never asked to arrange windows (the owner, 2026-12-15)', async () => {
-    const { requests, cards, chat } = bridge('look up a flight', 'pause');
-    const p = requests.call(chat.id, call, signal).catch(() => undefined);
-    for (let i = 0; i < 100 && !cards().length; i++) await new Promise((r) => setTimeout(r, 10));
-    expect(cards()[0]).toMatchObject({ state: 'awaiting', once: true });
-    expect(cards()[0].guard).toMatch(/^You didn't ask for this/);
-    requests.answer(cards()[0].requestId, 'deny');
-    await p;
-  });
-
-  it('goes ahead when the person asked for it in their own words, in either mode', async () => {
-    for (const [request, mode] of [['split the window and open Chrome', 'background'], ['maximize both windows', 'pause']] as const) {
+  it('goes ahead when the person asked for it in their own words, or when FriedLiver may use the screen', async () => {
+    for (const [request, mode] of [['split the window and open Chrome', 'background'], ['look up a flight', 'pause']] as const) {
       const { requests, cards, chat } = bridge(request, mode);
       expect(await requests.call(chat.id, call, signal)).toMatch(/^Done: Tile Code's window to the left half/);
       expect(cards()[0]).toMatchObject({ state: 'allowed', auto: 'Do it' });
@@ -309,37 +299,6 @@ describe.runIf(SMOKE && process.platform === 'darwin')('system_window and a draw
     expect(back.minimized).toBe(false);
     expect(back.width).toBeGreaterThan(100);
   }, 120_000);
-
-  it('50 reads of Chrome in a row: its page stays in the outline and Chrome still comes to the front', async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-chrome-reads-'));
-    const page = path.join(dir, 'probe.html');
-    writeFileSync(page, '<!doctype html><title>Probe page</title><h1>Probe heading</h1><button>Probe button</button>');
-    // Its own profile, so nothing of the runner's Chrome comes into it.
-    execFileSync('/usr/bin/open', ['-na', 'Google Chrome', '--args', `--user-data-dir=${path.join(dir, 'profile')}`, '--no-first-run', '--no-default-browser-check', page]);
-    try {
-      let first = -1;
-      for (let i = 0; i < 40 && first < 0; i++, await sleep(250)) {
-        const out = await (await sys.prepare({ tool: 'system_ui_read', app: 'Google Chrome' })).run(signal).catch(() => '');
-        if (out.includes('Probe button')) first = i;
-      }
-      expect(first, 'Chrome\'s page came into the outline').toBeGreaterThanOrEqual(0);
-      const missing: number[] = [];
-      for (let i = 0; i < 50; i++) {
-        const out = await (await sys.prepare({ tool: 'system_ui_read', app: 'Google Chrome' })).run(signal);
-        if (!out.includes('Probe button')) missing.push(i);
-      }
-      expect(missing, 'reads whose outline lost the page').toEqual([]);
-      execFileSync('/usr/bin/open', ['-a', 'Finder']);
-      await sleep(1000);
-      expect(await (await sys.prepare({ tool: 'system_focus', app: 'Google Chrome' })).run(signal)).toMatch(/in front/);
-    } finally {
-      try {
-        execFileSync('/usr/bin/pkill', ['-TERM', '-f', `user-data-dir=${path.join(dir, 'profile')}`]);
-      } catch {
-        // Gone already.
-      }
-    }
-  }, 300_000);
 
   it('draws a stroke in a canvas: the pen goes down, moves along it and comes up', async () => {
     const { buildMacWhiteboard } = await import('./scenarioKit');

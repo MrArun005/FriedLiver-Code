@@ -404,7 +404,7 @@ function systemTools() {
         "Moves or sizes a running app's front window on its screen, without touching anything inside it: `tile_left` or `tile_right` (half the screen's usable area: no menu bar, Dock or taskbar), " +
         '`maximize` (all of that area), `full_screen` (macOS full screen; on Windows the whole monitor), `restore` (out of full screen or minimized), `minimize`. ' +
         'Use it when the person asks to split, tile, maximize or full-screen windows: "split the window and open Chrome" is `tile_left` on the app they work in and `tile_right` on Chrome. ' +
-        "Only when the person asked for it: never move, tile or resize windows on your own to make room for your work; open apps and pages as they come. FriedLiver's own windows are refused, and a move the person's own words did not ask for is asked, in every mode. macOS and Windows." +
+        "FriedLiver's own windows are refused; while the person is using the computer (in the background) it is asked for unless their own words asked to arrange windows. macOS and Windows." +
         ASKS,
       inputSchema: schema({ app: NAME, action: { type: 'string', enum: [...WINDOW_ACTIONS] } }, ['app', 'action']),
     },

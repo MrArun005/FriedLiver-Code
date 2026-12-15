@@ -398,7 +398,7 @@ The tasks time tool calls only: a real agent's own thinking between calls, which
 
 ## The owner's scenario (2026-12-15)
 
-Spoken, with a wake word: "Hey Thunder, can you please open VS Code and create a tic-tac-toe game", then, while
+Spoken, with a wake word: "Hey Thunder, can you please open Antigravity and create a tic-tac-toe game", then, while
 that runs, "split the window and open Chrome to find GitHub repos with the best interview questions", "open both in
 full window", "go ahead and search a flight to Delhi", "open a whiteboard and do a nature drawing".
 `extensions/friedliver-agents/test/scenario.test.ts`, its own CI step on the Mac and Windows runners, recorded as
@@ -424,16 +424,9 @@ moment the recognizer got them and "You: … / Heard: …" subtitles; stills; `s
   named control is read fresh at prepare and re-prepare (a failed or cut read is caution), and "Add to cart/bag" is no
   payment while Buy now, Place order, Checkout and Pay stay money. Window reads have their own budget (120 a minute)
   apart from actions (30).
-- **Apps**: VS Code for the coding requests (the owner, 2026-12-15; Antigravity's first run wants a Google sign-in,
-  which FriedLiver hands to the person, so the scenarios do not use it). The whiteboard is excalidraw.com in Chrome (no
-  account), else a local canvas page when the site's pen cannot be reached.
-- **Clean start**: before each scenario (and the stores test) the apps it uses are quit, their profiles are fresh
-  (Chrome, VS Code's user data and extensions), earlier test folders are removed, and no window of them is open; then
-  the voices are made, the apps started once and quit, and the recording starts at the first sentence.
-- **Overlap scenario** (\`FRIEDLIVER_SCENARIO_PART=overlap\`, artifact \`scenario-overlap-*\`): "make a tic-tac-toe game in React
-  in VS Code" (create-vite and npm install in VS Code's terminal, the component written in the background, npm run
-  dev, played in Chrome), "find me a flight to Delhi" while it builds (the agent takes the words mid-turn), then "do a
-  whiteboard drawing of nature". No window is arranged: system_window asks unless the person's words asked for it.
+- **Stand-ins**: Antigravity installs on both runners (Homebrew cask, winget) and is tried first; its first run wants a
+  Google sign-in, which a runner has no one to do, so VS Code types the game when Antigravity gives no editor. The
+  whiteboard is excalidraw.com in Chrome (no account), else a local canvas page when the site's pen cannot be reached.
 - **Checked**: tictactoe.html saved, and a headless Chrome clicks the cells until "X wins!"; the windows tiled left and
   right, then both maximized; Chrome on a github.com page about interview questions; Google Flights results for Delhi
   with a price, and pressing one stops at the money card (denied: nothing pressed); ink on the canvas (changed pixels
