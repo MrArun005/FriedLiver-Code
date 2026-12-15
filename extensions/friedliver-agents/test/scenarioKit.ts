@@ -651,7 +651,10 @@ export async function quitApps(apps: readonly (typeof TEST_APPS)[number][] = TES
   const wereRunning = apps.filter(running).map((a) => (MAC ? a.mac : a.win));
   for (const a of apps.filter(running)) {
     try {
-      if (MAC) execFileSync('/usr/bin/osascript', ['-e', `if application "${a.mac}" is running then tell application "${a.mac}" to quit`], { stdio: 'ignore', timeout: 30_000 });
+      // macOS: SIGTERM, which Chrome and VS Code take as a normal quit (no "Restore pages?"). Not AppleScript's quit:
+      // telling another app to quit needs the Automation permission, and its prompt stayed over the screen on CI
+      // (run 49618075755: the warm-up waited 40 s, then Chrome "did not come to the front").
+      if (MAC) execFileSync('/usr/bin/pkill', ['-TERM', '-f', `${a.mac}.app/Contents/MacOS/`], { stdio: 'ignore', timeout: 30_000 });
       else execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', `Get-Process -Name '${a.win}' -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }`], { stdio: 'ignore', timeout: 30_000 });
     } catch {
       // Ended below if it does not go.

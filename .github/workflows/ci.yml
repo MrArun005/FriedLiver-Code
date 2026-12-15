@@ -142,9 +142,10 @@ jobs:
             [ -d "/Applications/$app.app" ] || continue
             xattr -dr com.apple.quarantine "/Applications/$app.app" 2>/dev/null || true
             open -a "$app" && sleep 12
-            osascript -e "quit app \"$app\"" || true
-            sleep 3
-            pkill -x "$app" 2>/dev/null || true
+            # SIGTERM, a normal quit for these apps, without AppleScript's Automation permission prompt.
+            pkill -TERM -f "$app.app/Contents/MacOS/" 2>/dev/null || true
+            sleep 5
+            pkill -9 -f "$app.app/Contents/MacOS/" 2>/dev/null || true
             echo "launched once: $app"
           done
       - name: Apps for the owner's scenario (Windows)
