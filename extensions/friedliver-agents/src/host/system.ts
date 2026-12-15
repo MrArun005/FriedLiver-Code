@@ -552,7 +552,8 @@ public static class FlUi {
       if (Secure(e)) return Answer("error", "secure");
       if (!background) {
         var window = Window(pid);
-        if (window != null) Front(Handle(window));
+        // Another agent's step may have just had the front (the desktop lock lets them go one after another): once more.
+        if (window != null && !Front(Handle(window))) { System.Threading.Thread.Sleep(200); Front(Handle(window)); }
         System.Threading.Thread.Sleep(120);
       }
       object p;
@@ -567,7 +568,10 @@ public static class FlUi {
         else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
         else return Answer("error", "that control does not take this action");
       } else if (action == "focus") {
-        e.SetFocus();
+        // Right after the window came forward, Windows may still refuse the focus: a moment, then again.
+        for (int i = 0; ; i++) {
+          try { e.SetFocus(); break; } catch (InvalidOperationException) { if (i >= 4) throw; System.Threading.Thread.Sleep(100); }
+        }
       } else if (action == "set") {
         // A Win32 text box first through its own messages: Value's WM_SETTEXT changes what it shows but not always
         // what its dialog acts on (Save As kept the old file name, and offered to replace that file).
