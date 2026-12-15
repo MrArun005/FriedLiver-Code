@@ -108,11 +108,19 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: SAID });
     const yours = events.filter((e) => e.kind === 'said' && e.who === 'you').map((e) => e.text).join(' ');
     console.log(`notes-win: played "${SAID}"; others heard "${others}"; you (microphone) heard "${yours}"`);
     assert.ok(voice.heard(others, SAID), `the loopback side heard what was played (got "${others}")`);
-    // What the app makes of it: labelled, and the microphone's echo of it (a virtual cable hears it too) is not "You".
+    // A virtual cable routes what is played into its recording side, the default microphone: then the "You"
+    // channel hears the same sentence, through a recognizer of its own.
+    if (up.you) {
+      console.log(`notes-win: the microphone channel is up (the cable's recording side); it heard "${yours}"`);
+      assert.ok(voice.heard(yours, SAID), `the microphone side heard what was routed into it (got "${yours}")`);
+    } else console.log('notes-win: no microphone on this runner, so the "You" channel was not checked');
+    // What the app makes of it: labelled by side, and the microphone's echo of the speakers is kept once, as Others.
     const t = new notes.Transcript(0);
     for (const e of events) if (e.kind === 'said') t.add(e.who, e.text, e.at);
-    assert.ok(t.ordered().some((g) => g.who === 'others'), 'an "Others" piece');
-    console.log('notes-win: transcript:', JSON.stringify(notes.transcriptLines(t.ordered())));
+    const lines = notes.transcriptLines(t.ordered());
+    console.log('notes-win: transcript:', JSON.stringify(lines));
+    assert.ok(t.ordered().some((g) => g.who === 'others' && voice.heard(g.text, SAID)), 'the sentence is an "Others" piece');
+    if (up.you) assert.ok(!t.ordered().some((g) => g.who === 'you' && voice.heard(g.text, SAID)), 'its echo on the microphone is not put down as "You"');
   }
   for (let i = 0; i < 40 && listener.running; i++) await sleep(250);
 

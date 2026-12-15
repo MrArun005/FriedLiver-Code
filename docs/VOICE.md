@@ -204,6 +204,10 @@ the token is closed. Anything else is ignored: there is no message that approves
   - Both runs check that no audio file appeared, and both keep pictures of the sheet and the badge
     (`companion-macos-notes`, `companion-win-notes`).
   - The loopback and system-audio parts are **skipped, with the reason as a warning**, where a runner has no
-    sound output or no permission to capture it. GitHub's Windows runners have no sound device.
+    sound output or no permission to capture it. GitHub's Windows runners have no sound device of their own, so
+    the companion-cross workflow (and only it, on its ephemeral runner) installs the VB-CABLE virtual cable
+    through LABSN's sound-ci-helpers, pinned to a commit. Its playback side becomes the default output, heard
+    through loopback as "Others", and its recording side the default microphone, so the "You" channel hears the
+    same sentence; the check also asserts that echo is kept once, as Others.
 - **Not checked by a person yet**: a real microphone, hold-to-talk with real keys, the whole loop against a
   real agent, and how the Windows desktop recognizer copes with real voices and accents.
