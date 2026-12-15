@@ -108,8 +108,20 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: SAID });
     await sleep(1500);
     ps('$p = New-Object System.Media.SoundPlayer $env:VOICE_WAV; $p.PlaySync()', { VOICE_WAV: wave });
     // The recognizers finish a phrase after a pause: give them one.
-    for (let i = 0; i < 32 && !(events.some((e) => e.kind === 'said' && e.who === 'others') && (!up.you || events.some((e) => e.kind === 'said' && e.who === 'you'))); i++) await sleep(250);
-    console.log('notes-win: while it played:', JSON.stringify(seen));
+    const both = () => events.some((e) => e.kind === 'said' && e.who === 'others') && (!up.you || events.some((e) => e.kind === 'said' && e.who === 'you'));
+    for (let i = 0; i < 32 && !both(); i++) await sleep(250);
+    console.log('notes-win: while it played (SoundPlayer):', JSON.stringify(seen));
+    if (seen.others.loudest === 0 && !events.some((e) => e.kind === 'said')) {
+      // Nothing came through: Windows' own voice, speaking straight to the default output, as a second way to play.
+      ps(String.raw`Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$s.Rate = -1
+$s.SetOutputToDefaultAudioDevice()
+$s.Speak($env:VOICE_SAID)
+$s.Dispose()`, { VOICE_SAID: SAID });
+      for (let i = 0; i < 32 && !both(); i++) await sleep(250);
+      console.log('notes-win: while it played (SpeechSynthesizer to the default output):', JSON.stringify(seen));
+    }
     listener.stop();
     for (let i = 0; i < 80 && !events.some((e) => e.kind === 'stopped' || e.kind === 'exit'); i++) await sleep(250);
     console.log('notes-win: helper said after start', JSON.stringify(events.slice(1, 12)));
