@@ -80,6 +80,24 @@ describe('second check: a reply grounds its recipients', () => {
   });
 });
 
+describe('second check: a recipient shown only by name', () => {
+  const replyTo = { senders: ['sam.jones@corp.com'], others: [], senderNames: ['Sam Jones'] };
+  const send = (to: string) => step({ risk: 'send', text: 'Press button “Send”', context: [`To: ${to}`], replyTo });
+
+  it('a reply to the sender, shown by name: no ask', () => {
+    expect(ruleCheck('reply to the top email', send('Sam Jones'))).toBeUndefined();
+    expect(ruleCheck('reply to the top email', send('Sam'))).toBeUndefined();
+  });
+
+  it('a name that is not the sender and not in the person\'s words: asked', () => {
+    expect(ruleCheck('reply to the top email', send('Mallory Evil'))).toBe("You didn't ask for this: “Mallory Evil” is not in anything you wrote.");
+    expect(ruleCheck('reply to the top email', send('Sam Jones, Mallory Evil'))).toMatch(/Mallory Evil/);
+    // Not a reply: the sender's name grounds nothing; a name the person wrote does.
+    expect(ruleCheck('tell Priya the build is green', send('Sam Jones'))).toMatch(/Sam Jones/);
+    expect(ruleCheck('tell Priya the build is green', send('Priya Kumar'))).toBeUndefined();
+  });
+});
+
 describe('second check: the optional model', () => {
   const grounded = step({ risk: 'send', text: 'Press button “Send”', context: ['To: sam@example.com'] });
 

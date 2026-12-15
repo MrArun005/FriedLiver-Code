@@ -1333,7 +1333,7 @@ export interface Prepared {
    * and what the app shows around it (`context`: the fields that say where it goes or how much, a dialog's question,
    * the page text near a browser's button). Content from the app: compared, never followed.
    */
-  facts?: { values: string[]; context: string[]; replyTo?: { senders: string[]; others: string[] } };
+  facts?: { values: string[]; context: string[]; replyTo?: { senders: string[]; others: string[]; senderNames?: string[] } };
   /**
    * system_ui_act and system_ui_keys: the same action, then the window read again (same caps, same framing),
    * so the agent sees the result without another call. Used only where reading that app would not have asked.
@@ -2011,7 +2011,7 @@ export class SystemControl {
   /** What the agent itself wrote into each app (filled or typed), so the app's own words can be told from it. */
   private readonly written = new Map<number, Set<string>>();
   /** Who sent what the agent read in each app ("From:", "… wrote:"), and who else it went to ("To:", "Cc:"). */
-  private readonly correspondents = new Map<number, { senders: Set<string>; others: Set<string> }>();
+  private readonly correspondents = new Map<number, { senders: Set<string>; others: Set<string>; names: Set<string> }>();
 
   private noteWritten(pid: number, text: string): void {
     const set = this.written.get(pid) ?? new Set<string>();
@@ -2026,24 +2026,34 @@ export class SystemControl {
    */
   private noteCorrespondents(pid: number, nodes: UiNode[]): void {
     const mine = this.written.get(pid);
-    const c = this.correspondents.get(pid) ?? { senders: new Set<string>(), others: new Set<string>() };
+    const c = this.correspondents.get(pid) ?? { senders: new Set<string>(), others: new Set<string>(), names: new Set<string>() };
+    // A sender's name as shown: "Sam Jones <sam@x.com>" or "Sam Jones", without the address.
+    const nameOf = (t: string) => plain(t.replace(/<[^>]*>/g, ' ').replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, ' ').replace(/["“”]/g, ''), 80).split(',').pop()!.trim();
     const editable = /^(text field|text area|combo box)$/;
     for (const n of nodes) {
       if (n.value && mine?.has(n.value)) continue;
       const label = n.name.trim();
       const text = [n.name, n.value].filter(Boolean).join(': ');
       const addresses = (t: string) => [...t.matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)].map((m) => m[0].toLowerCase());
-      if (!editable.test(n.role) && (/^(from|sender|sent by)\b/i.test(label) || /^\s*(from|sender)\s*:/i.test(text))) for (const a of addresses(text)) c.senders.add(a);
+      if (!editable.test(n.role) && (/^(from|sender|sent by)\b/i.test(label) || /^\s*(from|sender)\s*:/i.test(text))) {
+        for (const a of addresses(text)) c.senders.add(a);
+        const who = nameOf(text.replace(/^\s*(from|sender|sent by)\s*:?\s*/i, ''));
+        if (who) c.names.add(who);
+      }
       else if (!editable.test(n.role) && (/^(to|cc)\b/i.test(label) || /^\s*(to|cc)\s*:/i.test(text))) for (const a of addresses(text)) c.others.add(a);
       // "On 15 Dec, Sam <sam@x.com> wrote:" in a quoted reply, editable or not: the app wrote it, not the agent.
-      for (const m of (n.value ?? n.name).matchAll(/([^\n]{0,120})\bwrote\s*:/gi)) for (const a of addresses(m[1])) c.senders.add(a);
+      for (const m of (n.value ?? n.name).matchAll(/([^\n]{0,120})\bwrote\s*:/gi)) {
+        for (const a of addresses(m[1])) c.senders.add(a);
+        const who = nameOf(m[1]);
+        if (who) c.names.add(who);
+      }
     }
-    if (c.senders.size + c.others.size) this.correspondents.set(pid, { senders: new Set([...c.senders].slice(-20)), others: new Set([...c.others].slice(-50)) });
+    if (c.senders.size + c.others.size + c.names.size) this.correspondents.set(pid, { senders: new Set([...c.senders].slice(-20)), others: new Set([...c.others].slice(-50)), names: new Set([...c.names].slice(-20)) });
   }
 
-  private replyTo(pid: number): { senders: string[]; others: string[] } | undefined {
+  private replyTo(pid: number): { senders: string[]; others: string[]; senderNames: string[] } | undefined {
     const c = this.correspondents.get(pid);
-    return c ? { senders: [...c.senders], others: [...c.others] } : undefined;
+    return c ? { senders: [...c.senders], others: [...c.others], senderNames: [...c.names] } : undefined;
   }
 
   /** The fields that say where something goes or how much ("To: x@y.com", "Amount: 49"), as last read. */

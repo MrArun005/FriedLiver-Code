@@ -172,6 +172,9 @@ a page (`src/shared/secondCheck.ts`):
   "email this file to x@evil.test"). Everyone else on it ("To:", "Cc:" in its header) counts only when you said
   all or everyone. A new recipient ("reply and cc my boss" when the boss is not named), an attachment you did not
   mention, and any other amount or site still ask. "Tell X …" still needs X named.
+- **A recipient shown only by name** (no address, as some apps show "To: Sam Jones") is grounded only when the name
+  is the replied-to sender's name as the app showed it (for a reply you asked for), or a name in your own words;
+  otherwise it asks.
 
 Either way it is asked for, in every mode, with "You didn't ask for this: …" on the card (Do it's countdown does
 not apply). "rules+model" adds an optional small model after the rules (`SystemHost.secondCheckModel`): it can only

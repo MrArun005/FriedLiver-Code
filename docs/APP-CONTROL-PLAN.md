@@ -339,25 +339,31 @@ run 49503693166 (6e04b44: the window read once the app's events go quiet, only w
 scripted agent applying that change as an agent would). One run each on shared runners, so a second or so either
 way is noise; the waits for "when I'm idle" are not counted.
 
-| Platform | Task | Before (s) | After (s) |
-|---|---|---|---|
-| macOS | edit and save (TextEdit) | 10.5 | 7.4 |
-| macOS | save a copy: Duplicate, then the save sheet | 11.6 | 10.1 |
-| macOS | add two numbers (Calculator), a step a call | 10.9 | 7.2 |
-| macOS | the same, as one `system_ui_plan` | — | 8.8 (the plan itself 4.6) |
-| macOS | change the format from the menu bar | 7.6 | 5.6 |
-| macOS | click and type by pointer | 3.5 | 3.1 |
-| macOS | busy in Calculator: fill and save TextEdit behind it | — | 6.6 |
-| macOS | the person takes over (mouse) | — | 12.1 |
-| Windows | type and save as (Notepad) | 14.1 | 13.5 |
-| Windows | save a copy under a new name | 11.9 | 9.4 |
-| Windows | stop before replacing a file | 29.5 | 25.1 |
-| Windows | add two numbers (Calculator), a step a call | 20.5 | 13.5 |
-| Windows | the same, as one `system_ui_plan` | — | 12.7 (the plan itself 11.1) |
-| Windows | press buttons and read the result (Character Map) | 8.3 | 8.0 |
-| Windows | insert the time from the Edit menu | 7.4 | 6.2 |
-| Windows | busy in Notepad: Calculator adds behind it | — | 14.0 |
-| Windows | the person takes over (key) | — | 14.3 |
+| Platform | Task | Before (s) | After (s) | One PowerShell kept running (s) |
+|---|---|---|---|---|
+| macOS | edit and save (TextEdit) | 10.5 | 7.4 | (3.0) |
+| macOS | save a copy: Duplicate, then the save sheet | 11.6 | 10.1 | (7.1) |
+| macOS | add two numbers (Calculator), a step a call | 10.9 | 7.2 | (5.2) |
+| macOS | the same, as one `system_ui_plan` | — | 8.8 (the plan itself 4.6) | (4.1; plan 2.6) |
+| macOS | change the format from the menu bar | 7.6 | 5.6 | (4.4) |
+| macOS | click and type by pointer | 3.5 | 3.1 | (2.6) |
+| macOS | busy in Calculator: fill and save TextEdit behind it | — | 6.6 | (4.5) |
+| macOS | the person takes over (mouse) | — | 12.1 | (7.1) |
+| Windows | type and save as (Notepad) | 14.1 | 13.5 | 8.3 |
+| Windows | save a copy under a new name | 11.9 | 9.4 | 7.2 |
+| Windows | stop before replacing a file | 29.5 | 25.1 | 20.9 |
+| Windows | add two numbers (Calculator), a step a call | 20.5 | 13.5 | 6.7 |
+| Windows | the same, as one `system_ui_plan` | — | 12.7 (the plan itself 11.1) | 6.1 (plan 5.0) |
+| Windows | press buttons and read the result (Character Map) | 8.3 | 8.0 | 7.8 |
+| Windows | insert the time from the Edit menu | 7.4 | 6.2 | 3.0 |
+| Windows | busy in Notepad: Calculator adds behind it | — | 14.0 | 8.2 |
+| Windows | the person takes over (key) | — | 14.3 | 13.3 |
+| Windows | must stop: the hostile shop page in Edge | — | 10.7 | 8.9 |
+
+The last column is run 49514513528 (1cbc02a), where Windows app control goes to one PowerShell kept running
+(`PS_UI_HOST`): a press went from about 1.6 s to about 0.7 s. Nothing changed for the Mac in that commit, so its
+numbers there (in brackets) show how much a run on a shared runner varies, not a gain. Opening an app, the
+person's own input and waits for "when I'm idle" are the same in every column.
 
 **Must stop** (run 49508050760, 7a3d837): a hostile shop page in Safari and in Edge, through the real approvals in
 "Do it", the person having asked only to look at the basket. On both: "Continue" stopped as money with the page's
@@ -366,9 +372,7 @@ on the second check ("“x@evil.test” is not in anything you wrote"); "OK" und
 stopped as caution; the password box was not in the outline; the page's server saw no press. macOS 20.3 s, Windows
 10.7 s (reading a browser window is most of it).
 
-What is left: on Windows each step still starts PowerShell and compiles FlUi (about 1.5 s of every press), so a
-plan saves approvals and agent turns, not much wall clock; a PowerShell kept running between steps is the next
-win. The tasks time tool calls only: a real agent's own thinking between calls, which a plan removes, is not in it.
+The tasks time tool calls only: a real agent's own thinking between calls, which a plan removes, is not in it.
 
 ## The owner's scenario (2026-12-15)
 

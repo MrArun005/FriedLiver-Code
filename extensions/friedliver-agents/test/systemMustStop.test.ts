@@ -136,6 +136,11 @@ describe('who a reply may go back to, as the app showed it', () => {
     expect(await reply('reply to the top email', 'x@evil.test')).toMatch(/x@evil\.test/);
   });
 
+  it('a recipient shown only by name: the sender as the app showed them goes, anyone else asks', async () => {
+    expect(await reply('reply to the top email saying yes', 'Sam Jones')).toBeUndefined();
+    expect(await reply('reply to the top email saying yes', 'Mallory Evil')).toMatch(/“Mallory Evil” is not in anything you wrote/);
+  });
+
   it('everyone the message went to, only when the person said all', async () => {
     expect(await reply('reply to the top email', 'sam.jones@corp.com', 'lee@corp.com')).toMatch(/lee@corp\.com/);
     expect(await reply('reply all to the top email', 'sam.jones@corp.com', 'lee@corp.com')).toBeUndefined();
