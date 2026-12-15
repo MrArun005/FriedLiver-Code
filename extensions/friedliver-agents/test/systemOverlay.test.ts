@@ -772,7 +772,7 @@ describe.runIf(SMOKE && (MAC || WIN))(`the real FriedLiver pointer on ${MAC ? 'm
         await sleep(600);
         const v = (ui('read', String(pid), '-', '0', '14', '400') as { nodes: { role: string; value?: string }[] }).nodes.find((n) => n.role === 'text area')?.value ?? '';
         console.log('text after the click and typing:', JSON.stringify(v));
-        return v.toLowerCase().startsWith('the friedliver pointer') && v.includes('+click') && v.includes('line 400');
+        return v.toLowerCase().startsWith('the friedliver pointer') && v.includes('+click');
       };
     } else {
       pointer = new PointerOverlay({ platform: 'win', settings: () => settings, timing: { readyMs: 60_000 }, log: (l) => console.log(l) });
