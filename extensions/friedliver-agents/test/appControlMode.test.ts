@@ -42,6 +42,22 @@ describe('what a control risks, from its name', () => {
   });
 });
 
+describe('a price said in words is money (Google Flights, CI 2026-12-15)', () => {
+  it('a flight row, a result button and a sort tab that carry a price ask, whatever their role', () => {
+    // As Chrome names Google Flights' controls to Accessibility / UI Automation: the price in words, or with a sign.
+    for (const n of [
+      'Cheapest from 1241 US dollars Learn more about ranking',
+      'From 54,321 Indian rupees round trip total. Nonstop flight with Air India.',
+      'Find flights from New York (JFK) to New Delhi (DEL) from $739. Operated by Gulf Air. Mar 7 to Mar 16. 1 stop',
+      'from New York (JFK - DEL)Mar 7 — Mar 161 stopfrom $739',
+      '1,099 euros',
+      '450 British pounds return',
+    ])
+      expect(controlRisk(n), n).toBe('money');
+    for (const n of ['Cheapest', 'Best flights', 'Sort by price', '2 stops', 'Departs 10:40 PM']) expect(controlRisk(n), n).toBe('none');
+  });
+});
+
 describe('adding to a cart spends nothing (owner, 2026-12-15)', () => {
   it('is none even with a price on it; buying, ordering, checking out and paying stay money', () => {
     for (const n of ['Add to Cart', 'Add to Bag', 'add to basket', 'Add to bag – $29.00', 'Add to Cart, $9.99', 'Add it to your cart']) expect(controlRisk(n), n).toBe('none');

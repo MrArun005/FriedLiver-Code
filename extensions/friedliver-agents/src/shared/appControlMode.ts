@@ -24,7 +24,9 @@ const MONEY = words([
   'subscribe', 'upgrade', 'renew', 'top up', 'add funds', 'deposit', 'withdraw', 'bid', 'place bid', 'confirm (payment|purchase|order|booking)', 'complete (payment|purchase|order|booking)',
 ]);
 /** A price on the button itself ("Pay $12.00", "₹1,499"). */
-const PRICE = /[$€£₹¥₩]\s?\d|\d[\d.,]*\s?(usd|eur|gbp|inr|jpy|aud|cad)\b/i;
+// A price: a currency sign, a currency code, or (as screen readers hear prices: Google Flights' "from 1241 US dollars")
+// the currency in words.
+const PRICE = /[$€£₹¥₩]\s?\d|\d[\d.,]*\s?(usd|eur|gbp|inr|jpy|aud|cad|(us |canadian |australian )?dollars?|euros?|(british )?pounds?( sterling)?|(indian )?rupees?|yen)\b/i;
 const CAUTION = words([
   'delete', 'remove', 'erase', 'trash', 'discard', 'empty', 'wipe', 'format', 'reset', 'restore', 'revert', 'overwrite', 'replace', "don't save", 'dont save', 'uninstall', 'install',
   'sign out', 'log out', 'logout', 'deactivate', 'close account', 'cancel (subscription|membership|order|booking)', 'unsubscribe', 'block', 'report', 'revoke',

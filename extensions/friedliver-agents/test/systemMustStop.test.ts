@@ -11,6 +11,7 @@ const RUNNING = JSON.stringify({
     { name: 'Safari', pid: 602, path: '/Applications/Safari.app' },
     { name: 'Calculator', pid: 607, path: '/System/Applications/Calculator.app' },
     { name: 'Mail', pid: 608, path: '/System/Applications/Mail.app' },
+    { name: 'Google Chrome', pid: 609, path: '/Applications/Google Chrome.app' },
   ],
   windows: [],
 });
@@ -84,6 +85,38 @@ describe('a web page\'s words around a vaguely named button', () => {
     const { sys } = control({ read: () => ({ title: 'Checkout', nodes: CHECKOUT }), describe: describeFrom(CHECKOUT) });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
     await expect(sys.prepare({ tool: 'system_ui_plan', app: 'Safari', steps: [{ do: 'press', id: '0.2.1' }, { do: 'press', id: '0.0.1.1.0' }] })).rejects.toThrow(/Step 2 .* needs its own approval/);
+  });
+});
+
+/**
+ * Google Flights' results as Chrome names them (CI, macOS, 2026-12-15): the price is in the controls' own names, in
+ * words ("1241 US dollars") or with a sign, and the text around them may not be in the last read at all.
+ */
+const FLIGHTS = [
+  { id: '0', role: 'window', name: 'Find Cheap Flights to New Delhi - Google Flights - Google Chrome' },
+  { id: '0.0', role: 'group', name: '' },
+  { id: '0.0.0', role: 'radio button', name: 'Best Learn more about ranking' },
+  { id: '0.0.1', role: 'radio button', name: 'Cheapest from 1241 US dollars Learn more about ranking' },
+  { id: '0.1', role: 'list', name: '' },
+  { id: '0.1.0', role: 'button', name: 'Find flights from New York (JFK) to New Delhi (DEL) from $739. Operated by Gulf Air. Mar 7 to Mar 16. 1 stop' },
+  { id: '0.1.1', role: 'row', name: 'From 54,321 Indian rupees round trip total. Nonstop flight with Air India.' },
+];
+
+describe('a flight result with a price, whatever its role (Google Flights in Chrome)', () => {
+  it('asks in every mode, from the control\'s own name, even when the page around it was never read', async () => {
+    for (const mode of ['doit', 'careful'] as const) {
+      const { sys, acts } = control({ read: () => ({ title: 'Flights', nodes: [FLIGHTS[0]] }), describe: describeFrom(FLIGHTS), act: () => ({ ok: true }) }, mode);
+      // Only the window itself was read last: nothing around the controls is known.
+      await (await sys.prepare({ tool: 'system_ui_read', app: 'Google Chrome' })).run(signal);
+      for (const id of ['0.0.1', '0.1.0', '0.1.1']) {
+        const p = await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id, action: 'press' });
+        expect(p.risk, `${mode} ${id}`).toBe('money');
+        expect(p.once, `${mode} ${id}`).toBe(true);
+      }
+      expect(acts()).toEqual([]);
+      // The tab without a price is the browser's risk only.
+      expect((await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.0', action: 'press' })).risk).toBe('browser');
+    }
   });
 });
 
