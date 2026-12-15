@@ -146,13 +146,12 @@ async function startVideo(): Promise<void> {
   console.log(`::warning::No video recorder here (${MAC ? 'screencapture -v failed' : 'no ffmpeg'}): a still after every step instead.`);
 }
 
-/** Stops the video so its file is finished: Ctrl-C for screencapture, "q" for ffmpeg. */
+/** Stops the video so its file is finished: screencapture -v and ffmpeg both stop at a key on standard input. */
 async function stopVideo(): Promise<void> {
   if (!video) return;
   const { proc, file, kind } = video;
   const done = new Promise<void>((r) => (proc.exitCode !== null ? r() : proc.on('exit', () => r())));
-  if (kind.startsWith('ffmpeg')) proc.stdin?.end('q');
-  else proc.kill('SIGINT');
+  proc.stdin?.end('q\n');
   await Promise.race([done, sleep(30_000)]);
   if (proc.exitCode === null) proc.kill();
   console.log(`Video: ${file} (${existsSync(file) ? `${Math.round(statSync(file).size / 1024)} KB` : 'not written'})`);
@@ -432,9 +431,10 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
     /** Save As (Ctrl+Shift+S): the dialog, a full path in "File name", Save. */
     async function saveAs(a: Agent, target: string) {
       await a.keys(NOTEPAD, 'ctrl+shift+s');
-      const name = await a.find(NOTEPAD, (n, title) => /save as/i.test(title) && (n.role === 'text field' || n.role === 'combo box') && /^File name/i.test(n.name), { what: 'the Save As dialog\'s file name' });
+      // The dialog shows inside Notepad's window, as its child "Save As".
+      const name = await a.find(NOTEPAD, (n) => n.role === 'text field' && /^File name/i.test(n.name), { what: 'the Save As dialog\'s file name' });
       await a.fill(NOTEPAD, name, target);
-      const save = await a.find(NOTEPAD, (n, title) => /save as/i.test(title) && n.role === 'button' && /^Save$/.test(n.name), { what: 'the Save button', tries: 3 });
+      const save = await a.find(NOTEPAD, (n) => n.role === 'button' && /^Save$/.test(n.name), { what: 'the Save button', tries: 3 });
       await a.act(NOTEPAD, save, 'press', 'none');
     }
 
@@ -519,7 +519,9 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
       const after = await until(() => a.read(NOTEPAD), (r) => /\d{1,2}[:.]\d{2}/.test(r.nodes.find((n) => n.id === area.id)?.value ?? ''), 5000);
       const v = after.nodes.find((n) => n.id === area.id)?.value ?? '';
       a.log(`the text is now ${JSON.stringify(v)}`);
-      expect(v, after.text).toMatch(/^stamp:.*\d{1,2}[:.]\d{2}/);
+      // Inserted where the caret was (the start, on CI).
+      expect(v, after.text).toContain('stamp:');
+      expect(v.replace('stamp:', ''), after.text).toMatch(/\d{1,2}[:.]\d{2}/);
     }, [NOTEPAD]);
   }
 });
