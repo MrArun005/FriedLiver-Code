@@ -24,7 +24,7 @@ Windows control".
 | `system_clipboard_read` / `_write` | Clipboard text, up to 100 KB | `pbpaste` / `pbcopy` (stdin) | `Get-Clipboard -Raw` / `Set-Clipboard` |
 | `system_notify` | A notification (title ≤ 100, body ≤ 1,000 characters) | `displayNotification` (JXA) | A toast through WinRT |
 | `system_volume` | `get`, `set` 0–100, `mute`, `unmute` | `set volume` / `get volume settings` (JXA) | Core Audio `IAudioEndpointVolume` (Add-Type) |
-| `system_screenshot_window` | A PNG of one window, saved to FriedLiver's private screenshots folder (0700 folder, 0600 file); it shows in the Images view | `/usr/sbin/screencapture -x -o -l<id>` | `PrintWindow` (Add-Type) |
+| `system_screenshot_window` | A PNG of one window for the model, saved to a private folder in the system's temp folder (0700 folder, 0600 file), deleted once used (see "Seeing what happened") | `/usr/sbin/screencapture -x -o -l<id>` | `PrintWindow` (Add-Type) |
 
 | `system_ui_read` | The front window of a running app as an outline: one control a line (`#0.3 button "New Note"`), with values and states; the menu bar on request; inside one control with `from` | The Accessibility API, through `bin/friedliver-ui` | UI Automation (`System.Windows.Automation`), from a fixed PowerShell script: the app's window in front, else its main window |
 | `system_ui_act` | One action on one control from that outline: `press`, `set_value` (replaces a field's text), `select`, `focus` | The same | The control's Invoke, Toggle, SelectionItem, ExpandCollapse or Value pattern, or `SetFocus` |
@@ -122,7 +122,9 @@ password, save a result as a copy and say where.
 where reading that app would have gone ahead without asking (it was allowed for this chat or always, or
 "Do it", and the read tool is on). Otherwise the agent reads again itself, and is asked as usual. The pointer
 tools return no outline: the agent takes a new screenshot. The helper reads until the window holds still (up
-to 1.5 s) rather than after a fixed wait, and when the window was read before, only what changed comes back
+to 1.5 s) rather than after a fixed wait: it listens to the app's own events (Accessibility notifications on the Mac,
+UI Automation events on Windows) until none has come for 150 ms, then reads once (where an app's events cannot be
+listened to, until two reads agree). When the window was read before, only what changed comes back
 (`~` changed, `+` new, `- #id (gone)`), or the whole window when most of it changed.
 
 **Do it's review pause**: something that sends (a message, a post, a form, Return) is no longer asked for in
@@ -137,11 +139,14 @@ The owner, 2026-12-15: "I might be doing other work and ask you to do it in the 
   another app. A step that needs the screen (`system_ui_keys`, `system_ui_point`, `system_ui_type`, a plan with
   keys or typing) is held and asked for, in either mode: **When I'm idle** (it runs once you have not used the
   mouse or keyboard for 5 seconds), **Go now**, or **Skip**. Afterwards the app that was in front, what had its
-  keyboard focus, and the pointer are put back. Your Esc presses are yours. The clipboard is never used. The
+  keyboard focus, and the pointer are put back. It never types into a window you are typing in: "When I'm idle"
+  waits until you have left keys and mouse alone, "Go now" is your own click in FriedLiver, and on Windows typing
+  checks every 20 characters that the app is still in front. Your Esc presses are yours. The clipboard is never used. The
   agent is told it works in the background, so it plans steps that need no screen first.
 - **Pause when I use it**: your own mouse or keyboard pauses the agent at once: what is running stops at its next
   safe point (typing between characters) and the agent is told "the person took over"; the next action is asked
-  for. Esc twice within 600 ms stops it. Input FriedLiver sends itself carries a mark and is not counted.
+  for. Esc twice within 600 ms stops it. Input FriedLiver sends itself carries a mark and is not counted. The
+  agent is told it acts in the foreground and that the person may take over.
 - **Stop**, in either: **FriedLiver: Stop Controlling Apps** (Ctrl+Alt+Shift+S, ⌘⌥⇧S on the Mac, while
   FriedLiver has the focus) and the overlay's Stop pill. What is running is cut off; the next action in an app
   is asked for, saying why.
@@ -211,9 +216,19 @@ asks first).
   (`set_value`, `system_ui_type`, a plan's steps): the action and its target are
   logged, the text only as its length. What a window shows is never logged.
 - **Window screenshots** taken for the model (`system_screenshot_window`) are
-  kept in FriedLiver's private folder (0700/0600) for 10 minutes so the agent
-  can read them, then deleted (any left over are removed at the next start).
-  They are never logged.
+  written to a fresh folder in the system's temp folder (0700, files 0600), not
+  FriedLiver's storage and not the Images view. Each is deleted as soon as a
+  pointer or typing step in that app has used it (what it showed is stale then),
+  when FriedLiver closes, or after 10 minutes if nothing used it; folders a
+  FriedLiver that did not close cleanly left are removed at the next start. They
+  are never logged, and FriedLiver keeps no other picture of your screen: no
+  video, no screenshot of its own between steps.
+- **The clipboard** is never used by app control, in either mode: a field is set
+  through Accessibility or UI Automation (or, for a Windows text box, its own
+  messages), typing is key events. Only `system_clipboard_read`/`_write` touch it,
+  and only when the agent asks and you allow it.
+- **Status bar and log** name an action and its target ("Fill text field “To”
+  with 12 characters in Mail"), never the text.
 - The status bar shows "Agent used: Open Spotify" for a few seconds after each
   action.
 

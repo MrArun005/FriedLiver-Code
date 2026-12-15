@@ -304,27 +304,29 @@ interface, elevated apps (Windows keeps a lesser program from sending them input
 
 ## Skydive parity (2026-12-15)
 
-The owner wants every Skydive feature. Where each stands; "checked" means on CI's real Mac or Windows desktop
-(`test/appControlTasks.test.ts`, recorded), never by a person.
+The owner wants every Skydive feature. Where each stands. "Checked on CI" means on CI's real Mac or Windows
+desktop, through the host code (`test/appControlTasks.test.ts`, recorded as the `app-control-tasks-macos` and
+`-windows` artifacts), never by a person; "mocked" means with the helper or PowerShell replaced in unit tests.
 
-| Feature | Skydive | FriedLiver | Status |
+| Feature | OpenAI Skydive | FriedLiver | Status |
 |---|---|---|---|
-| Any app | Any app, by watching the screen | Any app with an Accessibility / UI Automation tree (outline, ids); the pointer and typing for the rest | Built; checked in TextEdit, Calculator, Notepad, Character Map |
-| Mac | Yes (only) | Yes | Built, checked |
-| Windows | No | Yes (UI Automation from PowerShell) | Built, checked |
-| Speed | Live video, 17–26× its earlier computer use | Actions by name, no screenshot round trip; a window that settles is read at once (not after a fixed wait); only what changed comes back; `system_ui_plan` runs many steps on one approval | Built; benchmark in the CI artifacts |
-| Voice | Spoken to | Another engineer is building it | Not here |
-| Start while speaking | Yes | Waits for voice | Not here |
-| Overlay pointer | Shows where it acts | Another engineer's overlay (feat/app-control-overlay) | Not here |
-| Annotations | Marks what it looks at | Not yet | Not here |
-| Cursor speed, colours | Settings for its pointer | Not yet (the overlay's) | Not here |
-| Working while you work | No: it uses the screen, your mouse takes over | **Yes, by default**: acts in the background without the screen; steps that need the screen wait for you to be idle and put your app, focus and pointer back | Built; checked: Calculator in the background behind Notepad, TextEdit saved behind Calculator, front app, pointer and clipboard unchanged |
-| Take over by mouse | Your mouse takes over | In "pause when I use it": your mouse or keys pause the run at once | Built; checked: a key or mouse move from another program stops typing part way on both runners |
-| Esc-Esc / stop button / shortcut | Yes | Esc twice (pause mode), the Stop command and shortcut, the overlay's Stop pill (`SystemControl.stop`) | Built; the Stop pill is the overlay's to wire |
-| Review pause before send / delete | Pauses before sending or deleting | Careful asks before both; Do it asks before deleting, and counts down 3 s on the card before a send (Cancel refuses) | Built (mocked tests) |
-| Safety checks | Pauses at risky steps | Money, caution (deletes, overwrites, closes, replace questions in dialogs), secrets, password fields: asked every time in every mode; per-app approval in careful | Built, checked |
-| Privacy | Screen video to OpenAI | No screen video; window screenshots only when the agent asks, deleted after 10 minutes; typed and filled text logged as its length | Built |
+| Any-app control | Any app, by watching the screen | Any app with an Accessibility / UI Automation tree (an outline with ids, acted on by name); the pointer and typing (`system_ui_point`, `system_ui_type`) for what an app draws itself | Built; checked on CI in TextEdit, Calculator, Notepad, Character Map |
+| Mac | Yes | Yes (`native/friedliver-ui.swift`) | Built; checked on CI |
+| Windows | "Soon" | Yes (UI Automation from fixed PowerShell scripts) | Built; checked on CI — a FriedLiver advantage today |
+| Speed | Live video, 17–26× its earlier computer use | Acts by name with no screenshot round trip; after an action the window is read once the app's own events go quiet (no fixed wait); only what changed comes back; `system_ui_plan` runs many steps on one approval | Built; checked on CI (benchmark below) |
+| Voice | Spoken to | Being built on `feat/voice` (the Companion's dictation, app names as a command grammar) | Not on this branch |
+| Start while speaking | Starts acting before you finish | Waits for voice | Not here |
+| Overlay pointer | Shows its pointer where it acts | The FriedLiver pointer, on `feat/app-control-overlay` | Not on this branch (merges after this one is green) |
+| Annotations | Marks what it looks at | `system_ui_annotate`, on `feat/app-control-overlay` | Not on this branch |
+| Cursor speed | A setting | The overlay's | Not on this branch |
+| Colours | A setting | The overlay's | Not on this branch |
+| Background work | No: it uses the screen, so you stop working | **Yes, by default** (`friedliver.system.whileIWork`: "background"): press, set_value, select and menu items through Accessibility / UI Automation without bringing the app forward; a step that needs the screen asks "When I'm idle" (5 s without your input), "Go now" or "Skip", then puts your app, focus and pointer back; never the clipboard; the agent is told which mode it is in | Built — a FriedLiver advantage; checked on CI: TextEdit filled and saved (⌘S after "when I'm idle") behind Calculator, Calculator used behind Notepad, with the front app, its focused control, the pointer and the clipboard the same before and after |
+| Take-over by mouse | Your mouse takes over | In "pause" mode: your own mouse or keys (a listen-only event tap / low-level hooks that ignore FriedLiver's marked input) stop what runs at once; the next action is asked for | Built; checked on CI: a mouse move (Mac) and a key (Windows) from another program stop typing part way |
+| Stop button / Esc-Esc / shortcut | Yes | `SystemControl.stop(reason)`: the command "FriedLiver: Stop Controlling Apps" (Ctrl+Alt+Shift+S, ⌘⌥⇧S), the overlay's Stop pill (wired to `stop()` on the overlay branch), and Esc twice in "pause" mode | Built; Stop and Esc-Esc checked mocked (`test/systemTakeover.test.ts`) |
+| Review pause before send / delete | Pauses before sending or deleting | "Do it": a send counts down "Sending in 3 seconds" on its card, Cancel refuses it; a permanent delete is caution and is asked. Careful asks for both | Built; checked mocked (`test/systemRequests.test.ts`) |
+| Safety checks | Pauses at risky steps | Money, caution (deletes, overwrites, closes, replace questions in dialogs) and apps that hold secrets are asked every time in every mode, and a plan stops before them; password fields are never read, filled or typed into; per-app approval in Careful | Built; checked on CI (the replace question in Notepad) and mocked |
+| Privacy | Screen video to OpenAI | No screen video. Window screenshots only when the agent asks, in a private temp folder, deleted once used (the next pointer or typing step in that app), on close, or after 10 minutes; never logged. The audit log names action and target; filled and typed text only as its length | Built; checked mocked (`test/systemPrivacy.test.ts`) |
 
-Speed, before and after (wall clock per task on CI, from the benchmark artifact): see the table in this
-section's commit and the report of the run that added it; the fixed 400 ms wait after each action is gone, and
-`system_ui_plan` is new (the tasks still take one step a call, so the comparison is like for like).
+### The benchmark: before and after
+
+BENCHMARK_TABLE

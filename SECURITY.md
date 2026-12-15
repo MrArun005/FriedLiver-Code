@@ -257,9 +257,18 @@ read the clipboard or screenshot a window. What stands in the way:
 - **Bounded and logged.** 30 actions a minute per chat,
   100 KB of clipboard text either way, three requests waiting per chat. Every
   attempt, allowed or not, goes to the **FriedLiver: System Actions** output
-  channel with time, agent, chat, tool and arguments, clipboard text and
-  notification bodies as their length only. Each action that runs shows
-  "Agent used: …" in the status bar.
+  channel with time, agent, chat, tool and arguments, clipboard text,
+  notification bodies and text an agent fills or types into an app as their
+  length only: the action and its target, never what it wrote or what a
+  window showed. Each action that runs shows "Agent used: …" in the status bar
+  (also without the text).
+- **Window screenshots for the model** (`system_screenshot_window`) are written
+  to a fresh 0700 folder in the system's temp folder (not FriedLiver's storage,
+  not the Images view), deleted as soon as a pointer or typing step in that app
+  has used them, when FriedLiver closes, or after 10 minutes at the latest, and
+  never logged. App control never uses the clipboard to fill or type: fields are
+  set through Accessibility / UI Automation and the app's own messages, typing is
+  key events.
 - **Settings are yours.** `friedliver.system.*` is machine-scoped and read
   from your user settings only; turn it all off, or one tool at a time, under
   Agents & Accounts → Mac & Windows control.
