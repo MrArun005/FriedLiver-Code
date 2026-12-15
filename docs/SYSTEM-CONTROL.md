@@ -29,8 +29,11 @@ Windows control".
 | `system_ui_read` | The front window of a running app as an outline: one control a line (`#0.3 button "New Note"`), with values and states; the menu bar on request; inside one control with `from` | The Accessibility API, through `bin/friedliver-ui` | UI Automation (`System.Windows.Automation`), from a fixed PowerShell script: the app's window in front, else its main window |
 | `system_ui_act` | One action on one control from that outline: `press`, `set_value` (replaces a field's text), `select`, `focus` | The same | The control's Invoke, Toggle, SelectionItem, ExpandCollapse or Value pattern, or `SetFocus` |
 | `system_ui_keys` | One key combination to that app (`cmd+s`, `return`, `escape`): modifiers and one key from a fixed list | A key event posted to that app's process | `SendInput` key events (marked as FriedLiver's), after the app's window is brought to the front; nothing is sent if it does not come to the front. `cmd` is Ctrl |
-| `system_ui_point` | The pointer at a pixel of the app's front window as its screenshot shows it: click, double click, right click, move, drag, scroll | Real mouse events (CGEvent), after the app is brought to the front | `SendInput` mouse events, after the app's window is brought to the front (nothing is sent if it does not come) |
+| `system_ui_point` | The pointer at a pixel of the app's front window as its screenshot shows it: click, double click, right click, move, drag, scroll, and `path`, a drawn stroke (up to 200 points, smoothed: mouse down, through each, up) | Real mouse events (CGEvent), after the app is brought to the front | `SendInput` mouse events, after the app's window is brought to the front (nothing is sent if it does not come) |
 | `system_ui_type` | Text typed as keys into what has the keyboard focus in that app (up to 2,000 characters) | Key events with the text, posted to that app's process | `SendInput` Unicode key events, only while that app's window is in front |
+| `system_ui_annotate` | Draws on screen over an app's window to explain: a circle, an arrow, a highlight or a short note; never clicks or types. With `step` and `wait`, a lesson step that waits for the person to do it (see "Show me how") | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
+| `system_window` | An app's front window on its screen: `tile_left`, `tile_right` (half the usable area), `maximize`, `full_screen`, `restore`, `minimize` | `AXPosition`, `AXSize`, `AXFullScreen`, `AXMinimized` on the window, through `bin/friedliver-ui`, on the screen's visible frame (no menu bar or Dock); never keys | `SetWindowPos` / `ShowWindow` on the process's main window, on the monitor's work area (no taskbar), the visible frame measured by DWM; `full_screen` covers the whole monitor (Windows has no full-screen mode for any window) |
+| `system_ui_say` | A short reply on screen (280 characters, bold, code, line breaks) in a card by the corner pill; never clicks or types | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
 | `system_ui_plan` | Up to 20 steps in one app (`press`, `select`, `focus`, `set_value`, `keys`, `type`), approved once, each with an optional check of the window afterwards; stops at the first failed check and before any step that spends, cannot be taken back or holds secrets | The same helper, step by step | The same scripts, step by step |
 
 No brightness: neither OS has a built-in way without extra programs.
@@ -99,6 +102,22 @@ agent takes a screenshot of the window (`system_screenshot_window`), decides whe
   per-monitor DPI aware, so the pixels are the monitor's real pixels at any scaling. The thing under a point is
   named through UI Automation; a scroll is in wheel notches (Windows scrolls about three lines a notch).
   Typing stops if another app takes the front while it types.
+
+- **A drawn stroke (`path`).** `points` is a list of `[x, y]` pixels of the same screenshot (2 to 200); FriedLiver
+  smooths it (a Catmull-Rom curve with a point every few pixels) and the helper presses the button at the first,
+  moves through each, and lets go at the last, so a drawing app sees a pen. Every point must be inside the window,
+  with the app on top there (Windows checks each point, the Mac every fifth and both ends); the end must not be a
+  password field. It is asked like a drag: a stroke that ends on a Pay or Send button asks every time.
+
+### Arranging windows (`system_window`)
+
+For "split the window", "full screen", "both in full window": an app's front window, moved and sized by the window
+system's own attributes, never by keys or the pointer, so nothing inside the app is pressed and its risk is none. Off
+until you turn it on, like the other tools that act inside apps; FriedLiver's own windows are refused. **While you
+work** (`whileIWork` "background"), moving your windows is yours to ask for: unless your own words in the chat ask to
+split, tile, maximize, minimize, restore, resize, arrange or full-screen windows, it asks, saying "You didn't ask for
+this" (the second check). The answer says where the window is now and the screen's usable area, so the agent can
+check its work.
 
 ### Careful and Do it (`friedliver.system.appControl`)
 
@@ -284,6 +303,92 @@ asks first).
 - The status bar shows "Agent used: Open Spotify" for a few seconds after each
   action.
 
+### The FriedLiver pointer (what it is doing, on screen)
+
+While an agent acts in an app (`system_ui_act`, `_point`, `_type`, `_keys`),
+the **FriedLiver pointer** shows where and what: FriedLiver's own cursor, a
+crisp arrow about 24 px tall in the accent colour with a thin white outline and
+a soft shadow (drawn at the screen's scale, so sharp on Retina and scaled
+monitors), glides from where it last was (or, the first time, in from a little
+up and to the left, so it never just pops up) to where the action lands: the
+middle of the visible part of the control (a long document's text view is
+clipped to its scroll area and window), the left edge of a field being typed
+into, or the exact point of a pointer action. A drag moves it along the path. A click shows a small
+ripple at the tip (0.22 s). There is no box, ring or fill over the control (the
+owner's call: "the mouse pointer is enough"). A small label sits beside it,
+below or above what it names and never over the tip: `Click · button "Save"`,
+`Type · text field "To"` or `Keys · ⌘S`. It shows a moment before the action,
+stays during it and fades about 0.6 s after. Labels are a role and a name only
+(40 characters at most), never what is typed; password fields are refused
+before anything is drawn.
+
+It never takes the focus or a click: on macOS borderless non-activating panels
+that ignore the mouse, above other windows, on every Space, not in the Dock or
+the app switcher (`native/friedliver-pointer.swift`, an accessory app); on
+Windows layered, topmost, `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
+WS_EX_TOOLWINDOW` tool windows owned by a hidden window, answering
+`WM_NCHITTEST` with `HTTRANSPARENT`, so `WindowFromPoint` (the pointer tools'
+"covered" check) and every click go to the app under it (`PS_POINTER` in
+`src/host/pointerOverlay.ts`). It shows in screen recordings, but not in
+`system_screenshot_window` PNGs (a window screenshot is that window alone), so
+the agent sees the real app.
+
+One small process per session, started on the first action (while you are
+asked) and fed one line of JSON per message on stdin, like the rest: a fixed
+path, no shell, fixed script text, data only on stdin. It quits when FriedLiver
+goes away or after a minute with nothing to show. If it cannot start, the
+action goes on without it (logged in **FriedLiver: System Actions**).
+
+- `friedliver.system.showPointer` (on): off shows nothing and waits for nothing.
+- `friedliver.system.pointerSpeed` (`normal`): how long it shows before acting
+  and how fast it moves: `slow` about 0.9 s, `normal` 0.35 s, `fast` 0.08 s.
+  Only what you see and that wait change; the checks are the same.
+- `friedliver.system.pointerColor` (`#2457e6`): the cursor, label and notes;
+  the label's text is white or black, whichever reads at 4.5:1 or better.
+- `friedliver.system.whileIWork` (`background`): in the background nothing is
+  drawn over your own work: the cursor shows only where the app's window is the
+  one on top, and a small pill in the corner (top right on a Mac, by the tray on
+  Windows) says "FriedLiver · working in Mail ■ Stop". With `pause` the cursor
+  always shows and the Stop pill sits at the bottom of the screen with "Esc Esc".
+
+**Stop.** The pill is the one part that takes a click (without activating
+anything). A click prints `{"event":"stop"}` from the overlay;
+`SystemControl.onStop(listener)` passes it on, and the extension calls
+`SystemControl.stop()` with it, as the Stop command does. A stop takes the
+pointer, the notes and the pill away at once.
+
+**Notes (`system_ui_annotate`, off until you turn it on).** An agent can draw to
+explain without acting: `circle` a control (an id from `system_ui_read`) or a
+point of the window's screenshot, an `arrow` between two, `highlight` a control
+or an area, a `text` note (140 characters), or `clear`. Notes stay until
+`clear`, the next action or `seconds` (20 by default, 120 at most). It never
+clicks or types, so it is never asked for (unless app control was stopped);
+FriedLiver's own windows and password fields are refused, and in the background
+nothing is drawn where another window covers the app.
+
+**Show me how (teach mode).** When the person asks to be shown how, or turns on
+`friedliver.system.showMeHow` (the **FriedLiver: Show Me How (Teach Mode) On or
+Off** command flips it; only the user's own settings count), the agent shows and
+the person does. It reads the window, then calls `system_ui_annotate` once per
+step with `step` (1, 2, …), a short `text` ("Click Layers") at the control and
+`wait` (seconds, 120 at most): FriedLiver's cursor glides to the control,
+circles it with a numbered note ("1. Click Layers"), and the call returns once
+the person has done it, that is once the app's window changes (its title, a
+control's value or state, a new window), with what changed; or after `wait`
+says it is not done yet; or at once when the person stops app control. While
+teach mode is on the host refuses `system_ui_act`, `_keys`, `_point`, `_type`
+and `_plan` with "Teach mode: show, don't do" before anything reaches the app,
+and it turns on `system_ui_read`, `system_ui_annotate` and `system_ui_say`.
+
+**Replies on screen (`system_ui_say`, off until you turn it on).** An agent can
+answer where you are looking: a small dark card with an accent stripe by the
+corner pill (top right on a Mac, above the tray corner on Windows), at most 280
+characters and 8 lines of markdown-lite (`**bold**`, `` `code` ``, line breaks).
+It is moved to the other corner rather than cover what the pointer just pointed
+at. A click puts it away (without taking the focus, like the Stop pill), and it
+goes by itself after `seconds` (12 by default, 60 at most). It never clicks or
+types, so it is not asked for.
+
 ## First-run setup (FriedLiver: Set Up App Control)
 
 A page that shows each permission app control and voice need, granted or missing, with **Open Settings** going to the
@@ -371,6 +476,15 @@ and a clipboard round trip, and drives a small form it opens with the
 `system_ui_*` scripts (read, fill, press, a key, a password box refused, a
 stale id refused). CI's Mac runs the `system_ui_*` helper on TextEdit. On both, whole tasks run in real
 apps through the host code (`test/appControlTasks.test.ts`: TextEdit, Calculator, Notepad, Character Map),
-recorded and timed as the app-control benchmark. Still to try by hand on each OS: opening apps,
+recorded and timed as the app-control benchmark (with the FriedLiver pointer showing each action). The pointer itself
+(`test/systemOverlay.test.ts`) is shown over a real window on both: the overlay reports the cursor's tip on the
+control's middle (or a field's left edge) and its label off the cursor; full-screen screenshots must show the cursor's
+accent pixels at the tip and none around the control's edges (no box), and the window screenshot none where the cursor
+is; the app in front stays in front; a click goes through it (the pointer tool's "covered" check passes with it up, and
+on Windows `WindowFromPoint` on the cursor returns the app, never the overlay); a note in another colour; a real click
+on its Stop pill; a reply card that keeps clear of the control just pointed at, goes on a click and leaves the front app
+in front; and, in teach mode, a refused click, then a lesson step (cursor at the control, circle and numbered note) that
+goes on when the test, as the person, types into TextEdit (Mac) or clicks Character Map's Select (Windows). The screenshots are kept as the `app-control-pointer-*`
+artifacts. Still to try by hand on each OS: opening apps,
 files and links, focus, notifications, volume, Shortcuts and window
 screenshots, with the permissions above.

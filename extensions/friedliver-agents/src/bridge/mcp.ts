@@ -6,7 +6,9 @@
 // With the MCP SDK, zod and ajv in it, each one held about 10 MB more than the
 // runtime itself; written out here, it holds next to nothing.
 import { AGENT_KEYS } from '../shared/model';
-import { PLAN_MAX, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID } from '../shared/system';
+import { PLAN_MAX, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
+import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
+import { SAY_LIMITS } from '../shared/say';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
@@ -377,7 +379,74 @@ function systemTools() {
       inputSchema: schema({ app: NAME, keys: { type: 'string', minLength: 1, maxLength: 40 } }, ['app', 'keys']),
     },
     ...pointerTools(NAME, ASKS, schema),
+    annotateTool(NAME, schema),
+    {
+      name: 'system_window',
+      title: "Arrange an app's window",
+      description:
+        "Moves or sizes a running app's front window on its screen, without touching anything inside it: `tile_left` or `tile_right` (half the screen's usable area: no menu bar, Dock or taskbar), " +
+        '`maximize` (all of that area), `full_screen` (macOS full screen; on Windows the whole monitor), `restore` (out of full screen or minimized), `minimize`. ' +
+        'Use it when the person asks to split, tile, maximize or full-screen windows: "split the window and open Chrome" is `tile_left` on the app they work in and `tile_right` on Chrome. ' +
+        "FriedLiver's own windows are refused; while the person is using the computer (in the background) it is asked for unless their own words asked to arrange windows. macOS and Windows." +
+        ASKS,
+      inputSchema: schema({ app: NAME, action: { type: 'string', enum: [...WINDOW_ACTIONS] } }, ['app', 'action']),
+    },
+    sayTool(schema),
   ];
+}
+
+/** A short reply on the screen (shared/say.ts), by the FriedLiver pointer's corner pill. */
+function sayTool(schema: (properties: Record<string, object>, required?: string[]) => object): { name: string; title: string; description: string; inputSchema: object; annotations?: { readOnlyHint: boolean } } {
+  return {
+    name: 'system_ui_say',
+    title: 'Show a short reply on the screen',
+    description:
+      `Shows a short reply to the person on the screen, in a small card by the FriedLiver pointer's corner pill, away from where you act: answer a question where they are looking (while teaching, say what to look for). At most ${SAY_LIMITS.text} characters and ${SAY_LIMITS.lines} lines; **bold**, \`code\` and line breaks. ` +
+      `It goes when they click it or after \`seconds\` (default ${SAY_LIMITS.defaultSeconds}). It never clicks or types, so it does not ask. Not for secrets or long answers: those go in the chat. macOS and Windows; the user turns this on in Agents & Accounts.`,
+    inputSchema: schema(
+      {
+        text: { type: 'string', minLength: 1, maxLength: SAY_LIMITS.text },
+        seconds: { type: 'integer', minimum: 1, maximum: SAY_LIMITS.seconds },
+      },
+      ['text'],
+    ),
+  };
+}
+
+/** Drawing on the screen to explain (shared/annotate.ts): the FriedLiver pointer's notes, never a click or a key. */
+function annotateTool(NAME: object, schema: (properties: Record<string, object>, required?: string[]) => object): { name: string; title: string; description: string; inputSchema: object; annotations?: { readOnlyHint: boolean } } {
+  const PIXEL = { type: 'integer', minimum: 0, maximum: POINTER_LIMITS.coord };
+  const ID = { type: 'string', pattern: UI_ID.source };
+  return {
+    name: 'system_ui_annotate',
+    title: 'Draw on the screen to explain',
+    description:
+      "Draws on the screen over a running app's front window to show the person something, without acting: `circle` a control (`id` from system_ui_read) or a point (`x`, `y`: pixels of that window's system_screenshot_window PNG), " +
+      '`arrow` from one (`id` or `x`, `y`) to another (`to_id` or `to_x`, `to_y`), `highlight` a control or an area (`x`, `y`, `width`, `height`), `text` a short note (at a control or point, else at the top of the window), or `clear` them. ' +
+      `Any shape can carry \`text\` (at most ${ANNOTATE_LIMITS.text} characters). Notes stay until \`clear\`, the next action in an app, or \`seconds\` (default ${ANNOTATE_LIMITS.defaultSeconds}). ` +
+      'It never clicks or types, so it does not ask; password fields and FriedLiver\'s own windows are refused, and nothing is drawn where another window covers the app while the person works. ' +
+      `To teach (the person asks to be shown how, or "Show me how" is on): read the window, then one call per step with \`step\` (1, 2, …), a short \`text\` ("Click Layers") at the control, and \`wait\` (seconds, at most ${ANNOTATE_LIMITS.wait}): FriedLiver's cursor glides there, the note is numbered, and the call returns once the person has done it (their change to the window) with what changed. Never click or type for them in teach mode. ` +
+      'macOS and Windows; the user turns this on in Agents & Accounts.',
+    inputSchema: schema(
+      {
+        app: NAME,
+        shape: { type: 'string', enum: [...NOTE_SHAPES] },
+        id: { ...ID, description: 'A control id from system_ui_read.' },
+        x: { ...PIXEL, description: "Pixels from the left of the window's screenshot." },
+        y: { ...PIXEL, description: "Pixels from the top of the window's screenshot." },
+        width: { ...PIXEL, minimum: 1, description: 'For "highlight" at a point: the area\'s width in pixels.' },
+        height: { ...PIXEL, minimum: 1, description: 'For "highlight" at a point.' },
+        to_id: { ...ID, description: 'For "arrow": the control it points at.' },
+        to_x: { ...PIXEL, description: 'For "arrow": where it points.' },
+        to_y: { ...PIXEL, description: 'For "arrow".' },
+        text: { type: 'string', minLength: 1, maxLength: ANNOTATE_LIMITS.text },
+        seconds: { type: 'integer', minimum: 1, maximum: ANNOTATE_LIMITS.seconds },
+        step: { type: 'integer', minimum: 1, maximum: ANNOTATE_LIMITS.steps, description: 'Teaching: the step number, shown before the note ("1. Click Layers").' },
+        wait: { type: 'integer', minimum: 1, maximum: ANNOTATE_LIMITS.wait, description: 'Teaching: seconds to wait for the person to do the step (needs a control or point).' },
+      },
+      ['shape'],
+    ),
+  };
 }
 
 export interface ToolResult {
@@ -500,7 +569,8 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
         "Clicks, drags or scrolls in a running app's front window, for what system_ui_read cannot name: a canvas, a timeline, a map, a game. " +
         "First screenshot that window: the app's first window in system_apps, with system_screenshot_window. `x` and `y` are pixels of that PNG at its full size, from its top-left corner. " +
         'On a Retina Mac the PNG is twice the window\'s size in points, and on Windows it is in the monitor\'s real pixels whatever its scaling; FriedLiver does those conversions, so do not halve or scale them (but if the image you were shown was scaled down, scale back up to the PNG\'s size). ' +
-        '`action`: click, double_click, right_click, move (only moves the pointer), drag (from x, y to `to_x`, `to_y`), scroll (`dy`, positive scrolls down; `dx`, positive scrolls right; lines on a Mac, wheel notches on Windows). ' +
+        '`action`: click, double_click, right_click, move (only moves the pointer), drag (from x, y to `to_x`, `to_y`), scroll (`dy`, positive scrolls down; `dx`, positive scrolls right; lines on a Mac, wheel notches on Windows), ' +
+        `path (draws a stroke: the mouse goes down at the first of \`points\`, [[x, y], …] up to ${POINTER_LIMITS.pathPoints}, moves through each along a smooth curve, and lets go at the last; for drawing shapes in a canvas, one call a stroke; \`x\`, \`y\` are its first point). ` +
         'The user sees what the app says is under the point and is asked; a point outside the window, under another app\'s window or on a password field is refused. Take a new screenshot after each action. macOS and Windows.' +
         ASKS,
       inputSchema: schema(
@@ -513,6 +583,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
           to_y: { ...PIXEL, description: 'For "drag" only (required there).' },
           dy: { ...LINES, description: 'For "scroll" only: lines (wheel notches on Windows), positive scrolls down.' },
           dx: { ...LINES, description: 'For "scroll" only: lines (wheel notches on Windows), positive scrolls right.' },
+          points: { type: 'array', minItems: 2, maxItems: POINTER_LIMITS.pathPoints, items: { type: 'array', items: PIXEL, minItems: 2, maxItems: 2 }, description: 'For "path" only (required there): the stroke\'s points, [x, y] pixels of the screenshot.' },
         },
         ['app', 'x', 'y', 'action'],
       ),

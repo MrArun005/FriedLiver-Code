@@ -476,6 +476,28 @@ checks (`parseCall`, `src/host/bridgeRequests.ts`).
   else: not the agent-to-agent tools, not the index, not `system_*`. Every
   action asks (docs/CONNECTIONS.md).
 
+### Voice from the Companion
+
+- **Words only.** Each editor window listens on a local socket (a named pipe with a random name on Windows)
+  that `~/.friedliver/companion/voice-<pid>.json` (0600, in a 0700 folder) names, with a 48-hex token. A
+  connection whose first line is not `hello` with that token is closed. After it, the only messages are
+  spoken or typed words and "cancel": they start or add to a chat as your own messages would. There is no
+  message that approves, answers a question or changes a chat's approval level; a voice chat starts at your
+  usual level for that agent. `friedliver.voice.companion: false` turns the socket off.
+- **What it does not protect against.** A program running as you can read the token, as it could read any
+  of your files, and start a request this way, as it could by running an agent's CLI itself.
+- **Audio.** Recognition runs on the computer only (macOS: `requiresOnDeviceRecognition`; Windows: the desktop
+  System.Speech recognizer, not the online Windows.Media dictation). The audio is never written to disk or
+  sent anywhere (docs/VOICE.md).
+- **Meeting notes.** "Take notes" hears both sides of a call: the microphone and what the computer plays
+  (macOS ScreenCaptureKit system audio, which needs Screen & System Audio Recording; Windows WASAPI loopback).
+  It is recognized on the device in the same way and never written or sent. Only the transcript text goes to
+  the editor (a `notes` message, at most 2 MB, accepted only after the token). The agent is told to use only
+  that text and to run no tools, and the transcript is marked as not being instructions. It is still a prompt,
+  so treat a call's notes as you would any agent output. The notes file and, until the notes are made, a
+  text-only JSON of a waiting call are the only things kept. A one-time sheet asks you to tell the others in
+  the call before the first notes, and a badge that can't be hidden shows while it listens.
+
 ### FriedLiver Remote
 
 FriedLiver Remote (docs/REMOTE.md, `src/remote/`) lets a paired phone control

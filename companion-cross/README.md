@@ -10,14 +10,15 @@ tucks back. Drag it anywhere. Right-click it (or use the tray icon) for the menu
 
 ## The menu
 
-Rest the pointer on the character and a bar of buttons shows over its head — Clipboard, Shelf, Capture,
+Rest the pointer on the character and a bar of buttons shows over its head — the blue mic (Talk to FriedLiver), Clipboard, Shelf, Capture,
 Timer, Now Playing, Character, its move, its power, Prompt an App, Agents, tuck away — each opening its list.
 The three dots at the end, or a right-click, open the whole menu, drawn beside the character. (While it
 holds a notification up there is no bar: the notification has the place to itself.) The menu: each thing has its coloured mark, a switch
 is a switch, and a list opens in place with a way back. Arrow keys, Enter and Esc work; a click anywhere else
 puts it away. The tray icon has the same things, in the same order, as the system's menu.
 
-- **Claude Notifications** — the switch at the top (see below).
+- **Talk to FriedLiver** — see below (Windows; greyed on Linux).
+- **Claude Notifications** — the switch below it (see below).
 - **Prompt an App** — see below.
 - **Agents** — FriedLiver's chats: which work, which wait for you, which are done.
 - **Clipboard** — the last 10 pictures and 50 pieces of text you copied. Click one to copy it again.
@@ -29,7 +30,7 @@ puts it away. The tray icon has the same things, in the same order, as the syste
 - **Now Playing** — the song, with play/pause, next and previous. Linux only for now (the desktop's MPRIS interface).
 - **Character** — *Do Its Move*, *Use Its Power*, the *Reactions* and *Wander About* switches, then the
   characters: the eight that come with it, then your own, a set to each folder.
-- **Settings** — *Open at Login*, *Choose Characters Folder…*.
+- **Settings** — *Open at Login*, *Choose Characters Folder…*, and on Windows the *Hold to Talk* shortcut.
 - **Quit Companion**.
 
 One global shortcut summons it from anywhere — **⌘⇧Space** on a Mac, **Ctrl⇧Space** on Windows and Linux:
@@ -60,6 +61,31 @@ The answer is always given in the editor. The Companion is only told: the editor
 `~/.friedliver/companion` (readable by you alone) with each chat's title and what it waits on, and nothing
 the Companion does goes back. That is on purpose — a file any program of yours can write must never be able
 to approve an agent's command. `friedliver.companion.share` in the editor's settings turns the file off.
+
+## Talk to FriedLiver
+
+On Windows, hold **Ctrl+Alt+Space** anywhere, say what you want, and let go; or click the mic on the bar and
+just talk. The character wears a blue ring while it listens and a panel over its head shows your words as they
+are heard. They go, as you speak, to the FriedLiver window you used last: the agent starts on the first clause
+while you are still talking, and what you say next goes to the same request. Say **"stop"** to stop it. The panel
+has a field to type into the same request too; **Esc** or × drops what was not sent. *Settings › Hold to Talk*
+changes the shortcut (Ctrl+Alt+Space, Ctrl+Shift+Space, Alt+Shift+Space) or turns it off.
+
+**Heard on the PC only, never kept.** Speech is recognized by Windows' own desktop speech recognizer
+(System.Speech) on this PC, from a fixed PowerShell helper, straight from the microphone and in memory: no
+recording is written anywhere. Windows.Media.SpeechRecognition is not used, because its dictation goes through
+Microsoft's online service. Only the words go to FriedLiver, over a local pipe only you can open. A PC without a
+speech language installed says so (Settings › Time & language › Speech). On **Linux** the mic shows greyed out:
+voice isn't available there yet. Details: [docs/VOICE.md](../docs/VOICE.md).
+
+**Take notes of a call** (Windows): click the red tile on the bar (or *Take Notes of a Call* in the menu,
+**Ctrl+Alt+N**, or say "take notes"). The Companion hears both sides on this PC: the microphone ("You") and what
+the PC plays ("Others", through WASAPI loopback of the default output). It turns them into text with Windows'
+own recognizer and never writes the audio. While it listens, the character wears a red dot and a badge says
+"Taking notes · 12:34"; one click stops. FriedLiver's agent writes the notes, which are saved as
+`Meeting notes – <date time>.md` in `Documents\FriedLiver Notes` (or a folder you choose) with the transcript
+folded under them. A one-time sheet first reminds you to tell the others in the call. On Linux the tile is
+greyed: notes aren't available there yet. Details: [docs/VOICE.md](../docs/VOICE.md#meeting-notes).
 
 ## Prompt any app
 
@@ -174,7 +200,9 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 - `src/prompt.html`, `src/preload-prompt.js` — the bar you type the prompt in.
 - `src/claude-hooks.js` — hearing from Claude Code: its settings, what a hook says, which window it is (tested).
 - `src/cards.html`, `src/preload-cards.js` — the notification cards.
+- `src/voice.js` (tested), `src/voice-win.js`, `src/voice-link.js`, `src/voice.html`, `src/preload-voice.js` — talking to FriedLiver: the protocol, the Windows speech helper, the connection to the editor, and the panel.
+- `src/notes.js` (tested), `src/notes-win.js`, `src/notes.html`, `src/consent.html`, `src/preload-notes.js`, `src/preload-consent.js` — taking notes of a call: the transcript, file and consent logic, the loopback + microphone helper, the badge, and the one-time sheet.
 - `src/powers.js` — the powers' drawing code; the Mac app ships the same file.
 - `src/vault.js` — the encrypted password store (no Electron; tested).
 - `src/preload-character.js`, `src/preload-passwords.js` — the only bridges between a window and the app; the character window's has no password access.
-- `test/run.js` — the logic checks. `test/reach-win.js` — prompting two real windows, on Windows only (CI runs it).
+- `test/run.js` — the logic checks. `test/reach-win.js` — prompting two real windows, on Windows only (CI runs it). `test/voice-win.js` — voice on a real Windows desktop (CI runs it). `test/notes-win.js` — taking notes on a real Windows desktop (CI runs it).

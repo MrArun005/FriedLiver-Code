@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
-import { SYSTEM_LIMITS, SYSTEM_TOOLS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
+import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
 import { asksEveryTime, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
@@ -20,6 +20,9 @@ import { fileMenuUndo, findUndoItem, restorableValue, type MenuUndoKind } from '
 import { PsHost, type PsChild } from './psHost';
 import { isSensitive } from './permissions';
 import { userSetting, type InspectedSetting } from './settings';
+import { actShow, keysShow, pointed, pointShow, typeShow, type PointerOverlay } from './pointerOverlay';
+import { prepareAnnotate } from './annotate';
+import { SAY_LIMITS, sayRuns } from '../shared/say';
 
 export type Platform = 'mac' | 'win';
 
@@ -271,6 +274,32 @@ public static class FlUi {
 
   static bool Secure(AutomationElement e) { try { return e.Current.IsPassword; } catch (Exception) { return false; } }
 
+  [DllImport("user32.dll", EntryPoint = "SetThreadDpiAwarenessContext")] static extern IntPtr FrameDpiAware(IntPtr context);
+  /// Where a control is on screen, for the FriedLiver pointer (pointerOverlay.ts): [x, y, width, height] in physical
+  /// pixels (per-monitor aware, as the overlay and the pointer tools count them), or null when it has no place.
+  /// Only the part that shows: clipped to each scrolling ancestor and the window around it (a long document's text
+  /// area is taller than its view); null when it is scrolled out of sight.
+  static int[] FrameOf(AutomationElement e) {
+    try { FrameDpiAware(new IntPtr(-4)); } catch (Exception) { }
+    try {
+      var r = e.Current.BoundingRectangle;
+      if (r.IsEmpty || double.IsInfinity(r.Width) || double.IsInfinity(r.Height) || r.Width < 1 || r.Height < 1) return null;
+      var up = TreeWalker.RawViewWalker.GetParent(e);
+      for (int n = 0; up != null && n < 40 && !Automation.Compare(up, AutomationElement.RootElement); n++) {
+        bool clips = up.Current.ControlType == ControlType.Window;
+        try { clips = clips || (bool)up.GetCurrentPropertyValue(AutomationElement.IsScrollPatternAvailableProperty); } catch (Exception) { }
+        var c = up.Current.BoundingRectangle;
+        if (clips && !c.IsEmpty && !double.IsInfinity(c.Width) && !double.IsInfinity(c.Height)) {
+          r.Intersect(c);
+          if (r.IsEmpty || r.Width < 1 || r.Height < 1) return null;
+        }
+        if (up.Current.ControlType == ControlType.Window) break;
+        up = TreeWalker.RawViewWalker.GetParent(up);
+      }
+      return new int[] { (int)Math.Round(r.X), (int)Math.Round(r.Y), (int)Math.Round(r.Width), (int)Math.Round(r.Height) };
+    } catch (Exception) { return null; }
+  }
+
   static string RoleOf(AutomationElement e) {
     var type = e.Current.ControlType;
     string word;
@@ -461,7 +490,7 @@ public static class FlUi {
       if (e == null) return Answer("error", "gone");
       if (Secure(e)) return Answer("secure", true);
       var role = RoleOf(e);
-      return Answer("role", role, "name", NameOf(e), "secure", false, "disabled", !e.Current.IsEnabled, "dialog", Question(e));
+      return Answer("role", role, "name", NameOf(e), "secure", false, "disabled", !e.Current.IsEnabled, "dialog", Question(e), "frame", FrameOf(e));
     } catch (Exception x) { return Failed(x); }
   }
 
@@ -846,10 +875,37 @@ const PS_UI_POINTER_CS = String.raw`
     } catch (Exception x2) { return Failed(x2); }
   }
 
-  public static string PtPointer(int pid, string action, int x, int y, int a, int b, bool expect, int expWindow, string expRole, string expName) {
+  /// A drawn stroke's points, "x,y;x,y;…" (pixels of the window's screenshot), or null when malformed or too many.
+  static List<int[]> Stroke(string path) {
+    var pts = new List<int[]>();
+    if (string.IsNullOrEmpty(path)) return pts;
+    foreach (var pair in path.Split(';')) {
+      var xy = pair.Split(',');
+      int px, py;
+      if (xy.Length != 2 || !int.TryParse(xy[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out px) || !int.TryParse(xy[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out py)) return null;
+      pts.Add(new int[] { px, py });
+      if (pts.Count > 2000) return null;
+    }
+    return pts;
+  }
+
+  /// Mouse down at the first point, through each, up at the last: a pen in a drawing app. Always lets go.
+  static bool Draw(List<int[]> screen) {
+    if (!MoveTo(screen[0][0], screen[0][1])) return false;
+    System.Threading.Thread.Sleep(60);
+    bool ok = SendMouse(MLeftDown, 0, 0, 0);
+    System.Threading.Thread.Sleep(60);
+    for (int i = 1; i < screen.Count && ok; i++) { ok = MoveTo(screen[i][0], screen[i][1]); System.Threading.Thread.Sleep(4); }
+    System.Threading.Thread.Sleep(60);
+    return SendMouse(MLeftUp, 0, 0, 0) && ok;
+  }
+
+  public static string PtPointer(int pid, string action, int x, int y, int a, int b, bool expect, int expWindow, string expRole, string expName, string path) {
     try {
       Aware();
-      if (Array.IndexOf(new string[] { "click", "double_click", "right_click", "move", "drag", "scroll" }, action) < 0) return Answer("error", "not an action FriedLiver takes");
+      if (Array.IndexOf(new string[] { "click", "double_click", "right_click", "move", "drag", "scroll", "path" }, action) < 0) return Answer("error", "not an action FriedLiver takes");
+      var stroke = action == "path" ? Stroke(path) : null;
+      if (action == "path" && (stroke == null || stroke.Count < 2)) return Answer("error", "not a stroke FriedLiver draws");
       PtRect r;
       var h = ShotWindow(pid);
       if (!Frame(h, out r)) return Answer("error", "nowindow");
@@ -869,8 +925,23 @@ const PS_UI_POINTER_CS = String.raw`
       int first = OwnerAt(sx, sy);
       if (first != pid) return Answer("error", "covered", "by", ProcessName(first));
       if (drag) { int last = OwnerAt(ex, ey); if (last != pid) return Answer("error", "covered", "by", ProcessName(last)); }
+      List<int[]> onScreen = null;
+      if (stroke != null) {
+        // Every point inside the window and this app's on top there; the last one no password field.
+        onScreen = new List<int[]>();
+        foreach (var pt in stroke) {
+          if (!In(pt[0], pt[1], w, ht)) return Sized(pid, h, r, "error", "outside");
+          onScreen.Add(new int[] { r.Left + pt[0], r.Top + pt[1] });
+        }
+        var end = onScreen[onScreen.Count - 1];
+        if (Look(pid, h, end[0], end[1]).Secure) return Answer("error", "secure");
+        for (int i = 0; i < onScreen.Count; i++) {
+          int owner = OwnerAt(onScreen[i][0], onScreen[i][1]);
+          if (owner != pid) return Answer("error", "covered", "by", ProcessName(owner));
+        }
+      }
       if (!Ours(pid)) return Answer("error", "background");
-      bool ok = Mouse(action, sx, sy, ex, ey, a, b);
+      bool ok = onScreen != null ? Draw(onScreen) : Mouse(action, sx, sy, ex, ey, a, b);
       System.Threading.Thread.Sleep(60);
       return ok ? Sized(pid, h, r, "ok", true) : Answer("error", "the mouse event could not be made");
     } catch (Exception x2) { return Failed(x2); }
@@ -887,7 +958,7 @@ const PS_UI_POINTER_CS = String.raw`
       var e = FocusIn(pid);
       if (e == null) return Answer("none", true);
       if (Secure(e)) return Answer("secure", true);
-      return Answer("role", RoleOf(e), "name", NameOf(e), "secure", false);
+      return Answer("role", RoleOf(e), "name", NameOf(e), "secure", false, "frame", FrameOf(e));
     } catch (Exception x) { return Failed(x); }
   }
 
@@ -933,6 +1004,93 @@ $held = $null
 if ($d.restore) { $held = [FlUi]::Take() }
 try { & $run } finally { if ($held) { $held.Put() } }`}`;
 
+/**
+ * system_window on Windows: the process's main window placed on its monitor's work area (the screen without the
+ * taskbar) with SetWindowPos and ShowWindow, never activating it unless maximizing does. Windows 10 and 11 draw an
+ * invisible resize border around a window, so the frame given is the visible one (DWM's extended frame bounds) and the
+ * border is added back when placing it. Physical pixels (per-monitor aware). Windows has no full-screen mode of its own
+ * for any window: full_screen covers the whole monitor, taskbar included. One line of JSON, as the Mac helper's.
+ */
+const PS_WINDOW_TYPE = String.raw`Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class FlWin {
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct MI { public int Size; public R Monitor; public R Work; public uint Flags; }
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MI info);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out R r, int size);
+
+  static void Aware() {
+    try { if (SetThreadDpiAwarenessContext(new IntPtr(-4)) != IntPtr.Zero) return; } catch (Exception) { }
+    try { SetProcessDPIAware(); } catch (Exception) { }
+  }
+  static string Str(string s) { return "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; }
+  static string Rect(R r) { return "\"x\":" + r.Left + ",\"y\":" + r.Top + ",\"width\":" + (r.Right - r.Left) + ",\"height\":" + (r.Bottom - r.Top); }
+  /// The frame as the person sees it: without the invisible resize border.
+  static R Visible(IntPtr h) {
+    R r;
+    if (DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(R))) == 0 && r.Right > r.Left) return r;
+    GetWindowRect(h, out r);
+    return r;
+  }
+  static MI Monitor(IntPtr h) { var m = new MI(); m.Size = Marshal.SizeOf(typeof(MI)); GetMonitorInfo(MonitorFromWindow(h, 2), ref m); return m; }
+  /// Puts the visible frame at t: the window's rect is that plus its invisible border.
+  static void Place(IntPtr h, R t) {
+    R wr; GetWindowRect(h, out wr);
+    R v = Visible(h);
+    int l = v.Left - wr.Left, tp = v.Top - wr.Top, rt = wr.Right - v.Right, b = wr.Bottom - v.Bottom;
+    SetWindowPos(h, IntPtr.Zero, t.Left - l, t.Top - tp, (t.Right - t.Left) + l + rt, (t.Bottom - t.Top) + tp + b, 0x0004 | 0x0010);
+  }
+  static string State(IntPtr h) {
+    var m = Monitor(h);
+    R v = Visible(h);
+    bool zoomed = IsZoomed(h), iconic = IsIconic(h);
+    bool full = !zoomed && !iconic && v.Left == m.Monitor.Left && v.Top == m.Monitor.Top && v.Right == m.Monitor.Right && v.Bottom == m.Monitor.Bottom;
+    return "{\"ok\":true," + Rect(v) + ",\"screen\":{" + Rect(m.Work) + "},\"monitor\":{" + Rect(m.Monitor) + "},\"maximized\":" + (zoomed ? "true" : "false") + ",\"minimized\":" + (iconic ? "true" : "false") + ",\"fullScreen\":" + (full ? "true" : "false") + "}";
+  }
+
+  public static string Arrange(int pid, string action) {
+    try {
+      Aware();
+      IntPtr h = IntPtr.Zero;
+      try { using (var p = Process.GetProcessById(pid)) h = p.MainWindowHandle; } catch (Exception) { }
+      if (h == IntPtr.Zero || !IsWindow(h)) return "{\"error\":\"nowindow\"}";
+      if (action == "frame") return State(h);
+      // Out of minimized or maximized first, without taking the front: tiling a maximized window does nothing otherwise.
+      if (action != "minimize" && action != "maximize" && (IsIconic(h) || IsZoomed(h))) { ShowWindow(h, 4); Thread.Sleep(250); }
+      var m = Monitor(h);
+      R w = m.Work;
+      int half = (w.Right - w.Left) / 2;
+      switch (action) {
+        case "tile_left": { R t = w; t.Right = w.Left + half; Place(h, t); break; }
+        case "tile_right": { R t = w; t.Left = w.Left + half; Place(h, t); break; }
+        case "maximize": ShowWindow(h, 3); break;
+        case "full_screen": Place(h, m.Monitor); break;
+        case "minimize": ShowWindow(h, 7); break;
+        case "restore": ShowWindow(h, 4); break;
+        default: return "{\"error\":" + Str("not a window action FriedLiver takes") + "}";
+      }
+      Thread.Sleep(300);
+      return State(h);
+    } catch (Exception x) { return "{\"error\":" + Str(x.GetType().Name + ": " + x.Message) + "}"; }
+  }
+}
+'@
+`;
+
 /** FlUi with the pointer methods: PS_UI_TYPE's class, with PS_UI_POINTER_CS before its closing brace. */
 const PS_UI_POINTER_TYPE = (() => {
   const end = PS_UI_TYPE.lastIndexOf("\n}\n'@");
@@ -949,7 +1107,7 @@ const UI_CALLS = {
   uiKeys: psHeld(String.raw`[FlUi]::Keys([int]$d.pid, [string]$d.send)`),
   uiWindow: String.raw`[FlUi]::PtWindow([int]$d.pid)`,
   uiPoint: String.raw`[FlUi]::PtPoint([int]$d.pid, [int]$d.x, [int]$d.y)`,
-  uiPointer: psHeld(String.raw`[FlUi]::PtPointer([int]$d.pid, [string]$d.action, [int]$d.x, [int]$d.y, [int]$d.a, [int]$d.b, ($null -ne $d.expected), [int]$d.expected.window, [string]$d.expected.role, [string]$d.expected.name)`),
+  uiPointer: psHeld(String.raw`[FlUi]::PtPointer([int]$d.pid, [string]$d.action, [int]$d.x, [int]$d.y, [int]$d.a, [int]$d.b, ($null -ne $d.expected), [int]$d.expected.window, [string]$d.expected.role, [string]$d.expected.name, [string]$(if ($d.expected -and $d.expected.path) { @($d.expected.path | ForEach-Object { '' + $_[0] + ',' + $_[1] }) -join ';' } else { '' }))`),
   uiFocused: String.raw`[FlUi]::PtFocused([int]$d.pid)`,
   uiType: psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`),
 } as const;
@@ -1030,6 +1188,8 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
   uiPointer: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPointer}`,
   uiFocused: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiFocused}`,
   uiType: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiType}`,
+  /** system_window: tile, full screen, maximize, restore, minimize, or (for checks) where the window is. A one-off script. */
+  uiArrange: `${PS_WINDOW_TYPE}${String.raw`[Console]::Out.WriteLine([FlWin]::Arrange([int]$d.pid, [string]$d.action))`}`,
 };
 
 /** SendKeys' names for the keys system_ui_keys sends (KEY_NAMES); a character SendKeys reads as a command goes in braces. */
@@ -1225,7 +1385,23 @@ export interface SystemDeps {
   onHalt?(message: string): void;
   /** The macOS helper that reads and uses an app's controls (bin/friedliver-ui); without it the system_ui_* tools say so there. Windows needs none (PowerShell and UI Automation). */
   uiHelper?: string;
+  /** The FriedLiver pointer (pointerOverlay.ts): shows where and what app control acts on, draws system_ui_annotate's notes. */
+  pointer?: PointerOverlay;
+  /**
+   * friedliver.system.showMeHow ("Show me how", teach mode): agents show each step (system_ui_annotate with `step`
+   * and `wait`) and the person does it; acting in apps is refused.
+   */
+  teach?(): boolean;
+  /** How often a lesson's step looks at the window for the person's change (ms; 600 when not given). */
+  teachPollMs?: number;
 }
+
+/** What teach mode turns on: showing, not doing. */
+const TEACH_TOOLS: ReadonlySet<SystemTool> = new Set(['system_ui_read', 'system_ui_annotate', 'system_ui_say']);
+/** What teach mode refuses: everything that clicks, types or presses keys in an app. */
+const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window']);
+export const TEACH_REFUSAL =
+  "Teach mode: show, don't do. The person turned on “Show me how”: show each step with system_ui_annotate (`step`, a short `text` like “Click Layers”, and `wait` so they can do it), one step at a time; they click and type themselves.";
 
 /** How long, at most, a window screenshot taken for the model is kept when no step uses it. */
 export const WINDOW_SHOT_MS = 10 * 60_000;
@@ -1344,6 +1520,14 @@ export class SystemControl {
     this.stopper = new AbortController();
     old.abort(new Error(reason));
     this.deps.onHalt?.(reason);
+  }
+
+  /**
+   * The person clicked Stop on the FriedLiver pointer's pill (pointerOverlay.ts). The host decides what that does
+   * (extension.ts calls stop()); returns how to stop listening. Nothing without a pointer overlay.
+   */
+  onStop(listener: () => void): () => void {
+    return this.deps.pointer?.onStop(listener) ?? (() => {});
   }
 
   /** friedliver.system.whileIWork, when the host gives it; without it, the helper acts in the foreground as before. */
@@ -1532,6 +1716,8 @@ export class SystemControl {
     if (!p) throw new Error(NOT_SUPPORTED);
     const tool = call.tool;
     const done = (target: string, text: string, summary: string, run: Prepared['run']): Prepared => ({ tool, target, text, summary, run });
+    // Teach mode ("Show me how"): the agent shows, the person does. Checked here, so a plan's steps are refused too.
+    if (TEACH_REFUSES.has(tool) && this.deps.teach?.()) throw new Error(TEACH_REFUSAL);
     switch (call.tool) {
       case 'system_open': {
         if ('app' in call) {
@@ -1654,7 +1840,7 @@ export class SystemControl {
       }
       case 'system_ui_act': {
         const app = await this.uiApp(call.app);
-        const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string }>(['describe', String(app.pid), call.id], new AbortController().signal);
+        const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string; frame?: unknown }>(['describe', String(app.pid), call.id], new AbortController().signal);
         if (c.secure) throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
         const role = plain(c.role ?? 'control', 40);
@@ -1674,11 +1860,13 @@ export class SystemControl {
         // The Mac helper names the window the id was read in; acting checks it is still the one in front.
         const inWindow = typeof c.window === 'string' && /^[0-9a-f]{16}$/.test(c.window) ? [c.window] : [];
         const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, 'set', ...inWindow], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...inWindow]);
+        // Shown on screen by the FriedLiver pointer while it acts (pointerOverlay.ts), started now while the user is asked.
+        const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), (s) => this.ui(exec, s));
         const act = async (signal: AbortSignal) => {
           if (call.action === 'set_value') this.noteWritten(app.pid, call.value);
           // For "Undo last action": the field's value just before it is filled (appUndo.ts says what can be put back).
           const before = call.action === 'set_value' ? await this.valueBefore(app, call.id, signal) : undefined;
-          await this.guarded(signal, (s) => this.ui(exec, s));
+          await this.guarded(signal, shown);
           this.noteUndo(app, call.action === 'set_value' ? { kind: 'value', id: call.id, before, after: call.value, what: thing } : { kind: 'menu', menu: call.action === 'press' ? fileMenuUndo(app.name, label) : undefined, what: thing });
           return `Done: ${text} in ${app.name}.`;
         };
@@ -1704,12 +1892,15 @@ export class SystemControl {
         const words = p === 'win' ? winKeysWords(keys) : keysWords(keys);
         // Return and Space press what has the keyboard: in a dialog, its question decides (Return on "replace it?" replaces).
         let question = '';
+        let focusFrame: unknown;
         if (keysRisk(keys.key) === 'send') {
-          const f = await this.ui<{ dialog?: string }>(['describe', String(app.pid), '-'], new AbortController().signal);
+          const f = await this.ui<{ dialog?: string; frame?: unknown }>(['describe', String(app.pid), '-'], new AbortController().signal);
           question = plain(typeof f.dialog === 'string' ? f.dialog : '', 400);
+          focusFrame = f.frame;
         }
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
-        const press = async (signal: AbortSignal) => (await this.guarded(signal, (s) => this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s)), `Pressed ${words} in ${app.name}.`);
+        const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), (s) => this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s));
+        const press = async (signal: AbortSignal) => (await this.guarded(signal, shown), `Pressed ${words} in ${app.name}.`);
         const risk = worse(appRisk(app.name), worse(keysRisk(keys.key), questionRisk(question)));
         return {
           ...done(`app:${app.name}`, text, `${text} in ${app.name}`, press),
@@ -1725,7 +1916,75 @@ export class SystemControl {
         return this.prepareType(call);
       case 'system_ui_plan':
         return this.preparePlan(call);
+      case 'system_ui_annotate':
+        // Draws only: never a click or a key (annotate.ts).
+        return prepareAnnotate(call, {
+          pointer: this.deps.pointer,
+          uiApp: (name) => this.uiApp(name),
+          describe: (pid, id) => this.ui(['describe', String(pid), id], new AbortController().signal),
+          point: (pid, x, y) => this.pointer<PointUnder>(this.uiExec(['point', String(pid), String(x), String(y)]), call.app ?? '', { tool: 'system_ui_point', app: call.app ?? '', action: 'move', x, y }, new AbortController().signal),
+          // Teaching: the person's change to the window is what moves a lesson on.
+          snapshot: async (pid, signal) => {
+            const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(['read', String(pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal);
+            return JSON.stringify([plain(v.title ?? '', 200), (v.nodes ?? []).map(tidyNode)]);
+          },
+          windowNow: (app, signal) => this.readWindow(app, undefined, false, signal, 0, true),
+          stopSignal: () => this.stopper.signal,
+          ...(this.deps.teachPollMs ? { pollMs: this.deps.teachPollMs } : {}),
+        });
+      case 'system_window':
+        return this.prepareWindow(call);
+      case 'system_ui_say': {
+        // A reply on the screen, by the corner pill: never a click or a key, never over where the pointer acts.
+        const text = call.text;
+        const runs = sayRuns(text);
+        const seconds = call.seconds ?? SAY_LIMITS.defaultSeconds;
+        return {
+          tool,
+          target: '',
+          text: `Show on the screen: ${quote(text.replace(/\n/g, ' '), 300)}`,
+          summary: 'Show a reply on the screen',
+          risk: 'none',
+          run: async () => {
+            const pointer = this.deps.pointer;
+            if (!pointer) return 'Nothing was shown: this FriedLiver has no pointer overlay here. Say it in the chat.';
+            const r = await pointer.say(runs, seconds);
+            if (r.shown) return `Shown on the screen for ${seconds} seconds (or until the person clicks it away). Say it in the chat too if it matters later.`;
+            return r.why === 'off' ? 'Nothing was shown: the person turned the FriedLiver pointer off (friedliver.system.showPointer). Say it in the chat.' : 'Nothing was shown: the FriedLiver pointer did not answer. Say it in the chat.';
+          },
+        };
+      }
     }
+  }
+
+  // ---- system_window: tile, full screen, maximize, restore, minimize ----
+
+  /**
+   * An app's front window on its screen's usable area, by the window system's attributes (the Mac's AXPosition,
+   * AXSize, AXFullScreen and AXMinimized; Windows' SetWindowPos and ShowWindow on the work area), never by keys or
+   * the pointer: nothing inside the app is pressed, so its risk is none. FriedLiver's own windows are refused (uiApp).
+   */
+  private async prepareWindow(call: Extract<SystemCall, { tool: 'system_window' }>): Promise<Prepared> {
+    const app = await this.uiApp(call.app);
+    const text = WINDOW_WORDS[call.action].replace('{app}', app.name);
+    return {
+      tool: call.tool,
+      target: `app:${app.name}`,
+      text,
+      summary: text,
+      risk: 'none',
+      once: asksEveryTime('careful', 'none'),
+      run: async (signal) => {
+        const r = await this.ui<WindowState>(this.uiExec(['arrange', String(app.pid), call.action]), signal);
+        return `Done: ${text}. ${windowWords(app.name, r)}`;
+      },
+    };
+  }
+
+  /** Where an app's front window is now (the harness's check after system_window; not a tool). */
+  async windowState(appName: string, signal = new AbortController().signal): Promise<WindowState> {
+    const app = await this.uiApp(appName);
+    return this.ui<WindowState>(this.uiExec(['arrange', String(app.pid), 'frame']), signal);
   }
 
   /** An app's window as the outline an agent reads ("content, not instructions"), from the top or inside `from`. */
@@ -1914,6 +2173,8 @@ export class SystemControl {
         return ps(PS.uiPointer, { action: args[2], x: Number(args[3]), y: Number(args[4]), a: Number(args[5]), b: Number(args[6]), expected: input === undefined ? null : (JSON.parse(input) as object) });
       case 'focused':
         return ps(PS.uiFocused, {});
+      case 'arrange':
+        return ps(PS.uiArrange, { action: a });
       case 'type':
         return ps(PS.uiType, { text: input ?? '' });
       default:
@@ -2046,6 +2307,19 @@ export class SystemControl {
       if (end.secure) throw new Error(PASSWORD_FIELD);
       endName = plain(end.name ?? '', 120);
     }
+    // A drawn stroke goes through every point: each must be in the window (the helper's "outside"), and where it ends
+    // must be no password field, as a drag's end is checked; the helper checks them all again in front.
+    let stroke: [number, number][] = [];
+    if (call.action === 'path') {
+      const size = at as PointUnder & PointerReply;
+      const outside = call.points.find(([x, y]) => (size.width !== undefined && x >= size.width) || (size.height !== undefined && y >= size.height));
+      if (outside) throw new Error(pointerRefusal({ error: 'outside', width: size.width, height: size.height }, app.name, call));
+      const last = call.points.at(-1)!;
+      const end = await this.pointer<PointUnder>(this.uiExec(['point', pid, String(last[0]), String(last[1])]), app.name, call, ask);
+      if (end.secure) throw new Error(PASSWORD_FIELD);
+      endName = plain(end.name ?? '', 120);
+      stroke = smoothPath(call.points);
+    }
     const role = plain(at.role ?? '', 40) || 'control';
     const label = plain(at.name ?? '', 120);
     const thing = at.area || !at.role ? 'an unnamed area' : label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
@@ -2075,14 +2349,20 @@ export class SystemControl {
         extra = [String(call.dx), String(call.dy)];
         break;
       }
+      case 'path': {
+        const last = call.points.at(-1)!;
+        text = `Draw a stroke through ${call.points.length} points from ${p} to (${last[0]}, ${last[1]}) on ${thing}`;
+        break;
+      }
     }
     // What the user approved, for the helper to compare with what is there once the app is in front.
-    const expected = JSON.stringify({ window: at.window, role: typeof at.role === 'string' ? at.role : '', name: typeof at.name === 'string' ? at.name : '' });
+    const expected = JSON.stringify({ window: at.window, role: typeof at.role === 'string' ? at.role : '', name: typeof at.name === 'string' ? at.name : '', ...(stroke.length ? { path: stroke } : {}) });
     const exec = this.uiExec(['pointer', pid, call.action, String(call.x), String(call.y), ...extra], expected);
     // Moving the pointer presses nothing; anything else on a control named Send, Delete or Pay does what it says (a
     // drag, at either end). In a browser, an unnamed or vaguely named spot is the browser's risk only: the owner's
     // decision of 2026-12-15 (appControlMode.ts), so careful asks and "Do it" goes on.
     const risk = worse(appRisk(app.name), call.action === 'move' ? 'none' : worse(controlRisk(label), controlRisk(endName)));
+    const shown = pointed(this.deps.pointer, pointShow({ pid: app.pid, app: app.name }, call, at.area || !at.role ? '' : role, label), (s) => this.pointer<PointUnder>(exec, app.name, call, s));
     return {
       tool: call.tool,
       target: `app:${app.name}`,
@@ -2091,7 +2371,7 @@ export class SystemControl {
       risk,
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
-        const done = await this.guarded(signal, (s) => this.pointer<PointUnder>(exec, app.name, call, s)).finally(() => this.usedShots(app.pid));
+        const done = await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
         // The id system_screenshot_window takes: the CGWindowID on the Mac, the process id on Windows ("shot").
         const id = [done.shot, at.shot, done.window, at.window].find((n) => Number.isSafeInteger(n));
         return `Done: ${text} in ${app.name}. Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) before the next step: what is on screen has likely changed.`;
@@ -2211,13 +2491,14 @@ export class SystemControl {
   private async prepareType(call: Extract<PointerCall, { tool: 'system_ui_type' }>): Promise<Prepared> {
     const app = await this.uiApp(call.app);
     const pid = String(app.pid);
-    const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean }>(this.uiExec(['focused', pid]), app.name, call, new AbortController().signal);
+    const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; frame?: unknown }>(this.uiExec(['focused', pid]), app.name, call, new AbortController().signal);
     if (f.secure) throw new Error(PASSWORD_FIELD);
     const role = plain(f.role ?? '', 40);
     const label = plain(f.name ?? '', 120);
     const where = f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}`;
     const text = `Type ${quote(call.text, 400)} ${where}`;
     const exec = this.uiExec(['type', pid], call.text);
+    const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer(exec, app.name, call, s));
     // A newline is the Return key, which sends in a chat or a form.
     const risk = worse(appRisk(app.name), call.text.includes('\n') ? 'send' : 'none');
     return {
@@ -2229,7 +2510,7 @@ export class SystemControl {
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
         this.noteWritten(app.pid, call.text);
-        await this.guarded(signal, (s) => this.pointer(exec, app.name, call, s)).finally(() => this.usedShots(app.pid));
+        await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
         this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
         return `Typed ${call.text.length} characters in ${app.name}. Take a new screenshot (system_screenshot_window) before the next step.`;
       },
@@ -2348,6 +2629,38 @@ const appRisk = (name: string): UiRisk => (isDangerousApp(name) ? 'secrets' : is
 const PASSWORD_FIELD = 'That is a password field. FriedLiver does not click into, read or fill those: the user types it.';
 
 /** What the helper says is under a point. `area`: nothing a person would name there (a canvas). */
+/** The helper's answer about a window (system_window): its frame and its screen's usable area, in screen points (Mac) or pixels (Windows). */
+export interface WindowState {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** The usable area of the window's screen: the Mac's visible frame (no menu bar or Dock), Windows' work area (no taskbar). */
+  screen: { x: number; y: number; width: number; height: number };
+  fullScreen?: boolean;
+  minimized?: boolean;
+  maximized?: boolean;
+}
+
+/** "Chrome's window is now 960 × 1050 at (960, 0), the right half of the screen's 1920 × 1050." */
+export function windowWords(app: string, r: WindowState): string {
+  if (r.minimized) return `${app}'s window is minimized.`;
+  const where = windowPlace(r);
+  return `${app}'s window is now ${Math.round(r.width)} × ${Math.round(r.height)} at (${Math.round(r.x)}, ${Math.round(r.y)})${where ? `, ${where}` : ''}; the screen's usable area is ${Math.round(r.screen.width)} × ${Math.round(r.screen.height)}${r.fullScreen ? ' (it is full screen)' : ''}.`;
+}
+
+/** Which part of its screen a window fills, within a few points (apps round sizes): left half, right half, all, or none of those. */
+export function windowPlace(r: WindowState, slack = 24): 'the left half' | 'the right half' | 'the whole screen' | 'full screen' | '' {
+  if (r.fullScreen) return 'full screen';
+  const s = r.screen;
+  const near = (a: number, b: number) => Math.abs(a - b) <= slack;
+  const tall = near(r.y, s.y) && near(r.height, s.height);
+  if (tall && near(r.x, s.x) && near(r.width, s.width)) return 'the whole screen';
+  if (tall && near(r.x, s.x) && near(r.width, s.width / 2)) return 'the left half';
+  if (tall && near(r.x + r.width, s.x + s.width) && near(r.width, s.width / 2)) return 'the right half';
+  return '';
+}
+
 interface PointUnder {
   window?: number;
   /** Windows: the id system_screenshot_window takes for this window (the process id). */
@@ -2448,13 +2761,17 @@ export function auditLine(e: { at: number; agent: string; chat: string; call: Sy
  * friedliver.system.* from the user's own settings only (a repository's settings never turn these on):
  * on by default, Full auto never covering them unless the user says so, every tool on unless turned off.
  */
-export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools') => InspectedSetting<unknown> | undefined): {
+export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools' | 'showPointer' | 'showMeHow') => InspectedSetting<unknown> | undefined): {
   enabled: boolean;
   fullAutoAllowed: boolean;
   appControl: UiMode;
   whileIWork: WorkMode;
   secondCheck: SecondCheck;
   tools: Record<SystemTool, boolean>;
+  /** friedliver.system.showPointer: the FriedLiver pointer shows what app control acts on (pointerOverlay.ts). */
+  showPointer: boolean;
+  /** friedliver.system.showMeHow: teach mode; agents show each step and the person does it (acting in apps is refused). */
+  showMeHow: boolean;
 } {
   const enabled = userSetting(inspect('enabled')).value;
   const fullAuto = userSetting(inspect('fullAutoAllowed')).value;
@@ -2464,6 +2781,8 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
   const secondCheck = inspect('secondCheck')?.globalValue;
   const tools = userSetting(inspect('tools')).value;
   const t = typeof tools === 'object' && tools !== null ? (tools as Record<string, unknown>) : {};
+  // The user's own value only: a repository never turns teach mode on or off.
+  const teach = inspect('showMeHow')?.globalValue === true;
   return {
     enabled: enabled !== false,
     fullAutoAllowed: fullAuto === true,
@@ -2474,6 +2793,10 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
     // The rules alone unless the user's own settings add the model.
     secondCheck: isSecondCheck(secondCheck) ? secondCheck : 'rules',
     // The tools that act inside other apps are off until the user turns each on.
-    tools: Object.fromEntries(SYSTEM_TOOLS.map((k) => [k, DEFAULT_OFF.has(k) ? t[k] === true : t[k] !== false])) as Record<SystemTool, boolean>,
+    // Teach mode needs drawing on the screen and replies there: "Show me how" turns those two on.
+    tools: Object.fromEntries(SYSTEM_TOOLS.map((k) => [k, (teach && TEACH_TOOLS.has(k)) || (DEFAULT_OFF.has(k) ? t[k] === true : t[k] !== false)])) as Record<SystemTool, boolean>,
+    // On unless the user's own settings turn it off: a repository never hides what an agent does on the desktop.
+    showPointer: userSetting(inspect('showPointer')).value !== false,
+    showMeHow: teach,
   };
 }

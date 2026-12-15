@@ -4,12 +4,14 @@
 #   (__TEXT,__info_plist): Speech checks the usage descriptions in-process.
 # - friedliver-fsevents: the project index's change journal (FSEvents history since an event id).
 # - friedliver-ui: reads and uses the controls in another app's window (the system_ui_* tools).
+# - friedliver-pointer: the FriedLiver pointer, which shows on screen where and what app control acts on.
 # `build.sh --check` only type-checks (CI on every push).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 if [ "${1:-}" = "--check" ]; then
 	swiftc -swift-version 5 -typecheck "$here/friedliver-dictate.swift"
 	swiftc -swift-version 5 -typecheck "$here/friedliver-ui.swift"
+	swiftc -swift-version 5 -typecheck "$here/friedliver-pointer.swift"
 	exec swiftc -swift-version 5 -typecheck "$here/friedliver-fsevents.swift"
 fi
 out=${1:-"$here/../bin/friedliver-dictate"}
@@ -30,3 +32,8 @@ swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos12" -o "$ui" "$here/f
 chmod 755 "$ui"
 codesign --force --sign - --identifier com.friedliver.ui "$ui"
 echo "built $ui"
+pointer="$(dirname "$out")/friedliver-pointer"
+swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos12" -o "$pointer" "$here/friedliver-pointer.swift"
+chmod 755 "$pointer"
+codesign --force --sign - --identifier com.friedliver.pointer "$pointer"
+echo "built $pointer"

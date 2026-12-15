@@ -23,6 +23,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var character: CharacterWindowController?
     private var hotKey: GlobalHotKey?
+    private let voice = VoiceController()
+    private var voiceKey: GlobalHotKey?
+    private let notes = NotesController()
+    private let wake = WakeListener()
+    private var notesKey: GlobalHotKey?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         clipboard.start()
@@ -32,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updater.start()
 
         stage.load(store.moves())
-        let controller = CharacterWindowController(store: store, stage: stage)
+        let controller = CharacterWindowController(store: store, stage: stage, actions: { [weak self] in self?.toolbarActions() ?? [] })
         controller.menu = { [weak self] in
             let menu = NSMenu()
             menu.delegate = self // filled as it opens, the same as the menu bar's
@@ -48,6 +53,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // ⇧⌘Space, from anywhere, summons the character: out it comes, and it does its move.
         hotKey = GlobalHotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(cmdKey | shiftKey)) { [weak self] in self?.character?.summon() }
         comeAlive()
+        // Talking to FriedLiver: hold the shortcut (⌥Space unless changed) or click the mic on the bar.
+        voice.character = controller
+        voice.say = { [weak self] line in self?.character?.say(line, sticky: true) }
+        controller.clickedWhileListening = { [weak self] in self?.voice.finish() }
+        registerVoiceKey()
+        if let words = ProcessInfo.processInfo.environment["COMPANION_VOICE_DEMO"], !words.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.voice.demo(words) }
+        }
+        // Taking notes of a call: the menu, the red tile on the bar, ⌃⌥N, or say "take notes".
+        notes.character = controller
+        notes.link = voice.link
+        notes.say = { [weak self] line in self?.character?.say(line, sticky: true) }
+        notes.ready = { [weak self] title, file in self?.notesReady(title, file) }
+        notes.changed = { [weak self] in self?.notesChanged() }
+        voice.onNotesReply = { [weak self] reply in self?.notes.handle(reply) ?? false }
+        voice.onNotesCommand = { [weak self] command in
+            switch command {
+            case .start: self?.notes.start()
+            case .stop: self?.notes.stop()
+            case .soFar: self?.notes.soFar()
+            }
+        }
+        voice.busy = { [weak self] in self?.notes.isOn == true ? "Taking notes: say \"stop taking notes\", or click the red dot" : nil }
+        notesKey = GlobalHotKey(keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(controlKey | optionKey)) { [weak self] in self?.notes.toggle() }
+        notes.watchPending()
+        if let what = ProcessInfo.processInfo.environment["COMPANION_NOTES_DEMO"], !what.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.notes.demo(what) }
+        }
 
         // The menu bar has the same things as a menu: the way back to a character tucked away or behind a window.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -56,6 +89,259 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         statusItem = item
+        setUpWake()
+    }
+
+    // MARK: - The toolbar beside the character
+
+    /// One button per thing it does; each opens one flat list under itself.
+    private func toolbarActions() -> [ToolbarAction] {
+        shortcuts.refresh() // for the next time; this one shows the names read last
+        var actions = [
+            ToolbarAction(symbol: "mic.fill", label: voiceLabel) { [weak self] _ in self?.voice.toggle() },
+            ToolbarAction(symbol: notes.isOn ? "stop.circle.fill" : "record.circle", label: notes.isOn ? "Stop taking notes" : "Take notes of a call (⌃⌥N)") { [weak self] _ in self?.notes.toggle() },
+            ToolbarAction(symbol: "bolt.fill", label: "Shortcuts") { [weak self] view in self?.open(self?.shortcutItems() ?? [], under: view) },
+            ToolbarAction(symbol: "doc.on.clipboard", label: "Clipboard history") { [weak self] view in self?.open(self?.clipboardItems() ?? [], under: view) },
+            ToolbarAction(symbol: shelf.items.isEmpty ? "tray" : "tray.full", label: shelf.items.isEmpty ? "Shelf: drop files or text on me" : "Shelf (\(shelf.items.count))") { [weak self] view in self?.shelfButton(view) },
+            ToolbarAction(symbol: "camera.viewfinder", label: "Capture the screen") { [weak self] view in self?.open(self?.captureItems() ?? [], under: view) },
+            ToolbarAction(symbol: "timer", label: timerLabel) { [weak self] view in self?.open(self?.timerItems() ?? [], under: view) },
+            ToolbarAction(symbol: "music.note", label: "Now playing") { [weak self] view in
+                self?.startPlaying()
+                self?.open(self?.playingItems() ?? [], under: view)
+            },
+            ToolbarAction(symbol: "clock.arrow.circlepath", label: "Recent apps") { [weak self] view in self?.open(self?.recentAppItems() ?? [], under: view) },
+            ToolbarAction(symbol: "person.crop.circle", label: "Character") { [weak self] view in self?.open(self?.characterItems() ?? [], under: view) },
+        ]
+        if character?.hasMove == true {
+            actions.append(ToolbarAction(symbol: "sparkles", label: "Do its move") { [weak self] _ in self?.character?.showMove() })
+        }
+        if character?.isPlaced == true {
+            actions.append(ToolbarAction(symbol: "wand.and.stars", label: "Use its power") { [weak self] _ in self?.character?.usePower() })
+        }
+        actions.append(ToolbarAction(symbol: "paperplane", label: "Prompt an app") { [weak self] view in self?.open(self?.appsItems() ?? [], under: view) })
+        actions.append(ToolbarAction(symbol: agents.waiting > 0 ? "person.crop.circle.badge.exclamationmark" : "person.2", label: agentsLabel) { [weak self] view in self?.open(self?.agentItems() ?? [], under: view) })
+        if let update = updater.available {
+            actions.append(ToolbarAction(symbol: "arrow.down.circle.fill", label: "Update to \(update.version)") { [weak self] view in self?.open(self?.updateItems() ?? [], under: view) })
+        }
+        if character?.isPlaced == true {
+            actions.append(ToolbarAction(symbol: "arrow.down.to.line", label: "Tuck away at the bottom") { [weak self] _ in self?.character?.tuckAway() })
+        }
+        // The three dots: everything, as the menu bar and a right-click have it (Quit too: the menu bar's icon
+        // can be out of sight behind the notch).
+        actions.append(ToolbarAction(symbol: "ellipsis.circle", label: "More") { [weak self] view in
+            guard let self else { return }
+            let all = NSMenu()
+            self.menuNeedsUpdate(all)
+            let items = all.items
+            all.removeAllItems()
+            self.open(items, under: view)
+        })
+        return actions
+    }
+
+    private func open(_ items: [NSMenuItem], under view: NSView) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        items.forEach(menu.addItem)
+        character?.listOpen = true
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -6), in: view)
+        character?.listOpen = false
+    }
+
+    // MARK: - Voice
+
+    /// The saved hold-to-talk shortcut, or nil when it is off.
+    private var voiceShortcut: VoiceShortcut? { VoiceShortcut.named(UserDefaults.standard.string(forKey: "voiceShortcut")) }
+
+    private var voiceLabel: String {
+        voiceShortcut.map { "Talk to FriedLiver (or hold \($0.title.dropFirst(5)))" } ?? "Talk to FriedLiver"
+    }
+
+    /// Hold the key to talk, let go to send.
+    private func registerVoiceKey() {
+        voiceKey = nil
+        guard let key = voiceShortcut else { return }
+        voiceKey = GlobalHotKey(keyCode: key.keyCode, modifiers: key.modifiers, action: { [weak self] in self?.voice.press() }, release: { [weak self] in self?.voice.release() })
+        if voiceKey == nil { character?.say("\(key.title.replacingOccurrences(of: "Hold ", with: "")) is taken by another app. Pick another under Character › Voice Shortcut.", sticky: true) }
+    }
+
+    private func voiceShortcutItem() -> NSMenuItem {
+        let saved = UserDefaults.standard.string(forKey: "voiceShortcut") ?? VoiceShortcut.standard.id
+        var items = VoiceShortcut.all.map { key -> NSMenuItem in
+            let item = action(key.title) { [weak self] in
+                UserDefaults.standard.set(key.id, forKey: "voiceShortcut")
+                self?.registerVoiceKey()
+            }
+            item.state = saved == key.id ? .on : .off
+            return item
+        }
+        let off = action("Off") { [weak self] in
+            UserDefaults.standard.set("off", forKey: "voiceShortcut")
+            self?.registerVoiceKey()
+        }
+        off.state = saved == "off" ? .on : .off
+        items.append(off)
+        items.append(.separator())
+        items.append(note("Heard on this Mac only; the audio is never kept"))
+        return submenu("Voice Shortcut", symbol: "mic", help: "Hold to talk to FriedLiver", items: items)
+    }
+
+    // MARK: - The wake word ("Hey <name>", off until turned on)
+
+    private var wakeOn: Bool { UserDefaults.standard.bool(forKey: "wakeWord") }
+    /// The chosen character's name unless the person named it themselves (Wake Word › Name).
+    private var wakeName: String { Wake.effectiveName(override: UserDefaults.standard.string(forKey: "wakeName"), character: store.choice.displayName) }
+    private var wakeFollowsCharacter: Bool { (UserDefaults.standard.string(forKey: "wakeName") ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// The name changed (another character, or an override): the recognizer's phrase and the line follow at once.
+    private func wakeRenamed() {
+        wake.stop()
+        listenForWake()
+        guard wakeOn else { return }
+        character?.say(Wake.nameWarning(wakeName) ?? Wake.listeningLine(wakeName), sticky: true)
+    }
+
+    private func setUpWake() {
+        character?.characterChanged = { [weak self] in
+            guard let self, self.wakeFollowsCharacter else { return }
+            DispatchQueue.main.async { self.wakeRenamed() }
+        }
+        wake.onWake = { [weak self] heard in self?.voice.startFromWake(heard) }
+        wake.onProblem = { [weak self] problem in
+            UserDefaults.standard.set(false, forKey: "wakeWord")
+            self?.character?.say(problem.line, sticky: true)
+            self?.wakeChanged()
+        }
+        // After each request it listens for the wake word again.
+        voice.onIdle = { [weak self] in self?.listenForWake() }
+        listenForWake()
+    }
+
+    /// On when the setting is, and the microphone is free (not hearing a request, not taking notes).
+    private func listenForWake() {
+        if !wakeOn || notes.isOn {
+            wake.stop()
+        } else if !voice.isListening {
+            wake.name = wakeName
+            wake.start()
+        }
+        wakeChanged()
+    }
+
+    private func setWake(on: Bool) {
+        UserDefaults.standard.set(on, forKey: "wakeWord")
+        wake.stop()
+        listenForWake()
+        character?.say(on ? "\(Wake.listeningLine(wakeName)). Say it, then what you want; heard on this Mac only." : "The wake word is off.", sticky: true)
+    }
+
+    private func askWakeName() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "What should I answer to?"
+        alert.informativeText = "Say “Hey” and this name to talk to FriedLiver, like “Hey Thor”. One to three words. Leave it empty to use the character’s name (\(store.choice.displayName))."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        field.stringValue = UserDefaults.standard.string(forKey: "wakeName") ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        // Empty: follow the character's name again.
+        let typed = field.stringValue.trimmingCharacters(in: .whitespaces)
+        UserDefaults.standard.set(typed.isEmpty ? "" : Wake.cleanName(typed), forKey: "wakeName")
+        wakeRenamed()
+    }
+
+    private func wakeItem() -> NSMenuItem {
+        let phrase = Wake.phrase(wakeName)
+        let toggle = action(wakeOn ? "Listening for “\(phrase)”" : "Listen for “\(phrase)”", help: wakeOn ? "Click to stop listening" : "Off until you turn it on") { [weak self] in
+            guard let self else { return }
+            self.setWake(on: !self.wakeOn)
+        }
+        toggle.state = wakeOn ? .on : .off
+        return submenu("Wake Word", symbol: "waveform", help: wakeOn ? Wake.listeningLine(wakeName) : "Say “\(phrase)” to talk", items: [
+            toggle,
+            { () -> NSMenuItem in
+                let follow = action("Use the Character's Name", help: "Now “\(store.choice.displayName)”") { [weak self] in
+                    guard let self else { return }
+                    UserDefaults.standard.set(self.wakeFollowsCharacter ? self.wakeName : "", forKey: "wakeName")
+                    self.wakeRenamed()
+                }
+                follow.state = wakeFollowsCharacter ? .on : .off
+                return follow
+            }(),
+            action("Name: \(wakeName)…", help: "Your own name for it: Thor, IronMan…") { [weak self] in self?.askWakeName() },
+            .separator(),
+            note("Heard on this Mac only; the audio is never kept"),
+            note("Listens while on, so it uses some battery"),
+        ])
+    }
+
+    /// The menu-bar icon: a red dot while notes are taken, a mic wave while the wake word listens.
+    private func wakeChanged() {
+        guard !notes.isOn else { return }
+        let button = statusItem?.button
+        if wakeOn {
+            button?.image = NSImage(systemSymbolName: "waveform.circle.fill", accessibilityDescription: Wake.listeningLine(wakeName))
+        } else {
+            button?.image = NSImage(systemSymbolName: "figure.wave", accessibilityDescription: "Companion")
+        }
+    }
+
+    // MARK: - Meeting notes
+
+    private func notesItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        if notes.isOn {
+            items.append(action("Stop Taking Notes  \(NotesClock.text(notes.elapsed))", symbol: "stop.circle", help: "The notes are made from what was heard") { [weak self] in self?.notes.stop() })
+            items.append(action("Notes So Far", symbol: "doc.text") { [weak self] in self?.notes.soFar() })
+        } else {
+            items.append(action("Take Notes of a Call", symbol: "record.circle", help: "⌃⌥N · both sides, heard on this Mac") { [weak self] in self?.notes.toggle() })
+        }
+        let folder = notes.folder
+        items.append(submenu("Meeting Notes", symbol: "folder", help: "Where notes are saved", items: [
+            action("Save Notes in “\(folder.lastPathComponent)”…") { [weak self] in self?.chooseNotesFolder() },
+            action("Open the Notes Folder") {
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                NSWorkspace.shared.open(folder)
+            },
+            .separator(),
+            note("Heard on this Mac only; the audio is never kept"),
+        ]))
+        return items
+    }
+
+    private func chooseNotesFolder() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.title = "Folder for meeting notes"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = notes.folder
+        if panel.runModal() == .OK, let url = panel.url { notes.folder = url }
+    }
+
+    /// "Notes ready": a card that opens the file.
+    private func notesReady(_ title: String, _ file: URL) {
+        if character?.isPlaced != true { character?.bringOut() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.cards.add(ClaudeEvent(kind: .done, project: title, session: "notes:" + file.path, text: file.lastPathComponent, full: file.path))
+            self?.character?.holdStill = true
+            self?.character?.hop()
+        }
+    }
+
+    /// The menu-bar icon turns into a red dot while notes are taken.
+    private func notesChanged() {
+        let button = statusItem?.button
+        if notes.isOn {
+            button?.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "Companion is taking notes")?.withSymbolConfiguration(.init(paletteColors: [.systemRed]))
+        } else {
+            button?.image = NSImage(systemSymbolName: "figure.wave", accessibilityDescription: "Companion")
+        }
+        // Notes have the microphone; the wake word waits for them.
+        listenForWake()
     }
 
     // MARK: - The menu bar
@@ -72,6 +358,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         notify.state = claude.isOn ? .on : .off
         setHelp(notify, "Replies arrive as notifications")
         menu.addItem(notify)
+        menu.addItem(action("Talk to FriedLiver", symbol: "mic", help: voiceShortcut.map { "\($0.title) and speak" } ?? "Speak a request") { [weak self] in self?.voice.toggle() })
+        notesItems().forEach(menu.addItem)
         menu.addItem(submenu("Prompt an App", symbol: "paperplane", help: "Send a prompt into an app", items: appsItems()))
         menu.addItem(submenu(agentsLabel, symbol: "person.2", help: "Your editor chats", items: agentItems()))
         menu.addItem(.separator())
@@ -104,7 +392,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             items.append(action("Bring Out", symbol: "arrow.up.to.line", help: "Bring it out") { [weak self] in self?.character?.bringOut() })
         }
-        return items + [.separator()] + behaviourItems() + [.separator()]
+        return items + [.separator()] + behaviourItems() + [voiceShortcutItem(), wakeItem(), .separator()]
     }
 
     /// How it behaves, as two ticks.
@@ -284,9 +572,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cards.anchor = { [weak self] in
             // Over its head, and over its bar of buttons when that is up.
             guard let character = self?.character else { return nil }
-            return character.whereItShows
+            var at = character.whereItShows
+            if character.barShowing { at.frame.size.height += 46 }
+            return at
         }
-        character?.moved = { [weak self] in self?.cards.follow() }
+        character?.moved = { [weak self] in
+            self?.cards.follow()
+            self?.voice.follow()
+            self?.notes.follow()
+        }
         claude.onEvent = { [weak self] event in
             guard let self else { return }
             // Out it comes, so the notification stands on its head and not on a head half below the screen.
@@ -301,6 +595,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         cards.onEmpty = { [weak self] in self?.character?.holdStill = false }
         claude.start()
         cards.onShow = { [weak self] event in
+            if event.session.hasPrefix("notes:") {
+                NSWorkspace.shared.open(URL(fileURLWithPath: String(event.session.dropFirst(6))))
+                return
+            }
             guard let self, self.reacher.allowed(ask: true), let found = self.reacher.window(showing: event.project), let id = found.app.bundleIdentifier else {
                 self?.character?.say("I could not find a window for \(event.project)")
                 return
@@ -366,6 +664,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.saveShelf()
             self?.showShelf()
         })
+    }
+
+    /// The toolbar's shelf button: shows the shelf beside the character, or puts it away.
+    private func shelfButton(_ view: NSView) {
+        if shelf.items.isEmpty {
+            open([note("Drop files or text on the character"), note("A few now, a few later — then drag them all out")], under: view)
+        } else if character?.shelfShowing == true {
+            character?.hideShelf()
+        } else {
+            showShelf()
+        }
     }
 
     private func shelfItems() -> [NSMenuItem] {

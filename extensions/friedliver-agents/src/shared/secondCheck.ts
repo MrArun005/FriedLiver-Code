@@ -164,6 +164,17 @@ export function ruleCheck(request: string, step: StepFacts): string | undefined 
   return undefined;
 }
 
+/**
+ * system_window while FriedLiver works in the background (the person is using the computer): moving or resizing their
+ * windows is theirs to ask for. Words that ask to arrange windows, in the person's own words (never an app's).
+ */
+const WINDOW_ASKED = /\b(split|tile[ds]?|tiling|side[- ]by[- ]side|full[- ]?screen|full window|full windows|maximi[sz]e|minimi[sz]e|restore|resize|arrange|snap|half (of )?the screen|left half|right half|windows?)\b/i;
+
+/** Why moving windows is not grounded in the person's words, or undefined when they asked for it. */
+export function windowCheck(request: string): string | undefined {
+  return WINDOW_ASKED.test(request) ? undefined : "You didn't ask for this: nothing you wrote asks to move or resize windows, and you are using the computer.";
+}
+
 /** An optional small model's view of the same question. Only it may answer "no"; anything else is no opinion. */
 export interface ModelCheck {
   (input: { request: string; step: StepFacts }, signal: AbortSignal): Promise<{ ok: boolean; why?: string } | undefined>;

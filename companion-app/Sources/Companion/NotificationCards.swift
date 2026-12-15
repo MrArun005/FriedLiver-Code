@@ -42,6 +42,7 @@ private final class CardView: NSVisualEffectView, NSTextFieldDelegate {
         layer?.borderColor = NSColor.separatorColor.cgColor
 
         let needs = card.event.kind == .needsYou
+        let notes = card.event.session.hasPrefix("notes:")
         let pad: CGFloat = 12, textX: CGFloat = 60, textW = CardView.width - textX - 14
 
         // Built bottom-up: AppKit's y grows upward.
@@ -57,15 +58,15 @@ private final class CardView: NSVisualEffectView, NSTextFieldDelegate {
         }
 
         // The row of things to do.
-        let show = NSButton(title: "Show", target: self, action: #selector(showIt))
+        let show = NSButton(title: notes ? "Open" : "Show", target: self, action: #selector(showIt))
         show.bezelStyle = .rounded
         show.controlSize = .regular
-        show.toolTip = "Bring its window forward"
+        show.toolTip = notes ? "Open the notes" : "Bring its window forward"
         show.sizeToFit()
         show.frame.origin = NSPoint(x: CardView.width - pad - show.frame.width, y: y)
         addSubview(show)
-        if needs {
-            // Permission is given in Claude Code itself: the card takes you there.
+        if needs || notes {
+            // Permission is given in Claude Code itself: the card takes you there. Notes: the card opens the file.
             show.keyEquivalent = "\r"
             let later = NSButton(title: "Later", target: self, action: #selector(closeIt))
             later.bezelStyle = .rounded
@@ -111,7 +112,7 @@ private final class CardView: NSVisualEffectView, NSTextFieldDelegate {
         addSubview(body)
         y += bodyH + 1
 
-        let sub = NSTextField(labelWithString: needs ? "Claude Code · needs you" : "Claude Code · finished")
+        let sub = NSTextField(labelWithString: notes ? "FriedLiver · meeting notes" : needs ? "Claude Code · needs you" : "Claude Code · finished")
         sub.font = .systemFont(ofSize: 12)
         sub.textColor = .secondaryLabelColor
         sub.frame = NSRect(x: textX, y: y, width: textW, height: 16)
@@ -136,7 +137,7 @@ private final class CardView: NSVisualEffectView, NSTextFieldDelegate {
         let tile = NSView(frame: NSRect(x: pad, y: y - pad - 38, width: 38, height: 38))
         tile.wantsLayer = true
         tile.layer?.cornerRadius = 9
-        tile.layer?.backgroundColor = (needs ? NSColor.systemOrange : NSColor(calibratedRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)).cgColor
+        tile.layer?.backgroundColor = (notes ? NSColor.systemRed : needs ? NSColor.systemOrange : NSColor(calibratedRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)).cgColor
         let mark = NSImageView(frame: NSRect(x: 7, y: 7, width: 24, height: 24))
         mark.image = NSImage(systemSymbolName: needs ? "exclamationmark.bubble.fill" : "sparkle", accessibilityDescription: nil)
         mark.contentTintColor = .white
@@ -254,7 +255,8 @@ final class CardsController {
     /// A card goes on its own once its time is up — but not while you are reading it or part-way through a reply.
     private func scheduleDismiss(_ id: Int) {
         timers[id]?.invalidate()
-        timers[id] = Timer.scheduledTimer(withTimeInterval: CardsController.life, repeats: false) { [weak self] _ in
+        let notes = cards.first { $0.id == id }?.event.session.hasPrefix("notes:") == true // a file to open: it stays a minute
+        timers[id] = Timer.scheduledTimer(withTimeInterval: notes ? 60 : CardsController.life, repeats: false) { [weak self] _ in
             guard let self else { return }
             self.timers[id] = nil
             guard !self.opened.contains(id), (self.drafts[id] ?? "").isEmpty else { return } // being read or answered: it stays

@@ -7,7 +7,9 @@ import { SNAPSHOT_LIMITS } from '../host/pageText';
 import type { IndexCall } from '../host/projectIndex';
 import { isAgentKey, type AgentKey } from '../shared/model';
 import { SYSTEM_LIMITS, parseKeys, PLAN_MAX, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
-import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction } from '../shared/system';
+import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction, WINDOW_ACTIONS, type WindowAction } from '../shared/system';
+import { parseAnnotate, type AnnotateCall } from '../shared/annotate';
+import { parseSay, type SayCall } from '../shared/say';
 
 /** Where the host listens: a Unix socket path or a Windows pipe name. */
 export const BRIDGE_ENV = 'FRIEDLIVER_BRIDGE';
@@ -66,7 +68,11 @@ export type SystemCall =
   | { tool: 'system_ui_act'; app: string; id: string; action: 'set_value'; value: string }
   | { tool: 'system_ui_keys'; app: string; keys: string }
   | { tool: 'system_ui_plan'; app: string; steps: PlanStep[] }
-  | PointerCall;
+  | { tool: 'system_window'; app: string; action: WindowAction }
+  | PointerCall
+  /** Drawn on the FriedLiver pointer's overlay to explain: never a click or a key (shared/annotate.ts). */
+  | AnnotateCall
+  | SayCall;
 
 export type BrowserCall = Extract<BridgeCall, { tool: `browser_${string}` }>;
 
@@ -233,6 +239,12 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       const steps = a.steps.map(planStep);
       return steps.every((s): s is PlanStep => s !== null) ? { tool, app: a.app, steps } : null;
     }
+    case 'system_ui_annotate':
+      return parseAnnotate(a, name);
+    case 'system_window':
+      return name(a.app) && (WINDOW_ACTIONS as readonly unknown[]).includes(a.action) && only(a, ['app', 'action']) ? { tool, app: a.app, action: a.action as WindowAction } : null;
+    case 'system_ui_say':
+      return parseSay(a);
     case 'index_changes':
       if (a.since === undefined) return { tool };
       return typeof a.since === 'string' && /^([0-9a-fA-F]{8,64}|last_turn)$/.test(a.since) ? { tool, since: a.since } : null;
@@ -265,7 +277,9 @@ export function encodeRequest(id: number, token: string, tool: BridgeCall['tool'
  * keys there. `to` for a drag; `dx`/`dy` lines for a scroll (positive is right and down).
  */
 export type PointerCall =
-  | { tool: 'system_ui_point'; app: string; action: Exclude<PointerAction, 'drag' | 'scroll'>; x: number; y: number }
+  | { tool: 'system_ui_point'; app: string; action: Exclude<PointerAction, 'drag' | 'scroll' | 'path'>; x: number; y: number }
+  /** A drawn stroke: down at the first point, through each (smoothed), up at the last; `x`, `y` are the first. */
+  | { tool: 'system_ui_point'; app: string; action: 'path'; x: number; y: number; points: [number, number][] }
   | { tool: 'system_ui_point'; app: string; action: 'drag'; x: number; y: number; toX: number; toY: number }
   | { tool: 'system_ui_point'; app: string; action: 'scroll'; x: number; y: number; dx: number; dy: number }
   | { tool: 'system_ui_type'; app: string; text: string };
@@ -309,6 +323,14 @@ function parsePointer(tool: 'system_ui_point' | 'system_ui_type', app: string, a
     return ok && only(a, ['app', 'text']) ? { tool, app, text: a.text as string } : null;
   }
   const action = a.action;
+  if (action === 'path') {
+    if (!only(a, ['app', 'action', 'points', 'x', 'y']) || !Array.isArray(a.points) || a.points.length < 2 || a.points.length > POINTER_LIMITS.pathPoints) return null;
+    const points = a.points.map((p: unknown) => (Array.isArray(p) && p.length === 2 && coord(p[0]) && coord(p[1]) ? ([p[0], p[1]] as [number, number]) : null));
+    if (!points.every((p): p is [number, number] => p !== null)) return null;
+    // x and y, when given, are the first point (as every other action names where it starts).
+    if ((a.x !== undefined && a.x !== points[0][0]) || (a.y !== undefined && a.y !== points[0][1])) return null;
+    return { tool, app, action, x: points[0][0], y: points[0][1], points };
+  }
   if (!(POINTER_ACTIONS as readonly unknown[]).includes(action) || !coord(a.x) || !coord(a.y)) return null;
   const { x, y } = a as { x: number; y: number };
   if (action === 'drag') {
@@ -319,5 +341,5 @@ function parsePointer(tool: 'system_ui_point' | 'system_ui_type', app: string, a
     const dy = a.dy ?? 0;
     return lines(dx) && lines(dy) && (dx !== 0 || dy !== 0) && only(a, ['app', 'action', 'x', 'y', 'dx', 'dy']) ? { tool, app, action, x, y, dx, dy } : null;
   }
-  return only(a, ['app', 'action', 'x', 'y']) ? { tool, app, action: action as Exclude<PointerAction, 'drag' | 'scroll'>, x, y } : null;
+  return only(a, ['app', 'action', 'x', 'y']) ? { tool, app, action: action as Exclude<PointerAction, 'drag' | 'scroll' | 'path'>, x, y } : null;
 }
