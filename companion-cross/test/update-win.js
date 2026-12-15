@@ -68,6 +68,8 @@ async function standIn(name, setupBody, expect) {
     expect({ result, text: readLog(), exe, version, argsFile, oldVersion: productVersion(process.execPath) });
     console.log(`update-win ${name}: ok`);
   } finally {
+    // What the script relaunched (the node.exe copy waits on its console) goes before its folder.
+    for (const p of runningFrom(path.join(root, 'friedliver-companion'))) killTree(p.Id);
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
   }
 }
