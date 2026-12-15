@@ -150,7 +150,7 @@ jobs:
       # The owner's scenario (test/scenario.test.ts, docs/APP-CONTROL-PLAN.md): five requests spoken with a wake word
       # ("Hey Thor"), heard by the Companion's own on-device recognizer, through FriedLiver's voice link, chat, queue and
       # app control into an editor, Chrome and a drawing app, the agent's thinking scripted (no model key on CI).
-      # Antigravity is installed where that works unattended; else VS Code stands in, and the run says so. Recorded:
+      # The coding requests use VS Code (the owner, 2026-12-15: Antigravity's first run wants a sign-in). Recorded:
       # desktop.mp4, stills and a JSON timeline go up as scenario-macos / scenario-windows.
       # Everything the scenario uses is installed, and opened once and quit, here: before the recording starts, so its
       # first-launch checks (Gatekeeper, first-run windows) are not in the video.
@@ -159,16 +159,16 @@ jobs:
         continue-on-error: true
         run: |
           command -v ffmpeg || brew install ffmpeg
-          brew install --cask antigravity || echo "::warning title=Antigravity::Antigravity could not be installed on this runner; VS Code stands in"
           [ -d "/Applications/Visual Studio Code.app" ] || brew install --cask visual-studio-code
           [ -d "/Applications/Google Chrome.app" ] || brew install --cask google-chrome
-          for app in Antigravity "Visual Studio Code" "Google Chrome"; do
+          for app in "Visual Studio Code" "Google Chrome"; do
             [ -d "/Applications/$app.app" ] || continue
             xattr -dr com.apple.quarantine "/Applications/$app.app" 2>/dev/null || true
             open -a "$app" && sleep 12
-            osascript -e "quit app \"$app\"" || true
-            sleep 3
-            pkill -x "$app" 2>/dev/null || true
+            # SIGTERM, a normal quit for these apps, without AppleScript's Automation permission prompt.
+            pkill -TERM -f "$app.app/Contents/MacOS/" 2>/dev/null || true
+            sleep 5
+            pkill -9 -f "$app.app/Contents/MacOS/" 2>/dev/null || true
             echo "launched once: $app"
           done
       - name: Apps for the owner's scenario (Windows)
@@ -177,10 +177,8 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
-          try { winget install --id Google.Antigravity -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity; $code = $LASTEXITCODE } catch { $code = $_ }
-          if ($code -ne 0) { Write-Output "::warning title=Antigravity::Antigravity could not be installed on this runner ($code); VS Code stands in" }
           if (-not (Test-Path "C:\Program Files\Microsoft VS Code\Code.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) { choco install vscode -y --no-progress }
-          $exes = @("$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe", "C:\Program Files\Microsoft VS Code\Code.exe", "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe", "C:\Program Files\Google\Chrome\Application\chrome.exe")
+          $exes = @("C:\Program Files\Microsoft VS Code\Code.exe", "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe", "C:\Program Files\Google\Chrome\Application\chrome.exe")
           foreach ($exe in $exes) {
             if (-not (Test-Path $exe)) { continue }
             $p = Start-Process -FilePath $exe -PassThru

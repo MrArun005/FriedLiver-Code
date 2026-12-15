@@ -3,7 +3,8 @@
 // drawing check, the tic-tac-toe the "agent" types, the nature drawing's strokes, and the canvas apps shipped for a
 // runner that has no drawing app (Freeform is tried first on the Mac, Paint on Windows).
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { winPowerShell } from '../src/host/system';
@@ -548,52 +549,35 @@ if (-not [FlWall]::SystemParametersInfo(20, 0, $env:FL_WALL, 3)) { exit 1 }`], {
 
 /**
  * Watches Chrome's window title from outside the agent (the test's own observer, not one of FriedLiver's tools), about
- * every 150 ms, to time when a page is on screen without adding a tool call's duration to it. macOS: FriedLiver's
- * helper reads only the window's title (depth 0); Windows: one PowerShell loop over chrome's main window titles.
+ * every 150 ms, to time when a page is on screen without adding a tool call's duration to it. macOS: the window
+ * server's list of windows (CGWindowList); Windows: one PowerShell loop over chrome's main window titles.
  */
 export class TitleWatch {
   /** [epoch ms, title] at each change. */
   readonly seen: [number, string][] = [];
   private proc?: ChildProcess;
-  private timer?: NodeJS.Timeout;
-  private busy = false;
-
-  constructor(private readonly macHelper?: string) {}
 
   start(): void {
     const note = (title: string) => {
       if (this.seen.at(-1)?.[1] !== title) this.seen.push([Date.now(), title]);
     };
-    if (MAC) {
-      if (!this.macHelper) return;
-      this.timer = setInterval(() => {
-        if (this.busy) return;
-        this.busy = true;
-        const pg = spawn('/usr/bin/pgrep', ['-x', 'Google Chrome']);
-        let pid = '';
-        pg.stdout.on('data', (c: Buffer) => (pid += c.toString()));
-        pg.on('close', () => {
-          const first = pid.trim().split('\n')[0];
-          if (!first) return void (this.busy = false);
-          const r = spawn(this.macHelper!, ['read', first, '-', '0', '0', '1']);
-          let out = '';
-          r.stdout.on('data', (c: Buffer) => (out += c.toString()));
-          r.on('close', () => {
-            this.busy = false;
-            try {
-              const v = JSON.parse(out.trim().split('\n').pop() || '{}') as { title?: string };
-              if (typeof v.title === 'string') note(v.title);
-            } catch {
-              // A read that did not answer: the next one will.
-            }
-          });
-        });
-      }, 150);
-      this.timer.unref();
-      return;
-    }
-    const script = String.raw`while ($true) { $t = (Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle; [Console]::Out.WriteLine([string]$t); [Console]::Out.Flush(); Start-Sleep -Milliseconds 150 }`;
-    this.proc = spawn(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    // One long-lived process per platform that prints the front Chrome window's title about every 150 ms. On the Mac it
+    // asks the window server (CGWindowList), never the app: each read through FriedLiver's helper sets Chrome's
+    // accessibility switches (AXManualAccessibility, AXEnhancedUserInterface), and with that every 150 ms the Mac runs
+    // (49618075755, 49623570459) lost Chrome's page from its outline and Chrome "did not come to the front"; the run
+    // before the watcher was added (49607011890) had neither.
+    const [cmd, args] = MAC
+      ? ['/usr/bin/osascript', ['-l', 'JavaScript', '-e', String.raw`ObjC.import('CoreGraphics'); ObjC.import('Foundation');
+const out = $.NSFileHandle.fileHandleWithStandardOutput;
+for (;;) {
+  const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))) || [];
+  const w = all.find((x) => x.kCGWindowOwnerName === 'Google Chrome' && x.kCGWindowLayer === 0 && x.kCGWindowName);
+  out.writeData($((w ? w.kCGWindowName : '') + '
+').dataUsingEncoding($.NSUTF8StringEncoding));
+  delay(0.15);
+}`]]
+      : [winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`while ($true) { $t = (Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle; [Console]::Out.WriteLine([string]$t); [Console]::Out.Flush(); Start-Sleep -Milliseconds 150 }`]];
+    this.proc = spawn(cmd as string, args as string[], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     let buf = '';
     this.proc.stdout?.on('data', (c: Buffer) => {
       buf += c.toString();
@@ -617,7 +601,147 @@ export class TitleWatch {
   }
 
   stop(): void {
-    if (this.timer) clearInterval(this.timer);
     this.proc?.kill();
   }
 }
+
+// ---- A clean, real-world start: the apps the tests use quit, their profiles fresh ----
+
+/** The apps the scenario and stores tests use: their macOS names and Windows process names. */
+export const TEST_APPS = [
+  { mac: 'Google Chrome', win: 'chrome', profile: 'chrome' },
+  { mac: 'Visual Studio Code', win: 'Code', profile: 'code' },
+] as const;
+export type TestProfile = (typeof TEST_APPS)[number]['profile'];
+
+const running = (a: (typeof TEST_APPS)[number]): boolean => {
+  try {
+    if (MAC) execFileSync('/usr/bin/pgrep', ['-f', `${a.mac}.app/Contents/MacOS/`], { stdio: 'ignore' });
+    else if (!execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', `@(Get-Process -Name '${a.win}' -ErrorAction SilentlyContinue).Count`], { encoding: 'utf8' }).trim().match(/^[1-9]/)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Quits the given apps as a person does (macOS: the app's own Quit; Windows: closing its windows), waits up to 20 s
+ * for each to exit, and only then ends what is left. Returns what was running and what had to be forced.
+ */
+export async function quitApps(apps: readonly (typeof TEST_APPS)[number][] = TEST_APPS): Promise<{ wereRunning: string[]; forced: string[] }> {
+  const wereRunning = apps.filter(running).map((a) => (MAC ? a.mac : a.win));
+  for (const a of apps.filter(running)) {
+    try {
+      // macOS: SIGTERM, which Chrome and VS Code take as a normal quit (no "Restore pages?"). Not AppleScript's quit:
+      // telling another app to quit needs the Automation permission, and its prompt stayed over the screen on CI
+      // (run 49618075755: the warm-up waited 40 s, then Chrome "did not come to the front").
+      if (MAC) execFileSync('/usr/bin/pkill', ['-TERM', '-f', `${a.mac}.app/Contents/MacOS/`], { stdio: 'ignore', timeout: 30_000 });
+      else execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', `Get-Process -Name '${a.win}' -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }`], { stdio: 'ignore', timeout: 30_000 });
+    } catch {
+      // Ended below if it does not go.
+    }
+  }
+  const end = Date.now() + 20_000;
+  while (apps.some(running) && Date.now() < end) await new Promise((r) => setTimeout(r, 500));
+  const forced = apps.filter(running).map((a) => (MAC ? a.mac : a.win));
+  for (const a of apps.filter(running)) {
+    try {
+      if (MAC) execFileSync('/usr/bin/pkill', ['-9', '-f', `${a.mac}.app/Contents/MacOS/`], { stdio: 'ignore' });
+      else execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', `Get-Process -Name '${a.win}' -ErrorAction SilentlyContinue | Stop-Process -Force`], { stdio: 'ignore' });
+    } catch {
+      // Gone already.
+    }
+  }
+  if (forced.length) await new Promise((r) => setTimeout(r, 2000));
+  return { wereRunning, forced };
+}
+
+/** Where each app keeps its user data and extensions (VS Code's user-data-dir and extensions-dir, Chrome's profile). */
+export function profileDirs(which: TestProfile): string[] {
+  const home = os.homedir();
+  const support = MAC ? path.join(home, 'Library', 'Application Support') : process.env.APPDATA ?? '';
+  if (which === 'chrome') return [MAC ? path.join(support, 'Google', 'Chrome') : path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data')];
+  return [path.join(support, 'Code'), path.join(home, '.vscode', 'extensions')];
+}
+
+/** Each app's user data removed (its restored windows, tabs, files and site storage with it). Returns what was there. */
+export function freshProfiles(which: readonly TestProfile[]): string[] {
+  const removed: string[] = [];
+  for (const p of which) {
+    for (const d of profileDirs(p)) {
+      if (!existsSync(d)) continue;
+      try {
+        rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+        removed.push(d);
+      } catch (err) {
+        removed.push(`${d} (not removed: ${String(err).slice(0, 80)})`);
+      }
+    }
+  }
+  return removed;
+}
+
+/** The test folders earlier steps of this job left in `base` (named with `prefix`), except `keep`: removed. */
+export function clearOldTestFolders(base: string, prefixes: string[], keep: string): string[] {
+  const gone: string[] = [];
+  if (!existsSync(base)) return gone;
+  for (const name of readdirSync(base)) {
+    const full = path.join(base, name);
+    if (full === keep || !prefixes.some((p) => name.startsWith(p))) continue;
+    try {
+      rmSync(full, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 });
+      gone.push(name);
+    } catch {
+      // A file another program still holds: left, said.
+      gone.push(`${name} (in use, left)`);
+    }
+  }
+  return gone;
+}
+
+// ---- The overlap scenario's game: a React component in a create-vite project ----
+
+export const REACT_TICTACTOE = `import { useState } from 'react';
+
+const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+
+function winner(cells) {
+  for (const [a, b, c] of LINES) if (cells[a] && cells[a] === cells[b] && cells[a] === cells[c]) return cells[a];
+  return null;
+}
+
+export default function TicTacToe() {
+  const [cells, setCells] = useState(Array(9).fill(''));
+  const [turn, setTurn] = useState('X');
+  const won = winner(cells);
+  const status = won ? \`\${won} wins!\` : cells.every(Boolean) ? 'Draw!' : \`\${turn} to play\`;
+  function play(i) {
+    if (cells[i] || won) return;
+    const next = cells.slice();
+    next[i] = turn;
+    setCells(next);
+    setTurn(turn === 'X' ? 'O' : 'X');
+  }
+  return (
+    <main style={{ textAlign: 'center' }}>
+      <h1>Tic-tac-toe</h1>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 96px)', gap: 6, justifyContent: 'center' }}>
+        {cells.map((c, i) => (
+          <button key={i} aria-label={\`Cell \${i + 1}\`} style={{ width: 96, height: 96, fontSize: 40 }} onClick={() => play(i)}>
+            {c}
+          </button>
+        ))}
+      </div>
+      <p role="status" style={{ fontSize: 22, fontWeight: 600 }}>{status}</p>
+      <button onClick={() => { setCells(Array(9).fill('')); setTurn('X'); }}>New game</button>
+    </main>
+  );
+}
+`;
+
+export const REACT_APP = `import TicTacToe from './TicTacToe.jsx';
+
+export default function App() {
+  return <TicTacToe />;
+}
+`;

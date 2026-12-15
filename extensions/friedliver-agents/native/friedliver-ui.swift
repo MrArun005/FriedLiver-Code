@@ -557,12 +557,24 @@ if ProcessInfo.processInfo.environment["FL_UI_RESTORE"] == "1" && ["act", "keys"
         if let at = mouseAt, let now = CGEvent(source: nil)?.location, abs(now.x - at.x) > 0.5 || abs(now.y - at.y) > 0.5 { CGWarpMouseCursorPosition(at) }
     }
 }
-// Electron and Chromium apps build their tree only when an assistive tool asks.
-AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-// Chrome, Edge and Brave answer only the older ask (as VoiceOver makes it) with their web pages' tree.
+// Electron and Chromium apps build their tree only when an assistive tool asks; Chrome, Edge and Brave answer only the
+// older ask (as VoiceOver makes it) with their web pages' tree. Each switch is turned on once per run of the app and
+// only when it is not on already: setting it again on every read (an agent reads often) makes Chromium rebuild its
+// tree each time, and CI saw Chrome lose its page from the outline and stop coming to the front under rapid reads.
+func switchOnOnce(_ name: String) {
+    var now: CFTypeRef?
+    if AXUIElementCopyAttributeValue(app, name as CFString, &now) == .success, let on = now as? Bool, on { return }
+    let started = NSRunningApplication(processIdentifier: pid)?.launchDate?.timeIntervalSince1970 ?? 0
+    let mark = (NSTemporaryDirectory() as NSString).appendingPathComponent("friedliver-ax-\(pid)-\(Int(started))-\(name)")
+    if FileManager.default.fileExists(atPath: mark) { return }
+    if AXUIElementSetAttributeValue(app, name as CFString, kCFBooleanTrue) == .success {
+        FileManager.default.createFile(atPath: mark, contents: nil)
+    }
+}
+switchOnOnce("AXManualAccessibility")
 if let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
    ["com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "org.chromium.Chromium"].contains(bundle) {
-    AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    switchOnOnce("AXEnhancedUserInterface")
 }
 
 switch command {

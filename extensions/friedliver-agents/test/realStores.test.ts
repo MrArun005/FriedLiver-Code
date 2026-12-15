@@ -19,7 +19,7 @@ import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
 import { SystemControl } from '../src/host/system';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
-import { parseOutline, Recorder, setWallpaper, type OutlineNode } from './scenarioKit';
+import { clearOldTestFolders, freshProfiles, parseOutline, quitApps, Recorder, setWallpaper, type OutlineNode } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
 const ON = !!process.env.FRIEDLIVER_REAL_STORES && (MAC || process.platform === 'win32');
@@ -118,17 +118,33 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
       execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'ignore', timeout: 900_000 });
       uiHelper = path.join(bin, 'friedliver-ui');
     }
+    // A clean start: what earlier steps of this job left (windows, test folders) found and said, the apps quit as a
+    // person quits them, and Chrome on a fresh profile (no restored tabs, no cart or site data from before).
+    const stray = await testAppWindows();
+    const folders = clearOldTestFolders(process.env.RUNNER_TEMP ?? os.tmpdir(), ['fl-stores-', 'fl-scenario-'], dir);
+    log('setup', 'leftovers', { windows: stray, folders });
+    log('setup', 'clean', { quit: await quitApps(), removed: freshProfiles(['chrome']) });
     const home = os.homedir();
     const profile = MAC ? path.join(home, 'Library', 'Application Support', 'Google', 'Chrome') : path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data');
     mkdirSync(profile, { recursive: true });
     writeFileSync(path.join(profile, 'First Run'), '');
     const pointer = new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
     sys = new SystemControl({ home, shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), pointer, appControl: () => 'doit', whileIWork: () => 'pause' });
+    const left = await testAppWindows();
+    log('setup', 'clean-checked', { windows: left });
+    expect(left, 'no window of Chrome or VS Code is open before the first store').toEqual([]);
     rec = new Recorder(OUT);
     // A normal desktop picture first (the runners start on black).
     log('setup', 'wallpaper', { file: setWallpaper() });
     if (RECORD) await rec.start();
   }, 1_800_000);
+
+  /** The open windows of the apps these tests use (Chrome, VS Code), from FriedLiver's own app list. */
+  async function testAppWindows(): Promise<string[]> {
+    const p = await sys.prepare({ tool: 'system_apps' });
+    const apps = JSON.parse(await p.run(signal)) as { windows: { app: string; title: string }[] };
+    return apps.windows.filter((w) => /^(google chrome|chrome|code|visual studio code|electron)$/i.test(w.app)).map((w) => `${w.app}: ${w.title}`);
+  }
 
   afterAll(async () => {
     await rec?.stop();
