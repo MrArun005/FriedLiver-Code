@@ -287,6 +287,7 @@ static class FlNative {
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(PT p, uint flags);
+  [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr h, uint affinity);
   [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
 }
 
@@ -345,14 +346,19 @@ public static class FlPointer {
 
   static void Say(string line) { lock (outLock) { Console.Out.WriteLine(line); Console.Out.Flush(); } }
 
-  public static void Start(int idle) {
+  public static void Start(int idle, bool capturable) {
     idleMs = idle;
     var t = new Thread(() => {
       try { if (FlNative.SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) FlNative.SetProcessDPIAware(); } catch (Exception) { try { FlNative.SetProcessDPIAware(); } catch (Exception) { } }
       var owner = new Form(); var oh = owner.Handle; // never shown: the overlay windows' owner
       pointer = new FlLayer(oh, false); notesWin = new FlLayer(oh, false); stopWin = new FlLayer(oh, true);
       sayWin = new FlLayer(oh, true);
-      foreach (var w in new FlLayer[] { pointer, notesWin, stopWin, sayWin }) { var h = w.Handle; FlNative.ShowWindow(h, 0); }
+      foreach (var w in new FlLayer[] { pointer, notesWin, stopWin, sayWin }) {
+        var h = w.Handle; FlNative.ShowWindow(h, 0);
+        // Content protection, like the Companion's windows: left out of screen pictures (WDA_EXCLUDEFROMCAPTURE, else
+        // WDA_MONITOR before Windows 10 2004), so system_screen shows what is under the overlay.
+        if (!capturable && !FlNative.SetWindowDisplayAffinity(h, 0x11)) FlNative.SetWindowDisplayAffinity(h, 0x1);
+      }
       stopWin.Clicked = () => { Say("{\"event\":\"stop\"}"); Halt(); };
       sayWin.Clicked = () => { Say("{\"event\":\"dismissed\",\"id\":" + sayId + "}"); sayWin.Off(); sayUntil = DateTime.MinValue; };
       var tick = new System.Windows.Forms.Timer(); tick.Interval = 15; tick.Tick += (s, e) => Tick(); tick.Start();
@@ -752,7 +758,7 @@ public static class FlPointer {
   }
 }
 '@
-[FlPointer]::Start([int]$d.idleMs)
+[FlPointer]::Start([int]$d.idleMs, [bool]$d.capturable)
 [Console]::Out.WriteLine('{"ready":true}'); [Console]::Out.Flush()
 function FlNums($v) { if ($null -eq $v) { return ,$null }; return ,([double[]]@($v)) }
 while ($null -ne ($line = [Console]::In.ReadLine())) {
@@ -797,7 +803,10 @@ export function pointerCommand(platform: Platform | null, helper: string | undef
   if (platform === 'mac') return helper ? { file: helper, args: [String(idle)] } : undefined;
   if (platform !== 'win') return undefined;
   // The idle time is FriedLiver's own number, set before the fixed script as `$d` (as PS_LOADER's data is).
-  const script = `$d = [pscustomobject]@{ idleMs = ${idle} }\n${PS_POINTER}`;
+  // The overlay's windows are left out of screen pictures (content protection) unless the host was started with
+  // FRIEDLIVER_POINTER_CAPTURABLE=1: CI's overlay checks and recordings, which must see the pointer.
+  const capturable = env.FRIEDLIVER_POINTER_CAPTURABLE === '1' ? '$true' : '$false';
+  const script = `$d = [pscustomobject]@{ idleMs = ${idle}; capturable = ${capturable} }\n${PS_POINTER}`;
   return {
     file: winPowerShell(env),
     args: ['-NoProfile', '-NonInteractive', '-NoLogo', '-STA', '-EncodedCommand', Buffer.from(PS_POINTER_LOADER, 'utf16le').toString('base64')],

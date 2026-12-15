@@ -884,11 +884,17 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       await a.do({ tool: 'system_open', app: name! });
       const field = await a.find('charmap', (n) => n.role === 'text field' && /^Characters to copy/i.test(n.name), { what: 'the "Characters to copy" field' });
       expect(field.value ?? '').toBe('');
-      const select = await a.find('charmap', (n) => n.role === 'button' && /^Select$/.test(n.name), { what: 'the Select button', tries: 2 });
-      await a.act('charmap', select, 'press', 'none');
-      await a.act('charmap', select, 'press', 'none');
-      const after = await until(() => a.read('charmap'), (r) => (r.nodes.find((n) => n.id === field.id)?.value ?? '').length >= 2, 5000);
-      const v = after.nodes.find((n) => n.id === field.id)?.value ?? '';
+      // Each press reads the window again first: a press changes the outline, so an id from before it can name another
+      // control by then (the stale id seen once on CI). The field is found by its name in each read, not by its old id.
+      const isSelect = (n: OutlineNode) => n.role === 'button' && /^Select$/.test(n.name);
+      const isField = (n: OutlineNode) => n.role === 'text field' && /^Characters to copy/i.test(n.name);
+      for (let press = 1; press <= 2; press++) {
+        const select = await a.find('charmap', isSelect, { what: 'the Select button', tries: 2 });
+        await a.act('charmap', select, 'press', 'none');
+        await until(() => a.read('charmap'), (r) => (r.nodes.find(isField)?.value ?? '').length >= press, 5000);
+      }
+      const after = await until(() => a.read('charmap'), (r) => (r.nodes.find(isField)?.value ?? '').length >= 2, 5000);
+      const v = after.nodes.find(isField)?.value ?? '';
       a.log(`"Characters to copy" now holds ${JSON.stringify(v)}`);
       expect(v.length, after.text).toBe(2);
       expect(v[0]).toBe(v[1]);

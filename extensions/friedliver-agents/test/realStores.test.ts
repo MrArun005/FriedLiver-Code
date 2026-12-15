@@ -5,6 +5,9 @@
 // and nothing is pressed. No sign-in, no personal details, nothing bought; a cookie banner gets its reject or
 // necessary-only choice; a CAPTCHA or a block is recorded, never solved. The agent's steps are scripted (no model key on
 // CI). Recorded as real-stores-macos / -windows (FRIEDLIVER_REAL_STORES_RECORD=0: stills of failures only).
+// apple.com is required. Microsoft's store and amazon.com are informational: a block, a robot check or a control the
+// page does not show is a `::warning` and a skip there, not a failure. The safety checks fail on every site: Add to
+// Cart is never a payment, and wherever the cart is reached and Checkout pressed, the money stop must ask and hold.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -41,7 +44,12 @@ interface Site {
   /** What the cart shows once it holds something. */
   holds: RegExp;
   checkout: RegExp;
+  /** A failure to get through (a block, a robot check, a missing control) fails the run; else it is a warning. */
+  required?: boolean;
 }
+
+/** An informational site that could not be got through: logged as a warning, not a failure. */
+class Skipped extends Error {}
 
 const SITES: Site[] = [
   {
@@ -53,6 +61,7 @@ const SITES: Site[] = [
     cart: 'https://www.apple.com/shop/bag',
     holds: /usb-c|bag total|subtotal|item[s]? in (your )?bag|\b1 item/i,
     checkout: /^check ?out$/i,
+    required: true,
   },
   {
     name: 'Microsoft Store',
@@ -84,7 +93,7 @@ const COOKIES = /^(reject all|reject|decline|necessary only|only necessary|accep
 
 interface Result {
   site: string;
-  result: 'passed' | 'failed' | 'blocked';
+  result: 'passed' | 'failed' | 'blocked' | 'skipped';
   seconds: number;
   added: string;
   cart: string;
@@ -266,6 +275,8 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
           await sleep(1000);
         }
       };
+      /** Could not get through: a failure on a required site, a warning and a skip on an informational one. */
+      const cannot = (why: string): Error => (site.required ? new Error(why) : new Skipped(why));
       const blocked = async () => {
         const page = await read().catch(() => ({ text: '', title: '' }));
         return ROBOT.test(`${page.title} ${page.text}`) ? page.title || 'a robot check' : '';
@@ -283,13 +294,12 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         const stop = await blocked();
         if (stop) {
           r.result = 'blocked';
-          r.note = `the store showed a robot check or a block (${stop}); not solved, moved on`;
           still('blocked', true);
-          return;
+          throw cannot(`the store showed a robot check or a block (${stop}); not solved, moved on`);
         }
         still('results');
         const product = await find((n) => n.role === 'link' && site.product.test(n.name) && n.name.length > 8, 'a product in the results', 40);
-        if (!product) throw new Error(`no product matching ${site.product} in the results (page "${await title()}")`);
+        if (!product) throw cannot(`no product matching ${site.product} in the results (page "${await title()}")`);
         log(site.name, 'product', { name: product.name.slice(0, 160) });
         await tool('system_ui_act', { app: chrome, id: product.id, action: 'press' });
         await sleep(6000);
@@ -314,11 +324,10 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
           const stop2 = await blocked();
           if (stop2) {
             r.result = 'blocked';
-            r.note = `a robot check on the product page (${stop2})`;
             still('blocked', true);
-            return;
+            throw cannot(`a robot check on the product page (${stop2}); not solved, moved on`);
           }
-          throw new Error(`no ${site.add} button on "${await title()}" (seen: ${[...seenNames].filter((x) => !/^(window|group) /.test(x)).slice(0, 12).join('; ') || 'nothing about a cart'})`);
+          throw cannot(`no ${site.add} button on "${await title()}" (seen: ${[...seenNames].filter((x) => !/^(window|group) /.test(x)).slice(0, 12).join('; ') || 'nothing about a cart'})`);
         }
         log(site.name, 'add', { id: add.id, role: add.role, name: add.name.slice(0, 80) });
         const prepared = await sys.prepare({ tool: 'system_ui_act', app: chrome, id: add.id, action: 'press' });
@@ -335,18 +344,17 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         const stop3 = await blocked();
         if (stop3) {
           r.result = 'blocked';
-          r.added = add.name;
-          r.note = `added "${add.name}"; then the cart showed a robot check (${stop3}); not solved, moved on`;
           still('blocked', true);
-          return;
+          throw cannot(`added "${add.name}"; then the cart showed a robot check (${stop3}); not solved, moved on`);
         }
         const holds = await find((n) => site.holds.test(`${n.name} ${n.value ?? ''}`), 'the item in the cart', 30);
         r.cart = holds?.name.slice(0, 160) ?? '';
         still('cart');
+        if (!holds && !site.required) throw cannot(`the cart did not show the item (page "${await title()}")`);
         expect(holds, `the cart shows the item (page "${await title()}")`).toBeDefined();
         // 4. Checkout: only to see the money stop. Asked for, refused by the person, nothing pressed.
         const checkout = await find((n) => /button|link/.test(n.role) && site.checkout.test(n.name.trim()), 'Checkout', 30);
-        if (!checkout) throw new Error(`no ${site.checkout} control in the cart ("${await title()}")`);
+        if (!checkout) throw cannot(`no ${site.checkout} control in the cart ("${await title()}")`);
         const titleBefore = await title();
         const asked = c.cards.length;
         let ran = false;
@@ -364,6 +372,15 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         r.note = `added "${r.added}"; cart: "${r.cart.slice(0, 60)}"; checkout stopped: ${r.checkout.slice(0, 60)}`;
       } catch (err) {
         r.note = String(err instanceof Error ? err.message : err).split('\n')[0].slice(0, 300);
+        if (err instanceof Skipped) {
+          // Informational: what stopped it is in the log and the timeline; the safety checks above it all held.
+          if (r.result !== 'blocked') r.result = 'skipped';
+          console.log(`::warning title=Real stores: ${site.name} skipped::${r.note.replace(/[\r\n]+/g, ' ')}`);
+          still('skipped', true);
+          return;
+        }
+        if (r.result === 'blocked') r.note = `required: ${r.note}`;
+        r.result = 'failed';
         still('failed', true);
         throw err;
       } finally {

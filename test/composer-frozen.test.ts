@@ -22,6 +22,8 @@ const END = '/* ---- Banners above the composer';
 // 2026-12-14: owner-authorised Bold v3 restyle ("Yes go redesign most", after being asked whether the message box
 // should be redesigned too): a rounder box (--r-block) and the brand's orange for focus; the send's orange comes
 // from the tokens. DOM and controls unchanged.
+// 2026-12-15: tooltip wording for mid-turn steering, 2026-12-15, owner-delegated: the send button's tooltip while an
+// agent works (chat.tsx) no longer says it always waits for the turn to end. Styles unchanged, so the hash is the same.
 const APPROVED = 'fa30b471e370402ef9a0c8a9898c1f7da1603f2ebd30814027e4940a52bcced0';
 
 describe('approved composer', () => {

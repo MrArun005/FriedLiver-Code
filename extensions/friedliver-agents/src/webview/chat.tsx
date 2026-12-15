@@ -1922,7 +1922,7 @@ function Composer({
               disabled={!stopping && !canSend}
               data-stop={stopping ? '' : undefined}
               aria-label={stopping ? 'Stop' : asking ? `Ask ${agentFace(asking).name}` : queueing ? 'Queue' : 'Send'}
-              title={stopping ? 'Stop (Esc in an empty message box)' : asking ? `Ask ${agentFace(asking).name}` : queueing ? `Sends when ${agentName(chat.agent)} finishes this turn` : 'Send (Enter)'}
+              title={stopping ? 'Stop (Esc in an empty message box)' : asking ? `Ask ${agentFace(asking).name}` : queueing ? `Sends while ${agentName(chat.agent)} works: into this turn, or when it ends (friedliver.agents.whileWorking)` : 'Send (Enter)'}
             >
               <Icon name={stopping ? 'stop' : asking ? 'ask' : queueing ? 'queue' : 'up'} size={stopping ? 16 : 20} />
             </button>

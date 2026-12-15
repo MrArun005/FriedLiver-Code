@@ -304,7 +304,7 @@ read the clipboard or screenshot a window. What stands in the way:
   with `ocr: true`; docs/ACTION-COVERAGE.md). Off until turned on. A whole-screen picture is asked for every time
   (never remembered), kept like window screenshots (a private temp folder, deleted after the next screen step or
   10 minutes) and, on the Mac, leaves FriedLiver's own windows out; on Windows it cannot (a window is left out
-  only when it asks the OS itself, which FriedLiver's overlay must do). A point anywhere on the screen names the
+  only when it asks the OS itself, which the Companion's and the FriedLiver pointer's overlay windows do). A point anywhere on the screen names the
   app and control under it (Accessibility / UI Automation hit test), must be in the app the agent named, is
   checked again just before acting, and is refused over a password field, over FriedLiver's own windows and over
   the processes that draw the OS's own security and permission prompts. Dragging into another app is caution when

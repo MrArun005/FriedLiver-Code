@@ -1494,6 +1494,7 @@ export class SystemControl {
       windowPicture: (app, file, signal) => this.windowPicture(app, file, signal),
       guarded: (signal, run) => this.guarded(signal, run),
       ...(deps.windowShots ? { base: deps.windowShots } : {}),
+      helpers: () => (deps.pointer?.pid ? [deps.pointer.pid] : []),
     });
   }
 

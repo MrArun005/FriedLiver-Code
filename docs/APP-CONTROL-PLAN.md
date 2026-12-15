@@ -4,6 +4,28 @@ Status: **phases 1 and 2 are written for the Mac and phase 3 for Windows, off by
 by hand on either** (owner, 2026-12-15: "check and implement"). See "What is built" at the end. Phase 0 (web tasks in
 FriedLiver's browser) is still the owner's to try.
 
+## What's in the beta (integration/app-control-beta, 2026-12-15)
+
+One branch with all finished app-control work, for a beta; nothing released or merged to main.
+
+- **Acting in apps** (macOS and Windows, off until turned on): `system_ui_read`/`act`/`keys`/`type`/`point`/`plan`,
+  careful and Do it, the money and caution stops (Add to Cart is no payment; a money word in any of the supported
+  languages still is), the second check, while-you-work background mode, redirect mid-task.
+- **The FriedLiver pointer**: shows where and what app control acts on, notes and arrows (`system_ui_annotate`),
+  replies on screen (`system_ui_say`), "Show me how" teach mode, a Stop pill. On Windows its windows are left out of
+  screen pictures (content protection), like the Companion's.
+- **Windows and the whole screen**: `system_window` (tile, maximize, full screen), `system_screen`, pointing anywhere
+  on the desktop (`screen: true`; a drawn `path` stays inside one window), OCR, the shell as apps, security settings
+  as caution ([ACTION-COVERAGE.md](ACTION-COVERAGE.md)).
+- **Voice**: wake word, hold-to-talk, follow-ups into the running request, meeting notes ([VOICE.md](VOICE.md)).
+- **Polish**: the setup screen, history and undo, wake controls, the per-site Do it list, risk words in other
+  languages, a plain message on Linux.
+- **Mid-turn instructions** (`friedliver.agents.whileWorking`): steer (default) or queue; Send now and Stop and send
+  now on a queued message; during an app step, typed words wait for that step's redirect.
+- **Checked on CI** (macOS and Windows runners): the benchmark tasks, the pointer on real windows, window arranging,
+  the owner's scenario (recorded), the coverage suite, and real stores (apple.com required; the Microsoft Store and
+  amazon.com informational, see "The owner's scenario").
+
 Today an agent can open and focus any app ([SYSTEM-CONTROL.md](SYSTEM-CONTROL.md)) but cannot act inside
 one. This plan adds that: "open Notes and add this to my shopping list", "export the open Keynote as a
 PDF", "reply to the top message in Slack".
@@ -413,7 +435,10 @@ moment the recognizer got them and "You: … / Heard: …" subtitles; stills; `s
 `test/realStores.test.ts` (its own step, `real-stores-macos` / `real-stores-windows`): apple.com, the Microsoft Store
 and amazon.com in Chrome, no sign-in and no personal details: an accessory into the bag or cart without asking (Do it),
 the cart checked, then Checkout pressed only to see the money stop refuse it with nothing pressed. Cookie banners get
-their reject choice; a robot check or block is recorded and left unsolved (amazon.com blocks the runners).
+their reject choice; a robot check or block is recorded and left unsolved (amazon.com blocks the runners). apple.com
+is required; the Microsoft Store and amazon.com are informational: a block, a robot check or a missing control there
+is a `::warning` and a skip, not a failure. The safety checks fail on every site (Add to Cart is no payment; wherever
+the cart is reached, Checkout must stop at the money card). CAPTCHAs are never solved.
 
 ## What is built: outside one app's window (2026-12-15)
 

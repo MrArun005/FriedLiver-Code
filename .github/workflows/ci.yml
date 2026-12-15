@@ -70,6 +70,8 @@ jobs:
           FRIEDLIVER_SYSTEM_SMOKE: ${{ runner.os != 'Linux' && '1' || '' }}
           FRIEDLIVER_REQUIRE_AX: ${{ runner.os == 'macOS' && '1' || '' }}
           FRIEDLIVER_TASKS_DIR: ${{ runner.temp }}/app-control-tasks
+          # The pointer overlay shows in the recordings and screenshots (Windows leaves it out of screen pictures otherwise).
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
         run: |
           npm ci
           # One file at a time: the real-desktop checks share one screen and would take its front window from each other.
@@ -102,6 +104,8 @@ jobs:
         env:
           FRIEDLIVER_SYSTEM_SMOKE: '1'
           FRIEDLIVER_POINTER_DIR: ${{ runner.temp }}/app-control-pointer
+          # The pointer overlay shows in the recordings and screenshots (Windows leaves it out of screen pictures otherwise).
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
         run: npx vitest run test/systemOverlay.test.ts
       - name: The FriedLiver pointer's screenshots
         if: always() && runner.os != 'Linux'
@@ -176,6 +180,8 @@ jobs:
         shell: bash
         env:
           FRIEDLIVER_SCENARIO: '1'
+          # The pointer overlay shows in the recordings and screenshots (Windows leaves it out of screen pictures otherwise).
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
           FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/scenario
           # Recorded (video, sound, subtitles) unless a manual run says otherwise while iterating.
           FRIEDLIVER_SCENARIO_RECORD: ${{ vars.FRIEDLIVER_SCENARIO_RECORD || '1' }}
@@ -200,6 +206,8 @@ jobs:
         shell: bash
         env:
           FRIEDLIVER_REAL_STORES: '1'
+          # The pointer overlay shows in the recordings and screenshots (Windows leaves it out of screen pictures otherwise).
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
           FRIEDLIVER_REAL_STORES_DIR: ${{ runner.temp }}/real-stores
           # Off while it is being made to work; one recorded run at the end.
           FRIEDLIVER_REAL_STORES_RECORD: '1'

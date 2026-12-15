@@ -161,8 +161,12 @@ Start, dragging a file from one app into another) and in apps that draw themselv
   like), in password managers, and in a window whose title asks for a password, PIN or passcode. Elsewhere, the text
   OCR reads next to such a label (the rest of its line, the line to its right, the line just below) is replaced by
   "[hidden: next to a password label]" before the agent sees it.
-- **FriedLiver in whole-screen pictures on Windows**: the Companion's windows (and the overlay's, on its branch) set
-  content protection (`setContentProtection`, WDA_EXCLUDEFROMCAPTURE), so `system_screen` shows what is under them.
+- **FriedLiver in whole-screen pictures on Windows**: the Companion's windows and the FriedLiver pointer's overlay
+  windows set content protection (`setContentProtection`; the overlay's `SetWindowDisplayAffinity` with
+  WDA_EXCLUDEFROMCAPTURE, else WDA_MONITOR), so `system_screen` shows what is under them. The overlay's process is
+  also one of FriedLiver's own, refused as a target. CI's overlay checks and recordings start the host with
+  `FRIEDLIVER_POINTER_CAPTURABLE=1` so their screenshots see the pointer; one check runs without it and finds the
+  pointer left out.
   Never the IDE's main window: the person's own screen sharing would show it black. On the Mac FriedLiver leaves its
   own processes out of the picture itself.
 - **Displays**: each display has its own scale (2 on Retina); the helper converts. Windows counts physical pixels
@@ -256,7 +260,11 @@ A message you send a chat whose agent is controlling apps does not wait for the 
 `system_ui_*` step it is taken out of the queue (it shows in the chat as yours) and handed to the agent with that
 step's answer as a new instruction: a step that has not started does not start, a `system_ui_plan` stops before its
 next step and drops the rest, and the agent is told to look at the window again and do what you said. Steps already
-done stay done. Voice follow-ups are messages too. Images stay queued for the next turn.
+done stay done. Voice follow-ups are messages too. Images stay queued for the next turn. This holds in both
+`friedliver.agents.whileWorking` modes: with **steer** (the default), a message sent while no app step runs joins the
+running turn at once; while an app step runs it waits for that step's redirect instead. With **queue**, or an agent
+that can't take a message mid-turn, **Send now** / **Stop and send now** on the queued card still work (Stop and send
+now stops the turn, then sends the message with what the agent was doing in front).
 
 ### While you work (`friedliver.system.whileIWork`)
 

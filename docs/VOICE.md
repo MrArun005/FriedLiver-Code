@@ -31,7 +31,8 @@ first clause and gets "and then save it as notes" as more for the same request.
 
 The request goes to the FriedLiver window that was in front most recently, to the agent in
 `friedliver.voice.agent` (`auto`: the agent of the chat you used last, else Claude). It starts a chat of its
-own, shown in the editor. More speech goes to that chat while it works, and for five minutes after; after that,
+own, shown in the editor. More speech goes to that chat while it works (into the running turn where the agent takes
+that, else queued; during an app-control step, at that step's redirect), and for five minutes after; after that,
 a new request starts a new chat. The chat starts with your usual approval level for that agent (Ask unless you changed it); voice never
 raises it, and nothing on this channel can approve an edit or a command.
 

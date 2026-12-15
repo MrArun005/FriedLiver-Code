@@ -330,7 +330,17 @@ describe('the overlay process', () => {
     expect(c.args.slice(0, -1)).toEqual(['-NoProfile', '-NonInteractive', '-NoLogo', '-STA', '-EncodedCommand']);
     expect(Buffer.from(c.args.at(-1)!, 'base64').toString('utf16le')).toBe(PS_POINTER_LOADER);
     expect(c.first).toMatch(/^[A-Za-z0-9+/]+=*\n$/);
-    expect(Buffer.from(c.first!, 'base64').toString('utf8')).toBe(`$d = [pscustomobject]@{ idleMs = 60000 }\n${PS_POINTER}`);
+    expect(Buffer.from(c.first!, 'base64').toString('utf8')).toBe(`$d = [pscustomobject]@{ idleMs = 60000; capturable = $false }\n${PS_POINTER}`);
+  });
+
+  it('on Windows is left out of screen pictures (content protection, as the Companion), unless CI asks to see it', () => {
+    expect(PS_POINTER).toContain('SetWindowDisplayAffinity(h, 0x11)');
+    expect(PS_POINTER).toContain('if (!capturable && !FlNative.SetWindowDisplayAffinity(h, 0x11)) FlNative.SetWindowDisplayAffinity(h, 0x1);');
+    expect(PS_POINTER).toContain('[FlPointer]::Start([int]$d.idleMs, [bool]$d.capturable)');
+    const first = (env: NodeJS.ProcessEnv) => Buffer.from(pointerCommand('win', undefined, { SystemRoot: 'C:\\Windows', ...env })!.first!, 'base64').toString('utf8');
+    expect(first({})).toContain('capturable = $false');
+    expect(first({ FRIEDLIVER_POINTER_CAPTURABLE: 'yes' })).toContain('capturable = $false');
+    expect(first({ FRIEDLIVER_POINTER_CAPTURABLE: '1' })).toContain('capturable = $true');
   });
 
   it('on Windows never takes the focus or a click, except the Stop pill, and is nobody\'s main window', () => {
@@ -1121,4 +1131,22 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     }
     console.log(`Screenshots in ${OUT}`);
   }, 300_000);
+
+  it.runIf(WIN)('on Windows is left out of whole-screen pictures by default (content protection, as the Companion)', async () => {
+    // The steps above run with FRIEDLIVER_POINTER_CAPTURABLE=1 so their screenshots see it; this overlay is the shipped one.
+    const shown = pointer;
+    pointer = new PointerOverlay({ platform: 'win', settings: () => settings, timing: { readyMs: 60_000 }, log: (l) => console.log(l), env: { ...process.env, FRIEDLIVER_POINTER_CAPTURABLE: '' } });
+    try {
+      settings = { ...DEFAULT_POINTER, mode: 'background' };
+      const reply = await showAndShoot({ kind: 'frame', rect: frame, pid: target.pid, app: target.app, label: 'Click' }, 'pointer-protected');
+      const tip = reply.tip as number[];
+      expect(tip, 'shown').toHaveLength(2);
+      const near = countColour(img(save('pointer-protected.png')), cursorAt(tip), POINTER_ACCENT);
+      console.log(`accent cursor pixels at the tip with content protection: ${near}`);
+      expect(near).toBeLessThan(10);
+    } finally {
+      pointer.dispose();
+      pointer = shown;
+    }
+  }, 120_000);
 });

@@ -31,6 +31,8 @@ export interface ScreenDeps {
   guarded<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>): Promise<T>;
   /** Where the pictures go: a fresh 0700 folder under it (the system's temp folder when not given). */
   base?: string;
+  /** FriedLiver's own helper processes with windows (the pointer overlay): left out of pictures, refused as targets. */
+  helpers?(): number[];
 }
 
 /** How long a whole-screen picture is kept when no step uses it. */
@@ -145,7 +147,7 @@ export class ScreenControl {
 
   /** FriedLiver's own processes: never in a picture where the OS lets them be left out, never under a point. */
   private async ours(signal: AbortSignal): Promise<number[]> {
-    const mine = [process.pid, process.ppid];
+    const mine = [process.pid, process.ppid, ...(this.d.helpers?.() ?? [])];
     try {
       for (const a of (await this.d.running(signal)).apps) if (isOurs(a.name)) mine.push(a.pid);
     } catch {
@@ -181,7 +183,7 @@ export class ScreenControl {
           if (r.code !== 0 || v.error) throw new Error(`The screen could not be taken${v.error ? `: ${plain(v.error, 200)}` : '.'}`);
           displays = v.displays ?? [];
           // Windows draws every window into a screen picture; FriedLiver's own are left out only where they ask the OS
-          // to be: the Companion's and the overlay's windows set content protection (WDA_EXCLUDEFROMCAPTURE); the IDE's
+          // to be: the Companion's and the pointer overlay's windows set content protection (WDA_EXCLUDEFROMCAPTURE); the IDE's
           // main window does not (it would black out the person's own screen sharing).
           excluded = false;
         }

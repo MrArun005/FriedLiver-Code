@@ -325,6 +325,8 @@ export class AgentCore {
   /** Chats whose waiting messages are being steered into the running turn, and those whose drain waits for that. */
   private readonly steeringNow = new Set<string>();
   private readonly drainAfterSteer = new Set<string>();
+  /** The steer of waiting messages under way per chat, for a follow-up that waits to learn where its words went. */
+  private readonly steerRuns = new Map<string, Promise<void>>();
   /** App-control (system_*) steps in flight per chat: their redirect takes typed words at the step boundary. */
   private readonly appSteps = new Map<string, number>();
   private readonly openTools = new Map<string, Map<string, OpenTool>>();
@@ -735,7 +737,15 @@ export class AgentCore {
    * with images waits for the turn to end; so do all while an app-control step runs (its redirect takes them at the
    * step boundary), and from the first the agent didn't take (its turn still on its way): each keeps its place.
    */
-  private async steerWaiting(chatId: string): Promise<void> {
+  private steerWaiting(chatId: string): Promise<void> {
+    const running = this.steerRuns.get(chatId);
+    if (running) return running;
+    const run = this.steerWaitingNow(chatId).finally(() => this.steerRuns.delete(chatId));
+    this.steerRuns.set(chatId, run);
+    return run;
+  }
+
+  private async steerWaitingNow(chatId: string): Promise<void> {
     if (this.steeringNow.has(chatId)) return;
     this.steeringNow.add(chatId);
     try {
@@ -898,7 +908,10 @@ export class AgentCore {
     const done = this.enqueue(chatId, text, [], {});
     const id = this.queues.get(chatId)?.at(-1)?.id;
     if (!id || !chat.session?.steering) return { into: 'queue', done };
-    await this.sendNow(chatId, id);
+    // Steer mode may already be taking it into the turn: wait for that before sending it ourselves. While an
+    // app-control step runs, it stays queued for that step's redirect.
+    await this.steerRuns.get(chatId);
+    if (this.queues.get(chatId)?.some((q) => q.id === id && !q.steering) && !this.appSteps.has(chatId)) await this.sendNow(chatId, id);
     return { into: this.queues.get(chatId)?.some((q) => q.id === id) ? 'queue' : 'turn', done };
   }
 
