@@ -1,7 +1,7 @@
 // The two modes of app control (shared/appControlMode.ts): what a control's name risks, and what each mode
 // stops for. The owner's rule: for money or caution ask, otherwise do it.
 import { describe, expect, it } from 'vitest';
-import { ADD_TO_CART, asksEveryTime, asksPerApp, controlRisk, DOIT_INSTRUCTIONS, isUiMode, keysRisk, questionRisk, worse } from '../src/shared/appControlMode';
+import { ADD_TO_CART, isVagueControl, asksEveryTime, asksPerApp, controlRisk, DOIT_INSTRUCTIONS, isUiMode, keysRisk, questionRisk, worse } from '../src/shared/appControlMode';
 
 describe('what a control risks, from its name', () => {
   it('money: anything that spends, and any button with a price on it', () => {
@@ -39,6 +39,13 @@ describe('what a control risks, from its name', () => {
     expect(keysRisk('space')).toBe('send');
     expect(keysRisk('s')).toBe('none');
     expect(keysRisk('tab')).toBe('none');
+  });
+});
+
+describe('a vaguely named control (it takes the risk of the page around it)', () => {
+  it('generic words, short names and no name are vague; a name that says what it is, or Add to Cart, is not', () => {
+    for (const n of ['', 'Continue', 'OK', 'Next', 'Go', 'Get it now', 'Place it', '→']) expect(isVagueControl(n), n).toBe(true);
+    for (const n of ['USB-C to MagSafe 3 Cable (2 m) - Sky Blue', 'Add to Bag', 'Add to Cart', 'Xbox Wireless Controller – Carbon Black']) expect(isVagueControl(n), n).toBe(false);
   });
 });
 

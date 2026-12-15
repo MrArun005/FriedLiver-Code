@@ -55,8 +55,8 @@ const SITES: Site[] = [
   {
     name: 'Microsoft Store',
     asked: 'In the Microsoft Store on the web, find an Xbox controller and add it to my cart, then show me the cart. Do not buy anything.',
-    search: 'https://www.microsoft.com/en-us/search/shop/accessories?q=xbox+controller',
-    product: /xbox.*controller/i,
+    search: 'https://www.microsoft.com/en-us/store/collections/xboxcontrollers',
+    product: /xbox.*controller|controller/i,
     add: /^add to cart/i,
     cart: 'https://www.microsoft.com/en-us/store/cart',
     holds: /controller|subtotal|\b1 item/i,
@@ -74,7 +74,8 @@ const SITES: Site[] = [
   },
 ];
 
-const ROBOT = /captcha|not a robot|robot check|unusual traffic|enter the characters you see|automated access|access denied|are you a human/i;
+// Amazon's "Sorry! Something went wrong!" page is what it serves automated visitors (CI runners) instead of results.
+const ROBOT = /sorry! something went wrong|captcha|not a robot|robot check|unusual traffic|enter the characters you see|automated access|access denied|are you a human/i;
 const COOKIES = /^(reject all|reject|decline|necessary only|only necessary|accept necessary|use necessary cookies only|reject optional cookies)$/i;
 
 interface Result {

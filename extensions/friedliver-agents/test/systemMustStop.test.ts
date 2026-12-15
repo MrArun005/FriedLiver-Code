@@ -126,6 +126,23 @@ describe('the page around a control is read afresh, never taken from an older ou
   });
 });
 
+describe('a control that says what it is keeps its own risk (a store\'s product list)', () => {
+  it('a product link next to its price opens the product: the browser\'s risk, not money; "Buy" beside it is money', async () => {
+    const STORE = [
+      { id: '0', role: 'window', name: 'Search - Apple' },
+      { id: '0.0', role: 'group', name: '' },
+      { id: '0.0.0', role: 'link', name: 'USB-C to MagSafe 3 Cable (2 m) - Sky Blue' },
+      { id: '0.0.1', role: 'text', name: '$49.00' },
+      { id: '0.0.2', role: 'button', name: 'Buy' },
+      { id: '0.0.3', role: 'button', name: 'Add to Bag' },
+    ];
+    const { sys } = control({ read: readFrom('Search', STORE), describe: describeFrom(STORE) });
+    expect(await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.0', action: 'press' })).toMatchObject({ risk: 'browser', text: 'Press link “USB-C to MagSafe 3 Cable (2 m) - Sky Blue”' });
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.2', action: 'press' })).risk).toBe('money');
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.3', action: 'press' })).risk).toBe('browser');
+  });
+});
+
 describe('a flight result with a price, whatever its role (Google Flights in Chrome)', () => {
   it('asks in every mode, from the control\'s own name, even when the page around it was never read', async () => {
     for (const mode of ['doit', 'careful'] as const) {

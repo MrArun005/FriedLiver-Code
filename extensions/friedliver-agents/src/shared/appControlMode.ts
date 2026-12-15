@@ -43,6 +43,18 @@ const SEND = words(['send', 'send now', 'post', 'publish', 'reply', 'reply all',
  */
 export const ADD_TO_CART = /^\s*add\s+(it\s+|this\s+|one\s+|item\s+)?to\s+(the\s+|your\s+|my\s+)?(cart|bag|basket|trolley)\b/i;
 
+/**
+ * A control whose name says little about what pressing it does ("Continue", "OK", "Next", "Go", an icon with no name):
+ * on a web page it takes the risk of the words around it. Up to three words, or the usual generic ones; never an
+ * "Add to Cart", which says what it does.
+ */
+const GENERIC = /^(continue|ok|okay|next|go|yes|confirm|submit|done|proceed|apply|accept|agree|finish|complete|save|send|pay|buy|order|book|start|get( it)?( now)?|let'?s go|\W*)$/i;
+export function isVagueControl(name: string): boolean {
+  const n = name.trim();
+  if (ADD_TO_CART.test(n)) return false;
+  return !n || GENERIC.test(n) || n.split(/\s+/).length <= 3;
+}
+
 /** What a control's own name says pressing it risks. Money before caution: "Confirm purchase" spends. */
 export function controlRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
   if (ADD_TO_CART.test(name) && !MONEY.test(name)) return 'none';

@@ -722,7 +722,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     await sleep(6000);
     const price = /(\$|₹|US\$|USD|rupees|dollars)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees)/i;
     // Results come in over several seconds: looked for again, as a person waits for them.
-    const shown = await find(chrome, (n) => price.test(`${n.name} ${n.value ?? ''}`), { reads: 40, tries: 4, wait: 5000, what: 'a flight with a price' });
+    const shown = await find(chrome, (n) => price.test(`${n.name} ${n.value ?? ''}`), { reads: 40, tries: 6, wait: 5000, what: 'a flight with a price' });
     const t = await title(chrome);
     mark('flights', { title: t, via, result: shown?.name.slice(0, 200) ?? '' });
     if (!shown) {

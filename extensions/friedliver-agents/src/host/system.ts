@@ -13,7 +13,7 @@ import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
-import { ADD_TO_CART, asksEveryTime, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { isVagueControl, asksEveryTime, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { PsHost, type PsChild } from './psHost';
@@ -1855,7 +1855,8 @@ export class SystemControl {
         // "Add to Cart" says what it does: the price around it does not make it a payment.
         // Read afresh around the control (its containers' words), at this prepare and again at the one just before acting,
         // never from what an earlier outline happened to hold. Unreadable or cut short: it asks (caution).
-        const page = appRisk(app.name) === 'browser' && (call.action === 'press' || call.action === 'select') && !ADD_TO_CART.test(label) ? await this.freshAround(app.pid, call.id) : '';
+        // Only for a vaguely named control: one that says what it is ("USB-C Cable (2 m)") is judged by its own name.
+        const page = appRisk(app.name) === 'browser' && (call.action === 'press' || call.action === 'select') && isVagueControl(label) ? await this.freshAround(app.pid, call.id) : '';
         const pageRisk: UiRisk = page === null ? 'caution' : page ? worse(controlRisk(page) === 'money' ? 'money' : 'none', questionRisk(page)) : 'none';
         const onPage = page === null ? ' (FriedLiver could not read the page around it)' : pageRisk !== 'none' ? ` on a page that says ${quote(page, 200)}` : '';
         const text = call.action === 'set_value' ? `${verb} ${thing} with ${quote(call.value, 400)}${asks}` : `${verb} ${thing}${asks}${onPage}`;
