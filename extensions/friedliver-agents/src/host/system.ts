@@ -146,8 +146,7 @@ public static class FlShot {
 /**
  * system_ui_* on Windows: UI Automation, answering in the same one line of JSON as the Mac's friedliver-ui
  * (native/friedliver-ui.swift), so the host reads both the same way. Ids are child indexes in the control view
- * from the app's window ("0"), and from a menu the app has open ("1": on Windows a menu is a window of its own; read
- * with `menus`); the title bar, scroll bars and (unless asked) the menu bar are left out of the
+ * from the app's window ("0"); the title bar, scroll bars and (unless asked) the menu bar are left out of the
  * outline but keep their indexes, so an id means the same whether or not they were shown. Password fields are
  * never described, read into or filled. The JSON is written here, ASCII only, so no output encoding can bend it.
  */
@@ -165,6 +164,9 @@ public static class FlUi {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, string l);
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder name, int max);
 
   static readonly TreeWalker Walker = TreeWalker.ControlViewWalker;
   const int PerParent = 80; // a long list or table: its first rows, then "more inside"
@@ -211,12 +213,6 @@ public static class FlUi {
 
   static bool IsPopup(AutomationElement e) { try { var t = e.Current.ControlType; return t == ControlType.Menu || t == ControlType.ToolTip; } catch (Exception) { return true; } }
 
-  /// An open menu of the app ("1"): on Windows a menu opens as a window of its own, beside the app's window.
-  static AutomationElement OpenMenu(int pid) {
-    var found = AutomationElement.RootElement.FindAll(TreeScope.Children, new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, pid), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Menu)));
-    return found.Count > 0 ? found[0] : null;
-  }
-
   static List<AutomationElement> Kids(AutomationElement e, int max) {
     var list = new List<AutomationElement>();
     var k = Walker.GetFirstChild(e);
@@ -227,8 +223,8 @@ public static class FlUi {
   /// The control an id names, or null when the window has changed under it.
   static AutomationElement Resolve(int pid, string id) {
     var parts = id.Split('.');
-    if (parts[0] != "0" && parts[0] != "1") return null;
-    var e = parts[0] == "0" ? Window(pid) : OpenMenu(pid);
+    if (parts[0] != "0") return null;
+    var e = Window(pid);
     for (int i = 1; i < parts.Length && e != null; i++) {
       int index;
       if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out index)) return null;
@@ -330,7 +326,6 @@ public static class FlUi {
       string startId = "0";
       if (from != "-") { start = Resolve(pid, from); startId = from; if (start == null) return Answer("error", "gone"); }
       Walk(start, startId, 0, menus, depthLimit, nodeLimit, nodes, ref truncated);
-      if (from == "-" && menus) { var menu = OpenMenu(pid); if (menu != null) Walk(menu, "1", 0, menus, depthLimit, nodeLimit, nodes, ref truncated); }
       return Answer("title", title, "nodes", nodes, "truncated", truncated);
     } catch (Exception x) { return Failed(x); }
   }
@@ -411,14 +406,32 @@ public static class FlUi {
       } else if (action == "focus") {
         e.SetFocus();
       } else if (action == "set") {
-        if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) return Answer("error", "that control does not take this action");
-        try { e.SetFocus(); } catch (Exception) { }
-        ((ValuePattern)p).SetValue(value ?? "");
+        if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p)) {
+          if (((ValuePattern)p).Current.IsReadOnly) return Answer("error", "that control does not take this action");
+          try { e.SetFocus(); } catch (Exception) { }
+          ((ValuePattern)p).SetValue(value ?? "");
+        } else if (!ReplaceText(e, value ?? "")) return Answer("error", "that control does not take this action");
       } else {
         return Answer("error", "not an action FriedLiver takes");
       }
       return Answer("ok", true);
     } catch (Exception x) { return Failed(x); }
+  }
+
+  /// A multi-line Win32 edit (Notepad's text) has no Value pattern: its text is replaced through the control's own
+  /// messages instead, as a paste would (select all, replace the selection), so the app sees an edit it can undo.
+  static bool ReplaceText(AutomationElement e, string value) {
+    IntPtr h = Handle(e);
+    if (h == IntPtr.Zero) return false;
+    var cls = new StringBuilder(64);
+    GetClassName(h, cls, cls.Capacity);
+    var name = cls.ToString();
+    if (name != "Edit" && !name.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase)) return false;
+    if ((GetWindowLong(h, -16) & 0x800) != 0) return false; // ES_READONLY
+    try { e.SetFocus(); } catch (Exception) { }
+    SendMessage(h, 0xB1, IntPtr.Zero, new IntPtr(-1)); // EM_SETSEL: all of it
+    SendMessage(h, 0xC2, new IntPtr(1), value); // EM_REPLACESEL, undoable
+    return true;
   }
 
   // ---- keys ----
