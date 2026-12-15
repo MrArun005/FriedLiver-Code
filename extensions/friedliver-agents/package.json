@@ -20,7 +20,8 @@
     "onWebviewPanel:friedliver.tasks",
     "onWebviewPanel:friedliver.welcome",
     "onWebviewPanel:friedliver.chatPanel",
-    "onWebviewPanel:friedliver.accountsPanel"
+    "onWebviewPanel:friedliver.accountsPanel",
+    "onUri"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -372,6 +373,21 @@
       {
         "command": "friedliver.system.stop",
         "title": "Stop Controlling Apps",
+        "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.system.setup",
+        "title": "Set Up App Control",
+        "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.system.history",
+        "title": "Show App Control History",
+        "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.system.undo",
+        "title": "Undo Last App Action",
         "category": "FriedLiver"
       }
     ],

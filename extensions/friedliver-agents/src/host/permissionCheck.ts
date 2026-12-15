@@ -1,0 +1,54 @@
+// Asks the OS which permissions FriedLiver has (the setup screen, shared/setup.ts). Read-only: nothing here asks the
+// person or changes a setting. macOS: one fixed JavaScript-for-Automation script through osascript, which macOS
+// attributes to the editor that started it, as it does the system_ui_* helper. Windows: the microphone privacy
+// switches in the registry (UI Automation needs no permission). Fixed programs and text, as in system.ts.
+import { jxa, powershell, spawnRunner, systemPlatform, type Exec, type Runner } from './system';
+import { parseChecker, setupRows, type SetupPlatform, type SetupView } from '../shared/setup';
+
+/**
+ * macOS: Accessibility (AXIsProcessTrusted, never the prompting variant), Screen Recording (CGPreflightScreenCaptureAccess;
+ * where the bridge lacks it, whether another app's window title can be seen, which macOS hides without it), and the
+ * microphone and speech authorisation statuses (3 = authorised; 0 = not asked yet counts as missing).
+ */
+export const MAC_CHECK = `ObjC.import('AppKit'); ObjC.import('ApplicationServices'); ObjC.import('CoreGraphics'); ObjC.import('AVFoundation');
+const out = {};
+try { out.accessibility = $.AXIsProcessTrusted() ? 'granted' : 'missing'; } catch (e) { out.accessibility = 'unknown'; }
+try {
+  if (typeof $.CGPreflightScreenCaptureAccess !== 'function') throw new Error('no preflight');
+  out.screen = $.CGPreflightScreenCaptureAccess() ? 'granted' : 'missing';
+} catch (e) {
+  try {
+    const me = $.NSProcessInfo.processInfo.processIdentifier;
+    const ws = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID))) || [];
+    const others = ws.filter((w) => w.kCGWindowOwnerPID !== me && w.kCGWindowOwnerName !== 'Window Server');
+    out.screen = others.length ? (others.some((w) => !!w.kCGWindowName) ? 'granted' : 'missing') : 'unknown';
+  } catch (e2) { out.screen = 'unknown'; }
+}
+try { out.microphone = $.AVCaptureDevice.authorizationStatusForMediaType($.AVMediaTypeAudio) === 3 ? 'granted' : 'missing'; } catch (e) { out.microphone = 'unknown'; }
+try { ObjC.import('Speech'); out.speech = $.SFSpeechRecognizer.authorizationStatus === 3 ? 'granted' : 'missing'; } catch (e) { out.speech = 'unknown'; }
+JSON.stringify(out);`;
+
+/**
+ * Windows: the microphone is off for this app when any of the switches Settings → Privacy → Microphone writes says
+ * Deny: the device for everyone (HKLM), for this user (HKCU), or for desktop apps (HKCU …\\NonPackaged).
+ */
+export const WIN_CHECK = String.raw`$base = 'Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
+function V($k) { try { (Get-ItemProperty -LiteralPath $k -Name Value -ErrorAction Stop).Value } catch { $null } }
+$vals = @((V "HKLM:\$base"), (V "HKCU:\$base"), (V "HKCU:\$base\NonPackaged"))
+$mic = if ($vals -contains 'Deny') { 'missing' } else { 'granted' }
+[Console]::Out.Write((@{ microphone = $mic } | ConvertTo-Json -Compress))`;
+
+export function checkExec(platform: 'mac' | 'win'): Exec {
+  return platform === 'mac' ? { ...jxa(MAC_CHECK), timeoutMs: 10_000 } : { ...powershell(WIN_CHECK), timeoutMs: 20_000 };
+}
+
+/** What the OS says now. On Linux (and anything else), no rows: app control is not supported there yet. */
+export async function checkPermissions(opts: { platform?: NodeJS.Platform; run?: Runner; now?: () => number } = {}): Promise<SetupView> {
+  const p = systemPlatform(opts.platform);
+  const platform: SetupPlatform = p ?? 'other';
+  const at = (opts.now ?? Date.now)();
+  if (!p) return { platform, rows: [], at };
+  const run = opts.run ?? spawnRunner(p);
+  const r = await run(checkExec(p), new AbortController().signal).catch(() => ({ code: 1, stdout: '', stderr: '' }));
+  return { platform, rows: setupRows(platform, parseChecker(r.stdout)), at };
+}

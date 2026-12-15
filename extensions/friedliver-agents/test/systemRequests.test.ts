@@ -741,3 +741,59 @@ describe('redirect: what the person types while an agent acts goes to it at the 
     await expect(s.requests.call('chat-1', press, s.signal)).resolves.toBe('done');
   });
 });
+
+// ---- The action history and "can't be undone" (actionHistory.ts, docs/SYSTEM-CONTROL.md "Action history") ----
+
+describe('the action history: every attempt, who allowed it, and what cannot be undone', () => {
+  const recorded = (s: ReturnType<typeof setup>) => {
+    const recs: import('../src/host/bridgeRequests').SystemRecord[] = [];
+    s.h.system!.record = (e) => recs.push(e);
+    return recs;
+  };
+  const ui = (id: string, value?: string): SystemCall => (value === undefined ? { tool: 'system_ui_act', app: 'Mail', id, action: 'press' } : { tool: 'system_ui_act', app: 'Mail', id, action: 'set_value', value });
+
+  it('records you, Do it and a standing allow as who let it go, with the summary and risk, never the filled text', async () => {
+    const s = setup();
+    const recs = recorded(s);
+    s.setPrepared((call) => ({ risk: 'none', summary: call.tool === 'system_ui_act' && call.action === 'set_value' ? `Fill text field “To” with ${call.value.length} characters in Mail` : 'Press button “Bold” in Mail' }));
+    const p = s.requests.call('chat-1', ui('0.1', 'secret words'), s.signal);
+    await s.flush();
+    s.requests.answer(s.last().requestId, 'allowChat');
+    await p;
+    await s.requests.call('chat-1', ui('0.1', 'secret words'), s.signal);
+    s.settings.appControl = 'doit';
+    await s.requests.call('chat-1', ui('0.2'), s.signal);
+    expect(recs.map((r) => [r.by, r.ok, r.risk])).toEqual([
+      ['you', true, 'none'],
+      ['auto', true, 'none'],
+      ['doit', true, 'none'],
+    ]);
+    expect(recs[0]).toMatchObject({ chatId: 'chat-1', chat: 'Task', target: 'app:Mail', summary: 'Fill text field “To” with 12 characters in Mail' });
+    expect(JSON.stringify(recs.map(({ call: _c, ...r }) => r))).not.toContain('secret words');
+  });
+
+  it('labels a send, a payment and a delete for good "can’t be undone" on the card before it runs, and records refusals', async () => {
+    const s = setup();
+    const recs = recorded(s);
+    s.setPrepared(() => ({ risk: 'send', text: 'Press button “Send”' }));
+    const p = s.requests.call('chat-1', ui('0.9'), s.signal);
+    await s.flush();
+    expect(s.last()).toMatchObject({ final: true, state: 'awaiting' });
+    s.requests.answer(s.last().requestId, 'deny');
+    await expect(p).rejects.toThrow();
+    expect(recs.at(-1)).toMatchObject({ ok: false, final: true, by: 'you' });
+    s.setPrepared(() => ({ risk: 'caution', text: 'Press button “Delete Permanently”' }));
+    const q = s.requests.call('chat-1', ui('0.8'), s.signal);
+    await s.flush();
+    expect(s.last().final).toBe(true);
+    s.requests.answer(s.last().requestId, 'deny');
+    await expect(q).rejects.toThrow();
+    // An ordinary caution (Close) can be undone in its app, or does nothing lasting: no label.
+    s.setPrepared(() => ({ risk: 'caution', text: 'Press button “Close”' }));
+    const r = s.requests.call('chat-1', ui('0.7'), s.signal);
+    await s.flush();
+    expect(s.last().final).toBeUndefined();
+    s.requests.answer(s.last().requestId, 'deny');
+    await expect(r).rejects.toThrow();
+  });
+});

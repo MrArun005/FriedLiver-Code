@@ -16,6 +16,7 @@ import type { PointerCall } from '../bridge/protocol';
 import { asksEveryTime, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
+import { fileMenuUndo, findUndoItem, restorableValue, type MenuUndoKind } from '../shared/appUndo';
 import { PsHost, type PsChild } from './psHost';
 import { isSensitive } from './permissions';
 import { userSetting, type InspectedSetting } from './settings';
@@ -1675,7 +1676,10 @@ export class SystemControl {
         const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, 'set', ...inWindow], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...inWindow]);
         const act = async (signal: AbortSignal) => {
           if (call.action === 'set_value') this.noteWritten(app.pid, call.value);
+          // For "Undo last action": the field's value just before it is filled (appUndo.ts says what can be put back).
+          const before = call.action === 'set_value' ? await this.valueBefore(app, call.id, signal) : undefined;
           await this.guarded(signal, (s) => this.ui(exec, s));
+          this.noteUndo(app, call.action === 'set_value' ? { kind: 'value', id: call.id, before, after: call.value, what: thing } : { kind: 'menu', menu: call.action === 'press' ? fileMenuUndo(app.name, label) : undefined, what: thing });
           return `Done: ${text} in ${app.name}.`;
         };
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
@@ -2226,9 +2230,65 @@ export class SystemControl {
       run: async (signal) => {
         this.noteWritten(app.pid, call.text);
         await this.guarded(signal, (s) => this.pointer(exec, app.name, call, s)).finally(() => this.usedShots(app.pid));
+        this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
         return `Typed ${call.text.length} characters in ${app.name}. Take a new screenshot (system_screenshot_window) before the next step.`;
       },
     };
+  }
+
+  // ---- Undo last action (shared/appUndo.ts) ----
+
+  private undoSeq = 0;
+  /** The last action in an app, and how it could be taken back (nothing when it cannot). */
+  private lastAction?: { seq: number; at: number; app: RunningApp; what: string; how?: { kind: 'value'; id: string; before: string; after: string } | { kind: 'menu'; menu: MenuUndoKind } };
+
+  private async valueBefore(app: RunningApp, id: string, signal: AbortSignal): Promise<string | undefined> {
+    try {
+      const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), id, '0', '0', '1'], signal);
+      return restorableValue(v.nodes?.[0]);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private noteUndo(app: RunningApp, a: { kind: 'value'; id: string; before: string | undefined; after: string; what: string } | { kind: 'menu'; menu: MenuUndoKind | undefined; what: string }): void {
+    const how = a.kind === 'value' ? (a.before !== undefined ? { kind: 'value' as const, id: a.id, before: a.before, after: a.after } : undefined) : a.menu ? { kind: 'menu' as const, menu: a.menu } : undefined;
+    this.lastAction = { seq: ++this.undoSeq, at: Date.now(), app, what: a.what, ...(how ? { how } : {}) };
+  }
+
+  /** What "Undo last action" would take back now: the last action in an app, if it can be (within WINDOW_SHOT_MS). */
+  undoable(now = Date.now()): { seq: number; kind: 'value' | 'menu'; app: string; words: string } | undefined {
+    const a = this.lastAction;
+    if (!a?.how || now - a.at > WINDOW_SHOT_MS) return undefined;
+    return { seq: a.seq, kind: a.how.kind, app: a.app.name, words: a.how.kind === 'value' ? `Put back what ${a.what} held before, in ${a.app.name}` : `Undo ${a.what} in ${a.app.name} (its Edit ▸ Undo)` };
+  }
+
+  /**
+   * Takes back the last action, as the person asked (their own click, after a confirmation): the field's old value
+   * through the same path it was filled by, once it is checked to still hold what the agent put there; or the app's
+   * own Undo menu item, once its title is checked to name the action. Once only.
+   */
+  async undo(signal: AbortSignal): Promise<string> {
+    const a = this.lastAction;
+    if (!a?.how || Date.now() - a.at > WINDOW_SHOT_MS) throw new Error('There is nothing FriedLiver can undo now.');
+    this.lastAction = undefined;
+    const pid = String(a.app.pid);
+    if (a.how.kind === 'value') {
+      const now = await this.ui<{ nodes?: UiNode[] }>(['read', pid, a.how.id, '0', '0', '1'], signal);
+      const node = now.nodes?.[0];
+      if (!node || (node.value ?? '') !== plain(a.how.after, 300)) throw new Error(`${a.what} in ${a.app.name} changed since the agent filled it, so FriedLiver left it alone.`);
+      await this.ui(this.uiExec(['act', pid, a.how.id, 'set'], a.how.before), signal);
+      return `Put back what ${a.what} held before, in ${a.app.name}.`;
+    }
+    if (this.platform !== 'mac') throw new Error("Windows' Undo items don't say what they undo, so FriedLiver doesn't press them.");
+    const top = await this.ui<{ nodes?: UiNode[] }>(['read', pid, '-', '1', '2', String(SYSTEM_LIMITS.uiNodes)], signal);
+    const edit = (top.nodes ?? []).find((n) => n.id.startsWith('1.') && /^edit$/i.test(String(n.name).trim()));
+    if (!edit) throw new Error(`${a.app.name} shows no Edit menu, so nothing was undone.`);
+    const menu = await this.ui<{ nodes?: UiNode[] }>(['read', pid, edit.id, '0', '3', '80'], signal);
+    const item = findUndoItem((menu.nodes ?? []).map((n) => ({ id: String(n.id), role: String(n.role ?? ''), name: String(n.name ?? ''), ...(n.disabled ? { disabled: true } : {}) })), a.how.menu);
+    if ('why' in item) throw new Error(item.why);
+    await this.ui(this.uiExec(['act', pid, item.id, 'press']), signal);
+    return `Pressed “${plain(item.name, 80)}” in ${a.app.name}.`;
   }
 
   /** Runs the helper for the pointer tools; its refusals become messages that say what to do next. */

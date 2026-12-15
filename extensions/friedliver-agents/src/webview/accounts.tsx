@@ -191,6 +191,12 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
         <p class="acct-note">
           <Button variant="link" onClick={() => send({ type: 'systemLog' })}>
             Show the action log
+          </Button>{' '}
+          <Button variant="link" onClick={() => send({ type: 'systemHistory' })}>
+            History
+          </Button>{' '}
+          <Button variant="link" onClick={() => send({ type: 'systemSetup' })}>
+            Check permissions
           </Button>
         </p>
       </div>

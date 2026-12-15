@@ -56,6 +56,7 @@ import { permissionsFixture } from './ui-fixture-permissions.mjs';
 import { IMAGE_ROOTS, exists, imagesFixture } from './ui-fixture-images.mjs';
 import { createRequire } from 'node:module';
 import { accountsFixture } from './ui-fixture-accounts.mjs';
+import { historyFixture, setupFixture } from './ui-fixture-app-control.mjs';
 import { inboxFixture } from './ui-fixture-inbox.mjs';
 import { approvalsFixture } from './ui-fixture-approvals.mjs';
 import { discussFixture } from './ui-fixture-discuss.mjs';
@@ -181,7 +182,7 @@ function withTabs(state, n) {
 }
 
 function page(params) {
-  const surface = ['tasks', 'chat', 'images', 'permissions', 'accounts', 'welcome'].includes(params.get('surface')) ? params.get('surface') : 'tasks';
+  const surface = ['tasks', 'chat', 'images', 'permissions', 'accounts', 'welcome', 'setup', 'history'].includes(params.get('surface')) ? params.get('surface') : 'tasks';
   const theme = readTheme(params.get('theme') ?? 'black-blue');
   const side = params.get('side') === '1';
   const background = side ? theme.colors['sideBar.background'] : theme.colors['editor.background'];
@@ -214,7 +215,11 @@ function page(params) {
   const openTabs = params.get('tabs') ? withTabs(data.state, Number(params.get('tabs'))) : null;
   // Agents & Accounts gets its page view instead of a snapshot.
   const snapshot =
-    surface === 'accounts'
+    surface === 'setup'
+      ? { type: 'setup', view: setupFixture(Date.now(), params.get('platform') ?? 'mac', params.get('granted') === '1') }
+      : surface === 'history'
+        ? { type: 'history', view: historyFixture(Date.now()) }
+        : surface === 'accounts'
       ? { type: 'accounts', view: { ...accountsFixture(Date.now()), ...(focus ? { focus: { agent: focus, n: 1 } } : {}), ...(params.get('form') ? { form: 1 } : {}) } }
       : { type: 'snapshot', state: data.state, selected: params.get('select') ?? undefined, now: Date.now(), defaults: data.defaults, ...(params.get('discussLayout') ? { discussLayout: params.get('discussLayout') } : {}) };
   // textSize: a tab's saved text size, as vscode.setState would have kept it.

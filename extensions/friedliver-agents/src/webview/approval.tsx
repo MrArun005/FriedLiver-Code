@@ -10,6 +10,7 @@
 //   only, and allows on a press-and-hold. On an Agent Manager card (compact) the head carries the actions.
 // Drawn with the design system's components (src/webview/ui, COMPONENTS.md): Button, SplitButton, the hold
 // Button, Segmented, Pill, Countdown, MenuItem and the Card classes.
+import { CANNOT_UNDO_WORDS } from '../shared/actionHistory';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { SCOPES, SCOPE_NAMES, allowMessage, approvalOf, commandLine, nextScope, primaryLabel, scopeRule, type Approvable, type Approval, type Scope } from '../shared/approval';
@@ -447,6 +448,7 @@ function Preview({ a, item, chat, state, diff }: { a: Approval; item: Approvable
   return (
     <div class="apv-bd">
       {guard && <div class="apv-warn">{guard}</div>}
+      {item.kind === 'bridge' && item.final && <div class="apv-warn" data-final="">{CANNOT_UNDO_WORDS}</div>}
       {why && (
         <div class="apv-why">
           <b>Why:</b> {why.length > 300 ? `${why.slice(0, 299)}…` : why}

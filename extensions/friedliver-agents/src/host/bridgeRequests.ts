@@ -12,6 +12,7 @@ import { asksEveryTime, asksPerApp, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, PAUSE_NO
 import { alwaysAllowable, describeTarget, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, type Prepared } from './system';
+import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
 import { agentList, chatList, renderChat } from './transcript';
 
 /** Whether agents may reach other agents and chats through the FriedLiver tools. */
@@ -90,6 +91,26 @@ export interface SystemHost {
   audit(line: string): void;
   /** An action ran: "Agent used: Open Spotify" in the status bar. */
   done(summary: string): void;
+  /** Every attempt, for the action history (actionHistory.ts): never the text it filled or typed. */
+  record?(e: SystemRecord): void;
+}
+
+/** One system_* attempt for the action history: who, where, what (the host's summary), how risky, who allowed it. */
+export interface SystemRecord {
+  at: number;
+  chatId: string;
+  chat: string;
+  agent: string;
+  call: SystemCall;
+  target: string;
+  summary: string;
+  risk: UiRisk;
+  by: ApprovedBy;
+  ok: boolean;
+  error?: string;
+  final?: boolean;
+  /** What the action answered the agent (for a screenshot's file); the host keeps none of it but that. */
+  result?: string;
 }
 
 type Always = { grant: Grant; agent: string };
@@ -356,12 +377,18 @@ export class BridgeRequests {
   private async system(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal): Promise<string> {
     const agent = caller ? agentFace(caller.agent).name : EXTERNAL_AGENT;
     const log = (result: string) => this.host.system?.audit(auditLine({ at: Date.now(), agent, chat: caller?.id ?? id, call, result }));
+    const info: Partial<Pick<SystemRecord, 'summary' | 'risk' | 'by' | 'final' | 'target'>> = {};
+    const record = (ok: boolean, more: { error?: string; result?: string }) =>
+      this.host.system?.record?.({ at: Date.now(), chatId: caller?.id ?? id, chat: caller?.title ?? agent, agent, call, target: info.target ?? '', summary: info.summary ?? call.tool, risk: info.risk ?? 'none', by: info.by ?? 'you', ok, ...(info.final ? { final: true } : {}), ...more });
     try {
-      const { text, summary } = await this.systemCall(id, caller, call, signal);
+      const { text, summary } = await this.systemCall(id, caller, call, signal, info);
       log(`ok: ${summary}`);
+      record(true, { result: text });
       return text;
     } catch (err) {
-      log(`not done: ${err instanceof Error ? err.message : String(err)}`);
+      const message = err instanceof Error ? err.message : String(err);
+      log(`not done: ${message}`);
+      record(false, { error: message });
       throw err;
     }
   }
@@ -372,7 +399,7 @@ export class BridgeRequests {
    * clipboard, screenshots and terminal-like apps are asked for every time, whatever the rest says.
    * Checks again just before acting.
    */
-  private async systemCall(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal): Promise<{ text: string; summary: string }> {
+  private async systemCall(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, info: Partial<Pick<SystemRecord, 'summary' | 'risk' | 'by' | 'final' | 'target'>> = {}): Promise<{ text: string; summary: string }> {
     const sys = this.host.system;
     if (!sys) throw new Error("FriedLiver's Mac & Windows control isn't available in this editor.");
     const on = () => {
@@ -407,6 +434,9 @@ export class BridgeRequests {
     // Do it's review pause: what sends goes after 3 seconds on its card, unless the person cancels it.
     const review = doit && prepared.risk === 'send' && !!caller;
     const auto = !once && !review && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit);
+    // For the history: what it was, and who let it go (the person on its card unless something standing covered it).
+    const final = cannotUndo(prepared.risk, prepared.text);
+    Object.assign(info, { summary: prepared.summary, risk: prepared.risk ?? 'none', target: prepared.target, final, by: (doit || review ? 'doit' : auto ? 'auto' : 'you') satisfies ApprovedBy });
     // Why it stops, in the owner's words, on the card.
     const riskWords = unasked ?? (once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined);
     const why = halted
@@ -431,6 +461,8 @@ export class BridgeRequests {
         ...(once ? { once: true as const } : {}),
         ...(why ? { guard: clean(why, 200) } : {}),
         ...(screen ? { screen: true as const } : {}),
+        // What can't be taken back says so on its card before it runs (and in the history).
+        ...(final ? { final: true as const } : {}),
         ...(review ? { autoAt: Date.now() + 3000 } : {}),
         ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit && !review ? { auto: 'Do it' } : {}),
       };

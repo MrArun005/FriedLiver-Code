@@ -284,6 +284,67 @@ asks first).
 - The status bar shows "Agent used: Open Spotify" for a few seconds after each
   action.
 
+## First-run setup (FriedLiver: Set Up App Control)
+
+A page that shows each permission app control and voice need, granted or missing, with **Open Settings** going to the
+exact pane (`src/shared/setup.ts`, `src/host/permissionCheck.ts`, `src/webview/setup.tsx`):
+
+| | macOS | Windows |
+|---|---|---|
+| Accessibility (`system_ui_*`) | `AXIsProcessTrusted` (never the prompting call) → `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility` | UI Automation: nothing to grant |
+| Screen Recording (titles, window screenshots) | `CGPreflightScreenCaptureAccess`, or whether another app's window title can be seen → `…?Privacy_ScreenCapture` | nothing to grant |
+| Microphone (dictation, the Companion's voice) | `AVCaptureDevice` status → `…?Privacy_Microphone` | the privacy switches Settings writes (`HKLM`/`HKCU …\ConsentStore\microphone`, and `\NonPackaged` for desktop apps): any `Deny` is missing → `ms-settings:privacy-microphone` |
+| Speech Recognition | `SFSpeechRecognizer` status → `…?Privacy_SpeechRecognition` | — |
+
+The Mac check is one fixed JXA script through osascript (macOS attributes it to the editor, as it does the
+`system_ui_*` helper); Windows reads the registry with a fixed PowerShell script. Neither asks the person or changes
+anything. The page asks again every two seconds while it is visible and when the editor gets the focus back, so a
+switch turned on in System Settings shows by itself. The page names a row; the URL comes from the fixed table.
+
+It opens by itself once, on the first `system_ui_*` call on this machine (`friedliver.system.setupShown` in global
+state), and any time from **FriedLiver: Set Up App Control**, Agents & Accounts → Mac & Windows control → *Check
+permissions*, and the Companion's menu (`friedliver://friedliver.friedliver-agents/setup`). On Linux it says app
+control is not supported there yet. CI: on the Mac runner `test/setup.test.ts` compares the check with the TCC
+databases' rows for the test's own process ancestors; on Windows with `reg.exe query` of the same switches.
+
+![Set up app control](screenshots/app-control/setup-mac-dark.png)
+
+## Action history (FriedLiver: Show App Control History)
+
+Every `system_*` attempt, newest first: what it did (the host's summary: "Fill text field “To” with 12 characters
+in Mail"), in which app or site, when, in which chat, its risk (Ordinary, Sends, Browser, Secrets, Caution, Money),
+who let it go ahead (**You allowed it** on its card, **Do it**, or **Allowed before**: this chat, Always, Full auto),
+whether it was done (and why not), and *Can't be undone*. Filter by chat and app. Kept in the editor's global state,
+the newest 300 (`src/host/actionHistory.ts`); **Clear** empties it (the action log is separate).
+
+- **Never typed or filled text**: summaries carry its length only, and any error that quotes what the call filled or
+  typed has it replaced by "(N characters)" before it is kept. Nothing from a password field (those are refused).
+- **Pictures**: a `system_screenshot_window` entry, and a pointer or typing step that used that app's screenshot, show
+  the window shot only from the temp store while it still exists (it goes once used, after 10 minutes at most, and
+  when FriedLiver closes); after that the entry says **picture deleted**. The file name is kept in memory only, never
+  saved, and the picture is never copied.
+
+![App control history](screenshots/app-control/history-dark.png)
+
+## Undo last action
+
+On the history page and as **FriedLiver: Undo Last App Action**: it says what it would do and asks, then:
+
+- **A field the agent filled** (`set_value`): its value is read just before the agent fills it; Undo puts it back
+  through the same path (Accessibility / UI Automation value, or a Windows text box's own messages), only for a
+  one-line field read whole (text field, search field, combo box, value under 300 characters), and only while the
+  field still holds exactly what the agent put there. A text area is not restored this way (its line breaks are not
+  read).
+- **Typing** (`system_ui_type`), and a **rename, move or duplicate the agent did from Finder's or Explorer's menus**:
+  the app's own Edit ▸ Undo menu item, pressed only when its title names that action ("Undo Typing", "Undo Rename",
+  "Undo Move of …"). macOS only: Windows' Undo items do not say what they undo, so FriedLiver does not press them.
+- **Window moves and resizes**: there is no window tool on this branch; nothing to undo.
+- Only the last action, once, within 10 minutes. The undo goes in the action log.
+
+**Can't be undone**: a payment, a send (message, post, submitted form) and a caution whose words say it is for good
+(Delete Permanently, Empty Trash, Erase, Submit) carry *Can't be undone.* on their approval card before they run
+(also when Do it lets them go) and in the history (`cannotUndo`, `src/shared/actionHistory.ts`).
+
 ## macOS permissions
 
 - Listing apps and windows and bringing apps forward use NSWorkspace,
