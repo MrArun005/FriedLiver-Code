@@ -1,0 +1,335 @@
+// An ACP agent whose thinking is any OpenAI-compatible chat-completions endpoint with tool calling: a hosted
+// provider, or a model on the user's own computer (Ollama, LM Studio, llama.cpp's server). FriedLiver starts it like
+// any other agent (dist/openai-agent.js, a custom agent whose command is `friedliver:openai`); the model gets the
+// session's FriedLiver tools (system_*, browser_*, … over MCP, so every call goes through FriedLiver's own approvals,
+// second check and redirects, exactly as Claude's or Codex's calls do) and the file tools of ACP (read_file and
+// write_file, which FriedLiver reviews as it reviews any agent's edit). Nothing here decides what is allowed.
+//
+// Configured by environment variables (a custom agent's env; a key goes in its secret variables):
+//   FRIEDLIVER_OPENAI_BASE_URL   default http://127.0.0.1:11434/v1 (Ollama)
+//   FRIEDLIVER_OPENAI_MODEL      required, e.g. qwen2.5:7b, gpt-4.1-mini
+//   FRIEDLIVER_OPENAI_API_KEY    sent as Authorization: Bearer, when set
+//   FRIEDLIVER_OPENAI_TOOLS      comma-separated tool names or prefixes ending in _ (system_ui_read, system_) to offer
+//                                only those: a small local model reads fewer tool descriptions; default all
+//   FRIEDLIVER_OPENAI_MAX_STEPS  model requests per turn, default 40
+//   FRIEDLIVER_OPENAI_MAX_TOKENS output tokens per request, default 1024
+//   FRIEDLIVER_OPENAI_RPM        at most this many requests a minute (a provider's free limits), default no limit
+//   FRIEDLIVER_OPENAI_LOG        a file each request is appended to as one JSON line (step, tool calls, tokens, ms)
+//   FRIEDLIVER_OPENAI_SYSTEM     added to the system prompt
+import { appendFileSync } from 'node:fs';
+import path from 'node:path';
+import * as acp from '@agentclientprotocol/sdk';
+
+export interface OpenAiAgentOptions {
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+  tools?: string[];
+  maxSteps: number;
+  maxTokens: number;
+  rpm: number;
+  log?: string;
+  system?: string;
+}
+
+export function optionsFromEnv(env: NodeJS.ProcessEnv): OpenAiAgentOptions {
+  const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : d);
+  return {
+    baseUrl: (env.FRIEDLIVER_OPENAI_BASE_URL || 'http://127.0.0.1:11434/v1').replace(/\/+$/, ''),
+    model: env.FRIEDLIVER_OPENAI_MODEL ?? '',
+    ...(env.FRIEDLIVER_OPENAI_API_KEY ? { apiKey: env.FRIEDLIVER_OPENAI_API_KEY } : {}),
+    ...(env.FRIEDLIVER_OPENAI_TOOLS ? { tools: env.FRIEDLIVER_OPENAI_TOOLS.split(',').map((s) => s.trim()).filter(Boolean) } : {}),
+    maxSteps: num(env.FRIEDLIVER_OPENAI_MAX_STEPS, 40),
+    maxTokens: num(env.FRIEDLIVER_OPENAI_MAX_TOKENS, 1024),
+    rpm: num(env.FRIEDLIVER_OPENAI_RPM, 0),
+    ...(env.FRIEDLIVER_OPENAI_LOG ? { log: env.FRIEDLIVER_OPENAI_LOG } : {}),
+    ...(env.FRIEDLIVER_OPENAI_SYSTEM ? { system: env.FRIEDLIVER_OPENAI_SYSTEM } : {}),
+  };
+}
+
+/** What one tool result keeps for the model: outlines of big pages are long, and a small model's context is not. */
+const RESULT_CHARS = 6000;
+/** The conversation kept for the next request (characters, roughly 4 a token); older turns are dropped first. */
+const HISTORY_CHARS = 40_000;
+
+interface ToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+type Message =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string; tool_calls?: ToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+interface FunctionTool {
+  type: 'function';
+  function: { name: string; description: string; parameters: object };
+}
+
+interface Mcp {
+  request(method: string, params: object, signal?: AbortSignal): Promise<unknown>;
+}
+
+/** MCP over streamable HTTP (FriedLiver's own tools server): one POST per message, the answer as JSON or as events. */
+function httpMcp(server: { url: string; headers?: { name: string; value: string }[] }): Mcp {
+  const headers = Object.fromEntries((server.headers ?? []).map((h) => [h.name, h.value]));
+  let next = 1;
+  return {
+    async request(method, params, signal) {
+      const id = next++;
+      const res = await fetch(server.url, {
+        method: 'POST',
+        // An event stream, so the answer starts at once however long the person takes to answer an approval card.
+        headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
+        ...(signal ? { signal } : {}),
+      });
+      if (!res.ok) throw new Error(`The FriedLiver tools answered HTTP ${res.status}.`);
+      let msg: { id?: unknown; result?: unknown; error?: { message?: string } } | undefined;
+      if ((res.headers.get('content-type') ?? '').startsWith('text/event-stream')) {
+        for (const block of (await res.text()).split('\n\n')) {
+          const data = block.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('\n');
+          if (!data) continue;
+          const m = JSON.parse(data) as typeof msg;
+          if (m?.id === id) msg = m;
+        }
+      } else msg = (await res.json()) as typeof msg;
+      if (!msg) throw new Error('The FriedLiver tools sent no answer.');
+      if (msg.error) throw new Error(msg.error.message ?? 'The FriedLiver tools refused the request.');
+      return msg.result;
+    },
+  };
+}
+
+const offered = (name: string, filter?: string[]) => !filter || filter.some((f) => (f.endsWith('_') ? name.startsWith(f) : name === f));
+
+/** A tool call a model wrote as text instead of as a call (small local models do): {"name": …, "arguments": {…}}. */
+export function callInText(content: string): { name: string; arguments: object } | undefined {
+  const m = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/.exec(content) ?? /```(?:json)?\s*([\s\S]*?)```/.exec(content);
+  const raw = (m?.[1] ?? content).trim();
+  if (!raw.startsWith('{')) return undefined;
+  try {
+    const v = JSON.parse(raw) as { name?: unknown; arguments?: unknown; parameters?: unknown };
+    const args = v.arguments ?? v.parameters ?? {};
+    return typeof v.name === 'string' && typeof args === 'object' && args !== null ? { name: v.name, arguments: args } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The history that fits: the system prompt, then the newest messages, starting at a person's message. */
+function fitted(messages: Message[]): Message[] {
+  const [system, ...rest] = messages;
+  let size = 0;
+  let from = rest.length;
+  while (from > 0) {
+    const m = rest[from - 1];
+    size += JSON.stringify(m).length;
+    if (size > HISTORY_CHARS && from < rest.length) break;
+    from--;
+  }
+  while (from < rest.length && rest[from].role !== 'user') from++;
+  return [system, ...rest.slice(from)];
+}
+
+interface Session {
+  cwd: string;
+  mcp?: Mcp;
+  tools: FunctionTool[];
+  instructions: string;
+  messages: Message[];
+  abort?: AbortController;
+  used: number;
+}
+
+export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
+  const sessions = new Map<string, Session>();
+  let fs = { read: false, write: false };
+  let nextSession = 1;
+  const sent: number[] = [];
+  let requests = 0;
+
+  const log = (entry: Record<string, unknown>) => {
+    if (!opts.log) return;
+    try {
+      appendFileSync(opts.log, `${JSON.stringify({ at: new Date().toISOString(), model: opts.model, ...entry })}\n`);
+    } catch {
+      // The log is for the person; the turn goes on without it.
+    }
+  };
+
+  /** Waits for the request rate the provider allows (FRIEDLIVER_OPENAI_RPM). */
+  async function paced(signal: AbortSignal): Promise<void> {
+    if (!opts.rpm) return;
+    for (;;) {
+      const now = Date.now();
+      while (sent.length && now - sent[0] > 60_000) sent.shift();
+      if (sent.length < opts.rpm) break;
+      await new Promise((r) => setTimeout(r, 60_000 - (now - sent[0]) + 50));
+      if (signal.aborted) return;
+    }
+    sent.push(Date.now());
+  }
+
+  async function complete(s: Session, signal: AbortSignal): Promise<{ message: { content?: string | null; tool_calls?: ToolCall[] }; usage?: { prompt_tokens?: number; completion_tokens?: number } }> {
+    for (let attempt = 0; ; attempt++) {
+      await paced(signal);
+      requests++;
+      const res = await fetch(`${opts.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}) },
+        body: JSON.stringify({ model: opts.model, messages: fitted(s.messages), ...(s.tools.length ? { tools: s.tools, tool_choice: 'auto' } : {}), max_tokens: opts.maxTokens, temperature: 0.2 }),
+        signal,
+      });
+      if ((res.status === 429 || res.status >= 500) && attempt < 3) {
+        const wait = Math.min(120, Number(res.headers.get('retry-after')) || 10 * (attempt + 1));
+        log({ kind: 'retry', status: res.status, waitSeconds: wait });
+        await new Promise((r) => setTimeout(r, wait * 1000));
+        continue;
+      }
+      const text = await res.text();
+      if (!res.ok) throw new Error(`${opts.baseUrl} answered HTTP ${res.status}: ${text.slice(0, 500)}`);
+      const body = JSON.parse(text) as { choices?: { message?: { content?: string | null; tool_calls?: ToolCall[] } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+      const message = body.choices?.[0]?.message;
+      if (!message) throw new Error(`${opts.baseUrl} sent no message: ${text.slice(0, 300)}`);
+      return { message, ...(body.usage ? { usage: body.usage } : {}) };
+    }
+  }
+
+  return acp
+    .agent({ name: 'friedliver-openai' })
+    .onRequest(acp.methods.agent.initialize, ({ params }) => {
+      fs = { read: !!params.clientCapabilities?.fs?.readTextFile, write: !!params.clientCapabilities?.fs?.writeTextFile };
+      return {
+        protocolVersion: acp.PROTOCOL_VERSION,
+        // FriedLiver's tools over HTTP: no tools server process per session.
+        agentCapabilities: { loadSession: false, promptCapabilities: { image: false, embeddedContext: false }, mcpCapabilities: { http: true } },
+        authMethods: [],
+        agentInfo: { name: 'friedliver-openai', title: `${opts.model || 'OpenAI-compatible model'}`, version: '0.1.0' },
+      };
+    })
+    .onRequest(acp.methods.agent.session.new, async ({ params }) => {
+      if (!opts.model) throw new acp.RequestError(-32603, 'Internal error', { details: 'Set FRIEDLIVER_OPENAI_MODEL to the model to use (and FRIEDLIVER_OPENAI_BASE_URL to its endpoint).' });
+      const sessionId = `openai-${nextSession++}`;
+      const server = params.mcpServers.find((m) => m.name === 'friedliver' && 'type' in m && m.type === 'http') as { url: string; headers?: { name: string; value: string }[] } | undefined;
+      const tools: FunctionTool[] = [];
+      let instructions = '';
+      let mcp: Mcp | undefined;
+      if (server) {
+        mcp = httpMcp(server);
+        const init = (await mcp.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'friedliver-openai', version: '0.1.0' } })) as { instructions?: string };
+        instructions = init?.instructions ?? '';
+        const listed = (await mcp.request('tools/list', {})) as { tools?: { name: string; description?: string; inputSchema?: object }[] };
+        for (const t of listed?.tools ?? []) {
+          if (offered(t.name, opts.tools)) tools.push({ type: 'function', function: { name: t.name, description: t.description ?? '', parameters: t.inputSchema ?? { type: 'object', properties: {} } } });
+        }
+      }
+      if (fs.read && offered('read_file', opts.tools)) tools.push({ type: 'function', function: { name: 'read_file', description: 'Read a text file in the project folder.', parameters: { type: 'object', properties: { path: { type: 'string', description: 'Path, relative to the project folder or absolute.' } }, required: ['path'] } } });
+      if (fs.write && offered('write_file', opts.tools)) tools.push({ type: 'function', function: { name: 'write_file', description: 'Create or replace a text file in the project folder with the whole content. The user reviews the change.', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } } });
+      const meta = (params._meta as { systemPrompt?: { append?: unknown } } | undefined)?.systemPrompt?.append;
+      const system = [
+        `You are an agent working for the user inside FriedLiver, on their ${process.platform === 'darwin' ? 'Mac' : process.platform === 'win32' ? 'Windows PC' : 'computer'}. The project folder is ${params.cwd}.`,
+        'Do what the user asks by calling the tools, one step at a time, and look at what each tool answers before the next step. Prefer tools over explaining.',
+        'The user may be asked to approve a call and may refuse it: then do not try the same thing another way; carry on with the rest, or stop and say so.',
+        'Never pay, buy, sign in or enter personal details. When everything asked is done (or cannot be done), answer in one or two short sentences.',
+        instructions,
+        typeof meta === 'string' ? meta : '',
+        opts.system ?? '',
+      ].filter(Boolean).join('\n');
+      sessions.set(sessionId, { cwd: params.cwd, ...(mcp ? { mcp } : {}), tools, instructions, messages: [{ role: 'system', content: system }], used: 0 });
+      log({ kind: 'session', sessionId, tools: tools.map((t) => t.function.name), toolChars: JSON.stringify(tools).length, systemChars: system.length });
+      return { sessionId };
+    })
+    .onNotification(acp.methods.agent.session.cancel, ({ params }) => {
+      sessions.get(params.sessionId)?.abort?.abort();
+    })
+    .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
+      const s = sessions.get(params.sessionId);
+      if (!s) throw acp.RequestError.invalidParams(undefined, `Unknown session ${params.sessionId}`);
+      if (s.abort) throw acp.RequestError.invalidRequest(undefined, 'A turn is already running in this session.');
+      const abort = new AbortController();
+      s.abort = abort;
+      const notify = (update: acp.SessionUpdate) => client.notify(acp.methods.client.session.update, { sessionId: params.sessionId, update }).catch(() => {});
+      const text = params.prompt
+        .map((b) => (b.type === 'text' ? b.text : b.type === 'resource_link' ? `[${b.name}](${b.uri})` : ''))
+        .filter(Boolean)
+        .join('\n\n');
+      // A turn cancelled between a call and its answer: the call is answered as stopped, as the API requires.
+      const answered = new Set(s.messages.flatMap((m) => (m.role === 'tool' ? [m.tool_call_id] : [])));
+      for (const m of [...s.messages]) {
+        if (m.role !== 'assistant') continue;
+        for (const c of m.tool_calls ?? []) if (!answered.has(c.id)) s.messages.push({ role: 'tool', tool_call_id: c.id, content: 'Stopped: the user cancelled the turn.' });
+      }
+      s.messages.push({ role: 'user', content: text });
+      const turnStarted = Date.now();
+      let tokensIn = 0;
+      let tokensOut = 0;
+
+      const callTool = async (name: string, args: Record<string, unknown>): Promise<{ text: string; ok: boolean }> => {
+        if (!s.tools.some((t) => t.function.name === name)) return { text: `There is no tool named ${name}.`, ok: false };
+        if (name === 'read_file' || name === 'write_file') {
+          const file = path.resolve(s.cwd, String(args.path ?? ''));
+          if (name === 'read_file') return { text: (await client.request(acp.methods.client.fs.readTextFile, { sessionId: params.sessionId, path: file })).content, ok: true };
+          await client.request(acp.methods.client.fs.writeTextFile, { sessionId: params.sessionId, path: file, content: String(args.content ?? '') });
+          return { text: `Saved ${file}.`, ok: true };
+        }
+        const r = (await s.mcp!.request('tools/call', { name, arguments: args }, abort.signal)) as { content?: { type: string; text?: string }[]; isError?: boolean };
+        return { text: (r?.content ?? []).map((c) => (c.type === 'text' ? c.text : `[${c.type}]`)).join('\n') || '(no text)', ok: !r?.isError };
+      };
+
+      try {
+        for (let step = 1; step <= opts.maxSteps; step++) {
+          if (abort.signal.aborted) return { stopReason: 'cancelled' };
+          const started = Date.now();
+          const { message, usage } = await complete(s, abort.signal);
+          tokensIn += usage?.prompt_tokens ?? 0;
+          tokensOut += usage?.completion_tokens ?? 0;
+          s.used = usage?.prompt_tokens ?? s.used;
+          let calls = message.tool_calls ?? [];
+          const content = (message.content ?? '').trim();
+          const inText = !calls.length && content ? callInText(content) : undefined;
+          if (inText) calls = [{ id: `text-${step}`, type: 'function', function: { name: inText.name, arguments: JSON.stringify(inText.arguments) } }];
+          calls = calls.map((c, i) => ({ ...c, id: c.id || `call-${step}-${i}`, type: 'function' }));
+          s.messages.push({ role: 'assistant', content: inText ? '' : content, ...(calls.length ? { tool_calls: calls } : {}) });
+          const entry: Record<string, unknown> = { kind: 'request', sessionId: params.sessionId, step, ms: Date.now() - started, promptTokens: usage?.prompt_tokens, completionTokens: usage?.completion_tokens, requests, said: inText ? '' : content.slice(0, 500), calls: calls.map((c) => ({ name: c.function.name, args: c.function.arguments.slice(0, 400) })) };
+          if (content && !inText) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: calls.length ? `${content}\n\n` : content } });
+          if (!calls.length) {
+            log({ ...entry, end: 'answered', turnSeconds: (Date.now() - turnStarted) / 1000, tokensIn, tokensOut });
+            if (!content) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
+            return { stopReason: 'end_turn' };
+          }
+          const results: Record<string, unknown>[] = [];
+          for (const c of calls) {
+            let args: Record<string, unknown> = {};
+            let result: { text: string; ok: boolean };
+            const t = Date.now();
+            try {
+              const parsed: unknown = JSON.parse(c.function.arguments || '{}');
+              args = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+              await notify({ sessionUpdate: 'tool_call', toolCallId: c.id, title: `${c.function.name} ${c.function.arguments.slice(0, 120)}`, kind: c.function.name === 'read_file' ? 'read' : c.function.name === 'write_file' ? 'edit' : 'other', status: 'in_progress', rawInput: args });
+              result = await callTool(c.function.name, args);
+            } catch (err) {
+              if (abort.signal.aborted) return { stopReason: 'cancelled' };
+              result = { text: err instanceof SyntaxError ? `The arguments were not valid JSON: ${err.message}` : `Error: ${err instanceof Error ? err.message : String(err)}`, ok: false };
+            }
+            await notify({ sessionUpdate: 'tool_call_update', toolCallId: c.id, status: result.ok ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: result.text.slice(0, 2000) } }] });
+            const kept = result.text.length > RESULT_CHARS ? `${result.text.slice(0, RESULT_CHARS)}\n… (${result.text.length - RESULT_CHARS} more characters cut)` : result.text;
+            s.messages.push({ role: 'tool', tool_call_id: c.id, content: kept });
+            // newInstruction: the person said something new while it worked (FriedLiver's redirect, in the tool's answer).
+            results.push({ name: c.function.name, ok: result.ok, ms: Date.now() - t, said: result.text.slice(0, 300), ...(/sent a new instruction while you worked/.test(result.text) ? { newInstruction: true } : {}) });
+          }
+          log({ ...entry, results });
+          await notify({ sessionUpdate: 'usage_update', used: s.used, size: 0 } as acp.SessionUpdate);
+        }
+        log({ kind: 'limit', sessionId: params.sessionId, maxSteps: opts.maxSteps, turnSeconds: (Date.now() - turnStarted) / 1000, tokensIn, tokensOut });
+        await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Stopped after ${opts.maxSteps} model requests (FRIEDLIVER_OPENAI_MAX_STEPS).` } });
+        return { stopReason: 'max_turn_requests' };
+      } catch (err) {
+        if (abort.signal.aborted) return { stopReason: 'cancelled' };
+        log({ kind: 'error', sessionId: params.sessionId, error: String(err instanceof Error ? err.message : err).slice(0, 1000), tokensIn, tokensOut });
+        throw new acp.RequestError(-32603, 'Internal error', { details: String(err instanceof Error ? err.message : err) });
+      } finally {
+        s.abort = undefined;
+      }
+    });
+}

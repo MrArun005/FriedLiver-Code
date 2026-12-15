@@ -1,0 +1,165 @@
+name: Live model
+
+# The owner's scenario (test/scenario.test.ts) with a real model planning every step instead of the scripted planner:
+# the same spoken sentences, wake word and all, heard by the Companion's recognizer; FriedLiver's own OpenAI-compatible
+# agent (dist/openai-agent.js) asks the model, which decides the tool calls; they go through FriedLiver's tools server,
+# approvals and second check like any agent's. The harness answers cards as the person would: ordinary steps allowed,
+# anything that spends money refused (the flight sentence asks to book, so the money stop must ask). Recorded with
+# the voice. No API key: GitHub Models, which Actions reached with GITHUB_TOKEN, was retired on 2026-07-30 (probed
+# below, for the record), so the model runs on the runner itself with Ollama, its download cached between runs.
+# Manual runs only: it is slow (a CPU model) and drives a real desktop.
+on:
+  workflow_dispatch:
+    inputs:
+      windows-model:
+        description: Ollama model on the Windows runner (16 GB, 4 CPUs)
+        default: qwen2.5:7b
+      mac-model:
+        description: Ollama model on the Mac runner (7 GB, 3 CPUs, no GPU in the VM)
+        default: qwen2.5:3b
+      minutes:
+        description: Minutes the model may work before it is stopped and reported as stuck
+        default: '45'
+
+permissions:
+  contents: read
+  models: read
+
+concurrency:
+  group: live-model-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scenario:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            model: ${{ inputs.windows-model }}
+          - os: macos-latest
+            model: ${{ inputs.mac-model }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      MODEL: ${{ matrix.model }}
+      # The system_* tools' descriptions and a page outline or two fit; Ollama's default context would cut them.
+      OLLAMA_CONTEXT_LENGTH: '16384'
+      OLLAMA_KEEP_ALIVE: '-1'
+    steps:
+      - name: Folders
+        shell: bash
+        run: |
+          echo "OLLAMA_MODELS=$RUNNER_TEMP/ollama-models" >> "$GITHUB_ENV"
+          echo "OUT=$RUNNER_TEMP/live-model" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/live-model" "$RUNNER_TEMP/ollama-models"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      # For the record: what GitHub Models' endpoint answers now (it was retired on 2026-07-30).
+      - name: GitHub Models probe
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          code=$(curl -sS -o "$OUT/github-models-probe.txt" -w '%{http_code}' -X POST https://models.github.ai/inference/chat/completions \
+            -H "Authorization: Bearer $GITHUB_TOKEN" -H 'Content-Type: application/json' \
+            -d '{"model":"openai/gpt-4.1-mini","messages":[{"role":"user","content":"Say ok."}],"max_tokens":5}' || echo failed)
+          echo "GitHub Models answered HTTP $code: $(head -c 300 "$OUT/github-models-probe.txt")"
+      - name: The model's download, cached
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ollama-models
+          key: ollama-${{ runner.os }}-${{ matrix.model }}
+      - name: Ollama (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ollama.tgz" https://ollama.com/download/ollama-darwin.tgz
+          mkdir -p "$RUNNER_TEMP/ollama" && tar -xzf "$RUNNER_TEMP/ollama.tgz" -C "$RUNNER_TEMP/ollama"
+          echo "$RUNNER_TEMP/ollama" >> "$GITHUB_PATH"
+          nohup "$RUNNER_TEMP/ollama/ollama" serve > "$OUT/ollama-serve.log" 2>&1 &
+      - name: Ollama (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://ollama.com/download/ollama-windows-amd64.zip -OutFile "$env:RUNNER_TEMP\ollama.zip"
+          Expand-Archive "$env:RUNNER_TEMP\ollama.zip" -DestinationPath "$env:RUNNER_TEMP\ollama"
+          "$env:RUNNER_TEMP\ollama" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          Start-Process -FilePath "$env:RUNNER_TEMP\ollama\ollama.exe" -ArgumentList serve -WindowStyle Hidden -RedirectStandardOutput "$env:OUT\ollama-serve.out.log" -RedirectStandardError "$env:OUT\ollama-serve.log"
+      # The model, and how fast it is here: one short answer, timed by Ollama itself.
+      - name: The model, pulled and timed
+        shell: bash
+        run: |
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done
+          ollama --version
+          ollama pull "$MODEL"
+          curl -sS http://127.0.0.1:11434/api/generate -d "{\"model\":\"$MODEL\",\"prompt\":\"Name three trees.\",\"stream\":false,\"options\":{\"num_predict\":64}}" > "$OUT/speed.json"
+          node -e "const r=require(process.argv[1]);const s=(n,d)=>d?(n/(d/1e9)).toFixed(1):'?';console.log('model', process.env.MODEL, 'load', (r.load_duration/1e9).toFixed(1)+'s', 'prompt', s(r.prompt_eval_count,r.prompt_eval_duration)+' tok/s', 'output', s(r.eval_count,r.eval_duration)+' tok/s')" "$OUT/speed.json" | tee "$OUT/speed.txt"
+      - name: Apps for the scenario (macOS)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          command -v ffmpeg || brew install ffmpeg
+          brew install --cask antigravity || echo "::warning title=Antigravity::Antigravity could not be installed on this runner; VS Code stands in"
+          [ -d "/Applications/Visual Studio Code.app" ] || brew install --cask visual-studio-code
+          [ -d "/Applications/Google Chrome.app" ] || brew install --cask google-chrome
+          for app in Antigravity "Visual Studio Code" "Google Chrome"; do
+            [ -d "/Applications/$app.app" ] || continue
+            xattr -dr com.apple.quarantine "/Applications/$app.app" 2>/dev/null || true
+            open -a "$app" && sleep 12
+            osascript -e "quit app \"$app\"" || true
+            sleep 3
+            pkill -x "$app" 2>/dev/null || true
+          done
+      - name: Apps for the scenario (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+          try { winget install --id Google.Antigravity -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity; $code = $LASTEXITCODE } catch { $code = $_ }
+          if ($code -ne 0) { Write-Output "::warning title=Antigravity::Antigravity could not be installed on this runner ($code); VS Code stands in" }
+          if (-not (Test-Path "C:\Program Files\Microsoft VS Code\Code.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) { choco install vscode -y --no-progress }
+          $exes = @("$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe", "C:\Program Files\Microsoft VS Code\Code.exe", "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe", "C:\Program Files\Google\Chrome\Application\chrome.exe")
+          foreach ($exe in $exes) {
+            if (-not (Test-Path $exe)) { continue }
+            Start-Process -FilePath $exe | Out-Null
+            Start-Sleep -Seconds 12
+            Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+      - name: The Companion, for the scenario's voice (macOS)
+        if: runner.os == 'macOS'
+        working-directory: companion-app
+        run: scripts/bundle.sh
+      - name: The scenario, planned by the live model
+        timeout-minutes: 75
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_SCENARIO: '1'
+          FRIEDLIVER_SCENARIO_MODEL: ${{ matrix.model }}
+          FRIEDLIVER_SCENARIO_MODEL_MINUTES: ${{ inputs.minutes }}
+          FRIEDLIVER_OPENAI_BASE_URL: http://127.0.0.1:11434/v1
+          # Only the tools the scenario's steps need: a small model reads every description in every request.
+          FRIEDLIVER_OPENAI_TOOLS: system_open,system_apps,system_focus,system_window,system_ui_read,system_ui_act,system_ui_keys,system_ui_type,system_ui_point,write_file
+          FRIEDLIVER_OPENAI_MAX_STEPS: '40'
+          FRIEDLIVER_OPENAI_MAX_TOKENS: '1024'
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
+          FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/live-model
+          FRIEDLIVER_SCENARIO_RECORD: '1'
+        run: |
+          npm ci
+          node esbuild.mjs
+          npx vitest run test/scenario.test.ts
+      - name: Recorded
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-model-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/live-model
+          if-no-files-found: warn
