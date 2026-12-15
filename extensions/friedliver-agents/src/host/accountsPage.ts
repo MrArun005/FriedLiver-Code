@@ -18,7 +18,8 @@ import {
 import { draftToEntry, entryToDraft, splitArgs, validateDraft, type AgentDraft, type AgentTestResult, type DraftErrors } from '../shared/agentForm';
 import { agentFace, customAgent, customAgents, type AgentKey } from '../shared/model';
 import { testAgentConnection, withEntry, withoutEntry, type CustomAgentConfig, type CustomSecrets } from './customAgents';
-import type { UiMode } from '../shared/appControlMode';
+import type { UiMode, WorkMode } from '../shared/appControlMode';
+import type { SecondCheck } from '../shared/secondCheck';
 import { SYSTEM_WORDS, unsupportedOn, type SystemSettingsView, type SystemTool } from '../shared/system';
 import type { Accounts } from './accounts';
 import { messageOf, type AgentCore } from './core';
@@ -157,7 +158,7 @@ export class AccountsPage implements vscode.Disposable {
     const settings = systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key));
     const off = new Set(unsupportedOn(platform));
     const tools = Object.fromEntries(Object.entries(settings.tools).map(([t, on]) => [t, on && !off.has(t as SystemTool)])) as Record<SystemTool, boolean>;
-    return { supported: platform !== 'other', platform, enabled: settings.enabled, fullAutoAllowed: settings.fullAutoAllowed, appControl: settings.appControl, whileIWork: settings.whileIWork, tools };
+    return { supported: platform !== 'other', platform, enabled: settings.enabled, fullAutoAllowed: settings.fullAutoAllowed, appControl: settings.appControl, whileIWork: settings.whileIWork, secondCheck: settings.secondCheck, tools };
   }
 
   /** Writes the user's own settings (never the workspace's); letting Full auto cover these asks first. */
@@ -202,6 +203,40 @@ export class AccountsPage implements vscode.Disposable {
     this.log(`Mac & Windows control: app control set to ${mode === 'doit' ? 'Do it' : 'Careful'}.`);
   }
 
+  /** friedliver.system.whileIWork in the user's own settings; going back to the background from "pause" asks first. */
+  private async setWhileIWork(mode: WorkMode): Promise<void> {
+    const config = vscode.workspace.getConfiguration('friedliver.system');
+    if (mode === 'background' && config.inspect<unknown>('whileIWork')?.globalValue === 'pause') {
+      const ok = await vscode.window.showWarningMessage(
+        'Let agents keep working in your apps while you use the computer?',
+        {
+          modal: true,
+          detail:
+            'In the background, your mouse and keys no longer pause agents, and Esc twice no longer stops them: use FriedLiver: Stop Controlling Apps instead. Agents act without taking the screen; a step that needs it still asks first.',
+        },
+        'Work in the background',
+      );
+      if (ok !== 'Work in the background') return this.refresh();
+    }
+    await config.update('whileIWork', mode, vscode.ConfigurationTarget.Global);
+    this.log(`Mac & Windows control: while you work, ${mode === 'pause' ? 'your mouse and keys pause agents' : 'agents work in the background'}.`);
+  }
+
+  /** friedliver.system.secondCheck in the user's own settings; dropping the model check asks first. */
+  private async setSecondCheck(mode: SecondCheck): Promise<void> {
+    const config = vscode.workspace.getConfiguration('friedliver.system');
+    if (mode === 'rules' && config.inspect<unknown>('secondCheck')?.globalValue === 'rules+model') {
+      const ok = await vscode.window.showWarningMessage(
+        'Check steps by the rules alone?',
+        { modal: true, detail: 'A small model will no longer look at sends, payments, deletes and permission changes after the rules. The rules still ask before anything you did not ask for.' },
+        'Rules only',
+      );
+      if (ok !== 'Rules only') return this.refresh();
+    }
+    await config.update('secondCheck', mode, vscode.ConfigurationTarget.Global);
+    this.log(`Mac & Windows control: second check set to ${mode === 'rules+model' ? 'rules, then a model' : 'rules'}.`);
+  }
+
   private keyViews(agent: VendorKey): KeyView[] {
     const saved = this.accounts.savedSetup(agent);
     return KEY_SETUPS[agent].map((setup) => {
@@ -235,8 +270,10 @@ export class AccountsPage implements vscode.Disposable {
         await this.setSystem(m.key, m.value);
         return;
       case 'setWhileIWork':
-        await vscode.workspace.getConfiguration('friedliver.system').update('whileIWork', m.mode, vscode.ConfigurationTarget.Global);
-        this.log(`Mac & Windows control: while you work, ${m.mode === 'pause' ? 'your mouse and keys pause agents' : 'agents work in the background'}.`);
+        await this.setWhileIWork(m.mode);
+        return;
+      case 'setSecondCheck':
+        await this.setSecondCheck(m.mode);
         return;
       case 'setAppControl':
         await this.setAppControl(m.mode);

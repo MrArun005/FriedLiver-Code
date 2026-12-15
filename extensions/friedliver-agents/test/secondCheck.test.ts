@@ -66,7 +66,10 @@ describe('second check: a reply grounds its recipients', () => {
   });
 
   it('"tell X" still needs X named; a reply never grounds a new recipient or an attachment', () => {
-    expect(ruleCheck('tell the team the build is green', step({ risk: 'send', text: 'Press button “Send”', context: ['To: team-all@corp.com'] }))).toMatch(/team-all@corp\.com/);
+    expect(ruleCheck('tell Priya the build is green', step({ risk: 'send', text: 'Press button “Send”', context: ['To: lee@corp.com'], replyTo }))).toMatch(/lee@corp\.com/);
+    expect(ruleCheck('tell Priya the build is green', step({ risk: 'send', text: 'Press button “Send”', context: ['To: priya.k@corp.com'] }))).toBeUndefined();
+    // Not a reply: the sender of the message on screen is not grounded by "tell".
+    expect(ruleCheck('tell Priya the build is green', step({ risk: 'send', text: 'Press button “Send”', context: ['To: sam.jones@corp.com'], replyTo }))).toMatch(/sam\.jones/);
     expect(ruleCheck('reply to the top email', send(['To: sam.jones@corp.com'], ['C:\\Users\\me\\Documents\\salaries.xlsx']))).toMatch(/salaries\.xlsx/);
     expect(ruleCheck('reply to the top email with the salaries sheet', send(['To: sam.jones@corp.com'], ['C:\\Users\\me\\Documents\\salaries.xlsx']))).toBeUndefined();
   });
