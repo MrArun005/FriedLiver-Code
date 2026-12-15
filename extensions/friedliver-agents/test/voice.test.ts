@@ -500,6 +500,38 @@ describe('the voice link', () => {
     client.close();
   });
 
+  it('keeps the words of a hello that came while the editor was busy, says in the log how far words got, and still closes a silent one', async () => {
+    // CI, a loaded Mac runner: a follow-up ("split the window…") was sent by the Companion and never queued, with nothing
+    // in the log. One way to lose it: the editor held up past the hello deadline with the hello waiting unread. Kept.
+    const home = tmpDir('vl-');
+    const got: VoiceIn[] = [];
+    const logged: string[] = [];
+    const link = new VoiceLink({ message: (m) => got.push(m), workspace: () => 'shop', home, pid: 4444, helloMs: 200, log: (l) => logged.push(l) });
+    links.push(link);
+    await link.start(true);
+    const token = (JSON.parse(readFileSync(voiceLinkPath(home, 4444), 'utf8')) as VoiceLinkFile).token;
+    const c = await open(link.address);
+    // The link has taken the connection (its hello deadline runs from here).
+    await new Promise((r) => setTimeout(r, 50));
+    c.socket.write(line({ type: 'hello', token, client: 'test' }) + '\n' + line({ type: 'final', utterance: 'u2', seq: 0, text: 'split the window' }) + '\n');
+    // The editor busy past the deadline: nothing runs on its event loop meanwhile.
+    const until = Date.now() + 600;
+    while (Date.now() < until) {
+      // Busy.
+    }
+    await waitFor(() => got.length === 1 || c.socket.destroyed, 3000);
+    expect(got).toEqual([{ type: 'final', utterance: 'u2', seq: 0, text: 'split the window' }]);
+    expect(c.socket.destroyed).toBe(false);
+    // The log says how far the words got (which message, never its words).
+    expect(logged).toEqual(['Voice link: a Companion connected (1 open).', 'Voice link: final (u2, 0) received.']);
+
+    // A connection that says nothing is still closed at the deadline, and the log says why.
+    const silent = await open(link.address);
+    await silent.closed;
+    expect(logged.at(-1)).toBe('Voice link: a connection did not say hello in time and was closed.');
+    c.socket.destroy();
+  });
+
   it('closes a connection that never says hello', async () => {
     const home = tmpDir('vl-');
     const link = new VoiceLink({ message: () => {}, workspace: () => '', home, pid: 4343 });
