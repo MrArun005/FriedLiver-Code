@@ -1481,6 +1481,7 @@ export class SystemControl {
   constructor(private readonly deps: SystemDeps) {
     this.platform = systemPlatform(deps.platform);
     this.env = deps.env ?? process.env;
+    this.screenHelper = deps.screenHelper ?? (deps.uiHelper ? `${deps.uiHelper.replace(/[^/]*$/, '')}friedliver-screen` : undefined);
     const run = deps.run ?? spawnRunner(this.platform ?? 'mac', this.env);
     // On Windows, app control's requests go to one PowerShell kept running (psHost.ts) rather than a new one each,
     // which compiled FlUi every time. Not when the caller runs programs itself (tests), nor with uiHost false.
@@ -1499,7 +1500,7 @@ export class SystemControl {
       ps: (script, data, timeoutMs) => ({ ...powershell(script, data, this.env), timeoutMs: timeoutMs ?? 30_000 }),
       jxa,
       // Beside friedliver-ui (a macOS path, whatever system the tests run on).
-      helper: deps.screenHelper ?? (deps.uiHelper ? `${deps.uiHelper.replace(/[^/]*$/, '')}friedliver-screen` : undefined),
+      helper: this.screenHelper,
       running: (signal) => this.running(signal),
       windowPicture: (app, file, signal) => this.windowPicture(app, file, signal),
       guarded: (signal, run) => this.guarded(signal, run),
@@ -1510,6 +1511,8 @@ export class SystemControl {
 
   /** The whole screen, the shell's processes and OCR. */
   readonly screen: ScreenControl;
+  /** friedliver-screen on the Mac: the whole screen, OCR, and the running apps. */
+  private readonly screenHelper?: string;
 
   /** A PNG of the app's front window, as system_screenshot_window takes it (the pixels the pointer tools count in). */
   private async windowPicture(app: RunningApp, file: string, signal: AbortSignal): Promise<void> {
@@ -2340,8 +2343,9 @@ export class SystemControl {
 
   async running(signal: AbortSignal): Promise<{ apps: RunningApp[]; windows: RunningWindow[] }> {
     if (this.platform === 'mac') {
-      const r = await this.checked(jxa(JXA.running), signal);
-      const v = JSON.parse(r.stdout) as { apps: RunningApp[]; windows: RunningWindow[] };
+      // Asked before every system_ui_* step (which app is meant): friedliver-screen answers what JXA.running does without
+      // starting osascript. Without it (or if it does not answer), osascript as before.
+      const v = (await this.helperRunning(signal)) ?? (JSON.parse((await this.checked(jxa(JXA.running), signal)).stdout) as { apps: RunningApp[]; windows: RunningWindow[] });
       return { apps: v.apps.slice(0, 500), windows: v.windows.slice(0, 500) };
     }
     // Through the long-lived host when there is one (each system_ui_* step asks this first), else a one-off script.
@@ -2350,6 +2354,19 @@ export class SystemControl {
     const r = await this.checked(e, signal);
     const list = (JSON.parse(r.stdout || '[]') as { id: number; name: string; title: string }[]).slice(0, 500);
     return { apps: list.map((x) => ({ name: x.name, pid: x.id })), windows: list.map((x) => ({ id: x.id, app: x.name, pid: x.id, title: x.title ?? '' })) };
+  }
+
+  /** The running apps and on-screen windows from friedliver-screen (`apps`), or undefined when it cannot say. */
+  private async helperRunning(signal: AbortSignal): Promise<{ apps: RunningApp[]; windows: RunningWindow[] } | undefined> {
+    if (!this.screenHelper) return undefined;
+    try {
+      const r = await this.run({ file: this.screenHelper, args: ['apps'], timeoutMs: 15_000 }, signal);
+      const v = JSON.parse(r.stdout.trim().split('\n').pop() || '{}') as { apps?: unknown; windows?: unknown };
+      return r.code === 0 && Array.isArray(v.apps) && Array.isArray(v.windows) ? { apps: v.apps as RunningApp[], windows: v.windows as RunningWindow[] } : undefined;
+    } catch (err) {
+      if (signal.aborted) throw err;
+      return undefined;
+    }
   }
 
   /** The real path of a document or folder an agent may open, or a message why not. */
