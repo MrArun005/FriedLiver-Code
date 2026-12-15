@@ -111,16 +111,15 @@ jobs:
         continue-on-error: true
         run: |
           command -v ffmpeg || brew install ffmpeg
-          brew install --cask antigravity || echo "::warning title=Antigravity::Antigravity could not be installed on this runner; VS Code stands in"
           [ -d "/Applications/Visual Studio Code.app" ] || brew install --cask visual-studio-code
           [ -d "/Applications/Google Chrome.app" ] || brew install --cask google-chrome
-          for app in Antigravity "Visual Studio Code" "Google Chrome"; do
+          for app in "Visual Studio Code" "Google Chrome"; do
             [ -d "/Applications/$app.app" ] || continue
             xattr -dr com.apple.quarantine "/Applications/$app.app" 2>/dev/null || true
             open -a "$app" && sleep 12
-            osascript -e "quit app \"$app\"" || true
-            sleep 3
-            pkill -x "$app" 2>/dev/null || true
+            pkill -TERM -f "$app.app/Contents/MacOS/" 2>/dev/null || true
+            sleep 5
+            pkill -9 -f "$app.app/Contents/MacOS/" 2>/dev/null || true
           done
       - name: Apps for the scenario (Windows)
         if: runner.os == 'Windows'
@@ -128,10 +127,8 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
-          try { winget install --id Google.Antigravity -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity; $code = $LASTEXITCODE } catch { $code = $_ }
-          if ($code -ne 0) { Write-Output "::warning title=Antigravity::Antigravity could not be installed on this runner ($code); VS Code stands in" }
           if (-not (Test-Path "C:\Program Files\Microsoft VS Code\Code.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) { choco install vscode -y --no-progress }
-          $exes = @("$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe", "C:\Program Files\Microsoft VS Code\Code.exe", "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe", "C:\Program Files\Google\Chrome\Application\chrome.exe")
+          $exes = @("C:\Program Files\Microsoft VS Code\Code.exe", "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe", "C:\Program Files\Google\Chrome\Application\chrome.exe")
           foreach ($exe in $exes) {
             if (-not (Test-Path $exe)) { continue }
             Start-Process -FilePath $exe | Out-Null

@@ -425,10 +425,11 @@ export class BridgeRequests {
     const screen = work === 'background' && (SCREEN_TOOLS.includes(call.tool) || !!prepared.screen);
     // The second check: a step that sends, spends, deletes, installs or grants, weighed against the person's own words
     // in this chat (never an app's): what they never asked for is asked, in every mode, saying so.
-    // Moving the person's windows while they work (system_window in the background) is theirs to ask for, in their words.
+    // Moving the person's windows is theirs to ask for, in their words, in every mode (the owner, 2026-12-15: the agent
+    // never rearranges windows unless asked; it was only while they work in the background before).
     const unasked = isUiTool(call.tool) && prepared.facts
       ? await secondCheck(settings.secondCheck ?? 'rules', this.personsWords(caller), { risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }, sys.secondCheckModel, signal)
-      : call.tool === 'system_window' && work === 'background'
+      : call.tool === 'system_window'
         ? windowCheck(this.personsWords(caller))
         : undefined;
     // Do it on a web page (option B) goes ahead for a vaguely named button; with "Only on sites I allow" only on those
