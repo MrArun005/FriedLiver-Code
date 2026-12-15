@@ -21,6 +21,10 @@ final class VoiceController {
     var onNotesCommand: (NotesCommand) -> Void = { _ in }
     /// Why the mic can't be used now (notes have it), or nil.
     var busy: () -> String? = { nil }
+    /// Listening ended (sent, dropped or failed): the wake word listens again, when it is on.
+    var onIdle: () -> Void = {}
+    /// Words heard with the wake word in the same breath ("Hey Thor, open…"), put before what is heard next.
+    private var prefix = ""
     private let panel = VoicePanelController()
     private var ids = UtteranceIDs()
     private var utterance: String?
@@ -75,8 +79,17 @@ final class VoiceController {
         finish()
     }
 
+    /// "Hey <name>" was heard (WakeListener): listen as a click on the mic does, the words after it first.
+    func startFromWake(_ heard: String) {
+        guard !isListening else { return }
+        start(.toggle)
+        prefix = isListening ? heard : ""
+        if !prefix.isEmpty { panel.setTranscript(prefix) }
+    }
+
     func start(_ mode: Mode) {
         hideLater?.cancel()
+        prefix = ""
         if let why = busy() { return say(why) }
         guard link.connect() else { return problem("Open FriedLiver first: I pass what you say to its agents.") }
         self.mode = mode
@@ -123,8 +136,9 @@ final class VoiceController {
 
     // MARK: - Words
 
-    private func heard(_ text: String, final: Bool) {
+    private func heard(_ heardText: String, final: Bool) {
         guard let id = utterance else { return }
+        let text = prefix.isEmpty ? heardText : heardText.isEmpty ? prefix : "\(prefix) \(heardText)"
         // The Companion's own commands are never sent as a request (the editor holds them back while they may be one).
         if final, let command = NotesCommand(text) {
             link.send(VoiceWire.cancel(utterance: id))
@@ -177,11 +191,14 @@ final class VoiceController {
     }
 
     private func stopListening() {
+        let was = utterance != nil
         watch?.invalidate()
         watch = nil
         utterance = nil
+        prefix = ""
         character?.setListening(false)
         panel.setListening(false)
+        if was { DispatchQueue.main.async { [weak self] in self?.onIdle() } }
     }
 
     private func showPanel() {

@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let voice = VoiceController()
     private var voiceKey: GlobalHotKey?
     private let notes = NotesController()
+    private let wake = WakeListener()
     private var notesKey: GlobalHotKey?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -88,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         statusItem = item
+        setUpWake()
     }
 
     // MARK: - The toolbar beside the character
@@ -184,6 +186,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return submenu("Voice Shortcut", symbol: "mic", help: "Hold to talk to FriedLiver", items: items)
     }
 
+    // MARK: - The wake word ("Hey <name>", off until turned on)
+
+    private var wakeOn: Bool { UserDefaults.standard.bool(forKey: "wakeWord") }
+    private var wakeName: String { Wake.cleanName(UserDefaults.standard.string(forKey: "wakeName")) }
+
+    private func setUpWake() {
+        wake.onWake = { [weak self] heard in self?.voice.startFromWake(heard) }
+        wake.onProblem = { [weak self] problem in
+            UserDefaults.standard.set(false, forKey: "wakeWord")
+            self?.character?.say(problem.line, sticky: true)
+            self?.wakeChanged()
+        }
+        // After each request it listens for the wake word again.
+        voice.onIdle = { [weak self] in self?.listenForWake() }
+        listenForWake()
+    }
+
+    /// On when the setting is, and the microphone is free (not hearing a request, not taking notes).
+    private func listenForWake() {
+        if !wakeOn || notes.isOn {
+            wake.stop()
+        } else if !voice.isListening {
+            wake.name = wakeName
+            wake.start()
+        }
+        wakeChanged()
+    }
+
+    private func setWake(on: Bool) {
+        UserDefaults.standard.set(on, forKey: "wakeWord")
+        wake.stop()
+        listenForWake()
+        character?.say(on ? "\(Wake.listeningLine(wakeName)). Say it, then what you want; heard on this Mac only." : "The wake word is off.", sticky: true)
+    }
+
+    private func askWakeName() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "What should I answer to?"
+        alert.informativeText = "Say “Hey” and this name to talk to FriedLiver, like “Hey Thor”. One to three words."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        field.stringValue = wakeName
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        UserDefaults.standard.set(Wake.cleanName(field.stringValue), forKey: "wakeName")
+        wake.stop()
+        listenForWake()
+        if wakeOn { character?.say(Wake.listeningLine(wakeName), sticky: true) }
+    }
+
+    private func wakeItem() -> NSMenuItem {
+        let phrase = Wake.phrase(wakeName)
+        let toggle = action(wakeOn ? "Listening for “\(phrase)”" : "Listen for “\(phrase)”", help: wakeOn ? "Click to stop listening" : "Off until you turn it on") { [weak self] in
+            guard let self else { return }
+            self.setWake(on: !self.wakeOn)
+        }
+        toggle.state = wakeOn ? .on : .off
+        return submenu("Wake Word", symbol: "waveform", help: wakeOn ? Wake.listeningLine(wakeName) : "Say “\(phrase)” to talk", items: [
+            toggle,
+            action("Name: \(wakeName)…", help: "Any name: Thor, IronMan…") { [weak self] in self?.askWakeName() },
+            .separator(),
+            note("Heard on this Mac only; the audio is never kept"),
+            note("Listens while on, so it uses some battery"),
+        ])
+    }
+
+    /// The menu-bar icon: a red dot while notes are taken, a mic wave while the wake word listens.
+    private func wakeChanged() {
+        guard !notes.isOn else { return }
+        let button = statusItem?.button
+        if wakeOn {
+            button?.image = NSImage(systemSymbolName: "waveform.circle.fill", accessibilityDescription: Wake.listeningLine(wakeName))
+        } else {
+            button?.image = NSImage(systemSymbolName: "figure.wave", accessibilityDescription: "Companion")
+        }
+    }
+
     // MARK: - Meeting notes
 
     private func notesItems() -> [NSMenuItem] {
@@ -236,6 +317,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             button?.image = NSImage(systemSymbolName: "figure.wave", accessibilityDescription: "Companion")
         }
+        // Notes have the microphone; the wake word waits for them.
+        listenForWake()
     }
 
     // MARK: - The menu bar
@@ -286,7 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             items.append(action("Bring Out", symbol: "arrow.up.to.line", help: "Bring it out") { [weak self] in self?.character?.bringOut() })
         }
-        return items + [.separator()] + behaviourItems() + [voiceShortcutItem(), .separator()]
+        return items + [.separator()] + behaviourItems() + [voiceShortcutItem(), wakeItem(), .separator()]
     }
 
     /// How it behaves, as two ticks.

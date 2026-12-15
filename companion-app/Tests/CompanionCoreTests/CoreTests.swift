@@ -639,3 +639,30 @@ final class NotesTests: XCTestCase {
         XCTAssertEqual(VoiceWire.say(.notes(id: "m1", partial: false, markdown: "")), "Notes ready")
     }
 }
+
+final class WakeTests: XCTestCase {
+    func testTheNameIsAnyShortNameElseFriedLiver() {
+        XCTAssertEqual(Wake.cleanName(nil), "FriedLiver")
+        XCTAssertEqual(Wake.cleanName("  Thor "), "Thor")
+        XCTAssertEqual(Wake.cleanName("Iron\u{7}Man!"), "Iron Man")
+        XCTAssertEqual(Wake.cleanName("one two three four"), "FriedLiver")
+        XCTAssertEqual(Wake.cleanName(String(repeating: "x", count: 31)), "FriedLiver")
+        XCTAssertEqual(Wake.cleanName("42"), "FriedLiver")
+        XCTAssertEqual(Wake.nameForms("FriedLiver"), ["FriedLiver", "Fried Liver"])
+        XCTAssertEqual(Wake.nameForms("Iron Man"), ["Iron Man", "IronMan"])
+        XCTAssertEqual(Wake.phrase("thor"), "Hey thor")
+        XCTAssertEqual(Wake.listeningLine("Thor"), "Listening for “Hey Thor”")
+    }
+
+    func testTheRequestAfterTheWakeWord() {
+        XCTAssertEqual(Wake.match("Hey Thor, can you please open Antigravity and create a tic-tac-toe game.", name: "Thor"), "can you please open Antigravity and create a tic-tac-toe game.")
+        XCTAssertEqual(Wake.match("hey fried liver open notes", name: "FriedLiver"), "open notes")
+        XCTAssertEqual(Wake.match("OK IronMan. Split the window", name: "Iron Man"), "Split the window")
+        XCTAssertEqual(Wake.match("Hey Thor", name: "Thor"), "")
+        XCTAssertEqual(Wake.match("hey Thor stop hey thor open mail", name: "Thor"), "open mail")
+        XCTAssertEqual(Wake.match("Hey Thór, open mail", name: "Thor"), "open mail")
+        for miss in ["they thought about it", "Thor open mail", "hey there Thor", "hey thorough job", ""] {
+            XCTAssertNil(Wake.match(miss, name: "Thor"), miss)
+        }
+    }
+}

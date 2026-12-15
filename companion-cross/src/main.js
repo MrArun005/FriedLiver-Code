@@ -12,6 +12,7 @@ const claudeHooks = require('./claude-hooks');
 const menuModel = require('./menu-model');
 const voice = require('./voice');
 const voiceWin = require('./voice-win');
+const wake = require('./wake');
 const { VoiceLink } = require('./voice-link');
 const notes = require('./notes');
 const notesWin = require('./notes-win');
@@ -240,7 +241,11 @@ function menuTemplate() {
       ...(VOICE.ok ? [{ type: 'separator' }, { label: 'Hold to Talk', enabled: false },
         ...voice.SHORTCUTS.map((accel) => ({ label: prettyAccel(accel), type: 'radio', checked: voice.voiceShortcut(settings.voiceShortcut) === accel, click: () => setVoiceShortcut(accel) })),
         { label: 'Off', type: 'radio', checked: voice.voiceShortcut(settings.voiceShortcut) === '', click: () => setVoiceShortcut('off') },
-        { label: 'Heard on this PC only; the audio is never kept', enabled: false }] : []),
+        { label: 'Heard on this PC only; the audio is never kept', enabled: false },
+        { type: 'separator' }, { label: 'Wake Word', enabled: false },
+        { label: settings.wakeWord ? wake.listeningLine(settings.wakeName) : `Listen for “${wake.wakePhrase(settings.wakeName)}”`, type: 'checkbox', checked: !!settings.wakeWord, click: (item) => setWake(item.checked) },
+        { label: `Name: ${wake.cleanName(settings.wakeName)}…`, click: openWakeName },
+        { label: 'Its own small recognizer listens while on', enabled: false }] : []),
       ...notesSettingsItems(),
     ] },
     { type: 'separator' },
@@ -855,6 +860,56 @@ async function voiceStart(mode) {
   }, 250);
 }
 function voiceToggle() { if (voiceNow.utterance) voiceFinish(); else voiceStart('toggle'); }
+
+// The wake word: "Hey <name>" (Settings › Wake Word, off until turned on; any name, FriedLiver by default). Its own
+// small recognizer (voice-win.js) listens while it is on and the microphone is free; once it hears the phrase, the
+// request is heard as for hold-to-talk, and afterwards it listens again. The tray says it listens; Windows shows its
+// microphone-in-use icon too.
+function wakeListen() {
+  if (!VOICE.ok || !settings.wakeWord || voiceNow.utterance || notesNow.id) { listener?.wakeOff(); wakeShown(); return; }
+  voiceWin.setWakeName(settings.wakeName);
+  listener = listener || new voiceWin.WinListener(voiceEvent);
+  listener.wakeOn();
+  wakeShown();
+}
+function wakeShown() { tray?.setToolTip(settings.wakeWord && VOICE.ok ? `Companion · ${wake.listeningLine(settings.wakeName)}` : 'Companion'); }
+function setWake(on) {
+  settings.wakeWord = !!on;
+  saveSettings();
+  listener?.wakeOff();
+  wakeListen();
+  refreshTray();
+  say(on ? `${wake.listeningLine(settings.wakeName)}. Say it, then what you want; heard on this PC only.` : 'The wake word is off.', { sticky: true });
+}
+let wakeWin = null;
+function openWakeName() {
+  if (wakeWin) { wakeWin.show(); wakeWin.focus(); return; }
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  wakeWin = new BrowserWindow({
+    width: 420, height: 200, x: Math.round(area.x + area.width / 2 - 210), y: Math.round(area.y + area.height * 0.28),
+    frame: false, transparent: true, hasShadow: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, show: false,
+    title: 'Wake Word',
+    webPreferences: { preload: path.join(__dirname, 'preload-wake.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  wakeWin.setMenuBarVisibility(false);
+  harden(wakeWin);
+  wakeWin.loadFile(path.join(__dirname, 'wake.html'));
+  wakeWin.once('ready-to-show', () => { wakeWin.show(); wakeWin.focus(); });
+  wakeWin.on('closed', () => { wakeWin = null; });
+}
+const fromWake = (e) => wakeWin && e.sender === wakeWin.webContents;
+ipcMain.handle('wake:name', (e) => (fromWake(e) ? wake.cleanName(settings.wakeName) : ''));
+ipcMain.on('wake:save', (e, name) => {
+  if (!fromWake(e)) return;
+  settings.wakeName = wake.cleanName(typeof name === 'string' ? name : '');
+  saveSettings();
+  wakeWin.close();
+  listener?.wakeOff();
+  wakeListen();
+  refreshTray();
+  if (settings.wakeWord) say(wake.listeningLine(settings.wakeName), { sticky: true });
+});
+ipcMain.on('wake:close', (e) => { if (fromWake(e)) wakeWin.close(); });
 /** That's all: the helper sends what it heard as the end of this utterance. */
 function voiceFinish() {
   if (!voiceNow.utterance || voiceFinishing) return;
@@ -875,6 +930,8 @@ function voiceStopped() {
   voiceNow.level = 0;
   characterWin?.webContents.send('listening', false);
   voiceUpdate();
+  // The microphone is free again: the wake word listens again, when it is on.
+  setTimeout(wakeListen, 400);
 }
 let lastVoiceLevel = 0;
 function voiceEvent(e) {
@@ -911,6 +968,10 @@ function voiceEvent(e) {
       voiceNow.level = e.level;
       characterWin?.webContents.send('voice-level', e.level);
       voiceUpdate();
+      return;
+    case 'wake':
+      // "Hey <name>": the request is heard as when the mic is clicked (the helper turned the wake word off).
+      if (!id) voiceStart('toggle');
       return;
     case 'released':
       if (!id || voiceNow.mode !== 'hold') return;
@@ -1055,6 +1116,7 @@ async function notesStart() {
   if (!(await notes.consentGate(settings, askNotesConsent, (v) => { settings.notesConsent = v; saveSettings(); }))) { say('Not taking notes'); return; }
   if (notesNow.id) return;
   if (voiceNow.utterance) voiceClose(); // the mic is the notes' now
+  listener?.wakeOff();
   const started = Date.now();
   Object.assign(notesNow, { id: notes.callId(started), started, transcript: new notes.Transcript(started), file: '', you: false, others: false, demo: false });
   notesNow.helper = new notesWin.NotesListener(notesEvent);
@@ -1116,6 +1178,7 @@ function notesStop() {
   notesNow.helper?.stop();
   notesNow.stopping = setTimeout(notesFinish, 12000); // the helper says `stopped`; if it does not, this
   notesBadgeUpdate();
+  setTimeout(wakeListen, 13000); // the wake word, once the notes have let the microphone go
 }
 
 function notesFinish() {
@@ -1408,6 +1471,7 @@ if (!single) {
     reachOS.prepare(path.join(USER_DATA, 'reach'));
     if (VOICE.ok) voiceWin.prepare(path.join(USER_DATA, 'voice'));
     registerVoiceShortcut();
+    if (VOICE.ok) setTimeout(wakeListen, 1500);
     if (NOTES.ok) { notesWin.prepare(path.join(USER_DATA, 'notes')); registerNotesShortcut(); setInterval(() => { retryPendingNotes().catch(() => {}); }, 30_000); setTimeout(() => { retryPendingNotes().catch(() => {}); }, 5000); }
     if (process.env.COMPANION_NOTES_DEMO) setTimeout(() => notesDemo(process.env.COMPANION_NOTES_DEMO), 2500);
     if (process.env.COMPANION_VOICE_DEMO) setTimeout(() => voiceDemo(process.env.COMPANION_VOICE_DEMO), 2500);

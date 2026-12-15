@@ -67,6 +67,36 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
     assert.ok(heard.text.split(/\s+/).some((w) => w.replace(/[^\p{L}\p{N}]/gu, '') === app), `the app's name came back as ${app} (got "${heard.text}")`);
   }
 
+  // ---- 1b. the wake word with a name of the person's choosing: "Hey Thor", then the request ----
+  {
+    const said = 'Hey Thor, open Notepad and type hello';
+    const wave = path.join(work, 'wake.wav');
+    ps(String.raw`Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$s.Rate = -1
+$s.SetOutputToWaveFile($env:VOICE_WAV)
+$s.Speak($env:VOICE_SAID)
+$s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
+    const woke = await voiceWin.wakeFile(wave, 'Thor');
+    if (woke.code === 'unavailable') {
+      console.log(`::warning title=Wake word check skipped::no speech recognizer on this runner: ${woke.error}`);
+    } else {
+      console.log(`voice-win: wake word: ${JSON.stringify(woke)}`);
+      assert.ok(woke.wake, `the wake grammar heard "Hey Thor" (${woke.error || 'not heard'})`);
+      assert.ok(woke.endMs > 0, 'it says where the wake word ends');
+      const rest = voiceWin.trimWave(wave, path.join(work, 'wake-rest.wav'), woke.endMs);
+      assert.ok(rest, 'the audio after the wake word');
+      const heard = await voiceWin.transcribeFile(rest);
+      console.log(`voice-win: after the wake word the recognizer heard "${heard.text}"`);
+      assert.ok(!heard.error, heard.error);
+      assert.ok(voice.heard(heard.text, 'open Notepad and type hello'), `the request after the wake word (got "${heard.text}")`);
+      // A sentence without the wake word does not wake it.
+      const quiet = await voiceWin.wakeFile(path.join(work, 'said-1.wav'), 'Thor');
+      console.log(`voice-win: without the wake word: ${JSON.stringify(quiet)}`);
+      assert.ok(!quiet.wake, 'no wake word, no wake');
+    }
+  }
+
   // ---- 2. the helper the app keeps running ----
   const events = [];
   const listener = new voiceWin.WinListener((e) => events.push(e));

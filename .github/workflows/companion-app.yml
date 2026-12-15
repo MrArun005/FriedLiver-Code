@@ -68,6 +68,9 @@ jobs:
       # (on-device only). Skipped, with the reason as a warning, where the runner has no on-device model.
       - name: Voice is recognized on the Mac itself
         run: scripts/voice-check.sh
+      # The wake word with a name chosen here ("Hey Thor"): heard on the Mac itself, and the request after it.
+      - name: The wake word is heard on the Mac itself
+        run: scripts/wake-check.sh dist/Companion.app Thor
       # The listening state (the ring on the character, the words arriving over its head), shown without a
       # microphone or an editor, and a picture of it kept.
       - name: The listening state shows
