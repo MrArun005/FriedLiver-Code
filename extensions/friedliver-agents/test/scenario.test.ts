@@ -349,6 +349,17 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
           await sleep(5000);
           continue;
         }
+        // The answers FriedLiver gives that say what to do next, done as an agent would: ask again; bring it forward.
+        if (/changed after the user approved it/.test(msg) && attempt < 3) {
+          await sleep(1000);
+          continue;
+        }
+        const app = typeof args.app === 'string' ? args.app : '';
+        if (/did not come to the front/.test(msg) && app && attempt < 3) {
+          await tool('system_focus', { app }).catch(() => undefined);
+          await sleep(1500);
+          continue;
+        }
         throw err;
       }
       const red = REDIRECT.exec(text);
@@ -586,7 +597,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const repo = (n: OutlineNode) => n.role === 'link' && /github/i.test(n.name) && /interview/i.test(n.name);
     let via = 'Google';
     await go('github repositories with the best interview questions', true);
-    let hit = await find(chrome, repo, { reads: 16, what: 'a GitHub result about interview questions' });
+    let hit = await find(chrome, repo, { reads: 30, what: 'a GitHub result about interview questions' });
     if (!hit) {
       const page = await read(chrome);
       mark('search-page', { title: page.title, outline: page.text.slice(0, 2000) });
@@ -601,7 +612,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       // Google gave this runner a robot check, or nothing: GitHub's own search instead.
       via = 'GitHub search';
       await go('https://github.com/search?q=interview+questions&type=repositories&s=stars');
-      hit = await find(chrome, (n) => n.role === 'link' && /\/.*interview|interview.*/i.test(n.name) && !/^(sign|search)/i.test(n.name), { reads: 16, what: 'a repository about interview questions' });
+      hit = await find(chrome, (n) => n.role === 'link' && /\/.*interview|interview.*/i.test(n.name) && !/^(sign|search)/i.test(n.name), { reads: 30, what: 'a repository about interview questions' });
     }
     if (!hit) {
       const t = await title(chrome);
@@ -724,9 +735,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     // The pen: Excalidraw's "Draw" tool button (its key is P); the local page draws with any drag.
     let pen: OutlineNode | undefined;
     if (board === 'excalidraw.com') {
-      pen = await find(chrome, (n) => /button|radio button|checkbox/.test(n.role) && /^draw\b/i.test(n.name), { reads: 12, tries: 2, what: 'Excalidraw\'s Draw tool' });
+      pen = await find(chrome, (n) => /button|radio button|checkbox/.test(n.role) && /^draw\b/i.test(n.name), { reads: 20, tries: 2, what: 'Excalidraw\'s Draw tool' });
       if (pen) await act(chrome, pen.id);
-      else await keys(chrome, 'p');
+      else await type(chrome, 'p');
     }
     const win = (await appsNow()).windows.find((w) => w.app === chrome);
     if (!win) throw new Error('Chrome has no window');
@@ -743,8 +754,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       if (points.length < 2) continue;
       // Excalidraw goes back to its selection tool after some strokes: the pen again first.
       if (board === 'excalidraw.com') {
-        if (pen) await act(chrome, pen.id).catch(() => keys(chrome, 'p'));
-        else await keys(chrome, 'p');
+        if (pen) await act(chrome, pen.id).catch(() => type(chrome, 'p'));
+        else await type(chrome, 'p');
       }
       await tool('system_ui_point', { app: chrome, action: 'path', x: points[0][0], y: points[0][1], points: points.slice(0, 200) });
     }

@@ -490,7 +490,18 @@ export function muxVoice(rec: Recorder, clips: VoiceClip[]): string {
     video = `[v${i}]`;
   });
   parts.push(`${labels.join('')}amix=inputs=${clips.length}:normalize=0[aout]`);
-  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', parts.join(';'), '-map', video, '-map', '[aout]', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', out], { timeout: 900_000, stdio: 'inherit' });
+  try {
+    execFileSync(ffmpeg, ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', parts.join(';'), '-map', video, '-map', '[aout]', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', out], { timeout: 900_000, stdio: ['ignore', 'inherit', 'pipe'] });
+    if (existsSync(out)) return out;
+  } catch (err) {
+    console.log(`::warning::burnt-in subtitles failed (${String((err as { stderr?: Buffer }).stderr ?? err).slice(-400)}); the words go in a subtitle track instead`);
+  }
+  // Without drawtext: the same sound, and the words as the video's own subtitle track (shown by any player).
+  const srt = path.join(rec.dir, 'desktop-with-voice.srt');
+  const stamp = (s: number) => `${new Date(Math.max(0, s) * 1000).toISOString().slice(11, 23).replace('.', ',')}`;
+  writeFileSync(srt, clips.map((c, i) => { const from = Math.max(0, c.at - rec.startedAt) / 1000; return `${i + 1}\n${stamp(from)} --> ${stamp(from + 9)}\nYou: ${c.said}\nHeard: ${c.heard || '…'}\n`; }).join('\n'));
+  const audio = parts.filter((p) => p.includes('adelay') || p.includes('amix')).join(';');
+  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', ...inputs, '-i', srt, '-filter_complex', audio, '-map', '0:v', '-map', '[aout]', '-map', `${clips.length + 1}:s`, '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-c:s', 'mov_text', out], { timeout: 900_000, stdio: 'inherit' });
   return existsSync(out) ? out : '';
 }
 

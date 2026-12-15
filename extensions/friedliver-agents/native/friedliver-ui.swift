@@ -548,6 +548,11 @@ if ProcessInfo.processInfo.environment["FL_UI_RESTORE"] == "1" && ["act", "keys"
 }
 // Electron and Chromium apps build their tree only when an assistive tool asks.
 AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+// Chrome, Edge and Brave answer only the older ask (as VoiceOver makes it) with their web pages' tree.
+if let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+   ["com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "org.chromium.Chromium"].contains(bundle) {
+    AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+}
 
 switch command {
 case "read":
