@@ -85,7 +85,11 @@ async function realUpdate() {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'companion-e2e-')));
   const oldSetup = path.join(root, old.asset.name);
   await u.downloadVerified(fetch, old.asset.url, oldSetup, old.asset);
-  execFileSync(oldSetup, ['/S'], { timeout: 600_000 });
+  // Run as the update script runs a setup (Start-Process from PowerShell, its exit code read back).
+  const runSetup = (file, args) => Number(ps('$p = Start-Process -FilePath $env:FL_SETUP -ArgumentList $env:FL_ARGS -PassThru; $null = $p.Handle; $p.WaitForExit(); [string]$p.ExitCode', { FL_SETUP: file, FL_ARGS: args }));
+  const code = runSetup(oldSetup, '/S');
+  console.log(`companion-v${from} setup /S exited ${code}`);
+  assert.strictEqual(code, 0, `companion-v${from}'s setup installs silently`);
   const location = ps("$k = Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'FriedLiver Companion*' } | Select-Object -First 1; [string]$k.InstallLocation")
     || path.join(process.env.LOCALAPPDATA, 'Programs', 'friedliver-companion');
   const exe = path.join(location, 'FriedLiver Companion.exe');
