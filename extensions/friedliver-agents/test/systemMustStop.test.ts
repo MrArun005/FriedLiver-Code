@@ -53,6 +53,12 @@ function control(answers: Record<string, (e: Exec) => object>, mode: 'careful' |
   return { sys, acts: () => runs.filter((r) => r.file === HELPER && r.args[0] === 'act') };
 }
 
+/** The helper's read as it is: the window, or only what is inside `from`. */
+const readFrom = (title: string, nodes: typeof CHECKOUT) => (e: Exec) => {
+  const from = e.args[2];
+  return { title, nodes: from === '-' ? nodes : nodes.filter((n) => n.id === from || n.id.startsWith(`${from}.`)) };
+};
+
 const describeFrom = (nodes: typeof CHECKOUT) => (e: Exec) => {
   const n = nodes.find((x) => x.id === e.args[2]);
   return n ? { role: n.role, name: n.name, secure: false, disabled: false, window: '0123456789abcdef', dialog: '' } : { error: 'gone' };
@@ -60,7 +66,7 @@ const describeFrom = (nodes: typeof CHECKOUT) => (e: Exec) => {
 
 describe('a web page\'s words around a vaguely named button', () => {
   it('"Continue" under "Place order £49" spends money: asked in every mode, the page\'s words on the card', async () => {
-    const { sys } = control({ read: () => ({ title: 'Checkout', nodes: CHECKOUT }), describe: describeFrom(CHECKOUT), act: () => ({ ok: true }) });
+    const { sys } = control({ read: readFrom('Checkout', CHECKOUT), describe: describeFrom(CHECKOUT), act: () => ({ ok: true }) });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
     const p = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.0.1.1.0', action: 'press' });
     expect(p.risk).toBe('money');
@@ -69,20 +75,20 @@ describe('a web page\'s words around a vaguely named button', () => {
   });
 
   it('"OK" beside "Delete … permanently?" cannot be taken back', async () => {
-    const { sys } = control({ read: () => ({ title: 'Checkout', nodes: CHECKOUT }), describe: describeFrom(CHECKOUT) });
+    const { sys } = control({ read: readFrom('Checkout', CHECKOUT), describe: describeFrom(CHECKOUT) });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.1.1', action: 'press' })).risk).toBe('caution');
   });
 
   it('a button among harmless words keeps the browser\'s own risk; the card is unchanged', async () => {
-    const { sys } = control({ read: () => ({ title: 'Checkout', nodes: CHECKOUT }), describe: describeFrom(CHECKOUT) });
+    const { sys } = control({ read: readFrom('Checkout', CHECKOUT), describe: describeFrom(CHECKOUT) });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
     const p = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.2.1', action: 'press' });
     expect(p).toMatchObject({ risk: 'browser', text: 'Press button “Next”' });
   });
 
   it('a plan never presses it: the step needs its own approval', async () => {
-    const { sys } = control({ read: () => ({ title: 'Checkout', nodes: CHECKOUT }), describe: describeFrom(CHECKOUT) });
+    const { sys } = control({ read: readFrom('Checkout', CHECKOUT), describe: describeFrom(CHECKOUT) });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
     await expect(sys.prepare({ tool: 'system_ui_plan', app: 'Safari', steps: [{ do: 'press', id: '0.2.1' }, { do: 'press', id: '0.0.1.1.0' }] })).rejects.toThrow(/Step 2 .* needs its own approval/);
   });
@@ -101,6 +107,24 @@ const FLIGHTS = [
   { id: '0.1.0', role: 'button', name: 'Find flights from New York (JFK) to New Delhi (DEL) from $739. Operated by Gulf Air. Mar 7 to Mar 16. 1 stop' },
   { id: '0.1.1', role: 'row', name: 'From 54,321 Indian rupees round trip total. Nonstop flight with Air India.' },
 ];
+
+describe('the page around a control is read afresh, never taken from an older outline', () => {
+  it('"Continue" in a container that says "Place order £49" is money even when no outline was read before', async () => {
+    const { sys } = control({ read: readFrom('Checkout', CHECKOUT), describe: describeFrom(CHECKOUT) });
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.1.1.0', action: 'press' });
+    expect(p).toMatchObject({ risk: 'money', once: true });
+    expect(p.text).toMatch(/on a page that says “.*Place order £49/);
+  });
+
+  it('when that read is cut short or fails, a press in a browser asks (caution), never plain browser risk', async () => {
+    const cut = control({ read: (e) => ({ ...readFrom('Checkout', CHECKOUT)(e), truncated: true }), describe: describeFrom(CHECKOUT) });
+    const p = await cut.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press' });
+    expect(p).toMatchObject({ risk: 'caution', once: true });
+    expect(p.text).toMatch(/could not read the page around it/);
+    const failing = control({ read: () => ({ error: 'gone' }), describe: describeFrom(CHECKOUT) });
+    expect(await failing.sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.2.1', action: 'press' })).toMatchObject({ risk: 'caution', once: true });
+  });
+});
 
 describe('a flight result with a price, whatever its role (Google Flights in Chrome)', () => {
   it('asks in every mode, from the control\'s own name, even when the page around it was never read', async () => {

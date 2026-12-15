@@ -1853,9 +1853,11 @@ export class SystemControl {
         // "Place order £49" spends; "OK" under "Delete it permanently?" cannot be taken back). Coordinator's
         // decision, 2026-12-15: a must-stop case; the page's words are on the card when they raise the risk.
         // "Add to Cart" says what it does: the price around it does not make it a payment.
-        const page = appRisk(app.name) === 'browser' && (call.action === 'press' || call.action === 'select') && !ADD_TO_CART.test(label) ? this.around(app.pid, call.id) : '';
-        const pageRisk: UiRisk = page ? worse(controlRisk(page) === 'money' ? 'money' : 'none', questionRisk(page)) : 'none';
-        const onPage = pageRisk !== 'none' ? ` on a page that says ${quote(page, 200)}` : '';
+        // Read afresh around the control (its containers' words), at this prepare and again at the one just before acting,
+        // never from what an earlier outline happened to hold. Unreadable or cut short: it asks (caution).
+        const page = appRisk(app.name) === 'browser' && (call.action === 'press' || call.action === 'select') && !ADD_TO_CART.test(label) ? await this.freshAround(app.pid, call.id) : '';
+        const pageRisk: UiRisk = page === null ? 'caution' : page ? worse(controlRisk(page) === 'money' ? 'money' : 'none', questionRisk(page)) : 'none';
+        const onPage = page === null ? ' (FriedLiver could not read the page around it)' : pageRisk !== 'none' ? ` on a page that says ${quote(page, 200)}` : '';
         const text = call.action === 'set_value' ? `${verb} ${thing} with ${quote(call.value, 400)}${asks}` : `${verb} ${thing}${asks}${onPage}`;
         // The Mac helper names the window the id was read in; acting checks it is still the one in front.
         const inWindow = typeof c.window === 'string' && /^[0-9a-f]{16}$/.test(c.window) ? [c.window] : [];
@@ -1870,7 +1872,7 @@ export class SystemControl {
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
         const risk = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(controlRisk(label), questionRisk(question)));
         const replyTo = this.replyTo(app.pid);
-        const facts = { values: call.action === 'set_value' ? [call.value] : [], context: [label, question, page, ...this.fieldFacts(app.pid)].filter(Boolean), ...(replyTo ? { replyTo } : {}) };
+        const facts = { values: call.action === 'set_value' ? [call.value] : [], context: [label, question, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(replyTo ? { replyTo } : {}) };
         // The status bar and the audit log name the action and its target, never what was filled (its length only).
         const summary = call.action === 'set_value' ? `${verb} ${thing} with ${call.value.length} characters${asks} in ${app.name}` : `${text} in ${app.name}`;
         return {
@@ -2068,34 +2070,37 @@ export class SystemControl {
   }
 
   /**
-   * The words around a control as last read: the text (and named groups) under its parent, else its grandparent, else
-   * the one above, never the whole window; the nearest that says anything, capped. What a page says about a vaguely
-   * named button ("Continue" under "Place order £49").
+   * The words around a control, read now (never from an older outline): the text and named containers under its parent,
+   * else its grandparent, else the one above, a few levels deep; the nearest that says anything, capped. What a page
+   * says about a vaguely named button ("Continue" under "Place order £49"). Null when a read fails or is cut short: the
+   * caller then asks.
    */
-  private around(pid: number, id: string): string {
-    const known = this.known.get(pid);
-    if (!known) return '';
+  private async freshAround(pid: number, id: string): Promise<string | null> {
     const parts = id.split('.');
     const said: string[] = [];
-    const seen = new Set<string>([id]);
+    const signal = new AbortController().signal;
     for (let up = 1; up <= 3 && parts.length - up >= 2 && !said.length; up++) {
       const prefix = parts.slice(0, parts.length - up).join('.');
-      const parent = known.get(prefix);
-      if (parent?.name && /^(group|form|dialog|sheet|alert|window|web area|section)$/.test(parent.role) && !seen.has(prefix)) {
-        seen.add(prefix);
-        said.push(parent.name);
+      let v: { nodes?: UiNode[]; truncated?: boolean };
+      try {
+        v = await this.ui<{ nodes?: UiNode[]; truncated?: boolean }>(['read', String(pid), prefix, '0', '5', '120'], signal);
+      } catch {
+        return null;
       }
-      for (const n of known.values()) {
-        if (seen.has(n.id) || !n.id.startsWith(`${prefix}.`) || !/^(text|heading|static text|label)$/.test(n.role)) continue;
-        seen.add(n.id);
-        const words = [n.name, n.value].filter(Boolean).join(' ');
-        if (words) said.push(words);
+      if (v.truncated) return null;
+      for (const n of (v.nodes ?? []).map(tidyNode)) {
+        if (n.id === id || n.id.startsWith(`${id}.`)) continue;
+        if (n.id === prefix && n.name && /^(group|form|dialog|sheet|alert|window|web area|section|list|row)$/.test(n.role)) said.push(n.name);
+        else if (/^(text|heading|static text|label)$/.test(n.role)) {
+          const words = [n.name, n.value].filter(Boolean).join(' ');
+          if (words) said.push(words);
+        }
         if (said.length >= 12) break;
       }
-      if (said.length >= 12) break;
     }
     return plain(said.join(' · '), 400);
   }
+
 
   /** The action, a moment for the window to settle, then the window read again; the action stands even if that read fails. */
   private thenRead(app: RunningApp, action: (signal: AbortSignal) => Promise<string>): NonNullable<Prepared['thenRead']> {
