@@ -43,7 +43,7 @@ plan and what is still to come: [APP-CONTROL-PLAN.md](APP-CONTROL-PLAN.md).
   read again after acting. An id that no longer leads anywhere is refused.
 - **The request names the control in the app's own words** ("Press button “New Note” in Notes"), read from
   the app when asked and again just before acting. If it changed, nothing happens.
-- **Asked every time**, whatever was allowed: anything in a browser; a control whose name says it sends,
+- **Asked every time** (in careful mode; "Do it" below asks for less), whatever was allowed: anything in a browser; a control whose name says it sends,
   deletes, pays, confirms, shares, installs, signs out or grants; Return, Delete and Space (Space presses whatever has the keyboard); and, as for opening
   them, terminals, System Settings, Keychain Access and password managers.
 - **Never**: password fields (left out of the outline, refused by `set_value`), FriedLiver's own windows,
@@ -77,11 +77,38 @@ agent takes a screenshot of the window (`system_screenshot_window`), decides whe
   the helper looks again: if the window or what is under the point changed, nothing happens.
 - **Never through to another app.** A point outside the window, or where another app's window is on top, is
   refused; so is a drag that would end there.
-- **Asked every time**: anything in a browser; clicking or dragging on a control whose name sends, deletes or
+- **Asked every time** (in careful mode; see "Careful and Do it"): anything in a browser; clicking or dragging on a control whose name sends, deletes or
   pays (only moving the pointer there is not); typed text with a newline (it presses Return).
 - **Never**: password fields (refused under the point, at either end of a drag, and as the focus when typing),
   FriedLiver's own windows, Full auto.
 - After each action the agent is told to take a new screenshot before the next.
+
+### Careful and Do it (`friedliver.system.appControl`)
+
+How much the `system_ui_*` tools do before they ask. The owner's rule: "for money or caution ask, otherwise do
+it". Set on Agents & Accounts → Mac & Windows control → Inside apps, from your user settings only; turning
+"Do it" on asks first.
+
+| | Careful (default) | Do it |
+|---|---|---|
+| The first use of an app | asked (once, this chat, or always) | not asked |
+| A control or key that sends (Send, Reply, Post, Submit, Return, Space), typed text with a newline | asked every time | done |
+| Anything in a browser | asked every time | done, except a click on something the page does not name |
+| Money (Pay, Buy, Book, Subscribe, a price on the button) | asked every time | asked every time |
+| Caution (Delete, Overwrite, Don't Save, Sign Out, Install, Allow, Confirm) | asked every time | asked every time |
+| Apps that hold secrets or run commands (terminals, password managers, settings) | asked every time | asked every time |
+| A click in a browser on something the page does not name | asked every time | asked every time (it could be a drawn "Pay" button) |
+
+The card says why it stopped ("This spends money: you decide."). Nothing passes money or caution: not
+"Do it", "this chat", "Always allow" or Full auto (which never covers these tools). In "Do it", what went
+ahead shows in the chat marked "Do it", and `system_ui_read` starts with FriedLiver's standing instructions
+for the agent: finish the task, stop at the last button before paying and say the price, never type a
+password, save a result as a copy and say where.
+
+**After acting**, `system_ui_act` and `system_ui_keys` return the window as it is now, read the same way,
+where reading that app would have gone ahead without asking (it was allowed for this chat or always, or
+"Do it", and the read tool is on). Otherwise the agent reads again itself, and is asked as usual. The pointer
+tools return no outline: the agent takes a new screenshot.
 
 What may be opened: apps only by a name from the installed list; files only
 with a document, image or media extension (pdf, txt, md, rtf, docx, xlsx,
@@ -111,6 +138,9 @@ is base64 JSON on stdin. Each run is capped (15 s, 2 minutes for Shortcuts;
 |---|---|---|---|---|
 | Most actions | yes | that tool on that target, this chat | that tool on that target, every chat (Manage Permissions → Mac & Windows control) | only with `friedliver.system.fullAutoAllowed` |
 | Reading the clipboard, window screenshots, opening or focusing terminals, shells, System Settings, Keychain Access, Registry Editor, Task Manager and the like | yes | no | no | no |
+| Inside an app (`system_ui_*`): an ordinary control | yes | that tool on that app, this chat | that tool on that app, every chat | never; "Do it" goes ahead without asking |
+| Inside an app: money, caution, apps with secrets | yes | no | no | no, in either mode |
+| Inside an app: a send, or anything in a browser | yes | no | no | no; "Do it" goes ahead (not an unnamed click in a browser) |
 
 A target is the app (`app:Spotify`), a link's site (`url:https://example.com`),
 a file's real path, a Shortcut's name, or nothing (notifications, volume,

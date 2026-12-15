@@ -184,6 +184,21 @@ on CI's Windows runner, every script parsed and, on a WinForms form the test ope
 back, a button pressed, a key sent, a password box left out and refused, a stale id refused. **Not checked: any
 of it by a person on a real Windows machine**, in Notepad, Explorer, Edge or Slack.
 
+## What is built: careful and Do it (2026-12-15)
+
+The owner's decision: "for money or caution ask, otherwise do it", as a setting with both behaviours
+(`friedliver.system.appControl`, [SYSTEM-CONTROL.md](SYSTEM-CONTROL.md), "Careful and Do it"). Careful is how it
+shipped and stays the default. Do it skips the per-app question and lets sends and browser actions through;
+money, caution, apps with secrets, passwords and an unnamed click in a browser still stop. Each action's risk
+comes from one word list (`src/shared/appControlMode.ts`), used for careful mode's "asked every time" too.
+Rule 6 now has two halves: money and caution in every mode, sending in careful only. After `system_ui_act` and
+`system_ui_keys` the window comes back read again, where reading it would not have asked.
+
+Checked: the rules, the decision and the settings with the helpers mocked (`test/appControlMode.test.ts`,
+`test/systemRequests.test.ts`, `test/systemUi.test.ts`, `test/systemPointer.test.ts`, `test/system.test.ts`).
+**Not checked: either mode by a person on a real task**, such as the owner's examples (a flight booked up to
+the payment, a video edited and saved as a copy).
+
 ## What is built: phase 4, Mac (2026-12-15)
 
 `system_ui_point` and `system_ui_type` ([SYSTEM-CONTROL.md](SYSTEM-CONTROL.md), "By screen and pointer"), in the

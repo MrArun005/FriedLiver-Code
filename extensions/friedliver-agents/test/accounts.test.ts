@@ -380,6 +380,11 @@ describe('Mac & Windows control on the page', () => {
       expect(parseAccountsMessage(bad, [])).toBeNull();
     }
   });
+
+  it('takes app control\'s two modes only (the host asks before "Do it")', () => {
+    for (const mode of ['careful', 'doit']) expect(parseAccountsMessage({ type: 'setAppControl', mode }, [])).toEqual({ type: 'setAppControl', mode });
+    for (const mode of ['full', 'DOIT', '', true, undefined]) expect(parseAccountsMessage({ type: 'setAppControl', mode }, []), String(mode)).toBeNull();
+  });
 });
 
 describe('preselected agents for a new task', () => {
