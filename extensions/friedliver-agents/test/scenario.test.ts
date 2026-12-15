@@ -15,7 +15,7 @@
 //
 // Gated by FRIEDLIVER_SCENARIO (ci.yml's own step): it opens an editor, Chrome and a drawing app, and moves windows.
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
@@ -1149,10 +1149,19 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
       if (MAC) {
         for (const app of ['Google Chrome', 'Visual Studio Code']) execFileSync('/usr/bin/osascript', ['-e', `tell application "${app}" to quit`], quiet);
       } else {
-        execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process chrome, Code -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }; Start-Sleep 3; Get-Process chrome, Code -ErrorAction SilentlyContinue | Stop-Process -Force'], quiet);
+        // Closed as a person closes them, given time to exit; forced only if still there after 20 s.
+        execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process chrome, Code -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }; $end = (Get-Date).AddSeconds(20); while ((Get-Process chrome, Code -ErrorAction SilentlyContinue) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 500 }; Get-Process chrome, Code -ErrorAction SilentlyContinue | Stop-Process -Force'], { ...quiet, timeout: 60_000 });
       }
       await sleep(3000);
-      mark('warm-up', { apps: 'Chrome and VS Code started once and quit' });
+      // Then a fresh Chrome profile, set up as before (its first-run pages skipped): the warm start is kept (the
+      // program and its files in the system's cache), but nothing from this runner's earlier steps comes back: no
+      // "Restore pages?" over the page, and no drawing left in excalidraw.com's own storage from the first scenario,
+      // which the board reopens (the overlap scenario's strokes went over the same picture and changed no pixel).
+      const profile = MAC ? path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome') : path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data');
+      rmSync(profile, { recursive: true, force: true });
+      mkdirSync(profile, { recursive: true });
+      writeFileSync(path.join(profile, 'First Run'), '');
+      mark('warm-up', { apps: 'Chrome and VS Code started once and quit; Chrome profile fresh' });
     } catch (err) {
       mark('warm-up', { apps: `not warmed: ${String(err).slice(0, 200)}` });
     }
@@ -1333,6 +1342,8 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     for (const name of ['create a tic-tac-toe game in the editor', 'play the game in Chrome', 'search a flight to Delhi', 'a nature drawing on a whiteboard']) {
       expect(results.find((r) => r.step === name)?.result, name).toBe('passed');
     }
+    // On excalidraw.com itself, with Chrome in the right half beside the editor (not the local page it falls back to).
+    expect(results.find((r) => r.step === 'a nature drawing on a whiteboard')?.app, 'the drawing is on excalidraw.com').toBe('Chrome: excalidraw.com');
   }, 30 * 60_000);
 
   it('the saved game plays: a headless Chrome clicks the cells and X wins', async (ctx) => {
