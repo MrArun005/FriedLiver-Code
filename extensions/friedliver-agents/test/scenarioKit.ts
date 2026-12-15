@@ -3,7 +3,7 @@
 // drawing check, the tic-tac-toe the "agent" types, the nature drawing's strokes, and the canvas apps shipped for a
 // runner that has no drawing app (Freeform is tried first on the Mac, Paint on Windows).
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { winPowerShell } from '../src/host/system';
@@ -515,3 +515,109 @@ c.addEventListener('pointerdown', (e) => { down = true; g.beginPath(); g.moveTo(
 c.addEventListener('pointermove', (e) => { if (down) { g.lineTo(e.offsetX, e.offsetY); g.stroke(); } });
 addEventListener('pointerup', () => { down = false; });
 </script></body></html>`;
+
+/**
+ * A normal desktop picture, one the system ships with (the runners start on black): macOS through System Events,
+ * Windows through SystemParametersInfo(SPI_SETDESKWALLPAPER). Says which, or why not.
+ */
+export function setWallpaper(): string {
+  try {
+    if (MAC) {
+      const base = '/System/Library/Desktop Pictures';
+      const files: string[] = [];
+      for (const e of readdirSync(base, { withFileTypes: true })) {
+        if (e.isFile() && /\.(heic|jpg|jpeg|png)$/i.test(e.name)) files.push(path.join(base, e.name));
+        else if (e.isDirectory() && !/^\./.test(e.name))
+          for (const f of readdirSync(path.join(base, e.name))) if (/\.(heic|jpg|jpeg|png)$/i.test(f)) files.push(path.join(base, e.name, f));
+      }
+      const file = files.find((f) => !/black|dark|night|solid colors/i.test(f)) ?? files[0];
+      if (!file) return 'not set: no built-in desktop pictures';
+      execFileSync('/usr/bin/osascript', ['-e', `tell application "System Events" to tell every desktop to set picture to (POSIX file "${file.replace(/"/g, '')}")`], { stdio: 'ignore', timeout: 30_000 });
+      return file;
+    }
+    const dir = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'Web', 'Wallpaper', 'Windows');
+    const file = existsSync(dir) ? readdirSync(dir).filter((f) => /\.(jpg|jpeg|png)$/i.test(f)).map((f) => path.join(dir, f))[0] : undefined;
+    if (!file) return 'not set: no built-in wallpaper';
+    execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class FlWall { [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(int a, int b, string c, int d); }'
+if (-not [FlWall]::SystemParametersInfo(20, 0, $env:FL_WALL, 3)) { exit 1 }`], { stdio: 'ignore', timeout: 30_000, env: { ...process.env, FL_WALL: file } });
+    return file;
+  } catch (err) {
+    return `not set: ${String(err).slice(0, 160)}`;
+  }
+}
+
+/**
+ * Watches Chrome's window title from outside the agent (the test's own observer, not one of FriedLiver's tools), about
+ * every 150 ms, to time when a page is on screen without adding a tool call's duration to it. macOS: FriedLiver's
+ * helper reads only the window's title (depth 0); Windows: one PowerShell loop over chrome's main window titles.
+ */
+export class TitleWatch {
+  /** [epoch ms, title] at each change. */
+  readonly seen: [number, string][] = [];
+  private proc?: ChildProcess;
+  private timer?: NodeJS.Timeout;
+  private busy = false;
+
+  constructor(private readonly macHelper?: string) {}
+
+  start(): void {
+    const note = (title: string) => {
+      if (this.seen.at(-1)?.[1] !== title) this.seen.push([Date.now(), title]);
+    };
+    if (MAC) {
+      if (!this.macHelper) return;
+      this.timer = setInterval(() => {
+        if (this.busy) return;
+        this.busy = true;
+        const pg = spawn('/usr/bin/pgrep', ['-x', 'Google Chrome']);
+        let pid = '';
+        pg.stdout.on('data', (c: Buffer) => (pid += c.toString()));
+        pg.on('close', () => {
+          const first = pid.trim().split('\n')[0];
+          if (!first) return void (this.busy = false);
+          const r = spawn(this.macHelper!, ['read', first, '-', '0', '0', '1']);
+          let out = '';
+          r.stdout.on('data', (c: Buffer) => (out += c.toString()));
+          r.on('close', () => {
+            this.busy = false;
+            try {
+              const v = JSON.parse(out.trim().split('\n').pop() || '{}') as { title?: string };
+              if (typeof v.title === 'string') note(v.title);
+            } catch {
+              // A read that did not answer: the next one will.
+            }
+          });
+        });
+      }, 150);
+      this.timer.unref();
+      return;
+    }
+    const script = String.raw`while ($true) { $t = (Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle; [Console]::Out.WriteLine([string]$t); [Console]::Out.Flush(); Start-Sleep -Milliseconds 150 }`;
+    this.proc = spawn(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    let buf = '';
+    this.proc.stdout?.on('data', (c: Buffer) => {
+      buf += c.toString();
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        note(buf.slice(0, i).trim());
+        buf = buf.slice(i + 1);
+      }
+    });
+  }
+
+  /** The first moment after `since` (epoch ms) that the title matched, within `ms`; undefined if it did not. */
+  async when(re: RegExp, since: number, ms = 10_000): Promise<number | undefined> {
+    const end = Date.now() + ms;
+    for (;;) {
+      const hit = this.seen.find(([t, title]) => t >= since && re.test(title));
+      if (hit) return hit[0];
+      if (Date.now() > end) return undefined;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.proc?.kill();
+  }
+}
