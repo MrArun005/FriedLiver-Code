@@ -31,7 +31,7 @@ import { VoiceRun } from '../src/host/voiceRun';
 import type { BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import type { VoiceOut } from '../src/shared/voice';
-import { muxVoice, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
+import { muxVoice, setWallpaper, TitleWatch, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -111,8 +111,8 @@ const flightTimes: Record<string, unknown>[] = [];
 
 const t0 = Date.now();
 const timeline: { t: number; kind: string; [k: string]: unknown }[] = [];
-function mark(kind: string, more: Record<string, unknown> = {}): void {
-  const e = { t: Math.round((Date.now() - t0) / 100) / 10, kind, ...more };
+function mark(kind: string, more: Record<string, unknown> = {}, at = Date.now()): void {
+  const e = { t: Math.round((at - t0) / 100) / 10, kind, ...more };
   timeline.push(e);
   console.log(`[scenario ${e.t.toFixed(1)}s] ${kind} ${JSON.stringify(more).slice(0, 600)}`);
 }
@@ -133,6 +133,7 @@ let liveReport: Record<string, unknown> = {};
 
 describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} desktop`, () => {
   let rec: Recorder;
+  let titles: TitleWatch;
   let sys: SystemControl;
   let core: AgentCore;
   let link: VoiceLink;
@@ -171,6 +172,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     server = createServer((rq, rs) => void onPlanner(rq, rs));
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     process.env.FL_SCENARIO_PLANNER = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    // The overlap scenario's agent takes a message while it works, as Claude's adapter does.
+    if (OVERLAP) process.env.FL_SCENARIO_STEERING = '1';
     const tools = Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) as Record<SystemTool, boolean>;
     const agent = path.join(__dirname, 'fixtures', 'scenarioAgent.mjs');
     core = new AgentCore({
@@ -257,7 +260,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       error: (err) => mark('voice-error', { error: String(err) }),
     });
     await link.start(true);
-    if (RECORD) await rec.start();
+    await warmUp();
+    titles = new TitleWatch(uiHelper);
+    titles.start();
   }, 1_800_000);
 
   /**
@@ -270,13 +275,16 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       const fed = clips.find((c) => c.id === u.id)?.at;
       const replies = timeline.filter((e) => e.kind === 'voice-reply' && (e.type === 'started' || e.type === 'sent'));
       const arrived = replies[i]?.t;
-      const acted = i === 0 ? timeline.find((e) => e.kind === 'tool' && typeof arrived === 'number' && e.t >= arrived)?.t : timeline.filter((e) => e.kind === 'redirect')[i - 1]?.t;
+      // The first sentence: its turn's first tool call; a later one: where the work took it (a redirect at the next app
+      // step, or at once by steering in the overlap scenario).
+      const acted = i === 0 ? timeline.find((e) => e.kind === 'tool' && typeof arrived === 'number' && e.t >= arrived)?.t : timeline.filter((e) => e.kind === 'redirect' || e.kind === 'steered')[i - 1]?.t;
       const fedT = fed ? Math.round((fed - t0) / 100) / 10 : undefined;
       return { id: u.id, recognizedSeconds: fedT !== undefined && arrived !== undefined ? +(arrived - fedT).toFixed(1) : null, toFirstActionSeconds: arrived !== undefined && acted !== undefined ? +(acted - arrived).toFixed(1) : null };
     });
   }
 
   afterAll(async () => {
+    titles?.stop();
     await rec?.stop();
     // The owner hears the sentences: the same files the recognizer heard, at the moments it heard them, with subtitles.
     try {
@@ -338,6 +346,19 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       rq.on('data', (c: Buffer) => (s += c.toString('utf8')));
       rq.on('end', () => r(s));
     });
+    if (rq.url === '/steer') {
+      // A steering agent's new message, while the turn runs: the overlap planner starts it at once.
+      const { text } = JSON.parse(body) as { text: string };
+      const running = OVERLAP && turns > 0 && !overlapDone;
+      if (running) {
+        mark('steered', { words: text, during: current });
+        incoming.push(...stepsFor(text, utterOf(text)));
+        wake();
+      }
+      rs.setHeader('content-type', 'application/json');
+      rs.end(JSON.stringify({ outcome: running ? 'steered' : 'promptRequired' }));
+      return;
+    }
     if (rq.url === '/cancel') {
       rs.end('{}');
       return;
@@ -408,15 +429,17 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         done.push(await runStep(step));
         continue;
       }
-      await tool('system_ui_read', { app: editor }).catch(() => undefined);
+      // Only background work now: nothing for the screen until a new request comes (it wakes this at once) or the
+      // background work ends; meanwhile both tasks' progress is kept on the screen.
+      await Promise.race([new Promise<void>((r) => (wake = r)), Promise.race([...background]), sleep(4000)]);
       if (incoming.length) continue;
       if (Date.now() - card > 4000) {
         card = Date.now();
         await showProgress();
       }
-      await sleep(200);
     }
     await showProgress();
+    overlapDone = true;
     current = '';
     return `Done, both at once: ${done.join('; ')}.`;
   }
@@ -774,6 +797,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   // ---- The overlap scenario: the game written in the background, beside what owns the screen ----
 
   const incoming: Step[] = [];
+  /** Wakes the overlap planner when a request comes in by steering. */
+  let wake: () => void = () => {};
+  let overlapDone = false;
   const background = new Set<Promise<void>>();
   /** Characters of the game written to its file so far. */
   let gameWritten = 0;
@@ -920,7 +946,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const q = words
       .toLowerCase()
       .replace(/[.?!,;:]/g, ' ')
-      .replace(/\b(hey \w+|can you|could you|would you|please|go ahead|and|in search of|search( for)?|look( up| for)?|find( me)?|show me|a|an|the|some|on google)\b/g, ' ')
+      .replace(/\b(hey \w+|can you|could you|would you|please|go ahead|and|in search of|search( for)?|look( up| for)?|find( me)?|show me|a|an|the|some|on google|now|then|also|finally|next)\b/g, ' ')
       .replace(/\bflight\b/g, 'flights')
       .replace(/\s+/g, ' ')
       .trim();
@@ -942,9 +968,11 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     // Straight there: Chrome opens the search itself (a new tab, or Chrome started on it), no focus, tab or typing first.
     await go(url, true, 0);
     const key = q.split(' ').find((w) => w.length > 3 && w !== 'flights') ?? 'flights';
-    const showing = await waitFor(async () => new RegExp(key, 'i').test(await title(chrome)), 10_000, 250);
-    const times: Record<string, number | null> = { search: showing ? (Date.now() - began) / 1000 : null };
-    mark('search-shown', { query: q, url, seconds: times.search });
+    // On screen when Chrome's window carries the search's title, as the test's own observer sees it (outside the agent,
+    // about every 150 ms), so no tool call's time is added to the moment.
+    const shownAt = await titles.when(new RegExp(key, 'i'), began);
+    const times: Record<string, number | null> = { search: shownAt ? (shownAt - began) / 1000 : null };
+    mark('search-shown', { query: q, url, seconds: times.search, observedBy: 'the window title, watched outside the agent' }, shownAt ?? Date.now());
     const price = /(\$|₹|£|€|US\$|USD|rupees|dollars|pounds)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees|British pounds|pounds|euros)/i;
     // Not "Cheapest from Fetching results 627 US dollars": the list is still coming in.
     const priced = (n: OutlineNode) => price.test(`${n.name} ${n.value ?? ''}`) && !/fetching results/i.test(n.name);
@@ -978,7 +1006,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     mark('results-visible', { seconds: times.results, first: shown?.name.slice(0, 160) });
     if (shown) {
       // The summary from what is on screen: one read of the priced results, the cheapest and the fastest.
-      const list = await collect(chrome, priced, 12, 'the priced results');
+      // One read of the page for the summary: what has a price in it now (a person glances once, not until 12 appear).
+      const list = (await read(chrome)).nodes.filter(priced);
       const amount = (n: OutlineNode) => Number((/(?:\$|₹|£|€|US\$)\s?([\d,]+)|([\d,]+)\s?(?:US dollars|rupees|Indian rupees|British pounds|pounds|euros)/i.exec(n.name) ?? []).slice(1).find(Boolean)?.replace(/,/g, '') ?? NaN);
       const minutes = (n: OutlineNode) => {
         const m = /(\d+)\s*(?:h|hr|hrs|hours?)\b\s*(?:(\d+)\s*(?:m|min|mins|minutes?)\b)?/i.exec(n.name);
@@ -1114,13 +1143,71 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   /** Each spoken sentence, when it was fed to the recognizer, and what was heard: the video's sound and subtitles. */
   const clips: VoiceClip[] = [];
 
+  /**
+   * The person's voice for a sentence, made once (macOS \`say\`, Windows' System.Speech): made before the recording
+   * starts, so the video holds the speaking and the work, not the voices being made.
+   */
+  async function voiceOf(u: (typeof SAID)[number]): Promise<string> {
+    const sentence = `Hey ${NAME}, ${u.words}`;
+    const audio = path.join(dir, `${u.id}.${MAC ? 'aiff' : 'wav'}`);
+    if (existsSync(audio)) return audio;
+    if (MAC) await runAsync('/usr/bin/say', ['-o', audio, sentence]);
+    else
+      await runAsync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$s.Rate = -1
+$s.SetOutputToWaveFile($env:VOICE_WAV)
+$s.Speak($env:VOICE_SAID)
+$s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence } });
+    return audio;
+  }
+
+  /**
+   * Before the recording: a normal desktop picture (the runners' is black), the voices made, the Windows helper ready,
+   * and Chrome and VS Code started once and quit, so the video starts at the first sentence with the apps as warm as
+   * on a person's laptop. Nothing after the recording starts is cut or sped up.
+   */
+  async function warmUp(): Promise<void> {
+    mark('warm-up', { wallpaper: setWallpaper() });
+    for (const u of SAID) await voiceOf(u);
+    if (WIN && !winHelperReady) {
+      req(path.join(REPO, 'companion-cross', 'src', 'voice-win.js')).prepare(path.join(dir, 'voice-helper'));
+      winHelperReady = true;
+    }
+    const quiet = { stdio: 'ignore' as const, timeout: 60_000 };
+    const code = WIN ? [path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Microsoft VS Code', 'Code.exe'), path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Microsoft VS Code', 'Code.exe')].find((f) => existsSync(f)) : '';
+    try {
+      if (MAC) {
+        execFileSync('/usr/bin/open', ['-g', '-a', 'Google Chrome'], quiet);
+        execFileSync('/usr/bin/open', ['-g', '-a', 'Visual Studio Code'], quiet);
+      } else {
+        execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', `Start-Process chrome -WindowStyle Minimized${code ? `; Start-Process -FilePath '${code}' -WindowStyle Minimized` : ''}`], quiet);
+      }
+      await sleep(10_000);
+      if (MAC) {
+        for (const app of ['Google Chrome', 'Visual Studio Code']) execFileSync('/usr/bin/osascript', ['-e', `tell application "${app}" to quit`], quiet);
+      } else {
+        execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process chrome, Code -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }; Start-Sleep 3; Get-Process chrome, Code -ErrorAction SilentlyContinue | Stop-Process -Force'], quiet);
+      }
+      await sleep(3000);
+      mark('warm-up', { apps: 'Chrome and VS Code started once and quit' });
+    } catch (err) {
+      mark('warm-up', { apps: `not warmed: ${String(err).slice(0, 200)}` });
+    }
+  }
+
+  /** The recording, from the first sentence on (once, for all of this file's tests). */
+  async function startRecording(): Promise<void> {
+    if (!RECORD || rec.startedAt) return;
+    await rec.start();
+  }
+
   /** Speaks "Hey Thor, <words>", hears it on this computer, and gives the request to FriedLiver as the Companion does. */
   async function speak(u: (typeof SAID)[number]): Promise<{ text: string; how: string }> {
     const sentence = `Hey ${NAME}, ${u.words}`;
-    const audio = path.join(dir, `${u.id}.${MAC ? 'aiff' : 'wav'}`);
+    const audio = await voiceOf(u);
     const t = Date.now();
     if (MAC) {
-      await runAsync('/usr/bin/say', ['-o', audio, sentence]);
       const out = path.join(dir, `${u.id}.json`);
       const app = path.join(REPO, 'companion-app', 'dist', 'Companion.app');
       // The moment the spoken file goes to the recognizer: where the video's sound puts it.
@@ -1134,14 +1221,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       clips.at(-1)!.heard = r.transcript ?? r.request;
       return { text: r.request, how: 'Mac Companion' };
     }
-    // Windows: Windows' own voice into a WAV, the Companion's helper hears the wake word with its own grammar, then the
-    // request after it with dictation and its command grammar, and the Companion's voice link takes it to FriedLiver.
-    await runAsync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -AssemblyName System.Speech
-$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$s.Rate = -1
-$s.SetOutputToWaveFile($env:VOICE_WAV)
-$s.Speak($env:VOICE_SAID)
-$s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence } });
+    // Windows: the Companion's helper hears the wake word with its own grammar, then the request after it with dictation
+    // and its command grammar, and the Companion's voice link takes it to FriedLiver.
     const voiceWin = req(path.join(REPO, 'companion-cross', 'src', 'voice-win.js'));
     const wake = req(path.join(REPO, 'companion-cross', 'src', 'wake.js'));
     // As the Companion does at start: the helper's script, the Start menu's app names for its grammar.
@@ -1182,6 +1263,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
   }
 
   it.skipIf(OVERLAP || LIVE)('hears each request and does them all in one run, ending as asked', async () => {
+    await startRecording();
     if (RECORD) rec.still('start');
     // 1. "Hey Thor, can you please open Antigravity and create a tic-tac-toe game."
     await speak(SAID[0]);
@@ -1217,6 +1299,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
   it.runIf(LIVE)('a live model plans every step: it hears each request, acts through FriedLiver, and the person refuses paying', async () => {
     mkdirSync(OUT, { recursive: true });
     if (!existsSync(path.join(__dirname, '..', 'dist', 'openai-agent.js'))) throw new Error('Build first (node esbuild.mjs): dist/openai-agent.js is missing.');
+    await startRecording();
     if (RECORD) rec.still('start');
     // 1. The first request starts the model's chat; 2–5 are said while it works and reach it as redirects.
     await speak(SAID[0]);
@@ -1311,6 +1394,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     await sleep(8000);
     chrome = MAC ? 'Google Chrome' : 'chrome';
     mark('setup', { chrome: 'running before the first sentence' });
+    await startRecording();
     if (RECORD) rec.still('start');
     await speak(SAID[0]);
     const firstAt = Date.now();
