@@ -208,6 +208,9 @@ export interface SystemSettingsView {
   /** friedliver.system.secondCheck: the rules alone (default), or the rules then a small model when one is configured. */
   secondCheck: SecondCheck;
   tools: Record<SystemTool, boolean>;
+  /** Do it presses vaguely named web buttons only on these sites (friedliver.system.doitOnlyListedSites, doitSites). */
+  doitOnlyListedSites?: boolean;
+  doitSites?: string[];
 }
 
 /** Tools that don't exist on a platform: the page shows them off, and they answer "not supported". */

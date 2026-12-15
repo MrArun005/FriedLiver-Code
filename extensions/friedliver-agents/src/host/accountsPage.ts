@@ -26,6 +26,7 @@ import { messageOf, type AgentCore } from './core';
 import { plainText } from './notify';
 import { installCommandFor } from './signin';
 import { systemPlatform, systemSettings } from './system';
+import { cleanSites, siteHost } from '../shared/doitSites';
 import { webviewHtml, webviewOptions } from './webviews';
 
 export const ACCOUNTS_PANEL = 'friedliver.accountsPanel';
@@ -158,7 +159,42 @@ export class AccountsPage implements vscode.Disposable {
     const settings = systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key));
     const off = new Set(unsupportedOn(platform));
     const tools = Object.fromEntries(Object.entries(settings.tools).map(([t, on]) => [t, on && !off.has(t as SystemTool)])) as Record<SystemTool, boolean>;
-    return { supported: platform !== 'other', platform, enabled: settings.enabled, fullAutoAllowed: settings.fullAutoAllowed, appControl: settings.appControl, whileIWork: settings.whileIWork, secondCheck: settings.secondCheck, tools };
+    return { supported: platform !== 'other', platform, enabled: settings.enabled, fullAutoAllowed: settings.fullAutoAllowed, appControl: settings.appControl, whileIWork: settings.whileIWork, secondCheck: settings.secondCheck, tools, doitOnlyListedSites: settings.doitOnlyListedSites, doitSites: settings.doitSites };
+  }
+
+  /** friedliver.system.doitOnlyListedSites in the user's own settings; turning it off (Do it on every site again) asks first. */
+  private async setDoitOnlyListed(value: boolean): Promise<void> {
+    const config = vscode.workspace.getConfiguration('friedliver.system');
+    if (!value && config.inspect<unknown>('doitOnlyListedSites')?.globalValue === true) {
+      const ok = await vscode.window.showWarningMessage(
+        'Let Do it press vaguely named buttons on every website again?',
+        { modal: true, detail: 'A button like “Continue” goes ahead on any site, unless the page around it is about money or deleting. Money, deleting and passwords still stop everywhere.' },
+        'Every site',
+      );
+      if (ok !== 'Every site') return this.refresh();
+    }
+    await config.update('doitOnlyListedSites', value, vscode.ConfigurationTarget.Global);
+    this.log(`Mac & Windows control: Do it on web pages ${value ? 'only on the sites you allow' : 'on every site'}.`);
+  }
+
+  /** Adds a site to friedliver.system.doitSites (asked for here, checked), or takes one off. */
+  private async editDoitSites(remove?: string): Promise<void> {
+    const config = vscode.workspace.getConfiguration('friedliver.system');
+    const now = cleanSites(config.inspect<unknown>('doitSites')?.globalValue);
+    let next: string[];
+    if (remove !== undefined) next = now.filter((s) => s !== remove);
+    else {
+      const typed = await vscode.window.showInputBox({
+        title: 'A site Do it may press buttons on',
+        prompt: 'Its address, like mail.google.com or example.com (subdomains count too)',
+        validateInput: (v) => (siteHost(v) ? undefined : 'An address like example.com'),
+      });
+      const host = typed && siteHost(typed);
+      if (!host) return;
+      next = cleanSites([...now, host]);
+    }
+    await config.update('doitSites', next, vscode.ConfigurationTarget.Global);
+    this.log(`Mac & Windows control: Do it's sites are now ${next.join(', ') || 'none'}.`);
   }
 
   /** Writes the user's own settings (never the workspace's); letting Full auto cover these asks first. */
@@ -268,6 +304,15 @@ export class AccountsPage implements vscode.Disposable {
         return;
       case 'setSystem':
         await this.setSystem(m.key, m.value);
+        return;
+      case 'setDoitOnlyListed':
+        await this.setDoitOnlyListed(m.value);
+        return;
+      case 'addDoitSite':
+        await this.editDoitSites();
+        return;
+      case 'removeDoitSite':
+        await this.editDoitSites(m.site);
         return;
       case 'setWhileIWork':
         await this.setWhileIWork(m.mode);

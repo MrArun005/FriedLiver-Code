@@ -766,3 +766,22 @@ describe('Undo last action (appUndo.ts): the same path back, checked first', () 
     expect(sys.undoable()).toBeUndefined();
   });
 });
+
+describe("a browser's site, for Do it's per-site list (doitSites.ts)", () => {
+  it('comes from the address bar of the window last read; unknown before', async () => {
+    const { sys } = control((e) =>
+      e.args[0] === 'read'
+        ? { title: 'Basket', nodes: [{ id: '0.1', role: 'text field', name: 'Address and search bar', value: 'shop.test/basket' }, { id: '0.4', role: 'button', name: 'Continue' }] }
+        : e.args[0] === 'describe'
+          ? { role: 'button', name: 'Continue' }
+          : { ok: true },
+    );
+    const before = await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press' });
+    expect(before.risk).toBe('browser');
+    expect(before.site).toBeUndefined();
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Safari' })).run(signal);
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press' })).site).toBe('shop.test');
+    // Not for an app that is not a browser.
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).site).toBeUndefined();
+  });
+});

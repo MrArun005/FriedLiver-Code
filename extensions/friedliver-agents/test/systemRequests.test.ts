@@ -797,3 +797,43 @@ describe('the action history: every attempt, who allowed it, and what cannot be 
     await expect(r).rejects.toThrow();
   });
 });
+
+describe('Do it on the sites you allow (doitSites.ts)', () => {
+  const press: SystemCall = { tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press' };
+  it('a vague web button goes ahead on any site by default, and only on listed sites with "Only on sites I allow"', async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    s.setPrepared(() => ({ risk: 'browser', site: 'shop.test', text: 'Press button “Continue”' }));
+    await s.requests.call('chat-1', press, s.signal);
+    expect(s.last()).toMatchObject({ state: 'allowed', auto: 'Do it' });
+    s.settings.doitOnlyListedSites = true;
+    s.settings.doitSites = ['example.com'];
+    const p = s.requests.call('chat-1', press, s.signal);
+    await s.flush();
+    expect(s.last()).toMatchObject({ state: 'awaiting', once: true, guard: expect.stringContaining("isn't on your list") });
+    s.requests.answer(s.last().requestId, 'deny');
+    await expect(p).rejects.toThrow();
+    s.setPrepared(() => ({ risk: 'browser', site: 'mail.example.com', text: 'Press button “Continue”' }));
+    await s.requests.call('chat-1', press, s.signal);
+    expect(s.last()).toMatchObject({ state: 'allowed', auto: 'Do it' });
+    // Where the site cannot be told, it asks.
+    s.setPrepared(() => ({ risk: 'browser', text: 'Press button “Continue”' }));
+    const q = s.requests.call('chat-1', press, s.signal);
+    await s.flush();
+    expect(s.last()).toMatchObject({ state: 'awaiting', guard: expect.stringContaining("can't tell which site") });
+    s.requests.answer(s.last().requestId, 'deny');
+    await expect(q).rejects.toThrow();
+  });
+  it('a listed site never lets money through', async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    s.settings.doitOnlyListedSites = true;
+    s.settings.doitSites = ['shop.test'];
+    s.setPrepared(() => ({ risk: 'money', site: 'shop.test', text: 'Press button “Pay £49”' }));
+    const p = s.requests.call('chat-1', press, s.signal);
+    await s.flush();
+    expect(s.last()).toMatchObject({ state: 'awaiting', once: true });
+    s.requests.answer(s.last().requestId, 'deny');
+    await expect(p).rejects.toThrow();
+  });
+});

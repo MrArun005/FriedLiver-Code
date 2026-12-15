@@ -30,7 +30,7 @@ export interface HistoryEntry {
   /** Labelled before it ran: sends, pays, deletes for good, submits. */
   final?: boolean;
   /** "Undo last action" can take it back (undo kinds: a field's old value, or the app's own Edit ▸ Undo). */
-  undo?: 'value' | 'menu';
+  undo?: 'value' | 'menu' | 'window';
   undone?: boolean;
 }
 

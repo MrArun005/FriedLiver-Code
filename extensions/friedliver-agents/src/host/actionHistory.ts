@@ -66,8 +66,8 @@ export class ActionHistory {
       }
     } else if (USES_STILL.has(r.call.tool) && this.lastStill.has(app)) this.stills.set(e.id, this.lastStill.get(app)!);
     const u = r.ok ? this.undoable() : undefined;
-    if (u && u.seq !== this.undoFor?.seq && (r.call.tool === 'system_ui_act' || r.call.tool === 'system_ui_type')) {
-      const kind = r.call.tool === 'system_ui_act' && 'action' in r.call && r.call.action === 'set_value' ? 'value' : 'menu';
+    if (u && u.seq !== this.undoFor?.seq && (r.call.tool === 'system_ui_act' || r.call.tool === 'system_ui_type' || r.call.tool === 'system_window')) {
+      const kind = r.call.tool === 'system_window' ? 'window' : r.call.tool === 'system_ui_act' && 'action' in r.call && r.call.action === 'set_value' ? 'value' : 'menu';
       e.undo = kind;
       this.undoFor = { seq: u.seq, id: e.id };
     }

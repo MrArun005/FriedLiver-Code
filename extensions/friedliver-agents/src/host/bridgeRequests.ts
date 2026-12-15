@@ -13,6 +13,7 @@ import { alwaysAllowable, describeTarget, SYSTEM_LIMITS, SYSTEM_VERBS, type Syst
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, type Prepared } from './system';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
+import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
 
 /** Whether agents may reach other agents and chats through the FriedLiver tools. */
@@ -81,7 +82,7 @@ export interface SystemHost {
   /** The person allowed the next action after a stop. */
   resume?(): void;
   /** `appControl` absent is careful. */
-  settings(): { enabled: boolean; fullAutoAllowed: boolean; appControl?: UiMode; whileIWork?: WorkMode; secondCheck?: SecondCheck; tools: Record<SystemTool, boolean> };
+  settings(): { enabled: boolean; fullAutoAllowed: boolean; doitOnlyListedSites?: boolean; doitSites?: string[]; appControl?: UiMode; whileIWork?: WorkMode; secondCheck?: SecondCheck; tools: Record<SystemTool, boolean> };
   /** The optional small model for the second check ("rules+model"); absent when no model is configured. */
   secondCheckModel?: ModelCheck;
   /** Resolves once the person has been idle a few seconds (a held screen step, "when I'm idle"). */
@@ -426,7 +427,10 @@ export class BridgeRequests {
       : call.tool === 'system_window' && work === 'background'
         ? windowCheck(this.personsWords(caller))
         : undefined;
-    const once = !!unasked || !!halted || screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once);
+    // Do it on a web page (option B) goes ahead for a vaguely named button; with "Only on sites I allow" only on those
+    // sites (doitSites.ts), asking anywhere else and wherever the site cannot be told. Money, caution and secrets are `once` anyway.
+    const offSite = isUiTool(call.tool) && mode === 'doit' && prepared.risk === 'browser' ? siteAsks(!!settings.doitOnlyListedSites, settings.doitSites ?? [], prepared.site) : undefined;
+    const once = !!unasked || !!offSite || !!halted || screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once);
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;
     const remembered = grant ? this.host.permissions?.system?.(call.tool, prepared.target) : undefined;
@@ -444,7 +448,7 @@ export class BridgeRequests {
     const final = cannotUndo(prepared.risk, prepared.text);
     Object.assign(info, { summary: prepared.summary, risk: prepared.risk ?? 'none', target: prepared.target, final, by: (doit || review ? 'doit' : auto ? 'auto' : 'you') satisfies ApprovedBy });
     // Why it stops, in the owner's words, on the card.
-    const riskWords = unasked ?? (once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined);
+    const riskWords = unasked ?? offSite ?? (once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined);
     const why = halted
       ? `${halted} Allow to let the agent go on.`
       : screen

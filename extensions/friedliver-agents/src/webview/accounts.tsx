@@ -159,6 +159,34 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
           ]}
         />
         <p class="hint">{s.appControl === 'doit' ? APP_CONTROL_WORDS.doit : APP_CONTROL_WORDS.careful}</p>
+        <div class="acct-key" data-doit-sites="">
+          <span class="grow">
+            Only on sites I allow
+            <br />
+            <span class="hint">
+              {s.doitOnlyListedSites
+                ? 'In Do it, a vaguely named button on a web page (“Continue”) goes ahead only on these sites; elsewhere it asks. Money, deleting and passwords stop everywhere.'
+                : 'Off: in Do it, a vaguely named button on any web page goes ahead, unless the page around it is about money or deleting.'}
+            </span>
+            {s.doitOnlyListedSites && (
+              <span class="acct-fields">
+                {(s.doitSites ?? []).map((site) => (
+                  <span key={site} class="acct-tag">
+                    {site}{' '}
+                    <Button variant="link" size="sm" title={`Take ${site} off the list`} onClick={() => send({ type: 'removeDoitSite', site })}>
+                      ×
+                    </Button>
+                  </span>
+                ))}
+                {!(s.doitSites ?? []).length && <span class="hint">No sites yet: Do it asks on every site.</span>}
+                <Button variant="link" size="sm" onClick={() => send({ type: 'addDoitSite' })}>
+                  Add a site…
+                </Button>
+              </span>
+            )}
+          </span>
+          <Switch label="Only on sites I allow" on={!!s.doitOnlyListedSites} disabled={!on} onChange={(value) => send({ type: 'setDoitOnlyListed', value })} />
+        </div>
         <h3>While you work</h3>
         <Segmented
           label="While you work"
@@ -191,10 +219,12 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
         <p class="acct-note">
           <Button variant="link" onClick={() => send({ type: 'systemLog' })}>
             Show the action log
-          </Button>{' '}
+          </Button>
+          {' · '}
           <Button variant="link" onClick={() => send({ type: 'systemHistory' })}>
             History
-          </Button>{' '}
+          </Button>
+          {' · '}
           <Button variant="link" onClick={() => send({ type: 'systemSetup' })}>
             Check permissions
           </Button>

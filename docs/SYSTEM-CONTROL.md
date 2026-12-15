@@ -154,6 +154,18 @@ listened to, until two reads agree). When the window was read before, only what 
 **Do it's review pause**: something that sends (a message, a post, a form, Return) is no longer asked for in
 "Do it", but its card counts down for 3 seconds ("Sending in 3 seconds"); Cancel refuses it.
 
+### Do it on the sites you allow (`friedliver.system.doitOnlyListedSites`, `friedliver.system.doitSites`)
+
+By default Do it presses a web page's vaguely named button ("Continue") on any site, unless the page around it is about
+money or caution (the owner's option B). **Only on sites I allow** (Agents & Accounts → Mac & Windows control → Inside
+apps; off by default, so option B stays as it is) narrows that to the sites on the list (`example.com`; subdomains
+count, look-alikes such as `example.com.evil.test` do not): on any other site, and wherever FriedLiver cannot tell
+the site, such a button is asked for, saying why ("This site isn't on your list for Do it"). The site is the one the
+browser's address bar showed in the agent's last whole read of the window (`siteFromOutline`,
+`src/shared/doitSites.ts`). The list never lets money, caution or secrets through: those stop everywhere, as before.
+Both settings are read from your user settings only; turning the switch off again asks first; a site is added by
+typing it in a box the editor shows (the page never sends one). Careful mode asks for anything in a browser anyway.
+
 ### The second check (`friedliver.system.secondCheck`)
 
 A defence against an app or a web page talking the agent into something (prompt injection). Before a step that
@@ -269,6 +281,7 @@ waiting on you per chat.
 - `friedliver.system.appControl` ("careful"): or "doit" (see "Careful and Do it").
 - `friedliver.system.whileIWork` ("background"): or "pause" (see "While you work").
 - `friedliver.system.secondCheck` ("rules"): or "rules+model" (see "The second check").
+- `friedliver.system.doitOnlyListedSites` (off) and `friedliver.system.doitSites` ([]): Do it's per-site list for web pages (see "Do it on the sites you allow").
 
 Careful / Do it, While you work and the Second check are together under **Agents & Accounts → Mac & Windows control →
 Inside apps**, written to your user settings only. Loosening asks first: turning on Do it, going back to the
@@ -464,7 +477,10 @@ On the history page and as **FriedLiver: Undo Last App Action**: it says what it
 - **Typing** (`system_ui_type`), and a **rename, move or duplicate the agent did from Finder's or Explorer's menus**:
   the app's own Edit ▸ Undo menu item, pressed only when its title names that action ("Undo Typing", "Undo Rename",
   "Undo Move of …"). macOS only: Windows' Undo items do not say what they undo, so FriedLiver does not press them.
-- **Window moves and resizes**: there is no window tool on this branch; nothing to undo.
+- **Windows arranged with `system_window`**: full screen and minimize (and maximize on Windows) are taken back by the
+  window's own restore, when the window was in none of those states before and is still as the agent left it. Tiling
+  to a half and the Mac's maximize move it to a new frame; putting the old frame back would need a new helper call, so
+  they are not offered.
 - Only the last action, once, within 10 minutes. The undo goes in the action log.
 
 **Can't be undone**: a payment, a send (message, post, submitted form) and a caution whose words say it is for good

@@ -138,6 +138,6 @@ export function accountsFixture(now = Date.now()) {
     },
   ];
   const tools = ['system_open', 'system_apps', 'system_focus', 'system_shortcut', 'system_clipboard_read', 'system_clipboard_write', 'system_notify', 'system_volume', 'system_screenshot_window'];
-  const system = { supported: true, platform: 'mac', enabled: true, fullAutoAllowed: false, tools: Object.fromEntries(tools.map((t) => [t, t !== 'system_volume'])) };
+  const system = { supported: true, platform: 'mac', enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'background', secondCheck: 'rules', doitOnlyListedSites: true, doitSites: ['mail.google.com', 'shop.example.com'], tools: Object.fromEntries(tools.map((t) => [t, t !== 'system_volume'])) };
   return { cards, links: 'builtin', system, custom: [{ key: 'custom:qwen', id: 'qwen', name: 'Qwen Code', install: 'npm install -g @qwen-code/qwen-code', signIn: 'Run qwen in a terminal and type /auth.', glyph: 'terminal' }] };
 }

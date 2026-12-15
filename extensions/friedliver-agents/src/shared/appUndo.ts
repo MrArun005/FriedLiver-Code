@@ -6,7 +6,10 @@
 // - Typing (system_ui_type), and a rename, move or duplicate the agent did from Finder's or Explorer's menus: the
 //   app's own Edit ▸ Undo menu item, pressed only when its title names that action ("Undo Typing", "Undo Rename").
 //   Windows' Undo items do not say what they undo, so there it is not offered.
-// - Window moves and resizes: there is no window tool on this branch, so nothing to undo.
+// - system_window: full screen and minimize (and maximize on Windows, where restore un-maximizes) are taken back by the
+//   window's own restore, when the window was in none of those states before and is still as the agent left it.
+//   Tiling to a half and the Mac's maximize move the window to a new frame; putting an old frame back would need a
+//   new helper call, so those are not offered.
 
 /** Roles whose value is one line, so what was read is all there was. */
 const ONE_LINE = new Set(['text field', 'textfield', 'search field', 'searchfield', 'combo box', 'combobox']);
@@ -50,4 +53,13 @@ export function findUndoItem(nodes: { id: string; role: string; name: string; di
   if (!hit) return { why: `The app's Undo item says “${items[0].name}”, which does not name what the agent did, so it was not pressed.` };
   if (hit.disabled) return { why: `“${hit.name}” is not available in the app right now.` };
   return { id: hit.id, name: hit.name };
+}
+
+/** What a system_window action left that the window's own "restore" takes back; undefined when it cannot be undone. */
+export function windowUndoable(platform: 'mac' | 'win' | null, action: string, before: { fullScreen?: boolean; minimized?: boolean; maximized?: boolean } | undefined): 'fullScreen' | 'minimized' | 'maximized' | undefined {
+  if (!before || before.fullScreen || before.minimized || before.maximized) return undefined;
+  if (action === 'full_screen') return 'fullScreen';
+  if (action === 'minimize') return 'minimized';
+  if (action === 'maximize' && platform === 'win') return 'maximized';
+  return undefined;
 }

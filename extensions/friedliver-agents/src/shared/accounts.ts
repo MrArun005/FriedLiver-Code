@@ -462,6 +462,10 @@ export type AccountsMessage =
   | { type: 'setAppControl'; mode: UiMode }
   /** friedliver.system.whileIWork. */
   | { type: 'setWhileIWork'; mode: WorkMode }
+  /** friedliver.system.doitOnlyListedSites (turning it off asks first), and friedliver.system.doitSites (the host asks for a site). */
+  | { type: 'setDoitOnlyListed'; value: boolean }
+  | { type: 'addDoitSite' }
+  | { type: 'removeDoitSite'; site: string }
   /** friedliver.system.secondCheck (the host confirms going back to the rules alone). */
   | { type: 'setSecondCheck'; mode: SecondCheck }
   /** Shows the "FriedLiver: System Actions" log. */
@@ -491,6 +495,9 @@ export function parseAccountsMessage(raw: unknown, shown: readonly AgentKey[]): 
   if (m.type === 'ready' || m.type === 'systemLog' || m.type === 'systemSetup' || m.type === 'systemHistory') return { type: m.type };
   if (m.type === 'setLinks') return m.mode === 'builtin' || m.mode === 'external' ? { type: 'setLinks', mode: m.mode } : null;
   if (m.type === 'setAppControl') return isUiMode(m.mode) ? { type: 'setAppControl', mode: m.mode } : null;
+  if (m.type === 'setDoitOnlyListed') return typeof m.value === 'boolean' ? { type: 'setDoitOnlyListed', value: m.value } : null;
+  if (m.type === 'addDoitSite') return { type: 'addDoitSite' };
+  if (m.type === 'removeDoitSite') return typeof m.site === 'string' && m.site.length <= 300 ? { type: 'removeDoitSite', site: m.site } : null;
   if (m.type === 'setWhileIWork') return isWorkMode(m.mode) ? { type: 'setWhileIWork', mode: m.mode } : null;
   if (m.type === 'setSecondCheck') return isSecondCheck(m.mode) ? { type: 'setSecondCheck', mode: m.mode } : null;
   if (m.type === 'setSystem') {

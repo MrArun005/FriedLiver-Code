@@ -17,6 +17,8 @@ const CASES: Record<Language, { money: string[]; caution: string[]; send: string
   ar: { money: ['اشتر الآن', 'الدفع', 'إتمام الشراء'], caution: ['حذف نهائيًا', 'تسجيل الخروج'], send: ['إرسال', 'رد على الكل'], secrets: ['كلمة المرور', 'أدخل كلمة المرور'], question: 'هل تريد استبدال الملف؟', ordinary: ['فتح', 'الإعدادات', 'التالي'] },
 };
 
+const signal = new AbortController().signal;
+
 describe('apps in other languages', () => {
   for (const lang of LANGUAGES) {
     describe(lang, () => {
@@ -75,13 +77,13 @@ describe('apps in other languages', () => {
 
   it("the second check hears the person ask in their own language (and still stops what they didn't ask)", async () => {
     const step = { risk: 'send' as const, text: 'Presionar botón “Enviar”', values: [], context: [] };
-    expect(await secondCheck('rules', 'Responde a Priya que llego tarde', step)).toBeUndefined();
-    expect(await secondCheck('rules', 'Abre el informe', step)).toMatch(/didn't ask/);
-    expect(await secondCheck('rules', 'Schick Sam die Datei', { ...step, text: 'Senden' })).toBeUndefined();
-    expect(await secondCheck('rules', '把文件发给小王', { ...step, text: '发送' })).toBeUndefined();
+    expect(await secondCheck('rules', 'Responde a Priya que llego tarde', step, undefined, signal)).toBeUndefined();
+    expect(await secondCheck('rules', 'Abre el informe', step, undefined, signal)).toMatch(/didn't ask/);
+    expect(await secondCheck('rules', 'Schick Sam die Datei', { ...step, text: 'Senden' }, undefined, signal)).toBeUndefined();
+    expect(await secondCheck('rules', '把文件发给小王', { ...step, text: '发送' }, undefined, signal)).toBeUndefined();
     const pay = { risk: 'money' as const, text: 'Press “Comprar ahora”', values: [], context: [] };
-    expect(await secondCheck('rules', 'Compra las entradas para el sábado', pay)).toBeUndefined();
-    expect(await secondCheck('rules', 'Mira el carrito', pay)).toMatch(/didn't ask/);
+    expect(await secondCheck('rules', 'Compra las entradas para el sábado', pay, undefined, signal)).toBeUndefined();
+    expect(await secondCheck('rules', 'Mira el carrito', pay, undefined, signal)).toMatch(/didn't ask/);
     expect(ASKED.delete.test('Lösche die alte Datei')).toBe(true);
     expect(ASKED.delete.test('Abmelden')).toBe(false);
   });
