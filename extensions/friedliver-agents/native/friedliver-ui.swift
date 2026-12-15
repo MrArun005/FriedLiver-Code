@@ -738,7 +738,8 @@ case "act":
     guard let found = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
     if found.secure { finish(["trusted": true, "error": "secure"]) }
     let element = found.element
-    if !inBackground {
+    // Brought forward, and a moment for that to take; an app already in front has nothing to wait for.
+    if !inBackground && focusedPid() != pid {
         NSRunningApplication(processIdentifier: pid)?.activate(options: [])
         usleep(120_000)
     }
@@ -793,8 +794,11 @@ case "keys":
         }
     }
     guard let running = NSRunningApplication(processIdentifier: pid) else { finish(["trusted": true, "error": "gone"]) }
-    running.activate(options: [])
-    usleep(200_000)
+    // Brought forward, and a moment for that to take; an app already in front has nothing to wait for.
+    if focusedPid() != pid {
+        running.activate(options: [])
+        usleep(200_000)
+    }
     let source = CGEventSource(stateID: .combinedSessionState)
     guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
           let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { finish(["trusted": true, "error": "the key could not be made"]) }

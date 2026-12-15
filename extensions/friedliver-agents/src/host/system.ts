@@ -552,8 +552,11 @@ public static class FlUi {
       if (Secure(e)) return Answer("error", "secure");
       if (!background) {
         var window = Window(pid);
-        if (window != null) Front(Handle(window));
-        System.Threading.Thread.Sleep(120);
+        // Brought forward, and a moment for that to take; a window already in front has nothing to wait for.
+        IntPtr wh = window != null ? Handle(window) : IntPtr.Zero;
+        bool already = wh != IntPtr.Zero && GetForegroundWindow() == wh && !IsIconic(wh);
+        if (window != null) Front(wh);
+        if (!already) System.Threading.Thread.Sleep(120);
       }
       object p;
       if (action == "press") {
@@ -610,8 +613,10 @@ public static class FlUi {
       var window = Window(pid);
       if (window == null) return Answer("error", "the app has no window to send keys to");
       var h = Handle(window);
+      // Brought forward, and a moment for that to take; a window already in front has nothing to wait for.
+      bool already = h != IntPtr.Zero && GetForegroundWindow() == h && !IsIconic(h);
       if (!Front(h)) return Answer("error", "its window would not come to the front, so no keys were sent");
-      System.Threading.Thread.Sleep(200);
+      if (!already) System.Threading.Thread.Sleep(200);
       // To that app only, never to whatever happens to be in front.
       uint owner;
       GetWindowThreadProcessId(GetForegroundWindow(), out owner);
