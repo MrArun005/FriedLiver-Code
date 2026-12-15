@@ -14,9 +14,13 @@ import Speech
 /// recognizer in memory and is never written anywhere.
 final class WakeListener {
     var name = Wake.defaultName
+    /// How readily it wakes (Wake Word › Sensitivity): the recognizer's confidence it must reach (WakeGate).
+    var sensitivity = WakeSensitivity.default
     /// Heard: what came after the wake word in the same breath ("" when nothing yet). Listening has stopped.
     var onWake: (String) -> Void = { _ in }
     var onProblem: (VoiceListener.Problem) -> Void = { _ in }
+    /// Listening started or stopped (for the menu-bar indicator).
+    var onState: () -> Void = {}
 
     private let engine = AVAudioEngine()
     private let queue = DispatchQueue(label: "dev.friedliver.companion.wake")
@@ -44,6 +48,7 @@ final class WakeListener {
     func stop() {
         guard isOn else { return }
         isOn = false
+        onState()
         if engine.isRunning { engine.stop() }
         engine.inputNode.removeTap(onBus: 0)
         queue.async { self.endRequest() }
@@ -66,6 +71,7 @@ final class WakeListener {
         }
         fired = false
         isOn = true
+        onState()
     }
 
     /// On the queue: keeps a second of audio, and feeds a request while someone talks.
@@ -75,7 +81,8 @@ final class WakeListener {
         if WakeListener.rms(buffer) > WakeListener.speaking { lastLoud = now }
         if let request {
             request.append(buffer)
-            if now.timeIntervalSince(lastLoud) > 2.5 || now.timeIntervalSince(startedAt) > 12 { endRequest() }
+            // Ended for quiet, it finishes rather than is cancelled: Low sensitivity waits for that final result.
+            if now.timeIntervalSince(lastLoud) > 2.5 || now.timeIntervalSince(startedAt) > 12 { endRequest(finish: true) }
             return
         }
         preroll.append(buffer)
@@ -100,10 +107,15 @@ final class WakeListener {
         self.request = request
         startedAt = Date()
         let wanted = name
+        // One gate per request, kept with its task: a request ended for quiet still delivers its final result to it.
+        var gate = WakeGate(sensitivity)
         task = recognizer.recognitionTask(with: request) { [weak self] result, _ in
-            guard let self, let text = result?.bestTranscription.formattedString, let rest = Wake.match(text, name: wanted) else { return }
+            guard let self, let result else { return }
+            let text = result.bestTranscription.formattedString
+            let rest = Wake.match(text, name: wanted)
+            let confidences = result.bestTranscription.segments.map { $0.confidence }
             self.queue.async {
-                guard !self.fired else { return }
+                guard !self.fired, gate.heard(matched: rest != nil, isFinal: result.isFinal, confidences: confidences), let rest else { return }
                 self.fired = true
                 self.endRequest()
                 DispatchQueue.main.async {
@@ -114,9 +126,9 @@ final class WakeListener {
         }
     }
 
-    private func endRequest() {
+    private func endRequest(finish: Bool = false) {
         request?.endAudio()
-        task?.cancel()
+        if finish { task?.finish() } else { task?.cancel() }
         request = nil
         task = nil
     }
