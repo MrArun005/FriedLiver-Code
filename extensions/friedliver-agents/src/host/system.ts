@@ -346,10 +346,23 @@ public static class FlUi {
   }
 
   // ---- read ----
-  /// settleMs above 0 (after an action): read again every 120 ms until two reads agree, or the time is up.
+  /// settleMs above 0 (after an action): the app's UI Automation events are listened to until none has come for
+  /// 150 ms, then the window is read once (again if an event came during that read). Where events cannot be listened
+  /// to: read again every 120 ms until two reads agree. Either way, no longer than settleMs.
   public static string Read(int pid, string from, bool menus, int depthLimit, int nodeLimit, int settleMs) {
     try {
       var until = DateTime.UtcNow.AddMilliseconds(Math.Max(0, Math.Min(5000, settleMs)));
+      if (settleMs > 0 && Listen(pid)) {
+        try {
+          Quiet(until);
+          for (;;) {
+            long started = DateTime.UtcNow.Ticks;
+            string read = ReadOnce(pid, from, menus, depthLimit, nodeLimit);
+            if (System.Threading.Interlocked.Read(ref heardAt) < started || DateTime.UtcNow >= until) return read;
+            Quiet(until);
+          }
+        } finally { Unlisten(); }
+      }
       string last = ReadOnce(pid, from, menus, depthLimit, nodeLimit);
       while (settleMs > 0 && DateTime.UtcNow < until) {
         System.Threading.Thread.Sleep(120);
@@ -359,6 +372,37 @@ public static class FlUi {
       }
       return last;
     } catch (Exception x) { return Failed(x); }
+  }
+
+  /// When the app last said something changed (ticks): a structure change, a name, value or enabled state, the focus,
+  /// or a window that opened.
+  static long heardAt;
+  static void Heard() { System.Threading.Interlocked.Exchange(ref heardAt, DateTime.UtcNow.Ticks); }
+  static StructureChangedEventHandler onStructure;
+  static AutomationPropertyChangedEventHandler onProperty;
+  static AutomationFocusChangedEventHandler onFocus;
+  static AutomationEventHandler onOpened;
+
+  static bool Listen(int pid) {
+    var window = Window(pid);
+    if (window == null) return false;
+    onStructure = (o, e) => Heard();
+    onProperty = (o, e) => Heard();
+    onFocus = (o, e) => Heard();
+    onOpened = (o, e) => Heard();
+    try {
+      Automation.AddStructureChangedEventHandler(window, TreeScope.Subtree, onStructure);
+      Automation.AddAutomationPropertyChangedEventHandler(window, TreeScope.Subtree, onProperty, AutomationElement.NameProperty, ValuePattern.ValueProperty, AutomationElement.IsEnabledProperty);
+      Automation.AddAutomationFocusChangedEventHandler(onFocus);
+      Automation.AddAutomationEventHandler(WindowPattern.WindowOpenedEvent, AutomationElement.RootElement, TreeScope.Children, onOpened);
+    } catch (Exception) { Unlisten(); return false; }
+    Heard();
+    return true;
+  }
+  static void Unlisten() { try { Automation.RemoveAllEventHandlers(); } catch (Exception) { } }
+  /// Until nothing has been heard for 150 ms, or until.
+  static void Quiet(DateTime until) {
+    while (DateTime.UtcNow < until && DateTime.UtcNow.Ticks - System.Threading.Interlocked.Read(ref heardAt) < TimeSpan.TicksPerMillisecond * 150) System.Threading.Thread.Sleep(20);
   }
 
   static string ReadOnce(int pid, string from, bool menus, int depthLimit, int nodeLimit) {

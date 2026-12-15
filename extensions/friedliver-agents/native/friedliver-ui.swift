@@ -417,6 +417,57 @@ final class Watcher {
     func say(_ line: String) { FileHandle.standardOutput.write(Data("\(line)\n".utf8)) }
 }
 
+/// The app's accessibility notifications after an action, for reading its window once it has settled: what was
+/// created, destroyed, changed its value, title, focus or layout, and sheets, menus and windows that opened.
+final class Settle {
+    /// When the app last said something changed (at first, when listening began).
+    var last = Date()
+    /// Quiet this long means settled.
+    let quietFor: TimeInterval = 0.15
+    private let observer: AXObserver
+    private let app: AXUIElement
+    private var names: [String] = []
+
+    init?(_ app: AXUIElement, _ pid: pid_t) {
+        var made: AXObserver?
+        let callback: AXObserverCallback = { _, _, _, info in
+            guard let info = info else { return }
+            Unmanaged<Settle>.fromOpaque(info).takeUnretainedValue().last = Date()
+        }
+        guard AXObserverCreate(pid, callback, &made) == .success, let observer = made else { return nil }
+        self.observer = observer
+        self.app = app
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        for name in ["AXValueChanged", "AXUIElementDestroyed", "AXCreated", "AXFocusedUIElementChanged", "AXFocusedWindowChanged",
+                     "AXMainWindowChanged", "AXWindowCreated", "AXTitleChanged", "AXSelectedChildrenChanged", "AXSelectedRowsChanged",
+                     "AXRowCountChanged", "AXLayoutChanged", "AXMenuOpened", "AXMenuClosed", "AXSheetCreated", "AXDrawerCreated"]
+            where AXObserverAddNotification(observer, app, name as CFString, me) == .success {
+            names.append(name)
+        }
+        if names.isEmpty { return nil }
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), .defaultMode)
+        last = Date()
+    }
+
+    /// Delivers what the app has said so far.
+    func pump() {
+        while CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {}
+    }
+
+    /// Until the app has said nothing for `quietFor`, or `until`.
+    func quiet(until: Date) {
+        while Date() < until {
+            if Date().timeIntervalSince(last) >= quietFor { return }
+            _ = CFRunLoopRunInMode(.defaultMode, 0.02, false)
+        }
+    }
+
+    func close() {
+        for name in names { AXObserverRemoveNotification(observer, app, name as CFString) }
+        CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), .defaultMode)
+    }
+}
+
 let arguments = CommandLine.arguments
 guard arguments.count >= 3, let pid = pid_t(arguments[2]), pid > 0 else { usage() }
 let command = arguments[1]
@@ -517,11 +568,27 @@ case "read":
         }
     }
     func fingerprint() -> Data { (try? JSONSerialization.data(withJSONObject: ["t": title, "n": nodes], options: [.sortedKeys])) ?? Data() }
-    readOnce()
-    // Settling: the window is read again every 120 ms until it reads the same twice (or the time is up), instead
-    // of a fixed wait after every action.
     let settleUntil = Date().addingTimeInterval(Double(settleMs) / 1000)
-    if settleMs > 0 {
+    // Settling after an action, by the app's own events: its accessibility notifications are listened to until none
+    // has come for a moment (or the time is up), then the window is read once; again if one came during that read.
+    var heard: Settle? = nil
+    if settleMs > 0, let settle = Settle(app, pid) {
+        heard = settle
+        settle.quiet(until: settleUntil)
+        repeat {
+            let started = Date()
+            readOnce()
+            settle.pump()
+            if settle.last < started || Date() >= settleUntil || Date() >= deadline { break }
+            settle.quiet(until: settleUntil)
+        } while true
+        settle.close()
+    } else {
+        readOnce()
+    }
+    // Without the app's events (it sends none, or they cannot be listened to): read again every 120 ms until it
+    // reads the same twice, or the time is up.
+    if settleMs > 0 && heard == nil {
         var last = fingerprint()
         while Date() < settleUntil && Date() < deadline {
             usleep(120_000)
