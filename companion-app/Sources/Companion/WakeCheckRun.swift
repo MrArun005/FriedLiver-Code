@@ -1,7 +1,7 @@
 import CompanionCore
 import Foundation
 
-/// `--wake-check <audio> --name <name> --out <json> [--expect <words>] [--send]`: CI's check of the wake word. The
+/// `--wake-check <audio> [--name <name>] --out <json> [--expect <words>] [--send]`: CI's check of the wake word. The
 /// file is recognized on this Mac only (VoiceListener.transcribe, as `--voice-check`), "hey <name>" must be in it,
 /// and what follows is the request. With `--send` that request goes to the FriedLiver window listening for voice,
 /// over the same link the Companion uses (VoiceLinkClient), as a finished utterance; the editor's answer is kept.
@@ -17,7 +17,10 @@ enum WakeCheckRun {
             exit(2)
         }
         let out = value("--out")
-        let name = Wake.cleanName(value("--name"))
+        // The name given, else what the Companion answers to: the chosen character's name unless the person named it.
+        let defaults = UserDefaults.standard
+        let name = value("--name").map { Wake.cleanName($0) }
+            ?? Wake.effectiveName(override: defaults.string(forKey: "wakeName"), character: CharacterChoice(saved: defaults.string(forKey: "character")).displayName)
         let expect = value("--expect") ?? ""
         let send = args.contains("--send")
         var done = false

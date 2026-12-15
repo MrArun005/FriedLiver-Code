@@ -55,8 +55,12 @@ function runAsync(file: string, args: string[], opts: { env?: NodeJS.ProcessEnv;
   });
 }
 
-/** The owner's name for it: not the default, to show any name works. */
-const NAME = 'Thor';
+/**
+ * What it answers to: the chosen Companion character's name (the Companion's default), here the built-in "thunder",
+ * set as the person would pick it, with no name of their own: "Hey Thunder".
+ */
+const CHARACTER = 'thunder';
+const NAME: string = req(path.join(REPO, 'companion-cross', 'src', 'wake.js')).effectiveName('', req(path.join(REPO, 'companion-cross', 'src', 'characters.js')).displayName(`${CHARACTER}.svg`));
 /** What is said, and how long after the last sentence reached FriedLiver (scaled: 20 s and 10 s for 2 min and 1 min). */
 const SAID = [
   { id: 'u1', words: 'can you please open Antigravity and create a tic-tac-toe game.', after: 0 },
@@ -225,6 +229,16 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const chromeProfile = MAC ? path.join(home, 'Library', 'Application Support', 'Google', 'Chrome') : path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data');
     mkdirSync(chromeProfile, { recursive: true });
     writeFileSync(path.join(chromeProfile, 'First Run'), '');
+    // The Companion's character, chosen as the person would (the menu writes the same setting), and no name of their own.
+    if (MAC) {
+      execFileSync('/usr/bin/defaults', ['write', 'dev.friedliver.companion', 'character', CHARACTER]);
+      try {
+        execFileSync('/usr/bin/defaults', ['delete', 'dev.friedliver.companion', 'wakeName'], { stdio: 'ignore' });
+      } catch {
+        // Never set.
+      }
+    }
+    mark('setup', { character: CHARACTER, wakeName: NAME });
     antigravityInstalled = MAC ? existsSync('/Applications/Antigravity.app') : existsSync(path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Antigravity', 'Antigravity.exe'));
     mark('setup', { antigravityInstalled, editorSettings: editorDirs });
   }
@@ -767,7 +781,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       const app = path.join(REPO, 'companion-app', 'dist', 'Companion.app');
       // The moment the spoken file goes to the recognizer: where the video's sound puts it.
       clips.push({ id: u.id, file: audio, at: Date.now(), said: sentence, heard: '' });
-      await runAsync(path.join(REPO, 'companion-app', 'scripts', 'wake-check.sh'), [app, NAME, out, '--send'], { env: { ...process.env, WAKE_AUDIO: audio, WAKE_EXPECT: u.words }, timeoutMs: 180_000 });
+      // No name given: the Companion answers to its chosen character's name, as it does for the person.
+      await runAsync(path.join(REPO, 'companion-app', 'scripts', 'wake-check.sh'), [app, '', out, '--send'], { env: { ...process.env, WAKE_AUDIO: audio, WAKE_EXPECT: u.words }, timeoutMs: 180_000 });
       const r = JSON.parse(readFileSync(out, 'utf8')) as { status: string; transcript?: string; wake?: boolean; request?: string; reply?: string; into?: string; reason?: string };
       mark('heard', { id: u.id, said: sentence, transcript: r.transcript, wake: r.wake, request: r.request, reply: r.reply, into: r.into, ms: Date.now() - t, by: 'the Mac Companion (--wake-check --send)' });
       if (r.status !== 'ok' || !r.wake || !r.request) throw new Error(`The Mac did not hear "Hey ${NAME}" and a request: ${JSON.stringify(r)}`);

@@ -34,6 +34,19 @@ public enum Wake {
         return out
     }
 
+    /// The name it answers to: the person's own name for it (an override) when set, else the chosen character's name,
+    /// else FriedLiver. Clearing the override follows the character again.
+    public static func effectiveName(override: String?, character: String?) -> String {
+        let own = (override ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return own.isEmpty ? cleanName(character) : cleanName(own)
+    }
+
+    /// A name too short to be told apart reliably (under 3 letters): what to say, or nil.
+    public static func nameWarning(_ name: String?) -> String? {
+        let n = cleanName(name)
+        return n.filter { $0.isLetter }.count < 3 ? "“\(n)” is short for a wake word and may be missed or heard by mistake; set a longer name under Wake Word › Name." : nil
+    }
+
     /// What the person says: "Hey Thor".
     public static func phrase(_ name: String?) -> String { "Hey \(cleanName(name))" }
 

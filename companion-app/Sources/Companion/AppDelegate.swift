@@ -189,9 +189,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - The wake word ("Hey <name>", off until turned on)
 
     private var wakeOn: Bool { UserDefaults.standard.bool(forKey: "wakeWord") }
-    private var wakeName: String { Wake.cleanName(UserDefaults.standard.string(forKey: "wakeName")) }
+    /// The chosen character's name unless the person named it themselves (Wake Word › Name).
+    private var wakeName: String { Wake.effectiveName(override: UserDefaults.standard.string(forKey: "wakeName"), character: store.choice.displayName) }
+    private var wakeFollowsCharacter: Bool { (UserDefaults.standard.string(forKey: "wakeName") ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// The name changed (another character, or an override): the recognizer's phrase and the line follow at once.
+    private func wakeRenamed() {
+        wake.stop()
+        listenForWake()
+        guard wakeOn else { return }
+        character?.say(Wake.nameWarning(wakeName) ?? Wake.listeningLine(wakeName), sticky: true)
+    }
 
     private func setUpWake() {
+        character?.characterChanged = { [weak self] in
+            guard let self, self.wakeFollowsCharacter else { return }
+            DispatchQueue.main.async { self.wakeRenamed() }
+        }
         wake.onWake = { [weak self] heard in self?.voice.startFromWake(heard) }
         wake.onProblem = { [weak self] problem in
             UserDefaults.standard.set(false, forKey: "wakeWord")
@@ -225,17 +239,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "What should I answer to?"
-        alert.informativeText = "Say “Hey” and this name to talk to FriedLiver, like “Hey Thor”. One to three words."
+        alert.informativeText = "Say “Hey” and this name to talk to FriedLiver, like “Hey Thor”. One to three words. Leave it empty to use the character’s name (\(store.choice.displayName))."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
-        field.stringValue = wakeName
+        field.stringValue = UserDefaults.standard.string(forKey: "wakeName") ?? ""
         alert.accessoryView = field
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        UserDefaults.standard.set(Wake.cleanName(field.stringValue), forKey: "wakeName")
-        wake.stop()
-        listenForWake()
-        if wakeOn { character?.say(Wake.listeningLine(wakeName), sticky: true) }
+        // Empty: follow the character's name again.
+        let typed = field.stringValue.trimmingCharacters(in: .whitespaces)
+        UserDefaults.standard.set(typed.isEmpty ? "" : Wake.cleanName(typed), forKey: "wakeName")
+        wakeRenamed()
     }
 
     private func wakeItem() -> NSMenuItem {
@@ -247,7 +261,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggle.state = wakeOn ? .on : .off
         return submenu("Wake Word", symbol: "waveform", help: wakeOn ? Wake.listeningLine(wakeName) : "Say “\(phrase)” to talk", items: [
             toggle,
-            action("Name: \(wakeName)…", help: "Any name: Thor, IronMan…") { [weak self] in self?.askWakeName() },
+            { () -> NSMenuItem in
+                let follow = action("Use the Character's Name", help: "Now “\(store.choice.displayName)”") { [weak self] in
+                    guard let self else { return }
+                    UserDefaults.standard.set(self.wakeFollowsCharacter ? self.wakeName : "", forKey: "wakeName")
+                    self.wakeRenamed()
+                }
+                follow.state = wakeFollowsCharacter ? .on : .off
+                return follow
+            }(),
+            action("Name: \(wakeName)…", help: "Your own name for it: Thor, IronMan…") { [weak self] in self?.askWakeName() },
             .separator(),
             note("Heard on this Mac only; the audio is never kept"),
             note("Listens while on, so it uses some battery"),

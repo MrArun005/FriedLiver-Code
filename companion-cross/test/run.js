@@ -327,6 +327,16 @@ assert.deepStrictEqual(wk.matchWake('Hey Thor', 'Thor'), { rest: '' }, 'the wake
 assert.deepStrictEqual(wk.matchWake('hey Thor stop hey thor open mail', 'Thor'), { rest: 'open mail' }, 'the last time it was said');
 assert.deepStrictEqual(wk.matchWake('Hey Thór, open mail', 'Thor'), { rest: 'open mail' }, 'accents folded');
 for (const miss of ['they thought about it', 'Thor open mail', 'hey there Thor', 'hey thorough job', '']) assert.strictEqual(wk.matchWake(miss, 'Thor'), null, miss);
+// The name follows the chosen character; the person's own name for it wins; clearing it follows the character again.
+assert.strictEqual(wk.effectiveName('', 'Thor'), 'Thor');
+assert.strictEqual(wk.effectiveName('', 'Iron Man'), 'Iron Man', 'switching character changes the phrase');
+assert.strictEqual(wk.wakePhrase(wk.effectiveName('', 'Panda')), 'Hey Panda');
+assert.strictEqual(wk.effectiveName('Jarvis', 'Thor'), 'Jarvis', 'the override wins');
+assert.strictEqual(wk.effectiveName('  ', 'Thor'), 'Thor', 'a cleared override follows the character');
+assert.strictEqual(wk.effectiveName('', ''), 'FriedLiver');
+assert.strictEqual(wk.effectiveName('', 'Spider-Man!'), 'Spider-Man', 'odd characters cleaned');
+assert.match(wk.nameWarning('Jo'), /short for a wake word/);
+assert.strictEqual(wk.nameWarning('Thor'), '');
 assert.deepStrictEqual(vo.parseHelperLine('{"wake":true,"heard":"hey Thor","confidence":0.83,"endMs":1240}'), { kind: 'wake', heard: 'hey Thor', confidence: 0.83, endMs: 1240 });
 assert.deepStrictEqual(vo.parseHelperLine('{"wake":true,"endMs":-4}'), { kind: 'wake', heard: '', endMs: 0 });
 assert.deepStrictEqual(vo.parseHelperLine('{"waking":true}'), { kind: 'waking', on: true });

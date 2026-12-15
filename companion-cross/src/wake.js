@@ -59,4 +59,20 @@ function matchWake(text, name) {
   return { rest };
 }
 
-module.exports = { DEFAULT_NAME, GREETINGS, cleanName, nameForms, wakePhrase, listeningLine, matchWake };
+/**
+ * The name it answers to: the person's own name for it when they set one (an override), else the chosen character's
+ * name ("Thor" for thor.svg), else FriedLiver. Clearing the override follows the character again.
+ */
+function effectiveName(override, characterName) {
+  const own = String(override == null ? '' : override).trim();
+  if (own) return cleanName(own);
+  return cleanName(characterName);
+}
+
+/** A name too short for a recognizer to tell apart reliably (under 3 letters): what to say, or ''. */
+function nameWarning(name) {
+  const letters = (cleanName(name).match(/\p{L}/gu) || []).length;
+  return letters < 3 ? `“${cleanName(name)}” is short for a wake word and may be missed or heard by mistake; set a longer name under Wake Word › Name.` : '';
+}
+
+module.exports = { effectiveName, nameWarning, DEFAULT_NAME, GREETINGS, cleanName, nameForms, wakePhrase, listeningLine, matchWake };

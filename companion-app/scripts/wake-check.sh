@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app="${1:-dist/Companion.app}"
-name="${2:-Thor}"
+name="${2-Thor}"
 work="$(mktemp -d)"
 out="${3:-$work/wake.json}"
 request="open TextEdit and type hello"
@@ -29,18 +29,21 @@ defaults write com.apple.assistant.support "Dictation Enabled" -bool true || tru
 defaults write com.apple.HIToolbox AppleDictationAutoEnable -int 1 || true
 
 rm -f "$out"
-open -W -n "$app" --args --wake-check "$audio" --name "$name" --out "$out" --expect "$expect" ${send[@]+"${send[@]}"} || true
+# An empty name: the Companion's own (the chosen character's, unless the person set one).
+named=()
+if [ -n "$name" ]; then named=(--name "$name"); fi
+open -W -n "$app" --args --wake-check "$audio" ${named[@]+"${named[@]}"} --out "$out" --expect "$expect" ${send[@]+"${send[@]}"} || true
 if [ ! -s "$out" ]; then
-  "$app/Contents/MacOS/Companion" --wake-check "$audio" --name "$name" --out "$out" --expect "$expect" ${send[@]+"${send[@]}"} || true
+  "$app/Contents/MacOS/Companion" --wake-check "$audio" ${named[@]+"${named[@]}"} --out "$out" --expect "$expect" ${send[@]+"${send[@]}"} || true
 fi
 test -s "$out" || { echo "::error::the wake word check wrote no result"; exit 1; }
 cat "$out"; echo
 status="$(jq -r .status "$out")"
 case "$status" in
   ok)
-    if [ "$(jq -r .wake "$out")" != "true" ]; then echo "::error::\"Hey $name\" was not heard (heard \"$(jq -r .transcript "$out")\")"; exit 1; fi
+    if [ "$(jq -r .wake "$out")" != "true" ]; then echo "::error::\"Hey $(jq -r .name "$out")\" was not heard (heard \"$(jq -r .transcript "$out")\")"; exit 1; fi
     if [ "$(jq -r .heard "$out")" != "true" ]; then echo "::error::the request after the wake word was not heard (\"$(jq -r .request "$out")\")"; exit 1; fi
-    echo "wake word check: passed, \"Hey $name\" and the request heard on the Mac itself"
+    echo "wake word check: passed, \"Hey $(jq -r .name "$out")\" and the request heard on the Mac itself"
     ;;
   skipped) echo "::warning title=Wake word check skipped::$(jq -r .reason "$out")" ;;
   *) echo "::error::wake word check failed: $(jq -r .reason "$out")"; exit 1 ;;

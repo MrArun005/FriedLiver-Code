@@ -668,4 +668,14 @@ final class WakeTests: XCTestCase {
             XCTAssertNil(Wake.match(miss, name: "Thor"), miss)
         }
     }
+
+    func testTheNameFollowsTheCharacterUnlessTheyNameItThemselves() {
+        XCTAssertEqual(Wake.effectiveName(override: nil, character: CharacterChoice.builtIn("thor").displayName), "Thor")
+        XCTAssertEqual(Wake.phrase(Wake.effectiveName(override: "", character: CharacterChoice.file("iron-man.png").displayName)), "Hey Iron Man")
+        XCTAssertEqual(Wake.effectiveName(override: "Jarvis", character: "Thor"), "Jarvis")
+        XCTAssertEqual(Wake.effectiveName(override: "  ", character: "Thor"), "Thor")
+        XCTAssertEqual(Wake.effectiveName(override: nil, character: nil), "FriedLiver")
+        XCTAssertNotNil(Wake.nameWarning("Jo"))
+        XCTAssertNil(Wake.nameWarning("Thor"))
+    }
 }

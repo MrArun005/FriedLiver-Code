@@ -147,6 +147,8 @@ function usePower() { characterWin?.webContents.send('power'); }
 function chooseCharacter(file) {
   settings.character = file;
   saveSettings();
+  // The wake word follows the character unless the person named it themselves.
+  if (!String(settings.wakeName || '').trim()) setTimeout(wakeRename, 0);
   characterWin?.webContents.send('character', stageData().chosen);
   refreshTray();
 }
@@ -243,8 +245,9 @@ function menuTemplate() {
         { label: 'Off', type: 'radio', checked: voice.voiceShortcut(settings.voiceShortcut) === '', click: () => setVoiceShortcut('off') },
         { label: 'Heard on this PC only; the audio is never kept', enabled: false },
         { type: 'separator' }, { label: 'Wake Word', enabled: false },
-        { label: settings.wakeWord ? wake.listeningLine(settings.wakeName) : `Listen for “${wake.wakePhrase(settings.wakeName)}”`, type: 'checkbox', checked: !!settings.wakeWord, click: (item) => setWake(item.checked) },
-        { label: `Name: ${wake.cleanName(settings.wakeName)}…`, click: openWakeName },
+        { label: settings.wakeWord ? wake.listeningLine(wakeNameNow()) : `Listen for “${wake.wakePhrase(wakeNameNow())}”`, type: 'checkbox', checked: !!settings.wakeWord, click: (item) => setWake(item.checked) },
+        { label: "Use the Character's Name", type: 'checkbox', checked: !String(settings.wakeName || '').trim(), click: (item) => setWakeOverride(item.checked ? '' : wakeNameNow()) },
+        { label: `Name: ${wakeNameNow()}…`, click: openWakeName },
         { label: 'Its own small recognizer listens while on', enabled: false }] : []),
       ...notesSettingsItems(),
     ] },
@@ -865,21 +868,42 @@ function voiceToggle() { if (voiceNow.utterance) voiceFinish(); else voiceStart(
 // small recognizer (voice-win.js) listens while it is on and the microphone is free; once it hears the phrase, the
 // request is heard as for hold-to-talk, and afterwards it listens again. The tray says it listens; Windows shows its
 // microphone-in-use icon too.
+/** The name it answers to now: the person's override, else the chosen character's name (wake.js effectiveName). */
+function wakeNameNow() {
+  let character = '';
+  try { character = (stageData().chosen || {}).name || ''; } catch { /* no characters: the default name */ }
+  return wake.effectiveName(settings.wakeName, character);
+}
+/** An override ('' follows the character again); the grammar is reloaded at once. */
+function setWakeOverride(name) {
+  settings.wakeName = String(name || '').trim() ? wake.cleanName(name) : '';
+  saveSettings();
+  wakeRename();
+}
+/** The name changed (an override, or another character): the wake grammar and the listening line follow at once. */
+function wakeRename() {
+  listener?.wakeOff();
+  wakeListen();
+  refreshTray();
+  if (!settings.wakeWord) return;
+  const warn = wake.nameWarning(wakeNameNow());
+  say(warn || wake.listeningLine(wakeNameNow()), { sticky: true });
+}
 function wakeListen() {
   if (!VOICE.ok || !settings.wakeWord || voiceNow.utterance || notesNow.id) { listener?.wakeOff(); wakeShown(); return; }
-  voiceWin.setWakeName(settings.wakeName);
+  voiceWin.setWakeName(wakeNameNow());
   listener = listener || new voiceWin.WinListener(voiceEvent);
   listener.wakeOn();
   wakeShown();
 }
-function wakeShown() { tray?.setToolTip(settings.wakeWord && VOICE.ok ? `Companion · ${wake.listeningLine(settings.wakeName)}` : 'Companion'); }
+function wakeShown() { tray?.setToolTip(settings.wakeWord && VOICE.ok ? `Companion · ${wake.listeningLine(wakeNameNow())}` : 'Companion'); }
 function setWake(on) {
   settings.wakeWord = !!on;
   saveSettings();
   listener?.wakeOff();
   wakeListen();
   refreshTray();
-  say(on ? `${wake.listeningLine(settings.wakeName)}. Say it, then what you want; heard on this PC only.` : 'The wake word is off.', { sticky: true });
+  say(on ? `${wake.listeningLine(wakeNameNow())}. Say it, then what you want; heard on this PC only.` : 'The wake word is off.', { sticky: true });
 }
 let wakeWin = null;
 function openWakeName() {
@@ -898,16 +922,11 @@ function openWakeName() {
   wakeWin.on('closed', () => { wakeWin = null; });
 }
 const fromWake = (e) => wakeWin && e.sender === wakeWin.webContents;
-ipcMain.handle('wake:name', (e) => (fromWake(e) ? wake.cleanName(settings.wakeName) : ''));
+ipcMain.handle('wake:name', (e) => (fromWake(e) ? String(settings.wakeName || '') : ''));
 ipcMain.on('wake:save', (e, name) => {
   if (!fromWake(e)) return;
-  settings.wakeName = wake.cleanName(typeof name === 'string' ? name : '');
-  saveSettings();
   wakeWin.close();
-  listener?.wakeOff();
-  wakeListen();
-  refreshTray();
-  if (settings.wakeWord) say(wake.listeningLine(settings.wakeName), { sticky: true });
+  setWakeOverride(typeof name === 'string' ? name : '');
 });
 ipcMain.on('wake:close', (e) => { if (fromWake(e)) wakeWin.close(); });
 /** That's all: the helper sends what it heard as the end of this utterance. */

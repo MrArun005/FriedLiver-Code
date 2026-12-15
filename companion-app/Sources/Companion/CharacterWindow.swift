@@ -657,8 +657,12 @@ final class CharacterWindowController {
 
     // MARK: - The picture
 
+    /// Another character was chosen (the wake word follows its name).
+    var characterChanged: () -> Void = {}
+
     func setCharacter(_ choice: CharacterChoice) {
         store.choice = choice
+        characterChanged()
         loadPicture()
         entered = false
         if isPlaced, let art = act { enter(art, at: panel.frame.origin) } // the new one makes its entrance, here or when it comes out
