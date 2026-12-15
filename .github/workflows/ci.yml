@@ -11,6 +11,11 @@ on:
   # update-prs.yml starts it on a pull request branch it merged main into: its push
   # (made with the workflow token) starts no workflow by itself.
   workflow_dispatch:
+    # TEMPORARY (feat/live-model, removed before review): run one part while live-model.yml is not on main yet.
+    inputs:
+      only:
+        description: 'TEMPORARY: live-model or stores'
+        default: ''
 
 # Read-only token; pull requests from forks get no secrets either (this is not pull_request_target).
 permissions:
@@ -23,6 +28,7 @@ concurrency:
 
 jobs:
   test:
+    if: ${{ !inputs.only }}
     strategy:
       fail-fast: false
       matrix:
@@ -275,6 +281,58 @@ jobs:
       - name: App controls helper on a real window
         if: always() && runner.os == 'macOS'
         run: extensions/friedliver-agents/native/ui-check.sh
+
+  # TEMPORARY (feat/live-model): the live-model workflow, callable before it is on main.
+  temp-live-model:
+    if: inputs.only == 'live-model'
+    permissions:
+      contents: read
+      models: read
+    uses: ./.github/workflows/live-model.yml
+    with:
+      windows-model: qwen2.5:7b
+      mac-model: qwen2.5:3b
+      minutes: '45'
+
+  # TEMPORARY (feat/live-model): only the real stores, on both desktops.
+  temp-stores:
+    if: inputs.only == 'stores'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Chrome and a recorder
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then command -v ffmpeg || brew install ffmpeg; [ -d "/Applications/Google Chrome.app" ] || brew install --cask google-chrome; else command -v ffmpeg || choco install ffmpeg -y --no-progress; fi
+      - name: Real stores, stopped before paying
+        timeout-minutes: 60
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_REAL_STORES: '1'
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
+          FRIEDLIVER_REAL_STORES_DIR: ${{ runner.temp }}/real-stores
+          FRIEDLIVER_REAL_STORES_RECORD: '0'
+        run: |
+          npm ci
+          npx vitest run test/realStores.test.ts
+      - name: Real stores, recorded
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-stores-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/real-stores
+          if-no-files-found: warn
 
   extensions:
     needs: test

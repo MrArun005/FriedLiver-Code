@@ -9,6 +9,18 @@ name: Live model
 # below, for the record), so the model runs on the runner itself with Ollama, its download cached between runs.
 # Manual runs only: it is slow (a CPU model) and drives a real desktop.
 on:
+  # TEMPORARY workflow_call (feat/live-model): ci.yml calls it until this file is on main, where dispatch finds it.
+  workflow_call:
+    inputs:
+      windows-model:
+        type: string
+        default: qwen2.5:7b
+      mac-model:
+        type: string
+        default: qwen2.5:3b
+      minutes:
+        type: string
+        default: '45'
   workflow_dispatch:
     inputs:
       windows-model:
