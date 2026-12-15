@@ -7,6 +7,7 @@ import { SNAPSHOT_LIMITS } from '../host/pageText';
 import type { IndexCall } from '../host/projectIndex';
 import { isAgentKey, type AgentKey } from '../shared/model';
 import { SYSTEM_LIMITS, parseKeys, UI_ID } from '../shared/system';
+import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction } from '../shared/system';
 
 /** Where the host listens: a Unix socket path or a Windows pipe name. */
 export const BRIDGE_ENV = 'FRIEDLIVER_BRIDGE';
@@ -63,7 +64,8 @@ export type SystemCall =
   | { tool: 'system_ui_read'; app: string; from?: string; menus?: boolean }
   | { tool: 'system_ui_act'; app: string; id: string; action: 'press' | 'select' | 'focus' }
   | { tool: 'system_ui_act'; app: string; id: string; action: 'set_value'; value: string }
-  | { tool: 'system_ui_keys'; app: string; keys: string };
+  | { tool: 'system_ui_keys'; app: string; keys: string }
+  | PointerCall;
 
 export type BrowserCall = Extract<BridgeCall, { tool: `browser_${string}` }>;
 
@@ -222,6 +224,9 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       return (a.action === 'press' || a.action === 'select' || a.action === 'focus') && a.value === undefined ? { tool, app: a.app, id: a.id, action: a.action } : null;
     case 'system_ui_keys':
       return name(a.app) && typeof a.keys === 'string' && a.keys.length <= 40 && parseKeys(a.keys) ? { tool, app: a.app, keys: a.keys } : null;
+    case 'system_ui_point':
+    case 'system_ui_type':
+      return name(a.app) ? parsePointer(tool, a.app, a) : null;
     case 'index_changes':
       if (a.since === undefined) return { tool };
       return typeof a.since === 'string' && /^([0-9a-fA-F]{8,64}|last_turn)$/.test(a.since) ? { tool, since: a.since } : null;
@@ -245,4 +250,42 @@ export function parseRequest(line: string): BridgeRequest | null {
 
 export function encodeRequest(id: number, token: string, tool: BridgeCall['tool'], args: Record<string, unknown>): string {
   return `${JSON.stringify({ id, token, tool, args })}\n`;
+}
+
+// ---- Screen and pointer (docs/APP-CONTROL-PLAN.md, phase 4) ----
+
+/**
+ * The pointer in an app's front window, at a pixel of its screenshot (top-left origin), and text typed as
+ * keys there. `to` for a drag; `dx`/`dy` lines for a scroll (positive is right and down).
+ */
+export type PointerCall =
+  | { tool: 'system_ui_point'; app: string; action: Exclude<PointerAction, 'drag' | 'scroll'>; x: number; y: number }
+  | { tool: 'system_ui_point'; app: string; action: 'drag'; x: number; y: number; toX: number; toY: number }
+  | { tool: 'system_ui_point'; app: string; action: 'scroll'; x: number; y: number; dx: number; dy: number }
+  | { tool: 'system_ui_type'; app: string; text: string };
+
+const coord = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= POINTER_LIMITS.coord;
+const lines = (v: unknown): v is number => Number.isInteger(v) && Math.abs(v as number) <= POINTER_LIMITS.scroll;
+/** Only these arguments, and nothing else, are given. */
+const only = (a: Obj, keys: string[]): boolean => Object.keys(a).every((k) => a[k] === undefined || keys.includes(k));
+
+function parsePointer(tool: 'system_ui_point' | 'system_ui_type', app: string, a: Obj): PointerCall | null {
+  if (tool === 'system_ui_type') {
+    // Text typed as keys: a newline is the Return key; other control characters and direction overrides are refused.
+    // eslint-disable-next-line no-control-regex
+    const ok = typeof a.text === 'string' && a.text !== '' && a.text.length <= POINTER_LIMITS.text && !/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(a.text);
+    return ok && only(a, ['app', 'text']) ? { tool, app, text: a.text as string } : null;
+  }
+  const action = a.action;
+  if (!(POINTER_ACTIONS as readonly unknown[]).includes(action) || !coord(a.x) || !coord(a.y)) return null;
+  const { x, y } = a as { x: number; y: number };
+  if (action === 'drag') {
+    return coord(a.to_x) && coord(a.to_y) && only(a, ['app', 'action', 'x', 'y', 'to_x', 'to_y']) ? { tool, app, action, x, y, toX: a.to_x, toY: a.to_y } : null;
+  }
+  if (action === 'scroll') {
+    const dx = a.dx ?? 0;
+    const dy = a.dy ?? 0;
+    return lines(dx) && lines(dy) && (dx !== 0 || dy !== 0) && only(a, ['app', 'action', 'x', 'y', 'dx', 'dy']) ? { tool, app, action, x, y, dx, dy } : null;
+  }
+  return only(a, ['app', 'action', 'x', 'y']) ? { tool, app, action: action as Exclude<PointerAction, 'drag' | 'scroll'>, x, y } : null;
 }

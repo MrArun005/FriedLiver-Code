@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, type SystemTool, DEFAULT_OFF, isBrowserApp, isRiskyControl, isRiskyKeys, keysWords, parseKeys, UI_ID, uiOutline, type UiNode } from '../shared/system';
+import type { PointerCall } from '../bridge/protocol';
 import { checkBrowserUrl, screenshotFile } from './browserRules';
 import { isSensitive } from './permissions';
 import { userSetting, type InspectedSetting } from './settings';
@@ -487,6 +488,10 @@ export class SystemControl {
           once: isBrowserApp(app.name) || isRiskyKeys(keys),
         };
       }
+      case 'system_ui_point':
+        return this.preparePoint(call);
+      case 'system_ui_type':
+        return this.prepareType(call);
     }
   }
 
@@ -609,6 +614,150 @@ export class SystemControl {
     const r = await this.run(e, signal);
     if (r.code !== 0) throw new Error(`It didn't work${said(r) ? `: ${said(r)}` : '.'}`);
     return r;
+  }
+
+  // ---- Screen and pointer (system_ui_point, system_ui_type; docs/APP-CONTROL-PLAN.md, phase 4) ----
+
+  /**
+   * The pointer at a pixel of the app's front window as its screenshot shows it. The card names what
+   * the app says is under the point; the helper checks it again once the app is in front, and acts
+   * only if it is the same and nothing of another app's is on top.
+   */
+  private async preparePoint(call: Extract<PointerCall, { tool: 'system_ui_point' }>): Promise<Prepared> {
+    const app = await this.uiApp(call.app);
+    const pid = String(app.pid);
+    const ask = new AbortController().signal;
+    const at = await this.pointer<PointUnder>(this.uiExec(['point', pid, String(call.x), String(call.y)]), app.name, call, ask);
+    if (at.secure) throw new Error(PASSWORD_FIELD);
+    if (call.action === 'drag') {
+      const end = await this.pointer<PointUnder>(this.uiExec(['point', pid, String(call.toX), String(call.toY)]), app.name, call, ask);
+      if (end.secure) throw new Error(PASSWORD_FIELD);
+    }
+    const role = plain(at.role ?? '', 40) || 'control';
+    const label = plain(at.name ?? '', 120);
+    const thing = at.area || !at.role ? 'an unnamed area' : label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
+    const p = `(${call.x}, ${call.y})`;
+    let text: string;
+    let extra = ['0', '0'];
+    switch (call.action) {
+      case 'click':
+        text = `Click ${thing} at ${p}`;
+        break;
+      case 'double_click':
+        text = `Double-click ${thing} at ${p}`;
+        break;
+      case 'right_click':
+        text = `Right-click ${thing} at ${p}`;
+        break;
+      case 'move':
+        text = `Move the pointer to ${thing} at ${p}`;
+        break;
+      case 'drag':
+        text = `Drag from ${p} to (${call.toX}, ${call.toY}) on ${thing}`;
+        extra = [String(call.toX), String(call.toY)];
+        break;
+      case 'scroll': {
+        const ways = [call.dy ? `${call.dy > 0 ? 'down' : 'up'} ${Math.abs(call.dy)}` : '', call.dx ? `${call.dx > 0 ? 'right' : 'left'} ${Math.abs(call.dx)}` : ''].filter(Boolean).join(' and ');
+        text = `Scroll ${ways} at ${p} over ${thing}`;
+        extra = [String(call.dx), String(call.dy)];
+        break;
+      }
+    }
+    // What the user approved, for the helper to compare with what is there once the app is in front.
+    const expected = JSON.stringify({ window: at.window, role: typeof at.role === 'string' ? at.role : '', name: typeof at.name === 'string' ? at.name : '' });
+    const exec = this.uiExec(['pointer', pid, call.action, String(call.x), String(call.y), ...extra], expected);
+    return {
+      tool: call.tool,
+      target: `app:${app.name}`,
+      text,
+      summary: `${text} in ${app.name}`,
+      // Moving the pointer presses nothing; anything else on a control named Send, Delete or Pay does what it says.
+      once: isBrowserApp(app.name) || (call.action !== 'move' && isRiskyControl(label)),
+      run: async (signal) => {
+        const done = await this.pointer<{ window?: number }>(exec, app.name, call, signal);
+        const id = Number.isSafeInteger(done.window) ? done.window : at.window;
+        return `Done: ${text} in ${app.name}. Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) before the next step: what is on screen has likely changed.`;
+      },
+    };
+  }
+
+  /** Text typed as keys into what has the keyboard focus in the app: for canvases and other places with no field to fill. */
+  private async prepareType(call: Extract<PointerCall, { tool: 'system_ui_type' }>): Promise<Prepared> {
+    const app = await this.uiApp(call.app);
+    const pid = String(app.pid);
+    const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean }>(this.uiExec(['focused', pid]), app.name, call, new AbortController().signal);
+    if (f.secure) throw new Error(PASSWORD_FIELD);
+    const role = plain(f.role ?? '', 40);
+    const label = plain(f.name ?? '', 120);
+    const where = f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}`;
+    const text = `Type ${quote(call.text, 400)} ${where}`;
+    const exec = this.uiExec(['type', pid], call.text);
+    return {
+      tool: call.tool,
+      target: `app:${app.name}`,
+      text,
+      summary: `Type ${call.text.length} characters in ${app.name}`,
+      // A newline is the Return key, which sends in a chat or a form.
+      once: isBrowserApp(app.name) || call.text.includes('\n'),
+      run: async (signal) => {
+        await this.pointer(exec, app.name, call, signal);
+        return `Typed ${call.text.length} characters in ${app.name}. Take a new screenshot (system_screenshot_window) before the next step.`;
+      },
+    };
+  }
+
+  /** Runs the helper for the pointer tools; its refusals become messages that say what to do next. */
+  private async pointer<T extends object>(exec: Exec, app: string, call: PointerCall, signal: AbortSignal): Promise<T & PointerReply> {
+    const r = await this.run(exec, signal);
+    let v: PointerReply & T;
+    try {
+      v = JSON.parse(r.stdout.trim().split('\n').pop() || '{}') as typeof v;
+    } catch {
+      throw new Error(`FriedLiver's helper for app controls did not answer${said(r) ? `: ${said(r)}` : '.'}`);
+    }
+    if (v.trusted === false) throw new Error('macOS has not let FriedLiver use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → FriedLiver, then tries again.');
+    if (v.error) throw new Error(pointerRefusal(v, app, call));
+    if (r.code !== 0) throw new Error(`FriedLiver's helper for app controls failed${said(r) ? `: ${said(r)}` : '.'}`);
+    return v;
+  }
+}
+
+const PASSWORD_FIELD = 'That is a password field. FriedLiver does not click into, read or fill those: the user types it.';
+
+/** What the helper says is under a point. `area`: nothing a person would name there (a canvas). */
+interface PointUnder {
+  window?: number;
+  role?: string;
+  name?: string;
+  area?: boolean;
+  secure?: boolean;
+}
+interface PointerReply {
+  trusted?: boolean;
+  error?: string;
+  window?: number;
+  width?: number;
+  height?: number;
+  by?: string;
+}
+
+function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string {
+  const size = Number.isSafeInteger(v.width) && Number.isSafeInteger(v.height) ? `, which is ${v.width} × ${v.height} pixels in its screenshot${Number.isSafeInteger(v.window) ? ` (window ${v.window})` : ''}` : '';
+  switch (v.error) {
+    case 'outside':
+      return `That point is outside ${app}'s front window${size}, so nothing was done. x and y are pixels of a system_screenshot_window PNG of that window at its full size, from its top-left corner.`;
+    case 'nowindow':
+      return `${app} has no window on screen. Bring it to the front with system_focus, then take a screenshot.`;
+    case 'background':
+      return `${app} did not come to the front, so nothing was done. Bring it to the front with system_focus and try again.`;
+    case 'covered':
+      return `Another app's window${v.by ? ` (${plain(v.by, 60)})` : ''} is on top of ${app} there, so nothing was done: FriedLiver never clicks through to another app. Bring ${app} to the front with system_focus, take a new screenshot and try again.`;
+    case 'changed':
+      return `What is under that point in ${app} changed after the user approved it, so nothing was done. Take a new screenshot and ask again.`;
+    case 'secure':
+      return PASSWORD_FIELD;
+    default:
+      return `The app did not take it: ${plain(v.error ?? '', 200)}${call.tool === 'system_ui_type' ? '' : '. Take a new screenshot before trying again.'}`;
   }
 }
 

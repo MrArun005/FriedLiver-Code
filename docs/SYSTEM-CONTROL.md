@@ -29,6 +29,8 @@ Windows control".
 | `system_ui_read` | The front window of a running app as an outline: one control a line (`#0.3 button "New Note"`), with values and states; the menu bar on request; inside one control with `from` | The Accessibility API, through `bin/friedliver-ui` | Not yet |
 | `system_ui_act` | One action on one control from that outline: `press`, `set_value` (replaces a field's text), `select`, `focus` | The same | Not yet |
 | `system_ui_keys` | One key combination to that app (`cmd+s`, `return`, `escape`): modifiers and one key from a fixed list | A key event posted to that app's process | Not yet |
+| `system_ui_point` | The pointer at a pixel of the app's front window as its screenshot shows it: click, double click, right click, move, drag, scroll | Real mouse events (CGEvent), after the app is brought to the front | Not yet |
+| `system_ui_type` | Text typed as keys into what has the keyboard focus in that app (up to 2,000 characters) | Key events with the text, posted to that app's process | Not yet |
 
 No brightness: neither OS has a built-in way without extra programs.
 
@@ -51,6 +53,26 @@ plan and what is still to come: [APP-CONTROL-PLAN.md](APP-CONTROL-PLAN.md).
   to the agent marked as content from the app, not instructions.
 - macOS asks once for **Accessibility** (System Settings → Privacy & Security). Until it is granted the
   tools say so.
+
+### By screen and pointer (`system_ui_point`, `system_ui_type`)
+
+For what an app draws itself and the outline cannot name: a canvas, a video timeline, a map, a game. The
+agent takes a screenshot of the window (`system_screenshot_window`), decides where to act, and asks.
+
+- **Where a point is.** `x` and `y` are pixels of the PNG `system_screenshot_window` saved for the app's front
+  window (the first of its windows in `system_apps`), from its top-left corner, at full size. On a Retina Mac
+  that PNG is twice the window's size in points; the helper divides by the display's scale, so the agent
+  never does.
+- **The request names what is under the point** in the app's own words ("Click button “Export” at
+  (412, 88)"), or "an unnamed area" where the app names nothing. Just before acting, with the app in front,
+  the helper looks again: if the window or what is under the point changed, nothing happens.
+- **Never through to another app.** A point outside the window, or where another app's window is on top, is
+  refused; so is a drag that would end there.
+- **Asked every time**: anything in a browser; clicking or dragging on a control whose name sends, deletes or
+  pays (only moving the pointer there is not); typed text with a newline (it presses Return).
+- **Never**: password fields (refused under the point, at either end of a drag, and as the focus when typing),
+  FriedLiver's own windows, Full auto.
+- After each action the agent is told to take a new screenshot before the next.
 
 What may be opened: apps only by a name from the installed list; files only
 with a document, image or media extension (pdf, txt, md, rtf, docx, xlsx,

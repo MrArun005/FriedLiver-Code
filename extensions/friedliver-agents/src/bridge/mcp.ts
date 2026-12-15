@@ -7,6 +7,7 @@
 // runtime itself; written out here, it holds next to nothing.
 import { AGENT_KEYS } from '../shared/model';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID } from '../shared/system';
+import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
@@ -375,6 +376,7 @@ function systemTools() {
         ASKS,
       inputSchema: schema({ app: NAME, keys: { type: 'string', minLength: 1, maxLength: 40 } }, ['app', 'keys']),
     },
+    ...pointerTools(NAME, ASKS, schema),
   ];
 }
 
@@ -484,4 +486,45 @@ export function toolReply(id: string | number, value: ToolResult): object {
 /** A progress note for a call still waiting on the editor (or the user). */
 export function progress(progressToken: string | number, n: number): object {
   return { jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken, progress: n, message: 'Waiting for FriedLiver' } };
+}
+
+/** Screen and pointer (docs/APP-CONTROL-PLAN.md, phase 4): for what an app draws itself, seen in a screenshot. */
+function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<string, object>, required?: string[]) => object): { name: string; title: string; description: string; inputSchema: object; annotations?: { readOnlyHint: boolean } }[] {
+  const PIXEL = { type: 'integer', minimum: 0, maximum: POINTER_LIMITS.coord };
+  const LINES = { type: 'integer', minimum: -POINTER_LIMITS.scroll, maximum: POINTER_LIMITS.scroll };
+  return [
+    {
+      name: 'system_ui_point',
+      title: 'Use the pointer in an app',
+      description:
+        "Clicks, drags or scrolls in a running app's front window, for what system_ui_read cannot name: a canvas, a timeline, a map, a game. " +
+        "First screenshot that window: the app's first window in system_apps, with system_screenshot_window. `x` and `y` are pixels of that PNG at its full size, from its top-left corner. " +
+        'On a Retina Mac the PNG is twice the window\'s size in points; FriedLiver does that conversion, so do not halve them (and if the image you were shown was scaled down, scale back up to the PNG\'s size). ' +
+        '`action`: click, double_click, right_click, move (only moves the pointer), drag (from x, y to `to_x`, `to_y`), scroll (`dy` lines, positive scrolls down; `dx`, positive scrolls right). ' +
+        'The user sees what the app says is under the point and is asked; a point outside the window, under another app\'s window or on a password field is refused. Take a new screenshot after each action. macOS only.' +
+        ASKS,
+      inputSchema: schema(
+        {
+          app: NAME,
+          x: { ...PIXEL, description: 'Pixels from the left edge of the window\'s screenshot.' },
+          y: { ...PIXEL, description: 'Pixels from the top edge of the window\'s screenshot.' },
+          action: { type: 'string', enum: [...POINTER_ACTIONS] },
+          to_x: { ...PIXEL, description: 'For "drag" only (required there): where to let go.' },
+          to_y: { ...PIXEL, description: 'For "drag" only (required there).' },
+          dy: { ...LINES, description: 'For "scroll" only: lines, positive scrolls down.' },
+          dx: { ...LINES, description: 'For "scroll" only: lines, positive scrolls right.' },
+        },
+        ['app', 'x', 'y', 'action'],
+      ),
+    },
+    {
+      name: 'system_ui_type',
+      title: 'Type in an app',
+      description:
+        'Types text as keystrokes into whatever has the keyboard focus in a running app (click there first with system_ui_point), for apps with no field system_ui_act can fill. ' +
+        `Prefer system_ui_act set_value for a text field. Up to ${POINTER_LIMITS.text.toLocaleString('en-US')} characters; a newline presses Return and is asked for every time. Password fields are refused. Take a new screenshot afterwards. macOS only.` +
+        ASKS,
+      inputSchema: schema({ app: NAME, text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text } }, ['app', 'text']),
+    },
+  ];
 }
