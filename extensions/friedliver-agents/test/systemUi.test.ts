@@ -5,7 +5,7 @@
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseCall } from '../src/bridge/protocol';
-import { JXA, PS, SystemControl, systemSettings, WIN_KEYS, winSendKeys, type Exec, type ExecResult } from '../src/host/system';
+import { JXA, PS, PS_LOADER, SystemControl, systemSettings, WIN_KEYS, winSendKeys, type Exec, type ExecResult } from '../src/host/system';
 import { alwaysAllowable, isBrowserApp, isDangerousApp, isRiskyControl, isRiskyKeys, KEY_NAMES, keysWords, parseKeys, SYSTEM_LIMITS, uiOutline, unsupportedOn, UI_TOOLS, winKeysWords } from '../src/shared/system';
 
 const signal = new AbortController().signal;
@@ -251,10 +251,17 @@ const WIN_RUNNING = JSON.stringify([
   { id: 604, name: 'WindowsTerminal', title: 'pwsh' },
 ]);
 
-/** The PowerShell script and data of a Windows run, decoded (as in system.test.ts). */
-function decodePs(e: Exec): { script: string; data: Record<string, unknown> } {
+/**
+ * The PowerShell script and data of a Windows run, decoded (as in system.test.ts). A long script runs behind the
+ * fixed PS_LOADER: the command line is the loader, and stdin is exactly two base64 lines, the script then the data.
+ */
+function decodePs(e: Exec): { command: string; script: string; data: Record<string, unknown> } {
   const i = e.args.indexOf('-EncodedCommand');
-  return { script: Buffer.from(e.args[i + 1], 'base64').toString('utf16le'), data: JSON.parse(Buffer.from(e.input!, 'base64').toString('utf8')) };
+  const command = Buffer.from(e.args[i + 1], 'base64').toString('utf16le');
+  if (command !== PS_LOADER) return { command, script: command, data: JSON.parse(Buffer.from(e.input!, 'base64').toString('utf8')) };
+  expect(e.input).toMatch(/^[A-Za-z0-9+/]+=*\n[A-Za-z0-9+/]+=*$/);
+  const [script, data] = e.input!.split('\n');
+  return { command, script: Buffer.from(script, 'base64').toString('utf8'), data: JSON.parse(Buffer.from(data, 'base64').toString('utf8')) };
 }
 
 /** A Windows SystemControl: the process list from PS.running, each FlUi call answered by `reply`. */
@@ -291,7 +298,9 @@ describe('SystemControl: inside an app, on Windows', () => {
     const r = ui()[0];
     expect(r.e.file).toBe(POWERSHELL);
     expect(r.e.args.slice(0, 4)).toEqual(['-NoProfile', '-NonInteractive', '-NoLogo', '-EncodedCommand']);
-    expect(r.script).toContain(PS.uiRead);
+    // The UI scripts are too long for a command line: the fixed loader is, and the script itself goes on stdin.
+    expect(r.command).toBe(PS_LOADER);
+    expect(r.script).toBe(PS.uiRead);
     expect(r.data).toEqual({ pid: 601, from: '-', menus: false, depth: SYSTEM_LIMITS.uiDepth, nodes: SYSTEM_LIMITS.uiNodes });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'notepad', from: '0.3.1', menus: true })).run(signal);
     expect(ui().at(-1)!.data).toMatchObject({ pid: 601, from: '0.3.1', menus: true });
@@ -312,9 +321,9 @@ describe('SystemControl: inside an app, on Windows', () => {
     const { sys, ui } = winControl((call, d) => (call === 'Describe' ? { role: 'button', name: d.id === '0.9' ? 'Send' : 'Save' } : { ok: true }));
     const p = await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.2', action: 'press' });
     expect(p).toMatchObject({ target: 'app:notepad', text: 'Press button “Save”', once: false });
-    expect(ui()[0]).toMatchObject({ script: expect.stringContaining(PS.uiDescribe), data: { pid: 601, id: '0.2' } });
+    expect(ui()[0]).toMatchObject({ command: PS_LOADER, script: PS.uiDescribe, data: { pid: 601, id: '0.2' } });
     expect(await p.run(signal)).toMatch(/^Done: Press button “Save” in notepad/);
-    expect(ui()[1]).toMatchObject({ script: expect.stringContaining(PS.uiAct), data: { pid: 601, id: '0.2', action: 'press' } });
+    expect(ui()[1]).toMatchObject({ command: PS_LOADER, script: PS.uiAct, data: { pid: 601, id: '0.2', action: 'press' } });
     expect(ui()[1].data).not.toHaveProperty('value');
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.9', action: 'press' })).once).toBe(true);
   });
@@ -327,9 +336,11 @@ describe('SystemControl: inside an app, on Windows', () => {
       await (await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.2', action: 'set_value', value })).run(signal);
       const act = ui().at(-1)!;
       expect(act.data).toEqual({ pid: 601, id: '0.2', action: 'set', value });
-      expect(act.e.input).toMatch(/^[A-Za-z0-9+/]+=*$/);
+      expect(act.e.input).toMatch(/^[A-Za-z0-9+/]+=*\n[A-Za-z0-9+/]+=*$/);
       expect(act.e.args.join(' ')).not.toContain(value);
-      expect(act.script).not.toContain(value);
+      expect(act.command).toBe(PS_LOADER);
+      expect(act.script).toBe(PS.uiAct);
+      expect(act.e.input!.split('\n')[0]).toBe(Buffer.from(PS.uiAct, 'utf8').toString('base64'));
       scripts.add(act.script);
     }
     expect(scripts.size).toBe(1);
@@ -385,7 +396,7 @@ describe('SystemControl: inside an app, on Windows', () => {
       const p = await sys.prepare({ tool: 'system_ui_keys', app: 'notepad', keys });
       expect(p, keys).toMatchObject({ text: `Press ${words}`, once });
       expect(await p.run(signal)).toBe(`Pressed ${words} in notepad.`);
-      expect(ui().at(-1), keys).toMatchObject({ script: expect.stringContaining(PS.uiKeys), data: { pid: 601, send } });
+      expect(ui().at(-1), keys).toMatchObject({ command: PS_LOADER, script: PS.uiKeys, data: { pid: 601, send } });
     }
   });
 

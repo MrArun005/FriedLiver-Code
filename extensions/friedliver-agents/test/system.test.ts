@@ -9,7 +9,7 @@ import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { EXTERNAL_TOOLS, handle, TOOLS } from '../src/bridge/mcp';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
-import { auditLine, capBytes, JXA, MAC_BIN, NOT_SUPPORTED, PS, powershell, RateLimit, SystemControl, winPowerShell, type Exec, type ExecResult } from '../src/host/system';
+import { auditLine, capBytes, JXA, MAC_BIN, NOT_SUPPORTED, PS, PS_LOADER, powershell, RateLimit, SystemControl, winPowerShell, type Exec, type ExecResult } from '../src/host/system';
 import { describeGrant, isGrant } from '../src/shared/permissions';
 import { alwaysAllowable, isDangerousApp, SYSTEM_LIMITS, SYSTEM_TOOLS } from '../src/shared/system';
 import { memoryPermissions } from './helpers';
@@ -153,11 +153,21 @@ async function appsDir(platform: 'mac' | 'win', names: string[]): Promise<string
   return dir;
 }
 
-/** The PowerShell script and data of a Windows run, decoded. */
-function decodePs(e: Exec): { script: string; data: unknown } {
+/**
+ * The PowerShell script and data of a Windows run, decoded. A long script runs behind the
+ * fixed PS_LOADER: the command line is the loader, and stdin is exactly two base64 lines, the script then the data.
+ */
+function decodePs(e: Exec): { command: string; script: string; data: unknown } {
   const i = e.args.indexOf('-EncodedCommand');
-  return { script: Buffer.from(e.args[i + 1], 'base64').toString('utf16le'), data: JSON.parse(Buffer.from(e.input!, 'base64').toString('utf8')) };
+  const command = Buffer.from(e.args[i + 1], 'base64').toString('utf16le');
+  if (command !== PS_LOADER) return { command, script: command, data: JSON.parse(Buffer.from(e.input!, 'base64').toString('utf8')) };
+  expect(e.input).toMatch(/^[A-Za-z0-9+/]+=*\n[A-Za-z0-9+/]+=*$/);
+  const [script, data] = e.input!.split('\n');
+  return { command, script: Buffer.from(script, 'base64').toString('utf8'), data: JSON.parse(Buffer.from(data, 'base64').toString('utf8')) };
 }
+
+/** An inline script's command starts with the prelude (it is the script). */
+const PS_PRELUDE_START = expect.stringMatching(/^\$ErrorActionPreference = 'Stop'/);
 
 const MAC_FILES = new Set<string>(Object.values(MAC_BIN));
 
@@ -258,7 +268,7 @@ describe('no injection: agent text never becomes code or an option', () => {
     // One script per tool, whatever the data.
     expect(scripts.size).toBe(3);
     await (await sys.prepare({ tool: 'system_open', app: 'Spotify' })).run(signal);
-    expect(decodePs(runs.at(-1)!)).toEqual({ script: expect.stringContaining(PS.openPath), data: { path: path.join(dir, 'Sub', 'Spotify.lnk') } });
+    expect(decodePs(runs.at(-1)!)).toEqual({ command: PS_PRELUDE_START, script: expect.stringContaining(PS.openPath), data: { path: path.join(dir, 'Sub', 'Spotify.lnk') } });
   });
 
   it('Shortcuts run by exact name after `--`, so a name like "-h" is a name', async () => {
@@ -322,7 +332,7 @@ describe('opening files and folders (on this machine\'s own disk and platform)',
     await p.run(signal);
     const real = await import('node:fs/promises').then((fs) => fs.realpath(path.join(h, 'Docs', 'report.pdf')));
     expect(p.target).toBe(`file:${real}`);
-    if (WIN) expect(decodePs(runs.at(-1)!)).toEqual({ script: expect.stringContaining(PS.openPath), data: { path: real } });
+    if (WIN) expect(decodePs(runs.at(-1)!)).toEqual({ command: PS_PRELUDE_START, script: expect.stringContaining(PS.openPath), data: { path: real } });
     else expect(runs.at(-1)).toEqual({ file: '/usr/bin/open', args: [real] });
     await (await sys.prepare({ tool: 'system_open', path: path.join(h, 'Docs') })).run(signal);
   });
@@ -380,7 +390,7 @@ describe('apps, windows, focus and screenshots', () => {
     await expect(sys.prepare({ tool: 'system_focus', window: 78 })).rejects.toThrow(/no window 78/);
     const w = control('win32', { reply: () => ({ stdout: '[{"id":5,"name":"spotify","title":"x"}]' }) });
     await (await w.sys.prepare({ tool: 'system_focus', app: 'Spotify' })).run(signal);
-    expect(decodePs(w.runs.at(-1)!)).toEqual({ script: expect.stringContaining('AppActivate'), data: { pid: 5 } });
+    expect(decodePs(w.runs.at(-1)!)).toEqual({ command: PS_PRELUDE_START, script: expect.stringContaining('AppActivate'), data: { pid: 5 } });
   });
 
   it('screenshots a window into the private folder, as a file only you can read', async () => {
@@ -459,11 +469,24 @@ describe('PowerShell templates', () => {
   it('start from the same prelude and never interpolate data', () => {
     for (const [name, script] of Object.entries(PS)) {
       const e = powershell(script, { x: 1 }, { SystemRoot: 'C:\\Windows' });
-      const text = decodePs(e).script;
-      expect(text, name).toMatch(/^\$ErrorActionPreference = 'Stop'/);
-      expect(text, name).toContain('[Console]::In.ReadToEnd()');
+      const { command, script: sent, data } = decodePs(e);
+      expect(command, name).toMatch(/^\$ErrorActionPreference = 'Stop'/);
+      expect(command, name).toContain('[Console]::In.ReadToEnd()');
+      // Inline, or (too long for a command line) exactly the template on stdin behind the fixed loader.
+      expect(command === PS_LOADER ? sent : command.slice(command.indexOf('\n$d = ') + 1).replace(/^.*\n/, ''), name).toBe(script);
+      expect(data, name).toEqual({ x: 1 });
       // No backtick escapes or double-quoted PowerShell strings that could expand: data is only ever $d.<field>.
       expect(script.replace(/@'[\s\S]*?'@/g, ''), name).not.toMatch(/`|"/);
+    }
+    // The loader itself is as plain.
+    expect(PS_LOADER).not.toMatch(/`|"/);
+  });
+
+  it('fit on a Windows command line (32,767 characters), with room to spare', () => {
+    for (const [name, script] of Object.entries(PS)) {
+      const e = powershell(script, { x: 1 }, { SystemRoot: 'C:\\Windows' });
+      const line = [e.file, ...e.args].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ');
+      expect(line.length, name).toBeLessThan(30_000);
     }
   });
 });
