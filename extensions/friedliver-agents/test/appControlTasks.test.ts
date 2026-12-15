@@ -36,8 +36,9 @@ export interface OutlineNode {
 /** `#0.3 button "New Note" = "milk" (disabled) (focused) (more inside)`, one a line, after the "App — Title" line. */
 export function parseOutline(text: string): { title: string; nodes: OutlineNode[] } {
   const lines = text.split('\n');
-  const head = lines.findIndex((l) => !l.startsWith('#') && / — |^\S/.test(l) && lines[lines.indexOf(l) + 1]?.trimStart().startsWith('#'));
-  const title = head >= 0 ? (lines[head].split(' — ')[1] ?? '') : '';
+  // The "App — Title" line is the one just before the first control.
+  const head = lines.findIndex((l, i) => !l.trimStart().startsWith('#') && !!lines[i + 1]?.trimStart().startsWith('#'));
+  const title = head >= 0 ? lines[head].split(' — ').slice(1).join(' — ') : '';
   const nodes: OutlineNode[] = [];
   for (const raw of lines) {
     const m = /^\s*#(\d+(?:\.\d+)*) (.*)$/.exec(raw);
@@ -154,7 +155,7 @@ class Agent {
 }
 
 /** A file's text as saved: no BOM, Windows line ends as \n. */
-const textOf = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8').replace(/^﻿/, '').replace(/\r\n/g, '\n') : '(no file)');
+const textOf = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n') : '(no file)');
 
 async function until<T>(get: () => T | Promise<T>, ok: (v: T) => boolean, ms = 10_000): Promise<T> {
   let v = await get();
@@ -285,10 +286,9 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
     task('add two numbers', 'Calculator', async (a) => {
       await a.do({ tool: 'system_open', app: 'Calculator' });
       const words: Record<string, RegExp> = { '1': /^(1|one)$/i, '2': /^(2|two)$/i, '3': /^(3|three)$/i, '0': /^(0|zero)$/i, '+': /^(\+|add|plus)$/i, '=': /^(=|equals?)$/i, C: /^(all clear|clear|ac|c)$/i };
-      const first = await a.find('Calculator', (n) => n.role === 'button' && words['1'].test(n.name), { what: 'a "1" button' });
-      a.log(`the window's buttons: ${(await a.read('Calculator')).nodes.filter((n) => n.role === 'button').map((n) => n.name).join(' | ')}`);
-      void first;
+      await a.find('Calculator', (n) => n.role === 'button' && words['1'].test(n.name), { what: 'a "1" button' });
       let outline = await a.read('Calculator');
+      a.log(`the window's buttons: ${outline.nodes.filter((n) => n.role === 'button').map((n) => n.name).join(' | ')}`);
       const clear = outline.nodes.find((n) => n.role === 'button' && words.C.test(n.name));
       if (clear) await a.act('Calculator', clear, 'press', 'none');
       for (const k of ['1', '2', '+', '3', '0', '=']) {
