@@ -142,7 +142,8 @@ public static class FlShot {
 /**
  * system_ui_* on Windows: UI Automation, answering in the same one line of JSON as the Mac's friedliver-ui
  * (native/friedliver-ui.swift), so the host reads both the same way. Ids are child indexes in the control view
- * from the app's window ("0"); the title bar, scroll bars and (unless asked) the menu bar are left out of the
+ * from the app's window ("0"), and from a menu the app has open ("1": on Windows a menu is a window of its own; read
+ * with `menus`); the title bar, scroll bars and (unless asked) the menu bar are left out of the
  * outline but keep their indexes, so an id means the same whether or not they were shown. Password fields are
  * never described, read into or filled. The JSON is written here, ASCII only, so no output encoding can bend it.
  */
@@ -199,7 +200,17 @@ public static class FlUi {
       if (want == IntPtr.Zero) continue;
       foreach (AutomationElement w in found) if (Handle(w) == want) return w;
     }
-    return found[0];
+    // Not an open menu or a tooltip: those are windows of their own too, but not the app's window.
+    foreach (AutomationElement w in found) { if (!IsPopup(w)) return w; }
+    return null;
+  }
+
+  static bool IsPopup(AutomationElement e) { try { var t = e.Current.ControlType; return t == ControlType.Menu || t == ControlType.ToolTip; } catch (Exception) { return true; } }
+
+  /// An open menu of the app ("1"): on Windows a menu opens as a window of its own, beside the app's window.
+  static AutomationElement OpenMenu(int pid) {
+    var found = AutomationElement.RootElement.FindAll(TreeScope.Children, new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, pid), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Menu)));
+    return found.Count > 0 ? found[0] : null;
   }
 
   static List<AutomationElement> Kids(AutomationElement e, int max) {
@@ -212,8 +223,8 @@ public static class FlUi {
   /// The control an id names, or null when the window has changed under it.
   static AutomationElement Resolve(int pid, string id) {
     var parts = id.Split('.');
-    if (parts[0] != "0") return null;
-    var e = Window(pid);
+    if (parts[0] != "0" && parts[0] != "1") return null;
+    var e = parts[0] == "0" ? Window(pid) : OpenMenu(pid);
     for (int i = 1; i < parts.Length && e != null; i++) {
       int index;
       if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out index)) return null;
@@ -315,6 +326,7 @@ public static class FlUi {
       string startId = "0";
       if (from != "-") { start = Resolve(pid, from); startId = from; if (start == null) return Answer("error", "gone"); }
       Walk(start, startId, 0, menus, depthLimit, nodeLimit, nodes, ref truncated);
+      if (from == "-" && menus) { var menu = OpenMenu(pid); if (menu != null) Walk(menu, "1", 0, menus, depthLimit, nodeLimit, nodes, ref truncated); }
       return Answer("title", title, "nodes", nodes, "truncated", truncated);
     } catch (Exception x) { return Failed(x); }
   }
@@ -359,6 +371,8 @@ public static class FlUi {
   /// Brings the app's window to the front; true when it is there.
   static bool Front(IntPtr h) {
     if (h == IntPtr.Zero || !IsWindow(h)) return false;
+    // Already in front: asking again could close a menu the app has open.
+    if (GetForegroundWindow() == h && !IsIconic(h)) return true;
     if (IsIconic(h)) ShowWindow(h, 9);
     SetForegroundWindow(h);
     if (GetForegroundWindow() != h) {
