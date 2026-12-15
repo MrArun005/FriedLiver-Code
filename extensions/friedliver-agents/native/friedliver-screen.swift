@@ -442,13 +442,19 @@ case "ocr":
     // Password fields are blacked out before the picture is read: their dots, or a revealed password, never become text.
     var masks: [CGRect] = []
     if AXIsProcessTrusted(), let found = frontWindowFrame(pid) { masks = secureRects(pid, windowFrame: found.0, scale: found.1) }
+    // Flattened onto white first: a window's picture has transparent parts (a translucent title bar, the corners),
+    // which Vision reads as black, so dark text there was lost (CI read almost nothing of Safari's window).
     var picture = image
-    if !masks.isEmpty, let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+    if let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
         // The context's origin is bottom-left; the rects are top-left.
         for r in masks { ctx.fill(CGRect(x: r.minX, y: CGFloat(height) - r.maxY, width: r.width, height: r.height)) }
-        if let masked = ctx.makeImage() { picture = masked }
+        if let flat = ctx.makeImage() { picture = flat }
+    } else if !masks.isEmpty {
+        finish(["error": "the password fields could not be blacked out"])
     }
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate

@@ -624,12 +624,20 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const want = (n: Node) => re.test(`${n.name} ${n.value ?? ''}`) && /row|text field|cell|list item|image/.test(n.role);
     for (let i = 0; i < 6; i++) {
       const all = await a.read(FILES);
+      const seen = new Map(all.map((n) => [n.id, n]));
+      // The row a name is in is what is selected (CI: a Finder name cell does not take "select").
+      const rowOf = (n: Node): Node => {
+        for (let id = n.id; id.includes('.'); id = id.slice(0, id.lastIndexOf('.'))) if (/^(row|list item)$/.test(seen.get(id)?.role ?? '')) return seen.get(id)!;
+        return n;
+      };
       const hit = all.find(want);
-      if (hit) return hit;
+      if (hit) return rowOf(hit);
       const lists = all.filter((n) => /outline|list|table|group|scroll area|browser/.test(n.role) && !/sidebar|navigation/i.test(n.name));
       for (const l of lists.slice(0, 12)) {
-        const inner = (await a.read(FILES, l.id)).find(want);
-        if (inner) return inner;
+        const inner = await a.read(FILES, l.id);
+        for (const n of inner) seen.set(n.id, n);
+        const h = inner.find(want);
+        if (h) return rowOf(h);
       }
       await sleep(800);
     }
