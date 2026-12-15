@@ -31,7 +31,7 @@ import { VoiceRun } from '../src/host/voiceRun';
 import type { BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import type { VoiceOut } from '../src/shared/voice';
-import { buildMacWhiteboard, buildWinWhiteboard, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
+import { muxVoice, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -187,6 +187,13 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   afterAll(async () => {
     await rec?.stop();
+    // The owner hears the sentences: the same files the recognizer heard, at the moments it heard them, with subtitles.
+    try {
+      const made = rec ? muxVoice(rec, clips) : '';
+      mark('voice-video', { file: made || 'not made' });
+    } catch (err) {
+      mark('voice-video', { error: String(err).slice(0, 500) });
+    }
     run?.dispose();
     await link?.dispose().catch(() => {});
     server?.close();
@@ -220,13 +227,6 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     writeFileSync(path.join(chromeProfile, 'First Run'), '');
     antigravityInstalled = MAC ? existsSync('/Applications/Antigravity.app') : existsSync(path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Antigravity', 'Antigravity.exe'));
     mark('setup', { antigravityInstalled, editorSettings: editorDirs });
-    // A canvas app of the test's own, for a runner whose drawing app cannot be used.
-    try {
-      const built = MAC ? buildMacWhiteboard(home) : buildWinWhiteboard(dir);
-      mark('setup', { whiteboard: built });
-    } catch (err) {
-      mark('setup', { whiteboard: `not built: ${String(err).slice(0, 300)}` });
-    }
   }
 
   // ---- The planner: the scripted "model" ----
@@ -675,77 +675,77 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     return { app: 'Chrome', note: `${via}; ${stopped}` };
   }
 
+  /**
+   * A whiteboard in Chrome (the owner's choice): excalidraw.com, no account and no sign-in; where the runner's network
+   * does not give it, a canvas page of the test's own. Its pen tool, then the nature scene as system_ui_point paths.
+   */
   async function drawing() {
-    const installed = (await appsNow()).installed;
-    const tries = MAC ? ['Freeform', 'FL Whiteboard'] : ['Paint', 'Whiteboard', 'FL Whiteboard'];
+    await openChrome();
     const notes: string[] = [];
-    for (const name of tries) {
-      const app = installed.find((n) => n.toLowerCase() === name.toLowerCase());
-      if (!app) {
-        notes.push(`${name}: not installed`);
-        continue;
-      }
+    for (const board of ['excalidraw.com', 'a local canvas page']) {
       try {
-        const ink = await drawIn(app);
-        if (ink.changed >= 1500) return { app, note: `${[...notes, `${app}: ${ink.changed} pixels drawn`].join('; ')}` };
-        notes.push(`${app}: only ${ink.changed} pixels changed`);
+        const ink = await drawInChrome(board);
+        if (ink.changed >= 1500) return { app: `Chrome: ${board}`, note: [...notes, `${board}: ${ink.changed} pixels drawn`].join('; ') };
+        notes.push(`${board}: only ${ink.changed} pixels changed`);
       } catch (err) {
-        notes.push(`${app}: ${String(err).slice(0, 160)}`);
-        mark('draw-failed', { app, error: String(err).slice(0, 800) });
+        notes.push(`${board}: ${String(err).slice(0, 160)}`);
+        mark('draw-failed', { board, error: String(err).slice(0, 800) });
       }
     }
-    throw new Error(`No canvas took the drawing: ${notes.join('; ')}`);
+    throw new Error(`No whiteboard took the drawing: ${notes.join('; ')}`);
   }
 
-  /** Opens a canvas app, gets it ready to draw, draws the nature scene with system_ui_point paths, and counts the ink. */
-  async function drawIn(installedName: string): Promise<{ changed: number }> {
-    await tool('system_open', { app: installedName });
-    const re = installedName === 'FL Whiteboard' ? (MAC ? /^FL Whiteboard$/ : /^FLWhiteboard$/i) : installedName === 'Paint' ? /^(mspaint|paint)$/i : new RegExp(`^${installedName}$`, 'i');
-    const app = await running(re, 60_000);
-    await sleep(3000);
-    if (installedName === 'Freeform') {
-      // Its first-run sheet, then a new board, then its drawing tool.
-      const cont = await find(app, (n) => n.role === 'button' && /^(continue|not now|ok)$/i.test(n.name), { tries: 1, what: 'a first-run button' });
-      if (cont) await act(app, cont.id);
-      await keys(app, 'cmd+n');
+  async function drawInChrome(board: string): Promise<{ changed: number }> {
+    if (board === 'excalidraw.com') {
+      await go('https://excalidraw.com', true);
+      await sleep(6000);
+      const t = await title(chrome);
+      if (!/excalidraw/i.test(t)) throw new Error(`excalidraw.com did not load (Chrome: "${t}")`);
+    } else {
+      const page = path.join(dir, 'whiteboard.html');
+      writeFileSync(page, WHITEBOARD_PAGE);
+      await go(`file://${MAC ? '' : '/'}${page.replace(/\\/g, '/')}`, true);
       await sleep(2500);
-      const pen = await find(app, (n) => /button|checkbox|radio button/.test(n.role) && /draw|pen|pencil|sketch/i.test(n.name), { reads: 10, what: 'Freeform\'s drawing tool' });
-      mark('freeform', { pen: pen?.name ?? 'none', outline: (await read(app)).text.slice(0, 2500) });
-      if (!pen) throw new Error('Freeform\'s drawing tool was not found');
-      await act(app, pen.id);
-      await sleep(1000);
     }
-    // Room to draw: the whole screen.
-    await tool('system_window', { app, action: 'maximize' });
-    await sleep(1500);
-    const win = (await appsNow()).windows.find((w) => w.app === app);
-    if (!win) throw new Error(`${app} has no window`);
+    // The pen: Excalidraw's "Draw" tool button (its key is P); the local page draws with any drag.
+    let pen: OutlineNode | undefined;
+    if (board === 'excalidraw.com') {
+      pen = await find(chrome, (n) => /button|radio button|checkbox/.test(n.role) && /^draw\b/i.test(n.name), { reads: 12, tries: 2, what: 'Excalidraw\'s Draw tool' });
+      if (pen) await act(chrome, pen.id);
+      else await keys(chrome, 'p');
+    }
+    const win = (await appsNow()).windows.find((w) => w.app === chrome);
+    if (!win) throw new Error('Chrome has no window');
     const shotPath = (text: string) => /^Saved to (.+\.png)\./m.exec(text)?.[1] ?? '';
     const before = shotPath(await tool('system_screenshot_window', { window: win.id }));
     const png = readPng(readFileSync(before));
     if (!png) throw new Error('The window screenshot could not be read');
-    const screenBefore = rec.still(`${app}-before-drawing`);
-    // The canvas: below the app's toolbar, inside its edges (fractions of the window's screenshot).
-    const box = { x0: 0.12, y0: installedName === 'FL Whiteboard' ? 0.12 : 0.3, x1: 0.88, y1: 0.92 };
+    const screenBefore = rec.still(`${board}-before-drawing`);
+    // The canvas: below Chrome's toolbar and the board's own, inside its edges (fractions of the window's screenshot).
+    const box = { x0: 0.12, y0: 0.3, x1: 0.88, y1: 0.92 };
     const px = (x: number, y: number): [number, number] => [Math.round(png.width * (box.x0 + (box.x1 - box.x0) * Math.min(1, Math.max(0, x)))), Math.round(png.height * (box.y0 + (box.y1 - box.y0) * Math.min(1, Math.max(0, y))))];
     for (const s of natureStrokes()) {
       const points = s.points.map(([x, y]) => px(x, y)).filter((p, i, all) => i === 0 || p[0] !== all[i - 1][0] || p[1] !== all[i - 1][1]);
       if (points.length < 2) continue;
-      await tool('system_ui_point', { app, action: 'path', x: points[0][0], y: points[0][1], points: points.slice(0, 200) });
+      // Excalidraw goes back to its selection tool after some strokes: the pen again first.
+      if (board === 'excalidraw.com') {
+        if (pen) await act(chrome, pen.id).catch(() => keys(chrome, 'p'));
+        else await keys(chrome, 'p');
+      }
+      await tool('system_ui_point', { app: chrome, action: 'path', x: points[0][0], y: points[0][1], points: points.slice(0, 200) });
     }
     await sleep(2000);
     const after = shotPath(await tool('system_screenshot_window', { window: win.id }));
     const a = readPng(readFileSync(after));
     let changed = a ? changedPixels(png, a, box) : -1;
-    let how = 'the window\'s own screenshots';
+    let how = 'Chrome\'s window screenshots';
     if (plain(png) || changed < 0) {
-      // A window that screenshots blank: the screen itself, before and after.
-      const screenAfter = rec.still(`${app}-after-drawing`);
+      const screenAfter = rec.still(`${board}-after-drawing`);
       const [sb, sa] = [readPng(readFileSync(screenBefore)), readPng(readFileSync(screenAfter))];
       changed = sb && sa ? changedPixels(sb, sa) : -1;
       how = 'the screen, before and after';
-    } else rec.still(`${app}-after-drawing`);
-    mark('ink', { app, changed, how });
+    } else rec.still(`${board}-after-drawing`);
+    mark('ink', { board, changed, how });
     return { changed };
   }
 
@@ -753,6 +753,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   const heardAs: { id: string; text: string }[] = [];
   let winHelperReady = false;
+  /** Each spoken sentence, when it was fed to the recognizer, and what was heard: the video's sound and subtitles. */
+  const clips: VoiceClip[] = [];
 
   /** Speaks "Hey Thor, <words>", hears it on this computer, and gives the request to FriedLiver as the Companion does. */
   async function speak(u: (typeof SAID)[number]): Promise<{ text: string; how: string }> {
@@ -763,11 +765,14 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       await runAsync('/usr/bin/say', ['-o', audio, sentence]);
       const out = path.join(dir, `${u.id}.json`);
       const app = path.join(REPO, 'companion-app', 'dist', 'Companion.app');
+      // The moment the spoken file goes to the recognizer: where the video's sound puts it.
+      clips.push({ id: u.id, file: audio, at: Date.now(), said: sentence, heard: '' });
       await runAsync(path.join(REPO, 'companion-app', 'scripts', 'wake-check.sh'), [app, NAME, out, '--send'], { env: { ...process.env, WAKE_AUDIO: audio, WAKE_EXPECT: u.words }, timeoutMs: 180_000 });
       const r = JSON.parse(readFileSync(out, 'utf8')) as { status: string; transcript?: string; wake?: boolean; request?: string; reply?: string; into?: string; reason?: string };
       mark('heard', { id: u.id, said: sentence, transcript: r.transcript, wake: r.wake, request: r.request, reply: r.reply, into: r.into, ms: Date.now() - t, by: 'the Mac Companion (--wake-check --send)' });
       if (r.status !== 'ok' || !r.wake || !r.request) throw new Error(`The Mac did not hear "Hey ${NAME}" and a request: ${JSON.stringify(r)}`);
       heardAs.push({ id: u.id, text: r.request });
+      clips.at(-1)!.heard = r.transcript ?? r.request;
       return { text: r.request, how: 'Mac Companion' };
     }
     // Windows: Windows' own voice into a WAV, the Companion's helper hears the wake word with its own grammar, then the
@@ -785,6 +790,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
       voiceWin.prepare(path.join(dir, 'voice-helper'));
       winHelperReady = true;
     }
+    clips.push({ id: u.id, file: audio, at: Date.now(), said: sentence, heard: '' });
     const woke = await voiceWin.wakeFile(audio, NAME);
     let text: string;
     let how: string;
@@ -803,6 +809,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     mark('heard', { id: u.id, said: sentence, request: text, how, ms: Date.now() - t, by: 'the Windows Companion\'s helper' });
     if (!text) throw new Error(`Windows did not hear "Hey ${NAME}" and a request (${how})`);
     heardAs.push({ id: u.id, text });
+    clips.at(-1)!.heard = woke.wake ? `${woke.heard} ${text}` : text;
     const { VoiceLink: CompanionLink } = req(path.join(REPO, 'companion-cross', 'src', 'voice-link.js'));
     const voice = req(path.join(REPO, 'companion-cross', 'src', 'voice.js'));
     const got: { type: string; into?: string }[] = [];

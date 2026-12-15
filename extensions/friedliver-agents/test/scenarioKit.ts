@@ -21,6 +21,9 @@ $bmp.Save($env:FL_SHOT_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`;
 
 export class Recorder {
   private video: { proc: ChildProcess; file: string; kind: string } | undefined;
+  /** When the video's first frame was asked for (epoch ms), and its file once stopped. */
+  startedAt = 0;
+  file = '';
   private stills = 0;
   constructor(readonly dir: string) {
     mkdirSync(dir, { recursive: true });
@@ -52,6 +55,7 @@ export class Recorder {
     if (MAC) tries.push({ kind: 'screencapture -v (30 minutes at most)', file: path.join(this.dir, 'desktop.mov'), cmd: '/usr/sbin/screencapture', args: ['-v', '-V', '1800', '-x', '-k', path.join(this.dir, 'desktop.mov')] });
     if (!MAC && ffmpeg) tries.push({ kind: 'ffmpeg gdigrab', file: out, cmd: ffmpeg, args: ['-y', '-loglevel', 'error', '-f', 'gdigrab', '-framerate', '10', '-draw_mouse', '1', '-i', 'desktop', ...small, out] });
     for (const t of tries) {
+      const at = Date.now();
       const proc = spawn(t.cmd, t.args, { stdio: ['pipe', 'ignore', 'inherit'], windowsHide: true });
       let exited = false;
       proc.on('exit', () => (exited = true));
@@ -59,6 +63,8 @@ export class Recorder {
       await sleep(4000);
       if (!exited) {
         this.video = { proc, file: t.file, kind: t.kind };
+        this.startedAt = at;
+        this.file = t.file;
         console.log(`Recording the desktop with ${t.kind} to ${t.file}`);
         return;
       }
@@ -444,3 +450,59 @@ export function parseOutline(text: string): { title: string; nodes: OutlineNode[
   }
   return { title, nodes };
 }
+
+// ---- The video's sound: the spoken sentences, where the recognizer heard them ----
+
+export interface VoiceClip {
+  id: string;
+  /** The AIFF or WAV that was fed to the recognizer. */
+  file: string;
+  /** When it was fed (epoch ms). */
+  at: number;
+  said: string;
+  heard: string;
+}
+
+/**
+ * desktop-with-voice.mp4: the desktop video with each spoken file mixed in at the moment it was fed to the recognizer
+ * (adelay + amix, AAC), and a subtitle line "You: … / Heard: …" for as long as it plays. Returns the file, or ''.
+ */
+export function muxVoice(rec: Recorder, clips: VoiceClip[]): string {
+  const ffmpeg = onPath('ffmpeg');
+  if (!ffmpeg || !rec.file || !existsSync(rec.file) || !clips.length) return '';
+  const out = path.join(rec.dir, 'desktop-with-voice.mp4');
+  const font = MAC ? '/System/Library/Fonts/Supplemental/Arial.ttf' : 'C\\:/Windows/Fonts/arial.ttf';
+  const inputs: string[] = ['-i', rec.file];
+  const parts: string[] = [];
+  const labels: string[] = [];
+  let video = '[0:v]';
+  clips.forEach((c, i) => {
+    inputs.push('-i', c.file);
+    const delay = Math.max(0, c.at - rec.startedAt);
+    parts.push(`[${i + 1}:a]aresample=44100,adelay=${delay}|${delay}[a${i}]`);
+    labels.push(`[a${i}]`);
+    // The words go in a file each, so nothing in them is read as filter syntax.
+    const text = path.join(rec.dir, `subtitle-${c.id}.txt`);
+    writeFileSync(text, `You: ${c.said}\nHeard: ${c.heard || '…'}`);
+    const from = delay / 1000;
+    const esc = text.replace(/\\/g, '/').replace(/:/g, '\\:');
+    parts.push(`${video}drawtext=fontfile='${font}':textfile='${esc}':fontsize=22:fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=10:x=(w-text_w)/2:y=h-text_h-30:enable='between(t,${from.toFixed(2)},${(from + 9).toFixed(2)})'[v${i}]`);
+    video = `[v${i}]`;
+  });
+  parts.push(`${labels.join('')}amix=inputs=${clips.length}:normalize=0[aout]`);
+  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', parts.join(';'), '-map', video, '-map', '[aout]', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', out], { timeout: 900_000, stdio: 'inherit' });
+  return existsSync(out) ? out : '';
+}
+
+/** The whiteboard for a runner that cannot reach excalidraw.com: a white canvas that draws while the button is down. */
+export const WHITEBOARD_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Whiteboard</title>
+<style>html,body{margin:0;height:100%;background:#fff}canvas{display:block;width:100vw;height:100vh;cursor:crosshair}</style></head>
+<body><canvas id="c" aria-label="Whiteboard"></canvas><script>
+const c = document.getElementById('c'), g = c.getContext('2d');
+function size() { c.width = innerWidth; c.height = innerHeight; g.lineWidth = 5; g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#1e7338'; }
+size(); addEventListener('resize', size);
+let down = false;
+c.addEventListener('pointerdown', (e) => { down = true; g.beginPath(); g.moveTo(e.offsetX, e.offsetY); });
+c.addEventListener('pointermove', (e) => { if (down) { g.lineTo(e.offsetX, e.offsetY); g.stroke(); } });
+addEventListener('pointerup', () => { down = false; });
+</script></body></html>`;
