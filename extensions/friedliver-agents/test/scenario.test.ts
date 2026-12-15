@@ -11,7 +11,7 @@
 // (approvals, the second check, redirects) and SystemControl, with the FriedLiver pointer on screen.
 // What is scripted: the agent's thinking. CI has no model key, so a planner here turns each request into the tool
 // calls a model would make, seeing only what a model sees (the tools' text), as the app-control benchmark does.
-// The times are scaled down: 20 s and 10 s apart instead of 2 minutes and 1 minute.
+// Each sentence is spoken as soon as the one before reached FriedLiver, while the work still runs (no idle gaps).
 //
 // Gated by FRIEDLIVER_SCENARIO (ci.yml's own step): it opens an editor, Chrome and a drawing app, and moves windows.
 import { execFileSync, spawn } from 'node:child_process';
@@ -63,13 +63,16 @@ function runAsync(file: string, args: string[], opts: { env?: NodeJS.ProcessEnv;
  */
 const CHARACTER = 'thunder';
 const NAME: string = req(path.join(REPO, 'companion-cross', 'src', 'wake.js')).effectiveName('', req(path.join(REPO, 'companion-cross', 'src', 'characters.js')).displayName(`${CHARACTER}.svg`));
-/** What is said, and how long after the last sentence reached FriedLiver (scaled: 20 s and 10 s for 2 min and 1 min). */
+/**
+ * What is said. Each next sentence is spoken as soon as the one before reached FriedLiver, while the work still runs
+ * (the owner: no idle waiting; the gaps of 2 minutes and 1 minute he described are not waited out).
+ */
 const SAID = [
   { id: 'u1', words: 'can you please open Antigravity and create a tic-tac-toe game.', after: 0 },
-  { id: 'u2', words: 'split the window and open Chrome to find GitHub repos with the best interview questions.', after: 20_000 },
-  { id: 'u3', words: 'open both in full window.', after: 10_000 },
-  { id: 'u4', words: 'go ahead and search a flight to Delhi.', after: 10_000 },
-  { id: 'u5', words: 'open a whiteboard and do a nature drawing.', after: 10_000 },
+  { id: 'u2', words: 'split the window and open Chrome to find GitHub repos with the best interview questions.', after: 0 },
+  { id: 'u3', words: 'open both in full window.', after: 0 },
+  { id: 'u4', words: 'go ahead and search a flight to Delhi.', after: 0 },
+  { id: 'u5', words: 'open a whiteboard and do a nature drawing.', after: 0 },
 ];
 
 // ---- The timeline (JSON in the artifact) ----
@@ -199,6 +202,22 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     if (RECORD) await rec.start();
   }, 1_800_000);
 
+  /**
+   * Voice to action, per sentence: fed to the recognizer → its words at FriedLiver (the voice reply), and from there to
+   * the first tool call it caused (the turn's first, for the first sentence; the redirect taken at the running work's
+   * next step, for the others).
+   */
+  function latency() {
+    return SAID.map((u, i) => {
+      const fed = clips.find((c) => c.id === u.id)?.at;
+      const replies = timeline.filter((e) => e.kind === 'voice-reply' && (e.type === 'started' || e.type === 'sent'));
+      const arrived = replies[i]?.t;
+      const acted = i === 0 ? timeline.find((e) => e.kind === 'tool' && typeof arrived === 'number' && e.t >= arrived)?.t : timeline.filter((e) => e.kind === 'redirect')[i - 1]?.t;
+      const fedT = fed ? Math.round((fed - t0) / 100) / 10 : undefined;
+      return { id: u.id, recognizedSeconds: fedT !== undefined && arrived !== undefined ? +(arrived - fedT).toFixed(1) : null, toFirstActionSeconds: arrived !== undefined && acted !== undefined ? +(acted - arrived).toFixed(1) : null };
+    });
+  }
+
   afterAll(async () => {
     await rec?.stop();
     // The owner hears the sentences: the same files the recognizer heard, at the moments it heard them, with subtitles.
@@ -213,7 +232,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     server?.close();
     mkdirSync(OUT, { recursive: true });
     const file = path.join(OUT, `scenario-${MAC ? 'macos' : 'windows'}.json`);
-    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: NAME, scaled: '20 s and 10 s apart (the owner: about 2 minutes and 1 minute)', results, timeline }, null, 2));
+    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: NAME, scaled: 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), results, timeline }, null, 2));
     const rows = [['step', 'utterance', 'result', 'seconds', 'app', 'note'], ...results.map((r) => [r.step, r.utterance, r.result, r.seconds.toFixed(1), r.app ?? '', (r.note ?? '').slice(0, 80)])];
     const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
     console.log(`\nThe owner's scenario (${MAC ? 'macOS' : 'Windows'}):\n${rows.map((r) => r.map((c, i) => c.padEnd(widths[i])).join('  ')).join('\n')}\nWritten to ${file}\n`);

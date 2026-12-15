@@ -88,7 +88,7 @@ raises it, and nothing on this channel can approve an edit or a command.
 The Companion streams each utterance (one press of the mic) as the recognizer revises it: the whole transcript
 so far, again and again, then a final one when you let go. The editor (`src/shared/voice.ts`) acts on it:
 
-- **Start** once the first clause is stable: unchanged for **1.2 s** with at least two words, or a finished
+- **Start** once the first clause is stable: unchanged for **0.5 s** with at least two words, or a finished
   sentence the speaker has moved past (the Mac's recognizer punctuates), or the end of the utterance.
 - **Follow up**: words after that go to the same request as more input. Where the agent takes messages during a
   turn (Claude's adapter does) they go into the running turn at once; otherwise they wait right after it.

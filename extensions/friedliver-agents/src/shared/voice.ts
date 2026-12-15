@@ -225,7 +225,8 @@ export interface VoiceTiming {
   minWords: number;
 }
 
-export const DEFAULT_VOICE_TIMING: VoiceTiming = { stableMs: 1200, stopStableMs: 500, minWords: 2 };
+// The owner (2026-12-15): "no delay between voice and doing": a clause holding still for half a second is enough.
+export const DEFAULT_VOICE_TIMING: VoiceTiming = { stableMs: 500, stopStableMs: 500, minWords: 2 };
 
 export type VoiceAction = { kind: 'send'; text: string; first: boolean } | { kind: 'stop' };
 

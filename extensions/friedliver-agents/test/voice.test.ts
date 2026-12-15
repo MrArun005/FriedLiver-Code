@@ -115,17 +115,17 @@ function speak(u: Utterance, steps: [number, string, 'partial' | 'final' | 'tick
 }
 
 describe('when spoken words start a request', () => {
-  it('starts once the first clause has been stable for 1.2 s, not before', () => {
+  it('starts once the first clause has been stable for half a second, not before', () => {
     const u = new Utterance();
     const got = speak(u, [
       [0, 'open', 'partial'],
       [300, 'open TextEdit', 'partial'],
       [700, 'open TextEdit and type', 'partial'],
       [1000, 'open TextEdit and type hello', 'partial'],
-      [2100, '', 'tick'], // 1.1 s after the last change: not yet
-      [2200, '', 'tick'],
+      [1400, '', 'tick'], // 0.4 s after the last change: not yet
+      [1500, '', 'tick'],
     ]);
-    expect(got).toEqual([[2200, { kind: 'send', text: 'open TextEdit and type hello', first: true }]]);
+    expect(got).toEqual([[1500, { kind: 'send', text: 'open TextEdit and type hello', first: true }]]);
     expect(u.nextDeadline()).toBeUndefined(); // nothing left to wait for
   });
 
@@ -256,8 +256,8 @@ describe('a voice session', () => {
     const s = new VoiceSession();
     s.take({ type: 'partial', utterance: 'a', seq: 0, text: 'open notes' }, 0);
     expect(s.listening).toBe('open notes');
-    expect(s.nextDeadline()).toBe(1200);
-    expect(s.tick(1200)).toEqual([{ kind: 'send', text: 'open notes', first: true }]);
+    expect(s.nextDeadline()).toBe(500);
+    expect(s.tick(500)).toEqual([{ kind: 'send', text: 'open notes', first: true }]);
     expect(s.listening).toBe('open notes'); // until the next line says otherwise
     s.take({ type: 'final', utterance: 'a', seq: 1, text: 'open notes' }, 1300);
     expect(s.listening).toBe('');
