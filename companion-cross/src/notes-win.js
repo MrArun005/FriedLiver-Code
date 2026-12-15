@@ -104,6 +104,10 @@ public static class Loopback {
   static string problem;
   static readonly ManualResetEvent ready = new ManualResetEvent(false);
   public static Action<float> Level = delegate { };
+  /** What the sound output gives, for a check to report: its format, and at the end how much came and how loud. */
+  public static string Format = "";
+  public static long Packets, SilentPackets, Frames;
+  public static double Peak;
 
   /** Starts capturing the default output into feed; null when it runs, else why not. */
   public static string Start(FeedStream feed) {
@@ -143,6 +147,7 @@ public static class Loopback {
         Marshal.Copy(new IntPtr(fmt.ToInt64() + 24), sub, 0, 16);
         isFloat = new Guid(sub) == new Guid("00000003-0000-0010-8000-00aa00389b71");
       }
+      Format = (isFloat ? "float" : "pcm") + " " + bits + "-bit, " + channels + " ch, " + rate + " Hz, block " + align;
       hr = client.Initialize(0, 0x00020000, 2000000, 0, fmt, IntPtr.Zero); // shared, loopback, 200 ms
       if (hr != 0) { Fail("audio:Listening to the sound output failed (" + hr.ToString("X") + ")."); return; }
       Guid iidCapture = new Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317");
@@ -166,6 +171,7 @@ public static class Loopback {
           bool silent = (flags & 2) != 0;
           if (!silent) Marshal.Copy(data, raw, 0, bytes);
           capture.ReleaseBuffer(frames);
+          Packets++; Frames += frames; if (silent) SilentPackets++;
           double energy = 0;
           for (int f = 0; f < frames; f++) {
             double s = 0;
@@ -180,6 +186,7 @@ public static class Loopback {
               s /= channels;
             }
             energy += s * s;
+            if (Math.Abs(s) > Peak) Peak = Math.Abs(s);
             sum += s; count++; phase += 1;
             if (phase >= step) {
               double v = Math.Max(-1, Math.Min(1, sum / count));
@@ -289,6 +296,7 @@ public static class FlNotes {
     }
     if (!you && !others) return false;
     Running = 1;
+    if (others) Out("{\"note\":" + Str("loopback: " + Loopback.Format) + "}");
     Out("{\"notes\":\"listening\",\"you\":" + (you ? "true" : "false") + ",\"others\":" + (others ? "true" : "false") + ",\"recognizer\":" + Str(info.Name) + "}");
     return true;
   }
@@ -302,6 +310,7 @@ public static class FlNotes {
     YouDone.WaitOne(5000);
     OthersDone.WaitOne(8000);
     try { if (You != null) You.SetInputToNull(); } catch (Exception) { }
+    Out("{\"note\":" + Str("loopback: " + Loopback.Packets + " packets (" + Loopback.SilentPackets + " marked silent), " + Loopback.Frames + " frames, peak " + Loopback.Peak.ToString("0.000", CultureInfo.InvariantCulture)) + "}");
     Out("{\"notes\":\"stopped\"}");
   }
 }

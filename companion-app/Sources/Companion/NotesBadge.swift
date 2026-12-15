@@ -49,13 +49,15 @@ final class NotesBadgeController {
         label.frame = NSRect(x: 34, y: (NotesBadgeController.size.height - 17) / 2, width: 130, height: 17)
         pill.addSubview(label)
 
-        stop.bezelStyle = .rounded
-        stop.controlSize = .small
-        stop.bezelColor = .systemRed
+        // Solid red, white words: a panel that never becomes key would draw a system button greyed.
+        stop.isBordered = false
+        stop.wantsLayer = true
+        stop.layer?.backgroundColor = NSColor.systemRed.cgColor
+        stop.layer?.cornerRadius = 12
+        stop.attributedTitle = NSAttributedString(string: "Stop", attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 12, weight: .semibold)])
         stop.target = self
         stop.action = #selector(stopIt)
-        stop.sizeToFit()
-        stop.frame.origin = NSPoint(x: NotesBadgeController.size.width - stop.frame.width - 8, y: (NotesBadgeController.size.height - stop.frame.height) / 2)
+        stop.frame = NSRect(x: NotesBadgeController.size.width - 56 - 7, y: (NotesBadgeController.size.height - 24) / 2, width: 56, height: 24)
         stop.setAccessibilityLabel("Stop taking notes")
         pill.addSubview(stop)
         panel.contentView = pill
@@ -66,6 +68,7 @@ final class NotesBadgeController {
     func set(_ text: String, stopping: Bool) {
         label.stringValue = stopping ? "Stopping…" : text
         stop.isEnabled = !stopping
+        stop.alphaValue = stopping ? 0.5 : 1
         panel.setAccessibilityValue(label.stringValue)
     }
 

@@ -56,6 +56,15 @@ jobs:
       - name: Check voice on a real desktop (Windows)
         if: runner.os == 'Windows'
         run: node test/voice-win.js reach-shots
+      # GitHub's Windows runners have no sound device. This ephemeral runner gets a virtual one: VB-CABLE, as
+      # LABSN's sound-ci-helpers installs it (its driver, and its certificate trusted on this runner only). The
+      # cable's playback side becomes the default output and its recording side the default microphone, so the
+      # notes check hears the far side through loopback and the same sound through the "microphone". The owner
+      # approved this for this workflow's runner only. If it can't be installed, the check skips with the reason.
+      - name: Give the runner a virtual sound card (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a # v1.0.5
       # Notes on Windows: a sentence played through the speakers must be heard through loopback (the "Others" side),
       # no audio file may appear, and pictures of the consent sheet and the indicator are kept. A runner without a
       # sound output skips the loopback part, with the reason as a warning.

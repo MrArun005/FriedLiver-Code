@@ -152,6 +152,7 @@ function parseNotesLine(text) {
   if (typeof o.level === 'number' && Number.isFinite(o.level) && who) return { kind: 'level', who, level: Math.min(1, Math.max(0, o.level)) };
   if (o.notes === 'listening') return { kind: 'listening', you: o.you === true, others: o.others === true, recognizer: clean(o.recognizer).slice(0, 120) };
   if (o.notes === 'stopped') return { kind: 'stopped' };
+  if (typeof o.note === 'string') return { kind: 'note', text: clean(o.note).slice(0, 300) };
   if (typeof o.error === 'string') return { kind: 'error', who, code: ['unavailable', 'audio', 'nodevice'].includes(o.code) ? o.code : 'audio', message: clean(o.error).slice(0, 300) };
   return null;
 }

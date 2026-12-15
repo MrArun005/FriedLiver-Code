@@ -617,6 +617,9 @@ final class NotesTests: XCTestCase {
         XCTAssertEqual(NotesCommand("notes so far"), .soFar)
         XCTAssertNil(NotesCommand("take notes on the PR"))
         XCTAssertNil(NotesCommand("open Notes"))
+        XCTAssertEqual(NotesCommand.lastClause(of: "Can you send it by Friday? Stop taking notes"), .stop)
+        XCTAssertNil(NotesCommand.lastClause(of: "Stop taking notes on that later"))
+        XCTAssertNil(NotesCommand.lastClause(of: "stop taking notes. And then the budget"))
         XCTAssertEqual(NotesClock.indicator(754), "Taking notes · 12:34")
         XCTAssertEqual(NotesClock.text(3725), "1:02:05")
 

@@ -45,8 +45,26 @@ final class ChannelRecognizer {
         }
     }
 
-    /// Audio from ScreenCaptureKit.
-    func append(_ sample: CMSampleBuffer) { feed.async { [weak self] in self?.request?.appendAudioSampleBuffer(sample) } }
+    /// Audio from ScreenCaptureKit, as PCM (the recognizer takes ScreenCaptureKit's own buffers less reliably).
+    func append(_ sample: CMSampleBuffer) {
+        guard let pcm = ChannelRecognizer.pcm(sample) else { return }
+        append(pcm)
+    }
+
+    /// The audio of a sample buffer, copied in memory into a PCM buffer of its own format.
+    static func pcm(_ sample: CMSampleBuffer) -> AVAudioPCMBuffer? {
+        guard let description = CMSampleBufferGetFormatDescription(sample),
+              let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description),
+              let format = AVAudioFormat(streamDescription: stream) else { return nil }
+        let frames = AVAudioFrameCount(CMSampleBufferGetNumSamples(sample))
+        guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return nil }
+        buffer.frameLength = frames
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(frames), into: buffer.mutableAudioBufferList) == noErr else { return nil }
+        return buffer
+    }
+
+    /// What the recognizer heard while a request was open (for CI's report).
+    private(set) var partials = 0
     /// Audio from the microphone.
     func append(_ buffer: AVAudioPCMBuffer) { feed.async { [weak self] in self?.request?.append(buffer) } }
 
@@ -100,12 +118,14 @@ final class ChannelRecognizer {
             DispatchQueue.main.async {
                 guard let self, !said else { return }
                 if let result {
-                    heard = result.bestTranscription.formattedString
+                    let now = result.bestTranscription.formattedString
+                    if !now.isEmpty || result.isFinal == false { heard = now.isEmpty ? heard : now } // an empty last result keeps the words before it
                     if result.isFinal {
                         said = true
                         self.closed(heard, began)
                         return
                     }
+                    self.partials += 1
                     if self.requestStarted == began {
                         if heard != self.latest { self.lastChange = Date() }
                         self.latest = heard

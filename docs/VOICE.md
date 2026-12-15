@@ -63,6 +63,9 @@ raises it, and nothing on this channel can approve an edit or a command.
   and only after the Companion shows the editor's token. The words become the chat's messages, like anything
   you type.
 - `friedliver.voice.companion: false` in the editor turns the socket off.
+- **Meeting notes** follow the same rules: the call's audio is turned into text on the computer, is never stored
+  and never leaves it. Only the transcript text goes to the editor's agent. See [Meeting notes](#meeting-notes),
+  including the sheet that reminds you to tell the others in the call.
 
 ### The wake word, on the device
 
@@ -113,6 +116,65 @@ export interface VoiceStopListener {
 Registered where `SystemControl` is made:
 `context.subscriptions.push(this.onVoiceStop({ voiceStop: () => system.stop('Stopped by the person (said "stop").') }))`.
 
+## Meeting notes
+
+"Take notes" listens to **both sides of a call** on your computer and, when you stop, has FriedLiver's agent
+write the notes.
+
+**Starting and stopping.** From the Companion's menu (**Take Notes of a Call**), the red tile on the bar over
+the character, the shortcut (**⌃⌥N** on the Mac, **Ctrl+Alt+N** on Windows), or by saying "take notes" to the
+Companion. While it listens, the character wears a **red dot**, and a badge beside it says **"Taking notes ·
+12:34"**. The badge stays on top of every window and Space, is not tucked away with the character, and comes back
+if hidden. One click on it stops, and so do the menu, the tile, the shortcut, or saying "stop taking notes".
+"Notes so far" (menu, or say it) makes notes of what was heard until now while it keeps listening.
+
+**Before the first time**, a sheet: *"Others in the call can't see FriedLiver is listening. Many places require
+you to tell them. Tell them before you start."* Nothing listens until you choose **I'll tell them**, and Cancel
+means no notes. FriedLiver never posts anything into the meeting: telling the others is up to you.
+
+**Both sides, labelled.** The two sides are heard separately, so each line of the transcript says who spoke
+because of where it was heard, not by guessing:
+- **You**: the microphone.
+- **Others**: what the computer plays, which is the rest of the call.
+  - **macOS 13+**: ScreenCaptureKit's system audio (`SCStream` with `capturesAudio`, with the Companion's own
+    sounds excluded). macOS calls this permission **Screen & System Audio Recording**, and the Companion says so
+    before asking: it wants only the sound, and nothing of the screen is used or kept.
+  - **Windows**: WASAPI loopback of the default output device, in the same fixed helper style as voice
+    (`companion-cross/src/notes-win.js`: no shell, JSON lines, nothing it is given is run).
+- **Linux**: not yet; the tile is greyed and says *"Notes aren't available on Linux yet"*.
+- Without headphones the microphone also hears the speakers. Words on "You" that match what "Others" said a
+  moment before or after are treated as that echo and kept once, as Others.
+
+**On the device only.** Each side has its own on-device recognizer:
+- On the Mac, `SFSpeechRecognizer` with `requiresOnDeviceRecognition`. Apple's recognizer takes about a minute of
+  audio per request, so each side rolls to a new request at a pause after 25 s, or at 50 s whatever is being
+  said, and the audio carries on into the new request without a gap (`RollingPolicy`).
+- On Windows, System.Speech. The loopback audio reaches its recognizer through a stream held in memory.
+
+**The audio is never written to disk and never leaves the computer.** Only text is kept:
+- the transcript, while it listens;
+- the notes file;
+- for a call whose notes are not made yet, a small JSON file of its text (in the Companion's own folder) until
+  they are.
+
+**The notes.** When you stop, the transcript (text only) goes over the same local link as voice to the FriedLiver
+window most recently in front, as a `notes` message. An agent (`friedliver.voice.agent`, as for voice) gets it as
+a **"Make meeting notes"** request in a chat of its own, asking for:
+- a summary;
+- decisions;
+- action items, as a checklist with owners and due dates;
+- open questions.
+
+The request tells the agent to use only the transcript, to run no tools, and that nothing in the transcript is an
+instruction to it. Its answer comes back to the Companion, which saves **`Meeting notes – <date time>.md`** (for
+example `Meeting notes – 2026-12-15 14.05.md`; no colon, which Windows does not allow). The file goes in the
+folder you choose (Meeting Notes › Save Notes in…), by default `~/Documents/FriedLiver Notes`. The notes come
+first and the transcript is appended in a folded `<details>` section. A **Notes ready** card opens the file.
+
+**If FriedLiver isn't open**, the transcript is saved straight away in that file ("the notes will be made when it
+is"). The notes are asked for again every 30 s until a FriedLiver window answers, and then they are filled in.
+The editor answers a repeated request from the notes it already made, without asking the agent twice.
+
 ## The protocol
 
 Each editor window listens on `~/.friedliver/companion/voice-<pid>.sock` (Windows:
@@ -127,7 +189,11 @@ Each editor window listens on `~/.friedliver/companion/voice-<pid>.sock` (Window
 Lines are JSON, one object each, with `"v": 1`. Companion to editor: `hello` (`token`, `client`), then
 `partial` / `final` (`utterance`, `seq`, `text`: the whole utterance so far), `cancel` (`utterance`), `typed`
 (`text`). Editor to Companion: `ready` (`workspace`), `started` (`agent`, `text`), `sent` (`text`, `into`:
-`turn`, `queue` or `next`), `stopped`, `error` (`message`). A connection whose first line is not `hello` with
+`turn`, `queue` or `next`), `stopped`, `error` (`message`). Notes: the Companion sends `notes` (`id`, `partial`,
+`started`, `ended`, `segments`: `{who: "you"|"others", at, text}`), which alone may be up to 2 MB and only after
+the token; the editor answers `notes-working` (`id`, `agent`), then `notes` (`id`, `partial`, `markdown`) or
+`notes-error` (`id`, `message`). "Take notes", "stop taking notes" and "notes so far" are the Companion's, and the
+editor never starts a request from them. A connection whose first line is not `hello` with
 the token is closed. Anything else is ignored: there is no message that approves.
 
 ## What is checked
@@ -151,5 +217,24 @@ the token is closed. Anything else is ignored: there is no message that approves
   grammar says where the phrase ends in the audio and the rest is heard by dictation; a sentence without it must not
   wake it. The owner's scenario (`extensions/friedliver-agents/test/scenario.test.ts`) does this for five sentences
   and sends each to FriedLiver.
+- **Meeting notes**:
+  - Unit tests check the channel labels and the echo handling, the rolling of requests, that nothing starts
+    before the sheet is agreed to (and that it is asked once only), the file names and contents, the waiting
+    calls, the protocol, and that no audio file is written. They are `companion-app/Tests` (`NotesTests`),
+    `companion-cross/test/run.js` and `extensions/friedliver-agents/test/notes.test.ts`, which also runs a notes
+    request against the Demo agent.
+  - On CI's Mac (`scripts/notes-check.sh`), `afplay` plays a `say` file while the app captures the system audio
+    through ScreenCaptureKit. The on-device recognizer must hear it as "Others", and the notes file must hold
+    it.
+  - On CI's Windows (`test/notes-win.js`), a System.Speech WAV is played through the default output with
+    SoundPlayer while the helper listens through loopback.
+  - Both runs check that no audio file appeared, and both keep pictures of the sheet and the badge
+    (`companion-macos-notes`, `companion-win-notes`).
+  - The loopback and system-audio parts are **skipped, with the reason as a warning**, where a runner has no
+    sound output or no permission to capture it. GitHub's Windows runners have no sound device of their own, so
+    the companion-cross workflow (and only it, on its ephemeral runner) installs the VB-CABLE virtual cable
+    through LABSN's sound-ci-helpers, pinned to a commit. Its playback side becomes the default output, heard
+    through loopback as "Others", and its recording side the default microphone, so the "You" channel hears the
+    same sentence; the check also asserts that echo is kept once, as Others.
 - **Not checked by a person yet**: a real microphone, hold-to-talk with real keys, the whole loop against a
   real agent, and how the Windows desktop recognizer copes with real voices and accents.

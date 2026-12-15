@@ -23,6 +23,7 @@ final class NotesController {
     private var stopping = false
     private var demoing = false
     private var asked: [String: Date] = [:]
+    private var saidCommand: (command: NotesCommand, at: Date)?
     private var retry: Timer?
     private let pending = PendingNotes(folder: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Companion/pending-notes", isDirectory: true))
 
@@ -38,7 +39,14 @@ final class NotesController {
         badge.onStop = { [weak self] in self?.stop() }
         recorder.onSaid = { [weak self] who, text, at in self?.said(who, text, at) }
         recorder.onHearing = { [weak self] who, text in
-            self?.transcript?.hear(who, text)
+            guard let self else { return }
+            self.transcript?.hear(who, text)
+            // "Stop taking notes" while your words are still being heard: once it has stayed the last thing said for
+            // a second (so "stop taking notes on that later" does not stop it), it stops.
+            if who == .you {
+                let command = NotesCommand.lastClause(of: text)
+                if command != self.saidCommand?.command { self.saidCommand = command.map { (command: $0, at: Date()) } }
+            }
         }
         recorder.onProblem = { [weak self] why in self?.say(why) }
     }
@@ -84,6 +92,7 @@ final class NotesController {
         transcript = NotesTranscript(started: started)
         stopping = false
         demoing = false
+        saidCommand = nil
         shown(true)
         recorder.start(microphone: microphone) { [weak self] you, others, problems in
             guard let self, self.isOn else { return }
@@ -224,6 +233,14 @@ final class NotesController {
 
     private func update() {
         guard isOn else { return }
+        if let said = saidCommand, Date().timeIntervalSince(said.at) >= 1 {
+            saidCommand = nil
+            switch said.command {
+            case .stop: return stop()
+            case .soFar: soFar()
+            case .start: break
+            }
+        }
         badge.set(NotesClock.indicator(elapsed), stopping: stopping)
         follow()
     }

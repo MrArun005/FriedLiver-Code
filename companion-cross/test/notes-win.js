@@ -30,7 +30,7 @@ const skip = (why) => { console.log(`::warning title=Notes check skipped::${why}
 function audioIn(dir, depth = 3) {
   const out = [];
   const walk = (d, n) => {
-    let entries = [];
+    let entries;
     try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
       const p = path.join(d, e.name);
@@ -83,7 +83,12 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: SAID });
   const before = new Set([...audioIn(os.tmpdir()), wave]);
 
   const events = [];
-  const listener = new notesWin.NotesListener((e) => { if (e.kind !== 'level' && e.kind !== 'hearing') events.push(e); });
+  const seen = { you: { loudest: 0, levels: 0, hearing: 0 }, others: { loudest: 0, levels: 0, hearing: 0 } };
+  const listener = new notesWin.NotesListener((e) => {
+    if (e.kind === 'level') { seen[e.who].levels++; seen[e.who].loudest = Math.max(seen[e.who].loudest, e.level); return; }
+    if (e.kind === 'hearing') { seen[e.who].hearing++; return; }
+    events.push(e);
+  });
   listener.start();
   for (let i = 0; i < 120 && !events.some((e) => e.kind === 'listening' || e.kind === 'exit'); i++) await sleep(250);
   console.log('notes-win: helper said', JSON.stringify(events.slice(0, 6)));
@@ -100,19 +105,43 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: SAID });
   } else {
     console.log(`notes-win: listening — others (loopback) ${up.others}, you (microphone) ${up.you}, recognizer ${up.recognizer}`);
     // Played as a call app plays the other side: through the default output.
+    await sleep(1500);
     ps('$p = New-Object System.Media.SoundPlayer $env:VOICE_WAV; $p.PlaySync()', { VOICE_WAV: wave });
-    await sleep(2500);
+    // The recognizers finish a phrase after a pause: give them one.
+    const both = () => events.some((e) => e.kind === 'said' && e.who === 'others') && (!up.you || events.some((e) => e.kind === 'said' && e.who === 'you'));
+    for (let i = 0; i < 32 && !both(); i++) await sleep(250);
+    console.log('notes-win: while it played (SoundPlayer):', JSON.stringify(seen));
+    if (seen.others.loudest === 0 && !events.some((e) => e.kind === 'said')) {
+      // Nothing came through: Windows' own voice, speaking straight to the default output, as a second way to play.
+      ps(String.raw`Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$s.Rate = -1
+$s.SetOutputToDefaultAudioDevice()
+$s.Speak($env:VOICE_SAID)
+$s.Dispose()`, { VOICE_SAID: SAID });
+      for (let i = 0; i < 32 && !both(); i++) await sleep(250);
+      console.log('notes-win: while it played (SpeechSynthesizer to the default output):', JSON.stringify(seen));
+    }
     listener.stop();
     for (let i = 0; i < 80 && !events.some((e) => e.kind === 'stopped' || e.kind === 'exit'); i++) await sleep(250);
+    console.log('notes-win: helper said after start', JSON.stringify(events.slice(1, 12)));
     const others = events.filter((e) => e.kind === 'said' && e.who === 'others').map((e) => e.text).join(' ');
     const yours = events.filter((e) => e.kind === 'said' && e.who === 'you').map((e) => e.text).join(' ');
     console.log(`notes-win: played "${SAID}"; others heard "${others}"; you (microphone) heard "${yours}"`);
     assert.ok(voice.heard(others, SAID), `the loopback side heard what was played (got "${others}")`);
-    // What the app makes of it: labelled, and the microphone's echo of it (a virtual cable hears it too) is not "You".
+    // A virtual cable routes what is played into its recording side, the default microphone: then the "You"
+    // channel hears the same sentence, through a recognizer of its own.
+    if (up.you) {
+      console.log(`notes-win: the microphone channel is up (the cable's recording side); it heard "${yours}"`);
+      assert.ok(voice.heard(yours, SAID), `the microphone side heard what was routed into it (got "${yours}")`);
+    } else console.log('notes-win: no microphone on this runner, so the "You" channel was not checked');
+    // What the app makes of it: labelled by side, and the microphone's echo of the speakers is kept once, as Others.
     const t = new notes.Transcript(0);
     for (const e of events) if (e.kind === 'said') t.add(e.who, e.text, e.at);
-    assert.ok(t.ordered().some((g) => g.who === 'others'), 'an "Others" piece');
-    console.log('notes-win: transcript:', JSON.stringify(notes.transcriptLines(t.ordered())));
+    const lines = notes.transcriptLines(t.ordered());
+    console.log('notes-win: transcript:', JSON.stringify(lines));
+    assert.ok(t.ordered().some((g) => g.who === 'others' && voice.heard(g.text, SAID)), 'the sentence is an "Others" piece');
+    if (up.you) assert.ok(!t.ordered().some((g) => g.who === 'you' && voice.heard(g.text, SAID)), 'its echo on the microphone is not put down as "You"');
   }
   for (let i = 0; i < 40 && listener.running; i++) await sleep(250);
 

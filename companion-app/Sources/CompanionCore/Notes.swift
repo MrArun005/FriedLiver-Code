@@ -112,6 +112,14 @@ public enum NotesCommand: Equatable {
     }
 }
 
+extension NotesCommand {
+    /// The command said as the last clause of words still being heard ("…by Friday. Stop taking notes"), or nil.
+    public static func lastClause(of text: String) -> NotesCommand? {
+        let clauses = text.split(whereSeparator: { ".!?;".contains($0) }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return clauses.last.flatMap { NotesCommand($0) }
+    }
+}
+
 /// The one-time sheet before the first notes.
 public enum NotesConsent {
     public static let version = 1

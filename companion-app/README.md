@@ -79,6 +79,18 @@ telling. Replying and Show use the Accessibility permission (see *Prompt any app
 the project folder's name in its title. It hears from Claude Code only: an app with no such hooks —
 Antigravity's own agent, Claude on the web — cannot tell it anything.
 
+## Take notes of a call
+
+Click the red tile on the bar (or *Take Notes of a Call* in the menu, **⌃⌥N**, or say "take notes"). The Companion
+hears both sides: your microphone ("You") and what the Mac plays ("Others", through ScreenCaptureKit; macOS asks
+for *Screen & System Audio Recording*, and only the sound is used). Each side is recognized on this Mac only.
+While it listens, the character wears a red dot and a badge says "Taking notes · 12:34"; one click on it stops.
+FriedLiver's agent then writes the notes: a summary, decisions, action items with owners and dates, and open
+questions. They are saved as `Meeting notes – <date time>.md` in `~/Documents/FriedLiver Notes` (or a folder you
+choose), with the transcript folded under them, and a card opens the file. The first time, a sheet reminds you
+that the others in the call can't see it listening and that you should tell them. The audio is never kept.
+Details: [docs/VOICE.md](../docs/VOICE.md#meeting-notes).
+
 ## Talk to FriedLiver
 
 Hold **⌥Space** anywhere, say what you want ("open TextEdit and type hello… and then save it"), and let go; or
