@@ -148,8 +148,8 @@ How it differs from the plan above, on purpose:
 - **Off by default.** Each of the three is turned on by the owner. Nobody gets an untried ability by updating.
 - **Browsers ask every time**, for every action. The per-site rule (rule 3) needs the page's address read
   from the browser; until then "always allow Safari" would mean every site.
-- **Rule 7 is partly there.** Stopping the chat stops the agent, as for any tool. There is no global shortcut
-  and no pause when you touch the mouse or keyboard yet.
+- **Rule 7** came later: the Stop command and shortcut, Esc twice and a pause when you touch the mouse or
+  keyboard ("pause" mode), or work in the background while you use the computer (the default). See "Skydive parity".
 - **Only chats in FriedLiver.** The Companion's prompt bar (phase 2b) and voice are not started.
 
 Checked: the rules and the host with the helper mocked (`test/systemUi.test.ts`); the helper compiled and, on
@@ -250,7 +250,7 @@ How it differs from the plan above:
   window does nothing.
 - **Typing as keys** exists now, for places with no field to fill. It shows the text on the card, refuses
   password fields, and asks every time when the text has a newline.
-- **Rule 7 is still partly there**: no pause when you touch the mouse while an agent acts.
+- **Rule 7**: see "Skydive parity" below (Stop, Esc twice, take-over in "pause" mode, background work).
 
 Checked: the arguments, the card's words, the ask-every-time rules and the helper's refusals with the helper
 mocked (`test/systemPointer.test.ts`); on CI's Mac, against a real TextEdit window (`native/ui-check.sh`): the
@@ -329,4 +329,32 @@ desktop, through the host code (`test/appControlTasks.test.ts`, recorded as the 
 
 ### The benchmark: before and after
 
-BENCHMARK_TABLE
+Wall-clock seconds per task on CI's runners, from the benchmark's own table (the `app-control-tasks-*` artifacts).
+Before: run 49493938273 (96bb71c: a fixed 400 ms wait after each action, then the whole window read again). After:
+run 49503693166 (6e04b44: the window read once the app's events go quiet, only what changed handed back, the
+scripted agent applying that change as an agent would). One run each on shared runners, so a second or so either
+way is noise; the waits for "when I'm idle" are not counted.
+
+| Platform | Task | Before (s) | After (s) |
+|---|---|---|---|
+| macOS | edit and save (TextEdit) | 10.5 | 7.4 |
+| macOS | save a copy: Duplicate, then the save sheet | 11.6 | 10.1 |
+| macOS | add two numbers (Calculator), a step a call | 10.9 | 7.2 |
+| macOS | the same, as one `system_ui_plan` | — | 8.8 (the plan itself 4.6) |
+| macOS | change the format from the menu bar | 7.6 | 5.6 |
+| macOS | click and type by pointer | 3.5 | 3.1 |
+| macOS | busy in Calculator: fill and save TextEdit behind it | — | 6.6 |
+| macOS | the person takes over (mouse) | — | 12.1 |
+| Windows | type and save as (Notepad) | 14.1 | 13.5 |
+| Windows | save a copy under a new name | 11.9 | 9.4 |
+| Windows | stop before replacing a file | 29.5 | 25.1 |
+| Windows | add two numbers (Calculator), a step a call | 20.5 | 13.5 |
+| Windows | the same, as one `system_ui_plan` | — | 12.7 (the plan itself 11.1) |
+| Windows | press buttons and read the result (Character Map) | 8.3 | 8.0 |
+| Windows | insert the time from the Edit menu | 7.4 | 6.2 |
+| Windows | busy in Notepad: Calculator adds behind it | — | 14.0 |
+| Windows | the person takes over (key) | — | 14.3 |
+
+What is left: on Windows each step still starts PowerShell and compiles FlUi (about 1.5 s of every press), so a
+plan saves approvals and agent turns, not much wall clock; a PowerShell kept running between steps is the next
+win. The tasks time tool calls only: a real agent's own thinking between calls, which a plan removes, is not in it.
