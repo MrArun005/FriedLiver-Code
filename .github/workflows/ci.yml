@@ -190,6 +190,29 @@ jobs:
           name: scenario-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
           path: ${{ runner.temp }}/scenario
           if-no-files-found: warn
+      # Real stores in Chrome (test/realStores.test.ts): apple.com, Microsoft's store, amazon.com. Add an accessory to
+      # the cart in "Do it" (it spends nothing), see it in the cart, and press Checkout only to see the money stop ask
+      # and the person refuse. No sign-in, nothing bought; a CAPTCHA or a block is recorded, never solved.
+      - name: Real stores, stopped before paying
+        if: always() && runner.os != 'Linux'
+        timeout-minutes: 45
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_REAL_STORES: '1'
+          FRIEDLIVER_REAL_STORES_DIR: ${{ runner.temp }}/real-stores
+          # Off while it is being made to work; one recorded run at the end.
+          FRIEDLIVER_REAL_STORES_RECORD: '0'
+        run: |
+          npm ci
+          npx vitest run test/realStores.test.ts
+      - name: Real stores, recorded
+        if: always() && runner.os != 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-stores-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/real-stores
+          if-no-files-found: warn
       # The composer mic's Swift helper compiles (build.yml builds and bundles it).
       - name: Compile the dictation helper
         if: runner.os == 'macOS'
