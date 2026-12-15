@@ -237,7 +237,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       const fed = clips.find((c) => c.id === u.id)?.at;
       const replies = timeline.filter((e) => e.kind === 'voice-reply' && (e.type === 'started' || e.type === 'sent'));
       const arrived = replies[i]?.t;
-      const acted = i === 0 ? timeline.find((e) => e.kind === 'tool' && typeof arrived === 'number' && e.t >= arrived)?.t : timeline.filter((e) => e.kind === 'redirect')[i - 1]?.t;
+      // The first sentence: its turn's first tool call; a later one: where the work took it (a redirect at the next app
+      // step, or at once by steering in the overlap scenario).
+      const acted = i === 0 ? timeline.find((e) => e.kind === 'tool' && typeof arrived === 'number' && e.t >= arrived)?.t : timeline.filter((e) => e.kind === 'redirect' || e.kind === 'steered')[i - 1]?.t;
       const fedT = fed ? Math.round((fed - t0) / 100) / 10 : undefined;
       return { id: u.id, recognizedSeconds: fedT !== undefined && arrived !== undefined ? +(arrived - fedT).toFixed(1) : null, toFirstActionSeconds: arrived !== undefined && acted !== undefined ? +(acted - arrived).toFixed(1) : null };
     });
