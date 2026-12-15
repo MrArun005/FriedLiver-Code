@@ -180,9 +180,9 @@ public static class FlUi {
 
   static string Short(string s, int max) {
     if (s == null) return null;
-    var one = Regex.Replace(s, @"[\r\n  ]+", " ").Trim();
+    var one = Regex.Replace(s, @"[\r\n\u2028\u2029]+", " ").Trim();
     if (one.Length == 0) return null;
-    return one.Length > max ? one.Substring(0, max - 1) + "…" : one;
+    return one.Length > max ? one.Substring(0, max - 1) + "\u2026" : one;
   }
 
   static IntPtr Handle(AutomationElement e) { try { return new IntPtr(e.Current.NativeWindowHandle); } catch (Exception) { return IntPtr.Zero; } }
