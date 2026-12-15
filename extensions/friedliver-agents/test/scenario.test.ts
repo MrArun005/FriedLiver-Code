@@ -441,8 +441,19 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         await tool('system_open', { app: installed.find((n) => /^antigravity$/i.test(n))! });
         const app = await running(/^antigravity$/i, 60_000);
         await sleep(4000);
-        const look = await read(app);
-        mark('antigravity', { title: look.title, outline: look.text.slice(0, 1500) });
+        let look = await read(app);
+        mark('antigravity', { title: look.title, outline: look.text.slice(0, 2500) });
+        // Its first-run pages, as a person gets past them without an account: skip, next, start fresh; never sign in.
+        const past = /^(skip|next|continue|start fresh|get started|use defaults|not now|later|maybe later|dismiss|close|ok|got it)$/i;
+        for (let i = 0; i < 8; i++) {
+          const b = look.nodes.find((n) => n.role === 'button' && past.test(n.name.trim()) && !/sign|log ?in|google/i.test(n.name));
+          if (!b) break;
+          mark('antigravity-first-run', { press: b.name });
+          await act(app, b.id).catch((err) => mark('antigravity-first-run', { failed: String(err).slice(0, 200) }));
+          await sleep(1500);
+          look = await read(app);
+        }
+        mark('antigravity', { after: look.title, outline: look.text.slice(0, 2500) });
         await keys(app, 'cmd+n');
         await sleep(2000);
         if (/untitled/i.test(await title(app))) {
