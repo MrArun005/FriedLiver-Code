@@ -70,7 +70,7 @@ public static class FlVoice {
   }
   static void Reset() { lock (Gate) { Heard = ""; Guess = ""; HeardConf = 1f; GuessConf = 1f; AnyConf = false; } }
 
-  /** Command words, then maybe an app, then anything; or anything, then "in" an app. From the vocabulary file. */
+  /** Command words, then maybe an app, maybe "and", then anything; or anything, then "in" an app. From the vocabulary file. */
   static void LoadCommands(string vocab, CultureInfo culture) {
     if (String.IsNullOrEmpty(vocab)) { Out("{\"grammar\":\"off\",\"why\":\"no vocabulary\"}"); return; }
     try {
@@ -88,6 +88,8 @@ public static class FlVoice {
       var free = new GrammarBuilder(); free.Culture = culture; free.AppendDictation();
       var lead = new GrammarBuilder(new Choices(commands.ToArray())); lead.Culture = culture;
       if (apps.Count > 0) lead.Append(new GrammarBuilder(new Choices(apps.ToArray())), 0, 1);
+      // "open TextEdit and type hello": the joining word is said plainly, not left to dictation (which hears "in").
+      lead.Append(new GrammarBuilder(new Choices("and", "then", "and then")), 0, 1);
       lead.Append(free, 0, 1);
       var commandGrammar = new Grammar(lead); commandGrammar.Name = "commands"; commandGrammar.Weight = 1.0f; commandGrammar.Priority = 10;
       Engine.LoadGrammar(commandGrammar);
