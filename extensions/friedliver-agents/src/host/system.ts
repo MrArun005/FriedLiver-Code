@@ -1108,8 +1108,14 @@ const PS_UI_POINTER_TYPE = (() => {
 })();
 
 
+/** The apps with a window (system_apps, and which app a system_ui_* call names): Get-Process, no type needed. */
+const PS_RUNNING = String.raw`$r = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [pscustomobject]@{ id = $_.Id; name = $_.ProcessName; title = $_.MainWindowTitle } })
+ConvertTo-Json -Compress -InputObject $r`;
+
 /** The app-control requests on Windows: the fixed call after FlUi's type, for one-off scripts and the long-lived host alike. */
 const UI_CALLS = {
+  /** Asked before every system_ui_* step (which app is meant): in the host it costs no new PowerShell. */
+  running: PS_RUNNING,
   uiRead: String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`,
   uiDescribe: String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`,
   uiAct: psHeld(String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value, [bool]$d.background)`),
@@ -1158,8 +1164,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 
 /** The scripts PowerShell runs after PS_PRELUDE: `$d` is the data. Each prints JSON or nothing. */
 export const PS = {
-  running: String.raw`$r = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [pscustomobject]@{ id = $_.Id; name = $_.ProcessName; title = $_.MainWindowTitle } })
-ConvertTo-Json -Compress -InputObject $r`,
+  running: PS_RUNNING,
   /** A file, folder or Start Menu shortcut, by literal path (no wildcards). */
   openPath: String.raw`Invoke-Item -LiteralPath ([string]$d.path)`,
   /** An http(s) URL, checked before: the default browser. */
@@ -2336,7 +2341,10 @@ export class SystemControl {
       const v = JSON.parse(r.stdout) as { apps: RunningApp[]; windows: RunningWindow[] };
       return { apps: v.apps.slice(0, 500), windows: v.windows.slice(0, 500) };
     }
-    const r = await this.checked(powershell(PS.running, {}, this.env), signal);
+    // Through the long-lived host when there is one (each system_ui_* step asks this first), else a one-off script.
+    const e = powershell(PS.running, {}, this.env);
+    if (this.uiHost) this.uiOps.set(e, { op: 'running', data: {} });
+    const r = await this.checked(e, signal);
     const list = (JSON.parse(r.stdout || '[]') as { id: number; name: string; title: string }[]).slice(0, 500);
     return { apps: list.map((x) => ({ name: x.name, pid: x.id })), windows: list.map((x) => ({ id: x.id, app: x.name, pid: x.id, title: x.title ?? '' })) };
   }
