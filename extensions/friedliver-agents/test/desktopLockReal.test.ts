@@ -130,7 +130,11 @@ describe.runIf(ON)(`two agents typing at once on a real ${MAC ? 'Mac' : 'Windows
       // Each part as one step that puts the cursor in its own box and types, as an agent sharing the screen does: between
       // its steps the other agent's app is in front, and an app given the front back may put its focus elsewhere (Character
       // Map on its grid). A lone typing step whose field moved is refused, nothing typed (systemPointer.test.ts).
-      for (const p of parts) await call(chatId, { tool: 'system_ui_plan', app, steps: [{ do: 'focus', id: box.id }, { do: 'type', text: p }] });
+      // (On the Mac each app keeps its own focus, and Script Editor's script is asked for step by step: a plan may not hold it.)
+      if (MAC) {
+        await call(chatId, { tool: 'system_ui_act', app, id: box.id, action: 'focus' });
+        for (const p of parts) await call(chatId, { tool: 'system_ui_type', app, text: p });
+      } else for (const p of parts) await call(chatId, { tool: 'system_ui_plan', app, steps: [{ do: 'focus', id: box.id }, { do: 'type', text: p }] });
       return { app, isBox };
     };
     const valueOf = async (chatId: string, app: string, isBox: (n: Node) => boolean) => outline(await call(chatId, { tool: 'system_ui_read', app })).find(isBox)?.value ?? '';

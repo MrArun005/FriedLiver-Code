@@ -2526,8 +2526,14 @@ export class SystemControl {
       shown.push(p);
     }
     const risk = shown.reduce<UiRisk>((r, p) => worse(r, p?.risk ?? 'none'), appRisk(app.name));
-    const lines = call.steps.map((step, i) => `${i + 1}. ${shown[i]?.text ?? `${step.do} #${'id' in step ? step.id : ''} (not there yet: named and checked when it is reached)`}${step.expect ? `, then check ${checkWords(step.expect)}` : ''}`);
-    const text = `${call.steps.length} steps in ${app.name}:\n${lines.join('\n')}`;
+    const line = (step: PlanStep, i: number, steady: boolean) => {
+      const p = shown[i];
+      const words = p ? (steady ? (p.steady ?? p.text) : p.text) : `${step.do} #${'id' in step ? step.id : ''} (not there yet: named and checked when it is reached)`;
+      return `${i + 1}. ${words}${step.expect ? `, then check ${checkWords(step.expect)}` : ''}`;
+    };
+    const text = `${call.steps.length} steps in ${app.name}:\n${call.steps.map((s, i) => line(s, i, false)).join('\n')}`;
+    // Where typing goes depends on what is in front, and on the plan's own earlier steps (one that puts the cursor in a field).
+    const steady = `${call.steps.length} steps in ${app.name}:\n${call.steps.map((s, i) => line(s, i, true)).join('\n')}`;
     const run = async (signal: AbortSignal, hooks?: RunHooks): Promise<string> => {
       for (const [i, step] of call.steps.entries()) {
         const stop = (why: string) => `Stopped at step ${i + 1} of ${call.steps.length}${i ? ` (steps 1–${i} were done)` : ''}: ${why}`;
@@ -2541,10 +2547,19 @@ export class SystemControl {
         }
         if (p.risk && STOPS.has(p.risk)) return stop(`${p.text} needs its own approval. Ask for it on its own.`);
         const was = shown[i];
-        if (was && (was.text !== p.text || was.risk !== p.risk)) return `${stop(`it changed since it was approved (now: ${p.text}).`)}\n\n${await this.windowNow(app, signal)}`;
+        // Typing's field may read differently now: after the plan put the cursor in a field, it is that field; else the
+        // step looks again with its app in front and types only into the field on the card.
+        const cursorSet = call.steps.slice(0, i).some((x) => x.do === 'focus');
+        const loose = !!was && was.steady !== undefined && was.steady === p.steady && was.text !== p.text;
+        if (was && ((was.text !== p.text && !loose) || was.risk !== p.risk)) return `${stop(`it changed since it was approved (now: ${p.text}).`)}\n\n${await this.windowNow(app, signal)}`;
         // A step that was not on the card, and would be asked for on its own in this mode, is not done unseen.
         if (!was && p.risk && asksEveryTime(mode, p.risk) && worse(p.risk, risk) !== risk) return stop(`${p.text} was not on the card and is asked for on its own: ask for it.`);
-        await p.run(signal);
+        try {
+          await p.run(signal, loose && !cursorSet ? { approved: was.text } : undefined);
+        } catch (err) {
+          if (loose && !cursorSet && /changed after the user approved it/.test(String(err))) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
+          throw err;
+        }
         if (step.expect) {
           const failed = await this.check(app, step.expect, signal);
           if (failed) return `${stop(`after “${p.text}”, ${failed}`)}\n\n${await this.windowNow(app, signal)}`;
@@ -2556,6 +2571,7 @@ export class SystemControl {
       tool: call.tool,
       target: `app:${app.name}`,
       text,
+      steady,
       summary: `Run ${call.steps.length} steps in ${app.name}`,
       risk,
       once: asksEveryTime('careful', risk),
