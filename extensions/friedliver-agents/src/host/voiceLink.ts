@@ -1,0 +1,177 @@
+// Where the Companion's voice reaches the editor: a local socket (a named pipe on Windows) this window listens
+// on, and a small file beside the Companion's feed that says where it is, with a token and when this window was
+// last in front. Only you can read the file (~/.friedliver/companion, 0700/0600); a connection that does not
+// open with its token is closed. What comes in is only ever words (shared/voice.ts): nothing here approves.
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { encodeVoice, MAX_NOTES_LINE, MAX_VOICE_LINE, parseVoiceMessage, type VoiceIn, type VoiceOut } from '../shared/voice';
+
+export interface VoiceLinkFile {
+  version: 1;
+  /** This editor window's process: a link whose process is gone is stale. */
+  pid: number;
+  /** A Unix socket path, or a Windows named pipe (\\.\pipe\…). */
+  address: string;
+  token: string;
+  /** When this window was last in front: the Companion talks to the most recent one. */
+  focusedAt: number;
+  /** The open folder's name, for the Companion to say where the words went. */
+  workspace: string;
+}
+
+/** One file to each editor window, as with the feed. */
+export function voiceLinkPath(home = os.homedir(), pid = process.pid): string {
+  return path.join(home, '.friedliver', 'companion', `voice-${pid}.json`);
+}
+
+/** Where this window listens. A pipe's name has a random part, so no other program can take it first. */
+export function voiceAddress(home = os.homedir(), pid = process.pid, platform: NodeJS.Platform = process.platform, nonce = randomBytes(6).toString('hex')): string {
+  return platform === 'win32' ? `\\\\.\\pipe\\friedliver-voice-${pid}-${nonce}` : path.join(home, '.friedliver', 'companion', `voice-${pid}.sock`);
+}
+
+/** A connection must say hello with the token this soon, or it is closed. */
+const HELLO_MS = 5000;
+const MAX_CONNECTIONS = 4;
+
+export interface VoiceLinkDeps {
+  /** A checked message from a connection that said hello. */
+  message(message: VoiceIn): void;
+  workspace(): string;
+  log?(line: string): void;
+  home?: string;
+  pid?: number;
+  platform?: NodeJS.Platform;
+  now?(): number;
+}
+
+export class VoiceLink {
+  readonly file: string;
+  readonly address: string;
+  private readonly token = randomBytes(24).toString('hex');
+  private server: net.Server | undefined;
+  private readonly sockets = new Set<net.Socket>();
+  /** The connection that spoke last: answers go there. */
+  private last: net.Socket | undefined;
+  private focusedAt = 0;
+  private writing: Promise<void> = Promise.resolve();
+  private stopped = false;
+
+  constructor(private readonly deps: VoiceLinkDeps) {
+    const home = deps.home ?? os.homedir();
+    const pid = deps.pid ?? process.pid;
+    this.file = voiceLinkPath(home, pid);
+    this.address = voiceAddress(home, pid, deps.platform ?? process.platform);
+  }
+
+  /** Listens and writes the link file. */
+  async start(focused: boolean): Promise<void> {
+    await mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    const unix = !this.address.startsWith('\\\\.\\pipe\\');
+    if (unix) await rm(this.address, { force: true }); // this window's own path, left by a crash
+    const server = net.createServer((socket) => this.connected(socket));
+    server.maxConnections = MAX_CONNECTIONS;
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(this.address, () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+    server.on('error', (err) => this.deps.log?.(`Voice link: ${String(err)}`));
+    this.server = server;
+    if (unix) await chmod(this.address, 0o600);
+    this.focusedAt = focused ? this.now() : 0;
+    await this.write();
+  }
+
+  /** This window came to the front: the Companion's words come here now. */
+  focused(): Promise<void> {
+    this.focusedAt = this.now();
+    return this.write();
+  }
+
+  /** Tells the Companion that spoke last what happened. */
+  reply(message: VoiceOut): void {
+    const s = this.last;
+    if (s && !s.destroyed) s.write(encodeVoice(message));
+  }
+
+  async dispose(): Promise<void> {
+    this.stopped = true;
+    for (const s of this.sockets) s.destroy();
+    await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
+    await this.writing;
+    await rm(this.file, { force: true }).catch(() => undefined);
+    if (!this.address.startsWith('\\\\.\\pipe\\')) await rm(this.address, { force: true }).catch(() => undefined);
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  private write(): Promise<void> {
+    this.writing = this.writing.then(async () => {
+      if (this.stopped || !this.server) return;
+      const link: VoiceLinkFile = { version: 1, pid: this.deps.pid ?? process.pid, address: this.address, token: this.token, focusedAt: this.focusedAt, workspace: this.deps.workspace() };
+      try {
+        const part = `${this.file}.part`;
+        await writeFile(part, JSON.stringify(link), { mode: 0o600 });
+        await rename(part, this.file);
+      } catch (err) {
+        this.deps.log?.(`Couldn't write the voice link: ${String(err)}`);
+      }
+    });
+    return this.writing;
+  }
+
+  private connected(socket: net.Socket): void {
+    this.sockets.add(socket);
+    let hello = false;
+    let buffer = '';
+    const timer = setTimeout(() => socket.destroy(), HELLO_MS);
+    timer.unref?.();
+    socket.setEncoding('utf8');
+    socket.on('error', () => socket.destroy());
+    socket.on('close', () => {
+      clearTimeout(timer);
+      this.sockets.delete(socket);
+      if (this.last === socket) this.last = undefined;
+    });
+    socket.on('data', (chunk: string) => {
+      buffer += chunk;
+      // Before the token, short lines only; after it, a whole call's transcript fits in one.
+      if (buffer.length > (hello ? MAX_NOTES_LINE + MAX_VOICE_LINE : MAX_VOICE_LINE * 4)) return void socket.destroy();
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (socket.destroyed) return;
+        const message = parseVoiceMessage(line.trim());
+        if (!hello) {
+          // The first line must be hello with the token; anything else ends the connection.
+          if (message?.type !== 'hello' || !this.matches(message.token)) return void socket.destroy();
+          hello = true;
+          clearTimeout(timer);
+          this.last = socket;
+          socket.write(encodeVoice({ type: 'ready', workspace: this.deps.workspace() }));
+          continue;
+        }
+        if (!message || message.type === 'hello') continue;
+        this.last = socket;
+        try {
+          this.deps.message(message);
+        } catch (err) {
+          this.deps.log?.(`Voice: ${String(err)}`);
+        }
+      }
+    });
+  }
+
+  private matches(token: string): boolean {
+    const a = Buffer.from(token);
+    const b = Buffer.from(this.token);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+}

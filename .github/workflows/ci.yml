@@ -50,18 +50,178 @@ jobs:
           PYTHON="$RUNNER_TEMP/icons/bin/python" node scripts/build-icon-font.mjs --check
       # Mac & Windows control on each OS: its tests (programs mocked), the macOS scripts compiled with
       # osacompile, and on Windows the real PowerShell templates with harmless inputs (parse every
-      # template, list processes, a clipboard round trip).
+      # template, list processes, a clipboard round trip, and the system_ui_* templates on a small form
+      # the test opens). On macOS and Windows, whole tasks in real apps (appControlTasks.test.ts: TextEdit,
+      # Calculator, Notepad, Character Map), timed: the app-control benchmark, kept as an artifact.
+      # The Mac runner grants Accessibility, so there "not granted" fails instead of skipping.
+      # The desktop is recorded while those tasks run (screencapture -v on the Mac, ffmpeg on Windows) so
+      # they can be watched: video, stills and the timings go up as an artifact.
+      - name: A screen recorder for the app-control tasks
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+      - name: A screen recorder for the app-control tasks (macOS)
+        if: runner.os == 'macOS'
+        run: command -v ffmpeg || brew install ffmpeg
       - name: System control tests
+        timeout-minutes: 40
         working-directory: extensions/friedliver-agents
         env:
-          FRIEDLIVER_SYSTEM_SMOKE: ${{ runner.os == 'Windows' && '1' || '' }}
+          FRIEDLIVER_SYSTEM_SMOKE: ${{ runner.os != 'Linux' && '1' || '' }}
+          FRIEDLIVER_REQUIRE_AX: ${{ runner.os == 'macOS' && '1' || '' }}
+          FRIEDLIVER_TASKS_DIR: ${{ runner.temp }}/app-control-tasks
         run: |
           npm ci
-          npx vitest run test/system.test.ts test/systemRequests.test.ts
+          # One file at a time: the real-desktop checks share one screen and would take its front window from each other.
+          npx vitest run --no-file-parallelism test/system.test.ts test/systemRequests.test.ts test/systemUi.test.ts test/systemTakeover.test.ts test/appControlTasks.test.ts
+      - name: App-control benchmark
+        if: always() && runner.os != 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-control-tasks-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/app-control-tasks
+          if-no-files-found: warn
+      # The pointer tools (system_ui_point, system_ui_type) on a WinForms form of their own, alone, whatever the
+      # step above did: they move the real mouse and take the foreground. The Mac's are in ui-check.sh.
+      - name: Pointer tools on a real window
+        if: always() && runner.os == 'Windows'
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_SYSTEM_SMOKE: '1'
+        run: npx vitest run test/systemPointer.test.ts
+      # The FriedLiver pointer (pointerOverlay.ts) over a real window: full-screen screenshots show its cursor in the
+      # accent colour at the control's click point, no box around the control, and none of it in the window screenshot
+      # the agent reads; a click goes through it to the app (the pointer tool's own "covered" check passes with it up;
+      # on Windows WindowFromPoint never returns it); a note in a chosen colour; its Stop pill takes a real click; a
+      # reply card (system_ui_say); and teach mode: a refused click, then a lesson step the test does as the person.
+      # The screenshots go up as an artifact.
+      - name: The FriedLiver pointer on a real window
+        if: always() && runner.os != 'Linux'
+        timeout-minutes: 30
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_SYSTEM_SMOKE: '1'
+          FRIEDLIVER_POINTER_DIR: ${{ runner.temp }}/app-control-pointer
+        run: npx vitest run test/systemOverlay.test.ts
+      - name: The FriedLiver pointer's screenshots
+        if: always() && runner.os != 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-control-pointer-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/app-control-pointer
+          if-no-files-found: warn
+      # system_window and a drawn stroke (system_ui_point path) on real windows: a window tiled left and right,
+      # maximized, full screen, minimized and restored; a stroke drawn in a canvas. Whatever the steps above did.
+      - name: Window arranging and drawing on real windows
+        if: always() && runner.os != 'Linux'
+        timeout-minutes: 20
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_SYSTEM_SMOKE: '1'
+        run: |
+          # Its own install: the step that installs it may not have run (these run whatever came before).
+          npm ci
+          npx vitest run test/systemWindow.test.ts
+      # The owner's scenario (test/scenario.test.ts, docs/APP-CONTROL-PLAN.md): five requests spoken with a wake word
+      # ("Hey Thor"), heard by the Companion's own on-device recognizer, through FriedLiver's voice link, chat, queue and
+      # app control into an editor, Chrome and a drawing app, the agent's thinking scripted (no model key on CI).
+      # Antigravity is installed where that works unattended; else VS Code stands in, and the run says so. Recorded:
+      # desktop.mp4, stills and a JSON timeline go up as scenario-macos / scenario-windows.
+      # Everything the scenario uses is installed, and opened once and quit, here: before the recording starts, so its
+      # first-launch checks (Gatekeeper, first-run windows) are not in the video.
+      - name: Apps for the owner's scenario (macOS)
+        if: always() && runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          command -v ffmpeg || brew install ffmpeg
+          brew install --cask antigravity || echo "::warning title=Antigravity::Antigravity could not be installed on this runner; VS Code stands in"
+          [ -d "/Applications/Visual Studio Code.app" ] || brew install --cask visual-studio-code
+          [ -d "/Applications/Google Chrome.app" ] || brew install --cask google-chrome
+          for app in Antigravity "Visual Studio Code" "Google Chrome"; do
+            [ -d "/Applications/$app.app" ] || continue
+            xattr -dr com.apple.quarantine "/Applications/$app.app" 2>/dev/null || true
+            open -a "$app" && sleep 12
+            osascript -e "quit app \"$app\"" || true
+            sleep 3
+            pkill -x "$app" 2>/dev/null || true
+            echo "launched once: $app"
+          done
+      - name: Apps for the owner's scenario (Windows)
+        if: always() && runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+          try { winget install --id Google.Antigravity -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity; $code = $LASTEXITCODE } catch { $code = $_ }
+          if ($code -ne 0) { Write-Output "::warning title=Antigravity::Antigravity could not be installed on this runner ($code); VS Code stands in" }
+          if (-not (Test-Path "C:\Program Files\Microsoft VS Code\Code.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) { choco install vscode -y --no-progress }
+          $exes = @("$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe", "C:\Program Files\Microsoft VS Code\Code.exe", "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe", "C:\Program Files\Google\Chrome\Application\chrome.exe")
+          foreach ($exe in $exes) {
+            if (-not (Test-Path $exe)) { continue }
+            $p = Start-Process -FilePath $exe -PassThru
+            Start-Sleep -Seconds 12
+            Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Write-Output "launched once: $exe"
+          }
+          Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *.lnk | ForEach-Object { $_.BaseName }
+      - name: The Companion, for the scenario's voice (macOS)
+        if: always() && runner.os == 'macOS'
+        working-directory: companion-app
+        run: scripts/bundle.sh
+      - name: The owner's scenario
+        if: always() && runner.os != 'Linux'
+        timeout-minutes: 60
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_SCENARIO: '1'
+          FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/scenario
+          # Recorded (video, sound, subtitles) unless a manual run says otherwise while iterating.
+          FRIEDLIVER_SCENARIO_RECORD: ${{ vars.FRIEDLIVER_SCENARIO_RECORD || '1' }}
+        run: |
+          # Its own install: the step that installs it may not have run (these run whatever came before).
+          npm ci
+          npx vitest run test/scenario.test.ts
+      - name: The owner's scenario, recorded
+        if: always() && runner.os != 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/scenario
+          if-no-files-found: warn
+      # Real stores in Chrome (test/realStores.test.ts): apple.com, Microsoft's store, amazon.com. Add an accessory to
+      # the cart in "Do it" (it spends nothing), see it in the cart, and press Checkout only to see the money stop ask
+      # and the person refuse. No sign-in, nothing bought; a CAPTCHA or a block is recorded, never solved.
+      - name: Real stores, stopped before paying
+        if: always() && runner.os != 'Linux'
+        timeout-minutes: 45
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_REAL_STORES: '1'
+          FRIEDLIVER_REAL_STORES_DIR: ${{ runner.temp }}/real-stores
+          # Off while it is being made to work; one recorded run at the end.
+          FRIEDLIVER_REAL_STORES_RECORD: '1'
+        run: |
+          npm ci
+          npx vitest run test/realStores.test.ts
+      - name: Real stores, recorded
+        if: always() && runner.os != 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-stores-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/real-stores
+          if-no-files-found: warn
       # The composer mic's Swift helper compiles (build.yml builds and bundles it).
       - name: Compile the dictation helper
         if: runner.os == 'macOS'
         run: extensions/friedliver-agents/native/build.sh --check
+      # The helper behind system_ui_* on a real window: TextEdit is opened, read, filled and sent a key.
+      # Where the runner has not been granted Accessibility it warns and passes (built, not exercised).
+      - name: App controls helper on a real window
+        if: always() && runner.os == 'macOS'
+        run: extensions/friedliver-agents/native/ui-check.sh
 
   extensions:
     needs: test

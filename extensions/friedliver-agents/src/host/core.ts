@@ -473,6 +473,8 @@ export class AgentCore {
       browserPage: options.browserPage,
       index: options.index,
       system: options.system,
+      redirectWaiting: (chatId) => this.redirectWaiting(chatId),
+      takeRedirect: (chatId) => this.takeRedirect(chatId),
       get remember() {
         return options.remember;
       },
@@ -756,6 +758,51 @@ export class AgentCore {
     queue.splice(queue.indexOf(item), 1);
     this.publishQueue(chatId);
     await this.sendMessage(chatId, item.text, item.attachments, item.options).then(item.done, item.failed);
+  }
+
+  /** Queued messages that can go to a running agent as words: text, no images. */
+  private redirectable(chatId: string): Queued[] {
+    return (this.queues.get(chatId) ?? []).filter((q) => q.text.trim() && !q.attachments.length);
+  }
+
+  /** App control (bridgeRequests.ts): whether the person typed (or said) something while the agent works. */
+  redirectWaiting(chatId: string): boolean {
+    return this.redirectable(chatId).length > 0;
+  }
+
+  /**
+   * App control: the person's waiting messages go to the agent at its next step, inside the running turn (a
+   * redirect), not after it: out of the queue, into the transcript as theirs; returns their words.
+   */
+  takeRedirect(chatId: string): string[] {
+    const taken = this.redirectable(chatId);
+    if (!taken.length) return [];
+    const queue = this.queues.get(chatId)!;
+    for (const q of taken) queue.splice(queue.indexOf(q), 1);
+    this.publishQueue(chatId);
+    this.items(chatId, taken.map((q) => ({ kind: 'user' as const, text: q.text, images: [], ...(q.options.refs?.length ? { refs: q.options.refs } : {}) })));
+    for (const q of taken) q.done();
+    return taken.map((q) => q.text);
+  }
+
+  /**
+   * More for a request that may still be running (voice: "…and then reply to her"): into the running turn
+   * where the agent takes that, else queued right after it; as the next turn when the chat is idle.
+   * `done` settles when the message's own turn ends (or it is dropped).
+   */
+  async followUp(chatId: string, text: string): Promise<{ into: 'turn' | 'queue' | 'next'; done: Promise<void> }> {
+    const chat = this.requireChat(chatId);
+    if (!chat.busy || this.discussions.runningIn(chatId)) return { into: 'next', done: this.send(chatId, text) };
+    const done = this.enqueue(chatId, text, [], {});
+    const id = this.queues.get(chatId)?.at(-1)?.id;
+    if (!id || !chat.session?.steering) return { into: 'queue', done };
+    await this.sendNow(chatId, id);
+    return { into: this.queues.get(chatId)?.some((q) => q.id === id) ? 'queue' : 'turn', done };
+  }
+
+  /** Every message waiting for this chat is dropped (voice "stop" means the whole request). */
+  clearQueue(chatId: string): void {
+    for (const q of [...(this.queues.get(chatId) ?? [])]) this.unqueue(chatId, q.id);
   }
 
   /** The next queued message, once a turn ended normally. */

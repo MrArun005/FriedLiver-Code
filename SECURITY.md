@@ -257,12 +257,52 @@ read the clipboard or screenshot a window. What stands in the way:
 - **Bounded and logged.** 30 actions a minute per chat,
   100 KB of clipboard text either way, three requests waiting per chat. Every
   attempt, allowed or not, goes to the **FriedLiver: System Actions** output
-  channel with time, agent, chat, tool and arguments, clipboard text and
-  notification bodies as their length only. Each action that runs shows
-  "Agent used: …" in the status bar.
+  channel with time, agent, chat, tool and arguments, clipboard text,
+  notification bodies and text an agent fills or types into an app as their
+  length only: the action and its target, never what it wrote or what a
+  window showed. Each action that runs shows "Agent used: …" in the status bar
+  (also without the text).
+- **Window screenshots for the model** (`system_screenshot_window`) are written
+  to a fresh 0700 folder in the system's temp folder (not FriedLiver's storage,
+  not the Images view), deleted as soon as a pointer or typing step in that app
+  has used them, when FriedLiver closes, or after 10 minutes at the latest, and
+  never logged. App control never uses the clipboard to fill or type: fields are
+  set through Accessibility / UI Automation and the app's own messages, typing is
+  key events.
 - **Settings are yours.** `friedliver.system.*` is machine-scoped and read
   from your user settings only; turn it all off, or one tool at a time, under
   Agents & Accounts → Mac & Windows control.
+- **"Do it" for app control** (`friedliver.system.appControl`, off: "careful" by default; turning it on asks)
+  trades this away: the `system_ui_*` tools no longer ask per app, and an ordinary send (a message, a post, a
+  form, Return) or any action in a browser is no longer asked for. So text an agent read (a web page, an email,
+  the app's own window) can lead it to send something you did not mean to, and you will not be asked first.
+  What still stands: anything whose name says it spends money or carries a price, deletes, overwrites, signs
+  out, installs, grants, closes or reverts, and any button (or Return) in a dialog that asks about replacing,
+  deleting or losing changes, is asked for every time, and no setting, "Always allow", "this chat" or Full auto
+  passes it; so are apps that hold secrets or run commands; password fields are never read or filled; the
+  agent is told never to type passwords; the 30-a-minute limit and the action log are the same. The
+  money/caution stop reads the control's name from the app, so a control an app does not name is not known
+  to be risky. On web pages "Do it" stops only for a button whose name is clearly about money or caution (the
+  owner's decision, 2026-12-15): a payment behind a button named "Continue", or one a page or app draws without
+  naming it, goes ahead without asking. A fresh outline is returned after an
+  action only where reading that app would not have asked.
+- **While you work** (`friedliver.system.whileIWork`). In the background (the default) agents act through
+  Accessibility and UI Automation without taking the screen; a step that needs it (keys, the pointer, typing)
+  is held and asked for, runs when you allow it or after 5 seconds without your input, and puts your app, focus
+  and pointer back. In "pause", your own mouse or keys stop what is running at once and the next action is asked
+  for; Esc twice stops it. The Stop command stops it in either mode. The input watcher listens only, while
+  agents act, and logs nothing. "Do it"'s sends wait 3 seconds on their card first. `system_ui_plan` runs
+  several ordinary steps on one approval but never a step that spends, cannot be taken back or holds secrets.
+- **The second check** (prompt injection). A step that sends, spends, deletes, installs or changes a
+  permission is compared with what you yourself typed or dictated in the chat, never with an app's or a
+  page's text; a kind of action, recipient, site or amount you never mentioned is asked for in every mode
+  ("You didn't ask for this"). On a web page, a vaguely named button takes the risk of the words around it.
+  What remains: the rules compare words, so a recipient or amount you did mention in another sense passes, and
+  a send to someone you named but on a page you did not mean is still a send you asked for; an optional model
+  check ("rules+model") can add stops but is not wired in this build.
+- **Retention.** Window screenshots for the model: deleted once used or after 10 minutes at most (above).
+  Voice: the dictation helper streams audio to the on-device recognizer and writes none; meeting notes keep
+  their transcript text, never the audio. The action log keeps actions and targets, not what was typed.
 
 What remains: an action you approve does what it says, with your rights. A
 document you let an agent open is opened by its usual app (a PDF reader, a
@@ -435,6 +475,28 @@ checks (`parseCall`, `src/host/bridgeRequests.ts`).
 - **The browser only.** That client reaches the `browser_*` tools and nothing
   else: not the agent-to-agent tools, not the index, not `system_*`. Every
   action asks (docs/CONNECTIONS.md).
+
+### Voice from the Companion
+
+- **Words only.** Each editor window listens on a local socket (a named pipe with a random name on Windows)
+  that `~/.friedliver/companion/voice-<pid>.json` (0600, in a 0700 folder) names, with a 48-hex token. A
+  connection whose first line is not `hello` with that token is closed. After it, the only messages are
+  spoken or typed words and "cancel": they start or add to a chat as your own messages would. There is no
+  message that approves, answers a question or changes a chat's approval level; a voice chat starts at your
+  usual level for that agent. `friedliver.voice.companion: false` turns the socket off.
+- **What it does not protect against.** A program running as you can read the token, as it could read any
+  of your files, and start a request this way, as it could by running an agent's CLI itself.
+- **Audio.** Recognition runs on the computer only (macOS: `requiresOnDeviceRecognition`; Windows: the desktop
+  System.Speech recognizer, not the online Windows.Media dictation). The audio is never written to disk or
+  sent anywhere (docs/VOICE.md).
+- **Meeting notes.** "Take notes" hears both sides of a call: the microphone and what the computer plays
+  (macOS ScreenCaptureKit system audio, which needs Screen & System Audio Recording; Windows WASAPI loopback).
+  It is recognized on the device in the same way and never written or sent. Only the transcript text goes to
+  the editor (a `notes` message, at most 2 MB, accepted only after the token). The agent is told to use only
+  that text and to run no tools, and the transcript is marked as not being instructions. It is still a prompt,
+  so treat a call's notes as you would any agent output. The notes file and, until the notes are made, a
+  text-only JSON of a waiting call are the only things kept. A one-time sheet asks you to tell the others in
+  the call before the first notes, and a badge that can't be hidden shows while it listens.
 
 ### FriedLiver Remote
 

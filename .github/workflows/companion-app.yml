@@ -64,11 +64,60 @@ jobs:
           if ls "$events"/*.json >/dev/null 2>&1; then echo "::error::the Companion did not take the events in"; kill "$pid"; exit 1; fi
           if ! kill -0 "$pid" 2>/dev/null; then echo "::error::Companion exited while showing notifications"; exit 1; fi
           kill "$pid"
+      # Voice: macOS speaks a sentence into a file and the app's recognizer must hear it on the Mac alone
+      # (on-device only). Skipped, with the reason as a warning, where the runner has no on-device model.
+      - name: Voice is recognized on the Mac itself
+        run: scripts/voice-check.sh
+      # The wake word with a name chosen here ("Hey Thor"): heard on the Mac itself, and the request after it.
+      - name: The wake word is heard on the Mac itself
+        run: scripts/wake-check.sh dist/Companion.app Thor
+      # The listening state (the ring on the character, the words arriving over its head), shown without a
+      # microphone or an editor, and a picture of it kept.
+      - name: The listening state shows
+        run: |
+          mkdir -p shots
+          COMPANION_VOICE_DEMO="open TextEdit and type hello" dist/Companion.app/Contents/MacOS/Companion &
+          pid=$!
+          sleep 8
+          screencapture -x shots/macos-voice-listening.png || echo "::warning::no picture of the screen could be taken"
+          if ! kill -0 "$pid" 2>/dev/null; then echo "::error::Companion exited while showing the listening state"; exit 1; fi
+          kill "$pid"
+      # The one-time consent sheet and the "Taking notes" indicator, and pictures of them kept.
+      - name: Taking notes shows
+        run: |
+          mkdir -p shots
+          for what in consent recording; do
+            COMPANION_NOTES_DEMO="$what" dist/Companion.app/Contents/MacOS/Companion &
+            pid=$!
+            sleep 8
+            screencapture -x "shots/macos-notes-$what.png" || echo "::warning::no picture of the screen could be taken"
+            if ! kill -0 "$pid" 2>/dev/null; then echo "::error::Companion exited while showing notes ($what)"; exit 1; fi
+            kill "$pid"
+            sleep 1
+          done
+      # After the pictures: macOS's own prompt about capturing the screen's sound may stay up on screen.
+      # Taking notes of a call: what the Mac plays (the others' side) is captured with ScreenCaptureKit while a
+      # sentence plays, and must be heard on the Mac alone; no audio file may appear. Skipped, with the reason as a
+      # warning, where the runner can't (no Screen & System Audio Recording, no sound output, no on-device model).
+      - name: The other side of a call is heard on the Mac itself
+        run: scripts/notes-check.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: companion-macos-notes
+          path: companion-app/shots/macos-notes-*.png
+          if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: companion-macos-desktop-check
           path: companion-app/shots/*.png
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: companion-macos-voice-listening
+          path: companion-app/shots/macos-voice-*.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

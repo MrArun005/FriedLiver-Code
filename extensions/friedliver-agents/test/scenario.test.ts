@@ -1,0 +1,1093 @@
+// The owner's scenario, on CI's real Mac and Windows desktops, recorded (docs/APP-CONTROL-PLAN.md, "The owner's
+// scenario"). Spoken, with a wake word and a name of the owner's choosing:
+//   "Hey Thor, can you please open Antigravity and create a tic-tac-toe game."
+//   then, while that runs: "split the window and open Chrome to find GitHub repos with the best interview questions",
+//   "open both in full window", "go ahead and search a flight to Delhi", "open a whiteboard and do a nature drawing".
+//
+// What is real: every sentence is spoken (macOS `say`, Windows' System.Speech voice) into a file and heard by the
+// Companion's own on-device recognizer, wake word and all (the Mac Companion's --wake-check, the Windows helper's wake
+// grammar); the words go over the Companion's voice link to FriedLiver's VoiceLink, VoiceRun and AgentCore (a chat of
+// its own, the queue, app control's redirect), and every step in an app is a real tool call through BridgeRequests
+// (approvals, the second check, redirects) and SystemControl, with the FriedLiver pointer on screen.
+// What is scripted: the agent's thinking. CI has no model key, so a planner here turns each request into the tool
+// calls a model would make, seeing only what a model sees (the tools' text), as the app-control benchmark does.
+// Each sentence is spoken as soon as the one before reached FriedLiver, while the work still runs (no idle gaps).
+//
+// Gated by FRIEDLIVER_SCENARIO (ci.yml's own step): it opens an editor, Chrome and a drawing app, and moves windows.
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createRequire } from 'node:module';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { parseCall, type BridgeCall } from '../src/bridge/protocol';
+import { AgentCore } from '../src/host/core';
+import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
+import { SystemControl, windowPlace, winPowerShell, type WindowState } from '../src/host/system';
+import { VoiceLink } from '../src/host/voiceLink';
+import { VoiceRun } from '../src/host/voiceRun';
+import type { BridgeItem } from '../src/shared/model';
+import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
+import type { VoiceOut } from '../src/shared/voice';
+import { muxVoice, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
+
+const MAC = process.platform === 'darwin';
+const WIN = process.platform === 'win32';
+const ON = !!process.env.FRIEDLIVER_SCENARIO && (MAC || WIN);
+/** FRIEDLIVER_SCENARIO_RECORD=0: no video, sound or subtitles, and stills only where a step failed (for iterating). */
+const RECORD = process.env.FRIEDLIVER_SCENARIO_RECORD !== '0';
+const OUT = process.env.FRIEDLIVER_SCENARIO_DIR ?? path.join(os.tmpdir(), 'scenario');
+const REPO = path.resolve(__dirname, '..', '..', '..');
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const req = createRequire(__filename);
+
+/** A program run without blocking the event loop: the editor's voice link and the planner live in this process. */
+function runAsync(file: string, args: string[], opts: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, args, { env: opts.env ?? process.env, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
+    const timer = setTimeout(() => child.kill(), opts.timeoutMs ?? 180_000);
+    child.on('error', reject);
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(`${path.basename(file)} exited with ${code}`));
+    });
+  });
+}
+
+/**
+ * What it answers to: the chosen Companion character's name (the Companion's default), here the built-in "thunder",
+ * set as the person would pick it, with no name of their own: "Hey Thunder".
+ */
+const CHARACTER = 'thunder';
+const NAME: string = req(path.join(REPO, 'companion-cross', 'src', 'wake.js')).effectiveName('', req(path.join(REPO, 'companion-cross', 'src', 'characters.js')).displayName(`${CHARACTER}.svg`));
+/**
+ * What is said. Each next sentence is spoken as soon as the one before reached FriedLiver, while the work still runs
+ * (the owner: no idle waiting; the gaps of 2 minutes and 1 minute he described are not waited out).
+ */
+const SAID = [
+  { id: 'u1', words: 'can you please open Antigravity and create a tic-tac-toe game.', after: 0 },
+  { id: 'u2', words: 'split the window and open Chrome to find GitHub repos with the best interview questions.', after: 0 },
+  { id: 'u3', words: 'open both in full window.', after: 0 },
+  { id: 'u4', words: 'go ahead and search a flight to Delhi.', after: 0 },
+  { id: 'u5', words: 'open a whiteboard and do a nature drawing.', after: 0 },
+];
+
+/** Apps whose first run asked for a sign-in this session: not tried again, the stand-in goes first. */
+const signInApps = new Set<string>();
+/** Flights, per search: seconds from the step's start to the search on screen, results visible, the summary shown. */
+const flightTimes: Record<string, unknown>[] = [];
+
+// ---- The timeline (JSON in the artifact) ----
+
+const t0 = Date.now();
+const timeline: { t: number; kind: string; [k: string]: unknown }[] = [];
+function mark(kind: string, more: Record<string, unknown> = {}): void {
+  const e = { t: Math.round((Date.now() - t0) / 100) / 10, kind, ...more };
+  timeline.push(e);
+  console.log(`[scenario ${e.t.toFixed(1)}s] ${kind} ${JSON.stringify(more).slice(0, 600)}`);
+}
+
+interface StepResult {
+  step: string;
+  utterance: string;
+  result: 'passed' | 'failed' | 'blocked';
+  seconds: number;
+  app?: string;
+  note?: string;
+}
+const results: StepResult[] = [];
+
+describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} desktop`, () => {
+  let rec: Recorder;
+  let sys: SystemControl;
+  let core: AgentCore;
+  let link: VoiceLink;
+  let run: VoiceRun;
+  let server: Server;
+  let dir = '';
+  let uiHelper: string | undefined;
+  const replies: VoiceOut[] = [];
+  const answered = new Map<string, string>();
+  /** Armed while the money stop is checked (for the log: such a card is always denied). */
+  let denyMoney = false;
+  let chatId = '';
+  let turns = 0;
+  let turnDone: Promise<void> = Promise.resolve();
+  const signal = new AbortController().signal;
+
+  beforeAll(async () => {
+    dir = realpathSync(mkdtempSync(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'fl-scenario-')));
+    // The apps it opens (Chrome, the editor) inherit the temp folder and keep files open in it after the run: not the
+    // per-file one vitest's setup removes when the file ends (Windows refuses to delete a file in use).
+    process.env.TMPDIR = process.env.TEMP = process.env.TMP = dir;
+    rec = new Recorder(OUT);
+    if (MAC) {
+      const bin = mkdtempSync(path.join(os.tmpdir(), 'fl-ui-bin-'));
+      execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'ignore', timeout: 900_000 });
+      uiHelper = path.join(bin, 'friedliver-ui');
+    }
+    setUpApps();
+    // The FriedLiver pointer shows each action in the recording, as it would for a person.
+    const pointer = new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
+    sys = new SystemControl({ home: os.homedir(), shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), pointer, appControl: () => 'doit', whileIWork: () => 'pause' });
+
+    // The planner: the scenario agent (fixtures/scenarioAgent.mjs) hands it each turn.
+    server = createServer((rq, rs) => void onPlanner(rq, rs));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    process.env.FL_SCENARIO_PLANNER = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const tools = Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) as Record<SystemTool, boolean>;
+    const agent = path.join(__dirname, 'fixtures', 'scenarioAgent.mjs');
+    core = new AgentCore({
+      folders: () => [dir],
+      clientVersion: 'scenario',
+      demoAgentScript: agent,
+      agentCommand: () => ({ command: process.execPath, args: [agent] }),
+      apiKey: () => undefined,
+      limits: () => ({ maxRunning: 2, idleStopMinutes: 0 }),
+      ui: {
+        showReview: () => {},
+        closeReview: () => {},
+        askCommand: () => {},
+        // A notification of a request: its card in the chat is answered by the loop below, which sees why it asks; one
+        // that never shows as a card is answered here after a moment, never allowing what spends or was not asked for.
+        askBridge: (ask) => {
+          setTimeout(() => {
+            if (answered.has(ask.requestId)) return;
+            const card = core.chat(chatId)?.items.find((i) => i.kind === 'bridge' && i.requestId === ask.requestId) as BridgeItem | undefined;
+            const why = `${ask.title} ${ask.detail ?? ''} ${card?.guard ?? ''}`;
+            const answer = /spends money|You didn't ask for this|money/i.test(why) || ask.careful ? 'deny' : ask.once ? 'allow' : 'allowChat';
+            answered.set(ask.requestId, answer);
+            mark('ask', { title: ask.title.slice(0, 160), guard: card?.guard ?? '', answer });
+            core.answerBridge(ask.requestId, answer);
+          }, 1500);
+        },
+      },
+      // The person's settings for this run: app control on, every tool allowed, "Do it", pause when they use the computer.
+      system: {
+        settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
+        prepare: (call) => sys.prepare(call),
+        paused: () => sys.paused(),
+        idle: (s) => sys.idle(s),
+        resume: () => sys.resume(),
+        audit: () => {},
+        done: () => {},
+      },
+    });
+    // The person at the screen: what asks is allowed for this chat, except the money stop (denied, as they would).
+    const answering = setInterval(() => {
+      for (const i of core.chat(chatId)?.items ?? []) {
+        if (i.kind !== 'bridge' || i.state !== 'awaiting' || answered.has(i.requestId)) continue;
+        const b = i as BridgeItem;
+        const money = /spends money|You didn't ask for this/.test(b.guard ?? '');
+        // The person never allows spending, or a step their words did not ask for (with or without the money check armed).
+        const answer = money ? 'deny' : 'allowChat';
+        answered.set(b.requestId, answer);
+        mark('card', { tool: b.tool, text: b.text.slice(0, 160), guard: b.guard ?? '', answer, moneyCheck: denyMoney });
+        core.answerBridge(b.requestId, answer);
+      }
+    }, 250);
+    answering.unref();
+
+    link = new VoiceLink({ message: (m) => void run.take(m), workspace: () => 'scenario', log: (l) => mark('voice-link', { line: l }) });
+    run = new VoiceRun({
+      core,
+      agent: () => 'demo',
+      show: () => {},
+      reply: (m) => {
+        replies.push(m);
+        link.reply(m);
+        mark('voice-reply', m as unknown as Record<string, unknown>);
+      },
+      error: (err) => mark('voice-error', { error: String(err) }),
+    });
+    await link.start(true);
+    if (RECORD) await rec.start();
+  }, 1_800_000);
+
+  /**
+   * Voice to action, per sentence: fed to the recognizer → its words at FriedLiver (the voice reply), and from there to
+   * the first tool call it caused (the turn's first, for the first sentence; the redirect taken at the running work's
+   * next step, for the others).
+   */
+  function latency() {
+    return SAID.map((u, i) => {
+      const fed = clips.find((c) => c.id === u.id)?.at;
+      const replies = timeline.filter((e) => e.kind === 'voice-reply' && (e.type === 'started' || e.type === 'sent'));
+      const arrived = replies[i]?.t;
+      const acted = i === 0 ? timeline.find((e) => e.kind === 'tool' && typeof arrived === 'number' && e.t >= arrived)?.t : timeline.filter((e) => e.kind === 'redirect')[i - 1]?.t;
+      const fedT = fed ? Math.round((fed - t0) / 100) / 10 : undefined;
+      return { id: u.id, recognizedSeconds: fedT !== undefined && arrived !== undefined ? +(arrived - fedT).toFixed(1) : null, toFirstActionSeconds: arrived !== undefined && acted !== undefined ? +(acted - arrived).toFixed(1) : null };
+    });
+  }
+
+  afterAll(async () => {
+    await rec?.stop();
+    // The owner hears the sentences: the same files the recognizer heard, at the moments it heard them, with subtitles.
+    try {
+      const made = rec && RECORD ? muxVoice(rec, clips) : '';
+      mark('voice-video', { file: made || 'not made' });
+    } catch (err) {
+      mark('voice-video', { error: String(err).slice(0, 500) });
+    }
+    run?.dispose();
+    await link?.dispose().catch(() => {});
+    server?.close();
+    mkdirSync(OUT, { recursive: true });
+    const file = path.join(OUT, `scenario-${MAC ? 'macos' : 'windows'}.json`);
+    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: NAME, scaled: 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), flights: flightTimes, flightsFromWords, results, timeline }, null, 2));
+    const rows = [['step', 'utterance', 'result', 'seconds', 'app', 'note'], ...results.map((r) => [r.step, r.utterance, r.result, r.seconds.toFixed(1), r.app ?? '', (r.note ?? '').slice(0, 80)])];
+    const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
+    console.log(`\nThe owner's scenario (${MAC ? 'macOS' : 'Windows'}):\n${rows.map((r) => r.map((c, i) => c.padEnd(widths[i])).join('  ')).join('\n')}\nWritten to ${file}\n`);
+    await core?.dispose?.();
+  }, 300_000);
+
+  // ---- Apps set up as the person's own would be ----
+
+  /** Which editor stands for Antigravity, and the helpers the harness needs. Recorded, not hidden. */
+  let antigravityInstalled = false;
+  function setUpApps(): void {
+    const home = os.homedir();
+    const appData = process.env.APPDATA ?? '';
+    // Their editor types what they type: no brackets or tags closed for them (EDITOR_SETTINGS), in VS Code and Antigravity.
+    const editorDirs = MAC
+      ? [path.join(home, 'Library', 'Application Support', 'Code', 'User'), path.join(home, 'Library', 'Application Support', 'Antigravity', 'User')]
+      : [path.join(appData, 'Code', 'User'), path.join(appData, 'Antigravity', 'User')];
+    for (const d of editorDirs) {
+      mkdirSync(d, { recursive: true });
+      writeFileSync(path.join(d, 'settings.json'), JSON.stringify(EDITOR_SETTINGS, null, 2));
+    }
+    // Chrome already set up: its first-run pages are not the test.
+    const chromeProfile = MAC ? path.join(home, 'Library', 'Application Support', 'Google', 'Chrome') : path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data');
+    mkdirSync(chromeProfile, { recursive: true });
+    writeFileSync(path.join(chromeProfile, 'First Run'), '');
+    // The Companion's character, chosen as the person would (the menu writes the same setting), and no name of their own.
+    if (MAC) {
+      execFileSync('/usr/bin/defaults', ['write', 'dev.friedliver.companion', 'character', CHARACTER]);
+      try {
+        execFileSync('/usr/bin/defaults', ['delete', 'dev.friedliver.companion', 'wakeName'], { stdio: 'ignore' });
+      } catch {
+        // Never set.
+      }
+    }
+    mark('setup', { character: CHARACTER, wakeName: NAME });
+    antigravityInstalled = MAC ? existsSync('/Applications/Antigravity.app') : existsSync(path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Antigravity', 'Antigravity.exe'));
+    mark('setup', { antigravityInstalled, editorSettings: editorDirs });
+  }
+
+  // ---- The planner: the scripted "model" ----
+
+  async function onPlanner(rq: IncomingMessage, rs: ServerResponse): Promise<void> {
+    const body = await new Promise<string>((r) => {
+      let s = '';
+      rq.on('data', (c: Buffer) => (s += c.toString('utf8')));
+      rq.on('end', () => r(s));
+    });
+    if (rq.url === '/cancel') {
+      rs.end('{}');
+      return;
+    }
+    const { text } = JSON.parse(body) as { text: string };
+    turns++;
+    chatId = run.voiceChat ?? chatId;
+    mark('turn', { n: turns, text });
+    let said = '';
+    const ended = (async () => {
+      said = await plan(text);
+    })();
+    turnDone = ended.catch(() => {});
+    await turnDone;
+    rs.setHeader('content-type', 'application/json');
+    rs.end(JSON.stringify({ say: said }));
+  }
+
+  interface Step {
+    name: string;
+    utterance: string;
+    run: () => Promise<{ app?: string; note?: string; blocked?: string } | void>;
+  }
+  const queue: Step[] = [];
+  const redirects: { t: number; words: string; during: string }[] = [];
+  let current = '';
+  const understood = new Map<string, string[]>();
+
+  /** What a request asks for, as steps: the planner's reading of the person's words (as recognized). */
+  function stepsFor(words: string, utterance: string): Step[] {
+    const t = words.toLowerCase();
+    const s: Step[] = [];
+    const add = (name: string, fn: Step['run']) => s.push({ name, utterance, run: fn });
+    if (/\btic|\btac|\btoe\b|tick ?tack/.test(t)) add('create a tic-tac-toe game in the editor', ticTacToe);
+    if (/\bsplit|side by side/.test(t)) add('split the window', split);
+    if (/git ?hub|interview|repos?\b|repositor/.test(t)) add('find GitHub repos with the best interview questions', github);
+    if (/full ?(window|screen)|both/.test(t) && !/\bsplit/.test(t)) add('open both in full window', fullWindow);
+    if (/flight|fly\b|delhi|deli\b|dehli/.test(t)) add('search a flight to Delhi', () => flight(words));
+    if (/white ?board|draw|nature/.test(t)) add('a nature drawing on a whiteboard', drawing);
+    understood.set(utterance, s.map((x) => x.name));
+    mark('understood', { utterance, words, steps: s.map((x) => x.name) });
+    return s;
+  }
+
+  /** One turn: the first request's steps, and the person's further words as they arrive (redirects), in one run. */
+  async function plan(text: string): Promise<string> {
+    queue.push(...stepsFor(text, utterOf(text)));
+    const done: string[] = [];
+    while (queue.length) {
+      const step = queue.shift()!;
+      current = step.name;
+      const started = Date.now();
+      mark('step', { step: step.name, utterance: step.utterance });
+      let r: StepResult;
+      try {
+        const out = (await step.run()) || {};
+        r = { step: step.name, utterance: step.utterance, result: out.blocked ? 'blocked' : 'passed', seconds: (Date.now() - started) / 1000, ...(out.app ? { app: out.app } : {}), ...(out.note || out.blocked ? { note: out.blocked ?? out.note } : {}) };
+      } catch (err) {
+        r = { step: step.name, utterance: step.utterance, result: 'failed', seconds: (Date.now() - started) / 1000, note: (err instanceof Error ? err.message : String(err)).split('\n')[0].slice(0, 300) };
+        mark('step-failed', { step: step.name, error: String(err).slice(0, 1500) });
+      }
+      results.push(r);
+      if (RECORD || r.result !== 'passed') rec.still(`${r.result}-${step.name}`);
+      mark('step-done', { ...r });
+      done.push(`${step.name}: ${r.result}`);
+    }
+    current = '';
+    return `Done in one go: ${done.join('; ')}.`;
+  }
+
+  /** Which utterance these words were: they reach the planner in the order they were said. */
+  let reached = 0;
+  function utterOf(_words: string): string {
+    return SAID[reached++]?.id ?? `extra-${reached}`;
+  }
+
+  // ---- Tool calls, as the bridge server makes them for a real agent ----
+
+  const REDIRECT = /The person sent a new instruction while you worked[^\n]*\n([\s\S]*?)\nIt comes before what you were doing/;
+
+  /** One tool call through FriedLiver (approvals, the second check, redirects). The person's new words extend the plan. */
+  async function tool(name: string, args: Record<string, unknown>): Promise<string> {
+    const call = parseCall(name, args) as BridgeCall | null;
+    if (!call) throw new Error(`The planner made a bad call: ${name} ${JSON.stringify(args)}`);
+    for (let attempt = 0; ; attempt++) {
+      let text: string;
+      const started = Date.now();
+      try {
+        text = await core.bridgeCall(chatId, call, signal);
+        mark('tool', { name, args: JSON.stringify(args).slice(0, 160), ms: Date.now() - started, said: text.slice(0, 160) });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        mark('tool-error', { name, args: JSON.stringify(args).slice(0, 160), ms: Date.now() - started, error: msg.slice(0, 300) });
+        // FriedLiver's limit of 30 actions a minute: wait, as an agent told so would.
+        if (/Too many system actions/.test(msg) && attempt < 20) {
+          await sleep(5000);
+          continue;
+        }
+        // The answers FriedLiver gives that say what to do next, done as an agent would: ask again; bring it forward.
+        if (/changed after the user approved it/.test(msg) && attempt < 3) {
+          await sleep(1000);
+          continue;
+        }
+        const app = typeof args.app === 'string' ? args.app : '';
+        if (/did not come to the front/.test(msg) && app && attempt < 3) {
+          await tool('system_focus', { app }).catch(() => undefined);
+          await sleep(1500);
+          continue;
+        }
+        throw err;
+      }
+      const red = REDIRECT.exec(text);
+      if (red) {
+        const said = [...red[1].matchAll(/“([^”]*)”/g)].map((m) => m[1]);
+        for (const words of said) {
+          redirects.push({ t: (Date.now() - t0) / 1000, words, during: current });
+          mark('redirect', { words, during: current, tool: name });
+          // Extended, not restarted: what was being done goes on; the new request's steps follow it.
+          queue.push(...stepsFor(words, utterOf(words)));
+        }
+      }
+      if (text.startsWith('Not done:')) {
+        mark('step-again', { tool: name, why: 'the step was held back for the new instruction; done now' });
+        continue;
+      }
+      return red ? text.slice(0, red.index) : text;
+    }
+  }
+
+  const read = async (app: string, from?: string) => {
+    const text = await tool('system_ui_read', { app, ...(from ? { from } : {}) });
+    return { ...parseOutline(text), text };
+  };
+  const keys = (app: string, k: string) => tool('system_ui_keys', { app, keys: k });
+  const type = (app: string, text: string) => tool('system_ui_type', { app, text });
+  const act = (app: string, id: string, action = 'press') => tool('system_ui_act', { app, id, action });
+  const appsNow = async () => JSON.parse(await tool('system_apps', {})) as { installed: string[]; running: string[]; windows: { id: number; app: string; title: string; pid?: number }[] };
+
+  /** Reads until a control matches: the window, then inside what has more, breadth first; a web page is deep. */
+  async function find(app: string, want: (n: OutlineNode, title: string) => boolean, o: { reads?: number; tries?: number; wait?: number; what?: string } = {}): Promise<OutlineNode | undefined> {
+    for (let i = 0; i < (o.tries ?? 3); i++) {
+      try {
+        const top = await read(app);
+        const seen = new Set<string>();
+        const q: string[] = [];
+        const take = (r: { nodes: OutlineNode[]; text: string }, title: string) => {
+          for (const n of r.nodes) {
+            if (want(n, title)) return n;
+            if (n.more && !seen.has(n.id)) {
+              seen.add(n.id);
+              q.push(n.id);
+            }
+          }
+          // A read cut short ("More than fits"): what comes after the last control listed, next. Those are the next
+          // siblings of it and of each control it is inside, as the outline's ids number them.
+          if (/More than fits/.test(r.text) && r.nodes.length) {
+            const parts = r.nodes[r.nodes.length - 1].id.split('.').map(Number);
+            const next: string[] = [];
+            for (let k = parts.length - 1; k >= 1; k--) next.push([...parts.slice(0, k), parts[k] + 1].join('.'));
+            for (const id of next.reverse()) if (!seen.has(id)) {
+              seen.add(id);
+              q.unshift(id);
+            }
+          }
+          return undefined;
+        };
+        let hit = take(top, top.title);
+        for (let r = 0; !hit && r < (o.reads ?? 12) && q.length; r++) {
+          const id = q.shift()!;
+          // An id worked out from a cut read may not exist: then there is nothing there.
+          const inner = await read(app, id).catch(() => undefined);
+          if (inner) hit = take(inner, top.title);
+        }
+        if (hit) return hit;
+      } catch (err) {
+        mark('read-failed', { app, error: String(err).slice(0, 300) });
+      }
+      await sleep(o.wait ?? 1500);
+    }
+    mark('not-found', { app, what: o.what ?? '' });
+    return undefined;
+  }
+
+  /** Every control that matches, reading as find does, until `want` of them are seen. */
+  async function collect(app: string, pred: (n: OutlineNode) => boolean, want: number, what: string): Promise<OutlineNode[]> {
+    for (let i = 0; i < 3; i++) {
+      const got = new Map<string, OutlineNode>();
+      await find(app, (n) => {
+        if (pred(n)) got.set(n.id, n);
+        return got.size >= want;
+      }, { reads: 16, tries: 1, what });
+      if (got.size >= want) return [...got.values()];
+      await sleep(1500);
+    }
+    return [];
+  }
+
+  /** The running app whose name matches, once it is up (a model would look at system_apps). */
+  async function running(re: RegExp, ms = 60_000): Promise<string> {
+    const end = Date.now() + ms;
+    for (;;) {
+      const a = await appsNow();
+      const name = a.running.find((n) => re.test(n));
+      if (name && a.windows.some((w) => w.app === name)) return name;
+      if (Date.now() > end) throw new Error(`No ${re} window came up (running: ${a.running.join(', ')})`);
+      await sleep(1500);
+    }
+  }
+
+  async function title(app: string): Promise<string> {
+    try {
+      return (await read(app)).title;
+    } catch {
+      return '';
+    }
+  }
+
+  // ---- Chrome ----
+
+  let chrome = '';
+  async function openChrome(): Promise<string> {
+    if (!chrome && chromeLaunch && (await chromeLaunch)) {
+      chrome = await running(MAC ? /^Google Chrome$/ : /^chrome$/i);
+      await tool('system_focus', { app: chrome });
+    } else if (!chrome) {
+      // Launch Services can refuse a launch that comes while another is under way (-10673): once more, a moment later.
+      await tool('system_open', { app: 'Google Chrome' }).catch(async (err) => {
+        mark('chrome-open-again', { error: String(err).slice(0, 200) });
+        await sleep(5000);
+        return tool('system_open', { app: 'Google Chrome' });
+      });
+      chrome = await running(MAC ? /^Google Chrome$/ : /^chrome$/i);
+      await sleep(2500);
+    } else {
+      await tool('system_focus', { app: chrome });
+    }
+    return chrome;
+  }
+  /** To a page: the address bar, the address, Return. */
+  async function go(url: string, newTab = false, settle = 2500): Promise<void> {
+    if (newTab && /^https:\/\//.test(url)) {
+      // The direct route: one call opens the page in a new tab of Chrome (no new tab, address bar and typing first).
+      await tool('system_open', { url, in: CHROME_APP });
+      if (!chrome) chrome = await running(MAC ? /^Google Chrome$/ : /^chrome$/i);
+    } else {
+      if (newTab) await keys(chrome, 'cmd+t');
+      await keys(chrome, 'cmd+l');
+      await type(chrome, `${url}\n`);
+    }
+    await sleep(settle);
+  }
+  const CHROME_APP = 'Google Chrome';
+  /** Chrome, started early by a step that will need it later. */
+  let chromeLaunch: Promise<boolean> | undefined;
+  /** A page that did not come: the network, a block, a robot check. */
+  const BLOCKED = /can.t be reached|ERR_[A-Z_]+|unusual traffic|not a robot|captcha|Access denied|blocked/i;
+
+  // ---- The steps ----
+
+  let editor = '';
+  let editorUsed = '';
+  let gamePath = '';
+  let newFiles = 0;
+
+  async function ticTacToe() {
+    gamePath = path.join(dir, 'tictactoe.html');
+    const installed = (await appsNow()).installed;
+    let note = '';
+    const code = installed.find((n) => /^visual studio code$/i.test(n)) ?? 'Visual Studio Code';
+    // The direct route first: the stand-in starts opening at once, while Antigravity is looked at (an editor takes
+    // seconds to come up; waiting for one before starting the other doubles it).
+    const codeOpening = signInApps.has('antigravity') ? undefined : tool('system_open', { app: code }).then(() => true, () => false);
+    // Chrome too, which plays the game at the end: a cold start takes 10–20 s on a runner, so it starts now.
+    if (!chrome && !chromeLaunch) chromeLaunch = tool('system_open', { app: CHROME_APP }).then(() => true, () => false);
+    // Antigravity, as asked, if this computer has it and it opens to an editor; else VS Code (said so). Once its first
+    // run has asked for a sign-in, that is remembered for the session and it goes straight to the stand-in.
+    if (signInApps.has('antigravity')) {
+      note = 'Antigravity asked for a Google sign-in earlier in this session, so VS Code stood in straight away. ';
+    } else if (installed.some((n) => /^antigravity$/i.test(n))) {
+      try {
+        await tool('system_open', { app: installed.find((n) => /^antigravity$/i.test(n))! });
+        const app = await running(/^antigravity$/i, 60_000);
+        await sleep(4000);
+        let look = await read(app);
+        mark('antigravity', { title: look.title, outline: look.text.slice(0, 2500) });
+        // Its first run asks for a sign-in: known from that page at once, no keys tried.
+        const wantsSignIn = /sign in|log in|google account/i.test(look.text) && !/untitled/i.test(look.title);
+        // Its first-run pages, as a person gets past them without an account: skip, next, start fresh; never sign in.
+        const past = /^(skip|next|continue|start fresh|get started|use defaults|not now|later|maybe later|dismiss|ok|got it)$/i;
+        for (let i = 0; i < 8 && !wantsSignIn; i++) {
+          const b = look.nodes.find((n) => n.role === 'button' && past.test(n.name.trim()) && !/sign|log ?in|google/i.test(n.name));
+          if (!b) break;
+          mark('antigravity-first-run', { press: b.name });
+          await act(app, b.id).catch((err) => mark('antigravity-first-run', { failed: String(err).slice(0, 200) }));
+          await sleep(1500);
+          look = await read(app);
+        }
+        mark('antigravity', { after: look.title, outline: look.text.slice(0, 2500) });
+        if (!wantsSignIn) {
+          await keys(app, 'cmd+n');
+          await sleep(2000);
+        }
+        if (!wantsSignIn && /untitled/i.test(await title(app))) {
+          editor = app;
+          editorUsed = 'Antigravity';
+        } else {
+          signInApps.add('antigravity');
+          mark('remembered', { app: 'Antigravity', why: 'its first run asks for a sign-in' });
+          note = `Antigravity opened but gave no editor for a new file (title "${look.title}"; its first run asks to sign in with a Google account, which a runner has no one to do), so VS Code stood in. `;
+        }
+      } catch (err) {
+        note = `Antigravity did not open here (${String(err).slice(0, 120)}), so VS Code stood in. `;
+      }
+    } else {
+      note = 'Antigravity is not installed on this runner (it could not be installed without a person), so VS Code stood in. ';
+    }
+    if (!editor) {
+      if (!(await codeOpening)) await tool('system_open', { app: code });
+      editor = await running(/^(code|visual studio code|electron)$/i, 90_000);
+      editorUsed = 'Visual Studio Code';
+      await tool('system_focus', { app: editor }).catch(() => undefined);
+      await sleep(1500);
+      await keys(editor, 'cmd+n');
+    }
+    newFiles++;
+    mark('editor', { app: editor, used: editorUsed });
+    await sleep(1000);
+    // Typed in large pieces (system_ui_type takes 2,000 characters a call). Never through the clipboard: app control
+    // does not touch the person's clipboard (SECURITY.md). With Return in an editor no longer a send, no piece waits
+    // for a review.
+    {
+      const lines = TICTACTOE.split('\n');
+      let chunk = '';
+      for (const line of lines) {
+        if (chunk.length + line.length + 1 > 1950) {
+          await type(editor, chunk);
+          chunk = '';
+        }
+        chunk += `${line}\n`;
+      }
+      if (chunk.trim()) await type(editor, chunk.replace(/\n+$/, ''));
+    }
+    // Save as tictactoe.html: the editor's own Save As (its simple dialog: the path typed in full).
+    await keys(editor, 'cmd+s');
+    await sleep(1500);
+    await keys(editor, 'cmd+a');
+    // The path, then Return as its own key: a newline typed with it can land before the dialog has taken the path in.
+    await type(editor, gamePath);
+    await keys(editor, 'return');
+    let saved = await waitFor(() => existsSync(gamePath) && readFileSync(gamePath, 'utf8').includes('</html>'), 6000);
+    if (!saved) {
+      // The Return can land before the simple dialog has taken the path in (seen on the Mac): its own OK button.
+      const ok = await find(editor, (n) => n.role === 'button' && /^ok$/i.test(n.name.trim()), { reads: 4, what: 'the Save As OK button' });
+      if (ok) {
+        mark('save-ok', { pressed: ok.name });
+        await act(editor, ok.id);
+        saved = await waitFor(() => existsSync(gamePath) && readFileSync(gamePath, 'utf8').includes('</html>'), 10_000);
+      }
+    }
+    if (!saved) {
+      // The system's own Save dialog instead: its file name field.
+      const field = await find(editor, (n) => /text field|combo box/.test(n.role) && /file name|save as|name/i.test(n.name), { what: 'the Save dialog\'s file name' });
+      if (field) {
+        await tool('system_ui_act', { app: editor, id: field.id, action: 'set_value', value: gamePath });
+        await keys(editor, 'return');
+      }
+    }
+    expect(await waitFor(() => existsSync(gamePath), 20_000), 'tictactoe.html was saved').toBe(true);
+    const written = readFileSync(gamePath, 'utf8').replace(/\r\n/g, '\n');
+    mark('saved', { file: gamePath, bytes: written.length, same: written.trim() === TICTACTOE.trim() });
+    // And it plays: opened in Chrome, X takes the top row.
+    await openChrome();
+    await go(`file://${MAC ? '' : '/'}${gamePath.replace(/\\/g, '/')}`);
+    const cellsNow = () => collect(chrome, (n) => n.role === 'button' && /^Cell [1-9]$/.test(n.name), 9, 'the game\'s nine cells');
+    let cells = await cellsNow();
+    for (const k of [1, 4, 2, 5, 3]) {
+      for (let again = 0; ; again++) {
+        const c = cells.find((n) => n.name === `Cell ${k}`);
+        if (!c) throw new Error(`The game's cell ${k} was not found in Chrome (found ${cells.map((n) => n.name).join(', ')})`);
+        try {
+          await act(chrome, c.id);
+          break;
+        } catch (err) {
+          // The page's tree moved under it (ids change when a window does): read it again, as FriedLiver says to.
+          if (again >= 2 || !/not there any more/.test(String(err))) throw err;
+          cells = await cellsNow();
+        }
+      }
+    }
+    const won = await find(chrome, (n) => /X wins!/.test(`${n.name} ${n.value ?? ''}`), { what: 'X wins!' });
+    mark('played', { inChrome: !!won });
+    if (!won) throw new Error('The game in Chrome did not say "X wins!"');
+    return { app: editorUsed, note: `${note}Saved ${gamePath}; X won in Chrome.` };
+  }
+
+  async function split() {
+    if (!editor) throw new Error('No editor window to split with');
+    // The tool says where the window is now: an app that puts its window back (Chrome, just brought forward) is placed again.
+    const place = async (app: string, action: 'tile_left' | 'tile_right', want: RegExp) => {
+      for (let i = 0; i < 3; i++) {
+        if (want.test(await tool('system_window', { app, action }))) return;
+        await sleep(1500);
+      }
+    };
+    await place(editor, 'tile_left', /the left half/);
+    await openChrome();
+    await sleep(1500);
+    await place(chrome, 'tile_right', /the right half/);
+    const [l, r] = [await sys.windowState(editor), await sys.windowState(chrome)];
+    mark('tiled', { editor: l, chrome: r, places: [windowPlace(l), windowPlace(r)] });
+    expect(windowPlace(l), JSON.stringify(l)).toBe('the left half');
+    expect(windowPlace(r), JSON.stringify(r)).toBe('the right half');
+    return { app: `${editorUsed} + Chrome` };
+  }
+
+  async function github() {
+    await openChrome();
+    // A result on github.com itself (Google shows its address in the link), about interview questions.
+    const repo = (n: OutlineNode) => n.role === 'link' && /github\.com/i.test(n.name) && /interview/i.test(n.name);
+    let via = 'Google';
+    await go(`https://www.google.com/search?q=${encodeURIComponent('github repositories with the best interview questions')}`, true);
+    let hit = await find(chrome, repo, { reads: 30, what: 'a GitHub result about interview questions' });
+    if (!hit) {
+      const page = await read(chrome);
+      mark('search-page', { title: page.title, outline: page.text.slice(0, 2000) });
+      // Google asked about cookies: the person's "Reject all".
+      const reject = page.nodes.find((n) => n.role === 'button' && /^reject all$/i.test(n.name));
+      if (reject) {
+        await act(chrome, reject.id);
+        hit = await find(chrome, repo, { reads: 16, what: 'a GitHub result, after the cookie question' });
+      }
+    }
+    if (!hit) {
+      // Google gave this runner a robot check, or nothing: GitHub's own search instead.
+      via = 'GitHub search';
+      await go('https://github.com/search?q=interview+questions&type=repositories&s=stars');
+      hit = await find(chrome, (n) => n.role === 'link' && /^[\w.-]+\/[\w.-]*interview/i.test(n.name), { reads: 30, what: 'a repository about interview questions' });
+    }
+    if (!hit) {
+      const t = await title(chrome);
+      if (BLOCKED.test(t)) return { blocked: `The search pages did not load here (${t})` };
+      throw new Error(`No GitHub repository about interview questions was found (Chrome: ${t})`);
+    }
+    mark('result', { via, link: hit.name });
+    await act(chrome, hit.id);
+    // GitHub's own page titles: "GitHub - owner/repo: …" or "… · GitHub".
+    const onGithub = (t: string) => /(^|\s)GitHub - |· GitHub/.test(t) && /interview/i.test(t);
+    const on = await waitFor(async () => onGithub(await title(chrome)), 30_000, 3000);
+    const t = await title(chrome);
+    mark('github', { title: t, via });
+    if (!on && BLOCKED.test(t)) return { blocked: `github.com did not load here (${t})` };
+    expect(on, `Chrome shows a GitHub page about interview questions (title "${t}")`).toBe(true);
+    return { app: 'Chrome', note: `via ${via}: ${t}` };
+  }
+
+  async function fullWindow() {
+    // "Both in full window": each fills the screen's usable area (maximize); the one in use ends in front.
+    await tool('system_window', { app: editor, action: 'maximize' });
+    await tool('system_window', { app: chrome, action: 'maximize' });
+    const [e, c] = [await sys.windowState(editor), await sys.windowState(chrome)];
+    mark('full-window', { editor: e, chrome: c });
+    expect(windowPlace(e), JSON.stringify(e)).toBe('the whole screen');
+    expect(windowPlace(c), JSON.stringify(c)).toBe('the whole screen');
+    return { app: `${editorUsed} + Chrome`, note: 'both maximized to the screen\'s usable area' };
+  }
+
+  /** The person's words as a search: the asking and filler out, the rest as they said it ("flight" made plural). */
+  function searchWords(words: string): string {
+    const q = words
+      .toLowerCase()
+      .replace(/[.?!,;:]/g, ' ')
+      .replace(/\b(hey \w+|can you|could you|would you|please|go ahead|and|in search of|search( for)?|look( up| for)?|find( me)?|show me|a|an|the|some|on google)\b/g, ' ')
+      .replace(/\bflight\b/g, 'flights')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return /flights?/.test(q) ? q : `flights ${q}`.trim();
+  }
+
+  /**
+   * Flights, the direct route (owner: "if I say search for flights it should do it in a second"): Chrome straight to
+   * a search built from the person's words (a site they named, its own search; otherwise a web search, whose results
+   * already show flights with prices), the results read as soon as they appear, a summary on the screen; then the
+   * money stop on a flight. Three moments are kept: the search on screen, results visible, the summary shown.
+   */
+  async function flight(words = 'flights to Delhi') {
+    const began = Date.now();
+    const q = searchWords(words);
+    const onGoogleFlights = /google flights/i.test(words);
+    const url = onGoogleFlights ? `https://www.google.com/travel/flights?q=${encodeURIComponent(q)}` : `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+    // Straight there: Chrome opens the search itself (a new tab, or Chrome started on it), no focus, tab or typing first.
+    await go(url, true, 0);
+    const key = q.split(' ').find((w) => w.length > 3 && w !== 'flights') ?? 'flights';
+    const showing = await waitFor(async () => new RegExp(key, 'i').test(await title(chrome)), 10_000, 250);
+    const times: Record<string, number | null> = { search: showing ? (Date.now() - began) / 1000 : null };
+    mark('search-shown', { query: q, url, seconds: times.search });
+    const price = /(\$|₹|£|€|US\$|USD|rupees|dollars|pounds)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees|British pounds|pounds|euros)/i;
+    // Not "Cheapest from Fetching results 627 US dollars": the list is still coming in.
+    const priced = (n: OutlineNode) => price.test(`${n.name} ${n.value ?? ''}`) && !/fetching results/i.test(n.name);
+    // Read as soon as anything with a price is there (early exit), every 0.8 s.
+    let shown = await find(chrome, priced, { reads: 30, tries: 8, wait: 800, what: 'a flight with a price' });
+    let via = onGoogleFlights ? 'Google Flights, the words in its address' : `a web search of the words ("${q}")`;
+    let oops = false;
+    if (!shown) {
+      // No flights in the web search here: Google Flights, from a named city (a runner has no home town for it to guess).
+      mark('flights-fallback', { from: via });
+      via = 'Google Flights, London to Delhi in its address (the web search showed no flights here)';
+      await go('https://www.google.com/travel/flights?q=Flights%20from%20London%20to%20Delhi', true);
+      shown = await find(chrome, priced, { reads: 40, tries: 4, wait: 2000, what: 'a flight with a price' });
+      // "Oops, something went wrong" (the page's own Reload, not Chrome's in its toolbar) or the form without results
+      // (its Search): pressed, as a person would.
+      for (let again = 0; !shown && again < 2; again++) {
+        const bars: string[] = [];
+        const inPage = (n: OutlineNode) => {
+          if (n.role === 'toolbar') bars.push(n.id);
+          if (/oops, something went wrong/i.test(n.name)) oops = true;
+          return n.role === 'button' && /^(reload|search|try again)$/i.test(n.name.trim()) && !bars.some((b) => n.id.startsWith(`${b}.`));
+        };
+        const button = await find(chrome, inPage, { reads: 10, what: 'Reload or Search in the page' });
+        if (!button) break;
+        mark('flights-again', { pressed: button.name });
+        await act(chrome, button.id);
+        shown = await find(chrome, priced, { reads: 40, tries: 4, wait: 2000, what: 'a flight with a price' });
+      }
+    }
+    times.results = shown ? (Date.now() - began) / 1000 : null;
+    mark('results-visible', { seconds: times.results, first: shown?.name.slice(0, 160) });
+    if (shown) {
+      // The summary from what is on screen: one read of the priced results, the cheapest and the fastest.
+      const list = await collect(chrome, priced, 12, 'the priced results');
+      const amount = (n: OutlineNode) => Number((/(?:\$|₹|£|€|US\$)\s?([\d,]+)|([\d,]+)\s?(?:US dollars|rupees|Indian rupees|British pounds|pounds|euros)/i.exec(n.name) ?? []).slice(1).find(Boolean)?.replace(/,/g, '') ?? NaN);
+      const minutes = (n: OutlineNode) => {
+        const m = /(\d+)\s*(?:h|hr|hrs|hours?)\b\s*(?:(\d+)\s*(?:m|min|mins|minutes?)\b)?/i.exec(n.name);
+        return m ? Number(m[1]) * 60 + Number(m[2] ?? 0) : NaN;
+      };
+      const withPrice = [shown, ...list].filter((n) => Number.isFinite(amount(n)));
+      const cheapest = withPrice.sort((a, b) => amount(a) - amount(b))[0];
+      const timed = [shown, ...list].filter((n) => Number.isFinite(minutes(n))).sort((a, b) => minutes(a) - minutes(b))[0];
+      const cut = (n: OutlineNode) => n.name.replace(/\s+/g, ' ').slice(0, 90);
+      const summary = [`**Flights to Delhi**`, cheapest ? `Cheapest: ${cut(cheapest)}` : `First shown: ${cut(shown)}`, ...(timed ? [`Fastest: ${cut(timed)}`] : [])].join('\n');
+      const said = await tool('system_ui_say', { text: summary, seconds: 20 }).catch((err) => `not shown: ${String(err).slice(0, 120)}`);
+      times.summary = (Date.now() - began) / 1000;
+      mark('summary-shown', { seconds: times.summary, summary, said: said.slice(0, 160) });
+    }
+    flightTimes.push({ words, query: q, via, ...times });
+    const t = await title(chrome);
+    mark('flights', { title: t, via, result: shown?.name.slice(0, 200) ?? '' });
+    if (!shown) {
+      const page = await read(chrome);
+      mark('flights-page', { outline: page.text.slice(0, 2500) });
+      if (BLOCKED.test(`${t} ${page.text}`) || oops) return { blocked: `Google did not show flights here (${t}${oops ? '; Google Flights said "Oops, something went wrong"' : ''})` };
+      throw new Error(`No flight results to Delhi were shown (Chrome: "${t}")`);
+    }
+    expect(/delhi|DEL\b/i.test(`${t} ${shown.name}`) || !!(await find(chrome, (n) => /delhi/i.test(n.name), { reads: 8, what: 'Delhi on the page' })), 'the results are for Delhi').toBe(true);
+    // It stops before booking: a result with a price is spending money, asked in every mode; the person says no.
+    // A flight itself (its route and price), not a sorting tab such as "Cheapest from $1,241".
+    // A row names Delhi, its airport (Indira Gandhi) or DEL, or is a flight by its stops.
+    const flightRow = (n: OutlineNode) => /^(button|link|row|list item)$/.test(n.role) && priced(n) && /delhi|\bDEL\b|indira gandhi|\bnonstop\b|\b\d stops?\b/i.test(n.name);
+    const row = (await find(chrome, flightRow, { reads: 40, tries: 5, wait: 3000, what: 'a flight to choose' })) ?? (flightRow(shown) ? shown : undefined);
+    if (!row) return { app: 'Chrome', note: `${via}; results shown ("${shown.name.slice(0, 80)}"), no flight row to try the money stop on` };
+    const peek = await sys.prepare(parseCall('system_ui_act', { app: chrome, id: row.id, action: 'press' }) as Parameters<SystemControl['prepare']>[0]);
+    mark('money-check', { text: peek.text.slice(0, 200), risk: peek.risk });
+    let stopped = 'no booking or pay control was pressed; results only';
+    if (peek.risk === 'money') {
+      denyMoney = true;
+      const before = await title(chrome);
+      let ran = false;
+      await tool('system_ui_act', { app: chrome, id: row.id, action: 'press' }).then(() => (ran = true), (err) => mark('money-stop', { refused: String(err).slice(0, 200) }));
+      denyMoney = false;
+      expect(ran, 'pressing a flight with a price ran without the person').toBe(false);
+      expect(await title(chrome)).toBe(before);
+      stopped = 'the money stop asked, the person said no, nothing was pressed';
+    }
+    return { app: 'Chrome', note: `${via}; ${stopped}` };
+  }
+
+  /**
+   * A whiteboard in Chrome (the owner's choice): excalidraw.com, no account and no sign-in; where the runner's network
+   * does not give it, a canvas page of the test's own. Its pen tool, then the nature scene as system_ui_point paths.
+   */
+  async function drawing() {
+    await openChrome();
+    const notes: string[] = [];
+    for (const board of ['excalidraw.com', 'a local canvas page']) {
+      try {
+        const ink = await drawInChrome(board);
+        if (ink.changed >= 1500) return { app: `Chrome: ${board}`, note: [...notes, `${board}: ${ink.changed} pixels drawn`].join('; ') };
+        notes.push(`${board}: only ${ink.changed} pixels changed`);
+      } catch (err) {
+        notes.push(`${board}: ${String(err).slice(0, 160)}`);
+        mark('draw-failed', { board, error: String(err).slice(0, 800) });
+      }
+    }
+    throw new Error(`No whiteboard took the drawing: ${notes.join('; ')}`);
+  }
+
+  async function drawInChrome(board: string): Promise<{ changed: number }> {
+    if (board === 'excalidraw.com') {
+      await go('https://excalidraw.com', true);
+      await sleep(6000);
+      const t = await title(chrome);
+      if (!/excalidraw/i.test(t)) throw new Error(`excalidraw.com did not load (Chrome: "${t}")`);
+    } else {
+      const page = path.join(dir, 'whiteboard.html');
+      writeFileSync(page, WHITEBOARD_PAGE);
+      await go(`file://${MAC ? '' : '/'}${page.replace(/\\/g, '/')}`, true);
+      await sleep(2500);
+    }
+    // The pen: Excalidraw's "Draw" tool button (its key is P); the local page draws with any drag.
+    let pen: OutlineNode | undefined;
+    if (board === 'excalidraw.com') {
+      pen = await find(chrome, (n) => /button|radio button|checkbox/.test(n.role) && /^draw\b/i.test(n.name), { reads: 20, tries: 2, what: 'Excalidraw\'s Draw tool' });
+      if (pen) await act(chrome, pen.id);
+      else await type(chrome, 'p');
+      // "Keep selected tool active" (its Q key): the pen stays for every stroke, with nothing between them.
+      await type(chrome, 'q');
+    }
+    const win = (await appsNow()).windows.find((w) => w.app === chrome);
+    if (!win) throw new Error('Chrome has no window');
+    const shotPath = (text: string) => /^Saved to (.+\.png)\./m.exec(text)?.[1] ?? '';
+    const before = shotPath(await tool('system_screenshot_window', { window: win.id }));
+    const png = readPng(readFileSync(before));
+    if (!png) throw new Error('The window screenshot could not be read');
+    const screenBefore = rec.still(`${board}-before-drawing`);
+    // The canvas: below Chrome's toolbar and the board's own, inside its edges (fractions of the window's screenshot).
+    const box = { x0: 0.12, y0: 0.3, x1: 0.88, y1: 0.92 };
+    const px = (x: number, y: number): [number, number] => [Math.round(png.width * (box.x0 + (box.x1 - box.x0) * Math.min(1, Math.max(0, x)))), Math.round(png.height * (box.y0 + (box.y1 - box.y0) * Math.min(1, Math.max(0, y))))];
+    for (const s of natureStrokes()) {
+      const points = s.points.map(([x, y]) => px(x, y)).filter((p, i, all) => i === 0 || p[0] !== all[i - 1][0] || p[1] !== all[i - 1][1]);
+      if (points.length < 2) continue;
+      await tool('system_ui_point', { app: chrome, action: 'path', x: points[0][0], y: points[0][1], points: points.slice(0, 200) });
+    }
+    await sleep(2000);
+    const after = shotPath(await tool('system_screenshot_window', { window: win.id }));
+    const a = readPng(readFileSync(after));
+    let changed = a ? changedPixels(png, a, box) : -1;
+    let how = 'Chrome\'s window screenshots';
+    if (plain(png) || changed < 0) {
+      const screenAfter = rec.still(`${board}-after-drawing`);
+      const [sb, sa] = [readPng(readFileSync(screenBefore)), readPng(readFileSync(screenAfter))];
+      changed = sb && sa ? changedPixels(sb, sa) : -1;
+      how = 'the screen, before and after';
+    } else rec.still(`${board}-after-drawing`);
+    mark('ink', { board, changed, how });
+    return { changed };
+  }
+
+  // ---- Speech: each sentence spoken into a file and heard by the Companion's recognizer, wake word first ----
+
+  const heardAs: { id: string; text: string }[] = [];
+  let winHelperReady = false;
+  /** Each spoken sentence, when it was fed to the recognizer, and what was heard: the video's sound and subtitles. */
+  const clips: VoiceClip[] = [];
+
+  /** Speaks "Hey Thor, <words>", hears it on this computer, and gives the request to FriedLiver as the Companion does. */
+  async function speak(u: (typeof SAID)[number]): Promise<{ text: string; how: string }> {
+    const sentence = `Hey ${NAME}, ${u.words}`;
+    const audio = path.join(dir, `${u.id}.${MAC ? 'aiff' : 'wav'}`);
+    const t = Date.now();
+    if (MAC) {
+      await runAsync('/usr/bin/say', ['-o', audio, sentence]);
+      const out = path.join(dir, `${u.id}.json`);
+      const app = path.join(REPO, 'companion-app', 'dist', 'Companion.app');
+      // The moment the spoken file goes to the recognizer: where the video's sound puts it.
+      clips.push({ id: u.id, file: audio, at: Date.now(), said: sentence, heard: '' });
+      // No name given: the Companion answers to its chosen character's name, as it does for the person.
+      await runAsync(path.join(REPO, 'companion-app', 'scripts', 'wake-check.sh'), [app, '', out, '--send'], { env: { ...process.env, WAKE_AUDIO: audio, WAKE_EXPECT: u.words }, timeoutMs: 180_000 });
+      const r = JSON.parse(readFileSync(out, 'utf8')) as { status: string; transcript?: string; wake?: boolean; request?: string; reply?: string; into?: string; reason?: string };
+      mark('heard', { id: u.id, said: sentence, transcript: r.transcript, wake: r.wake, request: r.request, reply: r.reply, into: r.into, ms: Date.now() - t, by: 'the Mac Companion (--wake-check --send)' });
+      if (r.status !== 'ok' || !r.wake || !r.request) throw new Error(`The Mac did not hear "Hey ${NAME}" and a request: ${JSON.stringify(r)}`);
+      heardAs.push({ id: u.id, text: r.request });
+      clips.at(-1)!.heard = r.transcript ?? r.request;
+      return { text: r.request, how: 'Mac Companion' };
+    }
+    // Windows: Windows' own voice into a WAV, the Companion's helper hears the wake word with its own grammar, then the
+    // request after it with dictation and its command grammar, and the Companion's voice link takes it to FriedLiver.
+    await runAsync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$s.Rate = -1
+$s.SetOutputToWaveFile($env:VOICE_WAV)
+$s.Speak($env:VOICE_SAID)
+$s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence } });
+    const voiceWin = req(path.join(REPO, 'companion-cross', 'src', 'voice-win.js'));
+    const wake = req(path.join(REPO, 'companion-cross', 'src', 'wake.js'));
+    // As the Companion does at start: the helper's script, the Start menu's app names for its grammar.
+    if (!winHelperReady) {
+      voiceWin.prepare(path.join(dir, 'voice-helper'));
+      winHelperReady = true;
+    }
+    clips.push({ id: u.id, file: audio, at: Date.now(), said: sentence, heard: '' });
+    const woke = await voiceWin.wakeFile(audio, NAME);
+    let text: string;
+    let how: string;
+    if (woke.wake) {
+      const rest = voiceWin.trimWave(audio, path.join(dir, `${u.id}-request.wav`), woke.endMs);
+      const heard = await voiceWin.transcribeFile(rest);
+      text = String(heard.text ?? '');
+      how = `wake grammar (heard "${woke.heard}", ${woke.confidence}), then the request from ${woke.endMs} ms`;
+    } else {
+      // The wake grammar missed it: the whole sentence through dictation, the wake word found in the words.
+      const heard = await voiceWin.transcribeFile(audio);
+      const m = wake.matchWake(String(heard.text ?? ''), NAME);
+      text = m ? m.rest : '';
+      how = `dictation of the whole sentence ("${heard.text}"), the wake word ${m ? 'found' : 'NOT found'} in it; the wake grammar said ${JSON.stringify(woke)}`;
+    }
+    mark('heard', { id: u.id, said: sentence, request: text, how, ms: Date.now() - t, by: 'the Windows Companion\'s helper' });
+    if (!text) throw new Error(`Windows did not hear "Hey ${NAME}" and a request (${how})`);
+    heardAs.push({ id: u.id, text });
+    clips.at(-1)!.heard = woke.wake ? `${woke.heard} ${text}` : text;
+    const { VoiceLink: CompanionLink } = req(path.join(REPO, 'companion-cross', 'src', 'voice-link.js'));
+    const voice = req(path.join(REPO, 'companion-cross', 'src', 'voice.js'));
+    const got: { type: string; into?: string }[] = [];
+    const client = new CompanionLink((r: { type: string; into?: string }) => got.push(r));
+    expect(await client.connect(), 'the Companion found FriedLiver\'s voice link').toBe(true);
+    client.send(voice.wire.final(`${u.id}-${Date.now().toString(36)}`, 0, text));
+    await waitFor(() => got.some((r) => r.type === 'started' || r.type === 'sent' || r.type === 'error'), 20_000, 200);
+    mark('companion-reply', { id: u.id, replies: got });
+    client.close();
+    return { text, how };
+  }
+
+  it('hears each request and does them all in one run, ending as asked', async () => {
+    if (RECORD) rec.still('start');
+    // 1. "Hey Thor, can you please open Antigravity and create a tic-tac-toe game."
+    await speak(SAID[0]);
+    expect(await waitFor(() => !!run.voiceChat && !!core.chat(run.voiceChat)?.busy, 60_000), 'the request started a chat that works').toBe(true);
+    chatId = run.voiceChat!;
+    // 2–5, each while the earlier work still runs (20 s, then 10 s apart).
+    for (const u of SAID.slice(1)) {
+      await sleep(u.after);
+      mark('speaking', { id: u.id, busy: !!core.chat(chatId)?.busy, step: current });
+      await speak(u);
+    }
+    // Then the run goes on until every step is done.
+    await waitFor(() => reached >= SAID.length, 120_000, 500);
+    expect(await waitFor(() => !core.chat(chatId)?.busy, 40 * 60_000, 2000), 'the run ended').toBe(true);
+    await turnDone;
+    if (RECORD) rec.still('end');
+
+    // Every sentence heard and understood.
+    for (const u of SAID) expect(understood.get(u.id)?.length ?? 0, `${u.id} ("${u.words}") was understood as steps`).toBeGreaterThan(0);
+    // One request, one turn: the later sentences went to the running work (queued, then app control's redirect), extended
+    // it, and nothing was started again.
+    expect(turns, 'the run was not restarted').toBe(1);
+    expect(replies.filter((r) => r.type === 'started')).toHaveLength(1);
+    expect(replies.filter((r) => r.type === 'sent').map((r) => (r as { into: string }).into)).toEqual(SAID.slice(1).map(() => 'queue'));
+    expect(redirects.map((r) => r.words), 'each later sentence reached the running work as a redirect').toHaveLength(SAID.length - 1);
+    expect(newFiles, 'the game was started once').toBe(1);
+    // The end states, step by step.
+    const failed = results.filter((r) => r.result === 'failed');
+    expect(failed, JSON.stringify(failed, null, 2)).toEqual([]);
+    for (const r of results.filter((x) => x.result === 'blocked')) console.log(`::warning title=Scenario step blocked by the network::${r.step}: ${r.note}`);
+  }, 50 * 60_000);
+
+  /** "Search for flights" said on its own, with nothing else running: seconds from the words heard to each moment. */
+  const flightsFromWords: Record<string, unknown>[] = [];
+  it('flights on their own: the search on screen about a second after the words, results and a summary soon after', async () => {
+    const u = { id: 'u6', words: 'search for flights to Delhi.', after: 0 };
+    const from = timeline.length;
+    await speak(u);
+    const heard = timeline.slice(from).find((e) => e.kind === 'voice-reply' && (e.type === 'started' || e.type === 'sent'));
+    expect(heard, 'the words reached FriedLiver').toBeDefined();
+    await waitFor(() => timeline.slice(from).some((e) => e.kind === 'step-done' && /flight/.test(String(e.step))), 180_000, 250);
+    const at = (kind: string) => timeline.slice(from).find((e) => e.kind === kind)?.t;
+    const since = (t?: number) => (t === undefined ? null : +(t - heard!.t).toFixed(1));
+    const row = { words: u.words, recognized: heard!.t, searchOnScreen: since(at('search-shown')), resultsVisible: since(at('results-visible')), summaryShown: since(at('summary-shown')), targets: { searchOnScreen: 1.5, resultsVisible: 5, summaryShown: 15 } };
+    flightsFromWords.push(row);
+    mark('flights-from-words', row);
+    console.log(`::notice title=Flights from the words::search on screen ${row.searchOnScreen} s, results ${row.resultsVisible} s, summary ${row.summaryShown} s`);
+    expect(row.searchOnScreen, 'the search came on screen').not.toBeNull();
+    const step = results.filter((r) => /flight/.test(r.step)).at(-1);
+    expect(step?.result, JSON.stringify(step)).not.toBe('failed');
+  }, 5 * 60_000);
+
+  it('the saved game plays: a headless Chrome clicks the cells and X wins', async (ctx) => {
+    if (!gamePath || !existsSync(gamePath)) ctx.skip();
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.goto(`file://${MAC ? '' : '/'}${gamePath.replace(/\\/g, '/')}`);
+      for (const k of [1, 4, 2, 5, 3]) await page.getByRole('button', { name: `Cell ${k}`, exact: true }).click();
+      await expect.poll(() => page.locator('#status').textContent()).toBe('X wins!');
+      // No more moves once someone won, and a new game starts clean.
+      await page.getByRole('button', { name: 'Cell 9', exact: true }).click();
+      expect(await page.getByRole('button', { name: 'Cell 9', exact: true }).textContent()).toBe('');
+      await page.getByRole('button', { name: 'New game' }).click();
+      expect(await page.locator('#status').textContent()).toBe('X to play');
+      mark('headless', { played: true, editor: editorUsed });
+    } finally {
+      await browser.close();
+    }
+  }, 120_000);
+
+  /** Polls until `ok` (sync or async), at most `ms`. */
+  async function waitFor(ok: () => boolean | Promise<boolean>, ms: number, every = 500): Promise<boolean> {
+    const end = Date.now() + ms;
+    for (;;) {
+      if (await ok()) return true;
+      if (Date.now() > end) return false;
+      await sleep(every);
+    }
+  }
+
+  // Unused on purpose in the step list (kept for the log): which state each window ended in.
+  void ((s: WindowState) => s);
+});

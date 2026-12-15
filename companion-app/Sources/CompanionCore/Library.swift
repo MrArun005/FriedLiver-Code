@@ -80,6 +80,13 @@ public enum CharacterChoice: Equatable {
         }
     }
 
+    /// What the character is called ("Thor" for thor.svg or the built-in thor): the wake word's name by default.
+    public var displayName: String {
+        switch self {
+        case .builtIn(let name), .file(let name): return CharacterLibrary.displayName(ofFile: name)
+        }
+    }
+
     public var saved: String {
         switch self {
         case .builtIn(let name): return name

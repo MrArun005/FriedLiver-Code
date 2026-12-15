@@ -368,6 +368,16 @@
         "command": "friedliver.system.showLog",
         "title": "Show System Actions Log",
         "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.system.stop",
+        "title": "Stop Controlling Apps",
+        "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.system.showMeHow",
+        "title": "Show Me How (Teach Mode) On or Off",
+        "category": "FriedLiver"
       }
     ],
     "menus": {
@@ -537,6 +547,11 @@
       ]
     },
     "keybindings": [
+      {
+        "command": "friedliver.system.stop",
+        "key": "ctrl+alt+shift+s",
+        "mac": "cmd+alt+shift+s"
+      },
       {
         "command": "friedliver.newChat",
         "key": "ctrl+n",
@@ -777,6 +792,32 @@
           "maximum": 10,
           "scope": "application",
           "description": "The composer's mic stops after this many seconds without new words. It always stops after 60 seconds."
+        },
+        "friedliver.voice.companion": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "Take spoken requests from the separate Companion app (its mic button, or holding ⌥Space on a Mac / Ctrl+Alt+Space on Windows). The Companion turns speech into text on your computer and never keeps the audio; this window starts the agent once your first words are clear and passes what you say next to the same request. Saying \"stop\" stops it. The words reach this window over a local socket only you can open. See docs/VOICE.md."
+        },
+        "friedliver.voice.agent": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "claude",
+            "codex",
+            "gemini",
+            "antigravity"
+          ],
+          "enumDescriptions": [
+            "The agent of the chat you used last, else Claude",
+            "Claude",
+            "Codex",
+            "Gemini",
+            "Antigravity"
+          ],
+          "scope": "application",
+          "description": "Which agent a spoken request from the Companion starts."
         },
         "friedliver.agents.claude.command": {
           "scope": "machine",
@@ -1134,6 +1175,84 @@
           "scope": "machine",
           "markdownDescription": "Let chats on Full auto use the `system_*` tools without asking. Off: they still ask. Reading the clipboard, window screenshots and terminal-like apps ask every time either way. Only your user settings count."
         },
+        "friedliver.system.appControl": {
+          "type": "string",
+          "enum": [
+            "careful",
+            "doit"
+          ],
+          "enumDescriptions": [
+            "Careful: ask before each app and before anything that sends, deletes or pays.",
+            "Do it: finish the task; stop only for money, for anything that can't be taken back (delete, overwrite, sign out, install, grant), in apps that hold secrets or run commands, and for passwords."
+          ],
+          "default": "careful",
+          "scope": "machine",
+          "markdownDescription": "How much agents do inside your apps (`system_ui_*`) before they ask. Never on Full auto either way. Only your user settings count. See docs/SYSTEM-CONTROL.md, \"Careful and Do it\"."
+        },
+        "friedliver.system.showPointer": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "markdownDescription": "Show the FriedLiver pointer while agents act in your apps: FriedLiver's own cursor glides to the control it is about to use (or the exact point), with a small label like `Click · button \"Save\"` beside it, a moment before it acts. It never takes a click or the focus, and is never in the agent's window screenshots. Only your user settings count."
+        },
+        "friedliver.system.pointerSpeed": {
+          "type": "string",
+          "enum": [
+            "slow",
+            "normal",
+            "fast"
+          ],
+          "enumDescriptions": [
+            "Slow: shown about 0.9 s before each action, moving gently.",
+            "Normal: shown about 0.35 s before each action.",
+            "Fast: shown about 0.08 s before each action."
+          ],
+          "default": "normal",
+          "scope": "machine",
+          "markdownDescription": "How long the FriedLiver pointer shows what it is about to do, and how fast it moves between controls. It changes only what you see and that short wait; the safety checks are the same."
+        },
+        "friedliver.system.pointerColor": {
+          "type": "string",
+          "default": "#2457e6",
+          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
+          "patternErrorMessage": "A colour like #2457e6.",
+          "scope": "machine",
+          "markdownDescription": "The FriedLiver pointer's colour (cursor, label and notes), like `#2457e6`. The label's text is white or black, whichever reads at 4.5:1 or better on it."
+        },
+        "friedliver.system.showMeHow": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "**Show me how** (teach mode): agents show you each step instead of doing it. FriedLiver's cursor glides to the control, circles it with a numbered note (\"1. Click Layers\") and waits for you to do it. Clicking, typing and keys in apps are refused while it is on. Turns on drawing on the screen and replies on the screen. Only your user settings count."
+        },
+        "friedliver.system.whileIWork": {
+          "type": "string",
+          "enum": [
+            "background",
+            "pause"
+          ],
+          "enumDescriptions": [
+            "In the background: agents use your apps through Accessibility or UI Automation without taking the screen; a step that needs the screen (keys, the pointer, typing) asks first and can wait until you are idle, then puts your app, focus and pointer back.",
+            "Pause when I use it: your own mouse or keyboard pauses the agent at once, and Esc twice stops it."
+          ],
+          "default": "background",
+          "scope": "machine",
+          "markdownDescription": "What agents acting in your apps (`system_ui_*`) do while you use the computer. The Stop command stops them in either case. Only your user settings count."
+        },
+        "friedliver.system.secondCheck": {
+          "type": "string",
+          "enum": [
+            "rules",
+            "rules+model"
+          ],
+          "enumDescriptions": [
+            "Rules: a step that sends, spends, deletes, installs or changes a permission, whose kind of action, recipient, amount or site you never mentioned in the chat, is asked for in every mode (\"You didn't ask for this\").",
+            "Rules, then a small model when one is configured: it can only add a stop, and when there is none or it does not answer within 4 seconds the rules' answer stands."
+          ],
+          "default": "rules",
+          "scope": "machine",
+          "markdownDescription": "The second check before an agent acting in your apps (`system_ui_*`) sends, spends, deletes, installs or changes a permission: the step is weighed against your own words in the chat, never against what an app or web page says. Only your user settings count."
+        },
         "friedliver.system.tools": {
           "type": "object",
           "scope": "machine",
@@ -1183,6 +1302,51 @@
               "type": "boolean",
               "default": true,
               "description": "Screenshot a window (asked every time)"
+            },
+            "system_ui_read": {
+              "type": "boolean",
+              "default": false,
+              "description": "See what is in an app's window (macOS and Windows; asked per app; off until you turn it on)"
+            },
+            "system_ui_act": {
+              "type": "boolean",
+              "default": false,
+              "description": "Press, fill and choose things in an app (macOS and Windows; asked per app, and every time for anything that sends, deletes or pays)"
+            },
+            "system_ui_keys": {
+              "type": "boolean",
+              "default": false,
+              "description": "Press keys in an app (macOS and Windows, where cmd is Ctrl; asked per app)"
+            },
+            "system_ui_point": {
+              "type": "boolean",
+              "default": false,
+              "description": "Click, drag and scroll in an app at a point of its window's screenshot (macOS and Windows; asked per app, and every time on anything that sends, deletes or pays)"
+            },
+            "system_ui_type": {
+              "type": "boolean",
+              "default": false,
+              "description": "Type text as keys into what has the focus in an app (macOS and Windows; asked per app, and every time for text with a newline)"
+            },
+            "system_ui_annotate": {
+              "type": "boolean",
+              "default": false,
+              "description": "Draw on the screen to explain: circles, arrows, highlights and short notes over an app's window (never clicks or types, so not asked)"
+            },
+            "system_ui_say": {
+              "type": "boolean",
+              "default": false,
+              "description": "Show short replies on the screen, in a card by the corner pill (never clicks or types, so not asked)"
+            },
+            "system_ui_plan": {
+              "type": "boolean",
+              "default": false,
+              "description": "Run several steps in an app with one approval, checking the window after each (macOS and Windows; stops before anything that spends, cannot be taken back, or holds secrets)"
+            },
+            "system_window": {
+              "type": "boolean",
+              "default": false,
+              "description": "Arrange an app's window: tile left or right, maximize, full screen, restore, minimize (macOS and Windows; never FriedLiver's own; while you use the computer, only when you asked for it)"
             }
           },
           "additionalProperties": false,
@@ -1195,7 +1359,16 @@
             "system_clipboard_write": true,
             "system_notify": true,
             "system_volume": true,
-            "system_screenshot_window": true
+            "system_screenshot_window": true,
+            "system_ui_read": false,
+            "system_ui_act": false,
+            "system_ui_keys": false,
+            "system_ui_point": false,
+            "system_ui_type": false,
+            "system_ui_plan": false,
+            "system_ui_annotate": false,
+            "system_window": false,
+            "system_ui_say": false
           }
         },
         "friedliver.inlineEdit.agent": {

@@ -33,6 +33,18 @@
   #zzz { position: absolute; z-index: 4; pointer-events: none; font: 600 18px system-ui, sans-serif; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, .5); animation: zzz 2.6s ease-in-out infinite; }
   @keyframes zzz { 0% { opacity: 0; transform: translate(0, 6px) scale(.8); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(16px, -26px) scale(1.15); } }
   @media (prefers-reduced-motion: reduce) { #pet img, #pet.hop img, #pet.walk img, #pet.dance img, #pet.sleep img { animation: none; } #zzz { animation: none; } }
+  /* Listening: a blue ring behind it that breathes with your voice (the one accent; FriedLiver's blue). */
+  #pet { isolation: isolate; }
+  #pet::before { content: ""; position: absolute; left: 7%; right: 7%; top: 8%; bottom: -2%; border-radius: 50%; border: 3px solid rgba(10, 132, 255, .9); background: radial-gradient(circle, rgba(10, 132, 255, .06), rgba(10, 132, 255, .18)); opacity: 0; transform: scale(.92); transition: opacity .2s, transform .2s; z-index: -1; pointer-events: none; }
+  #pet.listening::before { opacity: 1; transform: scale(calc(1 + var(--level, 0) * .07)); border-width: calc(3px + var(--level, 0) * 4px); box-shadow: 0 0 calc(10px + var(--level, 0) * 26px) rgba(10, 132, 255, .55); transition: opacity .2s, transform .08s, box-shadow .08s; }
+  #pet.listening img { animation: none; }
+  @media (prefers-reduced-motion: reduce) { #pet.listening::before { transform: none; transition: opacity .2s; } }
+  /* Taking notes: a red dot on the character, always, while it listens to the call. */
+  #pet.recording::after { content: ''; position: absolute; top: 6px; right: 6px; width: 14px; height: 14px; border-radius: 50%; background: #ff3b30; box-shadow: 0 0 0 2.5px #fff, 0 1px 4px rgba(0, 0, 0, .4); animation: rec 1.6s ease-in-out infinite; z-index: 2; }
+  @keyframes rec { 50% { opacity: .55; } }
+  @media (prefers-reduced-motion: reduce) { #pet.recording::after { animation: none; } }
+  #bar button.off .tile { filter: grayscale(1); opacity: .42; box-shadow: none; }
+  #bar button.off:hover .tile { transform: none; }
   #bubble.link { cursor: pointer; }
   /* The bar: a strip of buttons over its head while the pointer rests on it. The three dots open the whole menu. */
   #bar { display: flex; gap: 3px; padding: 6px 8px; border-radius: 15px; background: rgba(246, 246, 248, .97); border: .5px solid rgba(0, 0, 0, .1); box-shadow: 0 6px 22px rgba(0, 0, 0, .3), 0 1px 3px rgba(0, 0, 0, .14); animation: bar .14s ease-out; }
@@ -354,6 +366,8 @@ async function boot() {
   if (Array.isArray(data.strollAfter)) STROLL_AFTER = data.strollAfter;
   rest();
   greetingLine = data.greeting || '';
+  voiceState(data.voice);
+  notesState(data.notes);
   watchBattery();
 }
 
@@ -395,6 +409,35 @@ window.companion.onMood((m) => setMood(m));
 window.companion.onSummonQuiet(() => { if (!placed && !moving) { placed = true; placePet(); } });
 window.companion.onShelf((items) => drawShelf(items));
 window.companion.onTimer((endsAt) => { timerEndsAt = endsAt; showTimer(); });
+// Talking to FriedLiver: out it comes, stands still, and wears the ring while it listens.
+let listening = false;
+window.companion.onListening((on) => {
+  listening = !!on;
+  if (listening) { stopWalk(); hideBar(); if (!placed && !moving) { placed = true; placePet(); } }
+  pet.classList.toggle('listening', listening);
+  if (!listening) { pet.style.setProperty('--level', 0); rest(); }
+});
+window.companion.onVoiceLevel((level) => { if (listening) pet.style.setProperty('--level', Math.max(0, Math.min(1, Number(level) || 0)).toFixed(2)); });
+// Voice where it can't be used (Linux): the mic shows, greyed, and says why.
+function voiceState(v) {
+  const mic = bar.querySelector('[data-name="mic"]');
+  const ok = !!(v && v.ok);
+  mic.classList.toggle('off', !ok);
+  mic.setAttribute('aria-disabled', String(!ok));
+  mic.title = ok ? `Talk to FriedLiver${v.shortcut ? ` (or hold ${v.shortcut})` : ''}` : (v && v.why) || 'Voice is not available here';
+  mic.setAttribute('aria-label', mic.title);
+}
+// Notes where they can't be taken (Linux): the tile shows, greyed, and says why.
+function notesState(n) {
+  const tile = bar.querySelector('[data-name="notes"]');
+  const ok = !!(n && n.ok);
+  tile.classList.toggle('off', !ok);
+  tile.setAttribute('aria-disabled', String(!ok));
+  tile.title = ok ? `Take notes of a call${n.shortcut ? ` (${n.shortcut})` : ''}` : (n && n.why) || 'Notes are not available here';
+  tile.setAttribute('aria-label', tile.title);
+  if (n && n.on) pet.classList.add('recording');
+}
+window.companion.onNotes((on) => { if (on && !placed && !moving) { placed = true; placePet(); } pet.classList.toggle('recording', !!on); const tile = bar.querySelector('[data-name="notes"]'); if (tile && !tile.classList.contains('off')) tile.title = on ? 'Stop taking notes' : 'Take notes of a call'; });
 window.companion.onFit((b) => { screenBox = { width: b.width, height: b.height }; petX = Math.min(petX, screenBox.width - SIZE); placePet(); });
 
 // ---- the pointer: a full-screen click-through window; the app hands back the patches reported above ----
@@ -427,7 +470,8 @@ addEventListener('mouseup', () => {
   if (!press) return;
   pet.classList.remove('dragging');
   window.companion.hold(false);
-  if (!dragged) { placed = !placed; petY = 0; placePet(); if (placed && !busy) arrive().then(greet); }
+  if (!dragged && listening) window.companion.voice('finish'); // a click while it listens: that's all, send it
+  else if (!dragged) { placed = !placed; petY = 0; placePet(); if (placed && !busy) arrive().then(greet); }
   else if (placed) letGo();
   press = null;
   rest();
@@ -436,6 +480,9 @@ pet.addEventListener('contextmenu', (e) => { e.preventDefault(); hideBar(); wind
 
 // ---- the bar: the pointer rests on the character and a strip of buttons shows over its head ----
 const BAR = [
+  ['mic', 'Talk to FriedLiver', '#0a84ff', 'M12 3.5a2.6 2.6 0 0 0-2.6 2.6v5.3a2.6 2.6 0 0 0 5.2 0V6.1A2.6 2.6 0 0 0 12 3.5zM6.5 11a5.5 5.5 0 0 0 11 0M12 16.5V20M9 20h6'],
+  ['notes', 'Take notes of a call', '#ff3b30', 'M12 18.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'],
+  null,
   ['clipboard', 'Clipboard', '#30b0c7', 'M9 3.5h6v3H9zM9 5H6.5v15.5h11V5H15M9.5 11h5M9.5 15h5'],
   ['tray', 'Shelf', '#34c759', 'M4 13l2.5-8h11L20 13v6H4zM4 13h5l1 2.5h4l1-2.5h5'],
   ['camera', 'Capture the screen', '#ff9f0a', 'M4 8h3l1.5-2.5h7L17 8h3v11H4zM12 16.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'],
@@ -462,7 +509,9 @@ for (const entry of BAR) {
   b.innerHTML = `<span class="tile" style="background-color:${tint}"><svg viewBox="0 0 24 24" fill="${fill ? '#fff' : 'none'}" stroke="#fff" stroke-width="${name === 'more' ? 3.2 : fill ? 1.2 : 2.1}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg></span>`;
   b.addEventListener('click', () => {
     hideBar();
-    if (name === 'move') doMove();
+    if (name === 'mic') window.companion.voice('toggle');
+    else if (name === 'notes') window.companion.notes('toggle');
+    else if (name === 'move') doMove();
     else if (name === 'power') usePower();
     else if (name === 'tuck') { placed = false; petY = 0; placePet(); }
     else window.companion.bar(name); // its list, or the whole menu for the three dots
@@ -470,7 +519,7 @@ for (const entry of BAR) {
   bar.append(b);
 }
 let barIn = null, barOut = null;
-const barOK = () => chosen && !moving && !flying && !powering && !press && !overCount && !holding;
+const barOK = () => !listening && chosen && !moving && !flying && !powering && !press && !overCount && !holding;
 function showBar() {
   if (barGoing) { clearTimeout(barGoing); barGoing = null; bar.classList.remove('out'); return; }
   if (!bar.hidden || !barOK()) return;
@@ -542,7 +591,7 @@ function showMood() {
   zzz.hidden = !(still && mood.asleep);
   if (!zzz.hidden) { zzz.style.left = petX + SIZE * 0.72 + 'px'; zzz.style.bottom = SIZE + 2 + 'px'; }
 }
-function idleEnough() { return bar.hidden && placed && !moving && !flying && !powering && !press && !busy && !overCount && !mood.asleep && !mood.dancing && mood.wander && !reduced.matches && bubble.hidden && !holding; }
+function idleEnough() { return !listening && bar.hidden && placed && !moving && !flying && !powering && !press && !busy && !overCount && !mood.asleep && !mood.dancing && mood.wander && !reduced.matches && bubble.hidden && !holding; }
 // After a while of nothing, a stroll. Called whenever something ends.
 function rest() {
   clearTimeout(restTimer);

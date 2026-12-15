@@ -6,7 +6,10 @@ import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
 import type { IndexCall } from '../host/projectIndex';
 import { isAgentKey, type AgentKey } from '../shared/model';
-import { SYSTEM_LIMITS } from '../shared/system';
+import { SYSTEM_LIMITS, parseKeys, PLAN_MAX, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
+import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction, WINDOW_ACTIONS, type WindowAction } from '../shared/system';
+import { parseAnnotate, type AnnotateCall } from '../shared/annotate';
+import { parseSay, type SayCall } from '../shared/say';
 
 /** Where the host listens: a Unix socket path or a Windows pipe name. */
 export const BRIDGE_ENV = 'FRIEDLIVER_BRIDGE';
@@ -49,7 +52,7 @@ export type BridgeCall =
 export type SystemCall =
   | { tool: 'system_open'; app: string }
   | { tool: 'system_open'; path: string }
-  | { tool: 'system_open'; url: string }
+  | { tool: 'system_open'; url: string; in?: string }
   | { tool: 'system_apps' | 'system_clipboard_read' }
   | { tool: 'system_focus'; app: string }
   | { tool: 'system_focus'; window: number }
@@ -58,7 +61,18 @@ export type SystemCall =
   | { tool: 'system_notify'; title: string; body: string }
   | { tool: 'system_volume'; action: 'get' | 'mute' | 'unmute' }
   | { tool: 'system_volume'; action: 'set'; level: number }
-  | { tool: 'system_screenshot_window'; window: number };
+  | { tool: 'system_screenshot_window'; window: number }
+  /** Inside an app (docs/APP-CONTROL-PLAN.md): its front window's controls, one action on one, or a key combination. */
+  | { tool: 'system_ui_read'; app: string; from?: string; menus?: boolean }
+  | { tool: 'system_ui_act'; app: string; id: string; action: 'press' | 'select' | 'focus' }
+  | { tool: 'system_ui_act'; app: string; id: string; action: 'set_value'; value: string }
+  | { tool: 'system_ui_keys'; app: string; keys: string }
+  | { tool: 'system_ui_plan'; app: string; steps: PlanStep[] }
+  | { tool: 'system_window'; app: string; action: WindowAction }
+  | PointerCall
+  /** Drawn on the FriedLiver pointer's overlay to explain: never a click or a key (shared/annotate.ts). */
+  | AnnotateCall
+  | SayCall;
 
 export type BrowserCall = Extract<BridgeCall, { tool: `browser_${string}` }>;
 
@@ -98,6 +112,7 @@ const query = (v: unknown): v is string => typeof v === 'string' && v.trim() !==
 // eslint-disable-next-line no-control-regex
 const PLAIN = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+$/;
 const name = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= SYSTEM_LIMITS.name && PLAIN.test(v);
+const uiId = (v: unknown): v is string => typeof v === 'string' && UI_ID.test(v);
 const windowId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0 && (v as number) <= 0x7fffffff;
 /** Exactly one of these keys is present (and nothing else is checked here). */
 const oneOf = (a: Obj, keys: string[]): string | undefined => {
@@ -177,9 +192,14 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       return { tool };
     case 'system_open': {
       const key = oneOf(a, ['app', 'path', 'url']);
+      if (a.in !== undefined && key !== 'url') return null;
       if (key === 'app') return name(a.app) ? { tool, app: a.app } : null;
       if (key === 'path') return name(a.path) ? { tool, path: a.path } : null;
-      if (key === 'url') return short(a.url) && PLAIN.test(a.url) ? { tool, url: a.url } : null;
+      if (key === 'url') {
+        // In a browser the person has, by name (the direct route: one launch straight to the page, no tab, no typing).
+        if (a.in !== undefined && !name(a.in)) return null;
+        return short(a.url) && PLAIN.test(a.url) ? { tool, url: a.url, ...(a.in !== undefined ? { in: a.in as string } : {}) } : null;
+      }
       return null;
     }
     case 'system_focus': {
@@ -201,6 +221,35 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       return (a.action === 'get' || a.action === 'mute' || a.action === 'unmute') && a.level === undefined ? { tool, action: a.action } : null;
     case 'system_screenshot_window':
       return windowId(a.window) ? { tool, window: a.window } : null;
+    case 'system_ui_read':
+      if (!name(a.app) || (a.from !== undefined && !uiId(a.from)) || (a.menus !== undefined && typeof a.menus !== 'boolean')) return null;
+      return { tool, app: a.app, ...(a.from !== undefined ? { from: a.from } : {}), ...(a.menus ? { menus: true } : {}) };
+    case 'system_ui_act':
+      if (!name(a.app) || !uiId(a.id)) return null;
+      if (a.action === 'set_value') {
+        // Text for a field: newlines and tabs are text; other control characters and direction overrides are not.
+        // eslint-disable-next-line no-control-regex
+        return typeof a.value === 'string' && a.value.length <= SYSTEM_LIMITS.uiValue && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(a.value)
+          ? { tool, app: a.app, id: a.id, action: 'set_value', value: a.value }
+          : null;
+      }
+      return (a.action === 'press' || a.action === 'select' || a.action === 'focus') && a.value === undefined ? { tool, app: a.app, id: a.id, action: a.action } : null;
+    case 'system_ui_keys':
+      return name(a.app) && typeof a.keys === 'string' && a.keys.length <= 40 && parseKeys(a.keys) ? { tool, app: a.app, keys: a.keys } : null;
+    case 'system_ui_point':
+    case 'system_ui_type':
+      return name(a.app) ? parsePointer(tool, a.app, a) : null;
+    case 'system_ui_plan': {
+      if (!name(a.app) || !only(a, ['app', 'steps']) || !Array.isArray(a.steps) || a.steps.length < 1 || a.steps.length > PLAN_MAX) return null;
+      const steps = a.steps.map(planStep);
+      return steps.every((s): s is PlanStep => s !== null) ? { tool, app: a.app, steps } : null;
+    }
+    case 'system_ui_annotate':
+      return parseAnnotate(a, name);
+    case 'system_window':
+      return name(a.app) && (WINDOW_ACTIONS as readonly unknown[]).includes(a.action) && only(a, ['app', 'action']) ? { tool, app: a.app, action: a.action as WindowAction } : null;
+    case 'system_ui_say':
+      return parseSay(a);
     case 'index_changes':
       if (a.since === undefined) return { tool };
       return typeof a.since === 'string' && /^([0-9a-fA-F]{8,64}|last_turn)$/.test(a.since) ? { tool, since: a.since } : null;
@@ -224,4 +273,78 @@ export function parseRequest(line: string): BridgeRequest | null {
 
 export function encodeRequest(id: number, token: string, tool: BridgeCall['tool'], args: Record<string, unknown>): string {
   return `${JSON.stringify({ id, token, tool, args })}\n`;
+}
+
+// ---- Screen and pointer (docs/APP-CONTROL-PLAN.md, phase 4) ----
+
+/**
+ * The pointer in an app's front window, at a pixel of its screenshot (top-left origin), and text typed as
+ * keys there. `to` for a drag; `dx`/`dy` lines for a scroll (positive is right and down).
+ */
+export type PointerCall =
+  | { tool: 'system_ui_point'; app: string; action: Exclude<PointerAction, 'drag' | 'scroll' | 'path'>; x: number; y: number }
+  /** A drawn stroke: down at the first point, through each (smoothed), up at the last; `x`, `y` are the first. */
+  | { tool: 'system_ui_point'; app: string; action: 'path'; x: number; y: number; points: [number, number][] }
+  | { tool: 'system_ui_point'; app: string; action: 'drag'; x: number; y: number; toX: number; toY: number }
+  | { tool: 'system_ui_point'; app: string; action: 'scroll'; x: number; y: number; dx: number; dy: number }
+  | { tool: 'system_ui_type'; app: string; text: string };
+
+const coord = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= POINTER_LIMITS.coord;
+const lines = (v: unknown): v is number => Number.isInteger(v) && Math.abs(v as number) <= POINTER_LIMITS.scroll;
+// Text for a field or typed: newlines and tabs are text; other control characters and direction overrides are not.
+// eslint-disable-next-line no-control-regex
+const fieldText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(v);
+const plainText = (v: unknown, max = 200): v is string => fieldText(v, max) && !/[\n\r\t]/.test(v);
+
+/** One step of system_ui_plan, checked as the single tools check theirs; null for anything else. */
+function planStep(raw: unknown): PlanStep | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const s = raw as Obj;
+  let check: PlanCheck | undefined;
+  if (s.expect !== undefined) {
+    const e = s.expect;
+    if (typeof e !== 'object' || e === null || Array.isArray(e)) return null;
+    const x = e as Obj;
+    if (!only(x, ['id', 'role', 'name', 'value', 'title']) || (x.id !== undefined && !uiId(x.id)) || !['role', 'name', 'value', 'title'].every((k) => x[k] === undefined || plainText(x[k], k === 'value' ? SYSTEM_LIMITS.uiValue : 200))) return null;
+    check = Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined)) as PlanCheck;
+    if (!Object.keys(check).length) return null;
+  }
+  const withCheck = <T extends object>(step: T) => ({ ...step, ...(check ? { expect: check } : {}) });
+  if (s.do === 'press' || s.do === 'select' || s.do === 'focus') return only(s, ['do', 'id', 'expect']) && uiId(s.id) ? withCheck({ do: s.do as 'press' | 'select' | 'focus', id: s.id }) : null;
+  if (s.do === 'set_value') return only(s, ['do', 'id', 'value', 'expect']) && uiId(s.id) && fieldText(s.value, SYSTEM_LIMITS.uiValue) ? withCheck({ do: 'set_value' as const, id: s.id, value: s.value }) : null;
+  if (s.do === 'keys') return only(s, ['do', 'keys', 'expect']) && typeof s.keys === 'string' && s.keys.length <= 40 && parseKeys(s.keys) ? withCheck({ do: 'keys' as const, keys: s.keys }) : null;
+  if (s.do === 'type') return only(s, ['do', 'text', 'expect']) && typeof s.text === 'string' && s.text.length >= 1 && fieldText(s.text, POINTER_LIMITS.text) ? withCheck({ do: 'type' as const, text: s.text }) : null;
+  return null;
+}
+
+/** Only these arguments, and nothing else, are given. */
+const only = (a: Obj, keys: string[]): boolean => Object.keys(a).every((k) => a[k] === undefined || keys.includes(k));
+
+function parsePointer(tool: 'system_ui_point' | 'system_ui_type', app: string, a: Obj): PointerCall | null {
+  if (tool === 'system_ui_type') {
+    // Text typed as keys: a newline is the Return key; other control characters and direction overrides are refused.
+    // eslint-disable-next-line no-control-regex
+    const ok = typeof a.text === 'string' && a.text !== '' && a.text.length <= POINTER_LIMITS.text && !/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(a.text);
+    return ok && only(a, ['app', 'text']) ? { tool, app, text: a.text as string } : null;
+  }
+  const action = a.action;
+  if (action === 'path') {
+    if (!only(a, ['app', 'action', 'points', 'x', 'y']) || !Array.isArray(a.points) || a.points.length < 2 || a.points.length > POINTER_LIMITS.pathPoints) return null;
+    const points = a.points.map((p: unknown) => (Array.isArray(p) && p.length === 2 && coord(p[0]) && coord(p[1]) ? ([p[0], p[1]] as [number, number]) : null));
+    if (!points.every((p): p is [number, number] => p !== null)) return null;
+    // x and y, when given, are the first point (as every other action names where it starts).
+    if ((a.x !== undefined && a.x !== points[0][0]) || (a.y !== undefined && a.y !== points[0][1])) return null;
+    return { tool, app, action, x: points[0][0], y: points[0][1], points };
+  }
+  if (!(POINTER_ACTIONS as readonly unknown[]).includes(action) || !coord(a.x) || !coord(a.y)) return null;
+  const { x, y } = a as { x: number; y: number };
+  if (action === 'drag') {
+    return coord(a.to_x) && coord(a.to_y) && only(a, ['app', 'action', 'x', 'y', 'to_x', 'to_y']) ? { tool, app, action, x, y, toX: a.to_x, toY: a.to_y } : null;
+  }
+  if (action === 'scroll') {
+    const dx = a.dx ?? 0;
+    const dy = a.dy ?? 0;
+    return lines(dx) && lines(dy) && (dx !== 0 || dy !== 0) && only(a, ['app', 'action', 'x', 'y', 'dx', 'dy']) ? { tool, app, action, x, y, dx, dy } : null;
+  }
+  return only(a, ['app', 'action', 'x', 'y']) ? { tool, app, action: action as Exclude<PointerAction, 'drag' | 'scroll' | 'path'>, x, y } : null;
 }

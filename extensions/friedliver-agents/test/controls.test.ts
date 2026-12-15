@@ -427,6 +427,27 @@ describe('messages while the agent works', () => {
     expect(c.chat(chat.id)!.items.filter((i) => i.kind === 'user').map((i) => (i.kind === 'user' ? i.text : ''))).toEqual(['wait', 'look at the tests too']);
   });
 
+  it('app control takes a waiting message into the running turn as a redirect: once, in order, shown as the person\'s', async () => {
+    const dir = await gitRepo();
+    const { core: c } = core(dir);
+    const chat = await c.createChat('demo');
+    const first = c.send(chat.id, 'native-run');
+    await waitFor(() => !!permission(c, chat.id));
+    expect(c.redirectWaiting(chat.id)).toBe(false);
+    const second = c.send(chat.id, 'use the other file instead');
+    await waitFor(() => c.chat(chat.id)!.queue?.length === 1);
+    expect(c.redirectWaiting(chat.id)).toBe(true);
+    expect(c.takeRedirect(chat.id)).toEqual(['use the other file instead']);
+    // Delivered: out of the queue, its sender done, and not sent again when the turn ends.
+    await second;
+    expect(c.chat(chat.id)!.queue).toBeUndefined();
+    expect(c.takeRedirect(chat.id)).toEqual([]);
+    c.answerPermission(permission(c, chat.id)!.requestId, 'allow');
+    await first;
+    await waitFor(() => !c.chat(chat.id)!.busy);
+    expect(c.chat(chat.id)!.items.filter((i) => i.kind === 'user').map((i) => (i.kind === 'user' ? i.text : ''))).toEqual(['native-run', 'use the other file instead']);
+  });
+
   it('says when a turn ends, for the editor to notify', async () => {
     const dir = await gitRepo();
     const { core: c, seen } = core(dir);

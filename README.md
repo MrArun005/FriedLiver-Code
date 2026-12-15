@@ -145,6 +145,9 @@ check from install to two agents talking to each other.
    whenever macOS has the language on device (otherwise Apple's server does
    it). `friedliver.voice.language` (`auto` = the system language, or e.g.
    `en-IN`, `hi-IN`) and `friedliver.voice.silenceSeconds` tune it.
+   You can also talk to FriedLiver from anywhere through the Companion: hold ⌥Space (Windows: Ctrl+Alt+Space),
+   say what to do, and the agent starts on your first words while you keep talking; "stop" stops it. That
+   speech is recognized on the computer only and never kept ([docs/VOICE.md](docs/VOICE.md)).
 5. Connect them. In a chat, start a message with `@gemini` (or `@codex`,
    `@claude`, `@antigravity`) to ask that agent; the answer comes back as a card you
    can send on. **Hand off**, **Ask** and **Pipe to** in the chat's header and

@@ -380,6 +380,15 @@ describe('Mac & Windows control on the page', () => {
       expect(parseAccountsMessage(bad, [])).toBeNull();
     }
   });
+
+  it('takes app control\'s two modes only (the host asks before "Do it")', () => {
+    for (const mode of ['careful', 'doit']) expect(parseAccountsMessage({ type: 'setAppControl', mode }, [])).toEqual({ type: 'setAppControl', mode });
+    for (const mode of ['full', 'DOIT', '', true, undefined]) expect(parseAccountsMessage({ type: 'setAppControl', mode }, []), String(mode)).toBeNull();
+    for (const mode of ['background', 'pause']) expect(parseAccountsMessage({ type: 'setWhileIWork', mode }, [])).toEqual({ type: 'setWhileIWork', mode });
+    for (const mode of ['foreground', '', undefined]) expect(parseAccountsMessage({ type: 'setWhileIWork', mode }, [])).toBeNull();
+    for (const mode of ['rules', 'rules+model']) expect(parseAccountsMessage({ type: 'setSecondCheck', mode }, [])).toEqual({ type: 'setSecondCheck', mode });
+    for (const mode of ['model', 'none', '', undefined]) expect(parseAccountsMessage({ type: 'setSecondCheck', mode }, [])).toBeNull();
+  });
 });
 
 describe('preselected agents for a new task', () => {

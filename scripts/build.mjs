@@ -269,6 +269,22 @@ function finishMacApp(appPath, signing) {
 	} else {
 		log('no change journal helper in the app (native/build.sh not run): the project index checks every file on open');
 	}
+	const ui = path.join(appPath, 'Contents', 'Resources', 'app', 'extensions', 'friedliver-agents', 'bin', 'friedliver-ui');
+	if (fs.existsSync(ui)) {
+		fs.chmodSync(ui, 0o755);
+		run('codesign', codesignArgs(ui, { ...signing, identifier: 'com.friedliver.ui' }));
+		log('app controls helper signed');
+	} else {
+		log('no app controls helper in the app (native/build.sh not run): the system_ui_* tools say so');
+	}
+	const pointer = path.join(appPath, 'Contents', 'Resources', 'app', 'extensions', 'friedliver-agents', 'bin', 'friedliver-pointer');
+	if (fs.existsSync(pointer)) {
+		fs.chmodSync(pointer, 0o755);
+		run('codesign', codesignArgs(pointer, { ...signing, identifier: 'com.friedliver.pointer' }));
+		log('pointer overlay helper signed');
+	} else {
+		log('no pointer overlay helper in the app (native/build.sh not run): app control acts without showing the FriedLiver pointer');
+	}
 }
 
 /**
