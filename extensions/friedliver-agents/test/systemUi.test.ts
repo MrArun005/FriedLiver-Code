@@ -445,7 +445,7 @@ describe.runIf(process.platform === 'win32' && !!process.env.FRIEDLIVER_SYSTEM_S
     expect(r.code, r.stderr).toBe(0);
     return JSON.parse(r.stdout.trim().split('\n').pop()!);
   }
-  const read = () => call<{ title: string; nodes: { id: string; role: string; name: string; value?: string }[] }>(PS.uiRead, { from: '-', menus: false, depth: SYSTEM_LIMITS.uiDepth, nodes: SYSTEM_LIMITS.uiNodes });
+  const read = () => call<{ title: string; truncated: boolean; nodes: { id: string; role: string; name: string; value?: string }[] }>(PS.uiRead, { from: '-', menus: false, depth: SYSTEM_LIMITS.uiDepth, nodes: SYSTEM_LIMITS.uiNodes });
 
   beforeAll(async () => {
     const { mkdtempSync, writeFileSync } = await import('node:fs');
@@ -502,6 +502,8 @@ $f.Controls.AddRange(@($name, $pw, $go, $out))
     expect(find(v.nodes, 'text field', 'Name')).toBeDefined();
     expect(find(v.nodes, 'button', 'Copy')).toBeDefined();
     expect(JSON.stringify(v)).not.toMatch(/Secret|hunter2/);
+    // What an agent would have read, in CI's log.
+    console.log(uiOutline('form', v.title, v.nodes, v.truncated));
   }, 120_000);
 
   it('fills the text box, reads it back, presses the button and sees what it did', async () => {
@@ -513,8 +515,9 @@ $f.Controls.AddRange(@($name, $pw, $go, $out))
     const button = find((await read()).nodes, 'button', 'Copy')!;
     expect(await call(PS.uiAct, { id: button.id, action: 'press' })).toEqual({ trusted: true, ok: true });
     let after = '';
-    for (let i = 0; i < 20 && !after.startsWith('copied'); i++, await sleep(250)) after = JSON.stringify((await read()).nodes);
+    for (let i = 0; i < 20 && !after.includes('copied '); i++, await sleep(250)) after = JSON.stringify((await read()).nodes);
     expect(after).toContain(`copied ${text}`.replace(/"/g, '\\"'));
+    console.log(`after Copy was pressed: ${after}`);
   }, 180_000);
 
   it('refuses the password box by id, sends a key combination to the window, and answers "gone" for a stale id', async () => {
