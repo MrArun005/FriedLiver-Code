@@ -412,8 +412,9 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         still('failed', true);
         throw err;
       } finally {
-        // The shop's tab closed, so the next shop's reads do not see its title in the tab strip.
-        if (chrome) await c.requests.call(c.chatId, { tool: 'system_ui_keys', app: chrome, keys: 'cmd+w' }, signal).catch(() => undefined);
+        // The shop's tab left on a blank page, so the next shop's reads do not see its title in the tab strip (FriedLiver's
+        // keys do not close tabs).
+        if (chrome) await go('about:blank').catch(() => undefined);
         r.seconds = (Date.now() - started) / 1000;
         results.push(r);
         c.stop();
