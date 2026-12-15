@@ -272,14 +272,17 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
       try {
         if (!chrome) {
           await tool('system_open', { app: 'Google Chrome' });
-          await sleep(5000);
           chrome = MAC ? 'Google Chrome' : 'chrome';
-          await tool('system_window', { app: chrome, action: 'maximize' }).catch(() => undefined);
+          // Its window can take a while on a cold runner: maximized once it is there.
+          for (let k = 0; k < 10; k++) {
+            await sleep(3000);
+            if (await tool('system_window', { app: chrome, action: 'maximize' }).then(() => true, () => false)) break;
+          }
         } else {
           // A new tab; Chrome quit with the last shop's tab (Windows): opened again.
           await tool('system_ui_keys', { app: chrome, keys: 'cmd+t' }).catch(async () => {
             await tool('system_open', { app: 'Google Chrome' });
-            await sleep(5000);
+            await sleep(8000);
           });
         }
         // 1. The product: the shop's search (or the product itself), then a result whose name has the words searched for.
