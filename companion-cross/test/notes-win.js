@@ -30,7 +30,7 @@ const skip = (why) => { console.log(`::warning title=Notes check skipped::${why}
 function audioIn(dir, depth = 3) {
   const out = [];
   const walk = (d, n) => {
-    let entries = [];
+    let entries;
     try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
       const p = path.join(d, e.name);
