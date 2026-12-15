@@ -14,7 +14,7 @@
 // The times are scaled down: 20 s and 10 s apart instead of 2 minutes and 1 minute.
 //
 // Gated by FRIEDLIVER_SCENARIO (ci.yml's own step): it opens an editor, Chrome and a drawing app, and moves windows.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
@@ -40,6 +40,20 @@ const OUT = process.env.FRIEDLIVER_SCENARIO_DIR ?? path.join(os.tmpdir(), 'scena
 const REPO = path.resolve(__dirname, '..', '..', '..');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const req = createRequire(__filename);
+
+/** A program run without blocking the event loop: the editor's voice link and the planner live in this process. */
+function runAsync(file: string, args: string[], opts: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, args, { env: opts.env ?? process.env, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
+    const timer = setTimeout(() => child.kill(), opts.timeoutMs ?? 180_000);
+    child.on('error', reject);
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(`${path.basename(file)} exited with ${code}`));
+    });
+  });
+}
 
 /** The owner's name for it: not the default, to show any name works. */
 const NAME = 'Thor';
@@ -116,7 +130,19 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       agentCommand: () => ({ command: process.execPath, args: [agent] }),
       apiKey: () => undefined,
       limits: () => ({ maxRunning: 2, idleStopMinutes: 0 }),
-      ui: { showReview: () => {}, closeReview: () => {}, askCommand: () => {} },
+      ui: {
+        showReview: () => {},
+        closeReview: () => {},
+        askCommand: () => {},
+        // A request asked outside the chat's cards: the person answers it the same way.
+        askBridge: (ask) => {
+          if (answered.has(ask.requestId)) return;
+          const answer = /spends money|You didn't ask for this/.test(`${ask.title} ${ask.detail ?? ''}`) ? 'deny' : ask.once ? 'allow' : 'allowChat';
+          answered.set(ask.requestId, answer);
+          mark('ask', { title: ask.title.slice(0, 160), answer });
+          setTimeout(() => core.answerBridge(ask.requestId, answer), 50);
+        },
+      },
       // The person's settings for this run: app control on, every tool allowed, "Do it", pause when they use the computer.
       system: {
         settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
@@ -297,10 +323,13 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     if (!call) throw new Error(`The planner made a bad call: ${name} ${JSON.stringify(args)}`);
     for (let attempt = 0; ; attempt++) {
       let text: string;
+      const started = Date.now();
       try {
         text = await core.bridgeCall(chatId, call, signal);
+        mark('tool', { name, args: JSON.stringify(args).slice(0, 160), ms: Date.now() - started, said: text.slice(0, 160) });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        mark('tool-error', { name, args: JSON.stringify(args).slice(0, 160), ms: Date.now() - started, error: msg.slice(0, 300) });
         // FriedLiver's limit of 30 actions a minute: wait, as an agent told so would.
         if (/Too many system actions/.test(msg) && attempt < 20) {
           await sleep(5000);
@@ -406,7 +435,12 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   let chrome = '';
   async function openChrome(): Promise<string> {
     if (!chrome) {
-      await tool('system_open', { app: 'Google Chrome' });
+      // Launch Services can refuse a launch that comes while another is under way (-10673): once more, a moment later.
+      await tool('system_open', { app: 'Google Chrome' }).catch(async (err) => {
+        mark('chrome-open-again', { error: String(err).slice(0, 200) });
+        await sleep(5000);
+        return tool('system_open', { app: 'Google Chrome' });
+      });
       chrome = await running(MAC ? /^Google Chrome$/ : /^chrome$/i);
       await sleep(2500);
     } else {
@@ -726,10 +760,10 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const audio = path.join(dir, `${u.id}.${MAC ? 'aiff' : 'wav'}`);
     const t = Date.now();
     if (MAC) {
-      execFileSync('/usr/bin/say', ['-o', audio, sentence]);
+      await runAsync('/usr/bin/say', ['-o', audio, sentence]);
       const out = path.join(dir, `${u.id}.json`);
       const app = path.join(REPO, 'companion-app', 'dist', 'Companion.app');
-      execFileSync(path.join(REPO, 'companion-app', 'scripts', 'wake-check.sh'), [app, NAME, out, '--send'], { env: { ...process.env, WAKE_AUDIO: audio, WAKE_EXPECT: u.words }, timeout: 180_000, stdio: 'inherit' });
+      await runAsync(path.join(REPO, 'companion-app', 'scripts', 'wake-check.sh'), [app, NAME, out, '--send'], { env: { ...process.env, WAKE_AUDIO: audio, WAKE_EXPECT: u.words }, timeoutMs: 180_000 });
       const r = JSON.parse(readFileSync(out, 'utf8')) as { status: string; transcript?: string; wake?: boolean; request?: string; reply?: string; into?: string; reason?: string };
       mark('heard', { id: u.id, said: sentence, transcript: r.transcript, wake: r.wake, request: r.request, reply: r.reply, into: r.into, ms: Date.now() - t, by: 'the Mac Companion (--wake-check --send)' });
       if (r.status !== 'ok' || !r.wake || !r.request) throw new Error(`The Mac did not hear "Hey ${NAME}" and a request: ${JSON.stringify(r)}`);
@@ -738,12 +772,12 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     }
     // Windows: Windows' own voice into a WAV, the Companion's helper hears the wake word with its own grammar, then the
     // request after it with dictation and its command grammar, and the Companion's voice link takes it to FriedLiver.
-    execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -AssemblyName System.Speech
+    await runAsync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
 $s.Rate = -1
 $s.SetOutputToWaveFile($env:VOICE_WAV)
 $s.Speak($env:VOICE_SAID)
-$s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence }, windowsHide: true });
+$s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence } });
     const voiceWin = req(path.join(REPO, 'companion-cross', 'src', 'voice-win.js'));
     const wake = req(path.join(REPO, 'companion-cross', 'src', 'wake.js'));
     // As the Companion does at start: the helper's script, the Start menu's app names for its grammar.
@@ -794,6 +828,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
       await speak(u);
     }
     // Then the run goes on until every step is done.
+    await waitFor(() => reached >= SAID.length, 120_000, 500);
     expect(await waitFor(() => !core.chat(chatId)?.busy, 40 * 60_000, 2000), 'the run ended').toBe(true);
     await turnDone;
     rec.still('end');

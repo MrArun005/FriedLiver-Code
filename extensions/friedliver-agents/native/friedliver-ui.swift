@@ -894,7 +894,14 @@ case "arrange":
         place(CGRect(x: visible.maxX - half, y: visible.minY, width: half, height: visible.height))
     case "maximize": place(visible)
     case "full_screen": set("AXFullScreen", true); waitFor("AXFullScreen", true, 4); usleep(700_000)
-    case "minimize": set(kAXMinimizedAttribute as String, true); waitFor(kAXMinimizedAttribute as String, true, 2)
+    case "minimize":
+        set(kAXMinimizedAttribute as String, true)
+        waitFor(kAXMinimizedAttribute as String, true, 4)
+        // Some windows take it only from their own minimize button (an Accessibility action, not a key).
+        if !flag(kAXMinimizedAttribute as String), let button: AXUIElement = attribute(win, kAXMinimizeButtonAttribute as String) {
+            AXUIElementPerformAction(button, kAXPressAction as CFString)
+            waitFor(kAXMinimizedAttribute as String, true, 4)
+        }
     default: break // restore: out of the Dock and full screen, above
     }
     usleep(250_000)
