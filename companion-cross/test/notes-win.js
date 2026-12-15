@@ -71,6 +71,10 @@ interface IClient {
 }
 [ComImport, Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IRender { [PreserveSig] int GetBuffer(uint frames, out IntPtr data); [PreserveSig] int ReleaseBuffer(uint frames, uint flags); }
+[ComImport, Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ICapture { [PreserveSig] int GetBuffer(out IntPtr d, out uint f, out uint fl, out ulong p1, out ulong p2); [PreserveSig] int ReleaseBuffer(uint f); [PreserveSig] int GetNextPacketSize(out uint f); }
+[ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISessionVolume { [PreserveSig] int SetMasterVolume(float v, ref Guid g); [PreserveSig] int GetMasterVolume(out float v); [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool m, ref Guid g); [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool m); }
 [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IVolume {
   [PreserveSig] int RegisterControlChangeNotify(IntPtr n);
@@ -86,6 +90,36 @@ interface IVolume {
   [PreserveSig] int GetChannelVolumeLevelScalar(uint c, out float v);
   [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid g);
   [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+}
+/** Reads one endpoint (loopback of an output, or an input) and keeps the loudest sample, as float or 16-bit. */
+class Listen {
+  IClient client; ICapture capture; int align, bits; bool isFloat; public double Peak; public long Frames; public string Why = "";
+  public Listen(IDevice dev, bool loopback) {
+    object o; Guid ic = new Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2");
+    if (dev.Activate(ref ic, 23, IntPtr.Zero, out o) != 0) { Why = "no client"; return; }
+    client = (IClient)o; IntPtr fmt; client.GetMixFormat(out fmt);
+    int tag = Marshal.ReadInt16(fmt, 0) & 0xFFFF; align = Marshal.ReadInt16(fmt, 12); bits = Marshal.ReadInt16(fmt, 14);
+    isFloat = tag == 3 || (tag == 0xFFFE && bits == 32);
+    int hr = client.Initialize(0, loopback ? 0x00020000 : 0, 2000000, 0, fmt, IntPtr.Zero);
+    if (hr != 0) { Why = "init " + hr.ToString("X"); client = null; return; }
+    Guid icc = new Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"); client.GetService(ref icc, out o); capture = (ICapture)o; client.Start();
+  }
+  public void Drain() {
+    if (capture == null) return;
+    uint n;
+    while (capture.GetNextPacketSize(out n) == 0 && n > 0) {
+      IntPtr d; uint f, fl; ulong a, b;
+      if (capture.GetBuffer(out d, out f, out fl, out a, out b) != 0) break;
+      byte[] raw = new byte[f * align];
+      if ((fl & 2) == 0) Marshal.Copy(d, raw, 0, raw.Length);
+      capture.ReleaseBuffer(f); Frames += f;
+      for (int i = 0; i + 4 <= raw.Length; i += bits / 8) {
+        double v = isFloat ? BitConverter.ToSingle(raw, i) : (bits == 16 ? BitConverter.ToInt16(raw, i) / 32768.0 : BitConverter.ToInt32(raw, i) / 2147483648.0);
+        if (Math.Abs(v) > Peak) Peak = Math.Abs(v);
+      }
+    }
+  }
+  public string Report() { return capture == null ? "not read (" + Why + ")" : Frames + " frames, peak " + Peak.ToString("0.000"); }
 }
 public static class FlPlay {
   public static string Play(string wav) {
@@ -113,16 +147,29 @@ public static class FlPlay {
     uint total; client.GetBufferSize(out total);
     Guid ir = new Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"); client.GetService(ref ir, out o);
     var render = (IRender)o;
+    Guid isv = new Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8");
+    if (client.GetService(ref isv, out o) == 0) {
+      var session = (ISessionVolume)o; bool sm; float sv; session.GetMute(out sm); session.GetMasterVolume(out sv);
+      report += "; its session was " + (sm ? "muted" : "not muted") + " at " + sv.ToString("0.00");
+      session.SetMute(false, ref g); session.SetMasterVolume(1f, ref g);
+    }
+    // Listening, in this same process, to the output's loopback and to the default input (the cable's other end).
+    var back = new Listen(dev, true);
+    IDevice input; var inputs = (IDevices)new Enumerator();
+    Listen mic = inputs.GetDefaultAudioEndpoint(1, 0, out input) == 0 && input != null ? new Listen(input, false) : null;
     int frames = dataLen / align, sent = 0;
     client.Start();
     while (sent < frames) {
+      back.Drain(); if (mic != null) mic.Drain();
       uint padding; client.GetCurrentPadding(out padding);
       int room = (int)(total - padding), n = Math.Min(room, frames - sent);
       if (n > 0) { IntPtr buf; if (render.GetBuffer((uint)n, out buf) == 0) { Marshal.Copy(file, dataAt + sent * align, buf, n * align); render.ReleaseBuffer((uint)n, 0); sent += n; } }
       Thread.Sleep(10);
     }
-    for (int i = 0; i < 100; i++) { uint padding; client.GetCurrentPadding(out padding); if (padding == 0) break; Thread.Sleep(20); }
+    for (int i = 0; i < 100; i++) { uint padding; client.GetCurrentPadding(out padding); back.Drain(); if (mic != null) mic.Drain(); if (padding == 0) break; Thread.Sleep(20); }
+    for (int i = 0; i < 25; i++) { back.Drain(); if (mic != null) mic.Drain(); Thread.Sleep(20); }
     client.Stop();
+    report += "; its own loopback read " + back.Report() + "; the default input read " + (mic == null ? "nothing (none)" : mic.Report());
     return report + "; rendered " + sent + " frames (" + (sent * 1000L / Math.Max(1, BitConverter.ToInt32(file, fmtAt + 4))) + " ms)";
   }
 }
