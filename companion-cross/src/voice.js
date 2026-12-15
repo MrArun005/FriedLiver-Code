@@ -1,0 +1,164 @@
+// Voice: what the Companion says to FriedLiver when you talk to it, which editor window it says it to, and how
+// the Windows speech helper's lines are read. No Electron here: the logic is tested by test/run.js.
+//
+// The words are turned into text on this computer (Windows: its own desktop speech recognizer, through
+// voice-win.js); the audio is never kept or sent anywhere. Only the text goes to the editor, over a local pipe
+// only you can open, one JSON object per line — the protocol of extensions/friedliver-agents/src/shared/voice.ts
+// (docs/VOICE.md).
+
+const MAX_TEXT = 4000;
+const MAX_LINE = 16 * 1024;
+
+/** No control characters, one line, cut to MAX_TEXT. */
+function clean(text) {
+  // eslint-disable-next-line no-control-regex
+  return String(text == null ? '' : text).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
+}
+
+const line = (o) => `${JSON.stringify({ v: 1, ...o })}\n`;
+const wire = {
+  hello: (token, client = process.platform === 'win32' ? 'companion-win' : 'companion-linux') => line({ type: 'hello', token, client }),
+  partial: (utterance, seq, text) => line({ type: 'partial', utterance, seq, text: clean(text) }),
+  final: (utterance, seq, text) => line({ type: 'final', utterance, seq, text: clean(text) }),
+  cancel: (utterance) => line({ type: 'cancel', utterance }),
+  typed: (text) => line({ type: 'typed', text: clean(text) }),
+  /** A call's transcript (text only), for the editor's agent to make notes of. */
+  notes: (id, partial, started, ended, segments) => line({ type: 'notes', id, partial: !!partial, started, ended, segments: segments.map((g) => ({ who: g.who, at: g.at, text: clean(g.text) })) }),
+};
+/** Notes may be long Markdown; everything else is short. */
+const MAX_NOTES = 1024 * 1024;
+
+/** A line from the editor: { type, … }, or null for anything else. */
+function parseReply(text) {
+  if (typeof text !== 'string' || text.length > MAX_NOTES) return null;
+  let o;
+  try { o = JSON.parse(text); } catch { return null; }
+  if (!o || typeof o !== 'object' || Array.isArray(o) || o.v !== 1) return null;
+  if (text.length > MAX_LINE && o.type !== 'notes') return null;
+  const id = typeof o.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(o.id) ? o.id : null;
+  const s = (k) => clean(typeof o[k] === 'string' ? o[k] : '');
+  switch (o.type) {
+    case 'ready': return { type: 'ready', workspace: s('workspace') };
+    case 'started': return { type: 'started', agent: s('agent'), text: s('text') };
+    case 'sent': return ['turn', 'queue', 'next'].includes(o.into) ? { type: 'sent', text: s('text'), into: o.into } : null;
+    case 'stopped': return { type: 'stopped' };
+    case 'error': return { type: 'error', message: s('message').slice(0, 300) };
+    case 'notes-working': return id ? { type: 'notes-working', id, agent: s('agent') } : null;
+    case 'notes-error': return id ? { type: 'notes-error', id, message: s('message').slice(0, 300) } : null;
+    // The Markdown keeps its lines.
+    case 'notes': return id && typeof o.markdown === 'string' ? { type: 'notes', id, partial: o.partial === true, markdown: o.markdown.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, MAX_NOTES) } : null; // eslint-disable-line no-control-regex
+    default: return null;
+  }
+}
+
+const cut = (t, max) => (t.length > max ? t.slice(0, max - 1) + '…' : t);
+
+/** The line the panel shows for a reply. */
+function sayReply(r) {
+  switch (r.type) {
+    case 'ready': return r.workspace ? `Talking to FriedLiver · ${r.workspace}` : 'Talking to FriedLiver';
+    case 'started': return `${r.agent || 'The agent'} is on it: ${cut(r.text, 60)}`;
+    case 'sent': return r.into === 'turn' ? 'Added to the running request' : r.into === 'queue' ? 'Comes right after this step' : 'Sent';
+    case 'stopped': return 'Stopped';
+    case 'error': return r.message || 'FriedLiver could not take that';
+    default: return '';
+  }
+}
+
+/**
+ * The editor window to talk to, from the link files (~/.friedliver/companion/voice-<pid>.json): of the live
+ * ones, the one most recently in front. `alive(pid)` says whether a process runs.
+ */
+function pickLink(texts, alive) {
+  let best = null;
+  for (const text of texts.slice(0, 20)) {
+    let o;
+    try { o = JSON.parse(text); } catch { continue; }
+    if (!o || o.version !== 1 || !Number.isSafeInteger(o.pid) || o.pid <= 0 || !alive(o.pid)) continue;
+    if (typeof o.address !== 'string' || !o.address || o.address.length > 260) continue;
+    // A Windows pipe, or a socket path (Linux, macOS while developing).
+    if (!/^\\\\\.\\pipe\\friedliver-voice-\d+-[0-9a-f]+$/.test(o.address) && !/[\\/]voice-\d+\.sock$/.test(o.address)) continue;
+    if (typeof o.token !== 'string' || !/^[0-9a-f]{32,128}$/.test(o.token)) continue;
+    const link = { pid: o.pid, address: o.address, token: o.token, focusedAt: Number(o.focusedAt) || 0, workspace: cut(clean(o.workspace), 40) };
+    if (!best || link.focusedAt > best.focusedAt || (link.focusedAt === best.focusedAt && link.pid > best.pid)) best = link;
+  }
+  return best;
+}
+
+/** Short ids, one for each press of the mic. */
+function utteranceIds(prefix = Math.floor(Math.random() * 2 ** 32).toString(36)) {
+  let n = 0;
+  const p = String(prefix).replace(/[^A-Za-z0-9]/g, '').slice(0, 16);
+  return () => `w${p}-${(++n).toString(36)}`;
+}
+
+/** Whether voice works here, and why not. */
+function support(platform = process.platform) {
+  if (platform === 'win32') return { ok: true };
+  if (platform === 'linux') return { ok: false, why: "Voice isn't available on Linux yet" };
+  return { ok: false, why: 'On a Mac, use the Mac Companion: it has voice built in' };
+}
+
+const DEFAULT_SHORTCUT = 'Control+Alt+Space';
+const SHORTCUTS = ['Control+Alt+Space', 'Control+Shift+Space', 'Alt+Shift+Space'];
+/** The saved hold-to-talk shortcut: one of the offered ones, '' when off, the default otherwise. */
+function voiceShortcut(saved) {
+  if (saved === '' || saved === 'off') return '';
+  return SHORTCUTS.includes(saved) ? saved : DEFAULT_SHORTCUT;
+}
+
+/** What the panel shows of a long transcript: its end, from a word boundary. */
+function tail(text, max = 160) {
+  const flat = clean(text);
+  if (flat.length <= max) return flat;
+  const end = flat.slice(flat.length - (max - 1));
+  const space = end.indexOf(' ');
+  return '…' + (space >= 0 && space < 20 ? end.slice(space + 1) : end);
+}
+
+/** One line from the speech helper (voice-win.js), checked: anything else is null. */
+function parseHelperLine(text) {
+  if (typeof text !== 'string' || text.length > 64 * 1024) return null;
+  let o;
+  try { o = JSON.parse(text); } catch { return null; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  const sure = typeof o.confidence === 'number' && Number.isFinite(o.confidence) ? { confidence: Math.min(1, Math.max(0, o.confidence)) } : {};
+  if (typeof o.partial === 'string') return { kind: 'partial', text: clean(o.partial), ...sure };
+  if (typeof o.final === 'string') return { kind: 'final', text: clean(o.final), ...sure };
+  if (typeof o.phrase === 'string') return { kind: 'phrase', text: clean(o.phrase), grammar: clean(o.grammar).slice(0, 40), ...sure };
+  if (o.grammar === 'loaded' || o.grammar === 'off') return { kind: 'grammar', loaded: o.grammar === 'loaded', apps: Number.isSafeInteger(o.apps) ? o.apps : 0, why: clean(o.why).slice(0, 300) };
+  if (typeof o.level === 'number' && Number.isFinite(o.level)) return { kind: 'level', level: Math.min(1, Math.max(0, o.level)) };
+  if (o.ready === true) return { kind: 'ready', recognizer: clean(o.recognizer).slice(0, 120), culture: clean(o.culture).slice(0, 20) };
+  if (o.listening === true) return { kind: 'listening' };
+  if (o.released === true) return { kind: 'released' };
+  if (o.cancelled === true) return { kind: 'cancelled' };
+  if (typeof o.error === 'string') return { kind: 'error', code: ['unavailable', 'audio', 'recognition'].includes(o.code) ? o.code : 'recognition', message: clean(o.error).slice(0, 300) };
+  return null;
+}
+
+/** One line from the notes helper (notes-win.js), checked: anything else is null. */
+function parseNotesLine(text) {
+  if (typeof text !== 'string' || text.length > 64 * 1024) return null;
+  let o;
+  try { o = JSON.parse(text); } catch { return null; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  const who = o.who === 'you' || o.who === 'others' ? o.who : '';
+  if (typeof o.said === 'string' && who) return { kind: 'said', who, text: clean(o.said), at: Number.isFinite(o.at) && o.at >= 0 ? Math.round(o.at) : 0, confidence: typeof o.confidence === 'number' && Number.isFinite(o.confidence) ? Math.min(1, Math.max(0, o.confidence)) : undefined };
+  if (typeof o.hearing === 'string' && who) return { kind: 'hearing', who, text: clean(o.hearing) };
+  if (typeof o.level === 'number' && Number.isFinite(o.level) && who) return { kind: 'level', who, level: Math.min(1, Math.max(0, o.level)) };
+  if (o.notes === 'listening') return { kind: 'listening', you: o.you === true, others: o.others === true, recognizer: clean(o.recognizer).slice(0, 120) };
+  if (o.notes === 'stopped') return { kind: 'stopped' };
+  if (typeof o.error === 'string') return { kind: 'error', who, code: ['unavailable', 'audio', 'nodevice'].includes(o.code) ? o.code : 'audio', message: clean(o.error).slice(0, 300) };
+  return null;
+}
+
+const letters = (s) => String(s).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, '');
+/** CI's check of the recognizer: at least `share` of the expected words show in what it heard ("TextEdit" matches "text edit"). */
+function heard(transcript, expecting, share = 0.75) {
+  const got = letters(transcript);
+  const words = String(expecting).split(/\s+/).map(letters).filter(Boolean);
+  if (!got || !words.length) return false;
+  return words.filter((w) => got.includes(w)).length / words.length >= share;
+}
+
+module.exports = { MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard };

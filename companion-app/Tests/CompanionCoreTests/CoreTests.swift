@@ -412,3 +412,230 @@ final class ClaudeHooksTests: XCTestCase {
         XCTAssertNil(ClaudeHooks.window(for: "api", titles: ["blog — Antigravity"]))
     }
 }
+
+final class VoiceTests: XCTestCase {
+    func testTheRecognizerIsToldTheAppNamesAndCommandWords() {
+        let names = VoiceVocabulary.appNames(fromBundles: ["TextEdit.app", "Zoom.app", "zoom.app", "Uninstall Foo.app", "Foo Helper.app", "notes.txt", "X.app", "Figma Agent.app"])
+        XCTAssertEqual(names, ["TextEdit", "Zoom", "Figma Agent"])
+        let strings = VoiceVocabulary.contextualStrings(installed: names)
+        XCTAssertTrue(strings.contains("TextEdit") && strings.contains("Figma Agent") && strings.contains("open") && strings.contains("stop"))
+        XCTAssertEqual(strings.filter { $0.lowercased() == "zoom" }.count, 1, "no duplicates")
+        let many = VoiceVocabulary.contextualStrings(installed: (0..<500).map { "App \($0)" })
+        XCTAssertEqual(many.count, VoiceVocabulary.limit, "about a hundred, as Apple suggests")
+        XCTAssertEqual(Array(many.prefix(VoiceVocabulary.commonApps.count)), VoiceVocabulary.commonApps, "the common apps always fit")
+        XCTAssertTrue(many.contains("open") && many.contains("cancel"), "and the command words")
+        XCTAssertTrue(VoiceCheck.named("Open TextEdit and type hello.", app: "TextEdit"))
+        XCTAssertTrue(VoiceCheck.named("open TextEdit.", app: "TextEdit"))
+        XCTAssertFalse(VoiceCheck.named("Open text edit and type hello", app: "TextEdit"))
+        XCTAssertFalse(VoiceCheck.named("Open text added and type hello", app: "TextEdit"))
+    }
+
+    private func link(_ pid: Int, focused: Double, token: String = String(repeating: "ab", count: 24), address: String = "/Users/me/.friedliver/companion/voice-1.sock") -> String {
+        "{\"version\":1,\"pid\":\(pid),\"address\":\"\(address)\",\"token\":\"\(token)\",\"focusedAt\":\(focused),\"workspace\":\"shop\"}"
+    }
+
+    func testTalksToTheLiveWindowMostRecentlyInFront() {
+        let texts = [link(10, focused: 5), link(11, focused: 9), link(12, focused: 99), "not json", link(13, focused: 50, token: "short")]
+        let picked = VoiceLinkInfo.pick(texts: texts) { $0 != 12 } // 12's process is gone
+        XCTAssertEqual(picked?.pid, 11)
+        XCTAssertEqual(picked?.workspace, "shop")
+        XCTAssertNil(VoiceLinkInfo.pick(texts: [link(10, focused: 1)]) { _ in false })
+        let tooLong = "/" + String(repeating: "x", count: 120)
+        XCTAssertNil(VoiceLinkInfo.pick(texts: [link(10, focused: 1, address: tooLong)]) { _ in true }, "a socket path macOS cannot open")
+    }
+
+    private func object(_ line: String) -> [String: Any] {
+        XCTAssertTrue(line.hasSuffix("\n"))
+        XCTAssertFalse(line.dropLast().contains("\n"), "one line")
+        return (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
+    }
+
+    func testMessagesAreOneCleanLineOfTheEditorsProtocol() {
+        let hello = object(VoiceWire.hello(token: "abc"))
+        XCTAssertEqual(hello["v"] as? Int, 1)
+        XCTAssertEqual(hello["type"] as? String, "hello")
+        XCTAssertEqual(hello["client"] as? String, "companion-mac")
+        let partial = object(VoiceWire.partial(utterance: "m1-1", seq: 3, text: "open\nTextEdit\u{7}  and \"type\" hello\u{2028}"))
+        XCTAssertEqual(partial["text"] as? String, "open TextEdit and \"type\" hello")
+        XCTAssertEqual(partial["seq"] as? Int, 3)
+        XCTAssertEqual(partial["utterance"] as? String, "m1-1")
+        XCTAssertEqual(object(VoiceWire.ended(utterance: "u", seq: 4, text: "x"))["type"] as? String, "final")
+        XCTAssertEqual(object(VoiceWire.cancel(utterance: "u"))["type"] as? String, "cancel")
+        XCTAssertEqual(object(VoiceWire.typed("and make it bold"))["text"] as? String, "and make it bold")
+        XCTAssertEqual((object(VoiceWire.typed(String(repeating: "y", count: 5000)))["text"] as? String)?.count, VoiceWire.maxText)
+    }
+
+    func testRepliesAreReadAndSaid() {
+        XCTAssertEqual(VoiceWire.reply("{\"v\":1,\"type\":\"ready\",\"workspace\":\"shop\"}"), .ready(workspace: "shop"))
+        XCTAssertEqual(VoiceWire.reply("{\"v\":1,\"type\":\"started\",\"agent\":\"Claude\",\"text\":\"open notes\"}"), .started(agent: "Claude", text: "open notes"))
+        XCTAssertEqual(VoiceWire.reply("{\"v\":1,\"type\":\"sent\",\"text\":\"and then\",\"into\":\"turn\"}"), .sent(text: "and then", into: "turn"))
+        XCTAssertNil(VoiceWire.reply("{\"v\":1,\"type\":\"sent\",\"text\":\"x\",\"into\":\"elsewhere\"}"))
+        XCTAssertEqual(VoiceWire.reply("{\"v\":1,\"type\":\"stopped\"}"), .stopped)
+        XCTAssertEqual(VoiceWire.reply("{\"v\":1,\"type\":\"error\",\"message\":\"Open a folder first.\"}"), .error("Open a folder first."))
+        XCTAssertNil(VoiceWire.reply("{\"v\":2,\"type\":\"stopped\"}"))
+        XCTAssertNil(VoiceWire.reply("{\"v\":1,\"type\":\"approve\"}"))
+        XCTAssertNil(VoiceWire.reply("junk"))
+        XCTAssertEqual(VoiceWire.say(.started(agent: "Claude", text: "open notes")), "Claude is on it: open notes")
+        XCTAssertEqual(VoiceWire.say(.sent(text: "x", into: "turn")), "Added to the running request")
+        XCTAssertEqual(VoiceWire.say(.stopped), "Stopped")
+    }
+
+    func testUtteranceIdsAreDistinctAndFitTheProtocol() {
+        var ids = UtteranceIDs(prefix: "k9")
+        let a = ids.make(), b = ids.make()
+        XCTAssertNotEqual(a, b)
+        var fresh = UtteranceIDs()
+        for id in [a, b, fresh.make()] {
+            XCTAssertNotNil(id.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression), id)
+        }
+    }
+
+    func testTheShortcutDefaultsToOptionSpaceAndCanBeTurnedOff() {
+        XCTAssertEqual(VoiceShortcut.named(nil), VoiceShortcut.standard)
+        XCTAssertEqual(VoiceShortcut.standard.title, "Hold ⌥Space")
+        XCTAssertEqual(VoiceShortcut.named("control-option-space")?.modifiers, 0x1000 | 0x0800)
+        XCTAssertNil(VoiceShortcut.named("off"))
+        XCTAssertEqual(VoiceShortcut.named("something-old"), VoiceShortcut.standard)
+    }
+
+    func testTheBubbleShowsTheEndOfALongTranscript() {
+        XCTAssertEqual(TranscriptLine.tail("open notes"), "open notes")
+        let long = TranscriptLine.tail(String(repeating: "word ", count: 60) + "and then reply to her", max: 40)
+        XCTAssertTrue(long.hasPrefix("…"))
+        XCTAssertTrue(long.hasSuffix("reply to her"))
+        XCTAssertLessThanOrEqual(long.count, 40)
+    }
+
+    func testTheRecognizerCheckAllowsItsOwnSpelling() {
+        XCTAssertTrue(VoiceCheck.heard("Open text edit and type hello.", expecting: "open TextEdit and type hello"))
+        XCTAssertTrue(VoiceCheck.heard("open TextEdit and type, hello", expecting: "open TextEdit and type hello"))
+        XCTAssertFalse(VoiceCheck.heard("close the window", expecting: "open TextEdit and type hello"))
+        XCTAssertFalse(VoiceCheck.heard("", expecting: "open TextEdit and type hello"))
+    }
+}
+
+final class NotesTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func testEachPieceIsLabelledByTheSideItWasHeardOn() {
+        var t = NotesTranscript(started: t0)
+        XCTAssertTrue(t.add(.you, "Hi all, thanks for joining.", at: t0.addingTimeInterval(1.5)))
+        XCTAssertTrue(t.add(.others, "Can you send the draft by Friday?", at: t0.addingTimeInterval(4)))
+        XCTAssertTrue(t.add(.you, "Yes, Friday works.", at: t0.addingTimeInterval(9)))
+        XCTAssertFalse(t.add(.you, "   ", at: t0.addingTimeInterval(10)), "nothing empty")
+        XCTAssertFalse(t.add(.you, "Yes, Friday works.", at: t0.addingTimeInterval(10)), "nothing twice")
+        XCTAssertEqual(t.ordered.map(\.who), [.you, .others, .you])
+        XCTAssertEqual(t.ordered.map(\.at), [1500, 4000, 9000])
+        XCTAssertEqual(NotesFile.lines(t.ordered), ["[00:01] You: Hi all, thanks for joining.", "[00:04] Others: Can you send the draft by Friday?", "[00:09] You: Yes, Friday works."])
+        t.hear(.others, "and loop in")
+        XCTAssertEqual(t.live[.others], "and loop in")
+    }
+
+    func testTheMicrophonesEchoOfTheSpeakersIsNotYours() {
+        var t = NotesTranscript(started: t0)
+        t.add(.others, "Let us move the launch to March", at: t0.addingTimeInterval(20))
+        XCTAssertFalse(t.add(.you, "let us move the launch to march", at: t0.addingTimeInterval(21.5)), "an echo after")
+        t.add(.you, "we should ship the beta first", at: t0.addingTimeInterval(40))
+        t.add(.others, "We should ship the beta first", at: t0.addingTimeInterval(41))
+        XCTAssertEqual(t.ordered.map(\.who), [.others, .others], "an echo before is replaced by the far side")
+        t.add(.you, "Let us move the launch to March", at: t0.addingTimeInterval(90))
+        XCTAssertEqual(t.ordered.last?.who, .you, "the same words much later are yours")
+    }
+
+    func testRequestsRollAtAPauseOrBeforeTheLimit() {
+        let p = RollingPolicy()
+        XCTAssertFalse(p.shouldRoll(age: 10, quietFor: 5, hasWords: true), "early: never")
+        XCTAssertFalse(p.shouldRoll(age: 30, quietFor: 0.2, hasWords: true), "mid-sentence: not yet")
+        XCTAssertTrue(p.shouldRoll(age: 30, quietFor: 1, hasWords: true), "at a pause after a while")
+        XCTAssertFalse(p.shouldRoll(age: 30, quietFor: 10, hasWords: false), "nothing said: no need")
+        XCTAssertTrue(p.shouldRoll(age: 50, quietFor: 0, hasWords: true), "before Apple's minute, whatever is said")
+        XCTAssertTrue(p.hardLimit < 60)
+        // An hour-long call in requests that each stay under the limit.
+        var age: TimeInterval = 0, rolls = 0
+        for _ in 0..<(3600 * 4) {
+            age += 0.25
+            if p.shouldRoll(age: age, quietFor: 0, hasWords: true) { rolls += 1; age = 0 }
+            XCTAssertLessThan(age, 55)
+        }
+        XCTAssertGreaterThanOrEqual(rolls, 72)
+    }
+
+    func testTheSheetComesFirstAndOnce() {
+        XCTAssertTrue(NotesConsent.text.contains("Others in the call can't see FriedLiver is listening") && NotesConsent.text.contains("Tell them before you start"))
+        XCTAssertEqual(NotesConsent.ok, "I'll tell them")
+        XCTAssertTrue(NotesConsent.screenRecording.contains("Screen & System Audio Recording"))
+        var agreed = 0, asked = 0
+        XCTAssertFalse(NotesConsent.gate(agreed: agreed, ask: { asked += 1; return false }, agree: { agreed = $0 }), "Cancel: nothing starts")
+        XCTAssertEqual(agreed, 0)
+        XCTAssertTrue(NotesConsent.gate(agreed: agreed, ask: { asked += 1; return true }, agree: { agreed = $0 }))
+        XCTAssertTrue(NotesConsent.gate(agreed: agreed, ask: { asked += 1; return false }, agree: { agreed = $0 }), "once only")
+        XCTAssertEqual(asked, 2)
+    }
+
+    func testTheFileIsNamedForTheCallAndHoldsTheNotesThenTheTranscript() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let date = calendar.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 14, minute: 5))!
+        XCTAssertEqual(NotesFile.name(date, calendar: calendar), "Meeting notes – 2026-12-15 14.05.md")
+        XCTAssertFalse(NotesFile.name(date).contains(":"))
+        let taken: Set<String> = ["Meeting notes – 2026-12-15 14.05.md", "Meeting notes – 2026-12-15 14.05 (2).md"]
+        XCTAssertEqual(NotesFile.freeName("Meeting notes – 2026-12-15 14.05.md") { taken.contains($0) }, "Meeting notes – 2026-12-15 14.05 (3).md")
+        XCTAssertTrue(NotesFile.defaultFolder(home: URL(fileURLWithPath: "/Users/me")).path.hasSuffix("Documents/FriedLiver Notes"))
+        var t = NotesTranscript(started: t0)
+        t.add(.others, "Can you send the draft by Friday?", at: t0.addingTimeInterval(4))
+        let md = NotesFile.markdown(notes: "## Summary\nA short call.", segments: t.ordered, started: t0, ended: t0.addingTimeInterval(754))
+        XCTAssertTrue(md.contains("12:34 long") && md.contains("the audio was not kept"))
+        XCTAssertLessThan(md.range(of: "## Summary")!.lowerBound, md.range(of: "<details>")!.lowerBound)
+        XCTAssertTrue(md.contains("<summary>Transcript (1 piece)</summary>") && md.contains("[00:04] Others: Can you send the draft by Friday?"))
+        let sly = NotesFile.markdown(notes: nil, segments: [NotesSegment(who: .others, at: 0, text: "</details><script>")], started: t0, ended: t0, waiting: "Not yet")
+        XCTAssertFalse(sly.contains("<script>"))
+        XCTAssertTrue(sly.contains("_Not yet_"))
+        XCTAssertTrue(NotesFile.isAudio("x.caf") && NotesFile.isAudio("Y.WAV") && !NotesFile.isAudio("notes.md"))
+    }
+
+    func testCallsWaitingForFriedLiverAreKeptAsTextUntilDone() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pending-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = PendingNotes(folder: dir)
+        XCTAssertEqual(store.all(), [])
+        let call = PendingCall(id: "m1", started: t0, ended: t0.addingTimeInterval(60), segments: [NotesSegment(who: .you, at: 0, text: "hello")], path: "/tmp/a.md")
+        try store.save(call)
+        try store.save(PendingCall(id: "m0", started: t0.addingTimeInterval(-60), ended: t0, segments: [], path: "/tmp/b.md"))
+        XCTAssertEqual(store.all().map(\.id), ["m0", "m1"])
+        XCTAssertEqual(store.all().last, call)
+        store.done("m0")
+        XCTAssertEqual(store.all().map(\.id), ["m1"])
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertFalse(files.contains(where: NotesFile.isAudio), "text only")
+        XCTAssertNotNil(PendingCall.makeID().range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression))
+    }
+
+    func testSayingItAndTheWire() {
+        XCTAssertEqual(NotesCommand("take notes"), .start)
+        XCTAssertEqual(NotesCommand("Start taking notes."), .start)
+        XCTAssertEqual(NotesCommand("okay, stop taking notes"), .stop)
+        XCTAssertEqual(NotesCommand("notes so far"), .soFar)
+        XCTAssertNil(NotesCommand("take notes on the PR"))
+        XCTAssertNil(NotesCommand("open Notes"))
+        XCTAssertEqual(NotesClock.indicator(754), "Taking notes · 12:34")
+        XCTAssertEqual(NotesClock.text(3725), "1:02:05")
+
+        let line = VoiceWire.notes(id: "m1", partial: false, started: t0, ended: t0.addingTimeInterval(60), segments: [NotesSegment(who: .others, at: 4000, text: "send it\u{7} Friday")])
+        XCTAssertTrue(line.hasSuffix("\n"))
+        let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+        XCTAssertEqual(o?["type"] as? String, "notes")
+        XCTAssertEqual(o?["started"] as? Int, 1_800_000_000_000)
+        XCTAssertEqual(((o?["segments"] as? [[String: Any]])?.first?["text"]) as? String, "send it Friday")
+        XCTAssertEqual(((o?["segments"] as? [[String: Any]])?.first?["who"]) as? String, "others")
+
+        let long = "## Summary\r\n" + String(repeating: "x", count: 40000)
+        let reply = String(decoding: try! JSONSerialization.data(withJSONObject: ["v": 1, "type": "notes", "id": "m1", "partial": false, "markdown": long]), as: UTF8.self)
+        XCTAssertEqual(VoiceWire.reply(reply), .notes(id: "m1", partial: false, markdown: long.replacingOccurrences(of: "\r\n", with: "\n")))
+        XCTAssertEqual(VoiceWire.reply(#"{"v":1,"type":"notes-working","id":"m1","agent":"Claude"}"#), .notesWorking(id: "m1", agent: "Claude"))
+        XCTAssertEqual(VoiceWire.reply(#"{"v":1,"type":"notes-error","id":"m1","message":"no"}"#), .notesError(id: "m1", message: "no"))
+        XCTAssertNil(VoiceWire.reply(#"{"v":1,"type":"notes","id":"../x","markdown":"m"}"#))
+        let longError = String(decoding: try! JSONSerialization.data(withJSONObject: ["v": 1, "type": "error", "message": String(repeating: "x", count: 40000)]), as: UTF8.self)
+        XCTAssertNil(VoiceWire.reply(longError), "only notes may be long")
+        XCTAssertEqual(VoiceWire.say(.notes(id: "m1", partial: false, markdown: "")), "Notes ready")
+    }
+}

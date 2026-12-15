@@ -7,6 +7,7 @@ your screen and carries a menu.
 - **Click or drag it** and it comes out whole and stays where you drop it, anywhere on any display.
 - **Rest the pointer on it** and a small toolbar shows beside it, one button for each thing it does. A button
   opens one flat list:
+  - **Talk to FriedLiver** (the blue mic): see *Talk to FriedLiver* below.
   - **Shortcuts**: your Apple Shortcuts, by the system's `shortcuts` tool. Click one to run it.
   - **Clipboard history**: the last 10 pictures and the last 50 pieces of text you copied. Click one to
     copy it again.
@@ -78,6 +79,21 @@ telling. Replying and Show use the Accessibility permission (see *Prompt any app
 the project folder's name in its title. It hears from Claude Code only: an app with no such hooks —
 Antigravity's own agent, Claude on the web — cannot tell it anything.
 
+## Talk to FriedLiver
+
+Hold **⌥Space** anywhere, say what you want ("open TextEdit and type hello… and then save it"), and let go; or
+click the mic on the toolbar and just talk. The character wears a blue ring while it listens and a panel over its
+head shows your words as they are heard. They go, as you speak, to the FriedLiver window you used last: the
+agent starts on the first clause while you are still talking, and what you say next goes to the same request.
+Say **"stop"** to stop it. The panel also has a field to type into the same request; **Esc** or × drops what was
+not sent. The shortcut is under *Character › Voice Shortcut* (⌥Space, ⌃⌥Space, ⇧⌥Space or off).
+
+**Heard on the Mac only, never kept.** Speech is recognized by macOS on this Mac (on-device recognition is
+required; it never falls back to Apple's servers), straight from the microphone and in memory: no recording is
+written anywhere. Only the words go to FriedLiver, over a local socket only you can open. With no on-device model
+for your language, it says so; turning on Dictation once (System Settings › Keyboard) downloads one. Details:
+[docs/VOICE.md](../docs/VOICE.md).
+
 ## Prompt any app
 
 Connect an app to the character and you can type prompts into it from the character, without hunting for
@@ -114,6 +130,8 @@ battery still speak).
 
 ## What macOS will ask
 
+- **Microphone** and **Speech Recognition**, the first time you talk to FriedLiver: to hear you, and to turn
+  what you say into text on this Mac. No audio is kept or sent anywhere.
 - **Screen Recording**, the first time you capture: the system's own `screencapture` takes the picture, and
   the text in it is read on your Mac by the system's recognizer (Vision). Nothing leaves the computer.
 - **Control Spotify / Music**, the first time you open Now playing: that is how the song is read and the
@@ -193,6 +211,7 @@ right-click → Open.
 - `Sources/CompanionCore`: clipboard history, where the character sits, list parsing, your characters, the
   update check. No AppKit; tested.
 - `Sources/Companion`: the app. `CharacterWindow.swift` is the floating character, `Toolbar.swift` its toolbar,
+  `VoiceController.swift`, `VoiceListener.swift`, `VoiceLinkClient.swift` and `VoicePanel.swift` talking to FriedLiver,
   `AppDelegate.swift` the lists, `Watchers.swift` the clipboard, recent apps and Shortcuts,
   `CharacterStore.swift` your characters and their moves, `CharacterPicker.swift` their pictures in the list, `Stage.swift` the layer a move is played on,
   `Updater.swift` updates.
