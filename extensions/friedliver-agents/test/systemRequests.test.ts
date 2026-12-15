@@ -720,6 +720,8 @@ describe('redirect: what the person types while an agent acts goes to it at the 
     const text = await s.requests.call('chat-1', press, s.signal);
     expect(s.ran).toEqual([]);
     expect(text).toMatch(/^Not done: Do system_ui_act\.\n\nThe person sent a new instruction while you worked[\s\S]*“Stop, use the other document instead”[\s\S]*drop the steps you had not run yet/);
+    // Another task is started at once, and the first keeps going: not dropped, not done again.
+    expect(text).toMatch(/If it is another task, start it now and keep the first one going[\s\S]*from where they stopped/);
     expect(queue).toEqual([]);
   });
 
