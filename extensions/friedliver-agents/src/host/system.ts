@@ -1091,19 +1091,15 @@ export class SystemControl {
     const expected = JSON.stringify({ window: at.window, role: typeof at.role === 'string' ? at.role : '', name: typeof at.name === 'string' ? at.name : '' });
     const exec = this.uiExec(['pointer', pid, call.action, String(call.x), String(call.y), ...extra], expected);
     // Moving the pointer presses nothing; anything else on a control named Send, Delete or Pay does what it says (a
-    // drag, at either end). In a browser, a click on something Accessibility does not name could be a "Pay" the page
-    // drew itself: that is not known to be safe, so it asks in every mode.
-    const pressed = call.action === 'move' ? 'none' : worse(controlRisk(label), controlRisk(endName));
-    const blind = isBrowserApp(app.name) && call.action !== 'move' && call.action !== 'scroll' && (at.area || !at.role || !label);
-    const risk = worse(appRisk(app.name), blind ? worse(pressed, 'caution') : pressed);
-    const why = blind && pressed !== 'money' ? "FriedLiver can't tell what this is on the web page (it could be a payment): you decide." : undefined;
+    // drag, at either end). In a browser, an unnamed or vaguely named spot is the browser's risk only: the owner's
+    // decision of 2026-12-15 (appControlMode.ts), so careful asks and "Do it" goes on.
+    const risk = worse(appRisk(app.name), call.action === 'move' ? 'none' : worse(controlRisk(label), controlRisk(endName)));
     return {
       tool: call.tool,
       target: `app:${app.name}`,
       text,
       summary: `${text} in ${app.name}`,
       risk,
-      ...(why ? { why } : {}),
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
         const done = await this.pointer<{ window?: number }>(exec, app.name, call, signal);

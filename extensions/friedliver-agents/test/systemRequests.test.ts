@@ -397,13 +397,32 @@ describe('app control: careful and Do it', () => {
     expect(s.last()).toMatchObject({ state: 'awaiting', once: true, guard: RISK_WORDS.secrets });
   });
 
-  it('a card says FriedLiver\'s own reason where it has one (a browser click it cannot name)', async () => {
+  it('websites in Do it (owner, 2026-12-15): a vaguely named button goes on, a money one stops; careful asks for both', async () => {
+    const button = (name: string) => (call: SystemCall) => (call.tool.startsWith('system_ui_') ? { risk: name === 'Continue' ? ('browser' as const) : ('money' as const), once: true, text: name } : {});
+    const click: SystemCall = { tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 };
     const s = setup();
     s.settings.appControl = 'doit';
-    risky(s, 'caution', "FriedLiver can't tell what this is on the web page (it could be a payment): you decide.");
-    void s.requests.call('chat-1', { tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 }, s.signal).catch(() => {});
+    s.setPrepared(button('Continue'));
+    await expect(s.requests.call('chat-1', click, s.signal)).resolves.toBe('done');
+    expect(s.last()).toMatchObject({ state: 'allowed', auto: 'Do it' });
+    s.setPrepared(button('Pay now'));
+    void s.requests.call('chat-1', click, s.signal).catch(() => {});
     await s.flush();
-    expect(s.last()).toMatchObject({ state: 'awaiting', once: true, guard: expect.stringMatching(/can't tell what this is/) });
+    expect(s.last()).toMatchObject({ state: 'awaiting', once: true, guard: RISK_WORDS.money });
+    const c = setup();
+    c.setPrepared(button('Continue'));
+    void c.requests.call('chat-1', click, c.signal).catch(() => {});
+    await c.flush();
+    expect(c.last()).toMatchObject({ state: 'awaiting', once: true, guard: RISK_WORDS.browser });
+  });
+
+  it('a card says FriedLiver\'s own reason where a prepared call has one', async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    risky(s, 'caution', 'A reason of its own.');
+    void s.requests.call('chat-1', press, s.signal).catch(() => {});
+    await s.flush();
+    expect(s.last()).toMatchObject({ state: 'awaiting', once: true, guard: 'A reason of its own.' });
   });
 
   it('a prepared call without a risk keeps its own `once`, in either mode', async () => {

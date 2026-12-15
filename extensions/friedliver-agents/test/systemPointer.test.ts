@@ -194,20 +194,14 @@ describe('SystemControl: the pointer', () => {
     expect(await point(control(by({ point: AREA })), 'click')).toMatchObject({ risk: 'none', once: false });
   });
 
-  it('in a browser, a click on something the page does not name is treated as caution: it could be a drawn "Pay" button', async () => {
+  it('in a browser, a spot the page does not name is the browser\'s risk only (owner, 2026-12-15): money still stops', async () => {
     const unnamed = control(by({ point: AREA }));
-    for (const action of ['click', 'double_click', 'right_click'] as const) {
-      const p = await unnamed.sys.prepare({ tool: 'system_ui_point', app: 'Safari', action, x: 1, y: 1 });
-      expect(p, action).toMatchObject({ risk: 'caution', once: true, why: expect.stringMatching(/can't tell what this is/) });
+    for (const action of ['click', 'double_click', 'right_click', 'move'] as const) {
+      expect(await unnamed.sys.prepare({ tool: 'system_ui_point', app: 'Safari', action, x: 1, y: 1 }), action).toMatchObject({ risk: 'browser', once: true });
     }
-    // Moving and scrolling press nothing: only the browser's own risk.
-    expect(await unnamed.sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'move', x: 1, y: 1 })).toMatchObject({ risk: 'browser' });
-    expect(await unnamed.sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'scroll', x: 1, y: 1, dx: 0, dy: 3 })).toMatchObject({ risk: 'browser' });
-    // A named link is what its name says; a named "Buy" is money, with money's own words.
-    expect(await control(by({ point: { ...AREA, role: 'link', name: 'Flights', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 })).toMatchObject({ risk: 'browser' });
-    const buy = await control(by({ point: { ...AREA, role: 'button', name: 'Buy now', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 });
-    expect(buy).toMatchObject({ risk: 'money' });
-    expect(buy.why).toBeUndefined();
+    expect(await control(by({ point: { ...AREA, role: 'button', name: 'Continue', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 })).toMatchObject({ risk: 'browser' });
+    expect(await control(by({ point: { ...AREA, role: 'button', name: 'Buy now', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 })).toMatchObject({ risk: 'money', once: true });
+    expect(await control(by({ point: { ...AREA, role: 'button', name: 'Pay $12.00', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 })).toMatchObject({ risk: 'money' });
   });
 
   it('typing: a newline is Return, which sends; in a browser, the browser', async () => {

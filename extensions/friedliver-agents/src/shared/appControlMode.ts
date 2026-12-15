@@ -54,6 +54,8 @@ export const worse = (a: UiRisk, b: UiRisk): UiRisk => (ORDER.indexOf(a) >= ORDE
 
 /**
  * Whether this action is asked for every time, whatever was allowed for its app.
+ * Websites (owner, 2026-12-15, "option B"): in doit mode a button in a browser stops only when its name is clearly
+ * about money (or caution); a vaguely named one ("Continue") or a spot with no name goes on, like any app's.
  * Money, caution and secrets: in every mode, and no setting turns that off.
  * Sending and browsers: in careful mode only; in doit mode a message you asked for goes.
  */

@@ -190,9 +190,15 @@ of it by a person on a real Windows machine**, in Notepad, Explorer, Edge or Sla
 The owner's decision: "for money or caution ask, otherwise do it", as a setting with both behaviours
 (`friedliver.system.appControl`, [SYSTEM-CONTROL.md](SYSTEM-CONTROL.md), "Careful and Do it"). Careful is how it
 shipped and stays the default. Do it skips the per-app question and lets sends and browser actions through;
-money, caution, apps with secrets, passwords and an unnamed click in a browser still stop. Each action's risk
+money, caution, apps with secrets and passwords still stop. Each action's risk
 comes from one word list (`src/shared/appControlMode.ts`), used for careful mode's "asked every time" too.
-Rule 6 now has two halves: money and caution in every mode, sending in careful only. After `system_ui_act` and
+Rule 6 now has two halves: money and caution in every mode, sending in careful only.
+
+**Owner decision, 2026-12-15 (websites in Do it, "option B")**: a button on a web page stops only when its name
+is clearly about money (or caution). A vaguely named one ("Continue") or a spot with no name goes ahead, as in any
+app. Careful is unchanged: it asks for everything in a browser. What this trades away: a payment a page puts
+behind a vague or missing name is not stopped. (The earlier rule, an unnamed click in a browser counted as
+caution, is gone.) After `system_ui_act` and
 `system_ui_keys` the window comes back read again, where reading it would not have asked.
 
 Checked: the rules, the decision and the settings with the helpers mocked (`test/appControlMode.test.ts`,

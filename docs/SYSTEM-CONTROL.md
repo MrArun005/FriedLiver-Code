@@ -98,11 +98,11 @@ it". Set on Agents & Accounts → Mac & Windows control → Inside apps, from yo
 |---|---|---|
 | The first use of an app | asked (once, this chat, or always) | not asked |
 | A control or key that sends (Send, Reply, Post, Submit, Return, Space), typed text with a newline | asked every time | done |
-| Anything in a browser | asked every time | done, except a click on something the page does not name |
+| Anything in a browser | asked every time | done, unless its name says money or caution |
 | Money (Pay, Buy, Book, Subscribe, a price on the button) | asked every time | asked every time |
 | Caution (Delete, Overwrite, Don't Save, Sign Out, Install, Allow, Confirm) | asked every time | asked every time |
 | Apps that hold secrets or run commands (terminals, password managers, settings) | asked every time | asked every time |
-| A click in a browser on something the page does not name | asked every time | asked every time (it could be a drawn "Pay" button) |
+| A web page's button with a vague name ("Continue") or none | asked every time | done (owner, 2026-12-15: a page that hides a payment behind such a button is not caught) |
 
 The card says why it stopped ("This spends money: you decide."). Nothing passes money or caution: not
 "Do it", "this chat", "Always allow" or Full auto (which never covers these tools). In "Do it", what went
@@ -145,7 +145,7 @@ is base64 JSON on stdin. Each run is capped (15 s, 2 minutes for Shortcuts;
 | Reading the clipboard, window screenshots, opening or focusing terminals, shells, System Settings, Keychain Access, Registry Editor, Task Manager and the like | yes | no | no | no |
 | Inside an app (`system_ui_*`): an ordinary control | yes | that tool on that app, this chat | that tool on that app, every chat | never; "Do it" goes ahead without asking |
 | Inside an app: money, caution, apps with secrets | yes | no | no | no, in either mode |
-| Inside an app: a send, or anything in a browser | yes | no | no | no; "Do it" goes ahead (not an unnamed click in a browser) |
+| Inside an app: a send, or anything in a browser | yes | no | no | no; "Do it" goes ahead |
 
 A target is the app (`app:Spotify`), a link's site (`url:https://example.com`),
 a file's real path, a Shortcut's name, or nothing (notifications, volume,

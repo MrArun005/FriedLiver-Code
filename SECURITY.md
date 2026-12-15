@@ -272,8 +272,9 @@ read the clipboard or screenshot a window. What stands in the way:
   passes it; so are apps that hold secrets or run commands; password fields are never read or filled; the
   agent is told never to type passwords; the 30-a-minute limit and the action log are the same. The
   money/caution stop reads the control's name from the app, so a control an app does not name is not known
-  to be risky: a click on an unnamed spot of a web page in a browser still asks, but an app that draws its
-  own "Pay" button without naming it to Accessibility is not caught. A fresh outline is returned after an
+  to be risky. On web pages "Do it" stops only for a button whose name is clearly about money or caution (the
+  owner's decision, 2026-12-15): a payment behind a button named "Continue", or one a page or app draws without
+  naming it, goes ahead without asking. A fresh outline is returned after an
   action only where reading that app would not have asked.
 
 What remains: an action you approve does what it says, with your rights. A
