@@ -23,7 +23,8 @@ permissions:
 
 # A new push cancels the older run on the same branch or pull request.
 concurrency:
-  group: ci-${{ github.ref }}
+  # TEMPORARY (feat/live-model): the part run alone has a group of its own.
+  group: ci-${{ github.ref }}${{ inputs.only && format('-{0}', inputs.only) || '' }}
   cancel-in-progress: true
 
 jobs:

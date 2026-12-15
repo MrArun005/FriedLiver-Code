@@ -94,7 +94,6 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/ollama.tgz" https://ollama.com/download/ollama-darwin.tgz
           mkdir -p "$RUNNER_TEMP/ollama" && tar -xzf "$RUNNER_TEMP/ollama.tgz" -C "$RUNNER_TEMP/ollama"
           echo "$RUNNER_TEMP/ollama" >> "$GITHUB_PATH"
-          nohup "$RUNNER_TEMP/ollama/ollama" serve > "$OUT/ollama-serve.log" 2>&1 &
       - name: Ollama (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -102,12 +101,12 @@ jobs:
           Invoke-WebRequest -Uri https://ollama.com/download/ollama-windows-amd64.zip -OutFile "$env:RUNNER_TEMP\ollama.zip"
           Expand-Archive "$env:RUNNER_TEMP\ollama.zip" -DestinationPath "$env:RUNNER_TEMP\ollama"
           "$env:RUNNER_TEMP\ollama" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-          Start-Process -FilePath "$env:RUNNER_TEMP\ollama\ollama.exe" -ArgumentList serve -WindowStyle Hidden -RedirectStandardOutput "$env:OUT\ollama-serve.out.log" -RedirectStandardError "$env:OUT\ollama-serve.log"
       # The model, and how fast it is here: one short answer, timed by Ollama itself.
       - name: The model, pulled and timed
         shell: bash
         run: |
-          for i in $(seq 1 30); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done
+          # The server, started in each step that needs it (Windows ends a step's processes with the step).
+          curl -sf http://127.0.0.1:11434/api/version || { (ollama serve >> "$OUT/ollama-serve.log" 2>&1 &); for i in $(seq 1 60); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done; }
           ollama --version
           ollama pull "$MODEL"
           curl -sS http://127.0.0.1:11434/api/generate -d "{\"model\":\"$MODEL\",\"prompt\":\"Name three trees.\",\"stream\":false,\"options\":{\"num_predict\":64}}" > "$OUT/speed.json"
@@ -165,6 +164,8 @@ jobs:
           FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/live-model
           FRIEDLIVER_SCENARIO_RECORD: '1'
         run: |
+          # The server, started in each step that needs it (Windows ends a step's processes with the step).
+          curl -sf http://127.0.0.1:11434/api/version || { (ollama serve >> "$OUT/ollama-serve.log" 2>&1 &); for i in $(seq 1 60); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done; }
           npm ci
           node esbuild.mjs
           npx vitest run test/scenario.test.ts
