@@ -14,6 +14,8 @@
 //   FRIEDLIVER_OPENAI_MAX_STEPS  model requests per turn, default 40
 //   FRIEDLIVER_OPENAI_MAX_TOKENS output tokens per request, default 1024
 //   FRIEDLIVER_OPENAI_RPM        at most this many requests a minute (a provider's free limits), default no limit
+//   FRIEDLIVER_OPENAI_CONTEXT_CHARS  the conversation sent with each request, in characters (about 4 a token), default
+//                                40000: keep it under the model's context (Ollama's OLLAMA_CONTEXT_LENGTH)
 //   FRIEDLIVER_OPENAI_LOG        a file each request is appended to as one JSON line (step, tool calls, tokens, ms)
 //   FRIEDLIVER_OPENAI_SYSTEM     added to the system prompt
 import { appendFileSync } from 'node:fs';
@@ -28,6 +30,7 @@ export interface OpenAiAgentOptions {
   maxSteps: number;
   maxTokens: number;
   rpm: number;
+  contextChars: number;
   log?: string;
   system?: string;
 }
@@ -42,6 +45,7 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv): OpenAiAgentOptions {
     maxSteps: num(env.FRIEDLIVER_OPENAI_MAX_STEPS, 40),
     maxTokens: num(env.FRIEDLIVER_OPENAI_MAX_TOKENS, 1024),
     rpm: num(env.FRIEDLIVER_OPENAI_RPM, 0),
+    contextChars: num(env.FRIEDLIVER_OPENAI_CONTEXT_CHARS, 40_000),
     ...(env.FRIEDLIVER_OPENAI_LOG ? { log: env.FRIEDLIVER_OPENAI_LOG } : {}),
     ...(env.FRIEDLIVER_OPENAI_SYSTEM ? { system: env.FRIEDLIVER_OPENAI_SYSTEM } : {}),
   };
@@ -49,8 +53,6 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv): OpenAiAgentOptions {
 
 /** What one tool result keeps for the model: outlines of big pages are long, and a small model's context is not. */
 const RESULT_CHARS = 6000;
-/** The conversation kept for the next request (characters, roughly 4 a token); older turns are dropped first. */
-const HISTORY_CHARS = 40_000;
 
 interface ToolCall {
   id: string;
@@ -117,20 +119,29 @@ export function callInText(content: string): { name: string; arguments: object }
   }
 }
 
-/** The history that fits: the system prompt, then the newest messages, starting at a person's message. */
-function fitted(messages: Message[]): Message[] {
+/** The history that fits in `budget` characters: the system prompt and tools, then the newest messages, from a person's. */
+function fitted(messages: Message[], budget: number): Message[] {
   const [system, ...rest] = messages;
   let size = 0;
   let from = rest.length;
   while (from > 0) {
     const m = rest[from - 1];
     size += JSON.stringify(m).length;
-    if (size > HISTORY_CHARS && from < rest.length) break;
+    if (size > budget && from < rest.length) break;
     from--;
   }
   while (from < rest.length && rest[from].role !== 'user') from++;
   return [system, ...rest.slice(from)];
 }
+
+/** How to work in the user's apps with the system_* tools: what a small model gets wrong without being told. */
+const COMPUTER = [
+  'Working in apps: start an app or open a web page with system_open (an app by its name; a page by its url, in a browser with `in`). Afterwards name the app as system_apps lists it.',
+  'Read a window with system_ui_read before acting in it; act on the ids it shows (system_ui_act), type with system_ui_type, press keys with system_ui_keys',
+  process.platform === 'darwin' ? '(cmd+l: the address bar, cmd+t: a new tab).' : '(ctrl+l: the address bar, ctrl+t: a new tab).',
+  'Arrange windows with system_window. Do not guess web addresses or file paths: search on a site you know (https://www.google.com/search?q=…) or look first.',
+  'A new message from the user while you work adds to the work: do it as well.',
+].join(' ');
 
 interface Session {
   cwd: string;
@@ -178,7 +189,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
       const res = await fetch(`${opts.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}) },
-        body: JSON.stringify({ model: opts.model, messages: fitted(s.messages), ...(s.tools.length ? { tools: s.tools, tool_choice: 'auto' } : {}), max_tokens: opts.maxTokens, temperature: 0.2 }),
+        body: JSON.stringify({ model: opts.model, messages: fitted(s.messages, opts.contextChars - JSON.stringify(s.tools).length - s.messages[0].content.length), ...(s.tools.length ? { tools: s.tools, tool_choice: 'auto' } : {}), max_tokens: opts.maxTokens, temperature: 0.2 }),
         signal,
       });
       if ((res.status === 429 || res.status >= 500) && attempt < 3) {
@@ -232,6 +243,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
         'Do what the user asks by calling the tools, one step at a time, and look at what each tool answers before the next step. Prefer tools over explaining.',
         'The user may be asked to approve a call and may refuse it: then do not try the same thing another way; carry on with the rest, or stop and say so.',
         'Never pay, buy, sign in or enter personal details. When everything asked is done (or cannot be done), answer in one or two short sentences.',
+        tools.some((t) => t.function.name.startsWith('system_')) ? COMPUTER : '',
         instructions,
         typeof meta === 'string' ? meta : '',
         opts.system ?? '',

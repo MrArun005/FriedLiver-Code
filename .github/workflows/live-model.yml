@@ -14,7 +14,7 @@ on:
     inputs:
       windows-model:
         type: string
-        default: qwen2.5:7b
+        default: qwen2.5:14b
       mac-model:
         type: string
         default: qwen2.5:3b
@@ -25,7 +25,7 @@ on:
     inputs:
       windows-model:
         description: Ollama model on the Windows runner (16 GB, 4 CPUs)
-        default: qwen2.5:7b
+        default: qwen2.5:14b
       mac-model:
         description: Ollama model on the Mac runner (7 GB, 3 CPUs, no GPU in the VM)
         default: qwen2.5:3b
@@ -56,7 +56,7 @@ jobs:
     env:
       MODEL: ${{ matrix.model }}
       # The system_* tools' descriptions and a page outline or two fit; Ollama's default context would cut them.
-      OLLAMA_CONTEXT_LENGTH: '16384'
+      OLLAMA_CONTEXT_LENGTH: '12288'
       OLLAMA_KEEP_ALIVE: '-1'
     steps:
       - name: Folders
@@ -160,6 +160,8 @@ jobs:
           FRIEDLIVER_OPENAI_TOOLS: system_open,system_apps,system_focus,system_window,system_ui_read,system_ui_act,system_ui_keys,system_ui_type,system_ui_point,write_file
           FRIEDLIVER_OPENAI_MAX_STEPS: '40'
           FRIEDLIVER_OPENAI_MAX_TOKENS: '1024'
+          # Under OLLAMA_CONTEXT_LENGTH (tokens, about 4 characters each), or Ollama cuts the system prompt.
+          FRIEDLIVER_OPENAI_CONTEXT_CHARS: '32000'
           FRIEDLIVER_POINTER_CAPTURABLE: '1'
           FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/live-model
           FRIEDLIVER_SCENARIO_RECORD: '1'

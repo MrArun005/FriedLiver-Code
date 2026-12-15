@@ -1463,6 +1463,15 @@ const tidyNode = (n: UiNode): UiNode => ({
 });
 const quote = (s: string, max = 80) => `“${s.length > max ? `${s.slice(0, max - 1)}…` : s}”`;
 
+/**
+ * "isn't running", with the names that are: a model that opened "Google Chrome" then asks for it by that name, while
+ * Windows lists the process as "chrome", sees which name to use instead of starting it again.
+ */
+function notRunning(name: string, apps: readonly RunningApp[]): string {
+  const names = [...new Set(apps.map((a) => a.name))].slice(0, 25);
+  return `${quote(name)} isn't running.${names.length ? ` Running now: ${names.join(', ')}.` : ''} Use one of those names, or system_open to start it.`;
+}
+
 export class SystemControl {
   readonly platform: Platform | null;
   private readonly run: Runner;
@@ -1813,7 +1822,7 @@ export class SystemControl {
         } else {
           const want = call.app.toLowerCase();
           app = running.apps.find((a) => a.name.toLowerCase() === want);
-          if (!app) throw new Error(`${quote(call.app)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
+          if (!app) throw new Error(notRunning(call.app, running.apps));
           pid = app.pid;
         }
         const name = app.name;
@@ -2208,8 +2217,9 @@ export class SystemControl {
     // Windows lists process names ("notepad", "msedge"): any case, with or without ".exe".
     const key = (n: string) => (this.platform === 'win' ? n.replace(/\.exe$/i, '').trim() : n).toLowerCase();
     const want = key(name);
-    const app = (await this.running(new AbortController().signal)).apps.find((a) => key(a.name) === want) ?? (await this.screen.shellApp(name, new AbortController().signal));
-    if (!app) throw new Error(`${quote(name)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
+    const { apps } = await this.running(new AbortController().signal);
+    const app = apps.find((a) => key(a.name) === want) ?? (await this.screen.shellApp(name, new AbortController().signal));
+    if (!app) throw new Error(notRunning(name, apps));
     if (/^friedliver\b/i.test(app.name) || app.pid === process.pid || app.pid === process.ppid) throw new Error('FriedLiver does not act on its own windows this way.');
     return app;
   }

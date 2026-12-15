@@ -291,7 +291,7 @@ jobs:
       models: read
     uses: ./.github/workflows/live-model.yml
     with:
-      windows-model: qwen2.5:7b
+      windows-model: qwen2.5:14b
       mac-model: qwen2.5:3b
       minutes: '45'
 
@@ -314,7 +314,7 @@ jobs:
       - name: Chrome and a recorder
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then command -v ffmpeg || brew install ffmpeg; [ -d "/Applications/Google Chrome.app" ] || brew install --cask google-chrome; else command -v ffmpeg || choco install ffmpeg -y --no-progress; fi
+          if [ "$RUNNER_OS" = macOS ]; then command -v ffmpeg || brew install ffmpeg; [ -d "/Applications/Google Chrome.app" ] || brew install --cask google-chrome; xattr -dr com.apple.quarantine "/Applications/Google Chrome.app" 2>/dev/null || true; open -a "Google Chrome" && sleep 12; osascript -e 'quit app "Google Chrome"' || true; sleep 3; pkill -x "Google Chrome" || true; else command -v ffmpeg || choco install ffmpeg -y --no-progress; fi
       - name: Real stores, stopped before paying
         timeout-minutes: 60
         working-directory: extensions/friedliver-agents
