@@ -547,8 +547,6 @@ $go.Text = 'Count'; $go.Left = 10; $go.Top = 80; $go.Width = 100
 $go.Add_Click({ $script:n++; $out.Text = 'clicks ' + $script:n })
 $pad = New-Object System.Windows.Forms.Panel
 $pad.Left = 10; $pad.Top = 120; $pad.Width = 300; $pad.Height = 80; $pad.BorderStyle = 'FixedSingle'; $pad.BackColor = 'LightGray'
-# Blank, like a canvas: without it Windows names a pane after the label before it.
-$pad.AccessibleName = ' '
 $script:downX = 0
 $pad.Add_MouseDown({ $script:downX = $_.X; if ($_.Button -eq 'Right') { $out.Text = 'right'; [void]$pw.Focus() } })
 $pad.Add_MouseUp({ if ($_.Button -eq 'Left' -and [Math]::Abs($_.X - $script:downX) -ge 20) { $out.Text = 'dragged ' + ($_.X - $script:downX) } })
@@ -560,7 +558,8 @@ $top = New-Object System.Windows.Forms.Label
 $top.Left = 320; $top.Top = 210; $top.Width = 120; $top.Text = 'top 0'
 $t = New-Object System.Windows.Forms.Timer
 $t.Interval = 100; $t.Add_Tick({ $top.Text = 'top ' + $list.TopIndex }); $t.Start()
-$f.Controls.AddRange(@($name, $pw, $out, $go, $pad, $list, $top))
+# The pad first and the labels last: Windows names an unnamed pane after a label next to it in z-order.
+$f.Controls.AddRange(@($pad, $name, $pw, $go, $list, $out, $top))
 $f.Add_Shown({
   $r = @{}
   foreach ($c in @(@('name', $name), @('pw', $pw), @('go', $go), @('pad', $pad), @('list', $list))) {
