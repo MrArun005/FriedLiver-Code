@@ -718,6 +718,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   // ---- Speech: each sentence spoken into a file and heard by the Companion's recognizer, wake word first ----
 
   const heardAs: { id: string; text: string }[] = [];
+  let winHelperReady = false;
 
   /** Speaks "Hey Thor, <words>", hears it on this computer, and gives the request to FriedLiver as the Companion does. */
   async function speak(u: (typeof SAID)[number]): Promise<{ text: string; how: string }> {
@@ -745,6 +746,11 @@ $s.Speak($env:VOICE_SAID)
 $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence }, windowsHide: true });
     const voiceWin = req(path.join(REPO, 'companion-cross', 'src', 'voice-win.js'));
     const wake = req(path.join(REPO, 'companion-cross', 'src', 'wake.js'));
+    // As the Companion does at start: the helper's script, the Start menu's app names for its grammar.
+    if (!winHelperReady) {
+      voiceWin.prepare(path.join(dir, 'voice-helper'));
+      winHelperReady = true;
+    }
     const woke = await voiceWin.wakeFile(audio, NAME);
     let text: string;
     let how: string;

@@ -1036,8 +1036,8 @@ public static class FlWin {
     try { if (SetThreadDpiAwarenessContext(new IntPtr(-4)) != IntPtr.Zero) return; } catch (Exception) { }
     try { SetProcessDPIAware(); } catch (Exception) { }
   }
-  static string Str(string s) { return """ + (s ?? "").Replace("\", "\\").Replace(""", "\"") + """; }
-  static string Rect(R r) { return ""x":" + r.Left + ","y":" + r.Top + ","width":" + (r.Right - r.Left) + ","height":" + (r.Bottom - r.Top); }
+  static string Str(string s) { return "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; }
+  static string Rect(R r) { return "\"x\":" + r.Left + ",\"y\":" + r.Top + ",\"width\":" + (r.Right - r.Left) + ",\"height\":" + (r.Bottom - r.Top); }
   /// The frame as the person sees it: without the invisible resize border.
   static R Visible(IntPtr h) {
     R r;
@@ -1058,7 +1058,7 @@ public static class FlWin {
     R v = Visible(h);
     bool zoomed = IsZoomed(h), iconic = IsIconic(h);
     bool full = !zoomed && !iconic && v.Left == m.Monitor.Left && v.Top == m.Monitor.Top && v.Right == m.Monitor.Right && v.Bottom == m.Monitor.Bottom;
-    return "{"ok":true," + Rect(v) + ","screen":{" + Rect(m.Work) + "},"monitor":{" + Rect(m.Monitor) + "},"maximized":" + (zoomed ? "true" : "false") + ","minimized":" + (iconic ? "true" : "false") + ","fullScreen":" + (full ? "true" : "false") + "}";
+    return "{\"ok\":true," + Rect(v) + ",\"screen\":{" + Rect(m.Work) + "},\"monitor\":{" + Rect(m.Monitor) + "},\"maximized\":" + (zoomed ? "true" : "false") + ",\"minimized\":" + (iconic ? "true" : "false") + ",\"fullScreen\":" + (full ? "true" : "false") + "}";
   }
 
   public static string Arrange(int pid, string action) {
@@ -1066,7 +1066,7 @@ public static class FlWin {
       Aware();
       IntPtr h = IntPtr.Zero;
       try { using (var p = Process.GetProcessById(pid)) h = p.MainWindowHandle; } catch (Exception) { }
-      if (h == IntPtr.Zero || !IsWindow(h)) return "{"error":"nowindow"}";
+      if (h == IntPtr.Zero || !IsWindow(h)) return "{\"error\":\"nowindow\"}";
       if (action == "frame") return State(h);
       // Out of minimized or maximized first, without taking the front: tiling a maximized window does nothing otherwise.
       if (action != "minimize" && action != "maximize" && (IsIconic(h) || IsZoomed(h))) { ShowWindow(h, 4); Thread.Sleep(250); }
@@ -1080,11 +1080,11 @@ public static class FlWin {
         case "full_screen": Place(h, m.Monitor); break;
         case "minimize": ShowWindow(h, 7); break;
         case "restore": ShowWindow(h, 4); break;
-        default: return "{"error":" + Str("not a window action FriedLiver takes") + "}";
+        default: return "{\"error\":" + Str("not a window action FriedLiver takes") + "}";
       }
       Thread.Sleep(300);
       return State(h);
-    } catch (Exception x) { return "{"error":" + Str(x.GetType().Name + ": " + x.Message) + "}"; }
+    } catch (Exception x) { return "{\"error\":" + Str(x.GetType().Name + ": " + x.Message) + "}"; }
   }
 }
 '@
