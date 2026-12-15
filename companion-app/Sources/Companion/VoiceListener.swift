@@ -186,7 +186,13 @@ final class VoiceListener {
                     done(.heard(result.bestTranscription.formattedString))
                     task = nil
                 } else if let error {
-                    done(.failed("recognition failed: \(error.localizedDescription)"))
+                    let why = error.localizedDescription
+                    // A Mac with Siri and Dictation turned off (as runner images ship) refuses before it listens.
+                    if why.localizedCaseInsensitiveContains("disabled") {
+                        done(.skipped("Speech refused on this Mac: \(why). Turning Dictation on needs System Settings, which a runner has no one to use."))
+                    } else {
+                        done(.failed("recognition failed: \(why)"))
+                    }
                     task = nil
                 }
             }

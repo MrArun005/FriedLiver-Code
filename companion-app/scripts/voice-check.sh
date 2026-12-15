@@ -21,6 +21,14 @@ else
   echo "could not allow speech recognition up front: $(cat "$work/tcc.err")"
 fi
 
+# Dictation on, as a person turns it on once in System Settings › Keyboard (runner images ship with it off, and
+# Speech then refuses even on-device recognition).
+defaults write com.apple.assistant.support "Dictation Enabled" -bool true || true
+defaults write com.apple.HIToolbox AppleDictationAutoEnable -int 1 || true
+defaults write com.apple.assistant.support "Assistant Enabled" -bool true || true
+killall -q assistantd corespeechd localspeechrecognition 2>/dev/null || true
+sleep 2
+
 # Through Launch Services, so macOS asks about the app itself and not about the shell that started it.
 open -W -n "$app" --args --voice-check "$work/said.aiff" --out "$work/voice.json" --expect "$said" || true
 if [ ! -s "$work/voice.json" ]; then
