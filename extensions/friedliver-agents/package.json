@@ -1326,6 +1326,11 @@
               "type": "boolean",
               "default": false,
               "description": "Run several steps in an app with one approval, checking the window after each (macOS and Windows; stops before anything that spends, cannot be taken back, or holds secrets)"
+            },
+            "system_window": {
+              "type": "boolean",
+              "default": false,
+              "description": "Arrange an app's window: tile left or right, maximize, full screen, restore, minimize (macOS and Windows; never FriedLiver's own; while you use the computer, only when you asked for it)"
             }
           },
           "additionalProperties": false,
@@ -1345,7 +1350,8 @@
             "system_ui_point": false,
             "system_ui_type": false,
             "system_ui_plan": false,
-            "system_ui_annotate": false
+            "system_ui_annotate": false,
+            "system_window": false
           }
         },
         "friedliver.inlineEdit.agent": {

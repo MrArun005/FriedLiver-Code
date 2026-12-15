@@ -178,7 +178,7 @@ export function asRect(v: unknown): Rect | undefined {
 }
 
 const ACT_VERBS: Record<string, string> = { press: 'Click', select: 'Select', focus: 'Focus', set_value: 'Type' };
-const POINT_VERBS: Record<string, string> = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', move: 'Move', drag: 'Drag', scroll: 'Scroll' };
+const POINT_VERBS: Record<string, string> = { click: 'Click', double_click: 'Double-click', right_click: 'Right-click', move: 'Move', drag: 'Drag', scroll: 'Scroll', path: 'Draw' };
 
 interface Target {
   pid: number;
@@ -200,10 +200,13 @@ export function actShow(t: Target, action: string, role: string, name: string, f
 }
 
 /** system_ui_point: the point (and where a drag ends) in the window's screenshot, named as the helper named what is under it. */
-export function pointShow(t: Target, call: { action: string; x: number; y: number; toX?: number; toY?: number }, role: string, name: string): PointerShow {
+export function pointShow(t: Target, call: { action: string; x: number; y: number; toX?: number; toY?: number; points?: [number, number][] }, role: string, name: string): PointerShow {
   const label = pointerLabel(POINT_VERBS[call.action] ?? 'Point', role, name);
   const base = { pid: t.pid, app: clean(t.app, 40), label };
   if (call.action === 'drag' && call.toX !== undefined && call.toY !== undefined) return { ...base, kind: 'drag', at: [call.x, call.y], to: [call.toX, call.toY] };
+  // A drawn stroke: the cursor travels from its first point to its last, as for a drag.
+  const last = call.points?.at(-1);
+  if (call.action === 'path' && last) return { ...base, kind: 'drag', at: [call.x, call.y], to: last };
   return { ...base, ...(CLICKS.has(call.action) ? { click: true as const } : {}), kind: 'point', at: [call.x, call.y] };
 }
 

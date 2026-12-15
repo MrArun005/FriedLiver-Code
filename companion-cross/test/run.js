@@ -308,6 +308,56 @@ assert.deepStrictEqual(vo.parseHelperLine('{"phrase":"open TextEdit","grammar":"
 assert.deepStrictEqual(vo.parseHelperLine('{"grammar":"loaded","apps":120,"commands":40}'), { kind: 'grammar', loaded: true, apps: 120, why: '' });
 assert.deepStrictEqual(vo.parseHelperLine('{"grammar":"off","why":"no vocabulary"}'), { kind: 'grammar', loaded: false, apps: 0, why: 'no vocabulary' });
 
+// ---- the wake word: "Hey <name>", any name, on this computer only ----
+const wk = require('../src/wake.js');
+assert.strictEqual(wk.cleanName(''), 'FriedLiver', 'the default name');
+assert.strictEqual(wk.cleanName('  Thor  '), 'Thor');
+assert.strictEqual(wk.cleanName('Iron\u0007Man!'), 'Iron Man', 'no control characters or punctuation');
+assert.strictEqual(wk.cleanName('one two three four'), 'FriedLiver', 'at most three words');
+assert.strictEqual(wk.cleanName('x'.repeat(31)), 'FriedLiver', 'at most 30 characters');
+assert.strictEqual(wk.cleanName('42'), 'FriedLiver', 'a name has letters');
+assert.deepStrictEqual(wk.nameForms('FriedLiver'), ['FriedLiver', 'Fried Liver'], 'said as one word or two');
+assert.deepStrictEqual(wk.nameForms('Iron Man'), ['Iron Man', 'IronMan']);
+assert.strictEqual(wk.wakePhrase('thor'), 'Hey thor');
+assert.strictEqual(wk.listeningLine('Thor'), 'Listening for “Hey Thor”');
+assert.deepStrictEqual(wk.matchWake('Hey Thor, can you please open Antigravity and create a tic-tac-toe game.', 'Thor'), { rest: 'can you please open Antigravity and create a tic-tac-toe game.' });
+assert.deepStrictEqual(wk.matchWake('hey fried liver open notepad', 'FriedLiver'), { rest: 'open notepad' }, 'the name in two words');
+assert.deepStrictEqual(wk.matchWake('OK IronMan. Split the window', 'Iron Man'), { rest: 'Split the window' }, 'joined, after okay');
+assert.deepStrictEqual(wk.matchWake('Hey Thor', 'Thor'), { rest: '' }, 'the wake word alone: listen for the request');
+assert.deepStrictEqual(wk.matchWake('hey Thor stop hey thor open mail', 'Thor'), { rest: 'open mail' }, 'the last time it was said');
+assert.deepStrictEqual(wk.matchWake('Hey Thór, open mail', 'Thor'), { rest: 'open mail' }, 'accents folded');
+for (const miss of ['they thought about it', 'Thor open mail', 'hey there Thor', 'hey thorough job', '']) assert.strictEqual(wk.matchWake(miss, 'Thor'), null, miss);
+assert.deepStrictEqual(vo.parseHelperLine('{"wake":true,"heard":"hey Thor","confidence":0.83,"endMs":1240}'), { kind: 'wake', heard: 'hey Thor', confidence: 0.83, endMs: 1240 });
+assert.deepStrictEqual(vo.parseHelperLine('{"wake":true,"endMs":-4}'), { kind: 'wake', heard: '', endMs: 0 });
+assert.deepStrictEqual(vo.parseHelperLine('{"waking":true}'), { kind: 'waking', on: true });
+assert.deepStrictEqual(vo.parseHelperLine('{"wakeDone":true}'), { kind: 'wake-done' });
+// The helper's wake word: its own small grammar ("hey" then the name's forms, from a file), on the PC, never dictation.
+assert.ok(vw.PS_SCRIPT.includes('LoadWake') && vw.PS_SCRIPT.includes('new Choices("hey", "hi", "okay")') && vw.PS_SCRIPT.includes('"wake-on"') && vw.PS_SCRIPT.includes('"wakefile"'), 'a wake grammar');
+assert.ok(!/SetOutputToWaveFile|File\.Write|Out-File|Set-Content/.test(vw.PS_SCRIPT), 'no audio written');
+{
+  // A WAV cut where the wake word ends: the same header, the samples after it.
+  const rate = 16000;
+  const pcm = Buffer.alloc(rate * 2); // one second, 16-bit mono
+  for (let i = 0; i < rate; i++) pcm.writeInt16LE(i % 3000, i * 2);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0, 'latin1'); head.writeUInt32LE(36 + pcm.length, 4); head.write('WAVE', 8, 'latin1');
+  head.write('fmt ', 12, 'latin1'); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
+  head.write('data', 36, 'latin1'); head.writeUInt32LE(pcm.length, 40);
+  const src = path.join(os.tmpdir(), `wake-${process.pid}.wav`);
+  const dst = path.join(os.tmpdir(), `wake-${process.pid}-cut.wav`);
+  fs.writeFileSync(src, Buffer.concat([head, pcm]));
+  assert.strictEqual(vw.trimWave(src, dst, 250), dst);
+  const cut = fs.readFileSync(dst);
+  assert.strictEqual(cut.length, 44 + pcm.length * 0.75, 'a quarter second gone');
+  assert.strictEqual(cut.readUInt32LE(40), pcm.length * 0.75);
+  assert.strictEqual(cut.readUInt32LE(4), cut.length - 8);
+  assert.deepStrictEqual(cut.subarray(44, 50), pcm.subarray(rate / 2, rate / 2 + 6), 'from the right sample');
+  fs.writeFileSync(src, 'not a wave');
+  assert.strictEqual(vw.trimWave(src, dst, 0), null);
+  fs.unlinkSync(src); fs.unlinkSync(dst);
+}
+
 // ---- voice vocabulary: the recognizer's app names and command words, and near-miss correction ----
 const vc = require('../src/vocab.js');
 assert.deepStrictEqual(vc.appNames(['Notepad.lnk', 'Uninstall Zoom.lnk', 'Zoom.lnk', 'zoom.lnk', 'Excel (2)', 'Help.lnk', 'Readme', '123', 'Visual Studio Code.lnk', 'x', 'Bad|Name', 'Microsoft Edge™']),

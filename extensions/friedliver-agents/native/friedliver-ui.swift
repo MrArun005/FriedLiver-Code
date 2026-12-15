@@ -18,6 +18,13 @@
 //       click|double_click|right_click|move (a b unused), drag (a b: where to), scroll (a b: dx dy lines,
 //       positive right and down). Standard input: {"window", "role", "name"} as point reported them; if
 //       the window or what is under the point differs after the app comes to the front, nothing happens.
+//       path (a b unused): a drawn stroke, mouse down at the first point of standard input's "path"
+//       ([[x, y], …], pixels like x and y), dragged through each, up at the last; every point must be inside the
+//       window with this app on top there.
+//   friedliver-ui arrange <pid> tile_left|tile_right|full_screen|maximize|restore|minimize|frame
+//       system_window: the app's main window on its screen's visible frame (no menu bar or Dock), through
+//       AXPosition, AXSize, AXFullScreen and AXMinimized only; "frame" moves nothing. Answers the window's frame
+//       and the visible frame in screen points (top-left origin), with fullScreen and minimized.
 //   friedliver-ui focused <pid>                      what has the keyboard focus in that app
 //   friedliver-ui type <pid>                         types the text on standard input there ("\n" is Return)
 //   friedliver-ui watch <pid>                        until standard input closes: one line for each moment the
@@ -716,7 +723,7 @@ case "point":
 case "pointer":
     guard arguments.count == 8, let x = Int(arguments[4]), let y = Int(arguments[5]), let a = Int(arguments[6]), let b = Int(arguments[7]) else { usage() }
     let action = arguments[3]
-    guard ["click", "double_click", "right_click", "move", "drag", "scroll"].contains(action) else { usage() }
+    guard ["click", "double_click", "right_click", "move", "drag", "scroll", "path"].contains(action) else { usage() }
     let input = FileHandle.standardInput.readDataToEndOfFile()
     var expected: [String: Any]? = nil
     if !input.isEmpty {
@@ -734,15 +741,28 @@ case "pointer":
         guard let to = screenPoint(window, a, b) else { finish(size.merging(["trusted": true, "error": "outside"]) { $1 }) }
         end = to
     }
+    // A drawn stroke: every point inside the window, as screen points.
+    var stroke: [CGPoint] = []
+    if action == "path" {
+        guard let raw = expected?["path"] as? [[Any]], raw.count >= 2, raw.count <= 2000 else { finish(["trusted": true, "error": "not a stroke FriedLiver draws"]) }
+        for pair in raw {
+            guard pair.count == 2, let px = (pair[0] as? NSNumber)?.intValue, let py = (pair[1] as? NSNumber)?.intValue else { finish(["trusted": true, "error": "not a stroke FriedLiver draws"]) }
+            guard let at = screenPoint(window, px, py) else { finish(size.merging(["trusted": true, "error": "outside"]) { $1 }) }
+            stroke.append(at)
+        }
+        end = stroke[stroke.count - 1]
+    }
     let found = under(app, start)
     if found.secure { finish(["trusted": true, "error": "secure"]) }
-    if action == "drag" && under(app, end).secure { finish(["trusted": true, "error": "secure"]) }
+    if (action == "drag" || action == "path") && under(app, end).secure { finish(["trusted": true, "error": "secure"]) }
     if let expected = expected {
         let same = (expected["window"] as? Int) == window.id && (expected["role"] as? String) == found.role && (expected["name"] as? String) == found.name
         if !same { finish(["trusted": true, "error": "changed"]) }
     }
     // Never through to another app: what is on top at the point (and where a drag ends) must be this app's.
-    for spot in action == "drag" ? [start, end] : [start] {
+    // A stroke is checked at every 5th point and its ends (the system-wide hit test is slow; windows are rectangles).
+    let spots: [CGPoint] = action == "drag" ? [start, end] : action == "path" ? stroke.enumerated().filter { $0.offset % 5 == 0 || $0.offset == stroke.count - 1 }.map { $0.element } : [start]
+    for spot in spots {
         if let owner = ownerAt(spot), owner != pid {
             finish(["trusted": true, "error": "covered", "by": NSRunningApplication(processIdentifier: owner)?.localizedName ?? ""])
         }
@@ -773,12 +793,93 @@ case "pointer":
         posted = mouse(.leftMouseUp, end) && posted
     case "scroll":
         posted = posted && scroll(start, dx: max(-50, min(50, a)), dy: max(-50, min(50, b)))
+    case "path":
+        posted = posted && mouse(.leftMouseDown, start)
+        usleep(60_000)
+        for point in stroke.dropFirst() where posted {
+            posted = mouse(.leftMouseDragged, point)
+            usleep(4_000)
+        }
+        usleep(60_000)
+        // Let go even when a step failed: a button left down would stay down.
+        posted = mouse(.leftMouseUp, end) && posted
     default:
         break
     }
     usleep(60_000)
     if !posted { finish(["trusted": true, "error": "the mouse event could not be made"]) }
     finish(size.merging(["trusted": true, "ok": true]) { $1 })
+
+case "arrange":
+    guard arguments.count == 4 else { usage() }
+    let op = arguments[3]
+    guard ["tile_left", "tile_right", "full_screen", "maximize", "restore", "minimize", "frame"].contains(op) else { usage() }
+    AXUIElementSetMessagingTimeout(app, 3)
+    let all: [AXUIElement] = attribute(app, kAXWindowsAttribute as String) ?? []
+    // The main window, else the focused one, else the first standard window (a minimized one has no main).
+    let standard = all.first { el -> Bool in
+        let sub: String? = attribute(el, kAXSubroleAttribute as String)
+        return sub == (kAXStandardWindowSubrole as String)
+    }
+    let main: AXUIElement? = attribute(app, kAXMainWindowAttribute as String)
+    let focusedWindow: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
+    guard let win = main ?? focusedWindow ?? standard else { finish(["trusted": true, "error": "nowindow"]) }
+    func flag(_ name: String) -> Bool {
+        let on: Bool? = attribute(win, name)
+        return on ?? false
+    }
+    func set(_ name: String, _ on: Bool) { AXUIElementSetAttributeValue(win, name as CFString, on ? kCFBooleanTrue : kCFBooleanFalse) }
+    /// Waits (at most `seconds`) for a flag to read `on`: full screen animates.
+    func waitFor(_ name: String, _ on: Bool, _ seconds: Double) { for _ in 0..<Int(seconds * 10) where flag(name) != on { usleep(100_000) } }
+    func frame() -> CGRect {
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        if let v: AXValue = attribute(win, kAXPositionAttribute as String) { AXValueGetValue(v, .cgPoint, &origin) }
+        if let v: AXValue = attribute(win, kAXSizeAttribute as String) { AXValueGetValue(v, .cgSize, &extent) }
+        return CGRect(origin: origin, size: extent)
+    }
+    /// Screens in Accessibility's coordinates: top-left origin at the top of the first screen.
+    let top = NSScreen.screens.first?.frame.maxY ?? 0
+    func flipped(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: top - r.maxY, width: r.width, height: r.height) }
+    func screen() -> NSScreen? {
+        let f = frame()
+        let mid = CGPoint(x: f.midX, y: f.midY)
+        return NSScreen.screens.first { flipped($0.frame).contains(mid) } ?? NSScreen.main ?? NSScreen.screens.first
+    }
+    func place(_ r: CGRect) {
+        var origin = r.origin
+        var extent = r.size
+        guard let p = AXValueCreate(.cgPoint, &origin), let z = AXValueCreate(.cgSize, &extent) else { return }
+        AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, p)
+        AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, z)
+        // Again: a window that could not grow where it was is moved and then grows.
+        AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, p)
+        AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, z)
+    }
+    func state() -> [String: Any] {
+        let f = frame()
+        let v = screen().map { flipped($0.visibleFrame) } ?? .zero
+        return ["trusted": true, "ok": true, "x": Double(f.minX), "y": Double(f.minY), "width": Double(f.width), "height": Double(f.height),
+                "screen": ["x": Double(v.minX), "y": Double(v.minY), "width": Double(v.width), "height": Double(v.height)],
+                "fullScreen": flag("AXFullScreen"), "minimized": flag(kAXMinimizedAttribute as String)]
+    }
+    if op == "frame" { finish(state()) }
+    // Out of the Dock, and out of full screen, before it is placed (a full-screen window has its own Space).
+    if op != "minimize" && flag(kAXMinimizedAttribute as String) { set(kAXMinimizedAttribute as String, false); waitFor(kAXMinimizedAttribute as String, false, 2) }
+    if op != "full_screen" && flag("AXFullScreen") { set("AXFullScreen", false); waitFor("AXFullScreen", false, 3); usleep(700_000) }
+    let visible = screen().map { flipped($0.visibleFrame) } ?? .zero
+    switch op {
+    case "tile_left": place(CGRect(x: visible.minX, y: visible.minY, width: (visible.width / 2).rounded(.down), height: visible.height))
+    case "tile_right":
+        let half = (visible.width / 2).rounded(.down)
+        place(CGRect(x: visible.maxX - half, y: visible.minY, width: half, height: visible.height))
+    case "maximize": place(visible)
+    case "full_screen": set("AXFullScreen", true); waitFor("AXFullScreen", true, 4); usleep(700_000)
+    case "minimize": set(kAXMinimizedAttribute as String, true); waitFor(kAXMinimizedAttribute as String, true, 2)
+    default: break // restore: out of the Dock and full screen, above
+    }
+    usleep(250_000)
+    finish(state())
 
 case "focused":
     guard arguments.count == 3 else { usage() }

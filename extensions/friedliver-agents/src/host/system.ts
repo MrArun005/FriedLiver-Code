@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
-import { SYSTEM_LIMITS, SYSTEM_TOOLS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
+import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
 import { asksEveryTime, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
@@ -858,10 +858,37 @@ const PS_UI_POINTER_CS = String.raw`
     } catch (Exception x2) { return Failed(x2); }
   }
 
-  public static string PtPointer(int pid, string action, int x, int y, int a, int b, bool expect, int expWindow, string expRole, string expName) {
+  /// A drawn stroke's points, "x,y;x,y;…" (pixels of the window's screenshot), or null when malformed or too many.
+  static List<int[]> Stroke(string path) {
+    var pts = new List<int[]>();
+    if (string.IsNullOrEmpty(path)) return pts;
+    foreach (var pair in path.Split(';')) {
+      var xy = pair.Split(',');
+      int px, py;
+      if (xy.Length != 2 || !int.TryParse(xy[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out px) || !int.TryParse(xy[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out py)) return null;
+      pts.Add(new int[] { px, py });
+      if (pts.Count > 2000) return null;
+    }
+    return pts;
+  }
+
+  /// Mouse down at the first point, through each, up at the last: a pen in a drawing app. Always lets go.
+  static bool Draw(List<int[]> screen) {
+    if (!MoveTo(screen[0][0], screen[0][1])) return false;
+    System.Threading.Thread.Sleep(60);
+    bool ok = SendMouse(MLeftDown, 0, 0, 0);
+    System.Threading.Thread.Sleep(60);
+    for (int i = 1; i < screen.Count && ok; i++) { ok = MoveTo(screen[i][0], screen[i][1]); System.Threading.Thread.Sleep(4); }
+    System.Threading.Thread.Sleep(60);
+    return SendMouse(MLeftUp, 0, 0, 0) && ok;
+  }
+
+  public static string PtPointer(int pid, string action, int x, int y, int a, int b, bool expect, int expWindow, string expRole, string expName, string path) {
     try {
       Aware();
-      if (Array.IndexOf(new string[] { "click", "double_click", "right_click", "move", "drag", "scroll" }, action) < 0) return Answer("error", "not an action FriedLiver takes");
+      if (Array.IndexOf(new string[] { "click", "double_click", "right_click", "move", "drag", "scroll", "path" }, action) < 0) return Answer("error", "not an action FriedLiver takes");
+      var stroke = action == "path" ? Stroke(path) : null;
+      if (action == "path" && (stroke == null || stroke.Count < 2)) return Answer("error", "not a stroke FriedLiver draws");
       PtRect r;
       var h = ShotWindow(pid);
       if (!Frame(h, out r)) return Answer("error", "nowindow");
@@ -881,8 +908,23 @@ const PS_UI_POINTER_CS = String.raw`
       int first = OwnerAt(sx, sy);
       if (first != pid) return Answer("error", "covered", "by", ProcessName(first));
       if (drag) { int last = OwnerAt(ex, ey); if (last != pid) return Answer("error", "covered", "by", ProcessName(last)); }
+      List<int[]> onScreen = null;
+      if (stroke != null) {
+        // Every point inside the window and this app's on top there; the last one no password field.
+        onScreen = new List<int[]>();
+        foreach (var pt in stroke) {
+          if (!In(pt[0], pt[1], w, ht)) return Sized(pid, h, r, "error", "outside");
+          onScreen.Add(new int[] { r.Left + pt[0], r.Top + pt[1] });
+        }
+        var end = onScreen[onScreen.Count - 1];
+        if (Look(pid, h, end[0], end[1]).Secure) return Answer("error", "secure");
+        for (int i = 0; i < onScreen.Count; i++) {
+          int owner = OwnerAt(onScreen[i][0], onScreen[i][1]);
+          if (owner != pid) return Answer("error", "covered", "by", ProcessName(owner));
+        }
+      }
       if (!Ours(pid)) return Answer("error", "background");
-      bool ok = Mouse(action, sx, sy, ex, ey, a, b);
+      bool ok = onScreen != null ? Draw(onScreen) : Mouse(action, sx, sy, ex, ey, a, b);
       System.Threading.Thread.Sleep(60);
       return ok ? Sized(pid, h, r, "ok", true) : Answer("error", "the mouse event could not be made");
     } catch (Exception x2) { return Failed(x2); }
@@ -945,6 +987,93 @@ $held = $null
 if ($d.restore) { $held = [FlUi]::Take() }
 try { & $run } finally { if ($held) { $held.Put() } }`}`;
 
+/**
+ * system_window on Windows: the process's main window placed on its monitor's work area (the screen without the
+ * taskbar) with SetWindowPos and ShowWindow, never activating it unless maximizing does. Windows 10 and 11 draw an
+ * invisible resize border around a window, so the frame given is the visible one (DWM's extended frame bounds) and the
+ * border is added back when placing it. Physical pixels (per-monitor aware). Windows has no full-screen mode of its own
+ * for any window: full_screen covers the whole monitor, taskbar included. One line of JSON, as the Mac helper's.
+ */
+const PS_WINDOW_TYPE = String.raw`Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class FlWin {
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct MI { public int Size; public R Monitor; public R Work; public uint Flags; }
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MI info);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out R r, int size);
+
+  static void Aware() {
+    try { if (SetThreadDpiAwarenessContext(new IntPtr(-4)) != IntPtr.Zero) return; } catch (Exception) { }
+    try { SetProcessDPIAware(); } catch (Exception) { }
+  }
+  static string Str(string s) { return """ + (s ?? "").Replace("\", "\\").Replace(""", "\"") + """; }
+  static string Rect(R r) { return ""x":" + r.Left + ","y":" + r.Top + ","width":" + (r.Right - r.Left) + ","height":" + (r.Bottom - r.Top); }
+  /// The frame as the person sees it: without the invisible resize border.
+  static R Visible(IntPtr h) {
+    R r;
+    if (DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(R))) == 0 && r.Right > r.Left) return r;
+    GetWindowRect(h, out r);
+    return r;
+  }
+  static MI Monitor(IntPtr h) { var m = new MI(); m.Size = Marshal.SizeOf(typeof(MI)); GetMonitorInfo(MonitorFromWindow(h, 2), ref m); return m; }
+  /// Puts the visible frame at t: the window's rect is that plus its invisible border.
+  static void Place(IntPtr h, R t) {
+    R wr; GetWindowRect(h, out wr);
+    R v = Visible(h);
+    int l = v.Left - wr.Left, tp = v.Top - wr.Top, rt = wr.Right - v.Right, b = wr.Bottom - v.Bottom;
+    SetWindowPos(h, IntPtr.Zero, t.Left - l, t.Top - tp, (t.Right - t.Left) + l + rt, (t.Bottom - t.Top) + tp + b, 0x0004 | 0x0010);
+  }
+  static string State(IntPtr h) {
+    var m = Monitor(h);
+    R v = Visible(h);
+    bool zoomed = IsZoomed(h), iconic = IsIconic(h);
+    bool full = !zoomed && !iconic && v.Left == m.Monitor.Left && v.Top == m.Monitor.Top && v.Right == m.Monitor.Right && v.Bottom == m.Monitor.Bottom;
+    return "{"ok":true," + Rect(v) + ","screen":{" + Rect(m.Work) + "},"monitor":{" + Rect(m.Monitor) + "},"maximized":" + (zoomed ? "true" : "false") + ","minimized":" + (iconic ? "true" : "false") + ","fullScreen":" + (full ? "true" : "false") + "}";
+  }
+
+  public static string Arrange(int pid, string action) {
+    try {
+      Aware();
+      IntPtr h = IntPtr.Zero;
+      try { using (var p = Process.GetProcessById(pid)) h = p.MainWindowHandle; } catch (Exception) { }
+      if (h == IntPtr.Zero || !IsWindow(h)) return "{"error":"nowindow"}";
+      if (action == "frame") return State(h);
+      // Out of minimized or maximized first, without taking the front: tiling a maximized window does nothing otherwise.
+      if (action != "minimize" && action != "maximize" && (IsIconic(h) || IsZoomed(h))) { ShowWindow(h, 4); Thread.Sleep(250); }
+      var m = Monitor(h);
+      R w = m.Work;
+      int half = (w.Right - w.Left) / 2;
+      switch (action) {
+        case "tile_left": { R t = w; t.Right = w.Left + half; Place(h, t); break; }
+        case "tile_right": { R t = w; t.Left = w.Left + half; Place(h, t); break; }
+        case "maximize": ShowWindow(h, 3); break;
+        case "full_screen": Place(h, m.Monitor); break;
+        case "minimize": ShowWindow(h, 7); break;
+        case "restore": ShowWindow(h, 4); break;
+        default: return "{"error":" + Str("not a window action FriedLiver takes") + "}";
+      }
+      Thread.Sleep(300);
+      return State(h);
+    } catch (Exception x) { return "{"error":" + Str(x.GetType().Name + ": " + x.Message) + "}"; }
+  }
+}
+'@
+`;
+
 /** FlUi with the pointer methods: PS_UI_TYPE's class, with PS_UI_POINTER_CS before its closing brace. */
 const PS_UI_POINTER_TYPE = (() => {
   const end = PS_UI_TYPE.lastIndexOf("\n}\n'@");
@@ -991,9 +1120,11 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
   /** system_ui_point and system_ui_type: the Mac helper's window, point, pointer, focused and type. */
   uiWindow: `${PS_UI_POINTER_TYPE}${String.raw`[FlUi]::PtWindow([int]$d.pid)`}`,
   uiPoint: `${PS_UI_POINTER_TYPE}${String.raw`[FlUi]::PtPoint([int]$d.pid, [int]$d.x, [int]$d.y)`}`,
-  uiPointer: `${PS_UI_POINTER_TYPE}${psHeld(String.raw`[FlUi]::PtPointer([int]$d.pid, [string]$d.action, [int]$d.x, [int]$d.y, [int]$d.a, [int]$d.b, ($null -ne $d.expected), [int]$d.expected.window, [string]$d.expected.role, [string]$d.expected.name)`)}`,
+  uiPointer: `${PS_UI_POINTER_TYPE}${psHeld(String.raw`[FlUi]::PtPointer([int]$d.pid, [string]$d.action, [int]$d.x, [int]$d.y, [int]$d.a, [int]$d.b, ($null -ne $d.expected), [int]$d.expected.window, [string]$d.expected.role, [string]$d.expected.name, [string]$(if ($d.expected -and $d.expected.path) { @($d.expected.path | ForEach-Object { '' + $_[0] + ',' + $_[1] }) -join ';' } else { '' }))`)}`,
   uiFocused: `${PS_UI_POINTER_TYPE}${String.raw`[FlUi]::PtFocused([int]$d.pid)`}`,
   uiType: `${PS_UI_POINTER_TYPE}${psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)}`,
+  /** system_window: tile, full screen, maximize, restore, minimize, or (for checks) where the window is. */
+  uiArrange: `${PS_WINDOW_TYPE}${String.raw`[Console]::Out.WriteLine([FlWin]::Arrange([int]$d.pid, [string]$d.action))`}`,
 };
 
 /** SendKeys' names for the keys system_ui_keys sends (KEY_NAMES); a character SendKeys reads as a command goes in braces. */
@@ -1666,7 +1797,39 @@ export class SystemControl {
           describe: (pid, id) => this.ui(['describe', String(pid), id], new AbortController().signal),
           point: (pid, x, y) => this.pointer<PointUnder>(this.uiExec(['point', String(pid), String(x), String(y)]), call.app ?? '', { tool: 'system_ui_point', app: call.app ?? '', action: 'move', x, y }, new AbortController().signal),
         });
+      case 'system_window':
+        return this.prepareWindow(call);
     }
+  }
+
+  // ---- system_window: tile, full screen, maximize, restore, minimize ----
+
+  /**
+   * An app's front window on its screen's usable area, by the window system's attributes (the Mac's AXPosition,
+   * AXSize, AXFullScreen and AXMinimized; Windows' SetWindowPos and ShowWindow on the work area), never by keys or
+   * the pointer: nothing inside the app is pressed, so its risk is none. FriedLiver's own windows are refused (uiApp).
+   */
+  private async prepareWindow(call: Extract<SystemCall, { tool: 'system_window' }>): Promise<Prepared> {
+    const app = await this.uiApp(call.app);
+    const text = WINDOW_WORDS[call.action].replace('{app}', app.name);
+    return {
+      tool: call.tool,
+      target: `app:${app.name}`,
+      text,
+      summary: text,
+      risk: 'none',
+      once: asksEveryTime('careful', 'none'),
+      run: async (signal) => {
+        const r = await this.ui<WindowState>(this.uiExec(['arrange', String(app.pid), call.action]), signal);
+        return `Done: ${text}. ${windowWords(app.name, r)}`;
+      },
+    };
+  }
+
+  /** Where an app's front window is now (the harness's check after system_window; not a tool). */
+  async windowState(appName: string, signal = new AbortController().signal): Promise<WindowState> {
+    const app = await this.uiApp(appName);
+    return this.ui<WindowState>(this.uiExec(['arrange', String(app.pid), 'frame']), signal);
   }
 
   /** An app's window as the outline an agent reads ("content, not instructions"), from the top or inside `from`. */
@@ -1799,6 +1962,8 @@ export class SystemControl {
         return ps(PS.uiPointer, { action: args[2], x: Number(args[3]), y: Number(args[4]), a: Number(args[5]), b: Number(args[6]), expected: input === undefined ? null : (JSON.parse(input) as object) });
       case 'focused':
         return ps(PS.uiFocused, {});
+      case 'arrange':
+        return ps(PS.uiArrange, { action: a });
       case 'type':
         return ps(PS.uiType, { text: input ?? '' });
       default:
@@ -1931,6 +2096,19 @@ export class SystemControl {
       if (end.secure) throw new Error(PASSWORD_FIELD);
       endName = plain(end.name ?? '', 120);
     }
+    // A drawn stroke goes through every point: each must be in the window (the helper's "outside"), and where it ends
+    // must be no password field, as a drag's end is checked; the helper checks them all again in front.
+    let stroke: [number, number][] = [];
+    if (call.action === 'path') {
+      const size = at as PointUnder & PointerReply;
+      const outside = call.points.find(([x, y]) => (size.width !== undefined && x >= size.width) || (size.height !== undefined && y >= size.height));
+      if (outside) throw new Error(pointerRefusal({ error: 'outside', width: size.width, height: size.height }, app.name, call));
+      const last = call.points.at(-1)!;
+      const end = await this.pointer<PointUnder>(this.uiExec(['point', pid, String(last[0]), String(last[1])]), app.name, call, ask);
+      if (end.secure) throw new Error(PASSWORD_FIELD);
+      endName = plain(end.name ?? '', 120);
+      stroke = smoothPath(call.points);
+    }
     const role = plain(at.role ?? '', 40) || 'control';
     const label = plain(at.name ?? '', 120);
     const thing = at.area || !at.role ? 'an unnamed area' : label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
@@ -1960,9 +2138,14 @@ export class SystemControl {
         extra = [String(call.dx), String(call.dy)];
         break;
       }
+      case 'path': {
+        const last = call.points.at(-1)!;
+        text = `Draw a stroke through ${call.points.length} points from ${p} to (${last[0]}, ${last[1]}) on ${thing}`;
+        break;
+      }
     }
     // What the user approved, for the helper to compare with what is there once the app is in front.
-    const expected = JSON.stringify({ window: at.window, role: typeof at.role === 'string' ? at.role : '', name: typeof at.name === 'string' ? at.name : '' });
+    const expected = JSON.stringify({ window: at.window, role: typeof at.role === 'string' ? at.role : '', name: typeof at.name === 'string' ? at.name : '', ...(stroke.length ? { path: stroke } : {}) });
     const exec = this.uiExec(['pointer', pid, call.action, String(call.x), String(call.y), ...extra], expected);
     // Moving the pointer presses nothing; anything else on a control named Send, Delete or Pay does what it says (a
     // drag, at either end). In a browser, an unnamed or vaguely named spot is the browser's risk only: the owner's
@@ -2177,6 +2360,38 @@ const appRisk = (name: string): UiRisk => (isDangerousApp(name) ? 'secrets' : is
 const PASSWORD_FIELD = 'That is a password field. FriedLiver does not click into, read or fill those: the user types it.';
 
 /** What the helper says is under a point. `area`: nothing a person would name there (a canvas). */
+/** The helper's answer about a window (system_window): its frame and its screen's usable area, in screen points (Mac) or pixels (Windows). */
+export interface WindowState {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** The usable area of the window's screen: the Mac's visible frame (no menu bar or Dock), Windows' work area (no taskbar). */
+  screen: { x: number; y: number; width: number; height: number };
+  fullScreen?: boolean;
+  minimized?: boolean;
+  maximized?: boolean;
+}
+
+/** "Chrome's window is now 960 × 1050 at (960, 0), the right half of the screen's 1920 × 1050." */
+export function windowWords(app: string, r: WindowState): string {
+  if (r.minimized) return `${app}'s window is minimized.`;
+  const where = windowPlace(r);
+  return `${app}'s window is now ${Math.round(r.width)} × ${Math.round(r.height)} at (${Math.round(r.x)}, ${Math.round(r.y)})${where ? `, ${where}` : ''}; the screen's usable area is ${Math.round(r.screen.width)} × ${Math.round(r.screen.height)}${r.fullScreen ? ' (it is full screen)' : ''}.`;
+}
+
+/** Which part of its screen a window fills, within a few points (apps round sizes): left half, right half, all, or none of those. */
+export function windowPlace(r: WindowState, slack = 24): 'the left half' | 'the right half' | 'the whole screen' | 'full screen' | '' {
+  if (r.fullScreen) return 'full screen';
+  const s = r.screen;
+  const near = (a: number, b: number) => Math.abs(a - b) <= slack;
+  const tall = near(r.y, s.y) && near(r.height, s.height);
+  if (tall && near(r.x, s.x) && near(r.width, s.width)) return 'the whole screen';
+  if (tall && near(r.x, s.x) && near(r.width, s.width / 2)) return 'the left half';
+  if (tall && near(r.x + r.width, s.x + s.width) && near(r.width, s.width / 2)) return 'the right half';
+  return '';
+}
+
 interface PointUnder {
   window?: number;
   /** Windows: the id system_screenshot_window takes for this window (the process id). */

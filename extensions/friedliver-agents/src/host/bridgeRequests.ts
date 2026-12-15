@@ -7,7 +7,7 @@ import { isLocalName, isLocalTarget, STILL_ASKS, type Lookup } from './fullAutoG
 import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, MAX_LINK_DEPTH, type Action, type AgentKey, type AppState, type BridgeItem, type ChatView } from '../shared/model';
 import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
-import { type ModelCheck, type SecondCheck, secondCheck } from '../shared/secondCheck';
+import { type ModelCheck, type SecondCheck, secondCheck, windowCheck } from '../shared/secondCheck';
 import { asksEveryTime, asksPerApp, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, PAUSE_NOTE, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
@@ -393,9 +393,12 @@ export class BridgeRequests {
     const screen = work === 'background' && (SCREEN_TOOLS.includes(call.tool) || !!prepared.screen);
     // The second check: a step that sends, spends, deletes, installs or grants, weighed against the person's own words
     // in this chat (never an app's): what they never asked for is asked, in every mode, saying so.
+    // Moving the person's windows while they work (system_window in the background) is theirs to ask for, in their words.
     const unasked = isUiTool(call.tool) && prepared.facts
       ? await secondCheck(settings.secondCheck ?? 'rules', this.personsWords(caller), { risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }, sys.secondCheckModel, signal)
-      : undefined;
+      : call.tool === 'system_window' && work === 'background'
+        ? windowCheck(this.personsWords(caller))
+        : undefined;
     const once = !!unasked || !!halted || screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once);
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;

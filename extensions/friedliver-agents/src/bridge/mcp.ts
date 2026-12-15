@@ -6,7 +6,7 @@
 // With the MCP SDK, zod and ajv in it, each one held about 10 MB more than the
 // runtime itself; written out here, it holds next to nothing.
 import { AGENT_KEYS } from '../shared/model';
-import { PLAN_MAX, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID } from '../shared/system';
+import { PLAN_MAX, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
 import { READ_LIMITS } from '../host/indexReads';
@@ -379,6 +379,17 @@ function systemTools() {
     },
     ...pointerTools(NAME, ASKS, schema),
     annotateTool(NAME, schema),
+    {
+      name: 'system_window',
+      title: "Arrange an app's window",
+      description:
+        "Moves or sizes a running app's front window on its screen, without touching anything inside it: `tile_left` or `tile_right` (half the screen's usable area: no menu bar, Dock or taskbar), " +
+        '`maximize` (all of that area), `full_screen` (macOS full screen; on Windows the whole monitor), `restore` (out of full screen or minimized), `minimize`. ' +
+        'Use it when the person asks to split, tile, maximize or full-screen windows: "split the window and open Chrome" is `tile_left` on the app they work in and `tile_right` on Chrome. ' +
+        "FriedLiver's own windows are refused; while the person is using the computer (in the background) it is asked for unless their own words asked to arrange windows. macOS and Windows." +
+        ASKS,
+      inputSchema: schema({ app: NAME, action: { type: 'string', enum: [...WINDOW_ACTIONS] } }, ['app', 'action']),
+    },
   ];
 }
 
@@ -534,7 +545,8 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
         "Clicks, drags or scrolls in a running app's front window, for what system_ui_read cannot name: a canvas, a timeline, a map, a game. " +
         "First screenshot that window: the app's first window in system_apps, with system_screenshot_window. `x` and `y` are pixels of that PNG at its full size, from its top-left corner. " +
         'On a Retina Mac the PNG is twice the window\'s size in points, and on Windows it is in the monitor\'s real pixels whatever its scaling; FriedLiver does those conversions, so do not halve or scale them (but if the image you were shown was scaled down, scale back up to the PNG\'s size). ' +
-        '`action`: click, double_click, right_click, move (only moves the pointer), drag (from x, y to `to_x`, `to_y`), scroll (`dy`, positive scrolls down; `dx`, positive scrolls right; lines on a Mac, wheel notches on Windows). ' +
+        '`action`: click, double_click, right_click, move (only moves the pointer), drag (from x, y to `to_x`, `to_y`), scroll (`dy`, positive scrolls down; `dx`, positive scrolls right; lines on a Mac, wheel notches on Windows), ' +
+        `path (draws a stroke: the mouse goes down at the first of \`points\`, [[x, y], …] up to ${POINTER_LIMITS.pathPoints}, moves through each along a smooth curve, and lets go at the last; for drawing shapes in a canvas, one call a stroke; \`x\`, \`y\` are its first point). ` +
         'The user sees what the app says is under the point and is asked; a point outside the window, under another app\'s window or on a password field is refused. Take a new screenshot after each action. macOS and Windows.' +
         ASKS,
       inputSchema: schema(
@@ -547,6 +559,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
           to_y: { ...PIXEL, description: 'For "drag" only (required there).' },
           dy: { ...LINES, description: 'For "scroll" only: lines (wheel notches on Windows), positive scrolls down.' },
           dx: { ...LINES, description: 'For "scroll" only: lines (wheel notches on Windows), positive scrolls right.' },
+          points: { type: 'array', minItems: 2, maxItems: POINTER_LIMITS.pathPoints, items: { type: 'array', items: PIXEL, minItems: 2, maxItems: 2 }, description: 'For "path" only (required there): the stroke\'s points, [x, y] pixels of the screenshot.' },
         },
         ['app', 'x', 'y', 'action'],
       ),

@@ -132,6 +132,10 @@ function parseHelperLine(text) {
   if (o.listening === true) return { kind: 'listening' };
   if (o.released === true) return { kind: 'released' };
   if (o.cancelled === true) return { kind: 'cancelled' };
+  // The wake word (wake.js): heard, where it ended in the audio; listening for it on or off; a file's end.
+  if (o.wake === true) return { kind: 'wake', heard: clean(o.heard).slice(0, 80), ...sure, endMs: Number.isSafeInteger(o.endMs) && o.endMs >= 0 ? o.endMs : 0 };
+  if (o.waking === true || o.waking === false) return { kind: 'waking', on: o.waking };
+  if (o.wakeDone === true) return { kind: 'wake-done' };
   if (typeof o.error === 'string') return { kind: 'error', code: ['unavailable', 'audio', 'recognition'].includes(o.code) ? o.code : 'recognition', message: clean(o.error).slice(0, 300) };
   return null;
 }

@@ -19,6 +19,7 @@ export const SYSTEM_TOOLS = [
   'system_ui_type',
   'system_ui_plan',
   'system_ui_annotate',
+  'system_window',
 ] as const;
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
@@ -42,6 +43,7 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_ui_type: 'Type text in an app',
   system_ui_plan: 'Run several steps in an app at once',
   system_ui_annotate: 'Draw on the screen to explain (circles, arrows, notes)',
+  system_window: "Arrange an app's window (tile, full screen, maximize)",
 };
 
 /** "Wants to …" on an approval card. */
@@ -62,6 +64,7 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_ui_type: 'type in',
   system_ui_plan: 'run these steps in',
   system_ui_annotate: 'draw on the screen over',
+  system_window: 'arrange the window of',
 };
 
 export const SYSTEM_LIMITS = {
@@ -208,7 +211,22 @@ export function unsupportedOn(platform: SystemSettingsView['platform']): SystemT
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----
 
-export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_annotate'] as const satisfies readonly SystemTool[];
+export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_annotate', 'system_window'] as const satisfies readonly SystemTool[];
+
+/**
+ * system_window: an app's front window on its screen's usable area (the Mac's visible frame, Windows' work area),
+ * by the window system's own attributes, never by keys. Moves and sizes only: nothing in the app is pressed.
+ */
+export const WINDOW_ACTIONS = ['tile_left', 'tile_right', 'full_screen', 'maximize', 'restore', 'minimize'] as const;
+export type WindowAction = (typeof WINDOW_ACTIONS)[number];
+export const WINDOW_WORDS: Record<WindowAction, string> = {
+  tile_left: 'Tile {app}\'s window to the left half of the screen',
+  tile_right: 'Tile {app}\'s window to the right half of the screen',
+  full_screen: 'Make {app}\'s window full screen',
+  maximize: 'Maximize {app}\'s window to fill the screen',
+  restore: 'Restore {app}\'s window (out of full screen or the Dock/taskbar)',
+  minimize: 'Minimize {app}\'s window',
+};
 
 /**
  * system_ui_plan (speed: one approval for a run of ordinary steps): up to PLAN_MAX steps in one app, each an act,
@@ -335,7 +353,7 @@ export function uiOutline(app: string, title: string, nodes: UiNode[], truncated
 /** The tools that act at a point of a window's screenshot, and type there (macOS and Windows). */
 export const POINTER_TOOLS = ['system_ui_point', 'system_ui_type'] as const satisfies readonly SystemTool[];
 
-export const POINTER_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll'] as const;
+export const POINTER_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'path'] as const;
 export type PointerAction = (typeof POINTER_ACTIONS)[number];
 
 export const POINTER_LIMITS = {
@@ -345,4 +363,47 @@ export const POINTER_LIMITS = {
   scroll: 50,
   /** Characters typed as keys by system_ui_type (fields take longer text through system_ui_act). */
   text: 2_000,
+  /** Points in a `path` (a drawn stroke: mouse down at the first, through each, up at the last). */
+  pathPoints: 200,
+  /** Points the helper moves through once a path is smoothed. */
+  pathSmoothed: 2_000,
 };
+
+/**
+ * A drawn stroke made smooth: a Catmull-Rom curve through the points, with a point every few pixels, so a drawing
+ * app sees a pen moving along a curve rather than jumping corner to corner. The first and last points stay; every
+ * point stays inside the box the given points span. Whole pixels; consecutive duplicates dropped.
+ */
+export function smoothPath(points: readonly (readonly [number, number])[], spacing = 4): [number, number][] {
+  const pts = points.map(([x, y]) => [x, y] as [number, number]);
+  if (pts.length < 2) return pts.map(([x, y]) => [Math.round(x), Math.round(y)]);
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const out: [number, number][] = [];
+  const push = (x: number, y: number) => {
+    const p: [number, number] = [Math.round(Math.min(maxX, Math.max(minX, x))), Math.round(Math.min(maxY, Math.max(minY, y)))];
+    const last = out.at(-1);
+    if (!last || last[0] !== p[0] || last[1] !== p[1]) out.push(p);
+  };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const steps = Math.max(1, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / spacing));
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const at = (a: number, b: number, c: number, d: number) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      push(at(p0[0], p1[0], p2[0], p3[0]), at(p0[1], p1[1], p2[1], p3[1]));
+    }
+  }
+  const end = pts.at(-1)!;
+  push(end[0], end[1]);
+  // Never more than the helper takes: thinned evenly, the ends kept.
+  if (out.length <= POINTER_LIMITS.pathSmoothed) return out;
+  const keep = POINTER_LIMITS.pathSmoothed;
+  return Array.from({ length: keep }, (_, i) => out[Math.round((i * (out.length - 1)) / (keep - 1))]);
+}

@@ -5,22 +5,27 @@
 //
 // The helper stays running, idle, once voice is first used (loading the recognizer takes a second). Commands go
 // in on stdin, one word a line: `start` / `start-watch` (also say when Space is let go: hold to talk), `stop`
-// (send what was heard), `cancel`, `quit`. It answers one JSON object a line on stdout (voice.js parseHelperLine):
+// (send what was heard), `cancel`, `wake-on` / `wake-off` (the wake word, below), `quit`. It answers one JSON object a line on stdout (voice.js parseHelperLine):
 //   {"ready":true,"recognizer":"…","culture":"en-US"}  {"listening":true}  {"partial":"the words so far"}
 //   {"level":0.4}  {"released":true}  {"final":"…"}  {"cancelled":true}  {"error":"…","code":"unavailable|audio|recognition"}
 //   {"grammar":"loaded","apps":120} or {"grammar":"off","why":"…"}  {"phrase":"…","grammar":"commands","confidence":0.91}
 // Partials and finals carry "confidence" (the least sure phrase in them, 0–1) when the recognizer gave one.
 // Beside dictation, a grammar of command words and app names (vocab.js, from a file in the app's own folder) makes
 // "open TextEdit" come back as that, not "open text added"; near-misses it still makes are put right by vocab.js.
+// The wake word (wake.js): a second recognizer whose only grammar is "hey <name>" (the name's forms from a file in
+// the app's folder), listening continuously while it is on. A grammar that small costs little CPU, far less than
+// dictation; it says {"wake":true,"confidence":…,"endMs":…} when it hears it, and the app then listens as for
+// hold-to-talk (the wake recognizer is turned off meanwhile, so one has the microphone at a time).
 // Nothing it is given is run: the commands are fixed words, and the arguments are file paths (the vocabulary,
-// and the WAV for CI's check).
+// the wake word's names, and the WAV for CI's check).
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const voice = require('./voice');
 const vocab = require('./vocab');
+const wake = require('./wake');
 
-const PS_SCRIPT = String.raw`param([string]$Mode = "serve", [string]$Wave = "", [string]$Vocab = "")
+const PS_SCRIPT = String.raw`param([string]$Mode = "serve", [string]$Wave = "", [string]$Vocab = "", [string]$Wake = "")
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 Add-Type -AssemblyName System.Speech
@@ -46,6 +51,10 @@ public static class FlVoice {
   static bool Listening = false;
   static long LastLevel = 0;
   static ManualResetEvent Completed = new ManualResetEvent(true);
+  static SpeechRecognitionEngine WakeEngine;
+  static RecognizerInfo Info;
+  static bool Waking = false;
+  static ManualResetEvent WakeCompleted = new ManualResetEvent(true);
 
   static string Str(string s) {
     var b = new StringBuilder("\"");
@@ -116,10 +125,63 @@ public static class FlVoice {
     return all[0];
   }
 
+  /** The wake word's own recognizer: "hey" (or hi, okay) then one of the name's forms, from the file (one a line). */
+  static bool LoadWake(string file) {
+    try {
+      if (WakeEngine != null) { try { WakeEngine.Dispose(); } catch (Exception) { } WakeEngine = null; }
+      if (String.IsNullOrEmpty(file) || !System.IO.File.Exists(file)) { Out("{\"error\":\"no wake word is set\",\"code\":\"recognition\"}"); return false; }
+      var names = new List<string>();
+      foreach (string line in System.IO.File.ReadAllLines(file)) { string n = line.Trim(); if (n.Length > 0 && n.Length <= 40 && !names.Contains(n)) names.Add(n); }
+      if (names.Count == 0) { Out("{\"error\":\"no wake word is set\",\"code\":\"recognition\"}"); return false; }
+      WakeEngine = new SpeechRecognitionEngine(Info);
+      var phrase = new GrammarBuilder(new Choices("hey", "hi", "okay")); phrase.Culture = Info.Culture;
+      phrase.Append(new Choices(names.ToArray()));
+      var g = new Grammar(phrase); g.Name = "wake";
+      WakeEngine.LoadGrammar(g);
+      WakeEngine.SpeechRecognized += delegate(object s, SpeechRecognizedEventArgs e) {
+        if (e.Result.Confidence < 0.5f) return;
+        long end = 0;
+        try { end = (long)(e.Result.Audio.AudioPosition + e.Result.Audio.Duration).TotalMilliseconds; } catch (Exception) { }
+        Out("{\"wake\":true,\"heard\":" + Str(e.Result.Text) + ",\"confidence\":" + Num(e.Result.Confidence) + ",\"endMs\":" + end.ToString(CultureInfo.InvariantCulture) + "}");
+      };
+      WakeEngine.RecognizeCompleted += delegate(object s, RecognizeCompletedEventArgs e) { WakeCompleted.Set(); };
+      return true;
+    } catch (Exception e) { Out("{\"error\":" + Str("The wake word didn't start: " + e.Message) + ",\"code\":\"recognition\"}"); return false; }
+  }
+
+  public static void WakeOn(string file) {
+    if (Waking || Listening) return;
+    if (!LoadWake(file)) return;
+    try { WakeEngine.SetInputToDefaultAudioDevice(); }
+    catch (Exception e) { Out("{\"error\":" + Str("The microphone didn't start: " + e.Message) + ",\"code\":\"audio\"}"); return; }
+    WakeCompleted.Reset();
+    WakeEngine.RecognizeAsync(RecognizeMode.Multiple);
+    Waking = true;
+    Out("{\"waking\":true}");
+  }
+
+  public static void WakeOff() {
+    if (!Waking) return;
+    Waking = false;
+    try { WakeEngine.RecognizeAsyncCancel(); WakeCompleted.WaitOne(3000); WakeEngine.SetInputToNull(); } catch (Exception) { }
+    Out("{\"waking\":false}");
+  }
+
+  // CI: the wake word in a WAV file, start to end; each time it is heard, then {"wakeDone":true}.
+  public static void WakeFile(string file, string wave) {
+    if (!LoadWake(file)) { Out("{\"wakeDone\":true}"); return; }
+    WakeEngine.SetInputToWaveFile(wave);
+    WakeCompleted.Reset();
+    WakeEngine.RecognizeAsync(RecognizeMode.Multiple);
+    WakeCompleted.WaitOne(120000);
+    Out("{\"wakeDone\":true}");
+  }
+
   public static bool Load(string vocab) {
     RecognizerInfo info;
     try { info = Pick(); } catch (Exception e) { Out("{\"error\":" + Str("Speech recognition isn't available on this PC: " + e.Message) + ",\"code\":\"unavailable\"}"); return false; }
     if (info == null) { Out("{\"error\":" + Str("This PC has no speech recognizer installed. Add a speech language in Settings > Time & language > Speech.") + ",\"code\":\"unavailable\"}"); return false; }
+    Info = info;
     Engine = new SpeechRecognitionEngine(info);
     var dictation = new DictationGrammar(); dictation.Name = "dictation";
     Engine.LoadGrammar(dictation);
@@ -147,6 +209,8 @@ public static class FlVoice {
 
   public static void Start(bool watchSpace) {
     if (Listening) return;
+    // One recognizer has the microphone at a time: the wake word waits while the request is heard.
+    WakeOff();
     Reset();
     try { Engine.SetInputToDefaultAudioDevice(); }
     catch (Exception e) { Out("{\"error\":" + Str("The microphone didn't start: " + e.Message) + ",\"code\":\"audio\"}"); return; }
@@ -188,6 +252,7 @@ public static class FlVoice {
 '@
 if (-not [FlVoice]::Load($Vocab)) { exit 1 }
 if ($Mode -eq "file") { [FlVoice]::File($Wave); exit 0 }
+if ($Mode -eq "wakefile") { [FlVoice]::WakeFile($Wake, $Wave); exit 0 }
 while ($true) {
   $line = [Console]::In.ReadLine()
   if ($line -eq $null -or $line -eq "quit") { [FlVoice]::Stop($true); break }
@@ -196,12 +261,15 @@ while ($true) {
     "start-watch" { [FlVoice]::Start($true) }
     "stop" { [FlVoice]::Stop($false) }
     "cancel" { [FlVoice]::Stop($true) }
+    "wake-on" { [FlVoice]::WakeOn($Wake) }
+    "wake-off" { [FlVoice]::WakeOff() }
   }
 }
 `;
 
 let psFile = null;
 let vocabPath = null;
+let wakePath = null;
 let apps = [];
 /** Writes `text` to `file` unless it already says that. */
 function keep(file, text) {
@@ -223,7 +291,15 @@ function prepare(dir, installed) {
   apps = v.apps;
   vocabPath = path.join(dir, 'vocab.txt');
   keep(vocabPath, vocab.vocabFile(v));
+  wakePath = path.join(dir, 'wake.txt');
   return psFile;
+}
+
+/** The wake word's name, for the helper: its forms, one a line ("Fried Liver", "FriedLiver"). Read each time it turns on. */
+function setWakeName(name) {
+  if (!wakePath) throw new Error('voice-win: prepare() first');
+  keep(wakePath, wake.nameForms(name).join('\n') + '\n');
+  return wakePath;
 }
 
 /** The app names the recognizer was told about (for correcting near-misses). */
@@ -240,7 +316,7 @@ const PS_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', 
 
 /** Runs the helper and hands each checked line to `onEvent`. */
 function runHelper(args, onEvent, onExit) {
-  const all = vocabPath ? [...args, '-Vocab', vocabPath] : args;
+  const all = [...args, ...(vocabPath ? ['-Vocab', vocabPath] : []), ...(wakePath && !args.includes('-Wake') ? ['-Wake', wakePath] : [])];
   const child = spawn('powershell.exe', [...PS_ARGS, psFile, ...all], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false });
   let buffer = '';
   let errors = '';
@@ -297,6 +373,9 @@ class WinListener {
   }
 
   start(watchSpace) { this.send(watchSpace ? 'start-watch' : 'start'); }
+  /** Listens for "hey <name>" (setWakeName first) until wakeOff or a start. */
+  wakeOn() { this.send('wake-on'); }
+  wakeOff() { if (this.child) this.send('wake-off'); }
   stop() { if (this.child) this.send('stop'); }
   cancel() { if (this.child) this.send('cancel'); }
   dispose() { if (this.child) { try { this.child.stdin.write('quit\n'); } catch { /* gone */ } const c = this.child; setTimeout(() => c.kill(), 1500); this.child = null; } }
@@ -322,4 +401,55 @@ function transcribeFile(wave, timeoutMs = 150_000) {
   });
 }
 
-module.exports = { PS_SCRIPT, prepare, knownApps, corrected, WinListener, transcribeFile };
+/**
+ * CI: where "hey <name>" is said in a WAV file, heard by the wake word's own recognizer. Resolves
+ * { wake: true, heard, confidence, endMs } (the first time it is heard, endMs where it ends in the audio),
+ * { wake: false } or { wake: false, error, code }.
+ */
+function wakeFile(wave, name, timeoutMs = 150_000) {
+  const file = setWakeName(name);
+  return new Promise((resolve) => {
+    let result = null;
+    const child = runHelper(['-Mode', 'wakefile', '-Wave', wave, '-Wake', file], (e) => {
+      if (e.kind === 'wake' && !result) result = { wake: true, heard: e.heard, confidence: e.confidence, endMs: e.endMs };
+      else if (e.kind === 'error' && !result) result = { wake: false, error: e.message, code: e.code };
+    }, (code, errors) => { clearTimeout(timer); resolve(result || (code === 0 ? { wake: false } : { wake: false, error: `the helper exited with ${code}: ${voice.clean(errors).slice(0, 400)}`, code: 'recognition' })); });
+    const timer = setTimeout(() => { child.kill(); resolve(result || { wake: false, error: 'timed out', code: 'recognition' }); }, timeoutMs);
+  });
+}
+
+/**
+ * A PCM WAV file from `fromMs` on (CI: what was said after the wake word, as listening would start then). Returns the
+ * new file, or null when the file is not a PCM WAV this can cut.
+ */
+function trimWave(src, dst, fromMs) {
+  const b = fs.readFileSync(src);
+  if (b.toString('latin1', 0, 4) !== 'RIFF' || b.toString('latin1', 8, 12) !== 'WAVE') return null;
+  let fmt = null;
+  let data = null;
+  for (let at = 12; at + 8 <= b.length; ) {
+    const id = b.toString('latin1', at, at + 4);
+    const size = b.readUInt32LE(at + 4);
+    if (id === 'fmt ') fmt = { at: at + 8, size };
+    else if (id === 'data') { data = { at: at + 8, size: Math.min(size, b.length - at - 8) }; break; }
+    at += 8 + size + (size % 2);
+  }
+  if (!fmt || !data) return null;
+  const byteRate = b.readUInt32LE(fmt.at + 8);
+  const align = b.readUInt16LE(fmt.at + 12) || 1;
+  const skip = Math.min(data.size, Math.floor((byteRate * Math.max(0, fromMs)) / 1000 / align) * align);
+  const pcm = b.subarray(data.at + skip, data.at + data.size);
+  const head = Buffer.alloc(12 + 8 + fmt.size + 8);
+  head.write('RIFF', 0, 'latin1');
+  head.writeUInt32LE(head.length - 8 + pcm.length, 4);
+  head.write('WAVE', 8, 'latin1');
+  head.write('fmt ', 12, 'latin1');
+  head.writeUInt32LE(fmt.size, 16);
+  b.copy(head, 20, fmt.at, fmt.at + fmt.size);
+  head.write('data', 20 + fmt.size, 'latin1');
+  head.writeUInt32LE(pcm.length, 24 + fmt.size);
+  fs.writeFileSync(dst, Buffer.concat([head, pcm]));
+  return dst;
+}
+
+module.exports = { PS_SCRIPT, prepare, knownApps, corrected, WinListener, transcribeFile, setWakeName, wakeFile, trimWave };
