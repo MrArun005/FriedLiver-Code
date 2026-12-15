@@ -3,7 +3,7 @@
 // drawing check, the tic-tac-toe the "agent" types, the nature drawing's strokes, and the canvas apps shipped for a
 // runner that has no drawing app (Freeform is tried first on the Mac, Paint on Windows).
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { winPowerShell } from '../src/host/system';
@@ -515,3 +515,33 @@ c.addEventListener('pointerdown', (e) => { down = true; g.beginPath(); g.moveTo(
 c.addEventListener('pointermove', (e) => { if (down) { g.lineTo(e.offsetX, e.offsetY); g.stroke(); } });
 addEventListener('pointerup', () => { down = false; });
 </script></body></html>`;
+
+/**
+ * A normal desktop picture, one the system ships with (the runners start on black): macOS through System Events,
+ * Windows through SystemParametersInfo(SPI_SETDESKWALLPAPER). Says which, or why not.
+ */
+export function setWallpaper(): string {
+  try {
+    if (MAC) {
+      const base = '/System/Library/Desktop Pictures';
+      const files: string[] = [];
+      for (const e of readdirSync(base, { withFileTypes: true })) {
+        if (e.isFile() && /\.(heic|jpg|jpeg|png)$/i.test(e.name)) files.push(path.join(base, e.name));
+        else if (e.isDirectory() && !/^\./.test(e.name))
+          for (const f of readdirSync(path.join(base, e.name))) if (/\.(heic|jpg|jpeg|png)$/i.test(f)) files.push(path.join(base, e.name, f));
+      }
+      const file = files.find((f) => !/black|dark|night|solid colors/i.test(f)) ?? files[0];
+      if (!file) return 'not set: no built-in desktop pictures';
+      execFileSync('/usr/bin/osascript', ['-e', `tell application "System Events" to tell every desktop to set picture to (POSIX file "${file.replace(/"/g, '')}")`], { stdio: 'ignore', timeout: 30_000 });
+      return file;
+    }
+    const dir = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'Web', 'Wallpaper', 'Windows');
+    const file = existsSync(dir) ? readdirSync(dir).filter((f) => /\.(jpg|jpeg|png)$/i.test(f)).map((f) => path.join(dir, f))[0] : undefined;
+    if (!file) return 'not set: no built-in wallpaper';
+    execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class FlWall { [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(int a, int b, string c, int d); }'
+if (-not [FlWall]::SystemParametersInfo(20, 0, $env:FL_WALL, 3)) { exit 1 }`], { stdio: 'ignore', timeout: 30_000, env: { ...process.env, FL_WALL: file } });
+    return file;
+  } catch (err) {
+    return `not set: ${String(err).slice(0, 160)}`;
+  }
+}

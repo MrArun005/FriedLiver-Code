@@ -31,7 +31,7 @@ import { VoiceRun } from '../src/host/voiceRun';
 import type { BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import type { VoiceOut } from '../src/shared/voice';
-import { muxVoice, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
+import { muxVoice, setWallpaper, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -219,7 +219,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       error: (err) => mark('voice-error', { error: String(err) }),
     });
     await link.start(true);
-    if (RECORD) await rec.start();
+    await warmUp();
   }, 1_800_000);
 
   /**
@@ -1079,13 +1079,71 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   /** Each spoken sentence, when it was fed to the recognizer, and what was heard: the video's sound and subtitles. */
   const clips: VoiceClip[] = [];
 
+  /**
+   * The person's voice for a sentence, made once (macOS \`say\`, Windows' System.Speech): made before the recording
+   * starts, so the video holds the speaking and the work, not the voices being made.
+   */
+  async function voiceOf(u: (typeof SAID)[number]): Promise<string> {
+    const sentence = `Hey ${NAME}, ${u.words}`;
+    const audio = path.join(dir, `${u.id}.${MAC ? 'aiff' : 'wav'}`);
+    if (existsSync(audio)) return audio;
+    if (MAC) await runAsync('/usr/bin/say', ['-o', audio, sentence]);
+    else
+      await runAsync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$s.Rate = -1
+$s.SetOutputToWaveFile($env:VOICE_WAV)
+$s.Speak($env:VOICE_SAID)
+$s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence } });
+    return audio;
+  }
+
+  /**
+   * Before the recording: a normal desktop picture (the runners' is black), the voices made, the Windows helper ready,
+   * and Chrome and VS Code started once and quit, so the video starts at the first sentence with the apps as warm as
+   * on a person's laptop. Nothing after the recording starts is cut or sped up.
+   */
+  async function warmUp(): Promise<void> {
+    mark('warm-up', { wallpaper: setWallpaper() });
+    for (const u of SAID) await voiceOf(u);
+    if (WIN && !winHelperReady) {
+      req(path.join(REPO, 'companion-cross', 'src', 'voice-win.js')).prepare(path.join(dir, 'voice-helper'));
+      winHelperReady = true;
+    }
+    const quiet = { stdio: 'ignore' as const, timeout: 60_000 };
+    const code = WIN ? [path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Microsoft VS Code', 'Code.exe'), path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Microsoft VS Code', 'Code.exe')].find((f) => existsSync(f)) : '';
+    try {
+      if (MAC) {
+        execFileSync('/usr/bin/open', ['-g', '-a', 'Google Chrome'], quiet);
+        execFileSync('/usr/bin/open', ['-g', '-a', 'Visual Studio Code'], quiet);
+      } else {
+        execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', `Start-Process chrome -WindowStyle Minimized${code ? `; Start-Process -FilePath '${code}' -WindowStyle Minimized` : ''}`], quiet);
+      }
+      await sleep(10_000);
+      if (MAC) {
+        for (const app of ['Google Chrome', 'Visual Studio Code']) execFileSync('/usr/bin/osascript', ['-e', `tell application "${app}" to quit`], quiet);
+      } else {
+        execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process chrome, Code -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }; Start-Sleep 3; Get-Process chrome, Code -ErrorAction SilentlyContinue | Stop-Process -Force'], quiet);
+      }
+      await sleep(3000);
+      mark('warm-up', { apps: 'Chrome and VS Code started once and quit' });
+    } catch (err) {
+      mark('warm-up', { apps: `not warmed: ${String(err).slice(0, 200)}` });
+    }
+  }
+
+  /** The recording, from the first sentence on (once, for all of this file's tests). */
+  async function startRecording(): Promise<void> {
+    if (!RECORD || rec.startedAt) return;
+    await rec.start();
+  }
+
   /** Speaks "Hey Thor, <words>", hears it on this computer, and gives the request to FriedLiver as the Companion does. */
   async function speak(u: (typeof SAID)[number]): Promise<{ text: string; how: string }> {
     const sentence = `Hey ${NAME}, ${u.words}`;
-    const audio = path.join(dir, `${u.id}.${MAC ? 'aiff' : 'wav'}`);
+    const audio = await voiceOf(u);
     const t = Date.now();
     if (MAC) {
-      await runAsync('/usr/bin/say', ['-o', audio, sentence]);
       const out = path.join(dir, `${u.id}.json`);
       const app = path.join(REPO, 'companion-app', 'dist', 'Companion.app');
       // The moment the spoken file goes to the recognizer: where the video's sound puts it.
@@ -1099,14 +1157,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       clips.at(-1)!.heard = r.transcript ?? r.request;
       return { text: r.request, how: 'Mac Companion' };
     }
-    // Windows: Windows' own voice into a WAV, the Companion's helper hears the wake word with its own grammar, then the
-    // request after it with dictation and its command grammar, and the Companion's voice link takes it to FriedLiver.
-    await runAsync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -AssemblyName System.Speech
-$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$s.Rate = -1
-$s.SetOutputToWaveFile($env:VOICE_WAV)
-$s.Speak($env:VOICE_SAID)
-$s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence } });
+    // Windows: the Companion's helper hears the wake word with its own grammar, then the request after it with dictation
+    // and its command grammar, and the Companion's voice link takes it to FriedLiver.
     const voiceWin = req(path.join(REPO, 'companion-cross', 'src', 'voice-win.js'));
     const wake = req(path.join(REPO, 'companion-cross', 'src', 'wake.js'));
     // As the Companion does at start: the helper's script, the Start menu's app names for its grammar.
@@ -1147,6 +1199,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
   }
 
   it.skipIf(OVERLAP)('hears each request and does them all in one run, ending as asked', async () => {
+    await startRecording();
     if (RECORD) rec.still('start');
     // 1. "Hey Thor, can you please open Antigravity and create a tic-tac-toe game."
     await speak(SAID[0]);
@@ -1206,6 +1259,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     await sleep(8000);
     chrome = MAC ? 'Google Chrome' : 'chrome';
     mark('setup', { chrome: 'running before the first sentence' });
+    await startRecording();
     if (RECORD) rec.still('start');
     await speak(SAID[0]);
     const firstAt = Date.now();

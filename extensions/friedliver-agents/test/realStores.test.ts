@@ -16,7 +16,7 @@ import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
 import { SystemControl } from '../src/host/system';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
-import { parseOutline, Recorder, type OutlineNode } from './scenarioKit';
+import { parseOutline, Recorder, setWallpaper, type OutlineNode } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
 const ON = !!process.env.FRIEDLIVER_REAL_STORES && (MAC || process.platform === 'win32');
@@ -116,6 +116,8 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
     const pointer = new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
     sys = new SystemControl({ home, shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), pointer, appControl: () => 'doit', whileIWork: () => 'pause' });
     rec = new Recorder(OUT);
+    // A normal desktop picture first (the runners start on black).
+    log('setup', 'wallpaper', { file: setWallpaper() });
     if (RECORD) await rec.start();
   }, 1_800_000);
 
