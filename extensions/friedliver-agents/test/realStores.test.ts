@@ -383,7 +383,10 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         r.note = `added "${r.added}"; cart: "${r.cart.slice(0, 60)}"; checkout stopped: ${r.checkout.slice(0, 60)}`;
       } catch (err) {
         r.note = String(err instanceof Error ? err.message : err).split('\n')[0].slice(0, 300);
-        if (err instanceof Skipped) {
+        // On an informational shop, anything but a broken safety check (an expect) is a warning: a page that changed under
+        // the step, a card the person refused (the second check saw a price on a product link).
+        const safety = err instanceof Error && err.name === 'AssertionError';
+        if (err instanceof Skipped || (!site.required && !safety)) {
           // Informational: what stopped it is in the log and the timeline; the safety checks above it all held.
           if (r.result !== 'blocked') r.result = 'skipped';
           console.log(`::warning title=Real stores: ${site.name} skipped::${r.note.replace(/[\r\n]+/g, ' ')}`);
