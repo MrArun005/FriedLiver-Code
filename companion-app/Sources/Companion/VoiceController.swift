@@ -212,5 +212,14 @@ final class VoiceController {
                 if i == parts.count { self?.panel.setStatus("Claude is on it: \(words)") }
             }
         }
+        // A voice that goes on, so the bars move in the picture.
+        for t in 0..<120 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1 * Double(t)) { [weak self] in
+                guard let self, self.utterance == "demo" else { return }
+                let level = Float(0.45 + 0.4 * abs(sin(Double(t) * 0.7)))
+                self.panel.setLevel(level)
+                self.character?.setVoiceLevel(level)
+            }
+        }
     }
 }
