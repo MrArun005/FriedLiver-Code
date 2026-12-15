@@ -21,6 +21,7 @@ import { isSensitive } from './permissions';
 import { userSetting, type InspectedSetting } from './settings';
 import { actShow, keysShow, pointed, pointShow, typeShow, type PointerOverlay } from './pointerOverlay';
 import { prepareAnnotate } from './annotate';
+import { SAY_LIMITS, sayRuns } from '../shared/say';
 
 export type Platform = 'mac' | 'win';
 
@@ -275,11 +276,25 @@ public static class FlUi {
   [DllImport("user32.dll", EntryPoint = "SetThreadDpiAwarenessContext")] static extern IntPtr FrameDpiAware(IntPtr context);
   /// Where a control is on screen, for the FriedLiver pointer (pointerOverlay.ts): [x, y, width, height] in physical
   /// pixels (per-monitor aware, as the overlay and the pointer tools count them), or null when it has no place.
+  /// Only the part that shows: clipped to each scrolling ancestor and the window around it (a long document's text
+  /// area is taller than its view); null when it is scrolled out of sight.
   static int[] FrameOf(AutomationElement e) {
     try { FrameDpiAware(new IntPtr(-4)); } catch (Exception) { }
     try {
       var r = e.Current.BoundingRectangle;
       if (r.IsEmpty || double.IsInfinity(r.Width) || double.IsInfinity(r.Height) || r.Width < 1 || r.Height < 1) return null;
+      var up = TreeWalker.RawViewWalker.GetParent(e);
+      for (int n = 0; up != null && n < 40 && !Automation.Compare(up, AutomationElement.RootElement); n++) {
+        bool clips = up.Current.ControlType == ControlType.Window;
+        try { clips = clips || (bool)up.GetCurrentPropertyValue(AutomationElement.IsScrollPatternAvailableProperty); } catch (Exception) { }
+        var c = up.Current.BoundingRectangle;
+        if (clips && !c.IsEmpty && !double.IsInfinity(c.Width) && !double.IsInfinity(c.Height)) {
+          r.Intersect(c);
+          if (r.IsEmpty || r.Width < 1 || r.Height < 1) return null;
+        }
+        if (up.Current.ControlType == ControlType.Window) break;
+        up = TreeWalker.RawViewWalker.GetParent(up);
+      }
       return new int[] { (int)Math.Round(r.X), (int)Math.Round(r.Y), (int)Math.Round(r.Width), (int)Math.Round(r.Height) };
     } catch (Exception) { return null; }
   }
@@ -1371,7 +1386,21 @@ export interface SystemDeps {
   uiHelper?: string;
   /** The FriedLiver pointer (pointerOverlay.ts): shows where and what app control acts on, draws system_ui_annotate's notes. */
   pointer?: PointerOverlay;
+  /**
+   * friedliver.system.showMeHow ("Show me how", teach mode): agents show each step (system_ui_annotate with `step`
+   * and `wait`) and the person does it; acting in apps is refused.
+   */
+  teach?(): boolean;
+  /** How often a lesson's step looks at the window for the person's change (ms; 600 when not given). */
+  teachPollMs?: number;
 }
+
+/** What teach mode turns on: showing, not doing. */
+const TEACH_TOOLS: ReadonlySet<SystemTool> = new Set(['system_ui_read', 'system_ui_annotate', 'system_ui_say']);
+/** What teach mode refuses: everything that clicks, types or presses keys in an app. */
+const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window']);
+export const TEACH_REFUSAL =
+  "Teach mode: show, don't do. The person turned on “Show me how”: show each step with system_ui_annotate (`step`, a short `text` like “Click Layers”, and `wait` so they can do it), one step at a time; they click and type themselves.";
 
 /** How long, at most, a window screenshot taken for the model is kept when no step uses it. */
 export const WINDOW_SHOT_MS = 10 * 60_000;
@@ -1686,6 +1715,8 @@ export class SystemControl {
     if (!p) throw new Error(NOT_SUPPORTED);
     const tool = call.tool;
     const done = (target: string, text: string, summary: string, run: Prepared['run']): Prepared => ({ tool, target, text, summary, run });
+    // Teach mode ("Show me how"): the agent shows, the person does. Checked here, so a plan's steps are refused too.
+    if (TEACH_REFUSES.has(tool) && this.deps.teach?.()) throw new Error(TEACH_REFUSAL);
     switch (call.tool) {
       case 'system_open': {
         if ('app' in call) {
@@ -1888,9 +1919,37 @@ export class SystemControl {
           uiApp: (name) => this.uiApp(name),
           describe: (pid, id) => this.ui(['describe', String(pid), id], new AbortController().signal),
           point: (pid, x, y) => this.pointer<PointUnder>(this.uiExec(['point', String(pid), String(x), String(y)]), call.app ?? '', { tool: 'system_ui_point', app: call.app ?? '', action: 'move', x, y }, new AbortController().signal),
+          // Teaching: the person's change to the window is what moves a lesson on.
+          snapshot: async (pid, signal) => {
+            const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(['read', String(pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal);
+            return JSON.stringify([plain(v.title ?? '', 200), (v.nodes ?? []).map(tidyNode)]);
+          },
+          windowNow: (app, signal) => this.readWindow(app, undefined, false, signal, 0, true),
+          stopSignal: () => this.stopper.signal,
+          ...(this.deps.teachPollMs ? { pollMs: this.deps.teachPollMs } : {}),
         });
       case 'system_window':
         return this.prepareWindow(call);
+      case 'system_ui_say': {
+        // A reply on the screen, by the corner pill: never a click or a key, never over where the pointer acts.
+        const text = call.text;
+        const runs = sayRuns(text);
+        const seconds = call.seconds ?? SAY_LIMITS.defaultSeconds;
+        return {
+          tool,
+          target: '',
+          text: `Show on the screen: ${quote(text.replace(/\n/g, ' '), 300)}`,
+          summary: 'Show a reply on the screen',
+          risk: 'none',
+          run: async () => {
+            const pointer = this.deps.pointer;
+            if (!pointer) return 'Nothing was shown: this FriedLiver has no pointer overlay here. Say it in the chat.';
+            const r = await pointer.say(runs, seconds);
+            if (r.shown) return `Shown on the screen for ${seconds} seconds (or until the person clicks it away). Say it in the chat too if it matters later.`;
+            return r.why === 'off' ? 'Nothing was shown: the person turned the FriedLiver pointer off (friedliver.system.showPointer). Say it in the chat.' : 'Nothing was shown: the FriedLiver pointer did not answer. Say it in the chat.';
+          },
+        };
+      }
     }
   }
 
@@ -2632,7 +2691,7 @@ export function auditLine(e: { at: number; agent: string; chat: string; call: Sy
  * friedliver.system.* from the user's own settings only (a repository's settings never turn these on):
  * on by default, Full auto never covering them unless the user says so, every tool on unless turned off.
  */
-export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools' | 'showPointer') => InspectedSetting<unknown> | undefined): {
+export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools' | 'showPointer' | 'showMeHow') => InspectedSetting<unknown> | undefined): {
   enabled: boolean;
   fullAutoAllowed: boolean;
   appControl: UiMode;
@@ -2641,6 +2700,8 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
   tools: Record<SystemTool, boolean>;
   /** friedliver.system.showPointer: the FriedLiver pointer shows what app control acts on (pointerOverlay.ts). */
   showPointer: boolean;
+  /** friedliver.system.showMeHow: teach mode; agents show each step and the person does it (acting in apps is refused). */
+  showMeHow: boolean;
 } {
   const enabled = userSetting(inspect('enabled')).value;
   const fullAuto = userSetting(inspect('fullAutoAllowed')).value;
@@ -2650,6 +2711,8 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
   const secondCheck = inspect('secondCheck')?.globalValue;
   const tools = userSetting(inspect('tools')).value;
   const t = typeof tools === 'object' && tools !== null ? (tools as Record<string, unknown>) : {};
+  // The user's own value only: a repository never turns teach mode on or off.
+  const teach = inspect('showMeHow')?.globalValue === true;
   return {
     enabled: enabled !== false,
     fullAutoAllowed: fullAuto === true,
@@ -2660,8 +2723,10 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
     // The rules alone unless the user's own settings add the model.
     secondCheck: isSecondCheck(secondCheck) ? secondCheck : 'rules',
     // The tools that act inside other apps are off until the user turns each on.
-    tools: Object.fromEntries(SYSTEM_TOOLS.map((k) => [k, DEFAULT_OFF.has(k) ? t[k] === true : t[k] !== false])) as Record<SystemTool, boolean>,
+    // Teach mode needs drawing on the screen and replies there: "Show me how" turns those two on.
+    tools: Object.fromEntries(SYSTEM_TOOLS.map((k) => [k, (teach && TEACH_TOOLS.has(k)) || (DEFAULT_OFF.has(k) ? t[k] === true : t[k] !== false)])) as Record<SystemTool, boolean>,
     // On unless the user's own settings turn it off: a repository never hides what an agent does on the desktop.
     showPointer: userSetting(inspect('showPointer')).value !== false,
+    showMeHow: teach,
   };
 }

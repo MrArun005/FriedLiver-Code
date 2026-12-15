@@ -8,6 +8,7 @@
 import { AGENT_KEYS } from '../shared/model';
 import { PLAN_MAX, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
+import { SAY_LIMITS } from '../shared/say';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
@@ -390,7 +391,26 @@ function systemTools() {
         ASKS,
       inputSchema: schema({ app: NAME, action: { type: 'string', enum: [...WINDOW_ACTIONS] } }, ['app', 'action']),
     },
+    sayTool(schema),
   ];
+}
+
+/** A short reply on the screen (shared/say.ts), by the FriedLiver pointer's corner pill. */
+function sayTool(schema: (properties: Record<string, object>, required?: string[]) => object): { name: string; title: string; description: string; inputSchema: object; annotations?: { readOnlyHint: boolean } } {
+  return {
+    name: 'system_ui_say',
+    title: 'Show a short reply on the screen',
+    description:
+      `Shows a short reply to the person on the screen, in a small card by the FriedLiver pointer's corner pill, away from where you act: answer a question where they are looking (while teaching, say what to look for). At most ${SAY_LIMITS.text} characters and ${SAY_LIMITS.lines} lines; **bold**, \`code\` and line breaks. ` +
+      `It goes when they click it or after \`seconds\` (default ${SAY_LIMITS.defaultSeconds}). It never clicks or types, so it does not ask. Not for secrets or long answers: those go in the chat. macOS and Windows; the user turns this on in Agents & Accounts.`,
+    inputSchema: schema(
+      {
+        text: { type: 'string', minLength: 1, maxLength: SAY_LIMITS.text },
+        seconds: { type: 'integer', minimum: 1, maximum: SAY_LIMITS.seconds },
+      },
+      ['text'],
+    ),
+  };
 }
 
 /** Drawing on the screen to explain (shared/annotate.ts): the FriedLiver pointer's notes, never a click or a key. */
@@ -404,7 +424,9 @@ function annotateTool(NAME: object, schema: (properties: Record<string, object>,
       "Draws on the screen over a running app's front window to show the person something, without acting: `circle` a control (`id` from system_ui_read) or a point (`x`, `y`: pixels of that window's system_screenshot_window PNG), " +
       '`arrow` from one (`id` or `x`, `y`) to another (`to_id` or `to_x`, `to_y`), `highlight` a control or an area (`x`, `y`, `width`, `height`), `text` a short note (at a control or point, else at the top of the window), or `clear` them. ' +
       `Any shape can carry \`text\` (at most ${ANNOTATE_LIMITS.text} characters). Notes stay until \`clear\`, the next action in an app, or \`seconds\` (default ${ANNOTATE_LIMITS.defaultSeconds}). ` +
-      'It never clicks or types, so it does not ask; password fields and FriedLiver\'s own windows are refused, and nothing is drawn where another window covers the app while the person works. macOS and Windows; the user turns this on in Agents & Accounts.',
+      'It never clicks or types, so it does not ask; password fields and FriedLiver\'s own windows are refused, and nothing is drawn where another window covers the app while the person works. ' +
+      `To teach (the person asks to be shown how, or "Show me how" is on): read the window, then one call per step with \`step\` (1, 2, …), a short \`text\` ("Click Layers") at the control, and \`wait\` (seconds, at most ${ANNOTATE_LIMITS.wait}): FriedLiver's cursor glides there, the note is numbered, and the call returns once the person has done it (their change to the window) with what changed. Never click or type for them in teach mode. ` +
+      'macOS and Windows; the user turns this on in Agents & Accounts.',
     inputSchema: schema(
       {
         app: NAME,
@@ -419,6 +441,8 @@ function annotateTool(NAME: object, schema: (properties: Record<string, object>,
         to_y: { ...PIXEL, description: 'For "arrow".' },
         text: { type: 'string', minLength: 1, maxLength: ANNOTATE_LIMITS.text },
         seconds: { type: 'integer', minimum: 1, maximum: ANNOTATE_LIMITS.seconds },
+        step: { type: 'integer', minimum: 1, maximum: ANNOTATE_LIMITS.steps, description: 'Teaching: the step number, shown before the note ("1. Click Layers").' },
+        wait: { type: 'integer', minimum: 1, maximum: ANNOTATE_LIMITS.wait, description: 'Teaching: seconds to wait for the person to do the step (needs a control or point).' },
       },
       ['shape'],
     ),

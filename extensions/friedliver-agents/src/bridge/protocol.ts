@@ -9,6 +9,7 @@ import { isAgentKey, type AgentKey } from '../shared/model';
 import { SYSTEM_LIMITS, parseKeys, PLAN_MAX, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
 import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction, WINDOW_ACTIONS, type WindowAction } from '../shared/system';
 import { parseAnnotate, type AnnotateCall } from '../shared/annotate';
+import { parseSay, type SayCall } from '../shared/say';
 
 /** Where the host listens: a Unix socket path or a Windows pipe name. */
 export const BRIDGE_ENV = 'FRIEDLIVER_BRIDGE';
@@ -70,7 +71,8 @@ export type SystemCall =
   | { tool: 'system_window'; app: string; action: WindowAction }
   | PointerCall
   /** Drawn on the FriedLiver pointer's overlay to explain: never a click or a key (shared/annotate.ts). */
-  | AnnotateCall;
+  | AnnotateCall
+  | SayCall;
 
 export type BrowserCall = Extract<BridgeCall, { tool: `browser_${string}` }>;
 
@@ -241,6 +243,8 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       return parseAnnotate(a, name);
     case 'system_window':
       return name(a.app) && (WINDOW_ACTIONS as readonly unknown[]).includes(a.action) && only(a, ['app', 'action']) ? { tool, app: a.app, action: a.action as WindowAction } : null;
+    case 'system_ui_say':
+      return parseSay(a);
     case 'index_changes':
       if (a.since === undefined) return { tool };
       return typeof a.since === 'string' && /^([0-9a-fA-F]{8,64}|last_turn)$/.test(a.since) ? { tool, since: a.since } : null;

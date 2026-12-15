@@ -21,6 +21,7 @@ export const SYSTEM_TOOLS = [
   'system_ui_plan',
   'system_ui_annotate',
   'system_window',
+  'system_ui_say',
 ] as const;
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
@@ -45,6 +46,7 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_ui_plan: 'Run several steps in an app at once',
   system_ui_annotate: 'Draw on the screen to explain (circles, arrows, notes)',
   system_window: "Arrange an app's window (tile, full screen, maximize)",
+  system_ui_say: 'Show short replies on the screen',
 };
 
 /** "Wants to …" on an approval card. */
@@ -66,6 +68,7 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_ui_plan: 'run these steps in',
   system_ui_annotate: 'draw on the screen over',
   system_window: 'arrange the window of',
+  system_ui_say: 'show a reply on the screen',
 };
 
 export const SYSTEM_LIMITS = {
@@ -214,7 +217,7 @@ export function unsupportedOn(platform: SystemSettingsView['platform']): SystemT
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----
 
-export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_annotate', 'system_window'] as const satisfies readonly SystemTool[];
+export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_annotate', 'system_ui_say', 'system_window'] as const satisfies readonly SystemTool[];
 
 /**
  * system_window: an app's front window on its screen's usable area (the Mac's visible frame, Windows' work area),
