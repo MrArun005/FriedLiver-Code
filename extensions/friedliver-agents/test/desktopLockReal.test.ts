@@ -1,6 +1,6 @@
 // The desktop lock on a real desktop (docs/WORKFORCE.md): two named agents type into two apps' windows at the same
 // time, through the real host code (BridgeRequests with the DesktopLock, SystemControl, the Mac helper or Windows'
-// UI Automation). Each focuses its own text area and types its sentence in three steps, both at once; the lock makes
+// UI Automation). Each types its sentence into its own text box in three steps (focus and type, one step each), both at once; the lock makes
 // their screen steps take turns, so each window ends with exactly its own sentence, nothing of the other's in it.
 // Gated like the other real-machine checks (FRIEDLIVER_SYSTEM_SMOKE): TextEdit and Script Editor (a new, empty document)
 // on a Mac, Notepad and Character Map on Windows. Only files in a fresh temp folder are touched; the apps are closed after.
@@ -127,8 +127,10 @@ describe.runIf(ON)(`two agents typing at once on a real ${MAC ? 'Mac' : 'Windows
         if (!box) await sleep(1000);
       }
       if (!box) throw new Error(`${chatId}: no text box in ${app}. Last read:\n${last.slice(0, 3000)}`);
-      await call(chatId, { tool: 'system_ui_act', app, id: box.id, action: 'focus' });
-      for (const p of parts) await call(chatId, { tool: 'system_ui_type', app, text: p });
+      // Each part as one step that puts the cursor in its own box and types, as an agent sharing the screen does: between
+      // its steps the other agent's app is in front, and an app given the front back may put its focus elsewhere (Character
+      // Map on its grid). A lone typing step whose field moved is refused, nothing typed (systemPointer.test.ts).
+      for (const p of parts) await call(chatId, { tool: 'system_ui_plan', app, steps: [{ do: 'focus', id: box.id }, { do: 'type', text: p }] });
       return { app, isBox };
     };
     const valueOf = async (chatId: string, app: string, isBox: (n: Node) => boolean) => outline(await call(chatId, { tool: 'system_ui_read', app })).find(isBox)?.value ?? '';
