@@ -507,6 +507,8 @@ describe.runIf(SMOKE && (MAC || WIN))(`the real FriedLiver pointer on ${MAC ? 'm
   let clickAt: (x: number, y: number) => void;
   let clickThrough: () => Promise<boolean>;
   let windowFromPoint: (x: number, y: number) => number = () => 0;
+  /** The process that owns the window in front (has the keyboard): the overlay must never become it. */
+  let frontPid: () => number = () => 0;
   /** The main screen, in frame units. */
   let screen = { w: 0, h: 0 };
   let child: ChildProcess | undefined;
@@ -566,6 +568,7 @@ describe.runIf(SMOKE && (MAC || WIN))(`the real FriedLiver pointer on ${MAC ? 'm
       );
       execFileSync('/usr/bin/swiftc', ['-o', clicker, `${clicker}.swift`], { stdio: 'inherit', timeout: 600_000 });
       clickAt = (x, y) => execFileSync(clicker, [String(x), String(y)]);
+      frontPid = () => Number(execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', "ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier"], { encoding: 'utf8' }).trim());
       // Click through the ring with the pointer tool itself: its "covered" check runs with the overlay up, and a
       // click below the text moves the caret off a selection, so typing then adds instead of replacing.
       clickThrough = async () => {
@@ -633,7 +636,7 @@ $f.Controls.AddRange(@($go, $out))
       windowRect = { x: w.x, y: w.y, w: w.width, h: w.height };
       target = { pid, app: 'powershell' };
       const ps = (script: string, env: Record<string, string>) => execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', script], { env: { ...process.env, ...env }, encoding: 'utf8', timeout: 120_000, windowsHide: true });
-      const DPI = String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlT { [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c); [StructLayout(LayoutKind.Sequential)] public struct P { public int X, Y; } [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p); [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); public static uint Owner(int x, int y) { var p = new P(); p.X = x; p.Y = y; var h = GetAncestor(WindowFromPoint(p), 2); uint id; GetWindowThreadProcessId(h, out id); return id; } }'
+      const DPI = String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlT { [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c); [StructLayout(LayoutKind.Sequential)] public struct P { public int X, Y; } [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p); [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); public static uint Front() { uint id; GetWindowThreadProcessId(GetForegroundWindow(), out id); return id; } public static uint Owner(int x, int y) { var p = new P(); p.X = x; p.Y = y; var h = GetAncestor(WindowFromPoint(p), 2); uint id; GetWindowThreadProcessId(h, out id); return id; } }'
 [void][FlT]::SetThreadDpiAwarenessContext([IntPtr](-4))
 `;
       shoot = (f) =>
@@ -649,6 +652,7 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
         const e = powershell(PS.screenshot, { pid, file: f });
         execFileSync(e.file, e.args, { input: e.input, timeout: 120_000, windowsHide: true });
       };
+      frontPid = () => Number(ps(`${DPI}[FlT]::Front()`, {}).trim());
       windowFromPoint = (x, y) => Number(ps(`${DPI}[FlT]::Owner([int]$env:FL_X, [int]$env:FL_Y)`, { FL_X: String(x), FL_Y: String(y) }).trim());
       clickAt = (x, y) => void ps(`${DPI}[void][FlT]::SetCursorPos([int]$env:FL_X, [int]$env:FL_Y); Start-Sleep -Milliseconds 150; [FlT]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [FlT]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)`, { FL_X: String(x), FL_Y: String(y) });
       // Click through the ring with the pointer tool itself: its "covered" check (WindowFromPoint) runs with the overlay up.
@@ -693,7 +697,10 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     settings = { ...DEFAULT_POINTER, mode: 'background' };
     let stop: OverlayReply | undefined;
     const stopShown = pointer.reply((r) => Array.isArray(r.stop), 30_000).then((r) => (stop = r));
+    const frontBefore = frontPid();
+    let frontWhileShown = 0;
     const reply = await showAndShoot({ kind: 'frame', rect: frame, pid: target.pid, app: target.app, label: `Click · ${MAC ? 'text area' : 'button “Count”'}` }, 'pointer-ring', async () => {
+      frontWhileShown = frontPid();
       shootWindow(save('pointer-window-shot.png'));
       if (WIN) {
         // The ring itself: WindowFromPoint goes through it to the form.
@@ -715,6 +722,10 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     expect(inShot).toBeLessThan(near / 4);
     await stopShown;
     expect(stop?.stop, 'the Stop pill showed').toHaveLength(4);
+    // Never the focus: the app in front is the same with the ring and the pill up, and it is never the overlay.
+    console.log(`front app: pid ${frontBefore} before, ${frontWhileShown} while shown (overlay ${pointer.pid})`);
+    expect(frontWhileShown).not.toBe(pointer.pid);
+    expect(frontWhileShown).toBe(frontBefore);
   }, 300_000);
 
   it('clicks through the overlay: the click reaches the app underneath', async () => {
@@ -764,8 +775,15 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     const dark = countColour(pill, { x: rect[0] * scale, y: rect[1] * scale, w: rect[2] * scale, h: rect[3] * scale }, '#17191f', 24);
     console.log(`the Stop pill at ${JSON.stringify(rect)}: ${dark} dark pixels`);
     expect(dark).toBeGreaterThan(100);
+    const frontBefore = frontPid();
     clickAt(Math.round(rect[0] + rect[2] - 30), Math.round(rect[1] + rect[3] / 2));
     expect(await stopped).toBe(true);
+    await sleep(300);
+    // The click on the pill took nothing from the app in front.
+    const frontAfter = frontPid();
+    console.log(`front app: pid ${frontBefore} before the click on Stop, ${frontAfter} after (overlay ${pointer.pid})`);
+    expect(frontAfter).not.toBe(pointer.pid);
+    expect(frontAfter).toBe(frontBefore);
     if (existsSync(save('pointer-ring.png'))) console.log(`Screenshots in ${OUT}`);
   }, 300_000);
 });
