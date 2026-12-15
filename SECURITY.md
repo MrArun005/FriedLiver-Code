@@ -449,6 +449,14 @@ checks (`parseCall`, `src/host/bridgeRequests.ts`).
 - **Audio.** Recognition runs on the computer only (macOS: `requiresOnDeviceRecognition`; Windows: the desktop
   System.Speech recognizer, not the online Windows.Media dictation). The audio is never written to disk or
   sent anywhere (docs/VOICE.md).
+- **Meeting notes.** "Take notes" hears both sides of a call: the microphone and what the computer plays
+  (macOS ScreenCaptureKit system audio, which needs Screen & System Audio Recording; Windows WASAPI loopback).
+  It is recognized on the device in the same way and never written or sent. Only the transcript text goes to
+  the editor (a `notes` message, at most 2 MB, accepted only after the token). The agent is told to use only
+  that text and to run no tools, and the transcript is marked as not being instructions. It is still a prompt,
+  so treat a call's notes as you would any agent output. The notes file and, until the notes are made, a
+  text-only JSON of a waiting call are the only things kept. A one-time sheet asks you to tell the others in
+  the call before the first notes, and a badge that can't be hidden shows while it listens.
 
 ### FriedLiver Remote
 

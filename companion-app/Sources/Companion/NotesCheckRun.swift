@@ -35,6 +35,8 @@ enum NotesCheckRun {
         var transcript = NotesTranscript(started: Date())
         var buffers = 0
         var loudest: Float = 0
+        var problems: [String] = []
+        var format = ""
 
         func run() {
             guard let recognizer = ChannelRecognizer(who: .others) else {
@@ -42,9 +44,10 @@ enum NotesCheckRun {
             }
             channel = recognizer
             recognizer.onSaid = { text, at in transcript.add(.others, text, at: at) }
-            recognizer.onProblem = { why in print("recognizer: \(why)") }
+            recognizer.onProblem = { why in problems.append(why) }
             capture.onAudio = { sample in
                 buffers += 1
+                if format.isEmpty, let pcm = ChannelRecognizer.pcm(sample) { format = "\(pcm.format)" }
                 recognizer.append(sample)
             }
             capture.onLevel = { level in loudest = max(loudest, level) }
@@ -81,7 +84,8 @@ enum NotesCheckRun {
                                 return finish(["status": "failed", "reason": "the notes file could not be written: \(error.localizedDescription)"])
                             }
                             finish(["status": "ok", "transcript": heard, "heard": !expect.isEmpty && VoiceCheck.heard(heard, expecting: expect),
-                                    "labelled": segments.allSatisfy { $0.who == .others }, "file": file, "buffers": buffers])
+                                    "labelled": segments.allSatisfy { $0.who == .others }, "file": file, "buffers": buffers, "loudest": Double(loudest),
+                                    "format": format, "partials": recognizer.partials, "problems": problems])
                         }
                     }
                 }

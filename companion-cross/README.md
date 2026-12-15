@@ -78,6 +78,15 @@ Microsoft's online service. Only the words go to FriedLiver, over a local pipe o
 speech language installed says so (Settings › Time & language › Speech). On **Linux** the mic shows greyed out:
 voice isn't available there yet. Details: [docs/VOICE.md](../docs/VOICE.md).
 
+**Take notes of a call** (Windows): click the red tile on the bar (or *Take Notes of a Call* in the menu,
+**Ctrl+Alt+N**, or say "take notes"). The Companion hears both sides on this PC: the microphone ("You") and what
+the PC plays ("Others", through WASAPI loopback of the default output). It turns them into text with Windows'
+own recognizer and never writes the audio. While it listens, the character wears a red dot and a badge says
+"Taking notes · 12:34"; one click stops. FriedLiver's agent writes the notes, which are saved as
+`Meeting notes – <date time>.md` in `Documents\FriedLiver Notes` (or a folder you choose) with the transcript
+folded under them. A one-time sheet first reminds you to tell the others in the call. On Linux the tile is
+greyed: notes aren't available there yet. Details: [docs/VOICE.md](../docs/VOICE.md#meeting-notes).
+
 ## Prompt any app
 
 Connect an app to the character and you can type prompts into it without hunting for its window:
@@ -192,7 +201,8 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 - `src/claude-hooks.js` — hearing from Claude Code: its settings, what a hook says, which window it is (tested).
 - `src/cards.html`, `src/preload-cards.js` — the notification cards.
 - `src/voice.js` (tested), `src/voice-win.js`, `src/voice-link.js`, `src/voice.html`, `src/preload-voice.js` — talking to FriedLiver: the protocol, the Windows speech helper, the connection to the editor, and the panel.
+- `src/notes.js` (tested), `src/notes-win.js`, `src/notes.html`, `src/consent.html`, `src/preload-notes.js`, `src/preload-consent.js` — taking notes of a call: the transcript, file and consent logic, the loopback + microphone helper, the badge, and the one-time sheet.
 - `src/powers.js` — the powers' drawing code; the Mac app ships the same file.
 - `src/vault.js` — the encrypted password store (no Electron; tested).
 - `src/preload-character.js`, `src/preload-passwords.js` — the only bridges between a window and the app; the character window's has no password access.
-- `test/run.js` — the logic checks. `test/reach-win.js` — prompting two real windows, on Windows only (CI runs it). `test/voice-win.js` — voice on a real Windows desktop (CI runs it).
+- `test/run.js` — the logic checks. `test/reach-win.js` — prompting two real windows, on Windows only (CI runs it). `test/voice-win.js` — voice on a real Windows desktop (CI runs it). `test/notes-win.js` — taking notes on a real Windows desktop (CI runs it).
