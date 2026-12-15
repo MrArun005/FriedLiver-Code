@@ -9,7 +9,7 @@ import { chmod, mkdir, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
-import { SYSTEM_LIMITS, SYSTEM_TOOLS, type SystemTool, DEFAULT_OFF, isBrowserApp, isRiskyControl, isRiskyKeys, keysWords, parseKeys, UI_ID, uiOutline, type UiNode } from '../shared/system';
+import { SYSTEM_LIMITS, SYSTEM_TOOLS, type SystemTool, DEFAULT_OFF, isBrowserApp, isRiskyControl, isRiskyKeys, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
 import { checkBrowserUrl, screenshotFile } from './browserRules';
 import { isSensitive } from './permissions';
@@ -138,6 +138,294 @@ public static class FlShot {
 '@
 `;
 
+/**
+ * system_ui_* on Windows: UI Automation, answering in the same one line of JSON as the Mac's friedliver-ui
+ * (native/friedliver-ui.swift), so the host reads both the same way. Ids are child indexes in the control view
+ * from the app's window ("0"); the title bar, scroll bars and (unless asked) the menu bar are left out of the
+ * outline but keep their indexes, so an id means the same whether or not they were shown. Password fields are
+ * never described, read into or filled. The JSON is written here, ASCII only, so no output encoding can bend it.
+ */
+const PS_UI_TYPE = String.raw`Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Windows.Forms
+Add-Type -ReferencedAssemblies ([System.Windows.Automation.AutomationElement].Assembly.Location), ([System.Windows.Automation.ControlType].Assembly.Location), ([System.Windows.Rect].Assembly.Location), ([System.Windows.Forms.SendKeys].Assembly.Location) -IgnoreWarnings -TypeDefinition @'
+using System; using System.Collections; using System.Collections.Generic; using System.Diagnostics; using System.Globalization;
+using System.Runtime.InteropServices; using System.Text; using System.Text.RegularExpressions; using System.Windows.Automation;
+// Only mscorlib and System.dll besides the assemblies named above: Add-Type references no more (so no HashSet, no LINQ).
+public static class FlUi {
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+
+  static readonly TreeWalker Walker = TreeWalker.ControlViewWalker;
+  const int PerParent = 80; // a long list or table: its first rows, then "more inside"
+
+  static readonly Dictionary<ControlType, string> Roles = new Dictionary<ControlType, string> {
+    { ControlType.Button, "button" }, { ControlType.SplitButton, "menu button" }, { ControlType.Edit, "text field" }, { ControlType.Document, "text area" },
+    { ControlType.Text, "text" }, { ControlType.CheckBox, "checkbox" }, { ControlType.RadioButton, "radio button" }, { ControlType.ComboBox, "combo box" },
+    { ControlType.MenuItem, "menu item" }, { ControlType.Menu, "menu" }, { ControlType.MenuBar, "menu bar" }, { ControlType.Hyperlink, "link" },
+    { ControlType.Slider, "slider" }, { ControlType.Spinner, "stepper" }, { ControlType.TabItem, "tab" }, { ControlType.Tab, "tabs" },
+    { ControlType.DataItem, "row" }, { ControlType.ListItem, "row" }, { ControlType.TreeItem, "row" }, { ControlType.HeaderItem, "cell" },
+    { ControlType.List, "list" }, { ControlType.DataGrid, "table" }, { ControlType.Table, "table" }, { ControlType.Tree, "outline" },
+    { ControlType.Image, "image" }, { ControlType.Group, "group" }, { ControlType.Pane, "group" }, { ControlType.ToolBar, "toolbar" },
+    { ControlType.Window, "window" }, { ControlType.TitleBar, "title bar" }, { ControlType.ScrollBar, "scroll bar" }, { ControlType.StatusBar, "status bar" },
+    { ControlType.ProgressBar, "progress" }, { ControlType.Header, "header" }, { ControlType.Separator, "separator" }, { ControlType.ToolTip, "tooltip" },
+    { ControlType.Calendar, "calendar" }, { ControlType.Thumb, "thumb" }
+  };
+  // Roles worth a line of their own even without a name; a group is only shown when named.
+  static readonly List<string> ShownUnnamed = new List<string> { "button", "text field", "text area", "checkbox", "radio button", "popup", "menu button", "slider", "combo box", "tab", "tabs", "stepper", "row", "table", "list", "outline", "toolbar", "window", "menu bar" };
+  static readonly List<string> NoValue = new List<string> { "text", "link", "button", "menu button", "menu item", "menu", "menu bar", "image", "group", "window", "tabs", "toolbar" };
+
+  static string Short(string s, int max) {
+    if (s == null) return null;
+    var one = Regex.Replace(s, @"[\r\n\u2028\u2029]+", " ").Trim();
+    if (one.Length == 0) return null;
+    return one.Length > max ? one.Substring(0, max - 1) + "\u2026" : one;
+  }
+
+  static IntPtr Handle(AutomationElement e) { try { return new IntPtr(e.Current.NativeWindowHandle); } catch (Exception) { return IntPtr.Zero; } }
+
+  /// The app's window: the one in front if it is this app's, else its main window, else its first.
+  static AutomationElement Window(int pid) {
+    var found = AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, pid));
+    if (found.Count == 0) return null;
+    IntPtr main = IntPtr.Zero;
+    try { main = Process.GetProcessById(pid).MainWindowHandle; } catch (Exception) { }
+    foreach (IntPtr want in new IntPtr[] { GetForegroundWindow(), main }) {
+      if (want == IntPtr.Zero) continue;
+      foreach (AutomationElement w in found) if (Handle(w) == want) return w;
+    }
+    return found[0];
+  }
+
+  static List<AutomationElement> Kids(AutomationElement e, int max) {
+    var list = new List<AutomationElement>();
+    var k = Walker.GetFirstChild(e);
+    while (k != null && list.Count < max) { list.Add(k); k = Walker.GetNextSibling(k); }
+    return list;
+  }
+
+  /// The control an id names, or null when the window has changed under it.
+  static AutomationElement Resolve(int pid, string id) {
+    var parts = id.Split('.');
+    if (parts[0] != "0") return null;
+    var e = Window(pid);
+    for (int i = 1; i < parts.Length && e != null; i++) {
+      int index;
+      if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out index)) return null;
+      var kids = Kids(e, index + 1);
+      e = index < kids.Count ? kids[index] : null;
+    }
+    return e;
+  }
+
+  static bool Secure(AutomationElement e) { try { return e.Current.IsPassword; } catch (Exception) { return false; } }
+
+  static string RoleOf(AutomationElement e) {
+    var type = e.Current.ControlType;
+    string word;
+    if (!Roles.TryGetValue(type, out word)) word = type.ProgrammaticName.Replace("ControlType.", "").ToLowerInvariant();
+    if (word == "text field") {
+      // A multi-line Win32 edit (ES_MULTILINE) is a text area, as on the Mac.
+      IntPtr h = Handle(e);
+      if (h != IntPtr.Zero && (GetWindowLong(h, -16) & 0x4) != 0) word = "text area";
+    }
+    if (word == "combo box") {
+      object p;
+      if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) word = "popup";
+    }
+    return word;
+  }
+
+  /// What a person would call it: its name, else the label that names it, else its help text.
+  static string NameOf(AutomationElement e) {
+    var c = e.Current;
+    var name = Short(c.Name, 160);
+    if (name == null && c.LabeledBy != null) { try { name = Short(c.LabeledBy.Current.Name, 160); } catch (Exception) { } }
+    if (name == null) name = Short(c.HelpText, 160);
+    return name ?? "";
+  }
+
+  static string ValueOf(AutomationElement e, string role) {
+    if (NoValue.Contains(role)) return null;
+    object p;
+    if (e.TryGetCurrentPattern(TogglePattern.Pattern, out p)) {
+      var s = ((TogglePattern)p).Current.ToggleState;
+      return s == ToggleState.On ? "on" : s == ToggleState.Off ? "off" : "mixed";
+    }
+    if (role == "radio button" && e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) return ((SelectionItemPattern)p).Current.IsSelected ? "on" : "off";
+    if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p)) return Short(((ValuePattern)p).Current.Value, 300);
+    if (e.TryGetCurrentPattern(RangeValuePattern.Pattern, out p)) return ((RangeValuePattern)p).Current.Value.ToString(CultureInfo.InvariantCulture);
+    if (role == "text area" && e.TryGetCurrentPattern(TextPattern.Pattern, out p)) return Short(((TextPattern)p).DocumentRange.GetText(400), 300);
+    return null;
+  }
+
+  // ---- JSON, ASCII only ----
+  static void Str(StringBuilder b, string s) {
+    b.Append('"');
+    foreach (char ch in s) {
+      if (ch == '"') b.Append("\\\"");
+      else if (ch == '\\') b.Append("\\\\");
+      else if (ch < 0x20 || ch > 0x7e) b.Append("\\u").Append(((int)ch).ToString("x4", CultureInfo.InvariantCulture));
+      else b.Append(ch);
+    }
+    b.Append('"');
+  }
+  static string Json(IDictionary o) { var b = new StringBuilder(); Val(b, o); return b.ToString(); }
+  static void Val(StringBuilder b, object v) {
+    if (v == null) b.Append("null");
+    else if (v is bool) b.Append((bool)v ? "true" : "false");
+    else if (v is int) b.Append(((int)v).ToString(CultureInfo.InvariantCulture));
+    else if (v is string) Str(b, (string)v);
+    else if (v is IDictionary) {
+      b.Append('{'); bool first = true;
+      foreach (DictionaryEntry kv in (IDictionary)v) { if (!first) b.Append(','); first = false; Str(b, (string)kv.Key); b.Append(':'); Val(b, kv.Value); }
+      b.Append('}');
+    } else if (v is IEnumerable) {
+      b.Append('['); bool first = true;
+      foreach (object x in (IEnumerable)v) { if (!first) b.Append(','); first = false; Val(b, x); }
+      b.Append(']');
+    } else Str(b, v.ToString());
+  }
+  static string Answer(params object[] pairs) {
+    var o = new Dictionary<string, object> { { "trusted", true } };
+    for (int i = 0; i + 1 < pairs.Length; i += 2) o[(string)pairs[i]] = pairs[i + 1];
+    return Json(o);
+  }
+  static string Failed(Exception x) {
+    if (x is ElementNotAvailableException) return Answer("error", "gone");
+    if (x is ElementNotEnabledException) return Answer("error", "that control is disabled");
+    if (x is InvalidOperationException) return Answer("error", "that control does not take this action");
+    return Answer("error", "the app refused (" + x.GetType().Name + ")");
+  }
+
+  // ---- read ----
+  public static string Read(int pid, string from, bool menus, int depthLimit, int nodeLimit) {
+    try {
+      var nodes = new List<object>();
+      bool truncated = false;
+      var window = Window(pid);
+      if (window == null) return Answer("title", "", "nodes", nodes, "truncated", false);
+      string title = Short(window.Current.Name, 200) ?? "";
+      AutomationElement start = window;
+      string startId = "0";
+      if (from != "-") { start = Resolve(pid, from); startId = from; if (start == null) return Answer("error", "gone"); }
+      Walk(start, startId, 0, menus, depthLimit, nodeLimit, nodes, ref truncated);
+      return Answer("title", title, "nodes", nodes, "truncated", truncated);
+    } catch (Exception x) { return Failed(x); }
+  }
+
+  static void Walk(AutomationElement e, string id, int depth, bool menus, int depthLimit, int nodeLimit, List<object> nodes, ref bool truncated) {
+    if (nodes.Count >= nodeLimit) { truncated = true; return; }
+    string role; string name; List<AutomationElement> kids;
+    try {
+      if (Secure(e)) return;
+      var type = e.Current.ControlType;
+      // Below where the reading starts: the title bar, scroll bars and the menu bar (unless asked for) are noise.
+      if (depth > 0 && (type == ControlType.TitleBar || type == ControlType.ScrollBar || (!menus && type == ControlType.MenuBar))) return;
+      role = RoleOf(e);
+      name = NameOf(e);
+      kids = Kids(e, PerParent + 1);
+      bool cut = depth >= depthLimit && kids.Count > 0;
+      if (name.Length > 0 || ShownUnnamed.Contains(role)) {
+        var node = new Dictionary<string, object> { { "id", id }, { "role", role }, { "name", name } };
+        var value = ValueOf(e, role);
+        if (value != null && value != name) node["value"] = value;
+        if (!e.Current.IsEnabled) node["disabled"] = true;
+        if (e.Current.HasKeyboardFocus) node["focused"] = true;
+        if (cut || kids.Count > PerParent) node["more"] = true;
+        nodes.Add(node);
+      }
+      if (cut) return;
+    } catch (Exception) { return; } // gone, or the app stopped answering, while being read: left out
+    for (int i = 0; i < kids.Count && i < PerParent; i++) Walk(kids[i], id + "." + i.ToString(CultureInfo.InvariantCulture), depth + 1, menus, depthLimit, nodeLimit, nodes, ref truncated);
+  }
+
+  // ---- describe ----
+  public static string Describe(int pid, string id) {
+    try {
+      var e = Resolve(pid, id);
+      if (e == null) return Answer("error", "gone");
+      if (Secure(e)) return Answer("secure", true);
+      var role = RoleOf(e);
+      return Answer("role", role, "name", NameOf(e), "secure", false, "disabled", !e.Current.IsEnabled);
+    } catch (Exception x) { return Failed(x); }
+  }
+
+  /// Brings the app's window to the front; true when it is there.
+  static bool Front(IntPtr h) {
+    if (h == IntPtr.Zero || !IsWindow(h)) return false;
+    if (IsIconic(h)) ShowWindow(h, 9);
+    SetForegroundWindow(h);
+    if (GetForegroundWindow() != h) {
+      // Windows lets a program bring a window forward only right after it received input: an empty key event counts.
+      keybd_event(0, 0, 0, UIntPtr.Zero); keybd_event(0, 0, 2, UIntPtr.Zero);
+      SetForegroundWindow(h);
+    }
+    for (int i = 0; i < 20 && GetForegroundWindow() != h; i++) System.Threading.Thread.Sleep(25);
+    return GetForegroundWindow() == h;
+  }
+
+  // ---- act ----
+  public static string Act(int pid, string id, string action, string value) {
+    try {
+      var e = Resolve(pid, id);
+      if (e == null) return Answer("error", "gone");
+      if (Secure(e)) return Answer("error", "secure");
+      var window = Window(pid);
+      if (window != null) Front(Handle(window));
+      System.Threading.Thread.Sleep(120);
+      object p;
+      if (action == "press") {
+        if (e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
+        else if (e.TryGetCurrentPattern(TogglePattern.Pattern, out p)) ((TogglePattern)p).Toggle();
+        else if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
+        else if (e.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) ((ExpandCollapsePattern)p).Expand();
+        else return Answer("error", "that control does not take this action");
+      } else if (action == "select") {
+        if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
+        else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
+        else return Answer("error", "that control does not take this action");
+      } else if (action == "focus") {
+        e.SetFocus();
+      } else if (action == "set") {
+        if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) return Answer("error", "that control does not take this action");
+        try { e.SetFocus(); } catch (Exception) { }
+        ((ValuePattern)p).SetValue(value ?? "");
+      } else {
+        return Answer("error", "not an action FriedLiver takes");
+      }
+      return Answer("ok", true);
+    } catch (Exception x) { return Failed(x); }
+  }
+
+  // ---- keys ----
+  // What FriedLiver builds from its own table (winSendKeys in system.ts): modifiers, then one key. Anything else is refused here too.
+  static readonly Regex Combo = new Regex(@"^\^?%?\+?(\{(ENTER|TAB|ESC|BACKSPACE|DELETE|UP|DOWN|LEFT|RIGHT|HOME|END|PGUP|PGDN|F[1-9]|F1[0-2]|\[|\])\}|[a-z0-9 ,./;'=${'`'}\\-])$");
+
+  public static string Keys(int pid, string send) {
+    try {
+      if (send == null || send.IndexOf((char)10) >= 0 || !Combo.IsMatch(send)) return Answer("error", "not a key FriedLiver sends");
+      var window = Window(pid);
+      if (window == null) return Answer("error", "the app has no window to send keys to");
+      var h = Handle(window);
+      if (!Front(h)) return Answer("error", "its window would not come to the front, so no keys were sent");
+      System.Threading.Thread.Sleep(200);
+      // To that app only, never to whatever happens to be in front.
+      uint owner;
+      GetWindowThreadProcessId(GetForegroundWindow(), out owner);
+      if (owner != (uint)pid) return Answer("error", "its window lost the front, so no keys were sent");
+      System.Windows.Forms.SendKeys.SendWait(send);
+      return Answer("ok", true);
+    } catch (Exception x) { return Failed(x); }
+  }
+}
+'@
+`;
+
 /** The scripts PowerShell runs after PS_PRELUDE: `$d` is the data. Each prints JSON or nothing. */
 export const PS = {
   running: String.raw`$r = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [pscustomobject]@{ id = $_.Id; name = $_.ProcessName; title = $_.MainWindowTitle } })
@@ -166,7 +454,33 @@ ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ level = [int][Math]::R
   screenshot: `${PS_SHOT_TYPE}${String.raw`$p = Get-Process -Id ([int]$d.pid)
 if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
 [FlShot]::Save($p.MainWindowHandle, [string]$d.file)`}`,
+  /** system_ui_*: each prints the one line of JSON the Mac helper would. */
+  uiRead: `${PS_UI_TYPE}${String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes)`}`,
+  uiDescribe: `${PS_UI_TYPE}${String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`}`,
+  uiAct: `${PS_UI_TYPE}${String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value)`}`,
+  uiKeys: `${PS_UI_TYPE}${String.raw`[FlUi]::Keys([int]$d.pid, [string]$d.send)`}`,
 };
+
+/** SendKeys' names for the keys system_ui_keys sends (KEY_NAMES); a character SendKeys reads as a command goes in braces. */
+const WIN_KEY_NAMES: Record<string, string> = { return: '{ENTER}', enter: '{ENTER}', tab: '{TAB}', space: ' ', escape: '{ESC}', delete: '{BACKSPACE}', forwarddelete: '{DELETE}', up: '{UP}', down: '{DOWN}', left: '{LEFT}', right: '{RIGHT}', home: '{HOME}', end: '{END}', pageup: '{PGUP}', pagedown: '{PGDN}' };
+export const WIN_KEYS: ReadonlyMap<string, string> = new Map(
+  [...KEY_NAMES].flatMap((k): [string, string][] => {
+    if (Object.hasOwn(WIN_KEY_NAMES, k)) return [[k, WIN_KEY_NAMES[k]]];
+    if (/^f\d+$/.test(k)) return [[k, `{${k.toUpperCase()}}`]];
+    // One character stands for itself; a longer name with no entry above is never sent as text.
+    return k.length === 1 ? [[k, /^[+^%~(){}[\]]$/.test(k) ? `{${k}}` : k]] : [];
+  }),
+);
+/** cmd is Ctrl on Windows: agents say cmd+s. */
+const WIN_MODS: ReadonlyMap<string, string> = new Map([['cmd', '^'], ['ctrl', '^'], ['alt', '%'], ['shift', '+']]);
+
+/** The SendKeys text for a parsed combination, built from the two tables only ("^+s", "{ENTER}"); undefined for anything else. */
+export function winSendKeys(k: KeyCombo): string | undefined {
+  const key = WIN_KEYS.get(k.key);
+  const mods = k.mods.map((m) => WIN_MODS.get(m));
+  if (key === undefined || mods.some((m) => m === undefined)) return undefined;
+  return ['^', '%', '+'].filter((m) => mods.includes(m)).join('') + key;
+}
 
 export function powershell(script: string, data: unknown = {}, env: NodeJS.ProcessEnv = process.env): Exec {
   return {
@@ -281,7 +595,7 @@ export interface SystemDeps {
   openInBrowser?(url: string, signal: AbortSignal): Promise<string>;
   /** Where installed apps are looked for; the platform's own folders when not given. */
   appDirs?: string[];
-  /** The macOS helper that reads and uses an app's controls (bin/friedliver-ui); without it the system_ui_* tools say so. */
+  /** The macOS helper that reads and uses an app's controls (bin/friedliver-ui); without it the system_ui_* tools say so there. Windows needs none (PowerShell and UI Automation). */
   uiHelper?: string;
 }
 
@@ -457,7 +771,7 @@ export class SystemControl {
       }
       case 'system_ui_act': {
         const app = await this.uiApp(call.app);
-        const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean }>(['describe', String(app.pid), call.id], new AbortController().signal);
+        const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string }>(['describe', String(app.pid), call.id], new AbortController().signal);
         if (c.secure) throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
         const role = plain(c.role ?? 'control', 40);
@@ -465,7 +779,9 @@ export class SystemControl {
         const thing = label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
         const verb = call.action === 'press' ? 'Press' : call.action === 'select' ? 'Select' : call.action === 'focus' ? 'Put the cursor in' : 'Fill';
         const text = call.action === 'set_value' ? `${verb} ${thing} with ${quote(call.value, 400)}` : `${verb} ${thing}`;
-        const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, 'set'], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action]);
+        // The Mac helper names the window the id was read in; acting checks it is still the one in front.
+        const inWindow = typeof c.window === 'string' && /^[0-9a-f]{16}$/.test(c.window) ? [c.window] : [];
+        const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, 'set', ...inWindow], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...inWindow]);
         return {
           ...done(`app:${app.name}`, text, `${text} in ${app.name}`, async (signal) => {
             await this.ui(exec, signal);
@@ -479,11 +795,13 @@ export class SystemControl {
         const app = await this.uiApp(call.app);
         const keys = parseKeys(call.keys);
         if (!keys) throw new Error(`${quote(call.keys)} isn't a key combination FriedLiver sends. Use modifiers (cmd, ctrl, alt, shift) and one key, like "cmd+s" or "return".`);
-        const text = `Press ${keysWords(keys)}`;
+        // Windows names them its own way (cmd is Ctrl there).
+        const words = p === 'win' ? winKeysWords(keys) : keysWords(keys);
+        const text = `Press ${words}`;
         return {
           ...done(`app:${app.name}`, text, `${text} in ${app.name}`, async (signal) => {
             await this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], signal);
-            return `Pressed ${keysWords(keys)} in ${app.name}.`;
+            return `Pressed ${words} in ${app.name}.`;
           }),
           once: isBrowserApp(app.name) || isRiskyKeys(keys),
         };
@@ -495,19 +813,41 @@ export class SystemControl {
     }
   }
 
-  /** A running app by name, for the system_ui_* tools (macOS only; FriedLiver itself is not one of them). */
+  /** A running app by name, for the system_ui_* tools (FriedLiver itself is not one of them). */
   private async uiApp(name: string): Promise<RunningApp> {
-    if (this.platform !== 'mac') throw new Error('Seeing and using the controls inside an app works on macOS only for now.');
-    if (!this.deps.uiHelper) throw new Error("This build of FriedLiver has no helper for using other apps' controls.");
-    const want = name.toLowerCase();
-    const app = (await this.running(new AbortController().signal)).apps.find((a) => a.name.toLowerCase() === want);
+    if (this.platform === 'mac' && !this.deps.uiHelper) throw new Error("This build of FriedLiver has no helper for using other apps' controls.");
+    // Windows lists process names ("notepad", "msedge"): any case, with or without ".exe".
+    const key = (n: string) => (this.platform === 'win' ? n.replace(/\.exe$/i, '').trim() : n).toLowerCase();
+    const want = key(name);
+    const app = (await this.running(new AbortController().signal)).apps.find((a) => key(a.name) === want);
     if (!app) throw new Error(`${quote(name)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
     if (/^friedliver\b/i.test(app.name) || app.pid === process.pid || app.pid === process.ppid) throw new Error('FriedLiver does not act on its own windows this way.');
     return app;
   }
 
+  /**
+   * The helper's command line on the Mac. On Windows the same request runs as a fixed PowerShell script
+   * (PS.ui*) with the arguments as its data, and keys as SendKeys text made from FriedLiver's own table.
+   */
   private uiExec(args: string[], input?: string): Exec {
-    return { file: this.deps.uiHelper!, args, ...(input !== undefined ? { input } : {}), timeoutMs: 20_000 };
+    if (this.platform !== 'win') return { file: this.deps.uiHelper!, args, ...(input !== undefined ? { input } : {}), timeoutMs: 20_000 };
+    const [command, pid, a, b, depth, nodes] = args;
+    const ps = (script: string, data: object): Exec => ({ ...powershell(script, { pid: Number(pid), ...data }, this.env), timeoutMs: 30_000 });
+    switch (command) {
+      case 'read':
+        return ps(PS.uiRead, { from: a, menus: b === '1', depth: Number(depth), nodes: Number(nodes) });
+      case 'describe':
+        return ps(PS.uiDescribe, { id: a });
+      case 'act':
+        return ps(PS.uiAct, { id: a, action: b, ...(input !== undefined ? { value: input } : {}) });
+      case 'keys': {
+        const send = winSendKeys({ mods: a === '-' ? [] : (a.split(',') as KeyCombo['mods']), key: b });
+        if (!send) throw new Error(`${quote(b)} isn't a key FriedLiver sends on Windows.`);
+        return ps(PS.uiKeys, { send });
+      }
+      default:
+        throw new Error(`Not an app-control request: ${command}`);
+    }
   }
 
   /** Runs the helper and reads its one line of JSON; its refusals become messages for the agent. */
@@ -624,6 +964,7 @@ export class SystemControl {
    * only if it is the same and nothing of another app's is on top.
    */
   private async preparePoint(call: Extract<PointerCall, { tool: 'system_ui_point' }>): Promise<Prepared> {
+    if (this.platform !== 'mac') throw new Error(POINTER_MAC_ONLY);
     const app = await this.uiApp(call.app);
     const pid = String(app.pid);
     const ask = new AbortController().signal;
@@ -683,6 +1024,7 @@ export class SystemControl {
 
   /** Text typed as keys into what has the keyboard focus in the app: for canvases and other places with no field to fill. */
   private async prepareType(call: Extract<PointerCall, { tool: 'system_ui_type' }>): Promise<Prepared> {
+    if (this.platform !== 'mac') throw new Error(POINTER_MAC_ONLY);
     const app = await this.uiApp(call.app);
     const pid = String(app.pid);
     const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean }>(this.uiExec(['focused', pid]), app.name, call, new AbortController().signal);
@@ -722,6 +1064,7 @@ export class SystemControl {
   }
 }
 
+const POINTER_MAC_ONLY = 'Clicking, dragging, scrolling and typing at a point of a window works on macOS only for now.';
 const PASSWORD_FIELD = 'That is a password field. FriedLiver does not click into, read or fill those: the user types it.';
 
 /** What the helper says is under a point. `area`: nothing a person would name there (a canvas). */

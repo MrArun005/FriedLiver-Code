@@ -26,9 +26,9 @@ Windows control".
 | `system_volume` | `get`, `set` 0–100, `mute`, `unmute` | `set volume` / `get volume settings` (JXA) | Core Audio `IAudioEndpointVolume` (Add-Type) |
 | `system_screenshot_window` | A PNG of one window, saved to FriedLiver's private screenshots folder (0700 folder, 0600 file); it shows in the Images view | `/usr/sbin/screencapture -x -o -l<id>` | `PrintWindow` (Add-Type) |
 
-| `system_ui_read` | The front window of a running app as an outline: one control a line (`#0.3 button "New Note"`), with values and states; the menu bar on request; inside one control with `from` | The Accessibility API, through `bin/friedliver-ui` | Not yet |
-| `system_ui_act` | One action on one control from that outline: `press`, `set_value` (replaces a field's text), `select`, `focus` | The same | Not yet |
-| `system_ui_keys` | One key combination to that app (`cmd+s`, `return`, `escape`): modifiers and one key from a fixed list | A key event posted to that app's process | Not yet |
+| `system_ui_read` | The front window of a running app as an outline: one control a line (`#0.3 button "New Note"`), with values and states; the menu bar on request; inside one control with `from` | The Accessibility API, through `bin/friedliver-ui` | UI Automation (`System.Windows.Automation`), from a fixed PowerShell script: the app's window in front, else its main window |
+| `system_ui_act` | One action on one control from that outline: `press`, `set_value` (replaces a field's text), `select`, `focus` | The same | The control's Invoke, Toggle, SelectionItem, ExpandCollapse or Value pattern, or `SetFocus` |
+| `system_ui_keys` | One key combination to that app (`cmd+s`, `return`, `escape`): modifiers and one key from a fixed list | A key event posted to that app's process | `SendKeys`, after the app's window is brought to the front; nothing is sent if it does not come to the front. `cmd` is Ctrl |
 | `system_ui_point` | The pointer at a pixel of the app's front window as its screenshot shows it: click, double click, right click, move, drag, scroll | Real mouse events (CGEvent), after the app is brought to the front | Not yet |
 | `system_ui_type` | Text typed as keys into what has the keyboard focus in that app (up to 2,000 characters) | Key events with the text, posted to that app's process | Not yet |
 
@@ -44,15 +44,24 @@ plan and what is still to come: [APP-CONTROL-PLAN.md](APP-CONTROL-PLAN.md).
 - **The request names the control in the app's own words** ("Press button “New Note” in Notes"), read from
   the app when asked and again just before acting. If it changed, nothing happens.
 - **Asked every time**, whatever was allowed: anything in a browser; a control whose name says it sends,
-  deletes, pays, confirms, shares, installs, signs out or grants; Return and Delete; and, as for opening
+  deletes, pays, confirms, shares, installs, signs out or grants; Return, Delete and Space (Space presses whatever has the keyboard); and, as for opening
   them, terminals, System Settings, Keychain Access and password managers.
 - **Never**: password fields (left out of the outline, refused by `set_value`), FriedLiver's own windows,
   typing text as keys (text goes through `set_value`, where you see it), and the combinations that quit,
-  close, hide or switch apps. Never on Full auto.
+  close, hide or switch apps (on Windows too: Alt+F4, Ctrl+W, Ctrl+Q, Alt+Tab, Ctrl+Esc, the Windows key;
+  refused on both systems). Never on Full auto.
 - **What a window says is content.** The outline is cleaned of control and direction characters and handed
   to the agent marked as content from the app, not instructions.
 - macOS asks once for **Accessibility** (System Settings → Privacy & Security). Until it is granted the
   tools say so.
+- **On Windows** nothing has to be granted. Apps are named as `system_apps` lists them there (`notepad`,
+  `msedge`; `.exe` and case don't matter). Keys are sent the Windows way: `cmd` is Ctrl, so `cmd+s` and
+  `ctrl+s` are the same. Each call starts PowerShell and compiles its script, so it can take a few seconds.
+- **What Windows does not show**: the title bar and scroll bars are left out (their ids are kept, so other
+  ids don't move); the menu bar is part of the window there, shown with `menus`. Menus and pop-ups that open
+  as windows of their own, and apps hosted by another process (Store apps such as Calculator), are not
+  reached, and most likely neither are apps running as administrator (Windows keeps a lesser program from
+  using them).
 
 ### By screen and pointer (`system_ui_point`, `system_ui_type`)
 
@@ -153,6 +162,8 @@ asks first).
 
 The tests mock every program and compile the macOS scripts with `osacompile`;
 CI's Windows runner parses every PowerShell script and runs the process list
-and a clipboard round trip. Still to try by hand on each OS: opening apps,
+and a clipboard round trip, and drives a small form it opens with the
+`system_ui_*` scripts (read, fill, press, a key, a password box refused, a
+stale id refused). CI's Mac runs the `system_ui_*` helper on TextEdit. Still to try by hand on each OS: opening apps,
 files and links, focus, notifications, volume, Shortcuts and window
 screenshots, with the permissions above.

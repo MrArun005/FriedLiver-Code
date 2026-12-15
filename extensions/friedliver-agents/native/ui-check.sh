@@ -141,7 +141,8 @@ assert run("type", pid, text=" typed by pointer").get("ok") is True
 time.sleep(0.6)
 value = area_value()
 print("typed after a click", repr(value))
-assert value == "replaced typed by pointer", value
+# TextEdit may capitalise the first word as it is typed: compare without case.
+assert value.lower() == "replaced typed by pointer", value
 assert run("pointer", pid, "scroll", str(cx), str(cy), "0", "3", text=expect).get("ok") is True
 assert run("pointer", pid, "scroll", str(cx), str(cy), "0", "-3", text=expect).get("ok") is True
 assert run("pointer", pid, "double_click", str(cx), str(cy), "0", "0", text=expect).get("ok") is True

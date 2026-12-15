@@ -1,7 +1,7 @@
 # App control: a plan
 
-Status: **phases 1 and 2 are written for the Mac, off by default, and not yet tried on a real Mac by hand**
-(owner, 2026-12-15: "check and implement"). See "What is built" at the end. Phase 0 (web tasks in
+Status: **phases 1 and 2 are written for the Mac and phase 3 for Windows, off by default, and not yet tried
+by hand on either** (owner, 2026-12-15: "check and implement"). See "What is built" at the end. Phase 0 (web tasks in
 FriedLiver's browser) is still the owner's to try.
 
 Today an agent can open and focus any app ([SYSTEM-CONTROL.md](SYSTEM-CONTROL.md)) but cannot act inside
@@ -157,6 +157,33 @@ CI's Mac, run against a real TextEdit window where the runner allows Accessibili
 (`native/ui-check.sh`). **Not checked: any of it by a person on a real Mac**, in Notes, Finder, Slack or a
 browser. Electron apps, long lists and menus are where it is most likely to need work.
 
+Phase 3, Windows: the same three tools, names, arguments, approvals and answers, over UI Automation. No helper
+to build: four fixed PowerShell scripts (`PS.uiRead`, `uiDescribe`, `uiAct`, `uiKeys` in `src/host/system.ts`)
+share one small C# class compiled by `Add-Type`, and print the same one line of JSON as the Mac helper, so the
+host reads both the same way. The agent's data reaches them only as base64 JSON on stdin, like every other
+Windows script.
+
+How it differs from the Mac:
+
+- **Ids** are child indexes in UI Automation's control view from the app's window (`0`). There is no `1`: the
+  menu bar is inside the window, left out unless `menus` is set, as are the title bar and scroll bars; the
+  indexes of what is left out are kept, so an id means the same either way.
+- **Keys** go through `SendKeys`, built from a fixed table of the same keys, after the app's window is
+  brought to the front. If it does not come to the front nothing is sent: the keys would go to whatever is
+  there. `cmd` is Ctrl. The combinations that close, quit or switch on Windows (Alt+F4, Ctrl+W, Ctrl+Q,
+  Alt+Tab, Ctrl+Esc, Ctrl+Alt+Del) are refused on both systems; the Windows key is not a modifier FriedLiver
+  knows.
+- **Every-time apps** include the Windows names: browsers as processes (`msedge`, `chrome`, `firefox`,
+  `brave`), terminals (`WindowsTerminal`, `wt`, `cmd`, `conhost`, `powershell`, `pwsh`) and password managers.
+- **Not reached**: menus and pop-ups that are windows of their own, Store apps hosted by another process, and
+  most likely apps running as administrator (Windows keeps a lesser program from using them).
+
+Checked: the host and the rules with PowerShell mocked (`test/systemUi.test.ts`: the data goes in on stdin and
+never into the command, the SendKeys table is complete and escaped, the answers become the same words); and
+on CI's Windows runner, every script parsed and, on a WinForms form the test opens: read, a field filled and read
+back, a button pressed, a key sent, a password box left out and refused, a stale id refused. **Not checked: any
+of it by a person on a real Windows machine**, in Notepad, Explorer, Edge or Slack.
+
 ## What is built: phase 4, Mac (2026-12-15)
 
 `system_ui_point` and `system_ui_type` ([SYSTEM-CONTROL.md](SYSTEM-CONTROL.md), "By screen and pointer"), in the
@@ -180,7 +207,21 @@ How it differs from the plan above:
 
 Checked: the arguments, the card's words, the ask-every-time rules and the helper's refusals with the helper
 mocked (`test/systemPointer.test.ts`); on CI's Mac, against a real TextEdit window (`native/ui-check.sh`): the
-window's frame against a real screenshot of it, what is under its centre, a click, typed text read back, scroll,
-double click, drag, a changed target and points outside the window. **Not checked**: any of it by a person on a
+window's frame against a real screenshot of it, what is under its centre, a click (typed text then adds to the
+text instead of replacing the selection), typed text read back, scroll, double click, drag, right click, a changed
+target and points outside the window. **Not checked**: any of it by a person on a
 real Mac; a Retina display (CI's is not); apps that draw their own interface (a video editor, a canvas, a game),
 which is what it is for; scroll direction with natural scrolling; typing into Electron and Java apps.
+
+Fixed in the Mac helper at the same time (phases 1 and 2):
+
+- A read stops after about 12 seconds with what it has, marked as cut, instead of running past the host's
+  20-second limit on a slow app. Not checked on CI: it needs an app that answers slowly.
+- An unnamed container cut at the depth limit, or with more than 80 children, is shown with "more inside"
+  instead of being left out without a word. Checked on TextEdit with a depth of 1.
+- Only the menu bar's closed menus are skipped; an open menu inside the window is read. Checked: the menu bar
+  still lists only its menus, and reading from one shows its items. An open menu in a window is not on CI.
+- The helper refuses malformed ids itself ("0..1") and anything at or below a password field. The ids are
+  checked on CI; the password path is not (TextEdit has no password field).
+- `describe` names the window an id was read in, and `act` refuses the id when another window is in front
+  ("gone"). Checked on CI with a wrong and a right window.

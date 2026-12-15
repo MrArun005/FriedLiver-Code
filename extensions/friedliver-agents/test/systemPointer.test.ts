@@ -277,3 +277,19 @@ describe('SystemControl: typing', () => {
     await expect((await background.sys.prepare({ tool: 'system_ui_type', app: 'Final Cut Pro', text: 'x' })).run(signal)).rejects.toThrow(/did not come to the front/);
   });
 });
+
+describe('SystemControl: an id is used in the window it was read in', () => {
+  it('passes the window describe named on to act, and only a token of the helper own shape', async () => {
+    const token = '0123456789abcdef';
+    const { sys, helper } = control(by({ describe: { role: 'button', name: 'Export', window: token }, act: { ok: true } }));
+    await (await sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal);
+    expect(helper()[1].args).toEqual(['act', '601', '0.3', 'press', token]);
+    await (await sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.4', action: 'set_value', value: 'v' })).run(signal);
+    expect(helper()[3]).toMatchObject({ args: ['act', '601', '0.4', 'set', token], input: 'v' });
+    const odd = control(by({ describe: { role: 'button', name: 'Export', window: '--evil' }, act: { ok: true } }));
+    await (await odd.sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal);
+    expect(odd.helper()[1].args).toEqual(['act', '601', '0.3', 'press']);
+    const gone = control(by({ describe: { role: 'button', name: 'Export', window: token }, act: { error: 'gone' } }));
+    await expect((await gone.sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal)).rejects.toThrow(/not there any more/);
+  });
+});
