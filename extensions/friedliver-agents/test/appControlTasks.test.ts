@@ -907,8 +907,23 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       const edit = await a.find(NOTEPAD, (n) => n.role === 'menu item' && /^Edit$/.test(n.name), { menus: true, what: 'the Edit menu' });
       await a.act(NOTEPAD, edit, 'press', 'none');
       // The open menu shows inside the window's tree, under its menu bar item.
-      const stamp = await a.find(NOTEPAD, (n) => n.id.startsWith(`${edit.id}.`) && n.role === 'menu item' && /^Time\/Date/.test(n.name), { menus: true, what: 'Edit ▸ Time/Date', tries: 6 });
-      await a.act(NOTEPAD, stamp, 'press', 'none');
+      const isStamp = (n: OutlineNode) => n.id.startsWith(`${edit.id}.`) && n.role === 'menu item' && /^Time\/Date/.test(n.name);
+      // Ids are places in the window's tree; Notepad's menu flyout can be rebuilt between the read and the press (seen
+      // once on CI: "That control is not there any more"). As FriedLiver tells the agent, and as a model would: read the
+      // window again and press the item where it is now. Any other error, or a third miss, fails the task.
+      for (let again = 0; ; again++) {
+        const stamp = await a.find(NOTEPAD, isStamp, { menus: true, what: 'Edit ▸ Time/Date', tries: 6 });
+        try {
+          await a.act(NOTEPAD, stamp, 'press', 'none');
+          break;
+        } catch (err) {
+          if (again >= 2 || !/not there any more/.test(String(err))) throw err;
+          a.log(`Time/Date moved before the press (${String(err).slice(0, 80)}); reading the window again`);
+          // The menu may have closed with the rebuild: open it again from the (re-read) Edit item.
+          const menu = (await a.read(NOTEPAD, { menus: true })).nodes;
+          if (!menu.some(isStamp)) await a.act(NOTEPAD, await a.find(NOTEPAD, (n) => n.role === 'menu item' && /^Edit$/.test(n.name), { menus: true, what: 'the Edit menu' }), 'press', 'none');
+        }
+      }
       const after = await until(() => a.read(NOTEPAD), (r) => /\d{1,2}[:.]\d{2}/.test(r.nodes.find((n) => n.id === area.id)?.value ?? ''), 5000);
       const v = after.nodes.find((n) => n.id === area.id)?.value ?? '';
       a.log(`the text is now ${JSON.stringify(v)}`);
