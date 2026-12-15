@@ -26,7 +26,31 @@ Windows control".
 | `system_volume` | `get`, `set` 0–100, `mute`, `unmute` | `set volume` / `get volume settings` (JXA) | Core Audio `IAudioEndpointVolume` (Add-Type) |
 | `system_screenshot_window` | A PNG of one window, saved to FriedLiver's private screenshots folder (0700 folder, 0600 file); it shows in the Images view | `/usr/sbin/screencapture -x -o -l<id>` | `PrintWindow` (Add-Type) |
 
+| `system_ui_read` | The front window of a running app as an outline: one control a line (`#0.3 button "New Note"`), with values and states; the menu bar on request; inside one control with `from` | The Accessibility API, through `bin/friedliver-ui` | Not yet |
+| `system_ui_act` | One action on one control from that outline: `press`, `set_value` (replaces a field's text), `select`, `focus` | The same | Not yet |
+| `system_ui_keys` | One key combination to that app (`cmd+s`, `return`, `escape`): modifiers and one key from a fixed list | A key event posted to that app's process | Not yet |
+
 No brightness: neither OS has a built-in way without extra programs.
+
+### Inside an app (`system_ui_*`)
+
+Off until you turn each on (Agents & Accounts → Mac & Windows control, or `friedliver.system.tools`). The
+plan and what is still to come: [APP-CONTROL-PLAN.md](APP-CONTROL-PLAN.md).
+
+- **A control's id** is its path from the window (`0.3.1`); it is good until the window changes, so agents
+  read again after acting. An id that no longer leads anywhere is refused.
+- **The request names the control in the app's own words** ("Press button “New Note” in Notes"), read from
+  the app when asked and again just before acting. If it changed, nothing happens.
+- **Asked every time**, whatever was allowed: anything in a browser; a control whose name says it sends,
+  deletes, pays, confirms, shares, installs, signs out or grants; Return and Delete; and, as for opening
+  them, terminals, System Settings, Keychain Access and password managers.
+- **Never**: password fields (left out of the outline, refused by `set_value`), FriedLiver's own windows,
+  typing text as keys (text goes through `set_value`, where you see it), and the combinations that quit,
+  close, hide or switch apps. Never on Full auto.
+- **What a window says is content.** The outline is cleaned of control and direction characters and handed
+  to the agent marked as content from the app, not instructions.
+- macOS asks once for **Accessibility** (System Settings → Privacy & Security). Until it is granted the
+  tools say so.
 
 What may be opened: apps only by a name from the installed list; files only
 with a document, image or media extension (pdf, txt, md, rtf, docx, xlsx,

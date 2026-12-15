@@ -1183,6 +1183,21 @@
               "type": "boolean",
               "default": true,
               "description": "Screenshot a window (asked every time)"
+            },
+            "system_ui_read": {
+              "type": "boolean",
+              "default": false,
+              "description": "See what is in an app's window (macOS; asked per app; off until you turn it on)"
+            },
+            "system_ui_act": {
+              "type": "boolean",
+              "default": false,
+              "description": "Press, fill and choose things in an app (macOS; asked per app, and every time for anything that sends, deletes or pays)"
+            },
+            "system_ui_keys": {
+              "type": "boolean",
+              "default": false,
+              "description": "Press keys in an app (macOS; asked per app)"
             }
           },
           "additionalProperties": false,
@@ -1195,7 +1210,10 @@
             "system_clipboard_write": true,
             "system_notify": true,
             "system_volume": true,
-            "system_screenshot_window": true
+            "system_screenshot_window": true,
+            "system_ui_read": false,
+            "system_ui_act": false,
+            "system_ui_keys": false
           }
         },
         "friedliver.inlineEdit.agent": {

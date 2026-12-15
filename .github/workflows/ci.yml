@@ -62,6 +62,11 @@ jobs:
       - name: Compile the dictation helper
         if: runner.os == 'macOS'
         run: extensions/friedliver-agents/native/build.sh --check
+      # The helper behind system_ui_* on a real window: TextEdit is opened, read, filled and sent a key.
+      # Where the runner has not been granted Accessibility it warns and passes (built, not exercised).
+      - name: App controls helper on a real window
+        if: runner.os == 'macOS'
+        run: extensions/friedliver-agents/native/ui-check.sh
 
   extensions:
     needs: test

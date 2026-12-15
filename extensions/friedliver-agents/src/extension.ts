@@ -1,4 +1,4 @@
-import { mkdirSync, watch, type FSWatcher } from 'node:fs';
+import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -255,6 +255,8 @@ export class Controller {
       sensitive: [appBundle(vscode.env.appRoot), userDataDir(context.globalStorageUri.fsPath)],
       links: () => (vscode.workspace.getConfiguration('friedliver.links').get('openIn') === 'external' ? 'external' : 'builtin'),
       openInBrowser: (url, signal) => this.browser.call({ tool: 'browser_open', url }, signal),
+      // Built on macOS only (native/build.sh); elsewhere, or in a build without it, the system_ui_* tools say so.
+      ...(process.platform === 'darwin' && existsSync(path.join(context.extensionPath, 'bin', 'friedliver-ui')) ? { uiHelper: path.join(context.extensionPath, 'bin', 'friedliver-ui') } : {}),
     });
     this.customSecrets = new CustomSecrets(context.secrets);
     void this.customSecrets.load(this.customConfig.map((c) => c.id)).catch((err: unknown) => this.log.warn(`Custom agents' variables: ${messageOf(err)}`));

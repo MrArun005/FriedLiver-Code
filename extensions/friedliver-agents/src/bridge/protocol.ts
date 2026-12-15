@@ -6,7 +6,7 @@ import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
 import type { IndexCall } from '../host/projectIndex';
 import { isAgentKey, type AgentKey } from '../shared/model';
-import { SYSTEM_LIMITS } from '../shared/system';
+import { SYSTEM_LIMITS, parseKeys, UI_ID } from '../shared/system';
 
 /** Where the host listens: a Unix socket path or a Windows pipe name. */
 export const BRIDGE_ENV = 'FRIEDLIVER_BRIDGE';
@@ -58,7 +58,12 @@ export type SystemCall =
   | { tool: 'system_notify'; title: string; body: string }
   | { tool: 'system_volume'; action: 'get' | 'mute' | 'unmute' }
   | { tool: 'system_volume'; action: 'set'; level: number }
-  | { tool: 'system_screenshot_window'; window: number };
+  | { tool: 'system_screenshot_window'; window: number }
+  /** Inside an app (docs/APP-CONTROL-PLAN.md): its front window's controls, one action on one, or a key combination. */
+  | { tool: 'system_ui_read'; app: string; from?: string; menus?: boolean }
+  | { tool: 'system_ui_act'; app: string; id: string; action: 'press' | 'select' | 'focus' }
+  | { tool: 'system_ui_act'; app: string; id: string; action: 'set_value'; value: string }
+  | { tool: 'system_ui_keys'; app: string; keys: string };
 
 export type BrowserCall = Extract<BridgeCall, { tool: `browser_${string}` }>;
 
@@ -98,6 +103,7 @@ const query = (v: unknown): v is string => typeof v === 'string' && v.trim() !==
 // eslint-disable-next-line no-control-regex
 const PLAIN = /^[^\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+$/;
 const name = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= SYSTEM_LIMITS.name && PLAIN.test(v);
+const uiId = (v: unknown): v is string => typeof v === 'string' && UI_ID.test(v);
 const windowId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0 && (v as number) <= 0x7fffffff;
 /** Exactly one of these keys is present (and nothing else is checked here). */
 const oneOf = (a: Obj, keys: string[]): string | undefined => {
@@ -201,6 +207,21 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       return (a.action === 'get' || a.action === 'mute' || a.action === 'unmute') && a.level === undefined ? { tool, action: a.action } : null;
     case 'system_screenshot_window':
       return windowId(a.window) ? { tool, window: a.window } : null;
+    case 'system_ui_read':
+      if (!name(a.app) || (a.from !== undefined && !uiId(a.from)) || (a.menus !== undefined && typeof a.menus !== 'boolean')) return null;
+      return { tool, app: a.app, ...(a.from !== undefined ? { from: a.from } : {}), ...(a.menus ? { menus: true } : {}) };
+    case 'system_ui_act':
+      if (!name(a.app) || !uiId(a.id)) return null;
+      if (a.action === 'set_value') {
+        // Text for a field: newlines and tabs are text; other control characters and direction overrides are not.
+        // eslint-disable-next-line no-control-regex
+        return typeof a.value === 'string' && a.value.length <= SYSTEM_LIMITS.uiValue && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(a.value)
+          ? { tool, app: a.app, id: a.id, action: 'set_value', value: a.value }
+          : null;
+      }
+      return (a.action === 'press' || a.action === 'select' || a.action === 'focus') && a.value === undefined ? { tool, app: a.app, id: a.id, action: a.action } : null;
+    case 'system_ui_keys':
+      return name(a.app) && typeof a.keys === 'string' && a.keys.length <= 40 && parseKeys(a.keys) ? { tool, app: a.app, keys: a.keys } : null;
     case 'index_changes':
       if (a.since === undefined) return { tool };
       return typeof a.since === 'string' && /^([0-9a-fA-F]{8,64}|last_turn)$/.test(a.since) ? { tool, since: a.since } : null;

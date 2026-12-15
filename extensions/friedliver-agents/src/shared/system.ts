@@ -11,6 +11,9 @@ export const SYSTEM_TOOLS = [
   'system_notify',
   'system_volume',
   'system_screenshot_window',
+  'system_ui_read',
+  'system_ui_act',
+  'system_ui_keys',
 ] as const;
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
@@ -27,6 +30,9 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_notify: 'Show a notification',
   system_volume: 'Read or change the volume',
   system_screenshot_window: 'Screenshot a window',
+  system_ui_read: "See what is in an app's window",
+  system_ui_act: 'Press, fill and choose things in an app',
+  system_ui_keys: 'Press keys in an app',
 };
 
 /** "Wants to …" on an approval card. */
@@ -40,6 +46,9 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_notify: 'show a notification',
   system_volume: 'use the volume',
   system_screenshot_window: 'screenshot a window',
+  system_ui_read: 'see what is on screen in',
+  system_ui_act: 'use',
+  system_ui_keys: 'press keys in',
 };
 
 export const SYSTEM_LIMITS = {
@@ -51,6 +60,12 @@ export const SYSTEM_LIMITS = {
   name: 1024,
   /** Actions one chat (or external session) may take per minute. */
   perMinute: 30,
+  /** system_ui_read: how deep and how much of a window is described. */
+  uiDepth: 14,
+  uiNodes: 400,
+  uiBytes: 24 * 1024,
+  /** Text set into a field by system_ui_act. */
+  uiValue: 10_000,
 };
 
 /** Tools never remembered, and never allowed for a whole chat: each use is asked for (Allow once). */
@@ -103,6 +118,19 @@ const DANGEROUS_APPS = new Set([
   'run',
   'mmc',
   'settings',
+  // Password managers: what they show is secrets (docs/APP-CONTROL-PLAN.md, rule 2).
+  '1password',
+  '1password 7',
+  'bitwarden',
+  'lastpass',
+  'dashlane',
+  'keepassxc',
+  'keepassx',
+  'enpass',
+  'strongbox',
+  'proton pass',
+  'nordpass',
+  'keeper password manager',
 ]);
 const DANGEROUS_WORDS = /terminal|powershell|pwsh|command prompt|\bcmd\b|registry|regedit|keychain|\bshell\b|\bbash\b|\bzsh\b|\bwsl\b|ubuntu|task manager|system (settings|preferences)|policy/i;
 
@@ -144,5 +172,94 @@ export interface SystemSettingsView {
 
 /** Tools that don't exist on a platform: the page shows them off, and they answer "not supported". */
 export function unsupportedOn(platform: SystemSettingsView['platform']): SystemTool[] {
-  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut'] : [...SYSTEM_TOOLS];
+  // Acting inside apps is the Mac's Accessibility API for now; Windows (UI Automation) is phase 3 of the plan.
+  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut', ...UI_TOOLS] : [...SYSTEM_TOOLS];
+}
+
+// ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----
+
+export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys'] as const satisfies readonly SystemTool[];
+export const isUiTool = (tool: SystemTool): boolean => (UI_TOOLS as readonly SystemTool[]).includes(tool);
+
+/** Off until the user turns them on: new, and they act inside other apps. */
+export const DEFAULT_OFF: ReadonlySet<SystemTool> = new Set(UI_TOOLS);
+
+/** A control's id in an outline: its path from the window, child by child ("0.3.1"). */
+export const UI_ID = /^\d{1,3}(\.\d{1,3}){0,23}$/;
+export const UI_ACTIONS = ['press', 'set_value', 'select', 'focus'] as const;
+export type UiAction = (typeof UI_ACTIONS)[number];
+
+/**
+ * Browsers show any site, so "always allow Safari" would be "always allow every site": each use in
+ * one is asked for (the plan's per-site rule comes with reading the page's address, later).
+ */
+const BROWSERS = new Set(['safari', 'google chrome', 'chrome', 'chromium', 'firefox', 'arc', 'brave browser', 'microsoft edge', 'opera', 'vivaldi', 'orion', 'duckduckgo', 'zen browser', 'zen', 'tor browser', 'safari technology preview']);
+export const isBrowserApp = (name: string): boolean => BROWSERS.has(name.replace(/\.app$/i, '').trim().toLowerCase());
+
+/**
+ * A control whose name says it sends, deletes or pays: pressing it is asked for every time, whatever
+ * was allowed for its app. Whole words, any case; a few languages' worth is out of scope.
+ */
+const RISKY = /\b(send|sent|post|publish|reply all|submit|delete|remove|erase|trash|discard|empty|pay|buy|purchase|order|checkout|check out|confirm|transfer|donate|subscribe|unsubscribe|sign out|log out|install|uninstall|format|reset|share|invite|accept|approve|merge|deploy|allow|grant|authori[sz]e)\b/i;
+export const isRiskyControl = (name: string): boolean => RISKY.test(name);
+
+const KEY_NAMES = new Set(['return', 'enter', 'tab', 'space', 'escape', 'delete', 'forwarddelete', 'up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown', ...'abcdefghijklmnopqrstuvwxyz0123456789'.split(''), ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`), ',', '.', '/', ';', "'", '[', ']', '-', '=', '`', '\\']);
+const MODIFIERS = ['cmd', 'ctrl', 'alt', 'shift'] as const;
+export interface KeyCombo {
+  mods: (typeof MODIFIERS)[number][];
+  key: string;
+}
+
+/**
+ * "cmd+s", "shift+tab", "return": modifiers then exactly one key from a fixed list. A bare letter or
+ * digit is refused (text goes through set_value, where the user sees it), as are combinations that
+ * quit, close, lock or switch away.
+ */
+export function parseKeys(text: string): KeyCombo | undefined {
+  const parts = text.toLowerCase().replace(/\s+/g, '').replace(/command|⌘/g, 'cmd').replace(/control|⌃/g, 'ctrl').replace(/option|opt|⌥/g, 'alt').replace(/⇧/g, 'shift').replace(/\+\+$/, '+plus').split('+');
+  const key = parts.pop() ?? '';
+  const mods = [...new Set(parts)];
+  if (!KEY_NAMES.has(key) || !mods.every((m): m is KeyCombo['mods'][number] => (MODIFIERS as readonly string[]).includes(m))) return undefined;
+  const ordered = MODIFIERS.filter((m) => mods.includes(m));
+  if (key.length === 1 && !ordered.some((m) => m !== 'shift')) return undefined;
+  const combo = [...ordered, key].join('+');
+  if (['cmd+q', 'cmd+w', 'cmd+tab', 'cmd+space', 'cmd+ctrl+q', 'cmd+alt+escape', 'cmd+shift+q', 'cmd+h', 'cmd+m', 'cmd+alt+w', 'cmd+shift+w'].includes(combo)) return undefined;
+  return { mods: ordered, key: key === 'enter' ? 'return' : key };
+}
+
+const GLYPH: Record<string, string> = { cmd: '⌘', ctrl: '⌃', alt: '⌥', shift: '⇧', return: 'Return', tab: 'Tab', space: 'Space', escape: 'Esc', delete: 'Delete', forwarddelete: 'Forward Delete', up: '↑', down: '↓', left: '←', right: '→', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down' };
+/** "⌘S", "⇧Tab", "Return": how a card names a combination. */
+export const keysWords = (k: KeyCombo): string => k.mods.map((m) => GLYPH[m]).join('') + (GLYPH[k.key] ?? k.key.toUpperCase());
+/** Return sends in a chat or a form, and Delete deletes: asked for every time. */
+export const isRiskyKeys = (k: KeyCombo): boolean => k.key === 'return' || k.key === 'delete' || k.key === 'forwarddelete';
+
+/** One control, as the helper reports it. */
+export interface UiNode {
+  id: string;
+  role: string;
+  name: string;
+  value?: string;
+  disabled?: boolean;
+  focused?: boolean;
+  /** Children were left out (depth or size): read again with `from` set to this id. */
+  more?: boolean;
+}
+
+/** The outline an agent reads: one control a line, indented by depth, capped in bytes. */
+export function uiOutline(app: string, title: string, nodes: UiNode[], truncated: boolean): string {
+  const lines = [`${app}${title ? ` — ${title}` : ''}`];
+  let bytes = lines[0].length;
+  let cut = truncated;
+  for (const n of nodes) {
+    const depth = n.id.split('.').length - 1;
+    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.value}"` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}`;
+    bytes += Buffer.byteLength(line, 'utf8') + 1;
+    if (bytes > SYSTEM_LIMITS.uiBytes) {
+      cut = true;
+      break;
+    }
+    lines.push(line);
+  }
+  if (cut) lines.push('(More than fits: read again with `from` set to a control marked "more inside", or one whose children you need.)');
+  return lines.join('\n');
 }

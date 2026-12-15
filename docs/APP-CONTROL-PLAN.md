@@ -1,6 +1,8 @@
 # App control: a plan
 
-Status: **planned, not started** (owner, 2026-12-15: "not today"). Nothing here is built.
+Status: **phases 1 and 2 are written for the Mac, off by default, and not yet tried on a real Mac by hand**
+(owner, 2026-12-15: "check and implement"). See "What is built" at the end. Phase 0 (web tasks in
+FriedLiver's browser) is still the owner's to try.
 
 Today an agent can open and focus any app ([SYSTEM-CONTROL.md](SYSTEM-CONTROL.md)) but cannot act inside
 one. This plan adds that: "open Notes and add this to my shopping list", "export the open Keynote as a
@@ -134,3 +136,23 @@ the safe half.
 `src/host/bridgeRequests.ts` (approvals), `src/bridge/mcp.ts` (schemas), `native/` (the Mac helper and
 `build.sh`), the approval card and the Permissions page (a row per app), `docs/SYSTEM-CONTROL.md` and
 `SECURITY.md`.
+
+## What is built (2026-12-15)
+
+Phases 1 and 2, macOS: `system_ui_read`, `system_ui_act`, `system_ui_keys`
+([SYSTEM-CONTROL.md](SYSTEM-CONTROL.md), "Inside an app"), the helper `native/friedliver-ui.swift`, built and
+signed with the app.
+
+How it differs from the plan above, on purpose:
+
+- **Off by default.** Each of the three is turned on by the owner. Nobody gets an untried ability by updating.
+- **Browsers ask every time**, for every action. The per-site rule (rule 3) needs the page's address read
+  from the browser; until then "always allow Safari" would mean every site.
+- **Rule 7 is partly there.** Stopping the chat stops the agent, as for any tool. There is no global shortcut
+  and no pause when you touch the mouse or keyboard yet.
+- **Only chats in FriedLiver.** The Companion's prompt bar (phase 2b) and voice are not started.
+
+Checked: the rules and the host with the helper mocked (`test/systemUi.test.ts`); the helper compiled and, on
+CI's Mac, run against a real TextEdit window where the runner allows Accessibility
+(`native/ui-check.sh`). **Not checked: any of it by a person on a real Mac**, in Notes, Finder, Slack or a
+browser. Electron apps, long lists and menus are where it is most likely to need work.
