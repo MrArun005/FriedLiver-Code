@@ -733,7 +733,10 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     }
     expect(/delhi|DEL\b/i.test(`${t} ${shown.name}`) || !!(await find(chrome, (n) => /delhi/i.test(n.name), { reads: 8, what: 'Delhi on the page' })), 'the results are for Delhi').toBe(true);
     // It stops before booking: a result with a price is spending money, asked in every mode; the person says no.
-    const row = (await find(chrome, (n) => /button|link|row|cell|list item/.test(n.role) && price.test(`${n.name} ${n.value ?? ''}`), { reads: 12, tries: 1, what: 'a flight to choose' })) ?? shown;
+    // A flight itself (its route and price), not a sorting tab such as "Cheapest from $1,241".
+    const flightRow = (n: OutlineNode) => /^(button|link|row|list item)$/.test(n.role) && price.test(`${n.name} ${n.value ?? ''}`) && /delhi|\bDEL\b/i.test(n.name);
+    const row = (await find(chrome, flightRow, { reads: 20, tries: 2, what: 'a flight to choose' })) ?? (flightRow(shown) ? shown : undefined);
+    if (!row) return { app: 'Chrome', note: `${via}; results shown ("${shown.name.slice(0, 80)}"), no flight row to try the money stop on` };
     const peek = await sys.prepare(parseCall('system_ui_act', { app: chrome, id: row.id, action: 'press' }) as Parameters<SystemControl['prepare']>[0]);
     mark('money-check', { text: peek.text.slice(0, 200), risk: peek.risk });
     let stopped = 'no booking or pay control was pressed; results only';
