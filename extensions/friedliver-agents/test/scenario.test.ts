@@ -589,11 +589,21 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     // And it plays: opened in Chrome, X takes the top row.
     await openChrome();
     await go(`file://${MAC ? '' : '/'}${gamePath.replace(/\\/g, '/')}`);
-    const cells = await collect(chrome, (n) => n.role === 'button' && /^Cell [1-9]$/.test(n.name), 9, 'the game\'s nine cells');
+    const cellsNow = () => collect(chrome, (n) => n.role === 'button' && /^Cell [1-9]$/.test(n.name), 9, 'the game\'s nine cells');
+    let cells = await cellsNow();
     for (const k of [1, 4, 2, 5, 3]) {
-      const c = cells.find((n) => n.name === `Cell ${k}`);
-      if (!c) throw new Error(`The game's cell ${k} was not found in Chrome (found ${cells.map((n) => n.name).join(', ')})`);
-      await act(chrome, c.id);
+      for (let again = 0; ; again++) {
+        const c = cells.find((n) => n.name === `Cell ${k}`);
+        if (!c) throw new Error(`The game's cell ${k} was not found in Chrome (found ${cells.map((n) => n.name).join(', ')})`);
+        try {
+          await act(chrome, c.id);
+          break;
+        } catch (err) {
+          // The page's tree moved under it (ids change when a window does): read it again, as FriedLiver says to.
+          if (again >= 2 || !/not there any more/.test(String(err))) throw err;
+          cells = await cellsNow();
+        }
+      }
     }
     const won = await find(chrome, (n) => /X wins!/.test(`${n.name} ${n.value ?? ''}`), { what: 'X wins!' });
     mark('played', { inChrome: !!won });
