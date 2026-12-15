@@ -18,12 +18,27 @@ sign-in is allowed (Google can refuse embedded browsers), whether the agent find
 whether Send asks first. Fix what fails there. The native-app tools below are for what a browser cannot
 reach, and for the case where a site refuses to sign in inside FriedLiver.
 
-## The model: Sky (owner, 2026-12-15)
+## The model: Skydive (owner, 2026-12-15)
 
-The owner's reference is OpenAI's Sky (the Mac app it bought in October 2025): a floating prompt bar over
-any app, plain words in, and it acts in whatever is open, by way of the macOS Accessibility API. That is
-the same mechanism as phases 1 and 2 below, with a different front door. So the front door here is two
-things:
+The owner's reference is OpenAI's Skydive, released 2026-12-14 as a mode of ChatGPT's Mac app: by voice or
+text it clicks, types and moves between apps. As reported, it watches a **live video of the desktop**
+rather than taking screenshots (OpenAI says 17 to 26 times faster than its earlier computer use), runs on
+OpenAI's own model, asks macOS for Screen Recording and for permission to click and type, and pauses before
+sending a message or deleting a file for good. Mac only for now; Pro and Business Premium.
+
+What that changes here:
+
+- **It is the screen-and-pointer route, made fast.** This plan had that as a slow last resort (phase 4).
+  Skydive shows it need not be slow, but its speed comes from OpenAI's model and video pipeline, which
+  FriedLiver does not have: FriedLiver drives other vendors' agents. So the order below stands
+  (Accessibility first: it works with every agent and costs no vendor call to see the screen), and phase 4
+  is no longer "decide whether" but "build it on whichever vendor's computer-use an agent already has",
+  measured against Skydive.
+- **Its pause-before-send is rule 6 below.** Keep it.
+- **Voice.** Skydive is spoken to. FriedLiver already has dictation (`native/friedliver-dictate`); the
+  Companion's prompt bar should take it too.
+
+The front door is two things:
 
 - **A FriedLiver chat**, as planned below.
 - **The Companion's prompt bar.** It is already a floating bar over every app that knows the app in front.
@@ -50,9 +65,9 @@ How they reach the app:
   (`System.Windows.Automation`), the Companion's `reach-os.js` for window handling.
 - **Linux**: not offered, as with the rest of Mac & Windows control.
 
-**Not in this plan**: looking at the screen and moving the pointer. It reaches apps that expose nothing
-(games, some canvas-drawn tools) but is slow, costs a vendor call per step, and misclicks. It is phase 4,
-decided after the first three are in use.
+**Later, not first**: looking at the screen and moving the pointer (what Skydive does). It reaches apps
+that expose nothing (games, some canvas-drawn tools), but needs a vendor's computer-use model and its cost
+per step. It is phase 4.
 
 ## Rules (the part that matters)
 
@@ -87,7 +102,7 @@ SECURITY.md already says for `system_*`:
 | 1 | **Read, on the Mac.** The helper, `system_ui_read`, the per-app approval, the outline format and its caps. No acting. | An agent can describe what is on screen in Notes, Finder, Safari and Slack; secure fields never appear; tests cover the outline and the approval rules. |
 | 2 | **Act, on the Mac.** `system_ui_act` and `system_ui_keys`, rules 4 to 7. | The three example tasks at the top work by hand on a real Mac; a changed control is refused; send/delete/pay always ask. |
 | 3 | **Windows.** The same three tools over UI Automation. | The same tasks in Notepad, Explorer, Edge and Slack on a real Windows machine. |
-| 4 | **Decide on screen-and-pointer.** Measure which apps phases 1 to 3 could not use, then decide whether the fallback is worth its cost. | A written decision, with the list of apps. |
+| 4 | **Screen and pointer**, for the apps phases 1 to 3 could not use: through the computer-use ability an agent's vendor already offers, under the same rules. | The apps listed in phase 3's notes as unreachable can be used; speed and misclicks measured against Skydive. |
 
 Each phase is its own pull request and release. Phase 1 ships alone: reading is useful by itself and is
 the safe half.
