@@ -143,10 +143,11 @@ export class VoiceRun {
       for (const k of [...this.targets.keys()].slice(0, -8)) this.targets.delete(k);
     };
     if (action.kind === 'stop') {
-      if (!held) return false;
-      await crew.stop(held.id);
-      this.deps.reply({ type: 'stopped' });
-      this.deps.reply({ type: 'said', agent: held.name, text: `${held.name} stopped. The others keep working.` });
+      // "Hey Pilot, stop" arrives as a stop with "Hey Pilot" before it: that agent only.
+      const named = held ?? (action.before ? this.namedOnly(crew.route(action.before, action.to)) : action.to ? crew.find(action.to) : undefined);
+      if (!named) return false;
+      target(named);
+      await this.stopOne(named);
       return true;
     }
     const r = crew.route(action.text, action.to ?? held?.name);
@@ -164,14 +165,22 @@ export class VoiceRun {
     const m = crew.find(r.name);
     if (!m) return false;
     target(m);
-    if (r.kind === 'stop') {
-      await crew.stop(m.id);
-      this.deps.reply({ type: 'stopped' });
-      this.deps.reply({ type: 'said', agent: m.name, text: `${m.name} stopped. The others keep working.` });
-    } else if (r.kind === 'status') this.deps.reply({ type: 'said', agent: m.name, text: crew.status(m.id) });
+    if (r.kind === 'stop') await this.stopOne(m);
+    else if (r.kind === 'status') this.deps.reply({ type: 'said', agent: m.name, text: crew.status(m.id) });
     else if (!r.text) this.deps.reply({ type: 'said', agent: m.name, text: `${m.name} is listening.` });
     else await this.give(m, r.text);
     return true;
+  }
+
+  /** A name and nothing else ("Hey Pilot"): that agent. */
+  private namedOnly(r: Route): { id: string; name: string } | undefined {
+    return r.kind === 'task' && !r.text ? this.deps.crew?.find(r.name) : undefined;
+  }
+
+  private async stopOne(m: { id: string; name: string }): Promise<void> {
+    await this.deps.crew!.stop(m.id);
+    this.deps.reply({ type: 'stopped' });
+    this.deps.reply({ type: 'said', agent: m.name, text: `${m.name} stopped. The others keep working.` });
   }
 
   private async give(m: { id: string; name: string }, text: string): Promise<void> {

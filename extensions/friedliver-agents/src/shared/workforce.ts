@@ -13,7 +13,7 @@ export const TOOL_GROUPS: readonly ToolGroup[] = ['code', 'browser', 'apps', 'ag
 
 export type RoleKey = 'all' | 'build' | 'research' | 'review' | 'operate';
 export const ROLES: Record<RoleKey, { title: string; hint: string; tools: readonly ToolGroup[] }> = {
-  all: { title: 'Everything', hint: 'Code, the browser, your apps and other agents', tools: TOOL_GROUPS },
+  all: { title: 'Generalist', hint: 'Code, the browser, your apps and other agents', tools: TOOL_GROUPS },
   build: { title: 'Builder', hint: 'Edits files, runs commands, uses the browser', tools: ['code', 'browser', 'agents'] },
   research: { title: 'Researcher', hint: 'Reads and browses; changes nothing', tools: ['browser', 'agents'] },
   review: { title: 'Reviewer', hint: 'Reads the project only; changes nothing', tools: [] },
@@ -88,7 +88,7 @@ const STATUS = [
 
 /** Whether these words ask how the work goes rather than give work. */
 export function isStatusQuestion(text: string): boolean {
-  const flat = tokens(text).map((t) => t.word).join(' ');
+  const flat = (fold(text).match(/[\p{L}\p{N}']+/gu) ?? []).map((w) => w.replace(/’/g, "'")).join(' ');
   return !!flat && flat.split(' ').length <= 8 && STATUS.some((re) => re.test(flat));
 }
 

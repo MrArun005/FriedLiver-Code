@@ -232,7 +232,8 @@ export interface VoiceTiming {
 export const DEFAULT_VOICE_TIMING: VoiceTiming = { stableMs: 500, stopStableMs: 500, minWords: 2 };
 
 /** `utterance`: the press of the mic it came from (none for typed words); `to`: the named agent its wake word heard. */
-export type VoiceAction = ({ kind: 'send'; text: string; first: boolean } | { kind: 'stop' }) & { utterance?: string; to?: string };
+/** A stop's `before`: the unsent words dropped with it ("Hey Pilot, stop" → "Hey Pilot"), so a named agent's stop is that agent's. */
+export type VoiceAction = ({ kind: 'send'; text: string; first: boolean } | { kind: 'stop'; before?: string }) & { utterance?: string; to?: string };
 
 /**
  * One utterance (one press of the mic): the latest whole transcript, what of it was handled, and when it last
@@ -319,8 +320,9 @@ export class Utterance {
       if (stopAt >= 0) {
         // What came before the stop is dropped with it: the person changed their mind.
         const c = clauses[stopAt];
+        const before = tail.slice(0, c.index).trim();
         this.handle(start + c.index + c[0].length);
-        this.stopped(out);
+        this.stopped(out, before);
         continue;
       }
       if (final) {
@@ -343,7 +345,11 @@ export class Utterance {
   }
 
   /** A stop: what is said after it is a new request, not a follow-up to the stopped one. */
-  private stopped(out: VoiceAction[]): void {
+  /** The unsent words the last stop dropped ("Hey Pilot" of "Hey Pilot, stop"), for a named agent's stop. */
+  stopBefore = '';
+
+  private stopped(out: VoiceAction[], before = ''): void {
+    this.stopBefore = before;
     out.push({ kind: 'stop' });
     this.sent = false;
     this.sentLetters = [];
@@ -420,7 +426,8 @@ export class VoiceSession {
   private tag(utterance: string, actions: VoiceAction[]): VoiceAction[] {
     for (const key of [...this.to.keys()]) if (!this.utterances.has(key)) this.to.delete(key);
     const to = this.to.get(utterance);
-    return actions.map((a) => ({ ...a, utterance, ...(to ? { to } : {}) }));
+    const before = this.utterances.get(utterance)?.stopBefore;
+    return actions.map((a) => ({ ...a, utterance, ...(to ? { to } : {}), ...(a.kind === 'stop' && before ? { before } : {}) }));
   }
 
   nextDeadline(): number | undefined {

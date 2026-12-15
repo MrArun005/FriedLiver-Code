@@ -513,7 +513,15 @@ export class BridgeRequests {
       const chatId = caller?.id ?? id;
       const owner = { chatId, name: caller ? (caller.crew ?? agentFace(caller.agent).name) : EXTERNAL_AGENT };
       try {
-        return await lock.hold(owner, signal, (held) => this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected), (holder) => this.host.screenWait?.(chatId, screenWaitText(holder)));
+        return await lock.hold(
+          owner,
+          signal,
+          (held) => {
+            this.host.screenWait?.(chatId, undefined);
+            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected);
+          },
+          (holder) => this.host.screenWait?.(chatId, screenWaitText(holder)),
+        );
       } finally {
         this.host.screenWait?.(chatId, undefined);
       }
@@ -525,7 +533,6 @@ export class BridgeRequests {
   private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, work: WorkMode | undefined, prepared: Prepared, redirected: () => boolean): Promise<{ text: string; summary: string }> {
     const sys = this.host.system!;
     if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
-    this.host.screenWait?.(caller?.id ?? id, undefined);
     // The file, app or window may have changed while the user decided (or while the step waited for the screen): act only on what they saw.
     const now = await sys.prepare(call);
     if (now.target !== prepared.target || now.text !== prepared.text || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');

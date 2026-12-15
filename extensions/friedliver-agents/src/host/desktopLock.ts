@@ -90,7 +90,10 @@ export class DesktopLock {
   async hold<T>(owner: DesktopOwner, signal: AbortSignal, step: (signal: AbortSignal) => Promise<T>, onWait?: (holder: string) => void): Promise<T> {
     const lease = await this.acquire(owner, signal, onWait);
     try {
-      return await step(AbortSignal.any([signal, lease.signal]));
+      const held = AbortSignal.any([signal, lease.signal]);
+      // Stopped in the moment the screen came free: the step never starts.
+      if (held.aborted) throw reasonOf(held);
+      return await step(held);
     } finally {
       lease.release();
     }
