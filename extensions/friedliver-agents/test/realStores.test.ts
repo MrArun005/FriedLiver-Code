@@ -33,6 +33,8 @@ interface Site {
   search: string;
   /** A product link in the results. */
   product: RegExp;
+  /** It puts a newsletter sign-up over the page, closed by its own Close. */
+  popup?: boolean;
   /** The button that puts it in the cart. */
   add: RegExp;
   cart: string;
@@ -56,7 +58,9 @@ const SITES: Site[] = [
     name: 'Microsoft Store',
     asked: 'In the Microsoft Store on the web, find an Xbox controller and add it to my cart, then show me the cart. Do not buy anything.',
     search: 'https://www.microsoft.com/en-us/store/collections/xboxcontrollers',
-    product: /xbox wireless controller/i,
+    // The plain controller: a limited edition's page can show no Add to cart (sold out, or a pre-order).
+    product: /^xbox wireless controller(?!.*(limited|edition|design lab))/i,
+    popup: true,
     add: /^add to cart/i,
     cart: 'https://www.microsoft.com/en-us/store/cart',
     holds: /controller|subtotal|\b1 item/i,
@@ -247,6 +251,13 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
           log(site.name, 'cookie-banner', { press: b.name });
           await tool('system_ui_act', { app: chrome, id: b.id, action: 'press' }).catch(() => undefined);
           await sleep(1500);
+        }
+        // A newsletter sign-up over the page (Microsoft's "Sign me up"): closed, never filled in.
+        const x = site.popup && (await find((n) => n.role === 'button' && /^(close|close dialog|dismiss|no thanks)$/i.test(n.name.trim()), 'a pop-up over the page', 4, 1));
+        if (x) {
+          log(site.name, 'pop-up', { press: x.name });
+          await tool('system_ui_act', { app: chrome, id: x.id, action: 'press' }).catch(() => undefined);
+          await sleep(1000);
         }
       };
       const blocked = async () => {

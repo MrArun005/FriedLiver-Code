@@ -485,7 +485,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       const name = a.running.find((n) => re.test(n));
       if (name && a.windows.some((w) => w.app === name)) return name;
       if (Date.now() > end) throw new Error(`No ${re} window came up (running: ${a.running.join(', ')})`);
-      await sleep(2500);
+      await sleep(1500);
     }
   }
 
@@ -595,7 +595,16 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     await sleep(1500);
     await keys(editor, 'cmd+a');
     await type(editor, `${gamePath}\n`);
-    const saved = await waitFor(() => existsSync(gamePath) && readFileSync(gamePath, 'utf8').includes('</html>'), 20_000);
+    let saved = await waitFor(() => existsSync(gamePath) && readFileSync(gamePath, 'utf8').includes('</html>'), 6000);
+    if (!saved) {
+      // The Return can land before the simple dialog has taken the path in (seen on the Mac): its own OK button.
+      const ok = await find(editor, (n) => n.role === 'button' && /^ok$/i.test(n.name.trim()), { reads: 4, what: 'the Save As OK button' });
+      if (ok) {
+        mark('save-ok', { pressed: ok.name });
+        await act(editor, ok.id);
+        saved = await waitFor(() => existsSync(gamePath) && readFileSync(gamePath, 'utf8').includes('</html>'), 10_000);
+      }
+    }
     if (!saved) {
       // The system's own Save dialog instead: its file name field.
       const field = await find(editor, (n) => /text field|combo box/.test(n.role) && /file name|save as|name/i.test(n.name), { what: 'the Save dialog\'s file name' });
@@ -707,12 +716,24 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     await openChrome();
     // Delhi as the destination, the way Google Flights takes it straight from its address (the typed form needed the
     // address anyway on CI, after 20–40 s of trying).
-    const via = 'Google Flights, the destination in its address';
-    await go('https://www.google.com/travel/flights?q=Flights%20to%20Delhi', true);
+    // A runner has no home town for Google to guess (the Mac got an empty "Where from?", Windows a town with no
+    // flights), so the search names one, as a person would type it: London to Delhi.
+    const via = 'Google Flights, London to Delhi in its address';
+    await go('https://www.google.com/travel/flights?q=Flights%20from%20London%20to%20Delhi', true);
     await sleep(2500);
-    const price = /(\$|₹|US\$|USD|rupees|dollars)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees)/i;
+    const price = /(\$|₹|£|€|US\$|USD|rupees|dollars|pounds)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees|British pounds|pounds|euros)/i;
+    const priced = (n: OutlineNode) => price.test(`${n.name} ${n.value ?? ''}`);
     // Results come in over several seconds: looked for again, as a person waits for them.
-    const shown = await find(chrome, (n) => price.test(`${n.name} ${n.value ?? ''}`), { reads: 60, tries: 6, wait: 3000, what: 'a flight with a price' });
+    let shown = await find(chrome, priced, { reads: 40, tries: 4, wait: 3000, what: 'a flight with a price' });
+    // "Oops, something went wrong" (its Reload) or the form without results (its Search): pressed once, as a person would.
+    for (let again = 0; !shown && again < 2; again++) {
+      const button = await find(chrome, (n) => n.role === 'button' && /^(reload|search|try again)$/i.test(n.name.trim()), { reads: 6, what: 'Reload or Search' });
+      if (!button) break;
+      mark('flights-again', { pressed: button.name });
+      await act(chrome, button.id);
+      await sleep(2500);
+      shown = await find(chrome, priced, { reads: 40, tries: 4, wait: 3000, what: 'a flight with a price' });
+    }
     const t = await title(chrome);
     mark('flights', { title: t, via, result: shown?.name.slice(0, 200) ?? '' });
     if (!shown) {
