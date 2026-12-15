@@ -51,6 +51,6 @@ final class GlobalHotKey {
                 DispatchQueue.main.async { if released { hotKey.release?() } else { hotKey.action() } }
             }
             return noErr
-        }, ItemCount(specs.count), &specs, nil, nil)
+        }, specs.count, &specs, nil, nil)
     }
 }

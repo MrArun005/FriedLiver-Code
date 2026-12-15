@@ -48,7 +48,7 @@ final class VoiceListener {
 
     /// Asks once for the microphone and speech recognition (macOS remembers the answers); `done` on the main thread.
     static func authorize(_ done: @escaping (Problem?) -> Void) {
-        let speech = {
+        let speech: () -> Void = {
             switch SFSpeechRecognizer.authorizationStatus() {
             case .authorized: DispatchQueue.main.async { done(nil) }
             case .notDetermined:
@@ -174,7 +174,7 @@ final class VoiceListener {
     /// The words in an audio file, recognized on this Mac only. Skips (with the reason) where the runner
     /// cannot: no on-device model, or speech recognition not allowed for this app.
     static func transcribe(file: URL, done: @escaping (FileResult) -> Void) {
-        let run = {
+        let run: () -> Void = {
             guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")) else { return done(.skipped("Speech has no recognizer for en-US on this Mac")) }
             guard recognizer.supportsOnDeviceRecognition else { return done(.skipped("no on-device speech model for en-US on this Mac (supportsOnDeviceRecognition is false)")) }
             let request = SFSpeechURLRecognitionRequest(url: file)

@@ -70,17 +70,18 @@ final class VoiceLinkClient {
         let sock = fd
         guard sock >= 0, !line.isEmpty else { return }
         writes.async { [weak self] in
-            var bytes = Array(line.utf8)
+            let bytes = Array(line.utf8)
+            let count = bytes.count
             var sent = 0
-            while sent < bytes.count {
-                let n = bytes.withUnsafeMutableBytes { Darwin.write(sock, $0.baseAddress! + sent, bytes.count - sent) }
+            while sent < count {
+                let from = sent
+                let n = bytes.withUnsafeBytes { Darwin.write(sock, $0.baseAddress! + from, count - from) }
                 if n <= 0 {
                     DispatchQueue.main.async { if self?.fd == sock { self?.close() } }
                     return
                 }
                 sent += n
             }
-            bytes.removeAll()
         }
     }
 

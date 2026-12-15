@@ -119,7 +119,7 @@ final class VoiceController {
             heardAny = true
             lastWords = Date()
         }
-        link.send(final ? VoiceWire.final(utterance: id, seq: seq, text: text) : VoiceWire.partial(utterance: id, seq: seq, text: text))
+        link.send(final ? VoiceWire.ended(utterance: id, seq: seq, text: text) : VoiceWire.partial(utterance: id, seq: seq, text: text))
         seq += 1
         if final {
             stopListening()

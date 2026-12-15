@@ -443,7 +443,7 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(partial["text"] as? String, "open TextEdit and \"type\" hello")
         XCTAssertEqual(partial["seq"] as? Int, 3)
         XCTAssertEqual(partial["utterance"] as? String, "m1-1")
-        XCTAssertEqual(object(VoiceWire.final(utterance: "u", seq: 4, text: "x"))["type"] as? String, "final")
+        XCTAssertEqual(object(VoiceWire.ended(utterance: "u", seq: 4, text: "x"))["type"] as? String, "final")
         XCTAssertEqual(object(VoiceWire.cancel(utterance: "u"))["type"] as? String, "cancel")
         XCTAssertEqual(object(VoiceWire.typed("and make it bold"))["text"] as? String, "and make it bold")
         XCTAssertEqual((object(VoiceWire.typed(String(repeating: "y", count: 5000)))["text"] as? String)?.count, VoiceWire.maxText)
@@ -468,7 +468,8 @@ final class VoiceTests: XCTestCase {
         var ids = UtteranceIDs(prefix: "k9")
         let a = ids.make(), b = ids.make()
         XCTAssertNotEqual(a, b)
-        for id in [a, b, UtteranceIDs().make()] {
+        var fresh = UtteranceIDs()
+        for id in [a, b, fresh.make()] {
             XCTAssertNotNil(id.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression), id)
         }
     }

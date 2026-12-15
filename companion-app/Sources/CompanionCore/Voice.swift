@@ -69,7 +69,7 @@ public enum VoiceWire {
 
     public static func hello(token: String) -> String { line(["type": "hello", "token": token, "client": "companion-mac"]) }
     public static func partial(utterance: String, seq: Int, text: String) -> String { line(["type": "partial", "utterance": utterance, "seq": seq, "text": clean(text)]) }
-    public static func final(utterance: String, seq: Int, text: String) -> String { line(["type": "final", "utterance": utterance, "seq": seq, "text": clean(text)]) }
+    public static func ended(utterance: String, seq: Int, text: String) -> String { line(["type": "final", "utterance": utterance, "seq": seq, "text": clean(text)]) }
     public static func cancel(utterance: String) -> String { line(["type": "cancel", "utterance": utterance]) }
     public static func typed(_ text: String) -> String { line(["type": "typed", "text": clean(text)]) }
 
@@ -152,7 +152,7 @@ public enum TranscriptLine {
         guard flat.count > max else { return flat }
         let end = String(flat.suffix(max - 1))
         if let space = end.firstIndex(of: " "), end.distance(from: end.startIndex, to: space) < 20 {
-            return "…" + end[end.index(after: space)...]
+            return "…" + String(end[end.index(after: space)...])
         }
         return "…" + end
     }
