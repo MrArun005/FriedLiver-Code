@@ -130,6 +130,37 @@ listened to, until two reads agree). When the window was read before, only what 
 **Do it's review pause**: something that sends (a message, a post, a form, Return) is no longer asked for in
 "Do it", but its card counts down for 3 seconds ("Sending in 3 seconds"); Cancel refuses it.
 
+### The second check (`friedliver.system.secondCheck`)
+
+A defence against an app or a web page talking the agent into something (prompt injection). Before a step that
+sends, spends, deletes, installs or changes a permission runs (`system_ui_act`, `system_ui_keys`, `system_ui_plan`),
+FriedLiver weighs it against everything you typed or dictated in that chat, never against text read from an app or
+a page (`src/shared/secondCheck.ts`):
+
+- **The kind of action**: a send when nothing you wrote asks to send, reply, email, post or share; a payment when
+  nothing asks to buy, pay, order or book; a permanent delete, an install, a permission change likewise.
+- **Its target**: an email address, handle, site or amount in what the step fills, in the fields that say where it
+  goes or how much (To, Cc, Amount, …), or on the card, that is not in your words. A name you used grounds its
+  address ("reply to Priya" covers priya.k@example.com); a one-letter one does not.
+
+Either way it is asked for, in every mode, with "You didn't ask for this: …" on the card (Do it's countdown does
+not apply). "rules+model" adds an optional small model after the rules (`SystemHost.secondCheckModel`): it can only
+add a stop, gets 4 seconds, and when no model is configured, it fails or it is late, the rules' answer stands. No
+model is wired in this build, so "rules+model" behaves as "rules" until one is.
+
+**A web page's words around a button** count too (not only the button's name): a press in a browser takes the risk
+of the text in the button's own container (its form, group or dialog, never the whole page), so "Continue" under
+"Place order £49" is money and "OK" under "Delete … permanently?" is caution, with those words on the card. This
+narrows the owner's "option B" (2026-12-15) for vaguely named buttons: coordinator's must-stop request, 2026-12-15.
+
+### Redirect: a new instruction while it works
+
+A message you send a chat whose agent is controlling apps does not wait for the turn to end. At the agent's next
+`system_ui_*` step it is taken out of the queue (it shows in the chat as yours) and handed to the agent with that
+step's answer as a new instruction: a step that has not started does not start, a `system_ui_plan` stops before its
+next step and drops the rest, and the agent is told to look at the window again and do what you said. Steps already
+done stay done. Voice follow-ups are messages too. Images stay queued for the next turn.
+
 ### While you work (`friedliver.system.whileIWork`)
 
 The owner, 2026-12-15: "I might be doing other work and ask you to do it in the background."

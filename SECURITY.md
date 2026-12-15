@@ -293,6 +293,16 @@ read the clipboard or screenshot a window. What stands in the way:
   for; Esc twice stops it. The Stop command stops it in either mode. The input watcher listens only, while
   agents act, and logs nothing. "Do it"'s sends wait 3 seconds on their card first. `system_ui_plan` runs
   several ordinary steps on one approval but never a step that spends, cannot be taken back or holds secrets.
+- **The second check** (prompt injection). A step that sends, spends, deletes, installs or changes a
+  permission is compared with what you yourself typed or dictated in the chat, never with an app's or a
+  page's text; a kind of action, recipient, site or amount you never mentioned is asked for in every mode
+  ("You didn't ask for this"). On a web page, a vaguely named button takes the risk of the words around it.
+  What remains: the rules compare words, so a recipient or amount you did mention in another sense passes, and
+  a send to someone you named but on a page you did not mean is still a send you asked for; an optional model
+  check ("rules+model") can add stops but is not wired in this build.
+- **Retention.** Window screenshots for the model: deleted once used or after 10 minutes at most (above).
+  Voice: the dictation helper streams audio to the on-device recognizer and writes none; meeting notes keep
+  their transcript text, never the audio. The action log keeps actions and targets, not what was typed.
 
 What remains: an action you approve does what it says, with your rights. A
 document you let an agent open is opened by its usual app (a PDF reader, a
