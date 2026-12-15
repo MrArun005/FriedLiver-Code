@@ -106,6 +106,11 @@ function Page() {
  * "Mac & Windows control": the system_* tools on or off, one by one, and whether Full auto covers them.
  * Built from the page's existing classes only (acct-card, acct-top, acct-key, acct-block, acct-tag) and the design system's Toggle.
  */
+const APP_CONTROL_WORDS = {
+  careful: 'Careful: ask before each app and before anything that sends, deletes or pays.',
+  doit: "Do it: finish the task; stop only for money, for anything that can't be taken back, and for passwords.",
+};
+
 function SystemCard({ s }: { s: SystemSettingsView }) {
   const on = s.supported && s.enabled;
   const missing = new Set(unsupportedOn(s.platform));
@@ -131,6 +136,19 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
             <Switch label={SYSTEM_WORDS[tool]} on={on && s.tools[tool]} disabled={!on || missing.has(tool)} onChange={(value) => send({ type: 'setSystem', key: tool, value })} />
           </div>
         ))}
+      </div>
+      <div class="acct-block">
+        <h3>Inside apps</h3>
+        <Segmented
+          label="Inside apps"
+          value={s.appControl}
+          onChange={(mode) => send({ type: 'setAppControl', mode })}
+          options={[
+            { value: 'careful', label: 'Careful', disabled: !on },
+            { value: 'doit', label: 'Do it', disabled: !on },
+          ]}
+        />
+        <p class="hint">{s.appControl === 'doit' ? APP_CONTROL_WORDS.doit : APP_CONTROL_WORDS.careful}</p>
       </div>
       <div class="acct-block">
         <div class="acct-top">

@@ -4,6 +4,7 @@
 import type { LinkMode } from './links';
 import { parseDraft, type AgentDraft } from './agentForm';
 import { agentFace, allAgentKeys, CUSTOM_AGENT_ID, customAgents, isAgentKey, isBuiltinAgent, type AgentKey, type BuiltinAgentKey, type CustomAgent, type CustomAgentKey } from './model';
+import { isUiMode, type UiMode } from './appControlMode';
 import { isSystemTool, type SystemSettingsView, type SystemTool } from './system';
 import { defaultChoices, offers, optionKey, type AgentDefaults, type SessionOption } from './session';
 
@@ -456,6 +457,8 @@ export type AccountsMessage =
   | { type: 'setDefault'; agent: AgentKey; key: DefaultKey; value: string }
   /** friedliver.system.enabled, .fullAutoAllowed, or one tool in .tools (the host confirms turning Full auto on). */
   | { type: 'setSystem'; key: 'enabled' | 'fullAutoAllowed' | SystemTool; value: boolean }
+  /** friedliver.system.appControl (the host confirms turning "Do it" on). */
+  | { type: 'setAppControl'; mode: UiMode }
   /** Shows the "FriedLiver: System Actions" log. */
   | { type: 'systemLog' }
   /** Writes friedliver.agents.custom (user settings) from the form; `editing` is the id it had. */
@@ -479,6 +482,7 @@ export function parseAccountsMessage(raw: unknown, shown: readonly AgentKey[]): 
   const m = raw;
   if (m.type === 'ready' || m.type === 'systemLog') return { type: m.type };
   if (m.type === 'setLinks') return m.mode === 'builtin' || m.mode === 'external' ? { type: 'setLinks', mode: m.mode } : null;
+  if (m.type === 'setAppControl') return isUiMode(m.mode) ? { type: 'setAppControl', mode: m.mode } : null;
   if (m.type === 'setSystem') {
     const key = m.key;
     return (key === 'enabled' || key === 'fullAutoAllowed' || isSystemTool(key)) && typeof m.value === 'boolean' ? { type: 'setSystem', key, value: m.value } : null;

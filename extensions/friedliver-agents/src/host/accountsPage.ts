@@ -18,6 +18,7 @@ import {
 import { draftToEntry, entryToDraft, splitArgs, validateDraft, type AgentDraft, type AgentTestResult, type DraftErrors } from '../shared/agentForm';
 import { agentFace, customAgent, customAgents, type AgentKey } from '../shared/model';
 import { testAgentConnection, withEntry, withoutEntry, type CustomAgentConfig, type CustomSecrets } from './customAgents';
+import type { UiMode } from '../shared/appControlMode';
 import { SYSTEM_WORDS, unsupportedOn, type SystemSettingsView, type SystemTool } from '../shared/system';
 import type { Accounts } from './accounts';
 import { messageOf, type AgentCore } from './core';
@@ -156,7 +157,7 @@ export class AccountsPage implements vscode.Disposable {
     const settings = systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key));
     const off = new Set(unsupportedOn(platform));
     const tools = Object.fromEntries(Object.entries(settings.tools).map(([t, on]) => [t, on && !off.has(t as SystemTool)])) as Record<SystemTool, boolean>;
-    return { supported: platform !== 'other', platform, enabled: settings.enabled, fullAutoAllowed: settings.fullAutoAllowed, tools };
+    return { supported: platform !== 'other', platform, enabled: settings.enabled, fullAutoAllowed: settings.fullAutoAllowed, appControl: settings.appControl, tools };
   }
 
   /** Writes the user's own settings (never the workspace's); letting Full auto cover these asks first. */
@@ -181,6 +182,24 @@ export class AccountsPage implements vscode.Disposable {
     const tools = { ...(userSettingObject(config.inspect<unknown>('tools')?.globalValue)), [key]: value };
     await config.update('tools', tools, vscode.ConfigurationTarget.Global);
     this.log(`Mac & Windows control: ${SYSTEM_WORDS[key]} turned ${value ? 'on' : 'off'}.`);
+  }
+
+  /** friedliver.system.appControl in the user's own settings; "Do it" asks first, as Full auto does. */
+  private async setAppControl(mode: UiMode): Promise<void> {
+    if (mode === 'doit') {
+      const ok = await vscode.window.showWarningMessage(
+        'Let agents finish tasks in your apps without asking at each step?',
+        {
+          modal: true,
+          detail:
+            'With "Do it", agents use the apps you turned on without asking per app, and send messages, posts and forms you asked for without asking first. They still stop and ask before anything that spends money, anything that deletes, overwrites, signs out, installs or grants access, and in apps that hold secrets or run commands. They never type passwords. Every action is logged in "FriedLiver: System Actions".',
+        },
+        'Turn on Do it',
+      );
+      if (ok !== 'Turn on Do it') return this.refresh();
+    }
+    await vscode.workspace.getConfiguration('friedliver.system').update('appControl', mode, vscode.ConfigurationTarget.Global);
+    this.log(`Mac & Windows control: app control set to ${mode === 'doit' ? 'Do it' : 'Careful'}.`);
   }
 
   private keyViews(agent: VendorKey): KeyView[] {
@@ -214,6 +233,9 @@ export class AccountsPage implements vscode.Disposable {
         return;
       case 'setSystem':
         await this.setSystem(m.key, m.value);
+        return;
+      case 'setAppControl':
+        await this.setAppControl(m.mode);
         return;
       case 'systemLog':
         await vscode.commands.executeCommand('friedliver.system.showLog');

@@ -210,7 +210,7 @@ export interface BridgeItem {
   always?: string;
   /** Why it went ahead without asking: a remembered rule. */
   auto?: string;
-  /** Why it asks even on Full auto (fullAutoGuards.ts), shown on its card. */
+  /** Why it asks even on Full auto (fullAutoGuards.ts), or why app control stops here (appControlMode.ts), shown on its card. */
   guard?: string;
   at?: number;
   /** Still waiting when the window closed: the agent that asked is gone, so nobody decided it (shown as EXPIRED, never as your answer). */

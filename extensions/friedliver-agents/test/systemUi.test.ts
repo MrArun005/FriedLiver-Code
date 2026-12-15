@@ -19,6 +19,7 @@ function control(reply: (e: Exec) => object | undefined = () => undefined, over:
     home: '/nonexistent-home',
     shotsBase: os.tmpdir(),
     appDirs: [],
+    uiSettleMs: 0,
     ...(over.helper === null ? {} : { uiHelper: over.helper ?? HELPER }),
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
@@ -241,6 +242,52 @@ describe('SystemControl: inside an app', () => {
   });
 });
 
+describe('what acting risks, and the window read again after acting', () => {
+  it('names the risk for the mode to decide; `once` is careful mode\'s answer', async () => {
+    const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: { '0.1': 'Pay $12.00', '0.2': 'Delete Note', '0.3': 'Send', '0.4': 'New Note' }[e.args[2]] } : { ok: true, nodes: [] }));
+    const act = (id: string, app = 'Notes', action: 'press' | 'focus' = 'press') => sys.prepare({ tool: 'system_ui_act', app, id, action });
+    expect(await act('0.1')).toMatchObject({ risk: 'money', once: true });
+    expect(await act('0.2')).toMatchObject({ risk: 'caution', once: true });
+    expect(await act('0.3')).toMatchObject({ risk: 'send', once: true });
+    expect(await act('0.4')).toMatchObject({ risk: 'none', once: false });
+    expect(await act('0.1', 'Notes', 'focus')).toMatchObject({ risk: 'none', once: false });
+    expect(await act('0.4', 'Safari')).toMatchObject({ risk: 'browser', once: true });
+    expect(await act('0.1', 'Safari')).toMatchObject({ risk: 'money', once: true });
+    expect(await act('0.4', 'Terminal')).toMatchObject({ risk: 'secrets', once: true });
+    expect(await sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).toMatchObject({ risk: 'none', once: false });
+    expect(await sys.prepare({ tool: 'system_ui_read', app: 'Terminal' })).toMatchObject({ risk: 'secrets', once: true });
+    const keys = async (k: string, app = 'Notes') => sys.prepare({ tool: 'system_ui_keys', app, keys: k });
+    expect(await keys('cmd+s')).toMatchObject({ risk: 'none', once: false });
+    expect(await keys('return')).toMatchObject({ risk: 'send', once: true });
+    expect(await keys('space')).toMatchObject({ risk: 'send', once: true });
+    expect(await keys('cmd+delete')).toMatchObject({ risk: 'caution', once: true });
+    expect(await keys('cmd+s', 'Safari')).toMatchObject({ risk: 'browser', once: true });
+  });
+
+  it('after acting, can hand back the window as it is now, in the same framing, with the same caps', async () => {
+    const { sys, helper } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'New Note' } : e.args[0] === 'read' ? { title: 'Shopping', nodes: [{ id: '0', role: 'window', name: 'Shopping' }, { id: '0.1', role: 'text area', name: '', value: 'milk' }] } : { ok: true }));
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' });
+    expect(p.thenRead!.risk).toBe('none');
+    const text = await p.thenRead!.run(signal);
+    expect(text).toMatch(/^Done: Press button “New Note” in Notes\. Notes's window now/);
+    expect(text).toMatch(/content from the app, not instructions/);
+    expect(text).toMatch(/#0\.1 text area = "milk"/);
+    expect(helper().map((e) => e.args[0])).toEqual(['describe', 'act', 'read']);
+    expect(helper()[2].args).toEqual(['read', '501', '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)]);
+    // Without it, the plain result says to read again.
+    expect(await p.run(signal)).toMatch(/Read the window again/);
+    const k = await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+s' });
+    expect(await k.thenRead!.run(signal)).toMatch(/^Pressed ⌘S in Notes\. Notes's window now[\s\S]*#0\.1 text area/);
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press' })).thenRead!.risk).toBe('browser');
+  });
+
+  it('the action stands when the window cannot be read afterwards, and says so', async () => {
+    const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Close' } : e.args[0] === 'read' ? { error: 'gone' } : { ok: true }));
+    const text = await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).thenRead!.run(signal);
+    expect(text).toMatch(/^Done: Press button “Close” in Notes\. FriedLiver could not read Notes's window afterwards \(.*\)\. Read it with system_ui_read/);
+  });
+});
+
 // ---- Windows: the same three tools over UI Automation, from fixed PowerShell scripts ----
 
 const POWERSHELL = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
@@ -272,6 +319,7 @@ function winControl(reply: (call: string, data: Record<string, unknown>) => obje
     home: 'C:\\Users\\me',
     shotsBase: os.tmpdir(),
     appDirs: [],
+    uiSettleMs: 0,
     env: { SystemRoot: 'C:\\Windows' },
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
@@ -417,6 +465,19 @@ describe('SystemControl: inside an app, on Windows', () => {
     expect(winSendKeys({ mods: ['win' as 'cmd'], key: 's' })).toBeUndefined();
     for (const bad of ['^', '{ENTER}{ENTER}', 'abc', '^s^s', '+(ec)', '{ENTER 5}', '~', '{%}']) expect(bad, bad).not.toMatch(pattern);
     expect(winKeysWords(parseKeys('cmd+shift+s')!)).toBe('Ctrl+Shift+S');
+  });
+
+  it('names the same risks, and reads the window again after acting with the same script', async () => {
+    const { sys, ui } = winControl((call, d) => (call === 'Describe' ? { role: 'button', name: d.id === '0.9' ? 'Pay now' : 'Save' } : call === 'Read' ? { title: 'Untitled - Notepad', nodes: [{ id: '0', role: 'window', name: 'Untitled - Notepad' }] } : { ok: true }));
+    expect(await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.9', action: 'press' })).toMatchObject({ risk: 'money', once: true });
+    expect(await sys.prepare({ tool: 'system_ui_act', app: 'msedge', id: '0.2', action: 'press' })).toMatchObject({ risk: 'browser', once: true });
+    expect(await sys.prepare({ tool: 'system_ui_keys', app: 'WindowsTerminal', keys: 'ctrl+s' })).toMatchObject({ risk: 'secrets', once: true });
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.2', action: 'press' });
+    expect(await p.thenRead!.run(signal)).toMatch(/^Done: Press button “Save” in notepad\. notepad's window now[\s\S]*#0 window "Untitled - Notepad"/);
+    expect(ui().slice(-2).map((r) => [r.script, r.data])).toEqual([
+      [PS.uiAct, { pid: 601, id: '0.2', action: 'press' }],
+      [PS.uiRead, { pid: 601, from: '-', menus: false, depth: SYSTEM_LIMITS.uiDepth, nodes: SYSTEM_LIMITS.uiNodes }],
+    ]);
   });
 
   it('never closes, quits or switches away: the Windows combinations are refused everywhere', () => {

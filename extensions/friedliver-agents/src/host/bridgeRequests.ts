@@ -7,6 +7,7 @@ import { isLocalName, isLocalTarget, STILL_ASKS, type Lookup } from './fullAutoG
 import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, MAX_LINK_DEPTH, type Action, type AgentKey, type AppState, type BridgeItem, type ChatView } from '../shared/model';
 import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
+import { asksEveryTime, asksPerApp, DOIT_INSTRUCTIONS, RISK_WORDS, type UiMode, type UiRisk } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, type Prepared } from './system';
@@ -68,7 +69,8 @@ export interface ToolHost {
 
 /** What the system_* tools need: the user's settings, the checks and actions (system.ts), the audit log and the status bar. */
 export interface SystemHost {
-  settings(): { enabled: boolean; fullAutoAllowed: boolean; tools: Record<SystemTool, boolean> };
+  /** `appControl` absent is careful. */
+  settings(): { enabled: boolean; fullAutoAllowed: boolean; appControl?: UiMode; tools: Record<SystemTool, boolean> };
   prepare(call: SystemCall): Promise<Prepared>;
   /** One line for the "FriedLiver: System Actions" output channel. */
   audit(line: string): void;
@@ -327,6 +329,13 @@ export class BridgeRequests {
     return this.host.browser(id, call, signal, undefined, askDownload);
   }
 
+  /** Whether system_ui_read of this app would go ahead without asking now: on, not asked every time, and allowed (or Do it). */
+  private readCovered(id: string, settings: ReturnType<SystemHost['settings']>, mode: UiMode, target: string, risk: UiRisk): boolean {
+    if (!settings.tools.system_ui_read || !alwaysAllowable('system_ui_read', target) || asksEveryTime(mode, risk)) return false;
+    if (mode === 'doit' && !asksPerApp(mode, risk)) return true;
+    return this.allowedChats.has(`${id} system system_ui_read ${target}`) || !!this.host.permissions?.system?.('system_ui_read', target);
+  }
+
   /** A system_* call from a chat (`caller`) or an external session; every attempt goes in the audit log. */
   private async system(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal): Promise<string> {
     const agent = caller ? agentFace(caller.agent).name : EXTERNAL_AGENT;
@@ -359,13 +368,19 @@ export class BridgeRequests {
     const settings = on();
     if (!this.systemRate.take(id)) throw new Error(`Too many system actions: at most ${SYSTEM_LIMITS.perMinute} a minute. Wait a moment before the next.`);
     const prepared = await sys.prepare(call);
-    const once = !!prepared.once || !alwaysAllowable(call.tool, prepared.target);
+    // Inside apps, the user's mode (appControlMode.ts) decides what a risk stops for; a call without a risk keeps its own `once`.
+    const mode: UiMode = isUiTool(call.tool) ? (settings.appControl ?? 'careful') : 'careful';
+    const once = !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once);
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;
     const remembered = grant ? this.host.permissions?.system?.(call.tool, prepared.target) : undefined;
     // Acting inside another app is never on Full auto (docs/APP-CONTROL-PLAN.md): each app is the user's to allow.
     const fullAuto = !!caller && caller.approval === 'full' && settings.fullAutoAllowed && !isUiTool(call.tool);
-    const auto = !once && (fullAuto || this.allowedChats.has(allowKey) || !!remembered);
+    // "Do it": a task is not stopped to ask about each app it passes through; what still asks is `once` above.
+    const doit = mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk);
+    const auto = !once && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit);
+    // Why it stops, in the owner's words, on the card.
+    const why = once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined;
     // Names come from disk (an app's folder name): no control or direction characters that could make it read as another.
     const shown = clean(prepared.target.replace(/^(app|url|file):/, ''), 300);
     if (caller) {
@@ -379,7 +394,8 @@ export class BridgeRequests {
         text: prepared.text === shown ? '' : prepared.text,
         state: 'awaiting',
         ...(once ? { once: true as const } : {}),
-        ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : {}),
+        ...(why ? { guard: clean(why, 200) } : {}),
+        ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit ? { auto: 'Do it' } : {}),
       };
       settled(await this.approve(caller, item, auto, signal, grant, false, allowKey));
       if (!this.chat(caller.id)) throw new Error('This chat was closed in FriedLiver.');
@@ -392,9 +408,14 @@ export class BridgeRequests {
     on();
     // The file, app or window may have changed while the user decided: act only on what they saw.
     const now = await sys.prepare(call);
-    if (now.target !== prepared.target || now.text !== prepared.text) throw new Error('What this would act on changed after the user approved it. Ask again.');
-    const text = await now.run(signal);
+    if (now.target !== prepared.target || now.text !== prepared.text || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');
+    // After acting in an app, the window read again comes back with the result, but only where reading that app
+    // would have gone ahead without asking: an action allowed once is not a way to read what was never allowed.
+    const look = now.thenRead && this.readCovered(id, settings, mode, now.target, now.thenRead.risk) ? now.thenRead : now;
+    const text = await look.run(signal);
     sys.done(now.summary);
+    // Do it's standing instructions, from FriedLiver and before the window's own (untrusted) words.
+    if (call.tool === 'system_ui_read' && mode === 'doit') return { text: `${DOIT_INSTRUCTIONS}\n\n(Those are FriedLiver's, from the user's settings. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     return { text, summary: now.summary };
   }
 

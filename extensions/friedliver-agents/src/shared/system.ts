@@ -1,5 +1,6 @@
 // "Mac & Windows control": the fixed set of OS actions agents may ask for (docs/SYSTEM-CONTROL.md).
 // Pure, so the host, the webviews and the tests agree on names, words and what may be always allowed.
+import { controlRisk, keysRisk, type UiMode } from './appControlMode';
 
 export const SYSTEM_TOOLS = [
   'system_open',
@@ -187,6 +188,8 @@ export interface SystemSettingsView {
   platform: 'mac' | 'win' | 'other';
   enabled: boolean;
   fullAutoAllowed: boolean;
+  /** friedliver.system.appControl: how much the system_ui_* tools do before they ask (appControlMode.ts). */
+  appControl: UiMode;
   tools: Record<SystemTool, boolean>;
 }
 
@@ -218,11 +221,10 @@ const BROWSERS = new Set(['safari', 'google chrome', 'chrome', 'chromium', 'fire
 export const isBrowserApp = (name: string): boolean => BROWSERS.has(name.replace(/\.(app|exe)$/i, '').trim().toLowerCase());
 
 /**
- * A control whose name says it sends, deletes or pays: pressing it is asked for every time, whatever
- * was allowed for its app. Whole words, any case; a few languages' worth is out of scope.
+ * A control whose name says it sends, deletes or pays: pressing it is asked for every time in careful
+ * mode, whatever was allowed for its app. The words are appControlMode.ts's, so there is one list.
  */
-const RISKY = /\b(send|sent|post|publish|reply all|submit|delete|remove|erase|trash|discard|empty|pay|buy|purchase|order|checkout|check out|confirm|transfer|donate|subscribe|unsubscribe|sign out|log out|install|uninstall|format|reset|share|invite|accept|approve|merge|deploy|allow|grant|authori[sz]e)\b/i;
-export const isRiskyControl = (name: string): boolean => RISKY.test(name);
+export const isRiskyControl = (name: string): boolean => controlRisk(name) !== 'none';
 
 /** The keys system_ui_keys sends, besides modifiers. */
 export const KEY_NAMES: ReadonlySet<string> = new Set(['return', 'enter', 'tab', 'space', 'escape', 'delete', 'forwarddelete', 'up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown', ...'abcdefghijklmnopqrstuvwxyz0123456789'.split(''), ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`), ',', '.', '/', ';', "'", '[', ']', '-', '=', '`', '\\']);
@@ -265,7 +267,7 @@ export const winKeysWords = (k: KeyCombo): string => [...new Set(k.mods.map((m) 
  * Return sends in a chat or a form, Delete deletes, and Space presses whatever has the keyboard: a
  * focused "Send" would go out with it. Each is asked for every time.
  */
-export const isRiskyKeys = (k: KeyCombo): boolean => k.key === 'return' || k.key === 'delete' || k.key === 'forwarddelete' || k.key === 'space';
+export const isRiskyKeys = (k: KeyCombo): boolean => keysRisk(k.key) !== 'none';
 
 /** One control, as the helper reports it. */
 export interface UiNode {

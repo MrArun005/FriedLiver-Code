@@ -495,11 +495,23 @@ describe('settings (friedliver.system.*)', () => {
   it('come from the user only: a workspace can neither turn them on nor let Full auto cover them', async () => {
     const { systemSettings } = await import('../src/host/system');
     // Everything is on but the tools that act inside other apps (system_ui_*): those wait for the user.
-    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: false, tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, !t.startsWith('system_ui_')])) });
+    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: false, appControl: 'careful', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, !t.startsWith('system_ui_')])) });
     const fromWorkspace = systemSettings((k) => ({ defaultValue: k === 'fullAutoAllowed' ? false : k === 'enabled' ? true : {}, workspaceValue: k === 'fullAutoAllowed' ? true : k === 'enabled' ? true : {} }));
     expect(fromWorkspace.fullAutoAllowed).toBe(false);
     const user = systemSettings((k) => ({ globalValue: k === 'enabled' ? false : k === 'fullAutoAllowed' ? true : { system_clipboard_read: false, system_open: 'yes' } }));
     expect(user).toMatchObject({ enabled: false, fullAutoAllowed: true, tools: { system_clipboard_read: false, system_open: true } });
+  });
+
+  it('app control is careful unless the user\'s own settings say "doit": a workspace or folder cannot switch it', async () => {
+    const { systemSettings } = await import('../src/host/system');
+    const at = (where: 'workspaceValue' | 'workspaceFolderValue' | 'defaultValue' | 'globalValue', value: unknown) => systemSettings((k) => (k === 'appControl' ? { [where]: value } : undefined)).appControl;
+    expect(at('workspaceValue', 'doit')).toBe('careful');
+    expect(at('workspaceFolderValue', 'doit')).toBe('careful');
+    expect(at('defaultValue', 'doit')).toBe('careful');
+    expect(at('globalValue', 'doit')).toBe('doit');
+    for (const odd of ['DOIT', 'full', true, 1, {}]) expect(at('globalValue', odd)).toBe('careful');
+    // A user's "careful" stands whatever the workspace says.
+    expect(systemSettings((k) => (k === 'appControl' ? { globalValue: 'careful', workspaceValue: 'doit' } : undefined)).appControl).toBe('careful');
   });
 });
 

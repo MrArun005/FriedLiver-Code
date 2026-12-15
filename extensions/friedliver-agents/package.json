@@ -1134,6 +1134,20 @@
           "scope": "machine",
           "markdownDescription": "Let chats on Full auto use the `system_*` tools without asking. Off: they still ask. Reading the clipboard, window screenshots and terminal-like apps ask every time either way. Only your user settings count."
         },
+        "friedliver.system.appControl": {
+          "type": "string",
+          "enum": [
+            "careful",
+            "doit"
+          ],
+          "enumDescriptions": [
+            "Careful: ask before each app and before anything that sends, deletes or pays.",
+            "Do it: finish the task; stop only for money, for anything that can't be taken back (delete, overwrite, sign out, install, grant), in apps that hold secrets or run commands, and for passwords."
+          ],
+          "default": "careful",
+          "scope": "machine",
+          "markdownDescription": "How much agents do inside your apps (`system_ui_*`) before they ask. Never on Full auto either way. Only your user settings count. See docs/SYSTEM-CONTROL.md, \"Careful and Do it\"."
+        },
         "friedliver.system.tools": {
           "type": "object",
           "scope": "machine",
