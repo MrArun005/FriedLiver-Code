@@ -412,3 +412,87 @@ final class ClaudeHooksTests: XCTestCase {
         XCTAssertNil(ClaudeHooks.window(for: "api", titles: ["blog — Antigravity"]))
     }
 }
+
+final class VoiceTests: XCTestCase {
+    private func link(_ pid: Int, focused: Double, token: String = String(repeating: "ab", count: 24), address: String = "/Users/me/.friedliver/companion/voice-1.sock") -> String {
+        "{\"version\":1,\"pid\":\(pid),\"address\":\"\(address)\",\"token\":\"\(token)\",\"focusedAt\":\(focused),\"workspace\":\"shop\"}"
+    }
+
+    func testTalksToTheLiveWindowMostRecentlyInFront() {
+        let texts = [link(10, focused: 5), link(11, focused: 9), link(12, focused: 99), "not json", link(13, focused: 50, token: "short")]
+        let picked = VoiceLinkInfo.pick(texts: texts) { $0 != 12 } // 12's process is gone
+        XCTAssertEqual(picked?.pid, 11)
+        XCTAssertEqual(picked?.workspace, "shop")
+        XCTAssertNil(VoiceLinkInfo.pick(texts: [link(10, focused: 1)]) { _ in false })
+        let tooLong = "/" + String(repeating: "x", count: 120)
+        XCTAssertNil(VoiceLinkInfo.pick(texts: [link(10, focused: 1, address: tooLong)]) { _ in true }, "a socket path macOS cannot open")
+    }
+
+    private func object(_ line: String) -> [String: Any] {
+        XCTAssertTrue(line.hasSuffix("\n"))
+        XCTAssertFalse(line.dropLast().contains("\n"), "one line")
+        return (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
+    }
+
+    func testMessagesAreOneCleanLineOfTheEditorsProtocol() {
+        let hello = object(VoiceWire.hello(token: "abc"))
+        XCTAssertEqual(hello["v"] as? Int, 1)
+        XCTAssertEqual(hello["type"] as? String, "hello")
+        XCTAssertEqual(hello["client"] as? String, "companion-mac")
+        let partial = object(VoiceWire.partial(utterance: "m1-1", seq: 3, text: "open\nTextEdit\u{7}  and \"type\" hello\u{2028}"))
+        XCTAssertEqual(partial["text"] as? String, "open TextEdit and \"type\" hello")
+        XCTAssertEqual(partial["seq"] as? Int, 3)
+        XCTAssertEqual(partial["utterance"] as? String, "m1-1")
+        XCTAssertEqual(object(VoiceWire.final(utterance: "u", seq: 4, text: "x"))["type"] as? String, "final")
+        XCTAssertEqual(object(VoiceWire.cancel(utterance: "u"))["type"] as? String, "cancel")
+        XCTAssertEqual(object(VoiceWire.typed("and make it bold"))["text"] as? String, "and make it bold")
+        XCTAssertEqual((object(VoiceWire.typed(String(repeating: "y", count: 5000)))["text"] as? String)?.count, VoiceWire.maxText)
+    }
+
+    func testRepliesAreReadAndSaid() {
+        XCTAssertEqual(VoiceWire.reply("{\"v\":1,\"type\":\"ready\",\"workspace\":\"shop\"}"), .ready(workspace: "shop"))
+        XCTAssertEqual(VoiceWire.reply("{\"v\":1,\"type\":\"started\",\"agent\":\"Claude\",\"text\":\"open notes\"}"), .started(agent: "Claude", text: "open notes"))
+        XCTAssertEqual(VoiceWire.reply("{\"v\":1,\"type\":\"sent\",\"text\":\"and then\",\"into\":\"turn\"}"), .sent(text: "and then", into: "turn"))
+        XCTAssertNil(VoiceWire.reply("{\"v\":1,\"type\":\"sent\",\"text\":\"x\",\"into\":\"elsewhere\"}"))
+        XCTAssertEqual(VoiceWire.reply("{\"v\":1,\"type\":\"stopped\"}"), .stopped)
+        XCTAssertEqual(VoiceWire.reply("{\"v\":1,\"type\":\"error\",\"message\":\"Open a folder first.\"}"), .error("Open a folder first."))
+        XCTAssertNil(VoiceWire.reply("{\"v\":2,\"type\":\"stopped\"}"))
+        XCTAssertNil(VoiceWire.reply("{\"v\":1,\"type\":\"approve\"}"))
+        XCTAssertNil(VoiceWire.reply("junk"))
+        XCTAssertEqual(VoiceWire.say(.started(agent: "Claude", text: "open notes")), "Claude is on it: open notes")
+        XCTAssertEqual(VoiceWire.say(.sent(text: "x", into: "turn")), "Added to the running request")
+        XCTAssertEqual(VoiceWire.say(.stopped), "Stopped")
+    }
+
+    func testUtteranceIdsAreDistinctAndFitTheProtocol() {
+        var ids = UtteranceIDs(prefix: "k9")
+        let a = ids.make(), b = ids.make()
+        XCTAssertNotEqual(a, b)
+        for id in [a, b, UtteranceIDs().make()] {
+            XCTAssertNotNil(id.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression), id)
+        }
+    }
+
+    func testTheShortcutDefaultsToOptionSpaceAndCanBeTurnedOff() {
+        XCTAssertEqual(VoiceShortcut.named(nil), VoiceShortcut.standard)
+        XCTAssertEqual(VoiceShortcut.standard.title, "Hold ⌥Space")
+        XCTAssertEqual(VoiceShortcut.named("control-option-space")?.modifiers, 0x1000 | 0x0800)
+        XCTAssertNil(VoiceShortcut.named("off"))
+        XCTAssertEqual(VoiceShortcut.named("something-old"), VoiceShortcut.standard)
+    }
+
+    func testTheBubbleShowsTheEndOfALongTranscript() {
+        XCTAssertEqual(TranscriptLine.tail("open notes"), "open notes")
+        let long = TranscriptLine.tail(String(repeating: "word ", count: 60) + "and then reply to her", max: 40)
+        XCTAssertTrue(long.hasPrefix("…"))
+        XCTAssertTrue(long.hasSuffix("reply to her"))
+        XCTAssertLessThanOrEqual(long.count, 40)
+    }
+
+    func testTheRecognizerCheckAllowsItsOwnSpelling() {
+        XCTAssertTrue(VoiceCheck.heard("Open text edit and type hello.", expecting: "open TextEdit and type hello"))
+        XCTAssertTrue(VoiceCheck.heard("open TextEdit and type, hello", expecting: "open TextEdit and type hello"))
+        XCTAssertFalse(VoiceCheck.heard("close the window", expecting: "open TextEdit and type hello"))
+        XCTAssertFalse(VoiceCheck.heard("", expecting: "open TextEdit and type hello"))
+    }
+}

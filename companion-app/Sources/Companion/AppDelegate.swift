@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var character: CharacterWindowController?
     private var hotKey: GlobalHotKey?
+    private let voice = VoiceController()
+    private var voiceKey: GlobalHotKey?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         clipboard.start()
@@ -48,6 +50,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // ⇧⌘Space, from anywhere, summons the character: out it comes, and it does its move.
         hotKey = GlobalHotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(cmdKey | shiftKey)) { [weak self] in self?.character?.summon() }
         comeAlive()
+        // Talking to FriedLiver: hold the shortcut (⌥Space unless changed) or click the mic on the bar.
+        voice.character = controller
+        voice.say = { [weak self] line in self?.character?.say(line, sticky: true) }
+        controller.clickedWhileListening = { [weak self] in self?.voice.finish() }
+        registerVoiceKey()
+        if let words = ProcessInfo.processInfo.environment["COMPANION_VOICE_DEMO"], !words.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.voice.demo(words) }
+        }
 
         // The menu bar has the same things as a menu: the way back to a character tucked away or behind a window.
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -64,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func toolbarActions() -> [ToolbarAction] {
         shortcuts.refresh() // for the next time; this one shows the names read last
         var actions = [
+            ToolbarAction(symbol: "mic.fill", label: voiceLabel) { [weak self] _ in self?.voice.toggle() },
             ToolbarAction(symbol: "bolt.fill", label: "Shortcuts") { [weak self] view in self?.open(self?.shortcutItems() ?? [], under: view) },
             ToolbarAction(symbol: "doc.on.clipboard", label: "Clipboard history") { [weak self] view in self?.open(self?.clipboardItems() ?? [], under: view) },
             ToolbarAction(symbol: shelf.items.isEmpty ? "tray" : "tray.full", label: shelf.items.isEmpty ? "Shelf: drop files or text on me" : "Shelf (\(shelf.items.count))") { [weak self] view in self?.shelfButton(view) },
@@ -112,6 +123,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         character?.listOpen = false
     }
 
+    // MARK: - Voice
+
+    /// The saved hold-to-talk shortcut, or nil when it is off.
+    private var voiceShortcut: VoiceShortcut? { VoiceShortcut.named(UserDefaults.standard.string(forKey: "voiceShortcut")) }
+
+    private var voiceLabel: String {
+        voiceShortcut.map { "Talk to FriedLiver (or hold \($0.title.dropFirst(5)))" } ?? "Talk to FriedLiver"
+    }
+
+    /// Hold the key to talk, let go to send.
+    private func registerVoiceKey() {
+        voiceKey = nil
+        guard let key = voiceShortcut else { return }
+        voiceKey = GlobalHotKey(keyCode: key.keyCode, modifiers: key.modifiers, action: { [weak self] in self?.voice.press() }, release: { [weak self] in self?.voice.release() })
+        if voiceKey == nil { character?.say("\(key.title.replacingOccurrences(of: "Hold ", with: "")) is taken by another app. Pick another under Character › Voice Shortcut.", sticky: true) }
+    }
+
+    private func voiceShortcutItem() -> NSMenuItem {
+        let saved = UserDefaults.standard.string(forKey: "voiceShortcut") ?? VoiceShortcut.standard.id
+        var items = VoiceShortcut.all.map { key -> NSMenuItem in
+            let item = action(key.title) { [weak self] in
+                UserDefaults.standard.set(key.id, forKey: "voiceShortcut")
+                self?.registerVoiceKey()
+            }
+            item.state = saved == key.id ? .on : .off
+            return item
+        }
+        let off = action("Off") { [weak self] in
+            UserDefaults.standard.set("off", forKey: "voiceShortcut")
+            self?.registerVoiceKey()
+        }
+        off.state = saved == "off" ? .on : .off
+        items.append(off)
+        items.append(.separator())
+        items.append(note("Heard on this Mac only; the audio is never kept"))
+        return submenu("Voice Shortcut", symbol: "mic", help: "Hold to talk to FriedLiver", items: items)
+    }
+
     // MARK: - The menu bar
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -126,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         notify.state = claude.isOn ? .on : .off
         setHelp(notify, "Replies arrive as notifications")
         menu.addItem(notify)
+        menu.addItem(action("Talk to FriedLiver", symbol: "mic", help: voiceShortcut.map { "\($0.title) and speak" } ?? "Speak a request") { [weak self] in self?.voice.toggle() })
         menu.addItem(submenu("Prompt an App", symbol: "paperplane", help: "Send a prompt into an app", items: appsItems()))
         menu.addItem(submenu(agentsLabel, symbol: "person.2", help: "Your editor chats", items: agentItems()))
         menu.addItem(.separator())
@@ -158,7 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             items.append(action("Bring Out", symbol: "arrow.up.to.line", help: "Bring it out") { [weak self] in self?.character?.bringOut() })
         }
-        return items + [.separator()] + behaviourItems() + [.separator()]
+        return items + [.separator()] + behaviourItems() + [voiceShortcutItem(), .separator()]
     }
 
     /// How it behaves, as two ticks.
@@ -342,7 +392,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if character.barShowing { at.frame.size.height += 46 }
             return at
         }
-        character?.moved = { [weak self] in self?.cards.follow() }
+        character?.moved = { [weak self] in
+            self?.cards.follow()
+            self?.voice.follow()
+        }
         claude.onEvent = { [weak self] event in
             guard let self else { return }
             // Out it comes, so the notification stands on its head and not on a head half below the screen.

@@ -1,0 +1,216 @@
+import AppKit
+import CompanionCore
+
+/// Talking to FriedLiver through the character: hold the shortcut (or click the mic) and say what to do.
+/// The words are recognized on this Mac and stream to the FriedLiver window most recently in front as they
+/// come; the editor starts the agent once the first clause is clear and passes the rest to the same request,
+/// so the work begins while you are still talking. "Stop" stops it. The audio is never kept.
+final class VoiceController {
+    enum Mode { case hold, toggle }
+
+    weak var character: CharacterWindowController?
+    /// A line in the character's bubble, for when the panel is not up.
+    var say: (String) -> Void = { _ in }
+
+    private let listener = VoiceListener()
+    private let link = VoiceLinkClient()
+    private let panel = VoicePanelController()
+    private var ids = UtteranceIDs()
+    private var utterance: String?
+    private var seq = 0
+    private var mode = Mode.toggle
+    private var pressedAt = Date.distantPast
+    private var startedAt = Date.distantPast
+    private var lastWords = Date.distantPast
+    private var heardAny = false
+    private var watch: Timer?
+    private var hideLater: DispatchWorkItem?
+
+    var isListening: Bool { utterance != nil }
+
+    init() {
+        listener.onPartial = { [weak self] text in self?.heard(text, final: false) }
+        listener.onFinal = { [weak self] text in self?.heard(text, final: true) }
+        listener.onLevel = { [weak self] level in
+            self?.panel.setLevel(level)
+            self?.character?.setVoiceLevel(level)
+        }
+        listener.onProblem = { [weak self] problem in self?.problem(problem.line) }
+        link.onReply = { [weak self] reply in self?.replied(reply) }
+        panel.onClose = { [weak self] in self?.close() }
+        panel.onType = { [weak self] text in self?.type(text) }
+    }
+
+    // MARK: - Starting and stopping
+
+    /// The mic button: start listening, or, while listening, send what was said.
+    func toggle() {
+        if isListening { finish() } else { start(.toggle) }
+    }
+
+    /// The shortcut went down: listen while it is held.
+    func press() {
+        guard !isListening else { return } // the key repeats while held
+        start(.hold)
+    }
+
+    /// The shortcut came up. A quick tap keeps listening hands-free, as a click on the mic does.
+    func release() {
+        guard isListening, mode == .hold else { return }
+        if Date().timeIntervalSince(pressedAt) < 0.35 {
+            mode = .toggle
+            lastWords = Date()
+            return
+        }
+        finish()
+    }
+
+    func start(_ mode: Mode) {
+        hideLater?.cancel()
+        guard link.connect() else { return problem("Open FriedLiver first: I pass what you say to its agents.") }
+        self.mode = mode
+        pressedAt = Date()
+        startedAt = Date()
+        lastWords = Date()
+        heardAny = false
+        utterance = ids.make()
+        seq = 0
+        character?.setListening(true)
+        panel.setTranscript("")
+        panel.setStatus(link.workspace.map { $0.isEmpty ? "Talking to FriedLiver" : "Talking to FriedLiver · \($0)" } ?? "")
+        panel.setListening(true)
+        showPanel()
+        VoiceListener.authorize { [weak self] problem in
+            guard let self, self.utterance != nil else { return }
+            if let problem { return self.problem(problem.line) }
+            self.listener.start()
+            if self.listener.isListening { self.watchSilence() }
+        }
+    }
+
+    /// That's all: what was heard goes as the end of this utterance.
+    func finish() {
+        guard isListening else { return }
+        if listener.isListening { listener.finish() } else { stopListening() }
+    }
+
+    /// Dropped: what was not sent yet is not sent, and the panel goes.
+    func close() {
+        if let id = utterance {
+            listener.cancel()
+            link.send(VoiceWire.cancel(utterance: id))
+        }
+        stopListening()
+        panel.hide()
+    }
+
+    /// The panel follows the character when it moves.
+    func follow() {
+        guard panel.isVisible, let place = character?.whereItShows else { return }
+        panel.follow(over: place.frame, on: place.screen)
+    }
+
+    // MARK: - Words
+
+    private func heard(_ text: String, final: Bool) {
+        guard let id = utterance else { return }
+        panel.setTranscript(text)
+        if !text.isEmpty, !final {
+            heardAny = true
+            lastWords = Date()
+        }
+        link.send(final ? VoiceWire.final(utterance: id, seq: seq, text: text) : VoiceWire.partial(utterance: id, seq: seq, text: text))
+        seq += 1
+        if final {
+            stopListening()
+            if text.isEmpty { panel.setStatus("I didn't catch that") }
+            hideSoon()
+        }
+    }
+
+    /// Typed into the panel: the same request gets it, as spoken words would.
+    private func type(_ text: String) {
+        guard link.connect() else { return problem("Open FriedLiver first: I pass what you type to its agents.") }
+        link.send(VoiceWire.typed(text))
+        panel.setTranscript(text)
+        panel.setStatus("Sending…")
+        hideSoon(after: 20)
+    }
+
+    private func replied(_ reply: VoiceReply) {
+        let line = VoiceWire.say(reply)
+        if case .ready = reply, isListening { return } // already says where it talks to
+        if panel.isVisible {
+            panel.setStatus(line)
+            if !isListening { hideSoon() }
+        } else if case .ready = reply {
+            return
+        } else {
+            say(line)
+        }
+    }
+
+    private func problem(_ line: String) {
+        listener.cancel()
+        stopListening()
+        panel.hide()
+        say(line)
+    }
+
+    private func stopListening() {
+        watch?.invalidate()
+        watch = nil
+        utterance = nil
+        character?.setListening(false)
+        panel.setListening(false)
+    }
+
+    private func showPanel() {
+        guard let place = character?.whereItShows else { return }
+        panel.show(over: place.frame, on: place.screen)
+    }
+
+    private func hideSoon(after seconds: TimeInterval = 8) {
+        hideLater?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isListening else { return }
+            self.panel.hide()
+        }
+        hideLater = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    /// Hands-free (a click on the mic): done after a pause once something was said, or a long silence; never past two minutes.
+    private func watchSilence() {
+        watch?.invalidate()
+        watch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard let self, self.isListening else { return }
+            let quiet = Date().timeIntervalSince(self.lastWords)
+            let long = Date().timeIntervalSince(self.startedAt) > 120
+            if long || (self.mode == .toggle && (self.heardAny ? quiet > 2.5 : quiet > 8)) { self.finish() }
+        }
+    }
+
+    // MARK: - A picture of it, for CI
+
+    /// COMPANION_VOICE_DEMO: shows the listening state with these words arriving, without a microphone or an
+    /// editor, so CI can take a picture of it.
+    func demo(_ words: String) {
+        character?.setListening(true)
+        utterance = "demo"
+        panel.setTranscript("")
+        panel.setStatus("Talking to FriedLiver · shop")
+        panel.setListening(true)
+        showPanel()
+        let parts = words.split(separator: " ").map(String.init)
+        for i in 0...parts.count {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25 * Double(i)) { [weak self] in
+                self?.panel.setTranscript(parts.prefix(i).joined(separator: " "))
+                let level = Float(0.35 + 0.5 * abs(sin(Double(i))))
+                self?.panel.setLevel(level)
+                self?.character?.setVoiceLevel(level)
+                if i == parts.count { self?.panel.setStatus("Claude is on it: \(words)") }
+            }
+        }
+    }
+}

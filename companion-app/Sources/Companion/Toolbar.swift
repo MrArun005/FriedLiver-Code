@@ -35,6 +35,7 @@ final class ToolbarButton: NSButton {
     /// Each thing's own colour, the same as its mark in the menu on Windows and Linux.
     private static func tint(_ symbol: String) -> NSColor {
         switch symbol {
+        case "mic.fill": return .voiceAccent
         case "bolt.fill": return .systemYellow
         case "doc.on.clipboard": return .systemTeal
         case "tray", "tray.full": return .systemGreen

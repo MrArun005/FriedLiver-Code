@@ -1,0 +1,175 @@
+import Foundation
+
+// Voice: what the Companion says to FriedLiver when you talk to it, and how it finds the editor window to
+// say it to. The words are turned into text on this Mac (Speech, on-device only); the audio is never kept
+// or sent anywhere. Only the text goes to the editor, over a local socket only you can open, one JSON object
+// per line (the same protocol as extensions/friedliver-agents/src/shared/voice.ts; see docs/VOICE.md).
+
+/// An editor window that listens for voice, as its link file (~/.friedliver/companion/voice-<pid>.json) says.
+public struct VoiceLinkInfo: Equatable {
+    public let pid: Int
+    public let address: String
+    public let token: String
+    public let focusedAt: Double
+    public let workspace: String
+
+    public init(pid: Int, address: String, token: String, focusedAt: Double, workspace: String) {
+        self.pid = pid
+        self.address = address
+        self.token = token
+        self.focusedAt = focusedAt
+        self.workspace = workspace
+    }
+
+    /// The window to talk to: of the live ones, the one most recently in front.
+    public static func pick(texts: [String], alive: (Int) -> Bool) -> VoiceLinkInfo? {
+        var best: VoiceLinkInfo?
+        for text in texts.prefix(20) {
+            guard let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+                  o["version"] as? Int == 1,
+                  let pid = o["pid"] as? Int, pid > 0, alive(pid),
+                  let address = o["address"] as? String, !address.isEmpty, address.utf8.count < 104,
+                  let token = o["token"] as? String, token.range(of: "^[0-9a-f]{32,128}$", options: .regularExpression) != nil
+            else { continue }
+            let focused = (o["focusedAt"] as? NSNumber)?.doubleValue ?? 0
+            let workspace = ClipboardHistory.label(for: o["workspace"] as? String ?? "", max: 40)
+            let link = VoiceLinkInfo(pid: pid, address: address, token: token, focusedAt: focused, workspace: workspace)
+            if best == nil || link.focusedAt > best!.focusedAt || (link.focusedAt == best!.focusedAt && link.pid > best!.pid) { best = link }
+        }
+        return best
+    }
+}
+
+/// What the editor says back.
+public enum VoiceReply: Equatable {
+    case ready(workspace: String)
+    case started(agent: String, text: String)
+    /// `into`: "turn" (into the running request), "queue" (right after it) or "next" (the chat's next turn).
+    case sent(text: String, into: String)
+    case stopped
+    case error(String)
+}
+
+public enum VoiceWire {
+    public static let maxText = 4000
+
+    /// One line, no control characters, cut to `maxText`.
+    public static func clean(_ text: String) -> String {
+        let flat = text.unicodeScalars.map { $0.value < 32 || $0.value == 127 || $0.value == 0x2028 || $0.value == 0x2029 ? " " : String($0) }.joined()
+        let words = flat.split(whereSeparator: { $0 == " " || $0 == "\u{00a0}" }).joined(separator: " ")
+        return String(words.prefix(maxText))
+    }
+
+    private static func line(_ object: [String: Any]) -> String {
+        var all = object
+        all["v"] = 1
+        guard let data = try? JSONSerialization.data(withJSONObject: all, options: [.sortedKeys]), let text = String(data: data, encoding: .utf8) else { return "" }
+        return text + "\n"
+    }
+
+    public static func hello(token: String) -> String { line(["type": "hello", "token": token, "client": "companion-mac"]) }
+    public static func partial(utterance: String, seq: Int, text: String) -> String { line(["type": "partial", "utterance": utterance, "seq": seq, "text": clean(text)]) }
+    public static func final(utterance: String, seq: Int, text: String) -> String { line(["type": "final", "utterance": utterance, "seq": seq, "text": clean(text)]) }
+    public static func cancel(utterance: String) -> String { line(["type": "cancel", "utterance": utterance]) }
+    public static func typed(_ text: String) -> String { line(["type": "typed", "text": clean(text)]) }
+
+    /// A line from the editor, or nil for anything else.
+    public static func reply(_ line: String) -> VoiceReply? {
+        guard line.utf8.count <= 16 * 1024,
+              let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+              o["v"] as? Int == 1, let type = o["type"] as? String
+        else { return nil }
+        let text = { (key: String) in clean(o[key] as? String ?? "") }
+        switch type {
+        case "ready": return .ready(workspace: text("workspace"))
+        case "started": return .started(agent: text("agent"), text: text("text"))
+        case "sent":
+            let into = o["into"] as? String ?? ""
+            return ["turn", "queue", "next"].contains(into) ? .sent(text: text("text"), into: into) : nil
+        case "stopped": return .stopped
+        case "error": return .error(String(text("message").prefix(300)))
+        default: return nil
+        }
+    }
+
+    /// The line the bubble shows for a reply.
+    public static func say(_ reply: VoiceReply) -> String {
+        switch reply {
+        case .ready(let workspace): return workspace.isEmpty ? "Talking to FriedLiver" : "Talking to FriedLiver · \(workspace)"
+        case .started(let agent, let text): return "\(agent.isEmpty ? "The agent" : agent) is on it: \(ClipboardHistory.label(for: text, max: 60))"
+        case .sent(_, let into): return into == "turn" ? "Added to the running request" : into == "queue" ? "Comes right after this step" : "Sent"
+        case .stopped: return "Stopped"
+        case .error(let message): return message.isEmpty ? "FriedLiver could not take that" : message
+        }
+    }
+}
+
+/// A short id for each press of the mic, unique enough within a session.
+public struct UtteranceIDs {
+    private var next = 0
+    private let prefix: String
+
+    public init(prefix: String = String(UInt32.random(in: 0...UInt32.max), radix: 36)) {
+        self.prefix = String(prefix.filter { $0.isLetter || $0.isNumber }.prefix(16))
+    }
+
+    public mutating func make() -> String {
+        next += 1
+        return "m\(prefix)-\(String(next, radix: 36))"
+    }
+}
+
+/// The global hold-to-talk shortcut, as Carbon key code and modifiers (Space, with ⌥ by default).
+public struct VoiceShortcut: Equatable {
+    public let id: String
+    public let title: String
+    public let keyCode: UInt32
+    public let modifiers: UInt32
+
+    // Carbon's values (HIToolbox): kVK_Space, optionKey, controlKey, shiftKey, cmdKey.
+    static let space: UInt32 = 49
+    static let option: UInt32 = 0x0800, control: UInt32 = 0x1000, shift: UInt32 = 0x0200
+
+    public static let all = [
+        VoiceShortcut(id: "option-space", title: "Hold ⌥Space", keyCode: space, modifiers: option),
+        VoiceShortcut(id: "control-option-space", title: "Hold ⌃⌥Space", keyCode: space, modifiers: control | option),
+        VoiceShortcut(id: "shift-option-space", title: "Hold ⇧⌥Space", keyCode: space, modifiers: shift | option),
+    ]
+    public static let standard = all[0]
+
+    /// The saved choice: nil when voice's shortcut is off, the default when nothing (or something unknown) is saved.
+    public static func named(_ id: String?) -> VoiceShortcut? {
+        guard let id else { return standard }
+        if id == "off" { return nil }
+        return all.first { $0.id == id } ?? standard
+    }
+}
+
+/// What the listening bubble shows of a long transcript: its end, from a word boundary.
+public enum TranscriptLine {
+    public static func tail(_ text: String, max: Int = 160) -> String {
+        let flat = VoiceWire.clean(text)
+        guard flat.count > max else { return flat }
+        let end = String(flat.suffix(max - 1))
+        if let space = end.firstIndex(of: " "), end.distance(from: end.startIndex, to: space) < 20 {
+            return "…" + end[end.index(after: space)...]
+        }
+        return "…" + end
+    }
+}
+
+/// CI's check of the recognizer: did it hear what was said, give or take the recognizer's spelling?
+public enum VoiceCheck {
+    private static func letters(_ s: String) -> String {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).filter { $0.isLetter || $0.isNumber }
+    }
+
+    /// Whether at least `share` of the expected words show in the transcript ("TextEdit" matches "text edit").
+    public static func heard(_ transcript: String, expecting: String, share: Double = 0.75) -> Bool {
+        let heard = letters(transcript)
+        let words = expecting.split(separator: " ").map { letters(String($0)) }.filter { !$0.isEmpty }
+        guard !words.isEmpty, !heard.isEmpty else { return false }
+        let found = words.filter { heard.contains($0) }.count
+        return Double(found) / Double(words.count) >= share
+    }
+}

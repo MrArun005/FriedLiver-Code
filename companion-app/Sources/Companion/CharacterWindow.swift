@@ -94,6 +94,8 @@ final class CharacterWindowController {
     private let web: WKWebView
     private let pointer = PointerView()
     private let progress = NSProgressIndicator()
+    /// A blue ring behind the character while it listens to you.
+    private let ring = CAShapeLayer()
     private let actions: () -> [ToolbarAction]
     private let toolbar = ToolbarController()
     private let bubble = BubbleController()
@@ -158,6 +160,15 @@ final class CharacterWindowController {
         progress.autoresizingMask = [.width, .minYMargin]
         content.addSubview(progress, positioned: .above, relativeTo: pointer)
         panel.contentView = content
+        content.wantsLayer = true
+        let size = CharacterWindowController.size
+        ring.frame = NSRect(origin: .zero, size: size)
+        ring.path = CGPath(ellipseIn: CGRect(x: 12, y: 6, width: size.width - 24, height: size.width - 24), transform: nil)
+        ring.fillColor = NSColor.voiceAccent.withAlphaComponent(0.12).cgColor
+        ring.strokeColor = NSColor.voiceAccent.withAlphaComponent(0.85).cgColor
+        ring.lineWidth = 3
+        ring.opacity = 0
+        content.layer?.insertSublayer(ring, at: 0)
 
         if defaults.bool(forKey: "placed") {
             placement = .placed(NSPoint(x: defaults.double(forKey: "placedX"), y: defaults.double(forKey: "placedY")))
@@ -334,6 +345,36 @@ final class CharacterWindowController {
         if on { progress.startAnimation(nil) } else { progress.stopAnimation(nil) }
     }
 
+    // MARK: - Listening
+
+    /// The ring that says it is listening; it breathes with your voice.
+    private(set) var listening = false
+    /// Clicked while it listens.
+    var clickedWhileListening: () -> Void = {}
+
+    func setListening(_ on: Bool) {
+        listening = on
+        if on {
+            hover?.cancel()
+            toolbar.hide()
+            stopStroll()
+            if !isPlaced { bringOut() }
+        }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.2)
+        ring.opacity = on ? 1 : 0
+        CATransaction.commit()
+        if !on { setVoiceLevel(0) }
+    }
+
+    func setVoiceLevel(_ level: Float) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ring.lineWidth = 3 + CGFloat(level) * 5
+        ring.fillColor = NSColor.voiceAccent.withAlphaComponent(0.12 + CGFloat(level) * 0.16).cgColor
+        CATransaction.commit()
+    }
+
     // MARK: - Its power
 
     /// Its power, drawn around it where it stands: lightning for a Thor, a web for a Spider-Man, sparks for one without.
@@ -380,7 +421,7 @@ final class CharacterWindowController {
     }
 
     private var undisturbed: Bool {
-        !performing && pressAt == nil && !onCharacter && !toolbar.isVisible && !bubble.isVisible && !shelfPanel.isVisible && !listOpen && !holdStill
+        !performing && pressAt == nil && !onCharacter && !toolbar.isVisible && !bubble.isVisible && !shelfPanel.isVisible && !listOpen && !holdStill && !listening
     }
 
     private func tick() {
@@ -531,6 +572,8 @@ final class CharacterWindowController {
             quietUntil = Date().addingTimeInterval(0.6) // dropped under the pointer: no toolbar until it leaves and returns
             return
         }
+        // While it listens, a click on it means "that's all": what you said goes.
+        if listening { return clickedWhileListening() }
         // A click: out it comes if it was peeking, and the toolbar shows at once.
         if placement == .peek { bringOut() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.showToolbar() }
@@ -539,7 +582,7 @@ final class CharacterWindowController {
     private func scheduleToolbar() {
         hover?.cancel()
         leave?.cancel()
-        guard !performing, pressAt == nil, Date() >= quietUntil, !toolbar.isVisible, !holdStill else { return }
+        guard !performing, pressAt == nil, Date() >= quietUntil, !toolbar.isVisible, !holdStill, !listening else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.pressAt == nil, NSEvent.pressedMouseButtons == 0 else { return }
             self.showToolbar()
@@ -550,7 +593,7 @@ final class CharacterWindowController {
 
     /// The toolbar, beside the character where it rests now.
     func showToolbar() {
-        guard !performing, !holdStill else { return }
+        guard !performing, !holdStill, !listening else { return }
         hover?.cancel()
         leave?.cancel()
         toolbar.show(actions(), beside: toolbarAnchor.frame, on: toolbarAnchor.screen)

@@ -1,0 +1,114 @@
+import CompanionCore
+import Darwin
+import Foundation
+
+/// The connection to the FriedLiver window voice goes to: its local socket (from its link file in
+/// ~/.friedliver/companion), opened with that window's token. Lines go out in order; the editor's answers
+/// come back on the main thread.
+final class VoiceLinkClient {
+    private static let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".friedliver/companion")
+
+    var onReply: (VoiceReply) -> Void = { _ in }
+    private var fd: Int32 = -1
+    private var connectedTo: VoiceLinkInfo?
+    private let writes = DispatchQueue(label: "dev.friedliver.companion.voice-out")
+
+    /// The editor window to talk to now: the live one most recently in front.
+    static func current() -> VoiceLinkInfo? {
+        let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("voice-") && $0.pathExtension == "json" }
+            .prefix(20)
+        let texts: [String] = files.compactMap { file in
+            guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 16_000 else { return nil }
+            return try? String(contentsOf: file, encoding: .utf8)
+        }
+        return VoiceLinkInfo.pick(texts: texts) { pid in kill(pid_t(pid), 0) == 0 || errno == EPERM }
+    }
+
+    /// Connected to the window most recently in front (reconnecting when that changed). False when no
+    /// FriedLiver window listens.
+    func connect() -> Bool {
+        guard let link = VoiceLinkClient.current() else {
+            close()
+            return false
+        }
+        if fd >= 0, connectedTo?.pid == link.pid, connectedTo?.address == link.address { return true }
+        close()
+        let sock = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard sock >= 0 else { return false }
+        var on: Int32 = 1
+        setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let path = Array(link.address.utf8CString)
+        let room = MemoryLayout.size(ofValue: addr.sun_path)
+        guard path.count <= room else {
+            Darwin.close(sock)
+            return false
+        }
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+            for (i, byte) in path.enumerated() { raw[i] = UInt8(bitPattern: byte) }
+        }
+        let ok = withUnsafePointer(to: &addr) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(sock, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard ok == 0 else {
+            Darwin.close(sock)
+            return false
+        }
+        fd = sock
+        connectedTo = link
+        read(sock)
+        send(VoiceWire.hello(token: link.token))
+        return true
+    }
+
+    /// The window it talks to, while connected.
+    var workspace: String? { fd >= 0 ? connectedTo?.workspace : nil }
+
+    func send(_ line: String) {
+        let sock = fd
+        guard sock >= 0, !line.isEmpty else { return }
+        writes.async { [weak self] in
+            var bytes = Array(line.utf8)
+            var sent = 0
+            while sent < bytes.count {
+                let n = bytes.withUnsafeMutableBytes { Darwin.write(sock, $0.baseAddress! + sent, bytes.count - sent) }
+                if n <= 0 {
+                    DispatchQueue.main.async { if self?.fd == sock { self?.close() } }
+                    return
+                }
+                sent += n
+            }
+            bytes.removeAll()
+        }
+    }
+
+    func close() {
+        guard fd >= 0 else { return }
+        Darwin.shutdown(fd, SHUT_RDWR)
+        Darwin.close(fd)
+        fd = -1
+        connectedTo = nil
+    }
+
+    /// The editor's answers, one JSON line each, on a thread of their own.
+    private func read(_ sock: Int32) {
+        Thread.detachNewThread { [weak self] in
+            var buffer = [UInt8]()
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = chunk.withUnsafeMutableBytes { Darwin.read(sock, $0.baseAddress, 4096) }
+                if n <= 0 { break }
+                buffer.append(contentsOf: chunk[0..<n])
+                if buffer.count > 64 * 1024 { break }
+                while let newline = buffer.firstIndex(of: 10) {
+                    let line = String(decoding: buffer[..<newline], as: UTF8.self)
+                    buffer.removeSubrange(...newline)
+                    if let reply = VoiceWire.reply(line) { DispatchQueue.main.async { self?.onReply(reply) } }
+                }
+            }
+            DispatchQueue.main.async { if self?.fd == sock { self?.close() } }
+        }
+    }
+}
