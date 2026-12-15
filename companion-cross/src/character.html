@@ -39,6 +39,10 @@
   #pet.listening::before { opacity: 1; transform: scale(calc(1 + var(--level, 0) * .07)); border-width: calc(3px + var(--level, 0) * 4px); box-shadow: 0 0 calc(10px + var(--level, 0) * 26px) rgba(10, 132, 255, .55); transition: opacity .2s, transform .08s, box-shadow .08s; }
   #pet.listening img { animation: none; }
   @media (prefers-reduced-motion: reduce) { #pet.listening::before { transform: none; transition: opacity .2s; } }
+  /* Taking notes: a red dot on the character, always, while it listens to the call. */
+  #pet.recording::after { content: ''; position: absolute; top: 6px; right: 6px; width: 14px; height: 14px; border-radius: 50%; background: #ff3b30; box-shadow: 0 0 0 2.5px #fff, 0 1px 4px rgba(0, 0, 0, .4); animation: rec 1.6s ease-in-out infinite; z-index: 2; }
+  @keyframes rec { 50% { opacity: .55; } }
+  @media (prefers-reduced-motion: reduce) { #pet.recording::after { animation: none; } }
   #bar button.off .tile { filter: grayscale(1); opacity: .42; box-shadow: none; }
   #bar button.off:hover .tile { transform: none; }
   #bubble.link { cursor: pointer; }
@@ -363,6 +367,7 @@ async function boot() {
   rest();
   greetingLine = data.greeting || '';
   voiceState(data.voice);
+  notesState(data.notes);
   watchBattery();
 }
 
@@ -422,6 +427,17 @@ function voiceState(v) {
   mic.title = ok ? `Talk to FriedLiver${v.shortcut ? ` (or hold ${v.shortcut})` : ''}` : (v && v.why) || 'Voice is not available here';
   mic.setAttribute('aria-label', mic.title);
 }
+// Notes where they can't be taken (Linux): the tile shows, greyed, and says why.
+function notesState(n) {
+  const tile = bar.querySelector('[data-name="notes"]');
+  const ok = !!(n && n.ok);
+  tile.classList.toggle('off', !ok);
+  tile.setAttribute('aria-disabled', String(!ok));
+  tile.title = ok ? `Take notes of a call${n.shortcut ? ` (${n.shortcut})` : ''}` : (n && n.why) || 'Notes are not available here';
+  tile.setAttribute('aria-label', tile.title);
+  if (n && n.on) pet.classList.add('recording');
+}
+window.companion.onNotes((on) => { if (on && !placed && !moving) { placed = true; placePet(); } pet.classList.toggle('recording', !!on); const tile = bar.querySelector('[data-name="notes"]'); if (tile && !tile.classList.contains('off')) tile.title = on ? 'Stop taking notes' : 'Take notes of a call'; });
 window.companion.onFit((b) => { screenBox = { width: b.width, height: b.height }; petX = Math.min(petX, screenBox.width - SIZE); placePet(); });
 
 // ---- the pointer: a full-screen click-through window; the app hands back the patches reported above ----
@@ -465,6 +481,7 @@ pet.addEventListener('contextmenu', (e) => { e.preventDefault(); hideBar(); wind
 // ---- the bar: the pointer rests on the character and a strip of buttons shows over its head ----
 const BAR = [
   ['mic', 'Talk to FriedLiver', '#0a84ff', 'M12 3.5a2.6 2.6 0 0 0-2.6 2.6v5.3a2.6 2.6 0 0 0 5.2 0V6.1A2.6 2.6 0 0 0 12 3.5zM6.5 11a5.5 5.5 0 0 0 11 0M12 16.5V20M9 20h6'],
+  ['notes', 'Take notes of a call', '#ff3b30', 'M12 18.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'],
   null,
   ['clipboard', 'Clipboard', '#30b0c7', 'M9 3.5h6v3H9zM9 5H6.5v15.5h11V5H15M9.5 11h5M9.5 15h5'],
   ['tray', 'Shelf', '#34c759', 'M4 13l2.5-8h11L20 13v6H4zM4 13h5l1 2.5h4l1-2.5h5'],
@@ -493,6 +510,7 @@ for (const entry of BAR) {
   b.addEventListener('click', () => {
     hideBar();
     if (name === 'mic') window.companion.voice('toggle');
+    else if (name === 'notes') window.companion.notes('toggle');
     else if (name === 'move') doMove();
     else if (name === 'power') usePower();
     else if (name === 'tuck') { placed = false; petY = 0; placePet(); }

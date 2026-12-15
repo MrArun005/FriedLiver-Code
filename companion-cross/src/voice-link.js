@@ -50,7 +50,7 @@ class VoiceLink {
       socket.setEncoding('utf8');
       socket.on('data', (chunk) => {
         buffer += chunk;
-        if (buffer.length > 64 * 1024) { socket.destroy(); return; }
+        if (buffer.length > 2 * 1024 * 1024) { socket.destroy(); return; } // a call's notes fit in one line
         const lines = buffer.split('\n');
         buffer = lines.pop() || '';
         for (const l of lines) { const r = voice.parseReply(l.trim()); if (r) this.onReply(r); }

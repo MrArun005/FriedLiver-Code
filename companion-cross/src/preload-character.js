@@ -29,6 +29,9 @@ contextBridge.exposeInMainWorld('companion', {
   bar: (name) => ipcRenderer.send('bar', name),
   // Talking to FriedLiver: 'toggle' (the mic), 'finish' (a click on it while it listens).
   voice: (action) => ipcRenderer.send('voice', action),
+  // Taking notes of a call: 'toggle' (the red tile), and whether it is on (the red dot on the character).
+  notes: (action) => ipcRenderer.send('notes', action),
+  onNotes: (fn) => ipcRenderer.on('notes', (_e, on) => fn(on)),
   onListening: (fn) => ipcRenderer.on('listening', (_e, on) => fn(on)),
   onVoiceLevel: (fn) => ipcRenderer.on('voice-level', (_e, level) => fn(level)),
   onCharacter: (fn) => ipcRenderer.on('character', (_e, c) => fn(c)),

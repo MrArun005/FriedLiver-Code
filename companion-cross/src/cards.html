@@ -21,6 +21,7 @@
   .icon { flex: none; width: 38px; height: 38px; border-radius: 9px; background: #d97757; display: grid; place-items: center; box-shadow: 0 1px 2px rgba(0, 0, 0, .18); }
   .icon svg { width: 24px; height: 24px; }
   .needs .icon { background: #f5a524; }
+  .notes .icon { background: #ff3b30; }
   .words { flex: 1; min-width: 0; }
   .line1 { display: flex; align-items: baseline; gap: 8px; }
   .title { flex: 1; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -83,11 +84,12 @@ function draw() {
   }
   for (const card of [...view.cards].reverse()) {
     const el = document.createElement('section');
-    el.className = `card ${card.kind === 'needs-you' ? 'needs' : ''} ${opened.has(card.id) ? 'open' : ''}`;
+    const isNotes = card.kind === 'notes';
+    el.className = `card ${card.kind === 'needs-you' ? 'needs' : ''} ${isNotes ? 'notes' : ''} ${opened.has(card.id) ? 'open' : ''}`;
     el.dataset.id = card.id;
     if (have.has(String(card.id))) el.style.animation = 'none'; // only a new one slides in
     el.setAttribute('role', 'group');
-    el.setAttribute('aria-label', `Claude Code, ${card.project}`);
+    el.setAttribute('aria-label', isNotes ? card.project : `Claude Code, ${card.project}`);
 
     const x = document.createElement('button');
     x.className = 'x'; x.textContent = '×'; x.title = 'Close'; x.setAttribute('aria-label', 'Close');
@@ -101,7 +103,7 @@ function draw() {
     const when = document.createElement('span'); when.className = 'when'; when.textContent = ago(card.at);
     line1.append(title, when);
     const sub = document.createElement('div'); sub.className = 'sub';
-    sub.textContent = card.kind === 'needs-you' ? 'Claude Code · needs you' : 'Claude Code · finished';
+    sub.textContent = isNotes ? 'FriedLiver · meeting notes' : card.kind === 'needs-you' ? 'Claude Code · needs you' : 'Claude Code · finished';
     const body = document.createElement('div'); body.className = 'body';
     body.textContent = opened.has(card.id) ? card.full : card.text;
     body.title = card.full.length > card.text.length ? 'Click to read more' : '';
@@ -113,7 +115,14 @@ function draw() {
     const show = document.createElement('button');
     show.className = 'btn'; show.textContent = 'Show'; show.title = 'Bring its window forward';
     show.addEventListener('click', () => window.cards.act(card.id, 'show'));
-    if (card.kind === 'needs-you') {
+    if (isNotes) {
+      // The notes are a file: the card opens it.
+      show.textContent = 'Open'; show.title = 'Open the notes'; show.classList.add('go');
+      const spacer = document.createElement('span'); spacer.style.flex = '1';
+      const later = document.createElement('button'); later.className = 'btn'; later.textContent = 'Later';
+      later.addEventListener('click', () => leave(el, () => window.cards.act(card.id, 'dismiss')));
+      row.append(spacer, later, show);
+    } else if (card.kind === 'needs-you') {
       // Permission is given in Claude Code itself: the card takes you there.
       show.classList.add('go');
       const spacer = document.createElement('span'); spacer.style.flex = '1';

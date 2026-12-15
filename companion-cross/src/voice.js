@@ -22,14 +22,20 @@ const wire = {
   final: (utterance, seq, text) => line({ type: 'final', utterance, seq, text: clean(text) }),
   cancel: (utterance) => line({ type: 'cancel', utterance }),
   typed: (text) => line({ type: 'typed', text: clean(text) }),
+  /** A call's transcript (text only), for the editor's agent to make notes of. */
+  notes: (id, partial, started, ended, segments) => line({ type: 'notes', id, partial: !!partial, started, ended, segments: segments.map((g) => ({ who: g.who, at: g.at, text: clean(g.text) })) }),
 };
+/** Notes may be long Markdown; everything else is short. */
+const MAX_NOTES = 1024 * 1024;
 
 /** A line from the editor: { type, … }, or null for anything else. */
 function parseReply(text) {
-  if (typeof text !== 'string' || text.length > MAX_LINE) return null;
+  if (typeof text !== 'string' || text.length > MAX_NOTES) return null;
   let o;
   try { o = JSON.parse(text); } catch { return null; }
   if (!o || typeof o !== 'object' || Array.isArray(o) || o.v !== 1) return null;
+  if (text.length > MAX_LINE && o.type !== 'notes') return null;
+  const id = typeof o.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(o.id) ? o.id : null;
   const s = (k) => clean(typeof o[k] === 'string' ? o[k] : '');
   switch (o.type) {
     case 'ready': return { type: 'ready', workspace: s('workspace') };
@@ -37,6 +43,10 @@ function parseReply(text) {
     case 'sent': return ['turn', 'queue', 'next'].includes(o.into) ? { type: 'sent', text: s('text'), into: o.into } : null;
     case 'stopped': return { type: 'stopped' };
     case 'error': return { type: 'error', message: s('message').slice(0, 300) };
+    case 'notes-working': return id ? { type: 'notes-working', id, agent: s('agent') } : null;
+    case 'notes-error': return id ? { type: 'notes-error', id, message: s('message').slice(0, 300) } : null;
+    // The Markdown keeps its lines.
+    case 'notes': return id && typeof o.markdown === 'string' ? { type: 'notes', id, partial: o.partial === true, markdown: o.markdown.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, MAX_NOTES) } : null; // eslint-disable-line no-control-regex
     default: return null;
   }
 }
@@ -126,6 +136,22 @@ function parseHelperLine(text) {
   return null;
 }
 
+/** One line from the notes helper (notes-win.js), checked: anything else is null. */
+function parseNotesLine(text) {
+  if (typeof text !== 'string' || text.length > 64 * 1024) return null;
+  let o;
+  try { o = JSON.parse(text); } catch { return null; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  const who = o.who === 'you' || o.who === 'others' ? o.who : '';
+  if (typeof o.said === 'string' && who) return { kind: 'said', who, text: clean(o.said), at: Number.isFinite(o.at) && o.at >= 0 ? Math.round(o.at) : 0, confidence: typeof o.confidence === 'number' && Number.isFinite(o.confidence) ? Math.min(1, Math.max(0, o.confidence)) : undefined };
+  if (typeof o.hearing === 'string' && who) return { kind: 'hearing', who, text: clean(o.hearing) };
+  if (typeof o.level === 'number' && Number.isFinite(o.level) && who) return { kind: 'level', who, level: Math.min(1, Math.max(0, o.level)) };
+  if (o.notes === 'listening') return { kind: 'listening', you: o.you === true, others: o.others === true, recognizer: clean(o.recognizer).slice(0, 120) };
+  if (o.notes === 'stopped') return { kind: 'stopped' };
+  if (typeof o.error === 'string') return { kind: 'error', who, code: ['unavailable', 'audio', 'nodevice'].includes(o.code) ? o.code : 'audio', message: clean(o.error).slice(0, 300) };
+  return null;
+}
+
 const letters = (s) => String(s).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, '');
 /** CI's check of the recognizer: at least `share` of the expected words show in what it heard ("TextEdit" matches "text edit"). */
 function heard(transcript, expecting, share = 0.75) {
@@ -135,4 +161,4 @@ function heard(transcript, expecting, share = 0.75) {
   return words.filter((w) => got.includes(w)).length / words.length >= share;
 }
 
-module.exports = { MAX_TEXT, clean, wire, parseReply, sayReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard };
+module.exports = { MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard };

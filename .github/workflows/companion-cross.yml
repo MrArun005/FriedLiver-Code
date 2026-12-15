@@ -56,6 +56,12 @@ jobs:
       - name: Check voice on a real desktop (Windows)
         if: runner.os == 'Windows'
         run: node test/voice-win.js reach-shots
+      # Notes on Windows: a sentence played through the speakers must be heard through loopback (the "Others" side),
+      # no audio file may appear, and pictures of the consent sheet and the indicator are kept. A runner without a
+      # sound output skips the loopback part, with the reason as a warning.
+      - name: Check taking notes of a call on a real desktop (Windows)
+        if: runner.os == 'Windows'
+        run: node test/notes-win.js reach-shots
       - name: Check Claude's notifications on a real desktop (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -72,6 +78,12 @@ jobs:
         with:
           name: companion-win-voice-listening
           path: companion-cross/reach-shots/win32-voice-*.png
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && runner.os == 'Windows'
+        with:
+          name: companion-win-notes
+          path: companion-cross/reach-shots/win32-notes-*.png
           if-no-files-found: warn
       # No signing certificates in CI: build unsigned. Users open an unsigned app past their OS's first-run prompt.
       - name: Build

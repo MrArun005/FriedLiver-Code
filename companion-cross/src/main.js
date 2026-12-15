@@ -13,6 +13,8 @@ const menuModel = require('./menu-model');
 const voice = require('./voice');
 const voiceWin = require('./voice-win');
 const { VoiceLink } = require('./voice-link');
+const notes = require('./notes');
+const notesWin = require('./notes-win');
 const { execFile } = require('child_process');
 
 const BUILTIN_DIR = path.join(__dirname, 'characters');
@@ -202,6 +204,7 @@ function menuTemplate() {
     : characterItems.length ? [{ type: 'separator' }, ...characterItems[0].submenu] : [{ type: 'separator' }, { label: 'No characters found', enabled: false }];
   return [
     { label: VOICE.ok ? 'Talk to FriedLiver' : `Talk to FriedLiver — ${VOICE.why}`, glyph: 'mic', enabled: VOICE.ok, click: () => voiceToggle() },
+    ...notesMenuItems(),
     { ...claudeCodeItem(), glyph: 'bell' },
     { label: 'Prompt an App', glyph: 'send', submenu: [
       ...connections.all.map((c) => ({ label: `${c.name}…`, click: () => openPrompt({ mode: 'prompt', key: c.key }) })),
@@ -238,6 +241,7 @@ function menuTemplate() {
         ...voice.SHORTCUTS.map((accel) => ({ label: prettyAccel(accel), type: 'radio', checked: voice.voiceShortcut(settings.voiceShortcut) === accel, click: () => setVoiceShortcut(accel) })),
         { label: 'Off', type: 'radio', checked: voice.voiceShortcut(settings.voiceShortcut) === '', click: () => setVoiceShortcut('off') },
         { label: 'Heard on this PC only; the audio is never kept', enabled: false }] : []),
+      ...notesSettingsItems(),
     ] },
     { type: 'separator' },
     { label: 'Quit Companion', glyph: 'power', click: () => app.quit() },
@@ -608,7 +612,10 @@ ipcMain.on('cards:act', async (e, id, action) => {
   const event = cards.get(id);
   if (action === 'clear') cards.clear();
   else if (action === 'dismiss') cards.delete(id);
-  if (action === 'show' && event) {
+  if (action === 'show' && event && event.kind === 'notes') {
+    shell.openPath(event.file).then((err) => { if (err) say(err); });
+    cards.delete(id);
+  } else if (action === 'show' && event) {
     const found = await windowOf(event);
     if (found.win) { reachOS.raise(found.win.id); cards.delete(id); } else say(found.error);
   }
@@ -828,6 +835,7 @@ function voiceUpdate() { if (voicePanel && !voicePanel.isDestroyed()) voicePanel
 async function voiceStart(mode) {
   if (!VOICE.ok) { say(VOICE.why, { sticky: true }); return; }
   if (voiceNow.utterance) return;
+  if (notesNow.id) { say('Taking notes: say "stop taking notes", or click the red dot', { sticky: true }); return; }
   clearTimeout(voiceHide);
   voiceLink = voiceLink || new VoiceLink(voiceReply);
   if (!(await voiceLink.connect())) { say('Open FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
@@ -879,14 +887,24 @@ function voiceEvent(e) {
       voiceLink?.send(voice.wire.partial(id, voiceNow.seq++, e.text));
       voiceUpdate();
       return;
-    case 'final':
+    case 'final': {
       if (!id) return;
       if (e.text) voiceNow.words = e.text;
+      // "Take notes", "stop taking notes", "notes so far": the Companion's own, never sent as a request.
+      const cmd = notes.notesCommand(voiceNow.words);
+      if (cmd) {
+        voiceLink?.send(voice.wire.cancel(id));
+        voiceStopped();
+        hideVoicePanel();
+        if (cmd === 'start') notesStart(); else if (cmd === 'stop') notesStop(); else notesSoFar();
+        return;
+      }
       voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words));
       if (!voiceNow.words) voiceNow.status = "I didn't catch that";
       voiceStopped();
       voiceHideSoon();
       return;
+    }
     case 'level':
       if (!id || Date.now() - lastVoiceLevel < 33) return;
       lastVoiceLevel = Date.now();
@@ -910,6 +928,7 @@ function voiceEvent(e) {
   }
 }
 function voiceReply(r) {
+  if (notesReply(r)) return;
   const line = voice.sayReply(r);
   if (r.type === 'ready' && voiceNow.listening) return; // it already says where it talks to
   if (voicePanel && voicePanel.isVisible()) {
@@ -987,9 +1006,275 @@ function voiceDemo(words) {
   }, 300 * (i + 1)));
 }
 
+// ---------- take notes of a call: both sides, heard on this PC, notes made by FriedLiver's agent ----------
+// The microphone is "You", what the PC plays (the rest of the call, through Windows' loopback) is "Others". Both
+// become text here (notes-win.js); the audio is never written anywhere. When you stop, the text goes to the
+// FriedLiver window, whose agent makes the notes, saved as Markdown with the transcript folded under them. If
+// FriedLiver is not open, the transcript is saved and the notes are made when it is. Not on Linux yet.
+const NOTES = notes.support();
+const pendingNotes = new notes.Pending(path.join(USER_DATA, 'pending-notes'));
+const notesNow = { id: null, started: 0, transcript: null, file: '', helper: null, tick: null, stopping: null, you: false, others: false, demo: false };
+const notesAsked = new Map(); // call id -> when its notes were last asked for
+let notesBadge = null;
+let activeNotesShortcut = null;
+const notesFolder = () => settings.notesFolder || notes.defaultFolder();
+
+function registerNotesShortcut() {
+  if (activeNotesShortcut) { globalShortcut.unregister(activeNotesShortcut); activeNotesShortcut = null; }
+  if (!NOTES.ok || settings.notesShortcut === 'off') return;
+  try { if (globalShortcut.register(notes.DEFAULT_SHORTCUT, () => notesToggle())) activeNotesShortcut = notes.DEFAULT_SHORTCUT; } catch { /* taken */ }
+}
+function notesToggle() { if (notesNow.id) notesStop(); else notesStart(); }
+
+/** The one-time sheet: others in the call can't see it listening. Resolves true for "I'll tell them". */
+let consentWin = null;
+function askNotesConsent() {
+  if (consentWin && !consentWin.isDestroyed()) { consentWin.focus(); return Promise.resolve(false); }
+  return new Promise((resolve) => {
+    consentWin = new BrowserWindow({
+      width: 440, height: 250, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, alwaysOnTop: true,
+      title: notes.CONSENT.title, show: false, autoHideMenuBar: true, backgroundColor: nativeTheme.shouldUseDarkColors ? '#26262a' : '#f7f7f8',
+      webPreferences: { preload: path.join(__dirname, 'preload-consent.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    harden(consentWin);
+    consentWin.setMenu(null);
+    consentWin.loadFile(path.join(__dirname, 'consent.html'));
+    consentWin.once('ready-to-show', () => { consentWin.show(); consentWin.focus(); });
+    let answered = false;
+    const answer = (ok) => { if (answered) return; answered = true; ipcMain.removeListener('consent:answer', onAnswer); resolve(ok); if (consentWin && !consentWin.isDestroyed()) consentWin.close(); };
+    const onAnswer = (e, ok) => { if (consentWin && e.sender === consentWin.webContents) answer(ok === true); };
+    ipcMain.on('consent:answer', onAnswer);
+    consentWin.on('closed', () => { consentWin = null; answer(false); });
+  });
+}
+ipcMain.handle('consent:text', () => notes.CONSENT);
+
+async function notesStart() {
+  if (!NOTES.ok) { say(NOTES.why, { sticky: true }); return; }
+  if (notesNow.id) return;
+  if (!(await notes.consentGate(settings, askNotesConsent, (v) => { settings.notesConsent = v; saveSettings(); }))) { say('Not taking notes'); return; }
+  if (notesNow.id) return;
+  if (voiceNow.utterance) voiceClose(); // the mic is the notes' now
+  const started = Date.now();
+  Object.assign(notesNow, { id: notes.callId(started), started, transcript: new notes.Transcript(started), file: '', you: false, others: false, demo: false });
+  notesNow.helper = new notesWin.NotesListener(notesEvent);
+  try { notesNow.helper.start(); } catch (err) { notesFailed(String(err.message || err)); return; }
+  notesShown(true);
+}
+
+function notesShown(on) {
+  characterWin?.webContents.send('notes', on);
+  clearInterval(notesNow.tick);
+  notesNow.tick = on ? setInterval(() => { notesBadgeUpdate(); refreshTray(); }, 1000) : null;
+  if (on) showNotesBadge(); else hideNotesBadge();
+  refreshTray();
+}
+
+function notesEvent(e) {
+  if (!notesNow.id || notesNow.demo) return;
+  const t = notesNow.transcript;
+  switch (e.kind) {
+    case 'listening':
+      notesNow.you = e.you; notesNow.others = e.others;
+      if (!e.others) say("I can't hear the PC's sound, so only your side is in the notes", { sticky: true });
+      else if (!e.you) say("No microphone: only the others' side is in the notes", { sticky: true });
+      notesBadgeUpdate();
+      return;
+    case 'hearing': t.hear(e.who, e.text); notesBadgeUpdate(); return;
+    case 'said': {
+      t.add(e.who, e.text, notesNow.started + e.at);
+      // "Stop taking notes", said into your microphone, stops it.
+      const cmd = e.who === 'you' ? notes.notesCommand(e.text) : null;
+      if (cmd === 'stop') notesStop();
+      else if (cmd === 'so-far') notesSoFar();
+      notesBadgeUpdate();
+      return;
+    }
+    case 'level': if (notesBadge && !notesBadge.isDestroyed()) notesBadge.webContents.send('notes:level', e); return;
+    case 'error':
+      if (e.who) return; // one side is missing: said with `listening`
+      notesFailed(e.message);
+      return;
+    case 'stopped': notesFinish(); return;
+    case 'exit': if (notesNow.id) { if (notesNow.stopping) notesFinish(); else notesFailed(e.message || 'The notes helper stopped'); } return;
+    default:
+  }
+}
+function notesFailed(message) {
+  const had = notesNow.transcript && !notesNow.transcript.empty;
+  if (had) { notesFinish(); say(`Notes stopped: ${message}`, { sticky: true }); return; }
+  notesNow.helper?.stop();
+  notesNow.id = null;
+  notesShown(false);
+  say(message, { sticky: true });
+}
+
+/** One click: stop listening; the notes are made from what was heard. */
+function notesStop() {
+  if (!notesNow.id || notesNow.stopping) return;
+  if (notesNow.demo) { notesNow.id = null; notesShown(false); return; }
+  notesNow.helper?.stop();
+  notesNow.stopping = setTimeout(notesFinish, 12000); // the helper says `stopped`; if it does not, this
+  notesBadgeUpdate();
+}
+
+function notesFinish() {
+  if (!notesNow.id) return;
+  clearTimeout(notesNow.stopping); notesNow.stopping = null;
+  const call = { id: notesNow.id, started: notesNow.started, ended: Date.now(), segments: notesNow.transcript.ordered(), path: '' };
+  notesNow.id = null;
+  notesShown(false);
+  if (!call.segments.length) { say("I didn't hear anything, so there are no notes", { sticky: true }); return; }
+  try {
+    fs.mkdirSync(notesFolder(), { recursive: true });
+    call.path = path.join(notesFolder(), notes.freeName(notesFolder(), notes.fileName(new Date(call.started))));
+    fs.writeFileSync(call.path, notes.markdown({ segments: call.segments, started: call.started, ended: call.ended, waiting: 'FriedLiver is making the notes…' }));
+    pendingNotes.save(call);
+  } catch (err) { say(`I couldn't save the notes: ${err.message}`, { sticky: true }); return; }
+  askForNotes(call, false);
+}
+
+/** "Notes so far": the agent makes notes of what was heard until now; listening goes on. */
+function notesSoFar() {
+  if (!notesNow.id || notesNow.transcript.empty) { say(notesNow.id ? 'Nothing heard yet' : 'Not taking notes'); return; }
+  const call = { id: notesNow.id, started: notesNow.started, ended: Date.now(), segments: notesNow.transcript.ordered(), path: '' };
+  askForNotes(call, true);
+}
+
+async function askForNotes(call, partial) {
+  voiceLink = voiceLink || new VoiceLink(voiceReply);
+  if (!(await voiceLink.connect())) {
+    if (!partial) {
+      writeNotesFile(call, null, "FriedLiver wasn't open: the notes will be made when it is. The transcript is below.");
+      say('Transcript saved. I\'ll make the notes when FriedLiver is open', { sticky: true });
+    } else say('Open FriedLiver first: its agent makes the notes', { sticky: true });
+    return;
+  }
+  notesAsked.set(call.id, Date.now());
+  voiceLink.send(voice.wire.notes(call.id, partial, call.started, call.ended, call.segments));
+  say(partial ? 'Making the notes so far…' : 'Making the notes…');
+}
+
+function writeNotesFile(call, markdownNotes, waiting) {
+  if (!call.path) return false;
+  try { fs.writeFileSync(call.path, notes.markdown({ notes: markdownNotes, segments: call.segments, started: call.started, ended: call.ended, waiting })); return true; } catch (err) { say(`I couldn't save the notes: ${err.message}`, { sticky: true }); return false; }
+}
+
+/** The editor's answers about notes. True when it was one. */
+function notesReply(r) {
+  if (r.type === 'notes-working') return true;
+  if (r.type !== 'notes' && r.type !== 'notes-error') return false;
+  const call = pendingNotes.all().find((c) => c.id === r.id);
+  if (r.type === 'notes-error') { say(`No notes: ${r.message}`, { sticky: true }); notesAsked.delete(r.id); return true; }
+  if (r.partial) {
+    // The notes so far: a file of their own beside the call's, replaced each time they are asked for.
+    if (!notesNow.id || notesNow.id !== r.id) return true;
+    const dir = notesFolder();
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, notes.fileName(new Date(notesNow.started)).replace(/\.md$/, ' (so far).md'));
+      fs.writeFileSync(file, notes.markdown({ notes: r.markdown, segments: notesNow.transcript.ordered(), started: notesNow.started, ended: Date.now() }));
+      addNotesCard(r.id, file, 'Notes so far ready');
+    } catch (err) { say(`I couldn't save the notes: ${err.message}`, { sticky: true }); }
+    return true;
+  }
+  if (!call) return true; // already saved
+  if (writeNotesFile(call, r.markdown)) { pendingNotes.done(call.id); notesAsked.delete(call.id); addNotesCard(call.id, call.path, 'Notes ready'); }
+  return true;
+}
+
+/** Calls whose notes were not made (FriedLiver was closed, or did not answer): asked again once it is open. */
+async function retryPendingNotes() {
+  const waiting = pendingNotes.all().filter((c) => Date.now() - (notesAsked.get(c.id) || 0) > 10 * 60_000);
+  if (!waiting.length) return;
+  voiceLink = voiceLink || new VoiceLink(voiceReply);
+  if (!(await voiceLink.connect())) return;
+  for (const call of waiting) {
+    if (!fs.existsSync(call.path)) { pendingNotes.done(call.id); continue; } // you deleted it: nothing to fill in
+    notesAsked.set(call.id, Date.now());
+    voiceLink.send(voice.wire.notes(call.id, false, call.started, call.ended, call.segments));
+  }
+}
+
+function addNotesCard(id, file, title) {
+  for (const [k, old] of cards) if (old.session === `notes:${id}`) cards.delete(k);
+  cards.set(nextCard++, { kind: 'notes', project: title, session: `notes:${id}`, text: path.basename(file), full: file, file, at: Date.now() });
+  showCards(true);
+}
+
+// The red dot that says it is listening: always on top, beside the character, and stopping is one click on it.
+const BADGE_W = 230, BADGE_H = 40;
+function placeNotesBadge() {
+  if (!notesBadge || notesBadge.isDestroyed() || !characterWin) return;
+  const win = characterWin.getBounds();
+  const area = screen.getDisplayMatching(win).workArea;
+  const pet = petBox ? { x: win.x + petBox.x, y: win.y + petBox.y, w: petBox.width, h: petBox.height } : { x: area.x + area.width - 120, y: area.y + area.height - 110, w: 100, h: 100 };
+  let x = Math.round(pet.x - BADGE_W - 6);
+  if (x < area.x + 4) x = Math.round(pet.x + pet.w + 6);
+  x = Math.max(area.x + 4, Math.min(area.x + area.width - BADGE_W - 4, x));
+  const y = Math.max(area.y + 4, Math.min(area.y + area.height - BADGE_H - 4, Math.round(pet.y + pet.h / 2 - BADGE_H / 2)));
+  notesBadge.setBounds({ x, y, width: BADGE_W, height: BADGE_H });
+}
+function notesBadgeState() {
+  const t = notesNow.transcript;
+  return { label: notes.indicator(Date.now() - notesNow.started), stopping: !!notesNow.stopping, you: notesNow.you, others: notesNow.others, heard: t ? (t.live.others || t.live.you || (t.segments.at(-1) || {}).text || '') : '' };
+}
+function notesBadgeUpdate() { if (notesBadge && !notesBadge.isDestroyed()) notesBadge.webContents.send('notes:state', notesBadgeState()); }
+function showNotesBadge() {
+  if (notesBadge && !notesBadge.isDestroyed()) { placeNotesBadge(); notesBadge.showInactive(); notesBadgeUpdate(); return; }
+  notesBadge = new BrowserWindow({
+    width: BADGE_W, height: BADGE_H, x: 0, y: 0, frame: false, transparent: false, backgroundColor: '#1c1c1e', hasShadow: true, resizable: false, minimizable: false, maximizable: false,
+    fullscreenable: false, closable: false, skipTaskbar: false, alwaysOnTop: true, show: false, focusable: false, title: 'Companion is taking notes',
+    webPreferences: { preload: path.join(__dirname, 'preload-notes.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  harden(notesBadge);
+  notesBadge.setAlwaysOnTop(true, 'screen-saver');
+  notesBadge.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  notesBadge.loadFile(path.join(__dirname, 'notes.html'));
+  notesBadge.once('ready-to-show', () => { placeNotesBadge(); notesBadge.showInactive(); notesBadgeUpdate(); });
+  // It can't be hidden while notes are taken: minimized or hidden, it comes back.
+  const back = () => { if (notesNow.id && notesBadge && !notesBadge.isDestroyed()) setTimeout(() => { if (notesNow.id) { notesBadge.restore(); notesBadge.showInactive(); } }, 200); };
+  notesBadge.on('hide', back);
+  notesBadge.on('minimize', back);
+}
+function hideNotesBadge() { if (notesBadge && !notesBadge.isDestroyed()) { notesBadge.setClosable(true); notesBadge.destroy(); } notesBadge = null; }
+const fromBadge = (e) => notesBadge && !notesBadge.isDestroyed() && e.sender === notesBadge.webContents;
+ipcMain.handle('notes:state', (e) => (fromBadge(e) ? notesBadgeState() : null));
+ipcMain.on('notes:stop', (e) => { if (fromBadge(e)) notesStop(); });
+
+function chooseNotesFolder() {
+  const { dialog } = require('electron');
+  const picked = dialog.showOpenDialogSync({ title: 'Folder for meeting notes', defaultPath: notesFolder(), properties: ['openDirectory', 'createDirectory'] });
+  if (picked && picked[0]) { settings.notesFolder = picked[0]; saveSettings(); refreshTray(); }
+}
+
+function notesMenuItems() {
+  if (!NOTES.ok) return [{ label: `Take Notes — ${NOTES.why}`, glyph: 'record', enabled: false }];
+  const label = notesNow.id ? `Stop Taking Notes  ${notes.clock(Date.now() - notesNow.started)}` : `Take Notes of a Call  (${prettyAccel(notes.DEFAULT_SHORTCUT)})`;
+  return [{ label, glyph: 'record', click: notesToggle }, ...(notesNow.id ? [{ label: 'Notes So Far', click: notesSoFar }] : [])];
+}
+function notesSettingsItems() {
+  if (!NOTES.ok) return [];
+  return [{ type: 'separator' }, { label: 'Meeting Notes', enabled: false },
+    { label: `Save Notes in “${path.basename(notesFolder())}”…`, click: chooseNotesFolder },
+    { label: 'Open the Notes Folder', click: () => { fs.mkdirSync(notesFolder(), { recursive: true }); shell.openPath(notesFolder()); } },
+    { label: `Shortcut ${prettyAccel(notes.DEFAULT_SHORTCUT)}`, type: 'checkbox', checked: settings.notesShortcut !== 'off', click: (item) => { settings.notesShortcut = item.checked ? 'on' : 'off'; saveSettings(); registerNotesShortcut(); } },
+    { label: 'Heard on this PC only; the audio is never kept', enabled: false }];
+}
+
+/** COMPANION_NOTES_DEMO: `consent` shows the one-time sheet; `recording` the indicator running, with words, for CI's pictures. */
+function notesDemo(what) {
+  if (what === 'consent') { askNotesConsent(); return; }
+  const started = Date.now() - 754_000; // "12:34"
+  Object.assign(notesNow, { id: 'ndemo', started, transcript: new notes.Transcript(started), you: true, others: true, demo: true });
+  notesNow.transcript.add('others', 'Can you send the draft by Friday?', Date.now() - 9000);
+  notesNow.transcript.hear('others', 'and loop in the design team');
+  notesShown(true);
+}
+
 // ---------- IPC from the renderers ----------
 ipcMain.on('bubble', (e, action) => { if (fromCharacter(e) && action === 'editor') openEditor(); });
-ipcMain.handle('stage', () => ({ ...stageData(), voice: { ...VOICE, shortcut: prettyAccel(voice.voiceShortcut(settings.voiceShortcut)) }, powers: powersCode, strollAfter: STROLL_AFTER, mood: mood(), shelf: shelfView, timerEndsAt: timer ? timer.endsAt : 0, greeting: settings.reactions !== false ? alive.greeting(new Date().getHours()) : '' }));
+ipcMain.handle('stage', () => ({ ...stageData(), voice: { ...VOICE, shortcut: prettyAccel(voice.voiceShortcut(settings.voiceShortcut)) }, notes: { ...NOTES, shortcut: prettyAccel(notes.DEFAULT_SHORTCUT), on: !!notesNow.id }, powers: powersCode, strollAfter: STROLL_AFTER, mood: mood(), shelf: shelfView, timerEndsAt: timer ? timer.endsAt : 0, greeting: settings.reactions !== false ? alive.greeting(new Date().getHours()) : '' }));
 // Only the character window speaks on these channels.
 const fromCharacter = (e) => characterWin && e.sender === characterWin.webContents;
 let petBox = null; // where the character stands in its window, as its page last said
@@ -997,7 +1282,7 @@ ipcMain.on('hot', (e, rects, stage, pet) => {
   if (!fromCharacter(e) || !Array.isArray(rects)) return;
   const moved = JSON.stringify(pet) !== JSON.stringify(petBox);
   petBox = pet && [pet.x, pet.y, pet.width, pet.height].every(Number.isFinite) ? pet : null;
-  if (moved) { placeCards(); if (voicePanel && voicePanel.isVisible()) { placeVoicePanel(); voiceUpdate(); } }
+  if (moved) { placeCards(); placeNotesBadge(); if (voicePanel && voicePanel.isVisible()) { placeVoicePanel(); voiceUpdate(); } }
   hot.rects = rects.filter((r) => r && [r.x, r.y, r.width, r.height].every(Number.isFinite)).slice(0, 80);
   hot.stage = !!stage;
   applyHot();
@@ -1059,6 +1344,7 @@ ipcMain.on('voice', (e, action) => {
   if (action === 'toggle') voiceToggle();
   else if (action === 'finish') voiceFinish();
 });
+ipcMain.on('notes', (e, action) => { if (fromCharacter(e) && action === 'toggle') notesToggle(); });
 ipcMain.on('battery', (e, now) => {
   if (!fromCharacter(e)) return;
   const line = alive.batteryLine(battery, now);
@@ -1122,13 +1408,15 @@ if (!single) {
     reachOS.prepare(path.join(USER_DATA, 'reach'));
     if (VOICE.ok) voiceWin.prepare(path.join(USER_DATA, 'voice'));
     registerVoiceShortcut();
+    if (NOTES.ok) { notesWin.prepare(path.join(USER_DATA, 'notes')); registerNotesShortcut(); setInterval(() => { retryPendingNotes().catch(() => {}); }, 30_000); setTimeout(() => { retryPendingNotes().catch(() => {}); }, 5000); }
+    if (process.env.COMPANION_NOTES_DEMO) setTimeout(() => notesDemo(process.env.COMPANION_NOTES_DEMO), 2500);
     if (process.env.COMPANION_VOICE_DEMO) setTimeout(() => voiceDemo(process.env.COMPANION_VOICE_DEMO), 2500);
     shelfChanged();
     setInterval(refreshTray, 2000); // the clipboard menu shows what has been copied since
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));
   });
   app.on('window-all-closed', () => { /* a tray app stays up with no windows */ });
-  app.on('will-quit', () => { globalShortcut.unregisterAll(); ocr.stop().catch(() => {}); listener?.dispose(); voiceLink?.close(); });
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); ocr.stop().catch(() => {}); listener?.dispose(); notesNow.helper?.stop(); voiceLink?.close(); });
 
   // Scratch-only: COMPANION_SHOT=dir makes it bring the character out, photograph it, play a move,
   // photograph that, and quit — so a headless check can see what renders.

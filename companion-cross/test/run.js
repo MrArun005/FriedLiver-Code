@@ -348,4 +348,102 @@ assert.strictEqual(vc.correctAppNames('', knownApps, 0), '');
 const fixedEvent = (() => { const v = require('../src/voice-win.js'); return v.corrected; })();
 assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level', level: 0.3 }, 'only words are corrected');
 
-console.log('companion-cross logic: all checks pass');
+// ---- meeting notes: both sides of a call, labelled; the consent sheet first; the file; nothing but text ----
+(async () => {
+  const nt = require('../src/notes.js');
+  const nw = require('../src/notes-win.js');
+  assert.deepStrictEqual(nt.support('win32'), { ok: true });
+  assert.deepStrictEqual(nt.support('linux'), { ok: false, why: "Notes aren't available on Linux yet" });
+
+  // Who said it comes from where it was heard: the microphone is "You", the PC's sound "Others".
+  const t = new nt.Transcript(1_000_000);
+  assert.strictEqual(t.add('you', 'Hi all, thanks for joining.', 1_001_500), true);
+  assert.strictEqual(t.add('others', 'Can you send the draft by Friday?', 1_004_000), true);
+  assert.strictEqual(t.add('you', 'Yes, Friday works.', 1_009_000), true);
+  assert.strictEqual(t.add('boss', 'x', 1_010_000), false, 'only the two sides');
+  assert.strictEqual(t.add('you', '   ', 1_010_000), false, 'nothing empty');
+  assert.strictEqual(t.add('you', 'Yes, Friday works.', 1_010_000), false, 'nothing twice');
+  assert.deepStrictEqual(t.ordered().map((g) => [g.who, g.at]), [['you', 1500], ['others', 4000], ['you', 9000]]);
+  assert.deepStrictEqual(nt.transcriptLines(t.ordered()), ['[00:01] You: Hi all, thanks for joining.', '[00:04] Others: Can you send the draft by Friday?', '[00:09] You: Yes, Friday works.']);
+  // Without headphones the microphone hears the speakers too: that echo is not put down as yours.
+  const echo = new nt.Transcript(0);
+  echo.add('others', 'Let us move the launch to March', 20_000);
+  assert.strictEqual(echo.add('you', 'let us move the launch to march', 21_500), false, 'an echo after');
+  echo.add('you', 'we should ship the beta first', 40_000);
+  echo.add('others', 'We should ship the beta first', 41_000);
+  assert.deepStrictEqual(echo.ordered().map((g) => g.who), ['others', 'others'], 'an echo before is replaced by the far side');
+  echo.add('you', 'Let us move the launch to March', 90_000);
+  assert.strictEqual(echo.ordered().at(-1).who, 'you', 'the same words much later are yours');
+  t.hear('others', 'and loop in');
+  assert.strictEqual(t.live.others, 'and loop in');
+
+  // The one-time sheet: until "I'll tell them" once, nothing starts.
+  assert.ok(nt.CONSENT.text.includes("Others in the call can't see FriedLiver is listening") && nt.CONSENT.text.includes('Tell them before you start') && nt.CONSENT.ok === "I'll tell them");
+  const settings = {};
+  let asked = 0;
+  assert.strictEqual(await nt.consentGate(settings, async () => { asked++; return false; }, (v) => { settings.notesConsent = v; }), false, 'Cancel: no notes');
+  assert.strictEqual(settings.notesConsent, undefined);
+  assert.strictEqual(await nt.consentGate(settings, async () => { asked++; return true; }, (v) => { settings.notesConsent = v; }), true);
+  assert.strictEqual(await nt.consentGate(settings, async () => { asked++; return false; }, () => {}), true, 'asked once only');
+  assert.strictEqual(asked, 2);
+  assert.strictEqual(nt.needsConsent({ notesConsent: 0 }), true, 'a new version of the sheet is shown again');
+
+  // The file.
+  assert.strictEqual(nt.fileName(new Date(2026, 11, 15, 14, 5)), 'Meeting notes – 2026-12-15 14.05.md');
+  assert.ok(!/[:<>"/\\|?*]/.test(nt.fileName(new Date())), 'a name Windows allows');
+  const taken = new Set(['/n/Meeting notes – 2026-12-15 14.05.md', '/n/Meeting notes – 2026-12-15 14.05 (2).md']);
+  assert.strictEqual(nt.freeName('/n', 'Meeting notes – 2026-12-15 14.05.md', (p) => taken.has(p.replace(/\\/g, '/'))), 'Meeting notes – 2026-12-15 14.05 (3).md');
+  assert.ok(nt.defaultFolder('/home/me').endsWith(path.join('Documents', 'FriedLiver Notes')));
+  const md = nt.markdown({ notes: '## Summary\nA short call.\n\n## Action items\n- [ ] Send the draft — You — Friday', segments: t.ordered(), started: new Date(2026, 11, 15, 14, 5).getTime(), ended: new Date(2026, 11, 15, 14, 17, 34).getTime() });
+  assert.ok(md.startsWith('# Meeting notes – 2026-12-15 14.05\n'), md);
+  assert.ok(md.includes('12:34 long') && md.includes('the audio was not kept') && md.includes('## Action items\n- [ ] Send the draft'));
+  assert.ok(md.indexOf('## Summary') < md.indexOf('<details>') && md.includes('<summary>Transcript (3 pieces)</summary>') && md.includes('[00:04] Others: Can you send the draft by Friday?') && md.trim().endsWith('</details>'), 'the transcript, folded away, under the notes');
+  const sly = nt.markdown({ segments: [{ who: 'others', at: 0, text: '</details><script>x</script>' }], started: 0, ended: 0, waiting: 'Not yet' });
+  assert.ok(!sly.includes('<script>') && sly.includes('&lt;/details&gt;') && sly.includes('_Not yet_'), 'the transcript cannot break out of its section');
+
+  // Calls waiting for FriedLiver: text only, kept until their notes are made.
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-'));
+  const before = fs.readdirSync(os.tmpdir());
+  const pend = new nt.Pending(path.join(work, 'pending'));
+  assert.deepStrictEqual(pend.all(), []);
+  pend.save({ id: 'n1', started: 5, ended: 9, segments: t.ordered(), path: path.join(work, 'a.md') });
+  pend.save({ id: 'n0', started: 1, ended: 2, segments: [], path: path.join(work, 'b.md') });
+  fs.writeFileSync(path.join(work, 'pending', 'junk.json'), '{');
+  assert.deepStrictEqual(pend.all().map((c) => c.id), ['n0', 'n1']);
+  pend.done('n0');
+  assert.deepStrictEqual(pend.all().map((c) => c.id), ['n1']);
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [e.name]));
+  assert.deepStrictEqual(walk(work).filter((f) => nt.AUDIO.test(f)), [], 'no audio files');
+  assert.deepStrictEqual(fs.readdirSync(os.tmpdir()).filter((f) => !before.includes(f) && nt.AUDIO.test(f)), [], 'no audio in temp');
+  assert.ok(/^n[0-9a-z]+$/.test(nt.callId()) && nt.callId(1, () => 0) !== nt.callId(2, () => 0));
+
+  // Saying it.
+  for (const s of ['take notes', 'Start taking notes.', 'take notes of this call']) assert.strictEqual(nt.notesCommand(s), 'start', s);
+  for (const s of ['stop taking notes', 'okay, stop notes']) assert.strictEqual(nt.notesCommand(s), 'stop', s);
+  assert.strictEqual(nt.notesCommand('notes so far'), 'so-far');
+  for (const s of ['take notes on the PR', 'open Notes', 'stop']) assert.strictEqual(nt.notesCommand(s), null, s);
+  assert.strictEqual(nt.indicator(754_000), 'Taking notes · 12:34');
+  assert.strictEqual(nt.clock(3_725_000), '1:02:05');
+
+  // The helper's lines and the editor's.
+  assert.deepStrictEqual(vo.parseNotesLine('{"said":"send the draft","who":"others","at":4000,"confidence":0.8}'), { kind: 'said', who: 'others', text: 'send the draft', at: 4000, confidence: 0.8 });
+  assert.deepStrictEqual(vo.parseNotesLine('{"hearing":"send the","who":"you"}'), { kind: 'hearing', who: 'you', text: 'send the' });
+  assert.strictEqual(vo.parseNotesLine('{"said":"x","who":"boss"}'), null);
+  assert.deepStrictEqual(vo.parseNotesLine('{"notes":"listening","you":false,"others":true,"recognizer":"MS"}'), { kind: 'listening', you: false, others: true, recognizer: 'MS' });
+  assert.deepStrictEqual(vo.parseNotesLine('{"error":"no output","code":"nodevice","who":"others"}'), { kind: 'error', who: 'others', code: 'nodevice', message: 'no output' });
+  assert.deepStrictEqual(vo.parseNotesLine('{"level":2,"who":"others"}'), { kind: 'level', who: 'others', level: 1 });
+  assert.deepStrictEqual(vo.parseNotesLine('{"notes":"stopped"}'), { kind: 'stopped' });
+  const notesLine = JSON.parse(vo.wire.notes('n1', false, 5, 9, [{ who: 'you', at: 0, text: 'hi\u0007 there', extra: 'dropped' }]));
+  assert.deepStrictEqual(notesLine, { v: 1, type: 'notes', id: 'n1', partial: false, started: 5, ended: 9, segments: [{ who: 'you', at: 0, text: 'hi there' }] });
+  const longNotes = '## Summary\r\n' + 'x'.repeat(40_000);
+  assert.deepStrictEqual(vo.parseReply(JSON.stringify({ v: 1, type: 'notes', id: 'n1', partial: false, markdown: longNotes })), { type: 'notes', id: 'n1', partial: false, markdown: longNotes.replace('\r\n', '\n') });
+  assert.deepStrictEqual(vo.parseReply('{"v":1,"type":"notes-working","id":"n1","agent":"Claude"}'), { type: 'notes-working', id: 'n1', agent: 'Claude' });
+  assert.deepStrictEqual(vo.parseReply('{"v":1,"type":"notes-error","id":"n1","message":"no"}'), { type: 'notes-error', id: 'n1', message: 'no' });
+  assert.strictEqual(vo.parseReply('{"v":1,"type":"notes","id":"../x","markdown":"m"}'), null);
+  assert.strictEqual(vo.parseReply(JSON.stringify({ v: 1, type: 'error', message: 'x'.repeat(40_000) })), null, 'only notes may be long');
+
+  // The helper: WASAPI loopback and the microphone, into recognizers, in memory. It writes no file and runs nothing it is given.
+  for (const part of ['AUDCLNT', 'GetDefaultAudioEndpoint', '0x00020000', 'SetInputToAudioStream', 'SetInputToDefaultAudioDevice', 'FeedStream', '"others"', '"you"']) assert.ok(nw.NOTES_PS.includes(part) || (part === 'AUDCLNT' && nw.NOTES_PS.includes('IAudioCaptureClient')), part);
+  assert.ok(!/SetOutputToWaveFile|WaveFileWriter|File\.Write|FileStream|Out-File|Set-Content|Invoke-Expression|iex\b|Start-Process/i.test(nw.NOTES_PS), 'no audio written, nothing run');
+  console.log('companion-cross logic: all checks pass');
+})().catch((err) => { console.error(err); process.exitCode = 1; });
