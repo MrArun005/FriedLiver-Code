@@ -94,7 +94,7 @@ export type WebviewMessage =
   /** The same task on several agents at once, each in its own worktree when asked, to compare. */
   | { type: 'fanout'; agents: AgentKey[]; prompt: string; worktree: boolean; choices?: TaskChoices; approval?: ApprovalLevel }
   /** Answer an agent's request to reach another chat or agent. */
-  | { type: 'bridge'; requestId: string; answer: 'allow' | 'allowChat' | 'allowAlways' | 'deny' }
+  | { type: 'bridge'; requestId: string; answer: 'allow' | 'allowChat' | 'allowAlways' | 'deny' | 'allowIdle' }
   | { type: 'archive'; chatId: string; archived: boolean }
   | { type: 'star'; chatId: string; starred: boolean }
   /** Open the shared rules files (sharedRules.ts). */
@@ -475,7 +475,7 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
         : null;
     }
     case 'bridge':
-      return id(m.requestId) && (m.answer === 'allow' || m.answer === 'allowChat' || m.answer === 'allowAlways' || m.answer === 'deny')
+      return id(m.requestId) && (m.answer === 'allow' || m.answer === 'allowChat' || m.answer === 'allowAlways' || m.answer === 'deny' || m.answer === 'allowIdle')
         ? { type: 'bridge', requestId: m.requestId, answer: m.answer }
         : null;
     case 'openRules':

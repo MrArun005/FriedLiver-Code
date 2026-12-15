@@ -451,6 +451,9 @@ describe('rate limit and audit log', () => {
     expect(auditLine({ at, agent: 'Claude', chat: 'chat-3', call: { tool: 'system_clipboard_write', text: 'hunter2' }, result: 'ok' })).toContain('{"text":"<7 chars>"}');
     expect(auditLine({ at, agent: 'Claude', chat: 'chat-3', call: { tool: 'system_notify', title: 'Hi', body: 'secret' }, result: 'ok' })).toContain('{"title":"Hi","body":"<6 chars>"}');
     expect(auditLine({ at, agent: 'Claude', chat: 'chat-3', call: { tool: 'system_clipboard_read' }, result: 'ok: the secret' })).toMatch(/→ ok \(text not logged\)$/);
+    // What an agent fills into or types in an app is logged as its length only.
+    expect(auditLine({ at, agent: 'Claude', chat: 'chat-3', call: { tool: 'system_ui_act', app: 'Mail', id: '0.2', action: 'set_value', value: 'my secret note' }, result: 'ok' })).toContain('"value":"<14 chars>"');
+    expect(auditLine({ at, agent: 'Claude', chat: 'chat-3', call: { tool: 'system_ui_type', app: 'Mail', text: 'typed secret' }, result: 'ok' })).not.toContain('typed secret');
     expect(auditLine({ at, agent: 'A\nB', chat: 'c', call: { tool: 'system_open', app: 'x' }, result: 'not done:\nforged line' })).not.toContain('\n');
   });
 });
@@ -495,7 +498,7 @@ describe('settings (friedliver.system.*)', () => {
   it('come from the user only: a workspace can neither turn them on nor let Full auto cover them', async () => {
     const { systemSettings } = await import('../src/host/system');
     // Everything is on but the tools that act inside other apps (system_ui_*): those wait for the user.
-    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: false, appControl: 'careful', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, !t.startsWith('system_ui_')])), showPointer: true });
+    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: false, appControl: 'careful', whileIWork: 'background', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, !t.startsWith('system_ui_')])), showPointer: true });
     const fromWorkspace = systemSettings((k) => ({ defaultValue: k === 'fullAutoAllowed' ? false : k === 'enabled' ? true : {}, workspaceValue: k === 'fullAutoAllowed' ? true : k === 'enabled' ? true : {} }));
     expect(fromWorkspace.fullAutoAllowed).toBe(false);
     const user = systemSettings((k) => ({ globalValue: k === 'enabled' ? false : k === 'fullAutoAllowed' ? true : { system_clipboard_read: false, system_open: 'yes' } }));
@@ -510,6 +513,12 @@ describe('settings (friedliver.system.*)', () => {
     expect(at('defaultValue', 'doit')).toBe('careful');
     expect(at('globalValue', 'doit')).toBe('doit');
     for (const odd of ['DOIT', 'full', true, 1, {}]) expect(at('globalValue', odd)).toBe('careful');
+    // While I work: in the background unless the user's own settings say "pause".
+    const work = (where: 'workspaceValue' | 'defaultValue' | 'globalValue', value: unknown) => systemSettings((k) => (k === 'whileIWork' ? { [where]: value } : undefined)).whileIWork;
+    expect(work('workspaceValue', 'pause')).toBe('background');
+    expect(work('defaultValue', 'pause')).toBe('background');
+    expect(work('globalValue', 'pause')).toBe('pause');
+    expect(work('globalValue', 'foreground')).toBe('background');
     // A user's "careful" stands whatever the workspace says.
     expect(systemSettings((k) => (k === 'appControl' ? { globalValue: 'careful', workspaceValue: 'doit' } : undefined)).appControl).toBe('careful');
   });

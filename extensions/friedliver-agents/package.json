@@ -1195,12 +1195,12 @@
             "pause"
           ],
           "enumDescriptions": [
-            "Background: agents work in their app beside you. The pointer shows only over that app's window where it is on top; a small pill in the corner says what it is working in, with Stop.",
-            "Pause: agents pause for you while you use the computer. The pointer shows over the app it uses, with a Stop pill; Esc twice also stops."
+            "In the background: agents use your apps through Accessibility or UI Automation without taking the screen; a step that needs the screen (keys, the pointer, typing) asks first and can wait until you are idle, then puts your app, focus and pointer back.",
+            "Pause when I use it: your own mouse or keyboard pauses the agent at once, and Esc twice stops it."
           ],
           "default": "background",
           "scope": "machine",
-          "markdownDescription": "What app control does while you use your computer. Only your user settings count. See docs/SYSTEM-CONTROL.md."
+          "markdownDescription": "What agents acting in your apps (`system_ui_*`) do while you use the computer. The Stop command stops them in either case. Only your user settings count."
         },
         "friedliver.system.tools": {
           "type": "object",
@@ -1281,6 +1281,11 @@
               "type": "boolean",
               "default": false,
               "description": "Draw on the screen to explain: circles, arrows, highlights and short notes over an app's window (never clicks or types, so not asked)"
+            },
+            "system_ui_plan": {
+              "type": "boolean",
+              "default": false,
+              "description": "Run several steps in an app with one approval, checking the window after each (macOS and Windows; stops before anything that spends, cannot be taken back, or holds secrets)"
             }
           },
           "additionalProperties": false,
@@ -1298,7 +1303,9 @@
             "system_ui_act": false,
             "system_ui_keys": false,
             "system_ui_point": false,
-            "system_ui_type": false
+            "system_ui_type": false,
+            "system_ui_plan": false,
+            "system_ui_annotate": false
           }
         },
         "friedliver.inlineEdit.agent": {

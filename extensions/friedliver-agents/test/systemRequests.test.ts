@@ -347,8 +347,14 @@ describe('app control: careful and Do it', () => {
     s.settings.appControl = 'doit';
     for (const risk of ['none', 'send', 'browser'] as const) {
       risky(s, risk);
-      await expect(s.requests.call('chat-1', press, s.signal), risk).resolves.toBe('done');
-      expect(s.last()).toMatchObject({ state: 'allowed', auto: 'Do it' });
+      const p = s.requests.call('chat-1', press, s.signal);
+      if (risk === 'send') {
+        // The review pause: on its card for 3 seconds, then it goes.
+        await s.flush();
+        expect(s.last()).toMatchObject({ state: 'awaiting', autoAt: expect.any(Number), guard: expect.stringMatching(/Sending in 3 seconds/) });
+      }
+      await expect(p, risk).resolves.toBe('done');
+      expect(s.last()).toMatchObject({ state: 'allowed', ...(risk === 'send' ? {} : { auto: 'Do it' }) });
     }
     expect(s.asks).toEqual([]);
     expect(s.ran).toHaveLength(3);
@@ -525,5 +531,90 @@ describe('app control: careful and Do it', () => {
       c.requests.answer(c.last().requestId, 'allow');
       expect(await p).toBe('done');
     });
+  });
+});
+
+describe('while the person works, and after a stop', () => {
+  const keys: SystemCall = { tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+s' };
+  const press: SystemCall = { tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' };
+  const ui = (s: ReturnType<typeof setup>, risk: UiRisk = 'none') => s.setPrepared((call) => (call.tool.startsWith('system_ui_') ? { risk, once: risk !== 'none' } : {}));
+
+  it('in the background, a step that needs the screen is held and asked for in every mode: when idle, now, or skip', async () => {
+    for (const appControl of ['careful', 'doit'] as const) {
+      const s = setup();
+      s.settings.appControl = appControl;
+      s.settings.whileIWork = 'background';
+      ui(s);
+      let idled = 0;
+      s.h.system!.idle = async () => void idled++;
+      // When I'm idle: waits first, then acts.
+      let p = s.requests.call('chat-1', keys, s.signal);
+      await s.flush();
+      expect(s.last(), appControl).toMatchObject({ state: 'awaiting', once: true, screen: true, guard: expect.stringMatching(/needs the screen for a moment/) });
+      s.requests.answer(s.last().requestId, 'allowIdle');
+      await expect(p).resolves.toBe('done');
+      expect(idled).toBe(1);
+      // Go now: no wait.
+      p = s.requests.call('chat-1', keys, s.signal);
+      await s.flush();
+      s.requests.answer(s.last().requestId, 'allow');
+      await expect(p).resolves.toBe('done');
+      expect(idled).toBe(1);
+      // Skip.
+      p = s.requests.call('chat-1', keys, s.signal);
+      await s.flush();
+      s.requests.answer(s.last().requestId, 'deny');
+      await expect(p).rejects.toThrow(/did not allow/);
+      expect(s.ran).toHaveLength(2);
+    }
+  });
+
+  it('in the background, acting without the screen is not held; in pause nothing is held', async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    s.settings.whileIWork = 'background';
+    ui(s);
+    await expect(s.requests.call('chat-1', press, s.signal)).resolves.toBe('done');
+    s.settings.whileIWork = 'pause';
+    await expect(s.requests.call('chat-1', keys, s.signal)).resolves.toBe('done');
+    expect(s.last().screen).toBeUndefined();
+  });
+
+  it('the agent is told it works in the background, before the window\'s own words', async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    s.settings.whileIWork = 'background';
+    s.setPrepared(() => ({ risk: 'none', run: async () => 'What Notes\'s window shows.' }));
+    const text = await s.requests.call('chat-1', { tool: 'system_ui_read', app: 'Notes' }, s.signal);
+    expect(text).toMatch(/works in the background here[\s\S]*Everything below is the app's\.\)\n\nWhat Notes's window shows\.$/);
+  });
+
+  it('after a stop, the next action asks, saying why, whatever was allowed; allowing it lets the agent go on', async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    ui(s);
+    let halted: string | undefined = 'Paused: the person took over (they used the mouse or keyboard).';
+    s.h.system!.paused = () => halted;
+    s.h.system!.resume = () => void (halted = undefined);
+    const p = s.requests.call('chat-1', press, s.signal);
+    await s.flush();
+    expect(s.last()).toMatchObject({ state: 'awaiting', once: true, guard: expect.stringMatching(/took over.*Allow to let the agent go on/) });
+    s.requests.answer(s.last().requestId, 'allow');
+    await expect(p).resolves.toBe('done');
+    expect(halted).toBeUndefined();
+    await expect(s.requests.call('chat-1', press, s.signal)).resolves.toBe('done');
+  });
+
+  it('Do it\'s review pause: cancelling a send on its card refuses it', async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    ui(s, 'send');
+    const p = s.requests.call('chat-1', press, s.signal);
+    await s.flush();
+    expect(s.last()).toMatchObject({ state: 'awaiting', autoAt: expect.any(Number) });
+    s.requests.answer(s.last().requestId, 'deny');
+    await expect(p).rejects.toThrow(/did not allow/);
+    expect(s.ran).toEqual([]);
+    expect(s.asks).toEqual([]);
   });
 });

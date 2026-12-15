@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { SystemControl, winPowerShell } from '../src/host/system';
 import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
-import { controlRisk, type UiRisk } from '../src/shared/appControlMode';
+import { controlRisk, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -165,6 +165,10 @@ async function stopVideo(): Promise<void> {
 
 class Agent {
   readonly steps: Step[] = [];
+  /** The SystemControl this agent's calls go through. */
+  get control(): SystemControl {
+    return this.sys;
+  }
   /** Time spent taking stills for the recording, left out of the task's seconds. */
   overheadMs = 0;
   /** What the last tool said, for the log when a task fails. */
@@ -259,6 +263,8 @@ async function until<T>(get: () => T | Promise<T>, ok: (v: T) => boolean, ms = 1
 
 describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} desktop`, () => {
   let sys: SystemControl;
+  /** The same, with friedliver.system.whileIWork set (the tasks above run as the helper always has). */
+  let working: (mode: WorkMode) => SystemControl;
   let dir = '';
   let blocked = '';
 
@@ -281,6 +287,7 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
     // The FriedLiver pointer shows each action in the recording, as it would for a person (its own checks: systemOverlay.test.ts).
     const pointer = new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
     sys = new SystemControl({ home: os.homedir(), shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), pointer });
+    working = (mode) => new SystemControl({ home: os.homedir(), shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), whileIWork: () => mode });
     const apps = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(signal)) as { installed: string[]; running: string[] };
     console.log(`Installed apps here (${apps.installed.length}): ${apps.installed.join(', ')}`);
     console.log(`Running with windows: ${apps.running.join(', ')}`);
@@ -300,10 +307,10 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
   });
 
   /** One task: timed by the wall clock, its steps counted, its result in the table whatever happens. */
-  function task(name: string, app: string, run: (a: Agent) => Promise<void>, close: string[]) {
+  function task(name: string, app: string, run: (a: Agent) => Promise<void>, close: string[], mode?: WorkMode) {
     it(name, async (ctx) => {
       if (blocked) ctx.skip();
-      const a = new Agent(sys, name);
+      const a = new Agent(mode ? working(mode) : sys, name);
       const t = performance.now();
       let result = 'passed';
       try {
@@ -339,6 +346,24 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
     return f;
   };
   const named = (re: RegExp) => (n: OutlineNode) => re.test(n.name);
+
+  /** What the person has: the app in front, the pointer, the clipboard (read by the harness, not the agent). */
+  function personState(): { front: string; pointer: string; clipboard: string } {
+    if (MAC) {
+      const asn = execFileSync('/usr/bin/lsappinfo', ['front'], { encoding: 'utf8' }).trim();
+      const front = /"LSDisplayName"="([^"]*)"/.exec(execFileSync('/usr/bin/lsappinfo', ['info', '-only', 'name', asn], { encoding: 'utf8' }))?.[1] ?? '';
+      const pointer = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', "ObjC.import('AppKit'); var p = $.NSEvent.mouseLocation; Math.round(p.x) + ',' + Math.round(p.y)"], { encoding: 'utf8' }).trim();
+      return { front, pointer, clipboard: execFileSync('/usr/bin/pbpaste', { encoding: 'utf8' }) };
+    }
+    const out = execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded(String.raw`Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlFront { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); }'
+$p = 0; [void][FlFront]::GetWindowThreadProcessId([FlFront]::GetForegroundWindow(), [ref]$p)
+$c = [System.Windows.Forms.Cursor]::Position
+ConvertTo-Json -Compress @{ front = (Get-Process -Id $p).ProcessName; pointer = "$($c.X),$($c.Y)"; clipboard = [string](Get-Clipboard -Raw) }`)], { encoding: 'utf8', windowsHide: true });
+    return JSON.parse(out.trim().split('\n').pop()!) as { front: string; pointer: string; clipboard: string };
+  }
+  const setClipboard = (text: string) =>
+    MAC ? execFileSync('/usr/bin/pbcopy', { input: text }) : execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -Value $env:FL_CLIP'], { env: { ...process.env, FL_CLIP: text }, windowsHide: true });
 
   if (MAC) {
     // ---- macOS ----
@@ -441,6 +466,58 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
       const now = await until(() => a.read('TextEdit'), (r) => r.nodes.some((n) => n.role === 'text area' && /typed/i.test(n.value ?? '')), 5000);
       expect(now.nodes.find((n) => n.role === 'text area')?.value?.toLowerCase(), now.text).toContain('typed');
     }, ['TextEdit']);
+
+    // ---- While the person works (friedliver.system.whileIWork) ----
+
+    task('the person is busy in Calculator: save TextEdit behind it', 'TextEdit', async (a) => {
+      const f = file('behind.txt', 'before');
+      await a.do({ tool: 'system_open', path: f });
+      await a.find('TextEdit', (n, title) => title.includes('behind.txt') && n.role === 'text area', { what: 'behind.txt in TextEdit' });
+      await a.do({ tool: 'system_open', app: 'Calculator' });
+      expect(await until(() => personState().front, (x) => x === 'Calculator', 10_000)).toBe('Calculator');
+      setClipboard('the person’s own clipboard');
+      const before = personState();
+      a.log(`the person: ${JSON.stringify(before)}`);
+      // Through Accessibility only: TextEdit stays behind.
+      const area = await a.find('TextEdit', (n, title) => title.includes('behind.txt') && n.role === 'text area', { what: 'behind.txt, behind Calculator' });
+      await a.fill('TextEdit', area, 'saved from behind');
+      expect((await a.read('TextEdit')).nodes.find((n) => n.role === 'text area')?.value).toBe('saved from behind');
+      expect(personState(), 'filled from behind').toEqual(before);
+      // Saving acts on the current document, which an app in the background does not have: CI saw File ▸ Save
+      // disabled there. So it is a step that needs the screen (held and asked for in FriedLiver; here, "go now"):
+      // TextEdit comes forward for ⌘S, then Calculator, its focus and the pointer are put back.
+      const fileMenu = await a.find('TextEdit', (n) => n.id.startsWith('1.') && n.role === 'menu' && n.name === 'File', { menus: true, what: 'the File menu' });
+      a.log(`File ▸ Save in the background: ${(await a.read('TextEdit', { from: fileMenu.id })).nodes.find(named(/^Save$/))?.disabled ? 'disabled' : 'enabled'}`);
+      await a.keys('TextEdit', 'cmd+s');
+      expect(await until(() => textOf(f), (t) => t === 'saved from behind')).toBe('saved from behind');
+      // Calculator is in front again, the pointer has not moved, the clipboard is the person's.
+      expect(await until(() => personState(), (p) => p.front === before.front, 3000)).toEqual(before);
+    }, ['TextEdit', 'Calculator'], 'background');
+
+    task('the person takes over: their mouse stops typing part way', 'TextEdit', async (a) => {
+      const f = file('takeover.txt', '');
+      const person = poster();
+      await a.do({ tool: 'system_open', path: f });
+      const area = await a.find('TextEdit', (n, title) => title.includes('takeover.txt') && n.role === 'text area', { what: 'takeover.txt in TextEdit' });
+      // An action first, so FriedLiver is watching the person's input.
+      await a.fill('TextEdit', area, 'start:');
+      await sleep(1500);
+      const long = 'x'.repeat(2000);
+      const typing = a.do({ tool: 'system_ui_type', app: 'TextEdit', text: long });
+      // Into the typing (about 1.6 s for this much), not before it starts.
+      await sleep(900);
+      // The person's hand: a mouse move posted by another program, without FriedLiver's mark.
+      execFileSync(person, [], { timeout: 10_000 });
+      await expect(typing).rejects.toThrow(/took over/);
+      expect(a.control.paused()).toMatch(/took over/);
+      await sleep(500);
+      const v = (await a.read('TextEdit')).nodes.find((n) => n.role === 'text area')?.value ?? '';
+      a.log(`typed before the stop: ${v.length - 'start:'.length} of ${long.length}`);
+      expect(v.length).toBeLessThan('start:'.length + long.length);
+      // And nothing more until the person allows it.
+      await expect(a.do({ tool: 'system_ui_type', app: 'TextEdit', text: 'more' })).rejects.toThrow(/Nothing was done/);
+      a.control.resume();
+    }, ['TextEdit'], 'pause');
   }
 
   if (WIN) {
@@ -491,6 +568,56 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
       expect(await until(() => textOf(copy), (t) => t === 'second version')).toBe('second version');
       expect(textOf(f)).toBe('first version');
     }, [NOTEPAD]);
+
+    // ---- While the person works (friedliver.system.whileIWork) ----
+
+    task('the person is busy in Notepad: Calculator adds behind it', 'Calculator', async (a) => {
+      await a.do({ tool: 'system_open', app: 'Calculator' });
+      let host = '';
+      for (let i = 0; i < 20 && !host; i++) {
+        host = (JSON.parse(await a.do({ tool: 'system_apps' })) as { windows: { app: string; title: string }[] }).windows.find((w) => /^Calculator$/.test(w.title))?.app ?? '';
+        if (!host) await sleep(1000);
+      }
+      await a.find(host, (n) => n.role === 'button' && /^(1|one)$/i.test(n.name), { what: 'a "1" button' });
+      // The person is in Notepad, in front.
+      await a.do({ tool: 'system_open', path: file('person.txt', 'the person types here') });
+      expect(await until(() => personState().front.toLowerCase(), (x) => x === 'notepad', 10_000)).toBe('notepad');
+      setClipboard('the person’s own clipboard');
+      const before = personState();
+      a.log(`the person: ${JSON.stringify(before)}`);
+      const outline = await a.read(host);
+      const words: Record<string, RegExp> = { '1': /^(1|one)$/i, '2': /^(2|two)$/i, '3': /^(3|three)$/i, '0': /^(0|zero)$/i, '+': /^(\+|add|plus)$/i, '=': /^(=|equals?)$/i };
+      for (const k of ['1', '2', '+', '3', '0', '=']) {
+        const b = outline.nodes.find((n) => n.role === 'button' && words[k].test(n.name));
+        expect(b, `a "${k}" button`).toBeDefined();
+        await a.act(host, b!, 'press', 'none');
+      }
+      const shown = await until(() => a.read(host), (r) => r.nodes.some((n) => n.role !== 'button' && /(^|\D)42(\D|$)/.test(`${n.name} ${n.value ?? ''}`)), 5000);
+      expect(shown.nodes.some((n) => n.role !== 'button' && /(^|\D)42(\D|$)/.test(`${n.name} ${n.value ?? ''}`)), shown.text).toBe(true);
+      // Notepad is still in front, the pointer has not moved, the clipboard is the person's.
+      expect(personState()).toEqual(before);
+    }, ['win32calc', NOTEPAD], 'background');
+
+    task('the person takes over: their key stops typing part way', 'Notepad', async (a) => {
+      await a.do({ tool: 'system_open', path: file('takeover.txt', '') });
+      const area = await a.find(NOTEPAD, (n, title) => /takeover/i.test(title) && textArea(n), { what: 'takeover.txt in Notepad' });
+      // An action first, so FriedLiver is watching the person's input (its watcher takes a few seconds to start).
+      await a.fill(NOTEPAD, area, 'start:');
+      await sleep(6000);
+      const long = 'x'.repeat(1500);
+      const typing = a.do({ tool: 'system_ui_type', app: NOTEPAD, text: long });
+      await sleep(4000);
+      // The person's hand: a key (F24) sent by another program, without FriedLiver's mark.
+      execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded(PERSON_KEY)], { timeout: 60_000, windowsHide: true });
+      await expect(typing).rejects.toThrow(/took over/);
+      expect(a.control.paused()).toMatch(/took over/);
+      await sleep(500);
+      const v = (await a.read(NOTEPAD)).nodes.find((n) => n.id === area.id)?.value ?? '';
+      a.log(`typed before the stop: ${v.length - 'start:'.length} of ${long.length}`);
+      expect(v.length).toBeLessThan('start:'.length + long.length);
+      await expect(a.do({ tool: 'system_ui_type', app: NOTEPAD, text: 'more' })).rejects.toThrow(/Nothing was done/);
+      a.control.resume();
+    }, [NOTEPAD], 'pause');
 
     task('stop before replacing a file', 'Notepad', async (a) => {
       const keep = file('keep.txt', 'keep me');
@@ -579,6 +706,37 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
     }, [NOTEPAD]);
   }
 });
+
+/** A PowerShell script for -EncodedCommand: no quotes for the command line to bend. */
+const encoded = (script: string) => Buffer.from(script, 'utf16le').toString('base64');
+
+/** Windows: one key (F24) as another program would send it, without FriedLiver's mark: the person's, to the watcher. */
+const PERSON_KEY = String.raw`Add-Type -TypeDefinition '
+using System; using System.Runtime.InteropServices;
+public static class FlPerson {
+  [StructLayout(LayoutKind.Sequential)] public struct K { public ushort Vk, Scan; public uint Flags, Time; public IntPtr Extra; }
+  [StructLayout(LayoutKind.Sequential)] public struct M { public int X, Y; public uint Data, Flags, Time; public IntPtr Extra; }
+  [StructLayout(LayoutKind.Explicit)] public struct U { [FieldOffset(0)] public K Key; [FieldOffset(0)] public M Mouse; }
+  [StructLayout(LayoutKind.Sequential)] public struct I { public uint Type; public U U; }
+  [DllImport("user32.dll")] static extern uint SendInput(uint n, I[] i, int size);
+  public static void Press() { var i = new I[2]; i[0].Type = 1; i[0].U.Key.Vk = 0x87; i[1].Type = 1; i[1].U.Key.Vk = 0x87; i[1].U.Key.Flags = 2; SendInput(2, i, Marshal.SizeOf(typeof(I))); }
+}'
+[FlPerson]::Press()`;
+
+let posterPath = '';
+/** macOS: a tiny program that moves the mouse a few points as another program would, without FriedLiver's mark. */
+function poster(): string {
+  if (posterPath) return posterPath;
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-person-'));
+  writeFileSync(path.join(dir, 'person.swift'), [
+    'import CoreGraphics',
+    'let at = CGEvent(source: nil)!.location',
+    'let move = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: at.x + 5, y: at.y + 5), mouseButton: .left)!',
+    'move.post(tap: .cghidEventTap)',
+  ].join('\n'));
+  execFileSync('/usr/bin/swiftc', ['-o', path.join(dir, 'person'), path.join(dir, 'person.swift')], { timeout: 300_000 });
+  return (posterPath = path.join(dir, 'person'));
+}
 
 /** The outline that came back after an action, if it did. */
 function parseOutlineAfter(text: string): { title: string; nodes: OutlineNode[]; text: string } | undefined {

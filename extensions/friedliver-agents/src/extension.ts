@@ -271,6 +271,8 @@ export class Controller {
       openInBrowser: (url, signal) => this.browser.call({ tool: 'browser_open', url }, signal),
       // The Mac's helper, built on macOS only (native/build.sh); a Mac build without it says so. Windows uses PowerShell instead.
       ...(process.platform === 'darwin' && existsSync(path.join(context.extensionPath, 'bin', 'friedliver-ui')) ? { uiHelper: path.join(context.extensionPath, 'bin', 'friedliver-ui') } : {}),
+      appControl: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).appControl,
+      whileIWork: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).whileIWork,
       onHalt: (message) => {
         pointer.halt();
         this.systemLog.appendLine(`${new Date().toISOString()} app control halted: ${message}`);
@@ -313,6 +315,7 @@ export class Controller {
         settings: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)),
         prepare: (call) => system.prepare(call),
         paused: () => system.paused(),
+        idle: (signal) => system.idle(signal),
         resume: () => system.resume(),
         audit: (line) => this.systemLog.appendLine(line),
         // Codicon syntax in an agent's words stays text.

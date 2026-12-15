@@ -28,10 +28,11 @@ Windows control".
 
 | `system_ui_read` | The front window of a running app as an outline: one control a line (`#0.3 button "New Note"`), with values and states; the menu bar on request; inside one control with `from` | The Accessibility API, through `bin/friedliver-ui` | UI Automation (`System.Windows.Automation`), from a fixed PowerShell script: the app's window in front, else its main window |
 | `system_ui_act` | One action on one control from that outline: `press`, `set_value` (replaces a field's text), `select`, `focus` | The same | The control's Invoke, Toggle, SelectionItem, ExpandCollapse or Value pattern, or `SetFocus` |
-| `system_ui_keys` | One key combination to that app (`cmd+s`, `return`, `escape`): modifiers and one key from a fixed list | A key event posted to that app's process | `SendKeys`, after the app's window is brought to the front; nothing is sent if it does not come to the front. `cmd` is Ctrl |
+| `system_ui_keys` | One key combination to that app (`cmd+s`, `return`, `escape`): modifiers and one key from a fixed list | A key event posted to that app's process | `SendInput` key events (marked as FriedLiver's), after the app's window is brought to the front; nothing is sent if it does not come to the front. `cmd` is Ctrl |
 | `system_ui_point` | The pointer at a pixel of the app's front window as its screenshot shows it: click, double click, right click, move, drag, scroll | Real mouse events (CGEvent), after the app is brought to the front | `SendInput` mouse events, after the app's window is brought to the front (nothing is sent if it does not come) |
 | `system_ui_type` | Text typed as keys into what has the keyboard focus in that app (up to 2,000 characters) | Key events with the text, posted to that app's process | `SendInput` Unicode key events, only while that app's window is in front |
 | `system_ui_annotate` | Draws on screen over an app's window to explain: a circle, an arrow, a highlight or a short note; never clicks or types (see "The FriedLiver pointer") | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
+| `system_ui_plan` | Up to 20 steps in one app (`press`, `select`, `focus`, `set_value`, `keys`, `type`), approved once, each with an optional check of the window afterwards; stops at the first failed check and before any step that spends, cannot be taken back or holds secrets | The same helper, step by step | The same scripts, step by step |
 
 No brightness: neither OS has a built-in way without extra programs.
 
@@ -121,7 +122,33 @@ password, save a result as a copy and say where.
 **After acting**, `system_ui_act` and `system_ui_keys` return the window as it is now, read the same way,
 where reading that app would have gone ahead without asking (it was allowed for this chat or always, or
 "Do it", and the read tool is on). Otherwise the agent reads again itself, and is asked as usual. The pointer
-tools return no outline: the agent takes a new screenshot.
+tools return no outline: the agent takes a new screenshot. The helper reads until the window holds still (up
+to 1.5 s) rather than after a fixed wait, and when the window was read before, only what changed comes back
+(`~` changed, `+` new, `- #id (gone)`), or the whole window when most of it changed.
+
+**Do it's review pause**: something that sends (a message, a post, a form, Return) is no longer asked for in
+"Do it", but its card counts down for 3 seconds ("Sending in 3 seconds"); Cancel refuses it.
+
+### While you work (`friedliver.system.whileIWork`)
+
+The owner, 2026-12-15: "I might be doing other work and ask you to do it in the background."
+
+- **In the background** (default): agents act through Accessibility and UI Automation without bringing the app
+  forward or moving the keyboard focus (press, set_value, select, menu items), so you can keep working in
+  another app. A step that needs the screen (`system_ui_keys`, `system_ui_point`, `system_ui_type`, a plan with
+  keys or typing) is held and asked for, in either mode: **When I'm idle** (it runs once you have not used the
+  mouse or keyboard for 5 seconds), **Go now**, or **Skip**. Afterwards the app that was in front, what had its
+  keyboard focus, and the pointer are put back. Your Esc presses are yours. The clipboard is never used. The
+  agent is told it works in the background, so it plans steps that need no screen first.
+- **Pause when I use it**: your own mouse or keyboard pauses the agent at once: what is running stops at its next
+  safe point (typing between characters) and the agent is told "the person took over"; the next action is asked
+  for. Esc twice within 600 ms stops it. Input FriedLiver sends itself carries a mark and is not counted.
+- **Stop**, in either: **FriedLiver: Stop Controlling Apps** (Ctrl+Alt+Shift+S, ⌘⌥⇧S on the Mac, while
+  FriedLiver has the focus) and the overlay's Stop pill. What is running is cut off; the next action in an app
+  is asked for, saying why.
+- The watcher is the Mac helper's `watch` (a listen-only event tap) and, on Windows, low-level mouse and
+  keyboard hooks in a PowerShell script. It runs only while agents act (a minute after the last action) or wait
+  for you to be idle, and listens only: nothing is held back or logged.
 
 What may be opened: apps only by a name from the installed list; files only
 with a document, image or media extension (pdf, txt, md, rtf, docx, xlsx,
@@ -169,6 +196,8 @@ waiting on you per chat.
 - `friedliver.system.enabled` (on): all of it.
 - `friedliver.system.tools`: each tool on or off.
 - `friedliver.system.fullAutoAllowed` (off): Full auto chats act without asking (not for the always-asked kinds).
+- `friedliver.system.appControl` ("careful"): or "doit" (see "Careful and Do it").
+- `friedliver.system.whileIWork` ("background"): or "pause" (see "While you work").
 
 All machine-scoped and read from your user settings only. The same switches
 are on **Agents & Accounts → Mac & Windows control** (turning Full auto on
@@ -179,7 +208,13 @@ asks first).
 - **FriedLiver: System Actions** (output channel; also "Show System Actions
   Log"): one line per attempt: time, agent, chat, tool, arguments, result.
   Clipboard text and notification bodies are logged as their length; what the
-  clipboard held never is.
+  clipboard held never is. So is text an agent fills into or types in an app
+  (`set_value`, `system_ui_type`, a plan's steps): the action and its target are
+  logged, the text only as its length. What a window shows is never logged.
+- **Window screenshots** taken for the model (`system_screenshot_window`) are
+  kept in FriedLiver's private folder (0700/0600) for 10 minutes so the agent
+  can read them, then deleted (any left over are removed at the next start).
+  They are never logged.
 - The status bar shows "Agent used: Open Spotify" for a few seconds after each
   action.
 

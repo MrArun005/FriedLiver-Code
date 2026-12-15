@@ -1,6 +1,6 @@
 // "Mac & Windows control": the fixed set of OS actions agents may ask for (docs/SYSTEM-CONTROL.md).
 // Pure, so the host, the webviews and the tests agree on names, words and what may be always allowed.
-import { controlRisk, keysRisk, type UiMode } from './appControlMode';
+import { controlRisk, keysRisk, type UiMode, type WorkMode } from './appControlMode';
 
 export const SYSTEM_TOOLS = [
   'system_open',
@@ -17,6 +17,7 @@ export const SYSTEM_TOOLS = [
   'system_ui_keys',
   'system_ui_point',
   'system_ui_type',
+  'system_ui_plan',
   'system_ui_annotate',
 ] as const;
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
@@ -39,6 +40,7 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_ui_keys: 'Press keys in an app',
   system_ui_point: 'Click, drag and scroll in an app',
   system_ui_type: 'Type text in an app',
+  system_ui_plan: 'Run several steps in an app at once',
   system_ui_annotate: 'Draw on the screen to explain (circles, arrows, notes)',
 };
 
@@ -58,6 +60,7 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_ui_keys: 'press keys in',
   system_ui_point: 'use the pointer in',
   system_ui_type: 'type in',
+  system_ui_plan: 'run these steps in',
   system_ui_annotate: 'draw on the screen over',
 };
 
@@ -193,6 +196,8 @@ export interface SystemSettingsView {
   fullAutoAllowed: boolean;
   /** friedliver.system.appControl: how much the system_ui_* tools do before they ask (appControlMode.ts). */
   appControl: UiMode;
+  /** friedliver.system.whileIWork: in the background (default), or pause when the person uses the computer. */
+  whileIWork: WorkMode;
   tools: Record<SystemTool, boolean>;
 }
 
@@ -203,7 +208,29 @@ export function unsupportedOn(platform: SystemSettingsView['platform']): SystemT
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----
 
-export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_annotate'] as const satisfies readonly SystemTool[];
+export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_annotate'] as const satisfies readonly SystemTool[];
+
+/**
+ * system_ui_plan (speed: one approval for a run of ordinary steps): up to PLAN_MAX steps in one app, each an act,
+ * keys or typing, each with an optional check of the window afterwards. It stops at the first check that fails,
+ * and before any step that spends, cannot be taken back or is in an app with secrets: those are asked on their own.
+ */
+export const PLAN_MAX = 20;
+export interface PlanCheck {
+  /** A control the window must show: by its id, role and/or name (exact). */
+  id?: string;
+  role?: string;
+  name?: string;
+  /** The value that control must have now. */
+  value?: string;
+  /** Words the window's title must contain. */
+  title?: string;
+}
+export type PlanStep =
+  | { do: 'press' | 'select' | 'focus'; id: string; expect?: PlanCheck }
+  | { do: 'set_value'; id: string; value: string; expect?: PlanCheck }
+  | { do: 'keys'; keys: string; expect?: PlanCheck }
+  | { do: 'type'; text: string; expect?: PlanCheck };
 export const isUiTool = (tool: SystemTool): boolean => (UI_TOOLS as readonly SystemTool[]).includes(tool);
 
 /** Off until the user turns them on: new, and they act inside other apps. */

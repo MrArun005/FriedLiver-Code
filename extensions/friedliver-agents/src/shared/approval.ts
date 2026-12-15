@@ -193,7 +193,7 @@ export function approvalOf(item: Approvable, chat: Pick<ChatView, 'agent' | 'lab
     };
   }
   // A request through the FriedLiver tools.
-  const answer = (a: 'allow' | 'allowChat' | 'allowAlways' | 'deny'): WebviewMessage => ({ type: 'bridge', requestId: item.requestId, answer: a });
+  const answer = (a: 'allow' | 'allowChat' | 'allowAlways' | 'deny' | 'allowIdle'): WebviewMessage => ({ type: 'bridge', requestId: item.requestId, answer: a });
   const origin = bridgeOrigin(item);
   const browser = 'browser' in item.target;
   // Mac & Windows control (system_*): the app, link, file or Shortcut it acts on.
@@ -248,11 +248,12 @@ export function approvalOf(item: Approvable, chat: Pick<ChatView, 'agent' | 'lab
     risk,
     locked,
     grants: [],
-    allow: { once: answer('allow'), ...(locked.chat ? {} : { chat: answer('allowChat') }), ...(locked.always ? {} : { always: () => answer('allowAlways') }) },
+    // A step that needs the screen while the person works: when they are idle (the default), now, or skip it.
+    allow: item.screen ? { once: answer('allowIdle') } : { once: answer('allow'), ...(locked.chat ? {} : { chat: answer('allowChat') }), ...(locked.always ? {} : { always: () => answer('allowAlways') }) },
     deny: answer('deny'),
-    others: [],
+    others: item.screen ? [{ label: 'Go now', message: answer('allow') }, { label: 'Skip', message: answer('deny') }] : [],
     hold: careful,
-    yes: 'Allow',
+    yes: item.screen ? 'When I’m idle' : 'Allow',
     ...(shares ? { shares } : {}),
   };
 }

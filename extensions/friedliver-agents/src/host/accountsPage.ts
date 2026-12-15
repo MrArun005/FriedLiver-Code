@@ -157,7 +157,7 @@ export class AccountsPage implements vscode.Disposable {
     const settings = systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key));
     const off = new Set(unsupportedOn(platform));
     const tools = Object.fromEntries(Object.entries(settings.tools).map(([t, on]) => [t, on && !off.has(t as SystemTool)])) as Record<SystemTool, boolean>;
-    return { supported: platform !== 'other', platform, enabled: settings.enabled, fullAutoAllowed: settings.fullAutoAllowed, appControl: settings.appControl, tools };
+    return { supported: platform !== 'other', platform, enabled: settings.enabled, fullAutoAllowed: settings.fullAutoAllowed, appControl: settings.appControl, whileIWork: settings.whileIWork, tools };
   }
 
   /** Writes the user's own settings (never the workspace's); letting Full auto cover these asks first. */
@@ -233,6 +233,10 @@ export class AccountsPage implements vscode.Disposable {
         return;
       case 'setSystem':
         await this.setSystem(m.key, m.value);
+        return;
+      case 'setWhileIWork':
+        await vscode.workspace.getConfiguration('friedliver.system').update('whileIWork', m.mode, vscode.ConfigurationTarget.Global);
+        this.log(`Mac & Windows control: while you work, ${m.mode === 'pause' ? 'your mouse and keys pause agents' : 'agents work in the background'}.`);
         return;
       case 'setAppControl':
         await this.setAppControl(m.mode);

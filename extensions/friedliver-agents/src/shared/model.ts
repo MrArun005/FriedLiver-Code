@@ -217,6 +217,10 @@ export interface BridgeItem {
   expired?: true;
   /** Only "Allow" (once) and "Deny" are offered: not for this chat, never always (clipboard, screenshots, terminals). */
   once?: true;
+  /** A step that needs the screen while the person works: "When I'm idle", "Go now" or "Skip". */
+  screen?: true;
+  /** Do it's review pause: it goes ahead at this time (host clock) unless cancelled. */
+  autoAt?: number;
 }
 
 /**
