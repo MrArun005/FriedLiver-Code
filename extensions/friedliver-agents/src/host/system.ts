@@ -1465,8 +1465,8 @@ const quote = (s: string, max = 80) => `“${s.length > max ? `${s.slice(0, max 
 
 /**
  * A running app for a name as a person (or a model) says it: the exact name first, then the same letters without case,
- * spaces or ".exe", then the one whose name is inside the other ("Google Chrome" → chrome, "VS Code" → Code, as Windows
- * lists processes). Several equally good matches are none: the caller says which names run. The card then names the
+ * spaces or ".exe", then the one whose name is inside the other, closest in length ("Google Chrome" → chrome, "VS Code"
+ * → Code, as Windows lists processes; "Chrome" → Google Chrome among installed apps). Several equally good matches are none: the caller says which names run. The card then names the
  * app that matched.
  */
 export function matchApp<T extends { name: string }>(name: string, apps: readonly T[]): T | undefined {
@@ -1478,8 +1478,10 @@ export function matchApp<T extends { name: string }>(name: string, apps: readonl
     const c = compact(a.name);
     return c.length >= 4 && (want.includes(c) || c.includes(want));
   });
-  const best = Math.max(0, ...inside.map((a) => compact(a.name).length));
-  const top = [...new Set(inside.filter((a) => compact(a.name).length === best).map((a) => a.name))];
+  // The closest in length: "Chrome" is Google Chrome rather than Chrome Remote Desktop.
+  const gap = (a: T) => Math.abs(compact(a.name).length - want.length);
+  const best = Math.min(Infinity, ...inside.map(gap));
+  const top = [...new Set(inside.filter((a) => gap(a) === best).map((a) => a.name))];
   return top.length === 1 ? inside.find((a) => a.name === top[0]) : undefined;
 }
 
@@ -2347,7 +2349,7 @@ export class SystemControl {
   }
 
   private async installedApp(name: string): Promise<{ name: string; path: string }> {
-    const app = (await this.installedApps()).find((a) => a.name.toLowerCase() === name.toLowerCase());
+    const app = matchApp(name, await this.installedApps());
     if (!app) throw new Error(`No installed app is named ${quote(name)}. Use system_apps to see the installed apps.`);
     return app;
   }

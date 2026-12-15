@@ -14,7 +14,7 @@ on:
     inputs:
       windows-model:
         type: string
-        default: qwen2.5:14b
+        default: qwen2.5:7b
       mac-model:
         type: string
         default: qwen2.5:3b
@@ -25,7 +25,7 @@ on:
     inputs:
       windows-model:
         description: Ollama model on the Windows runner (16 GB, 4 CPUs)
-        default: qwen2.5:14b
+        default: qwen2.5:7b
       mac-model:
         description: Ollama model on the Mac runner (7 GB, 3 CPUs, no GPU in the VM)
         default: qwen2.5:3b
@@ -109,8 +109,15 @@ jobs:
           curl -sf http://127.0.0.1:11434/api/version || { (ollama serve >> "$OUT/ollama-serve.log" 2>&1 &); for i in $(seq 1 60); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done; }
           ollama --version
           ollama pull "$MODEL"
-          curl -sS http://127.0.0.1:11434/api/generate -d "{\"model\":\"$MODEL\",\"prompt\":\"Name three trees.\",\"stream\":false,\"options\":{\"num_predict\":64}}" > "$OUT/speed.json"
-          node -e "const r=require(process.argv[1]);const s=(n,d)=>d?(n/(d/1e9)).toFixed(1):'?';console.log('model', process.env.MODEL, 'load', (r.load_duration/1e9).toFixed(1)+'s', 'prompt', s(r.prompt_eval_count,r.prompt_eval_duration)+' tok/s', 'output', s(r.eval_count,r.eval_duration)+' tok/s')" "$OUT/speed.json" | tee "$OUT/speed.txt"
+          # The model on all but one CPU: the person's apps and the speech recognizer keep one (with all of them, Windows'
+          # recognizer timed out while qwen2.5:14b worked).
+          threads=$(( $(node -p "require('os').cpus().length") - 1 ))
+          live="$(echo "$MODEL" | tr ':' '-')-${threads}threads"
+          printf 'FROM %s\nPARAMETER num_thread %s\n' "$MODEL" "$threads" > "$RUNNER_TEMP/Modelfile"
+          ollama create "$live" -f "$RUNNER_TEMP/Modelfile"
+          echo "LIVE_MODEL=$live" >> "$GITHUB_ENV"
+          curl -sS http://127.0.0.1:11434/api/generate -d "{\"model\":\"$live\",\"prompt\":\"Name three trees.\",\"stream\":false,\"options\":{\"num_predict\":64}}" > "$OUT/speed.json"
+          node -e "const r=require(process.argv[1]);const s=(n,d)=>d?(n/(d/1e9)).toFixed(1):'?';console.log('model', process.env.MODEL, process.argv[2], 'load', (r.load_duration/1e9).toFixed(1)+'s', 'prompt', s(r.prompt_eval_count,r.prompt_eval_duration)+' tok/s', 'output', s(r.eval_count,r.eval_duration)+' tok/s')" "$OUT/speed.json" "$live" | tee "$OUT/speed.txt"
       - name: Apps for the scenario (macOS)
         if: runner.os == 'macOS'
         continue-on-error: true
@@ -153,7 +160,6 @@ jobs:
         shell: bash
         env:
           FRIEDLIVER_SCENARIO: '1'
-          FRIEDLIVER_SCENARIO_MODEL: ${{ matrix.model }}
           FRIEDLIVER_SCENARIO_MODEL_MINUTES: ${{ inputs.minutes }}
           FRIEDLIVER_OPENAI_BASE_URL: http://127.0.0.1:11434/v1
           # Only the tools the scenario's steps need: a small model reads every description in every request.
@@ -173,7 +179,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then powershell -NoProfile -Command "Get-Process ollama* | ForEach-Object { \$_.PriorityClass = 'BelowNormal' }"; else renice -n 10 -p $(pgrep ollama) || true; fi
           npm ci
           node esbuild.mjs
-          npx vitest run test/scenario.test.ts
+          FRIEDLIVER_SCENARIO_MODEL="$LIVE_MODEL" npx vitest run test/scenario.test.ts
       - name: Recorded
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

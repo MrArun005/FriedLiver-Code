@@ -523,6 +523,36 @@ export function toolsFor(omit: readonly string[] = [], external = false): (typeo
 }
 
 /** One JSON-RPC message from the agent; `external` offers and takes EXTERNAL_TOOLS only, `omit` none of those tools. */
+interface JsonSchema {
+  properties?: Record<string, { type?: string; enum?: readonly unknown[]; pattern?: string; minimum?: number; maximum?: number; maxLength?: number }>;
+  required?: readonly string[];
+}
+
+/**
+ * What is wrong with arguments, in the schema's own terms ("id must match ^\\d…, got \"Close window\""): an agent that
+ * passed a control's name where its id goes reads what to send instead of guessing again. The full check is parseCall.
+ */
+export function schemaProblems(schema: JsonSchema, args: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const props = schema.properties ?? {};
+  const shown = (v: unknown) => JSON.stringify(v)?.slice(0, 60) ?? String(v);
+  for (const r of schema.required ?? []) if (args[r] === undefined) out.push(`${r} is required`);
+  for (const [k, v] of Object.entries(args)) {
+    const p = props[k];
+    if (!p) {
+      out.push(`there is no argument ${k} (it takes ${Object.keys(props).join(', ')})`);
+      continue;
+    }
+    const type = Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v === 'number' && Number.isInteger(v) && p.type === 'integer' ? 'integer' : typeof v;
+    if (p.type && p.type !== type && !(p.type === 'number' && type === 'integer')) out.push(`${k} must be ${p.type === 'integer' ? 'a whole number' : `a ${p.type}`}, got ${shown(v)}`);
+    else if (p.enum && !p.enum.includes(v)) out.push(`${k} must be one of ${p.enum.join(', ')}, got ${shown(v)}`);
+    else if (p.pattern && typeof v === 'string' && !new RegExp(p.pattern).test(v)) out.push(`${k} must match ${p.pattern}, got ${shown(v)}`);
+    else if (typeof v === 'number' && ((p.minimum !== undefined && v < p.minimum) || (p.maximum !== undefined && v > p.maximum))) out.push(`${k} must be from ${p.minimum ?? '…'} to ${p.maximum ?? '…'}, got ${v}`);
+    else if (typeof v === 'string' && p.maxLength !== undefined && v.length > p.maxLength) out.push(`${k} is longer than ${p.maxLength} characters`);
+  }
+  return out.slice(0, 4);
+}
+
 export function handle(raw: unknown, external = false, omit: readonly string[] = []): Handled {
   const tools = toolsFor(omit, external);
   if (!isObj(raw)) return null;
@@ -554,7 +584,8 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
       const args = params.arguments === undefined ? {} : params.arguments;
       // The editor checks every call again; this is so the agent hears what is wrong at once.
       if (!isObj(args) || !parseCall(tool.name, args)) {
-        return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}; see its input schema.`)) };
+        const why = isObj(args) ? schemaProblems(tool.inputSchema as JsonSchema, args) : ['the arguments must be an object'];
+        return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : '; see its input schema'}.`)) };
       }
       const meta = isObj(params._meta) ? params._meta : {};
       return { call: tool.name as BridgeCall['tool'], args, id, ...(isId(meta.progressToken) ? { progressToken: meta.progressToken } : {}) };

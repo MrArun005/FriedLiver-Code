@@ -291,7 +291,7 @@ jobs:
       models: read
     uses: ./.github/workflows/live-model.yml
     with:
-      windows-model: qwen2.5:14b
+      windows-model: qwen2.5:7b
       mac-model: qwen2.5:3b
       minutes: '45'
 
