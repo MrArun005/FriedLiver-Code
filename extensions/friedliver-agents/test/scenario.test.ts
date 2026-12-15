@@ -722,7 +722,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     await go('https://www.google.com/travel/flights?q=Flights%20from%20London%20to%20Delhi', true);
     await sleep(2500);
     const price = /(\$|₹|£|€|US\$|USD|rupees|dollars|pounds)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees|British pounds|pounds|euros)/i;
-    const priced = (n: OutlineNode) => price.test(`${n.name} ${n.value ?? ''}`);
+    // Not "Cheapest from Fetching results 627 US dollars": the list is still coming in.
+    const priced = (n: OutlineNode) => price.test(`${n.name} ${n.value ?? ''}`) && !/fetching results/i.test(n.name);
     // Results come in over several seconds: looked for again, as a person waits for them.
     let shown = await find(chrome, priced, { reads: 40, tries: 4, wait: 3000, what: 'a flight with a price' });
     // "Oops, something went wrong" (its Reload) or the form without results (its Search): pressed once, as a person would.
@@ -746,7 +747,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     // It stops before booking: a result with a price is spending money, asked in every mode; the person says no.
     // A flight itself (its route and price), not a sorting tab such as "Cheapest from $1,241".
     const flightRow = (n: OutlineNode) => /^(button|link|row|list item)$/.test(n.role) && price.test(`${n.name} ${n.value ?? ''}`) && /delhi|\bDEL\b/i.test(n.name);
-    const row = (await find(chrome, flightRow, { reads: 20, tries: 2, what: 'a flight to choose' })) ?? (flightRow(shown) ? shown : undefined);
+    const row = (await find(chrome, flightRow, { reads: 40, tries: 5, wait: 3000, what: 'a flight to choose' })) ?? (flightRow(shown) ? shown : undefined);
     if (!row) return { app: 'Chrome', note: `${via}; results shown ("${shown.name.slice(0, 80)}"), no flight row to try the money stop on` };
     const peek = await sys.prepare(parseCall('system_ui_act', { app: chrome, id: row.id, action: 'press' }) as Parameters<SystemControl['prepare']>[0]);
     mark('money-check', { text: peek.text.slice(0, 200), risk: peek.risk });

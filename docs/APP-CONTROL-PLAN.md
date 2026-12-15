@@ -392,7 +392,16 @@ moment the recognizer got them and "You: … / Heard: …" subtitles; stills; `s
   stop) and `SystemControl`, with the FriedLiver pointer on screen.
 - **Scripted**: the agent's thinking (no model key on CI): a planner behind a real ACP agent
   (`test/fixtures/scenarioAgent.mjs`) turns each request into the calls a model would make, seeing only the tools' text.
-- **Scaled**: 20 s and 10 s between sentences instead of about 2 minutes and 1 minute.
+- **No gaps**: each next sentence is spoken as soon as the one before is heard (it was 20 s and 10 s apart). A clause
+  that holds still for 0.5 s starts the work (`DEFAULT_VOICE_TIMING.stableMs`, was 1.2 s). The JSON's `latency` lists,
+  per sentence, seconds from speaking to recognized and from recognized to the first tool call that acts on it; a
+  later sentence waits for the step under way to reach its next UI step (the redirect boundary), so its first action
+  can lag by that step's remaining call.
+- **Fixed while running it**: a flight's price in words ("Cheapest from 1241 US dollars") was not seen as a price,
+  and a browser control's page context came from the last read; now prices in words count, the page around a vaguely
+  named control is read fresh at prepare and re-prepare (a failed or cut read is caution), and "Add to cart/bag" is no
+  payment while Buy now, Place order, Checkout and Pay stay money. Window reads have their own budget (120 a minute)
+  apart from actions (30).
 - **Stand-ins**: Antigravity installs on both runners (Homebrew cask, winget) and is tried first; its first run wants a
   Google sign-in, which a runner has no one to do, so VS Code types the game when Antigravity gives no editor. The
   whiteboard is excalidraw.com in Chrome (no account), else a local canvas page when the site's pen cannot be reached.
@@ -400,3 +409,8 @@ moment the recognizer got them and "You: … / Heard: …" subtitles; stills; `s
   right, then both maximized; Chrome on a github.com page about interview questions; Google Flights results for Delhi
   with a price, and pressing one stops at the money card (denied: nothing pressed); ink on the canvas (changed pixels
   in Chrome's window screenshots); one turn, no restart, each later sentence a redirect.
+
+`test/realStores.test.ts` (its own step, `real-stores-macos` / `real-stores-windows`): apple.com, the Microsoft Store
+and amazon.com in Chrome, no sign-in and no personal details: an accessory into the bag or cart without asking (Do it),
+the cart checked, then Checkout pressed only to see the money stop refuse it with nothing pressed. Cookie banners get
+their reject choice; a robot check or block is recorded and left unsolved (amazon.com blocks the runners).

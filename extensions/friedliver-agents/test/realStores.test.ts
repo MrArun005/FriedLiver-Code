@@ -253,7 +253,13 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
           await sleep(1500);
         }
         // A newsletter sign-up over the page (Microsoft's "Sign me up"): closed, never filled in.
-        const x = site.popup && (await find((n) => n.role === 'button' && /^(close|close dialog|dismiss|no thanks)$/i.test(n.name.trim()), 'a pop-up over the page', 4, 1));
+        // Only a Close inside the page's own dialog: Chrome's tabs have Close buttons too.
+        const dialogs: string[] = [];
+        const inDialog = (n: OutlineNode) => {
+          if (n.role === 'dialog' || n.role === 'alert dialog') dialogs.push(n.id);
+          return n.role === 'button' && /^(close|close dialog|dismiss|no thanks)$/i.test(n.name.trim()) && dialogs.some((d) => n.id.startsWith(`${d}.`));
+        };
+        const x = site.popup && (await find(inDialog, 'a pop-up over the page', 6, 1));
         if (x) {
           log(site.name, 'pop-up', { press: x.name });
           await tool('system_ui_act', { app: chrome, id: x.id, action: 'press' }).catch(() => undefined);
