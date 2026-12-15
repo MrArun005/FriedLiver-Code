@@ -129,10 +129,24 @@ Start, dragging a file from one app into another) and in apps that draw themselv
   picture is deleted at once. Words OCR read at a point give a pointer step its risk and its card ("the screen says
   “Pay £20” there"), and are read again from a new picture just before acting. Limit: a password box an app draws
   itself is not known to be one. Windows needs an OCR language installed (most have one).
-- **Security settings** (firewall, FileVault/BitLocker, accounts, privacy and permissions, sharing, remote access,
-  sign-in, security software) are caution in every mode, in System Settings, Settings and Control Center / Quick
-  Settings. Appearance, sound and brightness stay as they were: in System Settings asked every time (an app that
-  changes settings), in Control Center an ordinary toggle.
+- **Settings** (owner's decision, delegated, 2026-12-15): inside System Settings and Windows' Settings, app control
+  is ordinary, per the mode (careful asks per app, Do it goes ahead): appearance, sound, display, brightness,
+  wallpaper. **Security settings** (firewall, FileVault/BitLocker, accounts, privacy and permissions, sharing and
+  network sharing, remote access, sign-in, security software, updates) are caution in every mode, by the control's
+  name or the pane's title, there and in Control Center / Quick Settings. Opening or focusing a settings app is still
+  asked every time.
+- **Search shortcuts** (same decision): `system_ui_keys` takes `cmd+space` (Spotlight) on the Mac and `win` or
+  `win+s` (Start search) on Windows, with no risk of their own: they only open search, sent to the system rather than
+  to one app; what is typed and opened next is checked as usual. No other combination with the Windows key is sent.
+- **OCR and secrets** (same decision): OCR is refused in remote desktops and virtual machines (Microsoft Remote
+  Desktop / mstsc, Windows App, Parallels, VMware, VirtualBox, TeamViewer, AnyDesk, Citrix, Screen Sharing and the
+  like), in password managers, and in a window whose title asks for a password, PIN or passcode. Elsewhere, the text
+  OCR reads next to such a label (the rest of its line, the line to its right, the line just below) is replaced by
+  "[hidden: next to a password label]" before the agent sees it.
+- **FriedLiver in whole-screen pictures on Windows**: the Companion's windows (and the overlay's, on its branch) set
+  content protection (`setContentProtection`, WDA_EXCLUDEFROMCAPTURE), so `system_screen` shows what is under them.
+  Never the IDE's main window: the person's own screen sharing would show it black. On the Mac FriedLiver leaves its
+  own processes out of the picture itself.
 - **Displays**: each display has its own scale (2 on Retina); the helper converts. Windows counts physical pixels
   everywhere (per-monitor DPI aware), so its scale is 1. CI has one display, unscaled: more than one, and scaled
   ones, are not checked there.

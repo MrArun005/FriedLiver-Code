@@ -7,7 +7,7 @@ import { parseCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
 import { SystemControl, systemSettings, type Exec, type ExecResult } from '../src/host/system';
 import { alwaysAllowable, DEFAULT_OFF, isUiTool, SYSTEM_TOOLS } from '../src/shared/system';
-import { dropRisk, isOsPrompt, ocrOutline, ocrRisk, ocrWordsAt, settingsRisk } from '../src/shared/screenRisk';
+import { dropRisk, isOsPrompt, maskSecrets, ocrOutline, ocrRefusal, ocrRisk, ocrWordsAt, searchKeys, settingsRisk } from '../src/shared/screenRisk';
 
 const signal = new AbortController().signal;
 const UI = '/app/bin/friedliver-ui';
@@ -222,10 +222,21 @@ describe('the shell as apps, and settings inside apps', () => {
     await expect(sys.prepare({ tool: 'system_ui_read', app: 'NotAShellThing' })).rejects.toThrow(/isn't running/);
   });
 
-  it('FileVault in System Settings is caution; Appearance is asked every time as before (secrets), never less', async () => {
-    const { sys } = control(() => ({}), (e) => (e.args[0] === 'describe' ? { role: 'switch', name: e.args[2] === '0.1' ? 'FileVault' : 'Dark' } : {}));
+  it('inside System Settings: FileVault is caution, appearance is ordinary (owner, delegated, 2026-12-15); opening it is still asked every time', async () => {
+    const { sys } = control(() => ({}), (e) => (e.args[0] === 'describe' ? { role: 'switch', name: e.args[2] === '0.1' ? 'FileVault' : e.args[2] === '0.3' ? 'Software Update' : 'Dark' } : {}));
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'System Settings', id: '0.1', action: 'press' })).risk).toBe('caution');
-    expect((await sys.prepare({ tool: 'system_ui_act', app: 'System Settings', id: '0.2', action: 'press' })).risk).toBe('secrets');
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'System Settings', id: '0.3', action: 'press' })).risk).toBe('caution');
+    const dark = await sys.prepare({ tool: 'system_ui_act', app: 'System Settings', id: '0.2', action: 'press' });
+    expect(dark.risk).toBe('none');
+    expect(alwaysAllowable('system_ui_act', 'app:System Settings')).toBe(true);
+    expect(alwaysAllowable('system_open', 'app:System Settings')).toBe(false);
+    expect(alwaysAllowable('system_ui_act', 'app:Terminal')).toBe(false);
+  });
+
+  it('an unnamed switch in a security pane takes the pane\'s title: caution', async () => {
+    const { sys } = control(() => ({}), (e) => (e.args[0] === 'read' ? { title: 'Firewall', nodes: [{ id: '0', role: 'window', name: 'Firewall' }, { id: '0.1', role: 'switch', name: '' }] } : e.args[0] === 'describe' ? { role: 'switch', name: '' } : {}));
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'System Settings' })).run(signal);
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'System Settings', id: '0.1', action: 'press' })).risk).toBe('caution');
   });
 });
 
@@ -268,6 +279,59 @@ describe('OCR inside a named control', () => {
     const { sys } = control(by({ ocr: { width: 800, height: 600, lines: [{ text: 'Pay £20', x: 100, y: 200, width: 80, height: 24 }] } }), by({ point: { window: 91, width: 800, height: 600, scale: 1, role: 'text area', name: 'FL canvas', area: false, secure: false } }));
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Canvas', ocr: true })).run(signal);
     expect((await sys.prepare({ tool: 'system_ui_point', app: 'Canvas', action: 'click', x: 140, y: 210 })).risk).toBe('money');
+  });
+});
+
+describe('search shortcuts (owner, delegated, 2026-12-15)', () => {
+  it('cmd+space on the Mac and the Windows key or Win+S on Windows open search with no risk of their own; nothing else with win', async () => {
+    expect(searchKeys('cmd+space')).toBe('cmd+space');
+    expect(searchKeys('⌘ + Space')).toBe('cmd+space');
+    expect(searchKeys('win')).toBe('win');
+    expect(searchKeys('Windows+S')).toBe('win+s');
+    for (const k of ['win+r', 'win+l', 'win+e', 'ctrl+space', 'cmd+shift+space']) expect(searchKeys(k), k).toBeUndefined();
+    const { sys, screen } = control(by({ hotkey: { ok: true } }));
+    const p = await sys.prepare({ tool: 'system_ui_keys', app: 'Finder', keys: 'cmd+space' });
+    expect(p.risk).toBe('none');
+    expect(p.text).toMatch(/Spotlight/);
+    await p.run(signal);
+    expect(screen().find((e) => e.args[0] === 'hotkey')?.args).toEqual(['hotkey', 'spotlight']);
+    await expect(sys.prepare({ tool: 'system_ui_keys', app: 'Finder', keys: 'win' })).rejects.toThrow(/cmd\+space/);
+  });
+});
+
+describe('OCR and secrets (owner, delegated, 2026-12-15)', () => {
+  it('is refused in remote desktops, virtual machines, password managers and windows titled for a password', () => {
+    for (const a of ['mstsc', 'Microsoft Remote Desktop', 'Windows App', 'Parallels Desktop', 'VMware Fusion', 'vmware', 'VirtualBox', 'VirtualBoxVM', 'TeamViewer', 'AnyDesk', 'Citrix Viewer', 'wfica32', '1Password', 'Bitwarden', 'KeePassXC']) expect(ocrRefusal(a, ''), a).toBeDefined();
+    expect(ocrRefusal('Canvas', 'Enter your PIN')).toMatch(/password, PIN or passcode/);
+    expect(ocrRefusal('Canvas', 'Passcode required')).toBeDefined();
+    expect(ocrRefusal('Canvas', 'Draw')).toBeUndefined();
+  });
+
+  it('hides what is next to a password, PIN or passcode label', () => {
+    const { lines, hidden } = maskSecrets([
+      { text: 'Password: hunter2', x: 10, y: 10, width: 200, height: 20 },
+      { text: 'PIN', x: 10, y: 100, width: 40, height: 20 },
+      { text: '4821', x: 70, y: 100, width: 50, height: 20 },
+      { text: 'Passcode', x: 10, y: 200, width: 90, height: 20 },
+      { text: '991234', x: 12, y: 226, width: 80, height: 20 },
+      { text: 'Click me', x: 400, y: 400, width: 80, height: 20 },
+    ]);
+    expect(lines.map((l) => l.text)).toEqual(['Password: [hidden]', 'PIN', '[hidden: next to a password label]', 'Passcode', '[hidden: next to a password label]', 'Click me']);
+    expect(hidden).toBe(3);
+  });
+
+  it('a window titled for a password is not read, and nothing is taken of it', async () => {
+    const titled = JSON.stringify({ apps: [{ name: 'Canvas', pid: 703 }], windows: [{ id: 91, app: 'Canvas', pid: 703, title: 'Enter password' }] });
+    const runs: Exec[] = [];
+    const sys = new SystemControl({ platform: 'darwin', home: '/x', shotsBase: os.tmpdir(), appDirs: [], uiHelper: UI, run: async (e) => (runs.push(e), { code: 0, stdout: titled, stderr: '' }) });
+    await expect((await sys.prepare({ tool: 'system_ui_read', app: 'Canvas', ocr: true })).run(signal)).rejects.toThrow(/does not read it by OCR/);
+    expect(runs.some((e) => e.file === '/usr/sbin/screencapture' || e.file === SCREEN)).toBe(false);
+  });
+
+  it('a read in a password manager by OCR is refused', async () => {
+    const pm = JSON.stringify({ apps: [{ name: 'Bitwarden', pid: 800 }], windows: [{ id: 92, app: 'Bitwarden', pid: 800, title: 'Vault' }] });
+    const sys = new SystemControl({ platform: 'darwin', home: '/x', shotsBase: os.tmpdir(), appDirs: [], uiHelper: UI, run: async () => ({ code: 0, stdout: pm, stderr: '' }) });
+    await expect((await sys.prepare({ tool: 'system_ui_read', app: 'Bitwarden', ocr: true })).run(signal)).rejects.toThrow(/holds passwords/);
   });
 });
 

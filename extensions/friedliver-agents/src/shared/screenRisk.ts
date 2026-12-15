@@ -36,6 +36,13 @@ export const OS_PROMPTS: ReadonlySet<string> = new Set(
 );
 export const isOsPrompt = (name: string): boolean => OS_PROMPTS.has(shellKey(name));
 
+/**
+ * The settings apps themselves (System Settings, Windows' Settings). Inside them, app control is ordinary, per the mode
+ * (owner's decision, delegated, 2026-12-15): appearance, sound, display and wallpaper go as in any app; security
+ * settings (below) are caution in every mode. Opening or focusing one is still asked every time (system.ts).
+ */
+export const isSettingsApp = (name: string): boolean => /^(system ?settings|system ?preferences|settings|systemsettings)$/i.test(name.replace(/\.(app|exe)$/i, '').trim());
+
 /** Apps that change the computer's settings, including the quick toggles in the shell. */
 const SETTINGS_APPS = /^(system ?settings|system ?preferences|settings|systemsettings|control ?panel|control|control ?cent(er|re)|shellexperiencehost|shellhost|windows ?security|securityhealthui|sechealthui)$/i;
 
@@ -46,7 +53,7 @@ const SETTINGS_APPS = /^(system ?settings|system ?preferences|settings|systemset
  * every time anyway (rule 2: an app that changes settings), in Control Center and Quick Settings they go as any toggle.
  */
 const SECURITY_SETTING =
-  /\b(fire ?wall|file ?vault|bit ?locker|device encryption|encrypt\w*|users?( (&|and) groups| accounts?)?|accounts?|family|privacy|permissions?|location services|screen recording|full disk access|accessibility|input monitoring|automation|developer mode|sharing|file sharing|screen sharing|remote (login|management|desktop|access|apple events)|internet sharing|network discovery|media sharing|gatekeeper|lockdown mode|touch ?id|face ?id|passwords?|passkeys?|login (options|items|password)|sign-in options|windows hello|automatic login|security|defender|virus|threat|smartscreen|core isolation|user account control|uac|vpn|proxy|certificates?|profiles?|device management|mdm|find my|activation lock|admin\w*)\b/i;
+  /\b(fire ?wall|file ?vault|bit ?locker|device encryption|encrypt\w*|users?( (&|and) groups| accounts?)?|accounts?|family|privacy|permissions?|location services|screen recording|full disk access|accessibility|input monitoring|automation|developer mode|sharing|file sharing|screen sharing|remote (login|management|desktop|access|apple events)|internet sharing|network discovery|media sharing|gatekeeper|lockdown mode|touch ?id|face ?id|passwords?|passkeys?|login (options|items|password)|sign-in options|windows hello|automatic login|security|defender|virus|threat|smartscreen|core isolation|user account control|uac|vpn|proxy|certificates?|profiles?|device management|mdm|find my|activation lock|admin\w*|software update|windows update|updates?|network|firewall|sharing)\b/i;
 
 /** What changing a setting risks: caution when it is about security, else none. Only in apps that change settings. */
 export function settingsRisk(app: string, words: string): 'caution' | 'none' {
@@ -97,4 +104,61 @@ export function ocrOutline(app: string, lines: readonly OcrLine[], width: number
   if (!lines.length) out.push('(No text was found.)');
   for (const l of lines.slice(0, 300)) out.push(`ocr ${JSON.stringify(l.text)} at (${Math.round(l.x + l.width / 2)}, ${Math.round(l.y + l.height / 2)}) box ${l.x},${l.y} ${l.width}×${l.height}`);
   return out.join('\n');
+}
+
+/**
+ * The search shortcuts (owner's decision, delegated, 2026-12-15): cmd+space (Spotlight) on the Mac, the Windows key
+ * and Win+S (Start search) on Windows. They only open search: no risk of their own; what is typed and opened after is
+ * checked as usual. Sent to the system (not to one app), so they are their own small path, never a modifier for others.
+ */
+export type SearchKeys = 'cmd+space' | 'win' | 'win+s';
+export function searchKeys(text: string): SearchKeys | undefined {
+  const k = text.toLowerCase().replace(/\s+/g, '').replace(/command|⌘/g, 'cmd').replace(/windows/g, 'win');
+  return k === 'cmd+space' || k === 'win' || k === 'win+s' ? k : undefined;
+}
+
+// ---- OCR and secrets (owner's decision, delegated, 2026-12-15) ----
+
+/** Remote desktops and virtual machines show another computer, whose password boxes FriedLiver cannot see: no OCR. */
+const REMOTE_VIEWERS = /^(mstsc|msrdc|microsoft remote desktop|remote desktop connection|windows app|parallels desktop|prl_client_app|vmware fusion|vmware workstation|vmware|vmplayer|vmware-view|virtualbox|virtualboxvm|virtualbox vm|teamviewer|anydesk|citrix workspace|citrix viewer|wfica32|cdviewer|screen sharing|jump desktop|royal tsx|rdm|remote desktop manager|parsec|nomachine|nxplayer|utm|remoting_desktop|chrome remote desktop)$/i;
+/** Password managers: what they show is secrets. */
+const PASSWORD_MANAGERS = /^(1password( 7)?|bitwarden|lastpass|dashlane|keepassxc|keepassx|keepass|enpass|strongbox|proton ?pass|nordpass|keeper( password manager)?|passwords|keychain access)$/i;
+/** A label that says a password, PIN or passcode is next to it. */
+export const SECRET_LABEL = /\b(pass ?words?|passcodes?|pass ?phrases?|pins?|pin codes?|one[- ]time (code|password)|otp|2fa code|verification code|security code|cvv|cvc)\b/i;
+
+/** Why OCR is refused in this app or window, or undefined when it may read. */
+export function ocrRefusal(app: string, title: string): string | undefined {
+  const name = app.replace(/\.(app|exe)$/i, '').trim();
+  if (REMOTE_VIEWERS.test(name)) return `${name} shows another computer, whose password boxes FriedLiver cannot tell apart: it does not read it by OCR. Ask the person.`;
+  if (PASSWORD_MANAGERS.test(name)) return `${name} holds passwords: FriedLiver does not read it by OCR.`;
+  if (SECRET_LABEL.test(title)) return `This window's title says it asks for a password, PIN or passcode: FriedLiver does not read it by OCR. The person types it.`;
+  return undefined;
+}
+
+/**
+ * OCR lines with what is next to a password, PIN or passcode label hidden: the rest of the label's own line ("Password:
+ * hunter2" → "Password: [hidden]"), and the lines just right of it or just below it (where a field's text is).
+ * Returns how many were hidden.
+ */
+export function maskSecrets(lines: readonly OcrLine[]): { lines: OcrLine[]; hidden: number } {
+  const labels = lines.filter((l) => SECRET_LABEL.test(l.text));
+  let hidden = 0;
+  const out = lines.map((l) => {
+    if (SECRET_LABEL.test(l.text)) {
+      const m = SECRET_LABEL.exec(l.text)!;
+      const rest = l.text.slice(m.index + m[0].length).replace(/^[\s:：]*/, '');
+      if (!rest) return l;
+      hidden++;
+      return { ...l, text: `${l.text.slice(0, m.index + m[0].length)}: [hidden]` };
+    }
+    const near = labels.some((b) => {
+      const sameRow = Math.abs(l.y + l.height / 2 - (b.y + b.height / 2)) <= Math.max(b.height, l.height) && l.x >= b.x + b.width - 4 && l.x - (b.x + b.width) <= 500;
+      const below = l.y >= b.y + b.height - 4 && l.y - (b.y + b.height) <= b.height * 2.5 + 8 && l.x < b.x + Math.max(b.width, 300) && l.x + l.width > b.x - 20;
+      return sameRow || below;
+    });
+    if (!near) return l;
+    hidden++;
+    return { ...l, text: '[hidden: next to a password label]' };
+  });
+  return { lines: out, hidden };
 }

@@ -171,6 +171,16 @@ after the work on `feat/everything` and its CI runs (see "Results").
 | 83 | Accessibility features (VoiceOver, Narrator, zoom) | through Settings, asked every time | built | built | — |
 | 84 | Log out, lock, restart, shut down | **caution** words ("Log Out", "Restart", "Shut Down") | built | built | unit |
 
+## Owner's decisions (delegated to the coordinator, 2026-12-15)
+
+1. cmd+space (Spotlight) and the Windows key / Win+S (Start search) are allowed, with no risk of their own.
+2. Inside System Settings / Settings, appearance, sound, display, brightness and wallpaper are ordinary (per the
+   mode); security, privacy, accounts, network sharing, firewall, encryption and updates stay caution in every mode.
+3. On Windows, the Companion's and overlay's windows set content protection, so whole-screen pictures leave them out;
+   never the IDE's main window (it would break the person's own screen sharing).
+4. OCR is refused in remote desktops, VM viewers, password managers and windows titled for a password, PIN or
+   passcode; text OCR reads next to such a label is hidden before the model sees it.
+
 ## Deliberate exceptions (left to the person)
 
 - **Passwords and secrets.** Password fields are never read, filled, typed into, clicked into or OCR'd (where

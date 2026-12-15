@@ -310,9 +310,14 @@ read the clipboard or screenshot a window. What stands in the way:
   the processes that draw the OS's own security and permission prompts. Dragging into another app is caution when
   the target attaches, uploads or sends, or is a browser or mail app that names nothing there. OCR reads a picture
   of one window with password fields blacked out first, deletes the picture at once, and gives a drawn button the
-  risk of its words (a canvas "Pay" is money), read again before acting; **an app that draws its own password box
-  (a canvas, a game, a remote desktop) cannot be told apart, so its text can be read**. Settings that change who
-  can get in (firewall, disk encryption, accounts, privacy, sharing, remote access) are caution in every mode.
+  risk of its words (a canvas "Pay" is money), read again before acting. OCR is refused in remote desktops, virtual
+  machines and password managers and in windows titled for a password, PIN or passcode, and text next to such a
+  label is hidden before the agent sees it; **a password box an app draws itself with no such label nearby is still
+  not known to be one, so its text can be read**. Settings that change who can get in (firewall, disk encryption,
+  accounts, privacy, sharing, remote access, updates) are caution in every mode; other settings (appearance, sound,
+  display) are ordinary inside the settings app, as in any app. The search shortcuts (cmd+space, the Windows key,
+  Win+S) carry no risk of their own. On Windows the Companion's and overlay's windows are left out of screen pictures
+  by content protection; the IDE's main window is not (screen sharing).
 - **Retention.** Window screenshots for the model: deleted once used or after 10 minutes at most (above).
   Voice: the dictation helper streams audio to the on-device recognizer and writes none; meeting notes keep
   their transcript text, never the audio. The action log keeps actions and targets, not what was typed.

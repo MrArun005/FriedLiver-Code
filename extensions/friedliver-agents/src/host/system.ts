@@ -20,7 +20,7 @@ import { PsHost, type PsChild } from './psHost';
 import { isSensitive } from './permissions';
 import { userSetting, type InspectedSetting } from './settings';
 import { ScreenControl } from './screen';
-import { settingsRisk } from '../shared/screenRisk';
+import { isSettingsApp, searchKeys, settingsRisk } from '../shared/screenRisk';
 
 export type Platform = 'mac' | 'win';
 
@@ -1711,7 +1711,7 @@ export class SystemControl {
           return `Done: ${text} in ${app.name}.`;
         };
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
-        const risk = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(controlRisk(label), questionRisk(question)), settingsRisk(app.name, `${label} ${question}`)));
+        const risk = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(controlRisk(label), questionRisk(question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
         const replyTo = this.replyTo(app.pid);
         const facts = { values: call.action === 'set_value' ? [call.value] : [], context: [label, question, page, ...this.fieldFacts(app.pid)].filter(Boolean), ...(replyTo ? { replyTo } : {}) };
         // The status bar and the audit log name the action and its target, never what was filled (its length only).
@@ -1726,6 +1726,8 @@ export class SystemControl {
       }
       case 'system_ui_keys': {
         const app = await this.uiApp(call.app);
+        const search = searchKeys(call.keys);
+        if (search) return this.screen.prepareSearchKeys(app, search);
         const keys = parseKeys(call.keys);
         if (!keys) throw new Error(`${quote(call.keys)} isn't a key combination FriedLiver sends. Use modifiers (cmd, ctrl, alt, shift) and one key, like "cmd+s" or "return".`);
         // Windows names them its own way (cmd is Ctrl there).
@@ -2324,7 +2326,7 @@ const checkWords = (c: PlanCheck): string =>
   [c.role ?? (c.id || c.name ? 'control' : ''), c.id ? `#${c.id}` : '', c.name ? `“${c.name}”` : '', c.value !== undefined ? `holding “${c.value}”` : '', c.title ? `a title with “${c.title}”` : ''].filter(Boolean).join(' ');
 
 /** What an app itself risks: one that holds secrets or runs commands, a browser (any site), or neither. */
-const appRisk = (name: string): UiRisk => (isDangerousApp(name) ? 'secrets' : isBrowserApp(name) ? 'browser' : 'none');
+const appRisk = (name: string): UiRisk => (isDangerousApp(name) && !isSettingsApp(name) ? 'secrets' : isBrowserApp(name) ? 'browser' : 'none');
 
 const PASSWORD_FIELD = 'That is a password field. FriedLiver does not click into, read or fill those: the user types it.';
 

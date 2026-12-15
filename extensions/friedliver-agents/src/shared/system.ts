@@ -2,6 +2,7 @@
 // Pure, so the host, the webviews and the tests agree on names, words and what may be always allowed.
 import type { SecondCheck } from './secondCheck';
 import { controlRisk, keysRisk, type UiMode, type WorkMode } from './appControlMode';
+import { isSettingsApp } from './screenRisk';
 
 export const SYSTEM_TOOLS = [
   'system_open',
@@ -178,7 +179,9 @@ export function isDangerousApp(name: string): boolean {
  */
 export function alwaysAllowable(tool: SystemTool, target: string): boolean {
   if (NEVER_ALWAYS.has(tool)) return false;
-  if (target.startsWith('app:') && isDangerousApp(target.slice(4))) return false;
+  // Inside a settings app, app control is ordinary (its security settings are caution, asked every time anyway);
+  // opening or focusing one is still asked every time.
+  if (target.startsWith('app:') && isDangerousApp(target.slice(4)) && !(isUiTool(tool) && isSettingsApp(target.slice(4)))) return false;
   return true;
 }
 

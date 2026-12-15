@@ -1,6 +1,7 @@
 // Lines between the FriedLiver MCP server an agent session runs (dist/bridge.js)
 // and the extension host, over a local socket: one JSON object per line.
 // The host treats every line as untrusted and checks it here first.
+import { searchKeys } from '../shared/screenRisk';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
@@ -228,7 +229,8 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       }
       return (a.action === 'press' || a.action === 'select' || a.action === 'focus') && a.value === undefined ? { tool, app: a.app, id: a.id, action: a.action } : null;
     case 'system_ui_keys':
-      return name(a.app) && typeof a.keys === 'string' && a.keys.length <= 40 && parseKeys(a.keys) ? { tool, app: a.app, keys: a.keys } : null;
+      // The search shortcuts (cmd+space, the Windows key, Win+S) are their own small path (screenRisk.ts).
+      return name(a.app) && typeof a.keys === 'string' && a.keys.length <= 40 && (parseKeys(a.keys) || searchKeys(a.keys)) ? { tool, app: a.app, keys: a.keys } : null;
     case 'system_ui_point':
       // The whole screen (`screen: true`): `app` is the app expected under the point; another there is refused.
       if (a.screen !== undefined) return a.screen === true && name(a.app) ? parseScreenPointer(a.app, a) : null;

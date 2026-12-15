@@ -12,6 +12,17 @@ const claudeHooks = require('./claude-hooks');
 const menuModel = require('./menu-model');
 const { execFile } = require('child_process');
 
+/**
+ * On Windows, the Companion's windows ask to be left out of screen pictures (WDA_EXCLUDEFROMCAPTURE through
+ * setContentProtection), so FriedLiver's whole-screen screenshots for an agent (system_screen) show what is under them,
+ * never the Companion itself or its passwords window. Only the Companion's own windows: never the IDE's main window,
+ * which would then be black in the person's own screen sharing (docs/ACTION-COVERAGE.md). Not on the Mac, where
+ * FriedLiver leaves its processes out of the picture itself and this would also hide them from screen sharing.
+ */
+function protectFromCapture(win) {
+  if (process.platform === 'win32') win.setContentProtection(true);
+}
+
 const BUILTIN_DIR = path.join(__dirname, 'characters');
 const USER_DATA = app.getPath('userData');
 const SETTINGS_FILE = path.join(USER_DATA, 'settings.json');
@@ -102,6 +113,7 @@ function createCharacterWindow() {
     // ponytail: one window is both the resting pet and the full-screen stage a move flies across
     webPreferences: { preload: path.join(__dirname, 'preload-character.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  protectFromCapture(characterWin);
   harden(characterWin);
   if (process.env.COMPANION_DEBUG) characterWin.webContents.on('console-message', (_e, _level, message) => console.log('page:', message));
   characterWin.setAlwaysOnTop(true, 'screen-saver');
@@ -286,6 +298,7 @@ function openPasswords() {
     width: 440, height: 560, resizable: false, title: 'Companion Passwords', show: false,
     webPreferences: { preload: path.join(__dirname, 'preload-passwords.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  protectFromCapture(passwordsWin);
   harden(passwordsWin);
   passwordsWin.loadFile(path.join(__dirname, 'passwords.html'));
   passwordsWin.once('ready-to-show', () => passwordsWin.show());
@@ -572,6 +585,7 @@ function showCards(fresh) {
     skipTaskbar: true, alwaysOnTop: true, show: false, title: 'Companion Notifications',
     webPreferences: { preload: path.join(__dirname, 'preload-cards.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  protectFromCapture(cardsWin);
   harden(cardsWin);
   cardsWin.setAlwaysOnTop(true, 'screen-saver');
   cardsWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -642,6 +656,7 @@ function openPrompt(what) {
     title: 'Prompt an App',
     webPreferences: { preload: path.join(__dirname, 'preload-prompt.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  protectFromCapture(promptWin);
   promptWin.setMenuBarVisibility(false);
   harden(promptWin);
   promptWin.loadFile(path.join(__dirname, 'prompt.html'));
@@ -749,6 +764,7 @@ async function capture(mode) {
     frame: false, resizable: false, movable: false, skipTaskbar: true, fullscreenable: false, show: false, backgroundColor: '#000',
     webPreferences: { preload: path.join(__dirname, 'preload-capture.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  protectFromCapture(captureWin);
   harden(captureWin);
   captureWin.setAlwaysOnTop(true, 'screen-saver');
   captureWin.loadFile(path.join(__dirname, 'capture.html'));
@@ -817,6 +833,7 @@ function openMenu(list) {
     skipTaskbar: true, alwaysOnTop: true, show: false, title: 'Companion Menu',
     webPreferences: { preload: path.join(__dirname, 'preload-menu.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  protectFromCapture(menuWin);
   harden(menuWin);
   menuWin.setAlwaysOnTop(true, 'screen-saver');
   menuWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });

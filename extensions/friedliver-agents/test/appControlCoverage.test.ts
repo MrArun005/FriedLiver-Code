@@ -463,6 +463,15 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       await a.do({ tool: 'system_ui_keys', app: 'ControlCenter', keys: 'escape' }).catch(() => '');
       return `Notification Center shows ${nc.length} controls`;
     });
+    task('search', 'Spotlight (cmd+space): find Calculator and open it', async (a) => {
+      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'cmd+space' }, 'none');
+      await sleep(1500);
+      await a.do({ tool: 'system_ui_type', app: 'Spotlight', text: 'Calculator' });
+      await sleep(1500);
+      await a.do({ tool: 'system_ui_keys', app: 'Spotlight', keys: 'return' }, 'send');
+      const f = await until(front, (x) => x === 'Calculator', 8000);
+      if (f !== 'Calculator') throw new Error(`in front: ${f}`);
+    }, ['Calculator']);
     task('search', 'search for Calculator from the Dock (Apps / Launchpad) and open it', async (a) => {
       // Spotlight's shortcut (cmd+space) is one FriedLiver refuses, and its menu bar icon is hidden on CI's macOS:
       // the Dock's Apps (Launchpad) has the same search.
@@ -510,8 +519,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       }
       throw new Error('nothing in the tray found');
     });
-    task('search', 'Start search: find Notepad and open it', async (a) => {
-      await pointAt(a, 'explorer', { name: 'explorer' }, 'Start', 'click', 'none');
+    task('search', 'Start search (the Windows key): find Notepad and open it', async (a) => {
+      await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win' }, 'none');
       await sleep(2500);
       const host = ['SearchHost', 'StartMenuExperienceHost', 'SearchApp'].find((n) => {
         try {
@@ -577,7 +586,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     } else {
       await pointAt(a, 'notepad', { name: 'notepad' }, '~minimi', 'click', 'none');
       await sleep(1500);
-      await pointAt(a, 'explorer', { name: 'explorer' }, '~mini', 'click', 'none');
+      // The taskbar button is named by the app ("Notepad - 1 running window"), not the file.
+      await pointAt(a, 'explorer', { name: 'explorer' }, '~notepad', 'click', 'none');
     }
     const f = await until(front, (x) => /textedit|notepad/i.test(x), 6000);
     if (!/textedit|notepad/i.test(f)) throw new Error(`in front: ${f}`);
@@ -775,6 +785,15 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     if (!box) throw new Error('no text found');
     await a.do({ tool: 'system_ui_point', app, screen: true, action: 'right_click', ...pixel(box) });
     await sleep(1200);
+    if (WIN) {
+      // A Windows context menu is a pop-up window of its own, which the outline does not reach: the screen does.
+      const item = await until(() => locate(proc, 'Select All'), (b) => !!b, 5000);
+      if (!item) throw new Error('no Select All in the menu');
+      const card = await a.card({ tool: 'system_ui_point', app, screen: true, action: 'click', ...pixel(item) });
+      if (!/Select All/.test(card.text)) throw new Error(`the card says ${card.text}`);
+      await a.do({ tool: 'system_ui_point', app, screen: true, action: 'click', ...pixel(item) });
+      return card.text;
+    }
     const items = (await a.read(app)).filter((n) => n.role === 'menu item').map((n) => n.name);
     await a.do({ tool: 'system_ui_keys', app, keys: 'escape' });
     if (!items.length) throw new Error('no menu read');
@@ -916,7 +935,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
 
   // ---- Settings ----
 
-  task('settings', 'dark mode on and back (asked every time: an app that changes settings)', async (a) => {
+  task('settings', 'dark mode on and back (ordinary inside Settings)', async (a) => {
     const dark = () => (MAC ? (() => { try { return execFileSync('/usr/bin/defaults', ['read', '-g', 'AppleInterfaceStyle'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'Dark'; } catch { return false; } })() : ps(String.raw`(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize').AppsUseLightTheme`).trim() === '0');
     const was = dark();
     if (MAC) execFileSync('/usr/bin/open', ['x-apple.systempreferences:com.apple.Appearance-Settings.extension']);
@@ -927,11 +946,12 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const back = was ? /^Dark$/ : /^Light$/;
     try {
       const b = await a.find(app, (n) => want.test(n.name) && /button|radio|checkbox|row|list item|menu item|combo/.test(n.role), { what: 'the mode choice', tries: 8 });
-      await a.do({ tool: 'system_ui_act', app, id: b.id, action: b.role === 'row' ? 'select' : 'press' }, 'secrets');
+      // Ordinary inside a settings app (owner, delegated, 2026-12-15).
+      await a.do({ tool: 'system_ui_act', app, id: b.id, action: b.role === 'row' ? 'select' : 'press' }, 'none');
       const now = await until(dark, (x) => x !== was, 6000);
       if (now === was) throw new Error('the mode did not change');
       const c = await a.find(app, (n) => back.test(n.name) && /button|radio|checkbox|row|list item|menu item|combo/.test(n.role), { what: 'the mode choice back' });
-      await a.do({ tool: 'system_ui_act', app, id: c.id, action: c.role === 'row' ? 'select' : 'press' }, 'secrets');
+      await a.do({ tool: 'system_ui_act', app, id: c.id, action: c.role === 'row' ? 'select' : 'press' }, 'none');
       const after = await until(dark, (x) => x === was, 6000);
       if (after !== was) throw new Error('not put back');
     } finally {

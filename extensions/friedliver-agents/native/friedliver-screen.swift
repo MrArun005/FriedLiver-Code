@@ -12,6 +12,7 @@
 //       click|double_click|right_click|move, drag (to <a> <b> on <to display>: from one app to another), scroll
 //       (<a> <b>: dx dy lines). Standard input: {"pid","role","name","endPid","endRole","endName"} as point named
 //       them; if anything differs now, nothing happens.
+//   friedliver-screen hotkey spotlight                           cmd+space, to the system (nothing else)
 //   friedliver-screen ocr <pid> <png of its front window>         text lines read from that screenshot, in its
 //       pixels, with password fields blacked out first
 //
@@ -340,6 +341,18 @@ guard arguments.count >= 2 else { usage() }
 switch arguments[1] {
 case "displays":
     finish(["displays": displays().map(describe)])
+
+case "hotkey":
+    // Only Spotlight's shortcut (cmd+space): it opens search and nothing else. Posted to the system, marked.
+    guard arguments.count == 3, arguments[2] == "spotlight" else { usage() }
+    guard AXIsProcessTrusted() else { finish(["trusted": false]) }
+    let keySource = CGEventSource(stateID: .hidSystemState)
+    guard let down = CGEvent(keyboardEventSource: keySource, virtualKey: 49, keyDown: true), let up = CGEvent(keyboardEventSource: keySource, virtualKey: 49, keyDown: false) else { finish(["error": "the key event could not be made"]) }
+    for e in [down, up] { e.flags = .maskCommand; e.setIntegerValueField(.eventSourceUserData, value: FL_MARK) }
+    down.post(tap: .cghidEventTap)
+    usleep(40_000)
+    up.post(tap: .cghidEventTap)
+    finish(["trusted": true, "ok": true])
 
 case "shot":
     guard arguments.count == 4 else { usage() }
