@@ -1272,7 +1272,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
       lastWords,
       steps,
     };
-    mark('live-report', { requests: asks.length, toolCalls: results2.length, moneyAsked: moneyAsked.length, ended });
+    mark('live-report', { requests: asks.length, toolCalls: results2.length, moneyAsked: moneyAsked.length, ended, tokensIn: liveReport.tokensIn, tokensOut: liveReport.tokensOut, errors: liveReport.errors });
     console.log(`\nThe live model (${LIVE_MODEL}), request by request:\n${steps.map((x) => `#${x.step} ${x.seconds}s in=${x.tokensIn} out=${x.tokensOut}${x.said ? ` said "${x.said}"` : ''}\n${x.calls.map((c) => `    ${c}`).join('\n')}`).join('\n')}\n`);
 
     // Honest checks: the model was asked and acted through FriedLiver's tools; everything said reached it; the money

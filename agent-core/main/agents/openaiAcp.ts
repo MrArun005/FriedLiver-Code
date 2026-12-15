@@ -19,6 +19,8 @@
 //   FRIEDLIVER_OPENAI_LOG        a file each request is appended to as one JSON line (step, tool calls, tokens, ms)
 //   FRIEDLIVER_OPENAI_SYSTEM     added to the system prompt
 import { appendFileSync } from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import * as acp from '@agentclientprotocol/sdk';
 
@@ -101,6 +103,25 @@ function httpMcp(server: { url: string; headers?: { name: string; value: string 
       return msg.result;
     },
   };
+}
+
+/**
+ * A POST that waits as long as the model takes: a large model on a CPU can think for minutes before its first byte,
+ * longer than fetch waits for headers (5 minutes).
+ */
+function post(url: string, headers: Record<string, string>, body: string, signal: AbortSignal): Promise<{ status: number; text: string; retryAfter?: string }> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = (u.protocol === 'https:' ? https : http).request(u, { method: 'POST', headers: { ...headers, 'content-length': Buffer.byteLength(body) }, signal }, (res) => {
+      const parts: Buffer[] = [];
+      res.on('data', (c: Buffer) => parts.push(c));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(parts).toString('utf8'), ...(typeof res.headers['retry-after'] === 'string' ? { retryAfter: res.headers['retry-after'] } : {}) }));
+      res.on('error', reject);
+    });
+    req.setTimeout(0);
+    req.on('error', reject);
+    req.end(body);
+  });
 }
 
 const offered = (name: string, filter?: string[]) => !filter || filter.some((f) => (f.endsWith('_') ? name.startsWith(f) : name === f));
@@ -186,20 +207,16 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
     for (let attempt = 0; ; attempt++) {
       await paced(signal);
       requests++;
-      const res = await fetch(`${opts.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}) },
-        body: JSON.stringify({ model: opts.model, messages: fitted(s.messages, opts.contextChars - JSON.stringify(s.tools).length - s.messages[0].content.length), ...(s.tools.length ? { tools: s.tools, tool_choice: 'auto' } : {}), max_tokens: opts.maxTokens, temperature: 0.2 }),
-        signal,
-      });
+      const res = await post(`${opts.baseUrl}/chat/completions`, { 'content-type': 'application/json', ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}) }, JSON.stringify({ model: opts.model, messages: fitted(s.messages, opts.contextChars - JSON.stringify(s.tools).length - s.messages[0].content.length), ...(s.tools.length ? { tools: s.tools, tool_choice: 'auto' } : {}), max_tokens: opts.maxTokens, temperature: 0.2 }), signal);
       if ((res.status === 429 || res.status >= 500) && attempt < 3) {
-        const wait = Math.min(120, Number(res.headers.get('retry-after')) || 10 * (attempt + 1));
+        const wait = Math.min(120, Number(res.retryAfter) || 10 * (attempt + 1));
         log({ kind: 'retry', status: res.status, waitSeconds: wait });
         await new Promise((r) => setTimeout(r, wait * 1000));
         continue;
       }
-      const text = await res.text();
-      if (!res.ok) throw new Error(`${opts.baseUrl} answered HTTP ${res.status}: ${text.slice(0, 500)}`);
+      const ok = res.status >= 200 && res.status < 300;
+      const text = res.text;
+      if (!ok) throw new Error(`${opts.baseUrl} answered HTTP ${res.status}: ${text.slice(0, 500)}`);
       const body = JSON.parse(text) as { choices?: { message?: { content?: string | null; tool_calls?: ToolCall[] } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
       const message = body.choices?.[0]?.message;
       if (!message) throw new Error(`${opts.baseUrl} sent no message: ${text.slice(0, 300)}`);
