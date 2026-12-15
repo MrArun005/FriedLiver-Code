@@ -42,6 +42,17 @@ raises it, and nothing on this channel can approve an edit or a command.
     `Windows.Media.SpeechRecognition` was not used: its free-form dictation goes through Microsoft's online
     speech service. The Web Speech API was not used either: in Electron it needs Google's servers and a key.
     Accuracy is that of the desktop recognizer; Windows' Speech settings (*Train your PC*) improve it.
+- **App names are heard as written, still on the device.** The recognizer is told which names to expect: the
+  installed apps (the Mac's Applications folders; the Start menu's shortcuts on Windows, as `system_apps` lists
+  them) and common ones (TextEdit, Notepad, Outlook, Teams, Excel…), with the command words people say
+  (open, type, reply, send, save, stop, cancel, click, search, email…).
+  - **macOS**: they are the request's `contextualStrings` (at most 100).
+  - **Windows** (`companion-cross/src/vocab.js`): beside dictation the helper loads a weighted grammar, *a
+    command word, maybe an app name, then anything* and *anything, then "in" an app name*, from a file in the
+    Companion's own folder (`vocab.txt`, names only). When the recognizer is unsure (confidence under 0.8) a
+    run of 1–3 words right after "open", "switch to", "in"… that sounds like an app and is spelled close to it
+    is replaced with the name ("open text added" → "open TextEdit"); a name said in pieces ("note pad") always
+    gets its spelling back. The Start menu is read when the Companion starts.
 - **Only the text goes to the editor**, over a local socket (a named pipe on Windows) that only you can open,
   and only after the Companion shows the editor's token. The words become the chat's messages, like anything
   you type.
@@ -107,8 +118,11 @@ the token is closed. Anything else is ignored: there is no message that approves
   into an AIFF and the built app recognizes it with on-device recognition required. It is **skipped with the
   reason as a warning** where the runner has no on-device model or cannot allow speech recognition. A picture
   of the listening state is kept (`companion-macos-voice-listening`).
-- **On CI's Windows** (`companion-cross.yml`, `test/voice-win.js`): Windows speaks the same sentence into a WAV
-  and the app's own helper must hear it; the helper must start, answer and stop; a picture of the listening
+  The app's name must come back as "TextEdit", one word, as well as 3 in 4 of the words.
+- **On CI's Windows** (`companion-cross.yml`, `test/voice-win.js`): Windows speaks the same sentence, and "open
+  Notepad and type hello", into WAVs and the app's own helper, with its command grammar and app-name correction,
+  must hear 3 in 4 of the words and the app's name spelled right (the log shows what the recognizer heard
+  before correction, from which grammar, and how sure it was); the helper must start, answer and stop; a picture of the listening
   state is kept (`companion-win-voice-listening`). Skipped with the reason where no recognizer is installed.
 - **Not checked by a person yet**: a real microphone, hold-to-talk with real keys, the whole loop against a
   real agent, and how the Windows desktop recognizer copes with real voices and accents.

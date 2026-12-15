@@ -1,3 +1,4 @@
+import CompanionCore
 import AVFoundation
 import Foundation
 import Speech
@@ -42,6 +43,15 @@ final class VoiceListener {
     private(set) var isListening = false
 
     /// The recognizer for the system's language, or US English when Speech does not know it.
+    /// The installed apps' names (the Applications folders, as `system_apps` lists them) and common ones, read once.
+    static let vocabulary: [String] = {
+        let fm = FileManager.default
+        let dirs = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
+                    (NSHomeDirectory() as NSString).appendingPathComponent("Applications")]
+        let files = dirs.flatMap { (try? fm.contentsOfDirectory(atPath: $0)) ?? [] }
+        return VoiceVocabulary.contextualStrings(installed: VoiceVocabulary.appNames(fromBundles: files))
+    }()
+
     static func recognizer() -> SFSpeechRecognizer? {
         SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     }
@@ -77,6 +87,7 @@ final class VoiceListener {
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
         request.addsPunctuation = true // so a finished sentence can start the work while you go on talking
+        request.contextualStrings = VoiceListener.vocabulary // app names and command words, heard as written
         self.request = request
         latest = ""
         finished = false
@@ -180,6 +191,7 @@ final class VoiceListener {
             let request = SFSpeechURLRecognitionRequest(url: file)
             request.requiresOnDeviceRecognition = true
             request.shouldReportPartialResults = false
+            request.contextualStrings = VoiceListener.vocabulary
             var task: SFSpeechRecognitionTask?
             task = recognizer.recognitionTask(with: request) { result, error in
                 if let result, result.isFinal {

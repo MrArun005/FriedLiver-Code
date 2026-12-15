@@ -2,7 +2,8 @@
 # CI's check of voice on a real Mac: macOS speaks a sentence into a file (`say`), and the built app's own
 # recognizer must hear it on the Mac alone (on-device recognition required; the file never leaves the runner).
 #   scripts/voice-check.sh [dist/Companion.app]
-# Passes when the words are heard; fails when they are not or recognition errs; is SKIPPED, with the reason
+# Passes when the words are heard (3 in 4 of them, and "TextEdit" spelled as one word, as the recognizer is told
+# through contextualStrings); fails when they are not or recognition errs; is SKIPPED, with the reason
 # as a warning on the run, when the runner has no on-device speech model or cannot allow speech recognition.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -30,10 +31,10 @@ killall -q assistantd corespeechd localspeechrecognition 2>/dev/null || true
 sleep 2
 
 # Through Launch Services, so macOS asks about the app itself and not about the shell that started it.
-open -W -n "$app" --args --voice-check "$work/said.aiff" --out "$work/voice.json" --expect "$said" || true
+open -W -n "$app" --args --voice-check "$work/said.aiff" --out "$work/voice.json" --expect "$said" --app TextEdit || true
 if [ ! -s "$work/voice.json" ]; then
   echo "open gave no result; running the app's binary directly"
-  "$app/Contents/MacOS/Companion" --voice-check "$work/said.aiff" --out "$work/voice.json" --expect "$said" || true
+  "$app/Contents/MacOS/Companion" --voice-check "$work/said.aiff" --out "$work/voice.json" --expect "$said" --app TextEdit || true
 fi
 test -s "$work/voice.json" || { echo "::error::the voice check wrote no result"; exit 1; }
 cat "$work/voice.json"; echo
@@ -43,6 +44,7 @@ case "$status" in
     heard="$(jq -r .transcript "$work/voice.json")"
     echo "said \"$said\", heard \"$heard\""
     if [ "$(jq -r .heard "$work/voice.json")" != "true" ]; then echo "::error::the recognizer did not hear what was said (heard \"$heard\")"; exit 1; fi
+    if [ "$(jq -r .named "$work/voice.json")" != "true" ]; then echo "::error::the app's name did not come back as TextEdit (heard \"$heard\")"; exit 1; fi
     echo "voice check: passed, recognized on the Mac itself"
     ;;
   skipped)

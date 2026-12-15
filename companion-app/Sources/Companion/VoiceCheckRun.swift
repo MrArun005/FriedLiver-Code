@@ -2,7 +2,7 @@ import CompanionCore
 import Foundation
 
 /// `--voice-check`: one audio file through the on-device recognizer, the result as JSON for CI.
-/// {"status":"ok","transcript":…,"heard":true|false} · {"status":"skipped","reason":…} · {"status":"failed","reason":…}
+/// {"status":"ok","transcript":…,"heard":true|false,"named":true|false} · {"status":"skipped","reason":…} · {"status":"failed","reason":…}
 enum VoiceCheckRun {
     static func main(_ args: [String]) -> Never {
         func value(_ flag: String) -> String? {
@@ -10,11 +10,12 @@ enum VoiceCheckRun {
             return args[i + 1]
         }
         guard let audio = args.first, !audio.hasPrefix("--") else {
-            FileHandle.standardError.write(Data("usage: Companion --voice-check <audio> --out <json> [--expect <words>]\n".utf8))
+            FileHandle.standardError.write(Data("usage: Companion --voice-check <audio> --out <json> [--expect <words>] [--app <name>]\n".utf8))
             exit(2)
         }
         let out = value("--out")
         let expect = value("--expect") ?? ""
+        let app = value("--app") ?? ""
         var done = false
         func finish(_ result: [String: Any]) {
             DispatchQueue.main.async {
@@ -29,7 +30,8 @@ enum VoiceCheckRun {
         VoiceListener.transcribe(file: URL(fileURLWithPath: audio)) { result in
             switch result {
             case .heard(let text):
-                finish(["status": "ok", "transcript": text, "heard": expect.isEmpty || VoiceCheck.heard(text, expecting: expect)])
+                finish(["status": "ok", "transcript": text, "heard": expect.isEmpty || VoiceCheck.heard(text, expecting: expect),
+                        "named": app.isEmpty || VoiceCheck.named(text, app: app)])
             case .skipped(let why): finish(["status": "skipped", "reason": why])
             case .failed(let why): finish(["status": "failed", "reason": why])
             }

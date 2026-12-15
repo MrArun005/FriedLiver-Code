@@ -300,5 +300,52 @@ assert.strictEqual(vo.heard('close the window', 'open TextEdit and type hello'),
 const vw = require('../src/voice-win.js');
 assert.ok(vw.PS_SCRIPT.includes('System.Speech') && vw.PS_SCRIPT.includes('DictationGrammar'), 'the desktop recognizer, on the PC');
 assert.ok(!/Invoke-Expression|iex\b|\$\(\$/i.test(vw.PS_SCRIPT), 'the helper runs nothing it is given');
+assert.ok(vw.PS_SCRIPT.includes('AppendDictation') && vw.PS_SCRIPT.includes('"commands"') && vw.PS_SCRIPT.includes('Priority'), 'a weighted command grammar beside dictation');
+assert.deepStrictEqual(vo.parseHelperLine('{"partial":"open text added","confidence":0.42}'), { kind: 'partial', text: 'open text added', confidence: 0.42 });
+assert.deepStrictEqual(vo.parseHelperLine('{"final":"x","confidence":7}'), { kind: 'final', text: 'x', confidence: 1 });
+assert.deepStrictEqual(vo.parseHelperLine('{"final":"x","confidence":"high"}'), { kind: 'final', text: 'x' });
+assert.deepStrictEqual(vo.parseHelperLine('{"phrase":"open TextEdit","grammar":"commands","confidence":0.9}'), { kind: 'phrase', text: 'open TextEdit', grammar: 'commands', confidence: 0.9 });
+assert.deepStrictEqual(vo.parseHelperLine('{"grammar":"loaded","apps":120,"commands":40}'), { kind: 'grammar', loaded: true, apps: 120, why: '' });
+assert.deepStrictEqual(vo.parseHelperLine('{"grammar":"off","why":"no vocabulary"}'), { kind: 'grammar', loaded: false, apps: 0, why: 'no vocabulary' });
+
+// ---- voice vocabulary: the recognizer's app names and command words, and near-miss correction ----
+const vc = require('../src/vocab.js');
+assert.deepStrictEqual(vc.appNames(['Notepad.lnk', 'Uninstall Zoom.lnk', 'Zoom.lnk', 'zoom.lnk', 'Excel (2)', 'Help.lnk', 'Readme', '123', 'Visual Studio Code.lnk', 'x', 'Bad|Name', 'Microsoft Edge™']),
+  ['Notepad', 'Zoom', 'Excel', 'Visual Studio Code', 'Microsoft Edge'], 'shortcut names cleaned: no uninstallers, help, duplicates or odd characters');
+assert.strictEqual(vc.appNames(Array.from({ length: 900 }, (_, i) => `App ${i}`)).length, vc.MAX_APPS, 'at most MAX_APPS names');
+const vocabNow = vc.vocabulary(['Notepad', 'Figma Agent']);
+assert.strictEqual(vocabNow.apps[0], 'Notepad', 'installed apps first');
+assert.ok(vocabNow.apps.includes('Figma Agent') && vocabNow.apps.includes('TextEdit') && vocabNow.apps.includes('Outlook'), 'installed and common apps');
+assert.strictEqual(vocabNow.apps.filter((a) => a === 'Notepad').length, 1, 'no duplicates');
+for (const w of ['open', 'type', 'reply', 'send', 'save', 'stop', 'cancel', 'click', 'search', 'email']) assert.ok(vocabNow.commands.includes(w), w);
+assert.deepStrictEqual(vc.spokenForms('TextEdit'), ['TextEdit', 'Text Edit']);
+assert.deepStrictEqual(vc.spokenForms('Notepad'), ['Notepad']);
+const vfile = vc.vocabFile({ apps: ['TextEdit'], commands: ['open', 'switch to'] });
+assert.strictEqual(vfile, 'app\tTextEdit\napp\tText Edit\ncommand\topen\ncommand\tswitch to\n');
+assert.ok(!/[\r\0]/.test(vc.vocabFile(vc.vocabulary(vc.appNames(['Evil\r\napp\tx.lnk', 'Fine.lnk'])))), 'nothing but names and tabs in the file');
+assert.strictEqual(vc.soundKey('text added'), vc.soundKey('TextEdit'), '"text added" sounds like TextEdit');
+assert.notStrictEqual(vc.soundKey('text'), vc.soundKey('Teams'));
+assert.strictEqual(vc.levenshtein('kitten', 'sitting'), 3);
+assert.strictEqual(vc.nameMatch('note pad', 'Notepad'), 1);
+assert.ok(vc.nameMatch('text added', 'TextEdit') > 0, 'a near-miss that sounds the same');
+assert.strictEqual(vc.nameMatch('text', 'TextEdit'), 0, 'too short to be it');
+assert.strictEqual(vc.nameMatch('the door', 'Teams'), 0);
+assert.strictEqual(vc.nameMatch('wad', 'Word'), 0, 'short names only exactly');
+const knownApps = vc.vocabulary(['Notepad', 'Microsoft Edge', 'Google Chrome', 'Visual Studio Code']).apps;
+const fix = (t, c) => vc.correctAppNames(t, knownApps, c);
+assert.strictEqual(fix('Open text added and type hello', 0.5), 'Open TextEdit and type hello', 'a near-miss is corrected when the recognizer was unsure');
+assert.strictEqual(fix('Open text added and type hello', undefined), 'Open TextEdit and type hello', 'unknown confidence counts as unsure');
+assert.strictEqual(fix('Open text added and type hello', 0.95), 'Open text added and type hello', 'a sure recognizer is trusted');
+assert.strictEqual(fix('open note pad and type hi', 0.95), 'open Notepad and type hi', 'a name said in pieces gets its spelling back');
+assert.strictEqual(fix('open text edit.', 0.95), 'open TextEdit.', 'punctuation kept');
+assert.strictEqual(fix('switch to out look, then reply', 0.3), 'switch to Outlook, then reply', 'after a two-word lead');
+assert.strictEqual(fix('go to slak and send hi', 0.4), 'go to Slack and send hi');
+assert.strictEqual(fix('type hello in note pad', 0.3), 'type hello in Notepad', 'after "in"');
+for (const keep of ['open the door', 'start the server', 'use it now', 'open a new tab in crow', 'stop', 'open Teams', 'reply to Sam about the text added', 'text added to the file'])
+  assert.strictEqual(fix(keep, 0.2), keep, `left alone: ${keep}`);
+assert.strictEqual(fix('open text, edit it', 0.2), 'open text, edit it', 'a name does not run across a comma');
+assert.strictEqual(vc.correctAppNames('', knownApps, 0), '');
+const fixedEvent = (() => { const v = require('../src/voice-win.js'); return v.corrected; })();
+assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level', level: 0.3 }, 'only words are corrected');
 
 console.log('companion-cross logic: all checks pass');

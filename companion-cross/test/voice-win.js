@@ -1,6 +1,7 @@
 // Voice on a real Windows desktop: the speech helper (src/voice-win.js) is checked as the app runs it.
-//   1. A sentence is spoken into a WAV file by Windows' own voice (System.Speech synthesis), and the helper's
-//      recognizer, on this PC only, must hear it.
+//   1. Sentences are spoken into WAV files by Windows' own voice (System.Speech synthesis), and the helper's
+//      recognizer, on this PC only, must hear them: at least 3 in 4 of the words, and the app's name exactly
+//      ("TextEdit", not "text added"), with the command grammar and app-name correction the app uses (vocab.js).
 //   2. The always-running helper starts, says it is ready, and answers "start" with listening or a clear
 //      microphone error (a runner has no microphone), then stops cleanly.
 //   3. The app is started showing its listening state (COMPANION_VOICE_DEMO) and a picture of the screen is kept.
@@ -13,6 +14,7 @@ const os = require('os');
 const path = require('path');
 const voice = require('../src/voice.js');
 const voiceWin = require('../src/voice-win.js');
+const vocab = require('../src/vocab.js');
 
 if (process.platform !== 'win32') { console.log('voice-win: skipped, Windows only'); process.exit(0); }
 
@@ -20,6 +22,8 @@ const shots = path.resolve(process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir
 fs.mkdirSync(shots, { recursive: true });
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-check-'));
 const SAID = 'open TextEdit and type hello';
+/** What is said, and the app name that must come back spelled right. */
+const SENTENCES = [{ said: SAID, app: 'TextEdit' }, { said: 'open Notepad and type hello', app: 'Notepad' }];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ps = (script, env = {}) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { env: { ...process.env, ...env }, encoding: 'utf8' });
 
@@ -34,24 +38,33 @@ $bmp.Save($env:COMPANION_SHOT_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
 (async () => {
   voiceWin.prepare(path.join(work, 'helper'));
 
-  // ---- 1. a spoken sentence, from a file, heard on this PC ----
+  // ---- 1. spoken sentences, from files, heard on this PC ----
   console.log('recognizers on this PC:', ps('Add-Type -AssemblyName System.Speech; [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers() | ForEach-Object { $_.Name + " (" + $_.Culture.Name + ")" }').trim() || '(none)');
-  const wave = path.join(work, 'said.wav');
-  ps(String.raw`Add-Type -AssemblyName System.Speech
+  const startMenu = vocab.startMenuApps();
+  console.log(`voice-win: ${startMenu.length} apps in the Start menu (Notepad ${startMenu.some((a) => a.toLowerCase() === 'notepad') ? 'among them' : 'not among them; it comes from the common list'}); the recognizer knows ${voiceWin.knownApps().length} app names`);
+  assert.ok(voiceWin.knownApps().includes('TextEdit') && voiceWin.knownApps().includes('Notepad'), 'the vocabulary has the apps the check says');
+  for (const [i, { said, app }] of SENTENCES.entries()) {
+    const wave = path.join(work, `said-${i}.wav`);
+    ps(String.raw`Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
 $s.Rate = -1
 $s.SetOutputToWaveFile($env:VOICE_WAV)
 $s.Speak($env:VOICE_SAID)
-$s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: SAID });
-  assert.ok(fs.statSync(wave).size > 10_000, 'Windows spoke the sentence into a file');
-  const heard = await voiceWin.transcribeFile(wave);
-  if (heard.code === 'unavailable') {
-    console.log(`::warning title=Voice check skipped::Windows speech recognition is not installed on this runner, so the recognizer could not be checked: ${heard.error}`);
-    console.log(`voice-win: SKIPPED the recognition check (${heard.error})`);
-  } else {
+$s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
+    assert.ok(fs.statSync(wave).size > 10_000, 'Windows spoke the sentence into a file');
+    const heard = await voiceWin.transcribeFile(wave);
+    if (heard.code === 'unavailable') {
+      console.log(`::warning title=Voice check skipped::Windows speech recognition is not installed on this runner, so the recognizer could not be checked: ${heard.error}`);
+      console.log(`voice-win: SKIPPED the recognition check (${heard.error})`);
+      break;
+    }
     assert.ok(!heard.error, `the recognizer ran: ${heard.error}`);
-    console.log(`voice-win: said "${SAID}", heard "${heard.text}"`);
-    assert.ok(voice.heard(heard.text, SAID), `heard what was said (got "${heard.text}")`);
+    console.log(`voice-win: command grammar ${heard.grammar ? (heard.grammar.loaded ? `loaded (${heard.grammar.apps} app names)` : `off: ${heard.grammar.why}`) : 'not reported'}`);
+    for (const p of heard.phrases) console.log(`voice-win:   phrase "${p.text}" from ${p.grammar || '?'} grammar, confidence ${p.confidence ?? '?'}`);
+    console.log(`voice-win: said "${said}", recognizer heard "${heard.heard}" (confidence ${heard.confidence ?? '?'}), after app-name correction "${heard.text}"`);
+    assert.ok(heard.grammar && heard.grammar.loaded, `the command grammar loaded (${heard.grammar && heard.grammar.why})`);
+    assert.ok(voice.heard(heard.text, said), `heard what was said (got "${heard.text}")`);
+    assert.ok(heard.text.split(/\s+/).some((w) => w.replace(/[^\p{L}\p{N}]/gu, '') === app), `the app's name came back as ${app} (got "${heard.text}")`);
   }
 
   // ---- 2. the helper the app keeps running ----

@@ -172,4 +172,50 @@ public enum VoiceCheck {
         let found = words.filter { heard.contains($0) }.count
         return Double(found) / Double(words.count) >= share
     }
+
+    /// Whether the app's name came back as one word spelled as it is ("TextEdit", not "text edit" or "text added").
+    public static func named(_ transcript: String, app: String) -> Bool {
+        transcript.split(whereSeparator: { $0 == " " }).contains { $0.trimmingCharacters(in: .punctuationCharacters) == app }
+    }
+}
+
+/// What the recognizer is told to expect (`contextualStrings`): app names, so "open TextEdit" is not heard as
+/// "open text edit" or "text added", and the command words people say to FriedLiver. All of it stays on the Mac.
+public enum VoiceVocabulary {
+    /// Apple suggests keeping contextual strings to about a hundred.
+    public static let limit = 100
+    public static let commands = ["open", "launch", "switch to", "close", "quit", "type", "write", "reply", "send", "save",
+                                  "stop", "cancel", "click", "search", "find", "email", "copy", "paste"]
+    /// Apps people name often (instructions get written for Mac and Windows alike).
+    public static let commonApps = ["TextEdit", "Finder", "Safari", "Notes", "Mail", "Messages", "Calendar", "Reminders",
+                                    "Preview", "Terminal", "System Settings", "Pages", "Numbers", "Keynote", "Music", "Photos",
+                                    "Outlook", "Teams", "Word", "Excel", "PowerPoint", "Chrome", "Google Chrome", "Firefox",
+                                    "Edge", "Slack", "Zoom", "Spotify", "Notion", "Figma", "VS Code", "Visual Studio Code",
+                                    "FriedLiver", "Notepad"]
+
+    /// App names from bundle file names ("TextEdit.app"): no helpers or uninstallers, no duplicates.
+    public static func appNames(fromBundles files: [String]) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for file in files {
+            guard file.lowercased().hasSuffix(".app") else { continue }
+            let name = String(file.dropLast(4)).trimmingCharacters(in: .whitespaces)
+            let lower = name.lowercased()
+            guard name.count >= 2, name.count <= 40, name.contains(where: { $0.isLetter }),
+                  !lower.contains("uninstall"), !lower.contains("helper"), !seen.contains(lower) else { continue }
+            seen.insert(lower)
+            out.append(name)
+        }
+        return out
+    }
+
+    /// The strings for a request: the common apps, the command words, then the installed apps, at most `limit`.
+    public static func contextualStrings(installed: [String]) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for s in commonApps + commands + installed.sorted() where out.count < limit {
+            if seen.insert(s.lowercased()).inserted { out.append(s) }
+        }
+        return out
+    }
 }

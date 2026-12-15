@@ -414,6 +414,22 @@ final class ClaudeHooksTests: XCTestCase {
 }
 
 final class VoiceTests: XCTestCase {
+    func testTheRecognizerIsToldTheAppNamesAndCommandWords() {
+        let names = VoiceVocabulary.appNames(fromBundles: ["TextEdit.app", "Zoom.app", "zoom.app", "Uninstall Foo.app", "Foo Helper.app", "notes.txt", "X.app", "Figma Agent.app"])
+        XCTAssertEqual(names, ["TextEdit", "Zoom", "Figma Agent"])
+        let strings = VoiceVocabulary.contextualStrings(installed: names)
+        XCTAssertTrue(strings.contains("TextEdit") && strings.contains("Figma Agent") && strings.contains("open") && strings.contains("stop"))
+        XCTAssertEqual(strings.filter { $0.lowercased() == "zoom" }.count, 1, "no duplicates")
+        let many = VoiceVocabulary.contextualStrings(installed: (0..<500).map { "App \($0)" })
+        XCTAssertEqual(many.count, VoiceVocabulary.limit, "about a hundred, as Apple suggests")
+        XCTAssertEqual(Array(many.prefix(VoiceVocabulary.commonApps.count)), VoiceVocabulary.commonApps, "the common apps always fit")
+        XCTAssertTrue(many.contains("open") && many.contains("cancel"), "and the command words")
+        XCTAssertTrue(VoiceCheck.named("Open TextEdit and type hello.", app: "TextEdit"))
+        XCTAssertTrue(VoiceCheck.named("open TextEdit.", app: "TextEdit"))
+        XCTAssertFalse(VoiceCheck.named("Open text edit and type hello", app: "TextEdit"))
+        XCTAssertFalse(VoiceCheck.named("Open text added and type hello", app: "TextEdit"))
+    }
+
     private func link(_ pid: Int, focused: Double, token: String = String(repeating: "ab", count: 24), address: String = "/Users/me/.friedliver/companion/voice-1.sock") -> String {
         "{\"version\":1,\"pid\":\(pid),\"address\":\"\(address)\",\"token\":\"\(token)\",\"focusedAt\":\(focused),\"workspace\":\"shop\"}"
     }

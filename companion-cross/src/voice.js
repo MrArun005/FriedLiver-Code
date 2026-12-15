@@ -112,8 +112,11 @@ function parseHelperLine(text) {
   let o;
   try { o = JSON.parse(text); } catch { return null; }
   if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
-  if (typeof o.partial === 'string') return { kind: 'partial', text: clean(o.partial) };
-  if (typeof o.final === 'string') return { kind: 'final', text: clean(o.final) };
+  const sure = typeof o.confidence === 'number' && Number.isFinite(o.confidence) ? { confidence: Math.min(1, Math.max(0, o.confidence)) } : {};
+  if (typeof o.partial === 'string') return { kind: 'partial', text: clean(o.partial), ...sure };
+  if (typeof o.final === 'string') return { kind: 'final', text: clean(o.final), ...sure };
+  if (typeof o.phrase === 'string') return { kind: 'phrase', text: clean(o.phrase), grammar: clean(o.grammar).slice(0, 40), ...sure };
+  if (o.grammar === 'loaded' || o.grammar === 'off') return { kind: 'grammar', loaded: o.grammar === 'loaded', apps: Number.isSafeInteger(o.apps) ? o.apps : 0, why: clean(o.why).slice(0, 300) };
   if (typeof o.level === 'number' && Number.isFinite(o.level)) return { kind: 'level', level: Math.min(1, Math.max(0, o.level)) };
   if (o.ready === true) return { kind: 'ready', recognizer: clean(o.recognizer).slice(0, 120), culture: clean(o.culture).slice(0, 20) };
   if (o.listening === true) return { kind: 'listening' };
