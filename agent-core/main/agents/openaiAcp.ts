@@ -162,6 +162,7 @@ const COMPUTER = [
   '2. Do not guess web addresses or file paths: search the web for what you need, or look first.',
   '3. Read a window (system_ui_read) before acting in it, and act only on what it shows.',
   '4. After each step, check that it did what you meant (read again) before the next one, and say plainly what did not work.',
+  '5. Before you answer that you are done, go over every request the user made in this conversation, including ones that arrived while you worked, and do what is left.',
 ].join(' ');
 
 interface Session {

@@ -14,7 +14,7 @@ on:
     inputs:
       windows-model:
         type: string
-        default: qwen2.5:7b
+        default: qwen2.5:14b
       mac-model:
         type: string
         default: qwen2.5:3b
@@ -25,7 +25,7 @@ on:
     inputs:
       windows-model:
         description: Ollama model on the Windows runner (16 GB, 4 CPUs)
-        default: qwen2.5:7b
+        default: qwen2.5:14b
       mac-model:
         description: Ollama model on the Mac runner (7 GB, 3 CPUs, no GPU in the VM)
         default: qwen2.5:3b
