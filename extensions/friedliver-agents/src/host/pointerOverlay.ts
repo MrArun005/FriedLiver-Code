@@ -307,7 +307,7 @@ public class FlLayer : Form {
 }
 
 public static class FlPointer {
-  class Note { public int Id; public string Shape; public RectangleF A; public RectangleF B; public bool HasB; public string Text; public DateTime Until; public Color Color, Ink; }
+  class Drawn { public int Id; public string Shape; public RectangleF A; public RectangleF B; public bool HasB; public string Text; public DateTime Until; public Color Color, Ink; }
 
   static FlLayer pointer, notesWin, stopWin;
   static readonly ManualResetEvent up = new ManualResetEvent(false);
@@ -321,7 +321,7 @@ public static class FlPointer {
   static RectangleF from, to, now; static PointF dragTo; static bool showing; static int shownId;
   static DateTime moved = DateTime.MinValue, doneAt = DateTime.MaxValue, lastShown = DateTime.MinValue;
   static int holdMs = 600, moveMs = 260, leadMs = 350;
-  static readonly List<Note> notes = new List<Note>();
+  static readonly List<Drawn> notes = new List<Drawn>();
   // The Stop pill: what it says depends on the mode; shown for a while after each action, or while a run says so.
   static string mode = "background", app = "";
   static DateTime stopUntil = DateTime.MinValue; static bool stopForced; static string stopDrawn = "";
@@ -431,7 +431,7 @@ public static class FlPointer {
       mode = m == "pause" ? "pause" : "background"; app = a ?? "";
       if (mode == "background" && !OnTop(pid, Center(A))) { Say("{\"noted\":" + id + ",\"hidden\":true}"); return; }
       notes.RemoveAll(n => n.Id == id);
-      notes.Add(new Note { Id = id, Shape = shape, A = A, B = B, HasB = hasB, Text = text ?? "", Until = DateTime.UtcNow.AddSeconds(Math.Max(1, Math.Min(600, seconds))), Color = Hex(c, color), Ink = Hex(i, ink) });
+      notes.Add(new Drawn { Id = id, Shape = shape, A = A, B = B, HasB = hasB, Text = text ?? "", Until = DateTime.UtcNow.AddSeconds(Math.Max(1, Math.Min(600, seconds))), Color = Hex(c, color), Ink = Hex(i, ink) });
       stopUntil = DateTime.UtcNow.AddSeconds(20);
       PaintNotes();
       Say("{\"noted\":" + id + "}");
