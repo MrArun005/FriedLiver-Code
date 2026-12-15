@@ -882,7 +882,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const q = words
       .toLowerCase()
       .replace(/[.?!,;:]/g, ' ')
-      .replace(/\b(hey \w+|can you|could you|would you|please|go ahead|and|in search of|search( for)?|look( up| for)?|find( me)?|show me|a|an|the|some|on google)\b/g, ' ')
+      .replace(/\b(hey \w+|can you|could you|would you|please|go ahead|and|in search of|search( for)?|look( up| for)?|find( me)?|show me|a|an|the|some|on google|now|then|also|finally|next)\b/g, ' ')
       .replace(/\bflight\b/g, 'flights')
       .replace(/\s+/g, ' ')
       .trim();
@@ -904,7 +904,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     // Straight there: Chrome opens the search itself (a new tab, or Chrome started on it), no focus, tab or typing first.
     await go(url, true, 0);
     const key = q.split(' ').find((w) => w.length > 3 && w !== 'flights') ?? 'flights';
-    const showing = await waitFor(async () => new RegExp(key, 'i').test(await title(chrome)), 10_000, 250);
+    // On screen once Chrome's window carries the search's title: seen in the apps' window list (a light call, about
+    // 0.4 s), not a full read of the page (1–1.5 s on Windows), so the moment measured is close to the moment shown.
+    const showing = await waitFor(async () => (await appsNow()).windows.some((w) => new RegExp(`^${MAC ? 'Google Chrome' : 'chrome'}$`, 'i').test(w.app) && new RegExp(key, 'i').test(w.title)), 10_000, 150);
     const times: Record<string, number | null> = { search: showing ? (Date.now() - began) / 1000 : null };
     mark('search-shown', { query: q, url, seconds: times.search });
     const price = /(\$|₹|£|€|US\$|USD|rupees|dollars|pounds)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees|British pounds|pounds|euros)/i;
@@ -940,7 +942,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     mark('results-visible', { seconds: times.results, first: shown?.name.slice(0, 160) });
     if (shown) {
       // The summary from what is on screen: one read of the priced results, the cheapest and the fastest.
-      const list = await collect(chrome, priced, 12, 'the priced results');
+      // One read of the page for the summary: what has a price in it now (a person glances once, not until 12 appear).
+      const list = (await read(chrome)).nodes.filter(priced);
       const amount = (n: OutlineNode) => Number((/(?:\$|₹|£|€|US\$)\s?([\d,]+)|([\d,]+)\s?(?:US dollars|rupees|Indian rupees|British pounds|pounds|euros)/i.exec(n.name) ?? []).slice(1).find(Boolean)?.replace(/,/g, '') ?? NaN);
       const minutes = (n: OutlineNode) => {
         const m = /(\d+)\s*(?:h|hr|hrs|hours?)\b\s*(?:(\d+)\s*(?:m|min|mins|minutes?)\b)?/i.exec(n.name);

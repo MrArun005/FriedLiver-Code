@@ -1865,7 +1865,9 @@ export class SystemControl {
         // never from what an earlier outline happened to hold. Unreadable or cut short: it asks (caution).
         // Only for a vaguely named control: one that says what it is ("USB-C Cable (2 m)") is judged by its own name.
         const page = appRisk(app.name) === 'browser' && (call.action === 'press' || call.action === 'select') && isVagueControl(label) ? await this.freshAround(app.pid, call.id) : '';
-        const pageRisk: UiRisk = page === null ? 'caution' : page ? worse(controlRisk(page) === 'money' ? 'money' : 'none', questionRisk(page)) : 'none';
+        // The page's words: money anywhere around it; caution only where they ask something ("Delete your account? This
+        // cannot be undone"), not where a toolbar merely names its tools (Excalidraw's "Delete" beside "Draw").
+        const pageRisk: UiRisk = page === null ? 'caution' : page ? worse(controlRisk(page) === 'money' ? 'money' : 'none', questionRisk(pageQuestions(page))) : 'none';
         const onPage = page === null ? ' (FriedLiver could not read the page around it)' : pageRisk !== 'none' ? ` on a page that says ${quote(page, 200)}` : '';
         const text = call.action === 'set_value' ? `${verb} ${thing} with ${quote(call.value, 400)}${asks}` : `${verb} ${thing}${asks}${onPage}`;
         // The Mac helper names the window the id was read in; acting checks it is still the one in front.
@@ -2758,3 +2760,12 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
     showMeHow: teach,
   };
 }
+
+/** The sentences of a page's words that ask or warn: a question, "are you sure", "cannot be undone", "permanently". */
+export function pageQuestions(page: string): string {
+  return page
+    .split(/(?<=[.?!])\s+|\n+/)
+    .filter((t) => /\?\s*$/.test(t) || /are you sure|cannot be undone|can't be undone|permanently|will be (deleted|removed|lost)/i.test(t))
+    .join(' ');
+}
+
