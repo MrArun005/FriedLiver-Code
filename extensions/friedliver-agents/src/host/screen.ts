@@ -662,7 +662,7 @@ $ok = [FlScreen]::Mouse([string]$d.action, $start[0], $start[1], $end[0], $end[1
 if ($ok) { Answer @{ ok = $true } } else { Answer @{ error = 'the mouse event could not be made' } }`}`,
   /** The Windows key, or Win+S: key events marked as FriedLiver's (the input watcher does not count them). */
   winKey: String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlWinKey { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); }'
-$mark = [UIntPtr]0x464C5549
+$mark = New-Object UIntPtr ([uint64]1179407689)
 [FlWinKey]::keybd_event(0x5B, 0, 0, $mark)
 if ($d.s) { [FlWinKey]::keybd_event(0x53, 0, 0, $mark); Start-Sleep -Milliseconds 40; [FlWinKey]::keybd_event(0x53, 0, 2, $mark) }
 Start-Sleep -Milliseconds 40
