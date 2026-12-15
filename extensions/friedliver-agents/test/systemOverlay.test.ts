@@ -1137,10 +1137,13 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     const shown = pointer;
     pointer = new PointerOverlay({ platform: 'win', settings: () => settings, timing: { readyMs: 60_000 }, log: (l) => console.log(l), env: { ...process.env, FRIEDLIVER_POINTER_CAPTURABLE: '' } });
     try {
-      settings = { ...DEFAULT_POINTER, mode: 'background' };
+      // "pause" draws whatever is over the form after the steps above (background hides the cursor over another app's
+      // window); what is checked here is only that a screen picture leaves the drawn cursor out.
+      settings = { ...DEFAULT_POINTER, mode: 'pause' };
       const reply = await showAndShoot({ kind: 'frame', rect: frame, pid: target.pid, app: target.app, label: 'Click' }, 'pointer-protected');
+      console.log('shown with content protection:', JSON.stringify(reply));
       const tip = reply.tip as number[];
-      expect(tip, 'shown').toHaveLength(2);
+      expect(tip, `drawn (${JSON.stringify(reply)})`).toHaveLength(2);
       const near = countColour(img(save('pointer-protected.png')), cursorAt(tip), POINTER_ACCENT);
       console.log(`accent cursor pixels at the tip with content protection: ${near}`);
       expect(near).toBeLessThan(10);
