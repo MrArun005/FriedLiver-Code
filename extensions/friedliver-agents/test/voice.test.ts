@@ -469,6 +469,37 @@ describe('the voice link', () => {
     if (process.platform !== 'win32') expect(() => statSync(link.address)).toThrow();
   });
 
+  it("speaks the same protocol as the cross-platform Companion's client", async () => {
+    const home = tmpDir('vl-');
+    const got: VoiceIn[] = [];
+    const link = new VoiceLink({ message: (m) => got.push(m), workspace: () => 'shop', home, pid: process.pid });
+    links.push(link);
+    await link.start(true);
+    // companion-cross/src/voice-link.js and voice.js, as the Windows app runs them (CommonJS, no Electron).
+    const { createRequire } = await import('node:module');
+    const req = createRequire(import.meta.url);
+    const cross = req('../../../companion-cross/src/voice-link.js') as { VoiceLink: new (onReply: (r: unknown) => void, dir: string) => { connect(): Promise<boolean>; send(t: string): void; close(): void; workspace: string | null } };
+    const wire = (req('../../../companion-cross/src/voice.js') as { wire: Record<string, (...a: unknown[]) => string> }).wire;
+    const replies: unknown[] = [];
+    const client = new cross.VoiceLink((r) => replies.push(r), path.dirname(link.file));
+    expect(await client.connect()).toBe(true);
+    expect(client.workspace).toBe('shop');
+    client.send(wire.partial('w1-1', 0, 'open TextEdit'));
+    client.send(wire.final('w1-1', 1, 'open TextEdit and type hello'));
+    client.send(wire.typed('and make it bold'));
+    await waitFor(() => got.length === 3 && replies.length === 1, 3000);
+    expect(got).toEqual([
+      { type: 'partial', utterance: 'w1-1', seq: 0, text: 'open TextEdit' },
+      { type: 'final', utterance: 'w1-1', seq: 1, text: 'open TextEdit and type hello' },
+      { type: 'typed', text: 'and make it bold' },
+    ]);
+    expect(replies).toEqual([{ type: 'ready', workspace: 'shop' }]);
+    link.reply({ type: 'sent', text: 'and make it bold', into: 'turn' });
+    await waitFor(() => replies.length === 2, 3000);
+    expect(replies[1]).toEqual({ type: 'sent', text: 'and make it bold', into: 'turn' });
+    client.close();
+  });
+
   it('closes a connection that never says hello', async () => {
     const home = tmpDir('vl-');
     const link = new VoiceLink({ message: () => {}, workspace: () => '', home, pid: 4343 });
