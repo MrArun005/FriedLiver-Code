@@ -4,7 +4,7 @@
 // password fields, and a point outside the window.
 import type { AnnotateCall, AnnotateEnd } from '../shared/annotate';
 import { ANNOTATE_LIMITS } from '../shared/annotate';
-import { asRect, clean, type NoteAnchor, type PointerOverlay } from './pointerOverlay';
+import { asRect, clean, type NoteAnchor, type PointerOverlay, type PointerShow } from './pointerOverlay';
 import type { Prepared, RunningApp } from './system';
 
 export interface AnnotateContext {
@@ -14,7 +14,27 @@ export interface AnnotateContext {
   describe(pid: number, id: string): Promise<{ role?: string; name?: string; secure?: boolean; frame?: unknown }>;
   /** The helper's point: what is under a pixel of the window's screenshot (it refuses a point outside the window). */
   point(pid: number, x: number, y: number): Promise<{ role?: string; name?: string; secure?: boolean; area?: boolean }>;
+  /** Teaching (`wait`): the app's window now as a fingerprint (title, ids, roles, names, values, states); it changes when the person acts. */
+  snapshot?(pid: number, signal: AbortSignal): Promise<string>;
+  /** Teaching: what changed in the window, for the result once the person did the step. */
+  windowNow?(app: RunningApp, signal: AbortSignal): Promise<string>;
+  /** Teaching: aborted when the person stops app control (the Stop pill, Esc twice, the Stop command). */
+  stopSignal?(): AbortSignal;
+  /** How often the window is looked at while waiting (ms). */
+  pollMs?: number;
 }
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const t = setTimeout(done, ms);
+    function done() {
+      clearTimeout(t);
+      signal.removeEventListener('abort', done);
+      resolve();
+    }
+    signal.addEventListener('abort', done, { once: true });
+  });
 
 const PASSWORD = 'That is a password field. FriedLiver does not draw on those.';
 const SHAPE_WORDS = { circle: 'Circle', arrow: 'Arrow', highlight: 'Highlight', text: 'Note' } as const;
@@ -58,19 +78,36 @@ export async function prepareAnnotate(call: AnnotateCall, ctx: AnnotateContext):
 
   const from = call.at ? await resolve(call.at, call.size) : undefined;
   const to = call.to ? await resolve(call.to) : undefined;
-  const seconds = call.seconds ?? ANNOTATE_LIMITS.defaultSeconds;
-  const text = call.text ? clean(call.text, ANNOTATE_LIMITS.text) : '';
+  const wait = call.wait ?? 0;
+  const stepName = call.step ? `step ${call.step}` : 'the step';
+  // While it waits for the person, the note stays at least as long.
+  const seconds = Math.max(call.seconds ?? ANNOTATE_LIMITS.defaultSeconds, wait ? wait + 5 : 0);
+  const words = call.text ? clean(call.text, ANNOTATE_LIMITS.text) : '';
+  // A step of a lesson: "1. Click Layers".
+  const text = call.step ? `${call.step}. ${words || SHAPE_WORDS[call.shape]}` : words;
   const what = call.shape === 'arrow' ? `from ${from!.words} to ${to!.words}` : from ? (call.shape === 'text' ? `at ${from.words}` : from.words) : 'at the top of the window';
-  const said = `${SHAPE_WORDS[call.shape]} ${what}${text ? ` with “${text}”` : ''}`;
+  const said = `${call.step ? `Step ${call.step}: ` : ''}${SHAPE_WORDS[call.shape]} ${what}${text ? ` with “${text}”` : ''}${wait ? `, then wait up to ${wait} s for the person to do it` : ''}`;
+  // A step: FriedLiver's cursor glides to the place first (no label: the note says it), and stays while it waits.
+  const glide: PointerShow | undefined = call.step && from ? ('rect' in from.anchor ? { kind: 'frame', rect: from.anchor.rect, pid: app.pid, app: app.name, label: '' } : { kind: 'point', at: from.anchor.at, pid: app.pid, app: app.name, label: '' }) : undefined;
   return {
     tool,
     target: `app:${app.name}`,
     text: said,
     summary: `${said} in ${app.name}`,
     risk: 'none',
-    run: async () => {
-      if (!ctx.pointer) return `Nothing was drawn: this FriedLiver has no pointer overlay here.`;
-      const r = await ctx.pointer.note({ shape: call.shape, pid: app.pid, app: app.name, ...(from ? { from: from.anchor } : {}), ...(to ? { to: to.anchor } : {}), ...(text ? { text } : {}), seconds });
+    run: async (signal) => {
+      const pointer = ctx.pointer;
+      if (!pointer) return `Nothing was drawn: this FriedLiver has no pointer overlay here.`;
+      const draw = () => pointer.note({ shape: call.shape, pid: app.pid, app: app.name, ...(from ? { from: from.anchor } : {}), ...(to ? { to: to.anchor } : {}), ...(text ? { text } : {}), seconds });
+      let r: Awaited<ReturnType<typeof draw>> = { drawn: false };
+      let taught = '';
+      if (glide) {
+        await pointer.around(glide, async () => {
+          r = await draw();
+          if (r.drawn && wait) taught = await waitForPerson();
+        });
+      } else r = await draw();
+      if (r.drawn && taught) return taught;
       if (r.drawn) return `Drawn: ${said} in ${app.name}. It stays for ${seconds} seconds, until the next action in an app, or until you clear it (shape "clear").`;
       switch (r.why) {
         case 'off':
@@ -81,6 +118,44 @@ export async function prepareAnnotate(call: AnnotateCall, ctx: AnnotateContext):
           return `Nothing was drawn: ${app.name} has no window on screen.`;
         default:
           return 'Nothing was drawn: the FriedLiver pointer did not answer. Say it in words instead.';
+      }
+
+      /** Teaching: waits until the person changes the window (does the step), they stop app control, or `wait` runs out. */
+      async function waitForPerson(): Promise<string> {
+        if (!ctx.snapshot) return `Drawn: ${said} in ${app.name}, but FriedLiver can't watch the window here; ask the person to say when they have done it.`;
+        const stop = ctx.stopSignal?.();
+        const watch = stop ? AbortSignal.any([signal, stop]) : signal;
+        let before: string;
+        try {
+          before = await ctx.snapshot(app.pid, watch);
+        } catch {
+          return `Drawn: ${said} in ${app.name}, but its window could not be read to watch for the person; ask them to say when they have done it.`;
+        }
+        const until = Date.now() + wait * 1000;
+        while (Date.now() < until) {
+          await sleep(ctx.pollMs ?? 600, watch);
+          if (watch.aborted) {
+            pointer!.clear();
+            return `Stopped: ${stop?.aborted ? 'the person stopped app control' : 'the agent stopped waiting'} before ${stepName} was done. Ask the person before you go on.`;
+          }
+          let now: string;
+          try {
+            now = await ctx.snapshot(app.pid, watch);
+          } catch {
+            // The window went away (a dialog closed, the next window took its place): that is the step done.
+            now = '\u0000gone';
+          }
+          if (now === before) continue;
+          pointer!.clear();
+          let shows = '';
+          try {
+            shows = ctx.windowNow ? `\n\n${await ctx.windowNow(app, watch)}` : '';
+          } catch {
+            // Said without it.
+          }
+          return `${cap(stepName)} done: the person did it (${app.name}'s window changed). Show the next step, or say you are finished.${shows}`;
+        }
+        return `${cap(stepName)} is not done yet: nothing changed in ${app.name}'s window for ${wait} seconds. The note stays a few seconds more; ask the person if they need help, or show it again.`;
       }
     },
   };

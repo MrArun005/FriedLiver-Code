@@ -273,6 +273,7 @@ export class Controller {
       ...(process.platform === 'darwin' && existsSync(path.join(context.extensionPath, 'bin', 'friedliver-ui')) ? { uiHelper: path.join(context.extensionPath, 'bin', 'friedliver-ui') } : {}),
       appControl: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).appControl,
       whileIWork: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).whileIWork,
+      teach: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).showMeHow,
       onHalt: (message) => {
         pointer.halt();
         this.systemLog.appendLine(`${new Date().toISOString()} app control halted: ${message}`);
@@ -472,6 +473,13 @@ export class Controller {
     this.browser.registerLinkOpener(linkMode);
     command('friedliver.system.showLog', () => this.systemLog.show(true));
     command('friedliver.system.stop', () => this.systemControl?.stop('Stopped by the person (the Stop command).'));
+    // "Show me how" (teach mode): agents show each step and the person does it. The user's own setting, flipped.
+    command('friedliver.system.showMeHow', async () => {
+      const config = vscode.workspace.getConfiguration('friedliver.system');
+      const on = config.inspect<unknown>('showMeHow')?.globalValue !== true;
+      await config.update('showMeHow', on, vscode.ConfigurationTarget.Global);
+      void vscode.window.setStatusBarMessage(on ? '$(mortar-board) Show me how is on: agents show each step, you do it.' : 'Show me how is off: agents can act in your apps again (as your settings allow).', 6000);
+    });
     command('friedliver.connectClaudeBrowser', () => this.connectClaudeCommand());
     // Integration tests must not write the developer's ~/.claude.json.
     // Opt-in (friedliver.browser.externalClients, off by default): on, this launch's token is written and the

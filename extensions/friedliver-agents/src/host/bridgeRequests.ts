@@ -394,8 +394,9 @@ export class BridgeRequests {
     const doit = mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk);
     // Do it's review pause: what sends goes after 3 seconds on its card, unless the person cancels it.
     const review = doit && prepared.risk === 'send' && !!caller;
-    // Drawing a note on the screen (system_ui_annotate) never clicks or types: it is not asked for, unless app control was stopped.
-    const drawsOnly = call.tool === 'system_ui_annotate' && !halted;
+    // Drawing a note or showing a reply on the screen (system_ui_annotate, system_ui_say) never clicks or types: it is
+    // not asked for, unless app control was stopped.
+    const drawsOnly = (call.tool === 'system_ui_annotate' || call.tool === 'system_ui_say') && !halted;
     const auto = drawsOnly || (!once && !review && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit));
     // Why it stops, in the owner's words, on the card.
     const riskWords = once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined;

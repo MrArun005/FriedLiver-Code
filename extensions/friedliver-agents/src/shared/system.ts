@@ -19,6 +19,7 @@ export const SYSTEM_TOOLS = [
   'system_ui_type',
   'system_ui_plan',
   'system_ui_annotate',
+  'system_ui_say',
 ] as const;
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
@@ -42,6 +43,7 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_ui_type: 'Type text in an app',
   system_ui_plan: 'Run several steps in an app at once',
   system_ui_annotate: 'Draw on the screen to explain (circles, arrows, notes)',
+  system_ui_say: 'Show short replies on the screen',
 };
 
 /** "Wants to …" on an approval card. */
@@ -62,6 +64,7 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_ui_type: 'type in',
   system_ui_plan: 'run these steps in',
   system_ui_annotate: 'draw on the screen over',
+  system_ui_say: 'show a reply on the screen',
 };
 
 export const SYSTEM_LIMITS = {
@@ -208,7 +211,7 @@ export function unsupportedOn(platform: SystemSettingsView['platform']): SystemT
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----
 
-export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_annotate'] as const satisfies readonly SystemTool[];
+export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_annotate', 'system_ui_say'] as const satisfies readonly SystemTool[];
 
 /**
  * system_ui_plan (speed: one approval for a run of ordinary steps): up to PLAN_MAX steps in one app, each an act,

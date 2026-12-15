@@ -12,6 +12,10 @@ export const ANNOTATE_LIMITS = {
   /** How long a note stays, in seconds, unless cleared or the next action takes it away. */
   seconds: 120,
   defaultSeconds: 20,
+  /** Teaching ("show me how"): the step's number in the note ("1. Click Layers"). */
+  steps: 50,
+  /** Teaching: how long it waits for the person to do the step (their change to the window), in seconds. */
+  wait: 120,
 };
 
 /** A control id from system_ui_read (`id`), or a pixel of the window's screenshot (`x`, `y`). */
@@ -30,6 +34,10 @@ export type AnnotateCall =
       to?: AnnotateEnd;
       text?: string;
       seconds?: number;
+      /** Teaching: the step's number, shown before the note ("1. Click Layers"); the cursor glides there first. */
+      step?: number;
+      /** Teaching: seconds to wait for the person to do it (the window changes), then say what they did. */
+      wait?: number;
     };
 
 type Obj = Record<string, unknown>;
@@ -52,10 +60,10 @@ function end(a: Obj, id: string, x: string, y: string): AnnotateEnd | undefined 
   return undefined;
 }
 
-/** The tool's arguments (`app`, `shape`, `id` or `x`/`y`, `width`/`height`, `to_id` or `to_x`/`to_y`, `text`, `seconds`), or null. */
+/** The tool's arguments (`app`, `shape`, `id` or `x`/`y`, `width`/`height`, `to_id` or `to_x`/`to_y`, `text`, `seconds`, `step`, `wait`), or null. */
 export function parseAnnotate(a: Obj, isName: (v: unknown) => v is string): AnnotateCall | null {
   const tool = 'system_ui_annotate' as const;
-  const allowed = ['app', 'shape', 'id', 'x', 'y', 'width', 'height', 'to_id', 'to_x', 'to_y', 'text', 'seconds'];
+  const allowed = ['app', 'shape', 'id', 'x', 'y', 'width', 'height', 'to_id', 'to_x', 'to_y', 'text', 'seconds', 'step', 'wait'];
   if (Object.keys(a).some((k) => given(a, k) && !allowed.includes(k))) return null;
   const shape = a.shape;
   if (!(NOTE_SHAPES as readonly unknown[]).includes(shape)) return null;
@@ -76,6 +84,9 @@ export function parseAnnotate(a: Obj, isName: (v: unknown) => v is string): Anno
     text = a.text.trim();
   }
   if (given(a, 'seconds') && !(Number.isInteger(a.seconds) && (a.seconds as number) >= 1 && (a.seconds as number) <= ANNOTATE_LIMITS.seconds)) return null;
+  if (given(a, 'step') && !(Number.isInteger(a.step) && (a.step as number) >= 1 && (a.step as number) <= ANNOTATE_LIMITS.steps)) return null;
+  // Waiting for the person is for a step at a place: a control or a point to watch them use.
+  if (given(a, 'wait') && !(Number.isInteger(a.wait) && (a.wait as number) >= 1 && (a.wait as number) <= ANNOTATE_LIMITS.wait && at)) return null;
   switch (shape) {
     case 'circle':
       if (!at || to || sized) return null;
@@ -100,5 +111,7 @@ export function parseAnnotate(a: Obj, isName: (v: unknown) => v is string): Anno
     ...(to ? { to } : {}),
     ...(text ? { text } : {}),
     ...(given(a, 'seconds') ? { seconds: a.seconds as number } : {}),
+    ...(given(a, 'step') ? { step: a.step as number } : {}),
+    ...(given(a, 'wait') ? { wait: a.wait as number } : {}),
   };
 }

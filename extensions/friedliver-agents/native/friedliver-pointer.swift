@@ -6,7 +6,8 @@
 //   friedliver-pointer <idle ms>
 //
 // Reads one JSON message a line on standard input (the host's data, nothing else) and answers one JSON line each on
-// standard output: {"ready":true}, {"shown":id[,"tip":[x,y]][,"label":[x,y,w,h]][,"hidden"|"error"]}, {"noted":id[,"hidden"|"error"]}, {"stop":[x,y,w,h]}
+// standard output: {"ready":true}, {"shown":id[,"tip":[x,y]][,"label":[x,y,w,h]][,"hidden"|"error"]}, {"said":id,"card":[x,y,w,h]}
+// for a reply card and {"event":"dismissed","id":id} when it is clicked away, {"noted":id[,"hidden"|"error"]}, {"stop":[x,y,w,h]}
 // when the Stop pill shows, {"event":"stop"} when it is clicked. Coordinates: `rect` in screen points from the top-left
 // of the main display (as CGEvent and the Accessibility API use them); `at`, `to` and sizes in pixels of a screenshot
 // of the app's front window (`pid`), placed on screen here as friedliver-ui places them. Quits when standard input
@@ -128,6 +129,16 @@ final class Canvas: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+/// A reply card (system_ui_say): a click (on mouse up, without activating anything) puts it away.
+final class CardView: NSView {
+    var onClick: (() -> Void)?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+}
+
 /// The Stop pill: the one thing here that takes a click (on mouse up, without activating anything).
 final class StopView: NSView {
     var onStop: (() -> Void)?
@@ -184,6 +195,7 @@ final class Overlay {
 
     var screenFrame = CGRect.zero // the panel's screen, AppKit coordinates
     var current: CGRect? // where the pointer last was, top-left coordinates
+    var target: CGRect? // what the pointer last pointed at (the control and the cursor), top-left coordinates
     var lastShown = Date.distantPast
     var shownId = 0
     var pointerVisible = false
@@ -197,6 +209,11 @@ final class Overlay {
     var mode = "background"
     var app = ""
     var lastMessage = Date()
+
+    let cardPanel = makePanel(clickable: true)
+    let cardView = CardView(frame: NSRect(x: 0, y: 0, width: 300, height: 60))
+    var cardId = 0
+    var cardUntil = Date.distantPast
 
     init() {
         canvas.wantsLayer = true
@@ -240,6 +257,13 @@ final class Overlay {
         stopView.onStop = { [weak self] in
             reply(["event": "stop"])
             self?.halt()
+        }
+        cardView.wantsLayer = true
+        cardPanel.contentView = cardView
+        cardView.onClick = { [weak self] in
+            guard let self = self else { return }
+            reply(["event": "dismissed", "id": self.cardId])
+            self.hideCard()
         }
         Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
     }
@@ -338,6 +362,8 @@ final class Overlay {
         var pillRect = CGRect(origin: CGPoint(x: (tip?.x ?? avoid.minX) + 4, y: avoid.maxY + 8), size: pillSize)
         if pillRect.maxY > area.maxY - 6 { pillRect.origin.y = avoid.minY - 8 - pillSize.height }
         if pillRect.minY < area.minY + 6, let t = tip { pillRect.origin = CGPoint(x: t.x + 22, y: t.y + 8) }
+        // A tall control (a text area): beside the cursor, not far below it.
+        if let t = tip, pillRect.minY - t.y > 64 || t.y - pillRect.maxY > 64 { pillRect.origin = CGPoint(x: t.x + 22, y: t.y + 8) }
         pillRect.origin.x = max(area.minX + 6, min(pillRect.minX, area.maxX - pillSize.width - 6))
 
         CATransaction.begin()
@@ -407,6 +433,7 @@ final class Overlay {
         pointerRoot.opacity = 1
         CATransaction.commit()
         current = tip.map { cursorBox($0) } ?? avoid
+        target = avoid
         lastShown = Date()
         pointerVisible = true
         // Answered once it is on screen: where the tip is and where the label went (top-left screen points).
@@ -443,8 +470,85 @@ final class Overlay {
         }
     }
 
+    // ---- Replies on screen (system_ui_say) ----
+
+    /// A short reply in a card by the corner pill (top right), clear of what the pointer last pointed at; it goes after
+    /// a click on it or `seconds`. Runs: {"text", "bold"?, "code"?} or {"br"}.
+    func say(_ m: [String: Any]) {
+        let id = int(m["id"])
+        let color = hexColor(m["color"], accent)
+        let seconds = max(1, min(600, (m["seconds"] as? NSNumber)?.doubleValue ?? 12))
+        mode = (m["mode"] as? String) == "pause" ? "pause" : "background"
+        let font = NSFont.systemFont(ofSize: 13)
+        let bold = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let mono = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = 2
+        let body = NSMutableAttributedString()
+        for run in m["runs"] as? [[String: Any]] ?? [] {
+            if (run["br"] as? Bool) == true {
+                body.append(NSAttributedString(string: "\n", attributes: [.font: font, .paragraphStyle: para]))
+                continue
+            }
+            guard let t = run["text"] as? String, !t.isEmpty else { continue }
+            let code = (run["code"] as? Bool) == true
+            var attrs: [NSAttributedString.Key: Any] = [.font: code ? mono : (run["bold"] as? Bool) == true ? bold : font, .foregroundColor: NSColor.white, .paragraphStyle: para]
+            if code { attrs[.backgroundColor] = NSColor(white: 1, alpha: 0.16) }
+            body.append(NSAttributedString(string: t, attributes: attrs))
+        }
+        guard body.length > 0 else { reply(["said": id, "error": "empty"]); return }
+        let text = body.boundingRect(with: CGSize(width: 300, height: 2000), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        let fit = CGSize(width: ceil(text.width) + 6, height: ceil(text.height) + 4)
+        let size = CGSize(width: fit.width + 34, height: fit.height + 22)
+
+        cardView.subviews.forEach { $0.removeFromSuperview() }
+        let layer = cardView.layer!
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        layer.backgroundColor = NSColor(srgbRed: 0.09, green: 0.1, blue: 0.12, alpha: 0.96).cgColor
+        layer.cornerRadius = 10
+        layer.masksToBounds = true
+        layer.borderWidth = 1
+        layer.borderColor = NSColor(white: 1, alpha: 0.18).cgColor
+        let stripe = CALayer()
+        stripe.backgroundColor = color.cgColor
+        stripe.frame = CGRect(x: 0, y: 0, width: 4, height: size.height)
+        layer.addSublayer(stripe)
+        CATransaction.commit()
+        let label = NSTextField(labelWithAttributedString: body)
+        label.lineBreakMode = .byWordWrapping
+        label.maximumNumberOfLines = 0
+        label.preferredMaxLayoutWidth = fit.width
+        label.frame = NSRect(x: 18, y: 11, width: fit.width, height: fit.height)
+        cardView.addSubview(label)
+
+        // By the corner pill (top right, under the menu bar); below the pill's place. If what the pointer last
+        // pointed at is there, at the bottom right instead: never over the target.
+        let screen = current.flatMap { screenFor(CGPoint(x: $0.midX, y: $0.midY)) } ?? NSScreen.screens.first
+        guard let area = screen?.visibleFrame else { reply(["said": id, "error": "noscreen"]); return }
+        var frame = NSRect(x: area.maxX - size.width - 12, y: area.maxY - 8 - 30 - 10 - size.height, width: size.width, height: size.height)
+        let topLeft = { (f: NSRect) in CGRect(x: f.minX, y: primaryHeight - f.maxY, width: f.width, height: f.height) }
+        if let t = target, pointerVisible || Date().timeIntervalSince(lastShown) < 3, topLeft(frame).intersects(t.insetBy(dx: -8, dy: -8)) {
+            frame.origin.y = area.minY + (mode == "pause" ? 18 + 30 + 10 : 18)
+        }
+        cardPanel.setFrame(frame, display: true)
+        cardView.frame = NSRect(origin: .zero, size: size)
+        cardPanel.orderFrontRegardless()
+        cardId = id
+        cardUntil = Date().addingTimeInterval(seconds)
+        let tl = topLeft(frame)
+        reply(["said": id, "card": [Double(tl.minX), Double(tl.minY), Double(tl.width), Double(tl.height)]])
+    }
+
+    func hideCard() {
+        cardPanel.orderOut(nil)
+        cardUntil = .distantPast
+    }
+
     /// Stopped (the Stop pill, or the host): everything goes away at once.
     func halt() {
+        hideCard()
         shownId += 1_000_000
         pointerVisible = false
         pointerRoot.opacity = 0
@@ -634,7 +738,8 @@ final class Overlay {
             stopDrawn = want
             if want.isEmpty { stopPanel.orderOut(nil) } else { drawStop(want) }
         }
-        if now.timeIntervalSince(lastMessage) > idleSeconds && notes.isEmpty && !stopForced { exit(0) }
+        if cardUntil <= now && cardPanel.isVisible { hideCard() }
+        if now.timeIntervalSince(lastMessage) > idleSeconds && notes.isEmpty && !stopForced && cardUntil <= now { exit(0) }
     }
 
     func handle(_ line: String) {
@@ -644,6 +749,7 @@ final class Overlay {
         case "show": show(m)
         case "done": done(m)
         case "note": note(m)
+        case "say": say(m)
         case "clear": clearNotes()
         case "halt": halt()
         case "run":

@@ -6,7 +6,7 @@
 // through it and clicks its Stop pill.
 import { EventEmitter } from 'node:events';
 import { execFileSync, spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -38,7 +38,8 @@ import {
   type PointerShow,
   typeShow,
 } from '../src/host/pointerOverlay';
-import { PS, powershell, spawnRunner, SystemControl, systemSettings, winPowerShell, type Exec, type ExecResult } from '../src/host/system';
+import { PS, powershell, spawnRunner, SystemControl, systemSettings, TEACH_REFUSAL, winPowerShell, type Exec, type ExecResult, type SystemDeps } from '../src/host/system';
+import { parseSay, SAY_LIMITS, sayRuns } from '../src/shared/say';
 import { DEFAULT_OFF, SYSTEM_TOOLS, UI_TOOLS } from '../src/shared/system';
 
 const signal = new AbortController().signal;
@@ -75,6 +76,7 @@ function fakeSpawn(opts: { ready?: boolean; fail?: 'throw' | 'exit'; hidden?: bo
         const m = JSON.parse(line) as { op: string; id?: number };
         if (m.op === 'show') stdout.write(`${JSON.stringify(opts.hidden ? { shown: m.id, hidden: true } : { shown: m.id })}\n`);
         if (m.op === 'note') stdout.write(`${JSON.stringify(opts.hidden ? { noted: m.id, hidden: true } : { noted: m.id })}\n`);
+        if (m.op === 'say') stdout.write(`${JSON.stringify({ said: m.id, card: [700, 46, 300, 64] })}\n`);
       }
     });
     setTimeout(() => {
@@ -95,9 +97,10 @@ function overlay(settings: Partial<PointerSettings> = {}, opts: Parameters<typeo
 }
 
 /** A Mac SystemControl with the fake helper and the fake overlay. */
-function control(reply: (e: Exec) => object | undefined, pointer?: PointerOverlay) {
+function control(reply: (e: Exec) => object | undefined, pointer?: PointerOverlay, more: Partial<SystemDeps> = {}) {
   const runs: Exec[] = [];
   const sys = new SystemControl({
+    ...more,
     platform: 'darwin',
     home: '/nonexistent-home',
     shotsBase: os.tmpdir(),
@@ -446,6 +449,153 @@ describe('system_ui_annotate', () => {
   });
 });
 
+describe('teach mode ("Show me how")', () => {
+  it('annotate takes a step number and a wait, only at a place', () => {
+    const ok = (a: object) => parseCall('system_ui_annotate', a);
+    expect(ok({ app: 'Mail', shape: 'circle', id: '0.3', text: 'Click Save', step: 1, wait: 60 })).toEqual({ tool: 'system_ui_annotate', app: 'Mail', shape: 'circle', at: { id: '0.3' }, text: 'Click Save', step: 1, wait: 60 });
+    for (const bad of [
+      { app: 'Mail', shape: 'text', text: 'Click Save', wait: 10 },
+      { app: 'Mail', shape: 'circle', id: '0.3', step: 0 },
+      { app: 'Mail', shape: 'circle', id: '0.3', step: 51 },
+      { app: 'Mail', shape: 'circle', id: '0.3', wait: 121 },
+      { app: 'Mail', shape: 'circle', id: '0.3', wait: 1.5 },
+    ]) {
+      expect(ok(bad), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('refuses clicking, typing, keys and plans in the host while it is on; reading and drawing still go', async () => {
+    let teach = true;
+    const { sys, runs } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Save', frame: [1, 1, 5, 5] } : e.args[0] === 'read' ? { title: 'Mail', nodes: [] } : { ok: true }), undefined, { teach: () => teach });
+    for (const call of [
+      { tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press' },
+      { tool: 'system_ui_keys', app: 'Mail', keys: 'cmd+s' },
+      { tool: 'system_ui_point', app: 'Mail', action: 'click', x: 1, y: 1 },
+      { tool: 'system_ui_type', app: 'Mail', text: 'hi' },
+      { tool: 'system_ui_plan', app: 'Mail', steps: [{ do: 'press', id: '0.1' }] },
+    ]) {
+      const parsed = parseCall(call.tool, Object.fromEntries(Object.entries(call).filter(([k]) => k !== 'tool')))!;
+      expect(parsed, call.tool).not.toBeNull();
+      await expect(sys.prepare(parsed as never), call.tool).rejects.toThrow("Teach mode: show, don't do.");
+    }
+    expect(TEACH_REFUSAL).toMatch(/system_ui_annotate/);
+    // Nothing reached the app's controls.
+    expect(runs.filter((r) => r.file === HELPER).map((r) => r.args[0])).toEqual([]);
+    await expect(sys.prepare({ tool: 'system_ui_read', app: 'Mail' })).resolves.toMatchObject({ tool: 'system_ui_read' });
+    await expect(sys.prepare({ tool: 'system_ui_annotate', app: 'Mail', shape: 'circle', at: { id: '0.1' } })).resolves.toMatchObject({ risk: 'none' });
+    teach = false;
+    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'press' })).resolves.toMatchObject({ tool: 'system_ui_act' });
+  });
+
+  it('a step: the cursor glides to the control, a numbered note, then it waits for the person and says what changed', async () => {
+    const { o, fake } = overlay();
+    let reads = 0;
+    const { sys, runs } = control(
+      (e) => {
+        if (e.args[0] === 'describe') return { role: 'button', name: 'Layers', frame: [100, 200, 80, 24] };
+        if (e.args[0] === 'read') {
+          reads++;
+          // The person clicks Layers after a moment: a panel opens.
+          return { title: 'Photos', nodes: [{ id: '0', role: 'button', name: 'Layers' }, ...(reads > 3 ? [{ id: '1', role: 'group', name: 'Layers panel' }] : [])] };
+        }
+        return {};
+      },
+      o,
+      { teach: () => true, teachPollMs: 20 },
+    );
+    const p = await sys.prepare(parseCall('system_ui_annotate', { app: 'Mail', shape: 'circle', id: '0.4', text: 'Click Layers', step: 1, wait: 10 }) as never);
+    expect(p.text).toBe('Step 1: Circle button “Layers” with “1. Click Layers”, then wait up to 10 s for the person to do it');
+    const said = await p.run(signal);
+    expect(said).toMatch(/^Step 1 done: the person did it \(Mail's window changed\)\./);
+    expect(said).toMatch(/Layers panel/);
+    const ops = fake.lines();
+    expect(ops[0]).toMatchObject({ op: 'show', kind: 'frame', rect: [100, 200, 80, 24], label: '' });
+    expect(ops[0]).not.toHaveProperty('click');
+    expect(ops[1]).toMatchObject({ op: 'note', shape: 'circle', fromRect: [100, 200, 80, 24], text: '1. Click Layers', seconds: 20 });
+    expect(ops.slice(2).map((l) => l.op)).toEqual(['clear', 'done']);
+    // It only ever read and described: nothing clicked or typed.
+    expect(new Set(runs.filter((r) => r.file === HELPER).map((r) => r.args[0]))).toEqual(new Set(['describe', 'read']));
+  });
+
+  it('a step not done in time says so; a stop ends the wait at once', async () => {
+    const reply = (e: Exec) => (e.args[0] === 'describe' ? { role: 'button', name: 'Layers', frame: [1, 2, 3, 4] } : e.args[0] === 'read' ? { title: 'Photos', nodes: [] } : {});
+    const late = control(reply, overlay().o, { teachPollMs: 20 }).sys;
+    const t = Date.now();
+    expect(await (await late.prepare(parseCall('system_ui_annotate', { app: 'Mail', shape: 'circle', id: '0.4', text: 'Click Layers', step: 2, wait: 1 }) as never)).run(signal)).toMatch(/^Step 2 is not done yet: nothing changed in Mail's window for 1 seconds/);
+    expect(Date.now() - t).toBeGreaterThanOrEqual(1000);
+    const { sys } = control(reply, overlay().o, { teachPollMs: 20 });
+    const waiting = (await sys.prepare(parseCall('system_ui_annotate', { app: 'Mail', shape: 'circle', id: '0.4', text: 'Click Layers', step: 3, wait: 60 }) as never)).run(signal);
+    await sleep(200);
+    sys.stop('Stopped by the person (the Stop button on screen).');
+    expect(await waiting).toMatch(/^Stopped: the person stopped app control before step 3 was done/);
+  });
+
+  it('comes from the user only, and turns on reading, drawing and replies', () => {
+    const at = (where: 'globalValue' | 'workspaceValue' | 'defaultValue') => systemSettings((k) => (k === 'showMeHow' ? { [where]: true } : undefined));
+    expect(at('globalValue')).toMatchObject({ showMeHow: true, tools: { system_ui_read: true, system_ui_annotate: true, system_ui_say: true, system_ui_act: false, system_ui_type: false } });
+    expect(at('workspaceValue')).toMatchObject({ showMeHow: false, tools: { system_ui_annotate: false, system_ui_say: false } });
+    expect(at('defaultValue').showMeHow).toBe(false);
+    const pkg = JSON.parse(readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+    const props = pkg.contributes.configuration.properties ?? Object.assign({}, ...pkg.contributes.configuration.map((c: { properties: object }) => c.properties));
+    expect(props['friedliver.system.showMeHow']).toMatchObject({ type: 'boolean', default: false, scope: 'machine' });
+    expect(pkg.contributes.commands).toContainEqual(expect.objectContaining({ command: 'friedliver.system.showMeHow', category: 'FriedLiver' }));
+    expect(TOOLS.find((t) => t.name === 'system_ui_annotate')!.description).toMatch(/To teach .*`step`.*`wait`/);
+  });
+});
+
+describe('replies on the screen (system_ui_say)', () => {
+  it('is a UI tool, off until the user turns it on, with a schema', () => {
+    expect(SYSTEM_TOOLS).toContain('system_ui_say');
+    expect(UI_TOOLS).toContain('system_ui_say');
+    expect(systemSettings(() => undefined).tools.system_ui_say).toBe(false);
+    const tool = TOOLS.find((t) => t.name === 'system_ui_say')!;
+    expect(tool.description).toMatch(/never clicks or types/);
+    expect((tool.inputSchema as { required: string[] }).required).toEqual(['text']);
+  });
+
+  it('parses short markdown-lite text only', () => {
+    expect(parseSay({ text: '  **Layers** is in `Window`\r\nthen close it  ' })).toEqual({ tool: 'system_ui_say', text: '**Layers** is in `Window`\nthen close it' });
+    expect(parseSay({ text: 'ok', seconds: 30 })).toEqual({ tool: 'system_ui_say', text: 'ok', seconds: 30 });
+    expect(parseCall('system_ui_say', { text: 'ok' })).toEqual({ tool: 'system_ui_say', text: 'ok' });
+    for (const bad of [{}, { text: '' }, { text: '   ' }, { text: 'x'.repeat(SAY_LIMITS.text + 1) }, { text: Array(SAY_LIMITS.lines + 1).fill('a').join('\n') }, { text: 'tab\there' }, { text: 'rtl ‮ trick' }, { text: 'a b' }, { text: 'ok', seconds: 0 }, { text: 'ok', seconds: 61 }, { text: 'ok', app: 'Mail' }, { text: 7 }]) {
+      expect(parseSay(bad as Record<string, unknown>), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('turns bold, code and line breaks into runs; anything else stays text', () => {
+    expect(sayRuns('**Layers** is in `Window ▸ Layers`\nthen close it')).toEqual([{ text: 'Layers', bold: true }, { text: ' is in ' }, { text: 'Window ▸ Layers', code: true }, { br: true }, { text: 'then close it' }]);
+    expect(sayRuns('a **b and `c` d** e')).toEqual([{ text: 'a ' }, { text: 'b and `c` d', bold: true }, { text: ' e' }]);
+    expect(sayRuns('`**not bold**`')).toEqual([{ text: '**not bold**', code: true }]);
+    expect(sayRuns('2 * 3 ** 4 and a lone `')).toEqual([{ text: '2 * 3 ** 4 and a lone `' }]);
+    expect(sayRuns('one\n\nthree')).toEqual([{ text: 'one' }, { br: true }, { br: true }, { text: 'three' }]);
+  });
+
+  it('shows the card through the overlay, asks nothing, never acts, and says when it could not', async () => {
+    const { o, fake } = overlay();
+    const { sys, runs } = control(() => ({}), o);
+    const p = await sys.prepare({ tool: 'system_ui_say', text: '**Layers** is in `Window`' });
+    expect(p).toMatchObject({ tool: 'system_ui_say', target: '', risk: 'none', text: 'Show on the screen: “**Layers** is in `Window`”' });
+    expect(await p.run(signal)).toMatch(/^Shown on the screen for 12 seconds/);
+    expect(fake.lines()[0]).toEqual({ op: 'say', id: 1, runs: [{ text: 'Layers', bold: true }, { text: ' is in ' }, { text: 'Window', code: true }], seconds: 12, color: POINTER_ACCENT, ink: '#ffffff', mode: 'background' });
+    expect(runs.filter((r) => r.file === HELPER)).toEqual([]);
+    const off = control(() => ({}), overlay({ show: false }).o).sys;
+    expect(await (await off.prepare({ tool: 'system_ui_say', text: 'hi' })).run(signal)).toMatch(/turned the FriedLiver pointer off/);
+    const none = control(() => ({})).sys;
+    expect(await (await none.prepare({ tool: 'system_ui_say', text: 'hi' })).run(signal)).toMatch(/no pointer overlay/);
+    expect(await (await control(() => ({}), overlay({}, { ready: false }).o).sys.prepare({ tool: 'system_ui_say', text: 'hi' })).run(signal)).toMatch(/did not answer/);
+  });
+
+  it('the overlays draw it as a clickable card that never takes the focus, and lay out bold, code and breaks', () => {
+    expect(PS_POINTER).toContain('sayWin = new FlLayer(oh, true);');
+    expect(PS_POINTER).toContain('[FlPointer]::SayCard([int]$m.id, $texts.ToArray(), $styles.ToArray(), [int]$m.seconds, [string]$m.color, [string]$m.mode)');
+    expect(PS_POINTER).toMatch(/if \(sayWin\.On && DateTime\.UtcNow > sayUntil\) sayWin\.Off\(\);/);
+    const swift = readFileSync(path.join(__dirname, '..', 'native', 'friedliver-pointer.swift'), 'utf8');
+    expect(swift).toContain('let cardPanel = makePanel(clickable: true)');
+    expect(swift).toContain('case "say": say(m)');
+    expect(swift).toContain('reply(["event": "dismissed", "id": self.cardId])');
+  });
+});
+
 // ---- On a real desktop (CI's Mac and Windows runners) ----
 
 /** An 8-bit RGB or RGBA PNG, not interlaced (what screencapture and System.Drawing write), as RGBA pixels. */
@@ -533,6 +683,9 @@ describe.runIf(SMOKE && (MAC || WIN))(`the real FriedLiver pointer on ${MAC ? 'm
   let screen = { w: 0, h: 0 };
   let child: ChildProcess | undefined;
   let helper = '';
+  let tmp = '';
+  /** The Mac's text area (its id), for a lesson's step the "person" then does by typing. */
+  let areaId = '';
 
   const save = (name: string) => path.join(OUT, name);
   const img = (file: string) => decodePng(readFileSync(file));
@@ -558,6 +711,7 @@ describe.runIf(SMOKE && (MAC || WIN))(`the real FriedLiver pointer on ${MAC ? 'm
   beforeAll(async () => {
     mkdirSync(OUT, { recursive: true });
     const dir = realpathSync(mkdtempSync(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'fl-pointer-')));
+    tmp = dir;
     if (MAC) {
       const bin = mkdtempSync(path.join(os.tmpdir(), 'fl-pointer-bin-'));
       execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'inherit', timeout: 900_000 });
@@ -579,6 +733,7 @@ describe.runIf(SMOKE && (MAC || WIN))(`the real FriedLiver pointer on ${MAC ? 'm
       console.log('describe', JSON.stringify(d));
       expect(d.frame, 'describe gives the frame on screen').toHaveLength(4);
       frame = d.frame!;
+      areaId = area.id;
       const w = ui('window', String(pid)) as { id: number; x: number; y: number; width: number; height: number; scale: number };
       scale = w.scale;
       windowRect = { x: w.x, y: w.y, w: w.width, h: w.height };
@@ -836,6 +991,119 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     console.log(`front app: pid ${frontBefore} before the click on Stop, ${frontAfter} after (overlay ${pointer.pid})`);
     expect(frontAfter).not.toBe(pointer.pid);
     expect(frontAfter).toBe(frontBefore);
-    if (existsSync(save('pointer-cursor.png'))) console.log(`Screenshots in ${OUT}`);
+  }, 300_000);
+
+  /** FriedLiver's host code over the real helper (Mac) or UI Automation (Windows), with this overlay, in teach mode. */
+  const teacher = () => new SystemControl({ home: os.homedir(), shotsBase: tmp, ...(MAC ? { uiHelper: helper } : {}), pointer, teach: () => true, teachPollMs: 300 });
+
+  it('a reply card by the corner pill: dark, with the accent stripe, never over the control just pointed at, and a click puts it away without the focus', async () => {
+    settings = { ...DEFAULT_POINTER, mode: 'background' };
+    const sys = teacher();
+    let card: number[] = [];
+    let said = '';
+    const frontBefore = frontPid();
+    shoot(save('say-before.png'));
+    // Right after the cursor pointed at the control: the card must keep clear of it.
+    await pointer.around({ kind: 'frame', rect: frame, pid: target.pid, app: target.app, label: 'Click' }, async () => {
+      const shown = pointer.reply((r) => 'said' in r, 15_000).then((r) => (card = (r?.card as number[]) ?? []));
+      said = await (await sys.prepare(parseCall('system_ui_say', { text: '**Layers** is under `Window ▸ Layers`.\nClick this card to close it.' }) as never)).run(signal);
+      await shown;
+      await sleep(400);
+      shoot(save('say-card.png'));
+    });
+    console.log(`reply card at ${JSON.stringify(card)}: ${said}`);
+    expect(said).toMatch(/^Shown on the screen for 12 seconds/);
+    expect(card).toHaveLength(4);
+    expect(overlaps(card, frame), 'the card is off the control').toBe(false);
+    const shot = img(save('say-card.png'));
+    const dark = countColour(shot, pixels(card), '#17191f', 24);
+    const stripe = countColour(shot, pixels([card[0], card[1], 6, card[3]]), POINTER_ACCENT);
+    const white = countColour(shot, pixels(card), '#ffffff', 40);
+    console.log(`the card: ${dark} dark, ${stripe} accent (stripe), ${white} white (text) pixels`);
+    expect(dark).toBeGreaterThan(500);
+    expect(stripe).toBeGreaterThan(20);
+    expect(white).toBeGreaterThan(40);
+    const gone = pointer.reply((r) => r.event === 'dismissed', 15_000);
+    clickAt(Math.round(card[0] + card[2] / 2), Math.round(card[1] + card[3] / 2));
+    expect(await gone, 'a click puts it away').toMatchObject({ event: 'dismissed' });
+    await sleep(400);
+    shoot(save('say-card-gone.png'));
+    // Where the card was looks as it did before it came.
+    const before = img(save('say-before.png'));
+    const after = img(save('say-card-gone.png'));
+    const r0 = pixels(card);
+    let same = 0;
+    let all = 0;
+    for (let y = Math.max(0, Math.floor(r0.y)); y < Math.min(after.height, r0.y + r0.h); y++) {
+      for (let x = Math.max(0, Math.floor(r0.x)); x < Math.min(after.width, r0.x + r0.w); x++) {
+        const a = before.px(x, y);
+        const b = after.px(x, y);
+        all++;
+        if (Math.abs(a[0] - b[0]) <= 30 && Math.abs(a[1] - b[1]) <= 30 && Math.abs(a[2] - b[2]) <= 30) same++;
+      }
+    }
+    console.log(`where the card was, after the click: ${same} of ${all} pixels as before it came`);
+    expect(same / all, 'nothing left where the card was').toBeGreaterThan(0.9);
+    const frontAfter = frontPid();
+    console.log(`front app: pid ${frontBefore} before the card, ${frontAfter} after the click on it (overlay ${pointer.pid})`);
+    expect(frontAfter).toBe(frontBefore);
+  }, 300_000);
+
+  it('teach mode: clicking is refused; a step glides the cursor there, circles it with a numbered note, and goes on when the person does it', async () => {
+    settings = { ...DEFAULT_POINTER, mode: 'pause' };
+    const sys = teacher();
+    let app = target.app;
+    let id = areaId;
+    let place = frame;
+    let doIt: () => void = () => void execFileSync(helper, ['type', String(target.pid)], { input: ' +taught' });
+    let charmap: ChildProcess | undefined;
+    if (WIN) {
+      // The person's app here is Character Map (a plain Win32 app); the test form, always on top, is closed first.
+      child?.kill();
+      child = undefined;
+      charmap = nodeSpawn('charmap.exe', [], { stdio: 'ignore' });
+      app = 'charmap';
+      let outline = '';
+      for (let i = 0; i < 60 && !/button "Select"/.test(outline); i++, await sleep(1000)) {
+        try {
+          outline = await (await sys.prepare({ tool: 'system_ui_read', app })).run(signal);
+        } catch {
+          // Not up yet.
+        }
+      }
+      id = /#([\d.]+) button "Select"/.exec(outline)?.[1] ?? '';
+      expect(id, outline).not.toBe('');
+      const r = await spawnRunner('win')({ ...powershell(PS.uiDescribe, { pid: charmap.pid, id }), timeoutMs: 120_000 }, signal);
+      place = (JSON.parse(r.stdout.trim().split('\n').pop()!) as { frame: [number, number, number, number] }).frame;
+      expect(place, r.stdout).toHaveLength(4);
+      doIt = () => clickAt(Math.round(place[0] + place[2] / 2), Math.round(place[1] + place[3] / 2));
+    }
+    try {
+      // The host refuses to act in teach mode, before anything reaches the app.
+      await expect(sys.prepare({ tool: 'system_ui_act', app, id, action: 'press' })).rejects.toThrow("Teach mode: show, don't do.");
+      const step = await sys.prepare(parseCall('system_ui_annotate', { app, shape: 'circle', id, text: MAC ? 'Type here' : 'Click Select', step: 1, wait: 60 }) as never);
+      const noted = pointer.reply((r) => 'noted' in r, 30_000);
+      const running = step.run(signal);
+      expect(await noted, 'the note was drawn').toMatchObject({ noted: expect.any(Number) });
+      await sleep(600);
+      shoot(save('teach-step.png'));
+      const shot = img(save('teach-step.png'));
+      const middle = [place[0] + place[2] / 2, place[1] + place[3] / 2];
+      const cursor = countColour(shot, cursorAt(middle), POINTER_ACCENT);
+      const circle = countColour(shot, band(place, 30), POINTER_ACCENT, 48, [cursorAt(middle, 4)]);
+      console.log(`teach step: ${cursor} accent cursor pixels at the control's middle, ${circle} more around it (circle and note)`);
+      expect(cursor).toBeGreaterThan(60);
+      expect(circle).toBeGreaterThan(60);
+      // The person does the step themselves; the lesson notices.
+      doIt();
+      const said = await running;
+      console.log(`after the person's step: ${said.split('\n')[0]}`);
+      expect(said).toMatch(/^Step 1 done: the person did it/);
+      await sleep(500);
+      shoot(save('teach-step-done.png'));
+    } finally {
+      charmap?.kill();
+    }
+    console.log(`Screenshots in ${OUT}`);
   }, 300_000);
 });
