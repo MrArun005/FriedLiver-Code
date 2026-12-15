@@ -288,9 +288,9 @@ function systemTools() {
       title: 'Open an app, file or link',
       description:
         'Opens exactly one of: an installed app by its name from system_apps (`app`), an existing document, image, media file or folder by absolute path (`path`; no programs, scripts or private folders), ' +
-        'or an http/https link (`url`; in FriedLiver\'s browser or the system browser, as the user chose).' + ASKS,
+        'or an http/https link (`url`; in FriedLiver\'s browser or the system browser, as the user chose, or with `in` in an installed browser by its name from system_apps, like "Google Chrome": the quickest way to a page or a search).' + ASKS,
       inputSchema: schema(
-        { app: { ...NAME, description: 'An app name exactly as system_apps lists it, like "Spotify".' }, path: { ...NAME, description: 'An absolute path.' }, url: { type: 'string', minLength: 1, maxLength: BRIDGE_LIMITS.url, description: 'An http:// or https:// URL.' } },
+        { app: { ...NAME, description: 'An app name exactly as system_apps lists it, like "Spotify".' }, path: { ...NAME, description: 'An absolute path.' }, url: { type: 'string', minLength: 1, maxLength: BRIDGE_LIMITS.url, description: 'An http:// or https:// URL.' }, in: { ...NAME, description: 'With `url`: an installed browser to open it in, by its name from system_apps.' } },
       ),
     },
     {

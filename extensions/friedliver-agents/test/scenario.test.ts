@@ -521,12 +521,19 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     return chrome;
   }
   /** To a page: the address bar, the address, Return. */
-  async function go(url: string, newTab = false): Promise<void> {
-    if (newTab) await keys(chrome, 'cmd+t');
-    await keys(chrome, 'cmd+l');
-    await type(chrome, `${url}\n`);
-    await sleep(2500);
+  async function go(url: string, newTab = false, settle = 2500): Promise<void> {
+    if (newTab && /^https:\/\//.test(url)) {
+      // The direct route: one call opens the page in a new tab of Chrome (no new tab, address bar and typing first).
+      await tool('system_open', { url, in: CHROME_APP });
+      if (!chrome) chrome = await running(MAC ? /^Google Chrome$/ : /^chrome$/i);
+    } else {
+      if (newTab) await keys(chrome, 'cmd+t');
+      await keys(chrome, 'cmd+l');
+      await type(chrome, `${url}\n`);
+    }
+    await sleep(settle);
   }
+  const CHROME_APP = 'Google Chrome';
   /** A page that did not come: the network, a block, a robot check. */
   const BLOCKED = /can.t be reached|ERR_[A-Z_]+|unusual traffic|not a robot|captcha|Access denied|blocked/i;
 
@@ -681,7 +688,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     // A result on github.com itself (Google shows its address in the link), about interview questions.
     const repo = (n: OutlineNode) => n.role === 'link' && /github\.com/i.test(n.name) && /interview/i.test(n.name);
     let via = 'Google';
-    await go('github repositories with the best interview questions', true);
+    await go(`https://www.google.com/search?q=${encodeURIComponent('github repositories with the best interview questions')}`, true);
     let hit = await find(chrome, repo, { reads: 30, what: 'a GitHub result about interview questions' });
     if (!hit) {
       const page = await read(chrome);
@@ -750,10 +757,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const q = searchWords(words);
     const onGoogleFlights = /google flights/i.test(words);
     const url = onGoogleFlights ? `https://www.google.com/travel/flights?q=${encodeURIComponent(q)}` : `https://www.google.com/search?q=${encodeURIComponent(q)}`;
-    await openChrome();
-    await keys(chrome, 'cmd+t');
-    await keys(chrome, 'cmd+l');
-    await type(chrome, `${url}\n`);
+    // Straight there: Chrome opens the search itself (a new tab, or Chrome started on it), no focus, tab or typing first.
+    await go(url, true, 0);
     const key = q.split(' ').find((w) => w.length > 3 && w !== 'flights') ?? 'flights';
     const showing = await waitFor(async () => new RegExp(key, 'i').test(await title(chrome)), 10_000, 250);
     const times: Record<string, number | null> = { search: showing ? (Date.now() - began) / 1000 : null };

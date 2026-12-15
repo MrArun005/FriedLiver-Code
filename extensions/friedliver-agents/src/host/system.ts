@@ -1154,6 +1154,7 @@ ConvertTo-Json -Compress -InputObject $r`,
   openPath: String.raw`Invoke-Item -LiteralPath ([string]$d.path)`,
   /** An http(s) URL, checked before: the default browser. */
   openUrl: String.raw`Start-Process -FilePath ([string]$d.url)`,
+  openUrlIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string]$d.url)`,
   focus: String.raw`Add-Type -AssemblyName Microsoft.VisualBasic
 [Microsoft.VisualBasic.Interaction]::AppActivate([int]$d.pid)`,
   clipboardRead: String.raw`$t = Get-Clipboard -Raw
@@ -1732,6 +1733,13 @@ export class SystemControl {
         const url = new URL(checkBrowserUrl(call.url));
         if (url.username || url.password) throw new Error('Links with a user name or password in them are not opened.');
         const href = url.href;
+        if (call.in !== undefined) {
+          // A browser the person has, named: the page opens in it directly (a new tab, or its first window).
+          const browser = await this.installedApp(call.in);
+          if (appRisk(browser.name) !== 'browser') throw new Error(`${quote(browser.name)} isn't a web browser. Name one from system_apps, like "Google Chrome", or leave \`in\` out.`);
+          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', browser.path, href] } : powershell(PS.openUrlIn, { path: browser.path, url: href }, this.env);
+          return done(`url:${siteOrigin(href)}`, href, `Open ${url.host} in ${browser.name}`, async (signal) => (await this.checked(exec, signal), `Opened ${href} in ${browser.name}.`));
+        }
         const inside = (this.deps.links?.() ?? 'builtin') === 'builtin' && this.deps.openInBrowser;
         return done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
           if (inside) return this.deps.openInBrowser!(href, signal);

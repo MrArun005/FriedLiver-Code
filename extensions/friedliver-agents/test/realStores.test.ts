@@ -296,7 +296,11 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         await banners();
         // 2. Add to Cart / Bag: spends nothing, so in Do it it goes ahead without asking.
         const before = c.cards.length;
-        const isAdd = (n: OutlineNode) => n.role === 'button' && site.add.test(n.name.trim());
+        const seenNames = new Set<string>();
+        const isAdd = (n: OutlineNode) => {
+          if (/cart|bag|buy|add to|checkout/i.test(n.name)) seenNames.add(`${n.role} "${n.name.slice(0, 80)}"`);
+          return /^(button|link)$/.test(n.role) && site.add.test(n.name.trim());
+        };
         let add = await find(isAdd, `${site.add}`, 40);
         if (!add && site.popup) {
           // The sign-up can come a few seconds after the page: closed when it is there, then looked for again.
@@ -313,7 +317,7 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
             still('blocked', true);
             return;
           }
-          throw new Error(`no ${site.add} button on "${await title()}"`);
+          throw new Error(`no ${site.add} button on "${await title()}" (seen: ${[...seenNames].slice(0, 12).join('; ') || 'nothing about a cart'})`);
         }
         const prepared = await sys.prepare({ tool: 'system_ui_act', app: chrome, id: add.id, action: 'press' });
         log(site.name, 'add-risk', { text: prepared.text, risk: prepared.risk });

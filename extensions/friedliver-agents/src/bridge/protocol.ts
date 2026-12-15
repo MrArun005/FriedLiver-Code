@@ -52,7 +52,7 @@ export type BridgeCall =
 export type SystemCall =
   | { tool: 'system_open'; app: string }
   | { tool: 'system_open'; path: string }
-  | { tool: 'system_open'; url: string }
+  | { tool: 'system_open'; url: string; in?: string }
   | { tool: 'system_apps' | 'system_clipboard_read' }
   | { tool: 'system_focus'; app: string }
   | { tool: 'system_focus'; window: number }
@@ -192,9 +192,14 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       return { tool };
     case 'system_open': {
       const key = oneOf(a, ['app', 'path', 'url']);
+      if (a.in !== undefined && key !== 'url') return null;
       if (key === 'app') return name(a.app) ? { tool, app: a.app } : null;
       if (key === 'path') return name(a.path) ? { tool, path: a.path } : null;
-      if (key === 'url') return short(a.url) && PLAIN.test(a.url) ? { tool, url: a.url } : null;
+      if (key === 'url') {
+        // In a browser the person has, by name (the direct route: one launch straight to the page, no tab, no typing).
+        if (a.in !== undefined && !name(a.in)) return null;
+        return short(a.url) && PLAIN.test(a.url) ? { tool, url: a.url, ...(a.in !== undefined ? { in: a.in as string } : {}) } : null;
+      }
       return null;
     }
     case 'system_focus': {

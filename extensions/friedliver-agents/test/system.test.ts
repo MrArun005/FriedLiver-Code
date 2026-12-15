@@ -27,6 +27,10 @@ describe('system tool arguments (parseCall)', () => {
     expect(ok('system_open', { app: 'A', url: 'https://x.y' })).toBeNull();
     expect(ok('system_open', { app: '' })).toBeNull();
     expect(ok('system_open', { app: 42 })).toBeNull();
+    // A link in a named browser: `in` goes with `url` only.
+    expect(ok('system_open', { url: 'https://example.com', in: 'Google Chrome' })).toEqual({ tool: 'system_open', url: 'https://example.com', in: 'Google Chrome' });
+    expect(ok('system_open', { url: 'https://example.com', in: '' })).toBeNull();
+    expect(ok('system_open', { app: 'Spotify', in: 'Google Chrome' })).toBeNull();
   });
 
   it('refuses control characters, newlines and direction overrides in names', () => {
@@ -293,6 +297,21 @@ describe('no injection: agent text never becomes code or an option', () => {
     }
     await (await sys.prepare({ tool: 'system_open', url: 'https://example.com/a b' })).run(signal);
     expect(runs.at(-1)!.args).toEqual(['https://example.com/a%20b']);
+  });
+
+  it('a link opens straight in a named browser, the same checks as any link; never in an app that is not a browser', async () => {
+    const macDir = await appsDir('mac', ['Google Chrome', 'Spotify']);
+    const mac = control('darwin', { appDirs: [macDir] });
+    const p = await mac.sys.prepare({ tool: 'system_open', url: 'https://www.google.com/search?q=flights to delhi', in: 'Google Chrome' });
+    expect(p.target).toBe('url:https://www.google.com');
+    await p.run(signal);
+    expect(mac.runs.at(-1)).toMatchObject({ file: MAC_BIN.open, args: ['-a', path.join(macDir, 'Google Chrome.app'), 'https://www.google.com/search?q=flights%20to%20delhi'] });
+    await expect(mac.sys.prepare({ tool: 'system_open', url: 'https://example.com', in: 'Spotify' })).rejects.toThrow(/isn't a web browser/);
+    await expect(mac.sys.prepare({ tool: 'system_open', url: 'file:///etc/passwd', in: 'Google Chrome' })).rejects.toThrow();
+    const winDir = await appsDir('win', ['Google Chrome']);
+    const win = control('win32', { appDirs: [winDir], reply: () => ({ stdout: '' }) });
+    await (await win.sys.prepare({ tool: 'system_open', url: 'https://example.com/a', in: 'Google Chrome' })).run(signal);
+    expect(decodePs(win.runs.at(-1)!)).toMatchObject({ script: expect.stringContaining(PS.openUrlIn), data: { path: path.join(winDir, 'Sub', 'Google Chrome.lnk'), url: 'https://example.com/a' } });
   });
 
   it('URLs open in FriedLiver\'s browser when friedliver.links.openIn is "builtin"', async () => {
