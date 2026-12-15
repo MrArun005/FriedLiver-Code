@@ -69,6 +69,10 @@ export interface ToolHost {
 
 /** What the system_* tools need: the user's settings, the checks and actions (system.ts), the audit log and the status bar. */
 export interface SystemHost {
+  /** App control was stopped or taken over (SystemControl.stop): why, until the person allows the next action. */
+  paused?(): string | undefined;
+  /** The person allowed the next action after a stop. */
+  resume?(): void;
   /** `appControl` absent is careful. */
   settings(): { enabled: boolean; fullAutoAllowed: boolean; appControl?: UiMode; tools: Record<SystemTool, boolean> };
   prepare(call: SystemCall): Promise<Prepared>;
@@ -370,7 +374,9 @@ export class BridgeRequests {
     const prepared = await sys.prepare(call);
     // Inside apps, the user's mode (appControlMode.ts) decides what a risk stops for; a call without a risk keeps its own `once`.
     const mode: UiMode = isUiTool(call.tool) ? (settings.appControl ?? 'careful') : 'careful';
-    const once = !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once);
+    // After the person took over or stopped it, the next action in an app is theirs to allow, whatever the mode.
+    const halted = isUiTool(call.tool) && call.tool !== 'system_ui_read' ? sys.paused?.() : undefined;
+    const once = !!halted || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once);
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;
     const remembered = grant ? this.host.permissions?.system?.(call.tool, prepared.target) : undefined;
@@ -380,7 +386,7 @@ export class BridgeRequests {
     const doit = mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk);
     const auto = !once && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit);
     // Why it stops, in the owner's words, on the card.
-    const why = once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined;
+    const why = halted ? `${halted} Allow to let the agent go on.` : once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined;
     // Names come from disk (an app's folder name): no control or direction characters that could make it read as another.
     const shown = clean(prepared.target.replace(/^(app|url|file):/, ''), 300);
     if (caller) {
@@ -406,6 +412,7 @@ export class BridgeRequests {
     }
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     on();
+    if (halted) sys.resume?.();
     // The file, app or window may have changed while the user decided: act only on what they saw.
     const now = await sys.prepare(call);
     if (now.target !== prepared.target || now.text !== prepared.text || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');

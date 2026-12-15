@@ -164,6 +164,14 @@ public static class FlUi {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, PtInput[] inputs, int size);
+  [DllImport("user32.dll")] static extern short VkKeyScan(char ch);
+  [StructLayout(LayoutKind.Sequential)] public struct PtMouse { public int Dx, Dy; public uint Data, Flags, Time; public IntPtr Extra; }
+  [StructLayout(LayoutKind.Sequential)] public struct PtKey { public ushort Vk, Scan; public uint Flags, Time; public IntPtr Extra; }
+  [StructLayout(LayoutKind.Explicit)] public struct PtUnion { [FieldOffset(0)] public PtMouse Mouse; [FieldOffset(0)] public PtKey Key; }
+  [StructLayout(LayoutKind.Sequential)] public struct PtInput { public uint Type; public PtUnion U; }
+  /// On every input FriedLiver sends (dwExtraInfo), so Watch can tell it from the person's.
+  public const int Mark = 0x464C5549;
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, string l);
   [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder name, int max);
@@ -410,7 +418,7 @@ public static class FlUi {
     SetForegroundWindow(h);
     if (GetForegroundWindow() != h) {
       // Windows lets a program bring a window forward only right after it received input: an empty key event counts.
-      keybd_event(0, 0, 0, UIntPtr.Zero); keybd_event(0, 0, 2, UIntPtr.Zero);
+      keybd_event(0, 0, 0, new UIntPtr((uint)Mark)); keybd_event(0, 0, 2, new UIntPtr((uint)Mark));
       SetForegroundWindow(h);
     }
     for (int i = 0; i < 20 && GetForegroundWindow() != h; i++) System.Threading.Thread.Sleep(25);
@@ -487,9 +495,93 @@ public static class FlUi {
       uint owner;
       GetWindowThreadProcessId(GetForegroundWindow(), out owner);
       if (owner != (uint)pid) return Answer("error", "its window lost the front, so no keys were sent");
-      System.Windows.Forms.SendKeys.SendWait(send);
+      if (!Press(send)) return Answer("error", "the key could not be made");
       return Answer("ok", true);
     } catch (Exception x) { return Failed(x); }
+  }
+
+  static readonly Dictionary<string, ushort> Named = new Dictionary<string, ushort> {
+    { "ENTER", 0x0D }, { "TAB", 0x09 }, { "ESC", 0x1B }, { "BACKSPACE", 0x08 }, { "DELETE", 0x2E }, { "UP", 0x26 }, { "DOWN", 0x28 }, { "LEFT", 0x25 }, { "RIGHT", 0x27 },
+    { "HOME", 0x24 }, { "END", 0x23 }, { "PGUP", 0x21 }, { "PGDN", 0x22 }, { "F1", 0x70 }, { "F2", 0x71 }, { "F3", 0x72 }, { "F4", 0x73 }, { "F5", 0x74 }, { "F6", 0x75 },
+    { "F7", 0x76 }, { "F8", 0x77 }, { "F9", 0x78 }, { "F10", 0x79 }, { "F11", 0x7A }, { "F12", 0x7B }
+  };
+  static readonly List<ushort> Extended = new List<ushort> { 0x2E, 0x26, 0x28, 0x25, 0x27, 0x24, 0x23, 0x21, 0x22 };
+
+  /// The checked combination ("^+s", "%{DOWN}") as key events, marked as FriedLiver's: modifiers down, the key, modifiers up.
+  static bool Press(string send) {
+    var mods = new List<ushort>();
+    int at = 0;
+    for (; at < send.Length && "^%+".IndexOf(send[at]) >= 0; at++) mods.Add(send[at] == '^' ? (ushort)0x11 : send[at] == '%' ? (ushort)0x12 : (ushort)0x10);
+    string key = send.Substring(at);
+    ushort vk;
+    if (key.StartsWith("{") && key.Length > 2 && Named.ContainsKey(key.Substring(1, key.Length - 2))) vk = Named[key.Substring(1, key.Length - 2)];
+    else {
+      char ch = key == "{[}" ? '[' : key == "{]}" ? ']' : key.Length == 1 ? key[0] : (char)0;
+      short scan = ch == (char)0 ? (short)-1 : VkKeyScan(ch);
+      if (scan == -1) return false;
+      vk = (ushort)(scan & 0xFF);
+      if ((scan & 0x100) != 0 && !mods.Contains(0x10)) mods.Add(0x10);
+    }
+    var all = new List<PtInput>();
+    foreach (var m in mods) all.Add(KeyInput(m, false));
+    all.Add(KeyInput(vk, false));
+    all.Add(KeyInput(vk, true));
+    for (int k = mods.Count - 1; k >= 0; k--) all.Add(KeyInput(mods[k], true));
+    var arr = all.ToArray();
+    return SendInput((uint)arr.Length, arr, Marshal.SizeOf(typeof(PtInput))) == arr.Length;
+  }
+  static PtInput KeyInput(ushort vk, bool up) {
+    var i = new PtInput();
+    i.Type = 1; i.U.Key.Vk = vk; i.U.Key.Flags = (up ? 0x0002u : 0u) | (Extended.Contains(vk) ? 0x0001u : 0u); i.U.Key.Extra = new IntPtr(Mark);
+    return i;
+  }
+
+  // ---- watch: the person's mouse and keys, while FriedLiver acts in their apps ----
+  delegate IntPtr HookProc(int code, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint thread);
+  [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern int GetMessage(out WatchMsg m, IntPtr h, uint min, uint max);
+  [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
+  [StructLayout(LayoutKind.Sequential)] public struct WatchMsg { public IntPtr Hwnd; public uint Message; public IntPtr W, L; public uint Time; public int X, Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct KeyHook { public uint Vk, Scan, Flags, Time; public IntPtr Extra; }
+  [StructLayout(LayoutKind.Sequential)] public struct MouseHook { public int X, Y; public uint Data, Flags, Time; public IntPtr Extra; }
+  static HookProc keyHook, mouseHook;
+  static DateTime lastInput = DateTime.MinValue;
+  static void Say(string line) { Console.Out.WriteLine(line); Console.Out.Flush(); }
+  static void Saw() { if ((DateTime.UtcNow - lastInput).TotalMilliseconds < 200) return; lastInput = DateTime.UtcNow; Say("input"); }
+
+  /// Until FriedLiver (parent) goes away: a line for each moment the person uses the mouse or keyboard ("input",
+  /// "esc" for Escape). Input FriedLiver sent itself carries Mark and is not counted. Listens only: nothing is held back.
+  public static void Watch(int parent) {
+    keyHook = (code, w, l) => {
+      if (code >= 0 && ((int)w == 0x100 || (int)w == 0x104)) {
+        var k = (KeyHook)Marshal.PtrToStructure(l, typeof(KeyHook));
+        if (k.Extra.ToInt64() != Mark) { if (k.Vk == 0x1B) Say("esc"); else Saw(); }
+      }
+      return CallNextHookEx(IntPtr.Zero, code, w, l);
+    };
+    mouseHook = (code, w, l) => {
+      int m = (int)w;
+      if (code >= 0 && (m == 0x200 || m == 0x201 || m == 0x204 || m == 0x207 || m == 0x20A)) {
+        var e = (MouseHook)Marshal.PtrToStructure(l, typeof(MouseHook));
+        // A move another program made (SetCursorPos, say) is not the person's hand; their clicks and keys always are.
+        if (e.Extra.ToInt64() != Mark && !(m == 0x200 && (e.Flags & 1) != 0)) Saw();
+      }
+      return CallNextHookEx(IntPtr.Zero, code, w, l);
+    };
+    var module = GetModuleHandle(null);
+    if (SetWindowsHookEx(13, keyHook, module, 0) == IntPtr.Zero || SetWindowsHookEx(14, mouseHook, module, 0) == IntPtr.Zero) { Say(Answer("error", "the input could not be watched")); return; }
+    var stop = new System.Threading.Thread(() => {
+      for (;;) {
+        System.Threading.Thread.Sleep(1000);
+        try { using (var p = Process.GetProcessById(parent)) { if (p.HasExited) Environment.Exit(0); } } catch (Exception) { Environment.Exit(0); }
+      }
+    });
+    stop.IsBackground = true;
+    stop.Start();
+    Say("ready");
+    WatchMsg msg;
+    while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) { }
   }
 }
 '@
@@ -513,15 +605,10 @@ const PS_UI_POINTER_CS = String.raw`
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll")] static extern bool GetCursorPos(out PtXY p);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
-  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, PtInput[] inputs, int size);
   [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
 
   [StructLayout(LayoutKind.Sequential)] public struct PtRect { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct PtXY { public int X, Y; }
-  [StructLayout(LayoutKind.Sequential)] public struct PtMouse { public int Dx, Dy; public uint Data, Flags, Time; public IntPtr Extra; }
-  [StructLayout(LayoutKind.Sequential)] public struct PtKey { public ushort Vk, Scan; public uint Flags, Time; public IntPtr Extra; }
-  [StructLayout(LayoutKind.Explicit)] public struct PtUnion { [FieldOffset(0)] public PtMouse Mouse; [FieldOffset(0)] public PtKey Key; }
-  [StructLayout(LayoutKind.Sequential)] public struct PtInput { public uint Type; public PtUnion U; }
 
   static readonly List<string> Pointable = new List<string> { "button", "link", "checkbox", "radio button", "popup", "menu button", "menu item", "menu", "tab", "row", "cell", "switch", "combo box", "text field", "text area", "slider", "stepper" };
 
@@ -602,7 +689,7 @@ const PS_UI_POINTER_CS = String.raw`
   const uint MMove = 0x0001, MLeftDown = 0x0002, MLeftUp = 0x0004, MRightDown = 0x0008, MRightUp = 0x0010, MWheel = 0x0800, MHWheel = 0x1000, MVirtualDesk = 0x4000, MAbsolute = 0x8000;
   static bool SendMouse(uint flags, int dx, int dy, int data) {
     var i = new PtInput[1];
-    i[0].Type = 0; i[0].U.Mouse.Dx = dx; i[0].U.Mouse.Dy = dy; i[0].U.Mouse.Data = unchecked((uint)data); i[0].U.Mouse.Flags = flags;
+    i[0].Type = 0; i[0].U.Mouse.Dx = dx; i[0].U.Mouse.Dy = dy; i[0].U.Mouse.Data = unchecked((uint)data); i[0].U.Mouse.Flags = flags; i[0].U.Mouse.Extra = new IntPtr(Mark);
     return SendInput(1, i, Marshal.SizeOf(typeof(PtInput))) == 1;
   }
   /// The pointer to a screen pixel: SendInput over the whole virtual desktop, then checked where the cursor is.
@@ -724,6 +811,7 @@ const PS_UI_POINTER_CS = String.raw`
     i[0].Type = 1; i[1].Type = 1;
     if (ch == (char)10) { i[0].U.Key.Vk = 0x0D; i[1].U.Key.Vk = 0x0D; i[1].U.Key.Flags = 0x0002; }
     else { i[0].U.Key.Scan = ch; i[0].U.Key.Flags = 0x0004; i[1].U.Key.Scan = ch; i[1].U.Key.Flags = 0x0004 | 0x0002; }
+    i[0].U.Key.Extra = new IntPtr(Mark); i[1].U.Key.Extra = new IntPtr(Mark);
     return SendInput(2, i, Marshal.SizeOf(typeof(PtInput))) == 2;
   }
 
@@ -792,6 +880,8 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
   uiDescribe: `${PS_UI_TYPE}${String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`}`,
   uiAct: `${PS_UI_TYPE}${String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value)`}`,
   uiKeys: `${PS_UI_TYPE}${String.raw`[FlUi]::Keys([int]$d.pid, [string]$d.send)`}`,
+  /** Runs until FriedLiver goes away or stops it: a line for the person's mouse or keys ([FlUi]::Watch). */
+  uiWatch: `${PS_UI_TYPE}${String.raw`[FlUi]::Watch([int]$d.parent)`}`,
   /** system_ui_point and system_ui_type: the Mac helper's window, point, pointer, focused and type. */
   uiWindow: `${PS_UI_POINTER_TYPE}${String.raw`[FlUi]::PtWindow([int]$d.pid)`}`,
   uiPoint: `${PS_UI_POINTER_TYPE}${String.raw`[FlUi]::PtPoint([int]$d.pid, [int]$d.x, [int]$d.y)`}`,
@@ -961,6 +1051,14 @@ export interface SystemDeps {
   appDirs?: string[];
   /** How long a window is given to settle after an action before it is read again (ms). */
   uiSettleMs?: number;
+  /**
+   * Watches the person's mouse and keys while agents act in apps (take over and stop). Calls `line` with "input"
+   * or "esc"; returns how to stop watching. Without it, the platform's own watcher (friedliver-ui watch, or
+   * PS.uiWatch) is started.
+   */
+  watchInput?(line: (line: string) => void): () => void;
+  /** App control was paused or stopped (the person took over, Esc twice, the Stop command): for the status bar and log. */
+  onHalt?(message: string): void;
   /** The macOS helper that reads and uses an app's controls (bin/friedliver-ui); without it the system_ui_* tools say so there. Windows needs none (PowerShell and UI Automation). */
   uiHelper?: string;
 }
@@ -1001,6 +1099,117 @@ export class SystemControl {
     this.platform = systemPlatform(deps.platform);
     this.env = deps.env ?? process.env;
     this.run = deps.run ?? spawnRunner(this.platform ?? 'mac', this.env);
+  }
+
+  // ---- Take over and stop: the person's input wins (docs/APP-CONTROL-PLAN.md, "Skydive parity") ----
+
+  /** Why app control is halted, until the person allows the next action; none while it may act. */
+  private halted?: string;
+  private stopper = new AbortController();
+  private watching?: { stop: () => void; idle?: ReturnType<typeof setTimeout> };
+  private escAt = -Infinity;
+  private acting = 0;
+
+  /**
+   * Stops app control at once: what is running in an app is cut off at its next safe point (a helper is stopped
+   * between events, typing between characters), and nothing more is done until the person allows the next
+   * action. `reason` is said to the agent. For the Stop command, the overlay's Stop pill, and the input watcher.
+   */
+  stop(reason = 'Stopped by the person.'): void {
+    this.halted = reason;
+    const old = this.stopper;
+    this.stopper = new AbortController();
+    old.abort(new Error(reason));
+    this.deps.onHalt?.(reason);
+  }
+
+  /** Why app control is halted, if it is: an agent's next action is asked for, saying so. */
+  paused(): string | undefined {
+    return this.halted;
+  }
+
+  /** The person allowed the next action after a stop. */
+  resume(): void {
+    this.halted = undefined;
+  }
+
+  /**
+   * An action in an app (act, keys, pointer, type): refused while halted, cut off if the person takes over or
+   * stops it while it runs, and watched for their input until a minute after the last one.
+   */
+  private async guarded<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.halted) throw new Error(`${this.halted} Nothing was done. Ask the person before you continue.`);
+    this.watchInput();
+    const stopper = this.stopper.signal;
+    this.acting++;
+    try {
+      return await run(AbortSignal.any([signal, stopper]));
+    } catch (err) {
+      if (stopper.aborted) throw new Error(`${this.halted ?? 'Stopped.'} It was cut off part way; nothing more was done. Ask the person before you continue.`);
+      throw err;
+    } finally {
+      this.acting--;
+      this.idleWatch();
+    }
+  }
+
+  private watchInput(): void {
+    if (this.watching) {
+      if (this.watching.idle) clearTimeout(this.watching.idle);
+      this.watching.idle = undefined;
+      return;
+    }
+    const onLine = (line: string) => {
+      const t = Date.now();
+      if (line === 'esc') {
+        // Esc twice within 600 ms: stop. Once: the person took over, as with any key.
+        if (t - this.escAt <= 600) return this.stop('Stopped by the person (Esc twice).');
+        this.escAt = t;
+      } else if (line !== 'input') return;
+      if (!this.halted) this.stop('Paused: the person took over (they used the mouse or keyboard).');
+    };
+    try {
+      this.watching = { stop: (this.deps.watchInput ?? ((l) => this.spawnWatch(l)))(onLine) };
+    } catch {
+      // No watcher here: Esc twice and taking over then rely on the Stop command.
+    }
+  }
+
+  /** A minute after the last action, the watcher stops: the person's input is theirs again. */
+  private idleWatch(): void {
+    const w = this.watching;
+    if (!w || this.acting > 0) return;
+    if (w.idle) clearTimeout(w.idle);
+    w.idle = setTimeout(() => {
+      if (this.watching !== w || this.acting > 0) return;
+      this.watching = undefined;
+      w.stop();
+    }, 60_000);
+    w.idle.unref?.();
+  }
+
+  private spawnWatch(line: (line: string) => void): () => void {
+    let e: Exec;
+    if (this.platform === 'mac') {
+      if (!this.deps.uiHelper) throw new Error('no helper');
+      e = { file: this.deps.uiHelper, args: ['watch', String(process.pid)] };
+    } else e = powershell(PS.uiWatch, { parent: process.pid }, this.env);
+    const child = spawn(e.file, e.args, { shell: false, windowsHide: true, env: { ...baseEnv(this.platform ?? 'mac', this.env) }, stdio: ['pipe', 'pipe', 'ignore'] });
+    child.on('error', () => {});
+    child.stdin.on('error', () => {});
+    // The Mac helper runs until its input closes; PowerShell reads its script and data, then runs.
+    if (e.input !== undefined) child.stdin.end(e.input);
+    let rest = '';
+    child.stdout.on('data', (b: Buffer) => {
+      const lines = (rest + b.toString('utf8')).split(/\r?\n/);
+      rest = lines.pop() ?? '';
+      for (const l of lines) line(l.trim());
+    });
+    child.unref();
+    return () => {
+      child.stdin.end();
+      child.kill();
+    };
   }
 
   /**
@@ -1147,7 +1356,7 @@ export class SystemControl {
         // The Mac helper names the window the id was read in; acting checks it is still the one in front.
         const inWindow = typeof c.window === 'string' && /^[0-9a-f]{16}$/.test(c.window) ? [c.window] : [];
         const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, 'set', ...inWindow], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...inWindow]);
-        const act = async (signal: AbortSignal) => (await this.ui(exec, signal), `Done: ${text} in ${app.name}.`);
+        const act = async (signal: AbortSignal) => (await this.guarded(signal, (s) => this.ui(exec, s)), `Done: ${text} in ${app.name}.`);
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
         const risk = worse(appRisk(app.name), call.action === 'focus' ? 'none' : worse(controlRisk(label), questionRisk(question)));
         return {
@@ -1170,7 +1379,7 @@ export class SystemControl {
           question = plain(typeof f.dialog === 'string' ? f.dialog : '', 400);
         }
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
-        const press = async (signal: AbortSignal) => (await this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], signal), `Pressed ${words} in ${app.name}.`);
+        const press = async (signal: AbortSignal) => (await this.guarded(signal, (s) => this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s)), `Pressed ${words} in ${app.name}.`);
         const risk = worse(appRisk(app.name), worse(keysRisk(keys.key), questionRisk(question)));
         return {
           ...done(`app:${app.name}`, text, `${text} in ${app.name}`, press),
@@ -1429,7 +1638,7 @@ export class SystemControl {
       risk,
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
-        const done = await this.pointer<PointUnder>(exec, app.name, call, signal);
+        const done = await this.guarded(signal, (s) => this.pointer<PointUnder>(exec, app.name, call, s));
         // The id system_screenshot_window takes: the CGWindowID on the Mac, the process id on Windows ("shot").
         const id = [done.shot, at.shot, done.window, at.window].find((n) => Number.isSafeInteger(n));
         return `Done: ${text} in ${app.name}. Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) before the next step: what is on screen has likely changed.`;
@@ -1458,7 +1667,7 @@ export class SystemControl {
       risk,
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
-        await this.pointer(exec, app.name, call, signal);
+        await this.guarded(signal, (s) => this.pointer(exec, app.name, call, s));
         return `Typed ${call.text.length} characters in ${app.name}. Take a new screenshot (system_screenshot_window) before the next step.`;
       },
     };

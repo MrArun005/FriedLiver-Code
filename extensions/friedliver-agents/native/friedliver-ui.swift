@@ -20,6 +20,9 @@
 //       the window or what is under the point differs after the app comes to the front, nothing happens.
 //   friedliver-ui focused <pid>                      what has the keyboard focus in that app
 //   friedliver-ui type <pid>                         types the text on standard input there ("\n" is Return)
+//   friedliver-ui watch <pid>                        until standard input closes: one line for each moment the
+//       person uses the mouse or keyboard ("input", or "esc" for the Escape key); the events this helper posts
+//       carry a mark (FL_MARK in their user data) and are not counted. <pid> is FriedLiver's own (unused).
 //
 // One line of JSON on standard output, always; exit 0 unless the arguments are wrong. A control's id is
 // its path from the root, child by child: "0" is the front window, "1" the menu bar, "0.3.1" the second
@@ -321,12 +324,19 @@ func ownerAt(_ point: CGPoint) -> pid_t? {
 }
 
 let mouseSource = CGEventSource(stateID: .hidSystemState)
+/// On every event this helper posts, so `watch` can tell them from the person's.
+let FL_MARK: Int64 = 0x464C5549
+
+func marked(_ event: CGEvent) -> CGEvent {
+    event.setIntegerValueField(.eventSourceUserData, value: FL_MARK)
+    return event
+}
 
 @discardableResult
 func mouse(_ type: CGEventType, _ at: CGPoint, _ button: CGMouseButton = .left, clicks: Int64 = 1) -> Bool {
     guard let event = CGEvent(mouseEventSource: mouseSource, mouseType: type, mouseCursorPosition: at, mouseButton: button) else { return false }
     event.setIntegerValueField(.mouseEventClickState, value: clicks)
-    event.post(tap: .cghidEventTap)
+    marked(event).post(tap: .cghidEventTap)
     return true
 }
 
@@ -344,7 +354,7 @@ func scroll(_ at: CGPoint, dx: Int, dy: Int) -> Bool {
         let wheelX: Int32 = step < abs(dx) ? (dx > 0 ? -1 : 1) : 0
         guard let event = CGEvent(scrollWheelEvent2Source: mouseSource, units: .line, wheelCount: 2, wheel1: wheelY, wheel2: wheelX, wheel3: 0) else { return false }
         event.location = at
-        event.post(tap: .cghidEventTap)
+        marked(event).post(tap: .cghidEventTap)
         usleep(12_000)
     }
     return true
@@ -364,9 +374,9 @@ func typeText(_ value: String, to pid: pid_t) -> Bool {
             down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
         }
-        down.postToPid(pid)
+        marked(down).postToPid(pid)
         usleep(6_000)
-        up.postToPid(pid)
+        marked(up).postToPid(pid)
         usleep(10_000)
         return true
     }
@@ -385,6 +395,18 @@ func typeText(_ value: String, to pid: pid_t) -> Bool {
         chunk.append(contentsOf: units)
     }
     return flush()
+}
+
+/// What `watch` saw: the person's mouse and keys, one line at a time ("esc" for Escape, which FriedLiver counts).
+final class Watcher {
+    var lastInput = Date.distantPast
+    func saw(_ type: CGEventType, _ code: Int64) {
+        if type == .keyDown && code == 53 { say("esc"); return }
+        if Date().timeIntervalSince(lastInput) < 0.2 { return }
+        lastInput = Date()
+        say("input")
+    }
+    func say(_ line: String) { FileHandle.standardOutput.write(Data("\(line)\n".utf8)) }
 }
 
 let arguments = CommandLine.arguments
@@ -528,6 +550,8 @@ case "keys":
           let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { finish(["trusted": true, "error": "the key could not be made"]) }
     down.flags = flags
     up.flags = flags
+    _ = marked(down)
+    _ = marked(up)
     // To that app only, never to whatever happens to be in front.
     down.postToPid(pid)
     usleep(20_000)
@@ -621,6 +645,32 @@ case "focused":
     if isSecure(element) { finish(["trusted": true, "secure": true]) }
     let role = roleWord(element)
     finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false])
+
+case "watch":
+    // Listen only: nothing is changed or held back. Lines are flushed at once; a burst of movement is one line.
+    guard arguments.count == 3 else { usage() }
+    let watcher = Watcher()
+    let kinds: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]
+    let mask = kinds.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
+    let callback: CGEventTapCallBack = { _, type, event, info in
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { return Unmanaged.passUnretained(event) }
+        if event.getIntegerValueField(.eventSourceUserData) == FL_MARK { return Unmanaged.passUnretained(event) }
+        if let info = info { Unmanaged<Watcher>.fromOpaque(info).takeUnretainedValue().saw(type, event.getIntegerValueField(.keyboardEventKeycode)) }
+        return Unmanaged.passUnretained(event)
+    }
+    guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask, callback: callback, userInfo: Unmanaged.passRetained(watcher).toOpaque()) else {
+        finish(["trusted": true, "error": "the input could not be watched"])
+    }
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+    CGEvent.tapEnable(tap: tap, enable: true)
+    // Until FriedLiver closes standard input (or goes away).
+    Thread.detachNewThread {
+        _ = FileHandle.standardInput.readDataToEndOfFile()
+        exit(0)
+    }
+    watcher.say("ready")
+    CFRunLoopRun()
+    exit(0)
 
 case "type":
     guard arguments.count == 3 else { usage() }

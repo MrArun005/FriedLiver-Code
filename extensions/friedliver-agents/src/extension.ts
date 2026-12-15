@@ -115,6 +115,8 @@ export class Controller {
   readonly log = vscode.window.createOutputChannel('FriedLiver Agents', { log: true });
   /** Every system_* attempt (host/system.ts auditLine): who, which chat, what, and how it ended; clipboard text only as its length. */
   private readonly systemLog = vscode.window.createOutputChannel('FriedLiver: System Actions');
+  /** Mac & Windows control, for the Stop command (and the overlay's Stop pill). */
+  private systemControl?: SystemControl;
   /** The built-in browser on the right (host/browser.ts). */
   private readonly browser: BrowserPanel;
   /** The last code editor shown in the left group, for the code/chat toggle. */
@@ -257,7 +259,12 @@ export class Controller {
       openInBrowser: (url, signal) => this.browser.call({ tool: 'browser_open', url }, signal),
       // The Mac's helper, built on macOS only (native/build.sh); a Mac build without it says so. Windows uses PowerShell instead.
       ...(process.platform === 'darwin' && existsSync(path.join(context.extensionPath, 'bin', 'friedliver-ui')) ? { uiHelper: path.join(context.extensionPath, 'bin', 'friedliver-ui') } : {}),
+      onHalt: (message) => {
+        this.systemLog.appendLine(`${new Date().toISOString()} app control halted: ${message}`);
+        void vscode.window.setStatusBarMessage(`$(debug-stop) ${message}`, 8000);
+      },
     });
+    this.systemControl = system;
     this.customSecrets = new CustomSecrets(context.secrets);
     void this.customSecrets.load(this.customConfig.map((c) => c.id)).catch((err: unknown) => this.log.warn(`Custom agents' variables: ${messageOf(err)}`));
     this.accountsPage = new AccountsPage(context.extensionUri, this.accounts, () => this.core, () => testAgentsOn(), (line) => this.log.warn(line), {
@@ -290,6 +297,8 @@ export class Controller {
       system: {
         settings: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)),
         prepare: (call) => system.prepare(call),
+        paused: () => system.paused(),
+        resume: () => system.resume(),
         audit: (line) => this.systemLog.appendLine(line),
         // Codicon syntax in an agent's words stays text.
         done: (summary) => void vscode.window.setStatusBarMessage(`$(device-desktop) Agent used: ${plainText(summary).replace(/\$\(/g, '$ (')}`, 5000),
@@ -444,6 +453,7 @@ export class Controller {
     command('friedliver.links.useExternal', () => vscode.workspace.getConfiguration('friedliver.links').update('openIn', 'external', vscode.ConfigurationTarget.Global));
     this.browser.registerLinkOpener(linkMode);
     command('friedliver.system.showLog', () => this.systemLog.show(true));
+    command('friedliver.system.stop', () => this.systemControl?.stop('Stopped by the person (the Stop command).'));
     command('friedliver.connectClaudeBrowser', () => this.connectClaudeCommand());
     // Integration tests must not write the developer's ~/.claude.json.
     // Opt-in (friedliver.browser.externalClients, off by default): on, this launch's token is written and the

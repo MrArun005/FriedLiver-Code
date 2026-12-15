@@ -368,6 +368,11 @@
         "command": "friedliver.system.showLog",
         "title": "Show System Actions Log",
         "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.system.stop",
+        "title": "Stop Controlling Apps",
+        "category": "FriedLiver"
       }
     ],
     "menus": {
@@ -537,6 +542,11 @@
       ]
     },
     "keybindings": [
+      {
+        "command": "friedliver.system.stop",
+        "key": "ctrl+alt+shift+s",
+        "mac": "cmd+alt+shift+s"
+      },
       {
         "command": "friedliver.newChat",
         "key": "ctrl+n",
