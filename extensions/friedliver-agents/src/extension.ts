@@ -32,7 +32,8 @@ import { CompanionFeedFile } from './host/companionFeed';
 import { NotesRun } from './host/notesRun';
 import { VoiceLink } from './host/voiceLink';
 import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
-import { SystemControl, sweepWindowShots, systemSettings } from './host/system';
+import { SystemControl, sweepWindowShots, systemPlatform, systemSettings } from './host/system';
+import { PointerOverlay, pointerSettings } from './host/pointerOverlay';
 import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
@@ -259,7 +260,18 @@ export class Controller {
     } catch {
       // Without it agents start in home, as before.
     }
+    // The FriedLiver pointer: where and what app control acts on, on screen (host/pointerOverlay.ts). The Mac's helper is
+    // built with friedliver-ui (native/build.sh); Windows draws it from a fixed PowerShell script.
+    const pointerHelper = path.join(context.extensionPath, 'bin', 'friedliver-pointer');
+    const pointer = new PointerOverlay({
+      platform: systemPlatform(),
+      ...(process.platform === 'darwin' && existsSync(pointerHelper) ? { helper: pointerHelper } : {}),
+      settings: () => pointerSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)),
+      log: (line) => this.systemLog.appendLine(`${new Date().toISOString()} ${line}`),
+    });
+    context.subscriptions.push({ dispose: () => pointer.dispose() });
     const system = new SystemControl({
+      pointer,
       home: os.homedir(),
       shotsBase: context.globalStorageUri.fsPath,
       // Never opened for agents, like the places "Always allow" never covers.
@@ -271,6 +283,7 @@ export class Controller {
       appControl: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).appControl,
       whileIWork: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).whileIWork,
       onHalt: (message) => {
+        pointer.halt();
         this.systemLog.appendLine(`${new Date().toISOString()} app control halted: ${message}`);
         void vscode.window.setStatusBarMessage(`$(debug-stop) ${message}`, 8000);
       },
@@ -282,6 +295,8 @@ export class Controller {
     // that did not close cleanly left there go now.
     context.subscriptions.push({ dispose: () => void system.dispose() });
     void sweepWindowShots().catch(() => {});
+    // The Stop pill on the pointer stops app control, as the Stop command does.
+    context.subscriptions.push({ dispose: system.onStop(() => system.stop('Stopped by the person (the Stop button on screen).')) });
     this.customSecrets = new CustomSecrets(context.secrets);
     void this.customSecrets.load(this.customConfig.map((c) => c.id)).catch((err: unknown) => this.log.warn(`Custom agents' variables: ${messageOf(err)}`));
     this.accountsPage = new AccountsPage(context.extensionUri, this.accounts, () => this.core, () => testAgentsOn(), (line) => this.log.warn(line), {

@@ -2,7 +2,7 @@
 // Accessibility API, for the system_ui_* tools (src/host/system.ts; docs/APP-CONTROL-PLAN.md).
 //
 //   friedliver-ui read <pid> <from id | -> <menus 0|1> <depth> <max nodes>
-//   friedliver-ui describe <pid> <id>
+//   friedliver-ui describe <pid> <id>            (with its "frame" on screen, for the FriedLiver pointer)
 //   friedliver-ui act <pid> <id> press|select|focus [window]
 //   friedliver-ui act <pid> <id> set [window]  (the new text on standard input)
 //       window: the token describe returned; if window "0" is another window now, the answer is "gone"
@@ -207,6 +207,16 @@ func windowIdentity(_ app: AXUIElement) -> String {
         hash = hash &* 0x100000001b3
     }
     return String(format: "%016llx", hash)
+}
+
+/// Where a control is on screen, for the FriedLiver pointer (friedliver-pointer draws its ring there): ["frame": [x, y,
+/// width, height]] in points from the top-left of the main display, or nothing when the app does not say.
+func framed(_ element: AXUIElement) -> [String: Any] {
+    guard let position: AXValue = attribute(element, kAXPositionAttribute as String), let extent: AXValue = attribute(element, kAXSizeAttribute as String) else { return [:] }
+    var origin = CGPoint.zero
+    var size = CGSize.zero
+    guard AXValueGetValue(position, .cgPoint, &origin), AXValueGetValue(extent, .cgSize, &size), size.width > 0, size.height > 0 else { return [:] }
+    return ["frame": [Double(origin.x), Double(origin.y), Double(size.width), Double(size.height)]]
 }
 
 // ---- Screen and pointer ----
@@ -610,7 +620,7 @@ case "describe":
     let element = found.element
     let role = roleWord(element)
     let enabled: Bool = attribute(element, kAXEnabledAttribute as String) ?? true
-    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled, "window": windowIdentity(app), "dialog": dialogQuestion(element)])
+    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled, "window": windowIdentity(app), "dialog": dialogQuestion(element)].merging(framed(element)) { $1 })
 
 case "act":
     // An optional sixth argument: the window describe named. Another window in front now means the id is stale.
@@ -775,7 +785,7 @@ case "focused":
     guard let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String) else { finish(["trusted": true, "none": true]) }
     if isSecure(element) { finish(["trusted": true, "secure": true]) }
     let role = roleWord(element)
-    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false])
+    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false].merging(framed(element)) { $1 })
 
 case "watch":
     // Listen only: nothing is changed or held back. Lines are flushed at once; a burst of movement is one line.
