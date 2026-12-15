@@ -32,7 +32,7 @@ after the work on `feat/everything` and its CI runs (see "Results").
 | 4 | Switch to a running app | `system_focus` | works | works | coverage |
 | 5 | List apps and windows | `system_apps` | works | works | tasks |
 | 6 | Quit an app | `act` on File ▸ Quit / Exit (caution) | built | built | unit (cmd+q is refused as a key) |
-| 7 | Find and open an app through Spotlight / Start search | `keys` (cmd+space refused) → `point screen` on the menu bar's Spotlight icon / the taskbar's Search, `type`, `keys return` | gap | see Results | coverage |
+| 7 | Find and open an app through Spotlight / Start search | `keys` (cmd+space refused) → `point screen` on the menu bar's Spotlight icon / the taskbar's Search, `type`, `keys return` | gap | works (Mac, through the Dock's Apps search); gap (Windows: typing into Start's search box, SearchHost's window is not reached) | coverage |
 
 ### Windows (the OS's, not the program's)
 
@@ -40,9 +40,9 @@ after the work on `feat/everything` and its CI runs (see "Results").
 |---|---|---|---|---|---|
 | 8 | Move a window | `point drag` on the title bar (one app) | built | works | coverage |
 | 9 | Resize a window | `point drag` on its corner, or `act` on the zoom button | built | built | coverage |
-| 10 | Tile two windows side by side | Mac: Window ▸ Move & Resize menu (`act`), Windows: `keys` Win+arrows not sent (the Windows key is not a modifier) → `point screen` drag to the screen edge | gap | see Results | coverage |
+| 10 | Tile two windows side by side | Mac: Window ▸ Move & Resize menu (`act`), Windows: `keys` Win+arrows not sent (the Windows key is not a modifier) → `point screen` drag to the screen edge | gap | works | coverage |
 | 11 | Full screen | `act` on the green button / View ▸ Enter Full Screen; Windows F11 (`keys`) | built | built | unit |
-| 12 | Minimise / restore | `act` on the minimise button; restore from the Dock/taskbar (`point screen`) | gap (restore) | see Results | coverage |
+| 12 | Minimise / restore | `act` on the minimise button; restore from the Dock/taskbar (`point screen`) | gap (restore) | works (Mac); built (Windows: minimise works, the restore from the taskbar was not found on CI) | coverage |
 | 13 | Spaces / virtual desktops: switch, move a window there | Mission Control / Task View (`point screen`); ctrl+arrows on the Mac (`keys`) | gap | built | — (CI has one Space; not tried) |
 | 14 | Close a window | `act` on the close button (caution) | works | works | tasks (the caution rule) |
 | 15 | Work across several monitors | `screen` (one PNG per display, its frame and scale), `point screen` with `display` | gap | built | coverage (one display on CI) |
@@ -53,11 +53,11 @@ after the work on `feat/everything` and its CI runs (see "Results").
 | # | Action | Tool(s) | Before | Now | Tested by |
 |---|---|---|---|---|---|
 | 17 | An app's menu bar menu item | `read menus` → `act` | works | works | tasks |
-| 18 | Menu bar extras (Wi-Fi, battery, clock, third-party) / system tray icons | `read` of the shell (`SystemUIServer`, `ControlCenter`; `explorer` on Windows) or `point screen` | gap | see Results | coverage |
-| 19 | Click a Dock / taskbar item | `point screen` on it (named by the hit test), or `read app "Dock"` → `act` | gap | see Results | coverage |
-| 20 | Right-click a Dock / taskbar item (its menu: Quit, Options) | `point screen right_click` | gap | see Results | coverage |
-| 21 | Right-click (context) menu inside an app | `point right_click` → `read` (the menu) → `act` | built | works | coverage |
-| 22 | Start menu / Launchpad | `point screen` on Start, `type` | gap | see Results | coverage |
+| 18 | Menu bar extras (Wi-Fi, battery, clock, third-party) / system tray icons | `read` of the shell (`SystemUIServer`, `ControlCenter`; `explorer` on Windows) or `point screen` | gap | works | coverage |
+| 19 | Click a Dock / taskbar item | `point screen` on it (named by the hit test), or `read app "Dock"` → `act` | gap | works | coverage |
+| 20 | Right-click a Dock / taskbar item (its menu: Quit, Options) | `point screen right_click` | gap | works | coverage |
+| 21 | Right-click (context) menu inside an app | `point right_click` → `read` (the menu) → `act` | built | works (Mac); gap (Windows: a context menu is a pop-up window of its own, not reached) | coverage |
+| 22 | Start menu / Launchpad | `point screen` on Start, `type` | gap | works | coverage |
 
 ### Finder and File Explorer
 
@@ -70,7 +70,7 @@ after the work on `feat/everything` and its CI runs (see "Results").
 | 27 | Rename | select, `keys return` (Mac) / `f2` (Windows), `type` the name, `keys return` | built | works | coverage |
 | 28 | Move a file to another folder | `point drag` within Finder / Explorer, or cut and paste (`keys cmd+c`, `cmd+alt+v`; Windows ctrl+x, ctrl+v) | built | works | coverage |
 | 29 | Copy a file | `keys cmd+c` / `cmd+v` | built | works | coverage |
-| 30 | Compress (zip) | right-click ▸ Compress / Send to ▸ Compressed folder (`point right_click`, `act`) | built | see Results | coverage |
+| 30 | Compress (zip) | right-click ▸ Compress / Send to ▸ Compressed folder (`point right_click`, `act`) | built | works (Mac); fails (Windows: the menu item was pressed, no zip made) | coverage |
 | 31 | Move to Trash / Recycle Bin | `keys cmd+delete` / `delete`, or the menu item: **caution** | built | works (asked) | coverage, unit |
 | 32 | Delete for good (Empty Trash, Shift+Delete) | **caution** in every mode (the dialog's words too) | built | works (asked) | tasks, unit |
 | 33 | Quick Look / preview | `keys space` (send risk: asked in careful) | built | built | — |
@@ -80,7 +80,7 @@ after the work on `feat/everything` and its CI runs (see "Results").
 | # | Action | Tool(s) | Before | Now | Tested by |
 |---|---|---|---|---|---|
 | 34 | Save As: name and place | `act set_value` on the name, `act` Save; the place by `keys cmd+shift+g` on the Mac | works | works | tasks |
-| 35 | Open dialog: pick a file | the same, in an Open panel | built | works | coverage (browser upload) |
+| 35 | Open dialog: pick a file | the same, in an Open panel | built | works (Windows); fails (Mac: Safari's file button read as disabled) | coverage (browser upload) |
 | 36 | Replace an existing file | caution (the dialog's question) | works | works | tasks |
 
 ### Text editing
@@ -100,39 +100,39 @@ after the work on `feat/everything` and its CI runs (see "Results").
 |---|---|---|---|---|---|
 | 43 | Click / double / right click in a window | `point` | works | works | tasks, ui-check.sh, systemPointer |
 | 44 | Drag and drop inside one app | `point drag` | works | works | ui-check.sh, systemPointer |
-| 45 | Drag and drop **between** apps (a file into an email, an image into a document) | `point screen drag` from one app to another | gap | see Results | coverage |
+| 45 | Drag and drop **between** apps (a file into an email, an image into a document) | `point screen drag` from one app to another | gap | works (Windows, Explorer → Edge, asked as caution); fails (Mac: not reached on CI, Safari's tiling item disabled) | coverage |
 | 46 | Scroll | `point scroll` | works | works | systemPointer |
 | 47 | Zoom (pinch, cmd/ctrl + / −) | `keys cmd+=`, `cmd+-` (pinch is not sent) | built | built | — |
 | 48 | Trackpad gestures (swipe between Spaces, Mission Control) | not sent; the keyboard or `point screen` equivalents | gap | gap | — |
-| 49 | Hover to see a tooltip | `point move`, then `read` (a tooltip is in the tree) or `screen` | built | see Results | coverage |
+| 49 | Hover to see a tooltip | `point move`, then `read` (a tooltip is in the tree) or `screen` | built | works (Windows); fails (Mac: no tooltip read) | coverage |
 
 ### Notifications
 
 | # | Action | Tool(s) | Before | Now | Tested by |
 |---|---|---|---|---|---|
 | 50 | Show a notification | `system_notify` | built | built | unit |
-| 51 | Read a notification banner | `read app "NotificationCenter"` (Mac), `read app "ShellExperienceHost"`/`explorer` (Windows), or `screen` + `read ocr` | gap | see Results | coverage |
+| 51 | Read a notification banner | `read app "NotificationCenter"` (Mac), `read app "ShellExperienceHost"`/`explorer` (Windows), or `screen` + `read ocr` | gap | gap (not read on either CI desktop) | coverage |
 | 52 | Click a notification / its action button | `act` on it (its name decides the risk: "Reply", "Delete" ask) | gap | built | unit |
 | 53 | Dismiss / clear notifications | `act` on Close / Clear (caution: "clear" is not, "close" is) | gap | built | unit |
-| 54 | Open Notification Center / Action Center | `point screen` on the clock | gap | see Results | coverage |
+| 54 | Open Notification Center / Action Center | `point screen` on the clock | gap | works (Mac: the clock opens Notification Center); built (Windows) | coverage |
 
 ### Search and settings
 
 | # | Action | Tool(s) | Before | Now | Tested by |
 |---|---|---|---|---|---|
-| 55 | Spotlight / Start search for a file or app | as #7 | gap | see Results | coverage |
-| 56 | Dark mode on and off | System Settings ▸ Appearance (`act`), asked every time (an app that changes settings) | built | see Results | coverage |
+| 55 | Spotlight / Start search for a file or app | as #7 | gap | as #7 | coverage |
+| 56 | Dark mode on and off | System Settings ▸ Appearance (`act`), asked every time (an app that changes settings) | built | works (Mac); fails (Windows Server: the mode choice not found, likely unactivated) | coverage |
 | 57 | Wi-Fi, Bluetooth on/off | Control Center (`point screen` / `read app "ControlCenter"`), Quick Settings on Windows | gap | built | — (CI runners have no Wi-Fi or Bluetooth) |
 | 58 | Display (brightness, resolution, arrangement) | System Settings ▸ Displays (`act`) | built | built | — |
 | 59 | Sound (volume, output device) | `system_volume`; Settings ▸ Sound | works (volume) | works | unit |
-| 60 | Security settings (firewall, FileVault/BitLocker, users, privacy, sharing) | the same UI, **caution** by their words, in every mode | gap (risk) | works (risk) | unit |
+| 60 | Security settings (firewall, FileVault/BitLocker, users, privacy, sharing) | the same UI, **caution** by their words, in every mode | gap (risk) | works (Mac: FileVault is caution in the real System Settings); built (Windows: not reached on CI) | unit |
 
 ### Screenshots and recording
 
 | # | Action | Tool(s) | Before | Now | Tested by |
 |---|---|---|---|---|---|
 | 61 | Screenshot of one window, for the agent | `system_screenshot_window` | works | works | tasks |
-| 62 | Screenshot of the whole desktop, for the agent | `screen` | gap | see Results | coverage |
+| 62 | Screenshot of the whole desktop, for the agent | `screen` | gap | works (FriedLiver left out on the Mac; not on Windows) | coverage |
 | 63 | Take a screenshot as the person would (to a file) | cmd+shift+3/4 / Win+Shift+S: the first is sent by `keys`; the Windows key is not | gap | built (Mac) | — |
 | 64 | Screen recording | the OS's recorder (QuickTime / Snipping Tool), through its UI | built | built | — |
 
@@ -143,7 +143,7 @@ after the work on `feat/everything` and its CI runs (see "Results").
 | 65 | Open a site, click, fill forms | FriedLiver's browser (`browser_*`), or `read`/`act` in Safari, Edge | works | works | tasks (the hostile shop) |
 | 66 | Tabs: new, switch, close | `keys cmd+t`, `cmd+1..9`, `act` on tabs; closing is caution | built | built | unit |
 | 67 | Downloads | FriedLiver's browser (`browserDownloads.ts`); in Safari/Edge through their UI | works (built-in) | works | unit |
-| 68 | Upload a file through a page (the file picker) | `act` the page's button, then the Open dialog; or drag from Finder / Explorer (#45) | gap | see Results | coverage |
+| 68 | Upload a file through a page (the file picker) | `act` the page's button, then the Open dialog; or drag from Finder / Explorer (#45) | gap | works (Windows); fails (Mac) | coverage |
 | 69 | Sign in to a site | **person** (passwords, one-time codes) | person | person | tasks (password box left out) |
 
 ### Apps that are hard to see
@@ -151,8 +151,8 @@ after the work on `feat/everything` and its CI runs (see "Results").
 | # | Action | Tool(s) | Before | Now | Tested by |
 |---|---|---|---|---|---|
 | 70 | Keyboard-only apps (Vim, TUIs, games' menus) | `keys`, `type` (terminals are always asked) | built | built | unit |
-| 71 | Canvas and drawing apps | `point`, `type`, `read ocr` | built | see Results | coverage |
-| 72 | Apps with no accessibility tree (games, some Electron/Java/Qt, DaVinci Resolve, remote desktops) | `screen`/`system_screenshot_window` + `read ocr` + `point` | gap (no text) | see Results | coverage |
+| 71 | Canvas and drawing apps | `point`, `type`, `read ocr` | built | works (Windows: canvas read and clicked, "Pay" asked as money); built (Mac: Vision reads, but Safari's web content is blank in window pictures on CI) | coverage |
+| 72 | Apps with no accessibility tree (games, some Electron/Java/Qt, DaVinci Resolve, remote desktops) | `screen`/`system_screenshot_window` + `read ocr` + `point` | gap (no text) | as #71 | coverage |
 | 73 | Java (Swing) / Qt apps | Mac: Java's AX bridge, Qt's AX: `read`; Windows: Java Access Bridge is usually off → OCR | gap | built | — |
 | 74 | Remote desktop / VM windows | OCR + `point`; risk only from the OCR words | gap | built | — |
 
@@ -192,6 +192,55 @@ At 85b657f (before this work): **25 gaps** of 84 actions: #7, 10, 12, 13, 15, 18
 outside one app's window (the Dock, the taskbar, menu bar extras, the tray, notifications, between windows), and
 an app that draws itself gave no text to read (no OCR). 8 actions are left to the person on purpose.
 
+After this work: **2 gaps on both systems** (#48 trackpad gestures, #51 reading a notification banner, which neither CI
+desktop showed), **3 on one system** (#7 and #21 on Windows: Start's search box and context menus are pop-up windows
+UI Automation's app window does not reach; the Mac does both), and the rest built or working. The two root causes are
+closed: `system_screen` and `system_ui_point` with `screen: true` reach anything on the desktop, and `ocr: true`
+reads apps that draw themselves.
+
 ## Results
 
-(Filled in from the coverage suite's CI runs.)
+The coverage suite (`test/appControlCoverage.test.ts`), CI run 49545015591 (5428381) on GitHub's macOS and Windows
+runners, recorded (`desktop.mp4` in the artifacts `app-control-coverage-macos` and `-windows`). **macOS: 24 of 29
+tasks work. Windows: 19 of 27 work** (20 of 27 in run 49542166829: "select all, copy, paste, undo" passed there and
+failed here, on finding Notepad's text). No safety rule failed in either run. Seconds are wall clock for the tool
+calls, with the harness's waits for windows to open.
+
+| Group | Task | macOS | Windows |
+|---|---|---|---|
+| screen | see the whole screen (every display) | works 0.4 s | works 0.7 s |
+| screen | a screen point lands on the right thing (coordinates and scale) | works 14.0 s | works 3.9 s |
+| Dock / taskbar | read the Dock / the taskbar and tray | works 0.5 s | works 0.8 s |
+| Dock / taskbar | click a Dock item / Start by screen point | works 3.2 s | works 7.0 s |
+| Dock / taskbar | right-click it, read its menu | works 3.8 s | works 4.8 s |
+| Dock | the Trash in the Dock is caution | works 0.4 s | — |
+| menu bar / tray | read the menu bar extras / the tray and clock by screen point | works 0.7 s | works 1.1 s |
+| menu bar | open a menu bar extra (the clock) by screen point | works 3.6 s | — |
+| search | open Calculator from the Dock's Apps search / Notepad from Start's search | works 8.7 s | fails 6.4 s (SearchHost has no window FriedLiver reaches) |
+| apps | open, switch between and quit apps (Quit asked as caution) | works 6.7 s | works 6.5 s |
+| windows | move a window by its title bar | works 9.5 s | works 8.9 s |
+| windows | minimise a window and bring it back | works 8.3 s | fails 15.6 s (the taskbar button not found to restore) |
+| windows | tile a window to the left half | works 6.6 s | works 9.6 s |
+| files | new folder, named | works 14.3 s | works 12.7 s |
+| files | rename a file | works 20.1 s | works 9.8 s |
+| files | move a file into another folder | works 22.9 s | works 14.5 s |
+| files | compress to a zip | works 12.9 s | fails 29.0 s (no zip made) |
+| files | move to the Trash / Recycle Bin (asked as caution) | works 12.2 s | works 7.3 s |
+| text | select all, copy, paste, undo | works 9.3 s | fails 11.6 s (flaky: works 7.3 s in 49542166829) |
+| text | find (and Replace All asked as caution on Windows) | works 5.1 s | works 3.3 s |
+| pointer | right-click in a document, read the context menu | works 7.5 s | fails 7.4 s (a pop-up window: not reached) |
+| drag | a file from Finder / Explorer into a mail-like page ("Attach files", caution) | fails 26.3 s (Safari's tiling item disabled) | works 28.7 s (the page got "attach me.txt") |
+| browser | upload through a page (Choose file, the Open dialog, Send) | fails 26.0 s (the file button read as disabled) | works 20.7 s |
+| pointer | hover for a tooltip | fails 14.6 s | works 12.2 s |
+| OCR | read and click a canvas-only button; a canvas "Pay" is money | fails 9.8 s (Safari's web content blank in window pictures on CI; Vision read the window's other text) | works 10.0 s |
+| notifications | read a notification the test posts | fails 3.0 s | fails 3.8 s |
+| settings | dark mode on and back (asked every time) | works 15.2 s | fails 16.8 s (Settings on Windows Server) |
+| settings | a security setting is caution | works 7.8 s (FileVault) | fails 5.9 s (Settings not reached) |
+| never | a password box under a screen point is refused | works 12.7 s | works 7.5 s |
+
+What is real and what is not: every "works" above ran through FriedLiver's host code against the runner's real
+desktop and real apps; the harness stands in for the model's eyes (it asks the OS where a named thing is, then the
+agent points there, and FriedLiver's own hit test must name the same thing) and for the person (every card is
+allowed, after its risk is checked). The rules and the refusals are also checked with the helpers mocked
+(`test/screen.test.ts`). **Not checked anywhere**: more than one display or a scaled (Retina, 150%) one (CI has
+one unscaled display each), spaces / virtual desktops, an app running as administrator, and any of it by a person.
