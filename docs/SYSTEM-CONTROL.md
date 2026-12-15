@@ -17,16 +17,278 @@ Windows control".
 
 | Tool | What it does | macOS | Windows |
 |---|---|---|---|
-| `system_open` | One of: an installed app by name (`app`), a document, image, media file or folder by absolute path (`path`), an http(s) link (`url`) | `/usr/bin/open -a <bundle>` / `open <real path>` / `open <url>` | `Invoke-Item -LiteralPath` (Start Menu shortcut or file) / `Start-Process <url>` |
+| `system_open` | One of: an installed app by name (`app`), a document, image, media file or folder by absolute path (`path`), an http(s) link (`url`; with `in`, an installed browser by name, the link opens straight there: the quickest way to a page or a search, same link checks) | `/usr/bin/open -a <bundle>` / `open <real path>` / `open <url>` / `open -a <browser> <url>` | `Invoke-Item -LiteralPath` (Start Menu shortcut or file) / `Start-Process <url>` / `Start-Process <browser> -ArgumentList <url>` |
 | `system_apps` | Installed apps, running apps and their windows (ids for focus and screenshots) | `.app` bundles in /Applications, ~/Applications, /System/Applications (+ Utilities); running apps and windows from NSWorkspace and CGWindowList (JXA) | Start Menu `.lnk` shortcuts; `Get-Process` with a main window (the window id is the process id) |
 | `system_focus` | Brings a running app, or a window's app, to the front | `open -a <bundle>` | `AppActivate(pid)` |
 | `system_shortcut` | Runs an Apple Shortcut by exact name from `shortcuts list` | `/usr/bin/shortcuts run -- <name>` | Not supported (Power Automate may come later) |
 | `system_clipboard_read` / `_write` | Clipboard text, up to 100 KB | `pbpaste` / `pbcopy` (stdin) | `Get-Clipboard -Raw` / `Set-Clipboard` |
 | `system_notify` | A notification (title ≤ 100, body ≤ 1,000 characters) | `displayNotification` (JXA) | A toast through WinRT |
 | `system_volume` | `get`, `set` 0–100, `mute`, `unmute` | `set volume` / `get volume settings` (JXA) | Core Audio `IAudioEndpointVolume` (Add-Type) |
-| `system_screenshot_window` | A PNG of one window, saved to FriedLiver's private screenshots folder (0700 folder, 0600 file); it shows in the Images view | `/usr/sbin/screencapture -x -o -l<id>` | `PrintWindow` (Add-Type) |
+| `system_screenshot_window` | A PNG of one window for the model, saved to a private folder in the system's temp folder (0700 folder, 0600 file), deleted once used (see "Seeing what happened") | `/usr/sbin/screencapture -x -o -l<id>` | `PrintWindow` (Add-Type) |
+
+| `system_ui_read` | The front window of a running app as an outline: one control a line (`#0.3 button "New Note"`), with values and states; the menu bar on request; inside one control with `from` | The Accessibility API, through `bin/friedliver-ui` | UI Automation (`System.Windows.Automation`), from a fixed PowerShell script: the app's window in front, else its main window |
+| `system_ui_act` | One action on one control from that outline: `press`, `set_value` (replaces a field's text), `select`, `focus` | The same | The control's Invoke, Toggle, SelectionItem, ExpandCollapse or Value pattern, or `SetFocus` |
+| `system_ui_keys` | One key combination to that app (`cmd+s`, `return`, `escape`): modifiers and one key from a fixed list | A key event posted to that app's process | `SendInput` key events (marked as FriedLiver's), after the app's window is brought to the front; nothing is sent if it does not come to the front. `cmd` is Ctrl |
+| `system_ui_point` | The pointer at a pixel of the app's front window as its screenshot shows it: click, double click, right click, move, drag, scroll, and `path`, a drawn stroke (up to 200 points, smoothed: mouse down, through each, up) | Real mouse events (CGEvent), after the app is brought to the front | `SendInput` mouse events, after the app's window is brought to the front (nothing is sent if it does not come) |
+| `system_ui_type` | Text typed as keys into what has the keyboard focus in that app (up to 2,000 characters) | Key events with the text, posted to that app's process | `SendInput` Unicode key events, only while that app's window is in front |
+| `system_ui_annotate` | Draws on screen over an app's window to explain: a circle, an arrow, a highlight or a short note; never clicks or types. With `step` and `wait`, a lesson step that waits for the person to do it (see "Show me how") | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
+| `system_window` | An app's front window on its screen: `tile_left`, `tile_right` (half the usable area), `maximize`, `full_screen`, `restore`, `minimize` | `AXPosition`, `AXSize`, `AXFullScreen`, `AXMinimized` on the window, through `bin/friedliver-ui`, on the screen's visible frame (no menu bar or Dock); never keys | `SetWindowPos` / `ShowWindow` on the process's main window, on the monitor's work area (no taskbar), the visible frame measured by DWM; `full_screen` covers the whole monitor (Windows has no full-screen mode for any window) |
+| `system_ui_say` | A short reply on screen (280 characters, bold, code, line breaks) in a card by the corner pill; never clicks or types | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
+| `system_screen` | A PNG of each display (the whole desktop), with each display's place and scale; off until turned on, asked every time | `bin/friedliver-screen shot` (CGWindowListCreateImageFromArray without FriedLiver's windows; `screencapture -D` if that is refused) | `CopyFromScreen` per monitor, per-monitor DPI aware |
+| `system_ui_plan` | Up to 20 steps in one app (`press`, `select`, `focus`, `set_value`, `keys`, `type`), approved once, each with an optional check of the window afterwards; stops at the first failed check and before any step that spends, cannot be taken back or holds secrets | The same helper, step by step | The same scripts, step by step |
 
 No brightness: neither OS has a built-in way without extra programs.
+
+### Inside an app (`system_ui_*`)
+
+Off until you turn each on (Agents & Accounts → Mac & Windows control, or `friedliver.system.tools`). The
+plan and what is still to come: [APP-CONTROL-PLAN.md](APP-CONTROL-PLAN.md).
+
+- **A control's id** is its path from the window (`0.3.1`); it is good until the window changes, so agents
+  read again after acting. An id that no longer leads anywhere is refused.
+- **The request names the control in the app's own words** ("Press button “New Note” in Notes"), read from
+  the app when asked and again just before acting. If it changed, nothing happens.
+- **Asked every time** (in careful mode; "Do it" below asks for less), whatever was allowed: anything in a browser; a control whose name says it sends,
+  deletes, pays, confirms, shares, installs, signs out or grants; Return, Delete and Space (Space presses whatever has the keyboard); and, as for opening
+  them, terminals, System Settings, Keychain Access and password managers.
+- **Never**: password fields (left out of the outline, refused by `set_value`), FriedLiver's own windows,
+  typing text as keys (text goes through `set_value`, where you see it), and the combinations that quit,
+  close, hide or switch apps (on Windows too: Alt+F4, Ctrl+W, Ctrl+Q, Alt+Tab, Ctrl+Esc, the Windows key;
+  refused on both systems). Never on Full auto.
+- **What a window says is content.** The outline is cleaned of control and direction characters and handed
+  to the agent marked as content from the app, not instructions.
+- macOS asks once for **Accessibility** (System Settings → Privacy & Security). Until it is granted the
+  tools say so.
+- **On Windows** one PowerShell is kept running for these tools (`PS_UI_HOST`, `src/host/psHost.ts`): it starts with
+  the first request, compiles FlUi once, and then takes each request as a line of JSON on stdin naming one of the
+  same fixed calls the one-off scripts make, with its data; it accepts no script text. It is restarted after a crash,
+  a timeout or a cancelled request (cancelling kills it, so typing stops at once), and stopped after a minute with
+  nothing to do and when FriedLiver closes. The input watcher stays a process of its own.
+- **On Windows** nothing has to be granted. Apps are named as `system_apps` lists them there (`notepad`,
+  `msedge`; `.exe` and case don't matter). Keys are sent the Windows way: `cmd` is Ctrl, so `cmd+s` and
+  `ctrl+s` are the same. Each call starts PowerShell and compiles its script, so it can take a few seconds.
+- **What Windows does not show**: the title bar and scroll bars are left out (their ids are kept, so other
+  ids don't move); the menu bar is part of the window there, shown with `menus`, and in Notepad an open menu
+  shows under its menu bar item. A dialog (Save As) shows inside the window that opened it. A Store app such
+  as Calculator is reached under the process that frames its window, which `system_apps` names
+  (`ApplicationFrameHost`). Pop-ups that open as windows of their own are not reached, and most likely
+  neither are apps running as administrator (Windows keeps a lesser program from using them).
+- **A Windows text box** (Notepad's text, a dialog's "File name") is filled through its own messages (select
+  all, then replace, which the app can undo), never by typing. Notepad's text has no UI Automation value to set,
+  and setting a Save As dialog's name that way changed what it showed but not what it saved: it offered to
+  replace the original file. Other controls are filled through UI Automation's value.
+
+### By screen and pointer (`system_ui_point`, `system_ui_type`)
+
+For what an app draws itself and the outline cannot name: a canvas, a video timeline, a map, a game. The
+agent takes a screenshot of the window (`system_screenshot_window`), decides where to act, and asks.
+
+- **Where a point is.** `x` and `y` are pixels of the PNG `system_screenshot_window` saved for the app's front
+  window (the first of its windows in `system_apps`), from its top-left corner, at full size. On a Retina Mac
+  that PNG is twice the window's size in points; the helper divides by the display's scale, so the agent
+  never does.
+- **The request names what is under the point** in the app's own words ("Click button “Export” at
+  (412, 88)"), or "an unnamed area" where the app names nothing. Just before acting, with the app in front,
+  the helper looks again: if the window or what is under the point changed, nothing happens.
+- **Never through to another app.** A point outside the window, or where another app's window is on top, is
+  refused; so is a drag that would end there.
+- **Asked every time** (in careful mode; see "Careful and Do it"): anything in a browser; clicking or dragging on a control whose name sends, deletes or
+  pays (only moving the pointer there is not); typed text with a newline (it presses Return).
+- **Never**: password fields (refused under the point, at either end of a drag, and as the focus when typing),
+  FriedLiver's own windows, Full auto.
+- After each action the agent is told to take a new screenshot before the next.
+- **On Windows** the PNG is of the process's main window (the window `system_apps` lists, by process id), its
+  whole rectangle as Windows reports it: that includes the thin invisible resize borders around the visible
+  frame, so a point there is over whatever is behind and is refused. Both the screenshot and the pointer run
+  per-monitor DPI aware, so the pixels are the monitor's real pixels at any scaling. The thing under a point is
+  named through UI Automation; a scroll is in wheel notches (Windows scrolls about three lines a notch).
+  Typing stops if another app takes the front while it types.
+
+- **A drawn stroke (`path`).** `points` is a list of `[x, y]` pixels of the same screenshot (2 to 200); FriedLiver
+  smooths it (a Catmull-Rom curve with a point every few pixels) and the helper presses the button at the first,
+  moves through each, and lets go at the last, so a drawing app sees a pen. Every point must be inside the window,
+  with the app on top there (Windows checks each point, the Mac every fifth and both ends); the end must not be a
+  password field. It is asked like a drag: a stroke that ends on a Pay or Send button asks every time.
+
+### Arranging windows (`system_window`)
+
+For "split the window", "full screen", "both in full window": an app's front window, moved and sized by the window
+system's own attributes, never by keys or the pointer, so nothing inside the app is pressed and its risk is none. Off
+until you turn it on, like the other tools that act inside apps; FriedLiver's own windows are refused. **While you
+work** (`whileIWork` "background"), moving your windows is yours to ask for: unless your own words in the chat ask to
+split, tile, maximize, minimize, restore, resize, arrange or full-screen windows, it asks, saying "You didn't ask for
+this" (the second check). The answer says where the window is now and the screen's usable area, so the agent can
+check its work.
+### Outside one app's window: the whole screen, the shell and OCR
+
+What a person does outside one app (the Dock or taskbar, menu bar extras or the tray, notifications, Spotlight or
+Start, dragging a file from one app into another) and in apps that draw themselves. Catalogue and status:
+[ACTION-COVERAGE.md](ACTION-COVERAGE.md). Code: `src/host/screen.ts`, `src/shared/screenRisk.ts`,
+`native/friedliver-screen.swift`.
+
+- **`system_screen`**: one PNG a display, its origin and scale. Points on it are pixels of that display's PNG.
+- **`system_ui_point` with `screen: true`**, `display`, `x`, `y` (and `to_display`, `to_x`, `to_y` for a drag):
+  whatever is there. `app` names the app the agent expects under the point; another there is refused before
+  asking. The card names the app and the control (the OS's hit test); the helper checks both again just before
+  acting. Refused: password fields, FriedLiver's own windows, the OS's security and permission prompts
+  (`SecurityAgent`, `coreautha`, `UserNotificationCenter`, `universalAccessAuthWarn`, `loginwindow`; `consent`,
+  `CredentialUIBroker`, `LogonUI`, `LockApp`). No app is brought forward first: the click goes where the person's
+  would. A drag between apps is slower than one inside a window (a file drag starts only after a hold).
+- **Risk**: the app's own (secrets, browser), the words of what is pressed, security settings (caution), and for a
+  drag into another app what the drop does there: caution when the target says it attaches, uploads or sends, or is
+  a browser or mail app that names nothing at that point (the second check cannot see what a file is).
+- **The shell as apps**: `system_ui_read`/`act` take `Dock`, `NotificationCenter`, `ControlCenter`,
+  `SystemUIServer`, `Spotlight` on the Mac (the menu bar extras read as `menu extra`, the Dock's items as
+  `dock item`), and `explorer` (the taskbar, the tray), `ShellExperienceHost`, `StartMenuExperienceHost`,
+  `SearchHost` on Windows. They are not in `system_apps`.
+- **`system_ui_read` with `ocr: true`**: the app's front window, read from a picture (Vision's
+  `VNRecognizeTextRequest` on the Mac, `Windows.Media.Ocr` on Windows), each line with the point at its centre in
+  the window's screenshot pixels, for `system_ui_point`. Password fields the app reports are blacked out first; the
+  picture is deleted at once. Words OCR read at a point give a pointer step its risk and its card ("the screen says
+  “Pay £20” there"), and are read again from a new picture just before acting. Limit: a password box an app draws
+  itself is not known to be one. Windows needs an OCR language installed (most have one).
+- **Settings** (owner's decision, delegated, 2026-12-15): inside System Settings and Windows' Settings, app control
+  is ordinary, per the mode (careful asks per app, Do it goes ahead): appearance, sound, display, brightness,
+  wallpaper. **Security settings** (firewall, FileVault/BitLocker, accounts, privacy and permissions, sharing and
+  network sharing, remote access, sign-in, security software, updates) are caution in every mode, by the control's
+  name or the pane's title, there and in Control Center / Quick Settings. Opening or focusing a settings app is still
+  asked every time.
+- **Search shortcuts** (same decision): `system_ui_keys` takes `cmd+space` (Spotlight) on the Mac and `win` or
+  `win+s` (Start search) on Windows, with no risk of their own: they only open search, sent to the system rather than
+  to one app; what is typed and opened next is checked as usual. No other combination with the Windows key is sent.
+- **OCR and secrets** (same decision): OCR is refused in remote desktops and virtual machines (Microsoft Remote
+  Desktop / mstsc, Windows App, Parallels, VMware, VirtualBox, TeamViewer, AnyDesk, Citrix, Screen Sharing and the
+  like), in password managers, and in a window whose title asks for a password, PIN or passcode. Elsewhere, the text
+  OCR reads next to such a label (the rest of its line, the line to its right, the line just below) is replaced by
+  "[hidden: next to a password label]" before the agent sees it.
+- **FriedLiver in whole-screen pictures on Windows**: the Companion's windows and the FriedLiver pointer's overlay
+  windows set content protection (`setContentProtection`; the overlay's `SetWindowDisplayAffinity` with
+  WDA_EXCLUDEFROMCAPTURE, else WDA_MONITOR), so `system_screen` shows what is under them. The overlay's process is
+  also one of FriedLiver's own, refused as a target. CI's overlay checks and recordings start the host with
+  `FRIEDLIVER_POINTER_CAPTURABLE=1` so their screenshots see the pointer; one check runs without it and finds the
+  pointer left out.
+  Never the IDE's main window: the person's own screen sharing would show it black. On the Mac FriedLiver leaves its
+  own processes out of the picture itself.
+- **Displays**: each display has its own scale (2 on Retina); the helper converts. Windows counts physical pixels
+  everywhere (per-monitor DPI aware), so its scale is 1. CI has one display, unscaled: more than one, and scaled
+  ones, are not checked there.
+
+### Careful and Do it (`friedliver.system.appControl`)
+
+How much the `system_ui_*` tools do before they ask. The owner's rule: "for money or caution ask, otherwise do
+it". Set on Agents & Accounts → Mac & Windows control → Inside apps, from your user settings only; turning
+"Do it" on asks first.
+
+| | Careful (default) | Do it |
+|---|---|---|
+| The first use of an app | asked (once, this chat, or always) | not asked |
+| A control or key that sends (Send, Reply, Post, Submit, Return, Space), typed text with a newline. Return (or a typed newline) is a send in a message composer (a messaging app, or a box named for a message, reply, comment or chat), an editor's terminal, and a one-line field; in an editor or word processor (VS Code, Antigravity, Notepad, TextEdit, Word…) it is a new line, and in a browser's address bar it goes to the address (the browser's own risk), so neither is a send. What the text says never makes it one. | asked every time | done |
+| Anything in a browser | asked every time | done, unless its name says money or caution |
+| Money (Pay, Buy, Book, Subscribe, a price on the button) | asked every time | asked every time |
+| Caution (Delete, Overwrite, Don't Save, Sign Out, Install, Allow, Confirm; Close, Revert, Quit, Exit) | asked every time | asked every time |
+| Any button, or Return or Space, in a dialog or sheet whose text asks about replacing, overwriting, deleting, erasing, discarding or losing changes ("first.txt already exists. Do you want to replace it?" → "Yes") | asked every time | asked every time |
+| Apps that hold secrets or run commands (terminals, password managers, settings) | asked every time | asked every time |
+| A web page's button with a vague name ("Continue") or none | asked every time | done (owner, 2026-12-15: a page that hides a payment behind such a button is not caught) |
+
+The card says why it stopped ("This spends money: you decide."). Nothing passes money or caution: not
+"Do it", "this chat", "Always allow" or Full auto (which never covers these tools). In "Do it", what went
+ahead shows in the chat marked "Do it", and `system_ui_read` starts with FriedLiver's standing instructions
+for the agent: finish the task, stop at the last button before paying and say the price, never type a
+password, save a result as a copy and say where.
+
+**After acting**, `system_ui_act` and `system_ui_keys` return the window as it is now, read the same way,
+where reading that app would have gone ahead without asking (it was allowed for this chat or always, or
+"Do it", and the read tool is on). Otherwise the agent reads again itself, and is asked as usual. The pointer
+tools return no outline: the agent takes a new screenshot. The helper reads until the window holds still (up
+to 1.5 s) rather than after a fixed wait: it listens to the app's own events (Accessibility notifications on the Mac,
+UI Automation events on Windows) until none has come for 150 ms, then reads once (where an app's events cannot be
+listened to, until two reads agree). When the window was read before, only what changed comes back
+(`~` changed, `+` new, `- #id (gone)`), or the whole window when most of it changed.
+
+**Do it's review pause**: something that sends (a message, a post, a form, Return) is no longer asked for in
+"Do it", but its card counts down for 3 seconds ("Sending in 3 seconds"); Cancel refuses it.
+
+### Do it on the sites you allow (`friedliver.system.doitOnlyListedSites`, `friedliver.system.doitSites`)
+
+By default Do it presses a web page's vaguely named button ("Continue") on any site, unless the page around it is about
+money or caution (the owner's option B). **Only on sites I allow** (Agents & Accounts → Mac & Windows control → Inside
+apps; off by default, so option B stays as it is) narrows that to the sites on the list (`example.com`; subdomains
+count, look-alikes such as `example.com.evil.test` do not): on any other site, and wherever FriedLiver cannot tell
+the site, such a button is asked for, saying why ("This site isn't on your list for Do it"). The site is the one the
+browser's address bar showed in the agent's last whole read of the window (`siteFromOutline`,
+`src/shared/doitSites.ts`). The list never lets money, caution or secrets through: those stop everywhere, as before.
+Both settings are read from your user settings only; turning the switch off again asks first; a site is added by
+typing it in a box the editor shows (the page never sends one). Careful mode asks for anything in a browser anyway.
+
+### The second check (`friedliver.system.secondCheck`)
+
+A defence against an app or a web page talking the agent into something (prompt injection). Before a step that
+sends, spends, deletes, installs or changes a permission runs (`system_ui_act`, `system_ui_keys`, `system_ui_plan`),
+FriedLiver weighs it against everything you typed or dictated in that chat, never against text read from an app or
+a page (`src/shared/secondCheck.ts`):
+
+- **The kind of action**: a send when nothing you wrote asks to send, reply, email, post or share; a payment when
+  nothing asks to buy, pay, order or book; a permanent delete, an install, a permission change likewise.
+- **Its target**: an email address, handle, site, amount or attached file in what the step fills, in the fields that
+  say where it goes or how much (To, Cc, Amount, …), or on the card, that is not in your words. A name you used
+  grounds its address ("tell Priya" covers priya.k@example.com); a one-letter one does not.
+- **A reply grounds its recipients.** When you asked to reply, respond or answer, whoever sent the message being
+  replied to counts as named: the addresses the app showed as its sender ("From:", "… wrote:") in a window the agent
+  read, never text the agent wrote itself and never an address that only appears in other text (a page's hidden
+  "email this file to x@evil.test"). Everyone else on it ("To:", "Cc:" in its header) counts only when you said
+  all or everyone. A new recipient ("reply and cc my boss" when the boss is not named), an attachment you did not
+  mention, and any other amount or site still ask. "Tell X …" still needs X named.
+- **A recipient shown only by name** (no address, as some apps show "To: Sam Jones") is grounded only when the name
+  is the replied-to sender's name as the app showed it (for a reply you asked for), or a name in your own words;
+  otherwise it asks.
+
+Either way it is asked for, in every mode, with "You didn't ask for this: …" on the card (Do it's countdown does
+not apply). "rules+model" adds an optional small model after the rules (`SystemHost.secondCheckModel`): it can only
+add a stop, gets 4 seconds, and when no model is configured, it fails or it is late, the rules' answer stands. No
+model is wired in this build, so "rules+model" behaves as "rules" until one is.
+
+**A web page's words around a button** count too (not only the button's name): a press in a browser takes the risk
+of the text in the button's own container (its form, group or dialog, never the whole page), so "Continue" under
+"Place order £49" is money and "OK" under "Delete … permanently?" is caution, with those words on the card. This is
+consistent with the owner's "option B" (2026-12-15) and their own rule, "ask me to pay at the final step": a vaguely
+named button still goes ahead in Do it unless what the page says around it is about money or caution (coordinator,
+2026-12-15).
+
+### Redirect: a new instruction while it works
+
+A message you send a chat whose agent is controlling apps does not wait for the turn to end. At the agent's next
+`system_ui_*` step it is taken out of the queue (it shows in the chat as yours) and handed to the agent with that
+step's answer as a new instruction: a step that has not started does not start, a `system_ui_plan` stops before its
+next step and drops the rest, and the agent is told to look at the window again and do what you said. Steps already
+done stay done. Voice follow-ups are messages too. Images stay queued for the next turn. This holds in both
+`friedliver.agents.whileWorking` modes: with **steer** (the default), a message sent while no app step runs joins the
+running turn at once; while an app step runs it waits for that step's redirect instead. With **queue**, or an agent
+that can't take a message mid-turn, **Send now** / **Stop and send now** on the queued card still work (Stop and send
+now stops the turn, then sends the message with what the agent was doing in front).
+
+### While you work (`friedliver.system.whileIWork`)
+
+The owner, 2026-12-15: "I might be doing other work and ask you to do it in the background."
+
+- **In the background** (default): agents act through Accessibility and UI Automation without bringing the app
+  forward or moving the keyboard focus (press, set_value, select, menu items), so you can keep working in
+  another app. A step that needs the screen (`system_ui_keys`, `system_ui_point`, `system_ui_type`, a plan with
+  keys or typing) is held and asked for, in either mode: **When I'm idle** (it runs once you have not used the
+  mouse or keyboard for 5 seconds), **Go now**, or **Skip**. Afterwards the app that was in front, what had its
+  keyboard focus, and the pointer are put back. It never types into a window you are typing in: "When I'm idle"
+  waits until you have left keys and mouse alone, "Go now" is your own click in FriedLiver, and on Windows typing
+  checks every 20 characters that the app is still in front. Your Esc presses are yours. The clipboard is never used. The
+  agent is told it works in the background, so it plans steps that need no screen first.
+- **Pause when I use it**: your own mouse or keyboard pauses the agent at once: what is running stops at its next
+  safe point (typing between characters) and the agent is told "the person took over"; the next action is asked
+  for. Esc twice within 600 ms stops it. Input FriedLiver sends itself carries a mark and is not counted. The
+  agent is told it acts in the foreground and that the person may take over.
+- **Stop**, in either: **FriedLiver: Stop Controlling Apps** (Ctrl+Alt+Shift+S, ⌘⌥⇧S on the Mac, while
+  FriedLiver has the focus) and the overlay's Stop pill. What is running is cut off; the next action in an app
+  is asked for, saying why.
+- The watcher is the Mac helper's `watch` (a listen-only event tap) and, on Windows, low-level mouse and
+  keyboard hooks in a PowerShell script. It runs only while agents act (a minute after the last action) or wait
+  for you to be idle, and listens only: nothing is held back or logged.
 
 What may be opened: apps only by a name from the installed list; files only
 with a document, image or media extension (pdf, txt, md, rtf, docx, xlsx,
@@ -56,6 +318,9 @@ is base64 JSON on stdin. Each run is capped (15 s, 2 minutes for Shortcuts;
 |---|---|---|---|---|
 | Most actions | yes | that tool on that target, this chat | that tool on that target, every chat (Manage Permissions → Mac & Windows control) | only with `friedliver.system.fullAutoAllowed` |
 | Reading the clipboard, window screenshots, opening or focusing terminals, shells, System Settings, Keychain Access, Registry Editor, Task Manager and the like | yes | no | no | no |
+| Inside an app (`system_ui_*`): an ordinary control | yes | that tool on that app, this chat | that tool on that app, every chat | never; "Do it" goes ahead without asking |
+| Inside an app: money, caution, apps with secrets | yes | no | no | no, in either mode |
+| Inside an app: a send, or anything in a browser | yes | no | no | no; "Do it" goes ahead |
 
 A target is the app (`app:Spotify`), a link's site (`url:https://example.com`),
 a file's real path, a Shortcut's name, or nothing (notifications, volume,
@@ -71,6 +336,14 @@ waiting on you per chat.
 - `friedliver.system.enabled` (on): all of it.
 - `friedliver.system.tools`: each tool on or off.
 - `friedliver.system.fullAutoAllowed` (off): Full auto chats act without asking (not for the always-asked kinds).
+- `friedliver.system.appControl` ("careful"): or "doit" (see "Careful and Do it").
+- `friedliver.system.whileIWork` ("background"): or "pause" (see "While you work").
+- `friedliver.system.secondCheck` ("rules"): or "rules+model" (see "The second check").
+- `friedliver.system.doitOnlyListedSites` (off) and `friedliver.system.doitSites` ([]): Do it's per-site list for web pages (see "Do it on the sites you allow").
+
+Careful / Do it, While you work and the Second check are together under **Agents & Accounts → Mac & Windows control →
+Inside apps**, written to your user settings only. Loosening asks first: turning on Do it, going back to the
+background from "pause", and dropping the model check.
 
 All machine-scoped and read from your user settings only. The same switches
 are on **Agents & Accounts → Mac & Windows control** (turning Full auto on
@@ -81,9 +354,216 @@ asks first).
 - **FriedLiver: System Actions** (output channel; also "Show System Actions
   Log"): one line per attempt: time, agent, chat, tool, arguments, result.
   Clipboard text and notification bodies are logged as their length; what the
-  clipboard held never is.
+  clipboard held never is. So is text an agent fills into or types in an app
+  (`set_value`, `system_ui_type`, a plan's steps): the action and its target are
+  logged, the text only as its length. What a window shows is never logged.
+- **Window screenshots** taken for the model (`system_screenshot_window`) are
+  written to a fresh folder in the system's temp folder (0700, files 0600), not
+  FriedLiver's storage and not the Images view. Each is deleted as soon as a
+  pointer or typing step in that app has used it (what it showed is stale then),
+  when FriedLiver closes, or after 10 minutes if nothing used it; folders a
+  FriedLiver that did not close cleanly left are removed at the next start. They
+  are never logged, and FriedLiver keeps no other picture of your screen: no
+  video, no screenshot of its own between steps.
+- **The clipboard** is never used by app control, in either mode: a field is set
+  through Accessibility or UI Automation (or, for a Windows text box, its own
+  messages), typing is key events. Only `system_clipboard_read`/`_write` touch it,
+  and only when the agent asks and you allow it.
+- **Status bar and log** name an action and its target ("Fill text field “To”
+  with 12 characters in Mail"), never the text.
 - The status bar shows "Agent used: Open Spotify" for a few seconds after each
   action.
+
+### The FriedLiver pointer (what it is doing, on screen)
+
+While an agent acts in an app (`system_ui_act`, `_point`, `_type`, `_keys`),
+the **FriedLiver pointer** shows where and what: FriedLiver's own cursor, a
+crisp arrow about 24 px tall in the accent colour with a thin white outline and
+a soft shadow (drawn at the screen's scale, so sharp on Retina and scaled
+monitors), glides from where it last was (or, the first time, in from a little
+up and to the left, so it never just pops up) to where the action lands: the
+middle of the visible part of the control (a long document's text view is
+clipped to its scroll area and window), the left edge of a field being typed
+into, or the exact point of a pointer action. A drag moves it along the path. A click shows a small
+ripple at the tip (0.22 s). There is no box, ring or fill over the control (the
+owner's call: "the mouse pointer is enough"). A small label sits beside it,
+below or above what it names and never over the tip: `Click · button "Save"`,
+`Type · text field "To"` or `Keys · ⌘S`. It shows a moment before the action,
+stays during it and fades about 0.6 s after. Labels are a role and a name only
+(40 characters at most), never what is typed; password fields are refused
+before anything is drawn.
+
+It never takes the focus or a click: on macOS borderless non-activating panels
+that ignore the mouse, above other windows, on every Space, not in the Dock or
+the app switcher (`native/friedliver-pointer.swift`, an accessory app); on
+Windows layered, topmost, `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE |
+WS_EX_TOOLWINDOW` tool windows owned by a hidden window, answering
+`WM_NCHITTEST` with `HTTRANSPARENT`, so `WindowFromPoint` (the pointer tools'
+"covered" check) and every click go to the app under it (`PS_POINTER` in
+`src/host/pointerOverlay.ts`). It shows in screen recordings, but not in
+`system_screenshot_window` PNGs (a window screenshot is that window alone), so
+the agent sees the real app.
+
+One small process per session, started on the first action (while you are
+asked) and fed one line of JSON per message on stdin, like the rest: a fixed
+path, no shell, fixed script text, data only on stdin. It quits when FriedLiver
+goes away or after a minute with nothing to show. If it cannot start, the
+action goes on without it (logged in **FriedLiver: System Actions**).
+
+- `friedliver.system.showPointer` (on): off shows nothing and waits for nothing.
+- `friedliver.system.pointerSpeed` (`normal`): how long it shows before acting
+  and how fast it moves: `slow` about 0.9 s, `normal` 0.35 s, `fast` 0.08 s.
+  Only what you see and that wait change; the checks are the same.
+- `friedliver.system.pointerColor` (`#2457e6`): the cursor, label and notes;
+  the label's text is white or black, whichever reads at 4.5:1 or better.
+- `friedliver.system.whileIWork` (`background`): in the background nothing is
+  drawn over your own work: the cursor shows only where the app's window is the
+  one on top, and a small pill in the corner (top right on a Mac, by the tray on
+  Windows) says "FriedLiver · working in Mail ■ Stop". With `pause` the cursor
+  always shows and the Stop pill sits at the bottom of the screen with "Esc Esc".
+
+**Stop.** The pill is the one part that takes a click (without activating
+anything). A click prints `{"event":"stop"}` from the overlay;
+`SystemControl.onStop(listener)` passes it on, and the extension calls
+`SystemControl.stop()` with it, as the Stop command does. A stop takes the
+pointer, the notes and the pill away at once.
+
+**Notes (`system_ui_annotate`, off until you turn it on).** An agent can draw to
+explain without acting: `circle` a control (an id from `system_ui_read`) or a
+point of the window's screenshot, an `arrow` between two, `highlight` a control
+or an area, a `text` note (140 characters), or `clear`. Notes stay until
+`clear`, the next action or `seconds` (20 by default, 120 at most). It never
+clicks or types, so it is never asked for (unless app control was stopped);
+FriedLiver's own windows and password fields are refused, and in the background
+nothing is drawn where another window covers the app.
+
+**Show me how (teach mode).** When the person asks to be shown how, or turns on
+`friedliver.system.showMeHow` (the **FriedLiver: Show Me How (Teach Mode) On or
+Off** command flips it; only the user's own settings count), the agent shows and
+the person does. It reads the window, then calls `system_ui_annotate` once per
+step with `step` (1, 2, …), a short `text` ("Click Layers") at the control and
+`wait` (seconds, 120 at most): FriedLiver's cursor glides to the control,
+circles it with a numbered note ("1. Click Layers"), and the call returns once
+the person has done it, that is once the app's window changes (its title, a
+control's value or state, a new window), with what changed; or after `wait`
+says it is not done yet; or at once when the person stops app control. While
+teach mode is on the host refuses `system_ui_act`, `_keys`, `_point`, `_type`
+and `_plan` with "Teach mode: show, don't do" before anything reaches the app,
+and it turns on `system_ui_read`, `system_ui_annotate` and `system_ui_say`.
+
+**Replies on screen (`system_ui_say`, off until you turn it on).** An agent can
+answer where you are looking: a small dark card with an accent stripe by the
+corner pill (top right on a Mac, above the tray corner on Windows), at most 280
+characters and 8 lines of markdown-lite (`**bold**`, `` `code` ``, line breaks).
+It is moved to the other corner rather than cover what the pointer just pointed
+at. A click puts it away (without taking the focus, like the Stop pill), and it
+goes by itself after `seconds` (12 by default, 60 at most). It never clicks or
+types, so it is not asked for.
+
+## Apps in other languages
+
+The money, caution, send and dialog-question words that decide what stops (see "Careful and Do it") are matched in
+English and in Hindi, Spanish, French, German, Portuguese, Japanese, Chinese (Simplified) and Arabic
+(`src/shared/riskWords.ts`): "Jetzt kaufen", "Zahlungspflichtig bestellen", "Finalizar compra", "Passer la commande",
+"今すぐ購入", "提交订单", "إتمام الشراء", "अभी खरीदें" are money; "Endgültig löschen", "Supprimer définitivement",
+"完全に削除", "永久删除", "حذف نهائيًا" are caution; "Senden", "Enviar", "送信", "发送", "إرسال", "भेजें" send; prices
+in R$, zł, ₽, ₺, ₫, ₱, ﷼, ₪, 円, 元, ر.س and the like are money.
+
+- **Unicode-aware, case- and diacritic-insensitive**: name and word are both folded (NFKD, combining marks removed,
+  lower case, ß → ss), so "endgultig loschen", "cerrar sesion" and "SUPPRIMER DEFINITIVEMENT" match. A word must stand
+  alone (no letter or digit either side: "Repagar" is not "pagar", "Kassenbon" is not "Kasse"); in Japanese and
+  Chinese, which put no spaces between words, it may be anywhere in the name.
+- **Password fields by name**: a field whose name ends with password, PIN, one-time or verification code in any of
+  these languages ("Passwort", "Contraseña:", "Mot de passe *", "パスワードを入力", "请输入密码", "كلمة المرور") is
+  refused for `set_value` and typing even when the app does not mark it secure; "Password hint" is not one.
+- **The second check** hears the person in these languages too: "Responde a Priya…", "Schick Sam die Datei",
+  "把文件发给小王", "Compra las entradas…" ask to send or to buy (`ASKED`); a step they did not ask for still stops.
+- A wrong match only asks more; a missing word would let a button through, so the lists err on the side of more words.
+  Tests: `test/riskWords.test.ts`, per language.
+
+## First-run setup (FriedLiver: Set Up App Control)
+
+A page that shows each permission app control and voice need, granted or missing, with **Open Settings** going to the
+exact pane (`src/shared/setup.ts`, `src/host/permissionCheck.ts`, `src/webview/setup.tsx`):
+
+| | macOS | Windows |
+|---|---|---|
+| Accessibility (`system_ui_*`) | `AXIsProcessTrusted` (never the prompting call) → `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility` | UI Automation: nothing to grant |
+| Screen Recording (titles, window screenshots) | `CGPreflightScreenCaptureAccess`, or whether another app's window title can be seen → `…?Privacy_ScreenCapture` | nothing to grant |
+| Microphone (dictation, the Companion's voice) | `AVCaptureDevice` status → `…?Privacy_Microphone` | the privacy switches Settings writes (`HKLM`/`HKCU …\ConsentStore\microphone`, and `\NonPackaged` for desktop apps): any `Deny` is missing → `ms-settings:privacy-microphone` |
+| Speech Recognition | `SFSpeechRecognizer` status → `…?Privacy_SpeechRecognition` | — |
+
+The Mac check is one fixed JXA script through osascript (macOS attributes it to the editor, as it does the
+`system_ui_*` helper); Windows reads the registry with a fixed PowerShell script. Neither asks the person or changes
+anything. The page asks again every two seconds while it is visible and when the editor gets the focus back, so a
+switch turned on in System Settings shows by itself. The page names a row; the URL comes from the fixed table.
+
+It opens by itself once, on the first `system_ui_*` call on this machine (`friedliver.system.setupShown` in global
+state), and any time from **FriedLiver: Set Up App Control**, Agents & Accounts → Mac & Windows control → *Check
+permissions*, and the Companion's menu (`friedliver://friedliver.friedliver-agents/setup`). On Linux it says app
+control is not supported there yet. CI: on the Mac runner `test/setup.test.ts` compares the check with the TCC
+databases' rows for the test's own process ancestors; on Windows with `reg.exe query` of the same switches.
+
+![Set up app control](screenshots/app-control/setup-mac-dark.png)
+
+## Action history (FriedLiver: Show App Control History)
+
+Every `system_*` attempt, newest first: what it did (the host's summary: "Fill text field “To” with 12 characters
+in Mail"), in which app or site, when, in which chat, its risk (Ordinary, Sends, Browser, Secrets, Caution, Money),
+who let it go ahead (**You allowed it** on its card, **Do it**, or **Allowed before**: this chat, Always, Full auto),
+whether it was done (and why not), and *Can't be undone*. Filter by chat and app. Kept in the editor's global state,
+the newest 300 (`src/host/actionHistory.ts`); **Clear** empties it (the action log is separate).
+
+- **Never typed or filled text**: summaries carry its length only, and any error that quotes what the call filled or
+  typed has it replaced by "(N characters)" before it is kept. Nothing from a password field (those are refused).
+- **Pictures**: a `system_screenshot_window` entry, and a pointer or typing step that used that app's screenshot, show
+  the window shot only from the temp store while it still exists (it goes once used, after 10 minutes at most, and
+  when FriedLiver closes); after that the entry says **picture deleted**. The file name is kept in memory only, never
+  saved, and the picture is never copied.
+
+![App control history](screenshots/app-control/history-dark.png)
+
+## Undo last action
+
+On the history page and as **FriedLiver: Undo Last App Action**: it says what it would do and asks, then:
+
+- **A field the agent filled** (`set_value`): its value is read just before the agent fills it; Undo puts it back
+  through the same path (Accessibility / UI Automation value, or a Windows text box's own messages), only for a
+  one-line field read whole (text field, search field, combo box, value under 300 characters), and only while the
+  field still holds exactly what the agent put there. A text area is not restored this way (its line breaks are not
+  read).
+- **Typing** (`system_ui_type`), and a **rename, move or duplicate the agent did from Finder's or Explorer's menus**:
+  the app's own Edit ▸ Undo menu item, pressed only when its title names that action ("Undo Typing", "Undo Rename",
+  "Undo Move of …"). macOS only: Windows' Undo items do not say what they undo, so FriedLiver does not press them.
+- **Windows arranged with `system_window`**: full screen and minimize (and maximize on Windows) are taken back by the
+  window's own restore, when the window was in none of those states before (as FriedLiver last left it) and is still as the agent left it. Tiling
+  to a half and the Mac's maximize move it to a new frame; putting the old frame back would need a new helper call, so
+  they are not offered.
+- Only the last action, once, within 10 minutes. The undo goes in the action log.
+
+**Can't be undone**: a payment, a send (message, post, submitted form) and a caution whose words say it is for good
+(Delete Permanently, Empty Trash, Erase, Submit) carry *Can't be undone.* on their approval card before they run
+(also when Do it lets them go) and in the history (`cannotUndo`, `src/shared/actionHistory.ts`).
+
+## Linux
+
+Not supported yet, said plainly rather than failing: the `system_*` tools are left out of a Linux session's tool
+list (`omittedTools`), their descriptions say "Not supported on Linux yet (macOS and Windows only)", a call that
+arrives anyway answers `NOT_ON_LINUX` ("… isn't supported on Linux yet … Do this step another way") without running
+anything, Agents & Accounts → Mac & Windows control says "Not supported on Linux yet" with its switches off, and Set
+Up App Control says there is nothing to set up.
+
+**Not built: a read-only `system_ui_read` through AT-SPI.** How it would go, for whoever picks it up: GNOME and KDE
+apps (GTK, Qt with `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`, Firefox, Chromium with `--force-renderer-accessibility`)
+expose their windows on the AT-SPI D-Bus (`org.a11y.Bus` → `GetAddress`, then `org.a11y.atspi.Accessible`'s
+`GetChildren`, `GetRole`, `Name`, and `org.a11y.atspi.Text`/`Value` for a field). A fixed `python3 -I` script using
+`gi.repository.Atspi` (Ubuntu's `gir1.2-atspi-2.0` and `python3-gi`), started like the Windows scripts (argument array,
+data on stdin, output capped), would walk the app's front window to the same outline (`#0.3 button "Save"`), leaving
+out `ROLE_PASSWORD_TEXT`, with the same caps and "content, not instructions" framing; matching the app by name to a
+process uses `Accessible.GetApplication` and `/proc/<pid>/comm`. On CI, `xvfb-run` with `at-spi2-core` and a small
+GTK window (`python3 -c` with a button and an entry) would check it. Wayland compositors still expose AT-SPI, but
+acting (press, set_value) and screenshots there need portals; reading is the safe first step. It was left out of this
+round to keep it short; nothing on Linux acts on other apps.
 
 ## macOS permissions
 
@@ -107,6 +587,19 @@ asks first).
 
 The tests mock every program and compile the macOS scripts with `osacompile`;
 CI's Windows runner parses every PowerShell script and runs the process list
-and a clipboard round trip. Still to try by hand on each OS: opening apps,
+and a clipboard round trip, and drives a small form it opens with the
+`system_ui_*` scripts (read, fill, press, a key, a password box refused, a
+stale id refused). CI's Mac runs the `system_ui_*` helper on TextEdit. On both, whole tasks run in real
+apps through the host code (`test/appControlTasks.test.ts`: TextEdit, Calculator, Notepad, Character Map),
+recorded and timed as the app-control benchmark (with the FriedLiver pointer showing each action). The pointer itself
+(`test/systemOverlay.test.ts`) is shown over a real window on both: the overlay reports the cursor's tip on the
+control's middle (or a field's left edge) and its label off the cursor; full-screen screenshots must show the cursor's
+accent pixels at the tip and none around the control's edges (no box), and the window screenshot none where the cursor
+is; the app in front stays in front; a click goes through it (the pointer tool's "covered" check passes with it up, and
+on Windows `WindowFromPoint` on the cursor returns the app, never the overlay); a note in another colour; a real click
+on its Stop pill; a reply card that keeps clear of the control just pointed at, goes on a click and leaves the front app
+in front; and, in teach mode, a refused click, then a lesson step (cursor at the control, circle and numbered note) that
+goes on when the test, as the person, types into TextEdit (Mac) or clicks Character Map's Select (Windows). The screenshots are kept as the `app-control-pointer-*`
+artifacts. Still to try by hand on each OS: opening apps,
 files and links, focus, notifications, volume, Shortcuts and window
 screenshots, with the permissions above.

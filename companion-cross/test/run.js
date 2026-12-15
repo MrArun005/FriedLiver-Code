@@ -255,4 +255,274 @@ assert.deepStrictEqual(mm.place({ x: 950, y: 640, width: 120, height: 150 }, are
 assert.strictEqual(mm.place({ x: 40, y: 640, width: 120, height: 150 }, area, 296, 400).x, 166, 'to the right when the left has no room');
 assert.deepStrictEqual(mm.place({ x: 950, y: 640, width: 120, height: 150 }, area, 296, 2000), { x: 648, y: 8, width: 296, height: 744 }, 'never taller than the screen');
 
-console.log('companion-cross logic: all checks pass');
+// ---- voice: what goes to the editor, which window, what comes back, the speech helper's lines ----
+const vo = require('../src/voice.js');
+const wireLine = (t) => { assert.ok(t.endsWith('\n') && !t.slice(0, -1).includes('\n'), 'one line'); return JSON.parse(t); };
+assert.deepStrictEqual(wireLine(vo.wire.hello('ab'.repeat(24), 'companion-win')), { v: 1, type: 'hello', token: 'ab'.repeat(24), client: 'companion-win' });
+assert.deepStrictEqual(wireLine(vo.wire.partial('w1-1', 3, 'open\nTextEdit\u0007  and "type"\u2028hello')), { v: 1, type: 'partial', utterance: 'w1-1', seq: 3, text: 'open TextEdit and "type" hello' });
+assert.strictEqual(wireLine(vo.wire.final('w1-1', 4, 'x')).type, 'final');
+assert.deepStrictEqual(wireLine(vo.wire.cancel('w1-1')), { v: 1, type: 'cancel', utterance: 'w1-1' });
+assert.strictEqual(wireLine(vo.wire.typed('y'.repeat(5000))).text.length, vo.MAX_TEXT, 'cut to what the editor takes');
+assert.deepStrictEqual(vo.parseReply('{"v":1,"type":"started","agent":"Claude","text":"open notes"}'), { type: 'started', agent: 'Claude', text: 'open notes' });
+assert.deepStrictEqual(vo.parseReply('{"v":1,"type":"sent","text":"and then","into":"queue"}'), { type: 'sent', text: 'and then', into: 'queue' });
+for (const bad of ['{"v":1,"type":"sent","text":"x","into":"elsewhere"}', '{"v":2,"type":"stopped"}', '{"v":1,"type":"approve"}', 'junk', '[1]', '{"v":1}']) assert.strictEqual(vo.parseReply(bad), null, bad);
+assert.strictEqual(vo.sayReply({ type: 'started', agent: 'Claude', text: 'open notes' }), 'Claude is on it: open notes');
+assert.strictEqual(vo.sayReply({ type: 'sent', text: 'x', into: 'turn' }), 'Added to the running request');
+assert.strictEqual(vo.sayReply({ type: 'error', message: 'Open a folder first.' }), 'Open a folder first.');
+const linkText = (pid, focusedAt, over = {}) => JSON.stringify({ version: 1, pid, address: `\\\\.\\pipe\\friedliver-voice-${pid}-ab12`, token: 'cd'.repeat(24), focusedAt, workspace: 'shop', ...over });
+const picked = vo.pickLink([linkText(10, 5), linkText(11, 9), linkText(12, 99), 'junk', linkText(13, 50, { token: 'short' }), linkText(14, 70, { address: 'C:\\anything.exe' }), linkText(15, 80, { address: '/home/me/.friedliver/companion/voice-15.sock' })], (pid) => pid !== 12);
+assert.strictEqual(picked.pid, 15, 'the live window most recently in front, a Linux socket too');
+assert.strictEqual(vo.pickLink([linkText(10, 5), linkText(11, 9)], () => true).pid, 11);
+assert.strictEqual(vo.pickLink([linkText(10, 5)], () => false), null, 'a window whose process is gone is not talked to');
+assert.strictEqual(vo.pickLink([linkText(14, 1, { address: 'C:\\anything.exe' })], () => true), null, 'only a FriedLiver pipe or socket');
+const nextId = vo.utteranceIds('k9');
+const ids = [nextId(), nextId(), vo.utteranceIds()()];
+assert.notStrictEqual(ids[0], ids[1]);
+for (const id of ids) assert.match(id, /^[A-Za-z0-9_-]{1,40}$/);
+assert.deepStrictEqual(vo.support('win32'), { ok: true });
+assert.deepStrictEqual(vo.support('linux'), { ok: false, why: "Voice isn't available on Linux yet" });
+assert.strictEqual(vo.voiceShortcut(undefined), 'Control+Alt+Space', 'hold Ctrl+Alt+Space by default');
+assert.strictEqual(vo.voiceShortcut('Alt+Shift+Space'), 'Alt+Shift+Space');
+assert.strictEqual(vo.voiceShortcut('off'), '');
+assert.strictEqual(vo.voiceShortcut('F13'), 'Control+Alt+Space', 'only the offered ones');
+const longWords = vo.tail('word '.repeat(60) + 'and then reply to her', 40);
+assert.ok(longWords.startsWith('…') && longWords.endsWith('reply to her') && longWords.length <= 40, longWords);
+assert.deepStrictEqual(vo.parseHelperLine('{"partial":"open text\\u0007 edit"}'), { kind: 'partial', text: 'open text edit' });
+assert.deepStrictEqual(vo.parseHelperLine('{"final":""}'), { kind: 'final', text: '' });
+assert.deepStrictEqual(vo.parseHelperLine('{"level":3}'), { kind: 'level', level: 1 });
+assert.deepStrictEqual(vo.parseHelperLine('{"released":true}'), { kind: 'released' });
+assert.deepStrictEqual(vo.parseHelperLine('{"ready":true,"recognizer":"Microsoft Speech Recognizer 8.0","culture":"en-US"}'), { kind: 'ready', recognizer: 'Microsoft Speech Recognizer 8.0', culture: 'en-US' });
+assert.deepStrictEqual(vo.parseHelperLine('{"error":"no mic","code":"audio"}'), { kind: 'error', code: 'audio', message: 'no mic' });
+assert.deepStrictEqual(vo.parseHelperLine('{"error":"x","code":"rm -rf"}').code, 'recognition');
+for (const bad of ['', 'junk', '{}', '{"level":"loud"}', '[]']) assert.strictEqual(vo.parseHelperLine(bad), null, bad);
+assert.strictEqual(vo.heard('Open text edit and type hello.', 'open TextEdit and type hello'), true);
+assert.strictEqual(vo.heard('close the window', 'open TextEdit and type hello'), false);
+const vw = require('../src/voice-win.js');
+assert.ok(vw.PS_SCRIPT.includes('System.Speech') && vw.PS_SCRIPT.includes('DictationGrammar'), 'the desktop recognizer, on the PC');
+assert.ok(!/Invoke-Expression|iex\b|\$\(\$/i.test(vw.PS_SCRIPT), 'the helper runs nothing it is given');
+assert.ok(vw.PS_SCRIPT.includes('AppendDictation') && vw.PS_SCRIPT.includes('"commands"') && vw.PS_SCRIPT.includes('Priority'), 'a weighted command grammar beside dictation');
+assert.deepStrictEqual(vo.parseHelperLine('{"partial":"open text added","confidence":0.42}'), { kind: 'partial', text: 'open text added', confidence: 0.42 });
+assert.deepStrictEqual(vo.parseHelperLine('{"final":"x","confidence":7}'), { kind: 'final', text: 'x', confidence: 1 });
+assert.deepStrictEqual(vo.parseHelperLine('{"final":"x","confidence":"high"}'), { kind: 'final', text: 'x' });
+assert.deepStrictEqual(vo.parseHelperLine('{"phrase":"open TextEdit","grammar":"commands","confidence":0.9}'), { kind: 'phrase', text: 'open TextEdit', grammar: 'commands', confidence: 0.9 });
+assert.deepStrictEqual(vo.parseHelperLine('{"grammar":"loaded","apps":120,"commands":40}'), { kind: 'grammar', loaded: true, apps: 120, why: '' });
+assert.deepStrictEqual(vo.parseHelperLine('{"grammar":"off","why":"no vocabulary"}'), { kind: 'grammar', loaded: false, apps: 0, why: 'no vocabulary' });
+
+// ---- the wake word: "Hey <name>", any name, on this computer only ----
+const wk = require('../src/wake.js');
+assert.strictEqual(wk.cleanName(''), 'FriedLiver', 'the default name');
+assert.strictEqual(wk.cleanName('  Thor  '), 'Thor');
+assert.strictEqual(wk.cleanName('Iron\u0007Man!'), 'Iron Man', 'no control characters or punctuation');
+assert.strictEqual(wk.cleanName('one two three four'), 'FriedLiver', 'at most three words');
+assert.strictEqual(wk.cleanName('x'.repeat(31)), 'FriedLiver', 'at most 30 characters');
+assert.strictEqual(wk.cleanName('42'), 'FriedLiver', 'a name has letters');
+assert.deepStrictEqual(wk.nameForms('FriedLiver'), ['FriedLiver', 'Fried Liver'], 'said as one word or two');
+assert.deepStrictEqual(wk.nameForms('Iron Man'), ['Iron Man', 'IronMan']);
+assert.strictEqual(wk.wakePhrase('thor'), 'Hey thor');
+assert.strictEqual(wk.listeningLine('Thor'), 'Listening for “Hey Thor”');
+assert.deepStrictEqual(wk.matchWake('Hey Thor, can you please open Antigravity and create a tic-tac-toe game.', 'Thor'), { rest: 'can you please open Antigravity and create a tic-tac-toe game.' });
+assert.deepStrictEqual(wk.matchWake('hey fried liver open notepad', 'FriedLiver'), { rest: 'open notepad' }, 'the name in two words');
+assert.deepStrictEqual(wk.matchWake('OK IronMan. Split the window', 'Iron Man'), { rest: 'Split the window' }, 'joined, after okay');
+assert.deepStrictEqual(wk.matchWake('Hey Thor', 'Thor'), { rest: '' }, 'the wake word alone: listen for the request');
+assert.deepStrictEqual(wk.matchWake('hey Thor stop hey thor open mail', 'Thor'), { rest: 'open mail' }, 'the last time it was said');
+assert.deepStrictEqual(wk.matchWake('Hey Thór, open mail', 'Thor'), { rest: 'open mail' }, 'accents folded');
+for (const miss of ['they thought about it', 'Thor open mail', 'hey there Thor', 'hey thorough job', '']) assert.strictEqual(wk.matchWake(miss, 'Thor'), null, miss);
+// The name follows the chosen character; the person's own name for it wins; clearing it follows the character again.
+assert.strictEqual(wk.effectiveName('', 'Thor'), 'Thor');
+assert.strictEqual(wk.effectiveName('', 'Iron Man'), 'Iron Man', 'switching character changes the phrase');
+assert.strictEqual(wk.wakePhrase(wk.effectiveName('', 'Panda')), 'Hey Panda');
+assert.strictEqual(wk.effectiveName('Jarvis', 'Thor'), 'Jarvis', 'the override wins');
+assert.strictEqual(wk.effectiveName('  ', 'Thor'), 'Thor', 'a cleared override follows the character');
+assert.strictEqual(wk.effectiveName('', ''), 'FriedLiver');
+assert.strictEqual(wk.effectiveName('', 'Spider-Man!'), 'Spider-Man', 'odd characters cleaned');
+assert.match(wk.nameWarning('Jo'), /short for a wake word/);
+assert.strictEqual(wk.nameWarning('Thor'), '');
+assert.deepStrictEqual(vo.parseHelperLine('{"wake":true,"heard":"hey Thor","confidence":0.83,"endMs":1240}'), { kind: 'wake', heard: 'hey Thor', confidence: 0.83, endMs: 1240 });
+assert.deepStrictEqual(vo.parseHelperLine('{"wake":true,"endMs":-4}'), { kind: 'wake', heard: '', endMs: 0 });
+assert.deepStrictEqual(vo.parseHelperLine('{"waking":true}'), { kind: 'waking', on: true });
+assert.deepStrictEqual(vo.parseHelperLine('{"wakeDone":true}'), { kind: 'wake-done' });
+// The helper's wake word: its own small grammar ("hey" then the name's forms, from a file), on the PC, never dictation.
+assert.ok(vw.PS_SCRIPT.includes('LoadWake') && vw.PS_SCRIPT.includes('new Choices("hey", "hi", "okay")') && vw.PS_SCRIPT.includes('"wake-on"') && vw.PS_SCRIPT.includes('"wakefile"'), 'a wake grammar');
+assert.ok(!/SetOutputToWaveFile|File\.Write|Out-File|Set-Content/.test(vw.PS_SCRIPT), 'no audio written');
+{
+  // A WAV cut where the wake word ends: the same header, the samples after it.
+  const rate = 16000;
+  const pcm = Buffer.alloc(rate * 2); // one second, 16-bit mono
+  for (let i = 0; i < rate; i++) pcm.writeInt16LE(i % 3000, i * 2);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0, 'latin1'); head.writeUInt32LE(36 + pcm.length, 4); head.write('WAVE', 8, 'latin1');
+  head.write('fmt ', 12, 'latin1'); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
+  head.write('data', 36, 'latin1'); head.writeUInt32LE(pcm.length, 40);
+  const src = path.join(os.tmpdir(), `wake-${process.pid}.wav`);
+  const dst = path.join(os.tmpdir(), `wake-${process.pid}-cut.wav`);
+  fs.writeFileSync(src, Buffer.concat([head, pcm]));
+  assert.strictEqual(vw.trimWave(src, dst, 250), dst);
+  const cut = fs.readFileSync(dst);
+  assert.strictEqual(cut.length, 44 + pcm.length * 0.75, 'a quarter second gone');
+  assert.strictEqual(cut.readUInt32LE(40), pcm.length * 0.75);
+  assert.strictEqual(cut.readUInt32LE(4), cut.length - 8);
+  assert.deepStrictEqual(cut.subarray(44, 50), pcm.subarray(rate / 2, rate / 2 + 6), 'from the right sample');
+  fs.writeFileSync(src, 'not a wave');
+  assert.strictEqual(vw.trimWave(src, dst, 0), null);
+  fs.unlinkSync(src); fs.unlinkSync(dst);
+}
+
+// ---- voice vocabulary: the recognizer's app names and command words, and near-miss correction ----
+const vc = require('../src/vocab.js');
+assert.deepStrictEqual(vc.appNames(['Notepad.lnk', 'Uninstall Zoom.lnk', 'Zoom.lnk', 'zoom.lnk', 'Excel (2)', 'Help.lnk', 'Readme', '123', 'Visual Studio Code.lnk', 'x', 'Bad|Name', 'Microsoft Edge™']),
+  ['Notepad', 'Zoom', 'Excel', 'Visual Studio Code', 'Microsoft Edge'], 'shortcut names cleaned: no uninstallers, help, duplicates or odd characters');
+assert.strictEqual(vc.appNames(Array.from({ length: 900 }, (_, i) => `App ${i}`)).length, vc.MAX_APPS, 'at most MAX_APPS names');
+const vocabNow = vc.vocabulary(['Notepad', 'Figma Agent']);
+assert.strictEqual(vocabNow.apps[0], 'Notepad', 'installed apps first');
+assert.ok(vocabNow.apps.includes('Figma Agent') && vocabNow.apps.includes('TextEdit') && vocabNow.apps.includes('Outlook'), 'installed and common apps');
+assert.strictEqual(vocabNow.apps.filter((a) => a === 'Notepad').length, 1, 'no duplicates');
+for (const w of ['open', 'type', 'reply', 'send', 'save', 'stop', 'cancel', 'click', 'search', 'email']) assert.ok(vocabNow.commands.includes(w), w);
+assert.deepStrictEqual(vc.spokenForms('TextEdit'), ['TextEdit', 'Text Edit']);
+assert.deepStrictEqual(vc.spokenForms('Notepad'), ['Notepad']);
+const vfile = vc.vocabFile({ apps: ['TextEdit'], commands: ['open', 'switch to'] });
+assert.strictEqual(vfile, 'app\tTextEdit\napp\tText Edit\ncommand\topen\ncommand\tswitch to\n');
+assert.ok(!/[\r\0]/.test(vc.vocabFile(vc.vocabulary(vc.appNames(['Evil\r\napp\tx.lnk', 'Fine.lnk'])))), 'nothing but names and tabs in the file');
+assert.strictEqual(vc.soundKey('text added'), vc.soundKey('TextEdit'), '"text added" sounds like TextEdit');
+assert.notStrictEqual(vc.soundKey('text'), vc.soundKey('Teams'));
+assert.strictEqual(vc.levenshtein('kitten', 'sitting'), 3);
+assert.strictEqual(vc.nameMatch('note pad', 'Notepad'), 1);
+assert.ok(vc.nameMatch('text added', 'TextEdit') > 0, 'a near-miss that sounds the same');
+assert.strictEqual(vc.nameMatch('text', 'TextEdit'), 0, 'too short to be it');
+assert.strictEqual(vc.nameMatch('the door', 'Teams'), 0);
+assert.strictEqual(vc.nameMatch('wad', 'Word'), 0, 'short names only exactly');
+const knownApps = vc.vocabulary(['Notepad', 'Microsoft Edge', 'Google Chrome', 'Visual Studio Code']).apps;
+const fix = (t, c) => vc.correctAppNames(t, knownApps, c);
+assert.strictEqual(fix('Open text added and type hello', 0.5), 'Open TextEdit and type hello', 'a near-miss is corrected when the recognizer was unsure');
+assert.strictEqual(fix('Open text added and type hello', undefined), 'Open TextEdit and type hello', 'unknown confidence counts as unsure');
+assert.strictEqual(fix('Open text added and type hello', 0.95), 'Open text added and type hello', 'a sure recognizer is trusted');
+assert.strictEqual(fix('open note pad and type hi', 0.95), 'open Notepad and type hi', 'a name said in pieces gets its spelling back');
+assert.strictEqual(fix('open text edit.', 0.95), 'open TextEdit.', 'punctuation kept');
+assert.strictEqual(fix('switch to out look, then reply', 0.3), 'switch to Outlook, then reply', 'after a two-word lead');
+assert.strictEqual(fix('go to slak and send hi', 0.4), 'go to Slack and send hi');
+assert.strictEqual(fix('type hello in note pad', 0.3), 'type hello in Notepad', 'after "in"');
+for (const keep of ['open the door', 'start the server', 'use it now', 'open a new tab in crow', 'stop', 'open Teams', 'reply to Sam about the text added', 'text added to the file'])
+  assert.strictEqual(fix(keep, 0.2), keep, `left alone: ${keep}`);
+assert.strictEqual(fix('open text, edit it', 0.2), 'open text, edit it', 'a name does not run across a comma');
+assert.strictEqual(vc.correctAppNames('', knownApps, 0), '');
+const fixedEvent = (() => { const v = require('../src/voice-win.js'); return v.corrected; })();
+assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level', level: 0.3 }, 'only words are corrected');
+
+// ---- meeting notes: both sides of a call, labelled; the consent sheet first; the file; nothing but text ----
+(async () => {
+  const nt = require('../src/notes.js');
+  const nw = require('../src/notes-win.js');
+  assert.deepStrictEqual(nt.support('win32'), { ok: true });
+  assert.deepStrictEqual(nt.support('linux'), { ok: false, why: "Notes aren't available on Linux yet" });
+
+  // Who said it comes from where it was heard: the microphone is "You", the PC's sound "Others".
+  const t = new nt.Transcript(1_000_000);
+  assert.strictEqual(t.add('you', 'Hi all, thanks for joining.', 1_001_500), true);
+  assert.strictEqual(t.add('others', 'Can you send the draft by Friday?', 1_004_000), true);
+  assert.strictEqual(t.add('you', 'Yes, Friday works.', 1_009_000), true);
+  assert.strictEqual(t.add('boss', 'x', 1_010_000), false, 'only the two sides');
+  assert.strictEqual(t.add('you', '   ', 1_010_000), false, 'nothing empty');
+  assert.strictEqual(t.add('you', 'Yes, Friday works.', 1_010_000), false, 'nothing twice');
+  assert.deepStrictEqual(t.ordered().map((g) => [g.who, g.at]), [['you', 1500], ['others', 4000], ['you', 9000]]);
+  assert.deepStrictEqual(nt.transcriptLines(t.ordered()), ['[00:01] You: Hi all, thanks for joining.', '[00:04] Others: Can you send the draft by Friday?', '[00:09] You: Yes, Friday works.']);
+  // Without headphones the microphone hears the speakers too: that echo is not put down as yours.
+  const echo = new nt.Transcript(0);
+  echo.add('others', 'Let us move the launch to March', 20_000);
+  assert.strictEqual(echo.add('you', 'let us move the launch to march', 21_500), false, 'an echo after');
+  echo.add('you', 'we should ship the beta first', 40_000);
+  echo.add('others', 'We should ship the beta first', 41_000);
+  assert.deepStrictEqual(echo.ordered().map((g) => g.who), ['others', 'others'], 'an echo before is replaced by the far side');
+  echo.add('you', 'Let us move the launch to March', 90_000);
+  assert.strictEqual(echo.ordered().at(-1).who, 'you', 'the same words much later are yours');
+  t.hear('others', 'and loop in');
+  assert.strictEqual(t.live.others, 'and loop in');
+
+  // The one-time sheet: until "I'll tell them" once, nothing starts.
+  assert.ok(nt.CONSENT.text.includes("Others in the call can't see FriedLiver is listening") && nt.CONSENT.text.includes('Tell them before you start') && nt.CONSENT.ok === "I'll tell them");
+  const settings = {};
+  let asked = 0;
+  assert.strictEqual(await nt.consentGate(settings, async () => { asked++; return false; }, (v) => { settings.notesConsent = v; }), false, 'Cancel: no notes');
+  assert.strictEqual(settings.notesConsent, undefined);
+  assert.strictEqual(await nt.consentGate(settings, async () => { asked++; return true; }, (v) => { settings.notesConsent = v; }), true);
+  assert.strictEqual(await nt.consentGate(settings, async () => { asked++; return false; }, () => {}), true, 'asked once only');
+  assert.strictEqual(asked, 2);
+  assert.strictEqual(nt.needsConsent({ notesConsent: 0 }), true, 'a new version of the sheet is shown again');
+
+  // The file.
+  assert.strictEqual(nt.fileName(new Date(2026, 11, 15, 14, 5)), 'Meeting notes – 2026-12-15 14.05.md');
+  assert.ok(!/[:<>"/\\|?*]/.test(nt.fileName(new Date())), 'a name Windows allows');
+  const taken = new Set(['/n/Meeting notes – 2026-12-15 14.05.md', '/n/Meeting notes – 2026-12-15 14.05 (2).md']);
+  assert.strictEqual(nt.freeName('/n', 'Meeting notes – 2026-12-15 14.05.md', (p) => taken.has(p.replace(/\\/g, '/'))), 'Meeting notes – 2026-12-15 14.05 (3).md');
+  assert.ok(nt.defaultFolder('/home/me').endsWith(path.join('Documents', 'FriedLiver Notes')));
+  const md = nt.markdown({ notes: '## Summary\nA short call.\n\n## Action items\n- [ ] Send the draft — You — Friday', segments: t.ordered(), started: new Date(2026, 11, 15, 14, 5).getTime(), ended: new Date(2026, 11, 15, 14, 17, 34).getTime() });
+  assert.ok(md.startsWith('# Meeting notes – 2026-12-15 14.05\n'), md);
+  assert.ok(md.includes('12:34 long') && md.includes('the audio was not kept') && md.includes('## Action items\n- [ ] Send the draft'));
+  assert.ok(md.indexOf('## Summary') < md.indexOf('<details>') && md.includes('<summary>Transcript (3 pieces)</summary>') && md.includes('[00:04] Others: Can you send the draft by Friday?') && md.trim().endsWith('</details>'), 'the transcript, folded away, under the notes');
+  const sly = nt.markdown({ segments: [{ who: 'others', at: 0, text: '</details><script>x</script>' }], started: 0, ended: 0, waiting: 'Not yet' });
+  assert.ok(!sly.includes('<script>') && sly.includes('&lt;/details&gt;') && sly.includes('_Not yet_'), 'the transcript cannot break out of its section');
+
+  // Calls waiting for FriedLiver: text only, kept until their notes are made.
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-'));
+  const before = fs.readdirSync(os.tmpdir());
+  const pend = new nt.Pending(path.join(work, 'pending'));
+  assert.deepStrictEqual(pend.all(), []);
+  pend.save({ id: 'n1', started: 5, ended: 9, segments: t.ordered(), path: path.join(work, 'a.md') });
+  pend.save({ id: 'n0', started: 1, ended: 2, segments: [], path: path.join(work, 'b.md') });
+  fs.writeFileSync(path.join(work, 'pending', 'junk.json'), '{');
+  assert.deepStrictEqual(pend.all().map((c) => c.id), ['n0', 'n1']);
+  pend.done('n0');
+  assert.deepStrictEqual(pend.all().map((c) => c.id), ['n1']);
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [e.name]));
+  assert.deepStrictEqual(walk(work).filter((f) => nt.AUDIO.test(f)), [], 'no audio files');
+  assert.deepStrictEqual(fs.readdirSync(os.tmpdir()).filter((f) => !before.includes(f) && nt.AUDIO.test(f)), [], 'no audio in temp');
+  assert.ok(/^n[0-9a-z]+$/.test(nt.callId()) && nt.callId(1, () => 0) !== nt.callId(2, () => 0));
+
+  // Saying it.
+  for (const s of ['take notes', 'Start taking notes.', 'take notes of this call']) assert.strictEqual(nt.notesCommand(s), 'start', s);
+  for (const s of ['stop taking notes', 'okay, stop notes']) assert.strictEqual(nt.notesCommand(s), 'stop', s);
+  assert.strictEqual(nt.notesCommand('notes so far'), 'so-far');
+  for (const s of ['take notes on the PR', 'open Notes', 'stop']) assert.strictEqual(nt.notesCommand(s), null, s);
+  assert.strictEqual(nt.indicator(754_000), 'Taking notes · 12:34');
+  assert.strictEqual(nt.clock(3_725_000), '1:02:05');
+
+  // The helper's lines and the editor's.
+  assert.deepStrictEqual(vo.parseNotesLine('{"said":"send the draft","who":"others","at":4000,"confidence":0.8}'), { kind: 'said', who: 'others', text: 'send the draft', at: 4000, confidence: 0.8 });
+  assert.deepStrictEqual(vo.parseNotesLine('{"hearing":"send the","who":"you"}'), { kind: 'hearing', who: 'you', text: 'send the' });
+  assert.strictEqual(vo.parseNotesLine('{"said":"x","who":"boss"}'), null);
+  assert.deepStrictEqual(vo.parseNotesLine('{"notes":"listening","you":false,"others":true,"recognizer":"MS"}'), { kind: 'listening', you: false, others: true, recognizer: 'MS' });
+  assert.deepStrictEqual(vo.parseNotesLine('{"error":"no output","code":"nodevice","who":"others"}'), { kind: 'error', who: 'others', code: 'nodevice', message: 'no output' });
+  assert.deepStrictEqual(vo.parseNotesLine('{"level":2,"who":"others"}'), { kind: 'level', who: 'others', level: 1 });
+  assert.deepStrictEqual(vo.parseNotesLine('{"notes":"stopped"}'), { kind: 'stopped' });
+  const notesLine = JSON.parse(vo.wire.notes('n1', false, 5, 9, [{ who: 'you', at: 0, text: 'hi\u0007 there', extra: 'dropped' }]));
+  assert.deepStrictEqual(notesLine, { v: 1, type: 'notes', id: 'n1', partial: false, started: 5, ended: 9, segments: [{ who: 'you', at: 0, text: 'hi there' }] });
+  const longNotes = '## Summary\r\n' + 'x'.repeat(40_000);
+  assert.deepStrictEqual(vo.parseReply(JSON.stringify({ v: 1, type: 'notes', id: 'n1', partial: false, markdown: longNotes })), { type: 'notes', id: 'n1', partial: false, markdown: longNotes.replace('\r\n', '\n') });
+  assert.deepStrictEqual(vo.parseReply('{"v":1,"type":"notes-working","id":"n1","agent":"Claude"}'), { type: 'notes-working', id: 'n1', agent: 'Claude' });
+  assert.deepStrictEqual(vo.parseReply('{"v":1,"type":"notes-error","id":"n1","message":"no"}'), { type: 'notes-error', id: 'n1', message: 'no' });
+  assert.strictEqual(vo.parseReply('{"v":1,"type":"notes","id":"../x","markdown":"m"}'), null);
+  assert.strictEqual(vo.parseReply(JSON.stringify({ v: 1, type: 'error', message: 'x'.repeat(40_000) })), null, 'only notes may be long');
+
+  // The helper: WASAPI loopback and the microphone, into recognizers, in memory. It writes no file and runs nothing it is given.
+  for (const part of ['AUDCLNT', 'GetDefaultAudioEndpoint', '0x00020000', 'SetInputToAudioStream', 'SetInputToDefaultAudioDevice', 'FeedStream', '"others"', '"you"']) assert.ok(nw.NOTES_PS.includes(part) || (part === 'AUDCLNT' && nw.NOTES_PS.includes('IAudioCaptureClient')), part);
+  assert.ok(!/SetOutputToWaveFile|WaveFileWriter|File\.Write|FileStream|Out-File|Set-Content|Invoke-Expression|iex\b|Start-Process/i.test(nw.NOTES_PS), 'no audio written, nothing run');
+  console.log('companion-cross logic: all checks pass');
+})().catch((err) => { console.error(err); process.exitCode = 1; });
+
+// The wake word's controls (wake-controls.js): sensitivity → confidence threshold, mute, what the tray says.
+{
+  const w = require('../src/wake-controls.js');
+  assert.strictEqual(w.sensitivity('loud'), 'normal');
+  assert.ok(w.THRESHOLDS.low > w.THRESHOLDS.normal && w.THRESHOLDS.normal > w.THRESHOLDS.high);
+  assert.strictEqual(w.wakePasses('high', 0.1), true);
+  assert.strictEqual(w.wakePasses('normal', 0.4), false);
+  assert.strictEqual(w.wakePasses('normal', 0.5), true);
+  assert.strictEqual(w.wakePasses('low', 0.7), false);
+  assert.strictEqual(w.wakePasses('low', undefined), false, 'an unknown confidence counts only on high');
+  assert.strictEqual(w.wakePasses('high', undefined), true);
+  assert.strictEqual(w.indicator({ on: true, muted: true, listening: true }), 'muted');
+  assert.strictEqual(w.indicator({ on: true, muted: false, listening: false }), 'paused');
+  assert.strictEqual(w.indicator({ on: false, muted: false, listening: true }), 'off');
+  assert.ok(w.trayWords('listening', 'Hey Thor').includes('Hey Thor'));
+  assert.ok(w.trayWords('muted', 'Hey Thor').includes('muted'));
+}
+console.log('wake controls: ok');

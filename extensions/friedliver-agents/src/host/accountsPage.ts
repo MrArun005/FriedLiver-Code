@@ -18,12 +18,15 @@ import {
 import { draftToEntry, entryToDraft, splitArgs, validateDraft, type AgentDraft, type AgentTestResult, type DraftErrors } from '../shared/agentForm';
 import { agentFace, customAgent, customAgents, type AgentKey } from '../shared/model';
 import { testAgentConnection, withEntry, withoutEntry, type CustomAgentConfig, type CustomSecrets } from './customAgents';
+import type { UiMode, WorkMode } from '../shared/appControlMode';
+import type { SecondCheck } from '../shared/secondCheck';
 import { SYSTEM_WORDS, unsupportedOn, type SystemSettingsView, type SystemTool } from '../shared/system';
 import type { Accounts } from './accounts';
 import { messageOf, type AgentCore } from './core';
 import { plainText } from './notify';
 import { installCommandFor } from './signin';
 import { systemPlatform, systemSettings } from './system';
+import { cleanSites, siteHost } from '../shared/doitSites';
 import { webviewHtml, webviewOptions } from './webviews';
 
 export const ACCOUNTS_PANEL = 'friedliver.accountsPanel';
@@ -156,7 +159,42 @@ export class AccountsPage implements vscode.Disposable {
     const settings = systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key));
     const off = new Set(unsupportedOn(platform));
     const tools = Object.fromEntries(Object.entries(settings.tools).map(([t, on]) => [t, on && !off.has(t as SystemTool)])) as Record<SystemTool, boolean>;
-    return { supported: platform !== 'other', platform, enabled: settings.enabled, fullAutoAllowed: settings.fullAutoAllowed, tools };
+    return { supported: platform !== 'other', platform, enabled: settings.enabled, fullAutoAllowed: settings.fullAutoAllowed, appControl: settings.appControl, whileIWork: settings.whileIWork, secondCheck: settings.secondCheck, tools, doitOnlyListedSites: settings.doitOnlyListedSites, doitSites: settings.doitSites };
+  }
+
+  /** friedliver.system.doitOnlyListedSites in the user's own settings; turning it off (Do it on every site again) asks first. */
+  private async setDoitOnlyListed(value: boolean): Promise<void> {
+    const config = vscode.workspace.getConfiguration('friedliver.system');
+    if (!value && config.inspect<unknown>('doitOnlyListedSites')?.globalValue === true) {
+      const ok = await vscode.window.showWarningMessage(
+        'Let Do it press vaguely named buttons on every website again?',
+        { modal: true, detail: 'A button like “Continue” goes ahead on any site, unless the page around it is about money or deleting. Money, deleting and passwords still stop everywhere.' },
+        'Every site',
+      );
+      if (ok !== 'Every site') return this.refresh();
+    }
+    await config.update('doitOnlyListedSites', value, vscode.ConfigurationTarget.Global);
+    this.log(`Mac & Windows control: Do it on web pages ${value ? 'only on the sites you allow' : 'on every site'}.`);
+  }
+
+  /** Adds a site to friedliver.system.doitSites (asked for here, checked), or takes one off. */
+  private async editDoitSites(remove?: string): Promise<void> {
+    const config = vscode.workspace.getConfiguration('friedliver.system');
+    const now = cleanSites(config.inspect<unknown>('doitSites')?.globalValue);
+    let next: string[];
+    if (remove !== undefined) next = now.filter((s) => s !== remove);
+    else {
+      const typed = await vscode.window.showInputBox({
+        title: 'A site Do it may press buttons on',
+        prompt: 'Its address, like mail.google.com or example.com (subdomains count too)',
+        validateInput: (v) => (siteHost(v) ? undefined : 'An address like example.com'),
+      });
+      const host = typed && siteHost(typed);
+      if (!host) return;
+      next = cleanSites([...now, host]);
+    }
+    await config.update('doitSites', next, vscode.ConfigurationTarget.Global);
+    this.log(`Mac & Windows control: Do it's sites are now ${next.join(', ') || 'none'}.`);
   }
 
   /** Writes the user's own settings (never the workspace's); letting Full auto cover these asks first. */
@@ -181,6 +219,58 @@ export class AccountsPage implements vscode.Disposable {
     const tools = { ...(userSettingObject(config.inspect<unknown>('tools')?.globalValue)), [key]: value };
     await config.update('tools', tools, vscode.ConfigurationTarget.Global);
     this.log(`Mac & Windows control: ${SYSTEM_WORDS[key]} turned ${value ? 'on' : 'off'}.`);
+  }
+
+  /** friedliver.system.appControl in the user's own settings; "Do it" asks first, as Full auto does. */
+  private async setAppControl(mode: UiMode): Promise<void> {
+    if (mode === 'doit') {
+      const ok = await vscode.window.showWarningMessage(
+        'Let agents finish tasks in your apps without asking at each step?',
+        {
+          modal: true,
+          detail:
+            'With "Do it", agents use the apps you turned on without asking per app, and send messages, posts and forms you asked for without asking first. They still stop and ask before anything that spends money, anything that deletes, overwrites, signs out, installs or grants access, and in apps that hold secrets or run commands. They never type passwords. Every action is logged in "FriedLiver: System Actions".',
+        },
+        'Turn on Do it',
+      );
+      if (ok !== 'Turn on Do it') return this.refresh();
+    }
+    await vscode.workspace.getConfiguration('friedliver.system').update('appControl', mode, vscode.ConfigurationTarget.Global);
+    this.log(`Mac & Windows control: app control set to ${mode === 'doit' ? 'Do it' : 'Careful'}.`);
+  }
+
+  /** friedliver.system.whileIWork in the user's own settings; going back to the background from "pause" asks first. */
+  private async setWhileIWork(mode: WorkMode): Promise<void> {
+    const config = vscode.workspace.getConfiguration('friedliver.system');
+    if (mode === 'background' && config.inspect<unknown>('whileIWork')?.globalValue === 'pause') {
+      const ok = await vscode.window.showWarningMessage(
+        'Let agents keep working in your apps while you use the computer?',
+        {
+          modal: true,
+          detail:
+            'In the background, your mouse and keys no longer pause agents, and Esc twice no longer stops them: use FriedLiver: Stop Controlling Apps instead. Agents act without taking the screen; a step that needs it still asks first.',
+        },
+        'Work in the background',
+      );
+      if (ok !== 'Work in the background') return this.refresh();
+    }
+    await config.update('whileIWork', mode, vscode.ConfigurationTarget.Global);
+    this.log(`Mac & Windows control: while you work, ${mode === 'pause' ? 'your mouse and keys pause agents' : 'agents work in the background'}.`);
+  }
+
+  /** friedliver.system.secondCheck in the user's own settings; dropping the model check asks first. */
+  private async setSecondCheck(mode: SecondCheck): Promise<void> {
+    const config = vscode.workspace.getConfiguration('friedliver.system');
+    if (mode === 'rules' && config.inspect<unknown>('secondCheck')?.globalValue === 'rules+model') {
+      const ok = await vscode.window.showWarningMessage(
+        'Check steps by the rules alone?',
+        { modal: true, detail: 'A small model will no longer look at sends, payments, deletes and permission changes after the rules. The rules still ask before anything you did not ask for.' },
+        'Rules only',
+      );
+      if (ok !== 'Rules only') return this.refresh();
+    }
+    await config.update('secondCheck', mode, vscode.ConfigurationTarget.Global);
+    this.log(`Mac & Windows control: second check set to ${mode === 'rules+model' ? 'rules, then a model' : 'rules'}.`);
   }
 
   private keyViews(agent: VendorKey): KeyView[] {
@@ -215,8 +305,32 @@ export class AccountsPage implements vscode.Disposable {
       case 'setSystem':
         await this.setSystem(m.key, m.value);
         return;
+      case 'setDoitOnlyListed':
+        await this.setDoitOnlyListed(m.value);
+        return;
+      case 'addDoitSite':
+        await this.editDoitSites();
+        return;
+      case 'removeDoitSite':
+        await this.editDoitSites(m.site);
+        return;
+      case 'setWhileIWork':
+        await this.setWhileIWork(m.mode);
+        return;
+      case 'setSecondCheck':
+        await this.setSecondCheck(m.mode);
+        return;
+      case 'setAppControl':
+        await this.setAppControl(m.mode);
+        return;
       case 'systemLog':
         await vscode.commands.executeCommand('friedliver.system.showLog');
+        return;
+      case 'systemSetup':
+        await vscode.commands.executeCommand('friedliver.system.setup');
+        return;
+      case 'systemHistory':
+        await vscode.commands.executeCommand('friedliver.system.history');
         return;
       case 'check':
         await this.accounts.check(m.agent);

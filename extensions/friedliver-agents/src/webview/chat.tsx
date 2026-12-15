@@ -1073,6 +1073,11 @@ function ItemView({ item, chat, state, conflicts, onSelect, canUndo, live, msgKe
             )}
             <Timestamp stamp={messageStamp(item)} class="msg-when" />
             {item.text && <ClampedText text={item.text} />}
+            {item.steered && (
+              <span class="fl-pill steered-mark" data-tone="muted" title={`Went into ${agentName(chat.agent)}'s turn while it worked`}>
+                sent while working
+              </span>
+            )}
             <RefList refs={refsOf(item)} cwd={chat.cwd} />
             {item.images.length > 0 && (
               <div class="thumbs">
@@ -1917,7 +1922,7 @@ function Composer({
               disabled={!stopping && !canSend}
               data-stop={stopping ? '' : undefined}
               aria-label={stopping ? 'Stop' : asking ? `Ask ${agentFace(asking).name}` : queueing ? 'Queue' : 'Send'}
-              title={stopping ? 'Stop (Esc in an empty message box)' : asking ? `Ask ${agentFace(asking).name}` : queueing ? `Sends when ${agentName(chat.agent)} finishes this turn` : 'Send (Enter)'}
+              title={stopping ? 'Stop (Esc in an empty message box)' : asking ? `Ask ${agentFace(asking).name}` : queueing ? `Sends while ${agentName(chat.agent)} works: into this turn, or when it ends (friedliver.agents.whileWorking)` : 'Send (Enter)'}
             >
               <Icon name={stopping ? 'stop' : asking ? 'ask' : queueing ? 'queue' : 'up'} size={stopping ? 16 : 20} />
             </button>

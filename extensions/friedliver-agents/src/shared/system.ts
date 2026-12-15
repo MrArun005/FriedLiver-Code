@@ -1,5 +1,8 @@
 // "Mac & Windows control": the fixed set of OS actions agents may ask for (docs/SYSTEM-CONTROL.md).
 // Pure, so the host, the webviews and the tests agree on names, words and what may be always allowed.
+import type { SecondCheck } from './secondCheck';
+import { controlRisk, keysRisk, type UiMode, type WorkMode } from './appControlMode';
+import { isSettingsApp } from './screenRisk';
 
 export const SYSTEM_TOOLS = [
   'system_open',
@@ -11,6 +14,16 @@ export const SYSTEM_TOOLS = [
   'system_notify',
   'system_volume',
   'system_screenshot_window',
+  'system_screen',
+  'system_ui_read',
+  'system_ui_act',
+  'system_ui_keys',
+  'system_ui_point',
+  'system_ui_type',
+  'system_ui_plan',
+  'system_ui_annotate',
+  'system_window',
+  'system_ui_say',
 ] as const;
 export type SystemTool = (typeof SYSTEM_TOOLS)[number];
 
@@ -27,6 +40,16 @@ export const SYSTEM_WORDS: Record<SystemTool, string> = {
   system_notify: 'Show a notification',
   system_volume: 'Read or change the volume',
   system_screenshot_window: 'Screenshot a window',
+  system_ui_read: "See what is in an app's window",
+  system_ui_act: 'Press, fill and choose things in an app',
+  system_ui_keys: 'Press keys in an app',
+  system_ui_point: 'Click, drag and scroll in an app',
+  system_ui_type: 'Type text in an app',
+  system_ui_plan: 'Run several steps in an app at once',
+  system_ui_annotate: 'Draw on the screen to explain (circles, arrows, notes)',
+  system_window: "Arrange an app's window (tile, full screen, maximize)",
+  system_ui_say: 'Show short replies on the screen',
+  system_screen: 'Screenshot the whole screen',
 };
 
 /** "Wants to …" on an approval card. */
@@ -40,6 +63,16 @@ export const SYSTEM_VERBS: Record<SystemTool, string> = {
   system_notify: 'show a notification',
   system_volume: 'use the volume',
   system_screenshot_window: 'screenshot a window',
+  system_ui_read: 'see what is on screen in',
+  system_ui_act: 'use',
+  system_ui_keys: 'press keys in',
+  system_ui_point: 'use the pointer in',
+  system_ui_type: 'type in',
+  system_ui_plan: 'run these steps in',
+  system_ui_annotate: 'draw on the screen over',
+  system_window: 'arrange the window of',
+  system_ui_say: 'show a reply on the screen',
+  system_screen: 'screenshot your whole screen',
 };
 
 export const SYSTEM_LIMITS = {
@@ -51,10 +84,21 @@ export const SYSTEM_LIMITS = {
   name: 1024,
   /** Actions one chat (or external session) may take per minute. */
   perMinute: 30,
+  /**
+   * Reads of a window (system_ui_read) one chat may make per minute, counted apart from the actions: reading changes
+   * nothing, and a long web page takes many reads, which the action limit made wait (CI's Google Flights step).
+   */
+  readsPerMinute: 120,
+  /** system_ui_read: how deep and how much of a window is described. */
+  uiDepth: 14,
+  uiNodes: 400,
+  uiBytes: 24 * 1024,
+  /** Text set into a field by system_ui_act. */
+  uiValue: 10_000,
 };
 
 /** Tools never remembered, and never allowed for a whole chat: each use is asked for (Allow once). */
-export const NEVER_ALWAYS: ReadonlySet<SystemTool> = new Set(['system_clipboard_read', 'system_screenshot_window']);
+export const NEVER_ALWAYS: ReadonlySet<SystemTool> = new Set(['system_clipboard_read', 'system_screenshot_window', 'system_screen']);
 
 /**
  * Apps that run commands, change system settings or hold secrets: opening or focusing one is
@@ -103,6 +147,33 @@ const DANGEROUS_APPS = new Set([
   'run',
   'mmc',
   'settings',
+  // Password managers: what they show is secrets (docs/APP-CONTROL-PLAN.md, rule 2).
+  '1password',
+  '1password 7',
+  'bitwarden',
+  'lastpass',
+  'dashlane',
+  'keepassxc',
+  'keepassx',
+  'enpass',
+  'strongbox',
+  'proton pass',
+  'nordpass',
+  'keeper password manager',
+  // The same on Windows, by the process names system_apps lists there.
+  'windowsterminal',
+  'wt',
+  'conhost',
+  'openconsole',
+  'mintty',
+  'powershell_ise',
+  'taskmgr',
+  'systemsettings',
+  'control',
+  'msconfig',
+  'keepass',
+  'protonpass',
+  'keeper',
 ]);
 const DANGEROUS_WORDS = /terminal|powershell|pwsh|command prompt|\bcmd\b|registry|regedit|keychain|\bshell\b|\bbash\b|\bzsh\b|\bwsl\b|ubuntu|task manager|system (settings|preferences)|policy/i;
 
@@ -122,7 +193,9 @@ export function isDangerousApp(name: string): boolean {
  */
 export function alwaysAllowable(tool: SystemTool, target: string): boolean {
   if (NEVER_ALWAYS.has(tool)) return false;
-  if (target.startsWith('app:') && isDangerousApp(target.slice(4))) return false;
+  // Inside a settings app, app control is ordinary (its security settings are caution, asked every time anyway);
+  // opening or focusing one is still asked every time.
+  if (target.startsWith('app:') && isDangerousApp(target.slice(4)) && !(isUiTool(tool) && isSettingsApp(target.slice(4)))) return false;
   return true;
 }
 
@@ -139,10 +212,218 @@ export interface SystemSettingsView {
   platform: 'mac' | 'win' | 'other';
   enabled: boolean;
   fullAutoAllowed: boolean;
+  /** friedliver.system.appControl: how much the system_ui_* tools do before they ask (appControlMode.ts). */
+  appControl: UiMode;
+  /** friedliver.system.whileIWork: in the background (default), or pause when the person uses the computer. */
+  whileIWork: WorkMode;
+  /** friedliver.system.secondCheck: the rules alone (default), or the rules then a small model when one is configured. */
+  secondCheck: SecondCheck;
   tools: Record<SystemTool, boolean>;
+  /** Do it presses vaguely named web buttons only on these sites (friedliver.system.doitOnlyListedSites, doitSites). */
+  doitOnlyListedSites?: boolean;
+  doitSites?: string[];
 }
 
 /** Tools that don't exist on a platform: the page shows them off, and they answer "not supported". */
 export function unsupportedOn(platform: SystemSettingsView['platform']): SystemTool[] {
   return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut'] : [...SYSTEM_TOOLS];
+}
+
+// ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----
+
+export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_ui_annotate', 'system_ui_say', 'system_window', 'system_screen'] as const satisfies readonly SystemTool[];
+
+/**
+ * system_window: an app's front window on its screen's usable area (the Mac's visible frame, Windows' work area),
+ * by the window system's own attributes, never by keys. Moves and sizes only: nothing in the app is pressed.
+ */
+export const WINDOW_ACTIONS = ['tile_left', 'tile_right', 'full_screen', 'maximize', 'restore', 'minimize'] as const;
+export type WindowAction = (typeof WINDOW_ACTIONS)[number];
+export const WINDOW_WORDS: Record<WindowAction, string> = {
+  tile_left: 'Tile {app}\'s window to the left half of the screen',
+  tile_right: 'Tile {app}\'s window to the right half of the screen',
+  full_screen: 'Make {app}\'s window full screen',
+  maximize: 'Maximize {app}\'s window to fill the screen',
+  restore: 'Restore {app}\'s window (out of full screen or the Dock/taskbar)',
+  minimize: 'Minimize {app}\'s window',
+};
+
+/**
+ * system_ui_plan (speed: one approval for a run of ordinary steps): up to PLAN_MAX steps in one app, each an act,
+ * keys or typing, each with an optional check of the window afterwards. It stops at the first check that fails,
+ * and before any step that spends, cannot be taken back or is in an app with secrets: those are asked on their own.
+ */
+export const PLAN_MAX = 20;
+export interface PlanCheck {
+  /** A control the window must show: by its id, role and/or name (exact). */
+  id?: string;
+  role?: string;
+  name?: string;
+  /** The value that control must have now. */
+  value?: string;
+  /** Words the window's title must contain. */
+  title?: string;
+}
+export type PlanStep =
+  | { do: 'press' | 'select' | 'focus'; id: string; expect?: PlanCheck }
+  | { do: 'set_value'; id: string; value: string; expect?: PlanCheck }
+  | { do: 'keys'; keys: string; expect?: PlanCheck }
+  | { do: 'type'; text: string; expect?: PlanCheck };
+export const isUiTool = (tool: SystemTool): boolean => (UI_TOOLS as readonly SystemTool[]).includes(tool);
+
+/** Off until the user turns them on: new, and they act inside other apps. */
+export const DEFAULT_OFF: ReadonlySet<SystemTool> = new Set(UI_TOOLS);
+
+/** A control's id in an outline: its path from the window, child by child ("0.3.1"). */
+export const UI_ID = /^\d{1,3}(\.\d{1,3}){0,23}$/;
+export const UI_ACTIONS = ['press', 'set_value', 'select', 'focus'] as const;
+export type UiAction = (typeof UI_ACTIONS)[number];
+
+/**
+ * Browsers show any site, so "always allow Safari" would be "always allow every site": each use in
+ * one is asked for (the plan's per-site rule comes with reading the page's address, later).
+ */
+const BROWSERS = new Set(['safari', 'google chrome', 'chrome', 'chromium', 'firefox', 'arc', 'brave browser', 'microsoft edge', 'opera', 'vivaldi', 'orion', 'duckduckgo', 'zen browser', 'zen', 'tor browser', 'safari technology preview',
+  // Windows process names (system_apps there).
+  'msedge', 'brave', 'iexplore', 'opera_gx', 'waterfox', 'librewolf', 'floorp', 'thorium']);
+export const isBrowserApp = (name: string): boolean => BROWSERS.has(name.replace(/\.(app|exe)$/i, '').trim().toLowerCase());
+
+/**
+ * A control whose name says it sends, deletes or pays: pressing it is asked for every time in careful
+ * mode, whatever was allowed for its app. The words are appControlMode.ts's, so there is one list.
+ */
+export const isRiskyControl = (name: string): boolean => controlRisk(name) !== 'none';
+
+/** The keys system_ui_keys sends, besides modifiers. */
+export const KEY_NAMES: ReadonlySet<string> = new Set(['return', 'enter', 'tab', 'space', 'escape', 'delete', 'forwarddelete', 'up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown', ...'abcdefghijklmnopqrstuvwxyz0123456789'.split(''), ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`), ',', '.', '/', ';', "'", '[', ']', '-', '=', '`', '\\']);
+const MODIFIERS = ['cmd', 'ctrl', 'alt', 'shift'] as const;
+export interface KeyCombo {
+  mods: (typeof MODIFIERS)[number][];
+  key: string;
+}
+
+/**
+ * "cmd+s", "shift+tab", "return": modifiers then exactly one key from a fixed list. A bare letter or
+ * digit is refused (text goes through set_value, where the user sees it), as are combinations that
+ * quit, close, lock or switch away.
+ */
+export function parseKeys(text: string): KeyCombo | undefined {
+  const parts = text.toLowerCase().replace(/\s+/g, '').replace(/command|⌘/g, 'cmd').replace(/control|⌃/g, 'ctrl').replace(/option|opt|⌥/g, 'alt').replace(/⇧/g, 'shift').replace(/\+\+$/, '+plus').split('+');
+  const key = parts.pop() ?? '';
+  const mods = [...new Set(parts)];
+  if (!KEY_NAMES.has(key) || !mods.every((m): m is KeyCombo['mods'][number] => (MODIFIERS as readonly string[]).includes(m))) return undefined;
+  const ordered = MODIFIERS.filter((m) => mods.includes(m));
+  if (key.length === 1 && !ordered.some((m) => m !== 'shift')) return undefined;
+  const combo = [...ordered, key].join('+');
+  if (['cmd+q', 'cmd+w', 'cmd+tab', 'cmd+space', 'cmd+ctrl+q', 'cmd+alt+escape', 'cmd+shift+q', 'cmd+h', 'cmd+m', 'cmd+alt+w', 'cmd+shift+w'].includes(combo)) return undefined;
+  // Windows' own, where cmd is Ctrl: close (Alt+F4, Ctrl+F4, Ctrl+W), quit (Ctrl+Q), switch (Alt+Tab, Alt+Esc),
+  // the Start menu and Task Manager (Ctrl+Esc, Ctrl+Shift+Esc), the window menu (Alt+Space) and Ctrl+Alt+Del.
+  // Refused on every platform, so a combination means the same wherever it is asked for.
+  const ctrl = ordered.includes('cmd') || ordered.includes('ctrl');
+  const alt = ordered.includes('alt');
+  if ((key === 'f4' && (ctrl || alt)) || ((key === 'w' || key === 'q') && ctrl) || (key === 'tab' && alt) || (key === 'escape' && (ctrl || alt)) || (key === 'space' && alt) || (ctrl && alt && (key === 'delete' || key === 'forwarddelete'))) return undefined;
+  return { mods: ordered, key: key === 'enter' ? 'return' : key };
+}
+
+const GLYPH: Record<string, string> = { cmd: '⌘', ctrl: '⌃', alt: '⌥', shift: '⇧', return: 'Return', tab: 'Tab', space: 'Space', escape: 'Esc', delete: 'Delete', forwarddelete: 'Forward Delete', up: '↑', down: '↓', left: '←', right: '→', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down' };
+/** "⌘S", "⇧Tab", "Return": how a card names a combination. */
+export const keysWords = (k: KeyCombo): string => k.mods.map((m) => GLYPH[m]).join('') + (GLYPH[k.key] ?? k.key.toUpperCase());
+const WIN_WORD: Record<string, string> = { cmd: 'Ctrl', ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', return: 'Enter', tab: 'Tab', space: 'Space', escape: 'Esc', delete: 'Backspace', forwarddelete: 'Delete', up: 'Up', down: 'Down', left: 'Left', right: 'Right', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down' };
+/** "Ctrl+Shift+S", "Enter": the same combination as Windows names it (cmd is Ctrl there). */
+export const winKeysWords = (k: KeyCombo): string => [...new Set(k.mods.map((m) => WIN_WORD[m]))].concat(WIN_WORD[k.key] ?? k.key.toUpperCase()).join('+');
+/**
+ * Return sends in a chat or a form, Delete deletes, and Space presses whatever has the keyboard: a
+ * focused "Send" would go out with it. Each is asked for every time.
+ */
+export const isRiskyKeys = (k: KeyCombo): boolean => keysRisk(k.key) !== 'none';
+
+/** One control, as the helper reports it. */
+export interface UiNode {
+  id: string;
+  role: string;
+  name: string;
+  value?: string;
+  disabled?: boolean;
+  focused?: boolean;
+  /** Children were left out (depth or size): read again with `from` set to this id. */
+  more?: boolean;
+}
+
+/** The outline an agent reads: one control a line, indented by depth, capped in bytes. */
+export function uiOutline(app: string, title: string, nodes: UiNode[], truncated: boolean): string {
+  const lines = [`${app}${title ? ` — ${title}` : ''}`];
+  let bytes = lines[0].length;
+  let cut = truncated;
+  for (const n of nodes) {
+    const depth = n.id.split('.').length - 1;
+    const line = `${'  '.repeat(Math.min(depth, 12))}#${n.id} ${n.role}${n.name ? ` "${n.name}"` : ''}${n.value !== undefined && n.value !== '' ? ` = "${n.value}"` : ''}${n.disabled ? ' (disabled)' : ''}${n.focused ? ' (focused)' : ''}${n.more ? ' (more inside)' : ''}`;
+    bytes += Buffer.byteLength(line, 'utf8') + 1;
+    if (bytes > SYSTEM_LIMITS.uiBytes) {
+      cut = true;
+      break;
+    }
+    lines.push(line);
+  }
+  if (cut) lines.push('(More than fits: read again with `from` set to a control marked "more inside", or one whose children you need.)');
+  return lines.join('\n');
+}
+
+// ---- Screen and pointer (docs/APP-CONTROL-PLAN.md, phase 4): system_ui_point, system_ui_type ----
+
+/** The tools that act at a point of a window's screenshot, and type there (macOS and Windows). */
+export const POINTER_TOOLS = ['system_ui_point', 'system_ui_type'] as const satisfies readonly SystemTool[];
+
+export const POINTER_ACTIONS = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'path'] as const;
+export type PointerAction = (typeof POINTER_ACTIONS)[number];
+
+export const POINTER_LIMITS = {
+  /** A point's x or y: pixels in a screenshot of the window. */
+  coord: 32_767,
+  /** Lines scrolled by one call, each way. */
+  scroll: 50,
+  /** Characters typed as keys by system_ui_type (fields take longer text through system_ui_act). */
+  text: 2_000,
+  /** Points in a `path` (a drawn stroke: mouse down at the first, through each, up at the last). */
+  pathPoints: 200,
+  /** Points the helper moves through once a path is smoothed. */
+  pathSmoothed: 2_000,
+};
+
+/**
+ * A drawn stroke made smooth: a Catmull-Rom curve through the points, with a point every few pixels, so a drawing
+ * app sees a pen moving along a curve rather than jumping corner to corner. The first and last points stay; every
+ * point stays inside the box the given points span. Whole pixels; consecutive duplicates dropped.
+ */
+export function smoothPath(points: readonly (readonly [number, number])[], spacing = 4): [number, number][] {
+  const pts = points.map(([x, y]) => [x, y] as [number, number]);
+  if (pts.length < 2) return pts.map(([x, y]) => [Math.round(x), Math.round(y)]);
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const out: [number, number][] = [];
+  const push = (x: number, y: number) => {
+    const p: [number, number] = [Math.round(Math.min(maxX, Math.max(minX, x))), Math.round(Math.min(maxY, Math.max(minY, y)))];
+    const last = out.at(-1);
+    if (!last || last[0] !== p[0] || last[1] !== p[1]) out.push(p);
+  };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const steps = Math.max(1, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / spacing));
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const at = (a: number, b: number, c: number, d: number) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      push(at(p0[0], p1[0], p2[0], p3[0]), at(p0[1], p1[1], p2[1], p3[1]));
+    }
+  }
+  const end = pts.at(-1)!;
+  push(end[0], end[1]);
+  // Never more than the helper takes: thinned evenly, the ends kept.
+  if (out.length <= POINTER_LIMITS.pathSmoothed) return out;
+  const keep = POINTER_LIMITS.pathSmoothed;
+  return Array.from({ length: keep }, (_, i) => out[Math.round((i * (out.length - 1)) / (keep - 1))]);
 }

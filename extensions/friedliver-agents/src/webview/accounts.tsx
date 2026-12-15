@@ -106,6 +106,21 @@ function Page() {
  * "Mac & Windows control": the system_* tools on or off, one by one, and whether Full auto covers them.
  * Built from the page's existing classes only (acct-card, acct-top, acct-key, acct-block, acct-tag) and the design system's Toggle.
  */
+const WORK_WORDS = {
+  background: 'In the background: agents use your apps without taking the screen, so you can keep working. A step that needs the screen asks first.',
+  pause: 'Pause when I use it: your mouse or keyboard pauses the agent at once; Esc twice stops it.',
+};
+
+const CHECK_WORDS = {
+  rules: "Before an agent sends, pays, deletes or changes a permission, it is checked against what you asked in the chat: anything you didn't ask for, or someone you didn't name, asks first.",
+  'rules+model': 'The same rules, then a small model when one is set up: it can only add a stop. None is set up in this version, so the rules decide.',
+};
+
+const APP_CONTROL_WORDS = {
+  careful: 'Careful: ask before each app and before anything that sends, deletes or pays.',
+  doit: "Do it: finish the task; stop only for money, for anything that can't be taken back, and for passwords.",
+};
+
 function SystemCard({ s }: { s: SystemSettingsView }) {
   const on = s.supported && s.enabled;
   const missing = new Set(unsupportedOn(s.platform));
@@ -118,7 +133,9 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
       <p class="acct-note hint">
         {s.supported
           ? 'Agents can ask to open apps, files and links, use the clipboard, show a notification, change the volume or screenshot a window. Each action asks you first and goes in the action log.'
-          : 'Not available here: FriedLiver can act on macOS and Windows only.'}
+          : document.body.dataset.platform === 'linux'
+            ? 'Not supported on Linux yet: agents can’t open, read or use other apps here. FriedLiver acts on macOS and Windows only for now.'
+            : 'Not available here: FriedLiver can act on macOS and Windows only.'}
       </p>
       <div class="acct-block">
         <h3>Actions agents may ask for</h3>
@@ -133,6 +150,69 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
         ))}
       </div>
       <div class="acct-block">
+        <h3>Inside apps</h3>
+        <Segmented
+          label="Inside apps"
+          value={s.appControl}
+          onChange={(mode) => send({ type: 'setAppControl', mode })}
+          options={[
+            { value: 'careful', label: 'Careful', disabled: !on },
+            { value: 'doit', label: 'Do it', disabled: !on },
+          ]}
+        />
+        <p class="hint">{s.appControl === 'doit' ? APP_CONTROL_WORDS.doit : APP_CONTROL_WORDS.careful}</p>
+        <div class="acct-key" data-doit-sites="">
+          <span class="grow">
+            Only on sites I allow
+            <br />
+            <span class="hint">
+              {s.doitOnlyListedSites
+                ? 'In Do it, a vaguely named button on a web page (“Continue”) goes ahead only on these sites; elsewhere it asks. Money, deleting and passwords stop everywhere.'
+                : 'Off: in Do it, a vaguely named button on any web page goes ahead, unless the page around it is about money or deleting.'}
+            </span>
+            {s.doitOnlyListedSites && (
+              <span class="acct-fields">
+                {(s.doitSites ?? []).map((site) => (
+                  <span key={site} class="acct-tag">
+                    {site}{' '}
+                    <Button variant="link" size="sm" title={`Take ${site} off the list`} onClick={() => send({ type: 'removeDoitSite', site })}>
+                      ×
+                    </Button>
+                  </span>
+                ))}
+                {!(s.doitSites ?? []).length && <span class="hint">No sites yet: Do it asks on every site.</span>}
+                <Button variant="link" size="sm" onClick={() => send({ type: 'addDoitSite' })}>
+                  Add a site…
+                </Button>
+              </span>
+            )}
+          </span>
+          <Switch label="Only on sites I allow" on={!!s.doitOnlyListedSites} disabled={!on} onChange={(value) => send({ type: 'setDoitOnlyListed', value })} />
+        </div>
+        <h3>While you work</h3>
+        <Segmented
+          label="While you work"
+          value={s.whileIWork}
+          onChange={(mode) => send({ type: 'setWhileIWork', mode })}
+          options={[
+            { value: 'background', label: 'In the background', disabled: !on },
+            { value: 'pause', label: 'Pause when I use it', disabled: !on },
+          ]}
+        />
+        <p class="hint">{s.whileIWork === 'pause' ? WORK_WORDS.pause : WORK_WORDS.background}</p>
+        <h3>Second check</h3>
+        <Segmented
+          label="Second check"
+          value={s.secondCheck}
+          onChange={(mode) => send({ type: 'setSecondCheck', mode })}
+          options={[
+            { value: 'rules', label: 'Rules', disabled: !on },
+            { value: 'rules+model', label: 'Rules, then a model', disabled: !on },
+          ]}
+        />
+        <p class="hint">{s.secondCheck === 'rules+model' ? CHECK_WORDS['rules+model'] : CHECK_WORDS.rules}</p>
+      </div>
+      <div class="acct-block">
         <div class="acct-top">
           <h3>Full auto may act without asking</h3>
           <Switch label="Full auto may act without asking" on={s.fullAutoAllowed} disabled={!on} onChange={(value) => send({ type: 'setSystem', key: 'fullAutoAllowed', value })} />
@@ -141,6 +221,14 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
         <p class="acct-note">
           <Button variant="link" onClick={() => send({ type: 'systemLog' })}>
             Show the action log
+          </Button>
+          {' · '}
+          <Button variant="link" onClick={() => send({ type: 'systemHistory' })}>
+            History
+          </Button>
+          {' · '}
+          <Button variant="link" onClick={() => send({ type: 'systemSetup' })}>
+            Check permissions
           </Button>
         </p>
       </div>

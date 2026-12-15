@@ -94,7 +94,7 @@ export type WebviewMessage =
   /** The same task on several agents at once, each in its own worktree when asked, to compare. */
   | { type: 'fanout'; agents: AgentKey[]; prompt: string; worktree: boolean; choices?: TaskChoices; approval?: ApprovalLevel }
   /** Answer an agent's request to reach another chat or agent. */
-  | { type: 'bridge'; requestId: string; answer: 'allow' | 'allowChat' | 'allowAlways' | 'deny' }
+  | { type: 'bridge'; requestId: string; answer: 'allow' | 'allowChat' | 'allowAlways' | 'deny' | 'allowIdle' }
   | { type: 'archive'; chatId: string; archived: boolean }
   | { type: 'star'; chatId: string; starred: boolean }
   /** Open the shared rules files (sharedRules.ts). */
@@ -124,9 +124,10 @@ export type WebviewMessage =
   | { type: 'revokePermission'; id: string }
   | { type: 'revokeAllPermissions' }
   | { type: 'reviewAll'; chatId: string; action: 'accept' | 'reject' }
-  /** A queued message: drop it, or send it now into the running turn. */
+  /** A queued message: drop it, send it now into the running turn, or (an agent that can't take that) stop the turn and send it. */
   | { type: 'unqueue'; chatId: string; id: string }
   | { type: 'steer'; chatId: string; id: string }
+  | { type: 'stopAndSend'; chatId: string; id: string }
   | { type: 'copy'; text: string }
   /** Puts code from a reply into the active editor at the cursor. */
   | { type: 'insert'; text: string }
@@ -390,6 +391,7 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
       return id(m.chatId) && (m.action === 'accept' || m.action === 'reject') ? { type: 'reviewAll', chatId: m.chatId, action: m.action } : null;
     case 'unqueue':
     case 'steer':
+    case 'stopAndSend':
       return id(m.chatId) && id(m.id) ? { type: m.type, chatId: m.chatId, id: m.id } : null;
     case 'openLink': {
       const t = typeof m.url === 'string' ? linkTarget(m.url) : null;
@@ -475,7 +477,7 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
         : null;
     }
     case 'bridge':
-      return id(m.requestId) && (m.answer === 'allow' || m.answer === 'allowChat' || m.answer === 'allowAlways' || m.answer === 'deny')
+      return id(m.requestId) && (m.answer === 'allow' || m.answer === 'allowChat' || m.answer === 'allowAlways' || m.answer === 'deny' || m.answer === 'allowIdle')
         ? { type: 'bridge', requestId: m.requestId, answer: m.answer }
         : null;
     case 'openRules':

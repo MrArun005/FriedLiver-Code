@@ -210,13 +210,19 @@ export interface BridgeItem {
   always?: string;
   /** Why it went ahead without asking: a remembered rule. */
   auto?: string;
-  /** Why it asks even on Full auto (fullAutoGuards.ts), shown on its card. */
+  /** Why it asks even on Full auto (fullAutoGuards.ts), or why app control stops here (appControlMode.ts), shown on its card. */
   guard?: string;
   at?: number;
   /** Still waiting when the window closed: the agent that asked is gone, so nobody decided it (shown as EXPIRED, never as your answer). */
   expired?: true;
   /** Only "Allow" (once) and "Deny" are offered: not for this chat, never always (clipboard, screenshots, terminals). */
   once?: true;
+  /** A step that needs the screen while the person works: "When I'm idle", "Go now" or "Skip". */
+  screen?: true;
+  /** Do it's review pause: it goes ahead at this time (host clock) unless cancelled. */
+  autoAt?: number;
+  /** It can't be taken back once it runs (a send, a payment, a delete for good): said on its card first. */
+  final?: true;
 }
 
 /**
@@ -254,7 +260,8 @@ export interface CodeRef {
 export type Item =
   /** `refs` (optional, added with the editor commands) is the code the message points at. */
   /** `checkpoint` (optional): the turn this message started, when its files were snapshotted ("Rewind to here"). */
-  | { kind: 'user'; text: string; images: string[]; refs?: CodeRef[]; at?: number; checkpoint?: string }
+  /** `steered`: sent into a turn already running ("sent while working"); it started no turn of its own. */
+  | { kind: 'user'; text: string; images: string[]; refs?: CodeRef[]; at?: number; checkpoint?: string; steered?: boolean }
   /** `at` (optional, on user and agent messages): when it was sent or began, by the host's clock. `end`: when the reply's last words came. */
   | { kind: 'agent'; text: string; at?: number; end?: number }
   | { kind: 'thought'; text: string }
@@ -531,7 +538,7 @@ export function reduce(state: AppState, action: Action): AppState {
       });
     case 'checkpoint':
       return editChat(state, action.chatId, (c) => {
-        const at = c.items.findLastIndex((i) => i.kind === 'user');
+        const at = c.items.findLastIndex((i) => i.kind === 'user' && !i.steered);
         const msg = c.items[at];
         // Only a message the agent hasn't answered yet: a consultation's turn has none of its own.
         if (msg?.kind !== 'user' || msg.checkpoint || c.items.slice(at).some((i) => i.kind === 'agent' || i.kind === 'changes')) return c;

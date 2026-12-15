@@ -4,6 +4,8 @@
 import type { LinkMode } from './links';
 import { parseDraft, type AgentDraft } from './agentForm';
 import { agentFace, allAgentKeys, CUSTOM_AGENT_ID, customAgents, isAgentKey, isBuiltinAgent, type AgentKey, type BuiltinAgentKey, type CustomAgent, type CustomAgentKey } from './model';
+import { isUiMode, isWorkMode, type UiMode, type WorkMode } from './appControlMode';
+import { isSecondCheck, type SecondCheck } from './secondCheck';
 import { isSystemTool, type SystemSettingsView, type SystemTool } from './system';
 import { defaultChoices, offers, optionKey, type AgentDefaults, type SessionOption } from './session';
 
@@ -456,8 +458,21 @@ export type AccountsMessage =
   | { type: 'setDefault'; agent: AgentKey; key: DefaultKey; value: string }
   /** friedliver.system.enabled, .fullAutoAllowed, or one tool in .tools (the host confirms turning Full auto on). */
   | { type: 'setSystem'; key: 'enabled' | 'fullAutoAllowed' | SystemTool; value: boolean }
+  /** friedliver.system.appControl (the host confirms turning "Do it" on). */
+  | { type: 'setAppControl'; mode: UiMode }
+  /** friedliver.system.whileIWork. */
+  | { type: 'setWhileIWork'; mode: WorkMode }
+  /** friedliver.system.doitOnlyListedSites (turning it off asks first), and friedliver.system.doitSites (the host asks for a site). */
+  | { type: 'setDoitOnlyListed'; value: boolean }
+  | { type: 'addDoitSite' }
+  | { type: 'removeDoitSite'; site: string }
+  /** friedliver.system.secondCheck (the host confirms going back to the rules alone). */
+  | { type: 'setSecondCheck'; mode: SecondCheck }
   /** Shows the "FriedLiver: System Actions" log. */
   | { type: 'systemLog' }
+  /** Opens Set Up App Control, or the app control history. */
+  | { type: 'systemSetup' }
+  | { type: 'systemHistory' }
   /** Writes friedliver.agents.custom (user settings) from the form; `editing` is the id it had. */
   | { type: 'saveAgent'; draft: AgentDraft; editing?: string }
   /** Asks first; the agent's chats stay. */
@@ -477,8 +492,14 @@ const isWhat = (v: unknown): v is CliWhat => v === 'install' || v === 'signIn' |
 export function parseAccountsMessage(raw: unknown, shown: readonly AgentKey[]): AccountsMessage | null {
   if (!isObj(raw) || typeof raw.type !== 'string') return null;
   const m = raw;
-  if (m.type === 'ready' || m.type === 'systemLog') return { type: m.type };
+  if (m.type === 'ready' || m.type === 'systemLog' || m.type === 'systemSetup' || m.type === 'systemHistory') return { type: m.type };
   if (m.type === 'setLinks') return m.mode === 'builtin' || m.mode === 'external' ? { type: 'setLinks', mode: m.mode } : null;
+  if (m.type === 'setAppControl') return isUiMode(m.mode) ? { type: 'setAppControl', mode: m.mode } : null;
+  if (m.type === 'setDoitOnlyListed') return typeof m.value === 'boolean' ? { type: 'setDoitOnlyListed', value: m.value } : null;
+  if (m.type === 'addDoitSite') return { type: 'addDoitSite' };
+  if (m.type === 'removeDoitSite') return typeof m.site === 'string' && m.site.length <= 300 ? { type: 'removeDoitSite', site: m.site } : null;
+  if (m.type === 'setWhileIWork') return isWorkMode(m.mode) ? { type: 'setWhileIWork', mode: m.mode } : null;
+  if (m.type === 'setSecondCheck') return isSecondCheck(m.mode) ? { type: 'setSecondCheck', mode: m.mode } : null;
   if (m.type === 'setSystem') {
     const key = m.key;
     return (key === 'enabled' || key === 'fullAutoAllowed' || isSystemTool(key)) && typeof m.value === 'boolean' ? { type: 'setSystem', key, value: m.value } : null;

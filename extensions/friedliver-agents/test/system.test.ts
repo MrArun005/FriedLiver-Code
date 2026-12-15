@@ -9,7 +9,7 @@ import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { EXTERNAL_TOOLS, handle, TOOLS } from '../src/bridge/mcp';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
-import { auditLine, capBytes, JXA, MAC_BIN, NOT_SUPPORTED, PS, powershell, RateLimit, SystemControl, winPowerShell, type Exec, type ExecResult } from '../src/host/system';
+import { auditLine, capBytes, JXA, MAC_BIN, NOT_ON_LINUX, NOT_SUPPORTED, PS, PS_LOADER, powershell, RateLimit, SystemControl, winPowerShell, type Exec, type ExecResult } from '../src/host/system';
 import { describeGrant, isGrant } from '../src/shared/permissions';
 import { alwaysAllowable, isDangerousApp, SYSTEM_LIMITS, SYSTEM_TOOLS } from '../src/shared/system';
 import { memoryPermissions } from './helpers';
@@ -27,6 +27,10 @@ describe('system tool arguments (parseCall)', () => {
     expect(ok('system_open', { app: 'A', url: 'https://x.y' })).toBeNull();
     expect(ok('system_open', { app: '' })).toBeNull();
     expect(ok('system_open', { app: 42 })).toBeNull();
+    // A link in a named browser: `in` goes with `url` only.
+    expect(ok('system_open', { url: 'https://example.com', in: 'Google Chrome' })).toEqual({ tool: 'system_open', url: 'https://example.com', in: 'Google Chrome' });
+    expect(ok('system_open', { url: 'https://example.com', in: '' })).toBeNull();
+    expect(ok('system_open', { app: 'Spotify', in: 'Google Chrome' })).toBeNull();
   });
 
   it('refuses control characters, newlines and direction overrides in names', () => {
@@ -153,11 +157,21 @@ async function appsDir(platform: 'mac' | 'win', names: string[]): Promise<string
   return dir;
 }
 
-/** The PowerShell script and data of a Windows run, decoded. */
-function decodePs(e: Exec): { script: string; data: unknown } {
+/**
+ * The PowerShell script and data of a Windows run, decoded. A long script runs behind the
+ * fixed PS_LOADER: the command line is the loader, and stdin is exactly two base64 lines, the script then the data.
+ */
+function decodePs(e: Exec): { command: string; script: string; data: unknown } {
   const i = e.args.indexOf('-EncodedCommand');
-  return { script: Buffer.from(e.args[i + 1], 'base64').toString('utf16le'), data: JSON.parse(Buffer.from(e.input!, 'base64').toString('utf8')) };
+  const command = Buffer.from(e.args[i + 1], 'base64').toString('utf16le');
+  if (command !== PS_LOADER) return { command, script: command, data: JSON.parse(Buffer.from(e.input!, 'base64').toString('utf8')) };
+  expect(e.input).toMatch(/^[A-Za-z0-9+/]+=*\n[A-Za-z0-9+/]+=*$/);
+  const [script, data] = e.input!.split('\n');
+  return { command, script: Buffer.from(script, 'base64').toString('utf8'), data: JSON.parse(Buffer.from(data, 'base64').toString('utf8')) };
 }
+
+/** An inline script's command starts with the prelude (it is the script). */
+const PS_PRELUDE_START = expect.stringMatching(/^\$ErrorActionPreference = 'Stop'/);
 
 const MAC_FILES = new Set<string>(Object.values(MAC_BIN));
 
@@ -166,7 +180,7 @@ describe('platform routing', () => {
     for (const platform of ['linux', 'freebsd'] as NodeJS.Platform[]) {
       const { sys, runs } = control(platform);
       for (const call of [{ tool: 'system_apps' }, { tool: 'system_clipboard_read' }, { tool: 'system_open', app: 'x' }] as SystemCall[]) {
-        await expect(sys.prepare(call)).rejects.toThrow(NOT_SUPPORTED);
+        await expect(sys.prepare(call)).rejects.toThrow(platform === 'linux' ? NOT_ON_LINUX : NOT_SUPPORTED);
       }
       expect(runs).toEqual([]);
     }
@@ -258,7 +272,7 @@ describe('no injection: agent text never becomes code or an option', () => {
     // One script per tool, whatever the data.
     expect(scripts.size).toBe(3);
     await (await sys.prepare({ tool: 'system_open', app: 'Spotify' })).run(signal);
-    expect(decodePs(runs.at(-1)!)).toEqual({ script: expect.stringContaining(PS.openPath), data: { path: path.join(dir, 'Sub', 'Spotify.lnk') } });
+    expect(decodePs(runs.at(-1)!)).toEqual({ command: PS_PRELUDE_START, script: expect.stringContaining(PS.openPath), data: { path: path.join(dir, 'Sub', 'Spotify.lnk') } });
   });
 
   it('Shortcuts run by exact name after `--`, so a name like "-h" is a name', async () => {
@@ -283,6 +297,21 @@ describe('no injection: agent text never becomes code or an option', () => {
     }
     await (await sys.prepare({ tool: 'system_open', url: 'https://example.com/a b' })).run(signal);
     expect(runs.at(-1)!.args).toEqual(['https://example.com/a%20b']);
+  });
+
+  it('a link opens straight in a named browser, the same checks as any link; never in an app that is not a browser', async () => {
+    const macDir = await appsDir('mac', ['Google Chrome', 'Spotify']);
+    const mac = control('darwin', { appDirs: [macDir] });
+    const p = await mac.sys.prepare({ tool: 'system_open', url: 'https://www.google.com/search?q=flights to delhi', in: 'Google Chrome' });
+    expect(p.target).toBe('url:https://www.google.com');
+    await p.run(signal);
+    expect(mac.runs.at(-1)).toMatchObject({ file: MAC_BIN.open, args: ['-a', path.join(macDir, 'Google Chrome.app'), 'https://www.google.com/search?q=flights%20to%20delhi'] });
+    await expect(mac.sys.prepare({ tool: 'system_open', url: 'https://example.com', in: 'Spotify' })).rejects.toThrow(/isn't a web browser/);
+    await expect(mac.sys.prepare({ tool: 'system_open', url: 'file:///etc/passwd', in: 'Google Chrome' })).rejects.toThrow();
+    const winDir = await appsDir('win', ['Google Chrome']);
+    const win = control('win32', { appDirs: [winDir], reply: () => ({ stdout: '' }) });
+    await (await win.sys.prepare({ tool: 'system_open', url: 'https://example.com/a', in: 'Google Chrome' })).run(signal);
+    expect(decodePs(win.runs.at(-1)!)).toMatchObject({ script: expect.stringContaining(PS.openUrlIn), data: { path: path.join(winDir, 'Sub', 'Google Chrome.lnk'), url: 'https://example.com/a' } });
   });
 
   it('URLs open in FriedLiver\'s browser when friedliver.links.openIn is "builtin"', async () => {
@@ -322,7 +351,7 @@ describe('opening files and folders (on this machine\'s own disk and platform)',
     await p.run(signal);
     const real = await import('node:fs/promises').then((fs) => fs.realpath(path.join(h, 'Docs', 'report.pdf')));
     expect(p.target).toBe(`file:${real}`);
-    if (WIN) expect(decodePs(runs.at(-1)!)).toEqual({ script: expect.stringContaining(PS.openPath), data: { path: real } });
+    if (WIN) expect(decodePs(runs.at(-1)!)).toEqual({ command: PS_PRELUDE_START, script: expect.stringContaining(PS.openPath), data: { path: real } });
     else expect(runs.at(-1)).toEqual({ file: '/usr/bin/open', args: [real] });
     await (await sys.prepare({ tool: 'system_open', path: path.join(h, 'Docs') })).run(signal);
   });
@@ -380,7 +409,7 @@ describe('apps, windows, focus and screenshots', () => {
     await expect(sys.prepare({ tool: 'system_focus', window: 78 })).rejects.toThrow(/no window 78/);
     const w = control('win32', { reply: () => ({ stdout: '[{"id":5,"name":"spotify","title":"x"}]' }) });
     await (await w.sys.prepare({ tool: 'system_focus', app: 'Spotify' })).run(signal);
-    expect(decodePs(w.runs.at(-1)!)).toEqual({ script: expect.stringContaining('AppActivate'), data: { pid: 5 } });
+    expect(decodePs(w.runs.at(-1)!)).toEqual({ command: PS_PRELUDE_START, script: expect.stringContaining('AppActivate'), data: { pid: 5 } });
   });
 
   it('screenshots a window into the private folder, as a file only you can read', async () => {
@@ -441,6 +470,9 @@ describe('rate limit and audit log', () => {
     expect(auditLine({ at, agent: 'Claude', chat: 'chat-3', call: { tool: 'system_clipboard_write', text: 'hunter2' }, result: 'ok' })).toContain('{"text":"<7 chars>"}');
     expect(auditLine({ at, agent: 'Claude', chat: 'chat-3', call: { tool: 'system_notify', title: 'Hi', body: 'secret' }, result: 'ok' })).toContain('{"title":"Hi","body":"<6 chars>"}');
     expect(auditLine({ at, agent: 'Claude', chat: 'chat-3', call: { tool: 'system_clipboard_read' }, result: 'ok: the secret' })).toMatch(/→ ok \(text not logged\)$/);
+    // What an agent fills into or types in an app is logged as its length only.
+    expect(auditLine({ at, agent: 'Claude', chat: 'chat-3', call: { tool: 'system_ui_act', app: 'Mail', id: '0.2', action: 'set_value', value: 'my secret note' }, result: 'ok' })).toContain('"value":"<14 chars>"');
+    expect(auditLine({ at, agent: 'Claude', chat: 'chat-3', call: { tool: 'system_ui_type', app: 'Mail', text: 'typed secret' }, result: 'ok' })).not.toContain('typed secret');
     expect(auditLine({ at, agent: 'A\nB', chat: 'c', call: { tool: 'system_open', app: 'x' }, result: 'not done:\nforged line' })).not.toContain('\n');
   });
 });
@@ -459,11 +491,24 @@ describe('PowerShell templates', () => {
   it('start from the same prelude and never interpolate data', () => {
     for (const [name, script] of Object.entries(PS)) {
       const e = powershell(script, { x: 1 }, { SystemRoot: 'C:\\Windows' });
-      const text = decodePs(e).script;
-      expect(text, name).toMatch(/^\$ErrorActionPreference = 'Stop'/);
-      expect(text, name).toContain('[Console]::In.ReadToEnd()');
+      const { command, script: sent, data } = decodePs(e);
+      expect(command, name).toMatch(/^\$ErrorActionPreference = 'Stop'/);
+      expect(command, name).toContain('[Console]::In.ReadToEnd()');
+      // Inline, or (too long for a command line) exactly the template on stdin behind the fixed loader.
+      expect(command === PS_LOADER ? sent : command.slice(command.indexOf('\n$d = ') + 1).replace(/^.*\n/, ''), name).toBe(script);
+      expect(data, name).toEqual({ x: 1 });
       // No backtick escapes or double-quoted PowerShell strings that could expand: data is only ever $d.<field>.
       expect(script.replace(/@'[\s\S]*?'@/g, ''), name).not.toMatch(/`|"/);
+    }
+    // The loader itself is as plain.
+    expect(PS_LOADER).not.toMatch(/`|"/);
+  });
+
+  it('fit on a Windows command line (32,767 characters), with room to spare', () => {
+    for (const [name, script] of Object.entries(PS)) {
+      const e = powershell(script, { x: 1 }, { SystemRoot: 'C:\\Windows' });
+      const line = [e.file, ...e.args].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ');
+      expect(line.length, name).toBeLessThan(30_000);
     }
   });
 });
@@ -471,11 +516,35 @@ describe('PowerShell templates', () => {
 describe('settings (friedliver.system.*)', () => {
   it('come from the user only: a workspace can neither turn them on nor let Full auto cover them', async () => {
     const { systemSettings } = await import('../src/host/system');
-    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: false, tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) });
+    // Everything is on but the tools that act inside other apps (system_ui_*, system_window) and see the whole screen: those wait for the user.
+    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: false, appControl: 'careful', whileIWork: 'background', secondCheck: 'rules', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, !t.startsWith('system_ui_') && t !== 'system_window' && t !== 'system_screen'])), showPointer: true, showMeHow: false, doitOnlyListedSites: false, doitSites: [] });
     const fromWorkspace = systemSettings((k) => ({ defaultValue: k === 'fullAutoAllowed' ? false : k === 'enabled' ? true : {}, workspaceValue: k === 'fullAutoAllowed' ? true : k === 'enabled' ? true : {} }));
     expect(fromWorkspace.fullAutoAllowed).toBe(false);
     const user = systemSettings((k) => ({ globalValue: k === 'enabled' ? false : k === 'fullAutoAllowed' ? true : { system_clipboard_read: false, system_open: 'yes' } }));
     expect(user).toMatchObject({ enabled: false, fullAutoAllowed: true, tools: { system_clipboard_read: false, system_open: true } });
+  });
+
+  it('app control is careful unless the user\'s own settings say "doit": a workspace or folder cannot switch it', async () => {
+    const { systemSettings } = await import('../src/host/system');
+    const at = (where: 'workspaceValue' | 'workspaceFolderValue' | 'defaultValue' | 'globalValue', value: unknown) => systemSettings((k) => (k === 'appControl' ? { [where]: value } : undefined)).appControl;
+    expect(at('workspaceValue', 'doit')).toBe('careful');
+    expect(at('workspaceFolderValue', 'doit')).toBe('careful');
+    expect(at('defaultValue', 'doit')).toBe('careful');
+    expect(at('globalValue', 'doit')).toBe('doit');
+    for (const odd of ['DOIT', 'full', true, 1, {}]) expect(at('globalValue', odd)).toBe('careful');
+    // The second check: the rules unless the user's own settings add the model.
+    const check = (where: 'workspaceValue' | 'globalValue', value: unknown) => systemSettings((k) => (k === 'secondCheck' ? { [where]: value } : undefined)).secondCheck;
+    expect(check('workspaceValue', 'rules+model')).toBe('rules');
+    expect(check('globalValue', 'rules+model')).toBe('rules+model');
+    expect(check('globalValue', 'model')).toBe('rules');
+    // While I work: in the background unless the user's own settings say "pause".
+    const work = (where: 'workspaceValue' | 'defaultValue' | 'globalValue', value: unknown) => systemSettings((k) => (k === 'whileIWork' ? { [where]: value } : undefined)).whileIWork;
+    expect(work('workspaceValue', 'pause')).toBe('background');
+    expect(work('defaultValue', 'pause')).toBe('background');
+    expect(work('globalValue', 'pause')).toBe('pause');
+    expect(work('globalValue', 'foreground')).toBe('background');
+    // A user's "careful" stands whatever the workspace says.
+    expect(systemSettings((k) => (k === 'appControl' ? { globalValue: 'careful', workspaceValue: 'doit' } : undefined)).appControl).toBe('careful');
   });
 });
 
