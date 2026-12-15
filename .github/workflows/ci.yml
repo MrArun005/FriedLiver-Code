@@ -207,6 +207,8 @@ jobs:
         env:
           FRIEDLIVER_SCENARIO: '1'
           FRIEDLIVER_SCENARIO_PART: overlap
+          # The pointer overlay shows in the recording (Windows leaves it out of screen pictures otherwise).
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
           FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/scenario-overlap
           FRIEDLIVER_SCENARIO_RECORD: ${{ vars.FRIEDLIVER_SCENARIO_RECORD || '1' }}
         run: |
