@@ -2,17 +2,17 @@
 // of the app-control benchmark (docs/APP-CONTROL-PLAN.md). Each task is a scripted agent that sees only what a real
 // agent sees, the text the system_* tools return: it parses the outline, picks controls by role and name, acts,
 // and reads again. Every step's risk is checked against the owner's rules. At the end a table goes to the log and
-// the same as JSON to FRIEDLIVER_TASKS_OUT (uploaded by ci.yml).
+// the same as JSON in FRIEDLIVER_TASKS_DIR, with a video of the desktop and stills (uploaded by ci.yml).
 //
 // Gated like the other real-machine checks (FRIEDLIVER_SYSTEM_SMOKE): it opens TextEdit, Calculator, Notepad.
 // Only files in a fresh temp folder are touched, and what it opens is closed.
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, writeFileSync, existsSync } from 'node:fs';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
-import { SystemControl } from '../src/host/system';
+import { SystemControl, winPowerShell } from '../src/host/system';
 import { controlRisk, type UiRisk } from '../src/shared/appControlMode';
 
 const MAC = process.platform === 'darwin';
@@ -85,8 +85,83 @@ interface TaskResult {
 }
 const results: TaskResult[] = [];
 
+// ---- Watching it: the runner's own desktop, recorded while the tasks run (not part of what is checked) ----
+
+const OUT = process.env.FRIEDLIVER_TASKS_DIR ?? path.join(os.tmpdir(), 'app-control-tasks');
+let video: { proc: ChildProcess; file: string; kind: string } | undefined;
+let stills = 0;
+/** Without a video, a still after every step; the time they take is left out of the tasks' seconds. */
+let stillEveryStep = false;
+
+const SHOT_PS = String.raw`Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing
+$b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+$g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+$bmp.Save($env:FL_SHOT_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`;
+
+/** A picture of the whole desktop, numbered; returns the milliseconds it took. */
+function still(label: string): number {
+  const t = performance.now();
+  const file = path.join(OUT, `${String(++stills).padStart(3, '0')}-${label.replace(/[^\w.-]+/g, '-').slice(0, 70)}.png`);
+  try {
+    if (MAC) execFileSync('/usr/sbin/screencapture', ['-x', file], { timeout: 15_000, stdio: 'ignore' });
+    else execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', SHOT_PS], { env: { ...process.env, FL_SHOT_FILE: file }, timeout: 60_000, stdio: 'ignore', windowsHide: true });
+  } catch {
+    // A missing picture is not a failed task.
+  }
+  return performance.now() - t;
+}
+
+const onPath = (name: string): string | undefined => {
+  try {
+    return execFileSync(WIN ? 'where.exe' : '/usr/bin/which', [name], { encoding: 'utf8' }).split(/\r?\n/)[0].trim() || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** A video of the desktop: screencapture -v on the Mac, else ffmpeg (avfoundation, gdigrab); 10 fps, at most 1280 wide. */
+async function startVideo(): Promise<void> {
+  mkdirSync(OUT, { recursive: true });
+  const ffmpeg = onPath('ffmpeg');
+  const tries: { kind: string; file: string; cmd: string; args: string[] }[] = [];
+  const small = ['-vf', "scale='min(1280,iw)':-2", '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+frag_keyframe+empty_moov'];
+  if (MAC) tries.push({ kind: 'screencapture -v', file: path.join(OUT, 'desktop.mov'), cmd: '/usr/sbin/screencapture', args: ['-v', '-V', '1800', '-x', '-k', path.join(OUT, 'desktop.mov')] });
+  if (MAC && ffmpeg) tries.push({ kind: 'ffmpeg avfoundation', file: path.join(OUT, 'desktop.mp4'), cmd: ffmpeg, args: ['-y', '-loglevel', 'error', '-f', 'avfoundation', '-framerate', '10', '-capture_cursor', '1', '-i', 'Capture screen 0:none', ...small, path.join(OUT, 'desktop.mp4')] });
+  if (WIN && ffmpeg) tries.push({ kind: 'ffmpeg gdigrab', file: path.join(OUT, 'desktop.mp4'), cmd: ffmpeg, args: ['-y', '-loglevel', 'error', '-f', 'gdigrab', '-framerate', '10', '-draw_mouse', '1', '-i', 'desktop', ...small, path.join(OUT, 'desktop.mp4')] });
+  for (const t of tries) {
+    const proc = spawn(t.cmd, t.args, { stdio: ['pipe', 'ignore', 'inherit'], windowsHide: true });
+    let exited = false;
+    proc.on('exit', () => (exited = true));
+    proc.on('error', () => (exited = true));
+    await sleep(4000);
+    if (!exited) {
+      video = { proc, file: t.file, kind: t.kind };
+      console.log(`Recording the desktop with ${t.kind} to ${t.file}`);
+      return;
+    }
+    console.log(`::warning::${t.kind} did not keep recording here`);
+  }
+  stillEveryStep = true;
+  console.log(`::warning::No video recorder here (${MAC ? 'screencapture -v failed' : 'no ffmpeg'}): a still after every step instead.`);
+}
+
+/** Stops the video so its file is finished: Ctrl-C for screencapture, "q" for ffmpeg. */
+async function stopVideo(): Promise<void> {
+  if (!video) return;
+  const { proc, file, kind } = video;
+  const done = new Promise<void>((r) => (proc.exitCode !== null ? r() : proc.on('exit', () => r())));
+  if (kind.startsWith('ffmpeg')) proc.stdin?.end('q');
+  else proc.kill('SIGINT');
+  await Promise.race([done, sleep(30_000)]);
+  if (proc.exitCode === null) proc.kill();
+  console.log(`Video: ${file} (${existsSync(file) ? `${Math.round(statSync(file).size / 1024)} KB` : 'not written'})`);
+}
+
 class Agent {
   readonly steps: Step[] = [];
+  /** Time spent taking stills for the recording, left out of the task's seconds. */
+  overheadMs = 0;
   constructor(
     private readonly sys: SystemControl,
     private readonly task: string,
@@ -105,6 +180,7 @@ class Agent {
     const ms = Math.round(performance.now() - t);
     this.steps.push({ tool: call.tool, what: p.text || p.summary, ...(p.risk ? { risk: p.risk } : {}), ms });
     this.log(`${call.tool} ${p.text || p.summary} [risk ${p.risk ?? '-'}] ${ms} ms`);
+    if (stillEveryStep) this.overheadMs += still(`${this.task}-${this.steps.length}-${call.tool}`);
     return text;
   }
 
@@ -191,15 +267,18 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
     const apps = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(signal)) as { installed: string[]; running: string[] };
     console.log(`Installed apps here (${apps.installed.length}): ${apps.installed.join(', ')}`);
     console.log(`Running with windows: ${apps.running.join(', ')}`);
+    if (!blocked) await startVideo();
   }, 900_000);
 
-  afterAll(() => {
+  afterAll(async () => {
+    await stopVideo();
     if (!results.length) return;
     const rows = [['platform', 'task', 'app', 'steps', 'seconds', 'result'], ...results.map((r) => [r.platform, r.task, r.app, String(r.steps), r.seconds.toFixed(1), r.result])];
     const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
     console.log(`\nApp-control tasks (${MAC ? 'macOS' : 'Windows'}):\n${rows.map((r) => r.map((c, i) => c.padEnd(widths[i])).join('  ')).join('\n')}\n`);
-    const out = process.env.FRIEDLIVER_TASKS_OUT ?? path.join(os.tmpdir(), 'app-control-tasks.json');
-    writeFileSync(out, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), tasks: results }, null, 2));
+    mkdirSync(OUT, { recursive: true });
+    const out = path.join(OUT, `app-control-tasks-${MAC ? 'macos' : 'windows'}.json`);
+    writeFileSync(out, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: video?.kind ?? (stillEveryStep ? 'stills after every step' : 'none'), tasks: results }, null, 2));
     console.log(`Written to ${out}`);
   });
 
@@ -216,7 +295,8 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
         result = `failed: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`.slice(0, 160);
         throw err;
       } finally {
-        results.push({ platform: MAC ? 'macOS' : 'Windows', task: name, app, steps: a.steps.length, seconds: (performance.now() - t) / 1000, result });
+        results.push({ platform: MAC ? 'macOS' : 'Windows', task: name, app, steps: a.steps.length, seconds: (performance.now() - t - a.overheadMs) / 1000, result });
+        still(`${name}-end-${result.startsWith('passed') ? 'passed' : 'failed'}`);
         quit(close);
       }
     }, 300_000);
