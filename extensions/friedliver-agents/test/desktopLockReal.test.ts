@@ -2,8 +2,8 @@
 // time, through the real host code (BridgeRequests with the DesktopLock, SystemControl, the Mac helper or Windows'
 // UI Automation). Each focuses its own text area and types its sentence in three steps, both at once; the lock makes
 // their screen steps take turns, so each window ends with exactly its own sentence, nothing of the other's in it.
-// Gated like the other real-machine checks (FRIEDLIVER_SYSTEM_SMOKE): TextEdit and Script Editor on a Mac, Notepad and
-// Character Map on Windows. Only files in a fresh temp folder are touched; the apps are closed after.
+// Gated like the other real-machine checks (FRIEDLIVER_SYSTEM_SMOKE): TextEdit and Script Editor (a new, empty document)
+// on a Mac, Notepad and Character Map on Windows. Only files in a fresh temp folder are touched; the apps are closed after.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -115,13 +115,15 @@ describe.runIf(ON)(`two agents typing at once on a real ${MAC ? 'Mac' : 'Windows
 
     const apps = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(never)) as { installed: string[] };
     /** One agent: opens its app, finds its text box, focuses it, then types its sentence in three steps. */
-    const agent = async (chatId: string, open: SystemCall, app: string, isBox: (n: Node) => boolean, parts: string[]) => {
+    const agent = async (chatId: string, open: SystemCall, app: string, isBox: (n: Node) => boolean, parts: string[], newDoc?: string) => {
       await call(chatId, open);
       let box: Node | undefined;
       let last = '';
       for (let i = 0; i < 30 && !box; i++) {
         last = await call(chatId, { tool: 'system_ui_read', app }).catch((e: unknown) => String(e));
         box = outline(last).find(isBox);
+        // An app that starts on its Open panel: a new document, as a person would make one.
+        if (!box && newDoc && i === 3) await call(chatId, { tool: 'system_ui_keys', app, keys: newDoc });
         if (!box) await sleep(1000);
       }
       if (!box) throw new Error(`${chatId}: no text box in ${app}. Last read:\n${last.slice(0, 3000)}`);
@@ -137,12 +139,11 @@ describe.runIf(ON)(`two agents typing at once on a real ${MAC ? 'Mac' : 'Windows
     let forge: Promise<{ app: string; isBox: (n: Node) => boolean }>;
     if (MAC) {
       const a = path.join(dir, 'pilot.txt');
-      const b = path.join(dir, 'forge.applescript');
       writeFileSync(a, '');
-      writeFileSync(b, '');
       const area = (n: Node) => n.role === 'text area';
       pilot = agent('pilot', { tool: 'system_open', path: a }, 'TextEdit', area, pilotParts);
-      forge = agent('forge', { tool: 'system_open', path: b }, 'Script Editor', area, forgeParts);
+      // FriedLiver opens no script files (they could run code): Script Editor is opened as an app, with a new document.
+      forge = agent('forge', { tool: 'system_open', app: 'Script Editor' }, 'Script Editor', area, forgeParts, 'cmd+n');
     } else {
       const a = path.join(dir, 'pilot.txt');
       writeFileSync(a, '');

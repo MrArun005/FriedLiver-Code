@@ -138,7 +138,7 @@ describe('the desktop lock', () => {
 });
 
 /** Two chats through the real BridgeRequests, with app control mocked: what ran when, and what each chat showed. */
-function bridgeWithLock(work: 'background' | 'pause', stepMs = 40) {
+function bridgeWithLock(work: 'background' | 'pause', stepMs = 40, where?: () => string) {
   const chat = (id: string, crew: string): ChatView => ({ id, agent: 'claude', label: 'Claude', title: crew, cwd: '/tmp', createdAt: 0, busy: true, changedFiles: 0, items: [{ kind: 'user', text: 'type it', images: [] }], depth: 0, files: [], lastActivity: 0, turns: 0, crew, approval: 'ask' });
   let state: AppState = [chat('c1', 'Pilot'), chat('c2', 'Forge')].reduce((s, c) => reduce(s, { t: 'created', chat: c }), EMPTY_STATE);
   const shown: { chatId: string; text?: string }[] = [];
@@ -169,7 +169,8 @@ function bridgeWithLock(work: 'background' | 'pause', stepMs = 40) {
       prepare: async (call): Promise<Prepared> => ({
         tool: call.tool,
         target: `app:${'app' in call ? call.app : ''}`,
-        text: call.tool,
+        text: where ? `${call.tool} ${where()}` : call.tool,
+        ...(where ? { steady: call.tool } : {}),
         summary: call.tool,
         risk: 'none',
         run: async () => {
@@ -216,6 +217,26 @@ describe('screen steps of two agents through the host', () => {
     const [x, y] = b.spans;
     expect(Math.max(x.start, y.start)).toBeLessThan(Math.min(x.end, y.end));
     expect(b.shown).toEqual([]);
+  });
+
+  it('after waiting, typing still goes where only the focus wording changed (Windows names the field only while its app is in front); without a wait, any change is refused', async () => {
+    let front = 'c1';
+    const b = bridgeWithLock('background', 60, () => (front === 'c2' ? 'in text field “Characters to copy”' : 'where the keyboard focus is'));
+    const typing: SystemCall = { tool: 'system_ui_type', app: 'charmap', text: 'hello' };
+    const first = b.call('c1', typing);
+    await waitFor(() => b.lock.state().holder?.name === 'Pilot', 2000);
+    front = 'c2'; // approved while charmap was in front
+    const second = b.call('c2', typing);
+    await waitFor(() => b.state().chats[1].screenWait !== undefined, 2000);
+    front = 'c1'; // Pilot's step brought its own app forward meanwhile
+    await first;
+    await expect(second).resolves.toContain('done');
+    expect(b.spans).toHaveLength(2);
+    b.done();
+    let n = 0;
+    const c = bridgeWithLock('background', 5, () => (n++ === 0 ? 'in text field “To”' : 'in text field “Bcc”'));
+    await expect(c.call('c1', typing)).rejects.toThrow('What this would act on changed after the user approved it.');
+    c.done();
   });
 
   it('a step stopped while it waits for the screen is not run, and the screen is not held', async () => {

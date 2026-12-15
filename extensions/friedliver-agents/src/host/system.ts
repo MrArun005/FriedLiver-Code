@@ -1347,6 +1347,12 @@ export interface Prepared {
   thenRead?: { risk: UiRisk; run(signal: AbortSignal): Promise<string> };
   /** A plan with keys or typing: it needs the screen for a moment (held in the background, like those tools). */
   screen?: boolean;
+  /**
+   * `text` without what depends on which app is in front: typing's "in text field “To”" becomes "where the keyboard
+   * focus is" on Windows while another app is in front. A step that waited for another agent's screen step is checked
+   * against this (desktopLock.ts); the run itself checks the field again once the app is in front.
+   */
+  steady?: string;
   /** In a browser: the site its window showed when last read (doitSites.ts); absent when it cannot be told. */
   site?: string;
 }
@@ -2591,7 +2597,8 @@ export class SystemControl {
     const label = plain(f.name ?? '', 120);
     if (isSecretName(label)) throw new Error(PASSWORD_FIELD);
     const where = f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}`;
-    const text = `Type ${quote(call.text, 400)} ${where}`;
+    const steady = `Type ${quote(call.text, 400)}`;
+    const text = `${steady} ${where}`;
     const exec = this.uiExec(['type', pid], call.text);
     const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer(exec, app.name, call, s));
     // A newline is the Return key: it sends in a chat and submits a form, but in an editor it is a new line.
@@ -2600,6 +2607,7 @@ export class SystemControl {
       tool: call.tool,
       target: `app:${app.name}`,
       text,
+      steady,
       summary: `Type ${call.text.length} characters in ${app.name}`,
       risk,
       once: asksEveryTime('careful', risk),
