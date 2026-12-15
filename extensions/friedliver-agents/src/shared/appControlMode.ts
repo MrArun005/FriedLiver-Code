@@ -35,8 +35,15 @@ const CAUTION = words([
 // Verbs only: a box named "Type a message" or "Email" is where you write, not what sends.
 const SEND = words(['send', 'send now', 'post', 'publish', 'reply', 'reply all', 'forward', 'submit', 'share', 'invite', 'tweet']);
 
+/**
+ * "Add to Cart", "Add to Bag", "Add to basket": putting something in a cart spends nothing (the owner, 2026-12-15), even
+ * with its price on the button or the page around it. Buy now, Place order, Checkout and Pay stay money.
+ */
+export const ADD_TO_CART = /^\s*add\s+(it\s+|this\s+|one\s+|item\s+)?to\s+(the\s+|your\s+|my\s+)?(cart|bag|basket|trolley)\b/i;
+
 /** What a control's own name says pressing it risks. Money before caution: "Confirm purchase" spends. */
 export function controlRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
+  if (ADD_TO_CART.test(name) && !MONEY.test(name)) return 'none';
   if (MONEY.test(name) || PRICE.test(name)) return 'money';
   if (CAUTION.test(name)) return 'caution';
   if (SEND.test(name)) return 'send';

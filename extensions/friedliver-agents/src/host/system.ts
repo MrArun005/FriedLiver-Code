@@ -13,7 +13,7 @@ import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
-import { asksEveryTime, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { ADD_TO_CART, asksEveryTime, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { PsHost, type PsChild } from './psHost';
@@ -1852,7 +1852,8 @@ export class SystemControl {
         // On a web page, a vaguely named button takes the risk of what the page says around it ("Continue" under
         // "Place order £49" spends; "OK" under "Delete it permanently?" cannot be taken back). Coordinator's
         // decision, 2026-12-15: a must-stop case; the page's words are on the card when they raise the risk.
-        const page = appRisk(app.name) === 'browser' && (call.action === 'press' || call.action === 'select') ? this.around(app.pid, call.id) : '';
+        // "Add to Cart" says what it does: the price around it does not make it a payment.
+        const page = appRisk(app.name) === 'browser' && (call.action === 'press' || call.action === 'select') && !ADD_TO_CART.test(label) ? this.around(app.pid, call.id) : '';
         const pageRisk: UiRisk = page ? worse(controlRisk(page) === 'money' ? 'money' : 'none', questionRisk(page)) : 'none';
         const onPage = pageRisk !== 'none' ? ` on a page that says ${quote(page, 200)}` : '';
         const text = call.action === 'set_value' ? `${verb} ${thing} with ${quote(call.value, 400)}${asks}` : `${verb} ${thing}${asks}${onPage}`;

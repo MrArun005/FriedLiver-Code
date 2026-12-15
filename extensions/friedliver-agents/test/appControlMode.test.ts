@@ -1,7 +1,7 @@
 // The two modes of app control (shared/appControlMode.ts): what a control's name risks, and what each mode
 // stops for. The owner's rule: for money or caution ask, otherwise do it.
 import { describe, expect, it } from 'vitest';
-import { asksEveryTime, asksPerApp, controlRisk, DOIT_INSTRUCTIONS, isUiMode, keysRisk, questionRisk, worse } from '../src/shared/appControlMode';
+import { ADD_TO_CART, asksEveryTime, asksPerApp, controlRisk, DOIT_INSTRUCTIONS, isUiMode, keysRisk, questionRisk, worse } from '../src/shared/appControlMode';
 
 describe('what a control risks, from its name', () => {
   it('money: anything that spends, and any button with a price on it', () => {
@@ -39,6 +39,14 @@ describe('what a control risks, from its name', () => {
     expect(keysRisk('space')).toBe('send');
     expect(keysRisk('s')).toBe('none');
     expect(keysRisk('tab')).toBe('none');
+  });
+});
+
+describe('adding to a cart spends nothing (owner, 2026-12-15)', () => {
+  it('is none even with a price on it; buying, ordering, checking out and paying stay money', () => {
+    for (const n of ['Add to Cart', 'Add to Bag', 'add to basket', 'Add to bag – $29.00', 'Add to Cart, $9.99', 'Add it to your cart']) expect(controlRisk(n), n).toBe('none');
+    for (const n of ['Buy Now', 'Place your order', 'Checkout', 'Check out', 'Proceed to checkout', 'Pay', 'Pay $29.00', 'Add to cart and buy now', 'Continue to checkout']) expect(controlRisk(n), n).toBe('money');
+    expect(ADD_TO_CART.test('Added to cart')).toBe(false);
   });
 });
 
