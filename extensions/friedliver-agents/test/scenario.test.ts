@@ -404,20 +404,33 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         const top = await read(app);
         const seen = new Set<string>();
         const q: string[] = [];
-        const take = (nodes: OutlineNode[], title: string) => {
-          for (const n of nodes) {
+        const take = (r: { nodes: OutlineNode[]; text: string }, title: string) => {
+          for (const n of r.nodes) {
             if (want(n, title)) return n;
             if (n.more && !seen.has(n.id)) {
               seen.add(n.id);
               q.push(n.id);
             }
           }
+          // A read cut short ("More than fits"): what comes after the last control listed, next. Those are the next
+          // siblings of it and of each control it is inside, as the outline's ids number them.
+          if (/More than fits/.test(r.text) && r.nodes.length) {
+            const parts = r.nodes[r.nodes.length - 1].id.split('.').map(Number);
+            const next: string[] = [];
+            for (let k = parts.length - 1; k >= 1; k--) next.push([...parts.slice(0, k), parts[k] + 1].join('.'));
+            for (const id of next.reverse()) if (!seen.has(id)) {
+              seen.add(id);
+              q.unshift(id);
+            }
+          }
           return undefined;
         };
-        let hit = take(top.nodes, top.title);
+        let hit = take(top, top.title);
         for (let r = 0; !hit && r < (o.reads ?? 12) && q.length; r++) {
-          const inner = await read(app, q.shift()!);
-          hit = take(inner.nodes, top.title);
+          const id = q.shift()!;
+          // An id worked out from a cut read may not exist: then there is nothing there.
+          const inner = await read(app, id).catch(() => undefined);
+          if (inner) hit = take(inner, top.title);
         }
         if (hit) return hit;
       } catch (err) {
@@ -697,7 +710,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     await sleep(6000);
     const price = /(\$|₹|US\$|USD|rupees|dollars)\s?\d|\d[\d,]*\s?(US dollars|rupees|Indian rupees)/i;
     // Results come in over several seconds: looked for again, as a person waits for them.
-    const shown = await find(chrome, (n) => price.test(`${n.name} ${n.value ?? ''}`), { reads: 30, tries: 4, wait: 5000, what: 'a flight with a price' });
+    const shown = await find(chrome, (n) => price.test(`${n.name} ${n.value ?? ''}`), { reads: 40, tries: 4, wait: 5000, what: 'a flight with a price' });
     const t = await title(chrome);
     mark('flights', { title: t, via, result: shown?.name.slice(0, 200) ?? '' });
     if (!shown) {
