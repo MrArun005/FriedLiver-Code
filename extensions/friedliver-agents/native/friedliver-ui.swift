@@ -528,15 +528,25 @@ func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
         defer { chunk.removeAll() }
         return send(0, chunk)
     }
+    var first = true
     for character in value {
         if character == "\n" {
             guard flush(), send(36, []) else { return false }
+            first = false
             continue
         }
         let units = Array(String(character).utf16)
         // Through the system, one character an event: what a keyboard sends, whatever layout is on.
         if !chunk.isEmpty && (front || chunk.count + units.count > 20) { guard flush() else { return false } }
         chunk.append(contentsOf: units)
+        // The first character on its own, and a moment for the app: next to text already there it can start the text
+        // system's own correction (a space after a word makes TextEdit capitalise it), which swallowed the rest of an
+        // event sent with it (CI's ui-check: " typed by pointer" after "replaced" left only "Replaced").
+        if first {
+            first = false
+            guard flush() else { return false }
+            usleep(40_000)
+        }
     }
     return flush()
 }
