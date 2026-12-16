@@ -67,7 +67,7 @@ describe('a price said in words is money (Google Flights, CI 2026-12-15)', () =>
 
 describe('adding to a cart spends nothing (owner, 2026-12-15)', () => {
   it('is none even with a price on it; buying, ordering, checking out and paying stay money', () => {
-    for (const n of ['Add to Cart', 'Add to Bag', 'add to basket', 'Add to bag – $29.00', 'Add to Cart, $9.99', 'Add it to your cart']) expect(controlRisk(n), n).toBe('none');
+    for (const n of ['Add to Cart', 'Add to Bag', 'add to basket', 'Add to bag – $29.00', 'Add to Cart, $9.99', 'Add it to your cart', 'Add "TOBISFISK Mug" to cart']) expect(controlRisk(n), n).toBe('none');
     for (const n of ['Buy Now', 'Place your order', 'Checkout', 'Check out', 'Proceed to checkout', 'Pay', 'Pay $29.00', 'Add to cart and buy now', 'Continue to checkout']) expect(controlRisk(n), n).toBe('money');
     expect(ADD_TO_CART.test('Added to cart')).toBe(false);
   });

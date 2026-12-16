@@ -4,6 +4,7 @@
 !dist/extension.js
 !dist/demo-agent.js
 !dist/agy-acp.js
+!dist/openai-agent.js
 !dist/bridge.js
 !dist/externalStdio.js
 !dist/thumbWorker.js
