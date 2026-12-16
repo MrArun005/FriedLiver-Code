@@ -27,3 +27,6 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1530 538", "wait": 2500, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 795 635", "wait": 3000, "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1611 110", "wait": 2500, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '^{F4}'", "wait": 800, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1670 265", "wait": 9000, "shot": false}
+{"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; ls \"$R\"; cat \"$R/session.json\" 2>&1 | head -20; tail -5 \"$R/log.jsonl\" 2>&1","shot":true,"show":3000}
