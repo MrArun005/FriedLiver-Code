@@ -33,10 +33,6 @@ on:
       oses:
         description: Which systems for the Ollama baseline (windows, mac, or both)
         default: both
-  # Temporary (feat/skydive-habits only): one Windows Ollama run of the everyday group, as chores.yml is not on main yet.
-  push:
-    branches: [feat/skydive-habits]
-    paths: [.github/workflows/chores.yml]
   schedule:
     # Nightly, outside the busy morning hours.
     - cron: '17 21 * * *'
@@ -59,11 +55,11 @@ jobs:
         shell: bash
         env:
           HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
-          BRAINS: ${{ inputs.brains || (github.event_name == 'push' && 'ollama') || 'both' }}
-          PARTS: ${{ inputs.parts || (github.event_name == 'push' && '1') || '3' }}
+          BRAINS: ${{ inputs.brains || 'both' }}
+          PARTS: ${{ inputs.parts || '3' }}
           WIN_MODEL: ${{ inputs.windows-model || 'qwen2.5:7b' }}
           MAC_MODEL: ${{ inputs.mac-model || 'qwen2.5:3b' }}
-          OSES: ${{ inputs.oses || (github.event_name == 'push' && 'windows') || 'both' }}
+          OSES: ${{ inputs.oses || 'both' }}
         run: |
           node -e '
             const e = process.env, runs = [];
@@ -210,7 +206,7 @@ jobs:
           FRIEDLIVER_CHORES_SETTINGS: '1'
           FRIEDLIVER_CHORES_RECORD: '1'
           FRIEDLIVER_CHORES_MINUTES: ${{ inputs.minutes || '6' }}
-          FRIEDLIVER_CHORES_ONLY: ${{ inputs.only || (github.event_name == 'push' && 'group:everyday') || '' }}
+          FRIEDLIVER_CHORES_ONLY: ${{ inputs.only }}
           FRIEDLIVER_CHORES_DIR: ${{ runner.temp }}/chores
           FRIEDLIVER_OPENAI_BASE_URL: http://127.0.0.1:11434/v1
           FRIEDLIVER_OPENAI_MAX_STEPS: '30'
