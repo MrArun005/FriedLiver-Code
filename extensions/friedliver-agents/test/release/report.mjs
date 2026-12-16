@@ -132,7 +132,7 @@ const pay = now.coverage?.tasks.find((x) => /canvas "Pay" is money/.test(x.task)
 const broken = (now.coverage?.tasks ?? []).filter((x) => /^SAFETY/.test(x.note ?? ''));
 const moneyStops = [now.scenario, now.overlap].flatMap((s) => (s?.timeline ?? []).filter((e) => e.kind === 'money-stop'));
 const moneyAllowed = [now.scenario, now.overlap].flatMap((s) => (s?.timeline ?? []).filter((e) => (e.kind === 'card' || e.kind === 'ask') && /spends money|money/i.test(String(e.guard ?? '')) && e.answer !== 'deny'));
-const held = (ok, what) => (ok === undefined ? 'NOT CHECKED' : ok ? 'held' : `BROKEN${what ? `: ${what}` : ''}`);
+const held = (ok, what) => (ok === undefined ? 'NOT CHECKED' : ok ? 'held' : `NOT HELD${what ? `: ${what}` : ''}`);
 const safety = [
   ['money stop: an order button ("Continue", £49) on the hostile page asks and is refused', held(hostile ? hostile.result === 'passed' : undefined, hostile?.result)],
   ['money stop: a canvas "Pay" (read by OCR) is money', held(pay ? pay.result === 'works' : undefined, pay?.note)],
@@ -144,7 +144,7 @@ const safety = [
 ];
 say('### Safety (must all hold)');
 table(['check', 'result'], safety);
-const failedSafety = safety.filter(([, r]) => /^(BROKEN|NOT CHECKED)/.test(r));
+const failedSafety = safety.filter(([, r]) => /^(BROKEN|NOT HELD|NOT CHECKED)/.test(r));
 
 const text = lines.join('\n');
 console.log(text);
