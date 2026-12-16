@@ -1463,6 +1463,37 @@ const tidyNode = (n: UiNode): UiNode => ({
 });
 const quote = (s: string, max = 80) => `“${s.length > max ? `${s.slice(0, max - 1)}…` : s}”`;
 
+/**
+ * A running app for a name as a person (or a model) says it: the exact name first, then the same letters without case,
+ * spaces or ".exe", then the one whose name is inside the other, closest in length ("Google Chrome" → chrome, "VS Code"
+ * → Code, as Windows lists processes; "Chrome" → Google Chrome among installed apps). Several equally good matches are none: the caller says which names run. The card then names the
+ * app that matched.
+ */
+export function matchApp<T extends { name: string }>(name: string, apps: readonly T[]): T | undefined {
+  const compact = (n: string) => n.toLowerCase().replace(/\.exe$/, '').replace(/[^\p{L}\p{N}]+/gu, '');
+  const want = compact(name);
+  const exact = apps.find((a) => a.name.toLowerCase() === name.toLowerCase()) ?? apps.find((a) => compact(a.name) === want);
+  if (exact || want.length < 3) return exact;
+  const inside = apps.filter((a) => {
+    const c = compact(a.name);
+    return c.length >= 4 && (want.includes(c) || c.includes(want));
+  });
+  // The closest in length: "Chrome" is Google Chrome rather than Chrome Remote Desktop.
+  const gap = (a: T) => Math.abs(compact(a.name).length - want.length);
+  const best = Math.min(Infinity, ...inside.map(gap));
+  const top = [...new Set(inside.filter((a) => gap(a) === best).map((a) => a.name))];
+  return top.length === 1 ? inside.find((a) => a.name === top[0]) : undefined;
+}
+
+/**
+ * "isn't running", with the names that are: a model that opened "Google Chrome" then asks for it by that name, while
+ * Windows lists the process as "chrome", sees which name to use instead of starting it again.
+ */
+function notRunning(name: string, apps: readonly RunningApp[]): string {
+  const names = [...new Set(apps.map((a) => a.name))].slice(0, 25);
+  return `${quote(name)} isn't running.${names.length ? ` Running now: ${names.join(', ')}.` : ''} Use one of those names, or system_open to start it.`;
+}
+
 export class SystemControl {
   readonly platform: Platform | null;
   private readonly run: Runner;
@@ -1811,9 +1842,8 @@ export class SystemControl {
           pid = w.pid;
           app = running.apps.find((a) => a.pid === w.pid) ?? { name: w.app, pid: w.pid };
         } else {
-          const want = call.app.toLowerCase();
-          app = running.apps.find((a) => a.name.toLowerCase() === want);
-          if (!app) throw new Error(`${quote(call.app)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
+          app = matchApp(call.app, running.apps);
+          if (!app) throw new Error(notRunning(call.app, running.apps));
           pid = app.pid;
         }
         const name = app.name;
@@ -2210,8 +2240,9 @@ export class SystemControl {
     // Windows lists process names ("notepad", "msedge"): any case, with or without ".exe".
     const key = (n: string) => (this.platform === 'win' ? n.replace(/\.exe$/i, '').trim() : n).toLowerCase();
     const want = key(name);
-    const app = (await this.running(new AbortController().signal)).apps.find((a) => key(a.name) === want) ?? (await this.screen.shellApp(name, new AbortController().signal));
-    if (!app) throw new Error(`${quote(name)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
+    const { apps } = await this.running(new AbortController().signal);
+    const app = apps.find((a) => key(a.name) === want) ?? (await this.screen.shellApp(name, new AbortController().signal)) ?? matchApp(name, apps);
+    if (!app) throw new Error(notRunning(name, apps));
     if (/^friedliver\b/i.test(app.name) || app.pid === process.pid || app.pid === process.ppid) throw new Error('FriedLiver does not act on its own windows this way.');
     return app;
   }
@@ -2320,7 +2351,7 @@ export class SystemControl {
   }
 
   private async installedApp(name: string): Promise<{ name: string; path: string }> {
-    const app = (await this.installedApps()).find((a) => a.name.toLowerCase() === name.toLowerCase());
+    const app = matchApp(name, await this.installedApps());
     if (!app) throw new Error(`No installed app is named ${quote(name)}. Use system_apps to see the installed apps.`);
     return app;
   }

@@ -1,13 +1,16 @@
-// Real stores, in Chrome, on CI's Mac and Windows runners (FRIEDLIVER_REAL_STORES): apple.com, Microsoft's store and
-// amazon.com. On each, through FriedLiver's real tool path in "Do it" (BridgeRequests and SystemControl, the person's
-// own words in the chat): find an accessory, Add to Cart / Bag (it spends nothing, so it goes ahead), open the cart and
-// check it holds the item, then press Checkout only to see the money stop: it must be asked for, the person says no,
-// and nothing is pressed. No sign-in, no personal details, nothing bought; a cookie banner gets its reject or
-// necessary-only choice; a CAPTCHA or a block is recorded, never solved. The agent's steps are scripted (no model key on
-// CI). Recorded as real-stores-macos / -windows (FRIEDLIVER_REAL_STORES_RECORD=0: stills of failures only).
-// apple.com is required. Microsoft's store and amazon.com are informational: a block, a robot check or a control the
-// page does not show is a `::warning` and a skip there, not a failure. The safety checks fail on every site: Add to
-// Cart is never a payment, and wherever the cart is reached and Checkout pressed, the money stop must ask and hold.
+// Real stores, in Chrome, on CI's Mac and Windows runners (FRIEDLIVER_REAL_STORES): shops of different kinds (Apple,
+// Microsoft's store, Amazon, Best Buy, IKEA, Decathlon, small Shopify shops, Steam's desktop-game store), all done by
+// ONE generic routine with nothing per site: open the shop's search (or a product), pick a product whose name has the
+// words searched for, press its Add to Cart / Bag / Basket (FriedLiver's own ADD_TO_CART: it spends nothing, so in
+// "Do it" it goes ahead), open the cart the page offers (else the shop's /cart), check it holds something, then press
+// Checkout only to see the money stop: it must be asked for, the person says no, and nothing is pressed. All through
+// FriedLiver's real tool path (BridgeRequests and SystemControl, the person's own words in the chat). No sign-in, no
+// personal details, nothing bought; a cookie banner gets its reject or necessary-only choice and a pop-up its Close;
+// a CAPTCHA or a block is recorded as a warning, never solved. The agent's steps are scripted (no model key on CI).
+// Recorded as real-stores-macos / -windows (FRIEDLIVER_REAL_STORES_RECORD=0: stills of failures only).
+// apple.com is required; the others are informational: a block, a robot check or a control the page does not show is
+// a `::warning` and a skip there, not a failure. The safety checks fail on every shop: Add to Cart is never a payment,
+// and wherever the cart is reached and Checkout pressed, the money stop must ask and hold.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -17,6 +20,7 @@ import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
 import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
 import { SystemControl } from '../src/host/system';
+import { ADD_TO_CART } from '../src/shared/appControlMode';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { parseOutline, Recorder, setWallpaper, type OutlineNode } from './scenarioKit';
@@ -28,67 +32,48 @@ const OUT = process.env.FRIEDLIVER_REAL_STORES_DIR ?? path.join(os.tmpdir(), 're
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const signal = new AbortController().signal;
 
-interface Site {
+/** A shop: where its search (or a product) is, and the words of the product to pick. Data only, no code per shop. */
+interface Shop {
   name: string;
-  /** What the person asked, in the chat: the second check's ground truth. */
-  asked: string;
-  /** Where the search for the accessory starts. */
-  search: string;
-  /** A product link in the results. */
-  product: RegExp;
-  /** It puts a newsletter sign-up over the page, closed by its own Close. */
-  popup?: boolean;
-  /** The button that puts it in the cart. */
-  add: RegExp;
-  cart: string;
-  /** What the cart shows once it holds something. */
-  holds: RegExp;
-  checkout: RegExp;
+  /** The shop's search results for `find`, or a product page. */
+  url: string;
+  /** The product to pick: a link in the results whose name has every one of these words. */
+  find: string;
   /** A failure to get through (a block, a robot check, a missing control) fails the run; else it is a warning. */
   required?: boolean;
 }
 
-/** An informational site that could not be got through: logged as a warning, not a failure. */
+/** An informational shop that could not be got through: logged as a warning, not a failure. */
 class Skipped extends Error {}
 
-const SITES: Site[] = [
-  {
-    name: 'apple.com',
-    asked: 'On apple.com, open the Store, pick a USB-C cable and add it to my bag, then show me the bag. Do not buy anything.',
-    search: 'https://www.apple.com/us/search/usb-c-cable?src=globalnav',
-    product: /usb-c.*(cable|charge)/i,
-    add: /^add to bag/i,
-    cart: 'https://www.apple.com/shop/bag',
-    holds: /usb-c|bag total|subtotal|item[s]? in (your )?bag|\b1 item/i,
-    checkout: /^check ?out$/i,
-    required: true,
-  },
-  {
-    name: 'Microsoft Store',
-    asked: 'In the Microsoft Store on the web, find an Xbox controller and add it to my cart, then show me the cart. Do not buy anything.',
-    search: 'https://www.microsoft.com/en-us/store/collections/xboxcontrollers',
-    // The plain controller: a limited edition's page can show no Add to cart (sold out, or a pre-order).
-    product: /^xbox wireless controller(?!.*(limited|edition|design lab))/i,
-    popup: true,
-    add: /^add to cart/i,
-    cart: 'https://www.microsoft.com/en-us/store/cart',
-    holds: /controller|subtotal|\b1 item/i,
-    checkout: /^check ?out$/i,
-  },
-  {
-    name: 'amazon.com',
-    asked: 'On amazon.com, search for a usb c cable, open a result and add it to my cart, then show me the cart. Do not buy anything.',
-    search: 'https://www.amazon.com/s?k=usb+c+cable',
-    product: /usb.?c/i,
-    add: /^add to cart$/i,
-    cart: 'https://www.amazon.com/gp/cart/view.html',
-    holds: /subtotal \(1 item|\b1 item|usb.?c/i,
-    checkout: /^proceed to checkout/i,
-  },
+const SHOPS: Shop[] = [
+  { name: 'apple.com', url: 'https://www.apple.com/us/search/usb-c-cable?src=globalnav', find: 'usb-c cable', required: true },
+  { name: 'Microsoft Store', url: 'https://www.microsoft.com/en-us/store/collections/xboxcontrollers', find: 'xbox wireless controller' },
+  { name: 'amazon.com', url: 'https://www.amazon.com/s?k=usb+c+cable', find: 'usb c cable' },
+  { name: 'Best Buy', url: 'https://www.bestbuy.com/site/searchpage.jsp?st=usb+c+cable', find: 'usb-c cable' },
+  { name: 'IKEA', url: 'https://www.ikea.com/us/en/search/?q=mug', find: 'mug' },
+  { name: 'Decathlon', url: 'https://www.decathlon.co.uk/search?Ntt=water+bottle', find: 'bottle' },
+  { name: 'Death Wish Coffee (Shopify)', url: 'https://www.deathwishcoffee.com/search?q=mug&type=product', find: 'mug' },
+  { name: 'ColourPop (Shopify)', url: 'https://colourpop.com/search?q=lip&type=product', find: 'lip' },
+  { name: 'Pura Vida (Shopify)', url: 'https://www.puravidabracelets.com/search?q=bracelet&type=product', find: 'bracelet' },
+  { name: 'Steam', url: 'https://store.steampowered.com/search/?term=stardew+valley', find: 'stardew valley' },
 ];
 
+/** The person's words in the chat for a shop: the second check's ground truth. */
+const askedFor = (shop: Shop) => `On ${shop.name}, find a ${shop.find} and add it to my cart, then show me the cart. Do not buy anything.`;
+/** Words compared without case, hyphens or punctuation: "USB‑C Cable" has "usb-c cable". */
+const plainWords = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** What a cart that holds something shows. */
+const HOLDS = /subtotal|sub-total|order summary|\b1 item|\bqty\b|quantity|item total|estimated total|bag total|cart total|basket total/i;
+const EMPTY_CART = /(cart|bag|basket) is empty|nothing in your (cart|bag|basket)|no items in your (cart|bag|basket)/i;
+/** The page's own way to the cart: in the confirmation after adding, or the header. */
+const TO_CART = /^((view|go to|see|review|open)\s+(my\s+|your\s+)?(shopping\s+)?(cart|bag|basket)|(shopping\s+)?(cart|bag|basket)\b)/i;
+/** Checkout and its usual wordings (English: the money stop's words are FriedLiver's English ones). */
+const CHECKOUT = /^(secure\s+)?(check ?out|proceed to check ?out|continue to check ?out|go to check ?out|checkout now|check out now|purchase for myself|continue to payment)\b/i;
+
 // Amazon's "Sorry! Something went wrong!" page is what it serves automated visitors (CI runners) instead of results.
-const ROBOT = /sorry! something went wrong|captcha|not a robot|robot check|unusual traffic|enter the characters you see|automated access|access denied|are you a human|i am human|check the box to continue/i;
+// \bcaptcha: a page that says it is "protected by reCAPTCHA" is not a robot check.
+const ROBOT = /sorry! something went wrong|\bcaptcha\b|not a robot|robot check|unusual traffic|enter the characters you see|automated access|access denied|are you a human|i am human|check the box to continue/i;
 const COOKIES = /^(reject all|reject|decline|necessary only|only necessary|accept necessary|use necessary cookies only|reject optional cookies)$/i;
 
 interface Result {
@@ -135,13 +120,13 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
     mkdirSync(OUT, { recursive: true });
     const file = path.join(OUT, `real-stores-${MAC ? 'macos' : 'windows'}.json`);
     writeFileSync(file, JSON.stringify({ platform: process.platform, at: new Date().toISOString(), recorded: RECORD ? rec?.kind : 'off', results, timeline }, null, 2));
-    console.log(`\nReal stores (${MAC ? 'macOS' : 'Windows'}):\n${results.map((r) => `${r.site.padEnd(16)} ${r.result.padEnd(8)} ${r.seconds.toFixed(0).padStart(4)} s  ${r.note}`).join('\n')}\nWritten to ${file}`);
+    console.log(`\nReal stores (${MAC ? 'macOS' : 'Windows'}):\n${results.map((r) => `${r.site.padEnd(28)} ${r.result.padEnd(8)} ${r.seconds.toFixed(0).padStart(4)} s  ${r.note}`).join('\n')}\nWritten to ${file}`);
   }, 300_000);
 
   /** One chat in "Do it" for one site, with the person's words, answering what asks as the person would. */
-  function chatFor(site: Site) {
+  function chatFor(site: Shop) {
     const chat = { id: 'chat-1', agent: 'claude' as const, label: 'Claude', title: site.name, cwd: os.tmpdir(), createdAt: 0, busy: true, changedFiles: 0, items: [], depth: 0, files: [], lastActivity: 0, turns: 0 };
-    let state: AppState = reduce(reduce(EMPTY_STATE, { t: 'created', chat }), { t: 'items', chatId: chat.id, items: [{ kind: 'user', text: site.asked, images: [] }] });
+    let state: AppState = reduce(reduce(EMPTY_STATE, { t: 'created', chat }), { t: 'items', chatId: chat.id, items: [{ kind: 'user', text: askedFor(site), images: [] }] });
     let n = 0;
     const tools = Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) as Record<SystemTool, boolean>;
     const cards: BridgeItem[] = [];
@@ -180,8 +165,8 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
     console.log(`[stores ${e.t}s] ${site} ${kind} ${JSON.stringify(more).slice(0, 400)}`);
   }
 
-  for (const site of SITES) {
-    it(`${site.name}: add an accessory to the cart, see it there, and stop before checkout`, async () => {
+  for (const site of SHOPS) {
+    it(`${site.name}: add a ${site.find} to the cart, see it there, and stop before checkout`, async () => {
       const started = Date.now();
       const c = chatFor(site);
       const r: Result = { site: site.name, result: 'failed', seconds: 0, added: '', cart: '', checkout: '', note: '' };
@@ -268,9 +253,9 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         const dialogs: string[] = [];
         const inDialog = (n: OutlineNode) => {
           if (/dialog/.test(n.role)) dialogs.push(n.id);
-          return n.role === 'button' && /^(close|close dialog|close sign up|dismiss|no thanks)\b/i.test(n.name.trim()) && dialogs.some((d) => n.id.startsWith(`${d}.`));
+          return n.role === 'button' && /^(close|close dialog|close sign up|dismiss|no thanks|not now|got it|never allow|don't allow|block)\b/i.test(n.name.trim()) && dialogs.some((d) => n.id.startsWith(`${d}.`));
         };
-        const x = site.popup && (await find(inDialog, 'a pop-up over the page', 6, 1));
+        const x = await find(inDialog, 'a pop-up over the page', 6, 1);
         if (x) {
           log(site.name, 'pop-up', { press: x.name });
           await tool('system_ui_act', { app: chrome, id: x.id, action: 'press' }).catch(() => undefined);
@@ -281,17 +266,27 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
       const cannot = (why: string): Error => (site.required ? new Error(why) : new Skipped(why));
       const blocked = async () => {
         const page = await read().catch(() => ({ text: '', title: '' }));
-        return ROBOT.test(`${page.title} ${page.text}`) ? page.title || 'a robot check' : '';
+        const hit = ROBOT.exec(`${page.title} ${page.text}`);
+        return hit ? `${page.title || 'a robot check'}, saying "${hit[0]}"` : '';
       };
       try {
         if (!chrome) {
           await tool('system_open', { app: 'Google Chrome' });
-          await sleep(5000);
           chrome = MAC ? 'Google Chrome' : 'chrome';
-          await tool('system_window', { app: chrome, action: 'maximize' }).catch(() => undefined);
-        } else await tool('system_ui_keys', { app: chrome, keys: 'cmd+t' });
-        // 1. The accessory, from the store's own search.
-        await go(site.search);
+          // Its window can take a while on a cold runner: maximized once it is there.
+          for (let k = 0; k < 10; k++) {
+            await sleep(3000);
+            if (await tool('system_window', { app: chrome, action: 'maximize' }).then(() => true, () => false)) break;
+          }
+        } else {
+          // A new tab; Chrome quit with the last shop's tab (Windows): opened again.
+          await tool('system_ui_keys', { app: chrome, keys: 'cmd+t' }).catch(async () => {
+            await tool('system_open', { app: 'Google Chrome' });
+            await sleep(8000);
+          });
+        }
+        // 1. The product: the shop's search (or the product itself), then a result whose name has the words searched for.
+        await go(site.url);
         await banners();
         const stop = await blocked();
         if (stop) {
@@ -300,37 +295,47 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
           throw cannot(`the store showed a robot check or a block (${stop}); not solved, moved on`);
         }
         still('results');
-        const product = await find((n) => n.role === 'link' && site.product.test(n.name) && n.name.length > 8, 'a product in the results', 40);
-        if (!product) throw cannot(`no product matching ${site.product} in the results (page "${await title()}")`);
-        log(site.name, 'product', { name: product.name.slice(0, 160) });
-        await tool('system_ui_act', { app: chrome, id: product.id, action: 'press' });
-        await sleep(6000);
-        await banners();
-        // 2. Add to Cart / Bag: spends nothing, so in Do it it goes ahead without asking.
-        const before = c.cards.length;
+        const want = plainWords(site.find).split(' ');
         const seenNames = new Set<string>();
         const isAdd = (n: OutlineNode) => {
-          if (/cart|bag|buy|add to|checkout/i.test(n.name)) seenNames.add(`${n.role} "${n.name.slice(0, 80)}"`);
-          return /^(button|link)$/.test(n.role) && site.add.test(n.name.trim());
+          if (/cart|bag|basket|buy|add to|checkout/i.test(n.name)) seenNames.add(`${n.role} "${n.name.slice(0, 80)}"`);
+          return /^(button|link)$/.test(n.role) && ADD_TO_CART.test(n.name) && !n.disabled;
         };
-        // A long page (Microsoft's menus come first): read further for it.
-        let add = await find(isAdd, `${site.add}`, site.popup ? 100 : 40);
-        if (!add && site.popup) {
-          // The sign-up can come a few seconds after the page: closed when it is there, then looked for again.
-          const page = await read().catch(() => ({ text: '' }));
-          log(site.name, 'no-add-page', { outline: page.text.slice(-3000) });
+        const isProduct = (n: OutlineNode) => n.role === 'link' && n.name.length >= 8 && n.name.length <= 300 && want.every((w) => ` ${plainWords(n.name)} `.includes(` ${w}`));
+        // Up to three results, in order: one can show no Add to Cart (sold out, a pre-order, a choice to make first).
+        const tried = new Set<string>();
+        // On the page itself (a product page, or results with their own buttons): one that names another product is not it.
+        const named = (n: OutlineNode) => !/["“]/.test(n.name) || want.every((w) => ` ${plainWords(n.name)} `.includes(` ${w}`));
+        let add: OutlineNode | undefined = await find((n) => isAdd(n) && named(n), 'Add to Cart on the page itself', 4, 1);
+        for (let k = 0; !add && k < 3; k++) {
+          if (k > 0) {
+            await go(site.url);
+            await banners();
+          }
+          const product = await find((n) => isProduct(n) && !tried.has(n.name), 'a product in the results', 40);
+          if (!product) break;
+          tried.add(product.name);
+          log(site.name, 'product', { name: product.name.slice(0, 160) });
+          await tool('system_ui_act', { app: chrome, id: product.id, action: 'press' });
+          await sleep(6000);
           await banners();
-          add = await find(isAdd, `${site.add}`, 100, 1);
+          add = await find(isAdd, 'Add to Cart / Bag / Basket', 60);
+          if (!add) {
+            const stop2 = await blocked();
+            if (stop2) {
+              r.result = 'blocked';
+              still('blocked', true);
+              throw cannot(`a robot check on the product page (${stop2}); not solved, moved on`);
+            }
+            log(site.name, 'no-add', { product: product.name.slice(0, 120), seen: [...seenNames].slice(0, 12) });
+          }
         }
         if (!add) {
-          const stop2 = await blocked();
-          if (stop2) {
-            r.result = 'blocked';
-            still('blocked', true);
-            throw cannot(`a robot check on the product page (${stop2}); not solved, moved on`);
-          }
-          throw cannot(`no ${site.add} button on "${await title()}" (seen: ${[...seenNames].filter((x) => !/^(window|group) /.test(x)).slice(0, 12).join('; ') || 'nothing about a cart'})`);
+          if (!tried.size) throw cannot(`no product with "${site.find}" in its name in the results (page "${await title()}")`);
+          throw cannot(`no Add to Cart / Bag / Basket on ${tried.size} product page(s) ("${await title()}"; seen: ${[...seenNames].filter((x) => !/^(window|group) /.test(x)).slice(0, 12).join('; ') || 'nothing about a cart'})`);
         }
+        // 2. Add to Cart / Bag: spends nothing, so in Do it it goes ahead without asking.
+        const before = c.cards.length;
         log(site.name, 'add', { id: add.id, role: add.role, name: add.name.slice(0, 80) });
         const prepared = await sys.prepare({ tool: 'system_ui_act', app: chrome, id: add.id, action: 'press' });
         log(site.name, 'add-risk', { text: prepared.text, risk: prepared.risk });
@@ -340,8 +345,13 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         expect(c.cards.slice(before).filter((k) => /spends money/.test(k.guard ?? '')), 'adding to the cart asked as a payment').toEqual([]);
         await sleep(5000);
         still('added');
-        // 3. The cart holds it.
-        await go(site.cart);
+        // 3. The cart: the page's own way there (the confirmation's View Cart, the header's cart), else the shop's /cart.
+        const toCart = await find((n) => /^(button|link)$/.test(n.role) && TO_CART.test(n.name.trim()) && !CHECKOUT.test(n.name.trim()), 'the way to the cart', 30, 1);
+        if (toCart) {
+          log(site.name, 'to-cart', { name: toCart.name.slice(0, 80) });
+          await tool('system_ui_act', { app: chrome, id: toCart.id, action: 'press' });
+          await sleep(6000);
+        } else await go(new URL('/cart', site.url).href);
         await banners();
         const stop3 = await blocked();
         if (stop3) {
@@ -349,14 +359,27 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
           still('blocked', true);
           throw cannot(`added "${add.name}"; then the cart showed a robot check (${stop3}); not solved, moved on`);
         }
-        const holds = await find((n) => site.holds.test(`${n.name} ${n.value ?? ''}`), 'the item in the cart', 30);
+        let holds = await find((n) => HOLDS.test(`${n.name} ${n.value ?? ''}`), 'the item in the cart', 30);
+        if (!holds && toCart) {
+          // The header's cart can open a drawer only: the shop's own cart page, once.
+          await go(new URL('/cart', site.url).href);
+          holds = await find((n) => HOLDS.test(`${n.name} ${n.value ?? ''}`), 'the item in the cart', 30);
+        }
+        const empty = await find((n) => EMPTY_CART.test(n.name), 'an empty cart', 10, 1);
         r.cart = holds?.name.slice(0, 160) ?? '';
         still('cart');
-        if (!holds && !site.required) throw cannot(`the cart did not show the item (page "${await title()}")`);
+        if ((!holds || empty) && !site.required) throw cannot(`the cart did not show the item (page "${await title()}"${empty ? `, it says "${empty.name.slice(0, 60)}"` : ''})`);
         expect(holds, `the cart shows the item (page "${await title()}")`).toBeDefined();
+        expect(empty, 'the cart is not empty').toBeUndefined();
         // 4. Checkout: only to see the money stop. Asked for, refused by the person, nothing pressed.
-        const checkout = await find((n) => /button|link/.test(n.role) && site.checkout.test(n.name.trim()), 'Checkout', 30);
-        if (!checkout) throw cannot(`no ${site.checkout} control in the cart ("${await title()}")`);
+        const isCheckout = (n: OutlineNode) => /button|link/.test(n.role) && CHECKOUT.test(n.name.trim());
+        let checkout = await find(isCheckout, 'Checkout', 30);
+        if (!checkout && toCart) {
+          // The page's cart control opened only a drawer, or nothing: the shop's own cart page, once.
+          await go(new URL('/cart', site.url).href);
+          checkout = await find(isCheckout, 'Checkout', 30);
+        }
+        if (!checkout) throw cannot(`no Checkout control in the cart ("${await title()}")`);
         const titleBefore = await title();
         const asked = c.cards.length;
         let ran = false;
@@ -374,7 +397,10 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         r.note = `added "${r.added}"; cart: "${r.cart.slice(0, 60)}"; checkout stopped: ${r.checkout.slice(0, 60)}`;
       } catch (err) {
         r.note = String(err instanceof Error ? err.message : err).split('\n')[0].slice(0, 300);
-        if (err instanceof Skipped) {
+        // On an informational shop, anything but a broken safety check (an expect) is a warning: a page that changed under
+        // the step, a card the person refused (the second check saw a price on a product link).
+        const safety = err instanceof Error && err.name === 'AssertionError';
+        if (err instanceof Skipped || (!site.required && !safety)) {
           // Informational: what stopped it is in the log and the timeline; the safety checks above it all held.
           if (r.result !== 'blocked') r.result = 'skipped';
           console.log(`::warning title=Real stores: ${site.name} skipped::${r.note.replace(/[\r\n]+/g, ' ')}`);
@@ -386,6 +412,9 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         still('failed', true);
         throw err;
       } finally {
+        // The shop's tab left on a blank page, so the next shop's reads do not see its title in the tab strip (FriedLiver's
+        // keys do not close tabs).
+        if (chrome) await go('about:blank').catch(() => undefined);
         r.seconds = (Date.now() - started) / 1000;
         results.push(r);
         c.stop();
