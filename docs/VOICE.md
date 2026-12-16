@@ -21,6 +21,13 @@ first clause and gets "and then save it as notes" as more for the same request.
 - **Type as well.** The panel has a field: what you type there goes to the same request as what you say. The
   chat itself is an ordinary FriedLiver chat, so you can type into it in the editor too.
 - **Esc or ×** drops what was not sent yet and closes the panel.
+- **One session, by voice or typing.** **⌃⌥T** (Ctrl+Alt+T on Windows; also *Switch Voice ⇄ Typing* in the menu)
+  switches the Companion between listening and its typing field in the same session: from listening, what was heard
+  and not yet sent goes into the field to edit (never words the editor already took), and the keyboard goes to it;
+  from typing, it listens again with the typed draft as the start of what you say.
+- **The same shortcut starts and stops.** **⌃⌥F** (Ctrl+Alt+F; also *Start a Session* in the menu) opens the panel
+  and listens; pressed again while it listens, it sends; pressed again while the request runs, it stops it, as
+  saying "stop" does (Skydive's same-shortcut stop).
 - **Linux**: the mic shows greyed out: "Voice isn't available on Linux yet".
 - **Or say its name: "Hey FriedLiver"** — or any name you give it ("Hey Thor", "Hey IronMan"). Off until you turn
   it on: *Character › Wake Word* on a Mac, *Settings › Wake Word* on Windows, where *Name…* sets the name (one to
@@ -208,8 +215,9 @@ Each editor window listens on `~/.friedliver/companion/voice-<pid>.sock` (Window
 `focusedAt` moves when the window comes to the front; the Companion talks to the live window with the latest.
 Lines are JSON, one object each, with `"v": 1`. Companion to editor: `hello` (`token`, `client`), then
 `partial` / `final` (`utterance`, `seq`, `text`: the whole utterance so far), `cancel` (`utterance`), `typed`
-(`text`). Editor to Companion: `ready` (`workspace`), `started` (`agent`, `text`), `sent` (`text`, `into`:
-`turn`, `queue` or `next`), `stopped`, `error` (`message`). Notes: the Companion sends `notes` (`id`, `partial`,
+(`text`), `stop` (the session shortcut during a run; handled as a spoken "stop"). Editor to Companion: `ready`
+(`workspace`), `started` (`agent`, `text`), `sent` (`text`, `into`: `turn`, `queue` or `next`), `stopped`, `done`
+(the voice chat's turn ended and nothing runs: the session shortcut starts anew), `error` (`message`). Notes: the Companion sends `notes` (`id`, `partial`,
 `started`, `ended`, `segments`: `{who: "you"|"others", at, text}`), which alone may be up to 2 MB and only after
 the token; the editor answers `notes-working` (`id`, `agent`), then `notes` (`id`, `partial`, `markdown`) or
 `notes-error` (`id`, `message`). "Take notes", "stop taking notes" and "notes so far" are the Companion's, and the

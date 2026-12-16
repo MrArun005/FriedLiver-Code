@@ -280,9 +280,18 @@ The owner, 2026-12-15: "I might be doing other work and ask you to do it in the 
   checks every 20 characters that the app is still in front. Your Esc presses are yours. The clipboard is never used. The
   agent is told it works in the background, so it plans steps that need no screen first.
 - **Pause when I use it**: your own mouse or keyboard pauses the agent at once: what is running stops at its next
-  safe point (typing between characters) and the agent is told "the person took over"; the next action is asked
-  for. Esc twice within 600 ms stops it. Input FriedLiver sends itself carries a mark and is not counted. The
-  agent is told it acts in the foreground and that the person may take over.
+  safe point (typing between characters) and the agent is told "the person took over". Esc twice within 600 ms
+  stops it. Input FriedLiver sends itself carries a mark and is not counted. The agent is told it acts in the
+  foreground and that the person may take over.
+- **Then it resumes by itself** (`friedliver.system.autoResume`: "auto", the default; Skydive parity): once your
+  mouse and keys have been quiet for `friedliver.system.resumeAfterSeconds` (2 s; 1 to 30), the run goes on. The
+  overlay shows a pill above Stop: "Paused · resumes when you stop" while you work, then "Resuming…" for 0.8 s (any
+  input puts it back to waiting), each with **Keep paused**, which takes a click without the focus. The step cut off
+  tells the agent it resumes by itself and to read the window again first; the agent's next step waits for it with no
+  card, is then prepared from the window as it is (the control read again, its risk worked out again) and checked
+  once more just before acting, and its answer starts "Resumed by itself after the person took over: this step was
+  checked again against the window as it is now." Keep paused, or "ask", leaves the next action to you, as before.
+  Esc twice and Stop never resume by themselves (`src/host/system.ts`, `resumed()`; `src/host/bridgeRequests.ts`).
 - **Stop**, in either: **FriedLiver: Stop Controlling Apps** (Ctrl+Alt+Shift+S, ⌘⌥⇧S on the Mac, while
   FriedLiver has the focus) and the overlay's Stop pill. What is running is cut off; the next action in an app
   is asked for, saying why.
@@ -338,6 +347,11 @@ waiting on you per chat.
 - `friedliver.system.fullAutoAllowed` (off): Full auto chats act without asking (not for the always-asked kinds).
 - `friedliver.system.appControl` ("careful"): or "doit" (see "Careful and Do it").
 - `friedliver.system.whileIWork` ("background"): or "pause" (see "While you work").
+- `friedliver.system.autoResume` ("auto") and `friedliver.system.resumeAfterSeconds` (2): after a take-over in
+  "pause", resume by itself once you are quiet, or "ask" (see "While you work").
+- `friedliver.system.instructions` (""): your own words for agents using your apps (see "Your instructions").
+- `friedliver.system.cardStyle` ({}): the answer cards' and notes' look (see "Replies on screen").
+- `friedliver.system.budget` ({}): a limit per app-control session (see "Usage and budget").
 - `friedliver.system.secondCheck` ("rules"): or "rules+model" (see "The second check").
 - `friedliver.system.doitOnlyListedSites` (off) and `friedliver.system.doitSites` ([]): Do it's per-site list for web pages (see "Do it on the sites you allow").
 
@@ -435,7 +449,11 @@ or an area, a `text` note (140 characters), or `clear`. Notes stay until
 `clear`, the next action or `seconds` (20 by default, 120 at most). It never
 clicks or types, so it is never asked for (unless app control was stopped);
 FriedLiver's own windows and password fields are refused, and in the background
-nothing is drawn where another window covers the app.
+nothing is drawn where another window covers the app. **Clearing one note**:
+while the pointer rests on a note, a small × shows at its upper-left corner; a
+click on it clears that note only, without taking the focus from the app
+(a non-activating overlay window, like the Stop pill; the overlay answers
+`{"closer":[x,y,w,h],"id":…}` and `{"event":"cleared","id":…}`).
 
 **Show me how (teach mode).** When the person asks to be shown how, or turns on
 `friedliver.system.showMeHow` (the **FriedLiver: Show Me How (Teach Mode) On or
@@ -459,6 +477,43 @@ It is moved to the other corner rather than cover what the pointer just pointed
 at. A click puts it away (without taking the focus, like the Stop pill), and it
 goes by itself after `seconds` (12 by default, 60 at most). It never clicks or
 types, so it is not asked for.
+
+**Their look, on request.** When the person asks ("make the answers bigger",
+"yellow background, black text"), the agent passes `background`, `text_color`
+(`#rrggbb`, or "default") and `text_size` (small, normal, large, x-large, or
+"default") with `system_ui_say` or `system_ui_annotate`. The look is used at
+once, for the answer cards and the notes' text bubbles, and remembered in
+`friedliver.system.cardStyle` (user settings; you can set it there yourself).
+Text always reads at 4.5:1 or better: a text colour that would not on its
+background is replaced by white or black, whichever reads, and the answer says
+so (`src/shared/cardStyle.ts`, `resolveCardStyle` in `src/host/pointerOverlay.ts`).
+
+### Your instructions (`friedliver.system.instructions`)
+
+Your own standing words for agents using your apps, like "Use Outlook for email. Prefer Chrome.", from your user
+settings only (**FriedLiver: Edit App Control Instructions** edits them; at most 1,000 characters). They go to the
+agent with each window it reads, marked as yours and as a preference, before the app's own words. The second check
+counts them as your words, as it does what you typed in the chat: a recipient or app you named there is not "You
+didn't ask for this". They are never a permission: money, caution, apps that hold secrets and passwords ask whatever
+they say.
+
+### Usage and budget (`friedliver.system.budget`)
+
+While a chat's agent uses your apps (an app-control session, voice included: it starts at the first `system_ui_*`
+step and a new one starts after 10 minutes without one), the status bar shows what it used: the agent's own reported
+tokens (input and output, known at the end of each turn) and cost where it reports them, and always the steps and
+minutes, with the share of your limit. Set a limit in tokens, cost, steps or minutes (any of them; the nearest one
+counts): at `noticeAt` (25, 75, 90 %) a brief notice in the chat says how much is used; at `pauseAt` (50, 100 %) the
+next step waits on "Continue?" on its card, in every mode, Do it included. Continue goes on until the next threshold;
+not continuing stops the agent there ("tell them what is done and what is left"), the task and your draft kept. It is
+checked between steps only: a step that started is never cut off for the budget (`src/shared/usageMeter.ts`).
+
+### Send feedback
+
+**FriedLiver: Send Feedback** (and the Companions' **Send Feedback…**) shows what goes into a GitHub issue for this
+repository, then opens GitHub's own new-issue form with it: the version, the system, and the last app-control actions
+by tool and target only (an app's name, a site's host, a file's name; no paths, queries, typed text, screenshots or
+audio). Nothing is sent unless you submit the form on GitHub (`src/shared/feedback.ts`).
 
 ## Apps in other languages
 
