@@ -654,8 +654,9 @@ public static class FlUi {
       now = TypeNow(types);
       changed = now != before && TypeKeeps(now, ext);
     }
-    // No type keeps it: the name in quotes, which the dialog saves as it is.
-    bool quoted = ext.Length > 0 && !TypeKeeps(now, ext);
+    // The name in quotes too, which the dialog saves as it is: a type chosen through UI Automation shows in the box,
+    // but a Win32 combo box does not always tell its dialog (no selection-change message), which then adds ".txt".
+    bool quoted = ext.Length > 0 && !TypeKeeps(before, ext);
     string typed = quoted ? "\"" + bare + "\"" : value;
     if (!ReplaceText(field, typed, background)) {
       if (!field.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) return Answer("error", "that control does not take this action");
@@ -2073,7 +2074,7 @@ export class SystemControl {
           this.noteUndo(app, call.action === 'set_value' ? { kind: 'value', id: call.id, before, after: call.value, what: thing } : { kind: 'menu', menu: call.action === 'press' ? fileMenuUndo(app.name, label) : undefined, what: thing });
           if (saving && (p === 'mac' || answer.save)) {
             this.saves.set(app.pid, { asked: saving.name, ext: saving.ext, dir: saving.dir, folder: typeof answer.folder === 'string' ? answer.folder : undefined, at, checks: 0 });
-            if (answer.changed) saveNote = `"Save as type" was ${quote(plain(String(answer.typeBefore ?? ''), 80))}, which would add its own extension: FriedLiver set it to ${quote(plain(String(answer.type ?? ''), 80))} so the file is saved as exactly ${quote(saving.name)}.`;
+            if (answer.changed) saveNote = `"Save as type" was ${quote(plain(String(answer.typeBefore ?? ''), 80))}, which would add its own extension: FriedLiver set it to ${quote(plain(String(answer.type ?? ''), 80))}${answer.quoted ? ' and put the name in quotes' : ''} so the file is saved as exactly ${quote(saving.name)}.`;
             else if (answer.quoted) saveNote = `No "Save as type" keeps .${saving.ext}, so FriedLiver put the name in quotes: the dialog saves it as exactly ${quote(saving.name)}.`;
           } else if (call.action === 'press') {
             saveNote = await this.checkSaved(app, signal);
