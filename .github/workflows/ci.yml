@@ -237,7 +237,10 @@ jobs:
         env:
           FRIEDLIVER_SYSTEM_SMOKE: '1'
           FRIEDLIVER_REAL_RUN_DIR: ${{ runner.temp }}/real-run
-        run: npx vitest run test/realRun.test.ts
+        run: |
+          # Its own install: the step that installs it may not have run (these run whatever came before).
+          npm ci
+          npx vitest run test/realRun.test.ts
       - name: The tester's real run, reported
         if: always() && runner.os != 'Linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
