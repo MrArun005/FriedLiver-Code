@@ -671,8 +671,10 @@ final class WakeTests: XCTestCase {
         // The window's named agents come in its link file; anything that is not a short name is left out.
         let withAgents = "{\"version\":1,\"pid\":11,\"address\":\"/Users/me/.friedliver/companion/voice-1.sock\",\"token\":\"\(String(repeating: "ab", count: 24))\",\"focusedAt\":9,\"workspace\":\"shop\",\"agents\":[\"Pilot\",\"Night Owl\",\"x\",7,\"Scout\"]}"
         XCTAssertEqual(VoiceLinkInfo.pick(texts: [withAgents]) { _ in true }?.agents, ["Pilot", "Night Owl", "Scout"])
-        XCTAssertEqual(VoiceLinkInfo.pick(texts: [link(11, focused: 9)]) { _ in true }?.agents, [])
+        let without = withAgents.replacingOccurrences(of: #","agents":["Pilot","Night Owl","x",7,"Scout"]"#, with: "")
+        XCTAssertEqual(VoiceLinkInfo.pick(texts: [without]) { _ in true }?.agents, [])
         // The request carries the agent's name; the answer in words is shown as it is.
+        let object = { (line: String) in (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:] }
         XCTAssertEqual(object(VoiceWire.ended(utterance: "u", seq: 0, text: "work on it", to: "Pilot"))["to"] as? String, "Pilot")
         XCTAssertNil(object(VoiceWire.partial(utterance: "u", seq: 0, text: "open notes"))["to"], "no name: no `to`")
         let said = VoiceWire.reply(#"{"v":1,"type":"said","agent":"Scout","text":"Scout is working on “PDF libraries”."}"#)
