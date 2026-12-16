@@ -69,6 +69,18 @@ import { ContextRail } from './contextRail';
 /** The chat page's width from which it shows the context rail (COMPONENTS.md v2 §2.34). */
 const RAIL_MIN = 1100;
 import { chatGallery } from '../shared/gallery';
+
+/**
+ * Tells the host the person is in a message box (at most every 2 s): a "finished" notification it showed over the
+ * composer is put away, so the next request is never typed under it.
+ */
+let lastComposerActive = 0;
+function composerActive(): void {
+  const now = Date.now();
+  if (now - lastComposerActive < 2000) return;
+  lastComposerActive = now;
+  send({ type: 'composerActive' });
+}
 import { AskMenu, HandoffTargets, PipeTargets } from './connect';
 import { AutoBadge, syncDecisionTarget, usageSamples, EditsBar, PermissionCard, QuestionCard, QueueList, WaitingCard, decisionKey, decisionKeyUp, decisionTarget } from './controls';
 import { Steps } from './steps';
@@ -1855,11 +1867,15 @@ function Composer({
                 setShut(false);
                 setFixing(false);
                 setPick(0);
+                composerActive();
               }}
               onKeyUp={(e) => !['ArrowUp', 'ArrowDown'].includes(e.key) && track(e.currentTarget)}
               onClick={(e) => track(e.currentTarget)}
               onBlur={() => setShut(true)}
-              onFocus={() => setShut(false)}
+              onFocus={() => {
+                setShut(false);
+                composerActive();
+              }}
               onPaste={(e) => {
                 const files = Array.from(e.clipboardData?.items ?? [])
                   .filter((i) => i.kind === 'file')

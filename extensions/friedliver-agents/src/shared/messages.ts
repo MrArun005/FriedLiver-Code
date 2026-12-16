@@ -24,6 +24,8 @@ export interface Attachment {
 
 export type WebviewMessage =
   | { type: 'ready' }
+  /** The person is in a chat's message box (focused it or typed): a "finished" notification over it goes. */
+  | { type: 'composerActive' }
   /** The Command Center (named agents, docs/WORKFORCE.md): a command for an agent, by its id or by a name in the words. */
   | { type: 'crewCommand'; text: string; to?: string }
   | { type: 'crewAct'; id: string; act: 'stop' | 'pause' | 'resume' | 'open' | 'remove' }
@@ -354,6 +356,7 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
     case 'crewAdd':
       return str(m.name, 40) && isRoleKey(m.role) && (m.agent === undefined || isAgentKey(m.agent)) ? { type: 'crewAdd', name: m.name, role: m.role, ...(m.agent ? { agent: m.agent as AgentKey } : {}) } : null;
     case 'ready':
+    case 'composerActive':
     case 'moveToCenter':
     case 'openTasks':
     case 'openFolder':

@@ -52,7 +52,7 @@ import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
 import { installCommandFor } from './host/signin';
-import { actionsFor, showsChat, slimActions, slimFor, stateFor } from './host/surfaceState';
+import { actionsFor, composerOnScreen, hideFinishedToast, showsChat, slimActions, slimFor, stateFor } from './host/surfaceState';
 import { ChatTabs, restoredChats, tabTitle } from './host/chatTabs';
 import { startUpdateChecks } from './host/updates';
 import { attachSurface, post, webviewHtml, webviewOptions, type Script, type Surface } from './host/webviews';
@@ -560,6 +560,8 @@ export class Controller {
       this.voiceItem,
       vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('friedliver.voice.companion') && void this.setVoice()),
       vscode.window.onDidChangeWindowState((w) => w.focused && void this.voiceLink?.focused()),
+      // Back in the window with a message box on screen: a "finished" toast in the corner would cover it.
+      vscode.window.onDidChangeWindowState((w) => w.focused && this.hideFinished({ windowFocused: true, composerVisible: composerOnScreen(this.surfaces) })),
     );
 
     perfMark('start:voice');
@@ -1013,6 +1015,9 @@ export class Controller {
   async handle(surface: Surface, m: WebviewMessage): Promise<void> {
     try {
       switch (m.type) {
+        case 'composerActive':
+          this.hideFinished({ composerActive: true });
+          return;
         case 'ready': {
           // Queued actions are already in the snapshot: send them first, while this surface isn't ready, so it never gets them twice.
           this.batcher.flush();
@@ -1980,9 +1985,26 @@ export class Controller {
     }
     if (t.stopReason === 'cancelled' || !vscode.workspace.getConfiguration('friedliver.notify').get<boolean>('finished', true)) return;
     const buttons = [open, ...(t.files ? [{ title: 'View changes', run: () => void viewChanges(this.core, t.chatId) }] : [])];
+    const shown = ++this.finishedSeq;
+    this.finishedUp = shown;
     void vscode.window.showInformationMessage(plainText(turnEndedText({ agent: t.agent, title: t.title, files: t.files })), ...buttons.map((b) => b.title)).then((picked) => {
+      if (this.finishedUp === shown) this.finishedUp = 0;
       buttons.find((b) => b.title === picked)?.run();
     });
+    // Shown while the window is in front with a message box on screen: it would sit over the composer. It shows a moment
+    // (the chat shows the turn's end too), then goes to the notification centre.
+    if (vscode.window.state.focused && composerOnScreen(this.surfaces)) setTimeout(() => this.finishedUp === shown && this.hideFinished({ windowFocused: true, composerVisible: composerOnScreen(this.surfaces) }), 4000).unref?.();
+  }
+
+  /** The last "finished" notification shown, while it may still be up (its number; 0 when none). */
+  private finishedUp = 0;
+  private finishedSeq = 0;
+
+  /** Puts a "finished" notification over the composer away (hideFinishedToast says when); it stays in the notification centre. */
+  private hideFinished(e: { composerActive?: boolean; windowFocused?: boolean; composerVisible?: boolean }): void {
+    if (!hideFinishedToast({ finishedUp: this.finishedUp > 0, decisionToasts: this.toasts.size, ...e })) return;
+    this.finishedUp = 0;
+    void vscode.commands.executeCommand('notifications.hideToasts');
   }
 
   /** Full auto, once per chat: the agent edits, runs commands and uses the browser without asking until switched back (money, sending, deleting for good and passwords still ask). */
