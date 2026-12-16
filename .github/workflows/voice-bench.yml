@@ -7,7 +7,7 @@ name: Voice bench
 # (companion-cross/test/voice-bench.js; docs/VOICE.md has the numbers that chose the model).
 on:
   push:
-    paths: ['.github/workflows/voice-bench.yml', 'companion-cross/src/whisper.js', 'companion-cross/src/vad.js', 'companion-cross/test/voice-bench.js', 'companion-cross/test/fixtures/voice-bench.said.txt', 'companion-cross/scripts/build-whisper.sh']
+    paths: ['.github/workflows/voice-bench.yml', 'companion-cross/src/whisper.js', 'companion-cross/src/vad.js', 'companion-cross/src/voice-win.js', 'companion-app/Sources/CompanionCore/Whisper.swift', 'companion-cross/test/voice-bench.js', 'companion-cross/test/fixtures/voice-bench.said.txt', 'companion-cross/scripts/build-whisper.sh']
   workflow_dispatch:
 
 permissions:

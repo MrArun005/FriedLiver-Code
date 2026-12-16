@@ -581,17 +581,19 @@ function trimWave(src, dst, fromMs) {
 const whisper = require('./whisper');
 const vad = require('./vad');
 
-const GREETING = /^(?:hey|hi|hay|a|ah|eh|okay|ok|say)[\s,.!?]+/iu;
+// "Hey" as whisper may write it when it hears the end of it: "A Fox", "Pay Fox", "A-Fox" (a short word, then the name).
+const GREETING = /^(?:okay|\p{L}{1,3})[\s,.!?-]+/iu;
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** What came after the wake word, when whisper heard the end of it too ("…Fox. Make the button blue." → "Make the button blue."). */
 function stripWake(text, names) {
   const t = String(text || '').trim();
   const m = wake.matchWakeAny(t, names);
   if (m && t.length - m.rest.length <= 40) return m.rest;
-  const head = t.replace(GREETING, '');
-  for (const n of names.flatMap((x) => wake.nameForms(x))) {
-    const re = new RegExp(`^${escapeRe(n).replace(/\s+/g, '\\s*')}(?![\\p{L}\\p{N}])[\\s,.!?]*`, 'iu');
-    if (re.test(head)) return head.replace(re, '');
+  for (const head of [t, t.replace(GREETING, '')]) {
+    for (const n of names.flatMap((x) => wake.nameForms(x))) {
+      const re = new RegExp(`^${escapeRe(n).replace(/\s+/g, '\\s*')}(?![\\p{L}\\p{N}])[\\s,.!?]*`, 'iu');
+      if (re.test(head)) return head.replace(re, '');
+    }
   }
   return t;
 }

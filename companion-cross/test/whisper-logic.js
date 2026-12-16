@@ -106,6 +106,9 @@ module.exports = (async () => {
   assert.strictEqual(voiceWin.stripWake('Open Firefox.', ['Fox']), 'Open Firefox.');
   assert.strictEqual(voiceWin.stripWake('open Fox app', ['Fox']), 'open Fox app', 'the name later on stays');
   assert.strictEqual(voiceWin.stripWake('Fried Liver, open Notepad.', ['FriedLiver']), 'open Notepad.');
+  assert.strictEqual(voiceWin.stripWake('Pay Fox. Make the button blue.', ['Fox']), 'Make the button blue.');
+  assert.strictEqual(voiceWin.stripWake('A-Fox. Next tab.', ['Fox']), 'Next tab.');
+  assert.strictEqual(voiceWin.stripWake('Run npm install.', ['Fox']), 'Run npm install.', 'a short first word alone is kept');
 
   // ---- the helper's new lines ----
   assert.deepStrictEqual(voice.parseHelperLine('{"pcm":"AAEC"}'), { kind: 'pcm', pcm: Buffer.from([0, 1, 2]) });

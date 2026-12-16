@@ -824,5 +824,8 @@ final class WhisperModelTests: XCTestCase {
         XCTAssertEqual(WhisperModel.afterWake("A Fox. Make me a React counter app.", names: ["Fox"]), "Make me a React counter app.")
         XCTAssertEqual(WhisperModel.afterWake("Hey Fox, now test it in Chrome.", names: ["Fox"]), "now test it in Chrome.")
         XCTAssertEqual(WhisperModel.afterWake("Open Firefox.", names: ["Fox"]), "Open Firefox.")
+        XCTAssertEqual(WhisperModel.afterWake("Pay Fox. Make the button blue.", names: ["Fox"]), "Make the button blue.")
+        XCTAssertEqual(WhisperModel.afterWake("A-Fox. Next tab.", names: ["Fox"]), "Next tab.")
+        XCTAssertEqual(WhisperModel.afterWake("Fox. Next tab.", names: ["Fox"]), "Next tab.")
     }
 }

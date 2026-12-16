@@ -59,10 +59,13 @@ public enum WhisperModel {
     /// What came after "Hey <name>" when whisper heard the end of it too.
     public static func afterWake(_ text: String, names: [String]) -> String {
         if let m = Wake.matchAny(text, names: names), text.count - m.rest.count <= 40 { return m.rest }
-        var head = text.replacingOccurrences(of: #"^(?i)(?:hey|hi|hay|a|ah|eh|okay|ok)[\s,.!?]+"#, with: "", options: .regularExpression)
-        for name in names {
-            let pattern = "^(?i)" + NSRegularExpression.escapedPattern(for: name).replacingOccurrences(of: " ", with: "\\s*") + "(?![\\p{L}\\p{N}])[\\s,.!?]*"
-            if let r = head.range(of: pattern, options: .regularExpression) { head.removeSubrange(r); return head }
+        // "Hey" as whisper may write it: "A Fox", "Pay Fox", "A-Fox" (a short word, then the name).
+        let shorter = text.replacingOccurrences(of: #"^(?i)(?:okay|\p{L}{1,3})[\s,.!?-]+"#, with: "", options: .regularExpression)
+        for var head in [text, shorter] {
+            for name in names {
+                let pattern = "^(?i)" + NSRegularExpression.escapedPattern(for: name).replacingOccurrences(of: " ", with: "\\s*") + "(?![\\p{L}\\p{N}])[\\s,.!?]*"
+                if let r = head.range(of: pattern, options: .regularExpression) { head.removeSubrange(r); return head }
+            }
         }
         return text
     }
