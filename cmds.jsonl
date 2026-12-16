@@ -30,3 +30,7 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '^{F4}'", "wait": 800, "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1670 265", "wait": 9000, "shot": false}
 {"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; ls \"$R\"; cat \"$R/session.json\" 2>&1 | head -20; tail -5 \"$R/log.jsonl\" 2>&1","shot":true,"show":3000}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1770 880", "wait": 500, "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nBuild me a React tic-tac-toe game in this folder, open it in Chrome and play one game to check it works.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "wait": 500, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 6000, "shot": false}
+{"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; tail -3 \"$R/log.jsonl\"; node -e \"const t=require(process.argv[1]+'/tools.json');console.log(t.tools.length+' tools: '+t.tools.map(x=>x.name).join(', '))\" \"$R\"","shot":true,"show":4000}
