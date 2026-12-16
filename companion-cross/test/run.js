@@ -526,3 +526,132 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
   assert.ok(w.trayWords('muted', 'Hey Thor').includes('muted'));
 }
 console.log('wake controls: ok');
+
+// ---- updates: companion-v… releases from GitHub only, checked against GitHub's recorded SHA-256 ----
+(async () => {
+  const u = require('../src/updates.js');
+  const crypto = require('crypto');
+  // Versions
+  assert.strictEqual(u.compareVersions('0.3.0', '0.2.1') > 0, true);
+  assert.strictEqual(u.compareVersions('companion-v0.10.0', '0.9.9') > 0, true, 'numbers, not text');
+  assert.strictEqual(u.compareVersions('0.2', '0.2.0'), 0);
+  assert.strictEqual(u.compareVersions('v0.2.0', '0.2.1') < 0, true);
+  assert.strictEqual(u.compareVersions('0.3.0-beta', '0.2.0'), null);
+  assert.strictEqual(u.compareVersions('latest', '0.2.0'), null);
+  assert.strictEqual(u.parseVersion('1.2.3.4.5'), null);
+
+  // Hosts and redirects
+  const DL = `https://github.com/${u.REPO}/releases/download`;
+  assert.strictEqual(u.isAllowedDownload(`${DL}/companion-v0.3.0/x.exe`), true);
+  assert.strictEqual(u.isAllowedDownload('https://release-assets.githubusercontent.com/github-production-release-asset/1?sig=x'), true);
+  assert.strictEqual(u.isAllowedDownload('https://objects.githubusercontent.com/github-production-release-asset-2e65be/1'), true);
+  for (const bad of [`http://github.com/${u.REPO}/releases/download/a/x.exe`, 'https://github.com/someone/else/releases/download/a/x.exe', `https://github.com/${u.REPO}/archive/x.zip`,
+    `https://github.com.evil.example/${u.REPO}/releases/download/a/x.exe`, `https://u:p@github.com/${u.REPO}/releases/download/a/x.exe`, `https://github.com:444/${u.REPO}/releases/download/a/x.exe`,
+    `https://github.com/${u.REPO}/releases/download/../../evil/x.exe`, 'https://evil.example/x.exe', 'not a url']) assert.strictEqual(u.isAllowedDownload(bad), false, bad);
+  assert.strictEqual(u.sha256FromDigest(`sha256:${'A'.repeat(64)}`), 'a'.repeat(64));
+  assert.strictEqual(u.sha256FromDigest(`sha1:${'a'.repeat(40)}`), null);
+  assert.strictEqual(u.sha256FromDigest(null), null);
+
+  // Which release, which file
+  const sha = 'b'.repeat(64);
+  const rel = (version, over = {}, assetOver = {}) => ({ tag_name: `companion-v${version}`, html_url: `${u.RELEASES_PAGE}/tag/companion-v${version}`, draft: false, prerelease: false,
+    assets: [
+      { name: 'Companion-macos.zip', size: 10, browser_download_url: `${DL}/companion-v${version}/Companion-macos.zip`, digest: `sha256:${sha}` },
+      { name: `FriedLiver.Companion.Setup.${version}.exe`, size: 100, browser_download_url: `${DL}/companion-v${version}/FriedLiver.Companion.Setup.${version}.exe`, digest: `sha256:${sha}`, ...assetOver },
+      { name: `FriedLiver.Companion-${version}.AppImage`, size: 90, browser_download_url: `${DL}/companion-v${version}/FriedLiver.Companion-${version}.AppImage`, digest: `sha256:${sha}` },
+      { name: `FriedLiver.Companion-${version}-win.zip`, size: 80, browser_download_url: `${DL}/companion-v${version}/FriedLiver.Companion-${version}-win.zip`, digest: `sha256:${sha}` },
+    ], ...over });
+  const list = [{ tag_name: 'v1.142.0-18', assets: [] }, rel('0.3.0'), rel('0.4.0', { prerelease: true }), rel('0.5.0', { draft: true }), rel('0.2.1')];
+  const win = u.newest(list, '0.2.1', 'win32');
+  assert.deepStrictEqual(win, { version: '0.3.0', tag: 'companion-v0.3.0', page: `${u.RELEASES_PAGE}/tag/companion-v0.3.0`, asset: { name: 'FriedLiver.Companion.Setup.0.3.0.exe', size: 100, url: `${DL}/companion-v0.3.0/FriedLiver.Companion.Setup.0.3.0.exe`, sha256: sha } });
+  assert.strictEqual(u.newest(list, '0.2.1', 'linux').asset.name, 'FriedLiver.Companion-0.3.0.AppImage');
+  assert.strictEqual(u.newest(list, '0.2.1', 'darwin'), null, 'the Mac has its own app and updater');
+  assert.strictEqual(u.newest(list, '0.3.0', 'win32'), null, 'up to date');
+  assert.strictEqual(u.newest([rel('0.3.0', {}, { digest: undefined })], '0.2.1', 'win32'), null, 'no recorded SHA-256: not offered');
+  assert.strictEqual(u.newest([rel('0.3.0', {}, { digest: 'sha256:short' })], '0.2.1', 'win32'), null);
+  assert.strictEqual(u.newest([rel('0.3.0', {}, { browser_download_url: 'https://evil.example/s.exe' })], '0.2.1', 'win32'), null, 'a file from elsewhere: not offered');
+  assert.strictEqual(u.newest([rel('0.3.0', {}, { browser_download_url: `${DL}/companion-v0.2.0/FriedLiver.Companion.Setup.0.3.0.exe` })], '0.2.1', 'win32'), null, 'a file from another release: not offered');
+  assert.strictEqual(u.newest([rel('0.3.0', {}, { name: 'FriedLiver.Companion.Setup.0.2.0.exe' })], '0.2.1', 'win32'), null, "the setup's own version must be the release's");
+  assert.strictEqual(u.newest([rel('0.3.0', { html_url: 'https://evil.example/' })], '0.2.1', 'win32').page, u.RELEASES_PAGE);
+  assert.strictEqual(u.newest({ message: 'rate limited' }, '0.2.1', 'win32'), null);
+
+  // The API request: anonymous, nothing about the machine
+  let asked = null;
+  await u.fetchReleases(async (url, init) => { asked = { url, init }; return new Response('[]'); });
+  assert.strictEqual(asked.url, `https://api.github.com/repos/${u.REPO}/releases?per_page=30`);
+  assert.deepStrictEqual(Object.keys(asked.init.headers).map((h) => h.toLowerCase()).sort(), ['accept', 'user-agent', 'x-github-api-version']);
+  await assert.rejects(u.fetchReleases(async () => new Response('x', { status: 403 })), /403/);
+
+  // The download: size and SHA-256 checked, redirects checked, nothing left behind on a refusal
+  const body = 'setup bytes';
+  const good = crypto.createHash('sha256').update(body).digest('hex');
+  const url = `${DL}/companion-v0.3.0/FriedLiver.Companion.Setup.0.3.0.exe`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'companion-upd-'));
+  const dest = path.join(dir, 'setup.exe');
+  const seen = [];
+  const redirecting = async (x) => { seen.push(x); return x === url ? new Response(null, { status: 302, headers: { location: 'https://release-assets.githubusercontent.com/a?sig=1' } }) : new Response(body); };
+  const sizes = [];
+  await u.downloadVerified(redirecting, url, dest, { size: body.length, sha256: good }, (n) => sizes.push(n));
+  assert.strictEqual(fs.readFileSync(dest, 'utf8'), body);
+  assert.deepStrictEqual(seen, [url, 'https://release-assets.githubusercontent.com/a?sig=1']);
+  assert.strictEqual(sizes[sizes.length - 1], body.length);
+  fs.rmSync(dest);
+  const serve = (text) => async () => new Response(text);
+  await assert.rejects(u.downloadVerified(serve(body), url, dest, { size: body.length, sha256: 'c'.repeat(64) }), /Checksum mismatch/);
+  assert.strictEqual(fs.existsSync(dest), false, 'a mismatched download is deleted');
+  await assert.rejects(u.downloadVerified(serve(body), url, dest, { size: body.length + 5, sha256: good }), /size mismatch/);
+  await assert.rejects(u.downloadVerified(serve(body + body), url, dest, { size: body.length, sha256: good }), /size mismatch/);
+  await assert.rejects(u.downloadVerified(async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/s.exe' } }), url, dest, { size: body.length, sha256: good }), /not allowed/);
+  await assert.rejects(u.downloadVerified(serve(body), 'https://evil.example/s.exe', dest, { size: body.length, sha256: good }), /not allowed/);
+  await assert.rejects(u.downloadVerified(async () => new Response('nope', { status: 404 }), url, dest, { size: body.length, sha256: good }), /404/);
+  assert.strictEqual(fs.existsSync(dest), false);
+
+  // What the next start says
+  assert.deepStrictEqual(u.readResult('PAGE x\nRESULT failed the setup failed (exit 2)\n'), { ok: false, detail: 'the setup failed (exit 2)' });
+  assert.deepStrictEqual(u.readResult('RESULT failed a\nRESULT ok 0.3.0\n'), { ok: true, detail: '0.3.0' });
+  assert.strictEqual(u.readResult('started\n'), null);
+  assert.strictEqual(u.pageFrom(`PAGE ${u.RELEASES_PAGE}/tag/companion-v0.3.0\n`), `${u.RELEASES_PAGE}/tag/companion-v0.3.0`);
+  assert.strictEqual(u.pageFrom('PAGE https://evil.example/\n'), u.RELEASES_PAGE);
+
+  // Windows: only the setup's own install updates itself; the script it writes
+  const W = 'C:\\Users\\me\\AppData\\Local\\Programs\\friedliver-companion';
+  const has = (...files) => (p) => files.includes(p);
+  assert.deepStrictEqual(u.windowsInstallFor(`${W}\\FriedLiver Companion.exe`, has(`${W}\\FriedLiver Companion.exe`, `${W}\\Uninstall FriedLiver Companion.exe`)), { dir: W, exe: `${W}\\FriedLiver Companion.exe` });
+  assert.strictEqual(u.windowsInstallFor(`${W}\\FriedLiver Companion.exe`, has(`${W}\\FriedLiver Companion.exe`)), null, 'the zip: no uninstaller');
+  assert.strictEqual(u.windowsInstallFor('\\\\server\\share\\FriedLiver Companion.exe', () => true), null);
+  assert.strictEqual(u.windowsInstallFor('/opt/companion/companion', () => true), null);
+  const sp = { pid: 4321, dir: W, exe: `${W}\\FriedLiver Companion.exe`, setup: "C:\\Temp\\companion-update-x\\O'Brien.exe", work: 'C:\\Temp\\companion-update-x', log: 'C:\\Temp\\friedliver-companion-update.log', version: '0.3.0', page: `${u.RELEASES_PAGE}/tag/companion-v0.3.0` };
+  const ps = u.windowsInstallScript(sp);
+  assert.ok(ps.includes("$Setup = 'C:\\Temp\\companion-update-x\\O''Brien.exe'"), 'quotes doubled in PowerShell');
+  assert.ok(ps.includes(`-ArgumentList '${u.WINDOWS_SETUP_ARGS}'`) && u.WINDOWS_SETUP_ARGS.split(' ')[0] === '/S');
+  assert.ok(ps.includes('while (Get-Process -Id $AppPid'));
+  assert.ok(ps.includes('if ($after -ne $Version -and $after -ne "$Version.0") { Finish $false'));
+  assert.ok(ps.includes(`$Page = '${u.RELEASES_PAGE}/tag/companion-v0.3.0'`));
+  assert.ok(!/Stop-Process|taskkill/.test(ps), 'never kills the Companion');
+  assert.ok(u.windowsInstallScript({ ...sp, page: 'https://evil.example/' }).includes(`$Page = '${u.RELEASES_PAGE}'`));
+  assert.throws(() => u.windowsInstallScript({ ...sp, pid: 0 }), /pid/);
+  assert.throws(() => u.windowsInstallScript({ ...sp, version: "0.3.0'; rm" }), /version/);
+  assert.throws(() => u.windowsInstallScript({ ...sp, exe: 'C:\\Windows\\System32\\cmd.exe' }), /install folder/);
+  assert.throws(() => u.windowsInstallScript({ ...sp, setup: 'C:\\a"b.exe' }), /bad path/);
+  const calls = [];
+  const viaWmi = u.launchWindowsScript('C:\\T\\install.ps1', { execFileSync: (cmd, args, opts) => { calls.push({ cmd, args, opts }); return '808'; }, spawn: () => { throw new Error('not used'); } }, { SystemRoot: 'C:\\Windows' });
+  assert.deepStrictEqual(viaWmi, { how: 'wmi', pid: 808 });
+  assert.strictEqual(calls[0].cmd, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+  assert.ok(calls[0].opts.env.FRIEDLIVER_UPDATE_COMMAND.endsWith('-File "C:\\T\\install.ps1"'));
+  const viaSpawn = u.launchWindowsScript('C:\\T\\install.ps1', { execFileSync: () => { throw new Error('WMI off'); }, spawn: (cmd, args, opts) => ({ pid: 9, unref() {}, opts }) }, { SystemRoot: 'C:\\Windows' });
+  assert.deepStrictEqual(viaSpawn, { how: 'spawn', pid: 9 });
+
+  // Linux: the AppImage is replaced in one step, executable
+  const appImage = path.join(dir, 'FriedLiver Companion.AppImage');
+  fs.writeFileSync(appImage, 'old');
+  fs.writeFileSync(path.join(dir, 'fresh'), 'new');
+  u.replaceAppImage(appImage, path.join(dir, 'fresh'));
+  assert.strictEqual(fs.readFileSync(appImage, 'utf8'), 'new');
+  if (process.platform !== 'win32') assert.strictEqual(fs.statSync(appImage).mode & 0o111, 0o111);
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['FriedLiver Companion.AppImage', 'fresh'], 'no temporary file left');
+  assert.throws(() => u.replaceAppImage(appImage, path.join(dir, 'missing')));
+  assert.strictEqual(fs.readFileSync(appImage, 'utf8'), 'new', 'a failed replace leaves the old file');
+  assert.throws(() => u.replaceAppImage(path.join(dir, 'companion'), path.join(dir, 'fresh')), /not an AppImage/);
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log('updates: ok');
+})().catch((err) => { console.error(err); process.exitCode = 1; });

@@ -1,0 +1,82 @@
+name: Windows self-update
+
+# The one-click update on Windows, on a real Windows machine, for the editor (the Agents extension's updater,
+# extensions/friedliver-agents/src/host/updateCheck.ts) and the cross-platform Companion (companion-cross/src/updates.js):
+# each install script against stand-in setups (success, a failing setup, the wrong version), then a real update: an
+# older published release is installed with its own setup and started, the latest release is found, downloaded and
+# verified as the app does it, and after the running app is ended the new version must be installed and running.
+on:
+  push:
+    paths:
+      - extensions/friedliver-agents/src/host/updateCheck.ts
+      - extensions/friedliver-agents/src/host/updates.ts
+      - extensions/friedliver-agents/test/updates.test.ts
+      - extensions/friedliver-agents/test/winUpdate.test.ts
+      - companion-cross/src/updates.js
+      - companion-cross/test/update-win.js
+      - .github/workflows/win-update.yml
+  workflow_dispatch:
+    inputs:
+      editor_from:
+        description: 'Editor release to install first and update from'
+        required: false
+        default: 'v1.142.0-17'
+        type: string
+      companion_from:
+        description: 'Companion version to install first and update from'
+        required: false
+        default: '0.2.1'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: win-update-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  editor:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Update checks, then the install script and a real update on Windows
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_WIN_UPDATE_E2E: '1'
+          FRIEDLIVER_E2E_FROM: ${{ inputs.editor_from || 'v1.142.0-17' }}
+          # Only the test's own API reads (rate limits); the app's update check and downloads are anonymous.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          npm ci
+          npx vitest run --no-file-parallelism test/updates.test.ts test/winUpdate.test.ts
+
+  companion:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: companion-cross
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 20
+      - name: Check the logic
+        run: node test/run.js
+      - name: The install script and a real update on Windows
+        env:
+          COMPANION_UPDATE_E2E: '1'
+          COMPANION_E2E_FROM: ${{ inputs.companion_from || '0.2.1' }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node test/update-win.js
