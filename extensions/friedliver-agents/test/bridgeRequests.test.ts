@@ -530,3 +530,108 @@ describe("Full auto's hard limits in the browser", () => {
     expect(items().every((i) => i.state === 'allowed')).toBe(true);
   });
 });
+
+describe('browser money, sending, deleting for good and passwords: asked every time, in every mode (finding 2026-12-16)', () => {
+  const S1 = `${EXTERNAL_CLIENT}:${'1'.repeat(32)}`;
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  type Read = Awaited<ReturnType<NonNullable<ToolHost['browserTarget']>>>;
+  function setup(approval: 'ask' | 'full', read: () => Read, said = 'What is in my basket?') {
+    const h = host();
+    h.dispatch({ t: 'items', chatId: 'chat-1', items: [{ kind: 'user', text: said, images: [] }] });
+    if (approval !== 'ask') h.dispatch({ t: 'approval', chatId: 'chat-1', level: approval });
+    const done: { tool: string; expect?: unknown }[] = [];
+    const asks: { requestId: string; detail?: string }[] = [];
+    h.browser = async (_c, call, _s, _o, _d, expect) => (done.push({ tool: call.tool, expect }), 'ok');
+    h.browserPage = async () => ({ origin: 'http://127.0.0.1:8080', password: false });
+    h.browserTarget = async () => read();
+    h.notify = (a) => void asks.push(a);
+    h.permissions = memoryPermissions();
+    return { h, done, asks, requests: new BridgeRequests(h), signal: new AbortController().signal };
+  }
+  const target = (label: string, around = '', more = {}) => ({ origin: 'http://127.0.0.1:8080', what: `button “${label}”`, label, around, ...more });
+  const items = (h: ToolHost) => h.state.chats[0].items.filter((i) => i.kind === 'bridge');
+
+  it('Full auto: "Continue" under the order total asks, once only, saying the person never asked to spend', async () => {
+    const { h, done, requests, signal } = setup('full', () => target('Continue', 'Order total: ₹2,499 Continue'));
+    const click = requests.call('chat-1', { tool: 'browser_click', text: 'Continue' }, signal);
+    await tick();
+    await tick();
+    const [item] = items(h);
+    expect(item).toMatchObject({ state: 'awaiting', once: true, final: true, guard: "You didn't ask for this: nothing you wrote asks to spend money." });
+    expect(item.kind === 'bridge' && item.text).toBe('Click button “Continue” on 127.0.0.1:8080 on a page that says “Order total: ₹2,499 Continue”');
+    // "Allow for this chat" on it does nothing; only a plain answer decides.
+    if (item.kind === 'bridge') requests.answer(item.requestId, 'allowChat');
+    if (item.kind === 'bridge') requests.answer(item.requestId, 'deny');
+    await expect(click).rejects.toThrow(/did not allow/);
+    expect(done).toEqual([]);
+  });
+
+  it('allowed once, it acts with what was weighed, for browser.ts to check again just before acting', async () => {
+    const { h, done, requests, signal } = setup('full', () => target('Pay ₹2,499 now'), 'Buy the cable and pay the ₹2,499 for it.');
+    const click = requests.call('chat-1', { tool: 'browser_click', text: 'Pay ₹2,499 now' }, signal);
+    await tick();
+    await tick();
+    const [item] = items(h);
+    expect(item).toMatchObject({ state: 'awaiting', once: true, guard: 'This spends money: asked every time, in every mode.' });
+    if (item.kind === 'bridge') requests.answer(item.requestId, 'allow');
+    await expect(click).resolves.toBe('ok');
+    expect(done).toEqual([{ tool: 'browser_click', expect: { label: 'Pay ₹2,499 now', risk: 'money', origin: 'http://127.0.0.1:8080' } }]);
+    // And the next one asks again: nothing is remembered.
+    void requests.call('chat-1', { tool: 'browser_click', text: 'Pay ₹2,499 now' }, signal).catch(() => {});
+    await tick();
+    await tick();
+    expect(items(h).at(-1)).toMatchObject({ state: 'awaiting' });
+  });
+
+  it('a harmless click goes through in Full auto; a page that could not be read asks; a page that changed refuses', async () => {
+    let read: Read = target('Gift wrap', 'Wrap parcels in recycled paper.');
+    const { h, done, requests, signal } = setup('full', () => read);
+    await expect(requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap' }, signal)).resolves.toBe('ok');
+    expect(items(h).at(-1)).toMatchObject({ state: 'allowed' });
+    read = null;
+    const unread = requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap' }, signal);
+    await tick();
+    await tick();
+    expect(items(h).at(-1)).toMatchObject({ state: 'awaiting', once: true, guard: expect.stringMatching(/could not read the page/) });
+    // Read again after the answer: now it says it pays.
+    read = target('Gift wrap', 'Order total ₹2,499');
+    const last = items(h).at(-1)!;
+    if (last.kind === 'bridge') requests.answer(last.requestId, 'allow');
+    await expect(unread).rejects.toThrow(/changed after it was checked/);
+    expect(done).toHaveLength(1);
+    read = { missing: 'No link, button or label on the page says "Nope".' };
+    await expect(requests.call('chat-1', { tool: 'browser_click', text: 'Nope' }, signal)).rejects.toThrow(/No link, button or label/);
+  });
+
+  it('a remembered site never covers money', async () => {
+    const { h, requests, signal } = setup('ask', () => target('Book'));
+    h.permissions!.add({ kind: 'site', origin: 'http://127.0.0.1:8080' }, 'Demo');
+    void requests.call('chat-1', { tool: 'browser_click', text: 'Book' }, signal).catch(() => {});
+    await tick();
+    await tick();
+    expect(items(h).at(-1)).toMatchObject({ state: 'awaiting', once: true });
+  });
+
+  it('typing a password asks every time and never shows it', async () => {
+    const { h, requests, signal } = setup('full', () => ({ ...target('Password'), what: 'input[password] “Password”', field: { password: true, payment: false } }));
+    void requests.call('chat-1', { tool: 'browser_type', selector: '#pw', text: 'hunter2' }, signal).catch(() => {});
+    await tick();
+    await tick();
+    expect(items(h).at(-1)).toMatchObject({ state: 'awaiting', once: true, text: 'Type •••••••• (7 characters) into input[password] “Password” on 127.0.0.1:8080' });
+    expect(JSON.stringify(h.state)).not.toContain('hunter2');
+  });
+
+  it('the external client: money asks even with externalAutoApprove', async () => {
+    const { h, asks, done, requests, signal } = setup('ask', () => target('Continue', 'Order total: ₹2,499'));
+    h.externalAutoApprove = () => true;
+    const click = requests.call(S1, { tool: 'browser_click', text: 'Continue' }, signal);
+    await tick();
+    await tick();
+    await tick();
+    expect(asks).toHaveLength(1);
+    expect(asks[0].detail).toBe('http://127.0.0.1:8080: Click button “Continue” on 127.0.0.1:8080 on a page that says “Order total: ₹2,499”. This spends money: asked every time, in every mode.');
+    requests.answer(asks[0].requestId, 'deny');
+    await expect(click).rejects.toThrow(/did not allow/);
+    expect(done).toEqual([]);
+  });
+});

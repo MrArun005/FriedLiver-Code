@@ -19,6 +19,7 @@
     "onFileSystem:friedliver-proposed",
     "onWebviewPanel:friedliver.tasks",
     "onWebviewPanel:friedliver.welcome",
+    "onWebviewPanel:friedliver.command",
     "onWebviewPanel:friedliver.chatPanel",
     "onWebviewPanel:friedliver.accountsPanel",
     "onUri"
@@ -170,6 +171,12 @@
         "title": "Agent Manager",
         "category": "FriedLiver",
         "icon": "$(checklist)"
+      },
+      {
+        "command": "friedliver.commandCenter",
+        "title": "Command Center",
+        "category": "FriedLiver",
+        "icon": "$(organization)"
       },
       {
         "command": "friedliver.welcome",

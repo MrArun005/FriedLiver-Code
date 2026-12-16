@@ -573,3 +573,33 @@ describe('closing: which controls close, and whether the window shows unsaved ch
     expect(unsavedState({ app: 'chrome', title: 'Inbox - Gmail' })).toBe('unknown');
   });
 });
+
+// ---- The read budget: a part of a window counts a quarter (coordinator, 2026-12-16) ----
+
+describe('window reads: exploring one deep page is not 120 windows', () => {
+  it('a whole-window read counts one, a read inside a part of it a quarter; the limit itself stays', async () => {
+    const { RateLimit } = await import('../src/host/system');
+    const { SYSTEM_LIMITS } = await import('../src/shared/system');
+    let t = 0;
+    const r = new RateLimit(SYSTEM_LIMITS.readsPerMinute, 60_000, () => t);
+    for (let i = 0; i < 100; i++) expect(r.take('c')).toBe(true);
+    // 20 whole reads left = 80 part reads.
+    for (let i = 0; i < 80; i++) expect(r.take('c', SYSTEM_LIMITS.partReadWeight), String(i)).toBe(true);
+    expect(r.take('c', SYSTEM_LIMITS.partReadWeight)).toBe(false);
+    expect(r.take('c')).toBe(false);
+    // A minute later it is all there again.
+    t = 60_001;
+    expect(r.take('c')).toBe(true);
+  });
+
+  it('through the approvals: 400 part reads fit in a minute where 121 whole reads do not', async () => {
+    const b = bridge('Find the Delhi flights on the page', { settings: { appControl: 'doit' } });
+    for (let i = 0; i < 400; i++) expect((await b.call({ tool: 'system_ui_read', app: 'Mail', from: `0.${i % 50}` })).error, String(i)).toBeUndefined();
+    // And the whole budget is not gone: 20 whole-window reads are left (400 × ¼ = 100 of 120).
+    for (let i = 0; i < 20; i++) expect((await b.call(read)).error, `whole ${i}`).toBeUndefined();
+    expect((await b.call(read)).error).toMatch(/Too many window reads/);
+    const whole = bridge('Read it');
+    for (let i = 0; i < 120; i++) await whole.call(read);
+    expect((await whole.call(read)).error).toMatch(/Too many window reads: at most 120 a minute/);
+  });
+});

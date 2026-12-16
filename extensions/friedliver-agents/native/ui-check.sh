@@ -12,6 +12,15 @@ bin=$(mktemp -d)
 ui="$bin/friedliver-ui"
 file="$bin/friedliver-ui-check.txt"
 printf 'before' > "$file"
+# On CI, apps earlier steps left open (they run whatever came before: the scenarios leave Chrome, VS Code and Safari
+# up, sometimes mid-page) are quit first, so the only windows that can cover TextEdit's are the system's. Never on
+# someone's own Mac.
+if [ -n "${CI:-}" ]; then
+	for app in "Google Chrome" "Visual Studio Code" "Code" "Safari" "Antigravity" "Calculator" "Notes"; do
+		osascript -e "if application \"$app\" is running then tell application \"$app\" to quit" > /dev/null 2>&1 || true
+	done
+	sleep 2
+fi
 open -a TextEdit "$file"
 pid=""
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
@@ -96,6 +105,20 @@ def run(*args, text=None):
     r = subprocess.run([ui, *args], input=text, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, (args, r.stderr)
     return json.loads(r.stdout.strip().splitlines()[-1])
+# What the helper answered goes in the failure, so a red run says why (covered by another app, the target changed…).
+def ok(r, what):
+    if r.get("ok") is not True:
+        # And what is at the window's centre now, and which app is in front: the usual reasons a real click is refused.
+        try:
+            seen = run("point", pid, str(pw // 2), str(ph // 2))
+        except Exception as e:
+            seen = repr(e)
+        front = subprocess.run(["/usr/bin/osascript", "-e", 'tell application "System Events" to get name of first process whose frontmost is true'], capture_output=True, text=True, timeout=10).stdout.strip()
+        raise AssertionError((what, r, "under the centre now:", seen, "in front:", front))
+    return r
+def refused(r, error, what):
+    assert r.get("error") == error, (what, r)
+    return r
 def area_value():
     nodes = run("read", pid, "-", "0", "14", "400")["nodes"]
     return next(n for n in nodes if n["role"] == "text area").get("value", "")
@@ -120,44 +143,44 @@ print("point", cx, cy, at)
 assert at["role"] == "text area" and at["secure"] is False and at["window"] == w["id"] and at["width"] == pw and at["height"] == ph, at
 expect = json.dumps({"window": at["window"], "role": at["role"], "name": at["name"]})
 # Nothing happens when what is under the point is not what was approved.
-assert run("pointer", pid, "click", str(cx), str(cy), "0", "0", text=json.dumps({"window": at["window"], "role": "button", "name": "Send"})).get("error") == "changed"
+refused(run("pointer", pid, "click", str(cx), str(cy), "0", "0", text=json.dumps({"window": at["window"], "role": "button", "name": "Send"})), "changed", 'pointer click')
 # Typing replaces a selection: with everything selected, the text becomes what was typed.
-assert run("keys", pid, "cmd", "a").get("ok") is True
+ok(run("keys", pid, "cmd", "a"), 'keys cmd')
 time.sleep(0.3)
-assert run("type", pid, text="replaced").get("ok") is True
+ok(run("type", pid, text="replaced"), 'type')
 time.sleep(0.6)
 value = area_value()
 print("typed over a selection", repr(value))
 assert value == "replaced", value
 # A real click below the text puts the caret at its end and clears the selection: typing then adds to it.
-assert run("keys", pid, "cmd", "a").get("ok") is True
+ok(run("keys", pid, "cmd", "a"), 'keys cmd')
 time.sleep(0.3)
-assert run("pointer", pid, "click", str(cx), str(cy), "0", "0", text=expect).get("ok") is True
+ok(run("pointer", pid, "click", str(cx), str(cy), "0", "0", text=expect), 'pointer click')
 time.sleep(0.4)
 focused = run("focused", pid)
 print("focused", focused)
 assert focused.get("role") == "text area" and focused.get("secure") is False, focused
-assert run("type", pid, text=" typed by pointer").get("ok") is True
+ok(run("type", pid, text=" typed by pointer"), 'type')
 time.sleep(0.6)
 value = area_value()
 print("typed after a click", repr(value))
 # TextEdit may capitalise the first word as it is typed: compare without case.
 assert value.lower() == "replaced typed by pointer", value
-assert run("pointer", pid, "scroll", str(cx), str(cy), "0", "3", text=expect).get("ok") is True
-assert run("pointer", pid, "scroll", str(cx), str(cy), "0", "-3", text=expect).get("ok") is True
-assert run("pointer", pid, "double_click", str(cx), str(cy), "0", "0", text=expect).get("ok") is True
-assert run("pointer", pid, "move", str(cx), str(cy), "0", "0", text=expect).get("ok") is True
-assert run("pointer", pid, "drag", str(cx), str(cy), str(cx + 40), str(cy + 10), text=expect).get("ok") is True
+ok(run("pointer", pid, "scroll", str(cx), str(cy), "0", "3", text=expect), 'pointer scroll')
+ok(run("pointer", pid, "scroll", str(cx), str(cy), "0", "-3", text=expect), 'pointer scroll')
+ok(run("pointer", pid, "double_click", str(cx), str(cy), "0", "0", text=expect), 'pointer double_click')
+ok(run("pointer", pid, "move", str(cx), str(cy), "0", "0", text=expect), 'pointer move')
+ok(run("pointer", pid, "drag", str(cx), str(cy), str(cx + 40), str(cy + 10), text=expect), 'pointer drag')
 # Outside the window: refused, with the window's size in screenshot pixels.
 far = run("point", pid, str(pw * 4), str(ph * 4))
 assert far.get("error") == "outside" and far.get("width") == pw, far
-assert run("pointer", pid, "click", str(pw + 5), "5", "0", "0", text=expect).get("error") == "outside"
-assert run("pointer", pid, "drag", str(cx), str(cy), str(pw * 2), str(cy), text=expect).get("error") == "outside"
+refused(run("pointer", pid, "click", str(pw + 5), "5", "0", "0", text=expect), "outside", 'pointer click')
+refused(run("pointer", pid, "drag", str(cx), str(cy), str(pw * 2), str(cy), text=expect), "outside", 'pointer drag')
 assert "error" in run("type", pid, text="")
 # Last, as it opens a menu: a right click, then Escape closes it.
-assert run("pointer", pid, "right_click", str(cx), str(cy), "0", "0", text=expect).get("ok") is True
+ok(run("pointer", pid, "right_click", str(cx), str(cy), "0", "0", text=expect), 'pointer right_click')
 time.sleep(0.5)
-assert run("keys", pid, "-", "escape").get("ok") is True
+ok(run("keys", pid, "-", "escape"), 'keys -')
 print("friedliver-ui: window, point, click, type, scroll, double click, move, drag, right click, a changed target and points outside all behave on a real window")
 PY
 kill "$pid" 2>/dev/null || true

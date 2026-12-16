@@ -356,6 +356,34 @@ describe('system_ui_plan: several steps, one approval, checked as it goes', () =
     expect(helper().filter((e) => e.args[0] === 'act').map((e) => e.args.slice(2, 4))).toEqual([['0.1', 'set'], ['0.2', 'press']]);
   });
 
+  it('putting the cursor in a field, then typing: the typing goes to that field, however its wording read before the plan ran', async () => {
+    // What has the keyboard: nothing of Notes' while another app is in front (the card), the Title field once step 1 ran.
+    let focus: object = { none: true };
+    const { sys, helper } = control((e) => {
+      if (e.args[0] === 'describe') return { role: 'text field', name: names[e.args[2]] };
+      if (e.args[0] === 'focused') return focus;
+      if (e.args[0] === 'act') focus = { role: 'text field', name: 'Title' };
+      return { ok: true, nodes: [] };
+    });
+    const call = plan([{ do: 'focus', id: '0.1' }, { do: 'type', text: 'milk' }]);
+    const p = await sys.prepare(call);
+    expect(p.text).toBe('2 steps in Notes:\n1. Put the cursor in text field “Title”\n2. Type “milk” where the keyboard focus is');
+    expect(await p.run(signal)).toMatch(/^Done: all 2 steps in Notes\./);
+    expect(helper().filter((e) => e.args[0] === 'type')).toHaveLength(1);
+    // Read again now (the bridge does, after a wait): only the typing's wording differs, so it is the same plan.
+    expect((await sys.prepare(call)).steady).toBe(p.steady);
+  });
+
+  it('typing without putting the cursor first: a field that changed since the card is refused, nothing typed', async () => {
+    let focus: object = { role: 'text field', name: 'To' };
+    const { sys, helper } = control((e) => (e.args[0] === 'focused' ? focus : e.args[0] === 'describe' ? { role: 'button', name: names[e.args[2]] } : { ok: true, nodes: [] }));
+    const call = plan([{ do: 'press', id: '0.2' }, { do: 'type', text: 'ana@example.com' }]);
+    const p = await sys.prepare(call);
+    focus = { role: 'text field', name: 'Bcc' };
+    expect(await p.run(signal)).toMatch(/^Stopped at step 2 of 2 \(steps 1–1 were done\): What this would type into changed after the user approved it \(now: in text field “Bcc”\)\. Nothing was typed/);
+    expect(helper().filter((e) => e.args[0] === 'type')).toHaveLength(0);
+  });
+
   it('stops at the first check that fails, and does nothing after it', async () => {
     const { sys, helper } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: names[e.args[2]] } : e.args[0] === 'read' ? { title: 'Shopping', nodes: [{ id: '0.1', role: 'text field', name: 'Title', value: 'tea' }] } : { ok: true }));
     const text = await (await sys.prepare(plan([{ do: 'press', id: '0.2', expect: { id: '0.1', value: 'milk' } }, { do: 'press', id: '0.2' }]))).run(signal);

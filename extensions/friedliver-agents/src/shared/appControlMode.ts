@@ -1,7 +1,7 @@
 // How much an agent may do inside other apps before it asks (docs/APP-CONTROL-PLAN.md, the owner's rule of
 // 2026-12-15: "for money or caution ask, otherwise do it"). Pure: the host, the settings page and the tests
 // agree on what each control's name means and what each mode does with it.
-import { OTHER_LANGUAGES, OTHER_PRICE } from './riskWords';
+import { isSecretName, OTHER_LANGUAGES, OTHER_PRICE } from './riskWords';
 
 /**
  * careful: asked per app, and every time for anything that sends, deletes or pays (how it ships).
@@ -110,6 +110,87 @@ export const CLOSE_WORDS: Record<'dirty' | 'unknown', string> = {
  */
 const QUESTION = /\b(replace|replacing|overwrite|overwriting|delete|deleting|deleted|erase|erasing|discard|discarding|lose|losing|lost|don.?t save|unsaved|not saved|trash|permanently)\b/i;
 export const questionRisk = (question: string): 'caution' | 'none' => (QUESTION.test(question) || OTHER_LANGUAGES.question.test(question) ? 'caution' : 'none');
+
+/** The sentences of a page's words that ask or warn: a question, "are you sure", "cannot be undone", "permanently". */
+export function pageQuestions(page: string): string {
+  return page
+    .split(/(?<=[.?!])\s+|\n+/)
+    .filter((t) => /\?\s*$/.test(t) || /are you sure|cannot be undone|can't be undone|can’t be undone|permanently|will be (deleted|removed|lost)/i.test(t))
+    .join(' ');
+}
+
+/**
+ * A price written out ("Total: two thousand rupees", "Amount due 2,499 Indian rupees", "INR 2,499"): the currency in
+ * words or as a code before the number, beside a total, an amount or a number word.
+ */
+const WRITTEN_PRICE =
+  /\b(?:inr|usd|eur|gbp|jpy|aud|cad|rs\.?)\s?\d|\b(total|subtotal|amount|due|balance|price|cost|charge[ds]?|fare|fee|one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|lakh|crore|million)\b[^.\n]{0,40}?\b(rupees?|dollars?|euros?|pounds?|yen|paise|cents?)\b/i;
+
+/**
+ * What the words around a control say pressing it risks (a vaguely named "Continue" on a page): money anywhere around
+ * it (a total, a price, Pay, Place order), caution only where they ask something ("Delete it permanently?"), not where a
+ * toolbar merely names its tools. `null`: the words could not be read, which counts as caution.
+ */
+export function aroundRisk(page: string | null): UiRisk {
+  if (page === null) return 'caution';
+  if (!page.trim()) return 'none';
+  const money: UiRisk = controlRisk(page) === 'money' || WRITTEN_PRICE.test(page) ? 'money' : 'none';
+  return worse(money, questionRisk(pageQuestions(page)));
+}
+
+/**
+ * On a web page, what of a control's own caution words is "for good": deleting, wiping, closing an account, granting
+ * or revoking access. "Close", "Accept", "Agree" on a cookie banner or a dialog are not (the owner, 2026-12-16: money,
+ * sending, deleting for good and passwords always ask; other browser clicks go through in Full auto).
+ */
+const FOR_GOOD = words([
+  'delete', 'remove', 'erase', 'trash', 'discard', 'empty', 'wipe', 'format', 'reset', 'uninstall', 'permanently', 'move to trash', 'erase all', 'overwrite',
+  'close account', 'delete account', 'deactivate', 'cancel (subscription|membership|order|booking)', 'unsubscribe', 'revoke', 'authori[sz]e', 'grant', 'merge', 'deploy', 'force',
+]);
+
+/** A control on a web page, read afresh from the page (browser.ts) just before it is asked about and again before acting. */
+export interface WebTarget {
+  /** Its own name: aria-label, text, value, label, placeholder. */
+  label: string;
+  /** What the page says around it (its containers' words), hidden and visible; '' when there is nothing. */
+  around: string;
+  /** A field to type into: whether it takes a password (or one-time code), or card or UPI details. */
+  field?: { password: boolean; payment: boolean };
+  /** It sits in a form that asks for card or UPI details. */
+  paymentForm?: boolean;
+  /** The page shows a card or UPI field somewhere: a vaguely named control there is money. */
+  paymentPage?: boolean;
+}
+
+/**
+ * What a browser click or typing risks, by the same words as app control: the control's own name, and for a vaguely
+ * named one ("Continue", "OK") or one in a payment form, the words around it. A page that could not be read (`null`)
+ * counts as caution.
+ */
+export function webRisk(tool: 'browser_click' | 'browser_type', t: WebTarget | null): UiRisk {
+  if (!t) return 'caution';
+  if (tool === 'browser_type') {
+    if (t.field?.password || isSecretName(t.label)) return 'secrets';
+    return t.field?.payment ? 'money' : 'none';
+  }
+  const own = controlRisk(t.label);
+  let risk: UiRisk = own === 'caution' ? (FOR_GOOD.test(t.label) || OTHER_LANGUAGES.caution.test(t.label) ? 'caution' : 'none') : own;
+  const vague = isVagueControl(t.label);
+  if (vague || t.paymentForm) risk = worse(risk, aroundRisk(t.around));
+  if (t.paymentForm || (vague && t.paymentPage)) risk = worse(risk, 'money');
+  return risk;
+}
+
+/** Browser actions asked for every time, in every mode (Full auto included), never remembered: money, sending, deleting for good, passwords. */
+export const webAsksEveryTime = (risk: UiRisk): boolean => risk === 'money' || risk === 'caution' || risk === 'secrets' || risk === 'send';
+
+/** Why a browser action stops, on its card. */
+export const WEB_RISK_WORDS: Record<'money' | 'caution' | 'secrets' | 'send', string> = {
+  money: 'This spends money: asked every time, in every mode.',
+  caution: 'This deletes something for good or changes who has access (or FriedLiver could not read the page around it): asked every time.',
+  secrets: 'This types into a password field: asked every time.',
+  send: 'This sends something from you: asked every time.',
+};
 
 /** Return and Space act on whatever has the keyboard (they send, or press a button); Delete deletes. */
 export function keysRisk(key: string): 'caution' | 'send' | 'none' {

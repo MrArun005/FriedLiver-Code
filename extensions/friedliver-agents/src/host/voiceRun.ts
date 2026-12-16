@@ -3,6 +3,17 @@
 // The words come checked from voiceLink.ts; when to act on them is decided in shared/voice.ts.
 import type { AgentKey, ChatView } from '../shared/model';
 import { DEFAULT_VOICE_TIMING, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
+import type { Route } from '../shared/workforce';
+
+/** The named agents, for "Hey Pilot, …" (host/workforce.ts). */
+export interface VoiceCrew {
+  route(text: string, to?: string): Route;
+  find(name: string): { id: string; name: string } | undefined;
+  add(name: string): { id: string; name: string };
+  assign(id: string, text: string): Promise<{ chatId: string; into: 'new' | 'turn' | 'queue' | 'next' }>;
+  stop(id: string): Promise<void>;
+  status(id: string): string;
+}
 
 /**
  * Something else voice "stop" should stop as well. App control (host/system.ts) registers its `system_ui_*`
@@ -37,6 +48,8 @@ export interface VoiceRunDeps {
   error?(err: unknown): void;
   now?(): number;
   timing?: VoiceTiming;
+  /** Named agents: "Hey Pilot, …" goes to Pilot, "Hey Pilot, stop" stops only Pilot. Without it, one voice chat. */
+  crew?: VoiceCrew;
 }
 
 /** An idle voice chat this recent takes the next request as its next turn; an older one gets a new chat. */
@@ -71,7 +84,7 @@ export class VoiceRun {
   /** A checked message from the Companion. Resolves when what it started has been handed to the agent. */
   take(message: VoiceIn): Promise<void> {
     if (this.disposed) return this.work;
-    const actions = this.session.take(message, this.now());
+    const actions = this.session.takeFor(message, this.now());
     this.deps.listening?.(this.session.listening);
     this.schedule();
     return this.run(actions);
@@ -99,7 +112,7 @@ export class VoiceRun {
     if (at === undefined || this.disposed) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      const actions = this.session.tick(this.now());
+      const actions = this.session.tickFor(this.now());
       this.deps.listening?.(this.session.listening);
       this.schedule();
       void this.run(actions);
@@ -118,8 +131,71 @@ export class VoiceRun {
     return this.work;
   }
 
+  /** The named agent each utterance is talking to, once its name was said ("Hey Pilot" … "work on the API"). */
+  private readonly targets = new Map<string, { id: string; name: string }>();
+
+  /** Words for a named agent, or undefined when they are for the voice chat. */
+  private async crewAct(action: VoiceAction): Promise<boolean> {
+    const crew = this.deps.crew;
+    if (!crew) return false;
+    const held = action.utterance ? this.targets.get(action.utterance) : undefined;
+    const target = (r: { id: string; name: string }) => {
+      if (!action.utterance) return;
+      this.targets.set(action.utterance, r);
+      for (const k of [...this.targets.keys()].slice(0, -8)) this.targets.delete(k);
+    };
+    if (action.kind === 'stop') {
+      // "Hey Pilot, stop" arrives as a stop with "Hey Pilot" before it: that agent only.
+      const named = held ?? (action.before ? this.namedOnly(crew.route(action.before, action.to)) : action.to ? crew.find(action.to) : undefined);
+      if (!named) return false;
+      target(named);
+      await this.stopOne(named);
+      return true;
+    }
+    const r = crew.route(action.text, action.to ?? held?.name);
+    if (r.kind === 'none') return false;
+    if (r.kind === 'create') {
+      const made = crew.add(r.name);
+      target(made);
+      if (!r.text) {
+        this.deps.reply({ type: 'said', agent: made.name, text: `${made.name} is ready. What should ${made.name} do?` });
+        return true;
+      }
+      await this.give(made, r.text);
+      return true;
+    }
+    const m = crew.find(r.name);
+    if (!m) return false;
+    target(m);
+    if (r.kind === 'stop') await this.stopOne(m);
+    else if (r.kind === 'status') this.deps.reply({ type: 'said', agent: m.name, text: crew.status(m.id) });
+    else if (!r.text) this.deps.reply({ type: 'said', agent: m.name, text: `${m.name} is listening.` });
+    else await this.give(m, r.text);
+    return true;
+  }
+
+  /** A name and nothing else ("Hey Pilot"): that agent. */
+  private namedOnly(r: Route): { id: string; name: string } | undefined {
+    return r.kind === 'task' && !r.text ? this.deps.crew?.find(r.name) : undefined;
+  }
+
+  private async stopOne(m: { id: string; name: string }): Promise<void> {
+    await this.deps.crew!.stop(m.id);
+    this.deps.reply({ type: 'stopped' });
+    this.deps.reply({ type: 'said', agent: m.name, text: `${m.name} stopped. The others keep working.` });
+  }
+
+  private async give(m: { id: string; name: string }, text: string): Promise<void> {
+    const { chatId, into } = await this.deps.crew!.assign(m.id, text);
+    if (into === 'new') {
+      this.deps.show(chatId);
+      this.deps.reply({ type: 'started', agent: m.name, text });
+    } else this.deps.reply({ type: 'sent', text, into });
+  }
+
   private async act(action: VoiceAction): Promise<void> {
     const { core } = this.deps;
+    if (await this.crewAct(action)) return;
     if (action.kind === 'stop') {
       this.epoch++;
       const id = this.current();

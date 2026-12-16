@@ -43,7 +43,8 @@ export interface NotesSegment {
 
 export type VoiceIn =
   | { type: 'hello'; token: string; client: string }
-  | { type: 'partial' | 'final'; utterance: string; seq: number; text: string }
+  /** `to` (optional): the named agent the Companion's wake word heard ("Hey Pilot"), when it was not its own name. */
+  | { type: 'partial' | 'final'; utterance: string; seq: number; text: string; to?: string }
   | { type: 'cancel'; utterance: string }
   | { type: 'typed'; text: string }
   /** The Companion's session shortcut, pressed again while the request runs: stop it, as a spoken "stop" does. */
@@ -60,6 +61,8 @@ export type VoiceOut =
   | { type: 'stopped' }
   /** The voice chat's turn ended and nothing more of it is queued: the Companion's session shortcut starts a new request again. */
   | { type: 'done' }
+  /** An answer in words, not a request: a named agent's "how's it going", or who just stopped. */
+  | { type: 'said'; agent: string; text: string }
   | { type: 'error'; message: string }
   /** An agent is making the notes. */
   | { type: 'notes-working'; id: string; agent: string }
@@ -95,7 +98,7 @@ export function parseVoiceMessage(line: string): VoiceIn | null {
     case 'partial':
     case 'final':
       if (typeof o.utterance !== 'string' || !ID.test(o.utterance) || !Number.isSafeInteger(o.seq) || (o.seq as number) < 0 || typeof o.text !== 'string') return null;
-      return { type: o.type, utterance: o.utterance, seq: o.seq as number, text: cleanSpoken(o.text) };
+      return { type: o.type, utterance: o.utterance, seq: o.seq as number, text: cleanSpoken(o.text), ...(typeof o.to === 'string' && /^[\p{L}\p{N}' -]{1,30}$/u.test(o.to) ? { to: o.to } : {}) };
     case 'cancel':
       return typeof o.utterance === 'string' && ID.test(o.utterance) ? { type: 'cancel', utterance: o.utterance } : null;
     case 'typed':
@@ -236,7 +239,9 @@ export interface VoiceTiming {
 // The owner (2026-12-15): "no delay between voice and doing": a clause holding still for half a second is enough.
 export const DEFAULT_VOICE_TIMING: VoiceTiming = { stableMs: 500, stopStableMs: 500, minWords: 2 };
 
-export type VoiceAction = { kind: 'send'; text: string; first: boolean } | { kind: 'stop' };
+/** `utterance`: the press of the mic it came from (none for typed words); `to`: the named agent its wake word heard. */
+/** A stop's `before`: the unsent words dropped with it ("Hey Pilot, stop" → "Hey Pilot"), so a named agent's stop is that agent's. */
+export type VoiceAction = ({ kind: 'send'; text: string; first: boolean } | { kind: 'stop'; before?: string }) & { utterance?: string; to?: string };
 
 /**
  * One utterance (one press of the mic): the latest whole transcript, what of it was handled, and when it last
@@ -327,8 +332,9 @@ export class Utterance {
       if (stopAt >= 0) {
         // What came before the stop is dropped with it: the person changed their mind.
         const c = clauses[stopAt];
+        const before = tail.slice(0, c.index).trim();
         this.handle(start + c.index + c[0].length);
-        this.stopped(out);
+        this.stopped(out, before);
         continue;
       }
       if (final) {
@@ -351,7 +357,11 @@ export class Utterance {
   }
 
   /** A stop: what is said after it is a new request, not a follow-up to the stopped one. */
-  private stopped(out: VoiceAction[]): void {
+  /** The unsent words the last stop dropped ("Hey Pilot" of "Hey Pilot, stop"), for a named agent's stop. */
+  stopBefore = '';
+
+  private stopped(out: VoiceAction[], before = ''): void {
+    this.stopBefore = before;
     out.push({ kind: 'stop' });
     this.sent = false;
     this.sentLetters = [];
@@ -384,6 +394,15 @@ export class VoiceSession {
 
   /** A message from the Companion (already parsed): what to do now. `hello` is the link's business, not this. */
   take(message: VoiceIn, now: number): VoiceAction[] {
+    return this.takeFor(message, now).map(untag);
+  }
+
+  tick(now: number): VoiceAction[] {
+    return this.tickFor(now).map(untag);
+  }
+
+  /** As `take`, each action tagged with its utterance and the named agent its wake word heard (named agents). */
+  takeFor(message: VoiceIn, now: number): VoiceAction[] {
     if (message.type === 'hello' || message.type === 'notes') return [];
     if (message.type === 'stop') return [{ kind: 'stop' }];
     if (message.type === 'typed') {
@@ -406,21 +425,38 @@ export class VoiceSession {
     }
     let out: VoiceAction[] = [];
     if (message.type === 'cancel') u.cancel();
-    else out = message.type === 'partial' ? u.partial(message.seq, message.text, now) : u.final(message.seq, message.text, now);
+    else {
+      if (message.to) this.to.set(message.utterance, message.to);
+      out = message.type === 'partial' ? u.partial(message.seq, message.text, now) : u.final(message.seq, message.text, now);
+    }
     this.listening = u.ended ? '' : u.pending;
+    return this.tag(message.utterance, out);
+  }
+
+  tickFor(now: number): VoiceAction[] {
+    const out: VoiceAction[] = [];
+    for (const [id, u] of this.utterances) out.push(...this.tag(id, u.tick(now)));
     return out;
   }
 
-  tick(now: number): VoiceAction[] {
-    const out: VoiceAction[] = [];
-    for (const u of this.utterances.values()) out.push(...u.tick(now));
-    return out;
+  /** The wake word's named agent, per utterance. */
+  private readonly to = new Map<string, string>();
+
+  private tag(utterance: string, actions: VoiceAction[]): VoiceAction[] {
+    for (const key of [...this.to.keys()]) if (!this.utterances.has(key)) this.to.delete(key);
+    const to = this.to.get(utterance);
+    const before = this.utterances.get(utterance)?.stopBefore;
+    return actions.map((a) => ({ ...a, utterance, ...(to ? { to } : {}), ...(a.kind === 'stop' && before ? { before } : {}) }));
   }
 
   nextDeadline(): number | undefined {
     const all = [...this.utterances.values()].map((u) => u.nextDeadline()).filter((d): d is number => d !== undefined);
     return all.length ? Math.min(...all) : undefined;
   }
+}
+
+function untag(a: VoiceAction): VoiceAction {
+  return a.kind === 'stop' ? { kind: 'stop' } : { kind: 'send', text: a.text, first: a.first };
 }
 
 // ---- Meeting notes ----

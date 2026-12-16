@@ -12,13 +12,22 @@ public struct VoiceLinkInfo: Equatable {
     public let token: String
     public let focusedAt: Double
     public let workspace: String
+    /// The window's named agents (docs/WORKFORCE.md): their names wake the Companion too ("Hey Pilot").
+    public let agents: [String]
 
-    public init(pid: Int, address: String, token: String, focusedAt: Double, workspace: String) {
+    public init(pid: Int, address: String, token: String, focusedAt: Double, workspace: String, agents: [String] = []) {
         self.pid = pid
         self.address = address
         self.token = token
         self.focusedAt = focusedAt
         self.workspace = workspace
+        self.agents = agents
+    }
+
+    /// Only short names: letters, digits, an apostrophe, hyphen or space, 2–30 characters, at most twelve.
+    static func agentNames(_ value: Any?) -> [String] {
+        guard let list = value as? [Any] else { return [] }
+        return Array(list.compactMap { $0 as? String }.filter { $0.range(of: "^[\\p{L}\\p{N}' -]{2,30}$", options: .regularExpression) != nil }.prefix(12))
     }
 
     /// The window to talk to: of the live ones, the one most recently in front.
@@ -33,7 +42,7 @@ public struct VoiceLinkInfo: Equatable {
             else { continue }
             let focused = (o["focusedAt"] as? NSNumber)?.doubleValue ?? 0
             let workspace = ClipboardHistory.label(for: o["workspace"] as? String ?? "", max: 40)
-            let link = VoiceLinkInfo(pid: pid, address: address, token: token, focusedAt: focused, workspace: workspace)
+            let link = VoiceLinkInfo(pid: pid, address: address, token: token, focusedAt: focused, workspace: workspace, agents: agentNames(o["agents"]))
             if best == nil || link.focusedAt > best!.focusedAt || (link.focusedAt == best!.focusedAt && link.pid > best!.pid) { best = link }
         }
         return best
@@ -49,6 +58,8 @@ public enum VoiceReply: Equatable {
     case stopped
     /// The voice chat's turn ended and nothing more runs: the session shortcut starts a new request again.
     case done
+    /// An answer in words from a named agent ("Hey Scout, how's it going?"), or who just stopped.
+    case said(agent: String, text: String)
     case error(String)
     /// Meeting notes: an agent is on them; here they are (Markdown); or why not.
     case notesWorking(id: String, agent: String)
@@ -74,8 +85,14 @@ public enum VoiceWire {
     }
 
     public static func hello(token: String) -> String { line(["type": "hello", "token": token, "client": "companion-mac"]) }
-    public static func partial(utterance: String, seq: Int, text: String) -> String { line(["type": "partial", "utterance": utterance, "seq": seq, "text": clean(text)]) }
-    public static func ended(utterance: String, seq: Int, text: String) -> String { line(["type": "final", "utterance": utterance, "seq": seq, "text": clean(text)]) }
+    /// `to`: the named agent the wake word heard ("Hey Pilot"), when it was not the Companion's own name.
+    public static func partial(utterance: String, seq: Int, text: String, to: String? = nil) -> String { line(spoken("partial", utterance, seq, text, to)) }
+    public static func ended(utterance: String, seq: Int, text: String, to: String? = nil) -> String { line(spoken("final", utterance, seq, text, to)) }
+    private static func spoken(_ type: String, _ utterance: String, _ seq: Int, _ text: String, _ to: String?) -> [String: Any] {
+        var o: [String: Any] = ["type": type, "utterance": utterance, "seq": seq, "text": clean(text)]
+        if let to, !to.isEmpty { o["to"] = String(clean(to).prefix(30)) }
+        return o
+    }
     public static func cancel(utterance: String) -> String { line(["type": "cancel", "utterance": utterance]) }
     public static func typed(_ text: String) -> String { line(["type": "typed", "text": clean(text)]) }
     /// The session shortcut pressed again while the request runs: stop it, as a spoken "stop" does.
@@ -114,6 +131,7 @@ public enum VoiceWire {
             return ["turn", "queue", "next"].contains(into) ? .sent(text: text("text"), into: into) : nil
         case "stopped": return .stopped
         case "done": return .done
+        case "said": return .said(agent: String(text("agent").prefix(30)), text: String(text("text").prefix(300)))
         case "error": return .error(String(text("message").prefix(300)))
         default: return nil
         }
@@ -127,6 +145,7 @@ public enum VoiceWire {
         case .sent(_, let into): return into == "turn" ? "Added to the running request" : into == "queue" ? "Comes right after this step" : "Sent"
         case .stopped: return "Stopped"
         case .done: return "Done"
+        case .said(_, let text): return text
         case .error(let message): return message.isEmpty ? "FriedLiver could not take that" : message
         case .notesWorking(_, let agent): return "\(agent.isEmpty ? "The agent" : agent) is making the notes…"
         case .notes(_, let partial, _): return partial ? "Notes so far ready" : "Notes ready"

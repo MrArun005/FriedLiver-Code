@@ -89,6 +89,12 @@ export const SYSTEM_LIMITS = {
    * nothing, and a long web page takes many reads, which the action limit made wait (CI's Google Flights step).
    */
   readsPerMinute: 120,
+  /**
+   * A read of a part of a window (`from` a control in it: "more inside #12") counts as this much of a whole-window read.
+   * Finding a control on a deep web page goes into one container after another, each its own small read: with fast
+   * reads a careful search made 120 of those in a minute and was refused part way, though it read one window.
+   */
+  partReadWeight: 0.25,
   /** system_ui_read: how deep and how much of a window is described. */
   uiDepth: 14,
   uiNodes: 400,

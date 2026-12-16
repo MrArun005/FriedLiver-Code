@@ -431,7 +431,7 @@ moment the recognizer got them and "You: … / Heard: …" subtitles; stills; `s
 - **Fixed while running it**: a flight's price in words ("Cheapest from 1241 US dollars") was not seen as a price,
   and a browser control's page context came from the last read; now prices in words count, the page around a vaguely
   named control is read fresh at prepare and re-prepare (a failed or cut read is caution), and "Add to cart/bag" is no
-  payment while Buy now, Place order, Checkout and Pay stay money. Window reads have their own budget (120 a minute)
+  payment while Buy now, Place order, Checkout and Pay stay money. Window reads have their own budget (120 a minute; since 2026-12-16 a read of a part of a window counts a quarter: with the faster reads the overlap scenario's search of a flights page, container by container, was refused part way)
   apart from actions (30).
 - **Stand-ins**: Antigravity installs on both runners (Homebrew cask, winget) and is tried first; its first run wants a
   Google sign-in, which a runner has no one to do, so VS Code types the game when Antigravity gives no editor. The

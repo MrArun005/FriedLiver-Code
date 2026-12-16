@@ -19,8 +19,9 @@ function clean(text) {
 const line = (o) => `${JSON.stringify({ v: 1, ...o })}\n`;
 const wire = {
   hello: (token, client = process.platform === 'win32' ? 'companion-win' : 'companion-linux') => line({ type: 'hello', token, client }),
-  partial: (utterance, seq, text) => line({ type: 'partial', utterance, seq, text: clean(text) }),
-  final: (utterance, seq, text) => line({ type: 'final', utterance, seq, text: clean(text) }),
+  // `to`: the named agent the wake word heard ("Hey Pilot"), when it was not the Companion's own name.
+  partial: (utterance, seq, text, to) => line({ type: 'partial', utterance, seq, text: clean(text), ...(to ? { to: clean(to).slice(0, 30) } : {}) }),
+  final: (utterance, seq, text, to) => line({ type: 'final', utterance, seq, text: clean(text), ...(to ? { to: clean(to).slice(0, 30) } : {}) }),
   cancel: (utterance) => line({ type: 'cancel', utterance }),
   typed: (text) => line({ type: 'typed', text: clean(text) }),
   /** The session shortcut pressed again while the request runs: stop it, as a spoken "stop" does. */
@@ -46,6 +47,7 @@ function parseReply(text) {
     case 'sent': return ['turn', 'queue', 'next'].includes(o.into) ? { type: 'sent', text: s('text'), into: o.into } : null;
     case 'stopped': return { type: 'stopped' };
     case 'done': return { type: 'done' };
+    case 'said': return { type: 'said', agent: s('agent').slice(0, 30), text: s('text').slice(0, 300) };
     case 'error': return { type: 'error', message: s('message').slice(0, 300) };
     case 'notes-working': return id ? { type: 'notes-working', id, agent: s('agent') } : null;
     case 'notes-error': return id ? { type: 'notes-error', id, message: s('message').slice(0, 300) } : null;
@@ -65,6 +67,7 @@ function sayReply(r) {
     case 'sent': return r.into === 'turn' ? 'Added to the running request' : r.into === 'queue' ? 'Comes right after this step' : 'Sent';
     case 'stopped': return 'Stopped';
     case 'done': return 'Done';
+    case 'said': return r.text;
     case 'error': return r.message || 'FriedLiver could not take that';
     default: return '';
   }
@@ -84,7 +87,9 @@ function pickLink(texts, alive) {
     // A Windows pipe, or a socket path (Linux, macOS while developing).
     if (!/^\\\\\.\\pipe\\friedliver-voice-\d+-[0-9a-f]+$/.test(o.address) && !/[\\/]voice-\d+\.sock$/.test(o.address)) continue;
     if (typeof o.token !== 'string' || !/^[0-9a-f]{32,128}$/.test(o.token)) continue;
-    const link = { pid: o.pid, address: o.address, token: o.token, focusedAt: Number(o.focusedAt) || 0, workspace: cut(clean(o.workspace), 40) };
+    // The window's named agents, whose names wake the Companion too ("Hey Pilot").
+    const agents = Array.isArray(o.agents) ? o.agents.filter((n) => typeof n === 'string' && /^[\p{L}\p{N}' -]{2,30}$/u.test(n)).slice(0, 12) : [];
+    const link = { pid: o.pid, address: o.address, token: o.token, focusedAt: Number(o.focusedAt) || 0, workspace: cut(clean(o.workspace), 40), agents };
     if (!best || link.focusedAt > best.focusedAt || (link.focusedAt === best.focusedAt && link.pid > best.pid)) best = link;
   }
   return best;

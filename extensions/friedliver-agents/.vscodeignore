@@ -10,4 +10,7 @@
 !media/**
 !bin/friedliver-dictate
 !bin/friedliver-fsevents
+!bin/friedliver-ui
+!bin/friedliver-pointer
+!bin/friedliver-screen
 media/dist/*.map
