@@ -140,8 +140,9 @@ vendors' own permission settings as part of your setup.
   saying how much it left out. A click must reach the control (nothing
   covering it, the tab able to take input) and is reported with what followed;
   typing is read back. Otherwise the tool fails; it never reports what didn't
-  happen. No page opens by itself: browser tabs the editor restores at start
-  are closed and the last address is not kept.
+  happen. No page opens by itself: browser tabs the editor restored from the
+  last session (those already open when FriedLiver starts) are closed and the
+  last address is not kept; a tab you open yourself is never closed.
 - **Full auto's hard limits** (`friedliver.approvals.fullAutoGuards`, on by
   default, user settings only): even on Full auto, "Allow for this chat" or a
   remembered rule, FriedLiver asks, once only and saying why ("Full auto still

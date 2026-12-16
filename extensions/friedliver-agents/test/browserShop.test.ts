@@ -474,7 +474,7 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
     expect(received).toEqual([]);
   });
 
-  it('opens no page by itself after a restart: restored tabs are closed, the last address forgotten, Open Browser starts blank', async () => {
+  it('opens no page by itself after a restart: restored tabs are closed (never the person\'s own), the last address forgotten, Open Browser starts blank', async () => {
     for (const p of panels.splice(0)) p.dispose();
     for (const t of [...fake.state.tabs] as FakeTab[]) await t.close();
     const restored = await newTab(`${base}/checkout`);
@@ -483,12 +483,12 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
     await new Promise((r) => setTimeout(r, 200));
     expect(fake.state.tabs).not.toContain(restored);
     expect(ctx.store.has('friedliver.browser.lastUrl')).toBe(false);
-    // One the editor restores a moment later goes too.
-    const late = await newTab(`${base}/account`);
+    // A tab the person opens themselves right after start is theirs: never closed.
+    const mine = await newTab(`${base}/account`);
     await new Promise((r) => setTimeout(r, 200));
-    expect(fake.state.tabs).not.toContain(late);
+    expect(fake.state.tabs).toContain(mine);
     await panel.show();
-    expect((fake.state.tabs as FakeTab[]).map((t) => t.url)).toEqual(['about:blank']);
+    expect((fake.state.tabs as FakeTab[]).map((t) => t.url)).toEqual([`${base}/account`, 'about:blank']);
     panel.dispose();
   });
 });

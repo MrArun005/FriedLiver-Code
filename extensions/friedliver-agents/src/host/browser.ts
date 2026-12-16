@@ -20,8 +20,6 @@ import { ConsoleLog, clampBrowserWidth, imageTokens, ownTab, saveScreenshot, sho
 const WIDTH_KEY = 'friedliver.browser.width';
 /** Where older builds kept the last page, to reopen it: no page is reopened by itself any more, so it is cleared. */
 const URL_KEY = 'friedliver.browser.lastUrl';
-/** Browser tabs that appear this soon after start without FriedLiver opening them are the editor restoring last session's: closed. */
-const RESTORE_MS = 20_000;
 const LOAD_TIMEOUT_MS = 15_000;
 const CDP_TIMEOUT_MS = 30_000;
 /** Tools that act on the page: a download they start is the agent's, and waits for the user's OK. */
@@ -298,8 +296,6 @@ export class BrowserPanel implements vscode.Disposable {
   private readonly subscriptions: vscode.Disposable[] = [];
   /** Told, per chat, what a snapshot or screenshot would have cost the naive way and what it cost. */
   onSaved?: (chatId: string, naive: number, sent: number) => void;
-  /** Calls to openBrowserTab under way: a tab they open is FriedLiver's or the person's, not one restored from last session. */
-  private opening = 0;
   /** Each chat's last snapshot, for re-snapshots that send only the change. */
   private readonly pages = new PageMemory();
   /** The editor's downloads (patch 0300); its commands are missing in stock VS Code, and then nothing changes. */
@@ -310,19 +306,12 @@ export class BrowserPanel implements vscode.Disposable {
     private readonly log: (line: string) => void,
   ) {
     if (!this.supported()) return;
-    // No page opens by itself: the last session's address is forgotten, and browser tabs the editor restores at start
-    // (they would load their pages again, signed in, with nobody asking) are closed. Pages open when the person or an
-    // allowed agent opens them.
+    // No page opens by itself: the last session's address is forgotten, and the browser tabs already open when
+    // FriedLiver starts (onStartupFinished, after the editor restored the last session's editors) are the restored
+    // ones: they would load their pages again, signed in, with nobody asking, so they are closed. A tab opened after
+    // that, by the person or by an allowed agent, is never touched.
     void context.globalState.update(URL_KEY, undefined).then(undefined, () => {});
-    const started = Date.now();
     for (const t of vscode.window.browserTabs) this.dropRestored(t);
-    if (typeof vscode.window.onDidOpenBrowserTab === 'function') {
-      this.subscriptions.push(
-        vscode.window.onDidOpenBrowserTab((t) => {
-          if (!this.opening && t !== this.tab && Date.now() - started < RESTORE_MS) this.dropRestored(t);
-        }),
-      );
-    }
     this.subscriptions.push(
       vscode.window.onDidCloseBrowserTab((t) => {
         if (t !== this.tab) return;
@@ -352,14 +341,8 @@ export class BrowserPanel implements vscode.Disposable {
     void Promise.resolve(t.close()).then(undefined, () => {});
   }
 
-  /** openBrowserTab, marked as FriedLiver's own so it is never taken for a restored tab. */
-  private async openBrowser(url: string, options: vscode.BrowserTabShowOptions): Promise<vscode.BrowserTab> {
-    this.opening++;
-    try {
-      return await vscode.window.openBrowserTab(url, options);
-    } finally {
-      this.opening--;
-    }
+  private openBrowser(url: string, options: vscode.BrowserTabShowOptions): Thenable<vscode.BrowserTab> {
+    return vscode.window.openBrowserTab(url, options);
   }
 
   /** The user's "Open Browser": shows the browser on the right, or opens it there on a blank page (never the last session's page). */

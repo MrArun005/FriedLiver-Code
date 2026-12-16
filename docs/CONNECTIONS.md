@@ -117,7 +117,9 @@ Turning the setting off deletes the saved chats.
 command palette) opens the editor's integrated browser on the right, on a blank
 page. It never opens by itself: only that command, or an agent's `browser_open`
 you allow. No page is reopened after a restart: browser tabs the editor
-restores at start are closed, and the last address isn't kept.
+restored from the last session (those already open when FriedLiver starts)
+are closed, and the last address isn't kept. A tab you open yourself is never
+closed.
 
 - It is VS Code 1.142's own integrated browser: an Electron `WebContentsView`
   shown as an editor tab, reached through the `browser` API proposal (enabled
