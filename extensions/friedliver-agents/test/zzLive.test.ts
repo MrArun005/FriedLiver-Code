@@ -88,6 +88,10 @@ describe.runIf(process.env.LIVE)('live desktop', () => {
         try {
           if (c.wait) await new Promise((r) => setTimeout(r, c.wait));
           if (c.prep) res.prep = prepDesktop();
+          if (c.sh) {
+            try { res.sh = execFileSync('bash', ['-c', c.sh], { encoding: 'utf8', timeout: c.timeout ?? 600_000, env: { ...process.env, LIVE_OUT_DIR: out, LIVE_TEST_DIR: __dirname }, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 }).slice(-20000); }
+            catch (e) { const x = e as { stdout?: string; stderr?: string }; res.sh = String(x.stdout ?? '').slice(-10000); res.shErr = String(x.stderr ?? e).slice(-10000); }
+          }
           if (c.record === 'start') { await rec.start(); res.record = rec.kind; }
           if (c.record === 'stop') res.record = await finishVideo();
           if (c.tool) {
