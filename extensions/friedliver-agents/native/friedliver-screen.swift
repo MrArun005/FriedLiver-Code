@@ -2,6 +2,7 @@
 // notifications, the space between windows) and for apps that draw their own interface (OCR). Beside
 // friedliver-ui; used by src/host/screen.ts (docs/ACTION-COVERAGE.md).
 //
+//   friedliver-screen apps                                       the regular apps and the on-screen windows
 //   friedliver-screen displays                                   each display: frame in points, scale, pixels
 //   friedliver-screen shot <dir> <exclude pids, comma separated | ->
 //       one PNG a display (display-<n>.png in <dir>), the windows of the excluded processes (FriedLiver's own, its
@@ -340,6 +341,27 @@ let arguments = CommandLine.arguments
 guard arguments.count >= 2 else { usage() }
 
 switch arguments[1] {
+case "apps":
+    // What system.ts's JXA.running answers, without starting osascript: the regular (Dock) apps and the on-screen
+    // windows (layer 0). Needs no permission (titles need Screen Recording, as there).
+    let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map { app -> [String: Any] in
+        ["name": app.localizedName ?? "", "pid": Int(app.processIdentifier), "path": app.bundleURL?.path ?? ""]
+    }
+    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+    let windows = list.filter { ($0[kCGWindowLayer as String] as? Int) == 0 }.map { info -> [String: Any] in
+        ["id": info[kCGWindowNumber as String] as? Int ?? 0, "app": info[kCGWindowOwnerName as String] as? String ?? "",
+         "pid": info[kCGWindowOwnerPID as String] as? Int ?? 0, "title": info[kCGWindowName as String] as? String ?? ""]
+    }
+    // Small windows an app shows above everything for a moment (a tooltip, a help tag), as JXA.running's "tips".
+    let tips = list.filter { info in
+        let layer = info[kCGWindowLayer as String] as? Int ?? 0
+        let bounds = info[kCGWindowBounds as String] as? [String: Any] ?? [:]
+        let height = (bounds["Height"] as? NSNumber)?.doubleValue ?? 1e9
+        let width = (bounds["Width"] as? NSNumber)?.doubleValue ?? 0
+        return layer >= 100 && layer < 1000 && height <= 120 && width >= 16
+    }.map { info -> [String: Any] in ["id": info[kCGWindowNumber as String] as? Int ?? 0, "pid": info[kCGWindowOwnerPID as String] as? Int ?? 0] }
+    finish(["apps": apps, "windows": windows, "tips": tips])
+
 case "displays":
     finish(["displays": displays().map(describe)])
 

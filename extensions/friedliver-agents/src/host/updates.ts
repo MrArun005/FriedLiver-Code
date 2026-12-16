@@ -4,7 +4,27 @@ import { homedir } from 'node:os';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { UPDATER_APP, UPDATER_INFO_PLIST, appBundleFor, checkForUpdate, downloadVerified, fetchSums, installScript, manualCheckMessage, pickInstaller, readInstallResult, releasePageFrom, resolveRealApp, sumFor, versionLabel, type Release } from './updateCheck';
+import {
+  UPDATER_APP,
+  UPDATER_INFO_PLIST,
+  appBundleFor,
+  checkForUpdate,
+  downloadVerified,
+  fetchSums,
+  installScript,
+  launchWindowsScript,
+  manualCheckMessage,
+  pickInstaller,
+  readInstallResult,
+  releasePageFrom,
+  resolveRealApp,
+  sumFor,
+  versionLabel,
+  windowsInstallFor,
+  windowsInstallScript,
+  type Asset,
+  type Release,
+} from './updateCheck';
 
 const FIRST_CHECK_DELAY_MS = 30_000;
 const RECHECK_EVERY_MS = 4 * 60 * 60 * 1000;
@@ -14,8 +34,8 @@ const RECHECK_EVERY_MS = 4 * 60 * 60 * 1000;
  * this extension runs in VS Code or another editor): 30 s after start and every 4 h, ask
  * GitHub for the latest release; when it's newer than this build, a toast offers
  * Install / Release notes / Later. Each version is offered once per launch. Install
- * downloads and verifies the DMG on Apple silicon, then restarts into it; elsewhere it
- * opens the release page. `friedliver.update.mode: off` (or `update.mode: none`) turns it off.
+ * downloads and verifies the DMG on Apple silicon, or the per-user setup on Windows, then
+ * restarts into it; elsewhere (Linux, the portable zip) it opens the release page. `friedliver.update.mode: off` (or `update.mode: none`) turns it off.
  */
 export function startUpdateChecks(context: vscode.ExtensionContext): vscode.Disposable {
   const log = vscode.window.createOutputChannel('FriedLiver Updates', { log: true });
@@ -123,6 +143,7 @@ async function offer(release: Release, log: vscode.LogOutputChannel): Promise<vo
   const choice = await vscode.window.showInformationMessage(`FriedLiver ${release.version} is available`, 'Install', 'Release notes', 'Later');
   if (choice === 'Release notes') return void (await openPage(release));
   if (choice !== 'Install') return;
+  if (process.platform === 'win32') return installOnWindows(release, log);
   const asset = pickInstaller(release, process.platform, process.arch);
   const running = appBundleFor(vscode.env.appRoot);
   const app = running && realApp(running);
@@ -134,30 +155,7 @@ async function offer(release: Release, log: vscode.LogOutputChannel): Promise<vo
 
   const dir = mkdtempSync(path.join(tmpdir(), 'friedliver-update-'));
   const dmg = path.join(dir, 'FriedLiver.dmg');
-  try {
-    await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `Downloading FriedLiver ${release.version}` },
-      async (progress) => {
-        const sha256 = sumFor(await fetchSums(fetch, release), asset.name);
-        if (!sha256) throw new Error(`SHA256SUMS has no entry for ${asset.name}`);
-        log.info(`Downloading ${asset.url} (${asset.size} bytes, sha256 ${sha256})`);
-        let shown = 0;
-        await downloadVerified(fetch, asset.url, dmg, { size: asset.size, sha256 }, (bytes) => {
-          const pct = Math.floor((bytes / asset.size) * 100);
-          if (pct > shown) progress.report({ increment: pct - shown, message: `${pct}%` });
-          if (pct >= shown + 25) log.info(`Downloaded ${pct}%`);
-          shown = Math.max(shown, pct);
-        });
-        log.info('Download verified');
-      },
-    );
-  } catch (err) {
-    rmSync(dir, { recursive: true, force: true });
-    log.error(`Update download failed: ${String(err)}`);
-    const again = await vscode.window.showErrorMessage(`FriedLiver ${release.version} could not be installed: ${err instanceof Error ? err.message : String(err)}`, 'Release notes');
-    if (again) await openPage(release);
-    return;
-  }
+  if (!(await download(release, asset, dmg, dir, log))) return;
 
   if (!writable(app)) {
     // Can't replace the app in place (e.g. /Applications owned by another user): hand over the verified DMG.
@@ -184,6 +182,85 @@ async function offer(release: Release, log: vscode.LogOutputChannel): Promise<vo
     spawn('/bin/sh', [script], { detached: true, stdio: 'ignore' }).unref();
   }
   await vscode.commands.executeCommand('workbench.action.quit');
+}
+
+/**
+ * Downloads `asset` to `dest` with a progress toast, checked against SHA256SUMS.txt (size and SHA-256; only from
+ * this repo's release downloads and GitHub's asset hosts, every redirect checked). On any failure: removes `dir`,
+ * says why and returns false.
+ */
+async function download(release: Release, asset: Asset, dest: string, dir: string, log: vscode.LogOutputChannel): Promise<boolean> {
+  try {
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Downloading FriedLiver ${release.version}` },
+      async (progress) => {
+        const sha256 = sumFor(await fetchSums(fetch, release), asset.name);
+        if (!sha256) throw new Error(`SHA256SUMS has no entry for ${asset.name}`);
+        log.info(`Downloading ${asset.url} (${asset.size} bytes, sha256 ${sha256})`);
+        let shown = 0;
+        await downloadVerified(fetch, asset.url, dest, { size: asset.size, sha256 }, (bytes) => {
+          const pct = Math.floor((bytes / asset.size) * 100);
+          if (pct > shown) progress.report({ increment: pct - shown, message: `${pct}%` });
+          if (pct >= shown + 25) log.info(`Downloaded ${pct}%`);
+          shown = Math.max(shown, pct);
+        });
+        log.info('Download verified');
+      },
+    );
+    return true;
+  } catch (err) {
+    rmSync(dir, { recursive: true, force: true });
+    log.error(`Update download failed: ${String(err)}`);
+    const again = await vscode.window.showErrorMessage(`FriedLiver ${release.version} could not be installed: ${err instanceof Error ? err.message : String(err)}`, 'Release notes');
+    if (again) await openPage(release);
+    return false;
+  }
+}
+
+/**
+ * Windows: the per-user setup from the release, verified like the DMG, run silently by a script that waits for
+ * FriedLiver to quit, checks the installed version and relaunches it (windowsInstallScript). A portable copy (no
+ * uninstaller beside FriedLiver.exe) or a folder it can't write gets the release page instead.
+ */
+async function installOnWindows(release: Release, log: vscode.LogOutputChannel): Promise<void> {
+  const asset = pickInstaller(release, process.platform, process.arch);
+  const install = windowsInstallFor(vscode.env.appRoot, existsSync);
+  log.info(`Install ${release.version}: asset ${asset?.name ?? 'none'}, app root ${vscode.env.appRoot}, installed in ${install?.dir ?? 'no setup install found'}`);
+  if (!asset || !install || !writableDir(install.dir)) {
+    if (asset && !install) void vscode.window.showWarningMessage('This copy of FriedLiver was not installed with its setup (a portable copy?), so the release page opened instead.');
+    else if (asset && install) void vscode.window.showWarningMessage(`FriedLiver can't write to ${install.dir}, so the release page opened instead.`);
+    return void (await openPage(release));
+  }
+  const dir = mkdtempSync(path.join(tmpdir(), 'friedliver-update-'));
+  const setup = path.join(dir, asset.name);
+  if (!(await download(release, asset, setup, dir, log))) return;
+  const restart = await vscode.window.showInformationMessage(`FriedLiver ${release.version} is ready.`, 'Restart to update');
+  if (restart !== 'Restart to update') return void rmSync(dir, { recursive: true, force: true }); // The next check offers it again.
+  const script = path.join(dir, 'install.ps1');
+  // The extension host's parent is the app's main process; the script also waits for anything else running from the folder.
+  writeFileSync(script, windowsInstallScript({ pid: process.ppid, dir: install.dir, exe: install.exe, setup, work: dir, log: INSTALL_LOG(), version: release.version, page: release.url }), { mode: 0o600 });
+  try {
+    const started = launchWindowsScript(script, { execFileSync, spawn });
+    log.info(`Started ${script} (${started.how}, pid ${started.pid}; log: ${INSTALL_LOG()})`);
+  } catch (err) {
+    rmSync(dir, { recursive: true, force: true });
+    log.error(`Could not start the update: ${String(err)}`);
+    void vscode.window.showErrorMessage(`FriedLiver ${release.version} could not be installed: the update script did not start. This version is unchanged.`);
+    return;
+  }
+  await vscode.commands.executeCommand('workbench.action.quit');
+}
+
+/** Can create a file in `dir` (accessSync's W_OK says little about Windows ACLs). */
+function writableDir(dir: string): boolean {
+  const probe = path.join(dir, `.friedliver-update-${process.pid}`);
+  try {
+    writeFileSync(probe, '', { flag: 'wx' });
+    rmSync(probe, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function writable(app: string): boolean {

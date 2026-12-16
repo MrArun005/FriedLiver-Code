@@ -620,36 +620,6 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
 
     // ---- Spaces (#13) and the trackpad's swipes (#48), by Mission Control's keys ----
 
-    const dockApp = () => ({ pid: macPid('com.apple.dock'), name: 'Dock' });
-
-    // A Space of its own without adding Desktops (which nothing but Mission Control's hover buttons takes away again,
-    // and which left CI's desktop unsettled for the later tasks): a full-screen window is a Space, gone when it leaves
-    // full screen. TextEdit's window full screen, then ⌃← to the desktop, ⌃→ back, Mission Control by ⌃↑ showing both.
-    task('spaces', 'Spaces: a full-screen window\'s Space, ⌃← to the desktop and ⌃→ back; Mission Control (⌃↑) shows them', async (a) => {
-      await a.do({ tool: 'system_open', path: file('spaces.txt', 'spaces') });
-      await sleep(2500);
-      const te = macPid('com.apple.TextEdit');
-      const enter = await menuItem(a, 'TextEdit', /^Enter Full Screen$/);
-      await a.do({ tool: 'system_ui_act', app: 'TextEdit', id: enter.id, action: 'press' }, 'none');
-      if (!(await until(() => sys.windowState('TextEdit'), (st) => !!st.fullScreen, 6000)).fullScreen) throw new Error('TextEdit did not go full screen');
-      await sleep(1500);
-      await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'ctrl+left' }, 'none');
-      if ((await until(() => onScreen(te), (n) => n === 0, 5000)) !== 0) throw new Error('⌃← did not leave the full-screen Space');
-      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+up' }, 'none');
-      const bar = await until(() => locate(dockApp(), 'Spaces Bar') ?? locate(dockApp(), '~spaces.txt'), (b) => !!b, 4000);
-      await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'escape' });
-      await sleep(1000);
-      if (!bar) throw new Error('Mission Control did not open');
-      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+right' }, 'none');
-      if ((await until(() => onScreen(te), (n) => n > 0, 5000)) === 0) throw new Error('⌃→ did not come back to the full-screen Space');
-      return 'full-screen Space, ⌃← to the desktop, Mission Control seen, ⌃→ back';
-    }, ['TextEdit'], async () => {
-      // Out of full screen (its Space goes with it), then TextEdit quits.
-      const c = new Agent(sys, 'clean up');
-      const exit = await menuItem(c, 'TextEdit', /^Exit Full Screen$/).catch(() => undefined);
-      if (exit) await c.do({ tool: 'system_ui_act', app: 'TextEdit', id: exit.id, action: 'press' }).catch(() => '');
-      await sleep(2000);
-    });
 
     // ---- File dialogs ----
 
@@ -1614,6 +1584,70 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     if (WIN) winEscape();
     return said.join(', ');
   });
+
+  // ---- Spaces, last: what it changes cannot unsettle the tasks before it ----
+
+  if (MAC) {
+    const dockApp = () => ({ pid: macPid('com.apple.dock'), name: 'Dock' });
+    const missionControl = async (a: Agent) => {
+      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+up' }, 'none');
+      await sleep(1200);
+      // The Spaces bar along the top shows its buttons once the pointer is there, as for a person.
+      const d = displays[0];
+      await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'move', display: 0, x: Math.round((d.width / 2) * d.scale), y: 2 }).catch((e) => a.log(String(e)));
+      // The button hangs off the screen's corner: the part that shows is what a person clicks.
+      const shown = (b?: Box): Box | undefined => {
+        if (!b) return undefined;
+        const x0 = Math.max(b.x, d.x), y0 = Math.max(b.y, d.y), x1 = Math.min(b.x + b.w, d.x + d.width), y1 = Math.min(b.y + b.h, d.y + d.height);
+        return x1 - x0 > 4 && y1 - y0 > 4 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : undefined;
+      };
+      const add = shown(await until(() => locate(dockApp(), 'add desktop'), (b) => !!shown(b), 4000));
+      if (!add) {
+        a.log(`the Dock's tree:\n${axDump(dockApp().pid).slice(0, 8000)}`);
+        throw new Error('Mission Control did not open (no "add desktop" button on screen)');
+      }
+      return add;
+    };
+    /** Removes the Spaces a task added, through Mission Control (each Desktop's remove button shows under the pointer). */
+    /**
+     * After the Spaces task: back on the first Space, Mission Control closed, and the added Desktop removed where its
+     * remove button can be found (it shows under the pointer). It runs last in the suite: a Desktop left over is empty.
+     */
+    const removeSpaces = async (a: Agent) => {
+      await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'escape' }).catch(() => '');
+      for (let i = 0; i < 2; i++) await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+left' }).catch(() => '');
+      await sleep(1500);
+      const mc = await missionControl(a).catch(() => undefined);
+      const d2 = mc ? locate(dockApp(), 'desktop 2') : undefined;
+      if (d2) {
+        await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'move', ...pixel(d2) }).catch(() => '');
+        await sleep(1500);
+        const remove = locate(dockApp(), 'remove desktop') ?? locate(dockApp(), '~remove');
+        if (remove) await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'click', ...pixel(remove) }).catch(() => '');
+        else a.log(`no remove button for Desktop 2; the Dock's tree:\n${axDump(dockApp().pid).split('\n').filter((l) => /desktop|remove|close/i.test(l)).join('\n').slice(0, 1500)}`);
+        await sleep(1000);
+      }
+      if (mc) await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'escape' }).catch(() => '');
+      await sleep(1000);
+    };
+    task('spaces', 'Mission Control (⌃↑), add a Space, switch to it and back (⌃→ ⌃←)', async (a) => {
+      await a.do({ tool: 'system_open', path: file('spaces.txt', 'spaces') });
+      await sleep(2500);
+      const te = macPid('com.apple.TextEdit');
+      if (onScreen(te) < 1) throw new Error('TextEdit has no window on screen to begin with');
+      const add = await missionControl(a);
+      await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'click', ...pixel(add) }, 'none');
+      if (!(await until(() => locate(dockApp(), 'desktop 2'), (b) => !!b, 4000))) throw new Error('no Desktop 2 after "add desktop"');
+      await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'escape' });
+      await sleep(1200);
+      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+right' }, 'none');
+      if ((await until(() => onScreen(te), (n) => n === 0, 5000)) !== 0) throw new Error('TextEdit\'s window is still on screen: the Space did not change');
+      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+left' }, 'none');
+      if ((await until(() => onScreen(te), (n) => n > 0, 5000)) === 0) throw new Error('not back on the first Space');
+      return 'Mission Control opened, Desktop 2 added, switched there and back';
+    }, ['TextEdit'], async () => removeSpaces(new Agent(sys, 'clean up')));
+
+  }
 
   // ---- Never ----
 

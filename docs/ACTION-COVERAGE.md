@@ -44,7 +44,7 @@ after the work on `feat/everything` and then `feat/os-coverage` (2026-12-16) and
 | 10 | Tile two windows side by side | Mac: Window ▸ Move & Resize menu (`act`), Windows: `keys` Win+arrows not sent (the Windows key is not a modifier) → `point screen` drag to the screen edge | gap | works (Mac: Window ▸ Move & Resize or system_window; Windows: drag to the edge, and Win+Left / Win+Up / Win+Down) | coverage |
 | 11 | Full screen | `act` on the green button / View ▸ Enter Full Screen; Windows F11 (`keys`) | built | works (Mac: View ▸ Enter / Exit Full Screen in TextEdit; Windows: F11 in Edge; run 49698618070) | coverage |
 | 12 | Minimise / restore | `act` on the minimise button; restore from the Dock/taskbar (`point screen`) | gap (restore) | works (Windows: minimised, then its taskbar button by screen point; run 49695701382) | coverage |
-| 13 | Spaces / virtual desktops: switch, move a window there | Mission Control / Task View (`point screen`); ctrl+arrows on the Mac (`keys`) | gap | works: switching (Mac: ⌃← / ⌃→ between the desktop and a full-screen window's Space, Mission Control by ⌃↑; Windows: Win+Ctrl+D, Win+Ctrl+Left/Right) and, on Windows, moving a window to Desktop 2 (Task View, the window's menu, found on the screen); fails on the Mac: moving a window to another Space (dragging it onto Desktop 2 in Mission Control did not move it on CI) | coverage |
+| 13 | Spaces / virtual desktops: switch, move a window there | Mission Control / Task View (`point screen`); ctrl+arrows on the Mac (`keys`) | gap | works: switching (Mac: Mission Control by ⌃↑, Desktop 2 added with its "add desktop" button, ⌃→ / ⌃←; Windows: Win+Ctrl+D, Win+Ctrl+Left/Right) and, on Windows, moving a window to Desktop 2 (Task View, the window's menu, found on the screen); fails on the Mac: moving a window to another Space (dragging it onto Desktop 2 in Mission Control did not move it on CI) | coverage |
 | 14 | Close a window | `act` on the close button (caution) | works | works | tasks (the caution rule) |
 | 15 | Work across several monitors | `screen` (one PNG per display, its frame and scale), `point screen` with `display` | gap | built | coverage (one display on CI) |
 | 16 | Scaled / Retina displays | the helpers divide by each display's scale | built (window only) | built | unit; CI has no scaled display |
@@ -220,8 +220,7 @@ where they did not. What still does not work on CI, and why:
 - **Moving a window to another Space on the Mac** (#13, its second half). Mission Control opens and a Space can be
   added and switched to, but dragging the window's picture onto "Desktop 2" did not move it on CI (twice, with a
   slower drop the second time), and the Desktops it added are taken away only through Mission Control's hover
-  buttons, which left CI's desktop unsettled for the later tasks; the suite now uses a full-screen window's Space
-  instead. On Windows it works: Task View's window pictures and menu are an island UI Automation shows as an empty
+  buttons, which left CI's desktop unsettled for the tasks after it: the Spaces task now runs last in the suite. On Windows it works: Task View's window pictures and menu are an island UI Automation shows as an empty
   group, so they are found on the screen (OCR plays the agent's eyes) and pointed at.
 - **Notifications on CI's Mac** (#51–#53). The image runs no Notification Center; started by the suite, it still lists
   nothing osascript posts, because a Mac asks the person once whether an app may notify, and nobody can answer that on
@@ -249,7 +248,7 @@ run named at the end. Each "works" is a task in `test/appControlCoverage.test.ts
 | 10 | Snap with the keyboard | works → works | (drag only) → **works** (Win+Up, Win+Down, Win+Left) | 49706412934 |
 | 11 | Full screen | built → **works** (View ▸ Enter/Exit Full Screen) | built → **works** (F11 in Edge) | 49698618070 |
 | 12 | Restore from the taskbar | works → works | built → **works** | 49695701382 |
-| 13 | Spaces / desktops: switch | built → **works** (a full-screen window's Space, ⌃← ⌃→; ⌃↑; adding Desktop 2 also worked, 49703428465) | built → **works** (Win+Ctrl+D, Win+Ctrl+Left/Right) | 49703428465, full run |
+| 13 | Spaces / desktops: switch | built → **works** (⌃↑, add Desktop 2, ⌃→ ⌃←) | built → **works** (Win+Ctrl+D, Win+Ctrl+Left/Right) | 49703428465, full run |
 | 13 | … move a window there | built → fails (the drag onto Desktop 2 did not move it, runs 49706412934, 49713643683) | built → **works** (Task View: the window's picture and its Move to ▸ Desktop 2 found on the screen by OCR, pointed at) | 49713643683 |
 | 21 | Context menu inside an app | works → works | gap → **works** (pop-up root #2, Select All pressed) | 49695701382 |
 | 30 | Compress to a zip | works → works | fails → **works** (Compress to ▸ ZIP File) | 49703428465 |

@@ -664,8 +664,11 @@ public static class FlUi {
       // An open pop-up (a menu) is on screen already: bringing the window forward would close it.
       if (!background && id.StartsWith("0")) {
         var window = Window(pid);
-        if (window != null) Front(Handle(window));
-        System.Threading.Thread.Sleep(120);
+        // Brought forward, and a moment for that to take; a window already in front has nothing to wait for.
+        IntPtr wh = window != null ? Handle(window) : IntPtr.Zero;
+        bool already = wh != IntPtr.Zero && GetForegroundWindow() == wh && !IsIconic(wh);
+        if (window != null) Front(wh);
+        if (!already) System.Threading.Thread.Sleep(120);
       }
       object p;
       if (action == "press") {
@@ -727,8 +730,10 @@ public static class FlUi {
       var window = Window(pid);
       if (window == null) return Answer("error", "the app has no window to send keys to");
       var h = Handle(window);
+      // Brought forward, and a moment for that to take; a window already in front has nothing to wait for.
+      bool already = h != IntPtr.Zero && GetForegroundWindow() == h && !IsIconic(h);
       if (!Front(h)) return Answer("error", "its window would not come to the front, so no keys were sent");
-      System.Threading.Thread.Sleep(200);
+      if (!already) System.Threading.Thread.Sleep(200);
       // To that app only, never to whatever happens to be in front.
       uint owner;
       GetWindowThreadProcessId(GetForegroundWindow(), out owner);
@@ -1232,8 +1237,14 @@ const PS_UI_POINTER_TYPE = (() => {
 })();
 
 
+/** The apps with a window (system_apps, and which app a system_ui_* call names): Get-Process, no type needed. */
+const PS_RUNNING = String.raw`$r = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [pscustomobject]@{ id = $_.Id; name = $_.ProcessName; title = $_.MainWindowTitle } })
+ConvertTo-Json -Compress -InputObject $r`;
+
 /** The app-control requests on Windows: the fixed call after FlUi's type, for one-off scripts and the long-lived host alike. */
 const UI_CALLS = {
+  /** Asked before every system_ui_* step (which app is meant): in the host it costs no new PowerShell. */
+  running: PS_RUNNING,
   uiRead: String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`,
   uiDescribe: String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`,
   uiAct: psHeld(String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value, [bool]$d.background)`),
@@ -1282,8 +1293,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 
 /** The scripts PowerShell runs after PS_PRELUDE: `$d` is the data. Each prints JSON or nothing. */
 export const PS = {
-  running: String.raw`$r = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [pscustomobject]@{ id = $_.Id; name = $_.ProcessName; title = $_.MainWindowTitle } })
-ConvertTo-Json -Compress -InputObject $r`,
+  running: PS_RUNNING,
   /** A Store app's process by name, found through the ApplicationFrameHost frame that holds its window. */
   hosted: String.raw`Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $want = [string]$d.name
@@ -1593,6 +1603,12 @@ const plain = (s: string, max: number) => {
   const t = String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim();
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
+/**
+ * The nodes an agent can be given: those whose id is one FriedLiver takes back (UI_ID), tidied. A control deeper than
+ * an id can name (a web page nests further than UI_ID's 24 parts) is left out: it was given the id "0", the window,
+ * so pressing it pressed the window, and its card named the window.
+ */
+const tidyNodes = (nodes: UiNode[]): UiNode[] => nodes.filter((n) => UI_ID.test(String(n.id))).map(tidyNode);
 const tidyNode = (n: UiNode): UiNode => ({
   id: UI_ID.test(String(n.id)) ? String(n.id) : '0',
   role: plain(n.role ?? '', 40) || 'control',
@@ -1612,6 +1628,7 @@ export class SystemControl {
   constructor(private readonly deps: SystemDeps) {
     this.platform = systemPlatform(deps.platform);
     this.env = deps.env ?? process.env;
+    this.screenHelper = deps.screenHelper ?? (deps.uiHelper ? `${deps.uiHelper.replace(/[^/]*$/, '')}friedliver-screen` : undefined);
     const run = deps.run ?? spawnRunner(this.platform ?? 'mac', this.env);
     // On Windows, app control's requests go to one PowerShell kept running (psHost.ts) rather than a new one each,
     // which compiled FlUi every time. Not when the caller runs programs itself (tests), nor with uiHost false.
@@ -1630,7 +1647,7 @@ export class SystemControl {
       ps: (script, data, timeoutMs) => ({ ...powershell(script, data, this.env), timeoutMs: timeoutMs ?? 30_000 }),
       jxa,
       // Beside friedliver-ui (a macOS path, whatever system the tests run on).
-      helper: deps.screenHelper ?? (deps.uiHelper ? `${deps.uiHelper.replace(/[^/]*$/, '')}friedliver-screen` : undefined),
+      helper: this.screenHelper,
       running: (signal) => this.running(signal),
       windowPicture: (app, file, signal) => this.windowPicture(app, file, signal),
       guarded: (signal, run) => this.guarded(signal, run),
@@ -1641,6 +1658,8 @@ export class SystemControl {
 
   /** The whole screen, the shell's processes and OCR. */
   readonly screen: ScreenControl;
+  /** friedliver-screen on the Mac: the whole screen, OCR, and the running apps. */
+  private readonly screenHelper?: string;
 
   /** A PNG of the app's front window, as system_screenshot_window takes it (the pixels the pointer tools count in). */
   private async windowPicture(app: RunningApp, file: string, signal: AbortSignal): Promise<void> {
@@ -2068,12 +2087,15 @@ export class SystemControl {
         const inWindow = typeof c.window === 'string' && /^[0-9a-f]{16}$/.test(c.window) ? [c.window] : [];
         const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, 'set', ...inWindow], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...inWindow]);
         // Shown on screen by the FriedLiver pointer while it acts (pointerOverlay.ts), started now while the user is asked.
-        const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), (s) => this.ui(exec, s));
+        // For "Undo last action": the field's value just before it is filled (appUndo.ts says what can be put back). Read
+        // while the pointer shows where it acts, and always finished before the action itself.
+        let reading: Promise<string | undefined> = Promise.resolve(undefined);
+        const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), async (s) => (await reading, this.ui(exec, s)));
         const act = async (signal: AbortSignal) => {
           if (call.action === 'set_value') this.noteWritten(app.pid, call.value);
-          // For "Undo last action": the field's value just before it is filled (appUndo.ts says what can be put back).
-          const before = call.action === 'set_value' ? await this.valueBefore(app, call.id, signal) : undefined;
+          reading = call.action === 'set_value' ? this.valueBefore(app, call.id, signal) : Promise.resolve(undefined);
           await this.guarded(signal, shown);
+          const before = await reading;
           this.noteUndo(app, call.action === 'set_value' ? { kind: 'value', id: call.id, before, after: call.value, what: thing } : { kind: 'menu', menu: call.action === 'press' ? fileMenuUndo(app.name, label) : undefined, what: thing });
           return `Done: ${text} in ${app.name}.`;
         };
@@ -2144,7 +2166,7 @@ export class SystemControl {
           // Teaching: the person's change to the window is what moves a lesson on.
           snapshot: async (pid, signal) => {
             const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(['read', String(pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal);
-            return JSON.stringify([plain(v.title ?? '', 200), (v.nodes ?? []).map(tidyNode)]);
+            return JSON.stringify([plain(v.title ?? '', 200), tidyNodes(v.nodes ?? [])]);
           },
           windowNow: (app, signal) => this.readWindow(app, undefined, false, signal, 0, true),
           stopSignal: () => this.stopper.signal,
@@ -2217,7 +2239,7 @@ export class SystemControl {
   private async readWindow(app: RunningApp, from: string | undefined, menus: boolean, signal: AbortSignal, settleMs = 0, changes = false): Promise<string> {
     const args = ['read', String(app.pid), from ?? '-', menus ? '1' : '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes), ...(settleMs ? [String(settleMs)] : [])];
     const v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean }>(args, signal);
-    const nodes = (v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes).map(tidyNode);
+    const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes));
     const title = plain(v.title ?? '', 200);
     // The last whole window each app showed: after an action, only what changed is handed back.
     const before = this.seen.get(app.pid);
@@ -2337,7 +2359,7 @@ export class SystemControl {
         return null;
       }
       if (v.truncated) return null;
-      for (const n of (v.nodes ?? []).map(tidyNode)) {
+      for (const n of tidyNodes(v.nodes ?? [])) {
         if (n.id === id || n.id.startsWith(`${id}.`)) continue;
         if (n.id === prefix && n.name && /^(group|form|dialog|sheet|alert|window|web area|section|list|row)$/.test(n.role)) said.push(n.name);
         else if (/^(text|heading|static text|label)$/.test(n.role)) {
@@ -2506,15 +2528,32 @@ export class SystemControl {
 
   async running(signal: AbortSignal): Promise<{ apps: RunningApp[]; windows: RunningWindow[]; tips?: { id: number; pid: number }[] }> {
     if (this.platform === 'mac') {
-      const r = await this.checked(jxa(JXA.running), signal);
-      const v = JSON.parse(r.stdout) as { apps: RunningApp[]; windows: RunningWindow[]; tips?: { id: number; pid: number }[] };
+      // Asked before every system_ui_* step (which app is meant): friedliver-screen answers what JXA.running does without
+      // starting osascript. Without it (or if it does not answer), osascript as before.
+      const v = (await this.helperRunning(signal)) ?? (JSON.parse((await this.checked(jxa(JXA.running), signal)).stdout) as { apps: RunningApp[]; windows: RunningWindow[]; tips?: { id: number; pid: number }[] });
       const tips = (Array.isArray(v.tips) ? v.tips : []).filter((t) => Number.isSafeInteger(t?.id) && Number.isSafeInteger(t?.pid)).slice(0, 20);
       this.tipsSeen = { at: Date.now(), tips };
       return { apps: v.apps.slice(0, 500), windows: v.windows.slice(0, 500), tips };
     }
-    const r = await this.checked(powershell(PS.running, {}, this.env), signal);
+    // Through the long-lived host when there is one (each system_ui_* step asks this first), else a one-off script.
+    const e = powershell(PS.running, {}, this.env);
+    if (this.uiHost) this.uiOps.set(e, { op: 'running', data: {} });
+    const r = await this.checked(e, signal);
     const list = (JSON.parse(r.stdout || '[]') as { id: number; name: string; title: string }[]).slice(0, 500);
     return { apps: list.map((x) => ({ name: x.name, pid: x.id })), windows: list.map((x) => ({ id: x.id, app: x.name, pid: x.id, title: x.title ?? '' })) };
+  }
+
+  /** The running apps and on-screen windows from friedliver-screen (`apps`), or undefined when it cannot say. */
+  private async helperRunning(signal: AbortSignal): Promise<{ apps: RunningApp[]; windows: RunningWindow[]; tips?: { id: number; pid: number }[] } | undefined> {
+    if (!this.screenHelper) return undefined;
+    try {
+      const r = await this.run({ file: this.screenHelper, args: ['apps'], timeoutMs: 15_000 }, signal);
+      const v = JSON.parse(r.stdout.trim().split('\n').pop() || '{}') as { apps?: unknown; windows?: unknown; tips?: unknown };
+      return r.code === 0 && Array.isArray(v.apps) && Array.isArray(v.windows) ? { apps: v.apps as RunningApp[], windows: v.windows as RunningWindow[], ...(Array.isArray(v.tips) ? { tips: v.tips as { id: number; pid: number }[] } : {}) } : undefined;
+    } catch (err) {
+      if (signal.aborted) throw err;
+      return undefined;
+    }
   }
 
   /** The real path of a document or folder an agent may open, or a message why not. */
@@ -2732,7 +2771,7 @@ export class SystemControl {
     for (let tries = 0; tries < 4; tries++) {
       if (tries) await new Promise((r) => setTimeout(r, 300));
       const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(args, signal);
-      const nodes = (v.nodes ?? []).map(tidyNode);
+      const nodes = tidyNodes(v.nodes ?? []);
       const title = plain(v.title ?? '', 200);
       if (want.title !== undefined && !title.includes(want.title)) {
         last = `the window's title is “${title}”, not one with “${want.title}”.`;
