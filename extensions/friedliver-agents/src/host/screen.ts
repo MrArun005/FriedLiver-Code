@@ -598,12 +598,56 @@ public static class FlScreen {
     return (int)owner;
   }
 
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
+  static readonly string[] Immersive = { "XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow" };
+  /// The shell's immersive window on top at a pixel (Task View, Start, search, the notification centre), which
+  /// WindowFromPoint and UI Automation's FromPoint pass through to the windows beneath; IntPtr.Zero when an ordinary
+  /// window is on top there (the one WindowFromPoint names).
+  static IntPtr ImmersiveAt(int sx, int sy) {
+    Pt p; p.X = sx; p.Y = sy;
+    var top = WindowFromPoint(p);
+    var root = top == IntPtr.Zero ? IntPtr.Zero : GetAncestor(top, 2);
+    IntPtr w = IntPtr.Zero;
+    for (int n = 0; n < 4000; n++) {
+      w = FindWindowEx(IntPtr.Zero, w, null, null);
+      if (w == IntPtr.Zero || w == root) return IntPtr.Zero;
+      if (!IsWindowVisible(w)) continue;
+      int cloaked = 0;
+      if (DwmGetWindowAttribute(w, 14, out cloaked, 4) == 0 && cloaked != 0) continue;
+      Rc r;
+      if (!GetWindowRect(w, out r) || sx < r.Left || sx >= r.Right || sy < r.Top || sy >= r.Bottom) continue;
+      var c = new System.Text.StringBuilder(128); GetClassName(w, c, 128);
+      if (Array.IndexOf(Immersive, c.ToString()) >= 0) return w;
+    }
+    return IntPtr.Zero;
+  }
+
   /// What is on top at a screen pixel, whichever app: its owner, and the control a person points at there.
   public static Hashtable Under(int sx, int sy) {
     var h = new Hashtable();
     int owner = OwnerAt(sx, sy);
     AutomationElement e = null;
-    try { e = AutomationElement.FromPoint(new System.Windows.Point(sx, sy)); } catch (Exception) { }
+    var shell = ImmersiveAt(sx, sy);
+    if (shell != IntPtr.Zero) {
+      // Its own deepest element there (UI Automation's FromPoint would name what is beneath it).
+      uint sp; GetWindowThreadProcessId(shell, out sp); owner = (int)sp;
+      try {
+        e = AutomationElement.FromHandle(shell);
+        var pt = new System.Windows.Point(sx, sy);
+        for (int depth = 0; depth < 40 && e != null; depth++) {
+          AutomationElement next = null;
+          var k = TreeWalker.ControlViewWalker.GetFirstChild(e);
+          for (int i = 0; k != null && i < 300; i++, k = TreeWalker.ControlViewWalker.GetNextSibling(k)) { try { var b = k.Current.BoundingRectangle; if (!b.IsEmpty && b.Contains(pt)) next = k; } catch (Exception) { } }
+          if (next == null) break;
+          e = next;
+        }
+      } catch (Exception) { }
+    } else {
+      try { e = AutomationElement.FromPoint(new System.Windows.Point(sx, sy)); } catch (Exception) { }
+    }
     int pid = owner;
     if (e != null) { try { pid = e.Current.ProcessId; } catch (Exception) { } }
     h["pid"] = pid; h["app"] = ProcessName(pid); h["owner"] = owner; h["ownerApp"] = ProcessName(owner);
