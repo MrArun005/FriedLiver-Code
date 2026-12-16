@@ -111,3 +111,5 @@
 {"relay": {"tool": "system_ui_act", "args": {"app": "notepad", "action": "press", "id": "0.0.0.0.3"}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_type", "args": {"app": "notepad", "text": "Trip"}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_keys", "args": {"app": "notepad", "keys": "enter"}}, "relayWaitMs": 20000, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1705 772", "wait": 6000, "shot": false}
+{"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 300 \"$R/out/$f\"; echo; ls /c/Users/runneradmin/Desktop","shot":true}
