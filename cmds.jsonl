@@ -57,3 +57,4 @@
 {"relay": {"tool": "system_open", "args": {"url": "https://www.bing.com/search?q=weather+bengaluru+tomorrow", "in": "Google Chrome"}}, "relayWaitMs": 3000, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1718 771", "wait": 6000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 8000, "shot": true}
+{"wait":10000,"sh":"tasklist | grep -i -c chrome; tasklist | grep -i chrome | head -2","shot":true}
