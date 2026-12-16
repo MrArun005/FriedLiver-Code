@@ -2513,6 +2513,7 @@ export class SystemControl {
     if (v.trusted === false) throw new Error('macOS has not let FriedLiver use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → FriedLiver, then tries again.');
     if (v.error === 'gone') throw new Error('That control is not there any more. Read the window again with system_ui_read.');
     if (v.error === 'secure') throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
+    if (v.error === 'background') throw new Error('The app did not come to the front (is it running?), so no keys were sent. Open or focus it with system_open or system_focus, then try again.');
     if (v.error) throw new Error(`The app did not take it: ${plain(v.error, 200)}`);
     if (r.code !== 0) throw new Error(`FriedLiver's helper for app controls failed${said(r) ? `: ${said(r)}` : '.'}`);
     return v;
@@ -3080,6 +3081,8 @@ function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string
       return `What is under that point in ${app} changed after the user approved it, so nothing was done. Take a new screenshot and ask again.`;
     case 'secure':
       return PASSWORD_FIELD;
+    case 'notext':
+      return `Nothing that takes text has the keyboard in ${app} (no field is focused, or a button or a window is), so nothing was typed. Click into the field first (system_ui_act focus, or system_ui_point), then type.`;
     case 'gone':
       return `What was under that point in ${app} is not there any more, so nothing was done. Take a new screenshot and ask again.`;
     default:

@@ -356,6 +356,14 @@ describe('the system\'s own shortcuts (owner, 2026-12-16: the Windows key as a m
   });
 });
 
+describe('keys and typing say when nothing arrived (a tester, 2026-12-20)', () => {
+  it('keys to an app that does not come to the front fail; typing with no text field focused fails', async () => {
+    const { sys } = control(() => ({}), by({ keys: { error: 'background' }, focused: { none: true }, type: { error: 'notext' } }));
+    await expect((await sys.prepare({ tool: 'system_ui_keys', app: 'Finder', keys: 'cmd+l' })).run(signal)).rejects.toThrow(/did not come to the front.*no keys were sent/);
+    await expect((await sys.prepare({ tool: 'system_ui_type', app: 'Finder', text: 'hello' })).run(signal)).rejects.toThrow(/Nothing that takes text has the keyboard/);
+  });
+});
+
 describe('OCR and secrets (owner, delegated, 2026-12-15)', () => {
   it('is refused in remote desktops, virtual machines, password managers and windows titled for a password', () => {
     for (const a of ['mstsc', 'Microsoft Remote Desktop', 'Windows App', 'Parallels Desktop', 'VMware Fusion', 'vmware', 'VirtualBox', 'VirtualBoxVM', 'TeamViewer', 'AnyDesk', 'Citrix Viewer', 'wfica32', '1Password', 'Bitwarden', 'KeePassXC']) expect(ocrRefusal(a, ''), a).toBeDefined();

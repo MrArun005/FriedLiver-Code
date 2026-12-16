@@ -454,6 +454,29 @@ let FL_MARK: Int64 = 0x464C5549
 /// Upload", TextEdit's Open) is drawn by another process (the open-and-save panel service), which events posted to the
 /// app's own process never reach, so ⌘⇧G and typing a path went nowhere. Everywhere else keys go to the app's process
 /// only, never to whatever is in front, as before.
+/// A control that takes typed text: a text field or area, a combo or search box, a web page's editable element, or
+/// anything whose value can be set or that has a text selection (editors, terminals).
+func takesText(_ e: AXUIElement) -> Bool {
+    let role: String = attribute(e, kAXRoleAttribute as String) ?? ""
+    if ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role) { return true }
+    if (attribute(e, "AXEditableAncestor") as AXUIElement?) != nil { return true }
+    if (attribute(e, kAXSelectedTextRangeAttribute as String) as AXValue?) != nil { return true }
+    var settable: DarwinBoolean = false
+    return AXUIElementIsAttributeSettable(e, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue && role != "AXCheckBox" && role != "AXSlider" && role != "AXRadioButton"
+}
+
+/// Inside a web page: its fields say what they hold late (CI: excalidraw read one character short), so typed text is not
+/// checked there.
+func inWebPage(_ e: AXUIElement) -> Bool {
+    var up: AXUIElement? = e
+    for _ in 0..<40 {
+        guard let current = up else { return false }
+        if (attribute(current, kAXRoleAttribute as String) as String?) == "AXWebArea" { return true }
+        up = attribute(current, kAXParentAttribute as String)
+    }
+    return false
+}
+
 /// What the focused field should hold once `value` is typed: its text with the selection replaced, as the text before
 /// it, the typed text and the text after it. Nil when the field does not say (no string value or selection), the text
 /// has a newline (Return can send or move on), or the field is long.
@@ -860,11 +883,13 @@ case "keys":
         default: finish(["trusted": true, "error": "not a modifier FriedLiver sends"])
         }
     }
-    guard let running = NSRunningApplication(processIdentifier: pid) else { finish(["trusted": true, "error": "gone"]) }
-    // Brought forward, and a moment for that to take; an app already in front has nothing to wait for.
+    guard let running = NSRunningApplication(processIdentifier: pid), !running.isTerminated else { finish(["trusted": true, "error": "gone"]) }
+    // Brought forward, and a moment for that to take; an app already in front has nothing to wait for. One that does not
+    // come to the front gets no keys, and the step says so (a tester saw "Pressed ⌘L in Chrome" with Chrome not running).
     if focusedPid() != pid {
         running.activate(options: [])
         usleep(200_000)
+        guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
     }
     let source = CGEventSource(stateID: .combinedSessionState)
     guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
@@ -1124,8 +1149,11 @@ case "type":
     // Checked again in front: focus may have moved to a password field.
     let target: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute as String)
     if let element = target, isSecure(element) { finish(["trusted": true, "error": "secure"]) }
+    // Only into something that takes text: with nothing focused, or a button or a window focused, the keys would go
+    // nowhere and "Typed 65 characters" would not be true (a tester saw it with an iCloud sheet up).
+    guard let focused = target, takesText(focused) else { finish(["trusted": true, "error": "notext"]) }
     // Where the field says what it holds (never a password field, refused above): what it should hold after, to check.
-    let expected = typedField(target, value)
+    let expected = inWebPage(focused) ? nil : typedField(focused, value)
     let system = throughSystem(app, pid)
     if !typeText(value, to: pid, system: system) {
         finish(["trusted": true, "error": typingLost ? "it lost the keyboard part way, so typing stopped" : "the key events could not be made"])
