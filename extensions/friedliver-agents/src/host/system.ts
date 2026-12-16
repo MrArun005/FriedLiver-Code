@@ -2241,10 +2241,13 @@ export class SystemControl {
    * not have it (CI: Safari's tooltip was a window of its own, with nothing in the tree). Windows reads tooltips as
    * pop-ups of the app (FlUi). '' when there is none.
    */
+  private tipsSeen?: { at: number; tips: { id: number; pid: number }[] };
   private async tooltips(app: RunningApp, signal: AbortSignal): Promise<string> {
     if (this.platform !== 'mac') return '';
     try {
-      const ids = ((await this.running(signal)).tips ?? []).filter((t) => t.pid === app.pid).map((t) => t.id);
+      // The window list the step just looked the app up in (uiApp), when it is that fresh: no second osascript a read.
+      const seen = this.tipsSeen && Date.now() - this.tipsSeen.at < 3000 ? this.tipsSeen.tips : ((await this.running(signal)).tips ?? []);
+      const ids = seen.filter((t) => t.pid === app.pid).map((t) => t.id);
       const said = await this.screen.floatingText(app, ids, signal);
       return said.map((t) => `\n  tooltip ${JSON.stringify(t)} (shown on screen now, read from its picture)`).join('');
     } catch {
@@ -2506,6 +2509,7 @@ export class SystemControl {
       const r = await this.checked(jxa(JXA.running), signal);
       const v = JSON.parse(r.stdout) as { apps: RunningApp[]; windows: RunningWindow[]; tips?: { id: number; pid: number }[] };
       const tips = (Array.isArray(v.tips) ? v.tips : []).filter((t) => Number.isSafeInteger(t?.id) && Number.isSafeInteger(t?.pid)).slice(0, 20);
+      this.tipsSeen = { at: Date.now(), tips };
       return { apps: v.apps.slice(0, 500), windows: v.windows.slice(0, 500), tips };
     }
     const r = await this.checked(powershell(PS.running, {}, this.env), signal);
