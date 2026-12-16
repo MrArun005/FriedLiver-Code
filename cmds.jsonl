@@ -115,3 +115,8 @@
 {"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 300 \"$R/out/$f\"; echo; ls /c/Users/runneradmin/Desktop","shot":true}
 {"relay": {"say": "Partly done, and I am stopping here. The note is written in Notepad and its Save As box is open on the Desktop. I made a folder there, but it is called \"New folder\": I could not type \"Trip\" into the Save As box (FriedLiver could not bring that dialog forward to type), and pressing Enter there was refused after the screen changed. Rename \"New folder\" to Trip and save, or tell me to try again with the folder made from File Explorer."}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"end": true}, "relayWaitMs": 3000, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1770 880", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nFind men's running shoes under Rs 3,000 on Amazon and add the cheapest well-rated pair to my cart.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"say": "Searching Amazon.in for running shoes under Rs 3,000, sorted by price."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_open", "args": {"url": "https://www.amazon.in/s?k=men+running+shoes&rh=p_36%3A-300000&s=price-asc-rank", "in": "Google Chrome"}}, "relayWaitMs": 2500, "shot": true}
