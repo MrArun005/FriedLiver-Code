@@ -30,6 +30,11 @@ on:
         required: false
         default: 'tasks coverage scenario overlap'
         type: string
+      runners:
+        description: 'Which runners (JSON list)'
+        required: false
+        default: '["windows-latest", "macos-latest"]'
+        type: string
   # TEMPORARY workflow_call (feat/release-check): ci.yml calls it until this file is on main, where dispatch finds it.
   workflow_call:
     inputs:
@@ -42,6 +47,9 @@ on:
       suites:
         type: string
         default: 'tasks coverage scenario overlap'
+      runners:
+        type: string
+        default: '["windows-latest", "macos-latest"]'
 
 permissions:
   contents: read
@@ -51,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.runners || '["windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     steps:
@@ -134,6 +142,11 @@ jobs:
           "FRIEDLIVER_APP=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           # The Companion's setup (one click, for this user). Its own scripts are what the scenario uses on Windows.
           $c = Start-Process -FilePath $env:FL_COMPANION_PACKAGE -ArgumentList '/S' -Wait -PassThru
+          if ($c.ExitCode -ne 0) {
+            # Seen once (0xC0000005, a crash): reported, and run again once as a person would.
+            Write-Output "::warning title=Companion setup::the Companion's setup exited with $($c.ExitCode); running it again"
+            $c = Start-Process -FilePath $env:FL_COMPANION_PACKAGE -ArgumentList '/S' -Wait -PassThru
+          }
           if ($c.ExitCode -ne 0) { throw "the Companion's setup exited with $($c.ExitCode)" }
           Start-Sleep -Seconds 5
           $asar = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs') -Recurse -Filter app.asar -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike "$dir\*" } | Select-Object -First 1

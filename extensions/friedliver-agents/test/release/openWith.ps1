@@ -69,6 +69,16 @@ for ($i = 0; $i -lt 20 -and -not $window; $i++) {
   if (-not $window) { Start-Sleep -Milliseconds 500 }
 }
 if (-not $window) {
+  # Not among the desktop's windows in UI Automation: the window in front, which the question is, by its handle.
+  Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlFront { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); }'
+  $front = [FlFront]::GetForegroundWindow()
+  if ($front -ne [IntPtr]::Zero) {
+    $el = $A::FromHandle($front)
+    if ($el -and $el.FindFirst($T::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Always')))) { $window = $el }
+    Write-Output ("  in front: pid {0} '{1}'" -f $el.Current.ProcessId, $el.Current.Name)
+  }
+}
+if (-not $window) {
   foreach ($top in $tops) { Write-Output ("  top-level: pid {0} '{1}'" -f $top.Current.ProcessId, $top.Current.Name) }
   Get-Process -Name OpenWith -ErrorAction SilentlyContinue | Stop-Process -Force
   throw 'the "How do you want to open" window could not be read'

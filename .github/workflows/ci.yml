@@ -19,6 +19,9 @@ on:
       release_suites:
         description: 'TEMPORARY: which suites of release-check.yml'
         default: 'tasks coverage scenario overlap'
+      release_runners:
+        description: 'TEMPORARY: runners (JSON list)'
+        default: '["windows-latest", "macos-latest"]'
 
 # Read-only token; pull requests from forks get no secrets either (this is not pull_request_target).
 permissions:
@@ -38,6 +41,7 @@ jobs:
     with:
       tag: ${{ inputs.release_check }}
       suites: ${{ inputs.release_suites }}
+      runners: ${{ inputs.release_runners }}
 
   test:
     if: ${{ !inputs.release_check }}

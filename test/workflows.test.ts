@@ -142,7 +142,7 @@ describe('GitHub workflows', () => {
   it('checks a published release as people install it, then runs the real-desktop suites inside the installed app', () => {
     const check = read('release-check.yml');
     expect(triggers('release-check.yml')).toMatch(/^ {2}workflow_dispatch:\n {4}inputs:\n {6}tag:\n/);
-    expect(check).toContain('os: [windows-latest, macos-latest]');
+    expect(check).toContain(`default: '["windows-latest", "macos-latest"]'`);
     // The installers people download, checked against SHA256SUMS.txt and the digests GitHub recorded.
     expect(check).toContain("app_glob='FriedLiverUserSetup-x64-*.exe'");
     expect(check).toContain("app_glob='FriedLiver-darwin-arm64-*.dmg'");
