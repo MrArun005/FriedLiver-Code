@@ -8,7 +8,7 @@ paying, sending or deleting for good, and never reads or types your passwords.
 > "Hey Thunder, open VS Code and make a tic-tac-toe game" … "find me a flight to Delhi" … "draw a nature
 > scene on a whiteboard"
 
-![First run: pick your character, whose name becomes your wake word](docs/screenshots/app-control/setup-character-dark.png)
+![FriedLiver: say its name, it does the work](docs/brand/social-preview.png)
 
 ## Try it in 2 minutes
 
