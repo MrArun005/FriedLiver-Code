@@ -13,3 +13,6 @@
 {"tool":"system_ui_act","args":{"app":"Notepad","action":"set_value","id":"0.0.0.4.0","value":"D:\\a\\_temp\\demo\\tictactoe.html"},"run":true,"shot":false}
 {"tool":"system_ui_act","args":{"app":"Notepad","action":"press","id":"0.0.4"},"run":true}
 {"wait":1500,"tool":"system_ui_read","args":{"app":"Notepad"},"run":true,"shot":false}
+{"tool":"system_ui_say","args":{"text":"Saved tictactoe.html. Opening it in the browser…","seconds":4},"run":true,"shot":false}
+{"tool":"system_open","args":{"url":"file:///D:/a/_temp/demo/tictactoe.html"},"run":true,"shot":false}
+{"wait":7000,"tool":"system_apps","args":{},"run":true}
