@@ -1158,8 +1158,10 @@ case "type":
     if !typeText(value, to: pid, system: system) {
         finish(["trusted": true, "error": typingLost ? "it lost the keyboard part way, so typing stopped" : "the key events could not be made"])
     }
-    // Checked after too: an app that lost the keyboard while the text was sent may not have it all.
-    guard focusedPid() == pid else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
+    // Checked after too: an app that lost the keyboard while the text was sent may not have it all. Not when the text
+    // ends with Return: what Return did (a page opened from the address bar, a form sent, a window opened) can take the
+    // front by itself once the text is all in (CI: Chrome's address bar with "file:///…/tictactoe.html" and Return).
+    guard focusedPid() == pid || value.hasSuffix("\n") || value.hasSuffix("\r") else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
     if let want = expected, let element = target {
         // Read back: what did not arrive is typed once more (CI: TextEdit kept "Replaced" and lost " typed by pointer"),
         // then it must match, or the step fails. Never a silent success with text missing.
