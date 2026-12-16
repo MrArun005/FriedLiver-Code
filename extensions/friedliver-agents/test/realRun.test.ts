@@ -206,8 +206,14 @@ function realRun(sys: SystemControl, request: string) {
       try {
         const text = await step({ tool: 'system_ui_read', app });
         last = text;
-        const hit = parseOutline(text).nodes.find(want);
+        const outline = parseOutline(text);
+        const hit = outline.nodes.find(want);
         if (hit) return hit;
+        // Inside what the outline says has more (a web page is deep), as an agent reads on.
+        for (const d of outline.nodes.filter((x) => x.more).slice(0, 12)) {
+          const inner = parseOutline(await step({ tool: 'system_ui_read', app, from: d.id })).nodes.find(want);
+          if (inner) return inner;
+        }
       } catch (err) {
         last = String(err);
         // "isn't running" is the answer an agent gets: it is the failure being measured, not a window still opening.
@@ -215,7 +221,7 @@ function realRun(sys: SystemControl, request: string) {
       }
       await sleep(1000);
     }
-    throw new Error(`${what} was not found in ${app}: ${last.slice(0, 300)}`);
+    throw new Error(`${what} was not found in ${app}: ${last.slice(-600)}`);
   };
   /** A check that does not stop the request: noted, and failed at its end. */
   const check = (ok: boolean, what: string) => {
