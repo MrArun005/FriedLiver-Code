@@ -65,3 +65,5 @@
 {"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); node -e \"const o=require(process.argv[1]);console.log(o.ok,o.ms);const t=(o.content||[]).map(c=>c.text||'').join('\\n');console.log(t.split('\\n').filter(l=>/button|window \"/.test(l)).join('\\n').slice(0,900))\" \"$R/out/$f\"","shot":true}
 {"relay": {"tool": "system_ui_act", "args": {"app": "chrome", "action": "press", "id": "0.1.0.0.0.0.0.10"}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 20000, "shot": true}
+{"relay": {"say": "Bing is showing Parker, Colorado (this machine is in the US), not Bengaluru. Trying a direct weather page instead."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_open", "args": {"url": "https://wttr.in/Bengaluru?2&n&F", "in": "Google Chrome"}}, "relayWaitMs": 2500, "shot": true}
