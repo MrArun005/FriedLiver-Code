@@ -1065,7 +1065,8 @@ async function takeOverThenResume(a: { control: SystemControl; log(line: string)
   await a.do({ tool: 'system_ui_keys', app: o.app, keys: MAC ? 'cmd+s' : 'ctrl+s' });
   const v = await until(() => textOf(o.file), (t) => t.includes('resumed'), 15_000);
   a.log(`the document: ${JSON.stringify(v.slice(0, 12))}…${JSON.stringify(v.slice(-30))} (${v.length} characters)`);
-  expect(v, 'what was filled before is there').toContain('start:');
+  // (TextEdit capitalizes the first word of a document by itself: "Start:".)
+  expect(v.toLowerCase(), 'what was filled before is there').toContain('start:');
   // Typed where the cut-off typing stopped (the caret: the start of the document or its end, depending on the app).
   expect(v, 'the resumed step typed its text where the typing had stopped').toMatch(/x resumed/);
   const xs = (v.match(/x/g) ?? []).length;
