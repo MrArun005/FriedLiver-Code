@@ -421,7 +421,7 @@ jobs:
         run: |
           # shellcheck disable=SC2086
           node scripts/perf-bench.mjs $PERF_APPS --runs "$PERF_RUNS" --workspace "$RUNNER_TEMP/ws" \
-            --file extensions/friedliver-agents/src/host/core.ts --file2 extensions/friedliver-agents/src/webview/chat.tsx --record --out perf
+            --file extensions/friedliver-agents/src/host/core.ts --file2 extensions/friedliver-agents/src/webview/chat.tsx --out perf
           cat perf/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
