@@ -2098,6 +2098,14 @@ export class SystemControl {
         // treated as a password field even when the app does not mark it secure.
         if (call.action === 'set_value' && isSecretName(label)) throw new Error(PASSWORD_FIELD);
         const thing = label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
+        // The window changed after the agent's last read (an earlier step did something): an id from that read must
+        // still name the same control, or nothing is done until the window is read again.
+        if (this.stale.has(app.pid)) {
+          const old = this.known.get(app.pid)?.get(call.id);
+          const same = (a: string, b: string) => a.replace(/…$/, '').slice(0, 100) === b.replace(/…$/, '').slice(0, 100);
+          if (!old || old.role !== role || !same(old.name, label))
+            throw new Error(`${app.name}'s window changed after the last step: #${call.id} is now ${thing}${old ? `, not the ${old.role}${old.name ? ` ${quote(old.name)}` : ''} you read` : ''}. Nothing was done. Read the window again (system_ui_read) and use the ids it gives.`);
+        }
         const verb = call.action === 'press' ? 'Press' : call.action === 'select' ? 'Select' : call.action === 'focus' ? 'Put the cursor in' : 'Fill';
         // In a dialog, its question is on the card too (and checked again before acting, as part of the text).
         const question = plain(typeof c.dialog === 'string' ? c.dialog : '', 400);
@@ -2129,6 +2137,8 @@ export class SystemControl {
           await this.guarded(signal, shown);
           const before = await reading;
           this.noteUndo(app, call.action === 'set_value' ? { kind: 'value', id: call.id, before, after: call.value, what: thing } : { kind: 'menu', menu: call.action === 'press' ? fileMenuUndo(app.name, label) : undefined, what: thing });
+          // A filled field is read back: it must hold what was filled, or the step failed.
+          if (call.action === 'set_value') return `${await this.readBack(app, call.id, thing, call.value, signal)}: ${text} in ${app.name}.`;
           return `Done: ${text} in ${app.name}.`;
         };
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
@@ -2138,7 +2148,8 @@ export class SystemControl {
         // The status bar and the audit log name the action and its target, never what was filled (its length only).
         const summary = call.action === 'set_value' ? `${verb} ${thing} with ${call.value.length} characters${asks} in ${app.name}` : `${text} in ${app.name}`;
         return {
-          ...done(`app:${app.name}`, text, summary, async (signal) => `${await act(signal)} ${READ_AGAIN}`),
+          // Checked: a press, a selection or a fill that changed nothing in the window is not reported as done.
+          ...done(`app:${app.name}`, text, summary, async (signal) => (call.action === 'focus' ? `${await act(signal)} ${READ_AGAIN}` : this.effect(app, await act(signal), signal))),
           risk,
           facts,
           once: asksEveryTime('careful', risk),
@@ -2173,7 +2184,10 @@ export class SystemControl {
         const press = async (signal: AbortSignal) => (await this.guarded(signal, shown), `Pressed ${words} in ${app.name}.`);
         const risk = worse(appRisk(app.name), worse(keyRisk, questionRisk(question)));
         return {
-          ...done(`app:${app.name}`, text, `${text} in ${app.name}`, press),
+          ...done(`app:${app.name}`, text, `${text} in ${app.name}`, async (signal) => {
+            const said = await press(signal);
+            return this.effect(app, said, signal, said);
+          }),
           risk,
           facts: { values: [], context: [question, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}) },
           once: asksEveryTime('careful', risk),
@@ -2277,6 +2291,7 @@ export class SystemControl {
     const before = this.seen.get(app.pid);
     if (!from && !menus) {
       this.seen.set(app.pid, { title, nodes });
+      this.stale.delete(app.pid);
       if (appRisk(app.name) === 'browser') this.sites.set(app.name.toLowerCase(), siteFromOutline(nodes));
     }
     // Everything read of this window since its last whole read, by id: what is around a control, for its risk.
@@ -2311,6 +2326,48 @@ export class SystemControl {
 
   /** The last whole window each app (by pid) showed, for what changed after an action. */
   private readonly seen = new Map<number, { title: string; nodes: UiNode[] }>();
+  /** Apps whose window changed after a step the agent did not see the result of: ids from its last read are checked. */
+  private readonly stale = new Set<number>();
+
+  /**
+   * After a step whose result the agent does not see (no read of the window follows): the window read once more, held
+   * until it is still (up to SETTLE_MS), and compared with the last one the agent read. Nothing changed: not reported
+   * as done. Changed: ids from the agent's last read are checked before they are used again. Only whether it changed
+   * is said, never what the window shows.
+   */
+  private async effect(app: RunningApp, said: string, signal: AbortSignal, plainly = `${said} ${READ_AGAIN}`): Promise<string> {
+    const was = this.seen.get(app.pid);
+    let now: { title: string; nodes: UiNode[] };
+    try {
+      const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes), String(SETTLE_MS)], signal);
+      now = { title: plain(v.title ?? '', 200), nodes: tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes)) };
+    } catch {
+      return `${said} FriedLiver could not read ${app.name}'s window afterwards to check that it worked: read it (system_ui_read) before the next step.`;
+    }
+    // Nothing to compare with (the agent never read this window, or it has none FriedLiver can read).
+    if (!was || !now.nodes.length) return plainly;
+    if (sameWindow(was, now)) return notConfirmed(said, app.name);
+    this.stale.add(app.pid);
+    return `${said} ${READ_AGAIN}`;
+  }
+
+  /**
+   * What a filled field holds now, read back: "Done" when it holds what was filled (case, spaces and an app's
+   * formatting aside); an error when it holds something else; "Not confirmed" when it cannot be read.
+   */
+  private async readBack(app: RunningApp, id: string, thing: string, value: string, signal: AbortSignal): Promise<string> {
+    let node: UiNode | undefined;
+    try {
+      const nodes = (await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), id, '0', '0', '1'], signal)).nodes ?? [];
+      node = nodes.find((n) => n?.id === id) ?? nodes[0];
+    } catch {
+      node = undefined;
+    }
+    if (!node) return `Not confirmed (FriedLiver could not read ${thing} back to check it)`;
+    const now = node.value ?? '';
+    if (holds(now, value)) return 'Done';
+    throw new Error(`Filled ${thing} in ${app.name}, but read back it holds ${now ? quote(plain(now, 120), 120) : 'nothing'}, not what was filled: the app did not take it. Read the window again before going on.`);
+  }
   /** What was read of each app's window (by pid) since its last whole read, by id. */
   private readonly known = new Map<number, Map<string, UiNode>>();
 
@@ -2414,7 +2471,12 @@ export class SystemControl {
         // A short pause, then the helper reads until the window holds still (up to 1.5 s) instead of a fixed wait.
         await new Promise((r) => setTimeout(r, this.deps.uiSettleMs ?? 80));
         try {
-          return `${said} ${app.name}'s window now (read again before acting on an id from an older outline):\n\n${await this.readWindow(app, undefined, false, signal, SETTLE_MS, true)}`;
+          const before = this.seen.get(app.pid);
+          const now = await this.readWindow(app, undefined, false, signal, SETTLE_MS, true);
+          const after = this.seen.get(app.pid);
+          // Nothing in the window changed: the action is not reported as done.
+          const head = before && after && after.nodes.length && sameWindow(before, after) ? notConfirmed(said, app.name) : said;
+          return `${head} ${app.name}'s window now (read again before acting on an id from an older outline):\n\n${now}`;
         } catch (err) {
           return `${said} FriedLiver could not read ${app.name}'s window afterwards (${plain(err instanceof Error ? err.message : String(err), 200)}). Read it with system_ui_read before the next step.`;
         }
@@ -2889,7 +2951,9 @@ export class SystemControl {
         this.noteWritten(app.pid, call.text);
         await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
         this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
-        return `Typed ${call.text.length} characters in ${app.name}. Take a new screenshot (system_screenshot_window) before the next step.`;
+        const said = `Typed ${call.text.length} characters in ${app.name}. Take a new screenshot (system_screenshot_window) before the next step.`;
+        // Typing that changed nothing in the window went nowhere it can see (no field took it): not reported as done.
+        return this.effect(app, `Typed ${call.text.length} characters in ${app.name}.`, signal, said);
       },
     };
   }
@@ -2975,6 +3039,29 @@ export class SystemControl {
 }
 
 const READ_AGAIN = 'Read the window again before the next step: ids change when the window does.';
+
+/** The same window: its title and every control as read (role, name, value, state). */
+const sameWindow = (a: { title: string; nodes: UiNode[] }, b: { title: string; nodes: UiNode[] }): boolean => a.title === b.title && JSON.stringify(a.nodes) === JSON.stringify(b.nodes);
+
+/** A step whose effect could not be seen: never "Done". */
+const notConfirmed = (said: string, app: string): string =>
+  `Not confirmed: ${said.replace(/^Done: /, '').replace(/\.\s*$/, '')}, but nothing in ${app}'s window changed afterwards, so it may not have worked. Read the window again to check before the next step.`;
+
+/**
+ * Whether a field read back holds what was filled: the same letters and digits, in any case and spacing; a value cut
+ * short ("…") by its start; or a field that formats what it is given (a phone number, an amount) by its digits.
+ */
+function holds(now: string, want: string): boolean {
+  const norm = (x: string) => x.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  const [n, w] = [norm(now), norm(want)];
+  if (n === w) return true;
+  // NFKC spells … as three dots.
+  const cut = n.endsWith('...') ? n.slice(0, -3) : undefined;
+  if (cut && w.startsWith(cut)) return true;
+  const digits = (x: string) => x.replace(/\D/g, '');
+  const letters = (x: string) => x.replace(/[^\p{L}]/gu, '');
+  return !!digits(w) && digits(n) === digits(w) && letters(n) === letters(w);
+}
 
 /** How long the helper may keep reading a window after an action until it holds still. */
 const SETTLE_MS = 1500;

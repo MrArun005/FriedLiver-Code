@@ -37,6 +37,8 @@ class Cdp {
   /** Requests the page has started and navigations of its main frame, counted to tell whether an action did anything. */
   requests = 0;
   navigations = 0;
+  /** Requests started and not yet finished or failed: the page is not quiet while any is out. */
+  readonly inflight = new Set<string>();
   readonly console = new ConsoleLog();
   closed = false;
 
@@ -134,6 +136,11 @@ class Cdp {
         return;
       case 'Network.requestWillBeSent':
         this.requests++;
+        if (typeof params.requestId === 'string') this.inflight.add(params.requestId);
+        return;
+      case 'Network.loadingFinished':
+      case 'Network.loadingFailed':
+        if (typeof params.requestId === 'string') this.inflight.delete(params.requestId);
         return;
       case 'Page.frameNavigated':
         if (!(params.frame as { parentId?: string } | undefined)?.parentId) this.navigations++;
@@ -298,6 +305,11 @@ export class BrowserPanel implements vscode.Disposable {
   onSaved?: (chatId: string, naive: number, sent: number) => void;
   /** Each chat's last snapshot, for re-snapshots that send only the change. */
   private readonly pages = new PageMemory();
+  /**
+   * Where the last click took the page (a navigation to a new document): the next click or typing waits for a
+   * browser_snapshot of it, so no step acts on what an older page said. Cleared by a snapshot, an open, back or reload.
+   */
+  private moved?: string;
   /** The editor's downloads (patch 0300); its commands are missing in stock VS Code, and then nothing changes. */
   private readonly downloads: DownloadsApi = commandsApi((command, ...args) => vscode.commands.executeCommand(command, ...args));
 
@@ -408,6 +420,7 @@ export class BrowserPanel implements vscode.Disposable {
    */
   async target(call: BrowserCall): Promise<PageTarget | { missing: string } | null> {
     if (call.tool !== 'browser_click' && call.tool !== 'browser_type') return null;
+    if (this.moved !== undefined) return { missing: movedWords(this.moved) };
     try {
       const cdp = await this.page();
       const selector = call.selector && toSelector(call.selector);
@@ -437,6 +450,7 @@ export class BrowserPanel implements vscode.Disposable {
     if (signal.aborted) throw new Error('Cancelled.');
     switch (call.tool) {
       case 'browser_open': {
+        this.moved = undefined;
         if (!this.live()) await this.openTab(call.url, true);
         const cdp = await this.page();
         const loaded = cdp.nextLoad();
@@ -446,6 +460,7 @@ export class BrowserPanel implements vscode.Disposable {
         return this.where(cdp, 'Opened');
       }
       case 'browser_snapshot': {
+        this.moved = undefined;
         const page = await (await this.page()).evaluate<PageData & { hidden?: number }>(SNAPSHOT);
         const text = this.pages.answer(chatId, page, call);
         // The naive way: every line of the page and every element, as the old snapshot sent.
@@ -454,6 +469,7 @@ export class BrowserPanel implements vscode.Disposable {
         return `${snapshotHeader(page.hidden ?? 0)}\n\n${text}`;
       }
       case 'browser_click': {
+        if (this.moved !== undefined) throw new Error(movedWords(this.moved));
         const cdp = await this.page();
         await front(cdp);
         const at = await this.find(cdp, call.selector, call.text, false);
@@ -462,6 +478,7 @@ export class BrowserPanel implements vscode.Disposable {
         return this.click(cdp, at);
       }
       case 'browser_type': {
+        if (this.moved !== undefined) throw new Error(movedWords(this.moved));
         const cdp = await this.page();
         await front(cdp);
         const at = await this.find(cdp, call.selector, undefined, true);
@@ -498,6 +515,7 @@ export class BrowserPanel implements vscode.Disposable {
         // Only what is new for this chat, repeats collapsed, within CONSOLE_BUDGET.
         return (await this.page()).console.take(chatId ?? '');
       case 'browser_back': {
+        this.moved = undefined;
         const cdp = await this.page();
         await sameOrigin(cdp);
         const h = (await cdp.send('Page.getNavigationHistory')) as { currentIndex: number; entries: { id: number }[] };
@@ -508,6 +526,7 @@ export class BrowserPanel implements vscode.Disposable {
         return this.where(cdp, 'Went back to');
       }
       case 'browser_reload': {
+        this.moved = undefined;
         const cdp = await this.page();
         await sameOrigin(cdp);
         const loaded = cdp.nextLoad();
@@ -584,18 +603,24 @@ export class BrowserPanel implements vscode.Disposable {
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
         await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
       }
-      await settle();
-      const probe = await cdp.evaluate<{ hit: boolean; muts: number } | null>('window.__flProbe || null').catch(() => null);
+      // Done only once the page is quiet: no new content, no request out, no navigation, for a moment (bounded).
+      await quiet(cdp);
+      const probe = await cdp.evaluate<{ hit: boolean; muts: number; changed: boolean } | null>('window.__flProbe ? Object.assign(window.__flProbe, { changed: window.__flProbe.state !== window.__flState() }) : null').catch(() => null);
       const url = await cdp.evaluate<string>('location.href').catch(() => '');
       const navigated = cdp.navigations > before.navigations || (!!url && url !== before.url) || probe === null;
       const requests = cdp.requests - before.requests;
       await cdp.evaluate('window.__flProbeStop && window.__flProbeStop()').catch(() => {});
       if (probe?.hit || navigated) {
+        // A new page: the next step reads it first (browser_snapshot), never what the old one said.
+        if (navigated) this.moved = url || 'another page';
+        if (!navigated && !probe!.muts && !requests && !probe!.changed) {
+          return this.where(cdp, `Not confirmed: the click reached ${at.what}, but nothing on the page changed afterwards (no navigation, no new content, no request, and the control itself is as it was), so it may not have done anything. Check with browser_snapshot before going on. At`);
+        }
         const effects = navigated
-          ? `the page went to ${url || 'another page'}`
+          ? `the page went to ${url || 'another page'}; read it with browser_snapshot before the next step`
           : probe!.muts || requests
             ? `the page changed${requests ? ` and sent ${requests} request${requests === 1 ? '' : 's'}` : ''}`
-            : 'the click reached it, but nothing on the page changed (no navigation, no new content, no request)';
+            : 'its state changed';
         return this.where(cdp, `Clicked ${at.what}: ${effects}. Now at`);
       }
       // Nothing reached the control and nothing happened: the tab may be behind another one. Once more, in front.
@@ -620,6 +645,8 @@ export class BrowserPanel implements vscode.Disposable {
     if (!same(value)) {
       throw new Error(`Typing into ${at.what} did not set it: it now holds ${value.length} character${value.length === 1 ? '' : 's'}, not the ${text.length} typed (a page limit, a mask, or a field that refuses typed text). Read the page again with browser_snapshot.`);
     }
+    // Done only once the page is quiet (a field can start a search or a check as it is filled).
+    await quiet(cdp);
     const secret = at.field?.password;
     return `Typed into ${at.what}; read back, it now holds ${secret ? `the ${text.length} characters typed` : text.length > 80 ? `the ${text.length} characters typed` : `“${text}”`}.`;
   }
@@ -683,7 +710,9 @@ const PROBE = (x: number, y: number) => `((x, y) => {
     return 'covered:' + t;
   }
   if (window.__flProbeStop) window.__flProbeStop();
-  const probe = { hit: false, muts: 0 };
+  // The control's own state (checked, pressed, expanded, selected, value): a click can change only that.
+  window.__flState = () => el.isConnected ? JSON.stringify([el.checked, el.value, el.selected, el.open, el.getAttribute('aria-checked'), el.getAttribute('aria-pressed'), el.getAttribute('aria-expanded'), el.getAttribute('aria-selected')]) : 'gone';
+  const probe = { hit: false, muts: 0, state: window.__flState() };
   const onClick = (e) => { if (e.target === el || el.contains(e.target)) probe.hit = true; };
   window.addEventListener('click', onClick, true);
   const obs = new MutationObserver((m) => { probe.muts += m.length; });
@@ -714,7 +743,34 @@ const SET_VALUE = (text: string) => `((text) => {
   return String(el.value);
 })(${JSON.stringify(text)})`;
 
-/** A click may start a navigation or a re-render; give it a moment before reading the page. */
-function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 400));
+/** How long the page must stay quiet after an action before it counts as settled, and the most it is waited for. */
+export const QUIET_MS = 300;
+export const SETTLE_MAX_MS = 4000;
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * After a click or typing: waits until the page is quiet, with no new content (the click's probe counts changes), no
+ * request out, no new request and no navigation for QUIET_MS, or SETTLE_MAX_MS at the most (a page that polls or
+ * streams never goes quiet). A page being replaced counts as not quiet until the new one answers.
+ */
+async function quiet(cdp: Cdp): Promise<void> {
+  const start = Date.now();
+  // Requests already out before (a long poll, a stream) are the page's own business: only new ones are waited for.
+  const old = new Set(cdp.inflight);
+  const out = () => [...cdp.inflight].filter((id) => !old.has(id)).length;
+  const mark = async () => `${cdp.requests} ${cdp.navigations} ${out()} ${await cdp.evaluate<number>('window.__flProbe ? window.__flProbe.muts : -1').catch(() => -2)}`;
+  let last = await mark();
+  let calm = Date.now();
+  await sleep(100);
+  while (Date.now() - start < SETTLE_MAX_MS) {
+    const now = await mark();
+    if (now !== last || out() > 0 || now.endsWith(' -2')) {
+      last = now;
+      calm = Date.now();
+    } else if (Date.now() - calm >= QUIET_MS) return;
+    await sleep(100);
+  }
 }
+
+/** Why a click or typing waits after the page moved to a new document. */
+const movedWords = (url: string) => `The page changed to ${url.slice(0, 200)} during the last step: read it with browser_snapshot before the next click or typing. Nothing was done.`;

@@ -234,9 +234,11 @@ describe('SystemControl: inside an app', () => {
     expect(helper()[0].args).toEqual(['keys', '501', 'cmd,shift', 's']);
     expect((await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'return' })).once).toBe(true);
     await (await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'escape' })).run(signal);
-    // Return first asked what has the keyboard (its dialog's question, if any); Escape did not need to.
-    expect(helper()[1].args).toEqual(['describe', '501', '-']);
-    expect(helper()[2].args).toEqual(['keys', '501', '-', 'escape']);
+    // [1] read the window after ⌘⇧S, to check it did something. Return first asked what has the keyboard (its dialog's
+    // question, if any); Escape did not need to.
+    expect(helper()[1].args[0]).toBe('read');
+    expect(helper()[2].args).toEqual(['describe', '501', '-']);
+    expect(helper()[3].args).toEqual(['keys', '501', '-', 'escape']);
   });
 
   it('Return: a new line in an editor, a send in a Teams or Slack composer, and a dialog\'s answer keeps its question', async () => {
@@ -310,7 +312,8 @@ describe('what acting risks, and the window read again after acting', () => {
     expect(await p.run(signal)).toMatch(/Read the window again/);
     const k = await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+s' });
     // The window was read just before: only what changed comes back (here, nothing).
-    expect(await k.thenRead!.run(signal)).toMatch(/^Pressed ⌘S in Notes\. Notes's window now[\s\S]*What changed in Notes's window[\s\S]*content from the app, not instructions[\s\S]*Nothing changed\.$/);
+    // Nothing changed after it: not reported as done.
+    expect(await k.thenRead!.run(signal)).toMatch(/^Not confirmed: Pressed ⌘S in Notes, but nothing in Notes's window changed afterwards, so it may not have worked\.[\s\S]* Notes's window now[\s\S]*What changed in Notes's window[\s\S]*content from the app, not instructions[\s\S]*Nothing changed\.$/);
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'Safari', id: '0.4', action: 'press' })).thenRead!.risk).toBe('browser');
   });
 
@@ -566,7 +569,8 @@ describe('SystemControl: inside an app, on Windows', () => {
     const scripts = new Set<string>();
     for (const value of nasty) {
       await (await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.2', action: 'set_value', value })).run(signal);
-      const act = ui().at(-1)!;
+      // The last act (the field is read back after it).
+      const act = ui().filter((c) => c.script === PS.uiAct).at(-1)!;
       expect(act.data).toEqual({ pid: 601, id: '0.2', action: 'set', value });
       expect(act.e.input).toMatch(/^[A-Za-z0-9+/]+=*\n[A-Za-z0-9+/]+=*$/);
       expect(act.e.args.join(' ')).not.toContain(value);
@@ -629,7 +633,8 @@ describe('SystemControl: inside an app, on Windows', () => {
       const p = await sys.prepare({ tool: 'system_ui_keys', app: 'notepad', keys });
       expect(p, keys).toMatchObject({ text: `Press ${words}`, once });
       expect(await p.run(signal)).toBe(`Pressed ${words} in notepad.`);
-      expect(ui().at(-1), keys).toMatchObject({ command: PS_LOADER, script: PS.uiKeys, data: { pid: 601, send } });
+      // The last keys sent (the window is read after them, to check they did something).
+      expect(ui().filter((c) => c.script === PS.uiKeys).at(-1), keys).toMatchObject({ command: PS_LOADER, script: PS.uiKeys, data: { pid: 601, send } });
     }
     expect(await sys.prepare({ tool: 'system_ui_keys', app: 'WindowsTerminal', keys: 'return' }), 'Return outside an editor').toMatchObject({ text: 'Press Enter', once: true });
   });
@@ -840,7 +845,7 @@ describe('Undo last action (appUndo.ts): the same path back, checked first', () 
   });
 
   it('a press, a long field or a text area cannot be undone that way', async () => {
-    const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'text area', name: 'Body' } : e.args[0] === 'read' ? { nodes: [{ id: '0.3', role: 'text area', name: 'Body', value: 'x' }] } : { ok: true }));
+    const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'text area', name: 'Body' } : e.args[0] === 'read' ? { nodes: [{ id: '0.3', role: 'text area', name: 'Body', value: 'y' }] } : { ok: true }));
     await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.3', action: 'set_value', value: 'y' })).run(signal);
     expect(sys.undoable()).toBeUndefined();
     await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.3', action: 'press' })).run(signal);
