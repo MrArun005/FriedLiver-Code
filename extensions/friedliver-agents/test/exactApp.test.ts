@@ -171,7 +171,7 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
       log(`${call.tool} “${asked}” → ${said}`);
       expect(said).toMatch(/isn't installed on this computer, so FriedLiver (opened nothing|did nothing)/);
       expect(said).toMatch(kindWords);
-      expect(said).toMatch(new RegExp(`Ask the person whether to install “${asked}”`));
+      expect(said).toContain(`Ask the person whether to install “${asked}”`);
     }
     await sleep(4000);
     const opened = windowed().filter((w) => !before.has(w.pid));
