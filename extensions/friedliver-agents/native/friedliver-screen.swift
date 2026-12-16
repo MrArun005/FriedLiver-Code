@@ -2,6 +2,7 @@
 // notifications, the space between windows) and for apps that draw their own interface (OCR). Beside
 // friedliver-ui; used by src/host/screen.ts (docs/ACTION-COVERAGE.md).
 //
+//   friedliver-screen apps                                       the regular apps and the on-screen windows
 //   friedliver-screen displays                                   each display: frame in points, scale, pixels
 //   friedliver-screen shot <dir> <exclude pids, comma separated | ->
 //       one PNG a display (display-<n>.png in <dir>), the windows of the excluded processes (FriedLiver's own, its
@@ -339,6 +340,19 @@ let arguments = CommandLine.arguments
 guard arguments.count >= 2 else { usage() }
 
 switch arguments[1] {
+case "apps":
+    // What system.ts's JXA.running answers, without starting osascript: the regular (Dock) apps and the on-screen
+    // windows (layer 0). Needs no permission (titles need Screen Recording, as there).
+    let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map { app -> [String: Any] in
+        ["name": app.localizedName ?? "", "pid": Int(app.processIdentifier), "path": app.bundleURL?.path ?? ""]
+    }
+    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+    let windows = list.filter { ($0[kCGWindowLayer as String] as? Int) == 0 }.map { info -> [String: Any] in
+        ["id": info[kCGWindowNumber as String] as? Int ?? 0, "app": info[kCGWindowOwnerName as String] as? String ?? "",
+         "pid": info[kCGWindowOwnerPID as String] as? Int ?? 0, "title": info[kCGWindowName as String] as? String ?? ""]
+    }
+    finish(["apps": apps, "windows": windows])
+
 case "displays":
     finish(["displays": displays().map(describe)])
 

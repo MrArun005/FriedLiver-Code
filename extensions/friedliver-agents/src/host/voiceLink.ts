@@ -49,6 +49,8 @@ export interface VoiceLinkDeps {
   pid?: number;
   platform?: NodeJS.Platform;
   now?(): number;
+  /** How long a connection has to say hello (HELLO_MS; tests). */
+  helloMs?: number;
 }
 
 export class VoiceLink {
@@ -140,7 +142,12 @@ export class VoiceLink {
     this.sockets.add(socket);
     let hello = false;
     let buffer = '';
-    const timer = setTimeout(() => socket.destroy(), HELLO_MS);
+    // Closed if it has not said hello in time (said in the log: a person's words would be lost with it).
+    const timer = setTimeout(() => {
+      if (hello || socket.destroyed) return;
+      this.deps.log?.('Voice link: a connection did not say hello in time and was closed.');
+      socket.destroy();
+    }, this.deps.helloMs ?? HELLO_MS);
     timer.unref?.();
     socket.setEncoding('utf8');
     socket.on('error', () => socket.destroy());
@@ -152,7 +159,10 @@ export class VoiceLink {
     socket.on('data', (chunk: string) => {
       buffer += chunk;
       // Before the token, short lines only; after it, a whole call's transcript fits in one.
-      if (buffer.length > (hello ? MAX_NOTES_LINE + MAX_VOICE_LINE : MAX_VOICE_LINE * 4)) return void socket.destroy();
+      if (buffer.length > (hello ? MAX_NOTES_LINE + MAX_VOICE_LINE : MAX_VOICE_LINE * 4)) {
+        this.deps.log?.('Voice link: a connection sent more than a line can hold and was closed.');
+        return void socket.destroy();
+      }
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
       for (const line of lines) {
@@ -160,14 +170,25 @@ export class VoiceLink {
         const message = parseVoiceMessage(line.trim());
         if (!hello) {
           // The first line must be hello with the token; anything else ends the connection.
-          if (message?.type !== 'hello' || !this.matches(message.token)) return void socket.destroy();
+          if (message?.type !== 'hello' || !this.matches(message.token)) {
+            this.deps.log?.(`Voice link: a connection that did not open with the token was closed (${message ? message.type : 'not a message'}).`);
+            return void socket.destroy();
+          }
           hello = true;
           clearTimeout(timer);
+          this.deps.log?.(`Voice link: a Companion connected (${this.sockets.size} open).`);
           this.last = socket;
           socket.write(encodeVoice({ type: 'ready', workspace: this.deps.workspace() }));
           continue;
         }
-        if (!message || message.type === 'hello') continue;
+        if (!message) {
+          // Not a message FriedLiver takes (a bad id, a field missing): said in the log, never acted on.
+          if (line.trim()) this.deps.log?.('Voice link: a line that is not a message FriedLiver takes was left out.');
+          continue;
+        }
+        if (message.type === 'hello') continue;
+        // Which message came, never its words: when spoken words go missing, the log says how far they got.
+        this.deps.log?.(`Voice link: ${message.type}${'utterance' in message ? ` (${message.utterance}${'seq' in message ? `, ${message.seq}` : ''})` : ''} received.`);
         this.last = socket;
         try {
           this.deps.message(message);

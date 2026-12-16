@@ -65,7 +65,7 @@ enum WakeCheckRun {
                         finish(base)
                     }
                     // One utterance, finished: as the Companion sends it when the person stops talking.
-                    link.send(VoiceWire.ended(utterance: "wake-\(Int(Date().timeIntervalSince1970))", seq: 0, text: words, to: to))
+                    link.send(VoiceWire.ended(utterance: "wake-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16))", seq: 0, text: words, to: to))
                     DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
                         base["reply"] = "no answer from FriedLiver within 20 s"
                         finish(base)

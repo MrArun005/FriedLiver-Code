@@ -241,6 +241,10 @@ export type VoiceAction = ({ kind: 'send'; text: string; first: boolean } | { ki
  */
 export class Utterance {
   private text = '';
+  /** The whole transcript as it is now. */
+  get words(): string {
+    return this.text;
+  }
   private changedAt = 0;
   private handled = '';
   private lastSeq = -1;
@@ -397,6 +401,12 @@ export class VoiceSession {
       return isStopPhrase(message.text) ? [{ kind: 'stop' }] : [{ kind: 'send', text: message.text, first: true }];
     }
     let u = this.utterances.get(message.utterance);
+    // A finished utterance's id again, with other words: a new request whose id was reused (CI's wake check named its
+    // utterances by the second), not a late copy of the old one. Dropping it lost the person's words without a word.
+    if (u?.ended && message.type === 'final' && letters(message.text) && letters(message.text) !== letters(u.words)) {
+      this.utterances.delete(message.utterance);
+      u = undefined;
+    }
     if (!u) {
       if (message.type === 'cancel') return [];
       u = new Utterance(this.timing);
