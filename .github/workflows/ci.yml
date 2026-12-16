@@ -226,6 +226,25 @@ jobs:
           name: app-control-coverage-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
           path: ${{ runner.temp }}/app-control-coverage
           if-no-files-found: warn
+      # A tester's real run replayed (test/realRun.test.ts): four everyday requests in "Do it" with the person's work
+      # pausing the agent, the person answering each card with a real click on a stand-in for FriedLiver's window. The
+      # cards each request stopped on and whether it got done go to the log and up as real-run-<os>. Also on a
+      # coverage-only run (whose regex can match no coverage task, to run this alone).
+      - name: The tester's real run
+        if: always() && runner.os != 'Linux'
+        timeout-minutes: 30
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_SYSTEM_SMOKE: '1'
+          FRIEDLIVER_REAL_RUN_DIR: ${{ runner.temp }}/real-run
+        run: npx vitest run test/realRun.test.ts
+      - name: The tester's real run, reported
+        if: always() && runner.os != 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-run-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/real-run
+          if-no-files-found: warn
       # The owner's scenario (test/scenario.test.ts, docs/APP-CONTROL-PLAN.md): five requests spoken with a wake word
       # ("Hey Thor"), heard by the Companion's own on-device recognizer, through FriedLiver's voice link, chat, queue and
       # app control into an editor, Chrome and a drawing app, the agent's thinking scripted (no model key on CI).
