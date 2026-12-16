@@ -1622,12 +1622,17 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       if (d2) {
         await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'move', ...pixel(d2) }).catch(() => '');
         await sleep(1500);
-        const remove = locate(dockApp(), 'remove desktop') ?? locate(dockApp(), '~remove');
-        if (remove) await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'click', ...pixel(remove) }).catch(() => '');
-        else a.log(`no remove button for Desktop 2; the Dock's tree:\n${axDump(dockApp().pid).split('\n').filter((l) => /desktop|remove|close/i.test(l)).join('\n').slice(0, 1500)}`);
-        await sleep(1000);
+        // Its remove button (an "x" on the picture's top-left corner while the pointer is over it) is not in the
+        // accessibility tree: a person clicks the corner.
+        const remove = locate(dockApp(), 'remove desktop') ?? { x: d2.x + 2, y: d2.y + 2, w: 12, h: 12 };
+        await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'click', ...pixel(remove) }).catch((e) => a.log(String(e)));
+        await sleep(1500);
+        a.log(`Desktop 2 ${locate(dockApp(), 'desktop 2') ? 'is still there' : 'removed'}`);
       }
       if (mc) await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'escape' }).catch(() => '');
+      await sleep(1000);
+      // Had the click gone to the Desktop itself, it would be in front now: back to the first.
+      for (let i = 0; i < 2; i++) await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+left' }).catch(() => '');
       await sleep(1000);
     };
     task('spaces', 'Mission Control (⌃↑), add a Space, switch to it and back (⌃→ ⌃←)', async (a) => {

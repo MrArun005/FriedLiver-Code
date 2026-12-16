@@ -460,11 +460,10 @@ func throughSystem(_ app: AXUIElement, _ pid: pid_t) -> Bool {
     let subrole: String = attribute(window, kAXSubroleAttribute as String) ?? ""
     if role == "AXSheet" || subrole == "AXDialog" || subrole == "AXSystemDialog" { return true }
     if children(window).contains(where: { (attribute($0, kAXRoleAttribute as String) as String?) == "AXSheet" }) { return true }
-    // An Open or Save panel as a window of its own: its default button says so.
-    if let button: AXUIElement = attribute(window, kAXDefaultButtonAttribute as String), let title: String = attribute(button, kAXTitleAttribute as String) {
-        return ["Open", "Save", "Choose", "Upload", "Export", "Insert", "Select"].contains(title)
-    }
-    return false
+    // An Open or Save panel as a window of its own (TextEdit's Open is an ordinary window to Accessibility): its title
+    // says so. Only a title is read here: this runs before every key, which must stay quick.
+    let title: String = attribute(window, kAXTitleAttribute as String) ?? ""
+    return ["Open", "Save", "Save As", "Export", "Import", "Choose", "Insert", "Select"].contains(title) || title.hasPrefix("Choose ")
 }
 
 func deliver(_ event: CGEvent, to pid: pid_t, system: Bool) {
