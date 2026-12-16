@@ -170,9 +170,10 @@ Start, dragging a file from one app into another) and in apps that draw themselv
   snip) and Win+1 to Win+9; **Win+L (lock) is caution**; Win+V (clipboard history) and Win+R (the Run box, which runs
   any command) are refused, as is anything not listed. On the Mac, Mission Control's keys, the keyboard's way to what a
   trackpad swipe does: ⌃↑ (Mission Control), ⌃↓ (the app's windows), ⌃← and ⌃→ (the Space on either side).
-- **Keys into another process's panel** (Mac): while the app has the keyboard focus, keys and typing go through the
-  system as a keyboard's would, so they reach an Open or Save panel a sandboxed app has another process draw
-  (Safari's "Choose Files to Upload"); otherwise they go to the app's process only, as before.
+- **Keys into another process's panel** (Mac): keys and typing go to the app's process only. An Open or Save panel a
+  sandboxed app has another process draw (Safari's "Choose Files to Upload") may not get them. Sending them through the
+  system while such a panel showed was tried on feat/os-coverage and taken out (2026-12-16): ui-check's typing after a
+  click lost its text with it.
 - **Tooltips** (Mac): a tooltip is a window of its own with nothing in the accessibility tree; `system_ui_read`
   reads the app's tooltip on screen from its picture (OCR, with OCR's refusals) and adds it after the outline. On
   Windows a tooltip is one of the app's pop-ups.

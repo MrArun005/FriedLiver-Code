@@ -344,8 +344,7 @@ read the clipboard or screenshot a window. What stands in the way:
   Win+S) carry no risk of their own. The Windows key is a modifier only for a fixed list of the shell's shortcuts
   (snapping, Task View and virtual desktops, the desktop, Explorer, Settings, a screen snip); Win+L (lock) is caution,
   and Win+V (the clipboard history) and Win+R (the Run box) are refused. On the Mac, Mission Control's keys go to the
-  system. Keys and typing go through the system (not only to the app's process) only while the app has the keyboard
-  focus, so they reach an Open or Save panel another process draws for it. On Windows the Companion's and overlay's windows are left out of screen pictures
+  system. Other keys and typing go to the app's process only. On Windows the Companion's and overlay's windows are left out of screen pictures
   by content protection; the IDE's main window is not (screen sharing).
 - **Retention.** Window screenshots for the model: deleted once used or after 10 minutes at most (above).
   Voice: the dictation helper streams audio to the on-device recognizer and writes none; meeting notes keep

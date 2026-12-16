@@ -280,8 +280,7 @@ two notification tasks, which CI's Mac cannot show, and #71's canvas OCR, not pa
 What changed to get there: an app's pop-ups are read and acted on (Windows: roots #2…, found by FindWindowEx since
 EnumWindows and UI Automation's root leave the shell's windows out; a submenu is opened, not invoked); Store apps by
 their own process name; the Windows key as a modifier for a fixed list, and Mission Control's keys on the Mac, sent to
-the system; on the Mac, keys and typing reach an Open or Save panel another process draws (through the system, only
-while the app shows a sheet, dialog or panel, modifiers let go after); a Mac tooltip read from its picture; "Exit Full
+the system; a Mac tooltip read from its picture; "Exit Full
 Screen" is no longer caution; a screen point over the shell's own windows (Task View, Start, search, the notification
 centre) names them, not the window beneath.
 
