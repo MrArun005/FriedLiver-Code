@@ -101,6 +101,7 @@ describe('download integrity helpers', () => {
     const build = fs.readFileSync(path.join(root, 'scripts', 'build.mjs'), 'utf8');
     expect(build).toContain("'NSMicrophoneUsageDescription'");
     expect(build).toContain("'NSSpeechRecognitionUsageDescription'");
+    expect(build).toContain("'NSAppleEventsUsageDescription'");
     const finish = build.indexOf('finishMacApp(path.join(appDir, app), signing);');
     expect(finish).toBeGreaterThan(-1);
     expect(finish).toBeLessThan(build.indexOf("run('codesign', codesignArgs(path.join(appDir, app), { ...signing, deep: true })"));

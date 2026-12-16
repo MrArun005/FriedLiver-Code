@@ -36,6 +36,23 @@ export function activateRestricted(context: vscode.ExtensionContext): void {
       }),
     );
   }
+  void revealOnce(context);
   // Trusted: start again with everything (VS Code restarts the extension host; open editors and terminals stay).
   context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => void vscode.commands.executeCommand('workbench.action.restartExtensionHost')));
+}
+
+/**
+ * A new folder opens in Restricted Mode without asking when it is empty (VS Code prompts only for a folder with files),
+ * and the right side bar then shows upstream's chat container, which is blank in FriedLiver: the "empty panel" a new
+ * person saw. Show the FriedLiver Agents container instead, with its trust page, once per folder (as extension.ts's
+ * revealOnFirstStart does once trusted; the same key, so trusting it later doesn't move the side bar again).
+ */
+async function revealOnce(context: vscode.ExtensionContext): Promise<void> {
+  const fork = vscode.env.appName.startsWith('FriedLiver');
+  const store = fork && vscode.workspace.workspaceFolders ? context.workspaceState : context.globalState;
+  if (!store || store.get<boolean>('friedliver.revealed')) return;
+  await store.update('friedliver.revealed', true);
+  await vscode.commands.executeCommand('workbench.view.extension.friedliver');
+  // Opening the container takes focus; give it back to the file being edited.
+  if (vscode.window.activeTextEditor) await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
 }

@@ -8,8 +8,9 @@ const calls: { kind: string; id: string }[] = [];
 const views = new Map<string, { resolveWebviewView(v: unknown): void }>();
 let granted: (() => void) | undefined;
 vi.mock('vscode', () => ({
+  env: { appName: 'FriedLiver' },
   Uri: { joinPath: (base: { path: string }, ...parts: string[]) => ({ path: [base.path, ...parts].join('/') }) },
-  workspace: { getConfiguration: () => ({ get: (_k: string, d: unknown) => d }), onDidGrantWorkspaceTrust: (fn: () => void) => ((granted = fn), { dispose() {} }) },
+  workspace: { workspaceFolders: [{ name: 'new-project' }], getConfiguration: () => ({ get: (_k: string, d: unknown) => d }), onDidGrantWorkspaceTrust: (fn: () => void) => ((granted = fn), { dispose() {} }) },
   window: {
     registerWebviewViewProvider: (id: string, p: { resolveWebviewView(v: unknown): void }) => (views.set(id, p), calls.push({ kind: 'view', id }), { dispose() {} }),
     registerTreeDataProvider: (id: string) => (calls.push({ kind: 'tree', id }), { dispose() {} }),
@@ -49,7 +50,13 @@ describe('Restricted Mode', () => {
   it('each view shows the trust page; only Trust and Open Folder do anything; trusted, FriedLiver starts in full', async () => {
     const { activateRestricted, RESTRICTED_VIEWS } = await import('../src/restricted');
     const subs: unknown[] = [];
-    activateRestricted({ subscriptions: subs, extensionUri: { path: '/ext' }, extension: { packageJSON: manifest } } as never);
+    const state = new Map<string, unknown>();
+    const workspaceState = { get: (k: string) => state.get(k), update: async (k: string, v: unknown) => void state.set(k, v) };
+    activateRestricted({ subscriptions: subs, extensionUri: { path: '/ext' }, extension: { packageJSON: manifest }, workspaceState } as never);
+    // A folder opened in Restricted Mode for the first time shows the Agents container (its trust page), not a blank bar.
+    await vi.waitFor(() => expect(calls.filter((c) => c.kind === 'run').map((c) => c.id)).toEqual(['workbench.view.extension.friedliver']));
+    expect(state.get('friedliver.revealed')).toBe(true);
+    calls.splice(0, calls.length, ...calls.filter((c) => c.kind !== 'run'));
     expect(calls.filter((c) => c.kind === 'view').map((c) => c.id)).toEqual([...RESTRICTED_VIEWS]);
     expect(calls.filter((c) => c.kind === 'tree').map((c) => c.id)).toEqual(['friedliver.accounts']);
     // Every contributed command answers (with the same words), none does its work.
@@ -65,6 +72,10 @@ describe('Restricted Mode', () => {
     onMessage!({ type: 'openFolder' });
     expect(calls.filter((c) => c.kind === 'run').map((c) => c.id)).toEqual(['workbench.trust.manage', 'workbench.action.files.openFolder']);
     granted!();
+    // Once per folder: the next start in Restricted Mode leaves the side bar as the person left it.
+    activateRestricted({ subscriptions: [], extensionUri: { path: '/ext' }, extension: { packageJSON: manifest }, workspaceState } as never);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(calls.filter((c) => c.kind === 'run' && c.id === 'workbench.view.extension.friedliver')).toEqual([]);
     expect(calls.filter((c) => c.kind === 'run').at(-1)?.id).toBe('workbench.action.restartExtensionHost');
   });
 });

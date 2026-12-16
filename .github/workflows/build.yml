@@ -297,6 +297,11 @@ jobs:
           echo "APP=$(ls -d "$PWD"/build/app/*.app | head -1)" >> "$GITHUB_ENV"
       - name: Screenshots
         run: node scripts/workbench-shots.mjs --app "$APP" --out shots --themes fl-dark,fl-light --sizes 1440x900
+      # What a new person sees in the Agents panel on a fresh profile (scripts/first-run-shots.mjs): Restricted Mode,
+      # no folder, and a folder trusted from the panel; fails when the panel is empty.
+      - name: First-run panel
+        if: always()
+        run: node scripts/first-run-shots.mjs --app "$APP" --out shots/first-run
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
