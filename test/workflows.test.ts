@@ -29,7 +29,7 @@ function runScripts(text: string): string[] {
 
 describe('GitHub workflows', () => {
   it('exist', () => {
-    expect(workflows.sort()).toEqual(['build.yml', 'ci.yml', 'companion-app.yml', 'companion-cross.yml', 'companion-release.yml', 'index-bench.yml', 'release.yml', 'update-prs.yml', 'upstream.yml', 'workbench-shots.yml']);
+    expect(workflows.sort()).toEqual(['build.yml', 'ci.yml', 'companion-app.yml', 'companion-cross.yml', 'companion-release.yml', 'index-bench.yml', 'release.yml', 'update-prs.yml', 'upstream.yml', 'win-update.yml', 'workbench-shots.yml']);
   });
 
   for (const file of workflows) {
@@ -123,9 +123,13 @@ describe('GitHub workflows', () => {
 
   it('releases only from main after CI passed, then checks the published Mac app', () => {
     const release = read('release.yml');
-    expect(release).toMatch(/^on:\n {2}workflow_dispatch:\n\n/m);
+    expect(release).toMatch(/^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}ci_override:\n/m);
     expect(release).toContain('refs/heads/main');
     expect(release).toContain('completed/success');
+    // Not green: it stops unless the owner gave a reason, which then heads the notes.
+    const guard = release.slice(release.indexOf('Main only, and only when CI passed'), release.indexOf('uses: actions/checkout@'));
+    expect(guard).toMatch(/if \[ -z "\$CI_OVERRIDE" \]; then\n\s+echo "::error::CI on main[^\n]*\n\s+exit 1/);
+    expect(release).toMatch(/CI_OVERRIDE: \$\{\{ inputs\.ci_override \}\}\n\s+run: node scripts\/release\.mjs/);
     expect(release).toContain('uses: ./.github/workflows/build.yml');
     const verify = release.slice(release.indexOf('\n  verify:'));
     expect(verify).toContain('runs-on: macos-latest');
