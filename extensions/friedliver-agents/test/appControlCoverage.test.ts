@@ -321,7 +321,11 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       const bin = installed?.bin ?? mkdtempSync(path.join(os.tmpdir(), 'fl-cov-bin-'));
       if (!installed) execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'ignore', timeout: 900_000 });
       uiHelper = path.join(bin, 'friedliver-ui');
-      if (execFileSync(uiHelper, ['read', String(process.pid), '-', '0', '1', '1'], { encoding: 'utf8' }).includes('"trusted":false')) skipAll = 'Accessibility is not granted here';
+      if (installed && !existsSync(uiHelper)) {
+        // As the installed app takes it (extension.ts): without its helper the system_ui_* tools say so, task by task.
+        console.log(`::error title=No app-control helper in the installed app::${uiHelper} is missing (${installed.what})`);
+        uiHelper = undefined;
+      } else if (execFileSync(uiHelper, ['read', String(process.pid), '-', '0', '1', '1'], { encoding: 'utf8' }).includes('"trusted":false')) skipAll = 'Accessibility is not granted here';
     }
     sys = new SystemControl({ home: os.homedir(), shotsBase: dir, ...(uiHelper ? { uiHelper } : {}) });
     site = await server();

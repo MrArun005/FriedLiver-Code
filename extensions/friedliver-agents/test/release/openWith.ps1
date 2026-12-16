@@ -1,0 +1,95 @@
+# Windows, after FriedLiver is installed: an editor that registers for .txt files makes Windows ask "How do you want to
+# open this file?" the next time one is opened (ci.yml runs its tasks before VS Code is installed for the same reason).
+# A person answers it once; so does this, the way a person would: a .txt file is opened, and if Windows asks, Notepad
+# is chosen for good ("Always"). What Windows asked and what was chosen go to the log, with screenshots.
+#   powershell -File openWith.ps1 <folder for screenshots>
+param([Parameter(Mandatory = $true)][string]$Shots)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+New-Item -ItemType Directory -Force -Path $Shots | Out-Null
+
+function Shot([string]$name) {
+  $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+  $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+  $bmp.Save((Join-Path $Shots "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose(); $bmp.Dispose()
+}
+
+$A = [System.Windows.Automation.AutomationElement]
+$T = [System.Windows.Automation.TreeScope]
+function Named($in, [string]$name, $type) {
+  $c = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $name)
+  if ($type) { $c = New-Object System.Windows.Automation.AndCondition($c, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, $type))) }
+  return $in.FindFirst($T::Descendants, $c)
+}
+function Press($e) {
+  $p = $null
+  if ($e.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select(); return }
+  if ($e.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle(); return }
+  if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); return }
+  throw "cannot press '$($e.Current.Name)'"
+}
+
+$file = Join-Path $env:RUNNER_TEMP 'first-open.txt'
+Set-Content -Path $file -Value 'The first .txt file opened after installing FriedLiver.'
+Get-Process -Name notepad, OpenWith -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Process -FilePath $file
+$asked = $null
+$notepad = $null
+$deadline = (Get-Date).AddSeconds(30)
+do {
+  Start-Sleep -Milliseconds 500
+  $asked = Get-Process -Name OpenWith -ErrorAction SilentlyContinue | Select-Object -First 1
+  $notepad = Get-Process -Name notepad -ErrorAction SilentlyContinue | Select-Object -First 1
+} until ($asked -or $notepad -or (Get-Date) -gt $deadline)
+if (-not $asked) {
+  Write-Output "Windows did not ask how to open .txt files; it opened them in: $(if ($notepad) { 'Notepad' } else { 'nothing within 30 s' })"
+  Get-Process -Name notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+  exit 0
+}
+Start-Sleep -Seconds 2
+Shot 'windows-asks-how-to-open-txt'
+$window = $null
+for ($i = 0; $i -lt 20 -and -not $window; $i++) {
+  $window = $A::RootElement.FindFirst($T::Children, (New-Object System.Windows.Automation.PropertyCondition($A::ProcessIdProperty, $asked.Id)))
+  if (-not $window) { Start-Sleep -Milliseconds 500 }
+}
+if (-not $window) { throw 'the "How do you want to open" window could not be read' }
+Write-Output "::notice title=Windows asked after the install::$($window.Current.Name)"
+foreach ($e in $window.FindAll($T::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+  if ($e.Current.Name) { Write-Output ("  {0} '{1}'" -f $e.Current.ControlType.ProgrammaticName, $e.Current.Name) }
+}
+$choice = Named $window 'Notepad' ([System.Windows.Automation.ControlType]::ListItem)
+if (-not $choice) { $choice = Named $window 'Notepad' $null }
+if (-not $choice) { throw 'Notepad is not offered' }
+Press $choice
+Start-Sleep -Milliseconds 500
+$always = Named $window 'Always' ([System.Windows.Automation.ControlType]::Button)
+if ($always) {
+  Press $always
+} else {
+  # The older dialog: "Always use this app to open .txt files", then OK.
+  $box = $window.FindAll($T::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox))) | Where-Object { $_.Current.Name -like 'Always use this app*' } | Select-Object -First 1
+  if ($box) {
+    $t = $null
+    if ($box.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$t) -and $t.Current.ToggleState -ne 'On') { $t.Toggle() }
+  }
+  $ok = Named $window 'OK' ([System.Windows.Automation.ControlType]::Button)
+  if (-not $ok) { throw 'neither "Always" nor "OK" is offered' }
+  Press $ok
+}
+$deadline = (Get-Date).AddSeconds(20)
+do { Start-Sleep -Milliseconds 500; $notepad = Get-Process -Name notepad -ErrorAction SilentlyContinue | Select-Object -First 1 } until ($notepad -or (Get-Date) -gt $deadline)
+Shot 'answered-notepad-always'
+if (-not $notepad) { throw 'Notepad did not open after it was chosen' }
+Write-Output 'Answered as a person would: .txt files open in Notepad, always.'
+Get-Process -Name notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+# Asked again? Then the answer did not stick: the suites would meet it, so say so here.
+Start-Process -FilePath $file
+Start-Sleep -Seconds 6
+$again = Get-Process -Name OpenWith -ErrorAction SilentlyContinue
+Shot 'second-open'
+Get-Process -Name notepad, OpenWith -ErrorAction SilentlyContinue | Stop-Process -Force
+if ($again) { throw 'Windows asked again how to open .txt files' }

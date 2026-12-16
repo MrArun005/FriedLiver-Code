@@ -152,6 +152,11 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       const bin = installedApp?.bin ?? mkdtempSync(path.join(os.tmpdir(), 'fl-ui-bin-'));
       if (!installedApp) execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'ignore', timeout: 900_000 });
       uiHelper = path.join(bin, 'friedliver-ui');
+      if (installedApp && !existsSync(uiHelper)) {
+        // As the installed app takes it (extension.ts): without its helper the system_ui_* tools say so, step by step.
+        console.log(`::error title=No app-control helper in the installed app::${uiHelper} is missing (${installedApp.what})`);
+        uiHelper = undefined;
+      }
     }
     setUpApps();
     // The FriedLiver pointer shows each action in the recording, as it would for a person.

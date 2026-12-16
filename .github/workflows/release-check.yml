@@ -189,9 +189,17 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = macOS ]; then command -v ffmpeg || brew install ffmpeg; else command -v ffmpeg || choco install ffmpeg -y --no-progress; fi
 
+      # Installing an editor makes Windows ask "How do you want to open this file?" at the next .txt opened: answered
+      # once, Notepad always, as a person would (what it asked: the log and screenshots in install/).
+      - name: The first .txt file opened after the install (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File extensions/friedliver-agents/test/release/openWith.ps1 "$env:RUNNER_TEMP\release-check\install"
+
       # The suites, as ci.yml runs them on the source tree, each inside the installed app (test/release/run.mjs).
       - name: App-control tasks, in the installed app
-        if: contains(inputs.suites, 'tasks')
+        if: always() && env.FRIEDLIVER_APP != '' && contains(inputs.suites, 'tasks')
         timeout-minutes: 45
         working-directory: extensions/friedliver-agents
         shell: bash
