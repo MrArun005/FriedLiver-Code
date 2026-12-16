@@ -46,7 +46,7 @@ import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
 import { installCommandFor } from './host/signin';
-import { actionsFor, showsChat, stateFor } from './host/surfaceState';
+import { actionsFor, showsChat, slimActions, slimFor, stateFor } from './host/surfaceState';
 import { ChatTabs, restoredChats, tabTitle } from './host/chatTabs';
 import { startUpdateChecks } from './host/updates';
 import { attachSurface, post, webviewHtml, webviewOptions, type Script, type Surface } from './host/webviews';
@@ -154,7 +154,9 @@ export class Controller {
   /** Chats in the editor area: each its own editor tab. */
   private readonly chatTabs = new ChatTabs<vscode.WebviewPanel>((chatId, column, preserveFocus) => {
     perfMark('chat:panel', { chat: chatId });
-    const panel = vscode.window.createWebviewPanel('friedliver.chatPanel', 'Agents', { viewColumn: column ?? vscode.ViewColumn.Active, preserveFocus }, { retainContextWhenHidden: false });
+    // Kept alive while another tab is in front: switching back is instant instead of rebuilding the page, reloading
+    // the script and redrawing the transcript. Costs memory per open chat tab only.
+    const panel = vscode.window.createWebviewPanel('friedliver.chatPanel', 'Agents', { viewColumn: column ?? vscode.ViewColumn.Active, preserveFocus }, { retainContextWhenHidden: true });
     this.adoptPanel(panel, 'chat', chatId);
   });
   private tasksPanel?: vscode.WebviewPanel;
@@ -735,7 +737,8 @@ export class Controller {
     for (const s of this.surfaces) {
       let mine = byKind.get(s.kind);
       if (!mine) byKind.set(s.kind, (mine = actionsFor(s.kind, actions)));
-      if (mine.length) post(s, mine.length === 1 ? { type: 'action', action: mine[0] } : { type: 'actions', actions: mine });
+      const own = s.single && s.selected ? slimActions(mine, s.selected) : mine;
+      if (own.length) post(s, own.length === 1 ? { type: 'action', action: own[0] } : { type: 'actions', actions: own });
     }
     this.updateDecisions();
     this.closeAnswered();
@@ -981,7 +984,8 @@ export class Controller {
           // Queued actions are already in the snapshot: send them first, while this surface isn't ready, so it never gets them twice.
           this.batcher.flush();
           surface.ready = true;
-          const state = stateFor(surface.kind, this.core.snapshot);
+          // A chat's own tab gets the other chats trimmed (slimFor): it draws one chat, not every transcript.
+          const state = surface.single && surface.selected ? slimFor(stateFor(surface.kind, this.core.snapshot), surface.selected) : stateFor(surface.kind, this.core.snapshot);
           perfMark('webview:ready', { kind: surface.kind, ...(perfOn ? { bytes: JSON.stringify(state).length } : {}) });
           post(surface, {
             type: 'snapshot',

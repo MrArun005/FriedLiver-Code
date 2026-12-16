@@ -806,8 +806,8 @@ const JumpList = memo(function JumpList({ asks, current, rail, onShow }: { asks:
   );
 });
 
-/** Groups shown at first. */
-const WINDOW = 120;
+/** Groups shown at first: a few screens of the newest (a long chat's first draw costs per group). */
+const WINDOW = 60;
 /**
  * Groups added each time you scroll up to the earliest one shown. Fewer than the first window: 120 at once held
  * the page for 60 to 100ms (445ms on a four-times-slower machine) in the middle of a scroll; a third of that is
