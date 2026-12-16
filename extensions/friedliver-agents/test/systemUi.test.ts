@@ -108,13 +108,14 @@ describe('what is asked for every time', () => {
     expect(alwaysAllowable('system_ui_act', 'app:Notes')).toBe(true);
   });
 
-  it('the tools are off until turned on, and offered on the Mac and Windows', () => {
+  it('the tools are on by default (a fresh install can use apps, in Careful), each can be turned off, offered on the Mac and Windows', () => {
     const s = systemSettings(() => undefined);
-    for (const t of UI_TOOLS) expect(s.tools[t], t).toBe(false);
+    for (const t of UI_TOOLS) expect(s.tools[t], t).toBe(true);
     expect(s.tools.system_open).toBe(true);
-    const on = systemSettings((key) => (key === 'tools' ? { globalValue: { system_ui_read: true } } : undefined));
-    expect(on.tools.system_ui_read).toBe(true);
-    expect(on.tools.system_ui_act).toBe(false);
+    expect(s.appControl).toBe('careful');
+    const off = systemSettings((key) => (key === 'tools' ? { globalValue: { system_ui_read: false } } : undefined));
+    expect(off.tools.system_ui_read).toBe(false);
+    expect(off.tools.system_ui_act).toBe(true);
     expect(unsupportedOn('win')).toEqual(['system_shortcut']);
     expect(unsupportedOn('other')).toEqual(expect.arrayContaining([...UI_TOOLS]));
     expect(unsupportedOn('mac')).toEqual([]);

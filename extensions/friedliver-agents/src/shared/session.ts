@@ -8,7 +8,7 @@ import type { AgentKey, ChatView, TokenTally, TurnUsage } from './model';
 export type ApprovalLevel = 'ask' | 'edits' | 'full';
 export const APPROVAL_LEVELS: ApprovalLevel[] = ['ask', 'edits', 'full'];
 /** The names everywhere (composer, Manager, map, status bar). */
-export const APPROVAL_NAMES: Record<ApprovalLevel, string> = { ask: 'Manual', edits: 'Edit automatically', full: 'Auto' };
+export const APPROVAL_NAMES: Record<ApprovalLevel, string> = { ask: 'Manual', edits: 'Edit automatically', full: 'Full auto' };
 export const APPROVAL_HINTS: Record<ApprovalLevel, string> = {
   ask: 'Edits and commands wait for you',
   edits: 'Edits go through on their own; commands wait for you',

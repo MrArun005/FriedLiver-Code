@@ -1,0 +1,36 @@
+diff --git a/src/vs/workbench/contrib/preferences/browser/settingsTreeModels.ts b/src/vs/workbench/contrib/preferences/browser/settingsTreeModels.ts
+index 98fa28d5..ae645f26 100644
+--- a/src/vs/workbench/contrib/preferences/browser/settingsTreeModels.ts
++++ b/src/vs/workbench/contrib/preferences/browser/settingsTreeModels.ts
+@@ -15,6 +15,7 @@ import { localize } from '../../../../nls.js';
+ import { ConfigurationTarget, getLanguageTagSettingPlainKey, IConfigurationValue } from '../../../../platform/configuration/common/configuration.js';
+ import { ConfigurationDefaultValueSource, ConfigurationScope, EditPresentationTypes, Extensions, IConfigurationRegistry } from '../../../../platform/configuration/common/configurationRegistry.js';
+ import { IProductService } from '../../../../platform/product/common/productService.js';
++import { isLinux } from '../../../../base/common/platform.js';
+ import { IManagedSettingsPresentationService } from '../../../services/configuration/common/managedSettingsPresentation.js';
+ import { Registry } from '../../../../platform/registry/common/platform.js';
+ import { USER_LOCAL_AND_REMOTE_SETTINGS } from '../../../../platform/request/common/request.js';
+@@ -28,6 +29,8 @@ import { SettingsTarget } from './preferencesWidgets.js';
+ import { ITOCEntry, tocData } from './settingsLayout.js';
+ import { IExperimentalSettingsService } from '../../../services/configuration/common/experimentalSettings.js';
+ 
++/** FriedLiver: settings that only work on macOS and Windows (greyed out on Linux). */
++export const FRIEDLIVER_MAC_WINDOWS_ONLY_TAG = 'friedliver:mac-windows-only';
+ export const ONLINE_SERVICES_SETTING_TAG = 'usesOnlineServices';
+ 
+ export interface ISettingsEditorViewState {
+@@ -399,6 +402,14 @@ export class SettingsTreeSettingElement extends SettingsTreeElement {
+ 
+ 		this.value = displayValue;
+ 		this.isConfigured = isConfigured;
++		// FriedLiver: a setting tagged `friedliver:mac-windows-only` (Mac & Windows control) does nothing on Linux: it is
++		// shown greyed out there, and a switch shows off, never "enabled" beside "not available on Linux".
++		if (isLinux && this.setting.tags?.includes(FRIEDLIVER_MAC_WINDOWS_ONLY_TAG)) {
++			this.isAgentsWindowReadOnly = true;
++			if (typeof this.value === 'boolean') {
++				this.value = false;
++			}
++		}
+ 		if (isConfigured || this.setting.tags || this.tags || this.setting.restricted || this.hasPolicyValue || hasAgentsWindowOverride || this.hasExPAssignment) {
+ 			// Don't create an empty Set for all 1000 settings, only if needed
+ 			this.tags = new Set<string>();

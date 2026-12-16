@@ -745,3 +745,57 @@ final class WakeControlsTests: XCTestCase {
         XCTAssertTrue(WakeIndicator.listening.symbol(phrase: "Hey Thor").words.contains("Hey Thor"))
     }
 }
+
+final class FirstRunTests: XCTestCase {
+    private func data(_ s: String) -> Data { Data(s.utf8) }
+
+    func testTheSharedChoiceIsABuiltInCharacterAndTheWakeWordOnly() {
+        XCTAssertEqual(FirstRun.parse(data(#"{"v":1,"character":"owl","wake":true,"at":1765800000000,"by":"editor"}"#)),
+                       FirstRun.Shared(character: "owl", wake: true, at: 1765800000000, by: "editor"))
+        XCTAssertNil(FirstRun.parse(data(#"{"v":1,"character":"../evil","wake":true,"at":1}"#)), "only a built-in character")
+        XCTAssertNil(FirstRun.parse(data(#"{"v":1,"character":"owl","wake":1,"at":1}"#)), "a number is not a yes")
+        XCTAssertNil(FirstRun.parse(data(#"{"v":2,"character":"owl","wake":true,"at":1}"#)))
+        XCTAssertNil(FirstRun.parse(data(#"{"v":1,"character":"owl","wake":true}"#)))
+        XCTAssertNil(FirstRun.parse(data("not json")))
+        XCTAssertNil(FirstRun.parse(Data(repeating: 32, count: 5000)), "not a big file")
+    }
+
+    func testWhatTheCompanionWritesReadsBackAsItsOwn() {
+        let s = FirstRun.Shared(character: "thunder", wake: false, at: 42, by: "companion")
+        XCTAssertEqual(FirstRun.parse(FirstRun.encode(s)), s)
+    }
+
+    func testOnlyANewerChoiceIsTaken() {
+        let s = FirstRun.Shared(character: "fox", wake: true, at: 10, by: "editor")
+        XCTAssertEqual(FirstRun.newer(s, than: 9), s)
+        XCTAssertNil(FirstRun.newer(s, than: 10))
+        XCTAssertNil(FirstRun.newer(nil, than: 0))
+    }
+
+    func testShownUntilDoneAndNeverInTheCommandLineChecks() {
+        XCTAssertTrue(FirstRun.shouldShow(done: false, arguments: ["Companion"]))
+        XCTAssertFalse(FirstRun.shouldShow(done: true, arguments: ["Companion"]))
+        XCTAssertFalse(FirstRun.shouldShow(done: false, arguments: ["Companion", "--wake-check", "a.aiff"]))
+    }
+
+    func testEachPermissionOffersWhatOnlyThePersonCanDo() {
+        XCTAssertEqual(FirstRun.offer(.notAsked), .ask)
+        XCTAssertEqual(FirstRun.offer(.denied), .openSettings)
+        XCTAssertEqual(FirstRun.offer(.granted), .none)
+        XCTAssertEqual(FirstRun.offer(.restricted), .none)
+        XCTAssertTrue(FirstRun.words(.granted).contains("Allowed"))
+        XCTAssertTrue(FirstRun.voiceReady(microphone: .granted, speech: .granted))
+        XCTAssertFalse(FirstRun.voiceReady(microphone: .granted, speech: .notAsked))
+        XCTAssertTrue(FirstRun.microphonePane.hasSuffix("Privacy_Microphone"))
+        XCTAssertTrue(FirstRun.speechPane.hasSuffix("Privacy_SpeechRecognition"))
+    }
+
+    func testTheCharactersAreTheEditorsList() throws {
+        // The editor's setup lists the same eight (extensions/friedliver-agents/src/shared/firstRun.ts).
+        let here = URL(fileURLWithPath: #filePath)
+        let ts = here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("extensions/friedliver-agents/src/shared/firstRun.ts")
+        let text = try String(contentsOf: ts, encoding: .utf8)
+        for name in Cast.names { XCTAssertTrue(text.contains("{ id: '\(name)',"), name) }
+    }
+}

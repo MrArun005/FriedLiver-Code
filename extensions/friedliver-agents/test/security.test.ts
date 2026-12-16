@@ -36,8 +36,12 @@ describe('settings a repository could set', () => {
     expect(userSetting(undefined)).toEqual({ value: undefined, ignored: false });
   });
 
-  it('does not run in untrusted workspaces', () => {
-    expect(manifest.capabilities.untrustedWorkspaces.supported).toBe(false);
+  it('in an untrusted workspace only shows how to trust it (Restricted Mode; test/restricted.test.ts checks what runs)', () => {
+    expect(manifest.capabilities.untrustedWorkspaces.supported).toBe('limited');
+    const src = readFileSync(path.join(__dirname, '../src/extension.ts'), 'utf8');
+    // Before the controller, the agents, the bridge or anything that reads the folder.
+    expect(src.indexOf('if (!vscode.workspace.isTrusted) return activateRestricted(context);')).toBeGreaterThan(0);
+    expect(src.indexOf('if (!vscode.workspace.isTrusted) return activateRestricted(context);')).toBeLessThan(src.indexOf('controller = new Controller(context);'));
   });
 });
 

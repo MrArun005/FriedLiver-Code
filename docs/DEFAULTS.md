@@ -231,7 +231,7 @@ What the fork keeps or changes from upstream, for the threat model in
 
 | Default | Value | Where |
 |---|---|---|
-| Workspace trust (`security.workspace.trust.enabled`) | on, as upstream | not changed. The Agents extension declares `untrustedWorkspaces.supported: false`, so it doesn't run in Restricted Mode |
+| Workspace trust (`security.workspace.trust.enabled`) | on, as upstream | not changed. The Agents extension declares `untrustedWorkspaces.supported: "limited"`: in Restricted Mode it only shows "Trust this folder to use agents" with VS Code's own trust dialog, and starts in full once trusted |
 | Renderer sandbox, context isolation | as upstream | no patch touches them. `scripts/dev.mjs` adds `--no-sandbox` only for dev runs as root on Linux |
 | Telemetry | off | `enableTelemetry: false`, no telemetry keys in product.json |
 | Update service | none | no `updateUrl` |
