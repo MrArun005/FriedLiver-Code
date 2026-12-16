@@ -423,6 +423,7 @@ async function launch(build, dir, ws, kind, run, record) {
       await press(win, KEYS.closeSide);
       await sleep(1000);
       let t0 = Date.now();
+      const opened = t0;
       await press(win, KEYS.chatTab);
       r.historyOpen = (await waitFrames(win, t0, composerState, { history: true })).ms;
       r.historyBytes = readMarks(marksFile).find((x) => x.name === 'webview:ready' && x.t >= t0)?.bytes;
@@ -442,9 +443,18 @@ async function launch(build, dir, ws, kind, run, record) {
       r.historyReopen = (await waitFrames(win, t0, composerState, { history: true })).ms;
       await sleep(1500);
       r.memoryWithChat = (await metrics(app)).memory;
+      // Whether the long chat's session started while it was on screen (ms from first opening it), or waits for a message.
+      const live = readMarks(marksFile).find((x) => (x.name === 'session/new:end' || x.name === 'session/load:end') && x.t >= opened);
+      if (live) r.historyLive = Math.round(live.t - opened);
+      // A new Claude chat now, with a chat already on screen this session (and time for its agent to start).
+      await sleep(3000);
+      t0 = Date.now();
+      await press(win, KEYS.newChat);
+      r.chatShown = (await waitFrames(win, t0, composerState, {})).ms;
+      r.chatReady = (await waitFrames(win, t0, composerState, { ready: true })).ms;
     }
     try {
-      const text = await copyReport(app, win);
+      const text = await Promise.race([copyReport(app, win), sleep(45_000).then(() => Promise.reject(new Error('the report did not come')))]);
       if (text) {
         fs.writeFileSync(path.join(OUT, 'launches', `${build.label}-run${run}-${kind}.md`), text);
         const rep = parseReport(text);
@@ -466,7 +476,16 @@ async function launch(build, dir, ws, kind, run, record) {
     if (win) await win.screenshot({ path: path.join(OUT, 'launches', `${build.label}-run${run}-${kind}-error.png`) }).catch(() => {});
   } finally {
     if (fs.existsSync(marksFile)) fs.copyFileSync(marksFile, path.join(OUT, 'launches', `${build.label}-run${run}-${kind}-marks.jsonl`));
-    await app.close().catch(() => {});
+    // Bounded: an app that doesn't quit is killed, and the bench goes on.
+    const closed = await Promise.race([app.close().then(() => true, () => true), sleep(20_000).then(() => false)]);
+    if (!closed) {
+      r.closeTimeout = true;
+      try {
+        app.process().kill('SIGKILL');
+      } catch {
+        // Gone.
+      }
+    }
     await sleep(1500);
   }
   return r;
@@ -528,10 +547,12 @@ const ROWS = [
   ['first', 'chat_agentSpawn', '  agent process spawn', 'ms'],
   ['first', 'chat_agentInitialize', '  ACP initialize', 'ms'],
   ['first', 'chat_sessionNew', '  session/new', 'ms'],
+  ['warm', 'chatReady', 'New Claude chat after a chat was shown: composer usable', 'ms'],
   ['warm', 'historyOpen', 'Long chat: opened in a tab', 'ms'],
   ['warm', 'historyBack', 'Long chat: back to its tab (2nd time)', 'ms'],
   ['warm', 'historyReopen', 'Long chat: closed and opened again', 'ms'],
   ['warm', 'historyBytes', 'Long chat: state sent to its page', 'KB'],
+  ['warm', 'historyLive', 'Long chat: its session live (ready to send)', 'ms'],
   ['first', 'fileOpen', 'Open a file (first)', 'ms'],
   ['first', 'fileOpen2', 'Open a second file', 'ms'],
   ['warm', 'fileOpen', 'Open a file (warm start)', 'ms'],

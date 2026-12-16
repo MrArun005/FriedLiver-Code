@@ -272,6 +272,12 @@ export class AgentHub {
     }
   }
 
+  /** Whether the agent runs, or could start without stopping another one (the maxRunning cap). */
+  hasRoomFor(agentId: AgentId): boolean {
+    if (this.agents.get(agentId)?.conn.running || this.starting.has(agentId)) return true;
+    return this.agents.size + this.starting.size < Math.max(1, this.options.maxRunning);
+  }
+
   /** Whether the chat's session is live in its agent's current process. */
   hasSession(chatId: string): boolean {
     return this.live(this.requireChat(chatId)) !== undefined;

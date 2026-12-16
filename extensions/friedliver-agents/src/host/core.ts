@@ -94,6 +94,7 @@ import { testAgentsOn } from './settings';
 import { RULES_CAP, type Rules } from './sharedRules';
 import { DISCUSS_READ_ONLY, Discussions, discussionAllows, discussionAllowsBridge } from './discuss';
 import { currentModel, modelCatalog, sameModel, type Who } from '../shared/discussMentions';
+import { perfMark } from '@friedliver/main/perf';
 
 const READ_ONLY = 'This chat only proposes text: FriedLiver refuses file access, commands and tools in it.';
 /** Each prompt of a chat that must stay read only says so: an adapter that can hold itself to it (Antigravity's talk only) does, whatever its mode. */
@@ -348,6 +349,8 @@ export class AgentCore {
   private readonly reported = new Map<string, Set<string>>();
   /** New tasks whose first message is on its way: their turn, not the warm start, reports a failure to start. */
   private readonly turnComing = new Set<string>();
+  /** Chats whose agent and session start in the background (prepare). */
+  private readonly preparing = new Set<string>();
   private readonly links: Connections;
   /** /discuss (discuss.ts); chats taking part in one are read-only (`discussing`) until it ends. */
   readonly discussions: Discussions;
@@ -635,6 +638,23 @@ export class AgentCore {
     this.dispatch({ t: 'created', chat: view });
     if (this.options.warmStart !== false) void this.warmStart(chat.id);
     return view;
+  }
+
+  /**
+   * A chat is on screen: its agent and session start (or its earlier session reloads) in the background, so the
+   * first message doesn't wait for them. Quietly: nothing is said in the chat when it can't start (the message
+   * that needs it says why), and never in place of another running agent (maxRunningAgents).
+   */
+  prepare(chatId: string): void {
+    const chat = this.chat(chatId);
+    if (!chat || chat.busy || chat.archived || chat.session?.live || chat.session?.starting || this.preparing.has(chatId)) return;
+    if (!this.hub.getChat(chatId) || this.hub.hasSession(chatId) || !this.hub.hasRoomFor(chat.agent)) return;
+    this.preparing.add(chatId);
+    perfMark('chat:prepare', { chat: chatId });
+    void this.ensureBridge()
+      .then(() => (this.hub.getChat(chatId) ? this.hub.startSession(chatId) : undefined))
+      .catch((err: unknown) => this.options.log?.(`${agentFace(chat.agent).name} didn't start ahead of a message in ${chatId}: ${err instanceof Error ? err.message : String(err)}`))
+      .finally(() => this.preparing.delete(chatId));
   }
 
   /**

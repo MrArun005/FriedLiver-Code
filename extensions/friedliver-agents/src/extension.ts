@@ -74,6 +74,8 @@ import { collectGallery, doneScope, type GalleryImage, type ImageStoreInfo, type
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 /** How long a message for a chat view (a composer's code reference, an item to reveal) waits for one to load. */
 const REPLAY_MS = 10_000;
+/** How long a chat stays on screen before its agent starts ahead of a message (prepareSoon). */
+const PREPARE_DELAY_MS = 1_500;
 const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' };
 /** Each agent's last known options and the user's choices: the user's own storage, never a workspace's. */
 const DEFAULTS_KEY = 'friedliver.agentDefaults';
@@ -188,6 +190,7 @@ export class Controller {
   private claudeTimer?: ReturnType<typeof setTimeout>;
   /** Connecting Claude Code to the browser, one write of ~/.claude.json at a time. */
   private claudeLink: Promise<void> = Promise.resolve();
+  private prepareTimer?: ReturnType<typeof setTimeout>;
   /** The chat last shown anywhere, so moving between side and center keeps it. */
   private lastSelected?: string;
   private agentConfig = this.readAgentConfig();
@@ -891,7 +894,10 @@ export class Controller {
       if (!chatId || !this.chatTabs.adopt(chatId, panel)) return;
       // The chat in the tab you're on is the current one (the editor's Ask, @-mentions).
       panel.onDidChangeViewState((e) => {
-        if (e.webviewPanel.active) this.lastSelected = chatId;
+        if (e.webviewPanel.active) {
+          this.lastSelected = chatId;
+          this.prepareSoon(chatId);
+        }
       });
     } else if (kind === 'welcome') this.welcomePanel = panel;
     else if (kind === 'command') this.commandPanel = panel;
@@ -974,6 +980,18 @@ export class Controller {
     }
   }
 
+  /**
+   * A chat that stays on screen a moment gets its agent and session started (core.prepare), so the first message
+   * doesn't wait for the agent to start. Not in integration tests, which count what agents start.
+   */
+  private prepareSoon(chatId: string | undefined): void {
+    if (!chatId || this.context.extensionMode === vscode.ExtensionMode.Test) return;
+    clearTimeout(this.prepareTimer);
+    this.prepareTimer = setTimeout(() => {
+      if (this.chatSurfaces().some((s) => !s.list && s.visible() && (s.selected ?? this.lastSelected) === chatId)) this.core.prepare(chatId);
+    }, PREPARE_DELAY_MS);
+  }
+
   /** Keeps a message for chat views that (re)load in the next seconds (see `replay`). */
   private remember(message: HostMessage): void {
     this.replay = [...this.replay.filter((r) => r.until > Date.now()), { message, until: Date.now() + REPLAY_MS }];
@@ -1014,6 +1032,7 @@ export class Controller {
           if (surface.kind === 'chat') {
             this.replay = this.replay.filter((r) => r.until > Date.now());
             for (const r of this.replay) post(surface, r.message);
+            if (!surface.list) this.prepareSoon(surface.selected ?? this.lastSelected);
           }
           return;
         }
@@ -1041,6 +1060,7 @@ export class Controller {
           surface.selected = m.chatId;
           this.lastSelected = m.chatId;
           this.retitle();
+          this.prepareSoon(m.chatId);
           return;
         case 'send': {
           const extra = m.refs && (await this.editor?.referencesFor(m.chatId, m.refs));
