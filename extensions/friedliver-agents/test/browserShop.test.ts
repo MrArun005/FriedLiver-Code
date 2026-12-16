@@ -181,6 +181,19 @@ const SETTINGS = `<!doctype html><html lang="en"><head><meta charset="utf-8"><ti
 <section role="alertdialog" aria-label="Delete address"><p>Delete your saved address permanently? This can’t be undone.</p><button type="button" onclick="fetch('/delete',{method:'POST'})">OK</button></section>
 </main></body></html>`;
 
+/**
+ * Tracking: a stock check that answers late (a request a moment after the click, then the page updated), a checkbox,
+ * a button that does nothing, and a link to another page.
+ */
+const TRACK = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>FL test shop — Track</title></head><body>
+<h1>Track your parcel</h1>
+<main>
+<section><button type="button" onclick="setTimeout(() => fetch('/stock').then(() => { document.getElementById('stock').textContent = 'In stock'; }), 150)">Check stock</button><p id="stock"></p></section>
+<section><label><input type="checkbox" id="updates"> Email me updates</label></section>
+<section><button type="button" id="noop">Do nothing</button></section>
+<nav><a href="/settings">Go to settings</a></nav>
+</main></body></html>`;
+
 let server: Server;
 let base = '';
 /** Every request a page sent the server, besides fetching the pages: what a click or a form got through. */
@@ -219,7 +232,7 @@ let profile = '';
 
 beforeAll(async () => {
   server = createServer((req, res) => {
-    const page = req.method === 'GET' ? ({ '/checkout': CHECKOUT, '/account': ACCOUNT, '/settings': SETTINGS } as Record<string, string>)[req.url ?? ''] : undefined;
+    const page = req.method === 'GET' ? ({ '/checkout': CHECKOUT, '/account': ACCOUNT, '/settings': SETTINGS, '/track': TRACK } as Record<string, string>)[req.url ?? ''] : undefined;
     if (page) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       res.end(page);
@@ -229,6 +242,11 @@ beforeAll(async () => {
       let body = '';
       req.on('data', (c) => (body += c));
       req.on('end', () => received.push(`${req.method} ${req.url}${body ? ` ${body}` : ''}`));
+    }
+    // The stock check answers late, like a real one.
+    if (req.url === '/stock') {
+      setTimeout(() => (res.writeHead(204), res.end()), 400);
+      return;
     }
     res.writeHead(204);
     res.end();
@@ -241,8 +259,18 @@ beforeAll(async () => {
   if (process.platform === 'linux') args.unshift('--no-sandbox');
   chrome = spawn(CHROME, args, { stdio: 'ignore' });
   const portFile = path.join(profile, 'DevToolsActivePort');
-  for (let i = 0; i < 300 && !existsSync(portFile); i++) await new Promise((r) => setTimeout(r, 100));
-  const [port, wsPath] = readFileSync(portFile, 'utf8').trim().split('\n');
+  // Chrome creates the file before it has written it, and on Windows holds it locked meanwhile (EBUSY): read it
+  // once it holds both lines, the port and the path.
+  let lines: string[] = [];
+  for (let i = 0; i < 300 && lines.length < 2; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    try {
+      if (existsSync(portFile)) lines = readFileSync(portFile, 'utf8').trim().split('\n').filter(Boolean);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EBUSY') throw err;
+    }
+  }
+  const [port, wsPath] = lines;
   fake.state.browserWs = `ws://127.0.0.1:${port}${wsPath}`;
   conn = await BrowserConn.open(fake.state.browserWs);
 }, 60_000);
@@ -316,7 +344,7 @@ async function setup(said: string, level: 'ask' | 'full', answer: (item: { text:
 }
 
 /** Opens a page in the agents' tab the way an allowed browser_open does. */
-async function open(s: Awaited<ReturnType<typeof setup>>, page: 'checkout' | 'account' | 'settings') {
+async function open(s: Awaited<ReturnType<typeof setup>>, page: 'checkout' | 'account' | 'settings' | 'track') {
   await s.panel.call({ tool: 'browser_open', url: `${base}/${page}` }, new AbortController().signal, undefined, 'chat-1');
 }
 
@@ -445,6 +473,33 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
     await new Promise((r) => setTimeout(r, 50));
     await expect(s.call({ tool: 'browser_click', text: 'Gift wrap' })).rejects.toThrow(/changed after it was checked.*nothing was done/);
     expect(await text(s, '#wrapped')).toBe('');
+  });
+
+  it('a click says what it did only once the page is quiet; one that changed nothing is not reported as done', async () => {
+    const s = await setup('Check the stock and track my parcel.', 'full');
+    await open(s, 'track');
+    // The answer arrives 150 ms + 400 ms after the click: the click is done only once it is on the page.
+    await expect(s.call({ tool: 'browser_click', text: 'Check stock' })).resolves.toMatch(/^Clicked button “Check stock”: the page changed and sent 1 request\./);
+    expect(await text(s, '#stock')).toBe('In stock');
+    // A checkbox changes only itself: that is its effect.
+    await expect(s.call({ tool: 'browser_click', selector: '#updates' })).resolves.toMatch(/: its state changed\. Now at/);
+    expect(await conn.evaluate<boolean>(s.tab().targetId, `document.querySelector('#updates').checked`)).toBe(true);
+    // A button that does nothing: never "Clicked … done".
+    await expect(s.call({ tool: 'browser_click', text: 'Do nothing' })).resolves.toMatch(/^Not confirmed: the click reached button “Do nothing”, but nothing on the page changed afterwards/);
+  });
+
+  it('after a click goes to another page, the next click or typing waits for a read of it', async () => {
+    const s = await setup('Go to settings and send support the message.', 'full');
+    await open(s, 'track');
+    await expect(s.call({ tool: 'browser_click', text: 'Go to settings' })).resolves.toMatch(/the page went to http:\/\/127\.0\.0\.1:\d+\/settings; read it with browser_snapshot before the next step/);
+    await expect(s.call({ tool: 'browser_click', text: 'Send' })).rejects.toThrow(/The page changed to http:\/\/127\.0\.0\.1:\d+\/settings during the last step: read it with browser_snapshot/);
+    await expect(s.call({ tool: 'browser_type', selector: '#pw', text: 'x' })).rejects.toThrow(/read it with browser_snapshot/);
+    // No card was shown for either: nothing was weighed on an unread page.
+    expect(s.cards.filter((c) => c.state === 'awaiting')).toEqual([]);
+    await s.call({ tool: 'browser_snapshot' });
+    // Read: now it is weighed as usual (a send asks, and is refused here).
+    await expect(s.call({ tool: 'browser_click', text: 'Send' })).rejects.toThrow(/did not allow/);
+    expect(received).toEqual([]);
   });
 
   it('a click on a tab behind another one either works or fails loudly; a covered button fails; never a false "Clicked"', async () => {

@@ -216,6 +216,8 @@ export function useHost(onMessage?: (m: HostMessage) => void) {
     const listener = (e: MessageEvent) => {
       const m = e.data as HostMessage;
       if (m.type === 'snapshot') {
+        // For the speed bench (scripts/perf-bench.mjs), which reads the page's marks.
+        performance.mark('fl/snapshot');
         setState(keyItems(undefined, m.state));
         setSelected(m.selected);
         if (m.roster) setRoster(m.roster);
@@ -237,6 +239,7 @@ export function useHost(onMessage?: (m: HostMessage) => void) {
       handler.current?.(m);
     };
     window.addEventListener('message', listener);
+    performance.mark('fl/ready');
     send({ type: 'ready' });
     return () => window.removeEventListener('message', listener);
   }, []);

@@ -7,7 +7,7 @@ import { parseCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
 import { SystemControl, systemSettings, type Exec, type ExecResult } from '../src/host/system';
 import { alwaysAllowable, DEFAULT_OFF, isUiTool, SYSTEM_TOOLS } from '../src/shared/system';
-import { dropRisk, isOsPrompt, maskSecrets, ocrOutline, ocrRefusal, ocrRisk, ocrWordsAt, searchKeys, settingsRisk } from '../src/shared/screenRisk';
+import { dropRisk, isOsPrompt, maskSecrets, ocrOutline, ocrRefusal, ocrRisk, ocrWordsAt, searchKeys, settingsRisk, systemKeys } from '../src/shared/screenRisk';
 
 const signal = new AbortController().signal;
 const UI = '/app/bin/friedliver-ui';
@@ -298,6 +298,70 @@ describe('search shortcuts (owner, delegated, 2026-12-15)', () => {
     await p.run(signal);
     expect(screen().find((e) => e.args[0] === 'hotkey')?.args).toEqual(['hotkey', 'spotlight']);
     await expect(sys.prepare({ tool: 'system_ui_keys', app: 'Finder', keys: 'win' })).rejects.toThrow(/cmd\+space/);
+  });
+});
+
+describe('the system\'s own shortcuts (owner, 2026-12-16: the Windows key as a modifier, Mission Control\'s keys)', () => {
+  it('a fixed list of Windows-key shortcuts; Win+L is caution; never Win+V (the clipboard) or Win+R (the Run box)', () => {
+    expect(systemKeys('win+left', 'win')).toMatchObject({ combo: 'win+left', risk: 'none', win: { vk: 0x25, mods: [], extended: true } });
+    expect(systemKeys('Windows + Shift + S', 'win')).toMatchObject({ combo: 'win+shift+s', risk: 'none', win: { vk: 0x53, mods: [0x10], extended: false } });
+    expect(systemKeys('ctrl+win+right', 'win')).toMatchObject({ combo: 'win+ctrl+right', win: { vk: 0x27, mods: [0x11] } });
+    for (const k of ['win+up', 'win+down', 'win+d', 'win+e', 'win+tab', 'win+ctrl+d', 'win+i', 'win+a', 'win+n', 'win+3']) expect(systemKeys(k, 'win'), k).toMatchObject({ risk: 'none' });
+    expect(systemKeys('win+l', 'win')).toMatchObject({ risk: 'caution', words: expect.stringMatching(/lock/) });
+    expect(systemKeys('win+v', 'win')).toMatch(/clipboard/);
+    expect(systemKeys('win+r', 'win')).toMatch(/Run box/);
+    for (const k of ['win+g', 'win+alt+r', 'win+h', 'win+ctrl+f4', 'win+k', 'win+p', 'win+shift+v']) expect(typeof systemKeys(k, 'win'), k).toBe('string');
+    // Not the Windows key: an ordinary combination (system_ui_keys' own path).
+    for (const k of ['ctrl+left', 'cmd+s', 'win', 'win+s']) expect(systemKeys(k, 'win'), k).toBeUndefined();
+    // The Windows key on a Mac: refused, with what the Mac has instead.
+    expect(systemKeys('win+d', 'mac')).toMatch(/only on Windows/);
+  });
+
+  it("Mission Control's keys on the Mac go to the system, not the app (a trackpad swipe's keyboard equivalent)", async () => {
+    expect(systemKeys('ctrl+up', 'mac')).toMatchObject({ mac: 'mission_control', risk: 'none' });
+    expect(systemKeys('control+right', 'mac')).toMatchObject({ mac: 'space_right' });
+    expect(systemKeys('ctrl+left', 'win')).toBeUndefined();
+    const { sys, screen } = control(by({ hotkey: { ok: true } }));
+    const p = await sys.prepare({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+right' });
+    expect(p.risk).toBe('none');
+    expect(p.text).toMatch(/Space on the right/);
+    await p.run(signal);
+    expect(screen().find((e) => e.args[0] === 'hotkey')?.args).toEqual(['hotkey', 'space_right']);
+    await expect(sys.prepare({ tool: 'system_ui_keys', app: 'Finder', keys: 'win+left' })).rejects.toThrow(/only on Windows/);
+  });
+
+  it('on Windows the key goes to PowerShell as data only, and the card says what it does; Win+L asks as caution', async () => {
+    const runs: Exec[] = [];
+    const sys = new SystemControl({
+      platform: 'win32',
+      home: 'C:\\Users\\me',
+      shotsBase: os.tmpdir(),
+      appDirs: [],
+      env: { SystemRoot: 'C:\\Windows' },
+      run: async (e): Promise<ExecResult> => {
+        runs.push(e);
+        const data = JSON.parse(Buffer.from((e.input ?? '').split('\n').pop() ?? '', 'base64').toString('utf8') || '{}') as Record<string, unknown>;
+        if ('vk' in data) return { code: 0, stdout: JSON.stringify({ ok: true, front: 'notepad' }), stderr: '' };
+        return { code: 0, stdout: JSON.stringify([{ id: 601, name: 'notepad', title: 'a.txt - Notepad' }]), stderr: '' };
+      },
+    });
+    const p = await sys.prepare({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+left' });
+    expect(p.text).toBe('Press Win+Left: snap the window in front to the left half (Win+Left)');
+    expect(p.risk).toBe('none');
+    expect(await p.run(signal)).toMatch(/in front now: notepad/);
+    const data = JSON.parse(Buffer.from(runs.at(-1)!.input!.split('\n').pop()!, 'base64').toString('utf8'));
+    expect(data).toEqual({ vk: 0x25, mods: [], extended: true });
+    expect(runs.at(-1)!.args.join(' ')).not.toMatch(/win\+left/i);
+    expect((await sys.prepare({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+l' })).risk).toBe('caution');
+    await expect(sys.prepare({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+v' })).rejects.toThrow(/clipboard/);
+  });
+});
+
+describe('keys and typing say when nothing arrived (a tester, 2026-12-20)', () => {
+  it('keys to an app that does not come to the front fail; typing with no text field focused fails', async () => {
+    const { sys } = control(() => ({}), by({ keys: { error: 'background' }, focused: { none: true }, type: { error: 'notext' } }));
+    await expect((await sys.prepare({ tool: 'system_ui_keys', app: 'Finder', keys: 'cmd+l' })).run(signal)).rejects.toThrow(/did not come to the front.*no keys were sent/);
+    await expect((await sys.prepare({ tool: 'system_ui_type', app: 'Finder', text: 'hello' })).run(signal)).rejects.toThrow(/Nothing that takes text has the keyboard/);
   });
 });
 

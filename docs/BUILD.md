@@ -155,8 +155,10 @@ and forwards levels at most 30 times a second, to the dictating chat only.
   `prepare.mjs`, which copies it into the app; `ci.yml` type-checks it on
   every push to `main` (`build.sh --check`). For a local macOS build, run it before
   `prepare.mjs`. Needs Xcode or the Command Line Tools.
-- `build.mjs` (macOS installer step) adds `NSMicrophoneUsageDescription`
-  and `NSSpeechRecognitionUsageDescription` to the app's `Info.plist` and
+- `build.mjs` (macOS installer step) adds `NSMicrophoneUsageDescription`,
+  `NSSpeechRecognitionUsageDescription` and `NSAppleEventsUsageDescription`
+  (asked when a script run in FriedLiver, osascript in the terminal or an
+  agent's command, controls another app) to the app's `Info.plist` and
   signs the helper before it signs the app, so macOS asks for permission
   once, for FriedLiver (the helper runs as the app's child).
 - The extension only runs the helper at its fixed path inside the

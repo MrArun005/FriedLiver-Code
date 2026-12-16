@@ -156,7 +156,9 @@ describe('what the pointer says', () => {
 describe('the pointer around an action', () => {
   it('shows the control before acting, keeps it during, lets it fade after; never the value typed in', async () => {
     const { o, fake } = overlay();
-    const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'text field', name: 'Password hint', frame: [100, 200, 300, 24] } : { ok: true }), o);
+    // The field holds what was filled when it is read back after.
+    const field = { nodes: [{ id: '0.3', role: 'text field', name: 'Password hint', value: 'my secret plans 1234' }] };
+    const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'text field', name: 'Password hint', frame: [100, 200, 300, 24] } : e.args[0] === 'read' ? field : { ok: true }), o);
     const p = await sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.3', action: 'set_value', value: 'my secret plans 1234' });
     const order: string[] = [];
     fake.child!.stdin!.on('data', (b: Buffer) => order.push(...b.toString().split('\n').filter(Boolean).map((l) => (JSON.parse(l) as { op: string }).op)));

@@ -187,19 +187,20 @@ Windows script.
 
 How it differs from the Mac:
 
-- **Ids** are child indexes in UI Automation's control view from the app's window (`0`). There is no `1`: the
-  menu bar is inside the window, left out unless `menus` is set, as are the title bar and scroll bars; the
-  indexes of what is left out are kept, so an id means the same either way.
+- **Ids** are child indexes in UI Automation's control view from the app's window (`0`), and from each open pop-up
+  (`2`, `3`, …). There is no `1`: the menu bar is inside the window, left out unless `menus` is set, as are the title
+  bar and scroll bars; the indexes of what is left out are kept, so an id means the same either way.
 - **Keys** go through `SendKeys`, built from a fixed table of the same keys, after the app's window is
   brought to the front. If it does not come to the front nothing is sent: the keys would go to whatever is
   there. `cmd` is Ctrl. The combinations that close, quit or switch on Windows (Alt+F4, Ctrl+W, Ctrl+Q,
-  Alt+Tab, Ctrl+Esc, Ctrl+Alt+Del) are refused on both systems; the Windows key is not a modifier FriedLiver
-  knows.
+  Alt+Tab, Ctrl+Esc, Ctrl+Alt+Del) are refused on both systems. The Windows key is a modifier only for the fixed list
+  of the shell's shortcuts in SYSTEM-CONTROL.md (Win+L caution; Win+V, Win+R refused), sent to the system.
 - **Every-time apps** include the Windows names: browsers as processes (`msedge`, `chrome`, `firefox`,
   `brave`), terminals (`WindowsTerminal`, `wt`, `cmd`, `conhost`, `powershell`, `pwsh`) and password managers.
-- **Not reached**: pop-ups that are windows of their own, and most likely apps running as administrator
-  (Windows keeps a lesser program from using them). Store apps are reached under the process that frames their
-  window (`ApplicationFrameHost`; checked with Calculator on CI).
+- **Pop-ups** that are windows of their own (context menus, submenus, drop-downs, tooltips, flyouts) are read after
+  the window as roots `#2`, `#3`, … (2026-12-16; before, they were not reached). Store apps are reached by their own
+  process name through the `ApplicationFrameHost` frame (Settings on CI), or under `ApplicationFrameHost`.
+- **Not reached**: most likely apps running as administrator (Windows keeps a lesser program from using them).
 
 Checked: the host and the rules with PowerShell mocked (`test/systemUi.test.ts`: the data goes in on stdin and
 never into the command, the SendKeys table is complete and escaped, the answers become the same words); and

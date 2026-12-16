@@ -255,7 +255,7 @@ export class BridgeRequests {
     const always = !!web?.always;
     // A purchase or a form submit by its words asks every time outside Full auto: never "this chat" or a remembered site.
     // So does a remote page steering it onto this computer or its network: not even Full auto.
-    const careful = !!guard || always || browserRisk(call.tool, call.tool === 'browser_click' ? `${call.selector ?? ''} ${call.text ?? ''}` : text).tone === 'careful';
+    const careful = !!guard || always || !!web?.money || browserRisk(call.tool, call.tool === 'browser_click' ? `${call.selector ?? ''} ${call.text ?? ''}` : text).tone === 'careful';
     const allowed = (!guard && !always && !browserNeedsApproval(call.tool, caller.approval)) || (!careful && this.allowedChats.has(`${caller.id} browser`));
     // The site it acts on: what "Always allow" remembers, and what browser.ts checks again just before acting.
     const origin = allowed || !this.host.permissions ? undefined : call.tool === 'browser_open' ? siteOrigin(call.url) : siteOrigin((await this.host.browserPage?.().catch(() => undefined))?.origin ?? '');
@@ -274,6 +274,7 @@ export class BridgeRequests {
       ...(why ? { guard: clean(why, 200) } : {}),
       ...(always ? { once: true as const } : {}),
       ...(web?.final ? { final: true as const } : {}),
+      ...(web?.money ? { money: true as const } : {}),
     };
     // Careful: no grant to remember, but the origin still rides along for the card and browser.ts's recheck.
     settled(await this.approve(caller, careful && !always ? { ...item, ...(origin ? { always: origin } : {}) } : item, auto, signal, origin && !careful ? { kind: 'site', origin } : undefined, careful));
@@ -299,7 +300,7 @@ export class BridgeRequests {
     caller: ChatView | undefined,
     call: BrowserCall,
     signal: AbortSignal,
-  ): Promise<{ text: string; always: boolean; why?: string; final: boolean; expect: { label: string; risk: UiRisk; origin?: string } } | undefined> {
+  ): Promise<{ text: string; always: boolean; why?: string; final: boolean; money: boolean; expect: { label: string; risk: UiRisk; origin?: string } } | undefined> {
     if ((call.tool !== 'browser_click' && call.tool !== 'browser_type') || !this.host.browserTarget) return undefined;
     const t = await this.host.browserTarget(call).catch(() => null);
     if (t && 'missing' in t) throw new Error(t.missing);
@@ -319,7 +320,7 @@ export class BridgeRequests {
       ? await secondCheck(settings?.secondCheck ?? 'rules', this.personsWords(caller), { risk, text, values: call.tool === 'browser_type' && risk !== 'secrets' ? [call.text] : [], context: t ? [t.label, t.around].filter(Boolean) : [] }, this.host.system?.secondCheckModel, signal)
       : undefined;
     const why = unasked ?? (always ? WEB_RISK_WORDS[risk as keyof typeof WEB_RISK_WORDS] : undefined);
-    return { text, always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}) } };
+    return { text, always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', money: risk === 'money', expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}) } };
   }
 
   /**
@@ -562,6 +563,8 @@ export class BridgeRequests {
         ...(screen ? { screen: true as const } : {}),
         // What can't be taken back says so on its card before it runs (and in the history).
         ...(final ? { final: true as const } : {}),
+        // Spending money: the red press-and-hold, whether its name says so or the words around it do.
+        ...(prepared.risk === 'money' ? { money: true as const } : {}),
         ...(review ? { autoAt: Date.now() + 3000 } : {}),
         ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit && !review ? { auto: 'Do it' } : {}),
       };
@@ -577,7 +580,7 @@ export class BridgeRequests {
     } else if (!auto) {
       this.room(id);
       const title = `Claude Code wants to ${SYSTEM_VERBS[call.tool]}${call.tool === 'system_open' || call.tool === 'system_focus' || call.tool === 'system_shortcut' ? ` ${clean(shown, 60)}` : ''}`;
-      settled(await this.waitFor(id, allowKey, title, clean(prepared.text || prepared.summary, 300), signal, grant ? { grant, agent: EXTERNAL_AGENT } : undefined, false, once));
+      settled(await this.waitFor(id, allowKey, title, clean(prepared.text || prepared.summary, 300), signal, grant ? { grant, agent: EXTERNAL_AGENT } : undefined, prepared.risk === 'money', once));
     }
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     on();
@@ -821,7 +824,8 @@ export class BridgeRequests {
       if (signal.aborted) return done('denied');
       signal.addEventListener('abort', onAbort, { once: true });
       // A review pause goes ahead by itself in seconds: its card counts down in the chat, without a popup.
-      if (!item.autoAt) this.host.notify({ chatId: caller.id, requestId, title: bridgeTitle(this.host.state, this.chat(caller.id) ?? caller, item), ...(careful ? { careful } : {}), ...(item.once ? { once: true } : {}) });
+      // Money is held on its card: its notification offers no Allow either.
+      if (!item.autoAt) this.host.notify({ chatId: caller.id, requestId, title: bridgeTitle(this.host.state, this.chat(caller.id) ?? caller, item), ...(careful || item.money ? { careful: true } : {}), ...(item.once ? { once: true } : {}) });
     });
   }
 

@@ -11,6 +11,13 @@ on:
   # update-prs.yml starts it on a pull request branch it merged main into: its push
   # (made with the workflow token) starts no workflow by itself.
   workflow_dispatch:
+    inputs:
+      # While a branch's app-control work is being made to work: only the coverage suite on macOS and Windows (a
+      # regex picks tasks by "group task", "1" runs them all). Left empty (the default), the whole run, as on main.
+      coverage_only:
+        description: Only the action coverage suite ("1", or a regex of its tasks)
+        required: false
+        default: ''
 
 # Read-only token; pull requests from forks get no secrets either (this is not pull_request_target).
 permissions:
@@ -38,12 +45,15 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run lint
-      - run: npm test
-      - run: node extensions/friedliver-theme/scripts/generate-themes.mjs --check
+      - if: '!inputs.coverage_only'
+        run: npm run lint
+      - if: '!inputs.coverage_only'
+        run: npm test
+      - if: '!inputs.coverage_only'
+        run: node extensions/friedliver-theme/scripts/generate-themes.mjs --check
       # The FriedLiver Icons font and the FriedLiver Files icons match glyphs.json (built by the hash-locked Python tools).
       - name: Icons are up to date
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !inputs.coverage_only
         run: |
           python3 -m venv "$RUNNER_TEMP/icons"
           "$RUNNER_TEMP/icons/bin/pip" install --require-hashes -r scripts/icon-font-requirements.txt
@@ -64,6 +74,7 @@ jobs:
         if: runner.os == 'macOS'
         run: command -v ffmpeg || brew install ffmpeg
       - name: System control tests
+        if: '!inputs.coverage_only'
         timeout-minutes: 40
         working-directory: extensions/friedliver-agents
         env:
@@ -77,7 +88,7 @@ jobs:
           # One file at a time: the real-desktop checks share one screen and would take its front window from each other.
           npx vitest run --no-file-parallelism test/system.test.ts test/setup.test.ts test/systemRequests.test.ts test/systemUi.test.ts test/systemTakeover.test.ts test/appControlTasks.test.ts
       - name: App-control benchmark
-        if: always() && runner.os != 'Linux'
+        if: always() && runner.os != 'Linux' && !inputs.coverage_only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-control-tasks-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
@@ -139,7 +150,7 @@ jobs:
       # The pointer tools (system_ui_point, system_ui_type) on a WinForms form of their own, alone, whatever the
       # step above did: they move the real mouse and take the foreground. The Mac's are in ui-check.sh.
       - name: Pointer tools on a real window
-        if: always() && runner.os == 'Windows'
+        if: always() && runner.os == 'Windows' && !inputs.coverage_only
         working-directory: extensions/friedliver-agents
         env:
           FRIEDLIVER_SYSTEM_SMOKE: '1'
@@ -151,7 +162,7 @@ jobs:
       # reply card (system_ui_say); and teach mode: a refused click, then a lesson step the test does as the person.
       # The screenshots go up as an artifact.
       - name: The FriedLiver pointer on a real window
-        if: always() && runner.os != 'Linux'
+        if: always() && runner.os != 'Linux' && !inputs.coverage_only
         timeout-minutes: 30
         working-directory: extensions/friedliver-agents
         env:
@@ -161,7 +172,7 @@ jobs:
           FRIEDLIVER_POINTER_CAPTURABLE: '1'
         run: npx vitest run test/systemOverlay.test.ts
       - name: The FriedLiver pointer's screenshots
-        if: always() && runner.os != 'Linux'
+        if: always() && runner.os != 'Linux' && !inputs.coverage_only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-control-pointer-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
@@ -170,7 +181,7 @@ jobs:
       # system_window and a drawn stroke (system_ui_point path) on real windows: a window tiled left and right,
       # maximized, full screen, minimized and restored; a stroke drawn in a canvas. Whatever the steps above did.
       - name: Window arranging and drawing on real windows
-        if: always() && runner.os != 'Linux'
+        if: always() && runner.os != 'Linux' && !inputs.coverage_only
         timeout-minutes: 20
         working-directory: extensions/friedliver-agents
         shell: bash
@@ -195,12 +206,17 @@ jobs:
       # The coverage suite (docs/ACTION-COVERAGE.md): what a person does on a computer, one task an action group, on the
       # real desktop, through the host code (appControlCoverage.test.ts). Each task is reported works or fails with its
       # seconds; only a broken safety rule fails the step. Recorded like the benchmark.
+      - name: Install for the coverage suite alone
+        if: inputs.coverage_only && runner.os != 'Linux'
+        working-directory: extensions/friedliver-agents
+        run: npm ci
       - name: Action coverage suite
         if: always() && runner.os != 'Linux'
         timeout-minutes: 45
         working-directory: extensions/friedliver-agents
         env:
           FRIEDLIVER_COVERAGE: '1'
+          FRIEDLIVER_COVERAGE_ONLY: ${{ inputs.coverage_only }}
           FRIEDLIVER_COVERAGE_DIR: ${{ runner.temp }}/app-control-coverage
         run: npx vitest run test/appControlCoverage.test.ts
       - name: Action coverage
@@ -218,7 +234,7 @@ jobs:
       # Everything the scenario uses is installed, and opened once and quit, here: before the recording starts, so its
       # first-launch checks (Gatekeeper, first-run windows) are not in the video.
       - name: Apps for the owner's scenario (macOS)
-        if: always() && runner.os == 'macOS'
+        if: always() && runner.os == 'macOS' && !inputs.coverage_only
         continue-on-error: true
         run: |
           command -v ffmpeg || brew install ffmpeg
@@ -235,7 +251,7 @@ jobs:
             echo "launched once: $app"
           done
       - name: Apps for the owner's scenario (Windows)
-        if: always() && runner.os == 'Windows'
+        if: always() && runner.os == 'Windows' && !inputs.coverage_only
         continue-on-error: true
         shell: pwsh
         run: |
@@ -253,11 +269,11 @@ jobs:
           }
           Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *.lnk | ForEach-Object { $_.BaseName }
       - name: The Companion, for the scenario's voice (macOS)
-        if: always() && runner.os == 'macOS'
+        if: always() && runner.os == 'macOS' && !inputs.coverage_only
         working-directory: companion-app
         run: scripts/bundle.sh
       - name: The owner's scenario
-        if: always() && runner.os != 'Linux'
+        if: always() && runner.os != 'Linux' && !inputs.coverage_only
         timeout-minutes: 60
         working-directory: extensions/friedliver-agents
         shell: bash
@@ -273,7 +289,7 @@ jobs:
           npm ci
           npx vitest run test/scenario.test.ts
       - name: The owner's scenario, recorded
-        if: always() && runner.os != 'Linux'
+        if: always() && runner.os != 'Linux' && !inputs.coverage_only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scenario-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
@@ -283,7 +299,7 @@ jobs:
       # while the game is being written to its file in the background, "find me a flight to Delhi" (the search owns the
       # screen meanwhile), then "now do a whiteboard drawing of nature". Recorded with the voice and subtitles.
       - name: The owner's overlap scenario
-        if: always() && runner.os != 'Linux'
+        if: always() && runner.os != 'Linux' && !inputs.coverage_only
         timeout-minutes: 40
         working-directory: extensions/friedliver-agents
         shell: bash
@@ -298,7 +314,7 @@ jobs:
           npm ci
           npx vitest run test/scenario.test.ts
       - name: The owner's overlap scenario, recorded
-        if: always() && runner.os != 'Linux'
+        if: always() && runner.os != 'Linux' && !inputs.coverage_only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scenario-overlap-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
@@ -308,7 +324,7 @@ jobs:
       # the cart in "Do it" (it spends nothing), see it in the cart, and press Checkout only to see the money stop ask
       # and the person refuse. No sign-in, nothing bought; a CAPTCHA or a block is recorded, never solved.
       - name: Real stores, stopped before paying
-        if: always() && runner.os != 'Linux'
+        if: always() && runner.os != 'Linux' && !inputs.coverage_only
         timeout-minutes: 45
         working-directory: extensions/friedliver-agents
         shell: bash
@@ -323,7 +339,7 @@ jobs:
           npm ci
           npx vitest run test/realStores.test.ts
       - name: Real stores, recorded
-        if: always() && runner.os != 'Linux'
+        if: always() && runner.os != 'Linux' && !inputs.coverage_only
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: real-stores-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
@@ -331,16 +347,17 @@ jobs:
           if-no-files-found: warn
       # The composer mic's Swift helper compiles (build.yml builds and bundles it).
       - name: Compile the dictation helper
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !inputs.coverage_only
         run: extensions/friedliver-agents/native/build.sh --check
       # The helper behind system_ui_* on a real window: TextEdit is opened, read, filled and sent a key.
       # Where the runner has not been granted Accessibility it warns and passes (built, not exercised).
       - name: App controls helper on a real window
-        if: always() && runner.os == 'macOS'
+        if: always() && runner.os == 'macOS' && !inputs.coverage_only
         run: extensions/friedliver-agents/native/ui-check.sh
 
   extensions:
     needs: test
+    if: '!inputs.coverage_only'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -373,7 +390,7 @@ jobs:
   # on a push to main and a manual run; pull requests stay Linux-only. Packaging stays in the job above.
   extensions-windows:
     # Not after `test`: a flake there would skip it, and these results stand on their own.
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.coverage_only
     runs-on: windows-latest
     defaults:
       run:

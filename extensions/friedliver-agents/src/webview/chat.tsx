@@ -14,6 +14,7 @@ import {
   fileConflicts,
   formatDuration,
   waitingItems,
+  EMPTY_STATE,
   parseMention,
   shortCommand,
   type AgentKey,
@@ -250,6 +251,11 @@ function App() {
             {rail && <ContextRail chat={chat} />}
             </div>
           </>
+        ) : state === EMPTY_STATE ? (
+          // Until the host's snapshot comes: saying so, not an empty page or "no chats".
+          <div class="boot" role="status">
+            Loading…
+          </div>
         ) : (
           <Empty chats={state.chats} onSelect={select} />
         )}
@@ -806,8 +812,10 @@ const JumpList = memo(function JumpList({ asks, current, rail, onShow }: { asks:
   );
 });
 
-/** Groups shown at first. */
-const WINDOW = 120;
+/** Groups drawn in a chat's first frame: the newest, so they show at once however long the chat is. */
+const FIRST = 24;
+/** Groups shown once that frame is up: a few screens of the newest (a long chat's draw costs per group). */
+const WINDOW = 60;
 /**
  * Groups added each time you scroll up to the earliest one shown. Fewer than the first window: 120 at once held
  * the page for 60 to 100ms (445ms on a four-times-slower machine) in the middle of a scroll; a third of that is
@@ -822,10 +830,17 @@ function TranscriptView({ chat, state, roster, conflicts, conflictKey, reveal, o
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   // Only the newest groups are in the page; scrolling up to the first one shown brings earlier ones in.
-  const [limit, setLimit] = useState(WINDOW);
+  const [limit, setLimit] = useState(FIRST);
   useEffect(() => {
     stick.current = true;
-    setLimit(WINDOW);
+    setLimit(FIRST);
+    // The rest of the first window comes in after the newest are on screen.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => (timer = setTimeout(() => setLimit((n) => Math.max(n, WINDOW)), 0)));
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
   }, [chat.id]);
   const { items, approvals } = useMemo(() => {
     const standing = standingError(chat.items);

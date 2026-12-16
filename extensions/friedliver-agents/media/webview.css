@@ -4365,6 +4365,11 @@ button.jump-item[aria-current='true'] {
 }
 /* No chat yet: one per agent. */
 /* §2.26: unboxed and start-aligned, the whole width; the mark beside the heading. */
+/* What a chat page shows from the moment it opens until its chat arrives (webviews.ts, chat.tsx). */
+.boot {
+  padding: var(--sp-5) var(--gutter);
+  color: var(--fg-2);
+}
 .empty {
   padding: var(--sp-5) var(--gutter);
   color: var(--fg-2);

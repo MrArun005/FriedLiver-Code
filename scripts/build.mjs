@@ -241,7 +241,8 @@ function seedVSCodeSysroot(arch) {
 
 /**
  * Before the app is signed: the usage descriptions macOS shows when the composer's mic first asks
- * for the microphone and speech recognition (Electron's Info.plist has no speech one), and the
+ * for the microphone and speech recognition (Electron's Info.plist has no speech one) and when a script run in it
+ * (osascript, by the person in the terminal or by an agent's command) first controls another app, and the
  * dictation helper (extensions/friedliver-agents/native/build.sh, built by CI) executable and
  * signed first, so the app's signature seals it. Without the helper the mic shows the Fn Fn hint.
  */
@@ -250,6 +251,9 @@ function finishMacApp(appPath, signing) {
 	for (const [key, text] of [
 		['NSMicrophoneUsageDescription', 'FriedLiver listens while you dictate a message with the mic button.'],
 		['NSSpeechRecognitionUsageDescription', 'FriedLiver turns what you say into text when you dictate a message.'],
+		// FriedLiver's own app control clicks and types through Accessibility (its bin/ helpers), not Apple Events: macOS
+		// asks this only for a script someone runs inside FriedLiver, and names the app it wants to control.
+		['NSAppleEventsUsageDescription', 'A command run in FriedLiver, by you in the terminal or by an agent you allowed to run it, wants to control this app with AppleScript. FriedLiver itself does not script other apps.'],
 	]) {
 		run('plutil', ['-replace', key, '-string', text, plist]);
 	}
