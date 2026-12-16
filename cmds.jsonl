@@ -16,3 +16,5 @@
 {"tool":"system_ui_say","args":{"text":"Saved tictactoe.html. Opening it in the browser…","seconds":4},"run":true,"shot":false}
 {"tool":"system_open","args":{"url":"file:///D:/a/_temp/demo/tictactoe.html"},"run":true,"shot":false}
 {"wait":7000,"tool":"system_apps","args":{},"run":true}
+{"tool":"system_open","args":{"path":"D:\\a\\_temp\\demo\\tictactoe.html"},"run":true,"shot":false}
+{"wait":8000,"tool":"system_apps","args":{},"run":true}
