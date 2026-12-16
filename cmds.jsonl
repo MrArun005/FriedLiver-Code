@@ -76,3 +76,4 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
 {"relay": {"say": "Searching YouTube for lo-fi music."}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_open", "args": {"url": "https://www.youtube.com/results?search_query=lofi+hip+hop+radio", "in": "Google Chrome"}}, "relayWaitMs": 2500, "shot": true}
+{"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; tail -3 \"$R/log.jsonl\" | cut -c1-200; ls \"$R/cmd\"","shot":true}
