@@ -241,7 +241,10 @@ reads apps that draw themselves.
 
 "Before" is the "now" after `feat/everything` (runs 49549304943, 49551807992); "now" is the coverage suite on CI's
 desktops on `feat/os-coverage`: coverage-only runs 49695701382, 49698618070, 49703428465, 49706412934 and the full
-run named at the end. Each "works" is a task in `test/appControlCoverage.test.ts`, recorded (`desktop.mp4` in the
+runs 49762325469 and 49798060681 (d1ad352, merged with main at #92): Windows 42 of 42 in both; macOS 37 of 40 (the
+two notification tasks, which CI's Mac cannot show, and #71's canvas OCR, not part of this work). The Mac job of
+49798060681 still fails two checks outside the suite: ui-check.sh's "typed after a click" (TextEdit keeps
+"Replaced" and loses " typed by pointer"; it passes on main) and a flaky "edit and save" in the benchmark. Each "works" is a task in `test/appControlCoverage.test.ts`, recorded (`desktop.mp4` in the
 `app-control-coverage-*` artifacts).
 
 | # | Action | macOS before → now | Windows before → now | Run(s) |
