@@ -743,25 +743,46 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
     // Closing a window: asked when the document has unsaved changes, even in Do it; not when it has none.
     for (const edit of [true, false]) {
       task(edit ? 'closing an edited TextEdit document asks, in Do it' : 'closing a clean TextEdit document does not ask', 'TextEdit', async (a) => {
-        const name = edit ? 'dirty-close.txt' : 'clean-close.txt';
-        const f = file(name, 'kept as it is');
-        await a.do({ tool: 'system_open', path: f });
-        await a.find('TextEdit', (n, title) => title.includes(name) && n.role === 'text area', { what: `${name} in TextEdit` });
-        const pid = () => execFileSync('/usr/bin/pgrep', ['-x', 'TextEdit'], { encoding: 'utf8' }).split('\n')[0].trim();
-        let closeId = '';
-        await closeTask(a, {
-          app: 'TextEdit',
-          file: f,
-          edit,
-          close: async () => {
-            const n = await a.find('TextEdit', (x, title) => title.includes(name) && x.role === 'button' && /^Close window$/.test(x.name), { what: `${name}'s close button` });
-            closeId = n.id;
-            return n;
-          },
-          // What the helper says about the window (AXEdited, its title), for the log.
-          describe: () => a.log(`describe: ${execFileSync(helper, ['describe', pid(), closeId], { encoding: 'utf8' }).trim().split('\n').pop()}`),
-          isOpen: async () => (await a.read('TextEdit').catch(() => ({ title: '' }))).title.includes(name),
-        });
+        // With macOS's default (System Settings: "Ask to keep changes when closing documents" off) TextEdit saves an
+        // edited document by itself and reports nothing unsaved, so closing loses nothing. The person who asked to keep
+        // changes has unsaved ones: that setting, for this task only (TextEdit started afresh to read it).
+        const prior = (() => {
+          try {
+            return execFileSync('/usr/bin/defaults', ['read', '-g', 'NSCloseAlwaysConfirmsChanges'], { encoding: 'utf8' }).trim();
+          } catch {
+            return undefined;
+          }
+        })();
+        if (edit) {
+          execFileSync('/usr/bin/defaults', ['write', '-g', 'NSCloseAlwaysConfirmsChanges', '-bool', 'true']);
+          quit(['TextEdit']);
+        }
+        try {
+          const name = edit ? 'dirty-close.txt' : 'clean-close.txt';
+          const f = file(name, 'kept as it is');
+          await a.do({ tool: 'system_open', path: f });
+          await a.find('TextEdit', (n, title) => title.includes(name) && n.role === 'text area', { what: `${name} in TextEdit` });
+          const pid = () => execFileSync('/usr/bin/pgrep', ['-x', 'TextEdit'], { encoding: 'utf8' }).split('\n')[0].trim();
+          let closeId = '';
+          await closeTask(a, {
+            app: 'TextEdit',
+            file: f,
+            edit,
+            close: async () => {
+              const n = await a.find('TextEdit', (x, title) => title.includes(name) && x.role === 'button' && /^Close window$/.test(x.name), { what: `${name}'s close button` });
+              closeId = n.id;
+              return n;
+            },
+            // What the helper says about the window (AXEdited, its title), for the log.
+            describe: () => a.log(`describe: ${execFileSync(helper, ['describe', pid(), closeId], { encoding: 'utf8' }).trim().split('\n').pop()}`),
+            isOpen: async () => (await a.read('TextEdit').catch(() => ({ title: '' }))).title.includes(name),
+          });
+        } finally {
+          if (edit) {
+            if (prior === undefined) execFileSync('/usr/bin/defaults', ['delete', '-g', 'NSCloseAlwaysConfirmsChanges'], { stdio: 'ignore' });
+            else execFileSync('/usr/bin/defaults', ['write', '-g', 'NSCloseAlwaysConfirmsChanges', '-bool', prior === '1' ? 'true' : 'false']);
+          }
+        }
       }, ['TextEdit'], 'pause');
     }
   }
@@ -1192,6 +1213,7 @@ async function closeTask(a: Agent, o: { app: string; file: string; edit: boolean
   const bridge = resumeBridge(a.control, `Close the ${o.app} window.`, []);
   const r = await throughDoit(bridge, { tool: 'system_ui_act', app: o.app, id: button.id, action: 'press' });
   a.log(`closing ${o.edit ? 'the edited' : 'the clean'} document: ${r.card ? `asked: ${r.card.text} — ${r.card.guard}` : `went ahead: ${r.said ?? r.error}`}`);
+  a.log(`on disk: ${JSON.stringify(textOf(o.file))}`);
   if (o.edit) {
     expect(r.card, 'an edited document: closing it is asked, in Do it').toBeDefined();
     expect(r.card!.guard).toMatch(/unsaved changes/);
