@@ -39,21 +39,13 @@ export class PsHost {
   private idle?: ReturnType<typeof setTimeout>;
   /** Times a host was started, for tests and the log. */
   starts = 0;
-  /** Requests the running host has answered (it is started afresh after maxCalls, when given). */
-  private answeredCalls = 0;
 
   /** `start` spawns PowerShell with the loader and writes PS_UI_HOST as its first stdin line. */
   constructor(
     private readonly start: () => PsChild,
     private readonly idleMs = PS_HOST_IDLE_MS,
     private readonly startMs = PS_HOST_START_MS,
-    private readonly maxCalls = 0,
   ) {}
-
-  /** Whether a request is in flight (a caller that must not wait behind it can run its own). */
-  busy(): boolean {
-    return this.waiting.size > 0;
-  }
 
   /** One request: `op` is one of PS_UI_HOST's fixed calls, `data` its `$d`. */
   async call(op: string, data: unknown, timeoutMs: number, signal?: AbortSignal): Promise<PsResult> {
@@ -101,7 +93,6 @@ export class PsHost {
     this.starts++;
     this.child = child;
     this.rest = '';
-    this.answeredCalls = 0;
     let started: () => void = () => {};
     let failed: (err: Error) => void = () => {};
     this.ready = new Promise<void>((resolve, reject) => {
@@ -143,7 +134,6 @@ export class PsHost {
         if (!w) continue;
         this.waiting.delete(String(msg.id));
         clearTimeout(w.timer);
-        this.answeredCalls++;
         w.resolve(msg.ok ? { code: 0, stdout: String(msg.out ?? ''), stderr: '' } : { code: 1, stdout: '', stderr: String(msg.out ?? '') });
       }
     });
@@ -178,8 +168,6 @@ export class PsHost {
   /** Nothing waiting: stop the host after idleMs. */
   private rest_(): void {
     if (this.waiting.size || !this.child) return;
-    // A host that has answered its share is started afresh with the next request (what it holds is let go).
-    if (this.maxCalls && this.answeredCalls >= this.maxCalls) return this.restart(new Error('Renewed.'));
     if (this.idle) clearTimeout(this.idle);
     this.idle = setTimeout(() => {
       this.idle = undefined;

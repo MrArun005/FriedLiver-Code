@@ -43,67 +43,18 @@ import ApplicationServices
 /// before the answer, however the command ends.
 var putBack: (() -> Void)? = nil
 
-/// A request to the long-lived helper (`serve`): its id, and what a one-off run would have had on standard input and
-/// in its environment. Nil in a one-off run.
-final class Served {
-    let id: String
-    let input: Data
-    let env: [String: String]
-    let done = DispatchSemaphore(value: 0)
-    init(id: String, input: Data, env: [String: String]) {
-        self.id = id
-        self.input = input
-        self.env = env
-    }
-}
-var served: Served? = nil
-
-/// Standard input, or the request's input when serving.
-func standardInput() -> Data {
-    if let request = served { return request.input }
-    return FileHandle.standardInput.readDataToEndOfFile()
-}
-
-/// The environment, or the request's when serving (FL_UI_RESTORE, FL_UI_BACKGROUND).
-func environment(_ name: String) -> String? {
-    if let request = served { return request.env[name] }
-    return ProcessInfo.processInfo.environment[name]
-}
-
-/// One answer line when serving: base64 of {"id", "ok", "out"}, as src/host/psHost.ts reads them.
-func answer(_ id: String, ok: Bool, out: String) {
-    let data = (try? JSONSerialization.data(withJSONObject: ["id": id, "ok": ok, "out": out], options: [])) ?? Data("{}".utf8)
-    FileHandle.standardOutput.write(Data((data.base64EncodedString() + "\n").utf8))
-}
-
-/// The request is answered: its thread ends here (the next request gets a new one).
-func answered(_ request: Served) -> Never {
-    served = nil
-    request.done.signal()
-    Thread.exit()
-    fatalError("a finished request's thread went on")
-}
-
 func finish(_ object: [String: Any]) -> Never {
     if let put = putBack {
         putBack = nil
         put()
     }
     let data = (try? JSONSerialization.data(withJSONObject: object, options: [])) ?? Data("{}".utf8)
-    if let request = served {
-        answer(request.id, ok: true, out: String(decoding: data, as: UTF8.self) + "\n")
-        answered(request)
-    }
     FileHandle.standardOutput.write(data)
     FileHandle.standardOutput.write(Data("\n".utf8))
     exit(0)
 }
 
 func usage() -> Never {
-    if let request = served {
-        answer(request.id, ok: false, out: "usage: friedliver-ui read|describe|act|keys <pid> …")
-        answered(request)
-    }
     FileHandle.standardError.write(Data("usage: friedliver-ui read|describe|act|keys <pid> …\n".utf8))
     exit(2)
 }
@@ -631,501 +582,467 @@ final class Settle {
     }
 }
 
-/// One command, as its arguments say: from the command line, or one request of `serve` on a thread of its own.
-func run(_ arguments: [String]) -> Never {
-    guard arguments.count >= 3, let pid = pid_t(arguments[2]), pid > 0 else { usage() }
-    let command = arguments[1]
+let arguments = CommandLine.arguments
+guard arguments.count >= 3, let pid = pid_t(arguments[2]), pid > 0 else { usage() }
+let command = arguments[1]
 
-    // Asked for once by macOS itself (System Settings → Privacy & Security → Accessibility); until then, nothing.
-    let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: command == "read"] as CFDictionary
-    guard AXIsProcessTrustedWithOptions(prompt) else { finish(["trusted": false]) }
+// Asked for once by macOS itself (System Settings → Privacy & Security → Accessibility); until then, nothing.
+let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: command == "read"] as CFDictionary
+guard AXIsProcessTrustedWithOptions(prompt) else { finish(["trusted": false]) }
 
-    let app = AXUIElementCreateApplication(pid)
-    AXUIElementSetMessagingTimeout(app, 4)
-    // In the background (FriedLiver's friedliver.system.whileIWork): act without bringing the app forward, and after a
-    // step that needed the screen, put back the app that was in front, what had its keyboard focus, and the pointer.
-    let inBackground = environment("FL_UI_BACKGROUND") == "1"
-    if environment("FL_UI_RESTORE") == "1" && ["act", "keys", "pointer", "type"].contains(command) {
-        // Who is in front, asked of Accessibility: NSWorkspace's frontmostApplication is only updated by notifications
-        // on a run loop, which this helper never runs, so after the step it still named the person's app (CI saw the
-        // app the step brought forward left in front).
-        let frontPid = focusedPid() ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 2)
-        let focus: AXUIElement? = attribute(system, kAXFocusedUIElementAttribute as String)
-        let mouseAt = CGEvent(source: nil)?.location
-        putBack = {
-            if let frontPid = frontPid, focusedPid() != frontPid {
-                let person = AXUIElementCreateApplication(frontPid)
-                AXUIElementSetMessagingTimeout(person, 2)
-                // Asked both ways, again every half second, for up to 2 s: a helper that is not itself in front may be
-                // refused one of them.
-                for attempt in 0..<20 {
-                    if attempt % 5 == 0 {
-                        NSRunningApplication(processIdentifier: frontPid)?.activate(options: [])
-                        AXUIElementSetAttributeValue(person, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-                    }
-                    usleep(100_000)
-                    if focusedPid() == frontPid { break }
+let app = AXUIElementCreateApplication(pid)
+AXUIElementSetMessagingTimeout(app, 4)
+// In the background (FriedLiver's friedliver.system.whileIWork): act without bringing the app forward, and after a
+// step that needed the screen, put back the app that was in front, what had its keyboard focus, and the pointer.
+let inBackground = ProcessInfo.processInfo.environment["FL_UI_BACKGROUND"] == "1"
+if ProcessInfo.processInfo.environment["FL_UI_RESTORE"] == "1" && ["act", "keys", "pointer", "type"].contains(command) {
+    // Who is in front, asked of Accessibility: NSWorkspace's frontmostApplication is only updated by notifications
+    // on a run loop, which this helper never runs, so after the step it still named the person's app (CI saw the
+    // app the step brought forward left in front).
+    let frontPid = focusedPid() ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 2)
+    let focus: AXUIElement? = attribute(system, kAXFocusedUIElementAttribute as String)
+    let mouseAt = CGEvent(source: nil)?.location
+    putBack = {
+        if let frontPid = frontPid, focusedPid() != frontPid {
+            let person = AXUIElementCreateApplication(frontPid)
+            AXUIElementSetMessagingTimeout(person, 2)
+            // Asked both ways, again every half second, for up to 2 s: a helper that is not itself in front may be
+            // refused one of them.
+            for attempt in 0..<20 {
+                if attempt % 5 == 0 {
+                    NSRunningApplication(processIdentifier: frontPid)?.activate(options: [])
+                    AXUIElementSetAttributeValue(person, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
                 }
                 usleep(100_000)
+                if focusedPid() == frontPid { break }
             }
-            if let focus = focus { AXUIElementSetAttributeValue(focus, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
-            if let at = mouseAt, let now = CGEvent(source: nil)?.location, abs(now.x - at.x) > 0.5 || abs(now.y - at.y) > 0.5 { CGWarpMouseCursorPosition(at) }
-        }
-    }
-    // Electron and Chromium apps build their tree only when an assistive tool asks.
-    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-    // Chrome, Edge and Brave answer only the older ask (as VoiceOver makes it) with their web pages' tree.
-    if let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
-       ["com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "org.chromium.Chromium"].contains(bundle) {
-        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
-    }
-
-    switch command {
-    case "read":
-        // An optional eighth argument: settle for up to that many ms, reading again until two reads agree (after an action).
-        guard arguments.count == 7 || arguments.count == 8, let depthLimit = Int(arguments[5]), let nodeLimit = Int(arguments[6]) else { usage() }
-        let settleMs = arguments.count == 8 ? max(0, min(5000, Int(arguments[7]) ?? 0)) : 0
-        let from = arguments[3]
-        let menus = arguments[4] == "1"
-        var nodes: [[String: Any]] = []
-        var truncated = false
-        let perParent = 80 // a long list or table: its first rows, then "more inside"
-        // A slow app answers each question within 4 s: the whole read stops in time for the host (20 s), with
-        // what it has and `truncated` set.
-        let deadline = Date().addingTimeInterval(12)
-
-        func walk(_ element: AXUIElement, _ id: String, _ depth: Int) {
-            if nodes.count >= nodeLimit || Date() > deadline { truncated = true; return }
-            let f = facts(element)
-            if f.secure { return }
-            let role = roleWord(role: f.role, subrole: f.subrole)
-            let name = nameOf(f, role: role)
-            let kids = f.kids
-            let cut = depth >= depthLimit && !kids.isEmpty
-            // Anything left out is said: an unnamed group that was cut is shown, with "more inside", so it can be read.
-            if !name.isEmpty || shownUnnamed.contains(role) || cut || kids.count > perParent {
-                var node: [String: Any] = ["id": id, "role": role, "name": name]
-                if let value = valueOf(f, role: role), value != name { node["value"] = value }
-                if let enabled = f.enabled, !enabled { node["disabled"] = true }
-                if let focused = f.focused, focused { node["focused"] = true }
-                if cut || kids.count > perParent { node["more"] = true }
-                nodes.append(node)
-            }
-            if cut { return }
-            // A menu bar lists its menus, not every item: a closed menu's items are read only when asked for by id.
-            // An open menu in the window (a context menu, a popup's list) is read like the rest.
-            if f.role == "AXMenuBarItem" && from == "-" { return }
-            for (index, kid) in kids.prefix(perParent).enumerated() { walk(kid, "\(id).\(index)", depth + 1) }
-        }
-
-        var title = ""
-        func readOnce() {
-            nodes = []
-            truncated = false
-            let all = roots(app)
-            title = ""
-            if let window = all[0] { title = text(attribute(window, kAXTitleAttribute as String) as String?, max: 200) ?? "" }
-            if from != "-" {
-                guard let start = resolve(app, from) else { finish(["trusted": true, "error": "gone"]) }
-                if start.secure { finish(["trusted": true, "error": "secure"]) }
-                walk(start.element, from, 0)
-            } else {
-                if let window = all[0] { walk(window, "0", 0) }
-                if menus, let bar = all[1] { walk(bar, "1", 0) }
-            }
-        }
-        func fingerprint() -> Data { (try? JSONSerialization.data(withJSONObject: ["t": title, "n": nodes], options: [.sortedKeys])) ?? Data() }
-        let settleUntil = Date().addingTimeInterval(Double(settleMs) / 1000)
-        // Settling after an action, by the app's own events: its accessibility notifications are listened to until none
-        // has come for a moment (or the time is up), then the window is read once; again if one came during that read.
-        var heard: Settle? = nil
-        if settleMs > 0, let settle = Settle(app, pid) {
-            heard = settle
-            settle.quiet(until: settleUntil)
-            repeat {
-                let started = Date()
-                readOnce()
-                settle.pump()
-                if settle.last < started || Date() >= settleUntil || Date() >= deadline { break }
-                settle.quiet(until: settleUntil)
-            } while true
-            settle.close()
-        } else {
-            readOnce()
-        }
-        // Without the app's events (it sends none, or they cannot be listened to): read again every 120 ms until it
-        // reads the same twice, or the time is up.
-        if settleMs > 0 && heard == nil {
-            var last = fingerprint()
-            while Date() < settleUntil && Date() < deadline {
-                usleep(120_000)
-                readOnce()
-                let now = fingerprint()
-                if now == last { break }
-                last = now
-            }
-        }
-        finish(["trusted": true, "title": title, "nodes": nodes, "truncated": truncated])
-
-    case "describe":
-        // The id "-" is what has the keyboard focus (for keys: what Return or Space would press).
-        guard arguments.count == 4 else { usage() }
-        let focusedElement: AXUIElement? = arguments[3] == "-" ? attribute(app, kAXFocusedUIElementAttribute as String) : nil
-        if arguments[3] == "-" && focusedElement == nil { finish(["trusted": true, "role": "", "name": "", "secure": false, "disabled": false, "dialog": ""]) }
-        guard let found = focusedElement.map({ (element: $0, secure: isSecure($0)) }) ?? resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
-        if found.secure { finish(["trusted": true, "secure": true]) }
-        let element = found.element
-        let role = roleWord(element)
-        let enabled: Bool = attribute(element, kAXEnabledAttribute as String) ?? true
-        finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled, "window": windowIdentity(app), "dialog": dialogQuestion(element)].merging(framed(element)) { $1 })
-
-    case "act":
-        // An optional sixth argument: the window describe named. Another window in front now means the id is stale.
-        guard arguments.count == 5 || arguments.count == 6 else { usage() }
-        if arguments.count == 6 && arguments[5] != windowIdentity(app) { finish(["trusted": true, "error": "gone"]) }
-        guard let found = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
-        if found.secure { finish(["trusted": true, "error": "secure"]) }
-        let element = found.element
-        // Brought forward, and a moment for that to take; an app already in front has nothing to wait for.
-        if !inBackground && focusedPid() != pid {
-            NSRunningApplication(processIdentifier: pid)?.activate(options: [])
-            usleep(120_000)
-        }
-        var result = AXError.failure
-        switch arguments[4] {
-        case "press":
-            result = AXUIElementPerformAction(element, kAXPressAction as CFString)
-            if result != .success { result = AXUIElementPerformAction(element, kAXPickAction as CFString) }
-            if result != .success { result = AXUIElementPerformAction(element, kAXConfirmAction as CFString) }
-        case "select":
-            result = AXUIElementSetAttributeValue(element, kAXSelectedAttribute as CFString, kCFBooleanTrue)
-            if result != .success { result = AXUIElementPerformAction(element, kAXPressAction as CFString) }
-        case "focus":
-            result = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        case "set":
-            let value = String(data: standardInput(), encoding: .utf8) ?? ""
-            if !inBackground { AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
-            result = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString)
-        default:
-            usage()
-        }
-        if result == .success { finish(["trusted": true, "ok": true]) }
-        let why: String
-        switch result {
-        case .actionUnsupported, .attributeUnsupported: why = "that control does not take this action"
-        case .cannotComplete: why = "the app did not answer"
-        case .invalidUIElement: finish(["trusted": true, "error": "gone"])
-        default: why = "the app refused (\(result.rawValue))"
-        }
-        finish(["trusted": true, "error": why])
-
-    case "keys":
-        guard arguments.count == 5 else { usage() }
-        let codes: [String: CGKeyCode] = [
-            "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
-            "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29,
-            "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "return": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42,
-            ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50, "delete": 51, "escape": 53,
-            "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
-            "home": 115, "pageup": 116, "forwarddelete": 117, "end": 119, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
-        ]
-        guard let code = codes[arguments[4]] else { finish(["trusted": true, "error": "not a key FriedLiver sends"]) }
-        var flags: CGEventFlags = []
-        for modifier in arguments[3].split(separator: ",") {
-            switch modifier {
-            case "cmd": flags.insert(.maskCommand)
-            case "ctrl": flags.insert(.maskControl)
-            case "alt": flags.insert(.maskAlternate)
-            case "shift": flags.insert(.maskShift)
-            case "-": break
-            default: finish(["trusted": true, "error": "not a modifier FriedLiver sends"])
-            }
-        }
-        guard let running = NSRunningApplication(processIdentifier: pid) else { finish(["trusted": true, "error": "gone"]) }
-        // Brought forward, and a moment for that to take; an app already in front has nothing to wait for.
-        if focusedPid() != pid {
-            running.activate(options: [])
-            usleep(200_000)
-        }
-        let source = CGEventSource(stateID: .combinedSessionState)
-        guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { finish(["trusted": true, "error": "the key could not be made"]) }
-        down.flags = flags
-        up.flags = flags
-        _ = marked(down)
-        _ = marked(up)
-        // To that app only, never to whatever happens to be in front.
-        down.postToPid(pid)
-        usleep(20_000)
-        up.postToPid(pid)
-        finish(["trusted": true, "ok": true])
-
-    case "window":
-        guard arguments.count == 3 else { usage() }
-        guard let window = frontWindow(pid) else { finish(["trusted": true, "error": "nowindow"]) }
-        finish(["trusted": true, "id": window.id, "x": Double(window.frame.minX), "y": Double(window.frame.minY), "width": Double(window.frame.width), "height": Double(window.frame.height), "scale": Double(window.scale)])
-
-    case "point":
-        guard arguments.count == 5, let x = Int(arguments[3]), let y = Int(arguments[4]) else { usage() }
-        guard let window = frontWindow(pid) else { finish(["trusted": true, "error": "nowindow"]) }
-        let size: [String: Any] = ["window": window.id, "width": window.pixelWidth, "height": window.pixelHeight, "scale": Double(window.scale)]
-        guard let at = screenPoint(window, x, y) else { finish(size.merging(["trusted": true, "error": "outside"]) { $1 }) }
-        let found = under(app, at)
-        if found.secure { finish(size.merging(["trusted": true, "secure": true]) { $1 }) }
-        finish(size.merging(["trusted": true, "role": found.role, "name": found.name, "area": found.area, "secure": false]) { $1 })
-
-    case "pointer":
-        guard arguments.count == 8, let x = Int(arguments[4]), let y = Int(arguments[5]), let a = Int(arguments[6]), let b = Int(arguments[7]) else { usage() }
-        let action = arguments[3]
-        guard ["click", "double_click", "right_click", "move", "drag", "scroll", "path"].contains(action) else { usage() }
-        let input = standardInput()
-        var expected: [String: Any]? = nil
-        if !input.isEmpty {
-            guard let parsed = (try? JSONSerialization.jsonObject(with: input, options: [])) as? [String: Any] else { usage() }
-            expected = parsed
-        }
-        guard frontWindow(pid) != nil else { finish(["trusted": true, "error": "nowindow"]) }
-        guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
-        // In front now: the window and the point are worked out again, as they are on screen.
-        guard let window = frontWindow(pid) else { finish(["trusted": true, "error": "nowindow"]) }
-        let size: [String: Any] = ["window": window.id, "width": window.pixelWidth, "height": window.pixelHeight, "scale": Double(window.scale)]
-        guard let start = screenPoint(window, x, y) else { finish(size.merging(["trusted": true, "error": "outside"]) { $1 }) }
-        var end = start
-        if action == "drag" {
-            guard let to = screenPoint(window, a, b) else { finish(size.merging(["trusted": true, "error": "outside"]) { $1 }) }
-            end = to
-        }
-        // A drawn stroke: every point inside the window, as screen points.
-        var stroke: [CGPoint] = []
-        if action == "path" {
-            guard let raw = expected?["path"] as? [[Any]], raw.count >= 2, raw.count <= 2000 else { finish(["trusted": true, "error": "not a stroke FriedLiver draws"]) }
-            for pair in raw {
-                guard pair.count == 2, let px = (pair[0] as? NSNumber)?.intValue, let py = (pair[1] as? NSNumber)?.intValue else { finish(["trusted": true, "error": "not a stroke FriedLiver draws"]) }
-                guard let at = screenPoint(window, px, py) else { finish(size.merging(["trusted": true, "error": "outside"]) { $1 }) }
-                stroke.append(at)
-            }
-            end = stroke[stroke.count - 1]
-        }
-        let found = under(app, start)
-        if found.secure { finish(["trusted": true, "error": "secure"]) }
-        if (action == "drag" || action == "path") && under(app, end).secure { finish(["trusted": true, "error": "secure"]) }
-        if let expected = expected {
-            let same = (expected["window"] as? Int) == window.id && (expected["role"] as? String) == found.role && (expected["name"] as? String) == found.name
-            if !same { finish(["trusted": true, "error": "changed"]) }
-        }
-        // Never through to another app: what is on top at the point (and where a drag ends) must be this app's.
-        // A stroke is checked at every 5th point and its ends (the system-wide hit test is slow; windows are rectangles).
-        let spots: [CGPoint] = action == "drag" ? [start, end] : action == "path" ? stroke.enumerated().filter { $0.offset % 5 == 0 || $0.offset == stroke.count - 1 }.map { $0.element } : [start]
-        for spot in spots {
-            if let owner = ownerAt(spot), owner != pid {
-                finish(["trusted": true, "error": "covered", "by": NSRunningApplication(processIdentifier: owner)?.localizedName ?? ""])
-            }
-        }
-        var posted = mouse(.mouseMoved, start)
-        usleep(60_000)
-        switch action {
-        case "click":
-            posted = posted && press(.leftMouseDown, .leftMouseUp, start, .left, clicks: 1)
-        case "double_click":
-            // The second press says it is the second (click state 2): that is what makes it a double click.
-            posted = posted && press(.leftMouseDown, .leftMouseUp, start, .left, clicks: 1)
-            usleep(80_000)
-            posted = posted && press(.leftMouseDown, .leftMouseUp, start, .left, clicks: 2)
-        case "right_click":
-            posted = posted && press(.rightMouseDown, .rightMouseUp, start, .right, clicks: 1)
-        case "drag":
-            posted = posted && mouse(.leftMouseDown, start)
             usleep(100_000)
-            let steps = 16
-            for step in 1...steps where posted {
-                let t = CGFloat(step) / CGFloat(steps)
-                posted = mouse(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
-                usleep(16_000)
-            }
-            usleep(80_000)
-            // Let go even when a step failed: a button left down would stay down.
-            posted = mouse(.leftMouseUp, end) && posted
-        case "scroll":
-            posted = posted && scroll(start, dx: max(-50, min(50, a)), dy: max(-50, min(50, b)))
-        case "path":
-            posted = posted && mouse(.leftMouseDown, start)
-            usleep(60_000)
-            for point in stroke.dropFirst() where posted {
-                posted = mouse(.leftMouseDragged, point)
-                usleep(4_000)
-            }
-            usleep(60_000)
-            // Let go even when a step failed: a button left down would stay down.
-            posted = mouse(.leftMouseUp, end) && posted
-        default:
-            break
         }
-        usleep(60_000)
-        if !posted { finish(["trusted": true, "error": "the mouse event could not be made"]) }
-        finish(size.merging(["trusted": true, "ok": true]) { $1 })
+        if let focus = focus { AXUIElementSetAttributeValue(focus, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
+        if let at = mouseAt, let now = CGEvent(source: nil)?.location, abs(now.x - at.x) > 0.5 || abs(now.y - at.y) > 0.5 { CGWarpMouseCursorPosition(at) }
+    }
+}
+// Electron and Chromium apps build their tree only when an assistive tool asks.
+AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+// Chrome, Edge and Brave answer only the older ask (as VoiceOver makes it) with their web pages' tree.
+if let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+   ["com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "org.chromium.Chromium"].contains(bundle) {
+    AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+}
 
-    case "arrange":
-        guard arguments.count == 4 else { usage() }
-        let op = arguments[3]
-        guard ["tile_left", "tile_right", "full_screen", "maximize", "restore", "minimize", "frame"].contains(op) else { usage() }
-        AXUIElementSetMessagingTimeout(app, 3)
-        let all: [AXUIElement] = attribute(app, kAXWindowsAttribute as String) ?? []
-        // The main window, else the focused one, else the first standard window (a minimized one has no main).
-        let standard = all.first { el -> Bool in
-            let sub: String? = attribute(el, kAXSubroleAttribute as String)
-            return sub == (kAXStandardWindowSubrole as String)
-        }
-        let main: AXUIElement? = attribute(app, kAXMainWindowAttribute as String)
-        let focusedWindow: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
-        guard let win = main ?? focusedWindow ?? standard else { finish(["trusted": true, "error": "nowindow"]) }
-        func flag(_ name: String) -> Bool {
-            let on: Bool? = attribute(win, name)
-            return on ?? false
-        }
-        func set(_ name: String, _ on: Bool) { AXUIElementSetAttributeValue(win, name as CFString, on ? kCFBooleanTrue : kCFBooleanFalse) }
-        /// Waits (at most `seconds`) for a flag to read `on`: full screen animates.
-        func waitFor(_ name: String, _ on: Bool, _ seconds: Double) { for _ in 0..<Int(seconds * 10) where flag(name) != on { usleep(100_000) } }
-        func frame() -> CGRect {
-            var origin = CGPoint.zero
-            var extent = CGSize.zero
-            if let v: AXValue = attribute(win, kAXPositionAttribute as String) { AXValueGetValue(v, .cgPoint, &origin) }
-            if let v: AXValue = attribute(win, kAXSizeAttribute as String) { AXValueGetValue(v, .cgSize, &extent) }
-            return CGRect(origin: origin, size: extent)
-        }
-        /// Screens in Accessibility's coordinates: top-left origin at the top of the first screen.
-        let top = NSScreen.screens.first?.frame.maxY ?? 0
-        func flipped(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: top - r.maxY, width: r.width, height: r.height) }
-        func screen() -> NSScreen? {
-            let f = frame()
-            let mid = CGPoint(x: f.midX, y: f.midY)
-            return NSScreen.screens.first { flipped($0.frame).contains(mid) } ?? NSScreen.main ?? NSScreen.screens.first
-        }
-        func place(_ r: CGRect) {
-            var origin = r.origin
-            var extent = r.size
-            guard let p = AXValueCreate(.cgPoint, &origin), let z = AXValueCreate(.cgSize, &extent) else { return }
-            // Some apps (Chrome) settle their own bounds a moment later: placed again until it holds, a few times at most.
-            for _ in 0..<4 {
-                AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, p)
-                AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, z)
-                // Again: a window that could not grow where it was is moved and then grows.
-                AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, p)
-                AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, z)
-                usleep(400_000)
-                let now = frame()
-                if abs(now.minX - r.minX) <= 8 && abs(now.minY - r.minY) <= 8 && abs(now.width - r.width) <= 24 { return }
-            }
-        }
-        func state() -> [String: Any] {
-            let f = frame()
-            let v = screen().map { flipped($0.visibleFrame) } ?? .zero
-            return ["trusted": true, "ok": true, "x": Double(f.minX), "y": Double(f.minY), "width": Double(f.width), "height": Double(f.height),
-                    "screen": ["x": Double(v.minX), "y": Double(v.minY), "width": Double(v.width), "height": Double(v.height)],
-                    "fullScreen": flag("AXFullScreen"), "minimized": flag(kAXMinimizedAttribute as String)]
-        }
-        if op == "frame" { finish(state()) }
-        // Out of the Dock, and out of full screen, before it is placed (a full-screen window has its own Space).
-        if op != "minimize" && flag(kAXMinimizedAttribute as String) { set(kAXMinimizedAttribute as String, false); waitFor(kAXMinimizedAttribute as String, false, 2) }
-        if op != "full_screen" && flag("AXFullScreen") { set("AXFullScreen", false); waitFor("AXFullScreen", false, 3); usleep(700_000) }
-        let visible = screen().map { flipped($0.visibleFrame) } ?? .zero
-        switch op {
-        case "tile_left": place(CGRect(x: visible.minX, y: visible.minY, width: (visible.width / 2).rounded(.down), height: visible.height))
-        case "tile_right":
-            let half = (visible.width / 2).rounded(.down)
-            place(CGRect(x: visible.maxX - half, y: visible.minY, width: half, height: visible.height))
-        case "maximize": place(visible)
-        case "full_screen": set("AXFullScreen", true); waitFor("AXFullScreen", true, 4); usleep(700_000)
-        case "minimize":
-            set(kAXMinimizedAttribute as String, true)
-            waitFor(kAXMinimizedAttribute as String, true, 4)
-            // Some windows take it only from their own minimize button (an Accessibility action, not a key).
-            if !flag(kAXMinimizedAttribute as String), let button: AXUIElement = attribute(win, kAXMinimizeButtonAttribute as String) {
-                AXUIElementPerformAction(button, kAXPressAction as CFString)
-                waitFor(kAXMinimizedAttribute as String, true, 4)
-            }
-        default: break // restore: out of the Dock and full screen, above
-        }
-        usleep(250_000)
-        finish(state())
+switch command {
+case "read":
+    // An optional eighth argument: settle for up to that many ms, reading again until two reads agree (after an action).
+    guard arguments.count == 7 || arguments.count == 8, let depthLimit = Int(arguments[5]), let nodeLimit = Int(arguments[6]) else { usage() }
+    let settleMs = arguments.count == 8 ? max(0, min(5000, Int(arguments[7]) ?? 0)) : 0
+    let from = arguments[3]
+    let menus = arguments[4] == "1"
+    var nodes: [[String: Any]] = []
+    var truncated = false
+    let perParent = 80 // a long list or table: its first rows, then "more inside"
+    // A slow app answers each question within 4 s: the whole read stops in time for the host (20 s), with
+    // what it has and `truncated` set.
+    let deadline = Date().addingTimeInterval(12)
 
-    case "focused":
-        guard arguments.count == 3 else { usage() }
-        guard let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String) else { finish(["trusted": true, "none": true]) }
-        if isSecure(element) { finish(["trusted": true, "secure": true]) }
-        let role = roleWord(element)
-        finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false].merging(framed(element)) { $1 })
-
-    case "watch":
-        // Listen only: nothing is changed or held back. Lines are flushed at once; a burst of movement is one line.
-        guard arguments.count == 3 else { usage() }
-        let watcher = Watcher()
-        let kinds: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]
-        let mask = kinds.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
-        let callback: CGEventTapCallBack = { _, type, event, info in
-            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { return Unmanaged.passUnretained(event) }
-            if event.getIntegerValueField(.eventSourceUserData) == FL_MARK { return Unmanaged.passUnretained(event) }
-            if let info = info { Unmanaged<Watcher>.fromOpaque(info).takeUnretainedValue().saw(type, event.getIntegerValueField(.keyboardEventKeycode)) }
-            return Unmanaged.passUnretained(event)
+    func walk(_ element: AXUIElement, _ id: String, _ depth: Int) {
+        if nodes.count >= nodeLimit || Date() > deadline { truncated = true; return }
+        let f = facts(element)
+        if f.secure { return }
+        let role = roleWord(role: f.role, subrole: f.subrole)
+        let name = nameOf(f, role: role)
+        let kids = f.kids
+        let cut = depth >= depthLimit && !kids.isEmpty
+        // Anything left out is said: an unnamed group that was cut is shown, with "more inside", so it can be read.
+        if !name.isEmpty || shownUnnamed.contains(role) || cut || kids.count > perParent {
+            var node: [String: Any] = ["id": id, "role": role, "name": name]
+            if let value = valueOf(f, role: role), value != name { node["value"] = value }
+            if let enabled = f.enabled, !enabled { node["disabled"] = true }
+            if let focused = f.focused, focused { node["focused"] = true }
+            if cut || kids.count > perParent { node["more"] = true }
+            nodes.append(node)
         }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask, callback: callback, userInfo: Unmanaged.passRetained(watcher).toOpaque()) else {
-            finish(["trusted": true, "error": "the input could not be watched"])
-        }
-        CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-        // Until FriedLiver closes standard input (or goes away).
-        Thread.detachNewThread {
-            _ = FileHandle.standardInput.readDataToEndOfFile()
-            exit(0)
-        }
-        watcher.say("ready")
-        CFRunLoopRun()
-        exit(0)
+        if cut { return }
+        // A menu bar lists its menus, not every item: a closed menu's items are read only when asked for by id.
+        // An open menu in the window (a context menu, a popup's list) is read like the rest.
+        if f.role == "AXMenuBarItem" && from == "-" { return }
+        for (index, kid) in kids.prefix(perParent).enumerated() { walk(kid, "\(id).\(index)", depth + 1) }
+    }
 
-    case "type":
-        guard arguments.count == 3 else { usage() }
-        let value = String(data: standardInput(), encoding: .utf8) ?? ""
-        if value.isEmpty { finish(["trusted": true, "error": "nothing to type"]) }
-        guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
-        // Checked again in front: focus may have moved to a password field.
-        if let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String), isSecure(element) { finish(["trusted": true, "error": "secure"]) }
-        if !typeText(value, to: pid) { finish(["trusted": true, "error": "the key events could not be made"]) }
-        finish(["trusted": true, "ok": true])
+    var title = ""
+    func readOnce() {
+        nodes = []
+        truncated = false
+        let all = roots(app)
+        title = ""
+        if let window = all[0] { title = text(attribute(window, kAXTitleAttribute as String) as String?, max: 200) ?? "" }
+        if from != "-" {
+            guard let start = resolve(app, from) else { finish(["trusted": true, "error": "gone"]) }
+            if start.secure { finish(["trusted": true, "error": "secure"]) }
+            walk(start.element, from, 0)
+        } else {
+            if let window = all[0] { walk(window, "0", 0) }
+            if menus, let bar = all[1] { walk(bar, "1", 0) }
+        }
+    }
+    func fingerprint() -> Data { (try? JSONSerialization.data(withJSONObject: ["t": title, "n": nodes], options: [.sortedKeys])) ?? Data() }
+    let settleUntil = Date().addingTimeInterval(Double(settleMs) / 1000)
+    // Settling after an action, by the app's own events: its accessibility notifications are listened to until none
+    // has come for a moment (or the time is up), then the window is read once; again if one came during that read.
+    var heard: Settle? = nil
+    if settleMs > 0, let settle = Settle(app, pid) {
+        heard = settle
+        settle.quiet(until: settleUntil)
+        repeat {
+            let started = Date()
+            readOnce()
+            settle.pump()
+            if settle.last < started || Date() >= settleUntil || Date() >= deadline { break }
+            settle.quiet(until: settleUntil)
+        } while true
+        settle.close()
+    } else {
+        readOnce()
+    }
+    // Without the app's events (it sends none, or they cannot be listened to): read again every 120 ms until it
+    // reads the same twice, or the time is up.
+    if settleMs > 0 && heard == nil {
+        var last = fingerprint()
+        while Date() < settleUntil && Date() < deadline {
+            usleep(120_000)
+            readOnce()
+            let now = fingerprint()
+            if now == last { break }
+            last = now
+        }
+    }
+    finish(["trusted": true, "title": title, "nodes": nodes, "truncated": truncated])
 
+case "describe":
+    // The id "-" is what has the keyboard focus (for keys: what Return or Space would press).
+    guard arguments.count == 4 else { usage() }
+    let focusedElement: AXUIElement? = arguments[3] == "-" ? attribute(app, kAXFocusedUIElementAttribute as String) : nil
+    if arguments[3] == "-" && focusedElement == nil { finish(["trusted": true, "role": "", "name": "", "secure": false, "disabled": false, "dialog": ""]) }
+    guard let found = focusedElement.map({ (element: $0, secure: isSecure($0)) }) ?? resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
+    if found.secure { finish(["trusted": true, "secure": true]) }
+    let element = found.element
+    let role = roleWord(element)
+    let enabled: Bool = attribute(element, kAXEnabledAttribute as String) ?? true
+    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled, "window": windowIdentity(app), "dialog": dialogQuestion(element)].merging(framed(element)) { $1 })
+
+case "act":
+    // An optional sixth argument: the window describe named. Another window in front now means the id is stale.
+    guard arguments.count == 5 || arguments.count == 6 else { usage() }
+    if arguments.count == 6 && arguments[5] != windowIdentity(app) { finish(["trusted": true, "error": "gone"]) }
+    guard let found = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
+    if found.secure { finish(["trusted": true, "error": "secure"]) }
+    let element = found.element
+    // Brought forward, and a moment for that to take; an app already in front has nothing to wait for.
+    if !inBackground && focusedPid() != pid {
+        NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+        usleep(120_000)
+    }
+    var result = AXError.failure
+    switch arguments[4] {
+    case "press":
+        result = AXUIElementPerformAction(element, kAXPressAction as CFString)
+        if result != .success { result = AXUIElementPerformAction(element, kAXPickAction as CFString) }
+        if result != .success { result = AXUIElementPerformAction(element, kAXConfirmAction as CFString) }
+    case "select":
+        result = AXUIElementSetAttributeValue(element, kAXSelectedAttribute as CFString, kCFBooleanTrue)
+        if result != .success { result = AXUIElementPerformAction(element, kAXPressAction as CFString) }
+    case "focus":
+        result = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    case "set":
+        let value = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        if !inBackground { AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
+        result = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString)
     default:
         usage()
     }
-    fatalError("every command ends with its answer")
-}
-
-/// `friedliver-ui serve`: the long-lived helper (src/host/system.ts runs one, as psHost.ts does PowerShell on Windows).
-/// Each line of standard input is base64 of {"id", "op": "ui", "data": {"args", "input"?, "env"?}}: `args` are a one-off
-/// run's arguments (never "watch" or "serve"), `input` its standard input, `env` its FL_UI_RESTORE and FL_UI_BACKGROUND.
-/// Each is run exactly as that one-off run would be, one at a time, and answered with the line it would have printed.
-func serve() -> Never {
-    answer("ready", ok: true, out: "")
-    while let line = readLine(strippingNewline: true) {
-        guard let raw = Data(base64Encoded: line.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let request = (try? JSONSerialization.jsonObject(with: raw, options: [])) as? [String: Any] else { continue }
-        let id = request["id"] as? String ?? ""
-        guard request["op"] as? String == "ui", let data = request["data"] as? [String: Any], let args = data["args"] as? [String],
-              let command = args.first, command != "watch", command != "serve" else {
-            answer(id, ok: false, out: "not an app-control request")
-            continue
-        }
-        var env: [String: String] = [:]
-        let given = data["env"] as? [String: Any] ?? [:]
-        for name in ["FL_UI_RESTORE", "FL_UI_BACKGROUND"] { if let value = given[name] as? String { env[name] = value } }
-        let request = Served(id: id, input: Data((data["input"] as? String ?? "").utf8), env: env)
-        served = request
-        let worker = Thread { run(["friedliver-ui"] + args) }
-        worker.stackSize = 16 << 20
-        worker.start()
-        request.done.wait()
+    if result == .success { finish(["trusted": true, "ok": true]) }
+    let why: String
+    switch result {
+    case .actionUnsupported, .attributeUnsupported: why = "that control does not take this action"
+    case .cannotComplete: why = "the app did not answer"
+    case .invalidUIElement: finish(["trusted": true, "error": "gone"])
+    default: why = "the app refused (\(result.rawValue))"
     }
-    exit(0)
-}
+    finish(["trusted": true, "error": why])
 
-if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "serve" { serve() }
-run(CommandLine.arguments)
+case "keys":
+    guard arguments.count == 5 else { usage() }
+    let codes: [String: CGKeyCode] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
+        "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29,
+        "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "return": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42,
+        ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50, "delete": 51, "escape": 53,
+        "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+        "home": 115, "pageup": 116, "forwarddelete": 117, "end": 119, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
+    ]
+    guard let code = codes[arguments[4]] else { finish(["trusted": true, "error": "not a key FriedLiver sends"]) }
+    var flags: CGEventFlags = []
+    for modifier in arguments[3].split(separator: ",") {
+        switch modifier {
+        case "cmd": flags.insert(.maskCommand)
+        case "ctrl": flags.insert(.maskControl)
+        case "alt": flags.insert(.maskAlternate)
+        case "shift": flags.insert(.maskShift)
+        case "-": break
+        default: finish(["trusted": true, "error": "not a modifier FriedLiver sends"])
+        }
+    }
+    guard let running = NSRunningApplication(processIdentifier: pid) else { finish(["trusted": true, "error": "gone"]) }
+    // Brought forward, and a moment for that to take; an app already in front has nothing to wait for.
+    if focusedPid() != pid {
+        running.activate(options: [])
+        usleep(200_000)
+    }
+    let source = CGEventSource(stateID: .combinedSessionState)
+    guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+          let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { finish(["trusted": true, "error": "the key could not be made"]) }
+    down.flags = flags
+    up.flags = flags
+    _ = marked(down)
+    _ = marked(up)
+    // To that app only, never to whatever happens to be in front.
+    down.postToPid(pid)
+    usleep(20_000)
+    up.postToPid(pid)
+    finish(["trusted": true, "ok": true])
+
+case "window":
+    guard arguments.count == 3 else { usage() }
+    guard let window = frontWindow(pid) else { finish(["trusted": true, "error": "nowindow"]) }
+    finish(["trusted": true, "id": window.id, "x": Double(window.frame.minX), "y": Double(window.frame.minY), "width": Double(window.frame.width), "height": Double(window.frame.height), "scale": Double(window.scale)])
+
+case "point":
+    guard arguments.count == 5, let x = Int(arguments[3]), let y = Int(arguments[4]) else { usage() }
+    guard let window = frontWindow(pid) else { finish(["trusted": true, "error": "nowindow"]) }
+    let size: [String: Any] = ["window": window.id, "width": window.pixelWidth, "height": window.pixelHeight, "scale": Double(window.scale)]
+    guard let at = screenPoint(window, x, y) else { finish(size.merging(["trusted": true, "error": "outside"]) { $1 }) }
+    let found = under(app, at)
+    if found.secure { finish(size.merging(["trusted": true, "secure": true]) { $1 }) }
+    finish(size.merging(["trusted": true, "role": found.role, "name": found.name, "area": found.area, "secure": false]) { $1 })
+
+case "pointer":
+    guard arguments.count == 8, let x = Int(arguments[4]), let y = Int(arguments[5]), let a = Int(arguments[6]), let b = Int(arguments[7]) else { usage() }
+    let action = arguments[3]
+    guard ["click", "double_click", "right_click", "move", "drag", "scroll", "path"].contains(action) else { usage() }
+    let input = FileHandle.standardInput.readDataToEndOfFile()
+    var expected: [String: Any]? = nil
+    if !input.isEmpty {
+        guard let parsed = (try? JSONSerialization.jsonObject(with: input, options: [])) as? [String: Any] else { usage() }
+        expected = parsed
+    }
+    guard frontWindow(pid) != nil else { finish(["trusted": true, "error": "nowindow"]) }
+    guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
+    // In front now: the window and the point are worked out again, as they are on screen.
+    guard let window = frontWindow(pid) else { finish(["trusted": true, "error": "nowindow"]) }
+    let size: [String: Any] = ["window": window.id, "width": window.pixelWidth, "height": window.pixelHeight, "scale": Double(window.scale)]
+    guard let start = screenPoint(window, x, y) else { finish(size.merging(["trusted": true, "error": "outside"]) { $1 }) }
+    var end = start
+    if action == "drag" {
+        guard let to = screenPoint(window, a, b) else { finish(size.merging(["trusted": true, "error": "outside"]) { $1 }) }
+        end = to
+    }
+    // A drawn stroke: every point inside the window, as screen points.
+    var stroke: [CGPoint] = []
+    if action == "path" {
+        guard let raw = expected?["path"] as? [[Any]], raw.count >= 2, raw.count <= 2000 else { finish(["trusted": true, "error": "not a stroke FriedLiver draws"]) }
+        for pair in raw {
+            guard pair.count == 2, let px = (pair[0] as? NSNumber)?.intValue, let py = (pair[1] as? NSNumber)?.intValue else { finish(["trusted": true, "error": "not a stroke FriedLiver draws"]) }
+            guard let at = screenPoint(window, px, py) else { finish(size.merging(["trusted": true, "error": "outside"]) { $1 }) }
+            stroke.append(at)
+        }
+        end = stroke[stroke.count - 1]
+    }
+    let found = under(app, start)
+    if found.secure { finish(["trusted": true, "error": "secure"]) }
+    if (action == "drag" || action == "path") && under(app, end).secure { finish(["trusted": true, "error": "secure"]) }
+    if let expected = expected {
+        let same = (expected["window"] as? Int) == window.id && (expected["role"] as? String) == found.role && (expected["name"] as? String) == found.name
+        if !same { finish(["trusted": true, "error": "changed"]) }
+    }
+    // Never through to another app: what is on top at the point (and where a drag ends) must be this app's.
+    // A stroke is checked at every 5th point and its ends (the system-wide hit test is slow; windows are rectangles).
+    let spots: [CGPoint] = action == "drag" ? [start, end] : action == "path" ? stroke.enumerated().filter { $0.offset % 5 == 0 || $0.offset == stroke.count - 1 }.map { $0.element } : [start]
+    for spot in spots {
+        if let owner = ownerAt(spot), owner != pid {
+            finish(["trusted": true, "error": "covered", "by": NSRunningApplication(processIdentifier: owner)?.localizedName ?? ""])
+        }
+    }
+    var posted = mouse(.mouseMoved, start)
+    usleep(60_000)
+    switch action {
+    case "click":
+        posted = posted && press(.leftMouseDown, .leftMouseUp, start, .left, clicks: 1)
+    case "double_click":
+        // The second press says it is the second (click state 2): that is what makes it a double click.
+        posted = posted && press(.leftMouseDown, .leftMouseUp, start, .left, clicks: 1)
+        usleep(80_000)
+        posted = posted && press(.leftMouseDown, .leftMouseUp, start, .left, clicks: 2)
+    case "right_click":
+        posted = posted && press(.rightMouseDown, .rightMouseUp, start, .right, clicks: 1)
+    case "drag":
+        posted = posted && mouse(.leftMouseDown, start)
+        usleep(100_000)
+        let steps = 16
+        for step in 1...steps where posted {
+            let t = CGFloat(step) / CGFloat(steps)
+            posted = mouse(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+            usleep(16_000)
+        }
+        usleep(80_000)
+        // Let go even when a step failed: a button left down would stay down.
+        posted = mouse(.leftMouseUp, end) && posted
+    case "scroll":
+        posted = posted && scroll(start, dx: max(-50, min(50, a)), dy: max(-50, min(50, b)))
+    case "path":
+        posted = posted && mouse(.leftMouseDown, start)
+        usleep(60_000)
+        for point in stroke.dropFirst() where posted {
+            posted = mouse(.leftMouseDragged, point)
+            usleep(4_000)
+        }
+        usleep(60_000)
+        // Let go even when a step failed: a button left down would stay down.
+        posted = mouse(.leftMouseUp, end) && posted
+    default:
+        break
+    }
+    usleep(60_000)
+    if !posted { finish(["trusted": true, "error": "the mouse event could not be made"]) }
+    finish(size.merging(["trusted": true, "ok": true]) { $1 })
+
+case "arrange":
+    guard arguments.count == 4 else { usage() }
+    let op = arguments[3]
+    guard ["tile_left", "tile_right", "full_screen", "maximize", "restore", "minimize", "frame"].contains(op) else { usage() }
+    AXUIElementSetMessagingTimeout(app, 3)
+    let all: [AXUIElement] = attribute(app, kAXWindowsAttribute as String) ?? []
+    // The main window, else the focused one, else the first standard window (a minimized one has no main).
+    let standard = all.first { el -> Bool in
+        let sub: String? = attribute(el, kAXSubroleAttribute as String)
+        return sub == (kAXStandardWindowSubrole as String)
+    }
+    let main: AXUIElement? = attribute(app, kAXMainWindowAttribute as String)
+    let focusedWindow: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
+    guard let win = main ?? focusedWindow ?? standard else { finish(["trusted": true, "error": "nowindow"]) }
+    func flag(_ name: String) -> Bool {
+        let on: Bool? = attribute(win, name)
+        return on ?? false
+    }
+    func set(_ name: String, _ on: Bool) { AXUIElementSetAttributeValue(win, name as CFString, on ? kCFBooleanTrue : kCFBooleanFalse) }
+    /// Waits (at most `seconds`) for a flag to read `on`: full screen animates.
+    func waitFor(_ name: String, _ on: Bool, _ seconds: Double) { for _ in 0..<Int(seconds * 10) where flag(name) != on { usleep(100_000) } }
+    func frame() -> CGRect {
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        if let v: AXValue = attribute(win, kAXPositionAttribute as String) { AXValueGetValue(v, .cgPoint, &origin) }
+        if let v: AXValue = attribute(win, kAXSizeAttribute as String) { AXValueGetValue(v, .cgSize, &extent) }
+        return CGRect(origin: origin, size: extent)
+    }
+    /// Screens in Accessibility's coordinates: top-left origin at the top of the first screen.
+    let top = NSScreen.screens.first?.frame.maxY ?? 0
+    func flipped(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: top - r.maxY, width: r.width, height: r.height) }
+    func screen() -> NSScreen? {
+        let f = frame()
+        let mid = CGPoint(x: f.midX, y: f.midY)
+        return NSScreen.screens.first { flipped($0.frame).contains(mid) } ?? NSScreen.main ?? NSScreen.screens.first
+    }
+    func place(_ r: CGRect) {
+        var origin = r.origin
+        var extent = r.size
+        guard let p = AXValueCreate(.cgPoint, &origin), let z = AXValueCreate(.cgSize, &extent) else { return }
+        // Some apps (Chrome) settle their own bounds a moment later: placed again until it holds, a few times at most.
+        for _ in 0..<4 {
+            AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, p)
+            AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, z)
+            // Again: a window that could not grow where it was is moved and then grows.
+            AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, p)
+            AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, z)
+            usleep(400_000)
+            let now = frame()
+            if abs(now.minX - r.minX) <= 8 && abs(now.minY - r.minY) <= 8 && abs(now.width - r.width) <= 24 { return }
+        }
+    }
+    func state() -> [String: Any] {
+        let f = frame()
+        let v = screen().map { flipped($0.visibleFrame) } ?? .zero
+        return ["trusted": true, "ok": true, "x": Double(f.minX), "y": Double(f.minY), "width": Double(f.width), "height": Double(f.height),
+                "screen": ["x": Double(v.minX), "y": Double(v.minY), "width": Double(v.width), "height": Double(v.height)],
+                "fullScreen": flag("AXFullScreen"), "minimized": flag(kAXMinimizedAttribute as String)]
+    }
+    if op == "frame" { finish(state()) }
+    // Out of the Dock, and out of full screen, before it is placed (a full-screen window has its own Space).
+    if op != "minimize" && flag(kAXMinimizedAttribute as String) { set(kAXMinimizedAttribute as String, false); waitFor(kAXMinimizedAttribute as String, false, 2) }
+    if op != "full_screen" && flag("AXFullScreen") { set("AXFullScreen", false); waitFor("AXFullScreen", false, 3); usleep(700_000) }
+    let visible = screen().map { flipped($0.visibleFrame) } ?? .zero
+    switch op {
+    case "tile_left": place(CGRect(x: visible.minX, y: visible.minY, width: (visible.width / 2).rounded(.down), height: visible.height))
+    case "tile_right":
+        let half = (visible.width / 2).rounded(.down)
+        place(CGRect(x: visible.maxX - half, y: visible.minY, width: half, height: visible.height))
+    case "maximize": place(visible)
+    case "full_screen": set("AXFullScreen", true); waitFor("AXFullScreen", true, 4); usleep(700_000)
+    case "minimize":
+        set(kAXMinimizedAttribute as String, true)
+        waitFor(kAXMinimizedAttribute as String, true, 4)
+        // Some windows take it only from their own minimize button (an Accessibility action, not a key).
+        if !flag(kAXMinimizedAttribute as String), let button: AXUIElement = attribute(win, kAXMinimizeButtonAttribute as String) {
+            AXUIElementPerformAction(button, kAXPressAction as CFString)
+            waitFor(kAXMinimizedAttribute as String, true, 4)
+        }
+    default: break // restore: out of the Dock and full screen, above
+    }
+    usleep(250_000)
+    finish(state())
+
+case "focused":
+    guard arguments.count == 3 else { usage() }
+    guard let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String) else { finish(["trusted": true, "none": true]) }
+    if isSecure(element) { finish(["trusted": true, "secure": true]) }
+    let role = roleWord(element)
+    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false].merging(framed(element)) { $1 })
+
+case "watch":
+    // Listen only: nothing is changed or held back. Lines are flushed at once; a burst of movement is one line.
+    guard arguments.count == 3 else { usage() }
+    let watcher = Watcher()
+    let kinds: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]
+    let mask = kinds.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
+    let callback: CGEventTapCallBack = { _, type, event, info in
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { return Unmanaged.passUnretained(event) }
+        if event.getIntegerValueField(.eventSourceUserData) == FL_MARK { return Unmanaged.passUnretained(event) }
+        if let info = info { Unmanaged<Watcher>.fromOpaque(info).takeUnretainedValue().saw(type, event.getIntegerValueField(.keyboardEventKeycode)) }
+        return Unmanaged.passUnretained(event)
+    }
+    guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask, callback: callback, userInfo: Unmanaged.passRetained(watcher).toOpaque()) else {
+        finish(["trusted": true, "error": "the input could not be watched"])
+    }
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+    CGEvent.tapEnable(tap: tap, enable: true)
+    // Until FriedLiver closes standard input (or goes away).
+    Thread.detachNewThread {
+        _ = FileHandle.standardInput.readDataToEndOfFile()
+        exit(0)
+    }
+    watcher.say("ready")
+    CFRunLoopRun()
+    exit(0)
+
+case "type":
+    guard arguments.count == 3 else { usage() }
+    let value = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    if value.isEmpty { finish(["trusted": true, "error": "nothing to type"]) }
+    guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
+    // Checked again in front: focus may have moved to a password field.
+    if let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String), isSecure(element) { finish(["trusted": true, "error": "secure"]) }
+    if !typeText(value, to: pid) { finish(["trusted": true, "error": "the key events could not be made"]) }
+    finish(["trusted": true, "ok": true])
+
+default:
+    usage()
+}
