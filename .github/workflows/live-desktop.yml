@@ -1,0 +1,40 @@
+# Temporary (claude/live-desktop only): a real desktop driven step by step from a git branch, recorded.
+# Commands arrive as lines in cmds.jsonl on claude/live-cmd; results, pictures and the video are pushed to claude/live-out.
+name: Live desktop (temporary)
+on:
+  push:
+    branches: [claude/live-desktop]
+permissions:
+  contents: write
+jobs:
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+      - name: Identity for result commits
+        shell: bash
+        run: git config --global user.name "live-desktop" && git config --global user.email "live-desktop@users.noreply.github.com"
+      - name: Live loop
+        shell: bash
+        working-directory: extensions/friedliver-agents
+        env:
+          LIVE: '1'
+          LIVE_MINUTES: '100'
+          LIVE_POLL_MS: '3000'
+          LIVE_CMD_BRANCH: claude/live-cmd
+          LIVE_OUT_BRANCH: claude/live-out
+          LIVE_VIDEO_MAX_MB: '90'
+        run: |
+          npm ci
+          npx vitest run test/zzLive.test.ts --testTimeout=7200000 --hookTimeout=1200000
