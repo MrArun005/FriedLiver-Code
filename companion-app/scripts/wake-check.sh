@@ -4,6 +4,7 @@
 # the request after it.
 #   scripts/wake-check.sh [dist/Companion.app] [name] [out.json] [--send]
 # With --send the request also goes to the FriedLiver window listening for voice (the scenario test's).
+# WAKE_AGENTS=Pilot,Forge WAKE_SAY=Forge: the editor's named agents wake it too; "Hey Forge, …" must be heard as Forge's.
 # Skipped, with the reason as a warning, where the runner has no on-device model or cannot allow speech recognition.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,7 +16,7 @@ request="open TextEdit and type hello"
 audio="${WAKE_AUDIO:-}"
 if [ -z "$audio" ]; then
   audio="$work/said.aiff"
-  say -o "$audio" "Hey $name, $request"
+  say -o "$audio" "Hey ${WAKE_SAY:-$name}, $request"
 fi
 test -s "$audio"
 expect="${WAKE_EXPECT:-$request}"
@@ -32,6 +33,7 @@ rm -f "$out"
 # An empty name: the Companion's own (the chosen character's, unless the person set one).
 named=()
 if [ -n "$name" ]; then named=(--name "$name"); fi
+if [ -n "${WAKE_AGENTS:-}" ]; then named+=(--agents "$WAKE_AGENTS"); fi
 open -W -n "$app" --args --wake-check "$audio" ${named[@]+"${named[@]}"} --out "$out" --expect "$expect" ${send[@]+"${send[@]}"} || true
 if [ ! -s "$out" ]; then
   "$app/Contents/MacOS/Companion" --wake-check "$audio" ${named[@]+"${named[@]}"} --out "$out" --expect "$expect" ${send[@]+"${send[@]}"} || true
@@ -43,6 +45,7 @@ case "$status" in
   ok)
     if [ "$(jq -r .wake "$out")" != "true" ]; then echo "::error::\"Hey $(jq -r .name "$out")\" was not heard (heard \"$(jq -r .transcript "$out")\")"; exit 1; fi
     if [ "$(jq -r .heard "$out")" != "true" ]; then echo "::error::the request after the wake word was not heard (\"$(jq -r .request "$out")\")"; exit 1; fi
+    if [ -n "${WAKE_SAY:-}" ] && [ "$WAKE_SAY" != "$name" ] && [ "$(jq -r .to "$out")" != "$WAKE_SAY" ]; then echo "::error::\"Hey $WAKE_SAY\" was not heard as the named agent $WAKE_SAY (to: \"$(jq -r .to "$out")\")"; exit 1; fi
     echo "wake word check: passed, \"Hey $(jq -r .name "$out")\" and the request heard on the Mac itself"
     ;;
   skipped) echo "::warning title=Wake word check skipped::$(jq -r .reason "$out")" ;;

@@ -657,6 +657,29 @@ final class WakeTests: XCTestCase {
         XCTAssertEqual(Wake.listeningLine("Thor"), "Listening for “Hey Thor”")
     }
 
+    func testNamedAgentsWakeItAndSayWhoTheRequestIsFor() {
+        // The Companion's own name and the editor's named agents (docs/WORKFORCE.md), as companion-cross/src/wake.js.
+        let names = ["Thor", "Pilot", "Scout"]
+        XCTAssertEqual(Wake.matchAny("Hey Pilot, work on another React project", names: names)?.name, "Pilot")
+        XCTAssertEqual(Wake.matchAny("Hey Pilot, work on another React project", names: names)?.rest, "work on another React project")
+        XCTAssertEqual(Wake.matchAny("hey thor open notepad", names: ["Thor", "Pilot"])?.name, "Thor", "its own name still wakes it")
+        XCTAssertEqual(Wake.matchAny("Hey Max Two, stop", names: ["Max", "Max Two"])?.name, "Max Two", "the longer of two names that start alike")
+        XCTAssertEqual(Wake.matchAny("Hey Max, stop", names: ["Max", "Max Two"])?.name, "Max")
+        XCTAssertNil(Wake.matchAny("they piloted it", names: ["Pilot"]), "a name inside a word does not wake it")
+        XCTAssertEqual(Wake.matchAny("Hey Scout, wait. Hey Pilot, go on", names: names)?.name, "Pilot", "the last name said")
+        XCTAssertEqual(Wake.matchAny("Hey Scout, wait. Hey Pilot, go on", names: names)?.rest, "go on")
+        // The window's named agents come in its link file; anything that is not a short name is left out.
+        let withAgents = "{\"version\":1,\"pid\":11,\"address\":\"/Users/me/.friedliver/companion/voice-1.sock\",\"token\":\"\(String(repeating: "ab", count: 24))\",\"focusedAt\":9,\"workspace\":\"shop\",\"agents\":[\"Pilot\",\"Night Owl\",\"x\",7,\"Scout\"]}"
+        XCTAssertEqual(VoiceLinkInfo.pick(texts: [withAgents]) { _ in true }?.agents, ["Pilot", "Night Owl", "Scout"])
+        XCTAssertEqual(VoiceLinkInfo.pick(texts: [link(11, focused: 9)]) { _ in true }?.agents, [])
+        // The request carries the agent's name; the answer in words is shown as it is.
+        XCTAssertEqual(object(VoiceWire.ended(utterance: "u", seq: 0, text: "work on it", to: "Pilot"))["to"] as? String, "Pilot")
+        XCTAssertNil(object(VoiceWire.partial(utterance: "u", seq: 0, text: "open notes"))["to"], "no name: no `to`")
+        let said = VoiceWire.reply(#"{"v":1,"type":"said","agent":"Scout","text":"Scout is working on “PDF libraries”."}"#)
+        XCTAssertEqual(said, .said(agent: "Scout", text: "Scout is working on “PDF libraries”."))
+        XCTAssertEqual(said.map(VoiceWire.say), "Scout is working on “PDF libraries”.")
+    }
+
     func testTheRequestAfterTheWakeWord() {
         XCTAssertEqual(Wake.match("Hey Thor, can you please open Antigravity and create a tic-tac-toe game.", name: "Thor"), "can you please open Antigravity and create a tic-tac-toe game.")
         XCTAssertEqual(Wake.match("hey fried liver open notes", name: "FriedLiver"), "open notes")

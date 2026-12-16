@@ -38,11 +38,10 @@ building its PDF report. Branch `feat/workforce`.
 - **A new agent** only when said so: "New agent Jarvis, start a new project and make a PDF with pdfkit" (or "create an
   agent called …"). "Hey Jarvis, …" for an unknown name is not taken as one.
 - Words that name no one go to the voice chat as before (`docs/VOICE.md`).
-- **The Companion's wake word**: the editor's link file lists the named agents (`agents`), and the Windows
-  Companion's wake grammar listens for each of them as well as its own name; the request then carries `to: "<name>"`.
-  Its own (character's) name still wakes it for the usual chat, and a named agent may have the character's name.
-  The answer to "how's it going" is a new reply, `said` (`agent`, `text`). **Not yet on the Mac Companion** (it wakes on
-  its own name only and ignores `said`; hold-to-talk with "Pilot, …" works there): see Open decisions.
+- **The Companion's wake word**: the editor's link file lists the named agents (`agents`), and the Companion (Mac and
+  Windows) wakes on each of them as well as on its own name; the request then carries `to: "<name>"`. Its own
+  (character's) name still wakes it for the usual chat, and a named agent may have the character's name. The answer to
+  "how's it going" is a reply of its own, `said` (`agent`, `text`), shown over the character.
 
 ## The desktop lock
 
@@ -94,12 +93,13 @@ Screenshots (UI harness, `node scripts/ui-harness.mjs --only command --out <dir>
 - `test/desktopLockReal.test.ts`, its own CI step on the **Mac and Windows** runners: two agents focus and type into two
   apps' windows at the same time (TextEdit and Script Editor; Notepad and Character Map) through the host code; each
   window ends with exactly its own sentence, the screen changed hands, and a wait was shown.
-- `companion-cross/test/run.js`: several wake names, the link file's agents, `to`, `said`.
+- `companion-cross/test/run.js` and `companion-app/Tests` (`testNamedAgentsWakeItAndSayWhoTheRequestIsFor`): several
+  wake names, the link file's agents, `to`, `said`. On CI's Mac (`companion-app.yml`, `scripts/wake-check.sh` with
+  `WAKE_AGENTS=Pilot,Forge WAKE_SAY=Forge`), "Hey Forge, …" spoken by `say` is heard on the Mac itself as Forge's while
+  the Companion is called Thor.
 
 ## Open decisions
 
-- **Mac Companion**: wake on the named agents' names and show `said` (Swift `Wake.swift` / `Voice.swift`); not done
-  here (no Swift toolchain to build it on this branch's checks).
 - **Pause** stops the running turn (the agent is told to go on when resumed) rather than freezing it mid-step.
 - **Roles** for an agent's own built-in tools are enforced where FriedLiver sees them (permission requests, writes,
   terminals, FriedLiver's tools); an agent on Full access that runs a command without asking is outside that.

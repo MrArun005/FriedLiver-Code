@@ -1,7 +1,8 @@
 import CompanionCore
 import Foundation
 
-/// `--wake-check <audio> [--name <name>] --out <json> [--expect <words>] [--send]`: CI's check of the wake word. The
+/// `--wake-check <audio> [--name <name>] [--agents <a,b>] --out <json> [--expect <words>] [--send]`: CI's check of the
+/// wake word. `--agents`: the editor's named agents, whose names wake it too; `to` says which one was heard. The
 /// file is recognized on this Mac only (VoiceListener.transcribe, as `--voice-check`), "hey <name>" must be in it,
 /// and what follows is the request. With `--send` that request goes to the FriedLiver window listening for voice,
 /// over the same link the Companion uses (VoiceLinkClient), as a finished utterance; the editor's answer is kept.
@@ -21,6 +22,7 @@ enum WakeCheckRun {
         let defaults = UserDefaults.standard
         let name = value("--name").map { Wake.cleanName($0) }
             ?? Wake.effectiveName(override: defaults.string(forKey: "wakeName"), character: CharacterChoice(saved: defaults.string(forKey: "character")).displayName)
+        let agents = (value("--agents") ?? "").split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let expect = value("--expect") ?? ""
         let send = args.contains("--send")
         var done = false
@@ -41,9 +43,11 @@ enum WakeCheckRun {
             DispatchQueue.main.async {
                 switch result {
                 case .heard(let text):
-                    let request = Wake.match(text, name: name)
+                    let heard = Wake.matchAny(text, names: [name] + agents)
+                    let request = heard?.rest
+                    let to = heard.flatMap { $0.name == name ? nil : $0.name }
                     var base: [String: Any] = ["status": "ok", "transcript": text, "wake": request != nil, "request": request ?? "",
-                                               "heard": expect.isEmpty || VoiceCheck.heard(request ?? "", expecting: expect)]
+                                               "heard": expect.isEmpty || VoiceCheck.heard(request ?? "", expecting: expect), "to": to ?? ""]
                     guard send, let words = request, !words.isEmpty else { return finish(base) }
                     guard link.connect() else {
                         base["reply"] = "no FriedLiver window listens for voice"
@@ -54,13 +58,14 @@ enum WakeCheckRun {
                         case .ready: return
                         case .started(let agent, let said): base["reply"] = "started"; base["agent"] = agent; base["said"] = said
                         case .sent(let said, let into): base["reply"] = "sent"; base["into"] = into; base["said"] = said
+                        case .said(let agent, let said): base["reply"] = "said"; base["agent"] = agent; base["said"] = said
                         case .error(let message): base["reply"] = "error"; base["message"] = message
                         default: base["reply"] = "other"
                         }
                         finish(base)
                     }
                     // One utterance, finished: as the Companion sends it when the person stops talking.
-                    link.send(VoiceWire.ended(utterance: "wake-\(Int(Date().timeIntervalSince1970))", seq: 0, text: words))
+                    link.send(VoiceWire.ended(utterance: "wake-\(Int(Date().timeIntervalSince1970))", seq: 0, text: words, to: to))
                     DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
                         base["reply"] = "no answer from FriedLiver within 20 s"
                         finish(base)
