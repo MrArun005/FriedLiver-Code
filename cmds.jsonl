@@ -18,3 +18,5 @@
 {"wait":7000,"tool":"system_apps","args":{},"run":true}
 {"tool":"system_open","args":{"path":"D:\\a\\_temp\\demo\\tictactoe.html"},"run":true,"shot":false}
 {"wait":8000,"tool":"system_apps","args":{},"run":true}
+{"tool":"system_open","args":{"url":"https://www.google.com/","in":"Google Chrome"},"run":true,"shot":false}
+{"wait":7000,"tool":"system_ui_read","args":{"app":"Google Chrome"},"run":true}
