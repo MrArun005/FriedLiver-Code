@@ -4,3 +4,4 @@
 {"record":"start","shot":false}
 {"sh":"cmd //c start \"\" \"%LOCALAPPDATA%\\Programs\\FriedLiver\\FriedLiver.exe\"; echo launched","shot":false}
 {"wait":25000,"sh":"ls \"$APPDATA/FriedLiver\" 2>&1 | head; echo; tasklist | grep -i friedliver | head -3"}
+{"tool":"system_ui_read","args":{"app":"FriedLiver"},"run":true,"shot":false,"show":6000}
