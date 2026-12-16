@@ -241,8 +241,18 @@ beforeAll(async () => {
   if (process.platform === 'linux') args.unshift('--no-sandbox');
   chrome = spawn(CHROME, args, { stdio: 'ignore' });
   const portFile = path.join(profile, 'DevToolsActivePort');
-  for (let i = 0; i < 300 && !existsSync(portFile); i++) await new Promise((r) => setTimeout(r, 100));
-  const [port, wsPath] = readFileSync(portFile, 'utf8').trim().split('\n');
+  // Chrome creates the file before it has written it, and on Windows holds it locked meanwhile (EBUSY): read it
+  // once it holds both lines, the port and the path.
+  let lines: string[] = [];
+  for (let i = 0; i < 300 && lines.length < 2; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    try {
+      if (existsSync(portFile)) lines = readFileSync(portFile, 'utf8').trim().split('\n').filter(Boolean);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EBUSY') throw err;
+    }
+  }
+  const [port, wsPath] = lines;
   fake.state.browserWs = `ws://127.0.0.1:${port}${wsPath}`;
   conn = await BrowserConn.open(fake.state.browserWs);
 }, 60_000);
