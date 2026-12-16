@@ -9,3 +9,9 @@
 {"tool":"system_ui_read","args":{"app":"Calculator"},"run":true,"shot":false}
 {"tool":"system_ui_act","args":{"app":"Calculator","action":"press","id":"0.0.0.0.0.1"},"run":false,"shot":false}
 {"tool":"system_ui_keys","args":{"app":"Calculator","keys":"ctrl+left"},"run":false,"shot":false}
+{"tool":"system_ui_act","args":{"app":"Calculator","action":"press","id":"0.0.0.0.0.20"},"run":true,"shot":false}
+{"wait":800,"tool":"system_ui_read","args":{"app":"Calculator"},"run":true}
+{"tool":"system_open","args":{"app":"TextEdit"},"run":true,"shot":false}
+{"wait":3000,"tool":"system_ui_keys","args":{"app":"TextEdit","keys":"cmd+n"},"run":true,"shot":false}
+{"wait":1500,"tool":"system_ui_type","args":{"app":"TextEdit","text":"Shopping list: rice, ragi, chicken"},"run":true}
+{"tool":"system_ui_read","args":{"app":"TextEdit","menus":true},"run":true,"shot":false}
