@@ -13,10 +13,12 @@ export const SAY_LIMITS = {
   seconds: 60,
 };
 
-export type SayCall = { tool: 'system_ui_say'; text: string; seconds?: number };
+export type SayCall = { tool: 'system_ui_say'; text: string; seconds?: number; style?: StyleChange };
 
 /** One piece of a reply as the overlay draws it: text (bold, or code), or a line break. */
 export type SayRun = { text: string; bold?: true; code?: true } | { br: true };
+
+import { parseStyleArgs, type StyleChange } from './cardStyle';
 
 type Obj = Record<string, unknown>;
 const given = (a: Obj, k: string) => a[k] !== undefined;
@@ -25,14 +27,16 @@ const given = (a: Obj, k: string) => a[k] !== undefined;
 // eslint-disable-next-line no-control-regex
 const SAY_TEXT = /^[^\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+$/;
 
-/** The tool's arguments (`text`, `seconds`), or null. */
+/** The tool's arguments (`text`, `seconds`, and a new look: `background`, `text_color`, `text_size`), or null. */
 export function parseSay(a: Obj): SayCall | null {
-  if (Object.keys(a).some((k) => given(a, k) && k !== 'text' && k !== 'seconds')) return null;
+  if (Object.keys(a).some((k) => given(a, k) && !['text', 'seconds', 'background', 'text_color', 'text_size'].includes(k))) return null;
+  const style = parseStyleArgs(a);
+  if (style === null) return null;
   if (typeof a.text !== 'string') return null;
   const text = a.text.replace(/\r\n?/g, '\n').trim();
   if (!text || text.length > SAY_LIMITS.text || !SAY_TEXT.test(text) || text.split('\n').length > SAY_LIMITS.lines) return null;
   if (given(a, 'seconds') && !(Number.isInteger(a.seconds) && (a.seconds as number) >= 1 && (a.seconds as number) <= SAY_LIMITS.seconds)) return null;
-  return { tool: 'system_ui_say', text, ...(given(a, 'seconds') ? { seconds: a.seconds as number } : {}) };
+  return { tool: 'system_ui_say', text, ...(given(a, 'seconds') ? { seconds: a.seconds as number } : {}), ...(style ? { style } : {}) };
 }
 
 /**

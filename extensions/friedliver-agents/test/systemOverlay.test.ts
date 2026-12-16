@@ -597,7 +597,7 @@ describe('replies on the screen (system_ui_say)', () => {
 
   it('the overlays draw it as a clickable card that never takes the focus, and lay out bold, code and breaks', () => {
     expect(PS_POINTER).toContain('sayWin = new FlLayer(oh, true);');
-    expect(PS_POINTER).toContain('[FlPointer]::SayCard([int]$m.id, $texts.ToArray(), $styles.ToArray(), [int]$m.seconds, [string]$m.color, [string]$m.mode)');
+    expect(PS_POINTER).toContain('[FlPointer]::SayCard([int]$m.id, $texts.ToArray(), $styles.ToArray(), [int]$m.seconds, [string]$m.color, [string]$m.mode, [string]$m.back, [string]$m.fore, [double]$m.size)');
     expect(PS_POINTER).toMatch(/if \(sayWin\.On && DateTime\.UtcNow > sayUntil\) sayWin\.Off\(\);/);
     const swift = readFileSync(path.join(__dirname, '..', 'native', 'friedliver-pointer.swift'), 'utf8');
     expect(swift).toContain('let cardPanel = makePanel(clickable: true)');

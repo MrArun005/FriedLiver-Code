@@ -4,6 +4,7 @@
 // password fields, and a point outside the window.
 import type { AnnotateCall, AnnotateEnd } from '../shared/annotate';
 import { ANNOTATE_LIMITS } from '../shared/annotate';
+import type { CardStyle, StyleChange } from '../shared/cardStyle';
 import { asRect, clean, type NoteAnchor, type PointerOverlay, type PointerShow } from './pointerOverlay';
 import type { Prepared, RunningApp } from './system';
 
@@ -22,6 +23,8 @@ export interface AnnotateContext {
   stopSignal?(): AbortSignal;
   /** How often the window is looked at while waiting (ms). */
   pollMs?: number;
+  /** A new look the person asked for (cardStyle.ts): applied, remembered, and said in the answer. */
+  restyle?(change: StyleChange): { card: CardStyle; words: string };
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -98,7 +101,9 @@ export async function prepareAnnotate(call: AnnotateCall, ctx: AnnotateContext):
     run: async (signal) => {
       const pointer = ctx.pointer;
       if (!pointer) return `Nothing was drawn: this FriedLiver has no pointer overlay here.`;
-      const draw = () => pointer.note({ shape: call.shape, pid: app.pid, app: app.name, ...(from ? { from: from.anchor } : {}), ...(to ? { to: to.anchor } : {}), ...(text ? { text } : {}), seconds });
+      // The person asked for another look: remembered for the notes and the answer cards from now on.
+      const look = call.style && ctx.restyle ? ctx.restyle(call.style) : undefined;
+      const draw = () => pointer.note({ shape: call.shape, pid: app.pid, app: app.name, ...(from ? { from: from.anchor } : {}), ...(to ? { to: to.anchor } : {}), ...(text ? { text } : {}), seconds }, look?.card);
       let r: Awaited<ReturnType<typeof draw>> = { drawn: false };
       let taught = '';
       if (glide) {
@@ -108,7 +113,7 @@ export async function prepareAnnotate(call: AnnotateCall, ctx: AnnotateContext):
         });
       } else r = await draw();
       if (r.drawn && taught) return taught;
-      if (r.drawn) return `Drawn: ${said} in ${app.name}. It stays for ${seconds} seconds, until the next action in an app, or until you clear it (shape "clear").`;
+      if (r.drawn) return `Drawn: ${said} in ${app.name}. It stays for ${seconds} seconds, until the next action in an app, until you clear it (shape "clear"), or until the person clears it with the × on it.${look ? look.words : ''}`;
       switch (r.why) {
         case 'off':
           return 'Nothing was drawn: the person turned the FriedLiver pointer off (friedliver.system.showPointer). Say it in words instead.';

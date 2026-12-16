@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { EXTERNAL_TOOLS, handle, TOOLS } from '../src/bridge/mcp';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { auditLine, capBytes, JXA, MAC_BIN, NOT_ON_LINUX, NOT_SUPPORTED, PS, PS_LOADER, powershell, RateLimit, SystemControl, winPowerShell, type Exec, type ExecResult } from '../src/host/system';
+import { NO_BUDGET } from '../src/shared/usageMeter';
 import { describeGrant, isGrant } from '../src/shared/permissions';
 import { alwaysAllowable, isDangerousApp, SYSTEM_LIMITS, SYSTEM_TOOLS } from '../src/shared/system';
 import { memoryPermissions } from './helpers';
@@ -517,7 +518,7 @@ describe('settings (friedliver.system.*)', () => {
   it('come from the user only: a workspace can neither turn them on nor let Full auto cover them', async () => {
     const { systemSettings } = await import('../src/host/system');
     // Everything is on but the tools that act inside other apps (system_ui_*, system_window) and see the whole screen: those wait for the user.
-    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: false, appControl: 'careful', whileIWork: 'background', secondCheck: 'rules', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, !t.startsWith('system_ui_') && t !== 'system_window' && t !== 'system_screen'])), showPointer: true, showMeHow: false, doitOnlyListedSites: false, doitSites: [] });
+    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: false, appControl: 'careful', whileIWork: 'background', secondCheck: 'rules', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, !t.startsWith('system_ui_') && t !== 'system_window' && t !== 'system_screen'])), showPointer: true, showMeHow: false, doitOnlyListedSites: false, doitSites: [], autoResume: { mode: 'auto', quietMs: 2000 }, instructions: '', budget: NO_BUDGET });
     const fromWorkspace = systemSettings((k) => ({ defaultValue: k === 'fullAutoAllowed' ? false : k === 'enabled' ? true : {}, workspaceValue: k === 'fullAutoAllowed' ? true : k === 'enabled' ? true : {} }));
     expect(fromWorkspace.fullAutoAllowed).toBe(false);
     const user = systemSettings((k) => ({ globalValue: k === 'enabled' ? false : k === 'fullAutoAllowed' ? true : { system_clipboard_read: false, system_open: 'yes' } }));

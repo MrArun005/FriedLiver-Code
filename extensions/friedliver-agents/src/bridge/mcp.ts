@@ -9,11 +9,21 @@ import { AGENT_KEYS } from '../shared/model';
 import { PLAN_MAX, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { SAY_LIMITS } from '../shared/say';
+import { CARD_SIZE_NAMES } from '../shared/cardStyle';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
 import { BRIDGE_LIMITS, parseCall, type BridgeCall } from './protocol';
+
+/** The look of the answer cards and the notes' text, when the person asks for another (shared/cardStyle.ts). */
+const STYLE_WORDS =
+  'Only when the person asks for another look ("bigger", "yellow background", "black text"): `background` and `text_color` (`#rrggbb`, or "default"), `text_size` (small, normal, large, x-large, or "default"); it is remembered for the answer cards and the notes from then on, and the text is kept readable on its background (4.5:1).';
+const STYLE_PROPS = {
+  background: { type: 'string', pattern: '^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|default)$', description: 'A new background for the answer cards and notes, only when the person asks.' },
+  text_color: { type: 'string', pattern: '^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|default)$', description: 'A new text colour, only when the person asks; kept at 4.5:1 on the background.' },
+  text_size: { type: 'string', enum: [...CARD_SIZE_NAMES, 'default'], description: 'A new text size, only when the person asks.' },
+};
 
 /** Newest first; a client asking for another version gets the newest. */
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2024-10-07'];
@@ -419,11 +429,14 @@ function sayTool(schema: (properties: Record<string, object>, required?: string[
     title: 'Show a short reply on the screen',
     description:
       `Shows a short reply to the person on the screen, in a small card by the FriedLiver pointer's corner pill, away from where you act: answer a question where they are looking (while teaching, say what to look for). At most ${SAY_LIMITS.text} characters and ${SAY_LIMITS.lines} lines; **bold**, \`code\` and line breaks. ` +
-      `It goes when they click it or after \`seconds\` (default ${SAY_LIMITS.defaultSeconds}). It never clicks or types, so it does not ask. Not for secrets or long answers: those go in the chat. macOS and Windows; the user turns this on in Agents & Accounts.`,
+      `It goes when they click it or after \`seconds\` (default ${SAY_LIMITS.defaultSeconds}). It never clicks or types, so it does not ask. Not for secrets or long answers: those go in the chat. ` +
+      STYLE_WORDS +
+      ' macOS and Windows; the user turns this on in Agents & Accounts.',
     inputSchema: schema(
       {
         text: { type: 'string', minLength: 1, maxLength: SAY_LIMITS.text },
         seconds: { type: 'integer', minimum: 1, maximum: SAY_LIMITS.seconds },
+        ...STYLE_PROPS,
       },
       ['text'],
     ),
@@ -440,7 +453,9 @@ function annotateTool(NAME: object, schema: (properties: Record<string, object>,
     description:
       "Draws on the screen over a running app's front window to show the person something, without acting: `circle` a control (`id` from system_ui_read) or a point (`x`, `y`: pixels of that window's system_screenshot_window PNG), " +
       '`arrow` from one (`id` or `x`, `y`) to another (`to_id` or `to_x`, `to_y`), `highlight` a control or an area (`x`, `y`, `width`, `height`), `text` a short note (at a control or point, else at the top of the window), or `clear` them. ' +
-      `Any shape can carry \`text\` (at most ${ANNOTATE_LIMITS.text} characters). Notes stay until \`clear\`, the next action in an app, or \`seconds\` (default ${ANNOTATE_LIMITS.defaultSeconds}). ` +
+      `Any shape can carry \`text\` (at most ${ANNOTATE_LIMITS.text} characters). Notes stay until \`clear\`, the next action in an app, \`seconds\` (default ${ANNOTATE_LIMITS.defaultSeconds}), or the person clears one with the × that shows when the pointer rests on it. ` +
+      STYLE_WORDS +
+      ' ' +
       'It never clicks or types, so it does not ask; password fields and FriedLiver\'s own windows are refused, and nothing is drawn where another window covers the app while the person works. ' +
       `To teach (the person asks to be shown how, or "Show me how" is on): read the window, then one call per step with \`step\` (1, 2, …), a short \`text\` ("Click Layers") at the control, and \`wait\` (seconds, at most ${ANNOTATE_LIMITS.wait}): FriedLiver's cursor glides there, the note is numbered, and the call returns once the person has done it (their change to the window) with what changed. Never click or type for them in teach mode. ` +
       'macOS and Windows; the user turns this on in Agents & Accounts.',
@@ -460,6 +475,7 @@ function annotateTool(NAME: object, schema: (properties: Record<string, object>,
         seconds: { type: 'integer', minimum: 1, maximum: ANNOTATE_LIMITS.seconds },
         step: { type: 'integer', minimum: 1, maximum: ANNOTATE_LIMITS.steps, description: 'Teaching: the step number, shown before the note ("1. Click Layers").' },
         wait: { type: 'integer', minimum: 1, maximum: ANNOTATE_LIMITS.wait, description: 'Teaching: seconds to wait for the person to do the step (needs a control or point).' },
+        ...STYLE_PROPS,
       },
       ['shape'],
     ),

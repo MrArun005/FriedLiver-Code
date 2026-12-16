@@ -38,6 +38,9 @@ import { VoiceLink } from './host/voiceLink';
 import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
 import { SystemControl, sweepWindowShots, systemPlatform, systemSettings } from './host/system';
 import { PointerOverlay, pointerSettings } from './host/pointerOverlay';
+import { cleanCardStyle } from './shared/cardStyle';
+import { cleanInstructions, INSTRUCTIONS_MAX } from './shared/appControlMode';
+import { feedbackUrl, fromHistory } from './shared/feedback';
 import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
@@ -196,6 +199,9 @@ export class Controller {
   private voiceLink?: VoiceLink;
   private voiceRun?: VoiceRun;
   private readonly voiceItem = vscode.window.createStatusBarItem('friedliver.voice', vscode.StatusBarAlignment.Right, 102);
+  /** The usage meter of the app-control (or voice) session running now (usageMeter.ts). */
+  private readonly meterItem = vscode.window.createStatusBarItem('friedliver.appControlMeter', vscode.StatusBarAlignment.Right, 98);
+  private meterHide?: ReturnType<typeof setTimeout>;
   /** What else a spoken "stop" stops (app control registers here; see docs/VOICE.md). */
   private readonly voiceStops = new Set<VoiceStopListener>();
   private warnedAgentToAgent = false;
@@ -274,7 +280,10 @@ export class Controller {
     const pointer = new PointerOverlay({
       platform: systemPlatform(),
       ...(process.platform === 'darwin' && existsSync(pointerHelper) ? { helper: pointerHelper } : {}),
-      settings: () => pointerSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)),
+      settings: () => {
+        const config = vscode.workspace.getConfiguration('friedliver.system');
+        return pointerSettings((key) => config.inspect<unknown>(key), config.inspect<unknown>('cardStyle'));
+      },
       log: (line) => this.systemLog.appendLine(`${new Date().toISOString()} ${line}`),
     });
     context.subscriptions.push({ dispose: () => pointer.dispose() });
@@ -291,10 +300,21 @@ export class Controller {
       appControl: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).appControl,
       whileIWork: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).whileIWork,
       teach: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).showMeHow,
+      // After the person takes over in "pause": resume by itself once they are quiet, or wait for them (Skydive parity).
+      autoResume: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).autoResume,
       onHalt: (message) => {
         pointer.halt();
         this.systemLog.appendLine(`${new Date().toISOString()} app control halted: ${message}`);
         void vscode.window.setStatusBarMessage(`$(debug-stop) ${message}`, 8000);
+      },
+      onResume: (message) => {
+        this.systemLog.appendLine(`${new Date().toISOString()} app control: ${message}`);
+        void vscode.window.setStatusBarMessage(`$(debug-continue) ${message}`, 6000);
+      },
+      // The answer cards' and notes' look, as the person asked an agent for it (remembered in their user settings).
+      cardStyle: () => cleanCardStyle(vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>('cardStyle')?.globalValue),
+      saveCardStyle: async (style) => {
+        await vscode.workspace.getConfiguration('friedliver.system').update('cardStyle', Object.keys(style).length ? style : undefined, vscode.ConfigurationTarget.Global);
       },
     });
     this.systemControl = system;
@@ -350,6 +370,9 @@ export class Controller {
         paused: () => system.paused(),
         idle: (signal) => system.idle(signal),
         resume: () => system.resume(),
+        resumesByItself: () => system.resumesByItself(),
+        resumed: (signal) => system.resumed(signal),
+        meter: (chatId, line, percent) => this.showMeter(chatId, line, percent),
         audit: (line) => this.systemLog.appendLine(line),
         // Codicon syntax in an agent's words stays text.
         done: (summary) => void vscode.window.setStatusBarMessage(`$(device-desktop) Agent used: ${plainText(summary).replace(/\$\(/g, '$ (')}`, 5000),
@@ -498,6 +521,7 @@ export class Controller {
     void this.setVoice();
     context.subscriptions.push(
       this.voiceItem,
+      this.meterItem,
       vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('friedliver.voice.companion') && void this.setVoice()),
       vscode.window.onDidChangeWindowState((w) => w.focused && void this.voiceLink?.focused()),
     );
@@ -515,6 +539,8 @@ export class Controller {
     command('friedliver.system.stop', () => this.systemControl?.stop('Stopped by the person (the Stop command).'));
     command('friedliver.system.setup', () => this.setupPage.show());
     command('friedliver.system.history', () => this.historyPage.show());
+    command('friedliver.system.editInstructions', () => this.editAppControlInstructions());
+    command('friedliver.sendFeedback', () => this.sendFeedback());
     command('friedliver.system.undo', () => this.historyPage.undo());
     // The Companion's "Set Up App Control…" and "App Control History…" open these through friedliver://friedliver.friedliver-agents/<page>.
     context.subscriptions.push(
@@ -522,6 +548,7 @@ export class Controller {
         handleUri: (uri) => {
           if (uri.path === '/setup') this.setupPage.show();
           else if (uri.path === '/history') this.historyPage.show();
+          else if (uri.path === '/feedback') void this.sendFeedback();
         },
       }),
     );
@@ -2287,6 +2314,65 @@ export class Controller {
       this.log.warn(`Voice from the Companion is off: ${messageOf(err)}`);
       await this.stopVoice();
     }
+  }
+
+  /** The usage meter in the status bar while a chat's app control runs ("12k tokens · 14 steps · 3 min (45% of your limit)"). */
+  private showMeter(chatId: string, line: string, percent: number | undefined): void {
+    const chat = this.core?.chat(chatId);
+    this.meterItem.text = `$(pulse) ${line}`;
+    this.meterItem.tooltip = `App control${chat ? ` in “${chat.title}”` : ''}: what this session used so far. Set a limit in friedliver.system.budget; at it the next step waits on “Continue?”.`;
+    this.meterItem.command = { title: 'Budget', command: 'workbench.action.openSettings', arguments: ['friedliver.system.budget'] };
+    this.meterItem.backgroundColor = percent !== undefined && percent >= 90 ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
+    this.meterItem.show();
+    // Gone a while after the last step (the meter's session ends after 10 minutes without one).
+    clearTimeout(this.meterHide);
+    this.meterHide = setTimeout(() => this.meterItem.hide(), 5 * 60_000);
+    this.meterHide.unref?.();
+  }
+
+  /** FriedLiver: Edit App Control Instructions — the person's own standing words for agents using their apps. */
+  private async editAppControlInstructions(): Promise<void> {
+    const config = vscode.workspace.getConfiguration('friedliver.system');
+    const now = cleanInstructions(config.inspect<unknown>('instructions')?.globalValue);
+    const typed = await vscode.window.showInputBox({
+      title: 'Instructions for agents using your apps',
+      prompt: 'Your preferences, given to the agent with each window it reads (e.g. “Use Outlook for email. Prefer Chrome.”). They never skip the questions about money, deleting, secrets or passwords. Empty clears them.',
+      value: now.replace(/\n/g, ' '),
+      placeHolder: 'Use Outlook for email. Prefer Chrome.',
+      ignoreFocusOut: true,
+      validateInput: (v) => (v.length > INSTRUCTIONS_MAX ? `At most ${INSTRUCTIONS_MAX} characters.` : undefined),
+    });
+    if (typed === undefined) return;
+    const next = cleanInstructions(typed);
+    await config.update('instructions', next || undefined, vscode.ConfigurationTarget.Global);
+    void vscode.window.setStatusBarMessage(next ? '$(check) App control instructions saved.' : 'App control instructions cleared.', 5000);
+  }
+
+  /**
+   * FriedLiver: Send Feedback — a GitHub issue for this repository with the version, the system and the last
+   * app-control actions by name and target (never typed text, screenshots or audio). The person reads it first; GitHub's
+   * own form then opens with it, and nothing is sent unless they submit it there.
+   */
+  private async sendFeedback(): Promise<void> {
+    const info = {
+      product: 'FriedLiver',
+      version: String(this.context.extension.packageJSON.version ?? '0.0.0'),
+      editor: vscode.version,
+      os: `${os.type()} ${os.release()}`,
+      arch: process.arch,
+      actions: (this.actionHistory?.all() ?? []).map(fromHistory),
+    };
+    const { url, body } = feedbackUrl(info);
+    const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content: body });
+    await vscode.window.showTextDocument(doc, { preview: true });
+    const open = 'Open GitHub Issue';
+    const pick = await vscode.window.showInformationMessage(
+      'Send feedback: this is all that goes into the issue (shown in the editor). Nothing is sent until you submit it on GitHub.',
+      { modal: true, detail: 'Your version, your system, and your last app-control actions by name and target only: no typed text, screenshots or audio.' },
+      open,
+    );
+    if (pick !== open) return;
+    await vscode.env.openExternal(vscode.Uri.parse(url, true));
   }
 
   private async stopVoice(): Promise<void> {

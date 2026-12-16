@@ -13,16 +13,18 @@ import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
-import { isVagueControl, asksEveryTime, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, returnRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName } from '../shared/riskWords';
 import { cleanSites, siteFromOutline } from '../shared/doitSites';
 import { fileMenuUndo, findUndoItem, restorableValue, windowUndoable, type MenuUndoKind } from '../shared/appUndo';
 import { PsHost, type PsChild } from './psHost';
+import { parseBudget, type Budget } from '../shared/usageMeter';
+import { applyStyle, describeStyle, type CardStyle, type StyleChange } from '../shared/cardStyle';
 import { isSensitive } from './permissions';
 import { userSetting, type InspectedSetting } from './settings';
-import { actShow, keysShow, pointed, pointShow, typeShow, type PointerOverlay } from './pointerOverlay';
+import { actShow, CARD_BACK, keysShow, pointed, pointShow, resolveCardStyle, typeShow, type PointerOverlay } from './pointerOverlay';
 import { prepareAnnotate } from './annotate';
 import { SAY_LIMITS, sayRuns } from '../shared/say';
 import { ScreenControl } from './screen';
@@ -1390,6 +1392,14 @@ export interface SystemDeps {
   whileIWork?(): WorkMode;
   /** App control was paused or stopped (the person took over, Esc twice, the Stop command): for the status bar and log. */
   onHalt?(message: string): void;
+  /**
+   * friedliver.system.autoResume and resumeAfterSeconds: after the person takes over in "pause", app control resumes
+   * by itself once their mouse and keys have been quiet that long ("auto"), or waits for them to allow the next action
+   * ("ask"). Without it, as "ask".
+   */
+  autoResume?(): AutoResume;
+  /** App control resumed by itself after a take-over (or the person chose to keep it paused): for the status bar and log. */
+  onResume?(message: string): void;
   /** The macOS helper that reads and uses an app's controls (bin/friedliver-ui); without it the system_ui_* tools say so there. Windows needs none (PowerShell and UI Automation). */
   uiHelper?: string;
   /** The FriedLiver pointer (pointerOverlay.ts): shows where and what app control acts on, draws system_ui_annotate's notes. */
@@ -1403,7 +1413,14 @@ export interface SystemDeps {
   teachPollMs?: number;
   /** The macOS helper for the whole screen and OCR (bin/friedliver-screen, beside uiHelper when not given). */
   screenHelper?: string;
+  /** friedliver.system.cardStyle as the person chose it: the answer cards' and notes' look (cardStyle.ts). */
+  cardStyle?(): CardStyle;
+  /** Remembers a look the person asked an agent for (system_ui_say / system_ui_annotate with a style). */
+  saveCardStyle?(style: CardStyle): void | Promise<void>;
 }
+
+/** The notes' bubble colour when the person chose no background: the pointer's own accent unless they changed it. */
+const POINTER_ACCENT_FOR_NOTES = '#2457e6';
 
 /** What teach mode turns on: showing, not doing. */
 const TEACH_TOOLS: ReadonlySet<SystemTool> = new Set(['system_ui_read', 'system_ui_annotate', 'system_ui_say']);
@@ -1540,24 +1557,33 @@ export class SystemControl {
 
   /** Why app control is halted, until the person allows the next action; none while it may act. */
   private halted?: string;
+  /** How it was halted: the person took over (may resume by itself), or a stop (Esc twice, the Stop command), or kept paused. */
+  private haltKind?: 'takeover' | 'stop' | 'kept';
   private stopper = new AbortController();
   private watching?: { stop: () => void; since: number; idle?: ReturnType<typeof setTimeout> };
   private escAt = -Infinity;
   private lastInput = -Infinity;
   private acting = 0;
   private waitingIdle = 0;
+  /** After a take-over with friedliver.system.autoResume "auto": watching for the person to be quiet, then resuming. */
+  private resuming?: { timer: ReturnType<typeof setInterval>; quietMs: number; phase: 'waiting' | 'resuming'; since: number; waiters: Set<(resumed: boolean) => void> };
+  private offKeep?: () => void;
 
   /**
    * Stops app control at once: what is running in an app is cut off at its next safe point (a helper is stopped
    * between events, typing between characters), and nothing more is done until the person allows the next
    * action. `reason` is said to the agent. For the Stop command, the overlay's Stop pill, and the input watcher.
+   * A take-over (`kind` "takeover") may resume by itself (friedliver.system.autoResume); a stop never does.
    */
-  stop(reason = 'Stopped by the person.'): void {
+  stop(reason = 'Stopped by the person.', kind: 'takeover' | 'stop' = 'stop'): void {
+    this.endResume(false);
     this.halted = reason;
+    this.haltKind = kind;
     const old = this.stopper;
     this.stopper = new AbortController();
     old.abort(new Error(reason));
     this.deps.onHalt?.(reason);
+    if (kind === 'takeover') this.startResume();
   }
 
   /**
@@ -1571,6 +1597,15 @@ export class SystemControl {
   /** friedliver.system.whileIWork, when the host gives it; without it, the helper acts in the foreground as before. */
   workMode(): WorkMode | undefined {
     return this.deps.whileIWork?.();
+  }
+
+  /** friedliver.system.autoResume, when the host gives it; without it, a take-over waits for the person ("ask"). */
+  private autoResume(): AutoResume {
+    try {
+      return this.deps.autoResume?.() ?? autoResumeFrom('ask', undefined);
+    } catch {
+      return autoResumeFrom('ask', undefined);
+    }
   }
 
   /**
@@ -1600,7 +1635,98 @@ export class SystemControl {
 
   /** The person allowed the next action after a stop. */
   resume(): void {
+    this.endResume(false);
     this.halted = undefined;
+    this.haltKind = undefined;
+  }
+
+  /** Whether app control will resume by itself (a take-over, "auto", and the person has not chosen to keep it paused). */
+  resumesByItself(): boolean {
+    return !!this.halted && this.haltKind === 'takeover' && !!this.resuming;
+  }
+
+  /**
+   * After a take-over that resumes by itself: waits until it has (true), or until it will not (false: the person kept
+   * it paused, stopped it, or `signal` gave up). True at once when nothing is halted. The step that waited must then
+   * be prepared again (the window may have changed): BridgeRequests prepares after this, and again before acting.
+   */
+  resumed(signal: AbortSignal): Promise<boolean> {
+    if (!this.halted) return Promise.resolve(true);
+    const r = this.resuming;
+    if (!r || this.haltKind !== 'takeover') return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      const done = (v: boolean) => {
+        r.waiters.delete(done);
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      };
+      const onAbort = () => done(false);
+      if (signal.aborted) return resolve(false);
+      signal.addEventListener('abort', onAbort, { once: true });
+      r.waiters.add(done);
+    });
+  }
+
+  /** Waits for the person to be quiet after a take-over, shows "Resuming…" with Keep paused, then resumes. */
+  private startResume(): void {
+    const ar = this.autoResume();
+    if (ar.mode !== 'auto' || this.workMode() !== 'pause') return;
+    // Their input must be watched to know when they are quiet; without a watcher the next action is theirs to allow.
+    this.watchInput();
+    if (!this.watching) return;
+    const pointer = this.deps.pointer;
+    this.offKeep ??= pointer?.onKeep(() => this.keepPaused());
+    const r = { timer: setInterval(() => this.resumeTick(), 100), quietMs: ar.quietMs, phase: 'waiting' as 'waiting' | 'resuming', since: Date.now(), waiters: new Set<(resumed: boolean) => void>() };
+    r.timer.unref?.();
+    this.resuming = r;
+    pointer?.resumeState('waiting', ar.quietMs);
+  }
+
+  private resumeTick(): void {
+    const r = this.resuming;
+    if (!r) return;
+    const now = Date.now();
+    const quiet = now - Math.max(this.lastInput, 0);
+    if (quiet < r.quietMs) {
+      // More of their input: back to waiting for quiet.
+      if (r.phase !== 'waiting') {
+        r.phase = 'waiting';
+        this.deps.pointer?.resumeState('waiting', r.quietMs);
+      }
+      return;
+    }
+    if (r.phase === 'waiting') {
+      r.phase = 'resuming';
+      r.since = now;
+      this.deps.pointer?.resumeState('resuming', r.quietMs);
+      return;
+    }
+    if (now - r.since >= RESUME_GRACE_MS) {
+      const halted = this.halted;
+      this.halted = undefined;
+      this.haltKind = undefined;
+      this.endResume(true);
+      this.deps.onResume?.(`Resumed: ${halted ? 'the person had taken over and ' : ''}left the mouse and keyboard alone.`);
+    }
+  }
+
+  /** The person clicked "Keep paused" on the overlay: no resuming by itself; the next action is theirs to allow. */
+  keepPaused(): void {
+    if (!this.resuming) return;
+    this.endResume(false);
+    this.haltKind = 'kept';
+    this.halted = 'Paused: the person took over and chose to keep it paused.';
+    this.deps.onResume?.(this.halted);
+  }
+
+  private endResume(resumed: boolean): void {
+    const r = this.resuming;
+    if (!r) return;
+    this.resuming = undefined;
+    clearInterval(r.timer);
+    this.deps.pointer?.resumeState('off', r.quietMs);
+    for (const w of [...r.waiters]) w(resumed);
+    this.idleWatch();
   }
 
   /**
@@ -1608,7 +1734,7 @@ export class SystemControl {
    * stops it while it runs, and watched for their input until a minute after the last one.
    */
   private async guarded<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    if (this.halted) throw new Error(`${this.halted} Nothing was done. Ask the person before you continue.`);
+    if (this.halted) throw new Error(`${this.halted} Nothing was done. ${this.resumesByItself() ? this.resumeWords() : 'Ask the person before you continue.'}`);
     // Only in "pause" do the person's own mouse and keys stop an agent; in the background they are the person's.
     if (this.workMode() === 'pause') this.watchInput();
     const stopper = this.stopper.signal;
@@ -1616,12 +1742,18 @@ export class SystemControl {
     try {
       return await run(AbortSignal.any([signal, stopper]));
     } catch (err) {
-      if (stopper.aborted) throw new Error(`${this.halted ?? 'Stopped.'} It was cut off part way; nothing more was done. Ask the person before you continue.`, { cause: err });
+      if (stopper.aborted) throw new Error(`${this.halted ?? 'Stopped.'} It was cut off part way; nothing more was done. ${this.resumesByItself() ? this.resumeWords() : 'Ask the person before you continue.'}`, { cause: err });
       throw err;
     } finally {
       this.acting--;
       this.idleWatch();
     }
+  }
+
+  /** What the agent is told while app control waits to resume by itself. */
+  private resumeWords(): string {
+    const s = Math.round((this.resuming?.quietMs ?? 2000) / 100) / 10;
+    return `It resumes by itself once the person leaves the mouse and keyboard alone for ${s} s (your next step waits until then): read the window again first, since they may have changed it, then go on.`;
   }
 
   private watchInput(): void {
@@ -1640,7 +1772,7 @@ export class SystemControl {
         if (t - this.escAt <= 600) return this.stop('Stopped by the person (Esc twice).');
         this.escAt = t;
       } else if (line !== 'input') return;
-      if (!this.halted) this.stop('Paused: the person took over (they used the mouse or keyboard).');
+      if (!this.halted) this.stop('Paused: the person took over (they used the mouse or keyboard).', 'takeover');
     };
     try {
       this.watching = { stop: (this.deps.watchInput ?? ((l) => this.spawnWatch(l)))(onLine), since: Date.now() };
@@ -1652,10 +1784,10 @@ export class SystemControl {
   /** A minute after the last action, the watcher stops: the person's input is theirs again. */
   private idleWatch(): void {
     const w = this.watching;
-    if (!w || this.acting > 0 || this.waitingIdle > 0) return;
+    if (!w || this.acting > 0 || this.waitingIdle > 0 || this.resuming) return;
     if (w.idle) clearTimeout(w.idle);
     w.idle = setTimeout(() => {
-      if (this.watching !== w || this.acting > 0 || this.waitingIdle > 0) return;
+      if (this.watching !== w || this.acting > 0 || this.waitingIdle > 0 || this.resuming) return;
       this.watching = undefined;
       w.stop();
     }, 60_000);
@@ -1734,6 +1866,8 @@ export class SystemControl {
 
   /** FriedLiver is closing: every window screenshot and their folder go, and the input watcher stops. */
   async dispose(): Promise<void> {
+    this.endResume(false);
+    this.offKeep?.();
     for (const file of [...this.shots.keys()]) this.dropShot(file);
     const w = this.watching;
     this.watching = undefined;
@@ -2004,6 +2138,7 @@ export class SystemControl {
           windowNow: (app, signal) => this.readWindow(app, undefined, false, signal, 0, true),
           stopSignal: () => this.stopper.signal,
           ...(this.deps.teachPollMs ? { pollMs: this.deps.teachPollMs } : {}),
+          restyle: (change) => this.restyle(change, POINTER_ACCENT_FOR_NOTES),
         });
       case 'system_window':
         return this.prepareWindow(call);
@@ -2012,6 +2147,7 @@ export class SystemControl {
         const text = call.text;
         const runs = sayRuns(text);
         const seconds = call.seconds ?? SAY_LIMITS.defaultSeconds;
+        const style = call.style;
         return {
           tool,
           target: '',
@@ -2021,13 +2157,37 @@ export class SystemControl {
           run: async () => {
             const pointer = this.deps.pointer;
             if (!pointer) return 'Nothing was shown: this FriedLiver has no pointer overlay here. Say it in the chat.';
-            const r = await pointer.say(runs, seconds);
-            if (r.shown) return `Shown on the screen for ${seconds} seconds (or until the person clicks it away). Say it in the chat too if it matters later.`;
+            // The person asked for another look: remembered for the cards and the notes from now on.
+            const look = style ? this.restyle(style, CARD_BACK) : undefined;
+            const r = await pointer.say(runs, seconds, look?.card);
+            if (r.shown) return `Shown on the screen for ${seconds} seconds (or until the person clicks it away). Say it in the chat too if it matters later.${look ? look.words : ''}`;
             return r.why === 'off' ? 'Nothing was shown: the person turned the FriedLiver pointer off (friedliver.system.showPointer). Say it in the chat.' : 'Nothing was shown: the FriedLiver pointer did not answer. Say it in the chat.';
           },
         };
       }
     }
+  }
+
+  /**
+   * A look the person asked for (system_ui_say / system_ui_annotate with `background`, `text_color`, `text_size`):
+   * applied to what they chose before, remembered in friedliver.system.cardStyle, and said in the answer, with the
+   * text colour that was used instead when theirs would not read at 4.5:1 (`defaultBack`: the background when none is chosen).
+   */
+  private restyle(change: StyleChange, defaultBack: string): { card: CardStyle; words: string } {
+    let stored: CardStyle = {};
+    try {
+      stored = this.deps.cardStyle?.() ?? {};
+    } catch {
+      // The setting could not be read: the change alone.
+    }
+    const card = applyStyle(stored, change);
+    void Promise.resolve(this.deps.saveCardStyle?.(card)).catch(() => {});
+    const fixed = resolveCardStyle(card, defaultBack, '#ffffff').fixed;
+    const remembered = this.deps.saveCardStyle ? ' (remembered for the answer cards and notes from now on)' : ' (for now: it could not be remembered here)';
+    return {
+      card,
+      words: ` Their look is now ${describeStyle(card)}${remembered}.${fixed ? ` The text is ${fixed} so it reads at 4.5:1 or better on that background; say so if they asked for another text colour.` : ''}`,
+    };
   }
 
   // ---- system_window: tile, full screen, maximize, restore, minimize ----
@@ -2865,7 +3025,7 @@ export function auditLine(e: { at: number; agent: string; chat: string; call: Sy
  * friedliver.system.* from the user's own settings only (a repository's settings never turn these on):
  * on by default, Full auto never covering them unless the user says so, every tool on unless turned off.
  */
-export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools' | 'showPointer' | 'showMeHow' | 'doitSites' | 'doitOnlyListedSites') => InspectedSetting<unknown> | undefined): {
+export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools' | 'showPointer' | 'showMeHow' | 'doitSites' | 'doitOnlyListedSites' | 'autoResume' | 'resumeAfterSeconds' | 'instructions' | 'budget') => InspectedSetting<unknown> | undefined): {
   enabled: boolean;
   fullAutoAllowed: boolean;
   appControl: UiMode;
@@ -2880,6 +3040,12 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
   doitOnlyListedSites: boolean;
   /** friedliver.system.doitSites: the sites Do it may do that on. */
   doitSites: string[];
+  /** friedliver.system.autoResume and resumeAfterSeconds: after a take-over in "pause", resume by itself once quiet. */
+  autoResume: AutoResume;
+  /** friedliver.system.instructions: the person's own standing words for app control. */
+  instructions: string;
+  /** friedliver.system.budget: the person's limit for an app-control or voice session, and where it pauses (usageMeter.ts). */
+  budget: Budget;
 } {
   const enabled = userSetting(inspect('enabled')).value;
   const fullAuto = userSetting(inspect('fullAutoAllowed')).value;
@@ -2909,6 +3075,10 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
     // The user's own values only: a repository never widens (or narrows) where Do it goes ahead.
     doitOnlyListedSites: inspect('doitOnlyListedSites')?.globalValue === true,
     doitSites: cleanSites(inspect('doitSites')?.globalValue),
+    // The user's own values only: a repository never makes app control resume by itself, nor speaks for the person.
+    autoResume: autoResumeFrom(inspect('autoResume')?.globalValue, inspect('resumeAfterSeconds')?.globalValue),
+    instructions: cleanInstructions(inspect('instructions')?.globalValue),
+    budget: parseBudget(inspect('budget')?.globalValue),
   };
 }
 

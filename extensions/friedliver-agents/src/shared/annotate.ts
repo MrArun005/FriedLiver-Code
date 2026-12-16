@@ -2,6 +2,7 @@
 // overlay to explain or teach, without acting: a circle around a control or a point, an arrow, a highlighted area,
 // a short note. It never clicks or types. Pure, so the bridge (parseCall), the host and the tests agree.
 import { POINTER_LIMITS } from './system';
+import { parseStyleArgs, type StyleChange } from './cardStyle';
 
 export const NOTE_SHAPES = ['circle', 'arrow', 'highlight', 'text', 'clear'] as const;
 export type AnnotateShape = (typeof NOTE_SHAPES)[number];
@@ -38,6 +39,8 @@ export type AnnotateCall =
       step?: number;
       /** Teaching: seconds to wait for the person to do it (the window changes), then say what they did. */
       wait?: number;
+      /** A new look for the notes' text (and the answer cards), asked for by the person; remembered (cardStyle.ts). */
+      style?: StyleChange;
     };
 
 type Obj = Record<string, unknown>;
@@ -63,7 +66,7 @@ function end(a: Obj, id: string, x: string, y: string): AnnotateEnd | undefined 
 /** The tool's arguments (`app`, `shape`, `id` or `x`/`y`, `width`/`height`, `to_id` or `to_x`/`to_y`, `text`, `seconds`, `step`, `wait`), or null. */
 export function parseAnnotate(a: Obj, isName: (v: unknown) => v is string): AnnotateCall | null {
   const tool = 'system_ui_annotate' as const;
-  const allowed = ['app', 'shape', 'id', 'x', 'y', 'width', 'height', 'to_id', 'to_x', 'to_y', 'text', 'seconds', 'step', 'wait'];
+  const allowed = ['app', 'shape', 'id', 'x', 'y', 'width', 'height', 'to_id', 'to_x', 'to_y', 'text', 'seconds', 'step', 'wait', 'background', 'text_color', 'text_size'];
   if (Object.keys(a).some((k) => given(a, k) && !allowed.includes(k))) return null;
   const shape = a.shape;
   if (!(NOTE_SHAPES as readonly unknown[]).includes(shape)) return null;
@@ -73,6 +76,8 @@ export function parseAnnotate(a: Obj, isName: (v: unknown) => v is string): Anno
     return given(a, 'app') ? { tool, shape, app: a.app as string } : { tool, shape };
   }
   if (!isName(a.app)) return null;
+  const style = parseStyleArgs(a);
+  if (style === null) return null;
   const at = end(a, 'id', 'x', 'y');
   const to = end(a, 'to_id', 'to_x', 'to_y');
   if (at === null || to === null) return null;
@@ -113,5 +118,6 @@ export function parseAnnotate(a: Obj, isName: (v: unknown) => v is string): Anno
     ...(given(a, 'seconds') ? { seconds: a.seconds as number } : {}),
     ...(given(a, 'step') ? { step: a.step as number } : {}),
     ...(given(a, 'wait') ? { wait: a.wait as number } : {}),
+    ...(style ? { style } : {}),
   };
 }

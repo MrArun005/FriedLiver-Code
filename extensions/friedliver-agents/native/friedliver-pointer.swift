@@ -8,14 +8,17 @@
 // Reads one JSON message a line on standard input (the host's data, nothing else) and answers one JSON line each on
 // standard output: {"ready":true}, {"shown":id[,"tip":[x,y]][,"label":[x,y,w,h]][,"hidden"|"error"]}, {"said":id,"card":[x,y,w,h]}
 // for a reply card and {"event":"dismissed","id":id} when it is clicked away, {"noted":id[,"hidden"|"error"]}, {"stop":[x,y,w,h]}
-// when the Stop pill shows, {"event":"stop"} when it is clicked. Coordinates: `rect` in screen points from the top-left
+// when the Stop pill shows, {"event":"stop"} when it is clicked, {"resume":[x,y,w,h],"state":…} when the resume pill
+// shows (after a take-over that resumes by itself) and {"event":"keep"} when its Keep paused is clicked,
+// {"closer":[x,y,w,h],"id":id} when the pointer rests on a note and its × shows, {"event":"cleared","id":id} when that
+// × is clicked. Coordinates: `rect` in screen points from the top-left
 // of the main display (as CGEvent and the Accessibility API use them); `at`, `to` and sizes in pixels of a screenshot
 // of the app's front window (`pid`), placed on screen here as friedliver-ui places them. Quits when standard input
 // closes, or after <idle ms> with nothing to show.
 //
 // What it draws never takes the focus or a click: borderless non-activating panels that ignore the mouse, above other
-// windows, on every Space, not in the Dock, the app switcher or Mission Control (an accessory app). Only the Stop pill
-// takes a click, without activating anything. They show in screen recordings, but a window screenshot (screencapture
+// windows, on every Space, not in the Dock, the app switcher or Mission Control (an accessory app). Only the Stop pill,
+// the resume pill, a reply card and a note's × take a click, without activating anything. They show in screen recordings, but a window screenshot (screencapture
 // -l, system_screenshot_window) is of that window alone, so the agent sees the real app. While the person works
 // ("background"), the cursor shows only where the app's window is the one on top; the corner pill says the rest.
 
@@ -47,6 +50,18 @@ func numbers(_ value: Any?, _ count: Int) -> [CGFloat]? {
 }
 
 func int(_ value: Any?) -> Int { (value as? NSNumber)?.intValue ?? 0 }
+
+/// Whether a colour is light (its relative luminance over 0.5): what goes on it is dark.
+func isLight(_ c: NSColor) -> Bool {
+    guard let s = c.usingColorSpace(.sRGB) else { return false }
+    return 0.2126 * s.redComponent + 0.7152 * s.greenComponent + 0.0722 * s.blueComponent > 0.5
+}
+
+/// A text size the host sent (friedliver.system.cardStyle), kept between 11 and 24 points.
+func textPoints(_ value: Any?, _ fallback: CGFloat) -> CGFloat {
+    guard let d = (value as? NSNumber)?.doubleValue, d.isFinite else { return fallback }
+    return CGFloat(max(11, min(24, d)))
+}
 
 // ---- Screen coordinates: messages use the top-left of the main display; AppKit the bottom-left ----
 
@@ -199,7 +214,11 @@ final class Overlay {
     var lastShown = Date.distantPast
     var shownId = 0
     var pointerVisible = false
-    var notes: [Int: (layer: CALayer, until: Date)] = [:]
+    var notes: [Int: (layer: CALayer, until: Date, box: CGRect)] = [:]
+    /// The × on the note the pointer rests on (top-left screen coordinates of that note's box): a click clears it.
+    let closePanel = makePanel(clickable: true)
+    let closeView = StopView(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
+    var closeFor: Int? = nil
 
     let stopPanel = makePanel(clickable: true)
     let stopView = StopView(frame: NSRect(x: 0, y: 0, width: 160, height: 30))
@@ -209,6 +228,12 @@ final class Overlay {
     var mode = "background"
     var app = ""
     var lastMessage = Date()
+
+    /// After a take-over that resumes by itself: "Paused · resumes when you stop" / "Resuming…", with Keep paused.
+    let resumePanel = makePanel(clickable: true)
+    let resumeView = StopView(frame: NSRect(x: 0, y: 0, width: 260, height: 30))
+    var resumeState = ""
+    var resumeDrawn = ""
 
     let cardPanel = makePanel(clickable: true)
     let cardView = CardView(frame: NSRect(x: 0, y: 0, width: 300, height: 60))
@@ -265,7 +290,23 @@ final class Overlay {
             reply(["event": "dismissed", "id": self.cardId])
             self.hideCard()
         }
+        resumeView.wantsLayer = true
+        resumePanel.contentView = resumeView
+        resumeView.onStop = { [weak self] in
+            reply(["event": "keep"])
+            self?.resumeState = ""
+            self?.tick()
+        }
+        closeView.wantsLayer = true
+        closePanel.contentView = closeView
+        closeView.onStop = { [weak self] in
+            guard let self = self, let id = self.closeFor else { return }
+            self.removeNote(id)
+            reply(["event": "cleared", "id": id])
+        }
         Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
+        // Where the pointer rests, often enough that a note's × shows as soon as it is over the note.
+        Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in self?.hover() }
     }
 
     // Top-left screen coordinates to the panel's own (its screen's).
@@ -276,6 +317,11 @@ final class Overlay {
 
     func local(_ r: CGRect) -> CGRect {
         CGRect(origin: local(CGPoint(x: r.minX, y: r.maxY)), size: r.size)
+    }
+
+    /// The panel's own coordinates back to top-left screen coordinates.
+    func global(_ r: CGRect) -> CGRect {
+        CGRect(x: r.minX + screenFrame.minX, y: primaryHeight - (r.maxY + screenFrame.minY), width: r.width, height: r.height)
     }
 
     /// The panel on the screen that holds `p`; true when it moved there (nothing is animated across screens).
@@ -489,9 +535,14 @@ final class Overlay {
         let color = hexColor(m["color"], accent)
         let seconds = max(1, min(600, (m["seconds"] as? NSNumber)?.doubleValue ?? 12))
         mode = (m["mode"] as? String) == "pause" ? "pause" : "background"
-        let font = NSFont.systemFont(ofSize: 13)
-        let bold = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        let mono = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        // The person's card style (friedliver.system.cardStyle): background, text colour (4.5:1, checked by the host), size.
+        let back = hexColor(m["back"], NSColor(srgbRed: 0.09, green: 0.1, blue: 0.12, alpha: 1))
+        let fore = hexColor(m["fore"], .white)
+        let points = textPoints(m["size"], 13)
+        let light = isLight(back)
+        let font = NSFont.systemFont(ofSize: points)
+        let bold = NSFont.systemFont(ofSize: points, weight: .semibold)
+        let mono = NSFont.monospacedSystemFont(ofSize: points - 1, weight: .regular)
         let para = NSMutableParagraphStyle()
         para.lineSpacing = 2
         let body = NSMutableAttributedString()
@@ -502,12 +553,12 @@ final class Overlay {
             }
             guard let t = run["text"] as? String, !t.isEmpty else { continue }
             let code = (run["code"] as? Bool) == true
-            var attrs: [NSAttributedString.Key: Any] = [.font: code ? mono : (run["bold"] as? Bool) == true ? bold : font, .foregroundColor: NSColor.white, .paragraphStyle: para]
-            if code { attrs[.backgroundColor] = NSColor(white: 1, alpha: 0.16) }
+            var attrs: [NSAttributedString.Key: Any] = [.font: code ? mono : (run["bold"] as? Bool) == true ? bold : font, .foregroundColor: fore, .paragraphStyle: para]
+            if code { attrs[.backgroundColor] = light ? NSColor(white: 0, alpha: 0.1) : NSColor(white: 1, alpha: 0.16) }
             body.append(NSAttributedString(string: t, attributes: attrs))
         }
         guard body.length > 0 else { reply(["said": id, "error": "empty"]); return }
-        let text = body.boundingRect(with: CGSize(width: 300, height: 2000), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        let text = body.boundingRect(with: CGSize(width: 300 * points / 13, height: 2000), options: [.usesLineFragmentOrigin, .usesFontLeading])
         let fit = CGSize(width: ceil(text.width) + 6, height: ceil(text.height) + 4)
         let size = CGSize(width: fit.width + 34, height: fit.height + 22)
 
@@ -516,11 +567,11 @@ final class Overlay {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.sublayers?.forEach { $0.removeFromSuperlayer() }
-        layer.backgroundColor = NSColor(srgbRed: 0.09, green: 0.1, blue: 0.12, alpha: 0.96).cgColor
+        layer.backgroundColor = back.withAlphaComponent(0.96).cgColor
         layer.cornerRadius = 10
         layer.masksToBounds = true
         layer.borderWidth = 1
-        layer.borderColor = NSColor(white: 1, alpha: 0.18).cgColor
+        layer.borderColor = (light ? NSColor(white: 0, alpha: 0.18) : NSColor(white: 1, alpha: 0.18)).cgColor
         let stripe = CALayer()
         stripe.backgroundColor = color.cgColor
         stripe.frame = CGRect(x: 0, y: 0, width: 4, height: size.height)
@@ -566,6 +617,7 @@ final class Overlay {
         panel.orderOut(nil)
         stopForced = false
         stopUntil = .distantPast
+        resumeState = ""
         tick()
     }
 
@@ -585,7 +637,10 @@ final class Overlay {
         let shape = m["shape"] as? String ?? ""
         let text = m["text"] as? String ?? ""
         let color = hexColor(m["color"], accent)
-        let ink = hexColor(m["ink"], .white)
+        // The bubble in the person's card style when they set one (the host keeps its text at 4.5:1 on it).
+        let bubbleBack = hexColor(m["back"], color)
+        let ink = hexColor(m["fore"], hexColor(m["ink"], .white))
+        let font = NSFont.systemFont(ofSize: textPoints(m["size"], noteFont.pointSize), weight: .medium)
         let seconds = max(1, min(600, (m["seconds"] as? NSNumber)?.doubleValue ?? 20))
         var a = anchor(m, "from", pid)
         let b = anchor(m, "to", pid)
@@ -616,21 +671,26 @@ final class Overlay {
         stroke.shadowOffset = .zero
         let here = local(from)
         var under = CGPoint(x: here.midX, y: here.minY - 6)
+        // What the note covers (the panel's coordinates): a pointer resting there shows its × (hover()).
+        var covers = CGRect.null
         switch shape {
         case "circle":
             let r = from.width > 0 ? here.insetBy(dx: -10, dy: -10) : CGRect(x: here.minX - 26, y: here.minY - 26, width: 52, height: 52)
             stroke.path = CGPath(ellipseIn: r, transform: nil)
             under = CGPoint(x: r.midX, y: r.minY - 8)
+            covers = r
         case "highlight":
             let r = here.insetBy(dx: -3, dy: -3)
             stroke.path = roundedPath(r, 6)
             stroke.fillColor = color.withAlphaComponent(0.18).cgColor
             stroke.lineWidth = 2
             under = CGPoint(x: r.midX, y: r.minY - 8)
+            covers = r
         case "arrow":
             let start = from.width > 0 ? CGPoint(x: here.midX, y: here.midY) : here.origin
             let endRect = local(b!)
             let end = CGPoint(x: endRect.midX, y: endRect.midY)
+            covers = CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y)).insetBy(dx: -8, dy: -8)
             let path = CGMutablePath()
             path.move(to: start)
             path.addLine(to: end)
@@ -650,7 +710,7 @@ final class Overlay {
         }
         group.addSublayer(stroke)
         if !text.isEmpty {
-            let size = textSize(text, noteFont, width: 280)
+            let size = textSize(text, font, width: 280 * font.pointSize / 13)
             let bubble = CALayer()
             let bubbleSize = CGSize(width: size.width + 24, height: size.height + 16)
             var origin = CGPoint(x: under.x - bubbleSize.width / 2, y: under.y - bubbleSize.height)
@@ -658,15 +718,16 @@ final class Overlay {
             if origin.y < 6 { origin.y = here.maxY + 12 }
             bubble.frame = CGRect(origin: origin, size: bubbleSize)
             bubble.cornerRadius = 10
-            bubble.backgroundColor = color.withAlphaComponent(0.97).cgColor
+            bubble.backgroundColor = bubbleBack.withAlphaComponent(0.97).cgColor
             bubble.shadowColor = NSColor.black.cgColor
             bubble.shadowOpacity = 0.28
             bubble.shadowRadius = 6
             bubble.shadowOffset = CGSize(width: 0, height: -2)
-            let words = textLayer(text, noteFont, ink, scale: scale, wrap: true)
+            let words = textLayer(text, font, ink, scale: scale, wrap: true)
             words.frame = CGRect(x: 12, y: 8, width: size.width + 2, height: size.height)
             bubble.addSublayer(words)
             group.addSublayer(bubble)
+            covers = covers.union(bubble.frame)
         }
         group.opacity = 0
         notesRoot.addSublayer(group)
@@ -675,7 +736,7 @@ final class Overlay {
         group.opacity = 1
         CATransaction.commit()
         notes[id]?.layer.removeFromSuperlayer()
-        notes[id] = (group, Date().addingTimeInterval(seconds))
+        notes[id] = (group, Date().addingTimeInterval(seconds), covers.isNull ? global(here) : global(covers))
         stopUntil = Date().addingTimeInterval(20)
         reply(["noted": id])
         tick()
@@ -684,7 +745,75 @@ final class Overlay {
     func clearNotes() {
         for (_, n) in notes { n.layer.removeFromSuperlayer() }
         notes.removeAll()
+        hideCloser()
         if !pointerVisible { panel.orderOut(nil) }
+    }
+
+    /// One note goes (its × was clicked); the others stay.
+    func removeNote(_ id: Int) {
+        notes[id]?.layer.removeFromSuperlayer()
+        notes[id] = nil
+        hideCloser()
+        if notes.isEmpty && !pointerVisible { panel.orderOut(nil) }
+    }
+
+    // ---- A note's ×: shown while the pointer rests on the note, at its upper-left corner ----
+
+    func hover() {
+        guard !notes.isEmpty else {
+            if closeFor != nil { hideCloser() }
+            return
+        }
+        let m = NSEvent.mouseLocation
+        // On the × itself: it stays.
+        if closeFor != nil, closePanel.isVisible, closePanel.frame.insetBy(dx: -2, dy: -2).contains(m) { return }
+        let p = CGPoint(x: m.x, y: primaryHeight - m.y)
+        // The newest note under the pointer (drawn last, so on top).
+        let hit = notes.filter { $0.value.box.insetBy(dx: -6, dy: -6).contains(p) }.map { $0.key }.max()
+        if hit == closeFor { return }
+        if let id = hit, let n = notes[id] { showCloser(id, n.box) } else { hideCloser() }
+    }
+
+    func showCloser(_ id: Int, _ box: CGRect) {
+        let size: CGFloat = 22
+        // Centred on the note's upper-left corner, a little inside it, kept on its screen.
+        var tl = CGPoint(x: box.minX - size / 2 + 4, y: box.minY - size / 2 + 4)
+        if let screen = screenFor(CGPoint(x: box.minX, y: box.minY)) {
+            let top = primaryHeight - screen.frame.maxY
+            tl.x = max(screen.frame.minX + 2, min(tl.x, screen.frame.maxX - size - 2))
+            tl.y = max(top + 2, tl.y)
+        }
+        let layer = closeView.layer!
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        layer.backgroundColor = NSColor(srgbRed: 0.09, green: 0.1, blue: 0.12, alpha: 0.95).cgColor
+        layer.cornerRadius = size / 2
+        layer.borderWidth = 1.5
+        layer.borderColor = NSColor.white.cgColor
+        let cross = CAShapeLayer()
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 7, y: 7))
+        path.addLine(to: CGPoint(x: size - 7, y: size - 7))
+        path.move(to: CGPoint(x: size - 7, y: 7))
+        path.addLine(to: CGPoint(x: 7, y: size - 7))
+        cross.path = path
+        cross.strokeColor = NSColor.white.cgColor
+        cross.lineWidth = 2
+        cross.lineCap = .round
+        cross.contentsScale = screenFor(tl)?.backingScaleFactor ?? 2
+        layer.addSublayer(cross)
+        CATransaction.commit()
+        closePanel.setFrame(NSRect(x: tl.x, y: primaryHeight - tl.y - size, width: size, height: size), display: true)
+        closeView.frame = NSRect(x: 0, y: 0, width: size, height: size)
+        closePanel.orderFrontRegardless()
+        closeFor = id
+        reply(["closer": [Double(tl.x), Double(tl.y), Double(size), Double(size)], "id": id])
+    }
+
+    func hideCloser() {
+        closeFor = nil
+        closePanel.orderOut(nil)
     }
 
     // ---- The Stop pill ----
@@ -736,20 +865,66 @@ final class Overlay {
         reply(["stop": [Double(frame.minX), Double(primaryHeight - frame.maxY), Double(frame.width), Double(frame.height)]])
     }
 
+    // ---- The resume pill (after a take-over that resumes by itself) ----
+
+    /// Above the Stop pill: "Paused · resumes when you stop  Keep paused", then "Resuming…  Keep paused". A click keeps it paused.
+    func drawResume() {
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let scale = NSScreen.screens.first?.backingScaleFactor ?? 2
+        let lead = resumeState == "resuming" ? "Resuming…" : "Paused · resumes when you stop"
+        let tail = "Keep paused"
+        let leadSize = textSize(lead, font, width: 600)
+        let tailSize = textSize(tail, font, width: 300)
+        let size = CGSize(width: 14 + leadSize.width + 14 + tailSize.width + 18, height: 30)
+        let layer = resumeView.layer!
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        layer.backgroundColor = NSColor(srgbRed: 0.09, green: 0.1, blue: 0.12, alpha: 0.95).cgColor
+        layer.cornerRadius = 15
+        layer.borderWidth = 1
+        layer.borderColor = (resumeState == "resuming" ? accent : NSColor(white: 1, alpha: 0.18)).cgColor
+        let words = textLayer(lead, font, NSColor(white: 1, alpha: 0.92), scale: scale, wrap: false)
+        words.frame = CGRect(x: 14, y: (30 - leadSize.height) / 2, width: leadSize.width + 2, height: leadSize.height)
+        layer.addSublayer(words)
+        let button = CALayer()
+        button.backgroundColor = accent.cgColor
+        button.cornerRadius = 10
+        button.frame = CGRect(x: 14 + leadSize.width + 8, y: 5, width: tailSize.width + 16, height: 20)
+        layer.addSublayer(button)
+        let keep = textLayer(tail, font, .white, scale: scale, wrap: false)
+        keep.frame = CGRect(x: button.frame.minX + 8, y: (30 - tailSize.height) / 2, width: tailSize.width + 2, height: tailSize.height)
+        layer.addSublayer(keep)
+        CATransaction.commit()
+        let screen = current.flatMap { screenFor(CGPoint(x: $0.midX, y: $0.midY)) } ?? NSScreen.screens.first
+        guard let area = screen?.visibleFrame else { return }
+        // Above the Stop pill, which sits at the bottom middle while paused for the person.
+        let frame = NSRect(x: area.midX - size.width / 2, y: area.minY + 18 + 30 + 10, width: size.width, height: size.height)
+        resumePanel.setFrame(frame, display: true)
+        resumeView.frame = NSRect(origin: .zero, size: size)
+        resumePanel.orderFrontRegardless()
+        reply(["resume": [Double(frame.minX), Double(primaryHeight - frame.maxY), Double(frame.width), Double(frame.height)], "state": resumeState])
+    }
+
     func tick() {
         let now = Date()
         for (id, n) in notes where n.until <= now {
             n.layer.removeFromSuperlayer()
             notes[id] = nil
+            if closeFor == id { hideCloser() }
+        }
+        if resumeState != resumeDrawn {
+            resumeDrawn = resumeState
+            if resumeState.isEmpty { resumePanel.orderOut(nil) } else { drawResume() }
         }
         if notes.isEmpty && !pointerVisible && now.timeIntervalSince(lastShown) > 1 { panel.orderOut(nil) }
-        let want = stopForced || now < stopUntil ? (mode == "pause" ? "pause" : "background:\(app)") : ""
+        let want = stopForced || now < stopUntil || !resumeState.isEmpty ? (mode == "pause" || !resumeState.isEmpty ? "pause" : "background:\(app)") : ""
         if want != stopDrawn {
             stopDrawn = want
             if want.isEmpty { stopPanel.orderOut(nil) } else { drawStop(want) }
         }
         if cardUntil <= now && cardPanel.isVisible { hideCard() }
-        if now.timeIntervalSince(lastMessage) > idleSeconds && notes.isEmpty && !stopForced && cardUntil <= now { exit(0) }
+        if now.timeIntervalSince(lastMessage) > idleSeconds && notes.isEmpty && !stopForced && cardUntil <= now && resumeState.isEmpty { exit(0) }
     }
 
     func handle(_ line: String) {
@@ -762,6 +937,11 @@ final class Overlay {
         case "say": say(m)
         case "clear": clearNotes()
         case "halt": halt()
+        case "resume":
+            let state = m["state"] as? String ?? ""
+            resumeState = state == "waiting" || state == "resuming" ? state : ""
+            if !resumeState.isEmpty { mode = "pause" }
+            tick()
         case "run":
             stopForced = (m["on"] as? Bool) == true
             if !stopForced { stopUntil = .distantPast }
