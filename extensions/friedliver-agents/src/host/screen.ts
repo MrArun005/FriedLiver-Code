@@ -603,24 +603,27 @@ public static class FlScreen {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
   static readonly string[] Immersive = { "XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow" };
-  /// The shell's immersive window on top at a pixel (Task View, Start, search, the notification centre), which
-  /// WindowFromPoint and UI Automation's FromPoint pass through to the windows beneath; IntPtr.Zero when an ordinary
-  /// window is on top there (the one WindowFromPoint names).
+  static readonly string[] ShellHosts = { "explorer", "StartMenuExperienceHost", "SearchHost", "SearchApp", "ShellExperienceHost", "ShellHost" };
+  /// The shell's immersive window at a pixel while it shows (Task View, Start, search, the notification centre): it
+  /// is above every app's window, yet WindowFromPoint and UI Automation's FromPoint pass through it to the windows
+  /// beneath (CI: a point on Task View's window pictures was named as Windows Terminal). Its band is not in the desktop
+  /// windows' z-order either, so any shown, uncloaked one of the shell's processes holding the point counts.
+  /// IntPtr.Zero when none shows there.
   static IntPtr ImmersiveAt(int sx, int sy) {
-    Pt p; p.X = sx; p.Y = sy;
-    var top = WindowFromPoint(p);
-    var root = top == IntPtr.Zero ? IntPtr.Zero : GetAncestor(top, 2);
     IntPtr w = IntPtr.Zero;
     for (int n = 0; n < 4000; n++) {
       w = FindWindowEx(IntPtr.Zero, w, null, null);
-      if (w == IntPtr.Zero || w == root) return IntPtr.Zero;
+      if (w == IntPtr.Zero) return IntPtr.Zero;
       if (!IsWindowVisible(w)) continue;
       int cloaked = 0;
       if (DwmGetWindowAttribute(w, 14, out cloaked, 4) == 0 && cloaked != 0) continue;
       Rc r;
       if (!GetWindowRect(w, out r) || sx < r.Left || sx >= r.Right || sy < r.Top || sy >= r.Bottom) continue;
+      if (r.Right - r.Left < 32 || r.Bottom - r.Top < 32) continue;
       var c = new System.Text.StringBuilder(128); GetClassName(w, c, 128);
-      if (Array.IndexOf(Immersive, c.ToString()) >= 0) return w;
+      if (Array.IndexOf(Immersive, c.ToString()) < 0) continue;
+      uint wp; GetWindowThreadProcessId(w, out wp);
+      if (Array.IndexOf(ShellHosts, ProcessName((int)wp)) >= 0) return w;
     }
     return IntPtr.Zero;
   }
