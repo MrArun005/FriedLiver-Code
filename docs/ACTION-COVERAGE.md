@@ -20,7 +20,8 @@ Tool short names: `read`/`act`/`keys`/`point`/`type`/`plan` = `system_ui_*`; `sc
 ## The catalogue
 
 Status columns: **before** is the state at `feat/app-control` 85b657f, when this catalogue was written; **now** is
-after the work on `feat/everything` and its CI runs (see "Results").
+after the work on `feat/everything` and then `feat/os-coverage` (2026-12-16) and their CI runs (see "Results" and
+"feat/os-coverage: before → now").
 
 ### Launching and switching apps
 
@@ -43,7 +44,7 @@ after the work on `feat/everything` and its CI runs (see "Results").
 | 10 | Tile two windows side by side | Mac: Window ▸ Move & Resize menu (`act`), Windows: `keys` Win+arrows not sent (the Windows key is not a modifier) → `point screen` drag to the screen edge | gap | works (Mac: Window ▸ Move & Resize or system_window; Windows: drag to the edge, and Win+Left / Win+Up / Win+Down) | coverage |
 | 11 | Full screen | `act` on the green button / View ▸ Enter Full Screen; Windows F11 (`keys`) | built | works (Mac: View ▸ Enter / Exit Full Screen in TextEdit; Windows: F11 in Edge; run 49698618070) | coverage |
 | 12 | Minimise / restore | `act` on the minimise button; restore from the Dock/taskbar (`point screen`) | gap (restore) | works (Windows: minimised, then its taskbar button by screen point; run 49695701382) | coverage |
-| 13 | Spaces / virtual desktops: switch, move a window there | Mission Control / Task View (`point screen`); ctrl+arrows on the Mac (`keys`) | gap | works (Mac: Mission Control by ⌃↑, a Space added with its "add desktop" button, ⌃→ / ⌃← switch; Windows: Win+Ctrl+D, Win+Ctrl+Left/Right); fails: moving a window to another Space / desktop (Mac: the drag onto Desktop 2 did not move it; Windows: Task View's content is an empty group to UI Automation on CI) | coverage |
+| 13 | Spaces / virtual desktops: switch, move a window there | Mission Control / Task View (`point screen`); ctrl+arrows on the Mac (`keys`) | gap | works: switching (Mac: ⌃← / ⌃→ between the desktop and a full-screen window's Space, Mission Control by ⌃↑; Windows: Win+Ctrl+D, Win+Ctrl+Left/Right) and, on Windows, moving a window to Desktop 2 (Task View, the window's menu, found on the screen); fails on the Mac: moving a window to another Space (dragging it onto Desktop 2 in Mission Control did not move it on CI) | coverage |
 | 14 | Close a window | `act` on the close button (caution) | works | works | tasks (the caution rule) |
 | 15 | Work across several monitors | `screen` (one PNG per display, its frame and scale), `point screen` with `display` | gap | built | coverage (one display on CI) |
 | 16 | Scaled / Retina displays | the helpers divide by each display's scale | built (window only) | built | unit; CI has no scaled display |
@@ -212,11 +213,72 @@ At 85b657f (before this work): **25 gaps** of 84 actions: #7, 10, 12, 13, 15, 18
 outside one app's window (the Dock, the taskbar, menu bar extras, the tray, notifications, between windows), and
 an app that draws itself gave no text to read (no OCR). 8 actions are left to the person on purpose.
 
-After this work: **2 gaps on both systems** (#48 trackpad gestures, #51 reading a notification banner, which neither CI
+After `feat/os-coverage` (2026-12-16): **no gap left on either system** among the 84 actions (one half-action fails on the Mac, below). #48 is done the
+keyboard's way (no gesture is sent), and #7, #12, #21, #30, #35, #45, #49, #51–#56 and #68 now work on the system
+where they did not. What still does not work on CI, and why:
+
+- **Moving a window to another Space on the Mac** (#13, its second half). Mission Control opens and a Space can be
+  added and switched to, but dragging the window's picture onto "Desktop 2" did not move it on CI (twice, with a
+  slower drop the second time), and the Desktops it added are taken away only through Mission Control's hover
+  buttons, which left CI's desktop unsettled for the later tasks; the suite now uses a full-screen window's Space
+  instead. On Windows it works: Task View's window pictures and menu are an island UI Automation shows as an empty
+  group, so they are found on the screen (OCR plays the agent's eyes) and pointed at.
+- **Notifications on CI's Mac** (#51–#53). The image runs no Notification Center; started by the suite, it still lists
+  nothing osascript posts, because a Mac asks the person once whether an app may notify, and nobody can answer that on
+  CI (it is a privacy prompt, the person's). On Windows all three work (in the notification centre: Do Not Disturb is
+  on there, so no banner shows).
+- Unchanged and not in this work: #71 on the Mac (Safari's web content is blank in window pictures on CI), and what
+  CI's hardware lacks (#15, #16 several or scaled displays; #57 Wi-Fi and Bluetooth).
+
+Before that (after `feat/everything`): **2 gaps on both systems** (#48 trackpad gestures, #51 reading a notification banner, which neither CI
 desktop showed), **3 on one system** (#7 and #21 on Windows: Start's search box and context menus are pop-up windows
 UI Automation's app window does not reach; the Mac does both), and the rest built or working. The two root causes are
 closed: `system_screen` and `system_ui_point` with `screen: true` reach anything on the desktop, and `ocr: true`
 reads apps that draw themselves.
+
+## feat/os-coverage: before → now
+
+"Before" is the "now" after `feat/everything` (runs 49549304943, 49551807992); "now" is the coverage suite on CI's
+desktops on `feat/os-coverage`: coverage-only runs 49695701382, 49698618070, 49703428465, 49706412934 and the full
+run named at the end. Each "works" is a task in `test/appControlCoverage.test.ts`, recorded (`desktop.mp4` in the
+`app-control-coverage-*` artifacts).
+
+| # | Action | macOS before → now | Windows before → now | Run(s) |
+|---|---|---|---|---|
+| 7, 55 | Start search: type, open the result | works → works | gap → **works** (Win, type into SearchHost's search box, the Notepad result) | 49703428465 |
+| 10 | Snap with the keyboard | works → works | (drag only) → **works** (Win+Up, Win+Down, Win+Left) | 49706412934 |
+| 11 | Full screen | built → **works** (View ▸ Enter/Exit Full Screen) | built → **works** (F11 in Edge) | 49698618070 |
+| 12 | Restore from the taskbar | works → works | built → **works** | 49695701382 |
+| 13 | Spaces / desktops: switch | built → **works** (a full-screen window's Space, ⌃← ⌃→; ⌃↑; adding Desktop 2 also worked, 49703428465) | built → **works** (Win+Ctrl+D, Win+Ctrl+Left/Right) | 49703428465, full run |
+| 13 | … move a window there | built → fails (the drag onto Desktop 2 did not move it, runs 49706412934, 49713643683) | built → **works** (Task View: the window's picture and its Move to ▸ Desktop 2 found on the screen by OCR, pointed at) | 49713643683 |
+| 21 | Context menu inside an app | works → works | gap → **works** (pop-up root #2, Select All pressed) | 49695701382 |
+| 30 | Compress to a zip | works → works | fails → **works** (Compress to ▸ ZIP File) | 49703428465 |
+| 33 | Quick Look / preview | built → **works** (Space, Escape) | built → **works** (preview pane, Alt+P) | 49698618070 |
+| 35 | Open dialog: pick a file | fails → **works** (⌘O, ⌘⇧G, the path, Open) | works → works | 49695701382 |
+| 41 | Find and replace | built → **works** | built → **works** (Replace All asked as caution) | 49695701382 |
+| 45 | Drag between apps | fails → **works** (Finder → Safari, caution) | works → works | 49695701382 |
+| 47 | Zoom | built → **works** | built → **works** | 49695701382 |
+| 48 | Trackpad gestures | gap → **works** by keys (⌃↑, ⌃← ⌃→) | gap → **works** by keys (Win+Tab, Win+Ctrl+Left/Right) | 49703428465 |
+| 49 | Tooltip on hover | fails → **works** (read from its picture) | works → works (now in the read, a pop-up) | 49698618070 |
+| 51 | Read a notification | gap → not on CI (no Notification Center; the person allows notifications) | gap → **works** (notification centre) | 49706412934 |
+| 52 | Click a notification | built → not on CI (as #51) | built → **works** | 49706412934 |
+| 53 | Dismiss a notification | built → not on CI (as #51) | built → **works** ("Clear this notification", caution) | 49706412934 |
+| 54 | Open the notification centre | works → works | built → **works** (Win+N) | 49706412934 |
+| 56 | Dark mode | works → works | fails → **works** (Settings ▸ Colors ▸ Choose your mode) | 49695701382 |
+| 60 | A security setting is caution | works → works | built → **works** (Privacy & security) | 49695701382 |
+| 63 | Screenshot as a person would | built → built (⌘⇧3/4 by keys) | gap → **works** (Win+Shift+S) | 49698618070 |
+| 66 | Browser tabs | built → **works** (closed by File ▸ Close Tab, caution) | built → **works** (Close tab, caution) | 49706412934 |
+| 68 | Upload through a page | fails → **works** | works → works | 49695701382 |
+| 75 | Print up to the dialog | built → **works** (no printer on CI: Print disabled) | built → **works** (Print read, never pressed) | 49698618070 |
+| 84 | Log out, restart, shut down | built → **works** (all caution, never pressed) | built → **works** (Win+X menu, all caution) | 49695701382, 49703428465 |
+| — | Win+L caution; Win+V, Win+R refused | — | **works** (a safety check) | 49695701382 |
+
+What changed to get there: an app's pop-ups are read and acted on (Windows: roots #2…, found by FindWindowEx since
+EnumWindows and UI Automation's root leave the shell's windows out; a submenu is opened, not invoked); Store apps by
+their own process name; the Windows key as a modifier for a fixed list, and Mission Control's keys on the Mac, sent to
+the system; on the Mac, keys and typing reach an Open or Save panel another process draws (through the system, only
+while the app shows a sheet, dialog or panel, modifiers let go after); a Mac tooltip read from its picture; "Exit Full
+Screen" is no longer caution.
 
 ## Results
 

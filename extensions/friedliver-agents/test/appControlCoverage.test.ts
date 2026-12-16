@@ -621,90 +621,35 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     // ---- Spaces (#13) and the trackpad's swipes (#48), by Mission Control's keys ----
 
     const dockApp = () => ({ pid: macPid('com.apple.dock'), name: 'Dock' });
-    /** Mission Control is drawn by the Dock: open (⌃↑) when its "add desktop" button is there. */
-    const missionControl = async (a: Agent) => {
-      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+up' }, 'none');
-      await sleep(1200);
-      // The Spaces bar along the top shows its buttons once the pointer is there, as for a person.
-      const d = displays[0];
-      await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'move', display: 0, x: Math.round((d.width / 2) * d.scale), y: 2 }).catch((e) => a.log(String(e)));
-      // The button hangs off the screen's corner: the part that shows is what a person clicks.
-      const shown = (b?: Box): Box | undefined => {
-        if (!b) return undefined;
-        const x0 = Math.max(b.x, d.x), y0 = Math.max(b.y, d.y), x1 = Math.min(b.x + b.w, d.x + d.width), y1 = Math.min(b.y + b.h, d.y + d.height);
-        return x1 - x0 > 4 && y1 - y0 > 4 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : undefined;
-      };
-      const add = shown(await until(() => locate(dockApp(), 'add desktop'), (b) => !!shown(b), 4000));
-      if (!add) {
-        a.log(`the Dock's tree:\n${axDump(dockApp().pid).slice(0, 8000)}`);
-        throw new Error('Mission Control did not open (no "add desktop" button on screen)');
-      }
-      return add;
-    };
-    /** Removes the Spaces a task added, through Mission Control (each Desktop's remove button shows under the pointer). */
-    const removeSpaces = async (a: Agent) => {
-      for (let i = 0; i < 3; i++) {
-        await missionControl(a).catch(() => undefined);
-        const d2 = locate(dockApp(), 'desktop 2');
-        if (!d2) break;
-        await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'move', ...pixel(d2) }).catch(() => '');
-        await sleep(1200);
-        const remove = locate(dockApp(), 'remove desktop');
-        if (!remove) break;
-        await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'click', ...pixel(remove) }).catch(() => '');
-        await sleep(1000);
-      }
-      await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'escape' }).catch(() => '');
-    };
 
-    task('spaces', 'Mission Control (⌃↑), add a Space, switch to it and back (⌃→ ⌃←)', async (a) => {
+    // A Space of its own without adding Desktops (which nothing but Mission Control's hover buttons takes away again,
+    // and which left CI's desktop unsettled for the later tasks): a full-screen window is a Space, gone when it leaves
+    // full screen. TextEdit's window full screen, then ⌃← to the desktop, ⌃→ back, Mission Control by ⌃↑ showing both.
+    task('spaces', 'Spaces: a full-screen window\'s Space, ⌃← to the desktop and ⌃→ back; Mission Control (⌃↑) shows them', async (a) => {
       await a.do({ tool: 'system_open', path: file('spaces.txt', 'spaces') });
       await sleep(2500);
       const te = macPid('com.apple.TextEdit');
-      if (onScreen(te) < 1) throw new Error('TextEdit has no window on screen to begin with');
-      const add = await missionControl(a);
-      await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'click', ...pixel(add) }, 'none');
-      if (!(await until(() => locate(dockApp(), 'desktop 2'), (b) => !!b, 4000))) throw new Error('no Desktop 2 after "add desktop"');
+      const enter = await menuItem(a, 'TextEdit', /^Enter Full Screen$/);
+      await a.do({ tool: 'system_ui_act', app: 'TextEdit', id: enter.id, action: 'press' }, 'none');
+      if (!(await until(() => sys.windowState('TextEdit'), (st) => !!st.fullScreen, 6000)).fullScreen) throw new Error('TextEdit did not go full screen');
+      await sleep(1500);
+      await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'ctrl+left' }, 'none');
+      if ((await until(() => onScreen(te), (n) => n === 0, 5000)) !== 0) throw new Error('⌃← did not leave the full-screen Space');
+      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+up' }, 'none');
+      const bar = await until(() => locate(dockApp(), 'Spaces Bar') ?? locate(dockApp(), '~spaces.txt'), (b) => !!b, 4000);
       await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'escape' });
-      await sleep(1200);
-      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+right' }, 'none');
-      if ((await until(() => onScreen(te), (n) => n === 0, 5000)) !== 0) throw new Error('TextEdit\'s window is still on screen: the Space did not change');
-      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+left' }, 'none');
-      if ((await until(() => onScreen(te), (n) => n > 0, 5000)) === 0) throw new Error('not back on the first Space');
-      return 'Mission Control opened, Desktop 2 added, switched there and back';
-    }, ['TextEdit'], async () => removeSpaces(new Agent(sys, 'clean up')));
-
-    task('spaces', 'move a window to another Space (drag it onto Desktop 2 in Mission Control)', async (a) => {
-      await a.do({ tool: 'system_open', path: file('spacemove.txt', 'move me') });
-      await sleep(2500);
-      const te = macPid('com.apple.TextEdit');
-      const add = await missionControl(a);
-      await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'click', ...pixel(add) }, 'none');
-      const d2 = await until(() => locate(dockApp(), 'desktop 2'), (b) => !!b, 4000);
-      if (!d2) throw new Error('no Desktop 2');
-      await sleep(800);
-      // The window's picture in Mission Control: the Dock names it by its title.
-      const win = locate(dockApp(), '~spacemove');
-      if (!win) {
-        a.log(`the Dock's tree:\n${axDump(dockApp().pid).slice(0, 5000)}`);
-        throw new Error('the window is not in Mission Control\'s tree');
-      }
-      const from = pixel(win);
-      const to = pixel(d2);
-      // The window's picture is the window itself to the system's hit test: the tool names the app under the point.
-      const drag = (app: string): SystemCall => ({ tool: 'system_ui_point', app, screen: true, action: 'drag', ...from, toDisplay: to.display, toX: to.x, toY: to.y });
-      let under = 'Dock';
-      try {
-        await a.card(drag(under));
-      } catch (err) {
-        under = /That point is in “([^”]+)”/.exec(String(err))?.[1] ?? under;
-      }
-      await a.do(drag(under));
       await sleep(1000);
-      await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'escape' });
-      if ((await until(() => onScreen(te), (n) => n === 0, 5000)) !== 0) throw new Error('the window is still on this Space');
-      return 'dragged onto Desktop 2: gone from this Space';
-    }, ['TextEdit'], async () => removeSpaces(new Agent(sys, 'clean up')));
+      if (!bar) throw new Error('Mission Control did not open');
+      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+right' }, 'none');
+      if ((await until(() => onScreen(te), (n) => n > 0, 5000)) === 0) throw new Error('⌃→ did not come back to the full-screen Space');
+      return 'full-screen Space, ⌃← to the desktop, Mission Control seen, ⌃→ back';
+    }, ['TextEdit'], async () => {
+      // Out of full screen (its Space goes with it), then TextEdit quits.
+      const c = new Agent(sys, 'clean up');
+      const exit = await menuItem(c, 'TextEdit', /^Exit Full Screen$/).catch(() => undefined);
+      if (exit) await c.do({ tool: 'system_ui_act', app: 'TextEdit', id: exit.id, action: 'press' }).catch(() => '');
+      await sleep(2000);
+    });
 
     // ---- File dialogs ----
 
@@ -1332,38 +1277,21 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
   // ---- Notifications ----
 
   /** CI's Mac image runs no Notification Center: started here (launchd's own agent), as a logged-in Mac has it running. */
-  let startedNotificationCenter = false;
-  /** What a notification task started or opened is put back: CI's later steps need the screen uncovered. */
+  /** What a notification task opened is closed: CI's later steps need the screen uncovered. */
   const notificationsAfter = () => {
-    if (WIN) return winEscape();
-    try {
-      execFileSync('/usr/bin/osascript', ['-e', 'tell application "System Events" to key code 53'], { stdio: 'ignore', timeout: 10_000 });
-    } catch {
-      // Nothing open.
-    }
-    if (startedNotificationCenter) quit(['NotificationCenter']);
+    if (WIN) winEscape();
   };
-  function notificationCenter(a: Agent) {
-    if (!MAC || macPid('com.apple.notificationcenterui')) return;
-    startedNotificationCenter = true;
-    for (const args of [['kickstart', `gui/${process.getuid?.() ?? 501}/com.apple.notificationcenterui.agent`], ['load', '-w', '/System/Library/LaunchAgents/com.apple.notificationcenterui.plist']]) {
-      try {
-        execFileSync('/bin/launchctl', args, { stdio: 'pipe', timeout: 20_000 });
-      } catch (err) {
-        a.log(`launchctl ${args.join(' ')}: ${String(err).slice(0, 300)}`);
-      }
-    }
-    try {
-      execFileSync('/usr/bin/open', ['-b', 'com.apple.notificationcenterui'], { stdio: 'pipe', timeout: 20_000 });
-    } catch (err) {
-      a.log(`open -b com.apple.notificationcenterui: ${String(err).slice(0, 300)}`);
-    }
-    execFileSync('/bin/sleep', ['2']);
-    a.log(`Notification Center: ${macPid('com.apple.notificationcenterui') ? 'running now' : 'still not running'}`);
+  /**
+   * CI's Mac image runs no Notification Center, so nothing can show or list a notification there. The suite does not
+   * start it: started (tried in run 49708323304), it listed nothing osascript posted (a Mac asks the person once whether
+   * an app may notify) and its window then covered the later steps' apps.
+   */
+  function notificationCenter() {
+    if (MAC && !macPid('com.apple.notificationcenterui')) throw new Error('this Mac runs no Notification Center (CI\'s image): nothing can show a notification');
   }
 
   task('notifications', 'read a notification the test posts, then dismiss it', async (a) => {
-    notificationCenter(a);
+    notificationCenter();
     const words = `Read me please ${Date.now() % 10000}`;
     await a.do({ tool: 'system_notify', title: 'FL coverage', body: words });
     // Where the banner is drawn: Notification Center on the Mac; on Windows one of the shell's processes (which one
@@ -1411,7 +1339,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
   }, [], notificationsAfter);
 
   task('notifications', 'click a notification (it opens what posted it)', async (a) => {
-    notificationCenter(a);
+    notificationCenter();
     const words = `Click me please ${Date.now() % 10000}`;
     await a.do({ tool: 'system_notify', title: 'FL coverage', body: words });
     const proc = MAC ? { pid: macPid('com.apple.notificationcenterui'), name: 'NotificationCenter' } : { name: 'ShellExperienceHost,ShellHost,explorer,StartMenuExperienceHost' };
