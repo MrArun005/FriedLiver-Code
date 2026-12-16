@@ -133,7 +133,7 @@ jobs:
         run: scripts/build-whisper.sh
       - name: whisper.cpp on the same clips, against SFSpeechRecognizer
         working-directory: companion-cross
-        run: node test/voice-bench.js "$RUNNER_TEMP/voices" test/fixtures/voice-bench.said.txt "$RUNNER_TEMP/models" base.en-q5_1,small.en-q5_1 --mac "$RUNNER_TEMP/mac"
+        run: node test/voice-bench.js "$RUNNER_TEMP/voices" test/fixtures/voice-bench.said.txt "$RUNNER_TEMP/models" base.en-q8_0,small.en-q5_1 --mac "$RUNNER_TEMP/mac"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

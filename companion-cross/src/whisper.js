@@ -24,7 +24,7 @@ const MODELS = {
   'small.en-q5_1': { file: 'ggml-small.en-q5_1.bin', bytes: 190098681, sha256: 'bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30' },
 };
 /** The one the app uses: chosen by word error rate and latency on CI's Windows runner (docs/VOICE.md). */
-const DEFAULT_MODEL = 'base.en-q5_1';
+const DEFAULT_MODEL = 'base.en-q8_0';
 const RATE = 16000;
 
 const modelUrl = (id) => MODEL_BASE + MODELS[id].file;

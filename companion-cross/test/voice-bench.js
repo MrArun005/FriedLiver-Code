@@ -23,7 +23,7 @@ const p90 = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ?
 const pct = (x) => `${(x * 100).toFixed(1)}%`;
 
 (async () => {
-  const lines = fs.readFileSync(saidFile, 'utf8').split('\n').map((l) => l.split('\t')).filter((p) => p.length === 2 && p[0]);
+  const lines = fs.readFileSync(saidFile, 'utf8').split(/\r?\n/).map((l) => l.split('\t')).filter((p) => p.length === 2 && p[0]);
   const clips = lines.flatMap(([id, said]) => [`${id}`, `${id}-again`].map((f) => ({ id: f, said: request(said), file: path.join(voices, `${f}.wav`) }))).filter((c) => fs.existsSync(c.file));
   if (!clips.length) throw new Error(`no clips in ${voices}`);
   const results = {};
@@ -55,7 +55,7 @@ const pct = (x) => `${(x * 100).toFixed(1)}%`;
     }
     results['System.Speech'] = out;
     const wer = out.reduce((n, r) => n + r.wer, 0) / out.length;
-    rows.push(`| Windows System.Speech (before) | ${pct(wer)} | ${out.filter((r) => r.wer === 0).length}/${out.length} | ≥ 2500 (waits out 2.5 s of quiet) | — | — |`);
+    rows.push(`| Windows System.Speech (before) | ${pct(wer)} | ${out.filter((r) => r.wer === 0).length}/${out.length} | — | ≥ 2500 (2.5 s of quiet) | — | — |`);
   }
 
   // The Mac's on-device recognizer, when voice-bench.yml's Mac job heard the same clips (its JSON results).
@@ -72,7 +72,7 @@ const pct = (x) => `${(x * 100).toFixed(1)}%`;
     }
     if (out.length) {
       results.SFSpeechRecognizer = out;
-      rows.push(`| Mac SFSpeechRecognizer, on-device | ${pct(out.reduce((n, r) => n + r.wer, 0) / out.length)} | ${out.filter((r) => r.wer === 0).length}/${out.length} | — | — | — |`);
+      rows.push(`| Mac SFSpeechRecognizer, on-device | ${pct(out.reduce((n, r) => n + r.wer, 0) / out.length)} | ${out.filter((r) => r.wer === 0).length}/${out.length} | — | — | — | — |`);
     }
   }
 
@@ -94,11 +94,11 @@ const pct = (x) => `${(x * 100).toFixed(1)}%`;
     }
     results[id] = out;
     const wer = out.reduce((n, r) => n + r.wer, 0) / out.length;
-    rows.push(`| whisper.cpp ${id} (${Math.round(whisper.MODELS[id].bytes / 1e6)} MB) | ${pct(wer)} | ${out.filter((r) => r.wer === 0).length}/${out.length} | ${median(out.map((r) => r.latencyMs))} / ${p90(out.map((r) => r.latencyMs))} | ${median(out.map((r) => r.whisperMs))} | ${out.filter((r) => r.early).length}/${out.length} |`);
+    rows.push(`| whisper.cpp ${id} (${Math.round(whisper.MODELS[id].bytes / 1e6)} MB) | ${pct(wer)} | ${out.filter((r) => r.wer === 0).length}/${out.length} | ${median(out.map((r) => r.latencyMs))} / ${p90(out.map((r) => r.latencyMs))} | ${2500 + median(out.map((r) => r.whisperMs))} | ${median(out.map((r) => r.whisperMs))} | ${out.filter((r) => r.early).length}/${out.length} |`);
   }
 
   const table = [`Voice bench on ${process.platform} ${os.arch()}, ${os.cpus().length} CPUs (${os.cpus()[0]?.model || '?'}), ${clips.length} clips`, '',
-    '| Recognizer | WER | Exact | End of speech → words, median / p90 (ms) | whisper alone, median (ms) | Early finals |', '|---|---|---|---|---|---|', ...rows].join('\n');
+    '| Recognizer | WER | Exact | End of speech → words, early final, median / p90 (ms) | Waiting out 2.5 s of quiet instead (ms) | whisper alone, median (ms) | Early finals |', '|---|---|---|---|---|---|---|', ...rows].join('\n');
   console.log(`\n${table}\n`);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n`);
   fs.writeFileSync(path.join(voices, `voice-bench-${process.platform}.json`), JSON.stringify(results, null, 1));

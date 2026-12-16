@@ -16,6 +16,9 @@
 // the app's folder), listening continuously while it is on. A grammar that small costs little CPU, far less than
 // dictation; it says {"wake":true,"confidence":…,"endMs":…} when it hears it, and the app then listens as for
 // hold-to-talk (the wake recognizer is turned off meanwhile, so one has the microphone at a time).
+// For whisper (whisper.js): `capture-on` / `capture-off` hand over the microphone's own samples, {"pcm":"<base64>"}
+// every 50 ms (16 kHz mono 16-bit, in memory only) after {"capturing":true,"front":"<app in front>"}; `watch-space`
+// says when Space is let go meanwhile; the wake word's line then also says where it ended in them ("micMs").
 // Nothing it is given is run: the commands are fixed words, and the arguments are file paths (the vocabulary,
 // the wake word's names, and the WAV for CI's check).
 const { spawn } = require('child_process');

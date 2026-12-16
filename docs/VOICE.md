@@ -45,10 +45,12 @@ raises it, and nothing on this channel can approve an edit or a command.
     Apple's servers: when the Mac has no on-device model for your language, the Companion says so (turning on
     Dictation once in System Settings › Keyboard downloads it). macOS asks once for **Microphone** and **Speech
     Recognition** for the Companion.
-  - **Windows**: Windows' desktop speech recognizer (System.Speech, part of Windows), which runs on the PC.
-    `Windows.Media.SpeechRecognition` was not used: its free-form dictation goes through Microsoft's online
-    speech service. The Web Speech API was not used either: in Electron it needs Google's servers and a key.
-    Accuracy is that of the desktop recognizer; Windows' Speech settings (*Train your PC*) improve it.
+  - **Windows**: the wake word is heard by Windows' desktop speech recognizer (System.Speech, part of Windows);
+    what you say after it, or while holding the shortcut, by **whisper.cpp** (MIT) with a small English model, on
+    the CPU ([Accurate speech](#accurate-speech-on-windows-whispercpp)). Until the model is downloaded, or with
+    Settings › Accurate Speech off, System.Speech hears the request too. `Windows.Media.SpeechRecognition` was not
+    used: its free-form dictation goes through Microsoft's online speech service. The Web Speech API was not used
+    either: in Electron it needs Google's servers and a key.
 - **App names are heard as written, still on the device.** The recognizer is told which names to expect: the
   installed apps (the Mac's Applications folders; the Start menu's shortcuts on Windows, as `system_apps` lists
   them) and common ones (TextEdit, Notepad, Outlook, Teams, Excel…), with the command words people say
@@ -102,6 +104,86 @@ raises it, and nothing on this channel can approve an edit or a command.
   - Windows: the wake grammar's own confidence: Low 0.75, Normal 0.45, High any (the helper already ignores matches
     under 0.5, so High and Normal differ little there). A wake below the threshold is dropped and it listens again.
 - Swift tests: `WakeControlsTests` (CoreTests.swift, `swift test` on the Companion workflow); Windows: `companion-cross/test/run.js`.
+
+## Accurate speech on Windows: whisper.cpp
+
+System.Speech's dictation misheard plain requests badly: CI's demo said "Hey Fox, make me a React counter app" and it
+heard "But we are a tax counter at" (run 49832728382). On Windows the request is now transcribed by
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT), on the PC, CPU only (`companion-cross/src/whisper.js`,
+`vad.js`, `voice-win.js`'s `WhisperListener`). The wake word stays with System.Speech: a grammar of only "hey <name>"
+is cheap to keep listening and it hears it reliably (16 of 16 in the bench below).
+
+- **The model** (`ggml-base.en-q8_0.bin`, 82 MB, English) is not in the installer. On first use it is downloaded once
+  from Hugging Face (`huggingface.co/ggerganov/whisper.cpp`, pinned to commit `5359861c…`, so the bytes behind the
+  URL cannot change) into the Companion's own folder (`%APPDATA%\FriedLiver Companion\whisper`). Its SHA-256 is
+  pinned in `whisper.js`: the bytes are hashed as they arrive and a file of the wrong size or hash is deleted, never
+  renamed into place; the model is hashed again before its first use in each run. Only HTTPS. The character's bubble
+  shows the progress ("Getting the speech model: 40% of 82 MB"), and System.Speech hears requests until it is ready.
+- **whisper-cli** is built from whisper.cpp's source at a pinned commit (v1.9.6, `96ec4d98…`) by
+  `companion-cross/scripts/build-whisper.sh` in the same workflows that build the app (static, CPU only, AVX2; no
+  other DLLs) and shipped as `resources\whisper\whisper-cli.exe`, with whisper.cpp's licence beside it.
+- **No audio is stored.** The helper takes the microphone's samples with `waveIn` (16 kHz mono) and hands them to the
+  app in memory; while the wake word listens the app keeps the last 8 s in memory only, so a request said in the
+  same breath as "Hey Fox" is heard from its first word. The request's samples go to whisper-cli on its standard
+  input (`-f -`), the text comes back on its standard output (`-of -`), and the samples are zeroed and dropped. No
+  file is written; CI checks that no sound file appears anywhere in the temp folder or the user data.
+- **Streaming feel: the words at the first pause.** The samples are watched as they come (energy, with a noise floor
+  that follows the room). At the first **300 ms** of quiet after speech the words so far are transcribed at once.
+  If you go on talking, that transcript is dropped and the whole is done again at the next pause; if you don't and
+  whisper says the sentence is finished (it ends it with its mark), that is the final right away (*early final*),
+  instead of after the 2.5 s of quiet that ended a hands-free request before. A thought left hanging ("make me a")
+  waits for 1.5 s of quiet. Holding the shortcut, it is transcribed when you let go.
+- whisper is told a few words to expect (the wake word's name, Chrome, VS Code, Notepad, React, npm, "next tab",
+  installed app names) and the same app-name correction as before is applied, so "React" is not "Rehact".
+- whisper-cli failing twice in a run puts the request back on System.Speech; Settings › Accurate Speech turns it off.
+
+### Measured (CI's Windows runner, CPU only)
+
+`.github/workflows/voice-bench.yml` speaks the demo's three lines and five commands with Piper (en_US-ljspeech-high,
+public domain), at two speeds, and hears each as the app does: System.Speech's wake grammar finds where "Hey Fox"
+ends, then the rest is fed in 50 ms pieces through the endpointing to each recognizer
+(`companion-cross/test/voice-bench.js`). Word error rate is on the request only; latency is from the end of the
+speech to the words (the 300 ms pause plus whisper's time). Run 49877590705, 4 vCPUs (Xeon Platinum 8573C):
+
+| Recognizer | WER | Exact (of 16) | End of speech → words, median / p90 | whisper alone, median |
+|---|---|---|---|---|
+| System.Speech dictation (before) | 83.5% | 1 | ≥ 2.5 s (waited out 2.5 s of quiet) | — |
+| whisper.cpp tiny.en q5_1 (32 MB) | 22.3% | 9 | 741 / 1480 ms | 441 ms |
+| whisper.cpp base.en q5_1 (60 MB) | 2.3% | 14 | 1095 / 1138 ms | 795 ms |
+| **whisper.cpp base.en q8_0 (82 MB), the one used** | **2.3%** | **14** | **955 / 973 ms** | **655 ms** |
+| whisper.cpp small.en q5_1 (190 MB) | 4.4% | 13 | 2971 / 3033 ms | 2671 ms |
+
+System.Speech heard "Make me a React counter app" as "But we are a tax shelter at" and "Scroll down" as "Droll don't";
+base.en heard every demo line exactly. base.en q8_0 is as accurate as q5_1 and faster on this CPU; small.en is no
+more accurate here and three times slower; tiny.en is fast but misses one word in five. **The early final** gives the
+agent the words a median 955 ms after you stop, against 2.5 s + 655 ms = about 3.2 s when waiting out the quiet: about
+**2.2 s sooner**, with no transcript dropped on these clips (every clip's final came at its first pause after the
+request). On the real-desktop check (`test/whisper-win.js`, AMD EPYC, 4 vCPUs) the median was 935 ms.
+
+### On the Mac
+
+The Mac keeps `SFSpeechRecognizer` with on-device recognition: MAC_DECISION
+
+## Instant commands
+
+A few short things said after the wake word need no model at all. The editor matches them first
+(`extensions/friedliver-agents/src/shared/instant.ts`, before `voice.ts`'s endpointing), and runs each as **one**
+`system_*` call through the same approvals as an agent's (`AgentCore.bridgeCall`, in the voice chat), in the app that
+was in front when you spoke (the Companion sends its process name as `front`):
+
+| Said | Call |
+|---|---|
+| "scroll down" / "scroll up" (… "a little") | `system_ui_keys` Page Down / Page Up (↓ / ↑) |
+| "next tab" / "previous tab" | `system_ui_keys` Ctrl+Tab / Ctrl+Shift+Tab |
+| "open Notepad" (an app's name, up to three words) | `system_open` that app |
+| "again", "do that again" | the last instant command |
+| "a little more", "more" | the last scroll, again (a little: arrow keys) |
+
+"Stop" stays the stop above. Anything else ("open the settings in VS Code", "scroll down to the comments and summarize
+them") goes to the agent as before; so does a command that cannot be done that way (no app in front, the app is not
+installed), with the same words. A command you decline on its card is not handed to the agent instead. A partial that
+is an instant command waits for its final, so the agent is not started on "scroll down" meanwhile. The Mac Companion
+does not send `front` yet, so there scrolling and tabs go to the agent; "open <app>" is instant on both.
 
 ## How the editor decides when to start
 
@@ -260,5 +342,16 @@ the token is closed. Anything else is ignored: there is no message that approves
     WASAPI render's own loopback reads all zeros. Opening the input there is also refused (E_ACCESSDENIED, the
     microphone privacy setting). The check then skips the recognition part with those findings as its warning;
     whenever sound does arrive, it must be recognized correctly.
+- **Accurate speech on CI's Windows** (`companion-cross.yml`, `test/whisper-win.js`): whisper-cli is built from the
+  pinned source; the model is downloaded as on first use (progress to the end, SHA-256 matched, no partial file left);
+  four sentences Windows speaks are heard through the endpointing and whisper (3 in 4 of the words, the app's name
+  spelled right) with a median under **1.5 s** from the end of the speech to the words; "Hey Thor, …" is found by the
+  wake grammar and the rest heard by whisper; the helper's microphone capture answers (on GitHub's runner opening the
+  input is refused, the same E_ACCESSDENIED as for notes, so the live part says so and is skipped); no sound file is
+  written. The build step checks `resources\whisper\whisper-cli.exe` is in the app. Logic: `test/whisper-logic.js`
+  (download and checksum refusal, arguments, endpointing, early final and its drop, wake-word stripping, the helper's
+  new lines). The bench above is `voice-bench.yml`.
+- **Instant commands**: `extensions/friedliver-agents/test/instant.test.ts` (the grammar, the calls, "again" and
+  "more", falling back to the agent, not after a refusal, off without the system tools).
 - **Not checked by a person yet**: a real microphone, hold-to-talk with real keys, the whole loop against a
   real agent, and how the Windows desktop recognizer copes with real voices and accents.
