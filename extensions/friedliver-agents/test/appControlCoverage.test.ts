@@ -653,14 +653,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     task('text', 'typing with no text field focused fails, never "typed" (a tester, 2026-12-20)', async (a) => {
       await a.do({ tool: 'system_open', app: 'Calculator' });
       await sleep(2000);
-      let said = '';
-      try {
-        said = await a.do({ tool: 'system_ui_type', app: 'Calculator', text: 'hello there' });
-      } catch (err) {
-        if (/Nothing that takes text/.test(String(err))) return 'refused: nothing that takes text has the keyboard';
-        throw err;
-      }
-      throw new Error(`typing into Calculator reported success: ${said.slice(0, 120)}`);
+      const said = await a.do({ tool: 'system_ui_type', app: 'Calculator', text: 'hello there' }).catch((err: unknown) => (/Nothing that takes text/.test(String(err)) ? '' : Promise.reject(err)));
+      if (said) throw new Error(`typing into Calculator reported success: ${said.slice(0, 120)}`);
+      return 'refused: nothing that takes text has the keyboard';
     }, ['Calculator']);
 
     // ---- File dialogs ----
