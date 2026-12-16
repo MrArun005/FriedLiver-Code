@@ -454,6 +454,32 @@ let FL_MARK: Int64 = 0x464C5549
 /// Upload", TextEdit's Open) is drawn by another process (the open-and-save panel service), which events posted to the
 /// app's own process never reach, so ⌘⇧G and typing a path went nowhere. Everywhere else keys go to the app's process
 /// only, never to whatever is in front, as before.
+/// What the focused field should hold once `value` is typed: its text with the selection replaced, as the text before
+/// it, the typed text and the text after it. Nil when the field does not say (no string value or selection), the text
+/// has a newline (Return can send or move on), or the field is long.
+struct TypedField { let before: String; let typed: String; let after: String }
+func typedField(_ element: AXUIElement?, _ value: String) -> TypedField? {
+    guard let e = element, !value.contains("\n"), let text: String = attribute(e, kAXValueAttribute as String), (text as NSString).length < 200_000,
+          let raw: AXValue = attribute(e, kAXSelectedTextRangeAttribute as String) else { return nil }
+    var range = CFRange()
+    guard AXValueGetValue(raw, .cfRange, &range), range.location >= 0, range.length >= 0, range.location + range.length <= (text as NSString).length else { return nil }
+    let ns = text as NSString
+    return TypedField(before: ns.substring(to: range.location), typed: value, after: ns.substring(from: range.location + range.length))
+}
+
+/// What of the typed text is not in the field yet ("" when all of it is), or nil when the field holds something else
+/// (an app's completion or formatting): only text that plainly stopped short is typed again.
+/// Letters' case is not compared: an app may capitalise as it goes (TextEdit, a sentence's first word).
+func missingPart(_ element: AXUIElement, _ want: TypedField) -> String? {
+    guard let now: String = attribute(element, kAXValueAttribute as String) else { return nil }
+    let lower = now.lowercased(), before = want.before.lowercased(), after = want.after.lowercased()
+    guard lower.hasPrefix(before), lower.hasSuffix(after), lower.count >= before.count + after.count else { return nil }
+    let middle = String(lower.dropFirst(before.count).dropLast(after.count))
+    let typed = want.typed.lowercased()
+    guard typed.hasPrefix(middle) else { return nil }
+    return String(want.typed.dropFirst(middle.count))
+}
+
 /// Set when typing stopped because the app lost the keyboard part way.
 var typingLost = false
 
@@ -1096,12 +1122,29 @@ case "type":
     if value.isEmpty { finish(["trusted": true, "error": "nothing to type"]) }
     guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
     // Checked again in front: focus may have moved to a password field.
-    if let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String), isSecure(element) { finish(["trusted": true, "error": "secure"]) }
-    if !typeText(value, to: pid, system: throughSystem(app, pid)) {
+    let target: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute as String)
+    if let element = target, isSecure(element) { finish(["trusted": true, "error": "secure"]) }
+    // Where the field says what it holds (never a password field, refused above): what it should hold after, to check.
+    let expected = typedField(target, value)
+    let system = throughSystem(app, pid)
+    if !typeText(value, to: pid, system: system) {
         finish(["trusted": true, "error": typingLost ? "it lost the keyboard part way, so typing stopped" : "the key events could not be made"])
     }
     // Checked after too: an app that lost the keyboard while the text was sent may not have it all.
     guard focusedPid() == pid else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
+    if let want = expected, let element = target {
+        // Read back: what did not arrive is typed once more (CI: TextEdit kept "Replaced" and lost " typed by pointer"),
+        // then it must match, or the step fails. Never a silent success with text missing.
+        usleep(300_000)
+        var missing = missingPart(element, want)
+        if let rest = missing, !rest.isEmpty {
+            if !typeText(rest, to: pid, system: system) || focusedPid() != pid { finish(["trusted": true, "error": "the text did not all arrive, and typing the rest failed"]) }
+            usleep(300_000)
+            missing = missingPart(element, want)
+        }
+        // nil: the app made something else of it (a completion, formatting), which cannot be judged from here.
+        if let rest = missing, !rest.isEmpty { finish(["trusted": true, "error": "the text did not all arrive: \(rest.count) characters are missing at the end"]) }
+    }
     finish(["trusted": true, "ok": true])
 
 default:

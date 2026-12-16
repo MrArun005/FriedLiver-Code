@@ -174,7 +174,10 @@ Start, dragging a file from one app into another) and in apps that draw themselv
   system as a keyboard's would, so they reach an Open or Save panel a sandboxed app has another process draw
   (Safari's "Choose Files to Upload"); otherwise they go to the app's process only, as before.
 - **Typing stops loudly** (Mac): the app is checked to still have the keyboard every 10 key events and after, and
-  typing stops with an error rather than sending text on to whatever took the keyboard.
+  typing stops with an error rather than sending text on to whatever took the keyboard. Where the field says what it
+  holds (never a password field), it is read back after typing: text that plainly stopped short is typed once more
+  from where it stopped, and if it still is short the step fails, never a silent success (CI: TextEdit kept "Replaced"
+  and dropped " typed by pointer").
 - **Tooltips** (Mac): a tooltip is a window of its own with nothing in the accessibility tree; `system_ui_read`
   reads the app's tooltip on screen from its picture (OCR, with OCR's refusals) and adds it after the outline. On
   Windows a tooltip is one of the app's pop-ups.
