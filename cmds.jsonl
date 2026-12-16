@@ -1,3 +1,6 @@
 {"prep":true,"shot":false}
 {"sh":"powershell -NoProfile -Command \"Set-DisplayResolution -Width 1920 -Height 1080 -Force\" 2>&1; powershell -NoProfile -Command \"Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::PrimaryScreen.Bounds\"","shot":false}
 {"sh":"set -e; mkdir -p \"$RUNNER_TEMP/rel\" && cd \"$RUNNER_TEMP/rel\"; gh api -H 'Accept: application/octet-stream' repos/MrArun005/FriedLiver-Code/releases/assets/891545869 > setup.exe; gh api -H 'Accept: application/octet-stream' repos/MrArun005/FriedLiver-Code/releases/assets/891545876 > SHA256SUMS.txt; sha256sum setup.exe; grep -i setup SHA256SUMS.txt; t0=$(date +%s); ./setup.exe //VERYSILENT //SUPPRESSMSGBOXES //NORESTART '//MERGETASKS=!runcode'; echo install_seconds=$(( $(date +%s)-t0 )); ls \"$LOCALAPPDATA/Programs\"; find \"$LOCALAPPDATA/Programs\" -maxdepth 2 -iname '*.exe' | head","timeout":600000}
+{"record":"start","shot":false}
+{"sh":"cmd //c start \"\" \"%LOCALAPPDATA%\\Programs\\FriedLiver\\FriedLiver.exe\"; echo launched","shot":false}
+{"wait":25000,"sh":"ls \"$APPDATA/FriedLiver\" 2>&1 | head; echo; tasklist | grep -i friedliver | head -3"}
