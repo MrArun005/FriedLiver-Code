@@ -4,11 +4,12 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 
-const RT = process.env.RELAY_DIR;
-const POLL_MS = Number(process.env.RELAY_POLL_MS);
+const RT = process.env.RELAY_DIR || path.join(os.tmpdir(), 'fl-relay-rt');
+const POLL_MS = Number(process.env.RELAY_POLL_MS || 250);
 for (const d of ['cmd', 'done', 'out']) mkdirSync(path.join(RT, d), { recursive: true });
 const log = (o) => appendFileSync(path.join(RT, 'log.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...o }) + '\n');
 

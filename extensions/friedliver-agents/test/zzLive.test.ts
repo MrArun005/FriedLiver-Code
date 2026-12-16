@@ -1,6 +1,6 @@
 // Temporary (claude/live-desktop): FriedLiver's real app-control engine on a real desktop, one command at a time.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'vitest';
@@ -91,6 +91,19 @@ describe.runIf(process.env.LIVE)('live desktop', () => {
           if (c.sh) {
             try { res.sh = execFileSync('bash', ['-c', c.sh], { encoding: 'utf8', timeout: c.timeout ?? 600_000, env: { ...process.env, LIVE_OUT_DIR: out, LIVE_TEST_DIR: __dirname }, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 }).slice(-20000); }
             catch (e) { const x = e as { stdout?: string; stderr?: string }; res.sh = String(x.stdout ?? '').slice(-10000); res.shErr = String(x.stderr ?? e).slice(-10000); }
+          }
+          if (c.relay) {
+            const rt = process.env.RELAY_DIR || path.join(os.tmpdir(), 'fl-relay-rt');
+            for (const d of ['cmd', 'out']) mkdirSync(path.join(rt, d), { recursive: true });
+            const name = `${Date.now()}-${done + 1}.json`;
+            writeFileSync(path.join(rt, 'cmd', name), JSON.stringify(c.relay));
+            const until = Date.now() + (c.relayWaitMs ?? 30_000);
+            const t1 = Date.now();
+            while (Date.now() < until && !existsSync(path.join(rt, 'out', name))) await new Promise((r) => setTimeout(r, 150));
+            if (existsSync(path.join(rt, 'out', name))) {
+              const o = JSON.parse(readFileSync(path.join(rt, 'out', name), 'utf8')) as { ok?: boolean; ms?: number; error?: string; content?: { type: string; text?: string }[] };
+              res.relay = { ok: o.ok, ms: o.ms, error: o.error, text: (o.content ?? []).filter((x) => x.type === 'text').map((x) => x.text).join('\n').slice(0, 30000) };
+            } else res.relay = { pending: true, waitedMs: Date.now() - t1, note: 'no answer yet: an approval card may be open' };
           }
           if (c.record === 'start') { await rec.start(); res.record = rec.kind; }
           if (c.record === 'stop') res.record = await finishVideo();
