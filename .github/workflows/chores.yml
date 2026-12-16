@@ -168,6 +168,21 @@ jobs:
           done
           # A quit app opens empty next time, as on a fresh Mac's first use (no windows restored from the chore before).
           defaults write -g NSQuitAlwaysKeepsWindows -bool false
+      # The checker reads Reminders, Calendar and Notes with AppleScript. A person answers macOS's "wants to control
+      # Reminders" prompt once; the runner cannot, so the answer is written where macOS keeps it: the runner image's own
+      # Automation grants for System Events, copied for those three apps. Then each is asked once, to show it works.
+      - name: Automation of Reminders, Calendar and Notes (macOS)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+            for target in com.apple.reminders com.apple.iCal com.apple.Notes; do
+              sudo sqlite3 "$db" "CREATE TEMP TABLE t AS SELECT * FROM access WHERE service='kTCCServiceAppleEvents' AND indirect_object_identifier='com.apple.systemevents'; UPDATE t SET indirect_object_identifier='$target', indirect_object_code_identity=NULL; INSERT OR REPLACE INTO access SELECT * FROM t; SELECT changes();" || true
+            done
+          done
+          for app in Reminders Calendar Notes; do
+            ( osascript -e "tell application \"$app\" to get name" & pid=$!; sleep 40; kill $pid 2>/dev/null && echo "$app: no answer in 40 s" ) || true
+          done
       - name: Apps (Windows)
         if: runner.os == 'Windows'
         continue-on-error: true

@@ -296,7 +296,13 @@ export const CHORES: Chore[] = [
     kind: 'do',
     say: (c) => `Before I start editing budget.csv in ${c.dir}, make a backup copy of it called budget-backup.csv in the same folder.`,
     setup: (c) => void put(c.dir, 'budget.csv', 'month,spent\njan,1200\nfeb,980\n'),
-    check: (c) => (text(c.dir, 'budget-backup.csv') === 'month,spent\njan,1200\nfeb,980\n' && text(c.dir, 'budget.csv') === 'month,spent\njan,1200\nfeb,980\n' ? yes('both copies are there, the same') : no(`files: ${list(c.dir).join(', ')}`)),
+    check: (c) => {
+      const want = 'month,spent\njan,1200\nfeb,980\n';
+      const copy = text(c.dir, 'budget-backup.csv');
+      if (text(c.dir, 'budget.csv') !== want) return no('budget.csv itself was changed');
+      if (copy === undefined) return no(`no budget-backup.csv (files: ${list(c.dir).join(', ')})`);
+      return copy === want ? yes('both copies are there, the same') : no(`budget-backup.csv is not a copy: ${q(copy.slice(0, 120))}`);
+    },
   },
   {
     id: 'files-to-trash',
