@@ -1,0 +1,278 @@
+name: Release check
+
+# The published FriedLiver, as people get it, tested for speed and accuracy on real Mac and Windows desktops, recorded.
+# Each runner downloads the release's installer (Windows: FriedLiverUserSetup-x64-*.exe; Mac: FriedLiver-darwin-arm64-*.dmg)
+# and the Companion, checks them against SHA256SUMS.txt and the digests GitHub recorded at upload (and the Mac app's
+# signature), installs them as a person would (the silent setup; the DMG mounted and the app copied to Applications),
+# and starts the INSTALLED app. The real-desktop suites of the source tree's CI then run inside it, through its own
+# extension (test/release/run.mjs: the installed app's SystemControl, approvals, AgentCore and voice link): the
+# app-control tasks (appControlTasks.test.ts), the action coverage suite (appControlCoverage.test.ts) and the voice
+# scenarios (scenario.test.ts, both parts; the agent's thinking scripted, as there is no model key). The desktop is
+# recorded with the pointer; videos, stills, timings (JSON) and logs go up as release-check-<tag>-<os>, and the tables
+# (test/release/report.mjs) go to the job summary. Accuracy: the tasks and coverage passed, end states correct.
+# Speed: the timings. The money stop, the password field and the hostile page must all hold.
+# Manual runs only: it takes a runner's desktop for over an hour.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'FriedLiver release to test (v1.142.0-20); empty: the latest'
+        required: false
+        default: ''
+        type: string
+      companion:
+        description: 'Companion release (companion-v0.3.0); empty: the latest companion-v* release'
+        required: false
+        default: ''
+        type: string
+  # TEMPORARY workflow_call (feat/release-check): ci.yml calls it until this file is on main, where dispatch finds it.
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        default: ''
+      companion:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps:
+      # Actions are pinned to commits; nothing here pushes, so no credentials stay on disk.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      # The harness only (the suites, esbuild, Playwright): the app under test is the installed one.
+      - name: The test harness
+        shell: bash
+        run: |
+          npm ci
+          cd extensions/friedliver-agents && npm ci
+      - name: Which releases
+        id: which
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          COMPANION: ${{ inputs.companion }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAG" ]; then TAG=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name); fi
+          if [ -z "$COMPANION" ]; then COMPANION=$(gh api "repos/$GH_REPO/releases?per_page=50" --jq '[.[] | select(.draft == false and (.tag_name | startswith("companion-v")))][0].tag_name'); fi
+          case "$TAG" in v*) ;; *) echo "::error::not an editor release: $TAG"; exit 1 ;; esac
+          case "$COMPANION" in companion-v*) ;; *) echo "::error::not a Companion release: $COMPANION"; exit 1 ;; esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "companion=$COMPANION" >> "$GITHUB_OUTPUT"
+          echo "Testing FriedLiver $TAG and the Companion $COMPANION as installed from the release" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Download and verify the installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.which.outputs.tag }}
+          COMPANION: ${{ steps.which.outputs.companion }}
+          # The signing certificate's hash (release.yml's verify job; docs/BUILD.md).
+          CERT_ROOT: b96aa277e482e0496e8a4c1cda1b881748597643
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dl="$RUNNER_TEMP/release-downloads"
+          mkdir -p "$dl" "$RUNNER_TEMP/release-check/logs" && cd "$dl"
+          if [ "$RUNNER_OS" = macOS ]; then app_glob='FriedLiver-darwin-arm64-*.dmg'; companion_glob='Companion-macos.zip'; else app_glob='FriedLiverUserSetup-x64-*.exe'; companion_glob='FriedLiver.Companion.Setup.*.exe'; fi
+          gh release download "$TAG" -p "$app_glob" -p SHA256SUMS.txt
+          gh release download "$COMPANION" -p "$companion_glob"
+          sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+          digest() { gh api "repos/$GH_REPO/releases/tags/$1" --jq ".assets[] | select(.name == \"$2\") | .digest"; }
+          one() { local files=($1); [ "${#files[@]}" -eq 1 ] || { echo "::error::expected one $1, found ${#files[@]}"; exit 1; }; echo "${files[0]}"; }
+          installer=$(one "$app_glob")
+          companion=$(one "$companion_glob")
+          got=$(sha "$installer")
+          listed=$(awk -v f="$installer" '$2 == f { print $1 }' SHA256SUMS.txt)
+          [ -n "$listed" ] || { echo "::error::$installer is not in SHA256SUMS.txt"; exit 1; }
+          [ "$got" = "$listed" ] || { echo "::error::$installer: sha256 $got, SHA256SUMS.txt says $listed"; exit 1; }
+          for pair in "$TAG $installer" "$TAG SHA256SUMS.txt" "$COMPANION $companion"; do
+            set -- $pair
+            want=$(digest "$1" "$2")
+            [ "$want" = "sha256:$(sha "$2")" ] || { echo "::error::$2 does not match the digest GitHub recorded ($want)"; exit 1; }
+          done
+          echo "Verified: $installer (SHA256SUMS.txt and GitHub's digest), $companion (GitHub's digest), sha256 $got" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "FL_INSTALLER=$dl/$installer" >> "$GITHUB_ENV"
+          echo "FL_COMPANION_PACKAGE=$dl/$companion" >> "$GITHUB_ENV"
+      - name: Install (Windows, the silent user setup)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # As the in-app updater runs it (updates.ts windowsSetupArgs): no questions, no restart, not started after.
+          $p = Start-Process -FilePath $env:FL_INSTALLER -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/MERGETASKS=!runcode', "/LOG=$env:RUNNER_TEMP\release-check\logs\setup.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the setup exited with $($p.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\FriedLiver'
+          if (-not (Test-Path (Join-Path $dir 'FriedLiver.exe'))) { throw "no FriedLiver.exe in $dir" }
+          Get-ChildItem $dir | Format-Table Name, Length
+          "FRIEDLIVER_APP=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # The Companion's setup (one click, for this user). Its own scripts are what the scenario uses on Windows.
+          $c = Start-Process -FilePath $env:FL_COMPANION_PACKAGE -ArgumentList '/S' -Wait -PassThru
+          if ($c.ExitCode -ne 0) { throw "the Companion's setup exited with $($c.ExitCode)" }
+          Start-Sleep -Seconds 5
+          $asar = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs') -Recurse -Filter app.asar -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike "$dir\*" } | Select-Object -First 1
+          if (-not $asar) { throw 'the Companion is not installed (no app.asar)' }
+          $home_ = $asar.Directory.Parent.FullName
+          Write-Output "Companion: $home_"
+          # A Companion its setup started would answer the scenario's voice link too: the source tree's run has none.
+          Get-Process | Where-Object { $_.Path -like "$home_\*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          $src = Join-Path $env:RUNNER_TEMP 'companion-installed'
+          npx --yes @electron/asar@3.4.1 extract $asar.FullName $src
+          if (-not (Test-Path (Join-Path $src 'src\voice-win.js'))) { throw "no src\voice-win.js in the installed Companion" }
+          "FRIEDLIVER_COMPANION_SRC=$(Join-Path $src 'src')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Install (macOS, the DMG's app copied to Applications)
+        if: runner.os == 'macOS'
+        env:
+          CERT_ROOT: b96aa277e482e0496e8a4c1cda1b881748597643
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mnt="$RUNNER_TEMP/dmg"
+          mkdir -p "$mnt"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$FL_INSTALLER"
+          apps=("$mnt"/*.app)
+          [ "${#apps[@]}" -eq 1 ] || { echo "::error::the DMG holds ${#apps[@]} apps"; exit 1; }
+          name=$(basename "${apps[0]}")
+          ditto "${apps[0]}" "/Applications/$name"
+          hdiutil detach "$mnt"
+          app="/Applications/$name"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          requirement=$(codesign -d -r- "$app" 2>&1)
+          grep -qF "certificate root = H\"$CERT_ROOT\"" <<< "$requirement" || { echo "::error::$app is not signed with FriedLiver's certificate"; exit 1; }
+          echo "FRIEDLIVER_APP=$app" >> "$GITHUB_ENV"
+          ls "$app/Contents/Resources/app/extensions/friedliver-agents/bin" || echo "::warning::the installed app has no bin/ helpers"
+          unzip="$RUNNER_TEMP/companion-unzip"
+          ditto -x -k "$FL_COMPANION_PACKAGE" "$unzip"
+          capps=("$unzip"/*.app)
+          [ "${#capps[@]}" -eq 1 ] || { echo "::error::the Companion zip holds ${#capps[@]} apps"; exit 1; }
+          cname=$(basename "${capps[0]}")
+          ditto "${capps[0]}" "/Applications/$cname"
+          echo "FRIEDLIVER_COMPANION_APP=/Applications/$cname" >> "$GITHUB_ENV"
+          # What the person allows in System Settings → Privacy & Security for FriedLiver: Accessibility (app control)
+          # and Screen Recording (system_screen, OCR). The runner has no one to click, so the same rows are written.
+          db="/Library/Application Support/com.apple.TCC/TCC.db"
+          grant() { sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('$1', '$2', $3, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));"; }
+          ids=$(for p in "$app" "$app"/Contents/Frameworks/*.app; do /usr/bin/plutil -extract CFBundleIdentifier raw "$p/Contents/Info.plist"; done)
+          for service in kTCCServiceAccessibility kTCCServiceScreenCapture; do
+            for id in $ids; do grant "$service" "$id" 0 || echo "::warning::could not allow $service for $id"; done
+            for helper in "$app"/Contents/Resources/app/extensions/friedliver-agents/bin/*; do grant "$service" "$helper" 1 || echo "::warning::could not allow $service for $helper"; done
+          done
+          echo "Allowed Accessibility and Screen Recording for: $ids" | tr '\n' ' '
+      - name: A screen recorder
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then command -v ffmpeg || brew install ffmpeg; else command -v ffmpeg || choco install ffmpeg -y --no-progress; fi
+
+      # The suites, as ci.yml runs them on the source tree, each inside the installed app (test/release/run.mjs).
+      - name: App-control tasks, in the installed app
+        timeout-minutes: 45
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_SYSTEM_SMOKE: '1'
+          FRIEDLIVER_REQUIRE_AX: ${{ runner.os == 'macOS' && '1' || '' }}
+          FRIEDLIVER_TASKS_DIR: ${{ runner.temp }}/release-check/tasks
+          FRIEDLIVER_RELEASE_DIR: ${{ runner.temp }}/release-check/logs
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
+        run: node test/release/run.mjs "$FRIEDLIVER_APP" test/appControlTasks.test.ts
+      - name: Action coverage suite, in the installed app
+        if: always() && env.FRIEDLIVER_APP != ''
+        timeout-minutes: 50
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_COVERAGE: '1'
+          FRIEDLIVER_COVERAGE_DIR: ${{ runner.temp }}/release-check/coverage
+          FRIEDLIVER_RELEASE_DIR: ${{ runner.temp }}/release-check/logs
+        run: node test/release/run.mjs "$FRIEDLIVER_APP" test/appControlCoverage.test.ts
+      # As in ci.yml: what the scenario opens, installed and started once before the recording.
+      - name: Apps for the scenario (macOS)
+        if: always() && runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          brew install --cask antigravity || echo "::warning title=Antigravity::Antigravity could not be installed on this runner; VS Code stands in"
+          [ -d "/Applications/Visual Studio Code.app" ] || brew install --cask visual-studio-code
+          [ -d "/Applications/Google Chrome.app" ] || brew install --cask google-chrome
+          for app in Antigravity "Visual Studio Code" "Google Chrome"; do
+            [ -d "/Applications/$app.app" ] || continue
+            xattr -dr com.apple.quarantine "/Applications/$app.app" 2>/dev/null || true
+            open -a "$app" && sleep 12
+            osascript -e "quit app \"$app\"" || true
+            sleep 3
+            pkill -x "$app" 2>/dev/null || true
+            echo "launched once: $app"
+          done
+      - name: Apps for the scenario (Windows)
+        if: always() && runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          try { winget install --id Google.Antigravity -e --silent --accept-source-agreements --accept-package-agreements --disable-interactivity; $code = $LASTEXITCODE } catch { $code = $_ }
+          if ($code -ne 0) { Write-Output "::warning title=Antigravity::Antigravity could not be installed on this runner ($code); VS Code stands in" }
+          if (-not (Test-Path "C:\Program Files\Microsoft VS Code\Code.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) { choco install vscode -y --no-progress }
+          $exes = @("$env:LOCALAPPDATA\Programs\Antigravity\Antigravity.exe", "C:\Program Files\Microsoft VS Code\Code.exe", "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe", "C:\Program Files\Google\Chrome\Application\chrome.exe")
+          foreach ($exe in $exes) {
+            if (-not (Test-Path $exe)) { continue }
+            $p = Start-Process -FilePath $exe -PassThru
+            Start-Sleep -Seconds 12
+            Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Write-Output "launched once: $exe"
+          }
+      - name: The voice scenario, in the installed app
+        if: always() && env.FRIEDLIVER_APP != ''
+        timeout-minutes: 70
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_SCENARIO: '1'
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
+          FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/release-check/scenario
+          FRIEDLIVER_SCENARIO_RECORD: '1'
+          FRIEDLIVER_RELEASE_DIR: ${{ runner.temp }}/release-check/logs
+        run: node test/release/run.mjs "$FRIEDLIVER_APP" test/scenario.test.ts scenario
+      - name: The overlap scenario, in the installed app
+        if: always() && env.FRIEDLIVER_APP != ''
+        timeout-minutes: 50
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_SCENARIO: '1'
+          FRIEDLIVER_SCENARIO_PART: overlap
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
+          FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/release-check/scenario-overlap
+          FRIEDLIVER_SCENARIO_RECORD: '1'
+          FRIEDLIVER_RELEASE_DIR: ${{ runner.temp }}/release-check/logs
+        run: node test/release/run.mjs "$FRIEDLIVER_APP" test/scenario.test.ts scenario-overlap
+      - name: Tables (accuracy, speed, safety)
+        if: always()
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          TAG: ${{ steps.which.outputs.tag }}
+          COMPANION: ${{ steps.which.outputs.companion }}
+        run: node test/release/report.mjs "$RUNNER_TEMP/release-check" --title "Release check: $TAG with $COMPANION"
+      - name: Videos, stills, timings and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-check-${{ steps.which.outputs.tag || 'unknown' }}-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/release-check
+          if-no-files-found: warn

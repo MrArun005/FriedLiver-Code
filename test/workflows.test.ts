@@ -29,7 +29,7 @@ function runScripts(text: string): string[] {
 
 describe('GitHub workflows', () => {
   it('exist', () => {
-    expect(workflows.sort()).toEqual(['build.yml', 'ci.yml', 'companion-app.yml', 'companion-cross.yml', 'companion-release.yml', 'index-bench.yml', 'release.yml', 'update-prs.yml', 'upstream.yml', 'win-update.yml', 'workbench-shots.yml']);
+    expect(workflows.sort()).toEqual(['build.yml', 'ci.yml', 'companion-app.yml', 'companion-cross.yml', 'companion-release.yml', 'index-bench.yml', 'release-check.yml', 'release.yml', 'update-prs.yml', 'upstream.yml', 'win-update.yml', 'workbench-shots.yml']);
   });
 
   for (const file of workflows) {
@@ -104,7 +104,7 @@ describe('GitHub workflows', () => {
   });
 
   it('starts the slow or fan-out workflows only by hand (index bench: also on index changes)', () => {
-    for (const f of ['update-prs.yml', 'workbench-shots.yml']) {
+    for (const f of ['update-prs.yml', 'workbench-shots.yml', 'release-check.yml']) {
       expect(triggers(f), f).not.toMatch(/^ {2}(push|pull_request|schedule):/m);
     }
     const bench = triggers('index-bench.yml');
@@ -137,6 +137,24 @@ describe('GitHub workflows', () => {
     expect(verify).toContain('codesign --verify --deep --strict');
     expect(verify).toContain('codesign -d -r-');
     expect(verify).toContain('CERT_ROOT: b96aa277e482e0496e8a4c1cda1b881748597643');
+  });
+
+  it('checks a published release as people install it, then runs the real-desktop suites inside the installed app', () => {
+    const check = read('release-check.yml');
+    expect(triggers('release-check.yml')).toMatch(/^ {2}workflow_dispatch:\n {4}inputs:\n {6}tag:\n/);
+    expect(check).toContain('os: [windows-latest, macos-latest]');
+    // The installers people download, checked against SHA256SUMS.txt and the digests GitHub recorded.
+    expect(check).toContain("app_glob='FriedLiverUserSetup-x64-*.exe'");
+    expect(check).toContain("app_glob='FriedLiver-darwin-arm64-*.dmg'");
+    expect(check).toContain('SHA256SUMS.txt');
+    expect(check).toContain('.digest');
+    expect(check).toContain("'/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/MERGETASKS=!runcode'");
+    expect(check).toContain('hdiutil attach -nobrowse -readonly');
+    // Each suite inside the installed app, never the source tree's host code.
+    for (const suite of ['appControlTasks', 'appControlCoverage', 'scenario']) expect(check).toContain(`node test/release/run.mjs "$FRIEDLIVER_APP" test/${suite}.test.ts`);
+    expect(check).toContain('FRIEDLIVER_SCENARIO_PART: overlap');
+    expect(check).toContain('node test/release/report.mjs');
+    expect(check).toMatch(/name: release-check-\$\{\{ steps\.which\.outputs\.tag/);
   });
 
   it('keeps pull requests up to date by merging main, never rebasing', () => {

@@ -11,6 +11,11 @@ on:
   # update-prs.yml starts it on a pull request branch it merged main into: its push
   # (made with the workflow token) starts no workflow by itself.
   workflow_dispatch:
+    # TEMPORARY (feat/release-check, removed before review): run release-check.yml while it is not on main yet.
+    inputs:
+      release_check:
+        description: 'TEMPORARY: a release tag to run release-check.yml on'
+        default: ''
 
 # Read-only token; pull requests from forks get no secrets either (this is not pull_request_target).
 permissions:
@@ -18,11 +23,20 @@ permissions:
 
 # A new push cancels the older run on the same branch or pull request.
 concurrency:
-  group: ci-${{ github.ref }}
+  # TEMPORARY (feat/release-check): each release checked has a group of its own.
+  group: ci-${{ github.ref }}${{ inputs.release_check && format('-{0}', inputs.release_check) || '' }}
   cancel-in-progress: true
 
 jobs:
+  # TEMPORARY (feat/release-check): the release check, callable before it is on main.
+  temp-release-check:
+    if: inputs.release_check != ''
+    uses: ./.github/workflows/release-check.yml
+    with:
+      tag: ${{ inputs.release_check }}
+
   test:
+    if: ${{ !inputs.release_check }}
     strategy:
       fail-fast: false
       matrix:
@@ -310,7 +324,7 @@ jobs:
   # on a push to main and a manual run; pull requests stay Linux-only. Packaging stays in the job above.
   extensions-windows:
     # Not after `test`: a flake there would skip it, and these results stand on their own.
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.release_check
     runs-on: windows-latest
     defaults:
       run:

@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { SystemControl, winPowerShell } from '../src/host/system';
 import type { UiRisk } from '../src/shared/appControlMode';
+import { installed } from './release/installed';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -316,8 +317,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     dir = realpathSync(mkdtempSync(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'fl-coverage-')));
     let uiHelper: string | undefined;
     if (MAC) {
-      const bin = mkdtempSync(path.join(os.tmpdir(), 'fl-cov-bin-'));
-      execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'ignore', timeout: 900_000 });
+      // The installed app's own helpers when the suite runs inside it (test/release/run.mjs), else built from source.
+      const bin = installed?.bin ?? mkdtempSync(path.join(os.tmpdir(), 'fl-cov-bin-'));
+      if (!installed) execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'ignore', timeout: 900_000 });
       uiHelper = path.join(bin, 'friedliver-ui');
       if (execFileSync(uiHelper, ['read', String(process.pid), '-', '0', '1', '1'], { encoding: 'utf8' }).includes('"trusted":false')) skipAll = 'Accessibility is not granted here';
     }
