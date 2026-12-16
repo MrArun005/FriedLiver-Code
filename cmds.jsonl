@@ -43,3 +43,5 @@
 {"tool":"system_ui_say","args":{"text":"X wins! Now: cheapest flight Bengaluru → Delhi, 15 Jan.","seconds":5},"run":true,"shot":false}
 {"tool":"system_open","args":{"url":"https://www.google.com/travel/flights?q=Flights%20to%20DEL%20from%20BLR%20on%202027-01-15%20oneway&curr=INR&hl=en","in":"Google Chrome"},"run":true,"shot":false}
 {"wait":9000,"tool":"system_ui_read","args":{"app":"chrome"},"run":true}
+{"tool":"system_ui_type","args":{"app":"chrome","text":"Bengaluru"},"run":true,"shot":false}
+{"wait":2000,"tool":"system_ui_read","args":{"app":"chrome"},"run":true}
