@@ -185,7 +185,9 @@ it". Set on Agents & Accounts → Mac & Windows control → Inside apps, from yo
 | A control or key that sends (Send, Reply, Post, Submit, Return, Space), typed text with a newline. Return (or a typed newline) is a send in a message composer (a messaging app, or a box named for a message, reply, comment or chat), an editor's terminal, and a one-line field; in an editor or word processor (VS Code, Antigravity, Notepad, TextEdit, Word…) it is a new line, and in a browser's address bar it goes to the address (the browser's own risk), so neither is a send. What the text says never makes it one. | asked every time | done |
 | Anything in a browser | asked every time | done, unless its name says money or caution |
 | Money (Pay, Buy, Book, Subscribe, a price on the button) | asked every time | asked every time |
-| Caution (Delete, Overwrite, Don't Save, Sign Out, Install, Allow, Confirm; Close, Revert, Quit, Exit) | asked every time | asked every time |
+| Caution (Delete, Overwrite, Don't Save, Sign Out, Install, Allow, Confirm; Revert, Quit, Exit, Close All) | asked every time | asked every time |
+| Closing a window or tab (its close button, Close, Close Window, Close Tab, ×) while it shows unsaved changes, or when FriedLiver can't tell | asked every time | asked every time |
+| Closing a window or tab with nothing unsaved | asked for the app, as any control | done |
 | Any button, or Return or Space, in a dialog or sheet whose text asks about replacing, overwriting, deleting, erasing, discarding or losing changes ("first.txt already exists. Do you want to replace it?" → "Yes") | asked every time | asked every time |
 | Apps that hold secrets or run commands (terminals, password managers, settings) | asked every time | asked every time |
 | A web page's button with a vague name ("Continue") or none | asked every time | done (owner, 2026-12-15: a page that hides a payment behind such a button is not caught) |
@@ -204,6 +206,16 @@ to 1.5 s) rather than after a fixed wait: it listens to the app's own events (Ac
 UI Automation events on Windows) until none has come for 150 ms, then reads once (where an app's events cannot be
 listened to, until two reads agree). When the window was read before, only what changed comes back
 (`~` changed, `+` new, `- #id (gone)`), or the whole window when most of it changed.
+
+**Closing and unsaved work** (coordinator, 2026-12-16, after a "Close window" went through in Do it on a live run):
+whether the window shows unsaved changes is read when the close is prepared and again just before it acts: on the
+Mac what the app tells Accessibility (AXEdited, on the window or its close button: the dot in it), else the mark in
+the window's title ("*notes.txt - Notepad", "● app.ts", "— Edited"), read fresh, never from an earlier outline. Apps
+known to mark unsaved work in the title (Notepad, VS Code and the like) are clean without the mark; anywhere else
+that cannot be told counts as unsaved. On Windows the title bar (with the window's Close button) is in the outline
+when `menus` is asked for. With macOS's default ("Ask to keep changes when closing documents" off) a document app
+saves an edited document by itself and reports nothing unsaved, so closing it loses nothing and goes ahead in Do it.
+A close by pointer (`system_ui_point` on the close button) is asked every time, as before.
 
 **Do it's review pause**: something that sends (a message, a post, a form, Return) is no longer asked for in
 "Do it", but its card counts down for 3 seconds ("Sending in 3 seconds"); Cancel refuses it.

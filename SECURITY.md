@@ -277,7 +277,8 @@ read the clipboard or screenshot a window. What stands in the way:
   form, Return) or any action in a browser is no longer asked for. So text an agent read (a web page, an email,
   the app's own window) can lead it to send something you did not mean to, and you will not be asked first.
   What still stands: anything whose name says it spends money or carries a price, deletes, overwrites, signs
-  out, installs, grants, closes or reverts, and any button (or Return) in a dialog that asks about replacing,
+  out, installs, grants, quits or reverts, closes a window or tab that shows unsaved changes (or where that cannot
+  be told: the Mac's AXEdited, else the title's mark), and any button (or Return) in a dialog that asks about replacing,
   deleting or losing changes, is asked for every time, and no setting, "Always allow", "this chat" or Full auto
   passes it; so are apps that hold secrets or run commands; password fields are never read or filled; the
   agent is told never to type passwords; the 30-a-minute limit and the action log are the same. The
