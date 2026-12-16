@@ -377,7 +377,7 @@ describe('a file in exactly the app named, and Windows asking which app', () => 
     await p.run(signal);
     expect(ps().at(-1)).toEqual({ script: expect.stringContaining(PS.openFileIn), data: { path: path.join(dir, 'Sub', 'Notepad++.lnk'), file: expect.stringMatching(/my notes\.txt$/) } });
     const asked = await (await sys.prepare({ tool: 'system_open', path: file })).run(signal);
-    expect(asked).toMatch(/^Windows did not open .*my notes\.txt: it is asking which app should open it .*Ask the person which app to use, then open it with system_open `path` and `in`/);
+    expect(asked).toMatch(/^Windows did not open .*my notes\.txt: it is asking which app should open it .*Ask the person which app to use \(or let them answer the dialog\), then open it with system_open `path` and `in`/);
     openWith = null;
     expect(await (await sys.prepare({ tool: 'system_open', path: file })).run(signal)).toMatch(/^Opened .*my notes\.txt\.$/);
   });
