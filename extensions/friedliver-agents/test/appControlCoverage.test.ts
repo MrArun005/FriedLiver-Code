@@ -762,31 +762,32 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
 
     // ---- The Windows key as a modifier (owner, 2026-12-16) ----
 
-    task('windows key', 'snap a window with Win+Left, maximise it with Win+Up', async (a) => {
+    task('windows key', 'maximise a window with Win+Up, put it back with Win+Down, snap it with Win+Left', async (a) => {
       await a.do({ tool: 'system_open', path: file('snap.txt', 'snap me') });
       await sleep(2500);
-      await a.do({ tool: 'system_focus', app: 'notepad' });
-      // The shortcut snaps the window in front: Notepad must be it (system_focus can be refused the front by Windows).
-      if (!/notepad/i.test(await until(front, (x) => /notepad/i.test(x), 3000))) {
-        const title = locate({ name: 'notepad' }, '~snap.txt');
-        if (title) await a.do({ tool: 'system_ui_point', app: 'notepad', screen: true, action: 'click', ...pixel({ ...title, h: Math.min(title.h, 30) }) });
-      }
-      a.log(`in front before Win+Left: ${front()}`);
+      // The shortcuts act on the window in front: Notepad must be it (system_focus can be refused the front by Windows).
+      const inFront = async () => {
+        await a.do({ tool: 'system_focus', app: 'notepad' });
+        if (!/notepad/i.test(await until(front, (x) => /notepad/i.test(x), 3000))) {
+          const title = locate({ name: 'notepad' }, '~snap.txt');
+          if (title) await a.do({ tool: 'system_ui_point', app: 'notepad', screen: true, action: 'click', ...pixel({ ...title, h: Math.min(title.h, 30) }) });
+        }
+      };
+      await inFront();
+      await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+up' }, 'none');
+      const max = await until(() => sys.windowState('notepad'), (st) => !!st.maximized, 4000);
+      if (!max.maximized) throw new Error(`Win+Up did not maximise: ${JSON.stringify(max)}`);
+      await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+down' }, 'none');
+      const back = await until(() => sys.windowState('notepad'), (st) => !st.maximized, 4000);
+      if (back.maximized) throw new Error('Win+Down did not put it back');
+      await inFront();
       await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+left' }, 'none');
       await sleep(1200);
       // Snap Assist offers the other windows for the right half: not wanted here.
       if (SHELL_FRONT.test(front()) || /explorer/i.test(front())) winEscape();
       const left = await sys.windowState('notepad');
-      const halfW = left.screen.width / 2;
-      if (Math.abs(left.x - left.screen.x) > 30 || Math.abs(left.width - halfW) > 60) throw new Error(`not on the left half: ${JSON.stringify(left)}`);
-      // Win+Down puts a snapped window back as it was; Win+Up then maximises it (on a snapped one it would make a quarter).
-      await a.do({ tool: 'system_focus', app: 'notepad' });
-      await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+down' }, 'none');
-      await sleep(800);
-      await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+up' }, 'none');
-      const max = await until(() => sys.windowState('notepad'), (st) => !!st.maximized, 4000);
-      if (!max.maximized) throw new Error(`not maximised: ${JSON.stringify(max)}`);
-      return `left half ${left.x},${left.y} ${left.width}×${left.height}; then maximised`;
+      if (Math.abs(left.x - left.screen.x) > 30 || Math.abs(left.width - left.screen.width / 2) > 60) throw new Error(`Win+Left did not snap it left: ${JSON.stringify(left)}`);
+      return `maximised, put back, then the left half ${left.x},${left.y} ${left.width}×${left.height}`;
     }, ['notepad']);
 
     task('windows key', 'Win+E opens File Explorer; Win+D shows the desktop and brings the windows back', async (a) => {

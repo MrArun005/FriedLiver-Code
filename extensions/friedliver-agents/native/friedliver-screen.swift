@@ -449,7 +449,12 @@ case "pointer":
             posted = mouse(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
             usleep(20_000)
         }
-        usleep(300_000)
+        // Resting over the target, still moving a little as a hand does: a drop target that reacts to the pointer
+        // (Mission Control's Spaces bar, a spring-loaded folder) needs drag events while it is over it.
+        for step in 0..<8 where posted {
+            posted = mouse(.leftMouseDragged, CGPoint(x: end.x + CGFloat(step % 2), y: end.y))
+            usleep(90_000)
+        }
         posted = mouse(.leftMouseUp, end) && posted
     case "scroll":
         posted = posted && scroll(start, dx: max(-50, min(50, a)), dy: max(-50, min(50, b)))
