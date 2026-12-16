@@ -60,3 +60,4 @@
 {"wait":10000,"sh":"tasklist | grep -i -c chrome; tasklist | grep -i chrome | head -2","shot":true}
 {"relay": {"tool": "system_window", "args": {"app": "chrome", "action": "tile_left"}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 20000, "shot": false}
+{"wait":300,"shot":true}
