@@ -355,12 +355,14 @@ describe('talking to named agents by voice', () => {
   function setup() {
     const core = fakeCore();
     let saved: CrewMember[] | undefined;
-    const wf = new Workforce({ core, load: () => saved, save: (m) => void (saved = m), folders: () => ['/work/shop'], defaultAgent: () => 'demo' });
+    // A real folder: giving work makes the agent's folder when it is missing.
+    const shop = mkdtempSync(path.join(os.tmpdir(), 'fl-shop-'));
+    const wf = new Workforce({ core, load: () => saved, save: (m) => void (saved = m), folders: () => [shop], defaultAgent: () => 'demo' });
     const replies: VoiceOut[] = [];
     const stops: (string | undefined)[] = [];
     const run = new VoiceRun({ core, agent: () => 'demo', show: () => {}, reply: (m) => replies.push(m), crew: wf });
     run.onStop({ voiceStop: (id) => void stops.push(id) });
-    return { core, wf, run, replies, stops, saved: () => saved };
+    return { core, wf, run, replies, stops, shop, saved: () => saved };
   }
 
   it('starts with the four original names, and keeps the person’s', () => {
@@ -372,13 +374,13 @@ describe('talking to named agents by voice', () => {
   });
 
   it('"Hey Pilot, …" and "Hey Forge, …" each start that agent’s own chat in its folder; "Hey Pilot, stop" stops only Pilot', async () => {
-    const { core, wf, run, replies, stops } = setup();
+    const { core, wf, run, replies, stops, shop } = setup();
     await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'Hey Pilot, work on another React project' });
     await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'Hey Forge, build the PDF report' });
     const pilot = wf.find('Pilot')!.chatId!;
     const forge = wf.find('Forge')!.chatId!;
     expect(pilot).not.toBe(forge);
-    expect(core.chats.get(pilot)).toMatchObject({ crew: 'Pilot', busy: true, cwd: '/work/shop' });
+    expect(core.chats.get(pilot)).toMatchObject({ crew: 'Pilot', busy: true, cwd: shop });
     expect(core.sent).toEqual([
       { chatId: pilot, text: 'work on another React project' },
       { chatId: forge, text: 'build the PDF report' },
