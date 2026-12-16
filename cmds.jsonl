@@ -84,3 +84,6 @@
 {"wait":5000,"shot":true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1712 772", "wait": 7000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 25000, "shot": true}
+{"relay": {"tool": "system_ui_act", "args": {"app": "chrome", "action": "press", "id": "0.1.0.0.1.1.0.1.0.0.2.3.1.0.0"}}, "relayWaitMs": 20000, "shot": false}
+{"wait":9000,"shot":true}
+{"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 20000, "shot": false}
