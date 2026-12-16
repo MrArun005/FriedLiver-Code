@@ -37,3 +37,4 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1668 672", "wait": 2500, "shot": false}
 {"relay": {"tool": "system_ui_type", "args": {"app": "calculator", "text": "2499*18%="}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "calculator"}}, "relayWaitMs": 20000, "shot": true}
+{"relay": {"tool": "system_apps", "args": {}}, "relayWaitMs": 20000, "shot": false}
