@@ -1360,7 +1360,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   function quitApps(): void {
     try {
       if (WIN) execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process chrome, Code -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2; exit 0'], { stdio: 'ignore', timeout: 60_000 });
-      else execFileSync('/usr/bin/pkill', ['-x', 'Google Chrome', 'Electron'], { stdio: 'ignore' });
+      else for (const app of ['Google Chrome', 'Electron']) execFileSync('/usr/bin/pkill', ['-x', app], { stdio: 'ignore' });
     } catch {
       // Nothing was running.
     }
