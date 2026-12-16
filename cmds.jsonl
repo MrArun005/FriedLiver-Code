@@ -22,3 +22,5 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1491 160", "wait": 2500, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1306 540", "wait": 2000, "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1674 265", "wait": 9000, "shot": true}
+{"sh":"cmd //c start \"\" \"%LOCALAPPDATA%\\Programs\\FriedLiver\\FriedLiver.exe\" \"D:\\a\\_temp\\demo\" </dev/null >/dev/null 2>&1; echo ok","wait":0,"shot":false}
+{"wait":8000,"shot":true}
