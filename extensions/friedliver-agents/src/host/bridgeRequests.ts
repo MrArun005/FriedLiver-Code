@@ -8,13 +8,16 @@ import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, MAX_LINK_DEPT
 import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
 import { type ModelCheck, type SecondCheck, secondCheck, windowCheck } from '../shared/secondCheck';
-import { asksEveryTime, asksPerApp, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, PAUSE_NOTE, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { asksEveryTime, asksPerApp, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, PAUSE_NOTE, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, type Prepared } from './system';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
 import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
+
+/** A control on the browser page as browser.ts reads it: what webRisk weighs, its site and how the card names it. */
+export type BrowserTarget = WebTarget & { origin: string; what: string };
 
 /** Whether agents may reach other agents and chats through the FriedLiver tools. */
 export type AgentToAgent = 'ask' | 'allow' | 'off';
@@ -48,7 +51,10 @@ export interface ToolHost {
   message(chatId: string, targetChatId: string, text: string): void;
   cancel(chatId: string): Promise<void>;
   /** Does a browser tool call for the chat (browser.ts); absent when the editor has no built-in browser. */
-  browser?(chatId: string, call: BrowserCall, signal: AbortSignal, expectOrigin?: string, askDownload?: (d: DownloadInfo) => Promise<boolean>): Promise<string>;
+  /** `expect`: the control weighed before asking (its name, risk and site); browser.ts reads it again just before acting and refuses if it changed. */
+  browser?(chatId: string, call: BrowserCall, signal: AbortSignal, expectOrigin?: string, askDownload?: (d: DownloadInfo) => Promise<boolean>, expect?: { label: string; risk: UiRisk; origin?: string }): Promise<string>;
+  /** The control a browser_click or browser_type would act on, read afresh from the page (browser.ts); null when it could not be read. */
+  browserTarget?(call: BrowserCall): Promise<BrowserTarget | { missing: string } | null>;
   /** Appends a fact to the project's memory (sharedRules.ts remember); absent when there is no trusted folder. */
   remember?(fact: string): Promise<string>;
   /** Whether read_chat skips the user's OK between chats a hand-off or consultation linked. Default no. */
@@ -225,6 +231,10 @@ export class BridgeRequests {
    * A browser tool call. Looking (snapshot, screenshot, console) goes ahead; acting (open, click,
    * type, back, reload) waits for the user unless the chat is on Full auto or they allowed the
    * browser for this chat. Only http and https URLs are opened.
+   * Money, sending, deleting for good and passwords ask every time, in every mode (Full auto too), and are never
+   * remembered: judged by app control's words (appControlMode.ts webRisk) on the control and, for a vaguely named one,
+   * the page around it, read afresh before asking and again just before acting. The second check weighs them against
+   * the person's own words in this chat, never the page's.
    */
   private async browser(caller: ChatView, call: BrowserCall, signal: AbortSignal): Promise<string> {
     if (!this.host.browser) throw new Error("FriedLiver's built-in browser isn't available in this editor.");
@@ -233,17 +243,21 @@ export class BridgeRequests {
     const guard = this.guardsOn() && (this.remote.has(caller.id) || this.host.browserPage) ? await this.localPivot(caller.id, call) : this.noteRemote(caller.id, call);
     if (!browserNeedsApproval(call.tool, undefined)) return this.host.browser(caller.id, call, signal);
     const askDownload = (d: DownloadInfo) => this.download(caller, d, signal);
-    const text =
-      call.tool === 'browser_open' ? call.url : call.tool === 'browser_click' ? (call.selector ?? `"${call.text}"`) : call.tool === 'browser_type' ? `${call.selector} ← ${call.text}` : '';
-    // A purchase or a form submit asks every time: only Full auto lets it through, never "this chat" or a remembered site.
+    // Awaited only for a click or typing on a page the host can read (no wait before the card otherwise).
+    const web = this.weighs(call) ? await this.webStep(caller, call, signal) : undefined;
+    const text = web?.text ?? (call.tool === 'browser_open' ? call.url : call.tool === 'browser_click' ? (call.selector ?? `"${call.text}"`) : call.tool === 'browser_type' ? `${call.selector} ← ${call.text}` : '');
+    // Money, sending, deleting for good, passwords, or a step the person never asked for: every time, in every mode.
+    const always = !!web?.always;
+    // A purchase or a form submit by its words asks every time outside Full auto: never "this chat" or a remembered site.
     // So does a remote page steering it onto this computer or its network: not even Full auto.
-    const careful = !!guard || browserRisk(call.tool, call.tool === 'browser_click' ? `${call.selector ?? ''} ${call.text ?? ''}` : text).tone === 'careful';
-    const allowed = !guard && !browserNeedsApproval(call.tool, caller.approval) || (!careful && this.allowedChats.has(`${caller.id} browser`));
+    const careful = !!guard || always || browserRisk(call.tool, call.tool === 'browser_click' ? `${call.selector ?? ''} ${call.text ?? ''}` : text).tone === 'careful';
+    const allowed = (!guard && !always && !browserNeedsApproval(call.tool, caller.approval)) || (!careful && this.allowedChats.has(`${caller.id} browser`));
     // The site it acts on: what "Always allow" remembers, and what browser.ts checks again just before acting.
     const origin = allowed || !this.host.permissions ? undefined : call.tool === 'browser_open' ? siteOrigin(call.url) : siteOrigin((await this.host.browserPage?.().catch(() => undefined))?.origin ?? '');
     const remembered = origin && !careful ? this.host.permissions?.site(origin) : undefined;
     const auto = allowed || !!remembered;
     if (!auto) this.room(caller.id);
+    const why = guard ?? web?.why;
     const item: BridgeItem = {
       kind: 'bridge',
       requestId: this.host.id('bridge'),
@@ -252,14 +266,73 @@ export class BridgeRequests {
       text,
       state: 'awaiting',
       ...(remembered ? { auto: `Always allowed: ${origin}` } : {}),
-      ...(guard ? { guard } : {}),
+      ...(why ? { guard: clean(why, 200) } : {}),
+      ...(always ? { once: true as const } : {}),
+      ...(web?.final ? { final: true as const } : {}),
     };
     // Careful: no grant to remember, but the origin still rides along for the card and browser.ts's recheck.
-    settled(await this.approve(caller, careful ? { ...item, ...(origin ? { always: origin } : {}) } : item, auto, signal, origin && !careful ? { kind: 'site', origin } : undefined, careful));
+    settled(await this.approve(caller, careful && !always ? { ...item, ...(origin ? { always: origin } : {}) } : item, auto, signal, origin && !careful ? { kind: 'site', origin } : undefined, careful));
     // Either can change while the user decides.
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     if (!this.chat(caller.id)) throw new Error('This chat was closed in FriedLiver.');
-    return this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload);
+    // What the person saw is what it acts on: read again now, and by browser.ts once more just before acting.
+    if (web) await this.sameWeb(call, web);
+    return this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect);
+  }
+
+  /** Whether webStep weighs this call: a click or typing, with a host that can read the page. */
+  private weighs(call: BrowserCall): boolean {
+    return (call.tool === 'browser_click' || call.tool === 'browser_type') && !!this.host.browserTarget;
+  }
+
+  /**
+   * A browser click or typing, weighed: the control read afresh from the page, its risk by app control's words, and
+   * for what spends, sends, deletes or grants the second check against the person's own words. Undefined for other
+   * tools or where the host cannot read the page (tests' hosts); a page that could not be read counts as caution.
+   */
+  private async webStep(
+    caller: ChatView | undefined,
+    call: BrowserCall,
+    signal: AbortSignal,
+  ): Promise<{ text: string; always: boolean; why?: string; final: boolean; expect: { label: string; risk: UiRisk; origin?: string } } | undefined> {
+    if ((call.tool !== 'browser_click' && call.tool !== 'browser_type') || !this.host.browserTarget) return undefined;
+    const t = await this.host.browserTarget(call).catch(() => null);
+    if (t && 'missing' in t) throw new Error(t.missing);
+    const risk = webRisk(call.tool, t);
+    const what = t ? clean(t.what, 120) : call.tool === 'browser_click' ? clean(call.selector ?? `“${call.text ?? ''}”`, 120) : clean(call.selector, 120);
+    // The card says what it does and where, and the page's words when they raised the risk; never a password typed.
+    const typed = call.tool === 'browser_type' ? (risk === 'secrets' ? `•••••••• (${call.text.length} characters)` : `“${clean(call.text, 200)}”`) : '';
+    const site = t ? ` on ${clean(t.origin.replace(/^https?:\/\//, ''), 80)}` : '';
+    const raised = t && call.tool === 'browser_click' && risk !== 'none' && risk !== 'browser' && webRisk(call.tool, { ...t, around: '', paymentForm: false, paymentPage: false }) === 'none';
+    const page = raised ? ` on a page that says “${clean(t!.around, 160)}”` : !t ? ' (FriedLiver could not read the page around it)' : '';
+    const text = call.tool === 'browser_click' ? `Click ${what}${site}${page}` : `Type ${typed} into ${what}${site}`;
+    const always = webAsksEveryTime(risk);
+    const settings = this.host.system?.settings();
+    // The second check: the person's own words in this chat (never the page's) must ask for what this spends or sends.
+    // An external session has no person's words here: it asks for the risk itself.
+    const unasked = always && caller
+      ? await secondCheck(settings?.secondCheck ?? 'rules', this.personsWords(caller), { risk, text, values: call.tool === 'browser_type' && risk !== 'secrets' ? [call.text] : [], context: t ? [t.label, t.around].filter(Boolean) : [] }, this.host.system?.secondCheckModel, signal)
+      : undefined;
+    const why = unasked ?? (always ? WEB_RISK_WORDS[risk as keyof typeof WEB_RISK_WORDS] : undefined);
+    return { text, always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}) } };
+  }
+
+  /**
+   * The control read again after the person answered: the same name, site and risk, or nothing happens. A page that
+   * could not be read before was asked about as caution: now it must be readable and risk nothing.
+   */
+  private async sameWeb(call: BrowserCall, web: { expect: { label: string; risk: UiRisk; origin?: string } }): Promise<void> {
+    if ((call.tool !== 'browser_click' && call.tool !== 'browser_type') || !this.host.browserTarget) return;
+    const now = await this.host.browserTarget(call).catch(() => null);
+    const t = now && !('missing' in now) ? now : null;
+    const risk = t ? webRisk(call.tool, t) : undefined;
+    if (t && web.expect.origin === undefined && risk === 'none') {
+      web.expect = { label: t.label, risk: risk, origin: t.origin };
+      return;
+    }
+    if (!t || t.label !== web.expect.label || t.origin !== web.expect.origin || risk !== web.expect.risk) {
+      throw new Error('What this would act on changed after it was checked (the page, the control or what it says around it); nothing was done. Ask again.');
+    }
   }
 
   /**
@@ -350,21 +423,28 @@ export class BridgeRequests {
       const allowKey = `${id} browser ${origin}`;
       // 'an unknown page' is no origin: it never matches a rule and can't be always allowed.
       const site = siteOrigin(origin);
+      // Money, sending, deleting for good and passwords: every time, even with externalAutoApprove (no person's words here to ground it).
+      const web = this.weighs(call) ? await this.webStep(undefined, call, signal) : undefined;
+      const always = !!web && webAsksEveryTime(web.expect.risk);
       // A purchase or a form submit asks every time, once only: never this session's OK or a remembered site.
-      const careful = call.tool === 'browser_click' && browserRisk(call.tool, `${call.selector ?? ''} ${call.text ?? ''}`).tone === 'careful';
-      if (!this.host.externalAutoApprove?.() && (careful || (!this.allowedChats.has(allowKey) && !(site && this.host.permissions?.site(site))))) {
+      const careful = always || (call.tool === 'browser_click' && browserRisk(call.tool, `${call.selector ?? ''} ${call.text ?? ''}`).tone === 'careful');
+      const autoApprove = !!this.host.externalAutoApprove?.() && !always;
+      if (!autoApprove && (careful || (!this.allowedChats.has(allowKey) && !(site && this.host.permissions?.site(site))))) {
         this.room(id);
         const title = `Claude Code wants to ${BROWSER_VERBS[call.tool as BridgeItem['tool']] ?? 'use'} in the browser`;
-        const always = site && this.host.permissions && !careful ? { grant: { kind: 'site' as const, origin: site }, agent: EXTERNAL_AGENT } : undefined;
-        settled(await this.waitFor(id, allowKey, title, `${clean(origin)}: ${externalDetail(call, page.password)}`, signal, always, careful));
+        const grant = site && this.host.permissions && !careful ? { grant: { kind: 'site' as const, origin: site }, agent: EXTERNAL_AGENT } : undefined;
+        const detail = always && web ? `${clean(origin)}: ${clean(web.text, 200)}. ${web.why ?? ''}` : `${clean(origin)}: ${externalDetail(call, page.password)}`;
+        settled(await this.waitFor(id, allowKey, title, clean(detail, 300), signal, grant, careful, always));
         if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
       }
-      if (!this.host.externalAutoApprove?.() && call.tool !== 'browser_open') {
+      if (web) await this.sameWeb(call, web);
+      if (!autoApprove && call.tool !== 'browser_open') {
         // The OK was for this origin: if the page moved on meanwhile, nothing happens. browser.ts checks again just before it acts.
         const now = (await this.host.browserPage?.().catch(() => undefined))?.origin;
         if (now !== origin) throw new Error(`The page changed to ${clean(now ?? 'an unknown page')} after you approved; ask again.`);
-        return this.host.browser(id, call, signal, origin, askDownload);
+        return this.host.browser(id, call, signal, origin, askDownload, web?.expect);
       }
+      if (web) return this.host.browser(id, call, signal, undefined, askDownload, web.expect);
     }
     return this.host.browser(id, call, signal, undefined, askDownload);
   }

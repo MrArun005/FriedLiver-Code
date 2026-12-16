@@ -44,6 +44,7 @@ import {
   type SessionOption,
   readOnlyChoice,
   CLAUDE_READ_ONLY_META,
+  FULL_AUTO_BROWSER,
 } from '../shared/session';
 import { answerSummary, checkAnswer, questionFields, type QuestionField } from '../shared/questions';
 import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from '../shared/tools';
@@ -199,6 +200,8 @@ export interface CoreOptions {
   externalAutoApprove?: () => boolean;
   /** The browser page's origin and whether a selector there is a password field (browser.ts). */
   browserPage?: ToolHost['browserPage'];
+  /** The control a browser click or typing would act on, read afresh (browser.ts). */
+  browserTarget?: ToolHost['browserTarget'];
   /** Answers the index_* tools (projectIndexHost.ts). */
   index?: ToolHost['index'];
   /** The system_* tools (system.ts, the user's settings, the audit log). */
@@ -484,6 +487,7 @@ export class AgentCore {
       downloaded: (chatId, file) => this.trail.add(chatId, file),
       autoAllowLinkedReads: options.autoAllowLinkedReads,
       browserPage: options.browserPage,
+      browserTarget: options.browserTarget,
       index: options.index,
       system: options.system,
       redirectWaiting: (chatId) => this.redirectWaiting(chatId),
@@ -1013,7 +1017,7 @@ export class AgentCore {
   private async confirmFull(chat: ChatView, via: Via = 'desktop'): Promise<boolean> {
     if (via !== 'desktop') {
       // Every time from the phone, whatever the desktop confirmed before.
-      const ok = await this.confirmRemote(via, { title: `Run ${chatRef(chat)} in Auto?`, detail: `${chat.label} would edit and run commands without asking until the chat is switched back.`, button: 'Use Auto' });
+      const ok = await this.confirmRemote(via, { title: `Run ${chatRef(chat)} in Auto?`, detail: `${chat.label} would edit and run commands without asking until the chat is switched back. ${FULL_AUTO_BROWSER}`, button: 'Use Auto' });
       if (ok) this.confirmedFull.add(chat.id);
       return ok;
     }

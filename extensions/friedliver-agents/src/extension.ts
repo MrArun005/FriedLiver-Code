@@ -52,7 +52,7 @@ import { LIMITS, parseWebviewMessage, type Attachment, type ClaudeSession, type 
 import { agentFace, customAgent, isAgentKey, isBuiltinAgent, setCustomAgents, type Action, type AgentKey, type AppState, type ChatView, type CodeRef, type Item, type NoticeAction } from './shared/model';
 import { describeRule } from './shared/rules';
 import { appBundle, Permissions, userDataDir } from './host/permissions';
-import { APPROVAL_HINTS, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
+import { APPROVAL_HINTS, FULL_AUTO_BROWSER, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
 import { shownCommand } from './shared/steps';
 import { isImagePath } from './shared/stepImages';
 import { chatOfSession, clip, linkResumeChats, needsYou, panelTitle, statusOf } from './shared/view';
@@ -326,10 +326,11 @@ export class Controller {
       agyAdapterScript: context.asAbsolutePath(path.join('dist', 'agy-acp.js')),
       bridgeScript: context.asAbsolutePath(path.join('dist', 'bridge.js')),
       agentToAgent: () => this.agentToAgent(),
-      browser: (chatId, call, signal, expectOrigin, askDownload) => this.browser.call(call, signal, expectOrigin, chatId, askDownload),
+      browser: (chatId, call, signal, expectOrigin, askDownload, expect) => this.browser.call(call, signal, expectOrigin, chatId, askDownload, expect),
       externalAutoApprove: () => this.browserSetting('externalAutoApprove', false),
       autoAllowLinkedReads: () => userSetting(vscode.workspace.getConfiguration('friedliver.chat').inspect<unknown>('autoAllowLinkedReads')).value === true,
       browserPage: (selector) => this.browser.inspect(selector),
+      browserTarget: (call) => this.browser.target(call),
       discussSettings: () => {
         const c = vscode.workspace.getConfiguration('friedliver.discuss');
         return { maxRounds: c.get<number>('maxRounds'), tokenBudget: c.get<number>('tokenBudget') };
@@ -1806,14 +1807,14 @@ export class Controller {
     });
   }
 
-  /** Full auto, once per chat: the agent edits and runs commands without asking until switched back. */
+  /** Full auto, once per chat: the agent edits, runs commands and uses the browser without asking until switched back (money, sending, deleting for good and passwords still ask). */
   private async confirmFullAuto(ask: { label: string; agent: string; mode?: string }): Promise<boolean> {
     const mode = ask.mode ? ` FriedLiver switches ${ask.agent} to its "${ask.mode}" mode.` : '';
     const picked = await vscode.window.showWarningMessage(
       `Run ${ask.label} in Auto?`,
       {
         modal: true,
-        detail: `${APPROVAL_HINTS.full}, until you switch the chat back.${mode} In that mode the agent itself may not ask at all; FriedLiver still asks before commands in folders outside the workspace and before plans. Each turn can still be undone from its "Changed files" card.`,
+        detail: `${APPROVAL_HINTS.full}, until you switch the chat back.${mode} In that mode the agent itself may not ask at all; FriedLiver still asks before commands in folders outside the workspace and before plans. ${FULL_AUTO_BROWSER} Each turn can still be undone from its "Changed files" card.`,
       },
       'Use Auto',
     );

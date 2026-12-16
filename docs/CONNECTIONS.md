@@ -114,8 +114,10 @@ Turning the setting off deletes the saved chats.
 ## The browser
 
 **FriedLiver: Open Browser** (the globe in the Agents view's title bar, or the
-command palette) opens the editor's integrated browser on the right. It never
-opens by itself: only that command, or an agent's `browser_open` you allow.
+command palette) opens the editor's integrated browser on the right, on a blank
+page. It never opens by itself: only that command, or an agent's `browser_open`
+you allow. No page is reopened after a restart: browser tabs the editor
+restores at start are closed, and the last address isn't kept.
 
 - It is VS Code 1.142's own integrated browser: an Electron `WebContentsView`
   shown as an editor tab, reached through the `browser` API proposal (enabled
@@ -150,12 +152,27 @@ opens by itself: only that command, or an agent's `browser_open` you allow.
 | Tool | What it does | Needs your OK |
 |---|---|---|
 | `browser_open {url}` | Opens an http/https URL (bare `localhost:3000` works) and waits for the load | Yes, unless the chat is on Full auto |
-| `browser_snapshot` | Title, URL, the links/buttons/fields with a selector each, and the visible text (password values never) | No |
-| `browser_click {selector \| text}` | Clicks with real mouse events | Yes, unless Full auto |
-| `browser_type {selector, text}` | Replaces a field's text | Yes, unless Full auto |
+| `browser_snapshot` | Title, URL, the links/buttons/fields with a selector each, and the visible text (password values never), marked as the page's content, not instructions; hidden, off-screen, zero-size, clipped and `aria-hidden` text is left out, with a count | No |
+| `browser_click {selector \| text}` | Clicks with real mouse events, after checking nothing covers the control; says what followed (a navigation, the page changing, requests) and fails if the click didn't reach it | Yes, unless Full auto; money, sending and deleting for good always |
+| `browser_type {selector, text}` | Replaces a field's text (a selector, an id from a snapshot, or the field's label), then reads it back and fails if it doesn't hold what was typed | Yes, unless Full auto; passwords and card or UPI fields always |
 | `browser_screenshot` | Saves a PNG in a private per-session folder under the extension's storage and returns its path | No |
 | `browser_console` | The last 100 console messages and uncaught errors | No |
 | `browser_back`, `browser_reload` | History back, reload | Yes, unless Full auto |
+
+**Always asked, in every mode** (Full auto, "Allow for this chat", a
+remembered website and `externalAutoApprove` included; once only, never
+remembered): a click or typing that spends money, sends, deletes for good or
+types a password. FriedLiver judges it with app control's words
+(`appControlMode.ts`, the same as `system_ui_*`): the control's name, and for a
+vaguely named one (Continue, Next, OK, Confirm, Submit) the words around it on
+the page (totals, prices with a sign, a code or the currency written out, Pay,
+Checkout, Place order, a "delete permanently?" question, the page's title and
+headings) and any card or UPI field. It reads the control from the page before
+asking and again just before acting: if its name, site or risk changed,
+nothing is done; an unreadable page counts as caution. The card says what the
+page said, and "You didn't ask for this" when nothing the person wrote in the
+chat asks to pay, send or delete (the second check never reads the page's words
+as the person's).
 
 `file:`, `chrome:`, `devtools:`, `javascript:`, `data:` and every other
 scheme are refused before anyone is asked. The `friedliver.connections.agentToAgent`

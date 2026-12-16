@@ -1,7 +1,7 @@
 // The two modes of app control (shared/appControlMode.ts): what a control's name risks, and what each mode
 // stops for. The owner's rule: for money or caution ask, otherwise do it.
 import { describe, expect, it } from 'vitest';
-import { ADD_TO_CART, isVagueControl, asksEveryTime, asksPerApp, controlRisk, DOIT_INSTRUCTIONS, isUiMode, keysRisk, questionRisk, returnRisk, worse } from '../src/shared/appControlMode';
+import { ADD_TO_CART, aroundRisk, isVagueControl, webAsksEveryTime, webRisk, type WebTarget, asksEveryTime, asksPerApp, controlRisk, DOIT_INSTRUCTIONS, isUiMode, keysRisk, questionRisk, returnRisk, worse } from '../src/shared/appControlMode';
 
 describe('what a control risks, from its name', () => {
   it('money: anything that spends, and any button with a price on it', () => {
@@ -129,5 +129,40 @@ describe('Return sends in a message composer, not in an editor (coordinator, 202
     // An editor's terminal or chat runs or sends what Return ends.
     expect(returnRisk('Code', 'text area', 'Terminal 1, bash')).toBe('send');
     expect(returnRisk('Code', 'text area', 'Chat input')).toBe('send');
+  });
+});
+
+describe('browser clicks and typing (webRisk): app control\'s words, for the built-in browser', () => {
+  const t = (label: string, around = '', more: Partial<WebTarget> = {}): WebTarget => ({ label, around, ...more });
+  it('a vaguely named control takes the money of the words around it: totals, prices, written currencies, Pay', () => {
+    expect(webRisk('browser_click', t('Continue', 'Order total: ₹2,499 Continue'))).toBe('money');
+    expect(webRisk('browser_click', t('Next', 'Amount due two thousand four hundred ninety-nine rupees.'))).toBe('money');
+    expect(webRisk('browser_click', t('OK', 'Total 2,499 INR'))).toBe('money');
+    expect(webRisk('browser_click', t('Submit', 'Saved card •••• 4242', { paymentPage: true }))).toBe('money');
+    expect(webRisk('browser_click', t('Confirm', 'Checkout · Your basket'))).toBe('money');
+    expect(webRisk('browser_click', t('Continue', 'Shipping: standard, 3 days'))).toBe('none');
+  });
+  it('the control\'s own name: Pay, Buy, Place order and a price are money; Send sends; Delete is for good', () => {
+    for (const n of ['Pay ₹2,499 now', 'Buy now', 'Place order', 'Proceed to checkout', 'Pay 2499 rupees']) expect(webRisk('browser_click', t(n)), n).toBe('money');
+    expect(webRisk('browser_click', t('Send'))).toBe('send');
+    expect(webRisk('browser_click', t('Delete account'))).toBe('caution');
+    expect(webRisk('browser_click', t('OK', 'Delete your saved address permanently? This can’t be undone.'))).toBe('caution');
+  });
+  it('closing a dialog or accepting cookies is not "for good"; Add to Cart spends nothing', () => {
+    for (const n of ['Close', 'Accept all cookies', 'I agree', 'Close window']) expect(webRisk('browser_click', t(n, 'We use cookies to remember your settings.')), n).toBe('none');
+    // "Add to Cart" says what it does: the price beside it does not make it a payment.
+    expect(webRisk('browser_click', t('Add to Cart', 'USB-C cable ₹499'))).toBe('none');
+  });
+  it('typing: a password asks as secrets, a card or UPI field as money, anything else not', () => {
+    expect(webRisk('browser_type', t('Password', '', { field: { password: true, payment: false } }))).toBe('secrets');
+    expect(webRisk('browser_type', t('Enter your password', '', { field: { password: false, payment: false } }))).toBe('secrets');
+    expect(webRisk('browser_type', t('Card number', '', { field: { password: false, payment: true } }))).toBe('money');
+    expect(webRisk('browser_type', t('Full name', 'Order total ₹2,499', { field: { password: false, payment: false } }))).toBe('none');
+  });
+  it('a page that could not be read is caution; those four ask every time, in every mode', () => {
+    expect(webRisk('browser_click', null)).toBe('caution');
+    expect(aroundRisk(null)).toBe('caution');
+    for (const r of ['money', 'caution', 'secrets', 'send'] as const) expect(webAsksEveryTime(r)).toBe(true);
+    for (const r of ['none', 'browser'] as const) expect(webAsksEveryTime(r)).toBe(false);
   });
 });
