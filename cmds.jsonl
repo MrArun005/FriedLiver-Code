@@ -15,3 +15,13 @@
 {"tool":"system_ui_keys","args":{"app":"Google Chrome","keys":"return"},"run":true,"shot":false}
 {"wait":10000,"tool":"system_ui_read","args":{"app":"Google Chrome"},"run":true}
 {"tool":"system_ui_read","args":{"app":"Notes"},"run":true,"shot":false}
+{"tool":"system_ui_act","args":{"app":"Notes","action":"press","id":"0.2"},"run":false,"shot":false}
+{"tool":"system_ui_act","args":{"app":"Notes","action":"press","id":"0.3"},"run":true,"shot":false}
+{"wait":1500,"tool":"system_ui_type","args":{"app":"Notes","text":"Delhi trip checklist: book cab to airport, pack charger, carry ID"},"run":true}
+{"tool":"system_ui_read","args":{"app":"Notes"},"run":true,"shot":false}
+{"tool":"system_open","args":{"app":"Google Chrome"},"run":true,"shot":false}
+{"wait":6000,"tool":"system_focus","args":{"app":"Google Chrome"},"run":true,"shot":false}
+{"wait":1500,"tool":"system_ui_keys","args":{"app":"Google Chrome","keys":"cmd+l"},"run":true,"shot":false}
+{"wait":800,"tool":"system_ui_type","args":{"app":"Google Chrome","text":"https://www.google.com/travel/flights?q=Flights%20to%20DEL%20from%20BLR%20on%202027-01-15%20oneway&curr=INR&hl=en"},"run":true,"shot":false}
+{"tool":"system_ui_keys","args":{"app":"Google Chrome","keys":"return"},"run":true,"shot":false}
+{"wait":12000,"tool":"system_ui_read","args":{"app":"Google Chrome"},"run":true}
