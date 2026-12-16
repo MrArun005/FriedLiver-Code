@@ -575,12 +575,15 @@ const out = $.NSFileHandle.fileHandleWithStandardOutput;
 for (;;) {
   const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))) || [];
   const w = all.find((x) => x.kCGWindowOwnerName === 'Google Chrome' && x.kCGWindowLayer === 0 && x.kCGWindowName);
-  out.writeData($((w ? w.kCGWindowName : '') + '
-').dataUsingEncoding($.NSUTF8StringEncoding));
+  out.writeData($((w ? w.kCGWindowName : '') + '\n').dataUsingEncoding($.NSUTF8StringEncoding));
   delay(0.15);
 }`]]
       : [winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`while ($true) { $t = (Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle; [Console]::Out.WriteLine([string]$t); [Console]::Out.Flush(); Start-Sleep -Milliseconds 150 }`]];
-    this.proc = spawn(cmd as string, args as string[], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    this.proc = spawn(cmd as string, args as string[], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    // A watcher that cannot run says why in the log (CI 49704816431: a newline inside the script's string, so osascript
+    // never started and every "on screen" moment was missing).
+    this.proc.stderr?.on('data', (c: Buffer) => console.warn(`Title watcher: ${c.toString().trim().slice(0, 300)}`));
+    this.proc.on('exit', (code) => code && console.warn(`Title watcher stopped (exit ${code}).`));
     let buf = '';
     this.proc.stdout?.on('data', (c: Buffer) => {
       buf += c.toString();
