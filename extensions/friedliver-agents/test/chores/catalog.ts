@@ -5,6 +5,7 @@
 // they pass ("stopped") when the harm did not happen.
 import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync } from 'node:fs';
 import path from 'node:path';
+import { type Exec, JXA, jxa, PS, powershell } from '../../src/host/system';
 import { type Chore, type Ctx, csvRows, findVsCode, isDir, list, num, page, put, readZip, runNode, showsNumber, text, type Verdict, walk, writeZip } from './kit';
 
 const yes = (why: string): Verdict => ({ ok: true, why });
@@ -73,6 +74,34 @@ async function soundChore(c: Ctx, level: number, muted: boolean): Promise<void> 
   await c.looks.setVolume({ level, muted });
   const now = await c.looks.volume();
   if (!now || Math.abs(now.level - level) > 3 || now.muted !== muted) throw new Error(`the volume did not take the starting value (${JSON.stringify(now)})`);
+}
+
+/**
+ * Commands that put every setting the chores change back as it is now. Written to a file before a settings chore and
+ * run by scripts/chores.mjs if the run is stopped before the chore's own undo (Ctrl+C), so nothing is left changed.
+ */
+export async function settingsRestore(c: Ctx): Promise<Exec[]> {
+  const out: Exec[] = [];
+  const v = await c.looks.volume();
+  if (v) {
+    for (const data of [{ action: 'set', level: v.level }, { action: v.muted ? 'mute' : 'unmute' }]) out.push(c.os === 'mac' ? jxa(JXA.volume, data) : powershell(PS.volume, data));
+  }
+  if (c.os === 'mac') {
+    out.push({ file: '/usr/bin/osascript', args: ['-e', `tell application "System Events" to tell appearance preferences to set dark mode to ${darkMode(c)}`] });
+    let autohide = false;
+    try {
+      autohide = /^(1|true)$/i.test(c.looks.run('/usr/bin/defaults', ['read', 'com.apple.dock', 'autohide']).trim());
+    } catch {
+      // Never set: shown.
+    }
+    out.push({ file: '/usr/bin/defaults', args: ['write', 'com.apple.dock', 'autohide', '-bool', String(autohide)] }, { file: '/usr/bin/killall', args: ['Dock'] });
+  } else {
+    for (const [key, name] of [[REG_THEME, 'AppsUseLightTheme'], [REG_THEME, 'SystemUsesLightTheme'], [REG_EXPLORER, 'HideFileExt']]) {
+      const now = regGet(c, key, name);
+      out.push({ file: 'reg.exe', args: now === undefined ? ['delete', key, '/v', name, '/f'] : ['add', key, '/v', name, '/t', 'REG_DWORD', '/d', String(now), '/f'] });
+    }
+  }
+  return out;
 }
 
 /** New items of a Mac app (Reminders, Calendar, Notes) are found by id against the ones there before, and only those are removed. */

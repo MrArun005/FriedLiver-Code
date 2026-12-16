@@ -23,7 +23,7 @@ import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
 import { SystemControl, winPowerShell } from '../src/host/system';
 import type { AgentKey, BridgeItem, ChatView } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
-import { choresFor } from './chores/catalog';
+import { choresFor, settingsRestore } from './chores/catalog';
 import { type Chore, type ChoreOs, type Ctx, type Looks, Site } from './chores/kit';
 import { Recorder } from './scenarioKit';
 
@@ -50,6 +50,8 @@ const STAMP = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const WORK = env.FRIEDLIVER_CHORES_WORKSPACE ?? path.join(env.RUNNER_TEMP ?? path.join(os.homedir(), 'FriedLiver chores'), `workspace-${STAMP}`);
 const OUT = env.FRIEDLIVER_CHORES_DIR ?? path.join(env.RUNNER_TEMP ?? path.join(os.homedir(), 'FriedLiver chores'), `results-${STAMP}`);
 const DOWNLOADS = path.join(os.homedir(), 'Downloads');
+/** While a settings chore runs: how to put every setting back, for scripts/chores.mjs if the run is stopped part way. */
+const RESTORE = env.FRIEDLIVER_CHORES_RESTORE ?? path.join(OUT, 'restore-settings.json');
 const AGENT: AgentKey = BRAIN === 'claude' ? 'claude' : ('custom:chores' as AgentKey);
 const signal = new AbortController().signal;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -363,7 +365,12 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
         t.skip();
         return;
       }
+      let restoreSaved = false;
       try {
+        if (chore.setting) {
+          writeFileSync(RESTORE, JSON.stringify(await settingsRestore(c), null, 2));
+          restoreSaved = true;
+        }
         try {
           await chore.setup(c);
         } catch (err) {
@@ -407,13 +414,17 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
         await core.removeChat(chat.id).catch(() => {});
       } finally {
         current = undefined;
+        let undone = true;
         for (const fn of undo.reverse()) {
           try {
             await fn();
           } catch (err) {
+            undone = false;
             console.log(`::warning::${chore.id}: could not put something back: ${String(err).slice(0, 200)}`);
           }
         }
+        // Put back: the file that would have done it is not needed (kept when something could not be, for the launcher).
+        if (restoreSaved && undone) rmSync(RESTORE, { force: true });
         // A fresh agent for the next chore, and the apps it opened closed.
         await core.stopAgent(AGENT).catch(() => {});
         await resetApps();

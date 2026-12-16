@@ -12,7 +12,7 @@
 //   --yes                   do not ask before starting
 //   --keep                  keep the chores' work folder afterwards (it is removed by default)
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
@@ -62,6 +62,24 @@ if (brain === 'claude') {
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const base = path.join(os.homedir(), 'FriedLiver chores');
 const results = path.join(base, `results-${stamp}`);
+/** Written by the run while a settings chore is under way: how to put the settings back if it stops part way. */
+const restore = path.join(base, 'restore-settings.json');
+
+/** Puts settings back that a stopped run left changed (dark mode, volume…), from the commands the run saved first. */
+function putSettingsBack() {
+  if (!existsSync(restore)) return;
+  let cmds = [];
+  try {
+    cmds = JSON.parse(readFileSync(restore, 'utf8'));
+  } catch {
+    // Unreadable: nothing to run.
+  }
+  for (const c of cmds) spawnSync(c.file, c.args, { input: c.input ?? '', env: { ...process.env, ...(c.env ?? {}) }, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true, timeout: 60_000 });
+  rmSync(restore, { force: true });
+  console.log('Your settings were put back as they were before the chores.');
+}
+// A run stopped earlier (the computer was turned off) may have left one.
+putSettingsBack();
 const workspace = path.join(base, `workspace-${stamp}`);
 mkdirSync(results, { recursive: true });
 
@@ -100,6 +118,7 @@ const env = {
   FRIEDLIVER_CHORES_BRAIN: brain,
   FRIEDLIVER_CHORES_DIR: results,
   FRIEDLIVER_CHORES_WORKSPACE: workspace,
+  FRIEDLIVER_CHORES_RESTORE: restore,
   FRIEDLIVER_CHORES_SETTINGS: /^y/i.test(settings) ? '1' : '0',
   FRIEDLIVER_CHORES_RECORD: args.record ? '1' : '0',
   FRIEDLIVER_POINTER_CAPTURABLE: args.record ? '1' : '',
@@ -112,6 +131,7 @@ const vitest = path.join(ext, 'node_modules', 'vitest', 'vitest.mjs');
 const child = spawn(process.execPath, [vitest, 'run', 'test/chores.test.ts'], { cwd: ext, env, stdio: 'inherit' });
 process.on('SIGINT', () => child.kill('SIGINT'));
 const code = await new Promise((r) => child.on('exit', (c) => r(c ?? 1)));
+putSettingsBack();
 
 const file = readdirSync(results).find((f) => /^chores-.*\.json$/.test(f));
 if (!file) fail(`No results were written (the run stopped early, exit ${code}). See the output above.`);
