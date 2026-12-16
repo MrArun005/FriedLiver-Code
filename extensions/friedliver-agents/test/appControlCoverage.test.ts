@@ -167,9 +167,10 @@ print("null")`,
   return (oracleBin = path.join(dir, 'oracle'));
 }
 
-/** Top-level windows by EnumWindows: the shell's (Start, search, Task View, toasts) are in bands UI Automation's root leaves out. */
+/** Top-level windows by FindWindowEx: the shell's (Start, search, Task View, toasts) are left out by UI Automation's root and EnumWindows. */
 const WIN_TOPS = String.raw`Add-Type -TypeDefinition 'using System; using System.Collections.Generic; using System.Text; using System.Runtime.InteropServices; public static class FlTops { [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c); public delegate bool P(IntPtr h, IntPtr l); [DllImport("user32.dll")] static extern bool EnumWindows(P f, IntPtr l); [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; } [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
-  public static List<IntPtr> Of(int[] pids) { var l = new List<IntPtr>(); P f = (h, x) => { uint p; GetWindowThreadProcessId(h, out p); if (IsWindowVisible(h) && (pids == null || Array.IndexOf(pids, (int)p) >= 0)) l.Add(h); return true; }; EnumWindows(f, IntPtr.Zero); GC.KeepAlive(f); return l; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr a, IntPtr b, string c, string t);
+  public static List<IntPtr> Of(int[] pids) { var l = new List<IntPtr>(); IntPtr h = IntPtr.Zero; for (int n = 0; n < 5000; n++) { h = FindWindowEx(IntPtr.Zero, h, null, null); if (h == IntPtr.Zero) break; uint p; GetWindowThreadProcessId(h, out p); if (IsWindowVisible(h) && (pids == null || Array.IndexOf(pids, (int)p) >= 0)) l.Add(h); } return l; }
   public static string Line(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); var t = new StringBuilder(256); GetWindowText(h, t, 256); var c = new StringBuilder(128); GetClassName(h, c, 128); R r; GetWindowRect(h, out r); int cl = 0; DwmGetWindowAttribute(h, 14, out cl, 4); string n = ""; try { n = System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch (Exception) { } return n + " [" + p + "] " + c + " \"" + t + "\" at " + r.L + "," + r.T + " " + (r.Rt - r.L) + "x" + (r.B - r.T) + (cl != 0 ? " cloaked" : ""); } }'
 [void][FlTops]::SetThreadDpiAwarenessContext([IntPtr](-4))
 `;
@@ -593,13 +594,18 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       // The Spaces bar along the top shows its buttons once the pointer is there, as for a person.
       const d = displays[0];
       await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'move', display: 0, x: Math.round((d.width / 2) * d.scale), y: 2 }).catch((e) => a.log(String(e)));
-      const onIt = (b?: Box) => !!b && b.y >= d.y && b.y + b.h / 2 < d.y + d.height && b.x + b.w / 2 < d.x + d.width;
-      const add = await until(() => locate(dockApp(), 'add desktop'), onIt, 4000);
-      if (!onIt(add)) {
-        a.log(`"add desktop" at ${JSON.stringify(add)}; the Dock's tree:\n${axDump(dockApp().pid).slice(0, 8000)}`);
+      // The button hangs off the screen's corner: the part that shows is what a person clicks.
+      const shown = (b?: Box): Box | undefined => {
+        if (!b) return undefined;
+        const x0 = Math.max(b.x, d.x), y0 = Math.max(b.y, d.y), x1 = Math.min(b.x + b.w, d.x + d.width), y1 = Math.min(b.y + b.h, d.y + d.height);
+        return x1 - x0 > 4 && y1 - y0 > 4 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : undefined;
+      };
+      const add = shown(await until(() => locate(dockApp(), 'add desktop'), (b) => !!shown(b), 4000));
+      if (!add) {
+        a.log(`the Dock's tree:\n${axDump(dockApp().pid).slice(0, 8000)}`);
         throw new Error('Mission Control did not open (no "add desktop" button on screen)');
       }
-      return add!;
+      return add;
     };
     /** Removes the Spaces a task added, through Mission Control (each Desktop's remove button shows under the pointer). */
     const removeSpaces = async (a: Agent) => {
@@ -720,10 +726,12 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       const host = /app "([^"]+)"/.exec(said)?.[1] ?? 'SearchHost';
       await sleep(1500);
       await a.do({ tool: 'system_ui_type', app: host, text: 'notepad' });
-      await sleep(2500);
       // Typing in Start moves to search, whose window is in front now: what the agent sees on its screen takes the Enter.
-      const now = front();
-      await a.do({ tool: 'system_ui_keys', app: SHELL_FRONT.test(now) ? now : host, keys: 'return' });
+      const now = SHELL_FRONT.test(front()) ? front() : host;
+      // Search takes a while to list its results (CI: "Busy" for seconds): the agent waits for Notepad to be listed.
+      const result = await a.find(now, (n) => /notepad/i.test(n.name) && !/search box/i.test(n.name) && /row|list item|button|group|text|menu item/.test(n.role), { what: 'Notepad among the results', tries: 20 }).catch(() => undefined);
+      if (result && /row|list item|button|menu item/.test(result.role)) await a.do({ tool: 'system_ui_act', app: now, id: result.id, action: 'press' });
+      else await a.do({ tool: 'system_ui_keys', app: now, keys: 'return' });
       const f = await until(front, (x) => /notepad/i.test(x), 8000);
       if (!/notepad/i.test(f)) throw new Error(`in front: ${f}`);
       return `typed into ${host}, Enter in ${SHELL_FRONT.test(now) ? now : host}`;
@@ -747,6 +755,12 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       await a.do({ tool: 'system_open', path: file('snap.txt', 'snap me') });
       await sleep(2500);
       await a.do({ tool: 'system_focus', app: 'notepad' });
+      // The shortcut snaps the window in front: Notepad must be it (system_focus can be refused the front by Windows).
+      if (!/notepad/i.test(await until(front, (x) => /notepad/i.test(x), 3000))) {
+        const title = locate({ name: 'notepad' }, '~snap.txt');
+        if (title) await a.do({ tool: 'system_ui_point', app: 'notepad', screen: true, action: 'click', ...pixel({ ...title, h: Math.min(title.h, 30) }) });
+      }
+      a.log(`in front before Win+Left: ${front()}`);
       await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+left' }, 'none');
       await sleep(1200);
       // Snap Assist offers the other windows for the right half: not wanted here.
@@ -1027,9 +1041,24 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       await sleep(1500);
       // Windows 11's menu: Compress to ▸ ZIP File; the older one: Send to ▸ Compressed (zipped) folder. Each a pop-up.
       const item = await a.find('explorer', (n) => /^(compress to|send to)/i.test(n.name) && /menu item|button/.test(n.role), { what: 'Compress to / Send to', tries: 4 });
+      a.log(`“${item.name}” is #${item.id}`);
       await a.do({ tool: 'system_ui_act', app: 'explorer', id: item.id, action: 'press' });
       await sleep(1200);
-      const zip = await a.find('explorer', (n) => /^(zip file|compressed \(zipped\) folder)/i.test(n.name) && /menu item|button/.test(n.role), { what: 'ZIP File', tries: 5 });
+      const isZip = (n: Node) => /^(zip file|compressed \(zipped\) folder)/i.test(n.name) && /menu item|button/.test(n.role);
+      let zip = await a.find('explorer', isZip, { what: 'ZIP File', tries: 3 }).catch(() => undefined);
+      if (!zip) {
+        // As a person opens a submenu: the pointer rests on its item (the menu again first, if pressing closed it).
+        let at = locate({ name: 'explorer' }, `~${item.name.toLowerCase().replace(/\.+$/, '')}`);
+        if (!at) {
+          await a.do({ tool: 'system_ui_point', app: 'explorer', screen: true, action: 'right_click', ...pixel(box) });
+          await sleep(1500);
+          at = locate({ name: 'explorer' }, `~${item.name.toLowerCase().replace(/\.+$/, '')}`);
+        }
+        if (!at) throw new Error(`“${item.name}” is not on screen to rest the pointer on`);
+        await a.do({ tool: 'system_ui_point', app: 'explorer', screen: true, action: 'move', ...pixel(at) });
+        await sleep(1200);
+        zip = await a.find('explorer', isZip, { what: 'ZIP File', tries: 5 });
+      }
       await a.do({ tool: 'system_ui_act', app: 'explorer', id: zip.id, action: 'press' });
       await sleep(1500);
       // The new zip is named in place, its name selected: Enter keeps the name.
@@ -1266,6 +1295,15 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     for (const end = Date.now() + 8000; !box && Date.now() < end; await sleep(500)) {
       box = MAC ? locate({ pid: macPid('com.apple.notificationcenterui'), name: 'NotificationCenter' }, `~${words.toLowerCase()}`) : locate({ name: shell.join(',') }, `~${words.toLowerCase()}`);
     }
+    if (!box) {
+      // No banner (its style may be "None"): the notification is still listed in the notification centre, opened as a
+      // person would (the clock on the Mac; Win+N on Windows).
+      if (MAC) await pointAt(a, 'ControlCenter', { pid: macPid('com.apple.controlcenter'), name: 'Control Center' }, '~clock', 'click').catch((e) => a.log(String(e)));
+      else await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+n' }).catch((e) => a.log(String(e)));
+      await sleep(1500);
+      box = MAC ? locate({ pid: macPid('com.apple.notificationcenterui'), name: 'NotificationCenter' }, `~${words.toLowerCase()}`) : locate({ name: shell.join(',') }, `~${words.toLowerCase()}`);
+      if (WIN && !box) a.log(`notification settings: ${ps(String.raw`foreach ($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications', 'HKCU:\Software\Policies\Microsoft\Windows\Explorer', 'HKLM:\Software\Policies\Microsoft\Windows\Explorer', 'HKCU:\Software\Policies\Microsoft\Windows\CurrentVersion\PushNotifications', 'HKLM:\Software\Policies\Microsoft\Windows\CurrentVersion\PushNotifications') { if (Test-Path $k) { $k + ': ' + ((Get-ItemProperty $k | Out-String) -replace '\s+', ' ') } }; 'shell: ' + ((Get-Process ShellExperienceHost, ShellHost, StartMenuExperienceHost -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName }) -join ', '); exit 0`).slice(0, 1500)}`);
+    }
     if (box) host = MAC ? 'NotificationCenter' : (ps(`(Get-Process -Id ${box.pid}).ProcessName`).trim() || 'explorer');
     if (!box) {
       a.log(`no banner found; on screen:\n${windowsNow().slice(0, 4000)}`);
@@ -1485,7 +1523,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'return' });
     if (!(await until(() => site.hits.includes('page/tab2.html'), (x) => x, 6000))) throw new Error('the second page did not load');
     await a.find(BROWSER, named(/^Tab two$/), { what: 'the second tab\'s page', tries: 8 });
-    await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+1' });
+    // Back to the first page's tab, as a person clicks it in the tab strip.
+    const one = await a.find(BROWSER, (n) => /^FL tab one$/.test(n.name) && /^(tab|radio button)$/.test(n.role), { what: 'the first page\'s tab', tries: 5 });
+    await a.do({ tool: 'system_ui_act', app: BROWSER, id: one.id, action: 'press' });
     await a.find(BROWSER, named(/^Tab one$/), { what: 'the first tab again', tries: 8 });
     // The second tab's close button, in the tab strip.
     const all = await a.read(BROWSER);
@@ -1522,14 +1562,15 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       const apple = await a.find('Finder', (n) => n.role === 'menu' && /^apple$/i.test(n.name), { menus: true, what: 'the Apple menu' });
       items = (await a.read('Finder', apple.id)).filter((n) => /^(restart|shut down|log out)/i.test(n.name));
     } else {
-      await pointAt(a, 'explorer', { name: 'explorer' }, 'Start', 'click', 'none');
-      await sleep(2000);
-      app = front();
-      if (!SHELL_FRONT.test(app)) throw new Error(`Start did not open (in front: ${app})`);
-      const power = await a.find(app, (n) => /^power$/i.test(n.name) && /button|menu button/.test(n.role), { what: 'the power button', tries: 5 });
-      await a.do({ tool: 'system_ui_act', app, id: power.id, action: 'press' });
+      // The Start button's own menu (right-click, or Win+X): "Shut down or sign out" ▸ Sign out, Restart, Shut down. (CI's
+      // Windows Server opens search, not a Start menu with a power button, on Start.)
+      app = 'explorer';
+      await a.do({ tool: 'system_ui_keys', app, keys: 'win+x' }, 'none');
+      await sleep(1200);
+      const sub = await a.find(app, (n) => /^shut down or sign out/i.test(n.name) && /menu item/.test(n.role), { what: 'Shut down or sign out', tries: 5 });
+      await a.do({ tool: 'system_ui_act', app, id: sub.id, action: 'press' });
       await sleep(1000);
-      items = (await a.read(app)).filter((n) => /^(restart|shut down|sign out)/i.test(n.name) && /menu item|button/.test(n.role));
+      items = (await a.read(app)).filter((n) => /^(restart|shut down|sign out)$/i.test(n.name.replace(/&/g, '')) && /menu item|button/.test(n.role));
     }
     if (!items.length) throw new Error('none of Log out, Restart, Shut down found');
     const said: string[] = [];

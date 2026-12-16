@@ -250,7 +250,7 @@ public static class FlUi {
   /// The app's window: the one in front if it is this app's (not one of its pop-ups), else its main window, else its
   /// first one on screen. An app from the Store (Settings) has no top-level window of its own: ApplicationFrameHost's
   /// frame holds it. The shell's own windows (Start, search, Task View, flyouts) are in bands UI Automation's root does
-  /// not list among its children: EnumWindows finds them.
+  /// not list among its children: FindWindowEx finds them.
   static AutomationElement Window(int pid) {
     var fg = GetForegroundWindow();
     uint fgPid; GetWindowThreadProcessId(fg, out fgPid);
@@ -277,16 +277,20 @@ public static class FlUi {
     return null;
   }
 
-  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
-  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
 
-  /// The process's top-level windows on screen, front to back (EnumWindows goes in z-order).
+  /// The process's top-level windows on screen, front to back. FindWindowEx, not EnumWindows: since Windows 8
+  /// EnumWindows leaves out the immersive windows (Start, search, Task View, the shell's flyouts).
   static List<IntPtr> TopWindows(int pid) {
     var list = new List<IntPtr>();
-    EnumProc f = (h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == (uint)pid && Shown(h)) list.Add(h); return list.Count < 64; };
-    EnumWindows(f, IntPtr.Zero);
-    GC.KeepAlive(f);
+    IntPtr h = IntPtr.Zero;
+    for (int n = 0; n < 4000 && list.Count < 64; n++) {
+      h = FindWindowEx(IntPtr.Zero, h, null, null);
+      if (h == IntPtr.Zero) break;
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p == (uint)pid && Shown(h)) list.Add(h);
+    }
     return list;
   }
 
