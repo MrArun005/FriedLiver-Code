@@ -12,3 +12,4 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1183 564", "wait": 1500, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1183 511", "wait": 1500, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 479 448", "wait": 9000, "shot": true}
+{"sh":"tasklist | grep -i -E 'notepad|powershell' | head; L=$(ls -td \"$APPDATA/FriedLiver/logs/\"*/ | head -1); echo $L; find \"$L\" -type f | head -30; grep -ri -h -E 'notepad|try it|trial|error|fail' \"$L\" 2>/dev/null | grep -v -i 'telemetry' | tail -40","shot":false,"show":8000}
