@@ -1142,6 +1142,35 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     console.log(`Screenshots in ${OUT}`);
   }, 300_000);
 
+  it('a reply card in the person\'s look: their background, text that reads on it, and a larger size', async () => {
+    settings = { ...DEFAULT_POINTER, mode: 'background' };
+    pointer.halt();
+    await sleep(300);
+    const runs = [{ text: 'The answer, in the look you asked for.' }];
+    const plain = pointer.reply((r) => 'said' in r, 15_000);
+    expect((await pointer.say(runs, 30)).shown).toBe(true);
+    const a = ((await plain)?.card as number[]) ?? [];
+    pointer.halt();
+    await sleep(300);
+    const styled = pointer.reply((r) => 'said' in r, 15_000);
+    // White text asked for on yellow, which would not read: the host sends black instead.
+    expect((await pointer.say(runs, 30, { background: '#ffd60a', text: '#ffffff', size: 'x-large' })).shown).toBe(true);
+    const b = ((await styled)?.card as number[]) ?? [];
+    await sleep(400);
+    shoot(save('say-styled.png'));
+    console.log(`default card ${JSON.stringify(a)}, styled card ${JSON.stringify(b)}`);
+    expect(b).toHaveLength(4);
+    const shot = img(save('say-styled.png'));
+    const yellow = countColour(shot, pixels(b), '#ffd60a', 30);
+    const ink = countColour(shot, pixels(b), '#000000', 60);
+    const white = countColour(shot, pixels(b), '#ffffff', 30);
+    console.log(`the styled card: ${yellow} yellow, ${ink} black (text), ${white} white pixels`);
+    expect(yellow, 'the person\'s background').toBeGreaterThan(500);
+    expect(ink, 'text that reads on it (black, not the white asked for)').toBeGreaterThan(40);
+    expect(b[3], 'larger text: a taller card').toBeGreaterThan(a[3]);
+    pointer.halt();
+  }, 120_000);
+
   it('a note clears with the × at its upper-left corner, shown while the pointer rests on it; the app in front stays in front', async () => {
     settings = { ...DEFAULT_POINTER, mode: 'pause' };
     pointer.halt();
