@@ -1315,16 +1315,22 @@ export const PS = {
   openFileIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string][char]34 + [string]$d.file + [string][char]34)`,
   /**
    * A file by its default app, then up to 2.5 s watching for Windows asking which app should open it instead (a new
-   * OpenWith.exe: "Select an app to open this file"). Prints {"openWith": pid} or {"openWith": null}.
+   * OpenWith.exe: "Select an app to open this file"), or until a new window shows the file (it opened: no wait).
+   * Prints {"openWith": pid} or {"openWith": null}.
    */
   openFile: String.raw`$before = @(Get-Process -Name OpenWith -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+$stem = [IO.Path]::GetFileNameWithoutExtension([string]$d.path)
+$shown = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { '' + $_.Id + '|' + $_.MainWindowTitle })
 Invoke-Item -LiteralPath ([string]$d.path)
 $asked = $null
 $until = (Get-Date).AddMilliseconds(2500)
 while ((Get-Date) -lt $until) {
   $new = @(Get-Process -Name OpenWith -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id })
   if ($new.Count -gt 0) { $asked = $new[0].Id; break }
-  Start-Sleep -Milliseconds 200
+  # A window showing the file that was not there before: its app opened it, so there is nothing to wait for.
+  $opened = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle.IndexOf($stem, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $shown -notcontains ('' + $_.Id + '|' + $_.MainWindowTitle) })
+  if ($opened.Count -gt 0) { break }
+  Start-Sleep -Milliseconds 150
 }
 ConvertTo-Json -Compress -InputObject @{ openWith = $asked }`,
   focus: String.raw`Add-Type -AssemblyName Microsoft.VisualBasic
