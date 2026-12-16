@@ -32,7 +32,12 @@ jobs:
         run: swift test
       - name: Build the app
         run: scripts/bundle.sh
-      # It has no window to assert on; what can be checked here is that it starts and is still running.
+      # The first launch (no settings): its setup window shows by itself, is used through Accessibility as a person's
+      # clicks would (Owl, then Done) where the runner allows it, a character chosen in FriedLiver's setup is taken by
+      # itself, and once finished it does not show again. Pictures go up with the desktop check's.
+      - name: The first launch's setup
+        run: scripts/setup-check.sh dist/Companion.app
+      # Apart from the setup, it has no window to assert on; what can be checked here is that it starts and is still running.
       - name: It starts and stays up
         run: |
           dist/Companion.app/Contents/MacOS/Companion &
@@ -112,6 +117,12 @@ jobs:
         with:
           name: companion-macos-desktop-check
           path: companion-app/shots/*.png
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: companion-macos-setup
+          path: companion-app/shots/macos-setup-*.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

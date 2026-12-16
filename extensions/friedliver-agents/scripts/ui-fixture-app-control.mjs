@@ -1,5 +1,6 @@
 // Set Up App Control and App Control History as the host would send them (setupPage.ts, historyPage.ts). Only the
-// UI harness uses it: ?surface=setup[&platform=windows|linux][&granted=1] and ?surface=history.
+// UI harness uses it: ?surface=setup[&platform=windows|linux][&granted=1][&step=agent|character|mode|work|permissions|try]
+// [&try=passed|failed|running][&drag=1][&voice=1] (the first-run setup's view, host/setupFlow.ts) and ?surface=history.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,10 +20,33 @@ const ROWS = {
   ],
 };
 
-export function setupFixture(now, platform = 'mac', granted = false) {
+export function setupFixture(now, platform = 'mac', granted = false, more = {}) {
   const p = platform === 'windows' ? 'win' : platform === 'linux' ? 'other' : 'mac';
-  const rows = (ROWS[p] ?? []).map((r) => (granted && r.state === 'missing' ? { ...r, state: 'granted' } : r));
-  return { platform: p, rows, at: now };
+  const rows = (ROWS[p] ?? []).map((r) => (granted && r.state === 'missing' ? { ...r, state: 'granted' } : r)).map((r) => (r.key === 'uia' ? { ...r, state: 'granted' } : r));
+  const steps = p === 'other' ? ['agent'] : ['agent', 'character', 'mode', 'work', 'permissions', 'try'];
+  const step = steps.includes(more.step) ? more.step : steps[0];
+  const tries = {
+    passed: { status: 'passed', app: p === 'win' ? 'Notepad' : 'TextEdit', steps: [{ what: `Opened ${p === 'win' ? 'Notepad' : 'TextEdit'}`, ok: true }, { what: 'Made a new document', ok: true }, { what: 'Filled in “Hello from FriedLiver: app control works.”', ok: true }, { what: `Read it back from ${p === 'win' ? 'Notepad' : 'TextEdit'}`, ok: true }] },
+    failed: { status: 'failed', app: 'TextEdit', steps: [{ what: 'Opened TextEdit', ok: true }, { what: 'FriedLiver may not use Accessibility yet: turn it on in Permissions.', ok: false }], error: 'FriedLiver may not use Accessibility yet: turn it on in Permissions.' },
+    running: { status: 'running', app: 'TextEdit', steps: [{ what: 'Opened TextEdit', ok: true }] },
+  };
+  return {
+    platform: p,
+    steps,
+    step,
+    choices: step === 'agent' ? { agent: 'claude', mode: 'careful', work: 'background' } : { agent: 'claude', character: 'fox', mode: 'careful', work: 'background' },
+    agents: [
+      { key: 'claude', name: 'Claude', state: 'signed-in', available: true },
+      { key: 'codex', name: 'Codex', state: 'needs-sign-in', available: true },
+      { key: 'gemini', name: 'Gemini', state: 'not-installed', available: true },
+      { key: 'antigravity', name: 'Antigravity', state: 'unknown', available: p === 'mac' },
+    ],
+    rows,
+    at: now,
+    try: { ...(tries[more.try] ?? { status: 'idle', steps: [] }), ...(more.voice ? { voiceHeard: 'open TextEdit and type hello' } : {}) },
+    dragHint: more.drag && p === 'mac' && !granted ? ['accessibility'] : [],
+    finished: false,
+  };
 }
 
 export function historyFixture(now) {

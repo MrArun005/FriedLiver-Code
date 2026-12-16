@@ -40,6 +40,8 @@
 //                   [--shot-tag before|after]: screenshots to ~/code/FriedLiver-Code-design/review/subagent-detail/
 //   --only labels   no numbered agent label ("Claude 9") in any rendered text or aria-label, tooltips aside
 //   --only narrow   the Modes and model menus and the approval cards fit a 200 and 290 px side bar, no text cut short
+//   --only first-run the first-run setup at every step (Mac, Windows, Linux), with what each control sends the host
+//                   (screenshots first-run-*.png to --out)
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -216,7 +218,7 @@ function page(params) {
   // Agents & Accounts gets its page view instead of a snapshot.
   const snapshot =
     surface === 'setup'
-      ? { type: 'setup', view: setupFixture(Date.now(), params.get('platform') ?? 'mac', params.get('granted') === '1') }
+      ? { type: 'flow', view: setupFixture(Date.now(), params.get('platform') ?? 'mac', params.get('granted') === '1', { step: params.get('step'), try: params.get('try'), drag: params.get('drag') === '1', voice: params.get('voice') === '1' }) }
       : surface === 'history'
         ? { type: 'history', view: historyFixture(Date.now()) }
         : surface === 'accounts'
@@ -420,7 +422,7 @@ async function shoot() {
     if (!ok) problems.push(what);
   };
 
-  const only = { 'agents-config': agentsConfigChecks, discuss: discussChecks, 'discuss-models': discussModelsChecks, images: imagesChecks, inbox: inboxChecks, approvals: approvalsChecks, labels: labelChecks, gutter: gutterChecks, narrow: narrowChecks, 'subagent-detail': subagentDetailChecks, 'manager-overflow': managerOverflowChecks, 'agent-errors': agentErrorsChecks }[opts.only ?? ''];
+  const only = { 'agents-config': agentsConfigChecks, discuss: discussChecks, 'discuss-models': discussModelsChecks, images: imagesChecks, inbox: inboxChecks, approvals: approvalsChecks, labels: labelChecks, gutter: gutterChecks, narrow: narrowChecks, 'subagent-detail': subagentDetailChecks, 'manager-overflow': managerOverflowChecks, 'agent-errors': agentErrorsChecks, 'first-run': firstRunChecks }[opts.only ?? ''];
   if (only) {
     await only({ open, check, posted, save });
     await browser.close();
@@ -2873,4 +2875,81 @@ async function approvalsChecks({ open, check }) {
   await ib.keyboard.press('Shift+Enter');
   check((await ib.locator('.inbox-confirm').count()) === 0, 'never for a review request');
   await ib.close();
+}
+
+/**
+ * --only first-run: the first-run setup (Set Up App Control, setup.tsx) at every step on the Mac, Windows and Linux,
+ * Dark and Light 2026, 900 and 480 wide: screenshots first-run-<platform>-<step>[-<state>]-<width>-<tone>.png to --out,
+ * and what each control sends the host (names from fixed lists only, never a URL or a path).
+ */
+async function firstRunChecks({ open, check }) {
+  const out = opts.out;
+  fs.mkdirSync(out, { recursive: true });
+  const shot = async (p, name) => {
+    const file = path.join(out, `${name}.png`);
+    await p.screenshot({ path: file, animations: 'disabled', caret: 'hide', fullPage: true });
+    console.log(`  ${file}`);
+  };
+  const posted = (p) => p.evaluate(() => window.__posted.filter((m) => m.type !== 'ready'));
+  const pages = [
+    ['mac', 'agent', ''], ['mac', 'character', ''], ['mac', 'mode', ''], ['mac', 'work', ''], ['mac', 'permissions', '&drag=1'], ['mac', 'permissions', '&granted=1'],
+    ['mac', 'try', ''], ['mac', 'try', '&try=passed&voice=1'], ['mac', 'try', '&try=failed'],
+    ['windows', 'permissions', ''], ['windows', 'try', '&try=passed'], ['linux', 'agent', ''],
+  ];
+  for (const [theme, tone] of [['dark-2026', 'dark'], ['light-2026', 'light']]) {
+    for (const width of [900, 480]) {
+      for (const [platform, step, extra] of pages) {
+        if (width === 480 && tone === 'light' && extra) continue;
+        const p = await open(`surface=setup&theme=${theme}&platform=${platform}&step=${step}${extra}`, width, 760, 1);
+        const text = await p.locator('#root').innerText();
+        const tag = `${platform}-${step}${extra ? `-${extra.replace(/&|=1|try=/g, '').replace(/=/g, '-')}` : ''}-${width}-${tone}`;
+        check(text.includes('Set up FriedLiver'), `${tag}: the page shows`);
+        const scroll = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        check(scroll <= 1, `${tag}: nothing wider than the page (${scroll}px)`);
+        await shot(p, `first-run-${tag}`);
+        if (width === 900 && tone === 'dark') {
+          if (platform === 'linux') check(!(await p.locator('.setup-stepper').count()) && text.includes('not supported on Linux'), 'Linux: the agent only, and why');
+          if (step === 'agent' && platform === 'mac') {
+            await p.locator('[data-agent="codex"]').click();
+            check((await posted(p)).some((m) => m.type === 'choose' && m.choices?.agent === 'codex'), 'picking an agent sends its name');
+            check(text.includes('never signs in for you') || text.includes('is signed in'), 'sign-in is the person’s own');
+          }
+          if (step === 'character') {
+            check((await p.locator('.setup-character__img').count()) === 8, 'eight characters, each with its picture');
+            const loaded = await p.locator('.setup-character__img').evaluateAll((imgs) => imgs.every((i) => i.complete && i.naturalWidth > 0));
+            check(loaded, 'the pictures load from media/characters');
+            check(text.includes('“Hey Fox, open TextEdit and type hello”'), 'the wake phrase is the character’s name');
+            await p.locator('[data-character="owl"]').click();
+            check((await posted(p)).some((m) => m.type === 'choose' && m.choices?.character === 'owl'), 'picking a character sends its id');
+            await p.locator('[data-next]').click();
+            check((await posted(p)).some((m) => m.type === 'go' && m.step === 'mode'), 'Continue goes to the next step');
+          }
+          if (step === 'mode') check(text.includes('Careful (recommended to start)') && /Money, caution .* still ask every time/.test(text) && text.includes('passwords are never typed'), 'Do it is explained: money, caution and secrets always ask');
+          if (step === 'permissions' && platform === 'mac' && extra === '&drag=1') {
+            check((await p.locator('[data-drag="accessibility"]').count()) === 1, 'a missing row whose pane was opened shows the drag hint');
+            await p.getByRole('button', { name: 'Show FriedLiver in Finder' }).click();
+            await p.locator('[data-perm="accessibility"]').getByRole('button', { name: 'Open Settings' }).click();
+            const sent = await posted(p);
+            check(sent.some((m) => m.type === 'reveal') && sent.some((m) => m.type === 'open' && m.key === 'accessibility'), 'reveal and Open Settings send names only');
+            check(sent.every((m) => !JSON.stringify(m).includes('x-apple') && !JSON.stringify(m).includes('/')), 'no URL or path leaves the page');
+            check(text.includes('optional: typing works without it'), 'the microphone is optional');
+            check(text.includes('Not now'), 'permissions can be skipped');
+          }
+          if (step === 'permissions' && extra === '&granted=1') check((await p.locator('[data-perm][data-active]').count()) === 4 && text.includes('Ready to use apps'), 'granted rows tick');
+          if (platform === 'windows' && step === 'permissions') check(text.includes('UI Automation') && (await p.locator('[data-note="smartscreen"]').count()) === 1, 'Windows: the UI Automation self-test and the SmartScreen note');
+          if (step === 'try' && !extra) {
+            await p.getByRole('button', { name: 'Try it', exact: true }).click();
+            check((await posted(p)).some((m) => m.type === 'try'), 'Try it asks the host');
+          }
+          if (step === 'try' && extra.includes('passed')) check((await p.locator('[data-try="passed"]').count()) === 1 && (await p.locator('.setup-steps li[data-ok]').count()) === 4, 'a passed try shows each step ticked');
+          if (step === 'try' && extra.includes('voice')) check((await p.locator('[data-voice="heard"]').count()) === 1, 'a voice request heard is ticked');
+          if (step === 'try') {
+            await p.locator('[data-finish]').click();
+            check((await posted(p)).some((m) => m.type === 'finish'), 'Finish on the last step');
+          }
+        }
+        await p.close();
+      }
+    }
+  }
 }

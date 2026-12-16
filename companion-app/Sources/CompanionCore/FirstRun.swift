@@ -1,0 +1,94 @@
+import Foundation
+
+/// The Companion's first launch (docs/SYSTEM-CONTROL.md, "First-run setup"): pick a character, whose name is the wake
+/// word, turn the wake word on, and allow the microphone and speech recognition, each with its live state and a button;
+/// then FriedLiver's own setup picks the agent and app control and tries it. The same rules as companion-cross/src/setup.js.
+///
+/// The character is shared with FriedLiver through ~/.friedliver/companion/setup.json (the editor's setupShare.ts writes
+/// and reads it too): the newer choice wins. It names a built-in character and whether the wake word listens, nothing
+/// else; it can't approve anything, and the Companion says out loud what it listens for when it changes.
+public enum FirstRun {
+    /// The shared choice.
+    public struct Shared: Equatable {
+        public let character: String
+        public let wake: Bool
+        /// Milliseconds since 1970, as the editor writes it.
+        public let at: Double
+        public let by: String
+
+        public init(character: String, wake: Bool, at: Double, by: String) {
+            self.character = character
+            self.wake = wake
+            self.at = at
+            self.by = by
+        }
+    }
+
+    public static let relativePath = ".friedliver/companion/setup.json"
+    public static let editorSetup = "friedliver://friedliver.friedliver-agents/setup"
+
+    /// The file, checked: a built-in character, a boolean, a time; anything else is nil.
+    public static func parse(_ data: Data) -> Shared? {
+        guard data.count <= 4096,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (object["v"] as? NSNumber)?.intValue == 1,
+              let character = object["character"] as? String, Cast.names.contains(character),
+              let wake = object["wake"] as? Bool,
+              let at = (object["at"] as? NSNumber)?.doubleValue, at.isFinite else { return nil }
+        // A JSON number is also an NSNumber holding a Bool: only a real true or false counts.
+        guard let raw = object["wake"] as? NSNumber, CFGetTypeID(raw) == CFBooleanGetTypeID() else { return nil }
+        return Shared(character: character, wake: wake, at: at, by: object["by"] as? String == "companion" ? "companion" : "editor")
+    }
+
+    public static func encode(_ s: Shared) -> Data {
+        let object: [String: Any] = ["v": 1, "character": s.character, "wake": s.wake, "at": s.at, "by": "companion"]
+        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+    }
+
+    /// A newer choice than the one last taken, else nil.
+    public static func newer(_ shared: Shared?, than lastAt: Double) -> Shared? {
+        guard let shared, shared.at > lastAt else { return nil }
+        return shared
+    }
+
+    /// Shown on launch until finished once; never in the command-line checks (they have no window).
+    public static func shouldShow(done: Bool, arguments: [String]) -> Bool {
+        !done && !arguments.contains(where: { $0.hasSuffix("-check") && $0.hasPrefix("--") })
+    }
+
+    /// A permission as macOS reports it to the app.
+    public enum Access: Equatable {
+        case granted, denied, notAsked, restricted
+    }
+
+    /// What its row offers: ask macOS (the first time: its own prompt adds the Companion to the list), open the pane
+    /// (once refused: only the person can turn it on there), or nothing (granted, or locked by a profile).
+    public enum Offer: Equatable {
+        case none, ask, openSettings
+    }
+
+    public static func offer(_ access: Access) -> Offer {
+        switch access {
+        case .granted, .restricted: return .none
+        case .notAsked: return .ask
+        case .denied: return .openSettings
+        }
+    }
+
+    public static func words(_ access: Access) -> String {
+        switch access {
+        case .granted: return "✓ Allowed"
+        case .denied: return "Off"
+        case .notAsked: return "Not asked yet"
+        case .restricted: return "Blocked by a profile"
+        }
+    }
+
+    public static let microphonePane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+    public static let speechPane = "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition"
+
+    /// Talking needs both; typing works without either.
+    public static func voiceReady(microphone: Access, speech: Access) -> Bool {
+        microphone == .granted && speech == .granted
+    }
+}

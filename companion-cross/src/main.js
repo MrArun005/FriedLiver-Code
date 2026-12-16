@@ -17,6 +17,7 @@ const wakeControls = require('./wake-controls');
 const { VoiceLink } = require('./voice-link');
 const notes = require('./notes');
 const notesWin = require('./notes-win');
+const setup = require('./setup');
 const { execFile } = require('child_process');
 
 /**
@@ -249,6 +250,9 @@ function menuTemplate() {
       ...sets,
     ] },
     { label: 'Settings', glyph: 'sliders', submenu: [
+      { label: 'Set Up Companion…', click: openSetup },
+      ...(process.platform === 'linux' ? [] : [{ label: 'Set Up App Control in FriedLiver…', click: () => shell.openExternal(setup.EDITOR_SETUP).catch(() => say('I could not find FriedLiver to open')) }]),
+      { type: 'separator' },
       { label: 'Open at Login', type: 'checkbox', checked: settings.openAtLogin, click: toggleLogin },
       { label: 'Choose Characters Folder…', click: chooseFolder },
       { type: 'separator' },
@@ -963,6 +967,102 @@ ipcMain.on('wake:save', (e, name) => {
   setWakeOverride(typeof name === 'string' ? name : '');
 });
 ipcMain.on('wake:close', (e) => { if (fromWake(e)) wakeWin.close(); });
+// ---------- the first launch: a character (its name is the wake word), the wake word, the microphone ----------
+// Shown on launch until finished once (settings.setupDone); Settings › Set Up Companion… opens it again. Then FriedLiver's
+// own setup (friedliver://…/setup) picks the agent and app control and tries it. The character is shared with FriedLiver
+// through ~/.friedliver/companion/setup.json (setup.js): the newer choice wins, from either side.
+let setupWin = null;
+function openSetup() {
+  if (setupWin) { setupWin.show(); setupWin.focus(); return; }
+  const area = screen.getPrimaryDisplay().workArea;
+  setupWin = new BrowserWindow({
+    width: 620, height: 680, x: Math.round(area.x + area.width / 2 - 310), y: Math.round(area.y + Math.max(20, area.height / 2 - 360)),
+    resizable: false, minimizable: true, maximizable: false, fullscreenable: false, show: false, title: 'Set Up Companion',
+    autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload-setup.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  setupWin.setMenuBarVisibility(false);
+  harden(setupWin);
+  setupWin.loadFile(path.join(__dirname, 'setup.html'));
+  setupWin.once('ready-to-show', () => { setupWin.show(); setupWin.focus(); });
+  setupWin.on('closed', () => { setupWin = null; });
+}
+/** Windows' microphone switches, read with reg.exe (nothing changed); 'none' where there is nothing to read. */
+function micNow() {
+  if (process.platform !== 'win32') return Promise.resolve('none');
+  const one = (key) => new Promise((resolve) => execFile('reg.exe', ['query', key, '/v', 'Value'], { windowsHide: true, timeout: 5000 }, (err, out) => resolve(err ? null : setup.regValue(out))));
+  return Promise.all(setup.MIC_KEYS.map(one)).then((vals) => setup.micState(vals));
+}
+async function setupView() {
+  const roots = settings.charactersFolder ? [settings.charactersFolder] : [];
+  const builtIn = chars.characters(BUILTIN_DIR, roots).filter((c) => c.builtIn);
+  const current = stageData().chosen;
+  return {
+    platform: process.platform,
+    characters: builtIn.map((c) => ({ file: c.file, name: c.name, picture: c.idle })),
+    chosen: current ? current.file : null,
+    phrase: wake.wakePhrase(wakeNameNow()),
+    wakeWord: !!settings.wakeWord,
+    voice: VOICE.ok ? '' : VOICE.why,
+    mic: await micNow(),
+    done: !!settings.setupDone,
+  };
+}
+/** The Companion's own choice, written for FriedLiver's setup to show (and remembered as already adopted). */
+function shareChoice() {
+  const id = setup.builtInId(settings.character || (stageData().chosen || {}).file);
+  if (!id) return;
+  const at = Date.now();
+  if (setup.writeShared({ character: id, wake: !!settings.wakeWord, at })) { settings.sharedSetupAt = at; saveSettings(); }
+}
+/** FriedLiver's setup chose a character: take it, and the wake word with it, and say what it listens for now. */
+function adoptShared() {
+  const patch = setup.adopt(settings, setup.readShared());
+  if (!patch) return;
+  const wasOn = !!settings.wakeWord;
+  Object.assign(settings, patch);
+  saveSettings();
+  characterWin?.webContents.send('character', stageData().chosen);
+  listener?.wakeOff();
+  wakeListen();
+  refreshTray();
+  if (settings.wakeWord) say(VOICE.ok ? `${wake.listeningLine(wakeNameNow())}. Say it, then what you want; heard on this PC only.` : `I'm ${stageData().chosen?.name || 'here'} now.`, { sticky: true });
+  else if (wasOn) say('The wake word is off.', { sticky: true });
+  setupWin?.webContents.send('setup:changed');
+}
+const fromSetup = (e) => setupWin && e.sender === setupWin.webContents;
+ipcMain.handle('setup:view', (e) => (fromSetup(e) ? setupView() : null));
+ipcMain.on('setup:choose', (e, file) => {
+  if (!fromSetup(e) || typeof file !== 'string') return;
+  const roots = settings.charactersFolder ? [settings.charactersFolder] : [];
+  if (!chars.characters(BUILTIN_DIR, roots).some((c) => c.builtIn && c.file === file)) return;
+  // The setup's promise: the character's name is the wake word.
+  settings.wakeName = '';
+  chooseCharacter(file);
+  // Picking a character here is picking what to say: the wake word comes on, unless the person turned it off before.
+  if (VOICE.ok && settings.wakeWord === undefined) setWake(true);
+  shareChoice();
+  setupWin?.webContents.send('setup:changed');
+});
+ipcMain.on('setup:wake', (e, on) => {
+  if (!fromSetup(e)) return;
+  setWake(!!on);
+  shareChoice();
+  setupWin?.webContents.send('setup:changed');
+});
+ipcMain.on('setup:mic', (e) => { if (fromSetup(e) && process.platform === 'win32') shell.openExternal(setup.MIC_PANE).catch(() => {}); });
+ipcMain.on('setup:editor', (e) => {
+  if (!fromSetup(e)) return;
+  shell.openExternal(setup.EDITOR_SETUP).catch(() => say('I could not find FriedLiver to open'));
+});
+ipcMain.on('setup:done', (e) => {
+  if (!fromSetup(e)) return;
+  settings.setupDone = true;
+  saveSettings();
+  setupWin.close();
+  refreshTray();
+});
+ipcMain.on('setup:close', (e) => { if (fromSetup(e)) setupWin.close(); });
 /** That's all: the helper sends what it heard as the end of this utterance. */
 function voiceFinish() {
   if (!voiceNow.utterance || voiceFinishing) return;
@@ -1534,6 +1634,10 @@ if (!single) {
     if (process.env.COMPANION_VOICE_DEMO) setTimeout(() => voiceDemo(process.env.COMPANION_VOICE_DEMO), 2500);
     shelfChanged();
     setInterval(refreshTray, 2000); // the clipboard menu shows what has been copied since
+    // A character chosen in FriedLiver's setup comes over by itself; the first launch shows the setup.
+    setTimeout(adoptShared, 1000);
+    setInterval(adoptShared, 2000);
+    if (setup.shouldShow(settings)) setTimeout(openSetup, 1500);
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));
   });
   app.on('window-all-closed', () => { /* a tray app stays up with no windows */ });

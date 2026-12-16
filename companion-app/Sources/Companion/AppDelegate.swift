@@ -27,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var voiceKey: GlobalHotKey?
     private let notes = NotesController()
     private let wake = WakeListener()
+    /// The first launch's setup (SetupWindow.swift), and the character chosen in FriedLiver's setup, checked every 2 s.
+    private let setup = SetupWindowController()
+    private var sharedTimer: Timer?
     private var notesKey: GlobalHotKey?
     /// ⌃⌥M mutes or unmutes the wake word from any app.
     private var wakeMuteKey: GlobalHotKey?
@@ -92,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         statusItem = item
         setUpWake()
+        setUpFirstRun()
     }
 
     // MARK: - The toolbar beside the character
@@ -316,13 +320,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         button?.toolTip = shown.words
     }
 
+    // MARK: - The first launch (SetupWindow.swift, CompanionCore/FirstRun.swift)
+
+    private static var sharedFile: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(FirstRun.relativePath) }
+
+    private func setUpFirstRun() {
+        setup.tiles = { [weak self] in
+            guard let self else { return [] }
+            let current = self.store.choice
+            return Cast.names.map { name in
+                PickerTile(name: name.capitalized, image: self.store.still(ofBuiltIn: name), chosen: current == .builtIn(name)) { [weak self] in self?.setupPicked(name) }
+            }
+        }
+        setup.phrase = { [weak self] in Wake.phrase(self?.wakeName) }
+        setup.wakeOn = { [weak self] in self?.wakeOn ?? false }
+        setup.setWake = { [weak self] on in
+            self?.setWake(on: on)
+            self?.shareChoice()
+        }
+        setup.done = { UserDefaults.standard.set(true, forKey: "setupDone") }
+        adoptShared()
+        sharedTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.adoptShared() }
+        sharedTimer?.tolerance = 0.5
+        if FirstRun.shouldShow(done: UserDefaults.standard.bool(forKey: "setupDone"), arguments: CommandLine.arguments) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.setup.show() }
+        }
+    }
+
+    /// Picked in the setup: the character, its name as the wake word, the wake word on (unless turned off before).
+    private func setupPicked(_ name: String) {
+        UserDefaults.standard.set("", forKey: "wakeName")
+        if let character { character.setCharacter(.builtIn(name)) } else { store.choice = .builtIn(name) }
+        if UserDefaults.standard.object(forKey: "wakeWord") == nil { setWake(on: true) }
+        shareChoice()
+        setup.changed()
+    }
+
+    /// The Companion's choice, written for FriedLiver's setup to show (whole, 0600 in a 0700 folder).
+    private func shareChoice() {
+        guard case .builtIn(let name) = store.choice else { return }
+        let at = (Date().timeIntervalSince1970 * 1000).rounded()
+        let file = AppDelegate.sharedFile
+        let fm = FileManager.default
+        try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let part = file.appendingPathExtension("\(getpid()).part")
+        guard fm.createFile(atPath: part.path, contents: FirstRun.encode(FirstRun.Shared(character: name, wake: wakeOn, at: at, by: "companion")), attributes: [.posixPermissions: 0o600]),
+              rename(part.path, file.path) == 0 else { return }
+        UserDefaults.standard.set(at, forKey: "sharedSetupAt")
+    }
+
+    /// A newer character chosen in FriedLiver's setup: take it and the wake word with it, and say what it listens for.
+    private func adoptShared() {
+        guard let data = try? Data(contentsOf: AppDelegate.sharedFile),
+              let shared = FirstRun.newer(FirstRun.parse(data), than: UserDefaults.standard.double(forKey: "sharedSetupAt")) else { return }
+        UserDefaults.standard.set(shared.at, forKey: "sharedSetupAt")
+        UserDefaults.standard.set("", forKey: "wakeName")
+        if let character { character.setCharacter(.builtIn(shared.character)) } else { store.choice = .builtIn(shared.character) }
+        UserDefaults.standard.set(shared.wake, forKey: "wakeWord")
+        wake.stop()
+        listenForWake()
+        character?.say(shared.wake ? "\(Wake.listeningLine(wakeName)). Say it, then what you want; heard on this Mac only." : "I'm \(store.choice.displayName) now.", sticky: true)
+        setup.changed()
+    }
+
     /// FriedLiver's own pages for app control, opened in the editor (its URI handler): the permission check and the history.
     private func appControlItem() -> NSMenuItem {
         let open = { (page: String) in
             if let url = URL(string: "friedliver://friedliver.friedliver-agents/\(page)") { NSWorkspace.shared.open(url) }
         }
         return submenu("App Control", symbol: "cursorarrow.click.2", help: "What agents may do in your apps", items: [
-            action("Set Up App Control…", symbol: "lock.shield", help: "Which macOS permissions FriedLiver has, with a button to each") { open("setup") },
+            action("Set Up Companion…", symbol: "person.crop.circle.badge.checkmark", help: "Its character, the wake word, the microphone") { [weak self] in self?.setup.show() },
+            action("Set Up App Control…", symbol: "lock.shield", help: "FriedLiver's setup: the agent, app control, its permissions and a try") { open("setup") },
             action("App Control History…", symbol: "clock.arrow.circlepath", help: "What agents did in your apps") { open("history") },
         ])
     }

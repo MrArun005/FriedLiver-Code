@@ -516,6 +516,24 @@ checks (`parseCall`, `src/host/bridgeRequests.ts`).
   text-only JSON of a waiting call are the only things kept. A one-time sheet asks you to tell the others in
   the call before the first notes, and a badge that can't be hidden shows while it listens.
 
+### First-run setup
+
+- **The page names, the host acts.** The setup page (Set Up App Control) sends only names from fixed lists: an
+  agent, a built-in character, a mode, a permission row, a step (`parseFlowMessage`). The System Settings URL for a
+  row, the app revealed in Finder and the try-it task are the host's own constants. Choosing Do it asks again in a
+  modal, as in Agents & Accounts; choosing a mode turns on the tools that act in apps (not `system_screen`), in your
+  user settings only.
+- **Sign-in is yours.** The agent step opens the agent's card in Agents & Accounts; it never signs in, reads a key or
+  types a password.
+- **The try-it task** runs fixed calls through the same `SystemControl` path agents use (open TextEdit or Notepad,
+  a new document, one line, read back), only into an empty document, and saves and closes nothing. It runs when
+  you press Try it on that page, so it is not asked for again.
+- **The shared character.** `~/.friedliver/companion/setup.json` (0600, 0700 folder, written whole) holds a built-in
+  character's name, whether the wake word should listen and a time; the editor and both Companions read nothing
+  else from it. A program running as you could write it to change the character or turn the wake word on, as it
+  could edit either app's settings; the Companion then says out loud what it listens for, and its indicator and
+  the system's microphone-in-use mark show. Nothing in it can approve anything.
+
 ### FriedLiver Remote
 
 FriedLiver Remote (docs/REMOTE.md, `src/remote/`) lets a paired phone control
@@ -704,3 +722,4 @@ for a typical single-user desktop.
 | FL-36 | Low | Claude Code config | `friedliver.browser.externalClients` was on by default, so FriedLiver wrote a `friedliver-browser` MCP server into `~/.claude.json` on every start without being asked, and that client was offered the `system_*` tools too. | Fixed. Off by default and opt-in (the setting, or **Connect Claude Code to the browser**, which turns it on); with it off FriedLiver only removes the entry it added, and never touches another program's entry by that name. The external client gets the `browser_*` tools only. |
 | FL-37 | High | Extensions | Open VSX signature checks (patch 0040, `docs/EXTENSION-SIGNATURES.md`). Open VSX signs the raw `.vsix` bytes with one Ed25519 key per registry; FriedLiver checks that signature itself with `node:crypto`. | Fixed. The open-vsx.org key (id `14ccb407-4e79-41ed-be5a-6d608325c45a`) is pinned in the app, never fetched; it was checked against the Wayback Machine's copy and against a real signature. A signature that doesn't match is refused with no override, and so is a missing or broken one when the gallery names the pinned key (no downgrade to a prompt). No signature, a key FriedLiver doesn't know, or a check that couldn't run asks "This extension isn't signed by Open VSX. Install anyway?"; Install Anyway is remembered per extension in `extensions.allowUnsigned`, application scope (user settings only, so a workspace can't add to it), and the package is still checked, so a mismatch is still refused. A marketplace whose manifest requires signatures is always enforced, whatever the setting or install options say. VSIX files installed from disk are unchanged. `build.yml` installs `redhat.vscode-yaml` into the Linux build and fails unless the check says Success, which also catches an Open VSX key renewal. Residual: an attacker who can rewrite the gallery's HTTPS answers (not just the download) can drop both the signature and the key entry and get the prompt; turning `extensions.verifySignature` off (application scope) turns checks off, as upstream. |
 | FL-38 | High | Full auto | Prompt-injection chain: an agent on Full auto reads a hostile page or file, drives FriedLiver's browser onto a local service (127.0.0.1, a rebinding name), downloads an artifact and runs it, all without asking. Full auto also auto-approved agent downloads. | Partly fixed. Full auto's hard limits (above), enforced by FriedLiver: remote-page-to-local browser pivots and every agent download ask once, with the reason, whatever the level; commands that run a fresh download or write, install packages or pipe a download into a shell ask whenever they reach FriedLiver. Open: per-navigation/redirect checks and IP pinning in the browser; and Full auto puts the agents in their own no-ask modes, so their native commands never reach FriedLiver; closing that means keeping agents in an asking mode under Full auto and letting FriedLiver answer. |
+| FL-39 | Low | First-run setup | The setup page can change settings (the voice agent, app control's mode and tools, what happens while you work), and the editor and the Companion now share a file that changes the Companion's character and turns its wake word on. | Contained. The page sends names from fixed lists only, never a URL, path or command; Do it asks again in a modal; settings go to your user settings only. The shared file is 0600 in a 0700 folder, written whole, parsed to a built-in character, a boolean and a time, and the Companion says what it now listens for. Tests: `test/firstRun.test.ts`, `companion-cross/test/run.js`, `FirstRunTests`. |

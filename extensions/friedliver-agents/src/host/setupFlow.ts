@@ -1,0 +1,184 @@
+// The first-run setup's state on the host (shared/firstRun.ts has the rules): which step it is on, what was chosen,
+// what the OS says, how the try-it went. No vscode here, so the whole flow is tested with the real logic and fake OS
+// answers (test/firstRun.test.ts); host/setupPage.ts puts it in a webview and wires it to the editor.
+import { canContinue, dragHints, firstStep, stepsFor, suggestAgent, type AgentTile, type FlowMessage, type FlowStep, type FlowView, type SetupAgent, type SetupChoices, type TryState } from '../shared/firstRun';
+import type { SetupView } from '../shared/setup';
+
+export interface FlowDeps {
+  /** What the OS says now (host/permissionCheck.ts). */
+  check(): Promise<SetupView>;
+  /** The agents' tiles, from Agents & Accounts' last check. */
+  agents(): AgentTile[];
+  checkAgent(agent: SetupAgent): Promise<void>;
+  /** Opens Agents & Accounts on the agent's card: the person signs in there themselves. */
+  signIn(agent: SetupAgent): void;
+  /** The choices already saved (the user's own settings and the shared character), and whether setup was finished. */
+  load(): Promise<{ choices: SetupChoices; finished: boolean }>;
+  /** Saves choices; returns what is saved now (the person may say no to Do it's confirmation). */
+  apply(choices: SetupChoices): Promise<SetupChoices>;
+  /** Setup done: never opened by itself again. */
+  finish(): Promise<void>;
+  tryIt(progress: (s: TryState) => void): Promise<TryState>;
+  /** Opens the System Settings pane for a row (the URL is the host's, from a fixed table). */
+  openPane(key: string): void;
+  /** Shows the app in Finder, to drag into a permission list. */
+  reveal(): void;
+  post(view: FlowView): void;
+  close(): void;
+  now(): number;
+}
+
+/** Choices recommended before the person picks: Careful first, and in the background. */
+const RECOMMENDED: SetupChoices = { mode: 'careful', work: 'background' };
+
+export class SetupFlow {
+  private steps: FlowStep[] | null = null;
+  private step: FlowStep = 'agent';
+  private choices: SetupChoices = {};
+  /** Choices shown as picked but not saved yet (the recommendations): saved when the person moves on. */
+  private pending: SetupChoices = {};
+  private view: SetupView = { platform: 'other', rows: [], at: 0 };
+  private tried: TryState = { status: 'idle', steps: [] };
+  private readonly opened: Record<string, number> = {};
+  private finished = false;
+  private trying?: Promise<TryState>;
+
+  constructor(private readonly deps: FlowDeps) {}
+
+  /** The page as it should look now. */
+  current(): FlowView {
+    const steps = this.steps ?? stepsFor(this.view.platform, this.view.rows);
+    return {
+      platform: this.view.platform,
+      steps,
+      step: this.step,
+      choices: { ...this.pending, ...this.choices },
+      agents: this.deps.agents(),
+      rows: this.view.rows,
+      at: this.view.at,
+      try: this.tried,
+      dragHint: dragHints(this.view.platform, this.view.rows, this.opened, this.deps.now()),
+      finished: this.finished,
+    };
+  }
+
+  /** Asks the OS again and redraws (every two seconds while the page shows, and when the editor gets the focus). */
+  async refresh(): Promise<void> {
+    this.view = await this.deps.check();
+    this.deps.post(this.current());
+  }
+
+  /** A voice request reached the editor while the page was open: the try-it step says so. */
+  voiceHeard(text: string): void {
+    this.tried = { ...this.tried, voiceHeard: text.slice(0, 200) };
+    this.deps.post(this.current());
+  }
+
+  async handle(m: FlowMessage): Promise<void> {
+    switch (m.type) {
+      case 'ready':
+        return this.start();
+      case 'recheck':
+        return this.refresh();
+      case 'choose': {
+        this.choices = { ...this.choices, ...(await this.deps.apply(m.choices)) };
+        for (const k of Object.keys(m.choices) as (keyof SetupChoices)[]) delete this.pending[k];
+        this.deps.post(this.current());
+        return;
+      }
+      case 'go':
+        return this.go(m.step);
+      case 'open':
+        this.opened[m.key] = this.deps.now();
+        this.deps.openPane(m.key);
+        this.deps.post(this.current());
+        return;
+      case 'reveal':
+        this.deps.reveal();
+        return;
+      case 'checkAgent':
+        await this.deps.checkAgent(m.agent);
+        this.deps.post(this.current());
+        return;
+      case 'signIn':
+        this.deps.signIn(m.agent);
+        return;
+      case 'try':
+        await this.tryIt();
+        return;
+      case 'finish':
+        await this.savePending();
+        await this.deps.finish();
+        this.finished = true;
+        this.deps.close();
+        return;
+      case 'close':
+        this.deps.close();
+        return;
+    }
+  }
+
+  private async start(): Promise<void> {
+    const [{ choices, finished }, view] = await Promise.all([this.deps.load(), this.deps.check()]);
+    this.view = view;
+    this.finished = finished;
+    // The steps are fixed once, when the page opens: a permission granted on the way does not take its step away.
+    this.steps ??= stepsFor(view.platform, view.rows);
+    this.choices = choices;
+    this.pending = {};
+    if (!choices.agent) this.pending.agent = suggestAgent(this.deps.agents());
+    if (!choices.mode) this.pending.mode = RECOMMENDED.mode;
+    if (!choices.work) this.pending.work = RECOMMENDED.work;
+    this.step = firstStep(this.steps, choices, finished);
+    this.deps.post(this.current());
+  }
+
+  /** To another step: back always; forward only past steps that are done (permissions may be skipped). */
+  private async go(to: FlowStep): Promise<void> {
+    const steps = this.steps ?? stepsFor(this.view.platform, this.view.rows);
+    const from = steps.indexOf(this.step);
+    const target = steps.indexOf(to);
+    if (target < 0) return;
+    if (target > from) {
+      await this.savePending();
+      const all = { ...this.choices };
+      for (let i = from; i < target; i++) {
+        const s = steps[i];
+        if (s !== 'permissions' && !canContinue(s, all, this.view.rows).ok) {
+          this.step = s;
+          this.deps.post(this.current());
+          return;
+        }
+      }
+    }
+    this.step = to;
+    this.deps.post(this.current());
+  }
+
+  /** The recommendations the person moved on with are their choices: saved like a click. */
+  private async savePending(): Promise<void> {
+    if (!Object.keys(this.pending).length) return;
+    const p = this.pending;
+    this.pending = {};
+    this.choices = { ...this.choices, ...(await this.deps.apply(p)) };
+  }
+
+  private async tryIt(): Promise<TryState> {
+    if (this.trying) return this.trying;
+    this.tried = { status: 'running', steps: [], ...(this.tried.voiceHeard ? { voiceHeard: this.tried.voiceHeard } : {}) };
+    this.deps.post(this.current());
+    this.trying = this.deps
+      .tryIt((s) => {
+        this.tried = { ...s, ...(this.tried.voiceHeard ? { voiceHeard: this.tried.voiceHeard } : {}) };
+        this.deps.post(this.current());
+      })
+      .catch((err: unknown): TryState => ({ status: 'failed', steps: [], error: String(err instanceof Error ? err.message : err) }))
+      .then((s) => {
+        this.tried = { ...s, ...(this.tried.voiceHeard ? { voiceHeard: this.tried.voiceHeard } : {}) };
+        this.trying = undefined;
+        this.deps.post(this.current());
+        return s;
+      });
+    return this.trying;
+  }
+}
