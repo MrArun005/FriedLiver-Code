@@ -106,19 +106,19 @@ describe('system_ui_type arguments (parseCall)', () => {
 });
 
 describe('the two tools in the lists', () => {
-  it('are system tools that act inside apps: off until turned on, never on Full auto, on the Mac and Windows', () => {
+  it('are system tools that act inside apps: on by default (the user can turn them off), never on Full auto, on the Mac and Windows', () => {
     for (const t of ['system_ui_point', 'system_ui_type'] as const) {
       expect(SYSTEM_TOOLS).toContain(t);
       expect(UI_TOOLS).toContain(t);
       expect(isUiTool(t)).toBe(true);
-      expect(systemSettings(() => undefined).tools[t]).toBe(false);
+      expect(systemSettings(() => undefined).tools[t]).toBe(true);
       expect(unsupportedOn('win')).not.toContain(t);
       expect(unsupportedOn('other')).toContain(t);
       expect(unsupportedOn('mac')).not.toContain(t);
     }
-    const on = systemSettings((key) => (key === 'tools' ? { globalValue: { system_ui_point: true } } : undefined));
-    expect(on.tools.system_ui_point).toBe(true);
-    expect(on.tools.system_ui_type).toBe(false);
+    const off = systemSettings((key) => (key === 'tools' ? { globalValue: { system_ui_point: false } } : undefined));
+    expect(off.tools.system_ui_point).toBe(false);
+    expect(off.tools.system_ui_type).toBe(true);
   });
 
   it('are offered to agents with schemas that say how pixels map', () => {

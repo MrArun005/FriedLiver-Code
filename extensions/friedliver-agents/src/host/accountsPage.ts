@@ -222,7 +222,7 @@ export class AccountsPage implements vscode.Disposable {
   }
 
   /** friedliver.system.appControl in the user's own settings; "Do it" asks first, as Full auto does. */
-  private async setAppControl(mode: UiMode): Promise<void> {
+  async setAppControl(mode: UiMode): Promise<void> {
     if (mode === 'doit') {
       const ok = await vscode.window.showWarningMessage(
         'Let agents finish tasks in your apps without asking at each step?',
@@ -240,7 +240,7 @@ export class AccountsPage implements vscode.Disposable {
   }
 
   /** friedliver.system.whileIWork in the user's own settings; going back to the background from "pause" asks first. */
-  private async setWhileIWork(mode: WorkMode): Promise<void> {
+  async setWhileIWork(mode: WorkMode): Promise<void> {
     const config = vscode.workspace.getConfiguration('friedliver.system');
     if (mode === 'background' && config.inspect<unknown>('whileIWork')?.globalValue === 'pause') {
       const ok = await vscode.window.showWarningMessage(
@@ -439,6 +439,6 @@ export class AccountsPage implements vscode.Disposable {
 }
 
 /** A stored object setting, or {} for anything else. */
-function userSettingObject(v: unknown): Record<string, unknown> {
+export function userSettingObject(v: unknown): Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }

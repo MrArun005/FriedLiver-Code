@@ -1,0 +1,27 @@
+diff --git a/src/vs/platform/windows/electron-main/windowsMainService.ts b/src/vs/platform/windows/electron-main/windowsMainService.ts
+index 52a7cb59..69aee6d9 100644
+--- a/src/vs/platform/windows/electron-main/windowsMainService.ts
++++ b/src/vs/platform/windows/electron-main/windowsMainService.ts
+@@ -296,6 +296,22 @@ export class WindowsMainService extends Disposable implements IWindowsMainServic
+ 	async openAgentsWindow(openConfig: IOpenConfiguration, folderUri?: URI, reveal?: URI | 'new', source?: AgentsWindowOpenSource, folderUriIsDefault = false, draft?: IAgentsWindowDraft, onboardingSessionResource?: URI): Promise<ICodeWindow[]> {
+ 		this.logService.trace('windowsManager#openAgentsWindow');
+ 
++		// FriedLiver: with built-in AI off (chat.disableAIFeatures, FriedLiver's default) the Agents window has no agent to
++		// send to: a request typed there vanished into its folder picker. Every way into it (Open in Agents, `--agents`,
++		// the dock and jump lists, links) opens FriedLiver's own Welcome page instead, in a window on that folder, with
++		// what was typed kept in its Describe-a-task box.
++		if (this.configurationService.getValue<boolean>('chat.disableAIFeatures') === true) {
++			const windows = folderUri
++				? await this.open({ context: openConfig.context, cli: openConfig.cli, userEnv: openConfig.userEnv, urisToOpen: [{ folderUri }], initialStartup: openConfig.initialStartup })
++				: this.getLastActiveWindow() ? [this.getLastActiveWindow()!] : await this.openEmptyWindow({ context: openConfig.context, contextWindowId: openConfig.contextWindowId });
++			const target = windows[0];
++			if (target) {
++				target.sendWhenReady('vscode:runAction', CancellationToken.None, { id: 'friedliver.welcome', from: 'menu', args: [{ draft: draft?.inputText ?? '' }] });
++				target.focus();
++			}
++			return windows;
++		}
++
+ 		const existingWindows = this.getWindows();
+ 		folderUri = await resolveAgentsWindowFolder(openConfig, folderUri, reveal === 'new' ? undefined : reveal, source, cli => this.doExtractPathsFromCLI(cli));
+ 

@@ -271,8 +271,12 @@ export type PlanStep =
   | { do: 'type'; text: string; expect?: PlanCheck };
 export const isUiTool = (tool: SystemTool): boolean => (UI_TOOLS as readonly SystemTool[]).includes(tool);
 
-/** Off until the user turns them on: new, and they act inside other apps. */
-export const DEFAULT_OFF: ReadonlySet<SystemTool> = new Set(UI_TOOLS);
+/**
+ * Tools off until the user turns them on. None since the owner's decision (2026-12-16): app control works out of the
+ * box on the Mac and Windows, in Careful (each app asked first; system_screen asked every time); the user can still
+ * turn any of them off in friedliver.system.tools.
+ */
+export const DEFAULT_OFF: ReadonlySet<SystemTool> = new Set<SystemTool>();
 
 /** A control's id in an outline: its path from the window, child by child ("0.3.1"). */
 export const UI_ID = /^\d{1,3}(\.\d{1,3}){0,23}$/;

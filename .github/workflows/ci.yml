@@ -83,6 +83,59 @@ jobs:
           name: app-control-tasks-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
           path: ${{ runner.temp }}/app-control-tasks
           if-no-files-found: warn
+      # The first-run setup on a real desktop: its permission checks against the OS (Windows: UI Automation's self-test
+      # on the taskbar and the microphone switches; the Mac: Accessibility, which this runner grants), and the try-it task
+      # done for real: TextEdit / Notepad opened, a new document, the line filled in and read back, with the FriedLiver
+      # pointer showing. Desktop pictures of each step go up as first-run-<os>.
+      - name: First-run setup on a real desktop
+        if: always() && runner.os != 'Linux'
+        timeout-minutes: 20
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_SYSTEM_SMOKE: '1'
+          FRIEDLIVER_REQUIRE_AX: ${{ runner.os == 'macOS' && '1' || '' }}
+          FRIEDLIVER_FIRST_RUN_DIR: ${{ runner.temp }}/first-run
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
+        run: npx vitest run test/firstRun.test.ts
+      # The setup page itself, at every step on the Mac, Windows and Linux, in the browser the harness drives: what each
+      # control sends the editor, and screenshots of each step (Dark and Light).
+      - name: First-run setup pages
+        if: always() && runner.os == 'Linux'
+        working-directory: extensions/friedliver-agents
+        run: |
+          npx playwright install --with-deps chromium
+          node scripts/ui-harness.mjs --only first-run --out "$RUNNER_TEMP/first-run"
+      # What a new user meets (Linux first): Restricted Mode's trust page, the Welcome box with no agent connected (the
+      # words kept), the mic with no microphone, Mac & Windows control greyed on Linux, chat modes vs app control.
+      - name: New-user pages
+        if: always() && runner.os == 'Linux'
+        working-directory: extensions/friedliver-agents
+        run: node scripts/ui-harness.mjs --no-build --only new-user --out "$RUNNER_TEMP/new-user"
+      - name: New-user pictures
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: new-user-pages
+          path: ${{ runner.temp }}/new-user
+          if-no-files-found: warn
+      # Every patch applies, in order, to the upstream VS Code tag upstream.json pins (as scripts/prepare.mjs applies them).
+      - name: Patches apply to the pinned upstream
+        if: runner.os == 'Linux'
+        run: |
+          tag=$(node -p "require('./upstream.json').tag")
+          git clone -q --depth 1 --branch "$tag" https://github.com/microsoft/vscode.git "$RUNNER_TEMP/vscode" 2>/dev/null
+          for p in patches/*.patch; do
+            git -C "$RUNNER_TEMP/vscode" apply --check --whitespace=nowarn "$PWD/$p" || { echo "::error::$p does not apply to $tag"; exit 1; }
+            git -C "$RUNNER_TEMP/vscode" apply --whitespace=nowarn "$PWD/$p"
+            echo "applied $p"
+          done
+      - name: First-run setup pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: first-run-${{ runner.os == 'macOS' && 'macos' || runner.os == 'Windows' && 'windows' || 'pages' }}
+          path: ${{ runner.temp }}/first-run
+          if-no-files-found: warn
       # The pointer tools (system_ui_point, system_ui_type) on a WinForms form of their own, alone, whatever the
       # step above did: they move the real mouse and take the foreground. The Mac's are in ui-check.sh.
       - name: Pointer tools on a real window

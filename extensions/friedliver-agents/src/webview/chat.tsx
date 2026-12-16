@@ -5,7 +5,7 @@ import { discussingLabel, parseDiscuss, withoutDiscussionTurns } from '../shared
 import { applyDiscussMention, currentModel, discussMentionAt, mentionSuggestions, modelCatalog, type Choice, type MentionProblem } from '../shared/discussMentions';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { LIMITS, type Attachment, type HostMessage } from '../shared/messages';
-import { spliceDictation, type DictationState, type Segment } from '../shared/dictation';
+import { spliceDictation, type DictationState, type MicProblem, type Segment } from '../shared/dictation';
 import { MicVisualizer } from './micVisualizer';
 import {
   agentFace,
@@ -1563,6 +1563,8 @@ function Composer({
 
   const canSend = asking ? !!question : !empty;
   const [micHint, setMicHint] = useState(false);
+  /** Why the mic can't listen (no microphone, permission off, no dictation here): shown under the box until dismissed. */
+  const [micProblem, setMicProblem] = useState<MicProblem | null>(null);
   // An image you removed, for Undo; the image you are looking at.
   const [removed, setRemoved] = useState<{ a: Attachment; at: number } | null>(null);
   const [preview, setPreview] = useState<Attachment | null>(null);
@@ -1591,6 +1593,7 @@ function Composer({
       const start = el?.selectionStart ?? text.length;
       spoken.current = { start, len: (el?.selectionEnd ?? start) - start };
       setMicHint(false);
+      setMicProblem(null);
       setMic('listening');
       el?.focus();
     } else {
@@ -1611,6 +1614,10 @@ function Composer({
         const next = spliceDictation(area.current?.value ?? '', spoken.current, m.text, m.final, LIMITS.text);
         spoken.current = next.seg;
         latestInsert.current(next);
+        return;
+      }
+      if ('problem' in m) {
+        setMicProblem(m.problem);
         return;
       }
       if (m.state === 'idle' || m.state === 'fallback') spoken.current = null;
@@ -1686,6 +1693,28 @@ function Composer({
           )}
           <EditsBar chat={chat} />
           <RunningAgents chat={chat} />
+          {micProblem && (
+            <div class="banner mic-problem" role="alert" data-problem={micProblem.kind}>
+              <span class="banner-text">
+                <b>{micProblem.title}</b> {micProblem.detail}
+              </span>
+              {micProblem.settings && (
+                <Button size="sm" onClick={() => send({ type: 'micSettings' })}>
+                  Microphone settings
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="quiet"
+                onClick={() => {
+                  setMicProblem(null);
+                  area.current?.focus();
+                }}
+              >
+                Type instead
+              </Button>
+            </div>
+          )}
           {micHint && DICTATE_HINT && (
             <div class="banner mic-hint" role="status">
               <span class="banner-text">{DICTATE_HINT}</span>

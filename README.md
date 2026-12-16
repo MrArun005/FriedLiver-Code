@@ -317,6 +317,8 @@ Patches:
 | `0190-extension-icon-fallback` | An extension icon whose URL and fallback URL both fail (offline) shows the default extensions icon instead of a blank slot |
 | `0200-fast-shell-env` | The extension host starts with the last launch's shell environment instead of waiting for the login shell, then gets the fresh one in the background; only non-secret variables are cached (`friedliver.fastShellEnv`, [DEFAULTS.md](docs/DEFAULTS.md)) |
 | `0210-node-compile-cache-posix` | macOS/Linux: the extension host, shared process and pty host keep a writable Node.js compile cache in `CachedData/<commit>/node` (upstream: Windows only, packaged); argv.json `"node-compile-cache": false` turns it off |
+| `0220-mac-windows-only-settings` | A setting tagged `friedliver:mac-windows-only` (Mac & Windows control) shows greyed out in the Settings editor on Linux, and a switch shows off there: never "on" beside "not available on Linux" |
+| `0230-agents-window-opens-friedliver` | With built-in AI off (`chat.disableAIFeatures`, the default) every way into the upstream Agents window (Open in Agents, `--agents`, links) opens FriedLiver's Welcome page instead, on that folder, with what was typed kept in its Describe-a-task box (that window had no agent to send to: a request vanished into its folder picker) |
 | `0140-welcome-says-friedliver` | Startup and Help → Get Started open the FriedLiver Welcome page (the Agents extension's webview; the stock page only if that extension is disabled); upstream's built-in walkthroughs (Setup's Copilot step) don't register, extensions' walkthroughs still do; never upstream's Copilot onboarding; a walkthrough step whose `onContext:` already holds (a folder is open) starts done |
 
 ### Writing a patch

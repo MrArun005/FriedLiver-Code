@@ -34,14 +34,15 @@ Windows control".
 | `system_ui_annotate` | Draws on screen over an app's window to explain: a circle, an arrow, a highlight or a short note; never clicks or types. With `step` and `wait`, a lesson step that waits for the person to do it (see "Show me how") | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
 | `system_window` | An app's front window on its screen: `tile_left`, `tile_right` (half the usable area), `maximize`, `full_screen`, `restore`, `minimize` | `AXPosition`, `AXSize`, `AXFullScreen`, `AXMinimized` on the window, through `bin/friedliver-ui`, on the screen's visible frame (no menu bar or Dock); never keys | `SetWindowPos` / `ShowWindow` on the process's main window, on the monitor's work area (no taskbar), the visible frame measured by DWM; `full_screen` covers the whole monitor (Windows has no full-screen mode for any window) |
 | `system_ui_say` | A short reply on screen (280 characters, bold, code, line breaks) in a card by the corner pill; never clicks or types | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
-| `system_screen` | A PNG of each display (the whole desktop), with each display's place and scale; off until turned on, asked every time | `bin/friedliver-screen shot` (CGWindowListCreateImageFromArray without FriedLiver's windows; `screencapture -D` if that is refused) | `CopyFromScreen` per monitor, per-monitor DPI aware |
+| `system_screen` | A PNG of each display (the whole desktop), with each display's place and scale; on by default, asked every time | `bin/friedliver-screen shot` (CGWindowListCreateImageFromArray without FriedLiver's windows; `screencapture -D` if that is refused) | `CopyFromScreen` per monitor, per-monitor DPI aware |
 | `system_ui_plan` | Up to 20 steps in one app (`press`, `select`, `focus`, `set_value`, `keys`, `type`), approved once, each with an optional check of the window afterwards; stops at the first failed check and before any step that spends, cannot be taken back or holds secrets | The same helper, step by step | The same scripts, step by step |
 
 No brightness: neither OS has a built-in way without extra programs.
 
 ### Inside an app (`system_ui_*`)
 
-Off until you turn each on (Agents & Accounts → Mac & Windows control, or `friedliver.system.tools`). The
+On by default on the Mac and Windows, in Careful (each app asked first), so an agent can use apps from a fresh install;
+turn any of them off in Agents & Accounts → Mac & Windows control, or `friedliver.system.tools`. The
 plan and what is still to come: [APP-CONTROL-PLAN.md](APP-CONTROL-PLAN.md).
 
 - **A control's id** is its path from the window (`0.3.1`); it is good until the window changes, so agents
@@ -476,7 +477,7 @@ anything). A click prints `{"event":"stop"}` from the overlay;
 `SystemControl.stop()` with it, as the Stop command does. A stop takes the
 pointer, the notes and the pill away at once.
 
-**Notes (`system_ui_annotate`, off until you turn it on).** An agent can draw to
+**Notes (`system_ui_annotate`, on by default).** An agent can draw to
 explain without acting: `circle` a control (an id from `system_ui_read`) or a
 point of the window's screenshot, an `arrow` between two, `highlight` a control
 or an area, a `text` note (140 characters), or `clear`. Notes stay until
@@ -499,7 +500,7 @@ teach mode is on the host refuses `system_ui_act`, `_keys`, `_point`, `_type`
 and `_plan` with "Teach mode: show, don't do" before anything reaches the app,
 and it turns on `system_ui_read`, `system_ui_annotate` and `system_ui_say`.
 
-**Replies on screen (`system_ui_say`, off until you turn it on).** An agent can
+**Replies on screen (`system_ui_say`, on by default).** An agent can
 answer where you are looking: a small dark card with an accent stripe by the
 corner pill (top right on a Mac, above the tray corner on Windows), at most 280
 characters and 8 lines of markdown-lite (`**bold**`, `` `code` ``, line breaks).
@@ -531,28 +532,73 @@ in R$, zł, ₽, ₺, ₫, ₱, ﷼, ₪, 円, 元, ر.س and the like are money
 
 ## First-run setup (FriedLiver: Set Up App Control)
 
-A page that shows each permission app control and voice need, granted or missing, with **Open Settings** going to the
-exact pane (`src/shared/setup.ts`, `src/host/permissionCheck.ts`, `src/webview/setup.tsx`):
+From install to a working "Hey <character>" in a few minutes, like Skydive's first run. The page walks through
+(`src/shared/firstRun.ts` the rules, `src/host/setupFlow.ts` the state, `src/host/setupPage.ts` the webview,
+`src/webview/setup.tsx` the page):
+
+1. **Agent**: Claude, Codex, Gemini or Antigravity (Mac), each with its sign-in state from Agents & Accounts; the one
+   already signed in is suggested. **Sign in…** opens that agent's card in Agents & Accounts, where the person signs in
+   themselves: FriedLiver never signs in for them. Saved as `friedliver.voice.agent`.
+2. **Character**: the Companion's eight. Its name is the wake word ("Hey Fox"). Saved to
+   `~/.friedliver/companion/setup.json` (0600, 0700 folder, written whole), which both Companions read every two
+   seconds: they take the character, turn the wake word on, and say what they listen for. The Companions write the
+   same file when the character is picked there, so the page shows it.
+3. **App control**: Careful (recommended first) or Do it (explained: money, caution and apps that hold secrets always
+   ask; passwords are never typed; Do it asks again in a modal). Choosing turns on the tools that act in apps
+   (`system_ui_*` and `system_window`, not `system_screen`).
+4. **While you work**: in the background (recommended) or pause when you use the computer.
+5. **Permissions**, left out when everything is already granted:
 
 | | macOS | Windows |
 |---|---|---|
-| Accessibility (`system_ui_*`) | `AXIsProcessTrusted` (never the prompting call) → `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility` | UI Automation: nothing to grant |
+| Accessibility (`system_ui_*`) | `AXIsProcessTrusted` (never the prompting call) → `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility` | UI Automation: nothing to grant, but a self-test reads the taskbar (`Shell_TrayWnd`'s name and parts; any top-level window without Explorer) through the API `system_ui_*` uses. Nothing is pressed, focused or typed |
 | Screen Recording (titles, window screenshots) | `CGPreflightScreenCaptureAccess`, or whether another app's window title can be seen → `…?Privacy_ScreenCapture` | nothing to grant |
-| Microphone (dictation, the Companion's voice) | `AVCaptureDevice` status → `…?Privacy_Microphone` | the privacy switches Settings writes (`HKLM`/`HKCU …\ConsentStore\microphone`, and `\NonPackaged` for desktop apps): any `Deny` is missing → `ms-settings:privacy-microphone` |
+| Microphone (dictation, the Companion's voice; optional, typing works without it) | `AVCaptureDevice` status → `…?Privacy_Microphone` | the privacy switches Settings writes (`HKLM`/`HKCU …\ConsentStore\microphone`, and `\NonPackaged` for desktop apps): any `Deny` is missing → `ms-settings:privacy-microphone` |
 | Speech Recognition | `SFSpeechRecognizer` status → `…?Privacy_SpeechRecognition` | — |
+| Automation | not used by app control (no Apple Events to other apps); the Mac Companion's Now Playing asks the first time it is used | — |
+
+   Each row shows its live state and ticks by itself when granted. On the Mac, a row still missing four seconds after
+   **Open Settings** (most often because FriedLiver isn't in the list yet) shows "Not in the list? Drag FriedLiver's
+   icon from the Finder window into it" with **Show FriedLiver in Finder** (`open -R` on the app bundle). Windows
+   shows a note on SmartScreen ("More info → Run anyway"). The step can be skipped (**Not now**).
+6. **Try it**: a harmless task in the same calls an agent makes (`src/host/setupTry.ts`): open TextEdit (Mac) or
+   Notepad (Windows), use the empty document it opens with or make a new one (⌘N / Ctrl+N; never one that has text),
+   bring it to the front and fill in "Hello from FriedLiver: app control works." with the FriedLiver pointer showing,
+   then read the window back to see the line. Nothing is saved or closed. Below it: "say 'Hey Fox, open TextEdit and
+   type hello'", ticked when a spoken request reaches the editor from the Companion.
 
 The Mac check is one fixed JXA script through osascript (macOS attributes it to the editor, as it does the
-`system_ui_*` helper); Windows reads the registry with a fixed PowerShell script. Neither asks the person or changes
-anything. The page asks again every two seconds while it is visible and when the editor gets the focus back, so a
-switch turned on in System Settings shows by itself. The page names a row; the URL comes from the fixed table.
+`system_ui_*` helper); Windows reads the registry and the taskbar with a fixed PowerShell script. Neither asks the
+person or changes anything. The page asks again every two seconds while it is visible and when the editor gets the
+focus back. The page names a row; the URL comes from the fixed table.
 
-It opens by itself once, on the first `system_ui_*` call on this machine (`friedliver.system.setupShown` in global
-state), and any time from **FriedLiver: Set Up App Control**, Agents & Accounts → Mac & Windows control → *Check
-permissions*, and the Companion's menu (`friedliver://friedliver.friedliver-agents/setup`). On Linux it says app
-control is not supported there yet. CI: on the Mac runner `test/setup.test.ts` compares the check with the TCC
-databases' rows for the test's own process ancestors; on Windows with `reg.exe query` of the same switches.
+**When it shows**: by itself once, on the first start of FriedLiver on a Mac or PC in a window with no file open (with files open it never takes the editor: a "Set up FriedLiver" status bar entry offers it until it is finished) and on the first `system_ui_*` call
+(`friedliver.system.setupShown` in global state), and never again once **Finish** was pressed
+(`friedliver.setup.finished`). Any time from **FriedLiver: Set Up App Control**, Agents & Accounts → Mac & Windows
+control → *Check permissions*, and the Companion's menu (`friedliver://friedliver.friedliver-agents/setup`). On Linux
+it has the agent step only, and says app control is not supported there yet.
 
-![Set up app control](screenshots/app-control/setup-mac-dark.png)
+**The Companion's first launch** (`companion-app/Sources/Companion/SetupWindow.swift` with `CompanionCore/FirstRun.swift`;
+`companion-cross/src/setup.html` with `src/setup.js`): a window with the characters (picking one makes its name the
+wake word and turns the wake word on, unless it was turned off before), the wake word switch, the Companion's own
+Microphone and Speech Recognition on the Mac (live; **Allow…** shows macOS's own prompt the first time, **Open
+Settings** after a no) or the microphone switch on Windows, a SmartScreen note on Windows, then **Continue in
+FriedLiver** (the editor's setup) and **Done**. Shown on launch until Done; App Control › *Set Up Companion…* (Mac)
+or Settings › *Set Up Companion…* (Windows, Linux) opens it again.
+
+**Checked on CI**: `test/firstRun.test.ts` (the steps, what each needs, the drag hint, the messages, the shared file, the
+try-it task against stand-in apps; on the real Mac and Windows runners the checks against the OS and the try-it task
+for real, with desktop pictures in the `first-run-macos` / `first-run-windows` artifacts); `scripts/ui-harness.mjs
+--only first-run` (every step on each system, what each control sends; pictures in `first-run-pages`);
+`test/setup.test.ts` (the checks against the TCC databases and `reg.exe`); `companion-cross/test/setup-win.js` (the
+Companion's window driven through UI Automation on Windows: `companion-win-setup`); `companion-app/scripts/setup-check.sh`
+(the Mac Companion's window through Accessibility: `companion-macos-setup`).
+
+![The character step](screenshots/app-control/setup-character-dark.png)
+
+![Permissions, with the drag hint](screenshots/app-control/setup-mac-dark.png)
+
+![Try it](screenshots/app-control/setup-try-dark.png)
 
 ## Action history (FriedLiver: Show App Control History)
 

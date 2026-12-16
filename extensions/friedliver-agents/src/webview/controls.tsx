@@ -65,9 +65,9 @@ export function ModeBadge({ session, agent }: { session?: ChatSession; agent: Ag
 export function AutoBadge({ chat, short }: { chat: Pick<ChatView, 'approval'>; short?: boolean }) {
   if (chat.approval !== 'full') return null;
   return (
-    <span class="fl-pill auto-badge" data-tone="error" title="Auto: edits and commands go through without asking">
+    <span class="fl-pill auto-badge" data-tone="error" title="Full auto (this chat's mode): its edits and commands go through without asking">
       <Icon name="bolt" />
-      {!short && 'Auto'}
+      {!short && 'Full auto'}
     </span>
   );
 }

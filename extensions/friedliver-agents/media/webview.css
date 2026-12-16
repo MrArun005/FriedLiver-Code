@@ -5591,6 +5591,96 @@ body[data-surface='permissions'] {
   font-size: var(--t-85);
 }
 
+/* ---- Set Up App Control: the first-run setup (setup.tsx) ---- */
+
+.setup-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  margin: 0 0 var(--sp-3);
+  padding: 0;
+  list-style: none;
+}
+.setup-stepper li[data-current] {
+  font-weight: 600;
+}
+.setup-choices {
+  display: grid;
+  gap: var(--sp-1);
+  margin-top: var(--sp-3);
+}
+.setup-characters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5em, 1fr));
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.setup-character {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.setup-character__img {
+  width: 44px;
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+.setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.setup-steps {
+  margin: var(--sp-3) 0 0;
+  padding-left: var(--sp-5);
+}
+.setup-note {
+  margin-top: var(--sp-3);
+}
+.setup-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* Welcome: Start pressed with no agent connected. The words stay in the box; this says what to do. */
+.wl-blocked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  margin-top: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-tile);
+  background: var(--block-calm);
+}
+.wl-blocked .wl-two {
+  flex: 1 1 16em;
+}
+
+/* Restricted Mode (restricted.tsx): the views say why nothing starts, with a Trust button. */
+.restricted {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-6) var(--gutter);
+  text-align: center;
+}
+.restricted p {
+  max-width: var(--w-prose);
+  margin: 0;
+}
+.restricted-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+
 /* ---- Command Center (webview/command.tsx, docs/WORKFORCE.md): the named agents; the whole width ---- */
 
 body[data-surface='command'] {

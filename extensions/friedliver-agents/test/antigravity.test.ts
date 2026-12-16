@@ -692,8 +692,10 @@ describe('Antigravity in FriedLiver', () => {
     expect(manifest.contributes.configuration.properties['friedliver.inlineEdit.agent'].enum).toContain('antigravity');
   });
 
-  it('never starts in a workspace VS Code doesn’t trust', () => {
-    expect(manifest.capabilities.untrustedWorkspaces.supported).toBe(false);
+  it('never starts in a workspace VS Code doesn’t trust (Restricted Mode shows only the trust page)', () => {
+    expect(manifest.capabilities.untrustedWorkspaces.supported).toBe('limited');
+    const imports = [...readFileSync(path.join(__dirname, '../src/restricted.ts'), 'utf8').matchAll(/^import .* from '([^']+)';/gm)].map((m) => m[1]);
+    expect(imports.some((i) => /core|agents|child_process|bridge/.test(i))).toBe(false);
   });
 
   it('the Install and sign-in lines are FriedLiver’s own, and only a pipe into bash or iex passes', () => {

@@ -29,14 +29,17 @@ describe('the setup rows', () => {
     expect(readyToAct(setupRows('mac', { accessibility: 'missing' }))).toBe(false);
   });
 
-  it('Windows: UI Automation needs nothing; the microphone row opens ms-settings:privacy-microphone', () => {
-    const rows = setupRows('win', { microphone: 'missing' });
+  it('Windows: UI Automation is its self-test (nothing to grant, no pane); the microphone row opens ms-settings:privacy-microphone', () => {
+    const rows = setupRows('win', { uia: 'granted', microphone: 'missing' });
     expect(rows.map((r) => [r.key, r.state, r.pane])).toEqual([
-      ['uia', 'none', false],
+      ['uia', 'granted', false],
       ['microphone', 'missing', true],
     ]);
     expect(SETTINGS_PANES.win?.microphone).toBe('ms-settings:privacy-microphone');
     expect(readyToAct(rows)).toBe(true);
+    // UI Automation not answering: apps can't be used; the self-test not run reads as unknown, never as granted.
+    expect(readyToAct(setupRows('win', { uia: 'missing', microphone: 'granted' }))).toBe(false);
+    expect(setupRows('win', { microphone: 'granted' })[0].state).toBe('unknown');
   });
 
   it('Linux: no rows (not supported yet), and the checker runs nothing', async () => {
@@ -61,9 +64,9 @@ describe('the setup rows', () => {
     expect(seen[0].file).toBe(MAC_BIN.osascript);
     expect(seen[0].args.at(-1)).toContain(MAC_CHECK);
     expect(mac.rows.map((r) => r.state)).toEqual(['missing', 'granted', 'missing', 'granted']);
-    const win = await checkPermissions({ platform: 'win32', run: async (e) => (seen.push(e), { code: 0, stdout: '{"microphone":"granted"}', stderr: '' }) });
+    const win = await checkPermissions({ platform: 'win32', run: async (e) => (seen.push(e), { code: 0, stdout: '{"microphone":"granted","uia":"granted","uiaSeen":"taskbar \\"Taskbar\\" with 4 parts"}', stderr: '' }) });
     expect(seen[1].file).toMatch(/powershell\.exe$/i);
-    expect(win.rows.map((r) => r.state)).toEqual(['none', 'granted']);
+    expect(win.rows.map((r) => r.state)).toEqual(['granted', 'granted']);
     const failed = await checkPermissions({ platform: 'darwin', run: async () => Promise.reject(new Error('boom')) });
     expect(failed.rows.every((r) => r.state === 'unknown')).toBe(true);
     // Read-only: the Mac script never asks (no prompting AX call, no requestAccess), Windows only reads the registry.
@@ -154,7 +157,8 @@ describe.runIf(smoke && process.platform === 'win32')('on a real Windows: the mi
     const view = await checkPermissions();
     console.log('reg says', vals, 'setup check said', view.rows);
     expect(view.rows.find((r) => r.key === 'microphone')?.state).toBe(vals.includes('Deny') ? 'missing' : 'granted');
-    expect(view.rows.find((r) => r.key === 'uia')?.state).toBe('none');
+    // UI Automation's self-test reads the runner's taskbar: it must answer on a real desktop.
+    expect(view.rows.find((r) => r.key === 'uia')?.state).toBe('granted');
     expect(checkExec('win').file).toMatch(/powershell\.exe$/i);
   });
 });

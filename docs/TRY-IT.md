@@ -1,6 +1,6 @@
 # Try it with the real agents
 
-A 10-minute check on your own machine, with your own Claude, Codex, Gemini or
+A 15-minute check on your own machine, with your own Claude, Codex, Gemini or
 Antigravity accounts. Everything here was tested with a fake stand-in agent only, so this is
 the first run against the real ones. Note what happens at each step;
 anything marked "Report" is worth sending back, with a screenshot if you can.
@@ -17,6 +17,33 @@ anything marked "Report" is worth sending back, with a screenshot if you can.
    editing (a git repository works best, so you can see and undo changes).
 
 Report: anything other than the Agents panel on the right with "Start a chat".
+
+## 1b. First-run setup, to "Hey <character>" (3 minutes, macOS and Windows)
+
+On the first start FriedLiver opens **Set Up App Control** beside the Welcome page (open it again any time:
+**FriedLiver: Set Up App Control**, or the Companion's menu). It walks through:
+
+1. **Agent**: pick the one your requests go to. If it isn't signed in, **Sign in…** opens its card in Agents &
+   Accounts: you sign in there yourself (step 2 below has the install lines). FriedLiver never signs in for you.
+2. **Character**: its name is your wake word ("Hey Fox").
+3. **App control**: **Careful** to start (asks before each app). **Do it** finishes tasks without asking at each step;
+   money, deleting and the like, and apps that hold secrets still ask every time.
+4. **While you work**: in the background, or pause when you touch the mouse or keyboard.
+5. **Permissions** (skipped when all are granted). macOS: **Open Settings** on each missing row, turn FriedLiver on;
+   the row ticks by itself. If FriedLiver isn't in the list, the page says so after a few seconds: **Show FriedLiver
+   in Finder** and drag its icon into the list. Microphone and Speech Recognition are optional (typing works without
+   them). Windows asks for nothing; the page checks that UI Automation answers and shows the microphone switch.
+6. **Try it**: FriedLiver opens TextEdit (Mac) or Notepad (Windows), makes a new document and fills in a line with
+   its pointer showing. Close the window afterwards without saving. Then **Finish**: it doesn't open by itself again.
+
+For voice, install the **Companion** from the same release page (Mac: `Companion-macos.zip`; Windows: the
+Companion's `.exe`). On its first launch it shows its own setup: the character (the one you picked in FriedLiver
+is already chosen), the wake word, and on the Mac **Allow…** for Microphone and Speech Recognition (macOS asks once).
+Then say "Hey Fox, open TextEdit and type hello": the try-it step ticks "Heard" when the request reaches FriedLiver.
+
+Report: a permission that stays "Missing" after you turned it on (and for how long), FriedLiver missing from a list
+even after the drag, the try-it step failing (its message), the Companion not taking the character you picked in
+FriedLiver, or "Hey <name>" not being heard. Screenshots of the setup page help.
 
 ## 2. Sign in to one real agent (3 minutes)
 
