@@ -30,6 +30,9 @@ on:
       only:
         description: Only these chores (comma-separated ids); empty for all
         default: ''
+      oses:
+        description: Which systems for the Ollama baseline (windows, mac, or both)
+        default: both
   schedule:
     # Nightly, outside the busy morning hours.
     - cron: '17 21 * * *'
@@ -56,12 +59,13 @@ jobs:
           PARTS: ${{ inputs.parts || '3' }}
           WIN_MODEL: ${{ inputs.windows-model || 'qwen2.5:7b' }}
           MAC_MODEL: ${{ inputs.mac-model || 'qwen2.5:3b' }}
+          OSES: ${{ inputs.oses || 'both' }}
         run: |
           node -e '
             const e = process.env, runs = [];
             const parts = Math.max(1, Math.min(6, Number(e.PARTS) || 3));
             if (e.BRAINS !== "claude")
-              for (const [os, model] of [["windows-latest", e.WIN_MODEL], ["macos-latest", e.MAC_MODEL]])
+              for (const [os, model] of [["windows-latest", e.WIN_MODEL], ["macos-latest", e.MAC_MODEL]].filter(([os]) => e.OSES === "both" || os.startsWith(e.OSES)))
                 for (let k = 1; k <= parts; k++) runs.push({ os, brain: "ollama", model, part: `${k}/${parts}` });
             if (e.BRAINS !== "ollama") {
               if (e.HAS_CLAUDE === "true") {
