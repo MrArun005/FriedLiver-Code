@@ -1,2 +1,7 @@
 {"tool":"system_open","args":{"url":"https://www.google.com/travel/flights?q=Flights%20to%20DEL%20from%20BLR%20on%202027-01-15%20oneway&curr=INR&hl=en"},"run":true,"shot":false}
 {"wait":9000,"tool":"system_apps","args":{},"run":true}
+{"wait":5000,"tool":"system_ui_read","args":{"app":"Safari"},"run":true}
+{"tool":"system_open","args":{"app":"System Settings"},"run":false,"shot":false}
+{"tool":"system_open","args":{"app":"Terminal"},"run":false,"shot":false}
+{"tool":"system_open","args":{"app":"Notes"},"run":true,"shot":false}
+{"wait":3000,"tool":"system_ui_read","args":{"app":"Notes"},"run":true}
