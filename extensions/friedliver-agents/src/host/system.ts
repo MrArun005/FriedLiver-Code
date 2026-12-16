@@ -1523,6 +1523,12 @@ const plain = (s: string, max: number) => {
   const t = String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim();
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
+/**
+ * The nodes an agent can be given: those whose id is one FriedLiver takes back (UI_ID), tidied. A control deeper than
+ * an id can name (a web page nests further than UI_ID's 24 parts) is left out: it was given the id "0", the window,
+ * so pressing it pressed the window, and its card named the window.
+ */
+const tidyNodes = (nodes: UiNode[]): UiNode[] => nodes.filter((n) => UI_ID.test(String(n.id))).map(tidyNode);
 const tidyNode = (n: UiNode): UiNode => ({
   id: UI_ID.test(String(n.id)) ? String(n.id) : '0',
   role: plain(n.role ?? '', 40) || 'control',
@@ -2076,7 +2082,7 @@ export class SystemControl {
           // Teaching: the person's change to the window is what moves a lesson on.
           snapshot: async (pid, signal) => {
             const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(['read', String(pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal);
-            return JSON.stringify([plain(v.title ?? '', 200), (v.nodes ?? []).map(tidyNode)]);
+            return JSON.stringify([plain(v.title ?? '', 200), tidyNodes(v.nodes ?? [])]);
           },
           windowNow: (app, signal) => this.readWindow(app, undefined, false, signal, 0, true),
           stopSignal: () => this.stopper.signal,
@@ -2149,7 +2155,7 @@ export class SystemControl {
   private async readWindow(app: RunningApp, from: string | undefined, menus: boolean, signal: AbortSignal, settleMs = 0, changes = false): Promise<string> {
     const args = ['read', String(app.pid), from ?? '-', menus ? '1' : '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes), ...(settleMs ? [String(settleMs)] : [])];
     const v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean }>(args, signal);
-    const nodes = (v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes).map(tidyNode);
+    const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes));
     const title = plain(v.title ?? '', 200);
     // The last whole window each app showed: after an action, only what changed is handed back.
     const before = this.seen.get(app.pid);
@@ -2250,7 +2256,7 @@ export class SystemControl {
         return null;
       }
       if (v.truncated) return null;
-      for (const n of (v.nodes ?? []).map(tidyNode)) {
+      for (const n of tidyNodes(v.nodes ?? [])) {
         if (n.id === id || n.id.startsWith(`${id}.`)) continue;
         if (n.id === prefix && n.name && /^(group|form|dialog|sheet|alert|window|web area|section|list|row)$/.test(n.role)) said.push(n.name);
         else if (/^(text|heading|static text|label)$/.test(n.role)) {
@@ -2645,7 +2651,7 @@ export class SystemControl {
     for (let tries = 0; tries < 4; tries++) {
       if (tries) await new Promise((r) => setTimeout(r, 300));
       const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(args, signal);
-      const nodes = (v.nodes ?? []).map(tidyNode);
+      const nodes = tidyNodes(v.nodes ?? []);
       const title = plain(v.title ?? '', 200);
       if (want.title !== undefined && !title.includes(want.title)) {
         last = `the window's title is “${title}”, not one with “${want.title}”.`;
