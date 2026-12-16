@@ -13,7 +13,8 @@ import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
-import { aroundRisk, isVagueControl, asksEveryTime, pageQuestions, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, returnRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { hasLineBreak } from '../shared/readText';
+import { aroundRisk, dialogRisk, isVagueControl, asksEveryTime, pageQuestions, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, returnRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName } from '../shared/riskWords';
@@ -2131,7 +2132,7 @@ export class SystemControl {
           return `Done: ${text} in ${app.name}.`;
         };
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
-        const risk = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(controlRisk(label), questionRisk(question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
+        const risk = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(controlRisk(label), dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
         const replyTo = this.replyTo(app.pid);
         const facts = { values: call.action === 'set_value' ? [call.value] : [], context: [label, question, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(replyTo ? { replyTo } : {}) };
         // The status bar and the audit log name the action and its target, never what was filled (its length only).
@@ -2867,7 +2868,7 @@ export class SystemControl {
     const exec = this.uiExec(['type', pid], call.text);
     const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer(exec, app.name, call, s));
     // A newline is the Return key: it sends in a chat and submits a form, but in an editor it is a new line.
-    const risk = worse(appRisk(app.name), call.text.includes('\n') ? returnRisk(app.name, f.none ? '' : role, label) : 'none');
+    const risk = worse(appRisk(app.name), hasLineBreak(call.text) ? returnRisk(app.name, f.none ? '' : role, label) : 'none');
     return {
       tool: call.tool,
       target: `app:${app.name}`,

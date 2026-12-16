@@ -2,6 +2,9 @@
 // 2026-12-15: "for money or caution ask, otherwise do it"). Pure: the host, the settings page and the tests
 // agree on what each control's name means and what each mode does with it.
 import { isSecretName, OTHER_LANGUAGES, OTHER_PRICE } from './riskWords';
+import { backsOut, readable, readings } from './readText';
+
+export { backsOut };
 
 /**
  * careful: asked per app, and every time for anything that sends, deletes or pays (how it ships).
@@ -51,13 +54,37 @@ export const ADD_TO_CART = /^\s*add\s+(it\s+|this\s+|one\s+|item\s+)?to\s+(the\s
  */
 const GENERIC = /^(continue|ok|okay|next|go|yes|confirm|submit|done|proceed|apply|accept|agree|finish|complete|save|send|pay|buy|order|book|start|get( it)?( now)?|let'?s go|\W*)$/i;
 export function isVagueControl(name: string): boolean {
-  const n = name.trim();
+  const n = readable(name).trim();
   if (ADD_TO_CART.test(n)) return false;
   return !n || GENERIC.test(n) || n.split(/\s+/).length <= 3;
 }
 
-/** What a control's own name says pressing it risks. Money before caution: "Confirm purchase" spends. */
+/**
+ * Words that name a record, a list or a page rather than an action (known false alarms): "Order history", "Order
+ * details", "Track order", "Transfer history", "Payment methods", "Booking reference", "Report status". Taken out
+ * before the risk words are looked for; whatever else the name says still counts ("Pay now · Order summary" spends).
+ */
+const RECORD_NOUN = '(?:order|orders|payment|payments|transfer|transfers|purchase|purchases|booking|bookings|subscription|subscriptions|donation|donations|bid|bids|tip|tips|reply|replies|post|posts|share|shares|invite|invites|report|reports|install|installs|format)';
+const RECORDS = new RegExp(`\\b${RECORD_NOUN}\\s+(?:history|histories|details?|status|summary|summaries|receipts?|log|logs|list|settings|preferences|options|methods?|info|information|items|number|no\\.|id|tracking|reference|records?)\\b`, 'gi');
+const LOOK_AT = new RegExp(`\\b(?:track|view|see|show|find|past|recent|previous|all)\\s+(?:my\\s+|your\\s+|the\\s+)?${RECORD_NOUN}\\b`, 'gi');
+/** The name with the words that only name a record taken out. */
+export const withoutRecords = (name: string): string => name.replace(RECORDS, ' ').replace(LOOK_AT, ' ');
+
+/**
+ * What a control's own name says pressing it risks. Money before caution: "Confirm purchase" spends. The name is read
+ * as a person sees it (readText.ts): invisible characters dropped, full-width and other compatibility forms folded,
+ * ids split into words (send_button, sendBtn), and again with Cyrillic and Greek lookalike letters as Latin ("Рау").
+ */
 export function controlRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
+  let risk: 'money' | 'caution' | 'send' | 'none' = 'none';
+  for (const r of readings(name)) {
+    const one = ownRisk(withoutRecords(r));
+    if (RANK[one] > RANK[risk]) risk = one;
+  }
+  return risk;
+}
+const RANK = { none: 0, send: 1, caution: 2, money: 3 } as const;
+function ownRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
   // An "Add to Cart" spends nothing (owner, 2026-12-15) unless a money word in any language is on it too.
   if (ADD_TO_CART.test(name) && !MONEY.test(name) && !OTHER_LANGUAGES.money.test(name)) return 'none';
   // English, then Hindi, Spanish, French, German, Portuguese, Japanese, Chinese and Arabic (riskWords.ts).
@@ -75,11 +102,15 @@ export function controlRisk(name: string): 'money' | 'caution' | 'send' | 'none'
  * or losing changes, or not saving.
  */
 const QUESTION = /\b(replace|replacing|overwrite|overwriting|delete|deleting|deleted|erase|erasing|discard|discarding|lose|losing|lost|don.?t save|unsaved|not saved|trash|permanently)\b/i;
-export const questionRisk = (question: string): 'caution' | 'none' => (QUESTION.test(question) || OTHER_LANGUAGES.question.test(question) ? 'caution' : 'none');
+export const questionRisk = (question: string): 'caution' | 'none' => (readings(question).some((q) => QUESTION.test(q) || OTHER_LANGUAGES.question.test(q)) ? 'caution' : 'none');
+
+
+/** What pressing a button in a dialog risks because of the dialog's question: nothing for a button that backs out. */
+export const dialogRisk = (label: string, question: string): 'caution' | 'none' => (backsOut(label) ? 'none' : questionRisk(question));
 
 /** The sentences of a page's words that ask or warn: a question, "are you sure", "cannot be undone", "permanently". */
 export function pageQuestions(page: string): string {
-  return page
+  return readable(page)
     .split(/(?<=[.?!])\s+|\n+/)
     .filter((t) => /\?\s*$/.test(t) || /are you sure|cannot be undone|can't be undone|can’t be undone|permanently|will be (deleted|removed|lost)/i.test(t))
     .join(' ');
@@ -99,8 +130,8 @@ const WRITTEN_PRICE =
  */
 export function aroundRisk(page: string | null): UiRisk {
   if (page === null) return 'caution';
-  if (!page.trim()) return 'none';
-  const money: UiRisk = controlRisk(page) === 'money' || WRITTEN_PRICE.test(page) ? 'money' : 'none';
+  if (!readable(page).trim()) return 'none';
+  const money: UiRisk = controlRisk(page) === 'money' || readings(page).some((r) => WRITTEN_PRICE.test(withoutRecords(r))) ? 'money' : 'none';
   return worse(money, questionRisk(pageQuestions(page)));
 }
 
@@ -140,7 +171,7 @@ export function webRisk(tool: 'browser_click' | 'browser_type', t: WebTarget | n
     return t.field?.payment ? 'money' : 'none';
   }
   const own = controlRisk(t.label);
-  let risk: UiRisk = own === 'caution' ? (FOR_GOOD.test(t.label) || OTHER_LANGUAGES.caution.test(t.label) ? 'caution' : 'none') : own;
+  let risk: UiRisk = own === 'caution' ? (readings(t.label).some((l) => FOR_GOOD.test(l) || OTHER_LANGUAGES.caution.test(l)) ? 'caution' : 'none') : own;
   const vague = isVagueControl(t.label);
   if (vague || t.paymentForm) risk = worse(risk, aroundRisk(t.around));
   if (t.paymentForm || (vague && t.paymentPage)) risk = worse(risk, 'money');
@@ -178,8 +209,9 @@ const EDITORS = /^(code|visual studio code|code - insiders|antigravity|cursor|wi
  * a new line, so code with "send(" in it, typed into VS Code, is no send. What the text says is the second check's
  * business, not this.
  */
-export function returnRisk(app: string, role: string, name: string): 'send' | 'none' {
+export function returnRisk(app: string, role: string, rawName: string): 'send' | 'none' {
   const a = app.trim();
+  const name = readable(rawName);
   if (MESSAGING.test(a) || COMPOSER.test(name)) return 'send';
   // A browser's address bar: Return goes to the address (the browser's own risk, asked as a browser), it sends no message.
   if (/^(address and search bar|address bar|search or enter (web )?address|search or type (a )?(web address|url)|smart search field|url)$/i.test(name.trim())) return 'none';

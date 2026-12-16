@@ -5,6 +5,8 @@
 // alone (no letter or digit either side), except in Japanese and Chinese, which do not put spaces between words.
 // A wrong match only asks more; a missing word lets a button through, so lists err on the side of more words.
 
+import { readings } from './readText';
+
 export const LANGUAGES = ['hi', 'es', 'fr', 'de', 'pt', 'ja', 'zh', 'ar'] as const;
 export type Language = (typeof LANGUAGES)[number];
 export type WordKind = 'money' | 'caution' | 'send' | 'secrets' | 'question';
@@ -110,6 +112,10 @@ const SECRET_WORDS = [...new Set([...EN_SECRETS, ...all('secrets')].map(fold))].
 /** Where the verb comes after the object ("पासवर्ड दर्ज करें", "パスワードを入力"): what follows the word is dropped first. */
 const ENTER_AFTER = ['दर्ज करें', 'दर्ज करे', 'डालें', 'लिखें', 'を入力してください', 'を入力して下さい', 'を入力', '入力してください', '入力', 'を入れてください'].map(fold);
 export function isSecretName(name: string): boolean {
+  // Read as a person sees it (readText.ts), and an id's field word dropped: "password_input", "otpField", "Раssword".
+  return readings(name).some((r) => secretName(r.replace(/[\s_-]*(input|field|box|textbox|text field)\s*$/i, '')));
+}
+function secretName(name: string): boolean {
   const trim = (x: string) => x.replace(/[\s:*()（）：.!?¿¡'"“”«»。、-]+$/u, '').trim();
   let t = trim(fold(name));
   for (const e of ENTER_AFTER) if (t.endsWith(e)) t = trim(t.slice(0, -e.length));
