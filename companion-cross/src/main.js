@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, clipboard, screen, shell, safeStorage, nativeTheme, globalShortcut, desktopCapturer, powerMonitor } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, clipboard, screen, shell, safeStorage, nativeTheme, globalShortcut, desktopCapturer, powerMonitor, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -12,6 +12,7 @@ const claudeHooks = require('./claude-hooks');
 const menuModel = require('./menu-model');
 const voice = require('./voice');
 const voiceWin = require('./voice-win');
+const whisper = require('./whisper');
 const wake = require('./wake');
 const wakeControls = require('./wake-controls');
 const { VoiceLink, current: voiceLinkCurrent } = require('./voice-link');
@@ -273,7 +274,10 @@ function menuTemplate() {
         { label: `Name: ${wakeNameNow()}…`, click: openWakeName },
         ...(settings.wakeWord ? [{ label: settings.wakeMuted ? 'Unmute Wake Word' : 'Mute Wake Word', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
         { label: 'Sensitivity', submenu: wakeControls.SENSITIVITIES.map((s) => ({ label: wakeControls.TITLES[s], type: 'radio', checked: wakeControls.sensitivity(settings.wakeSensitivity) === s, click: () => { settings.wakeSensitivity = s; saveSettings(); } })) },
-        { label: 'Its own small recognizer listens while on', enabled: false }] : []),
+        { label: 'Its own small recognizer listens while on', enabled: false },
+        { type: 'separator' },
+        { label: 'Accurate Speech (whisper.cpp, on this PC)', type: 'checkbox', checked: settings.accurateSpeech !== false, enabled: !!whisper.findBinary(), click: (item) => setAccurateSpeech(item.checked) },
+        { label: whisperNow.state === 'ready' ? 'Model ready; the audio is never kept' : whisperNow.state === 'getting' ? 'Getting the model…' : 'Downloaded once, checked by SHA-256', enabled: false }] : []),
       ...notesSettingsItems(),
       { type: 'separator' },
       { label: 'Check for Updates Automatically', type: 'checkbox', checked: settings.autoUpdate !== false, click: (item) => { settings.autoUpdate = item.checked; saveSettings(); } },
@@ -879,9 +883,9 @@ async function voiceStart(mode, to = null) {
   clearTimeout(voiceHide);
   voiceLink = voiceLink || new VoiceLink(voiceReply);
   if (!(await voiceLink.connect())) { say('Open FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
-  listener = listener || new voiceWin.WinListener(voiceEvent);
+  listener = listener || makeListener();
   const now = Date.now();
-  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, words: '', listening: true, level: 0,
+  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, words: '', listening: true, level: 0,
     status: voiceLink.workspace ? `Talking to FriedLiver · ${voiceLink.workspace}` : 'Talking to FriedLiver' });
   characterWin?.webContents.send('listening', true);
   showVoicePanel();
@@ -893,6 +897,55 @@ async function voiceStart(mode, to = null) {
     const quiet = Date.now() - voiceNow.lastWords;
     if (Date.now() - voiceNow.startedAt > 120_000 || (voiceNow.mode === 'toggle' && (voiceNow.heardAny ? quiet > 2500 : quiet > 8000))) voiceFinish();
   }, 250);
+}
+// ---------- accurate speech: whisper.cpp on this PC (whisper.js) ----------
+// The model is downloaded once, on first use, from Hugging Face at a pinned commit into userData/whisper, its SHA-256
+// checked before it is used; the progress shows in the character's bubble. Until then, or with whisper-cli missing or
+// Settings › Accurate Speech off, Windows' own recognizer hears the request as before. The wake word is always Windows'.
+const WHISPER_DIR = path.join(USER_DATA, 'whisper');
+const whisperNow = { state: 'off', bin: null, model: null, failed: 0 }; // off | getting | ready
+function whisperWanted() { return VOICE.ok && settings.accurateSpeech !== false && !!whisper.findBinary(); }
+async function whisperPrepare() {
+  if (!whisperWanted() || whisperNow.state !== 'off') return;
+  whisperNow.state = 'getting';
+  try {
+    if (!(await whisper.modelReady(WHISPER_DIR))) {
+      const total = Math.round(whisper.MODELS[whisper.DEFAULT_MODEL].bytes / 1e6);
+      let shown = -1;
+      say(`Getting the speech model for accurate voice (${total} MB, once). Until then, Windows' recognizer listens.`, { sticky: true });
+      await whisper.download(WHISPER_DIR, {
+        fetchImpl: (url, o) => net.fetch(url, o),
+        onProgress: ({ got, total: all }) => { const pct = Math.floor((got / all) * 10) * 10; if (pct !== shown && pct < 100) { shown = pct; say(`Getting the speech model: ${pct}% of ${total} MB`, { sticky: true }); } },
+      });
+      if (!(await whisper.modelReady(WHISPER_DIR))) throw new Error('the model did not match its checksum');
+      say('Accurate voice is ready: heard on this PC by whisper.cpp; the audio is never kept.', { sticky: true });
+    }
+    Object.assign(whisperNow, { state: 'ready', bin: whisper.findBinary(), model: whisper.modelPath(WHISPER_DIR) });
+    // The next request uses it: an idle listener is replaced now.
+    if (listener && !voiceNow.utterance) { listener.dispose(); listener = null; wakeListen(); }
+  } catch (err) {
+    whisperNow.state = 'off';
+    console.error('whisper model', err);
+    say(`Couldn't get the speech model (${voice.clean(err.message).slice(0, 120)}); Windows' recognizer listens instead.`, { sticky: true });
+  }
+}
+/** The listener for the next request: whisper when it is ready (and has not failed twice), else Windows' recognizer. */
+function makeListener() {
+  whisperPrepare();
+  if (whisperNow.state === 'ready' && whisperNow.failed < 2 && settings.accurateSpeech !== false) {
+    return new voiceWin.WhisperListener(voiceEvent, {
+      bin: whisperNow.bin, model: whisperNow.model, names: () => wakeNames(), apps: () => voiceWin.knownApps(),
+      onFailure: (err) => { whisperNow.failed++; console.error('whisper', err); if (whisperNow.failed >= 2) { listener?.dispose(); listener = null; } },
+    });
+  }
+  return new voiceWin.WinListener(voiceEvent);
+}
+function setAccurateSpeech(on) {
+  settings.accurateSpeech = !!on;
+  saveSettings();
+  if (!voiceNow.utterance && listener) { listener.dispose(); listener = null; wakeListen(); }
+  if (on) whisperPrepare();
+  refreshTray();
 }
 function voiceToggle() { if (voiceNow.utterance) voiceFinish(); else voiceStart('toggle'); }
 
@@ -924,7 +977,7 @@ function wakeRename() {
 function wakeListen() {
   if (!VOICE.ok || !settings.wakeWord || settings.wakeMuted || voiceNow.utterance || notesNow.id) { listener?.wakeOff(); wakeListening = false; wakeShown(); return; }
   voiceWin.setWakeName(wakeNames());
-  listener = listener || new voiceWin.WinListener(voiceEvent);
+  listener = listener || makeListener();
   listener.wakeOn();
   wakeListening = true;
   wakeShown();
@@ -1110,6 +1163,7 @@ function voiceStopped() {
   setTimeout(wakeListen, 400);
 }
 let lastVoiceLevel = 0;
+let wakeFront = '';
 function voiceEvent(e) {
   const id = voiceNow.utterance;
   switch (e.kind) {
@@ -1132,7 +1186,7 @@ function voiceEvent(e) {
         if (cmd === 'start') notesStart(); else if (cmd === 'stop') notesStop(); else notesSoFar();
         return;
       }
-      voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words, voiceNow.to));
+      voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words, voiceNow.to, e.front || voiceNow.front));
       if (!voiceNow.words) voiceNow.status = "I didn't catch that";
       voiceStopped();
       voiceHideSoon();
@@ -1150,6 +1204,8 @@ function voiceEvent(e) {
       // confidence reaches the chosen sensitivity; below it, the wake word listens again.
       wakeListening = false;
       if (!id && wakeControls.wakePasses(settings.wakeSensitivity, e.confidence)) {
+        wakeFront = e.front || '';
+        setTimeout(() => { wakeFront = ''; }, 3000);
         // A named agent's name ("Hey Pilot") sends the request to that agent; the Companion's own name, to the usual one.
         const heard = wake.matchWakeAny(e.heard, wakeNames());
         voiceStart('toggle', heard && heard.name !== wakeNameNow() ? heard.name : null);

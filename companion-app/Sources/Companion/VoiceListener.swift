@@ -41,6 +41,13 @@ final class VoiceListener {
     private var finished = false
     private var finishTimer: DispatchWorkItem?
     private(set) var isListening = false
+    /// Wake Word › Accurate Speech: the final words come from whisper.cpp (WhisperRunner) on the same audio, which is
+    /// kept in memory for it (16 kHz mono) until then, and zeroed after. The partials still stream from Speech.
+    var whisper: WhisperRunner?
+    /// The wake word's names, for whisper's prompt and for taking "Hey Fox" off what it heard.
+    var names: [String] = []
+    private var samples = Data()
+    private let samplesLock = NSLock()
 
     /// The recognizer for the system's language, or US English when Speech does not know it.
     /// The installed apps' names (the Applications folders, as `system_apps` lists them) and common ones, read once.
@@ -96,8 +103,30 @@ final class VoiceListener {
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { return onProblem(.audio("there is no microphone")) }
         input.removeTap(onBus: 0)
+        samplesLock.lock(); samples = Data(); samplesLock.unlock()
+        let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(WhisperModel.rate), channels: 1, interleaved: true)
+        let converter = whisper != nil && target != nil ? AVAudioConverter(from: format, to: target!) : nil
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             request.append(buffer) // to the recognizer only: nothing is kept
+            if let converter, let target, let self {
+                // For whisper: the same audio at 16 kHz, in memory only.
+                let cap = AVAudioFrameCount(Double(buffer.frameLength) * target.sampleRate / format.sampleRate + 32)
+                if let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: cap) {
+                    var given = false
+                    var error: NSError?
+                    converter.convert(to: out, error: &error) { _, status in
+                        if given { status.pointee = .noDataNow; return nil }
+                        given = true
+                        status.pointee = .haveData
+                        return buffer
+                    }
+                    if error == nil, let ch = out.int16ChannelData, out.frameLength > 0 {
+                        self.samplesLock.lock()
+                        if self.samples.count < 120 * WhisperModel.rate * 2 { self.samples.append(Data(bytes: ch[0], count: Int(out.frameLength) * 2)) }
+                        self.samplesLock.unlock()
+                    }
+                }
+            }
             let level = VoiceListener.level(buffer)
             DispatchQueue.main.async { self?.onLevel(level) }
         }
@@ -140,6 +169,7 @@ final class VoiceListener {
         stopAudio()
         task?.cancel()
         reset()
+        samplesLock.lock(); samples.resetBytes(in: 0..<samples.count); samples = Data(); samplesLock.unlock()
     }
 
     private func end() {
@@ -148,7 +178,14 @@ final class VoiceListener {
         let words = latest
         task?.cancel()
         reset()
-        onFinal(words)
+        samplesLock.lock()
+        let audio = samples
+        samples.resetBytes(in: 0..<samples.count)
+        samples = Data()
+        samplesLock.unlock()
+        guard let whisper, audio.count > WhisperModel.rate / 2 else { return onFinal(words) }
+        // whisper's words when it has them; Speech's when it failed.
+        whisper.transcribe(audio, names: names) { [weak self] text in self?.onFinal(text.map { $0.isEmpty ? words : $0 } ?? words) }
     }
 
     private func stopAudio() {

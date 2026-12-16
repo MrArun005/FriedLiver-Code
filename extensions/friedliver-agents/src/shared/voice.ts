@@ -41,8 +41,11 @@ export interface NotesSegment {
 
 export type VoiceIn =
   | { type: 'hello'; token: string; client: string }
-  /** `to` (optional): the named agent the Companion's wake word heard ("Hey Pilot"), when it was not its own name. */
-  | { type: 'partial' | 'final'; utterance: string; seq: number; text: string; to?: string }
+  /**
+   * `to` (optional): the named agent the Companion's wake word heard ("Hey Pilot"), when it was not its own name.
+   * `front` (optional): the app in front when the person spoke (a process name on Windows), for instant commands.
+   */
+  | { type: 'partial' | 'final'; utterance: string; seq: number; text: string; to?: string; front?: string }
   | { type: 'cancel'; utterance: string }
   | { type: 'typed'; text: string }
   /** `partial`: the notes so far, while it still listens. */
@@ -92,7 +95,14 @@ export function parseVoiceMessage(line: string): VoiceIn | null {
     case 'partial':
     case 'final':
       if (typeof o.utterance !== 'string' || !ID.test(o.utterance) || !Number.isSafeInteger(o.seq) || (o.seq as number) < 0 || typeof o.text !== 'string') return null;
-      return { type: o.type, utterance: o.utterance, seq: o.seq as number, text: cleanSpoken(o.text), ...(typeof o.to === 'string' && /^[\p{L}\p{N}' -]{1,30}$/u.test(o.to) ? { to: o.to } : {}) };
+      return {
+        type: o.type,
+        utterance: o.utterance,
+        seq: o.seq as number,
+        text: cleanSpoken(o.text),
+        ...(typeof o.to === 'string' && /^[\p{L}\p{N}' -]{1,30}$/u.test(o.to) ? { to: o.to } : {}),
+        ...(typeof o.front === 'string' && /^[\p{L}\p{N}._ -]{1,60}$/u.test(o.front) ? { front: o.front } : {}),
+      };
     case 'cancel':
       return typeof o.utterance === 'string' && ID.test(o.utterance) ? { type: 'cancel', utterance: o.utterance } : null;
     case 'typed':

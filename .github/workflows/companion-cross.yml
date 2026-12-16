@@ -26,7 +26,7 @@ jobs:
           - { os: windows-latest, name: win }
           - { os: ubuntu-latest, name: linux }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: companion-cross
@@ -42,6 +42,11 @@ jobs:
       - run: npm ci
       - name: Check the logic
         run: node test/run.js
+      # whisper-cli (whisper.cpp, MIT) from source at a pinned commit, CPU only; shipped in the app as resources/whisper.
+      - name: Build whisper.cpp (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: scripts/build-whisper.sh
       # The first launch on a real desktop, before the checks below start the app: its setup window shows by itself and
       # is used through UI Automation (Owl, the microphone row against reg.exe, Done), a character chosen in FriedLiver's
       # setup is taken by itself, and once finished it does not show again. Pictures are kept.
@@ -77,6 +82,13 @@ jobs:
       - name: Check taking notes of a call on a real desktop (Windows)
         if: runner.os == 'Windows'
         run: node test/notes-win.js reach-shots
+      # Accurate speech on Windows: the model downloaded as on first use (pinned, SHA-256 checked), Windows' spoken
+      # sentences heard through the app's endpointing and whisper within 1.5 s of the end of the speech, the wake word
+      # by System.Speech then the request by whisper, live through the virtual cable where it carries sound, and no
+      # audio file written anywhere.
+      - name: Check accurate speech (whisper.cpp) on a real desktop (Windows)
+        if: runner.os == 'Windows'
+        run: node test/whisper-win.js reach-shots
       - name: Check Claude's notifications on a real desktop (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -109,7 +121,9 @@ jobs:
       # No signing certificates in CI: build unsigned. Users open an unsigned app past their OS's first-run prompt.
       - name: Build
         shell: bash
-        run: npm run "dist:$TARGET"
+        run: |
+          npm run "dist:$TARGET"
+          if [ "$TARGET" = win ]; then test -f dist/win-unpacked/resources/whisper/whisper-cli.exe || { echo "::error::whisper-cli is not in the app"; exit 1; }; fi
         env:
           TARGET: ${{ matrix.name }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

@@ -61,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Talking to FriedLiver: hold the shortcut (⌥Space unless changed) or click the mic on the bar.
         voice.character = controller
         voice.say = { [weak self] line in self?.character?.say(line, sticky: true) }
+        voice.wakeNames = { [weak self] in [self?.wakeName ?? Wake.defaultName] + (VoiceLinkClient.current()?.agents ?? []) }
+        if UserDefaults.standard.bool(forKey: "accurateSpeech") { WhisperRunner.shared.prepare(progress: { _ in }, done: { _ in }) }
         controller.clickedWhileListening = { [weak self] in self?.voice.finish() }
         registerVoiceKey()
         if let words = ProcessInfo.processInfo.environment["COMPANION_VOICE_DEMO"], !words.isEmpty {
@@ -308,7 +310,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .separator(),
             note("Heard on this Mac only; the audio is never kept"),
             note("Listens while on, so it uses some battery"),
+            .separator(),
+            accurateSpeechItem(),
         ])
+    }
+
+    /// whisper.cpp for the request (off by default on the Mac): its model is downloaded once, checked by SHA-256.
+    private func accurateSpeechItem() -> NSMenuItem {
+        let on = UserDefaults.standard.bool(forKey: "accurateSpeech")
+        let item = action("Accurate Speech (whisper.cpp)", help: WhisperRunner.shared.binary == nil ? "Not in this build" : "On this Mac; downloads an 82 MB model once") { [weak self] in
+            guard let self else { return }
+            UserDefaults.standard.set(!on, forKey: "accurateSpeech")
+            guard !on else { return self.character?.say("Accurate Speech is off: Apple's on-device recognizer hears requests.", sticky: true) ?? () }
+            var shown = -1
+            WhisperRunner.shared.prepare(progress: { [weak self] pct in
+                let step = pct / 10 * 10
+                if step != shown, step < 100 { shown = step; self?.character?.say("Getting the speech model: \(step)% of 82 MB", sticky: true) }
+            }, done: { [weak self] why in
+                self?.character?.say(why.map { "Couldn't get the speech model (\($0)); Apple's recognizer hears requests." } ?? "Accurate Speech is on: whisper.cpp hears requests on this Mac; the audio is never kept.", sticky: true)
+            })
+        }
+        item.state = on ? .on : .off
+        item.isEnabled = WhisperRunner.shared.binary != nil
+        return item
     }
 
     /// The menu-bar icon, always visible: a red dot while notes are taken; with the wake word on, a filled wave while

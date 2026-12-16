@@ -1,6 +1,8 @@
 // What spoken (and typed) words from the Companion do in the editor: the first stable clause starts an agent's
 // request in a chat of its own, later words go into that running request as follow-ups, and "stop" stops it.
 // The words come checked from voiceLink.ts; when to act on them is decided in shared/voice.ts.
+import type { SystemCall } from '../bridge/protocol';
+import { instantCall, matchInstant, refused, type Instant } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
 import { DEFAULT_VOICE_TIMING, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
@@ -33,6 +35,11 @@ export interface VoiceCore {
   followUp(chatId: string, text: string): Promise<{ into: 'turn' | 'queue' | 'next'; done: Promise<void> }>;
   cancel(chatId: string): Promise<void>;
   clearQueue(chatId: string): void;
+  /**
+   * One system_* call for an instant command ("scroll down", "next tab", "open Notepad": shared/instant.ts), through
+   * the same approvals as an agent's in that chat. Without it, every request goes to the agent.
+   */
+  bridgeCall?(chatId: string, call: SystemCall, signal: AbortSignal): Promise<string>;
 }
 
 export interface VoiceRunDeps {
@@ -82,10 +89,62 @@ export class VoiceRun {
   /** A checked message from the Companion. Resolves when what it started has been handed to the agent. */
   take(message: VoiceIn): Promise<void> {
     if (this.disposed) return this.work;
+    if (this.instantly(message)) return this.work;
     const actions = this.session.takeFor(message, this.now());
+    if (actions.length && 'utterance' in message) {
+      this.acted.add(message.utterance);
+      for (const k of [...this.acted].slice(0, -16)) this.acted.delete(k);
+    }
     this.deps.listening?.(this.session.listening);
     this.schedule();
     return this.run(actions);
+  }
+
+  /** Utterances the session already acted on: never an instant command as well. */
+  private readonly acted = new Set<string>();
+  private lastInstant: Instant | undefined;
+
+  /**
+   * An instant command (shared/instant.ts), matched before anything reaches the agent: a partial that is one waits
+   * for its final; a final that is one runs at once, with no model, through the usual approvals. True when taken.
+   */
+  private instantly(message: VoiceIn): boolean {
+    if (!this.deps.core.bridgeCall || (message.type !== 'partial' && message.type !== 'final') || message.to || this.acted.has(message.utterance)) return false;
+    const cmd = matchInstant(message.text);
+    if (!cmd) return false;
+    if (message.type === 'partial') return true;
+    const plan = instantCall(cmd, message.front, this.lastInstant);
+    if (!plan) return false;
+    this.session.takeFor({ type: 'cancel', utterance: message.utterance }, this.now());
+    this.deps.listening?.('');
+    this.work = this.work.then(() => this.instant(plan, message.text, message.utterance)).catch((err: unknown) => this.deps.error?.(err));
+    return true;
+  }
+
+  private async instant(plan: { call: SystemCall; did: Instant }, text: string, utterance: string): Promise<void> {
+    const { core } = this.deps;
+    let id = this.current();
+    if (!id) {
+      const chat = await core.createChat(this.deps.agent(), { title: text });
+      id = chat.id;
+      this.chatId = id;
+      this.deps.show(id);
+    }
+    this.lastAt = this.now();
+    try {
+      const done = await core.bridgeCall!(id, plan.call, new AbortController().signal);
+      this.lastInstant = plan.did;
+      this.deps.reply({ type: 'said', agent: 'FriedLiver', text: done.slice(0, 300) });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (refused(message)) {
+        this.deps.reply({ type: 'error', message });
+        return;
+      }
+      // It could not be done that way (the app isn't installed or running): the agent takes the words instead.
+      this.deps.error?.(err);
+      await this.act({ kind: 'send', text, first: true, utterance });
+    }
   }
 
   /** Waits for everything taken so far to be handed over (tests). */

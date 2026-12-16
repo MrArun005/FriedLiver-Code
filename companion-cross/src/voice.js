@@ -15,12 +15,16 @@ function clean(text) {
   return String(text == null ? '' : text).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
 }
 
+/** A process name ("chrome", "Code"): letters, digits, dot, dash, underscore, space; else ''. */
+const frontApp = (s) => (typeof s === 'string' && /^[\p{L}\p{N}._ -]{1,60}$/u.test(s) ? s : '');
+
 const line = (o) => `${JSON.stringify({ v: 1, ...o })}\n`;
 const wire = {
   hello: (token, client = process.platform === 'win32' ? 'companion-win' : 'companion-linux') => line({ type: 'hello', token, client }),
   // `to`: the named agent the wake word heard ("Hey Pilot"), when it was not the Companion's own name.
   partial: (utterance, seq, text, to) => line({ type: 'partial', utterance, seq, text: clean(text), ...(to ? { to: clean(to).slice(0, 30) } : {}) }),
-  final: (utterance, seq, text, to) => line({ type: 'final', utterance, seq, text: clean(text), ...(to ? { to: clean(to).slice(0, 30) } : {}) }),
+  // `front`: the app that was in front when the person spoke (its process name), for the editor's instant commands.
+  final: (utterance, seq, text, to, front) => line({ type: 'final', utterance, seq, text: clean(text), ...(to ? { to: clean(to).slice(0, 30) } : {}), ...(frontApp(front) ? { front } : {}) }),
   cancel: (utterance) => line({ type: 'cancel', utterance }),
   typed: (text) => line({ type: 'typed', text: clean(text) }),
   /** A call's transcript (text only), for the editor's agent to make notes of. */
@@ -138,7 +142,11 @@ function parseHelperLine(text) {
   if (o.released === true) return { kind: 'released' };
   if (o.cancelled === true) return { kind: 'cancelled' };
   // The wake word (wake.js): heard, where it ended in the audio; listening for it on or off; a file's end.
-  if (o.wake === true) return { kind: 'wake', heard: clean(o.heard).slice(0, 80), ...sure, endMs: Number.isSafeInteger(o.endMs) && o.endMs >= 0 ? o.endMs : 0 };
+  // micMs: where it ended in the microphone's own samples (whisper); front: the app in front (instant commands).
+  if (o.wake === true) return { kind: 'wake', heard: clean(o.heard).slice(0, 80), ...sure, endMs: Number.isSafeInteger(o.endMs) && o.endMs >= 0 ? o.endMs : 0, ...(Number.isSafeInteger(o.micMs) && o.micMs >= 0 ? { micMs: o.micMs } : {}), ...(frontApp(o.front) ? { front: frontApp(o.front) } : {}) };
+  // The microphone's samples (16 kHz mono 16-bit), for whisper.js: in memory only.
+  if (typeof o.pcm === 'string' && o.pcm.length <= 16 * 1024 && /^[A-Za-z0-9+/]*={0,2}$/.test(o.pcm)) return { kind: 'pcm', pcm: Buffer.from(o.pcm, 'base64') };
+  if (o.capturing === true || o.capturing === false) return { kind: 'capturing', on: o.capturing, front: frontApp(o.front) };
   if (o.waking === true || o.waking === false) return { kind: 'waking', on: o.waking };
   if (o.wakeDone === true) return { kind: 'wake-done' };
   if (typeof o.error === 'string') return { kind: 'error', code: ['unavailable', 'audio', 'recognition'].includes(o.code) ? o.code : 'recognition', message: clean(o.error).slice(0, 300) };

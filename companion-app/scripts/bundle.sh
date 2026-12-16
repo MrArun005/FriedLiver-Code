@@ -25,6 +25,11 @@ cp Info.plist "$app/Contents/Info.plist"
 cp Resources/characters/*.svg "$app/Contents/Resources/characters/"
 # The powers are drawn by the same code as in the cross-platform Companion.
 cp ../companion-cross/src/powers.js "$app/Contents/Resources/powers.js"
+# whisper-cli for Wake Word › Accurate Speech, when built (../companion-cross/scripts/build-whisper.sh, pinned source).
+if [ -x ../companion-cross/vendor/whisper/whisper-cli ]; then
+  mkdir -p "$app/Contents/Resources/whisper"
+  cp ../companion-cross/vendor/whisper/whisper-cli ../companion-cross/vendor/whisper/LICENSE.txt ../companion-cross/vendor/whisper/SOURCE.txt "$app/Contents/Resources/whisper/"
+fi
 if [ -n "$version" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Contents/Info.plist"
 fi
@@ -33,8 +38,10 @@ identity="${MACOS_SIGN_IDENTITY:-}"
 if [ -n "$identity" ]; then
   args=(--force --sign "$identity" --timestamp=none --identifier dev.friedliver.companion)
   if [ -n "${MACOS_SIGN_KEYCHAIN:-}" ]; then args+=(--keychain "$MACOS_SIGN_KEYCHAIN"); fi
+  [ -x "$app/Contents/Resources/whisper/whisper-cli" ] && codesign "${args[@]}" "$app/Contents/Resources/whisper/whisper-cli"
   codesign "${args[@]}" "$app"
 else
+  [ -x "$app/Contents/Resources/whisper/whisper-cli" ] && codesign --force --sign - "$app/Contents/Resources/whisper/whisper-cli"
   codesign --force --sign - "$app"
 fi
 codesign --verify --strict "$app"

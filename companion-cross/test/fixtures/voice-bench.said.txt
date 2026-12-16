@@ -1,0 +1,8 @@
+r1	Hey Fox. Make me a React counter app.
+r2	Hey Fox. Now test it in Chrome.
+r3	Hey Fox. Make the button blue.
+c1	Hey Fox. Open Notepad and type hello.
+c2	Hey Fox. Scroll down.
+c3	Hey Fox. Next tab.
+c4	Hey Fox. Run npm install in the terminal.
+c5	Hey Fox. Open the settings in VS Code.

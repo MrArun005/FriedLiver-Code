@@ -799,3 +799,33 @@ final class FirstRunTests: XCTestCase {
         for name in Cast.names { XCTAssertTrue(text.contains("{ id: '\(name)',"), name) }
     }
 }
+
+final class WhisperModelTests: XCTestCase {
+    func testThePinnedModelIsTheWindowsOne() {
+        XCTAssertEqual(WhisperModel.sha256.count, 64)
+        XCTAssertEqual(WhisperModel.url.absoluteString, "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en-q8_0.bin")
+    }
+
+    func testAudioGoesInOnStdinAndWordsComeOutOnStdout() {
+        let a = WhisperModel.arguments(model: "/m.bin", samples: 16_000 * 3, threads: 4, prompt: "Hey Fox.")
+        XCTAssertEqual(Array(a.prefix(7)), ["-m", "/m.bin", "-f", "-", "-otxt", "-of", "-"])
+        XCTAssertEqual(a.last, "Hey Fox.")
+        XCTAssertEqual(WhisperModel.audioContext(samples: 16_000 * 3), 512)
+        XCTAssertEqual(WhisperModel.audioContext(samples: 16_000 * 10), 768)
+        XCTAssertEqual(WhisperModel.audioContext(samples: 16_000 * 30), 1500)
+    }
+
+    func testWavAndCleaning() {
+        let w = WhisperModel.wav(Data(count: 320))
+        XCTAssertEqual(w.count, 364)
+        XCTAssertEqual(String(decoding: w.prefix(4), as: UTF8.self), "RIFF")
+        XCTAssertEqual(WhisperModel.clean(" [BLANK_AUDIO]\n Make the button blue. (music)\n"), "Make the button blue.")
+        XCTAssertEqual(WhisperModel.clean("Make me a react counter app. Make me a react counter app."), "Make me a react counter app.")
+        XCTAssertEqual(WhisperModel.afterWake("A Fox. Make me a React counter app.", names: ["Fox"]), "Make me a React counter app.")
+        XCTAssertEqual(WhisperModel.afterWake("Hey Fox, now test it in Chrome.", names: ["Fox"]), "now test it in Chrome.")
+        XCTAssertEqual(WhisperModel.afterWake("Open Firefox.", names: ["Fox"]), "Open Firefox.")
+        XCTAssertEqual(WhisperModel.afterWake("Pay Fox. Make the button blue.", names: ["Fox"]), "Make the button blue.")
+        XCTAssertEqual(WhisperModel.afterWake("A-Fox. Next tab.", names: ["Fox"]), "Next tab.")
+        XCTAssertEqual(WhisperModel.afterWake("Fox. Next tab.", names: ["Fox"]), "Next tab.")
+    }
+}

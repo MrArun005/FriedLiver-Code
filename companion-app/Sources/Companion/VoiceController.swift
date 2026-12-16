@@ -21,6 +21,8 @@ final class VoiceController {
     var onNotesCommand: (NotesCommand) -> Void = { _ in }
     /// Why the mic can't be used now (notes have it), or nil.
     var busy: () -> String? = { nil }
+    /// The names the wake word answers to (its own, the editor's named agents), for whisper.
+    var wakeNames: () -> [String] = { [] }
     /// Listening ended (sent, dropped or failed): the wake word listens again, when it is on.
     var onIdle: () -> Void = {}
     /// Words heard with the wake word in the same breath ("Hey Thor, open…"), put before what is heard next.
@@ -111,6 +113,9 @@ final class VoiceController {
         VoiceListener.authorize { [weak self] problem in
             guard let self, self.utterance != nil else { return }
             if let problem { return self.problem(problem.line) }
+            // Wake Word › Accurate Speech, once its model is here: whisper.cpp gives the final words.
+            self.listener.whisper = UserDefaults.standard.bool(forKey: "accurateSpeech") && WhisperRunner.shared.isReady ? WhisperRunner.shared : nil
+            self.listener.names = self.wakeNames()
             self.listener.start()
             if self.listener.isListening { self.watchSilence() }
         }
