@@ -283,12 +283,15 @@ foreach ($line in $result.Lines) {
 }
 ConvertTo-Json -Compress -Depth 3 -InputObject @($out)`;
 /** Where words matching `re` are on display 0 now, read by the harness from a fresh system_screen picture. */
-async function seeOnScreen(a: { do(c: SystemCall): Promise<string>; log(s: string): void }, re: RegExp): Promise<{ display: number; x: number; y: number } | undefined> {
+async function seeOnScreen(a: { do(c: SystemCall): Promise<string>; log(s: string): void }, re: RegExp, near?: { x: number; y: number }): Promise<{ display: number; x: number; y: number } | undefined> {
   const shot = await a.do({ tool: 'system_screen' });
   const f = /Saved to (.+display-0\.png)/.exec(shot)?.[1]?.trim();
   if (!f) return undefined;
   const lines = JSON.parse(ps(WIN_OCR, { FL_FILE: f }).trim() || '[]') as { text: string; x: number; y: number; w: number; h: number }[];
-  const hit = lines.find((l) => re.test(l.text));
+  // The match nearest `near` (a submenu opens beside its item; the same words can show elsewhere on the screen).
+  const all = lines.filter((l) => re.test(l.text));
+  const d = (l: { x: number; y: number; w: number; h: number }) => (near ? Math.hypot(l.x + l.w / 2 - near.x, l.y + l.h / 2 - near.y) : 0);
+  const hit = all.sort((p, q) => d(p) - d(q))[0];
   if (!hit) a.log(`on screen (OCR): ${lines.map((l) => l.text).join(' | ').slice(0, 800)}`);
   return hit ? { display: 0, x: Math.round(hit.x + hit.w / 2), y: Math.round(hit.y + hit.h / 2) } : undefined;
 }
@@ -654,7 +657,12 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       await pointAt(a, 'explorer', { name: 'explorer' }, 'Start', 'click', 'none');
       await sleep(2000);
       const f = front();
-      await a.do({ tool: 'system_ui_point', app: 'explorer', screen: true, action: 'move', display: 0, x: 5, y: 5 }).catch(() => '');
+      // The pointer off the taskbar again (resting on Start keeps its hover open): the app under (5, 5) is the one the
+      // tool names, search's panel while it is open.
+      await a.do({ tool: 'system_ui_point', app: 'explorer', screen: true, action: 'move', display: 0, x: 5, y: 5 }).catch(async (err) => {
+        const app = /That point is in “([^”]+)”/.exec(String(err))?.[1];
+        if (app) await a.do({ tool: 'system_ui_point', app, screen: true, action: 'move', display: 0, x: 5, y: 5 }).catch(() => '');
+      });
       ps(String.raw`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ESC}')`);
       return `in front after: ${f}`;
     });
@@ -833,7 +841,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       if (!moveTo) throw new Error('no "Move to" in the window\'s menu');
       await under(moveTo, 'move');
       await sleep(1200);
-      const d2 = await seeOnScreen(a, /^desktop 2\b/i);
+      const d2 = await seeOnScreen(a, /^desktop 2\b/i, moveTo);
       if (!d2) throw new Error('no "Desktop 2" in the "Move to" menu');
       await under(d2, 'click');
       if (!(await until(() => cloaked('notepad'), (x) => x, 5000))) throw new Error('Notepad did not leave this desktop');
