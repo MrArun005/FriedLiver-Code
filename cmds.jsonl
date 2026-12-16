@@ -67,3 +67,5 @@
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 20000, "shot": true}
 {"relay": {"say": "Bing is showing Parker, Colorado (this machine is in the US), not Bengaluru. Trying a direct weather page instead."}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_open", "args": {"url": "https://wttr.in/Bengaluru?2&n&F", "in": "Google Chrome"}}, "relayWaitMs": 2500, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1712 773", "wait": 6000, "shot": false}
+{"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 25000, "shot": true}
