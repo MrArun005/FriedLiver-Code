@@ -6,3 +6,7 @@
 {"record": "start", "shot": false}
 {"sh": "cmd //c start \"\" \"%LOCALAPPDATA%\\Programs\\FriedLiver\\FriedLiver.exe\" \"D:\\a\\_temp\\demo\" </dev/null >/dev/null 2>&1; echo launched", "shot": false}
 {"wait": 30000, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 900 750", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '^{F4}'", "wait": 600, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" snapright", "wait": 800, "shot": false}
+{"wait": 2500, "shot": true}
