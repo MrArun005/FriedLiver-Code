@@ -33,6 +33,7 @@ $speech = [System.Speech.Recognition.SpeechRecognitionEngine].Assembly.Location
 Add-Type -ReferencedAssemblies $speech -TypeDefinition @'
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Speech.Recognition;
@@ -142,7 +143,10 @@ public static class FlVoice {
         if (e.Result.Confidence < 0.5f) return;
         long end = 0;
         try { end = (long)(e.Result.Audio.AudioPosition + e.Result.Audio.Duration).TotalMilliseconds; } catch (Exception) { }
-        Out("{\"wake\":true,\"heard\":" + Str(e.Result.Text) + ",\"confidence\":" + Num(e.Result.Confidence) + ",\"endMs\":" + end.ToString(CultureInfo.InvariantCulture) + "}");
+        // Where it ended in the microphone's own samples too, when they are being taken (whisper: what follows is the request).
+        string mic = "";
+        if (Capturing && WakeStartTicks > 0) mic = ",\"micMs\":" + Math.Max(0L, end - (MicStartTicks - WakeStartTicks) * 1000 / Stopwatch.Frequency).ToString(CultureInfo.InvariantCulture);
+        Out("{\"wake\":true,\"heard\":" + Str(e.Result.Text) + ",\"confidence\":" + Num(e.Result.Confidence) + ",\"endMs\":" + end.ToString(CultureInfo.InvariantCulture) + mic + ",\"front\":" + Str(Front()) + "}");
       };
       WakeEngine.RecognizeCompleted += delegate(object s, RecognizeCompletedEventArgs e) { WakeCompleted.Set(); };
       return true;
@@ -156,6 +160,7 @@ public static class FlVoice {
     catch (Exception e) { Out("{\"error\":" + Str("The microphone didn't start: " + e.Message) + ",\"code\":\"audio\"}"); return; }
     WakeCompleted.Reset();
     WakeEngine.RecognizeAsync(RecognizeMode.Multiple);
+    WakeStartTicks = Stopwatch.GetTimestamp();
     Waking = true;
     Out("{\"waking\":true}");
   }
@@ -238,6 +243,115 @@ public static class FlVoice {
     if (cancel) Out("{\"cancelled\":true}"); else Out(Said("final"));
   }
 
+
+  // ---- The microphone's own samples, for whisper (whisper.js), while voice-win.js asks for them: 16 kHz mono 16-bit,
+  // 50 ms at a time, out as base64 on stdout. Held in memory only, here and in the app; never written anywhere. ----
+  [DllImport("winmm.dll")] static extern int waveInOpen(out IntPtr h, uint dev, byte[] fmt, IntPtr cb, IntPtr inst, uint flags);
+  [DllImport("winmm.dll")] static extern int waveInPrepareHeader(IntPtr h, IntPtr hdr, uint size);
+  [DllImport("winmm.dll")] static extern int waveInUnprepareHeader(IntPtr h, IntPtr hdr, uint size);
+  [DllImport("winmm.dll")] static extern int waveInAddBuffer(IntPtr h, IntPtr hdr, uint size);
+  [DllImport("winmm.dll")] static extern int waveInStart(IntPtr h);
+  [DllImport("winmm.dll")] static extern int waveInReset(IntPtr h);
+  [DllImport("winmm.dll")] static extern int waveInClose(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  static volatile bool Capturing = false;
+  static Thread MicThread;
+  static long WakeStartTicks = 0;
+  static long MicStartTicks = 0;
+  const int Bufs = 8;
+  const int BufBytes = 1600;
+
+  /** The app in front (its process name), for the editor's instant commands ("scroll down" there). */
+  static string Front() {
+    try {
+      uint pid;
+      GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+      return pid == 0 ? "" : System.Diagnostics.Process.GetProcessById((int)pid).ProcessName;
+    } catch (Exception) { return ""; }
+  }
+
+  public static void CaptureOn() {
+    if (Capturing) return;
+    var fmt = new byte[18];
+    BitConverter.GetBytes((short)1).CopyTo(fmt, 0);
+    BitConverter.GetBytes((short)1).CopyTo(fmt, 2);
+    BitConverter.GetBytes(16000).CopyTo(fmt, 4);
+    BitConverter.GetBytes(32000).CopyTo(fmt, 8);
+    BitConverter.GetBytes((short)2).CopyTo(fmt, 12);
+    BitConverter.GetBytes((short)16).CopyTo(fmt, 14);
+    var ready = new AutoResetEvent(false);
+    IntPtr h;
+    int r = waveInOpen(out h, 0xFFFFFFFF, fmt, ready.SafeWaitHandle.DangerousGetHandle(), IntPtr.Zero, 0x00050000);
+    if (r != 0) { ready.Dispose(); Out("{\"error\":" + Str("The microphone didn't start (waveIn error " + r + ")") + ",\"code\":\"audio\"}"); return; }
+    int size = IntPtr.Size == 8 ? 48 : 32;
+    int recAt = IntPtr.Size + 4;
+    int flagsAt = IntPtr.Size * 2 + 8;
+    var hdrs = new IntPtr[Bufs];
+    for (int i = 0; i < Bufs; i++) {
+      hdrs[i] = Marshal.AllocHGlobal(size);
+      for (int k = 0; k < size; k++) Marshal.WriteByte(hdrs[i], k, 0);
+      Marshal.WriteIntPtr(hdrs[i], 0, Marshal.AllocHGlobal(BufBytes));
+      Marshal.WriteInt32(hdrs[i], IntPtr.Size, BufBytes);
+      waveInPrepareHeader(h, hdrs[i], (uint)size);
+      waveInAddBuffer(h, hdrs[i], (uint)size);
+    }
+    Capturing = true;
+    MicStartTicks = Stopwatch.GetTimestamp();
+    waveInStart(h);
+    Out("{\"capturing\":true,\"front\":" + Str(Front()) + "}");
+    MicThread = new Thread(delegate() {
+      int next = 0;
+      var bytes = new byte[BufBytes];
+      while (Capturing) {
+        ready.WaitOne(200);
+        while (Capturing) {
+          IntPtr hd = hdrs[next];
+          if ((Marshal.ReadInt32(hd, flagsAt) & 1) == 0) break;
+          int n = Marshal.ReadInt32(hd, recAt);
+          if (n > 0) { Marshal.Copy(Marshal.ReadIntPtr(hd, 0), bytes, 0, n); Out("{\"pcm\":\"" + Convert.ToBase64String(bytes, 0, n) + "\"}"); }
+          waveInUnprepareHeader(h, hd, (uint)size);
+          Marshal.WriteInt32(hd, flagsAt, 0);
+          Marshal.WriteInt32(hd, recAt, 0);
+          waveInPrepareHeader(h, hd, (uint)size);
+          waveInAddBuffer(h, hd, (uint)size);
+          next = (next + 1) % Bufs;
+        }
+      }
+      waveInReset(h);
+      for (int i = 0; i < Bufs; i++) {
+        waveInUnprepareHeader(h, hdrs[i], (uint)size);
+        IntPtr data = Marshal.ReadIntPtr(hdrs[i], 0);
+        for (int k = 0; k < BufBytes; k++) Marshal.WriteByte(data, k, 0);
+        Marshal.FreeHGlobal(data);
+        Marshal.FreeHGlobal(hdrs[i]);
+      }
+      Array.Clear(bytes, 0, bytes.Length);
+      waveInClose(h);
+      ready.Dispose();
+    });
+    MicThread.IsBackground = true;
+    MicThread.Start();
+  }
+
+  public static void CaptureOff() {
+    if (!Capturing) return;
+    Capturing = false;
+    if (MicThread != null) MicThread.Join(3000);
+    MicThread = null;
+    Out("{\"capturing\":false}");
+  }
+
+  /** Hold to talk while the samples are taken: Space going up ends it. */
+  public static void WatchSpace() {
+    var watch = new Thread(delegate() {
+      while (Capturing && (GetAsyncKeyState(0x20) & 0x8000) != 0) Thread.Sleep(25);
+      if (Capturing) Out("{\"released\":true}");
+    });
+    watch.IsBackground = true;
+    watch.Start();
+  }
+
   // CI: a WAV file instead of the microphone, from start to end.
   public static void File(string wave) {
     Reset();
@@ -255,7 +369,7 @@ if ($Mode -eq "file") { [FlVoice]::File($Wave); exit 0 }
 if ($Mode -eq "wakefile") { [FlVoice]::WakeFile($Wake, $Wave); exit 0 }
 while ($true) {
   $line = [Console]::In.ReadLine()
-  if ($line -eq $null -or $line -eq "quit") { [FlVoice]::Stop($true); break }
+  if ($line -eq $null -or $line -eq "quit") { [FlVoice]::CaptureOff(); [FlVoice]::Stop($true); break }
   switch ($line.Trim()) {
     "start" { [FlVoice]::Start($false) }
     "start-watch" { [FlVoice]::Start($true) }
@@ -263,6 +377,9 @@ while ($true) {
     "cancel" { [FlVoice]::Stop($true) }
     "wake-on" { [FlVoice]::WakeOn($Wake) }
     "wake-off" { [FlVoice]::WakeOff() }
+    "capture-on" { [FlVoice]::CaptureOn() }
+    "capture-off" { [FlVoice]::CaptureOff() }
+    "watch-space" { [FlVoice]::WatchSpace() }
   }
 }
 `;
@@ -456,4 +573,188 @@ function trimWave(src, dst, fromMs) {
   return dst;
 }
 
-module.exports = { PS_SCRIPT, prepare, knownApps, corrected, WinListener, transcribeFile, setWakeName, wakeFile, trimWave };
+
+// ---------- whisper (whisper.js): the wake word stays with the recognizer above; the request is transcribed here ----------
+const whisper = require('./whisper');
+const vad = require('./vad');
+
+const GREETING = /^(?:hey|hi|hay|a|ah|eh|okay|ok|say)[\s,.!?]+/iu;
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** What came after the wake word, when whisper heard the end of it too ("…Fox. Make the button blue." → "Make the button blue."). */
+function stripWake(text, names) {
+  const t = String(text || '').trim();
+  const m = wake.matchWakeAny(t, names);
+  if (m && t.length - m.rest.length <= 40) return m.rest;
+  const head = t.replace(GREETING, '');
+  for (const n of names.flatMap((x) => wake.nameForms(x))) {
+    const re = new RegExp(`^${escapeRe(n).replace(/\s+/g, '\\s*')}(?![\\p{L}\\p{N}])[\\s,.!?]*`, 'iu');
+    if (re.test(head)) return head.replace(re, '');
+  }
+  return t;
+}
+/** Whisper ends a finished sentence with its mark; a cut-off thought usually has none. */
+const finished = (text) => /[.?!]["')\]]?$/.test(text);
+
+const RING_MS = 8000;
+const BYTES_PER_MS = 32;
+
+/**
+ * Same events as WinListener (listening, partial, final, level, released, wake, error…), with the words from whisper.
+ * The helper's wake word listens as before and the helper also hands over the microphone's samples (`capture-on`),
+ * kept in a short ring in memory (8 s) so a request said in the same breath as "Hey Fox" is heard from its first word.
+ * Hands-free (the wake word, a click on the mic): at the first 300 ms pause the words so far are transcribed; when
+ * whisper says the sentence is finished and the person has not gone on, that is the final, at once ("early final").
+ * Holding the shortcut: transcribed when it is let go. Nothing is written anywhere; the samples go when it is done.
+ */
+class WhisperListener {
+  constructor(onEvent, { bin, model, names = () => [], apps = () => [], transcribeImpl = whisper.transcribe, pauseMs = 300, endMs = 1500, onFailure = () => {}, helper } = {}) {
+    Object.assign(this, { onEvent, bin, model, names, apps, transcribeImpl, pauseMs, endMs, onFailure });
+    this.helper = helper ? helper((e) => this.fromHelper(e)) : new WinListener((e) => this.fromHelper(e));
+    this.ring = [];
+    this.ringBytes = 0;
+    this.capturedBytes = 0; // since capture-on
+    this.capturing = false;
+    this.wakeCut = null; // { at: byte offset in the capture, time }
+    this.active = false;
+    this.gen = 0; // bumps when the speech goes on: older transcripts are dropped
+    this.best = null; // { gen, text }
+    this.front = '';
+  }
+
+  fromHelper(e) {
+    switch (e.kind) {
+      case 'pcm': return this.samples(e.pcm);
+      case 'capturing':
+        this.capturing = e.on;
+        if (e.on) { this.capturedBytes = 0; this.ring = []; this.ringBytes = 0; if (e.front) this.front = e.front; }
+        return;
+      case 'wake':
+        if (e.front) this.front = e.front;
+        this.wakeCut = this.capturing && Number.isSafeInteger(e.micMs) ? { at: e.micMs * BYTES_PER_MS, time: Date.now() } : null;
+        return this.onEvent(e);
+      // The recognizer's own words are not used here.
+      case 'partial': case 'final': case 'phrase': case 'listening': case 'level': return undefined;
+      default: return this.onEvent(e);
+    }
+  }
+
+  samples(pcm) {
+    this.ring.push({ at: this.capturedBytes, pcm });
+    this.capturedBytes += pcm.length;
+    this.ringBytes += pcm.length;
+    while (this.ringBytes > RING_MS * BYTES_PER_MS && this.ring.length > 1) { const old = this.ring.shift(); old.pcm.fill(0); this.ringBytes -= old.pcm.length; }
+    if (this.active) this.feed(pcm);
+  }
+
+  feed(pcm) {
+    const events = this.ep.push(pcm);
+    this.onEvent({ kind: 'level', level: this.ep.level });
+    for (const ev of events) {
+      if (ev.type === 'resume') this.gen++;
+      else if (ev.type === 'pause' && !this.hold) this.pass();
+      else if (ev.type === 'end' && !this.hold) this.stop();
+    }
+  }
+
+  /** The pause: the words so far, at once. A finished sentence with no more speech is the final. */
+  async pass() {
+    const gen = this.gen;
+    const text = await this.words();
+    if (text == null || !this.active || gen !== this.gen) return;
+    this.best = { gen, text };
+    this.onEvent(corrected({ kind: 'partial', text }));
+    if (!this.hold && finished(text)) this.done(text);
+  }
+
+  async words() {
+    const audio = this.ep.audio();
+    if (!audio.length) return '';
+    try {
+      const r = await this.transcribeImpl(Buffer.from(audio), { bin: this.bin, model: this.model, promptText: whisper.prompt(this.names(), this.apps()) });
+      return stripWake(r.text, this.names());
+    } catch (err) {
+      if (!this.active) return null;
+      this.onFailure(err);
+      this.onEvent({ kind: 'error', code: 'recognition', message: `Speech to text didn't work: ${voice.clean(err.message).slice(0, 200)}` });
+      this.end();
+      return null;
+    }
+  }
+
+  done(text) {
+    this.end();
+    this.onEvent(corrected({ kind: 'final', text, ...(this.front ? { front: this.front } : {}) }));
+  }
+
+  end() {
+    this.active = false;
+    this.gen++;
+    this.ep?.clear();
+    this.ep = null;
+    this.helper.send('capture-off');
+  }
+
+  start(watchSpace) {
+    if (this.active) return;
+    this.active = true;
+    this.hold = !!watchSpace;
+    this.best = null;
+    this.ep = new vad.Endpointer({ pauseMs: this.pauseMs, endMs: this.endMs });
+    this.helper.send('wake-off');
+    if (!this.capturing) this.helper.send('capture-on');
+    if (this.hold) this.helper.send('watch-space');
+    this.onEvent({ kind: 'listening' });
+    // Said in one breath with the wake word: from where the wake word ended.
+    const cut = this.wakeCut && Date.now() - this.wakeCut.time < 6000 ? this.wakeCut.at : null;
+    this.wakeCut = null;
+    if (cut != null) for (const r of this.ring) { const from = Math.max(0, cut - r.at); if (from < r.pcm.length) this.feed(r.pcm.subarray(from)); }
+  }
+
+  async stop() {
+    if (!this.active) return;
+    const gen = this.gen;
+    const ready = this.best && this.best.gen === gen ? this.best.text : null;
+    this.helper.send('capture-off');
+    const text = ready != null ? ready : await this.words();
+    if (text == null || !this.active) return;
+    this.done(text);
+  }
+
+  cancel() {
+    if (!this.active) return;
+    this.end();
+    this.onEvent({ kind: 'cancelled' });
+  }
+
+  wakeOn() { this.helper.wakeOn(); this.helper.send('capture-on'); }
+  wakeOff() { this.helper.wakeOff(); if (!this.active && this.capturing) this.helper.send('capture-off'); }
+  dispose() { this.active = false; this.ring = []; this.helper.dispose(); }
+}
+
+/**
+ * CI: speech from a file through the same endpointing and whisper, as the app would hear it live. At each pause the
+ * words so far are transcribed (timed); speech going on drops them. Resolves { text, latencyMs (from the end of the
+ * speech to the words: the pause waited plus whisper's time), whisperMs, early (the final came at a pause, before a
+ * long silence), dropped (transcripts dropped because speech went on) }.
+ */
+async function replay(pcm, { bin, model, names = [], pauseMs = 300, chunkMs = 50, transcribeImpl = whisper.transcribe } = {}) {
+  const ep = new vad.Endpointer({ pauseMs });
+  let last = null;
+  let dropped = 0;
+  for (let at = 0; at < pcm.length; at += chunkMs * BYTES_PER_MS) {
+    for (const ev of ep.push(pcm.subarray(at, Math.min(pcm.length, at + chunkMs * BYTES_PER_MS)))) {
+      if (ev.type === 'resume' && last) { dropped++; last = null; }
+      if (ev.type === 'pause') {
+        const r = await transcribeImpl(Buffer.from(ep.audio()), { bin, model, promptText: whisper.prompt(names) });
+        last = { text: stripWake(r.text, names), whisperMs: r.ms, waited: ev.atMs - ep.speechEndMs };
+      }
+    }
+  }
+  if (!last) {
+    const r = await transcribeImpl(Buffer.from(ep.audio()), { bin, model, promptText: whisper.prompt(names) });
+    last = { text: stripWake(r.text, names), whisperMs: r.ms, waited: pauseMs };
+  }
+  return { text: last.text, whisperMs: last.whisperMs, latencyMs: last.waited + last.whisperMs, early: finished(last.text), dropped };
+}
+
+module.exports = { PS_SCRIPT, prepare, knownApps, corrected, WinListener, WhisperListener, replay, stripWake, transcribeFile, setWakeName, wakeFile, trimWave };

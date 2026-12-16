@@ -721,3 +721,6 @@ console.log('first-launch setup: ok');
   fs.rmSync(dir, { recursive: true, force: true });
   console.log('updates: ok');
 })().catch((err) => { console.error(err); process.exitCode = 1; });
+
+// whisper.js, vad.js and the whisper listener (test/whisper-logic.js).
+require('./whisper-logic.js').catch((err) => { console.error(err); process.exitCode = 1; });

@@ -125,7 +125,7 @@ jobs:
           - { os: windows-latest, name: win }
           - { os: ubuntu-latest, name: linux }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: write
     defaults:
@@ -144,6 +144,10 @@ jobs:
       - run: npm ci
       - name: Check the logic
         run: node test/run.js
+      # whisper-cli for accurate speech, from whisper.cpp's source at a pinned commit (scripts/build-whisper.sh).
+      - name: Build whisper.cpp (Windows)
+        if: runner.os == 'Windows'
+        run: scripts/build-whisper.sh
       - name: Build this version
         env:
           VERSION: ${{ inputs.version }}
@@ -153,6 +157,7 @@ jobs:
         run: |
           npm version "$VERSION" --no-git-tag-version --allow-same-version
           npm run "dist:$TARGET"
+          if [ "$TARGET" = win ]; then test -f dist/win-unpacked/resources/whisper/whisper-cli.exe || { echo "::error::whisper-cli is not in the app"; exit 1; }; fi
       - name: Add to the release
         env:
           GH_TOKEN: ${{ github.token }}
