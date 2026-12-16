@@ -44,6 +44,8 @@ export type WebviewMessage =
   | { type: 'attach'; chatId?: string }
   /** Opens System Settings › Keyboard › Dictation (the mic's hint links there). */
   | { type: 'dictationSettings' }
+  /** The composer's "Microphone settings", after the mic found no microphone or was refused. */
+  | { type: 'micSettings' }
   /** The composer's mic: start (`on`) or stop dictating into that chat's message box. */
   | { type: 'dictate'; chatId: string; on: boolean }
   /** A step's image: the host answers with imageSrc when the webview may show it. */
@@ -196,7 +198,9 @@ export type HostMessage =
   /** The Welcome page's recent folders, newest first (the webview answers with an index, never a path). */
   | { type: 'recent'; items: RecentFolder[] }
   /** The named agents, with each one's folder as shown and agent's name; `screen`: who uses the screen and who waits. */
-  | { type: 'crew'; members: CrewMember[]; folders: Record<string, string>; agents: Record<string, string>; screen?: { holder?: string; waiting: string[] }; said?: string };
+  | { type: 'crew'; members: CrewMember[]; folders: Record<string, string>; agents: Record<string, string>; screen?: { holder?: string; waiting: string[] }; said?: string }
+  /** Words typed elsewhere (the built-in Agents window FriedLiver replaces) for the Welcome page's Describe-a-task box. */
+  | { type: 'draft'; text: string };
 
 export interface RecentFolder {
   name: string;
@@ -357,6 +361,7 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
     case 'openInbox':
     case 'otherAgents':
     case 'addAgent':
+    case 'micSettings':
     case 'dictationSettings':
       return { type: m.type };
     case 'openRecent':

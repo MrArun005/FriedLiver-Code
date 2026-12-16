@@ -128,6 +128,13 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
     <section class="acct-card" aria-labelledby="sys-title">
       <div class="acct-top">
         <h2 id="sys-title">Mac &amp; Windows control</h2>
+        {!s.supported && (
+          <span class="acct-tag" data-unsupported="">
+            Mac &amp; Windows only
+          </span>
+        )}
+        <span class="grow" />
+        {/* Never shown on where it can't work: off and greyed out on Linux, whatever the setting says. */}
         <Switch label="Mac & Windows control" on={on} disabled={!s.supported} onChange={(value) => send({ type: 'setSystem', key: 'enabled', value })} />
       </div>
       <p class="acct-note hint">
@@ -150,9 +157,9 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
         ))}
       </div>
       <div class="acct-block">
-        <h3>Inside apps</h3>
+        <h3>App control: inside your other apps</h3>
         <Segmented
-          label="Inside apps"
+          label="App control"
           value={s.appControl}
           onChange={(mode) => send({ type: 'setAppControl', mode })}
           options={[
@@ -160,7 +167,7 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
             { value: 'doit', label: 'Do it', disabled: !on },
           ]}
         />
-        <p class="hint">{s.appControl === 'doit' ? APP_CONTROL_WORDS.doit : APP_CONTROL_WORDS.careful}</p>
+        <p class="hint">{s.appControl === 'doit' ? APP_CONTROL_WORDS.doit : APP_CONTROL_WORDS.careful} Separate from a chat’s mode (Manual, Edit automatically, Full auto), which covers that chat’s files and commands.</p>
         <div class="acct-key" data-doit-sites="">
           <span class="grow">
             Only on sites I allow
@@ -187,7 +194,7 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
               </span>
             )}
           </span>
-          <Switch label="Only on sites I allow" on={!!s.doitOnlyListedSites} disabled={!on} onChange={(value) => send({ type: 'setDoitOnlyListed', value })} />
+          <Switch label="Only on sites I allow" on={on && !!s.doitOnlyListedSites} disabled={!on} onChange={(value) => send({ type: 'setDoitOnlyListed', value })} />
         </div>
         <h3>While you work</h3>
         <Segmented
@@ -214,10 +221,10 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
       </div>
       <div class="acct-block">
         <div class="acct-top">
-          <h3>Full auto may act without asking</h3>
-          <Switch label="Full auto may act without asking" on={s.fullAutoAllowed} disabled={!on} onChange={(value) => send({ type: 'setSystem', key: 'fullAutoAllowed', value })} />
+          <h3>Chats in Full auto may use your computer without asking</h3>
+          <Switch label="Chats in Full auto may use your computer without asking" on={on && s.fullAutoAllowed} disabled={!on} onChange={(value) => send({ type: 'setSystem', key: 'fullAutoAllowed', value })} />
         </div>
-        <p class="hint">Off: chats on Full auto still ask before they touch your computer. Reading the clipboard, window screenshots and terminal-like apps always ask.</p>
+        <p class="hint">Full auto is a chat mode. Off: chats in Full auto still ask before they open, read or use anything outside the project. Reading the clipboard, window screenshots and terminal-like apps always ask.</p>
         <p class="acct-note">
           <Button variant="link" onClick={() => send({ type: 'systemLog' })}>
             Show the action log

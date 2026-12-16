@@ -20,6 +20,7 @@ import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
 import { controlRisk, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
+import { parseOutline, type OutlineNode } from '../src/shared/outline';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -27,51 +28,9 @@ const ON = !!process.env.FRIEDLIVER_SYSTEM_SMOKE && (MAC || WIN);
 const signal = new AbortController().signal;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// ---- What an agent reads: the outline ----
+// ---- What an agent reads: the outline (src/shared/outline.ts) ----
 
-export interface OutlineNode {
-  id: string;
-  role: string;
-  name: string;
-  value?: string;
-  disabled: boolean;
-  focused: boolean;
-  more: boolean;
-}
-
-/** `#0.3 button "New Note" = "milk" (disabled) (focused) (more inside)`, one a line, after the "App — Title" line. */
-export function parseOutline(text: string): { title: string; nodes: OutlineNode[] } {
-  const lines = text.split('\n');
-  // The "App — Title" line is the one just before the first control.
-  const head = lines.findIndex((l, i) => !l.trimStart().startsWith('#') && !!lines[i + 1]?.trimStart().startsWith('#'));
-  const title = head >= 0 ? lines[head].split(' — ').slice(1).join(' — ') : '';
-  const nodes: OutlineNode[] = [];
-  for (const raw of lines) {
-    const m = /^\s*#(\d+(?:\.\d+)*) (.*)$/.exec(raw);
-    if (!m) continue;
-    let rest = m[2];
-    const flags = { disabled: false, focused: false, more: false };
-    for (;;) {
-      const f = / \((disabled|focused|more inside)\)$/.exec(rest);
-      if (!f) break;
-      flags[f[1] === 'more inside' ? 'more' : (f[1] as 'disabled' | 'focused')] = true;
-      rest = rest.slice(0, f.index);
-    }
-    const role = /^[a-z][a-z ]*?(?= "| = "|$)/.exec(rest)?.[0] ?? rest;
-    rest = rest.slice(role.length);
-    let name = '';
-    let value: string | undefined;
-    if (rest.startsWith(' "')) {
-      const split = rest.indexOf('" = "');
-      if (split >= 0) {
-        name = rest.slice(2, split);
-        value = rest.slice(split + 5, -1);
-      } else name = rest.slice(2, -1);
-    } else if (rest.startsWith(' = "')) value = rest.slice(4, -1);
-    nodes.push({ id: m[1], role, name, ...(value !== undefined ? { value } : {}), ...flags });
-  }
-  return { title, nodes };
-}
+export { parseOutline, type OutlineNode };
 
 // ---- The scripted agent ----
 

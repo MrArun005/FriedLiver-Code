@@ -49,12 +49,31 @@ JSON.stringify(out);`;
 /**
  * Windows: the microphone is off for this app when any of the switches Settings → Privacy → Microphone writes says
  * Deny: the device for everyone (HKLM), for this user (HKCU), or for desktop apps (HKCU …\\NonPackaged).
+ * UI Automation needs no permission, but it can still fail (a broken install, a locked desktop, a policy): a self-test
+ * on a harmless window, the taskbar, read through the same API system_ui_* uses (its name and its children; nothing
+ * is pressed, focused or typed). Without a taskbar (Explorer not running), any top-level window will do.
  */
 export const WIN_CHECK = String.raw`$base = 'Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
 function V($k) { try { (Get-ItemProperty -LiteralPath $k -Name Value -ErrorAction Stop).Value } catch { $null } }
 $vals = @((V "HKLM:\$base"), (V "HKCU:\$base"), (V "HKCU:\$base\NonPackaged"))
 $mic = if ($vals -contains 'Deny') { 'missing' } else { 'granted' }
-[Console]::Out.Write((@{ microphone = $mic } | ConvertTo-Json -Compress))`;
+$uia = 'missing'; $seen = ''
+try {
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+  $A = [System.Windows.Automation.AutomationElement]; $all = [System.Windows.Automation.Condition]::TrueCondition
+  $root = $A::RootElement
+  $bar = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty, 'Shell_TrayWnd')))
+  if ($bar -ne $null) {
+    $kids = $bar.FindAll([System.Windows.Automation.TreeScope]::Children, $all)
+    $seen = 'taskbar "' + $bar.Current.Name + '" with ' + $kids.Count + ' parts'
+    if ($kids.Count -gt 0) { $uia = 'granted' }
+  } else {
+    $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $all)
+    $seen = '' + $wins.Count + ' top-level windows, no taskbar'
+    if ($wins.Count -gt 0) { $uia = 'granted' }
+  }
+} catch { $seen = 'UI Automation failed: ' + $_.Exception.Message }
+[Console]::Out.Write((@{ microphone = $mic; uia = $uia; uiaSeen = $seen } | ConvertTo-Json -Compress))`;
 
 export function checkExec(platform: 'mac' | 'win'): Exec {
   return platform === 'mac' ? { ...jxa(MAC_CHECK), timeoutMs: 10_000 } : { ...powershell(WIN_CHECK), timeoutMs: 20_000 };

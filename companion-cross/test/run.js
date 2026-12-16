@@ -540,6 +540,59 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
 }
 console.log('wake controls: ok');
 
+// ---- the first launch: the character shared with FriedLiver's setup (setup.js) ----
+{
+  const s = require('../src/setup.js');
+  // The built-in characters are the files in src/characters (and the Mac's, and the editor's list).
+  const shipped = fs.readdirSync(path.join(__dirname, '../src/characters')).filter((f) => f.endsWith('.svg') && !f.endsWith('-run.svg')).map((f) => f.slice(0, -4)).sort();
+  assert.deepStrictEqual([...s.BUILT_IN].sort(), shipped);
+  const editorList = fs.readFileSync(path.join(__dirname, '../../extensions/friedliver-agents/src/shared/firstRun.ts'), 'utf8');
+  for (const id of s.BUILT_IN) assert.ok(editorList.includes(`{ id: '${id}',`), `the editor's setup lists ${id}`);
+
+  // The file FriedLiver writes (setupShare.ts): a built-in character and the wake word, nothing else.
+  assert.deepStrictEqual(s.parseShared('{"v":1,"character":"owl","wake":true,"at":5,"by":"editor"}'), { v: 1, character: 'owl', wake: true, at: 5, by: 'editor' });
+  assert.strictEqual(s.parseShared('{"v":1,"character":"..\\\\evil","wake":true,"at":5}'), null, 'only a built-in character');
+  assert.strictEqual(s.parseShared('{"v":1,"character":"owl","wake":1,"at":5}'), null);
+  assert.strictEqual(s.parseShared('{"v":1,"character":"owl","wake":true}'), null);
+  assert.strictEqual(s.parseShared('garbage'), null);
+
+  // Newer wins; the same or older is not taken again; the wake word's name follows the character again.
+  assert.deepStrictEqual(s.adopt({ sharedSetupAt: 4 }, { character: 'owl', wake: true, at: 5 }), { character: 'owl.svg', wakeWord: true, wakeName: '', sharedSetupAt: 5 });
+  assert.strictEqual(s.adopt({ sharedSetupAt: 5 }, { character: 'owl', wake: true, at: 5 }), null);
+  assert.strictEqual(s.adopt({}, null), null);
+  assert.strictEqual(s.adopt({}, { character: 'fox', wake: false, at: 1 }).wakeWord, false);
+
+  // Written whole, 0600 in a 0700 folder, read back the same; a file of one's own is never shared.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'companion-setup-'));
+  const file = s.sharedPath(home);
+  assert.strictEqual(s.writeShared({ character: 'thunder', wake: true, at: 9 }, file), true);
+  assert.deepStrictEqual(s.readShared(file), { v: 1, character: 'thunder', wake: true, at: 9, by: 'companion' });
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(file)), ['setup.json'], 'no .part file left');
+  if (process.platform !== 'win32') {
+    assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+    assert.strictEqual(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
+  }
+  assert.strictEqual(s.writeShared({ character: 'hulk', wake: true, at: 9 }, file), false);
+  assert.strictEqual(s.builtInId('fox.svg'), 'fox');
+  assert.strictEqual(s.builtInId('Fox.SVG'), 'fox');
+  assert.strictEqual(s.builtInId('hulk.png'), null);
+  assert.strictEqual(s.builtInId(null), null);
+  fs.rmSync(home, { recursive: true, force: true });
+
+  // Shown until finished once.
+  assert.strictEqual(s.shouldShow({}), true);
+  assert.strictEqual(s.shouldShow({ setupDone: true }), false);
+
+  // The microphone switches: any Deny turns it off; reg.exe's output read for the value only.
+  assert.strictEqual(s.regValue('\r\nHKEY_CURRENT_USER\\Software\\...\\microphone\r\n    Value    REG_SZ    Deny\r\n'), 'Deny');
+  assert.strictEqual(s.regValue('ERROR: The system was unable to find the specified registry key or value.'), null);
+  assert.strictEqual(s.micState(['Allow', null, 'Allow']), 'granted');
+  assert.strictEqual(s.micState(['Allow', 'Deny', null]), 'missing');
+  assert.strictEqual(s.micState([null, null, null]), 'granted', 'no switch written: Windows allows by default');
+  assert.strictEqual(s.MIC_PANE, 'ms-settings:privacy-microphone');
+  assert.strictEqual(s.EDITOR_SETUP, 'friedliver://friedliver.friedliver-agents/setup');
+}
+console.log('first-launch setup: ok');
 // ---- updates: companion-v… releases from GitHub only, checked against GitHub's recorded SHA-256 ----
 (async () => {
   const u = require('../src/updates.js');

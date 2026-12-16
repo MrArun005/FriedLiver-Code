@@ -43,7 +43,7 @@ const WORDS: Record<PermissionKey, { name: string; why: string }> = {
   screen: { name: 'Screen Recording', why: 'Window titles in the app list, and window screenshots for the pointer tools.' },
   microphone: { name: 'Microphone', why: 'Dictation in the composer and the Companion’s voice.' },
   speech: { name: 'Speech Recognition', why: 'Turns what you say into text, on this Mac.' },
-  uia: { name: 'UI Automation', why: 'Reading and using other apps’ controls. Windows asks for nothing here.' },
+  uia: { name: 'UI Automation', why: 'Reading and using other apps’ controls. Windows asks for nothing: checked by reading the taskbar, which changes nothing.' },
 };
 
 /** Which rows each system shows, in order. */
@@ -58,12 +58,16 @@ const isState = (v: unknown): v is PermissionState => v === 'granted' || v === '
 /** The rows for a platform from what the OS said (`states`, as the checker printed it); anything unsaid is unknown. */
 export function setupRows(platform: SetupPlatform, states: Partial<Record<string, unknown>>): PermissionRow[] {
   return SETUP_KEYS[platform].map((key) => {
-    const state: PermissionState = key === 'uia' ? 'none' : isState(states[key]) ? states[key] : 'unknown';
+    const state: PermissionState = isState(states[key]) ? states[key] : 'unknown';
     return { key, ...WORDS[key], state, pane: !!SETTINGS_PANES[platform]?.[key] };
   });
 }
 
-/** Whether app control has all it needs to act (accessibility on the Mac; nothing on Windows). Microphone and speech are for voice only. */
+/**
+ * Whether app control has all it needs to act: Accessibility on the Mac, UI Automation answering on Windows (its
+ * self-test). Microphone and speech are for voice only (typing works without them); Screen Recording only adds titles
+ * and window pictures.
+ */
 export const readyToAct = (rows: PermissionRow[]): boolean => rows.length > 0 && rows.every((r) => r.state !== 'missing' || r.key === 'microphone' || r.key === 'speech' || r.key === 'screen');
 
 export type SetupMessage = { type: 'ready' } | { type: 'recheck' } | { type: 'open'; key: PermissionKey } | { type: 'close' };

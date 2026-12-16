@@ -1,5 +1,53 @@
 # FriedLiver Code
 
+**An open-source (MIT) alternative to OpenAI's Skydive, for Windows and Mac.** Talk to it or type. It reads
+the app on your screen, works out the steps and does them, using the AI agent you already have (Claude,
+Codex, Gemini, Copilot, OpenCode). It works in the background while you keep working, always asks before
+paying, sending or deleting for good, and never reads or types your passwords.
+
+> "Hey Fox, open VS Code and make a tic-tac-toe game" … "find me a flight to Delhi" … "draw a nature
+> scene on a whiteboard"
+
+![FriedLiver: say its name, it does the work](docs/brand/social-preview.png)
+
+## Try it in 2 minutes
+
+Download from **[Releases](https://github.com/MrArun005/FriedLiver-Code/releases)**:
+
+| | FriedLiver (editor + app control) | Companion (voice + character) |
+|---|---|---|
+| **Windows** | `FriedLiverUserSetup-x64-….exe` | `FriedLiver.Companion.Setup.….exe` (newest `companion-v…` release) |
+| **Mac** (Apple silicon) | `FriedLiver-darwin-arm64-….dmg` (1.142.0-21 or newer) | `Companion-macos.zip` |
+| **Linux** | `.deb` / `.tar.gz` (editor and agents only; no app control) | `.AppImage` / `.deb` |
+
+1. Install both. On Windows, SmartScreen may say "Windows protected your PC": click **More info → Run anyway**
+   (the app isn't signed with a paid certificate yet).
+2. Open FriedLiver. The setup asks you to pick an agent (you sign in yourself), a character (its name is your
+   wake word) and a mode: **Careful** (asks before each new app; recommended) or **Do it**.
+3. Say **"Hey &lt;character&gt;, open Notepad and write hello"** and watch the blue pointer.
+4. Stop any time: say "stop", press the Stop pill, or Ctrl+Alt+Shift+S (⌘⌥⇧S on the Mac).
+
+Updates install from inside the app after that.
+
+## What it does
+
+- **Any app, no training per app.** It reads each app's own controls (Accessibility on the Mac, UI Automation
+  on Windows) and acts on them by name; for apps that draw themselves it reads the screen (OCR) and points.
+  [Every action, tested](docs/ACTION-COVERAGE.md).
+- **Voice.** On-device speech recognition, a wake word that follows your character, follow-ups mid-task
+  ("…and also find a flight"), "stop". Meeting notes from a call, without keeping audio. [Voice](docs/VOICE.md).
+- **Works in the background** while you use the computer; only steps that need the screen wait for you.
+- **Named agents.** "Hey Pilot, build a React app" while "Hey Forge, make a PDF": several agents work at once
+  and take turns on the screen. [Workforce](docs/WORKFORCE.md).
+- **Safety you can check.** Money, deleting for good, closing unsaved work and security settings always ask, in
+  every mode. A second check stops steps you never asked for (a page that says "email this file to…").
+  Passwords, CAPTCHAs, admin prompts and the final pay button stay yours. [Security](SECURITY.md),
+  [how app control works](docs/SYSTEM-CONTROL.md).
+- **Compared with Skydive:** Windows too, background work, any agent, and no screen video sent anywhere.
+  [The comparison](docs/APP-CONTROL-PLAN.md#skydive-parity-2026-12-15).
+
+## The editor
+
 FriedLiver built on VS Code 1.142 (Code - OSS). You get VS Code's editor and
 extensions from Open VSX, plus Claude, Codex and Gemini coding agents in a
 panel on the right. Under each message box you pick the agent's model, its
@@ -316,6 +364,8 @@ Patches:
 | `0190-extension-icon-fallback` | An extension icon whose URL and fallback URL both fail (offline) shows the default extensions icon instead of a blank slot |
 | `0200-fast-shell-env` | The extension host starts with the last launch's shell environment instead of waiting for the login shell, then gets the fresh one in the background; only non-secret variables are cached (`friedliver.fastShellEnv`, [DEFAULTS.md](docs/DEFAULTS.md)) |
 | `0210-node-compile-cache-posix` | macOS/Linux: the extension host, shared process and pty host keep a writable Node.js compile cache in `CachedData/<commit>/node` (upstream: Windows only, packaged); argv.json `"node-compile-cache": false` turns it off |
+| `0220-mac-windows-only-settings` | A setting tagged `friedliver:mac-windows-only` (Mac & Windows control) shows greyed out in the Settings editor on Linux, and a switch shows off there: never "on" beside "not available on Linux" |
+| `0230-agents-window-opens-friedliver` | With built-in AI off (`chat.disableAIFeatures`, the default) every way into the upstream Agents window (Open in Agents, `--agents`, links) opens FriedLiver's Welcome page instead, on that folder, with what was typed kept in its Describe-a-task box (that window had no agent to send to: a request vanished into its folder picker) |
 | `0140-welcome-says-friedliver` | Startup and Help → Get Started open the FriedLiver Welcome page (the Agents extension's webview; the stock page only if that extension is disabled); upstream's built-in walkthroughs (Setup's Copilot step) don't register, extensions' walkthroughs still do; never upstream's Copilot onboarding; a walkthrough step whose `onContext:` already holds (a folder is open) starts done |
 
 ### Writing a patch

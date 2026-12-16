@@ -5,7 +5,9 @@ import path from 'node:path';
 import * as vscode from 'vscode';
 import type { VendorAgentId } from '@friedliver/main/agents/registry';
 import { Accounts } from './host/accounts';
-import { ACCOUNTS_PANEL, AccountsPage } from './host/accountsPage';
+import { ACCOUNTS_PANEL, AccountsPage, userSettingObject } from './host/accountsPage';
+import { execFile } from 'node:child_process';
+import { activateRestricted } from './restricted';
 import { BrowserPanel } from './host/browser';
 import { ActionBatcher } from './host/batch';
 import { runRewind } from './host/rewindFlow';
@@ -19,7 +21,7 @@ import { registerBeforeProvider, viewChanges } from './host/changes';
 import { AgentCore, VENDOR_AGENTS, messageOf } from './host/core';
 import { CustomSecrets, parseCustomAgents, publicCustomAgents, type CustomAgentConfig } from './host/customAgents';
 import { OTHER_AGENTS } from './host/otherAgents';
-import { Dictation, dictationSettings, PRIVACY_PANES, helperArgs, helperPath } from './host/dictation';
+import { Dictation, dictationSettings, helperArgs, helperPath, micSettings } from './host/dictation';
 import { EditorAgent } from './host/editor';
 import { InlineEditor } from './host/inlineEditor';
 import { imagePreview, imageThumb, workerScaler } from './host/imageAccess';
@@ -29,7 +31,11 @@ import { insideRoots } from './host/paths';
 import { ensureFile, importRules, loadRules, PROJECT_MEMORY, PROJECT_RULES, remember } from './host/sharedRules';
 import { StateFile } from './host/persist';
 import { CompanionFeedFile } from './host/companionFeed';
-import { SetupPage } from './host/setupPage';
+import { SetupPage, type SetupHost } from './host/setupPage';
+import { runTryIt } from './host/setupTry';
+import { readSharedSetup, writeSharedSetup } from './host/setupShare';
+import { AGENT_TITLES, parseChoices, SETUP_AGENTS, SETUP_TOOLS } from './shared/firstRun';
+import { draftFrom } from './shared/welcome';
 import { ActionHistory } from './host/actionHistory';
 import { HistoryPage } from './host/historyPage';
 import { isUiTool } from './shared/system';
@@ -86,6 +92,8 @@ let controller: Controller | undefined;
 const CLAUDE_CONFIG = () => path.join(os.homedir(), '.claude.json');
 
 export async function activate(context: vscode.ExtensionContext) {
+  // Restricted Mode: only the views that say why nothing starts and offer to trust the folder (src/restricted.ts).
+  if (!vscode.workspace.isTrusted) return activateRestricted(context);
   perfMark('activate:start');
   controller = new Controller(context);
   perfMark('activate:constructed');
@@ -239,12 +247,9 @@ export class Controller {
       return helperArgs(voice.get('language'), voice.get('silenceSeconds'));
     },
     post: (surface, chatId, update) => post(surface, { type: 'dictation', chatId, ...update }),
-    denied: (code) => {
-      void vscode.window.showWarningMessage('FriedLiver needs microphone and speech permission', 'Open System Settings').then((pick) => {
-        if (pick) void vscode.env.openExternal(vscode.Uri.parse(PRIVACY_PANES[code], true));
-      });
-    },
-    failed: (message) => void vscode.window.showWarningMessage(`Dictation stopped: ${message}`),
+    // Both are said under the message box, with a link to the settings and "type instead" (shared/dictation.ts micProblem).
+    denied: (code) => this.log.warn(`Dictation: ${code === 'mic-denied' ? 'microphone' : 'speech recognition'} permission is off.`),
+    failed: (message) => this.log.warn(`Dictation stopped: ${message}`),
   });
 
   constructor(private readonly context: vscode.ExtensionContext) {
@@ -328,7 +333,7 @@ export class Controller {
     });
     this.systemControl = system;
     perfMark('ctor:pointer+system');
-    this.setupPage = new SetupPage(context.extensionUri, context.globalState);
+    this.setupPage = new SetupPage(context.extensionUri, context.globalState, this.setupHost(system));
     this.actionHistory = new ActionHistory(context.globalState, (file) => system.windowShots().includes(file), () => system.undoable(), () => void this.historyPage?.refresh());
     this.historyPage = new HistoryPage(context.extensionUri, this.actionHistory, system, (line) => this.systemLog.appendLine(line));
     context.subscriptions.push(this.setupPage, this.historyPage);
@@ -596,9 +601,15 @@ export class Controller {
     command('friedliver.toggleCodeAndChat', () => this.toggleCodeAndChat());
     command('friedliver.openTasks', () => this.openTasks());
     command('friedliver.commandCenter', () => this.openCommandCenter());
-    command('friedliver.welcome', () => this.openWelcome());
+    // `{ draft }`: what was typed in the built-in Agents window, which patch 0230 sends here instead of opening it.
+    command('friedliver.welcome', (opts?: unknown) => this.openWelcome(draftFrom(opts)));
     // The title bar's Needs-you pill (§2.33) opens the Agent Manager, where Needs you is the first column.
     command('friedliver.needsYou.open', () => this.openTasks());
+    // The first start on a Mac or PC: until the setup is finished, it opens once by itself in an empty window; with a
+    // file open it never takes the editor away, and a status bar entry offers it instead.
+    if (context.extensionMode !== vscode.ExtensionMode.Test && systemPlatform() && !this.setupPage.finished) {
+      setTimeout(() => (vscode.window.visibleTextEditors.length ? this.offerSetup(context) : this.setupPage.showOnce()), 1500);
+    }
     // An empty window opens on the Welcome page (§6.15: the stock walkthrough can't show live agents).
     if (context.extensionMode !== vscode.ExtensionMode.Test && !vscode.workspace.workspaceFolders?.length && !vscode.window.visibleTextEditors.length && vscode.workspace.getConfiguration('friedliver.welcome').get<boolean>('onEmptyWindow', true))
       setTimeout(() => this.openWelcome(), 0);
@@ -1027,7 +1038,11 @@ export class Controller {
             post(surface, { type: 'imageStore', store: this.imageInfo() });
             this.refreshClaudeSessions();
           }
-          if (surface.kind === 'welcome') void this.sendRecent(surface);
+          if (surface.kind === 'welcome') {
+            void this.sendRecent(surface);
+            if (this.welcomeDraft) post(surface, { type: 'draft', text: this.welcomeDraft });
+            this.welcomeDraft = undefined;
+          }
           if (surface.kind === 'command') this.postCrew();
           if (surface.kind === 'chat') {
             this.replay = this.replay.filter((r) => r.until > Date.now());
@@ -1139,6 +1154,11 @@ export class Controller {
         case 'dictationSettings': {
           const settings = dictationSettings();
           if (settings) await vscode.env.openExternal(vscode.Uri.parse(settings, true));
+          return;
+        }
+        case 'micSettings': {
+          const pane = micSettings();
+          if (pane) await vscode.env.openExternal(vscode.Uri.parse(pane, true));
           return;
         }
         case 'dictate':
@@ -1534,9 +1554,18 @@ export class Controller {
   }
 
   /** The Welcome page (COMPONENTS.md v2 §2.38): live agents, recent folders, an Ask box. */
-  openWelcome(): void {
+  /** A request typed elsewhere waiting for the Welcome page's box (sent when the page says it is ready). */
+  private welcomeDraft?: string;
+
+  openWelcome(draft?: string): void {
+    if (draft) this.welcomeDraft = draft;
     if (this.welcomePanel) {
       this.welcomePanel.reveal();
+      const surface = [...this.surfaces].find((s) => s.kind === 'welcome');
+      if (surface && this.welcomeDraft) {
+        post(surface, { type: 'draft', text: this.welcomeDraft });
+        this.welcomeDraft = undefined;
+      }
       return;
     }
     const panel = vscode.window.createWebviewPanel('friedliver.welcome', 'Welcome', vscode.ViewColumn.Active, { retainContextWhenHidden: false });
@@ -2397,6 +2426,85 @@ export class Controller {
     void this.core.reconfigure(restart);
   }
 
+  // ---- First-run setup (host/setupPage.ts, shared/firstRun.ts) ----
+
+  /** "Set up FriedLiver" in the status bar until the setup is finished: the quiet way to offer it with files open. */
+  private offerSetup(context: vscode.ExtensionContext): void {
+    const item = vscode.window.createStatusBarItem('friedliver.setup', vscode.StatusBarAlignment.Left, 0);
+    item.name = 'FriedLiver setup';
+    item.text = '$(rocket) Set up FriedLiver';
+    item.tooltip = 'Pick an agent and a character, set up app control and voice, and try it (3 minutes)';
+    item.command = 'friedliver.system.setup';
+    item.show();
+    const hide = setInterval(() => {
+      if (this.setupPage.finished) {
+        item.dispose();
+        clearInterval(hide);
+      }
+    }, 5000);
+    context.subscriptions.push(item, { dispose: () => clearInterval(hide) });
+  }
+
+  /** What the setup reads and writes: the user's own settings, Agents & Accounts, the shared character, the try-it. */
+  private setupHost(system: SystemControl): SetupHost {
+    const sys = () => vscode.workspace.getConfiguration('friedliver.system');
+    // The user's own values only: a mode counts as chosen once the tools that act in apps are on.
+    const load = async () => {
+      const agent = vscode.workspace.getConfiguration('friedliver.voice').inspect<unknown>('agent')?.globalValue;
+      const shared = await readSharedSetup();
+      const mode = sys().inspect<unknown>('appControl')?.globalValue;
+      const work = sys().inspect<unknown>('whileIWork')?.globalValue;
+      return { choices: parseChoices({ agent, character: shared?.character, mode: this.uiToolsOn() ? mode : undefined, work }) };
+    };
+    return {
+      agents: () =>
+        SETUP_AGENTS.map((key) => {
+          const r = this.accounts.record(key);
+          return { key, name: AGENT_TITLES[key], state: r?.status ?? 'unknown', available: key !== 'antigravity' || process.platform === 'darwin' };
+        }),
+      onAgentsChanged: this.accounts.onDidUpdate,
+      checkAgent: async (agent) => void (await this.accounts.check(agent)),
+      // The person signs in themselves, on the agent's card in Agents & Accounts: never from here.
+      signIn: (agent) => this.accountsPage.show(agent),
+      load,
+      apply: async (c) => {
+        if (c.agent) await vscode.workspace.getConfiguration('friedliver.voice').update('agent', c.agent, vscode.ConfigurationTarget.Global);
+        if (c.character) {
+          // The Companion takes the character from here (and turns its wake word on), and says what it listens for.
+          await writeSharedSetup({ character: c.character, wake: true, at: Date.now(), by: 'editor' }).catch((err) => this.log.warn(`Setup: couldn't share the character with the Companion: ${messageOf(err)}`));
+        }
+        if (c.mode) {
+          await this.accountsPage.setAppControl(c.mode);
+          // Choosing a mode turns app control on: the tools that act inside apps, which are off until the user says so.
+          if (sys().inspect<unknown>('appControl')?.globalValue === c.mode) {
+            const tools = { ...userSettingObject(sys().inspect<unknown>('tools')?.globalValue), ...Object.fromEntries(SETUP_TOOLS.map((t) => [t, true])) };
+            await sys().update('tools', tools, vscode.ConfigurationTarget.Global);
+            if (sys().inspect<unknown>('enabled')?.globalValue === false) await sys().update('enabled', true, vscode.ConfigurationTarget.Global);
+          }
+        }
+        if (c.work) await this.accountsPage.setWhileIWork(c.work);
+        const saved = await load();
+        return { ...(c.character ? { character: c.character } : {}), ...saved.choices };
+      },
+      tryIt: async (progress) => {
+        const platform = system.platform;
+        if (!platform) return { status: 'failed', steps: [], error: 'App control is not supported on this system yet.' };
+        const result = await runTryIt({ control: system, platform, progress });
+        this.systemLog.appendLine(`${new Date().toISOString()} setup try-it: ${result.status}${result.error ? ` (${result.error})` : ''}`);
+        return result;
+      },
+      // Finder with FriedLiver selected, to drag into Accessibility or Screen Recording when it isn't listed.
+      reveal: () => {
+        if (process.platform === 'darwin') execFile('/usr/bin/open', ['-R', appBundle(vscode.env.appRoot)], () => undefined);
+      },
+    };
+  }
+
+  /** Whether the user turned the tools that act inside apps on (all of them read and act: the setup's "on"). */
+  private uiToolsOn(): boolean {
+    return systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).tools.system_ui_act;
+  }
+
   // ---- Voice from the Companion ----
 
   /** Something else voice "stop" should stop (the app-control work registers its actions here). */
@@ -2432,7 +2540,11 @@ export class Controller {
       error: (err) => this.log.warn(`Meeting notes: ${messageOf(err)}`),
     });
     const link = new VoiceLink({
-      message: (m) => void (m.type === 'notes' ? notes.take(m) : run.take(m)),
+      message: (m) => {
+        // A spoken request while the setup is open: its try-it step says voice reached FriedLiver.
+        if (m.type === 'final' && m.text.trim()) this.setupPage.voiceHeard(m.text);
+        void (m.type === 'notes' ? notes.take(m) : run.take(m));
+      },
       workspace: () => vscode.workspace.name ?? '',
       agents: () => this.workforce.names(),
       log: (line) => this.log.warn(line),
@@ -2496,3 +2608,4 @@ function markFile(agent: AgentKey): string {
 function clamp(value: number, min: number, max: number): number {
   return Number.isFinite(value) ? Math.min(Math.max(Math.round(value), min), max) : min;
 }
+

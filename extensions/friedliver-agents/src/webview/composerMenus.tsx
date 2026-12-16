@@ -239,7 +239,7 @@ export function ModesMenu({ chat, close }: MenuProps) {
   return (
     <div ref={panel} class="cc-menu cc-modes-menu" role="menu" aria-label="Modes" onKeyDown={onKeyDown}>
       <div class="cc-menu-title">
-        Modes
+        Chat mode
         <span class="cc-keys" aria-label="Shift+Tab to switch">
           <kbd>⇧</kbd> + <kbd>tab</kbd> to switch
         </span>
@@ -254,6 +254,7 @@ export function ModesMenu({ chat, close }: MenuProps) {
           {now === m && <Icon name="check" size={16} />}
         </button>
       ))}
+      <p class="cc-menu-note hint">For this chat’s files and commands. What agents may do in your other apps (Careful or Do it) is App control, in Agents &amp; Accounts.</p>
       <Divider />
       <EffortRow chat={chat} icon />
       {toggles.map((o) => (

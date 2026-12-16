@@ -383,11 +383,12 @@ describe('the overlay process', () => {
 });
 
 describe('system_ui_annotate', () => {
-  it('is a UI tool, off until the user turns it on, with a schema', () => {
+  it('is a UI tool, on by default (the user can turn it off), with a schema', () => {
     expect(SYSTEM_TOOLS).toContain('system_ui_annotate');
     expect(UI_TOOLS).toContain('system_ui_annotate');
-    expect(DEFAULT_OFF.has('system_ui_annotate')).toBe(true);
-    expect(systemSettings(() => undefined).tools.system_ui_annotate).toBe(false);
+    expect(DEFAULT_OFF.has('system_ui_annotate')).toBe(false);
+    expect(systemSettings(() => undefined).tools.system_ui_annotate).toBe(true);
+    expect(systemSettings((k) => (k === 'tools' ? { globalValue: { system_ui_annotate: false } } : undefined)).tools.system_ui_annotate).toBe(false);
     const tool = TOOLS.find((t) => t.name === 'system_ui_annotate')!;
     expect(tool.description).toMatch(/never clicks or types/);
     expect((tool.inputSchema as { required: string[] }).required).toEqual(['shape']);
@@ -541,7 +542,9 @@ describe('teach mode ("Show me how")', () => {
   });
 
   it('comes from the user only, and turns on reading, drawing and replies', () => {
-    const at = (where: 'globalValue' | 'workspaceValue' | 'defaultValue') => systemSettings((k) => (k === 'showMeHow' ? { [where]: true } : undefined));
+    // The user turned the reading, drawing and reply tools off (all are on by default): teach mode turns those three on.
+    const off = { system_ui_read: false, system_ui_annotate: false, system_ui_say: false, system_ui_act: false, system_ui_type: false };
+    const at = (where: 'globalValue' | 'workspaceValue' | 'defaultValue') => systemSettings((k) => (k === 'showMeHow' ? { [where]: true } : k === 'tools' ? { globalValue: off } : undefined));
     expect(at('globalValue')).toMatchObject({ showMeHow: true, tools: { system_ui_read: true, system_ui_annotate: true, system_ui_say: true, system_ui_act: false, system_ui_type: false } });
     expect(at('workspaceValue')).toMatchObject({ showMeHow: false, tools: { system_ui_annotate: false, system_ui_say: false } });
     expect(at('defaultValue').showMeHow).toBe(false);
@@ -554,10 +557,10 @@ describe('teach mode ("Show me how")', () => {
 });
 
 describe('replies on the screen (system_ui_say)', () => {
-  it('is a UI tool, off until the user turns it on, with a schema', () => {
+  it('is a UI tool, on by default (the user can turn it off), with a schema', () => {
     expect(SYSTEM_TOOLS).toContain('system_ui_say');
     expect(UI_TOOLS).toContain('system_ui_say');
-    expect(systemSettings(() => undefined).tools.system_ui_say).toBe(false);
+    expect(systemSettings(() => undefined).tools.system_ui_say).toBe(true);
     const tool = TOOLS.find((t) => t.name === 'system_ui_say')!;
     expect(tool.description).toMatch(/never clicks or types/);
     expect((tool.inputSchema as { required: string[] }).required).toEqual(['text']);

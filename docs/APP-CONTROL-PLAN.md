@@ -8,7 +8,7 @@ FriedLiver's browser) is still the owner's to try.
 
 One branch with all finished app-control work, for a beta; nothing released or merged to main.
 
-- **Acting in apps** (macOS and Windows, off until turned on): `system_ui_read`/`act`/`keys`/`type`/`point`/`plan`,
+- **Acting in apps** (macOS and Windows, on by default in Careful since 2026-12-16; any tool can be turned off): `system_ui_read`/`act`/`keys`/`type`/`point`/`plan`,
   careful and Do it, the money and caution stops (Add to Cart is no payment; a money word in any of the supported
   languages still is), the second check, while-you-work background mode, redirect mid-task.
 - **The FriedLiver pointer**: shows where and what app control acts on, notes and arrows (`system_ui_annotate`),

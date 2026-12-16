@@ -42,6 +42,12 @@ jobs:
       - run: npm ci
       - name: Check the logic
         run: node test/run.js
+      # The first launch on a real desktop, before the checks below start the app: its setup window shows by itself and
+      # is used through UI Automation (Owl, the microphone row against reg.exe, Done), a character chosen in FriedLiver's
+      # setup is taken by itself, and once finished it does not show again. Pictures are kept.
+      - name: Check the first launch's setup on a real desktop (Windows)
+        if: runner.os == 'Windows'
+        run: node test/setup-win.js reach-shots
       # Prompting other apps talks to Windows itself: checked here on a real desktop, with a picture of the result.
       - name: Check prompting another app's windows (Windows)
         if: runner.os == 'Windows'
@@ -81,6 +87,12 @@ jobs:
         with:
           name: companion-${{ matrix.name }}-desktop-check
           path: companion-cross/reach-shots/*.png
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && runner.os == 'Windows'
+        with:
+          name: companion-win-setup
+          path: companion-cross/reach-shots/win32-setup-*.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os == 'Windows'

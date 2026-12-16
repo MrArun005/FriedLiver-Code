@@ -2,7 +2,31 @@
 
 export type DictationState = 'idle' | 'listening' | 'stopping';
 /** What the host tells a chat's composer: its mic's state ('fallback': no helper, show the Fn Fn hint), or the words so far, or the input's loudness (0…1) for the visualizer. */
-export type DictationUpdate = { state: DictationState | 'fallback' } | { text: string; final: boolean } | { level: number };
+export type DictationUpdate = { state: DictationState | 'fallback' } | { text: string; final: boolean } | { level: number } | { problem: MicProblem };
+
+/**
+ * Why the mic can't listen, shown on screen under the message box (not only in the log): what happened, what to do,
+ * whether the OS has a microphone settings page to open, and "type instead".
+ */
+export interface MicProblem {
+  kind: 'no-mic' | 'denied' | 'unavailable' | 'failed';
+  title: string;
+  detail: string;
+  /** Offer "Microphone settings" (the host knows each OS's page; none on Linux). */
+  settings: boolean;
+}
+
+/** The problem for a helper error (host/dictation.ts parseHelperLine codes) on this platform. */
+export function micProblem(code: string, message: string, platform: 'mac' | 'windows' | 'linux'): MicProblem {
+  const settings = platform !== 'linux';
+  if (code === 'mic-denied' || code === 'speech-denied')
+    return { kind: 'denied', title: code === 'mic-denied' ? 'Microphone access is off' : 'Speech recognition is off', detail: 'Turn it on for FriedLiver in your system’s privacy settings, or type your message instead.', settings };
+  if (code === 'audio' && /not found|no (input|microphone|audio)|device/i.test(message))
+    return { kind: 'no-mic', title: 'No microphone found', detail: 'Connect or turn on a microphone, or type your message instead.', settings };
+  if (code === 'unavailable') return { kind: 'unavailable', title: 'Dictation isn’t available', detail: `${message} You can type your message instead.`.trim(), settings: false };
+  return { kind: 'failed', title: 'Dictation stopped', detail: `${message} You can type your message instead.`.trim(), settings };
+}
+
 
 /** The spoken segment: from `start`, `len` characters of the box (at first, the selection it replaces). */
 export interface Segment {
