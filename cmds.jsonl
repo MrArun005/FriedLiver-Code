@@ -3,3 +3,6 @@
 {"tool":"system_apps","args":{},"run":true}
 {"tool":"system_open","args":{"app":"Visual Studio Code"},"run":true,"shot":false}
 {"wait":8000,"tool":"system_apps","args":{},"run":true}
+{"tool":"system_ui_say","args":{"text":"Building a React tic-tac-toe: Notepad → Chrome. No VS Code on this machine.","seconds":6},"run":true,"shot":false}
+{"tool":"system_open","args":{"app":"Notepad"},"run":true,"shot":false}
+{"wait":4000,"tool":"system_ui_read","args":{"app":"Notepad"},"run":true}
