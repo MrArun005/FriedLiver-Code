@@ -77,3 +77,8 @@
 {"relay": {"say": "Searching YouTube for lo-fi music."}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_open", "args": {"url": "https://www.youtube.com/results?search_query=lofi+hip+hop+radio", "in": "Google Chrome"}}, "relayWaitMs": 2500, "shot": true}
 {"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; tail -3 \"$R/log.jsonl\" | cut -c1-200; ls \"$R/cmd\"","shot":true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1879 926", "wait": 600, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1770 880", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nPlay some lo-fi music on YouTube.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"wait":5000,"shot":true}
