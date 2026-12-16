@@ -460,6 +460,18 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
 
   afterAll(async () => {
     await stopVideo();
+    // The documents the suite opened in TextEdit are not reopened by the steps after it (ui-check.sh opens its own):
+    // TextEdit quit, its saved windows dropped. Only what this suite left; never on someone's own Mac (CI only).
+    if (MAC && process.env.CI) {
+      quit(['TextEdit']);
+      for (const d of [path.join(os.homedir(), 'Library/Containers/com.apple.TextEdit/Data/Library/Saved Application State/com.apple.TextEdit.savedState'), path.join(os.homedir(), 'Library/Saved Application State/com.apple.TextEdit.savedState')]) {
+        try {
+          execFileSync('/bin/rm', ['-rf', d]);
+        } catch {
+          // Not there.
+        }
+      }
+    }
     site?.close();
     await sys?.dispose();
     const rows = [['group', 'task', 'result', 'seconds', 'steps', 'note'], ...results.map((r) => [r.group, r.task, r.result, r.seconds.toFixed(1), String(r.steps), r.note])];
