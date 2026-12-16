@@ -264,6 +264,17 @@ describe('a voice session', () => {
     expect(s.take({ type: 'final', utterance: 'b', seq: 0, text: 'and add milk' }, 2000)).toEqual([{ kind: 'send', text: 'and add milk', first: true }]);
     expect(s.take({ type: 'cancel', utterance: 'nope' }, 2000)).toEqual([]);
   });
+
+  it('takes new words under a finished utterance\'s id as a new request; the same words again are not sent twice', () => {
+    // CI's wake check named each utterance by the second ("wake-<seconds>"): two requests can share an id. The second
+    // was taken for a late copy of the first and dropped without a reply, so the person's follow-up never arrived.
+    const s = new VoiceSession();
+    expect(s.take({ type: 'final', utterance: 'wake-1', seq: 0, text: 'open VS Code and make a game' }, 0)).toEqual([{ kind: 'send', text: 'open VS Code and make a game', first: true }]);
+    expect(s.take({ type: 'final', utterance: 'wake-1', seq: 0, text: 'open VS Code and make a game' }, 100)).toEqual([]);
+    expect(s.take({ type: 'final', utterance: 'wake-1', seq: 0, text: 'split the window' }, 200)).toEqual([{ kind: 'send', text: 'split the window', first: true }]);
+    // A stop said after it is still a stop.
+    expect(s.take({ type: 'final', utterance: 'wake-1', seq: 0, text: 'stop' }, 300)).toEqual([{ kind: 'stop' }]);
+  });
 });
 
 /** A core that records what voice asked of it. */
@@ -500,6 +511,44 @@ describe('the voice link', () => {
     await waitFor(() => replies.length === 2, 3000);
     expect(replies[1]).toEqual({ type: 'sent', text: 'and make it bold', into: 'turn' });
     client.close();
+  });
+
+  it('keeps the words of a hello that came while the editor was busy, says in the log how far words got, and still closes a silent one', async () => {
+    // CI, a loaded Mac runner: a follow-up ("split the window…") was sent by the Companion and never queued, with nothing
+    // in the log. One way to lose it: the editor held up past the hello deadline with the hello waiting unread. Kept.
+    const home = tmpDir('vl-');
+    const got: VoiceIn[] = [];
+    const logged: string[] = [];
+    const link = new VoiceLink({ message: (m) => got.push(m), workspace: () => 'shop', home, pid: 4444, helloMs: 200, log: (l) => logged.push(l) });
+    links.push(link);
+    await link.start(true);
+    const token = (JSON.parse(readFileSync(voiceLinkPath(home, 4444), 'utf8')) as VoiceLinkFile).token;
+    const c = await open(link.address);
+    // The link has taken the connection (its hello deadline runs from here).
+    await new Promise((r) => setTimeout(r, 50));
+    c.socket.write(line({ type: 'hello', token, client: 'test' }) + '\n' + line({ type: 'final', utterance: 'u2', seq: 0, text: 'split the window' }) + '\n');
+    // The editor busy past the deadline: nothing runs on its event loop meanwhile.
+    const until = Date.now() + 600;
+    while (Date.now() < until) {
+      // Busy.
+    }
+    await waitFor(() => got.length === 1 || c.socket.destroyed, 3000);
+    expect(got).toEqual([{ type: 'final', utterance: 'u2', seq: 0, text: 'split the window' }]);
+    expect(c.socket.destroyed).toBe(false);
+    // The log says how far the words got (which message, never its words).
+    expect(logged).toEqual(['Voice link: a Companion connected (1 open).', 'Voice link: final (u2, 0) received.']);
+
+    // A line the link does not take (here an utterance id longer than ids may be) is left out, and the log says so.
+    c.socket.write(line({ type: 'final', utterance: `wake-${'0'.repeat(36)}`, seq: 0, text: 'split the window' }) + '\n');
+    await waitFor(() => logged.length === 3, 3000);
+    expect(logged[2]).toBe('Voice link: a line that is not a message FriedLiver takes was left out.');
+    expect(got).toHaveLength(1);
+
+    // A connection that says nothing is still closed at the deadline, and the log says why.
+    const silent = await open(link.address);
+    await silent.closed;
+    expect(logged.at(-1)).toBe('Voice link: a connection did not say hello in time and was closed.');
+    c.socket.destroy();
   });
 
   it('closes a connection that never says hello', async () => {

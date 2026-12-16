@@ -82,6 +82,70 @@ func isSecure(_ element: AXUIElement) -> Bool {
     return role == "AXSecureTextField" || subrole == "AXSecureTextField"
 }
 
+/// What a read asks of each element. Asked in one message to the app (AXUIElementCopyMultipleAttributeValues), not
+/// one message an attribute: a web page has thousands of elements, and each message is a round trip to the app.
+let factNames: [String] = [kAXRoleAttribute as String, kAXSubroleAttribute as String, kAXTitleAttribute as String, kAXDescriptionAttribute as String,
+                           kAXTitleUIElementAttribute as String, kAXValueAttribute as String, kAXPlaceholderValueAttribute as String,
+                           kAXEnabledAttribute as String, kAXFocusedAttribute as String, kAXChildrenAttribute as String]
+let factList = factNames as CFArray
+
+/// One element's attributes, as `attribute` would give each (nil where the app has none).
+struct Facts {
+    var role = ""
+    var subrole = ""
+    var title: Any? = nil
+    var description: Any? = nil
+    var label: AXUIElement? = nil
+    var value: Any? = nil
+    var placeholder: Any? = nil
+    var enabled: Bool? = nil
+    var focused: Bool? = nil
+    var kids: [AXUIElement] = []
+    /// A password field: never described, read or filled.
+    var secure: Bool { role == "AXSecureTextField" || subrole == "AXSecureTextField" }
+}
+
+func facts(_ element: AXUIElement) -> Facts {
+    var answer: CFArray?
+    let result = AXUIElementCopyMultipleAttributeValues(element, factList, AXCopyMultipleAttributeOptions(rawValue: 0), &answer)
+    // The app did not answer in time, or the element is gone: as asking each attribute would have found, nothing.
+    if result == .cannotComplete || result == .invalidUIElement { return Facts() }
+    guard result == .success, let list = answer as? [AnyObject], list.count == factNames.count else {
+        // An app that does not take the question in one message: asked one attribute at a time, as before.
+        var f = Facts()
+        f.role = attribute(element, kAXRoleAttribute as String) ?? ""
+        f.subrole = attribute(element, kAXSubroleAttribute as String) ?? ""
+        f.title = attribute(element, kAXTitleAttribute as String) as String?
+        f.description = attribute(element, kAXDescriptionAttribute as String) as String?
+        f.label = attribute(element, kAXTitleUIElementAttribute as String)
+        f.value = attribute(element, kAXValueAttribute as String) as AnyObject?
+        f.placeholder = attribute(element, kAXPlaceholderValueAttribute as String) as String?
+        f.enabled = attribute(element, kAXEnabledAttribute as String)
+        f.focused = attribute(element, kAXFocusedAttribute as String)
+        f.kids = children(element)
+        return f
+    }
+    // Where the app has no such attribute the answer holds an error value (or null) in its place.
+    func at(_ index: Int) -> AnyObject? {
+        let found = list[index]
+        if found is NSNull { return nil }
+        if CFGetTypeID(found) == AXValueGetTypeID() && AXValueGetType(unsafeBitCast(found, to: AXValue.self)) == .axError { return nil }
+        return found
+    }
+    var f = Facts()
+    f.role = at(0) as? String ?? ""
+    f.subrole = at(1) as? String ?? ""
+    f.title = at(2)
+    f.description = at(3)
+    if let label = at(4), CFGetTypeID(label) == AXUIElementGetTypeID() { f.label = unsafeBitCast(label, to: AXUIElement.self) }
+    f.value = at(5)
+    f.placeholder = at(6)
+    f.enabled = at(7) as? Bool
+    f.focused = at(8) as? Bool
+    f.kids = at(9) as? [AXUIElement] ?? []
+    return f
+}
+
 let roleWords: [String: String] = [
     "AXButton": "button", "AXTextField": "text field", "AXTextArea": "text area", "AXStaticText": "text",
     "AXCheckBox": "checkbox", "AXRadioButton": "radio button", "AXPopUpButton": "popup", "AXMenuButton": "menu button",
@@ -96,8 +160,10 @@ let roleWords: [String: String] = [
 ]
 
 func roleWord(_ element: AXUIElement) -> String {
-    let role: String = attribute(element, kAXRoleAttribute as String) ?? ""
-    let subrole: String = attribute(element, kAXSubroleAttribute as String) ?? ""
+    roleWord(role: attribute(element, kAXRoleAttribute as String) ?? "", subrole: attribute(element, kAXSubroleAttribute as String) ?? "")
+}
+
+func roleWord(role: String, subrole: String) -> String {
     if subrole == "AXSearchField" { return "search field" }
     if subrole == "AXSwitch" || subrole == "AXToggle" { return "switch" }
     // A menu bar extra (Wi-Fi, the clock, a third-party icon): ControlCenter's and SystemUIServer's.
@@ -110,15 +176,17 @@ func roleWord(_ element: AXUIElement) -> String {
 
 /// What a person would call it: its title, else its description, else the label that names it.
 func nameOf(_ element: AXUIElement, role: String) -> String {
-    if let title = text(attribute(element, kAXTitleAttribute as String) as String?, max: 160) { return title }
-    if let description = text(attribute(element, kAXDescriptionAttribute as String) as String?, max: 160) { return description }
-    if let label: AXUIElement = attribute(element, kAXTitleUIElementAttribute as String),
-       let value = text(attribute(label, kAXValueAttribute as String) as String?, max: 160) { return value }
-    if role == "text" || role == "heading" || role == "link", let value = text(attribute(element, kAXValueAttribute as String) as String?, max: 160) { return value }
-    if let placeholder = text(attribute(element, kAXPlaceholderValueAttribute as String) as String?, max: 160) { return placeholder }
+    nameOf(facts(element), role: role)
+}
+
+func nameOf(_ f: Facts, role: String) -> String {
+    if let title = text(f.title, max: 160) { return title }
+    if let description = text(f.description, max: 160) { return description }
+    if let label = f.label, let value = text(attribute(label, kAXValueAttribute as String) as String?, max: 160) { return value }
+    if role == "text" || role == "heading" || role == "link", let value = text(f.value, max: 160) { return value }
+    if let placeholder = text(f.placeholder, max: 160) { return placeholder }
     // A window's own buttons have no title: their kind says what they are.
-    let subrole: String = attribute(element, kAXSubroleAttribute as String) ?? ""
-    switch subrole {
+    switch f.subrole {
     case "AXCloseButton": return "Close window"
     case "AXMinimizeButton": return "Minimize window"
     case "AXZoomButton", "AXFullScreenButton": return "Zoom window"
@@ -126,15 +194,15 @@ func nameOf(_ element: AXUIElement, role: String) -> String {
     }
 }
 
-func valueOf(_ element: AXUIElement, role: String) -> String? {
+func valueOf(_ f: Facts, role: String) -> String? {
     switch role {
     case "text", "heading", "link", "button", "menu item", "menu", "image", "group", "window": return nil
     case "checkbox", "switch", "radio button":
-        if let number: NSNumber = attribute(element, kAXValueAttribute as String) { return number.intValue != 0 ? "on" : "off" }
+        if let number = f.value as? NSNumber { return number.intValue != 0 ? "on" : "off" }
         return nil
     default:
-        if let string = text(attribute(element, kAXValueAttribute as String) as String?, max: 300) { return string }
-        if let number: NSNumber = attribute(element, kAXValueAttribute as String) { return number.stringValue }
+        if let string = text(f.value, max: 300) { return string }
+        if let number = f.value as? NSNumber { return number.stringValue }
         return nil
     }
 }
@@ -160,11 +228,10 @@ func dialogQuestion(_ element: AXUIElement) -> String {
     var queue = [dialog]
     var seen = 0
     while !queue.isEmpty && seen < 200 && said.count < 20 {
-        let next = queue.removeFirst()
+        let next = facts(queue.removeFirst())
         seen += 1
-        let role: String = attribute(next, kAXRoleAttribute as String) ?? ""
-        if role == "AXStaticText", let words = text(attribute(next, kAXValueAttribute as String) as String?, max: 300) { said.append(words) }
-        if !isSecure(next) { queue.append(contentsOf: children(next)) }
+        if next.role == "AXStaticText", let words = text(next.value, max: 300) { said.append(words) }
+        if !next.secure { queue.append(contentsOf: next.kids) }
     }
     let all = said.joined(separator: " ")
     return all.count > 400 ? String(all.prefix(399)) + "…" : all
@@ -585,12 +652,24 @@ if ProcessInfo.processInfo.environment["FL_UI_RESTORE"] == "1" && ["act", "keys"
         if let at = mouseAt, let now = CGEvent(source: nil)?.location, abs(now.x - at.x) > 0.5 || abs(now.y - at.y) > 0.5 { CGWarpMouseCursorPosition(at) }
     }
 }
-// Electron and Chromium apps build their tree only when an assistive tool asks.
-AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-// Chrome, Edge and Brave answer only the older ask (as VoiceOver makes it) with their web pages' tree.
+// Electron and Chromium apps build their tree only when an assistive tool asks; Chrome, Edge and Brave answer only the
+// older ask (as VoiceOver makes it) with their web pages' tree. Each switch is turned on once per run of the app and
+// only when it is not on already: setting it again on every read (an agent reads often) makes Chromium rebuild its
+// tree each time, and CI saw Chrome lose its page from the outline and stop coming to the front under rapid reads.
+func switchOnOnce(_ name: String) {
+    var now: CFTypeRef?
+    if AXUIElementCopyAttributeValue(app, name as CFString, &now) == .success, let on = now as? Bool, on { return }
+    let started = NSRunningApplication(processIdentifier: pid)?.launchDate?.timeIntervalSince1970 ?? 0
+    let mark = (NSTemporaryDirectory() as NSString).appendingPathComponent("friedliver-ax-\(pid)-\(Int(started))-\(name)")
+    if FileManager.default.fileExists(atPath: mark) { return }
+    if AXUIElementSetAttributeValue(app, name as CFString, kCFBooleanTrue) == .success {
+        FileManager.default.createFile(atPath: mark, contents: nil)
+    }
+}
+switchOnOnce("AXManualAccessibility")
 if let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
    ["com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser", "org.chromium.Chromium"].contains(bundle) {
-    AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    switchOnOnce("AXEnhancedUserInterface")
 }
 
 switch command {
@@ -609,25 +688,25 @@ case "read":
 
     func walk(_ element: AXUIElement, _ id: String, _ depth: Int) {
         if nodes.count >= nodeLimit || Date() > deadline { truncated = true; return }
-        if isSecure(element) { return }
-        let role = roleWord(element)
-        let name = nameOf(element, role: role)
-        let kids = children(element)
+        let f = facts(element)
+        if f.secure { return }
+        let role = roleWord(role: f.role, subrole: f.subrole)
+        let name = nameOf(f, role: role)
+        let kids = f.kids
         let cut = depth >= depthLimit && !kids.isEmpty
         // Anything left out is said: an unnamed group that was cut is shown, with "more inside", so it can be read.
         if !name.isEmpty || shownUnnamed.contains(role) || cut || kids.count > perParent {
             var node: [String: Any] = ["id": id, "role": role, "name": name]
-            if let value = valueOf(element, role: role), value != name { node["value"] = value }
-            if let enabled: Bool = attribute(element, kAXEnabledAttribute as String), !enabled { node["disabled"] = true }
-            if let focused: Bool = attribute(element, kAXFocusedAttribute as String), focused { node["focused"] = true }
+            if let value = valueOf(f, role: role), value != name { node["value"] = value }
+            if let enabled = f.enabled, !enabled { node["disabled"] = true }
+            if let focused = f.focused, focused { node["focused"] = true }
             if cut || kids.count > perParent { node["more"] = true }
             nodes.append(node)
         }
         if cut { return }
         // A menu bar lists its menus, not every item: a closed menu's items are read only when asked for by id.
         // An open menu in the window (a context menu, a popup's list) is read like the rest.
-        let axRole: String = attribute(element, kAXRoleAttribute as String) ?? ""
-        if axRole == "AXMenuBarItem" && from == "-" { return }
+        if f.role == "AXMenuBarItem" && from == "-" { return }
         for (index, kid) in kids.prefix(perParent).enumerated() { walk(kid, "\(id).\(index)", depth + 1) }
     }
 
@@ -699,7 +778,8 @@ case "act":
     guard let found = resolve(app, arguments[3]) else { finish(["trusted": true, "error": "gone"]) }
     if found.secure { finish(["trusted": true, "error": "secure"]) }
     let element = found.element
-    if !inBackground {
+    // Brought forward, and a moment for that to take; an app already in front has nothing to wait for.
+    if !inBackground && focusedPid() != pid {
         NSRunningApplication(processIdentifier: pid)?.activate(options: [])
         usleep(120_000)
     }
@@ -754,8 +834,11 @@ case "keys":
         }
     }
     guard let running = NSRunningApplication(processIdentifier: pid) else { finish(["trusted": true, "error": "gone"]) }
-    running.activate(options: [])
-    usleep(200_000)
+    // Brought forward, and a moment for that to take; an app already in front has nothing to wait for.
+    if focusedPid() != pid {
+        running.activate(options: [])
+        usleep(200_000)
+    }
     let source = CGEventSource(stateID: .combinedSessionState)
     guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
           let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { finish(["trusted": true, "error": "the key could not be made"]) }

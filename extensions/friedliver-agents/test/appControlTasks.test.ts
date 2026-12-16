@@ -15,7 +15,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
-import { SystemControl, winPowerShell, type SystemDeps } from '../src/host/system';
+import { JXA, jxa, SystemControl, winPowerShell, type SystemDeps } from '../src/host/system';
 import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
 import { controlRisk, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
@@ -387,6 +387,24 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
         console.warn(`::warning::${blocked}`);
         if (process.env.FRIEDLIVER_REQUIRE_AX) throw new Error(`${blocked} (FRIEDLIVER_REQUIRE_AX is set: CI's runner grants it, so this is a regression.)`);
       }
+    }
+    if (MAC && uiHelper && !blocked) {
+      // What one program costs to start here, for the log (not part of any task's time): each helper is a new process a call.
+      const median = (file: string, args: string[]) => {
+        const ms: number[] = [];
+        for (let i = 0; i < 7; i++) {
+          const t = performance.now();
+          try {
+            execFileSync(file, args, { stdio: 'ignore', timeout: 20_000 });
+          } catch {
+            // Timed all the same.
+          }
+          ms.push(performance.now() - t);
+        }
+        return Math.round(ms.sort((x, y) => x - y)[3]);
+      };
+      const jxaRunning = jxa(JXA.running);
+      console.log(`Helper start costs (median of 7, ms): osascript running ${median(jxaRunning.file, jxaRunning.args)}, friedliver-screen apps ${median(path.join(path.dirname(uiHelper), 'friedliver-screen'), ['apps'])}, friedliver-ui read depth 0 ${median(uiHelper, ['read', String(process.pid), '-', '0', '0', '1'])}`);
     }
     // The FriedLiver pointer shows each action in the recording, as it would for a person (its own checks: systemOverlay.test.ts).
     const pointer = new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
@@ -1086,6 +1104,8 @@ async function takeOverThenResume(a: { control: SystemControl; log(line: string)
   const long = 'x'.repeat(MAC ? 2000 : 1500);
   const typing = a.do({ tool: 'system_ui_type', app: o.app, text: long });
   await sleep(MAC ? 900 : 4000);
+  // The person's hand comes once some of it is typed (a run that starts typing late would otherwise be cut before any).
+  await until(() => o.area().catch(() => undefined), (n) => /x/.test(n?.value ?? ''), 10_000);
   const waiting = o.pointer.reply((r) => Array.isArray(r.resume) && r.state === 'waiting', 60_000);
   const resuming = o.pointer.reply((r) => Array.isArray(r.resume) && r.state === 'resuming', 180_000);
   // The person's hand, for a while: the first of it takes over.
