@@ -54,3 +54,4 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1687 819", "wait": 2500, "shot": true}
 {"sh":"ls -la /d/a/_temp/demo; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; tail -2 \"$R/log.jsonl\"; cat \"$R\"/out/*-52.json 2>/dev/null | head -c 400","shot":false}
 {"relay":{"tool":"system_open","args":{"url":"https://www.google.com/","in":"Google Chrome"}},"relayWaitMs":5000,"shot":true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1797 773", "wait": 1200, "shot": true}
