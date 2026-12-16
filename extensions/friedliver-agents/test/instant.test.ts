@@ -55,7 +55,7 @@ function fakeCore(answer: (call: SystemCall) => Promise<string>) {
   const chats = new Map<string, { busy: boolean; label: string }>();
   let n = 0;
   const core: VoiceCore = {
-    async createChat(agent, options) {
+    async createChat(_agent, options) {
       const id = `chat-${++n}`;
       chats.set(id, { busy: false, label: 'Claude' });
       calls.push(`create "${options?.title}"`);
