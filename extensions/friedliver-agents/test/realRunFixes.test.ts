@@ -138,6 +138,16 @@ describe('app names that stick, and system_open that waits (Windows)', () => {
     expect((await sys.prepare({ tool: 'system_ui_read', app: 'Chrome' })).target).toBe('app:chrome');
   });
 
+  it('"Chrome" opens the installed "Google Chrome"; a name that means nothing installed is still refused', async () => {
+    const { mkdtemp, writeFile } = await import('node:fs/promises');
+    const dir = await mkdtemp(`${os.tmpdir()}/fl-apps-`);
+    await writeFile(`${dir}/Google Chrome.lnk`, '');
+    await writeFile(`${dir}/WordPad.lnk`, '');
+    const { sys } = winControl(() => '', { appDirs: [dir] });
+    expect((await sys.prepare({ tool: 'system_open', app: 'Chrome' })).target).toBe('app:Google Chrome');
+    await expect(sys.prepare({ tool: 'system_open', app: 'Word' })).rejects.toThrow(/No installed app is named “Word”/);
+  });
+
   it('a Store app inside ApplicationFrameHost is the app, never the frame', async () => {
     const { sys, runs } = winControl((script) => {
       if (script.includes('ApplicationFrameWindow')) return JSON.stringify({ pid: 88, name: 'CalculatorApp' });

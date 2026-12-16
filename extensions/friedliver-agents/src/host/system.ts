@@ -2862,7 +2862,10 @@ export class SystemControl {
   }
 
   private async installedApp(name: string): Promise<{ name: string; path: string }> {
-    const app = (await this.installedApps()).find((a) => a.name.toLowerCase() === name.toLowerCase());
+    const all = await this.installedApps();
+    // The exact name, any case; else the one a short name plainly means ("Chrome" → "Google Chrome"), never a guess.
+    const known = processNamesFor(name);
+    const app = all.find((a) => a.name.toLowerCase() === name.toLowerCase()) ?? all.find((a) => appKey(a.name) === appKey(name)) ?? known.map((k) => all.find((a) => appKey(a.name) === k)).find(Boolean);
     if (!app) throw new Error(`No installed app is named ${quote(name)}. Use system_apps to see the installed apps.`);
     return app;
   }
