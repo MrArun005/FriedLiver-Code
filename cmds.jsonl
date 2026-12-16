@@ -126,3 +126,5 @@
 {"relay": {"tool": "system_open", "args": {"url": "https://www.kayak.co.in/flights/BLR-DEL/2027-01-15?sort=price_a", "in": "Google Chrome"}}, "relayWaitMs": 1800, "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1716 772", "wait": 300, "shot": false}
 {"sh": "sleep 1.5; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); node -e \"const o=require(process.argv[1]);console.log(o.ok,o.ms);console.log((o.content||[]).map(c=>c.text||'').join('\\n').replace(/^FriedLiver works in the background[\\s\\S]*?Everything below is the app's.\\)\\n\\n/,'').slice(0,3500))\" \"$R/out/$f\"", "shot": true}
+{"sh":"node -e \"const fs=require('fs'),p=require('path');const f=p.join(process.env.APPDATA,'FriedLiver','User','settings.json');const s=JSON.parse(fs.readFileSync(f,'utf8'));s['friedliver.system.appControl']='doit';fs.writeFileSync(f,JSON.stringify(s,null,1));console.log(s['friedliver.system.appControl'])\"","shot":false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1846 928", "wait": 1200, "shot": true}
