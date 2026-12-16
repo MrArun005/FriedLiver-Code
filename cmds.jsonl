@@ -14,3 +14,4 @@
 {"tool":"system_ui_keys","args":{"app":"Google Chrome","keys":"return"},"run":false,"shot":false}
 {"tool":"system_ui_keys","args":{"app":"Google Chrome","keys":"return"},"run":true,"shot":false}
 {"wait":10000,"tool":"system_ui_read","args":{"app":"Google Chrome"},"run":true}
+{"tool":"system_ui_read","args":{"app":"Notes"},"run":true,"shot":false}
