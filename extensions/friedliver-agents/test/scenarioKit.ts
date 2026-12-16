@@ -280,6 +280,8 @@ export const EDITOR_SETTINGS = {
   'editor.linkedEditing': false,
   'editor.minimap.enabled': false,
   'html.autoClosingTags': false,
+  'javascript.autoClosingTags': false,
+  'typescript.autoClosingTags': false,
   'html.autoCreateQuotes': false,
   'emmet.showExpandedAbbreviation': 'never',
 };

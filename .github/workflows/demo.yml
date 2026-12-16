@@ -1,0 +1,102 @@
+name: Demo
+
+# A recorded demo on a real Windows desktop (test/scenario.test.ts, FRIEDLIVER_SCENARIO_PART=react): "Hey Fox, make me a
+# React counter app" (VS Code opens a fresh folder; its terminal runs npm create vite, cd, npm install; App.jsx is typed
+# as a counter; npm run dev), "Hey Fox, now test it in Chrome" (localhost:5173, "+" pressed three times, the page read:
+# "Count: 3"), "Hey Fox, make the button blue" (App.css edited in VS Code, Vite's hot update, the button checked blue
+# on the screen and as computed). Spoken by a neural voice (Piper, en_US-ljspeech-high: public domain), heard by the
+# Companion's recognizer, through FriedLiver's voice link, approvals and app control; the agent's thinking scripted (no
+# model key here). Uploads demo-react-windows: desktop.mp4 and desktop-with-voice.mp4. Manual runs only.
+on:
+  workflow_dispatch:
+
+# Read-only token; nothing here pushes.
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The spoken lines, made once on Linux with Piper (pinned package, voice files pinned by commit and checksum).
+  voices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Speak the lines with Piper
+        run: |
+          python3 -m venv "$RUNNER_TEMP/piper"
+          "$RUNNER_TEMP/piper/bin/pip" install -q piper-tts==1.9.2
+          base=https://huggingface.co/rhasspy/piper-voices/resolve/58a8b9408e89ae616f72cdef2df05ebce43aa58d/en/en_US/ljspeech/high
+          voice="$RUNNER_TEMP/voice"
+          out="$RUNNER_TEMP/demo-voices"
+          mkdir -p "$voice" "$out"
+          curl -fsSL -o "$voice/v.onnx" "$base/en_US-ljspeech-high.onnx"
+          curl -fsSL -o "$voice/v.onnx.json" "$base/en_US-ljspeech-high.onnx.json"
+          printf '%s  %s\n' 5d4f08ba6a2a48c44592eed3ce56bf85e9de3dd4e20df90541ae68a8310c029a "$voice/v.onnx" 7e1f4634af596d83cca997fb7a931ba80b70f8a316a2655ee69c55365e0ace14 "$voice/v.onnx.json" | sha256sum -c
+          while IFS=$'\t' read -r id sentence; do
+            [ -n "$id" ] || continue
+            printf '%s\n' "$sentence" | "$RUNNER_TEMP/piper/bin/python" -m piper -m "$voice/v.onnx" -c "$voice/v.onnx.json" -f "$out/$id.wav"
+            echo "$id: $sentence"
+          done < extensions/friedliver-agents/test/fixtures/demoReact.said.txt
+          ls -la "$out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: demo-voices
+          path: ${{ runner.temp }}/demo-voices
+          if-no-files-found: error
+
+  react-windows:
+    needs: voices
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: demo-voices
+          path: ${{ runner.temp }}/demo-voices
+      - run: npm ci
+      # ffmpeg (the recording), VS Code, and Chrome without its prompts (default browser, sign-in, ad privacy): policies.
+      - name: Apps for the demo
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+          if (-not (Test-Path "C:\Program Files\Microsoft VS Code\Code.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) { choco install vscode -y --no-progress }
+          $k = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
+          New-Item -Path $k -Force | Out-Null
+          $policies = @{ DefaultBrowserSettingEnabled = 0; BrowserSignin = 0; SyncDisabled = 1; PromotionsEnabled = 0; PrivacySandboxPromptEnabled = 0; MetricsReportingEnabled = 0; PasswordManagerEnabled = 0; TranslateEnabled = 0 }
+          foreach ($p in $policies.GetEnumerator()) { New-ItemProperty -Path $k -Name $p.Key -Value $p.Value -PropertyType DWord -Force | Out-Null }
+      - name: The React demo
+        timeout-minutes: 45
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_SCENARIO: '1'
+          FRIEDLIVER_SCENARIO_PART: react
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
+          FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/demo-react
+          FRIEDLIVER_SCENARIO_VOICES: ${{ runner.temp }}/demo-voices
+          FRIEDLIVER_SCENARIO_RECORD: '1'
+          # npm in the demo's terminal runs create-vite without asking to install it first.
+          npm_config_yes: 'true'
+        run: |
+          npm ci
+          npx vitest run test/scenario.test.ts
+      - name: The React demo, recorded
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: demo-react-windows
+          path: ${{ runner.temp }}/demo-react
+          if-no-files-found: warn
