@@ -20,7 +20,8 @@ const notesWin = require('./notes-win');
 const feedback = require('./feedback');
 /** The Companion's last actions by name only, for Send Feedback (feedback.js). */
 const recent = new feedback.Recent();
-const { execFile } = require('child_process');
+const updates = require('./updates');
+const { execFile, execFileSync, spawn } = require('child_process');
 
 /**
  * On Windows, the Companion's windows ask to be left out of screen pictures (WDA_EXCLUDEFROMCAPTURE through
@@ -269,8 +270,11 @@ function menuTemplate() {
         { label: 'Sensitivity', submenu: wakeControls.SENSITIVITIES.map((s) => ({ label: wakeControls.TITLES[s], type: 'radio', checked: wakeControls.sensitivity(settings.wakeSensitivity) === s, click: () => { settings.wakeSensitivity = s; saveSettings(); } })) },
         { label: 'Its own small recognizer listens while on', enabled: false }] : []),
       ...notesSettingsItems(),
+      { type: 'separator' },
+      { label: 'Check for Updates Automatically', type: 'checkbox', checked: settings.autoUpdate !== false, click: (item) => { settings.autoUpdate = item.checked; saveSettings(); } },
     ] },
     { type: 'separator' },
+    ...updateItems(),
     { label: 'Send Feedback…', glyph: 'send', click: () => sendFeedback() },
     { label: 'Quit Companion', glyph: 'power', click: () => app.quit() },
   ];
@@ -1584,6 +1588,99 @@ ipcMain.handle('vault:add', (e, entry) => { if (!fromPasswords(e)) throw new Err
 ipcMain.handle('vault:remove', (e, id) => { if (!fromPasswords(e)) throw new Error('not allowed'); vault.remove(id); refreshTray(); return vault.list(); });
 ipcMain.handle('vault:copy', (e, id) => { if (!fromPasswords(e)) return false; const ok = copyPassword(vault.password(id)); if (ok) notify('Password copied'); return ok; });
 
+// ---------- updates: from this repo's "companion-v…" GitHub releases only (updates.js) ----------
+// 20 s after start and every 6 hours (Settings → Check for Updates Automatically turns that off; the menu's Check for
+// Updates still works). Install downloads the setup (Windows) or AppImage (Linux), checks it against the SHA-256
+// GitHub recorded for it, and restarts into it. Anything else opens the release page.
+const UPDATE_LOG = path.join(os.tmpdir(), 'friedliver-companion-update.log');
+const update = { available: null, status: null, working: false };
+function updateItems() {
+  const items = [];
+  if (update.available) {
+    items.push({ label: update.working ? `Downloading ${update.available.version}…` : `Update to ${update.available.version} and Restart`, glyph: 'download', enabled: !update.working, click: installUpdate });
+    items.push({ label: "What's New", click: () => shell.openExternal(update.available.page) });
+  } else items.push({ label: 'Check for Updates', click: () => checkForUpdate(true) });
+  items.push({ label: update.status || `Version ${app.getVersion()}`, enabled: false }, { type: 'separator' });
+  return items;
+}
+async function checkForUpdate(userAsked) {
+  if (update.working) return;
+  if (userAsked) { update.status = 'Checking…'; refreshTray(); }
+  try {
+    const found = updates.newest(await updates.fetchReleases(fetch), app.getVersion(), process.platform);
+    const fresh = found && (!update.available || found.version !== update.available.version);
+    update.available = found;
+    update.status = found ? null : `Version ${app.getVersion()} is the newest`;
+    if (fresh) say(`Companion ${found.version} is out: Update in my menu`, { sticky: false });
+  } catch (err) {
+    console.error('update check', err);
+    if (userAsked) update.status = "Couldn't reach GitHub to check";
+  }
+  refreshTray();
+}
+/** How this copy can install an update: 'windows' (the NSIS setup's install), 'appimage', or null (the release page). */
+function updateRoute() {
+  if (!app.isPackaged) return null;
+  if (process.platform === 'win32') return updates.windowsInstallFor(process.execPath, fs.existsSync) ? 'windows' : null;
+  if (process.platform === 'linux' && process.env.APPIMAGE && path.isAbsolute(process.env.APPIMAGE)) return 'appimage';
+  return null;
+}
+async function installUpdate() {
+  const release = update.available;
+  if (!release || update.working) return;
+  const route = updateRoute();
+  if (!route) { update.status = 'Opened the release page: this copy updates by hand'; refreshTray(); shell.openExternal(release.page); return; }
+  update.working = true;
+  update.status = `Downloading ${release.version}…`;
+  refreshTray();
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'companion-update-'));
+  const file = path.join(work, release.asset.name);
+  try {
+    let shown = 0;
+    await updates.downloadVerified(fetch, release.asset.url, file, release.asset, (bytes) => {
+      const pct = Math.floor((bytes / release.asset.size) * 100);
+      if (pct >= shown + 10) { shown = pct; update.status = `Downloading ${release.version}… ${pct}%`; }
+    });
+    if (route === 'appimage') {
+      updates.replaceAppImage(process.env.APPIMAGE, file);
+      fs.rmSync(work, { recursive: true, force: true });
+      fs.writeFileSync(UPDATE_LOG, `PAGE ${release.page}\nRESULT ok ${release.version}\n`);
+      // Started once this copy has quit, so the new one gets the single-instance lock.
+      app.relaunch({ execPath: process.env.APPIMAGE, args: [] });
+    } else {
+      const install = updates.windowsInstallFor(process.execPath, fs.existsSync);
+      const script = path.join(work, 'install.ps1');
+      fs.writeFileSync(script, updates.windowsInstallScript({ pid: process.pid, dir: install.dir, exe: install.exe, setup: file, work, log: UPDATE_LOG, version: release.version, page: release.page }));
+      updates.launchWindowsScript(script, { execFileSync, spawn });
+    }
+    app.quit();
+  } catch (err) {
+    fs.rmSync(work, { recursive: true, force: true });
+    console.error('update', err);
+    update.working = false;
+    update.status = `Update not installed: ${err.message}`;
+    refreshTray();
+    say(`I couldn't update: ${err.message}`, { sticky: true });
+  }
+}
+/** What the last install did, said once on the next start: a failure with Download Manually / Show Log. */
+async function reportLastUpdate() {
+  let text;
+  try { text = fs.readFileSync(UPDATE_LOG, 'utf8'); fs.renameSync(UPDATE_LOG, `${UPDATE_LOG}.last`); } catch { return; }
+  const result = updates.readResult(text);
+  if (result && result.ok) { say(`Updated to Companion ${result.detail}`); return; }
+  const { dialog } = require('electron');
+  const why = (result && result.detail) || 'the install script did not finish';
+  const { response } = await dialog.showMessageBox({ type: 'error', title: 'Companion', message: "The Companion couldn't update itself", detail: `${why}. This version is unchanged; you can download the new one from its release page.`, buttons: ['Download Manually', 'Show Log', 'Close'], defaultId: 0, cancelId: 2 });
+  if (response === 0) shell.openExternal(updates.pageFrom(text));
+  if (response === 1) shell.openPath(`${UPDATE_LOG}.last`);
+}
+function startUpdateChecks() {
+  setTimeout(reportLastUpdate, 3000);
+  setTimeout(() => { if (settings.autoUpdate !== false) checkForUpdate(false); }, 20_000);
+  setInterval(() => { if (settings.autoUpdate !== false) checkForUpdate(false); }, 6 * 60 * 60 * 1000);
+}
+
 // ---------- app lifecycle ----------
 const single = app.requestSingleInstanceLock();
 if (!single) {
@@ -1621,6 +1718,7 @@ if (!single) {
     if (process.env.COMPANION_NOTES_DEMO) setTimeout(() => notesDemo(process.env.COMPANION_NOTES_DEMO), 2500);
     if (process.env.COMPANION_VOICE_DEMO) setTimeout(() => voiceDemo(process.env.COMPANION_VOICE_DEMO), 2500);
     shelfChanged();
+    startUpdateChecks();
     setInterval(refreshTray, 2000); // the clipboard menu shows what has been copied since
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));
   });
