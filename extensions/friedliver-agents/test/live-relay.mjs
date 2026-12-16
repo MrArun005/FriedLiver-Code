@@ -99,6 +99,28 @@ acp
       const c = await nextCommand(sessionId);
       if (c.end) { log({ event: 'end', cancelled: !!c.cancelled }); return { stopReason: c.cancelled ? 'cancelled' : 'end_turn' }; }
       if (c.say) { await say(client, sessionId, c.say); writeFileSync(path.join(RT, 'out', c.file), JSON.stringify({ ok: true })); continue; }
+      if (c.write) {
+        const callId = `relay-${++seq}`; const t0 = Date.now();
+        const abs = path.isAbsolute(c.write.path) ? c.write.path : path.join(sessions.get(sessionId).cwd, c.write.path);
+        let oldText = null; try { oldText = readFileSync(abs, 'utf8'); } catch {}
+        const call = { toolCallId: callId, title: c.title ?? `Write ${path.basename(abs)}`, kind: 'edit', status: 'pending', locations: [{ path: abs }], content: [{ type: 'diff', path: abs, oldText, newText: c.write.content }], rawInput: { file_path: abs } };
+        await update(client, sessionId, { sessionUpdate: 'tool_call', ...call });
+        let allowed = true, outcome;
+        if (!c.noAsk) {
+          try {
+            const r = await client.request(acp.methods.client.session.requestPermission, { sessionId, toolCall: call, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] });
+            outcome = r?.outcome; allowed = r?.outcome?.outcome === 'selected' && r.outcome.optionId === 'allow';
+          } catch (e) { outcome = String(e); allowed = false; }
+        }
+        let out;
+        if (allowed) {
+          try { await client.request(acp.methods.client.fs.writeTextFile, { sessionId, path: abs, content: c.write.content }); out = { ok: true, ms: Date.now() - t0, content: [{ type: 'text', text: `wrote ${abs} (${c.write.content.length} chars)` }] }; }
+          catch (e) { out = { ok: false, ms: Date.now() - t0, error: String(e) }; }
+        } else out = { ok: false, ms: Date.now() - t0, content: [{ type: 'text', text: `not allowed: ${JSON.stringify(outcome)}` }] };
+        await update(client, sessionId, { sessionUpdate: 'tool_call_update', toolCallId: callId, status: out.ok ? 'completed' : 'failed' });
+        writeFileSync(path.join(RT, 'out', c.file), JSON.stringify(out)); log({ event: 'write', path: abs, ok: out.ok });
+        continue;
+      }
       const callId = `relay-${++seq}`;
       await update(client, sessionId, { sessionUpdate: 'tool_call', toolCallId: callId, title: `${c.tool} ${JSON.stringify(c.args).slice(0, 120)}`, kind: 'other', status: 'in_progress', rawInput: c.args });
       const t0 = Date.now();
