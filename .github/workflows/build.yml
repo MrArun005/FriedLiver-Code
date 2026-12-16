@@ -12,6 +12,27 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      perf_bench:
+        description: 'Speed bench (scripts/perf-bench.mjs), no build: "quick" = the installed release, it with this ref''s Agents extension, and upstream VS Code; empty = build as usual'
+        required: false
+        default: ''
+      perf_release:
+        description: 'Speed bench: the FriedLiver release to install (v1.142.0-20)'
+        required: false
+        default: 'v1.142.0-20'
+      perf_refs:
+        description: 'Speed bench: more candidates, label=git ref, comma separated (each ref''s Agents extension in the installed release)'
+        required: false
+        default: ''
+      perf_runs:
+        description: 'Speed bench: runs per app'
+        required: false
+        default: '5'
+      perf_os:
+        description: 'Speed bench: runners (JSON list)'
+        required: false
+        default: '["windows-latest", "macos-latest"]'
   workflow_call:
     inputs:
       version:
@@ -39,6 +60,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ !inputs.perf_bench }}
     strategy:
       fail-fast: false
       matrix:
@@ -221,6 +243,7 @@ jobs:
   # the Web), in upstream's own Electron version (its .npmrc target at the pinned tag). Its own job: the
   # Electron package comes from npm outside a lockfile, so this job gets no secrets and makes no artifacts.
   downloads-probe:
+    if: ${{ !inputs.perf_bench }}
     strategy:
       fail-fast: false
       matrix:
@@ -250,7 +273,7 @@ jobs:
   # against its computed-style baseline (scripts/workbench-shots.mjs, artifact workbench-shots).
   shots:
     needs: build
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.perf_bench }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -279,6 +302,132 @@ jobs:
         with:
           name: workbench-shots
           path: shots/
+          if-no-files-found: warn
+
+  # The speed bench, by hand only (perf_bench): the release as people install it, the same install with this ref's
+  # Agents extension (scripts/perf-candidate.mjs; and with the extension of each perf_refs ref), and upstream VS Code
+  # of the same version installed beside them, launched in turn on one runner (scripts/perf-bench.mjs). The table goes
+  # to the run's summary; every launch's Startup Performance report, marks, results and the first run's videos to the
+  # perf-bench-<os> artifact.
+  perf:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.perf_bench != '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.perf_os || '["windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      PERF_RELEASE: ${{ inputs.perf_release }}
+      PERF_REFS: ${{ inputs.perf_refs }}
+      PERF_RUNS: ${{ inputs.perf_runs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: This ref's Agents extension
+        run: |
+          npm ci
+          # Built the way this ref's prepare.mjs builds it for the app.
+          prod=$(grep -q "'--production'" scripts/prepare.mjs && echo '-- --production' || true)
+          # shellcheck disable=SC2086
+          cd extensions/friedliver-agents && npm ci && npm run build $prod
+      # The token is in this step only; later steps run what was downloaded.
+      - name: Download and verify the release and upstream VS Code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          dl="$RUNNER_TEMP/perf-downloads"
+          mkdir -p "$dl" && cd "$dl"
+          case "$PERF_RELEASE" in v*) ;; *) echo "::error::not a release: $PERF_RELEASE"; exit 1 ;; esac
+          if [ "$RUNNER_OS" = macOS ]; then glob='FriedLiver-darwin-arm64-*.dmg'; platform=darwin-arm64; else glob='FriedLiverUserSetup-x64-*.exe'; platform=win32-x64-user; fi
+          gh release download "$PERF_RELEASE" -p "$glob" -p SHA256SUMS.txt
+          installer=$(ls $glob)
+          sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+          [ "$(sha "$installer")" = "$(awk -v f="$installer" '$2 == f { print $1 }' SHA256SUMS.txt)" ] || { echo "::error::$installer does not match SHA256SUMS.txt"; exit 1; }
+          echo "FL_INSTALLER=$dl/$installer" >> "$GITHUB_ENV"
+          version=$(cd "$GITHUB_WORKSPACE" && node -p "require('./upstream.json').tag")
+          meta=$(curl -fsSL "https://update.code.visualstudio.com/api/versions/$version/$platform/stable")
+          url=$(node -e 'const m = JSON.parse(process.argv[1]); if (!/^https:\/\/[\w.-]+\.microsoft\.com\//.test(m.url)) process.exit(1); console.log(m.url)' "$meta")
+          want=$(node -p 'JSON.parse(process.argv[1]).sha256hash' "$meta")
+          curl -fsSL -o "vscode-$platform.bin" "$url"
+          [ "$(sha "vscode-$platform.bin")" = "$want" ] || { echo "::error::VS Code $version does not match its published sha256"; exit 1; }
+          echo "VSCODE_PACKAGE=$dl/vscode-$platform.bin" >> "$GITHUB_ENV"
+          echo "Release $PERF_RELEASE ($installer) and VS Code $version, verified" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install (Windows, the silent user setups)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process -FilePath $env:FL_INSTALLER -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/MERGETASKS=!runcode' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the FriedLiver setup exited with $($p.ExitCode)" }
+          $fl = Join-Path $env:LOCALAPPDATA 'Programs\FriedLiver\FriedLiver.exe'
+          if (-not (Test-Path $fl)) { throw "no $fl" }
+          Copy-Item $env:VSCODE_PACKAGE "$env:RUNNER_TEMP\VSCodeUserSetup.exe"
+          $vs = Join-Path $env:RUNNER_TEMP 'vscode'
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\VSCodeUserSetup.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/MERGETASKS=!runcode', "/DIR=$vs" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the VS Code setup exited with $($p.ExitCode)" }
+          "FRIEDLIVER_APP=$fl" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VSCODE_APP=$(Join-Path $vs 'Code.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Install (macOS, the DMG's app and VS Code's zip)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          mnt="$RUNNER_TEMP/dmg"
+          mkdir -p "$mnt"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$FL_INSTALLER"
+          name=$(basename "$mnt"/*.app)
+          ditto "$mnt/$name" "/Applications/$name"
+          hdiutil detach "$mnt"
+          ditto -x -k "$VSCODE_PACKAGE" "$RUNNER_TEMP/vscode"
+          echo "FRIEDLIVER_APP=/Applications/$name" >> "$GITHUB_ENV"
+          echo "VSCODE_APP=$RUNNER_TEMP/vscode/Visual Studio Code.app" >> "$GITHUB_ENV"
+      # Claude's ACP adapter, as people install it; no sign-in (starting a session needs none).
+      - name: Claude's agent
+        run: npm install -g @agentclientprotocol/claude-agent-acp@0.118.0 && command -v claude-agent-acp
+      - name: Candidates
+        run: |
+          set -euo pipefail
+          ext=$([ "$RUNNER_OS" = macOS ] && echo .app || echo '')
+          apps="--app release=$FRIEDLIVER_APP"
+          IFS=',' read -ra refs <<< "$PERF_REFS"
+          for pair in "${refs[@]}"; do
+            pair=$(echo "$pair" | tr -d '[:space:]')
+            [ -n "$pair" ] || continue
+            label=${pair%%=*}; ref=${pair#*=}
+            case "$label" in *[!A-Za-z0-9_-]*|'') echo "::error::bad label $label"; exit 1 ;; esac
+            git worktree add -q "$RUNNER_TEMP/ref-$label" "$ref"
+            prod=$(grep -q "'--production'" "$RUNNER_TEMP/ref-$label/scripts/prepare.mjs" && echo '-- --production' || true)
+            # shellcheck disable=SC2086
+            (cd "$RUNNER_TEMP/ref-$label" && npm ci --silent && cd extensions/friedliver-agents && npm ci --silent && npm run build $prod)
+            app=$(node "$RUNNER_TEMP/ref-$label/scripts/perf-candidate.mjs" "$FRIEDLIVER_APP" "$RUNNER_TEMP/cand-$label/FriedLiver$ext" | tail -1)
+            apps="$apps --app $label=$app"
+          done
+          app=$(node scripts/perf-candidate.mjs "$FRIEDLIVER_APP" "$RUNNER_TEMP/cand-this/FriedLiver$ext" | tail -1)
+          apps="$apps --app candidate=$app --app vscode=$VSCODE_APP"
+          echo "PERF_APPS=$apps" >> "$GITHUB_ENV"
+          git clone -q "file://$GITHUB_WORKSPACE" "$RUNNER_TEMP/ws"
+      - name: Bench
+        run: |
+          # shellcheck disable=SC2086
+          node scripts/perf-bench.mjs $PERF_APPS --runs "$PERF_RUNS" --workspace "$RUNNER_TEMP/ws" \
+            --file extensions/friedliver-agents/src/host/core.ts --file2 extensions/friedliver-agents/src/webview/chat.tsx --out perf
+          cat perf/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: perf-bench-${{ runner.os }}
+          path: perf/
           if-no-files-found: warn
 
   release:

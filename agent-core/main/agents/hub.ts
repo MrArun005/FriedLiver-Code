@@ -4,6 +4,7 @@ import { agentShell, shellNote } from './agentShell';
 import type { AuthStatus } from './signIn';
 import type { AgentId, AgentSpec } from './registry';
 import type { TerminalListener } from './terminals';
+import { perfMark } from '../perf';
 
 export class AuthRequiredError extends Error {
   constructor(
@@ -271,6 +272,12 @@ export class AgentHub {
     }
   }
 
+  /** Whether the agent runs, or could start without stopping another one (the maxRunning cap). */
+  hasRoomFor(agentId: AgentId): boolean {
+    if (this.agents.get(agentId)?.conn.running || this.starting.has(agentId)) return true;
+    return this.agents.size + this.starting.size < Math.max(1, this.options.maxRunning);
+  }
+
   /** Whether the chat's session is live in its agent's current process. */
   hasSession(chatId: string): boolean {
     return this.live(this.requireChat(chatId)) !== undefined;
@@ -479,6 +486,7 @@ export class AgentHub {
   private async openSession(chat: ChatState, agent: RunningAgent): Promise<void> {
     const previous = chat.sessionId;
     const { cwd } = chat;
+    perfMark('session/open', { chat: chat.id });
     const mcpServers = (await this.options.mcpServersFor?.(chat.id, { http: agent.conn.supportsHttpMcp })) ?? [];
     const meta = this.options.sessionMetaFor?.(chat.id, chat.agentId);
 
@@ -486,7 +494,9 @@ export class AgentHub {
       chat.loading = true;
       let setup: SessionSetup | undefined;
       try {
+        perfMark('session/load:start', { chat: chat.id });
         setup = await agent.conn.loadSession(previous, cwd, mcpServers, meta);
+        perfMark('session/load:end', { chat: chat.id });
         chat.sessionGeneration = agent.generation;
       } catch (err) {
         if (isAuthRequired(err)) throw err;
@@ -507,7 +517,9 @@ export class AgentHub {
     const system = rules && chat.agentId === 'claude';
     // Both kinds of _meta coexist: a read-only chat's tool limits and the shared rules' system prompt.
     const newMeta = system ? { ...meta, systemPrompt: { append: rules.text } } : meta;
+    perfMark('session/new:start', { chat: chat.id });
     const session = await agent.conn.newSession(cwd, mcpServers, newMeta);
+    perfMark('session/new:end', { chat: chat.id });
     chat.pendingRules = rules && !system ? rules.text : undefined;
     chat.primePending = true;
     if (previous) {

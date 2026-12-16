@@ -52,7 +52,7 @@ import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
 import { installCommandFor } from './host/signin';
-import { actionsFor, showsChat, stateFor } from './host/surfaceState';
+import { actionsFor, showsChat, slimActions, slimFor, stateFor } from './host/surfaceState';
 import { ChatTabs, restoredChats, tabTitle } from './host/chatTabs';
 import { startUpdateChecks } from './host/updates';
 import { attachSurface, post, webviewHtml, webviewOptions, type Script, type Surface } from './host/webviews';
@@ -69,6 +69,7 @@ import { chatOfSession, clip, linkResumeChats, needsYou, panelTitle, statusOf } 
 import { agentName, chatPick, statusTexts, turnEndedText, chatRef } from './shared/names';
 import { linkDestination, linkTarget } from './shared/links';
 import { codexModelVisibility } from './host/codexModels';
+import { perfMark, perfOn } from '@friedliver/main/perf';
 
 /** friedliver.links.openIn: where web links you click open. */
 const linkMode = () => vscode.workspace.getConfiguration('friedliver.links').get('openIn');
@@ -79,6 +80,8 @@ import { collectGallery, doneScope, type GalleryImage, type ImageStoreInfo, type
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 /** How long a message for a chat view (a composer's code reference, an item to reveal) waits for one to load. */
 const REPLAY_MS = 10_000;
+/** How long a chat stays on screen before its agent starts ahead of a message (prepareSoon). */
+const PREPARE_DELAY_MS = 1_500;
 const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' };
 /** Each agent's last known options and the user's choices: the user's own storage, never a workspace's. */
 const DEFAULTS_KEY = 'friedliver.agentDefaults';
@@ -91,8 +94,11 @@ const CLAUDE_CONFIG = () => path.join(os.homedir(), '.claude.json');
 export async function activate(context: vscode.ExtensionContext) {
   // Restricted Mode: only the views that say why nothing starts and offer to trust the folder (src/restricted.ts).
   if (!vscode.workspace.isTrusted) return activateRestricted(context);
+  perfMark('activate:start');
   controller = new Controller(context);
+  perfMark('activate:constructed');
   await controller.start();
+  perfMark('activate:end');
   context.subscriptions.push(startUpdateChecks(context));
   void revealOnFirstStart(context);
   // Integration tests drive the same controller the views use.
@@ -157,7 +163,10 @@ export class Controller {
   private agentsView?: vscode.WebviewView;
   /** Chats in the editor area: each its own editor tab. */
   private readonly chatTabs = new ChatTabs<vscode.WebviewPanel>((chatId, column, preserveFocus) => {
-    const panel = vscode.window.createWebviewPanel('friedliver.chatPanel', 'Agents', { viewColumn: column ?? vscode.ViewColumn.Active, preserveFocus }, { retainContextWhenHidden: false });
+    perfMark('chat:panel', { chat: chatId });
+    // Kept alive while another tab is in front: switching back is instant instead of rebuilding the page, reloading
+    // the script and redrawing the transcript. Costs memory per open chat tab only.
+    const panel = vscode.window.createWebviewPanel('friedliver.chatPanel', 'Agents', { viewColumn: column ?? vscode.ViewColumn.Active, preserveFocus }, { retainContextWhenHidden: true });
     this.adoptPanel(panel, 'chat', chatId);
   });
   private tasksPanel?: vscode.WebviewPanel;
@@ -189,6 +198,7 @@ export class Controller {
   private claudeTimer?: ReturnType<typeof setTimeout>;
   /** Connecting Claude Code to the browser, one write of ~/.claude.json at a time. */
   private claudeLink: Promise<void> = Promise.resolve();
+  private prepareTimer?: ReturnType<typeof setTimeout>;
   /** The chat last shown anywhere, so moving between side and center keeps it. */
   private lastSelected?: string;
   private agentConfig = this.readAgentConfig();
@@ -243,17 +253,26 @@ export class Controller {
   });
 
   constructor(private readonly context: vscode.ExtensionContext) {
+    perfMark('ctor:start');
     this.scaler = workerScaler(path.join(context.extensionUri.fsPath, 'dist', 'thumbWorker.js'));
     this.imageStore = new ImageStore(path.join(context.globalStorageUri.fsPath, 'images'), {
       tempRoots: () => this.tempRoots(),
       scale: this.scaler,
       onChange: () => this.postImageStore(),
     });
+    // The image list loads now; sweeping old screenshots (a stat per file) waits out the window's startup.
     void this.imageStore
       .load()
+      .then(() => {
+        perfMark('images:loaded');
+        // Sweeping old copies (a stat per file) waits out the window's startup.
+        return new Promise<void>((r) => setTimeout(r, 60_000).unref());
+      })
       .then(() => this.tidyImages())
       .catch((err: unknown) => this.log.warn(`Image copies: ${messageOf(err)}`));
+    perfMark('ctor:imageStore');
     this.browser = new BrowserPanel(context, (line) => this.log.info(line));
+    perfMark('ctor:browser');
     context.subscriptions.push(
       this.browser,
       vscode.window.onDidChangeActiveTextEditor((e) => {
@@ -276,6 +295,7 @@ export class Controller {
       sensitive: [appBundle(vscode.env.appRoot), userDataDir(context.globalStorageUri.fsPath)],
       onChange: () => this.postPermissions(),
     });
+    perfMark('ctor:accounts+permissions');
     const noFolderCwd = path.join(context.globalStorageUri.fsPath, 'no-folder');
     try {
       mkdirSync(noFolderCwd, { recursive: true });
@@ -312,6 +332,7 @@ export class Controller {
       },
     });
     this.systemControl = system;
+    perfMark('ctor:pointer+system');
     this.setupPage = new SetupPage(context.extensionUri, context.globalState, this.setupHost(system));
     this.actionHistory = new ActionHistory(context.globalState, (file) => system.windowShots().includes(file), () => system.undoable(), () => void this.historyPage?.refresh());
     this.historyPage = new HistoryPage(context.extensionUri, this.actionHistory, system, (line) => this.systemLog.appendLine(line));
@@ -321,9 +342,11 @@ export class Controller {
     // Window screenshots taken for the model live in a temp folder and go when FriedLiver closes; any a FriedLiver
     // that did not close cleanly left there go now.
     context.subscriptions.push({ dispose: () => void system.dispose() });
-    void sweepWindowShots().catch(() => {});
+    // Not during the window's startup: it lists the whole temp folder.
+    setTimeout(() => void sweepWindowShots().catch(() => {}), 60_000).unref();
     // The Stop pill on the pointer stops app control, as the Stop command does.
     context.subscriptions.push({ dispose: system.onStop(() => system.stop('Stopped by the person (the Stop button on screen).')) });
+    perfMark('ctor:pages');
     this.customSecrets = new CustomSecrets(context.secrets);
     void this.customSecrets.load(this.customConfig.map((c) => c.id)).catch((err: unknown) => this.log.warn(`Custom agents' variables: ${messageOf(err)}`));
     this.accountsPage = new AccountsPage(context.extensionUri, this.accounts, () => this.core, () => testAgentsOn(), (line) => this.log.warn(line), {
@@ -436,6 +459,7 @@ export class Controller {
         unsavedText: (file) => vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && d.uri.fsPath === file && d.isDirty)?.getText(),
       },
     });
+    perfMark('ctor:core');
     this.reviews = new ReviewUi(() => this.core);
     this.statusItem.name = 'FriedLiver decisions';
     this.statusItem.command = 'friedliver.openInbox';
@@ -449,8 +473,10 @@ export class Controller {
   async start(): Promise<void> {
     const { context } = this;
     await this.accounts.loadKeys();
+    perfMark('start:keys');
     // Before any view asks for a snapshot, so restored chats are in the first one.
     await this.openStateFile(true);
+    perfMark('start:stateFile', { chats: this.core.snapshot.chats.length });
     const command = (id: string, fn: (...args: never[]) => unknown) => context.subscriptions.push(vscode.commands.registerCommand(id, fn));
 
     context.subscriptions.push(
@@ -482,6 +508,7 @@ export class Controller {
       vscode.workspace.onDidChangeConfiguration((e) => this.onConfig(e)),
       registerBeforeProvider(() => this.core),
     );
+    perfMark('start:views+index');
     this.remote = new RemoteControl(context, {
       core: this.core,
       folders: () => this.folders(),
@@ -491,6 +518,7 @@ export class Controller {
       log: (line) => this.log.info(line),
     });
     context.subscriptions.push(this.remote);
+    perfMark('start:remote');
     // What FriedLiver's compact answers saved, per chat, for the usage tooltip and the Agent Manager.
     const saved = (chatId: string, naive: number, sent: number) => this.core.noteTokens(chatId, { naive, sent });
     this.projectIndex!.onSaved = saved;
@@ -524,6 +552,7 @@ export class Controller {
       (line) => this.log.warn(line),
     );
     this.companionFeed.schedule();
+    perfMark('start:workforce+companion');
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('friedliver.companion.share') && this.companionFeed?.schedule()));
     // Spoken requests from the Companion: words in, a chat's work out. Nothing on that channel approves anything.
     void this.setVoice();
@@ -533,6 +562,7 @@ export class Controller {
       vscode.window.onDidChangeWindowState((w) => w.focused && void this.voiceLink?.focused()),
     );
 
+    perfMark('start:voice');
     command('friedliver.newChat', (agent?: unknown) => this.newChat(isAgentKey(agent) ? agent : undefined));
     // The editor title's chat button (every tab, beside Split Editor): the same "New chat with…" picker.
     command('friedliver.newChatFromTitle', () => this.newChat());
@@ -624,6 +654,7 @@ export class Controller {
     command('friedliver.rewind', (chatId?: unknown) => this.rewindCommand(typeof chatId === 'string' ? chatId : undefined));
     command('friedliver.pipe', (chatId?: unknown) => this.pipeCommand(typeof chatId === 'string' ? chatId : undefined));
     command('friedliver.diagnoseClaudeSessions', () => this.diagnoseClaudeSessions());
+    perfMark('start:commands');
     this.editor = new EditorAgent(context, {
       core: this.core,
       showChat: (chatId, revealItem) => this.showChat(chatId, revealItem),
@@ -724,7 +755,8 @@ export class Controller {
     for (const s of this.surfaces) {
       let mine = byKind.get(s.kind);
       if (!mine) byKind.set(s.kind, (mine = actionsFor(s.kind, actions)));
-      if (mine.length) post(s, mine.length === 1 ? { type: 'action', action: mine[0] } : { type: 'actions', actions: mine });
+      const own = s.single && s.selected ? slimActions(mine, s.selected) : mine;
+      if (own.length) post(s, own.length === 1 ? { type: 'action', action: own[0] } : { type: 'actions', actions: own });
     }
     this.updateDecisions();
     this.closeAnswered();
@@ -873,7 +905,10 @@ export class Controller {
       if (!chatId || !this.chatTabs.adopt(chatId, panel)) return;
       // The chat in the tab you're on is the current one (the editor's Ask, @-mentions).
       panel.onDidChangeViewState((e) => {
-        if (e.webviewPanel.active) this.lastSelected = chatId;
+        if (e.webviewPanel.active) {
+          this.lastSelected = chatId;
+          this.prepareSoon(chatId);
+        }
       });
     } else if (kind === 'welcome') this.welcomePanel = panel;
     else if (kind === 'command') this.commandPanel = panel;
@@ -956,6 +991,18 @@ export class Controller {
     }
   }
 
+  /**
+   * A chat that stays on screen a moment gets its agent and session started (core.prepare), so the first message
+   * doesn't wait for the agent to start. Not in integration tests, which count what agents start.
+   */
+  private prepareSoon(chatId: string | undefined): void {
+    if (!chatId || this.context.extensionMode === vscode.ExtensionMode.Test) return;
+    clearTimeout(this.prepareTimer);
+    this.prepareTimer = setTimeout(() => {
+      if (this.chatSurfaces().some((s) => !s.list && s.visible() && (s.selected ?? this.lastSelected) === chatId)) this.core.prepare(chatId);
+    }, PREPARE_DELAY_MS);
+  }
+
   /** Keeps a message for chat views that (re)load in the next seconds (see `replay`). */
   private remember(message: HostMessage): void {
     this.replay = [...this.replay.filter((r) => r.until > Date.now()), { message, until: Date.now() + REPLAY_MS }];
@@ -966,13 +1013,16 @@ export class Controller {
   async handle(surface: Surface, m: WebviewMessage): Promise<void> {
     try {
       switch (m.type) {
-        case 'ready':
+        case 'ready': {
           // Queued actions are already in the snapshot: send them first, while this surface isn't ready, so it never gets them twice.
           this.batcher.flush();
           surface.ready = true;
+          // A chat's own tab gets the other chats trimmed (slimFor): it draws one chat, not every transcript.
+          const state = surface.single && surface.selected ? slimFor(stateFor(surface.kind, this.core.snapshot), surface.selected) : stateFor(surface.kind, this.core.snapshot);
+          perfMark('webview:ready', { kind: surface.kind, ...(perfOn ? { bytes: JSON.stringify(state).length } : {}) });
           post(surface, {
             type: 'snapshot',
-            state: stateFor(surface.kind, this.core.snapshot),
+            state,
             selected: surface.selected ?? this.lastSelected,
             now: Date.now(),
             defaults: this.core.agentDefaults(),
@@ -997,8 +1047,10 @@ export class Controller {
           if (surface.kind === 'chat') {
             this.replay = this.replay.filter((r) => r.until > Date.now());
             for (const r of this.replay) post(surface, r.message);
+            if (!surface.list) this.prepareSoon(surface.selected ?? this.lastSelected);
           }
           return;
+        }
         case 'newChat':
           await this.newChat(m.agent, surface.list ? undefined : surface);
           return;
@@ -1023,6 +1075,7 @@ export class Controller {
           surface.selected = m.chatId;
           this.lastSelected = m.chatId;
           this.retitle();
+          this.prepareSoon(m.chatId);
           return;
         case 'send': {
           const extra = m.refs && (await this.editor?.referencesFor(m.chatId, m.refs));
@@ -1450,6 +1503,7 @@ export class Controller {
     const chosen = picked?.agent;
     if (!chosen) return undefined;
     try {
+      perfMark('chat:create', { agent: chosen });
       const chat = await this.core.createChat(chosen);
       if (surface) this.selectOn(surface, chat.id);
       else await this.showChat(chat.id);
@@ -2190,7 +2244,12 @@ export class Controller {
         this.core.revokeExternal();
         await removeTokenFile(this.context.globalStorageUri.fsPath);
         // Only the entry FriedLiver added, and only when there is one: otherwise the file isn't written.
+        // ~/.claude.json can be megabytes: read only when FriedLiver may have added the entry (it said so when it
+        // did, or this install never recorded it either way: once, for installs from before this was kept).
+        const KEY = 'friedliver.claudeEntryAdded';
+        if (this.context.globalState.get<boolean>(KEY) === false) return say('Claude Code is not connected to the browser: friedliver.browser.externalClients is off.');
         const removed = await unregisterClaude(CLAUDE_CONFIG());
+        await this.context.globalState.update(KEY, false);
         return say(`Claude Code is not connected to the browser: friedliver.browser.externalClients is off${removed ? '; removed the friedliver-browser entry FriedLiver had added to ~/.claude.json' : ''}.`);
       }
       const storage = this.context.globalStorageUri.fsPath;
@@ -2204,6 +2263,7 @@ export class Controller {
       const tokenFile = await writeTokenFile(storage, access.url, access.token);
       const script = this.context.asAbsolutePath(path.join('dist', 'externalStdio.js'));
       // Replaces an older http entry (token and port in the config) with this secret-free one.
+      await this.context.globalState.update('friedliver.claudeEntryAdded', true);
       const result = await registerClaude(CLAUDE_CONFIG(), claudeEntry(process.execPath, script, tokenFile));
       say(`Claude Code can use FriedLiver's browser (MCP server "friedliver-browser", ${result}). Start a new Claude Code session to pick it up.`);
     } catch (err) {

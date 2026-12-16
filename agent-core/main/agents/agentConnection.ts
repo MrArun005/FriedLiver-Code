@@ -5,6 +5,7 @@ import type { AgentSpec } from './registry';
 import { killProcessTree, launchFor } from './processes';
 import { authStatusOf, type AuthStatus } from './signIn';
 import { TerminalManager, type TerminalListener } from './terminals';
+import { perfMark } from '../perf';
 
 /** What the editor provides to a running agent. */
 export interface ClientHost {
@@ -92,6 +93,7 @@ export class AgentConnection {
 
   static async start(spec: AgentSpec, options: StartOptions): Promise<AgentConnection> {
     const { cwd, host, log, onStderr } = options;
+    perfMark('agent/start', { agent: spec.id });
     const lib = (sdk ??= await import('@agentclientprotocol/sdk'));
     let launch: ReturnType<typeof launchFor>;
     try {
@@ -111,6 +113,7 @@ export class AgentConnection {
       windowsHide: true,
     });
 
+    perfMark('agent/spawned', { agent: spec.id, pid: child.pid });
     const stderrTail: string[] = [];
     child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
       for (const line of chunk.split(/\r?\n/)) {
@@ -192,6 +195,7 @@ export class AgentConnection {
         }),
         failed,
       ]);
+      perfMark('agent/initialized', { agent: spec.id });
       return new AgentConnection(spec, child, connection, info, terminals, stderrTail, log);
     } catch (err) {
       // The connection often closes a moment before the process reports its

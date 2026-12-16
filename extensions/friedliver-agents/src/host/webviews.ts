@@ -61,7 +61,7 @@ ${STYLESHEETS.map((f) => `<link rel="stylesheet" href="${media(f)}">`).join('\n'
 <title>${escapeHtml(title)}</title>
 </head>
 <body data-surface="${script}"${list ? ' data-view="list"' : ''}${chatId ? ` data-chat="${escapeHtml(chatId)}"` : ''} data-platform="${platformName()}" data-font="${escapeHtml(chat.get<string>('fontFamily', ''))}" data-accent="${escapeHtml(chat.get<string>('accentColor', '#D97757'))}" data-font-size="${escapeHtml(String(chat.get<number>('fontSize', 13)))}">
-<div id="root"></div>
+<div id="root"><div class="boot" role="status">Loading…</div></div>
 <script nonce="${nonce}" src="${media(`dist/${script}.js`)}"></script>
 </body>
 </html>`;
