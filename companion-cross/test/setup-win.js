@@ -92,7 +92,9 @@ function regMic() {
   const shared = setup.sharedPath();
   const sharedBefore = fs.existsSync(shared) ? fs.readFileSync(shared) : null;
   if (sharedBefore) fs.unlinkSync(shared);
-  const start = () => spawn(require('electron'), ['.', '--no-sandbox'], { cwd: path.join(__dirname, '..'), stdio: 'ignore' });
+  // Chromium builds its accessibility tree when a screen reader runs; the runner has none, so it is asked for here as
+  // one would (--force-renderer-accessibility), and UI Automation then sees the page's buttons and text.
+  const start = () => spawn(require('electron'), ['.', '--no-sandbox', '--force-renderer-accessibility'], { cwd: path.join(__dirname, '..'), stdio: 'ignore' });
   let app = start();
   try {
     await sleep(6000);

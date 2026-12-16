@@ -92,8 +92,8 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         then.textColor = .secondaryLabelColor
         then.preferredMaxLayoutWidth = 500
 
-        let editor = ClosureButton(title: "Continue in FriedLiver") { if let url = URL(string: FirstRun.editorSetup) { NSWorkspace.shared.open(url) } }
-        let finish = ClosureButton(title: "Done") { [weak self] in
+        let editor = SetupButton(title: "Continue in FriedLiver") { if let url = URL(string: FirstRun.editorSetup) { NSWorkspace.shared.open(url) } }
+        let finish = SetupButton(title: "Done") { [weak self] in
             self?.done()
             self?.window?.close()
         }
@@ -166,7 +166,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 final class AccessRow: NSStackView {
     var act: () -> Void = {}
     private let state = NSTextField(labelWithString: "")
-    private let button = ClosureButton(title: "Allow…") {}
+    private let button = SetupButton(title: "Allow…") {}
 
     init(name: String, why: String) {
         super.init(frame: .zero)
@@ -201,7 +201,7 @@ final class AccessRow: NSStackView {
 }
 
 /// A push button that runs a closure.
-final class ClosureButton: NSButton {
+final class SetupButton: NSButton {
     var run: () -> Void
 
     init(title: String, run: @escaping () -> Void) {
