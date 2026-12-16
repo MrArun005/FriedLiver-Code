@@ -350,7 +350,8 @@ describe('a file in exactly the app named, and Windows asking which app', () => 
     expect(parseCall('system_open', { app: 'Notepad', in: 'Notepad' })).toBeNull();
   });
 
-  it('on the Mac: open -a with the app the person named, then the file', async () => {
+  // A Mac path is not a whole path on a Windows host (the file must exist there): Mac and Linux hosts only.
+  it.runIf(process.platform !== 'win32')('on the Mac: open -a with the app the person named, then the file', async () => {
     const dir = await appsDir('mac', ['TextEdit', 'Terminal']);
     const file = path.join(await mkdtemp(path.join(os.tmpdir(), 'fl-open-')), 'notes.txt');
     await writeFile(file, 'x');
