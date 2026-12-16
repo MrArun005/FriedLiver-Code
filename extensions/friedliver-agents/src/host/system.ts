@@ -606,7 +606,16 @@ public static class FlUi {
       up = TreeWalker.RawViewWalker.GetParent(up);
     }
     AutomationElement types = null;
+    // A Save dialog, not an Open one (which has "File name" and a type too): its title or its own button says Save.
+    bool saving = false;
     if (dialog != null) {
+      if ((dialog.Current.Name ?? "").IndexOf("save", StringComparison.OrdinalIgnoreCase) >= 0) saving = true;
+      else {
+        var ok = dialog.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "1"));
+        if (ok != null && (ok.Current.Name ?? "").Trim().StartsWith("Save", StringComparison.OrdinalIgnoreCase)) saving = true;
+      }
+    }
+    if (dialog != null && saving) {
       types = dialog.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "FileTypeControlHost"));
       if (types == null) {
         foreach (AutomationElement c in dialog.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox))) {
