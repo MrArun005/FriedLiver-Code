@@ -69,3 +69,10 @@
 {"relay": {"tool": "system_open", "args": {"url": "https://wttr.in/Bengaluru?2&n&F", "in": "Google Chrome"}}, "relayWaitMs": 2500, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1712 773", "wait": 6000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 25000, "shot": true}
+{"relay": {"say": "Bengaluru (wttr.in): it is already Thu 17 Dec there. Thursday: partly cloudy, about 28\u00b0C at noon and 21\u00b0C at night, 4-8% chance of rain, light wind. Friday is not on this page; say if you want me to check it."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1770 880", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nPlay some lo-fi music on YouTube.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"say": "Searching YouTube for lo-fi music."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_open", "args": {"url": "https://www.youtube.com/results?search_query=lofi+hip+hop+radio", "in": "Google Chrome"}}, "relayWaitMs": 2500, "shot": true}
