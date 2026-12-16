@@ -8,6 +8,12 @@ name: Release
 # their SHA-256 and signature. docs/RELEASING.md.
 on:
   workflow_dispatch:
+    inputs:
+      ci_override:
+        description: 'Only when CI on main is not green and the owner still wants this release: why (it goes at the top of the release notes). Empty: CI must be green.'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -35,6 +41,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
+          CI_OVERRIDE: ${{ inputs.ci_override }}
         run: |
           if [ "$REF" != refs/heads/main ]; then
             echo "::error::Run Release on main, not $REF."
@@ -43,8 +50,11 @@ jobs:
           result=$(gh run list --workflow ci.yml --commit "$SHA" --event push --limit 1 --json status,conclusion --jq '.[0] | "\(.status)/\(.conclusion)"')
           echo "CI on $SHA: ${result:-no run}"
           if [ "$result" != completed/success ]; then
-            echo "::error::CI on main ($SHA) is ${result:-missing}, not green. Wait for it or fix main, then run Release again."
-            exit 1
+            if [ -z "$CI_OVERRIDE" ]; then
+              echo "::error::CI on main ($SHA) is ${result:-missing}, not green. Wait for it or fix main, then run Release again."
+              exit 1
+            fi
+            echo "::warning::CI on main ($SHA) is ${result:-missing}; releasing anyway on the owner's word: $CI_OVERRIDE"
           fi
       # All history and tags: the version comes from the tags, the notes from the commits since the last one.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,6 +67,7 @@ jobs:
       - id: version
         env:
           GH_TOKEN: ${{ github.token }}
+          CI_OVERRIDE: ${{ inputs.ci_override }}
         run: node scripts/release.mjs
 
   build:
