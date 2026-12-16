@@ -1356,6 +1356,16 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     return { app: 'Visual Studio Code + Chrome', note: `blue on screen (${reactReport.blueBefore} -> ${after} pixels), computed ${reactReport.computed}` };
   }
 
+  /** Chrome and VS Code quit, whether or not they run (Get-Process fails when one does not). */
+  function quitApps(): void {
+    try {
+      if (WIN) execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process chrome, Code -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2; exit 0'], { stdio: 'ignore', timeout: 60_000 });
+      else execFileSync('/usr/bin/pkill', ['-x', 'Google Chrome', 'Electron'], { stdio: 'ignore' });
+    } catch {
+      // Nothing was running.
+    }
+  }
+
   /** Chrome's profile emptied (after the warm-up's forced quit): no "Restore pages?", no tabs from before. */
   function freshChrome(): string {
     const profile = MAC ? path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome') : path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data');
@@ -1433,9 +1443,12 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
       }
       await sleep(3000);
       mark('warm-up', { apps: 'Chrome and VS Code started once and quit' });
-      if (REACT) mark('warm-up', { chrome: freshChrome() });
     } catch (err) {
       mark('warm-up', { apps: `not warmed: ${String(err).slice(0, 200)}` });
+    }
+    if (REACT) {
+      quitApps();
+      mark('warm-up', { chrome: freshChrome() });
     }
   }
 
@@ -1618,7 +1631,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
 
   it.runIf(REACT)('react demo: a counter app made in VS Code, tested in Chrome, its button made blue', async () => {
     // A clean desktop before the first sentence: no editor or browser windows left from the warm-up.
-    if (WIN) execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process chrome, Code -ErrorAction SilentlyContinue | Stop-Process -Force'], { stdio: 'ignore', timeout: 60_000 });
+    quitApps();
     await sleep(2000);
     await startRecording();
     if (RECORD) rec.still('start');
