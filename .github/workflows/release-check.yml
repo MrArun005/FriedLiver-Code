@@ -268,7 +268,7 @@ jobs:
         env:
           TAG: ${{ steps.which.outputs.tag }}
           COMPANION: ${{ steps.which.outputs.companion }}
-        run: node test/release/report.mjs "$RUNNER_TEMP/release-check" --title "Release check: $TAG with $COMPANION"
+        run: node test/release/report.mjs "$RUNNER_TEMP/release-check" --title "Release check, $TAG with $COMPANION"
       - name: Videos, stills, timings and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
