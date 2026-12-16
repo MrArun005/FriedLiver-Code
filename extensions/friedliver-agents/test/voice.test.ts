@@ -536,6 +536,12 @@ describe('the voice link', () => {
     // The log says how far the words got (which message, never its words).
     expect(logged).toEqual(['Voice link: a Companion connected (1 open).', 'Voice link: final (u2, 0) received.']);
 
+    // A line the link does not take (here an utterance id longer than ids may be) is left out, and the log says so.
+    c.socket.write(line({ type: 'final', utterance: `wake-${'0'.repeat(36)}`, seq: 0, text: 'split the window' }) + '\n');
+    await waitFor(() => logged.length === 3, 3000);
+    expect(logged[2]).toBe('Voice link: a line that is not a message FriedLiver takes was left out.');
+    expect(got).toHaveLength(1);
+
     // A connection that says nothing is still closed at the deadline, and the log says why.
     const silent = await open(link.address);
     await silent.closed;

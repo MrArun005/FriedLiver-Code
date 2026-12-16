@@ -172,7 +172,12 @@ export class VoiceLink {
           socket.write(encodeVoice({ type: 'ready', workspace: this.deps.workspace() }));
           continue;
         }
-        if (!message || message.type === 'hello') continue;
+        if (!message) {
+          // Not a message FriedLiver takes (a bad id, a field missing): said in the log, never acted on.
+          if (line.trim()) this.deps.log?.('Voice link: a line that is not a message FriedLiver takes was left out.');
+          continue;
+        }
+        if (message.type === 'hello') continue;
         // Which message came, never its words: when spoken words go missing, the log says how far they got.
         this.deps.log?.(`Voice link: ${message.type}${'utterance' in message ? ` (${message.utterance}${'seq' in message ? `, ${message.seq}` : ''})` : ''} received.`);
         this.last = socket;
