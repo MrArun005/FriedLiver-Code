@@ -21,3 +21,10 @@
 {"tool":"system_open","args":{"url":"https://www.google.com/","in":"Google Chrome"},"run":true,"shot":false}
 {"wait":7000,"tool":"system_ui_read","args":{"app":"Google Chrome"},"run":true}
 {"tool":"system_apps","args":{},"run":true}
+{"tool":"system_window","args":{"app":"notepad","action":"tile_left"},"run":true,"shot":false}
+{"tool":"system_focus","args":{"app":"chrome"},"run":true,"shot":false}
+{"wait":1000,"tool":"system_window","args":{"app":"chrome","action":"tile_right"},"run":true,"shot":false}
+{"wait":800,"tool":"system_ui_keys","args":{"app":"chrome","keys":"ctrl+l"},"run":true,"shot":false}
+{"wait":500,"tool":"system_ui_type","args":{"app":"chrome","text":"file:///D:/a/_temp/demo/tictactoe.html"},"run":true,"shot":false}
+{"tool":"system_ui_keys","args":{"app":"chrome","keys":"return"},"run":true,"shot":false}
+{"wait":4000,"tool":"system_ui_read","args":{"app":"chrome"},"run":true}
