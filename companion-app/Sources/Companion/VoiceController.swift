@@ -25,6 +25,8 @@ final class VoiceController {
     var onIdle: () -> Void = {}
     /// Words heard with the wake word in the same breath ("Hey Thor, open…"), put before what is heard next.
     private var prefix = ""
+    /// The named agent the wake word heard ("Hey Pilot"): every line of this utterance is for it.
+    private var to: String?
     private let panel = VoicePanelController()
     private var ids = UtteranceIDs()
     private var utterance: String?
@@ -80,9 +82,10 @@ final class VoiceController {
     }
 
     /// "Hey <name>" was heard (WakeListener): listen as a click on the mic does, the words after it first.
-    func startFromWake(_ heard: String) {
+    func startFromWake(_ heard: String, to: String? = nil) {
         guard !isListening else { return }
         start(.toggle)
+        self.to = isListening ? to : nil
         prefix = isListening ? heard : ""
         if !prefix.isEmpty { panel.setTranscript(prefix) }
     }
@@ -90,6 +93,7 @@ final class VoiceController {
     func start(_ mode: Mode) {
         hideLater?.cancel()
         prefix = ""
+        to = nil
         if let why = busy() { return say(why) }
         guard link.connect() else { return problem("Open FriedLiver first: I pass what you say to its agents.") }
         self.mode = mode
@@ -152,7 +156,7 @@ final class VoiceController {
             heardAny = true
             lastWords = Date()
         }
-        link.send(final ? VoiceWire.ended(utterance: id, seq: seq, text: text) : VoiceWire.partial(utterance: id, seq: seq, text: text))
+        link.send(final ? VoiceWire.ended(utterance: id, seq: seq, text: text, to: to) : VoiceWire.partial(utterance: id, seq: seq, text: text, to: to))
         seq += 1
         if final {
             stopListening()

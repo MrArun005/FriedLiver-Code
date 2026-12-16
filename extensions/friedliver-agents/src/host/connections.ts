@@ -1,4 +1,5 @@
 import type * as acp from '@agentclientprotocol/sdk';
+import type { RoleKey } from '../shared/workforce';
 import { chatRef } from '../shared/names';
 import type { Attachment } from '../shared/messages';
 import { MAX_LINK_DEPTH, lastReply, linkedChat, type Action, type AgentKey, type AppState, type ChatLink, type ChatView, type LinkItem } from '../shared/model';
@@ -36,6 +37,9 @@ export interface NewChat {
   readOnly?: boolean;
   /** A message is sent as soon as it exists (a new task): a failed warm start leaves the error to that turn, so it shows once. */
   messageFollows?: boolean;
+  /** The named agent this chat is (workforce.ts), and what it may use. */
+  crew?: string;
+  role?: RoleKey;
 }
 
 /** How a turn ended, and what the agent said in it. */

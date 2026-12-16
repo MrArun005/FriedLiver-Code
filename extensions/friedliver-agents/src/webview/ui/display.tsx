@@ -153,6 +153,18 @@ export function Avatar({ agent, size, mark = true, working }: { agent: AgentKey;
 }
 
 /** An agent's mark as an <svg>; `box` places it inside another SVG (the map). */
+/**
+ * A named agent's mark (the Command Center, docs/WORKFORCE.md): its initial on a tile in one of the agent hues, chosen
+ * by its place among the named agents so neighbours differ. `working` rings it, as Avatar does.
+ */
+export function NameMark({ name, hue, size, working }: { name: string; hue: number; size?: 'md' | 'lg'; working?: boolean }) {
+  return (
+    <span class={cx('fl-namemark', size === 'lg' && 'fl-namemark--lg')} data-hue={String(hue % 4)} data-working={working ? '' : undefined} aria-hidden="true">
+      {(name.trim()[0] ?? '?').toUpperCase()}
+    </span>
+  );
+}
+
 export function MarkSvg({ agent, box, glyph }: { agent: string; box?: { x: number; y: number; size: number }; glyph?: AgentGlyph }) {
   const m = glyph ? GLYPHS[glyph] : markFor(agent);
   const at = box ? { x: box.x, y: box.y, width: box.size, height: box.size } : {};
@@ -218,6 +230,13 @@ export const BlockSub = ({ children }: { children: ComponentChildren }) => (
 );
 
 /** A line of plain words in a block: what it says when it has nothing to list. */
+/** Whole cards inside a block (approval cards in Needs you): they keep the page's colours, not the block's. */
+export const BlockSurface = ({ children, label }: { children: ComponentChildren; label?: string }) => (
+  <div class="fl-block__surface" role={label ? 'group' : undefined} aria-label={label}>
+    {children}
+  </div>
+);
+
 export const BlockNote = ({ children }: { children: ComponentChildren }) => <p class="fl-block__note">{children}</p>;
 
 /** One thing in a block. With `onPress` the whole tile is the button; without, it holds its own. */

@@ -156,6 +156,7 @@ export function settleRestored(state: AppState): AppState {
       session: chat.session && { ...chat.session, live: false, starting: undefined, usage: undefined },
       approval: chat.approval === 'full' ? undefined : chat.approval,
       queue: undefined,
+      screenWait: undefined,
     };
   });
   return { ...state, chats };

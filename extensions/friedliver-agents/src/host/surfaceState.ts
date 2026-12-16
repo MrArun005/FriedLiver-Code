@@ -1,7 +1,7 @@
 import type { Action, AppState, ImageItem } from '../shared/model';
 
 /** The kinds of webview: the chat (side view or center panel), the Agent Manager, the Images view, the Welcome page. */
-export type SurfaceKind = 'chat' | 'tasks' | 'images' | 'welcome';
+export type SurfaceKind = 'chat' | 'tasks' | 'images' | 'welcome' | 'command';
 
 /**
  * Images are data: URIs of up to 8 MB, and each webview holds its own copy
@@ -10,7 +10,7 @@ export type SurfaceKind = 'chat' | 'tasks' | 'images' | 'welcome';
  * files steps read are not among them: the gallery asks for their thumbnails.
  */
 export function showsImage(kind: SurfaceKind, image: ImageItem): boolean {
-  return kind === 'welcome' ? false : kind !== 'chat' || image.from === 'you';
+  return kind === 'welcome' || kind === 'command' ? false : kind !== 'chat' || image.from === 'you';
 }
 
 /** The state as a surface of this kind gets it. */
