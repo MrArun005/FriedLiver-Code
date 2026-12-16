@@ -38,3 +38,4 @@
 {"relay": {"tool": "system_ui_type", "args": {"app": "calculator", "text": "2499*18%="}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "calculator"}}, "relayWaitMs": 20000, "shot": true}
 {"relay": {"tool": "system_apps", "args": {}}, "relayWaitMs": 20000, "shot": false}
+{"wait":300,"shot":true}
