@@ -48,3 +48,10 @@
 {"wait":8000,"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; ls -t \"$R/cmd\" \"$R/out\" | head; f=$(ls -t \"$R/out\" | head -1); head -c 400 \"$R/out/$f\"","shot":true}
 {"relay": {"tool": "system_ui_type", "args": {"app": "win32calc", "text": "2499*0.18="}}, "relayWaitMs": 20000, "shot": false}
 {"wait":300,"shot":true}
+{"relay": {"say": "18% GST on Rs 2,499 is Rs 449.82 (total Rs 2,948.82). Careful: this Calculator reads 2499*18% as 18% of 2499 squared, so I used 2499 x 0.18."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1770 880", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nWhat's the weather in Bengaluru tomorrow?\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"say": "Checking a weather search in Chrome."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_open", "args": {"url": "https://www.bing.com/search?q=weather+bengaluru+tomorrow", "in": "Google Chrome"}}, "relayWaitMs": 3000, "shot": true}
