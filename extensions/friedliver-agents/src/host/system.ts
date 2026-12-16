@@ -1284,6 +1284,22 @@ export const PS = {
   /** An http(s) URL, checked before: the default browser. */
   openUrl: String.raw`Start-Process -FilePath ([string]$d.url)`,
   openUrlIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string]$d.url)`,
+  /** A file in exactly the app named (its Start Menu shortcut), the file quoted as one argument (a path holds no "). */
+  openFileIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string][char]34 + [string]$d.file + [string][char]34)`,
+  /**
+   * A file by its default app, then up to 2.5 s watching for Windows asking which app should open it instead (a new
+   * OpenWith.exe: "Select an app to open this file"). Prints {"openWith": pid} or {"openWith": null}.
+   */
+  openFile: String.raw`$before = @(Get-Process -Name OpenWith -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+Invoke-Item -LiteralPath ([string]$d.path)
+$asked = $null
+$until = (Get-Date).AddMilliseconds(2500)
+while ((Get-Date) -lt $until) {
+  $new = @(Get-Process -Name OpenWith -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id })
+  if ($new.Count -gt 0) { $asked = $new[0].Id; break }
+  Start-Sleep -Milliseconds 200
+}
+ConvertTo-Json -Compress -InputObject @{ openWith = $asked }`,
   focus: String.raw`Add-Type -AssemblyName Microsoft.VisualBasic
 [Microsoft.VisualBasic.Interaction]::AppActivate([int]$d.pid)`,
   clipboardRead: String.raw`$t = Get-Clipboard -Raw
@@ -1402,6 +1418,11 @@ export function spawnRunner(platform: Platform, env: NodeJS.ProcessEnv = process
 // ---- What may be opened ----
 
 /** Documents, images and media: what an agent may open as a file. Programs, scripts, shortcuts, web pages and macro formats never. */
+/** What the agent is told when Windows asked which app should open a file instead of opening it. */
+const OPEN_WITH_ASKED = (file: string) =>
+  `Windows did not open ${file}: it is asking which app should open it (its "Select an app to open this file" dialog, the app "OpenWith", is open). ` +
+  'Nothing has opened the file. Ask the person which app to use, then open it with system_open `path` and `in` set to that app (for example "Notepad"); the dialog can be read with system_ui_read app "OpenWith".';
+
 export const OPEN_EXTENSIONS = new Set(
   (
     'pdf txt md markdown rtf docx xlsx pptx odt ods odp key numbers pages csv tsv json log epub ' +
@@ -1910,8 +1931,28 @@ export class SystemControl {
         }
         if ('path' in call) {
           const real = await this.openablePath(call.path);
-          const exec = p === 'mac' ? { file: MAC_BIN.open, args: [real] } : powershell(PS.openPath, { path: real }, this.env);
-          return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked(exec, signal), `Opened ${real}.`));
+          if (call.in !== undefined) {
+            // In exactly the app the person named, given the file directly: never the default handler (which may be
+            // another app, or Windows asking "Select an app to open this file").
+            const app = await this.installedApp(call.in);
+            if (isDangerousApp(app.name)) throw new Error(`FriedLiver doesn't open files in ${quote(app.name)}: it runs commands, changes settings or holds secrets. Ask the person to open it there themselves.`);
+            const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path, real] } : powershell(PS.openFileIn, { path: app.path, file: real }, this.env);
+            return done(`file:${real}`, `${real} in ${app.name}`, `Open ${fileName(real)} in ${app.name}`, async (signal) => (await this.checked(exec, signal), `Opened ${real} in ${app.name}.`));
+          }
+          if (p === 'mac') return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked({ file: MAC_BIN.open, args: [real] }, signal), `Opened ${real}.`));
+          // Windows may ask which app should open it ("Select an app to open this .txt file", OpenWith.exe) instead of
+          // opening it: that is said, never passed off as opened.
+          return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => {
+            const r = await this.checked(powershell(PS.openFile, { path: real }, this.env), signal);
+            let asked: unknown;
+            try {
+              asked = (JSON.parse(r.stdout.trim().split('\n').pop() || '{}') as { openWith?: unknown }).openWith;
+            } catch {
+              asked = undefined;
+            }
+            if (typeof asked === 'number' && asked > 0) return OPEN_WITH_ASKED(real);
+            return `Opened ${real}.`;
+          });
         }
         const url = new URL(checkBrowserUrl(call.url));
         if (url.username || url.password) throw new Error('Links with a user name or password in them are not opened.');

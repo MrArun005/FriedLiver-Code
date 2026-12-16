@@ -1,0 +1,15 @@
+diff --git a/build/win32/code.iss b/build/win32/code.iss
+index 5b43061..8846b68 100644
+--- a/build/win32/code.iss
++++ b/build/win32/code.iss
+@@ -87,7 +87,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
+ Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked; OnlyBelowVersion: 0,6.1
+ Name: "addcontextmenufiles"; Description: "{cm:AddContextMenuFiles,{#NameShort}}"; GroupDescription: "{cm:Other}"; Flags: unchecked
+ Name: "addcontextmenufolders"; Description: "{cm:AddContextMenuFolders,{#NameShort}}"; GroupDescription: "{cm:Other}"; Flags: unchecked
+-Name: "associatewithfiles"; Description: "{cm:AssociateWithFiles,{#NameShort}}"; GroupDescription: "{cm:Other}"
++; FriedLiver: off unless the person ticks it. Registering an editor for .txt, .log, .csv and the rest makes Windows
++; ask "Select an app to open this file" (offering FriedLiver as new) the next time one is opened, everywhere.
++Name: "associatewithfiles"; Description: "{cm:AssociateWithFiles,{#NameShort}}"; GroupDescription: "{cm:Other}"; Flags: unchecked
+ Name: "addtopath"; Description: "{cm:AddToPath}"; GroupDescription: "{cm:Other}"
+ Name: "runcode"; Description: "{cm:RunAfter,{#NameShort}}"; GroupDescription: "{cm:Other}"; Check: WizardSilent
+ 

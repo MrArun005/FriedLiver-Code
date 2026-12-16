@@ -188,7 +188,7 @@ function decodePs(e: Exec): { script: string; data: Record<string, unknown> } {
   return { script: Buffer.from(script, 'base64').toString('utf8'), data: JSON.parse(Buffer.from(data, 'base64').toString('utf8')) as Record<string, unknown> };
 }
 
-function win(appDirs: string[], running: { id: number; name: string; title: string }[], reply: (call: string, data: Record<string, unknown>) => object = () => ({}), home = 'C:\\Users\\me') {
+function win(appDirs: string[], running: { id: number; name: string; title: string }[], reply: (call: string, data: Record<string, unknown>) => object = () => ({}), home = 'C:\\Users\\me', openWith: () => number | null = () => null) {
   const runs: Exec[] = [];
   const sys = new SystemControl({
     platform: 'win32',
@@ -200,6 +200,7 @@ function win(appDirs: string[], running: { id: number; name: string; title: stri
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       const { script, data } = decodePs(e);
+      if (script.includes('-Name OpenWith')) return { code: 0, stdout: JSON.stringify({ openWith: openWith() }), stderr: '' };
       if (script.includes('Get-Process') && !script.includes('[FlUi]::')) return { code: 0, stdout: JSON.stringify(running), stderr: '' };
       const call = /\[FlUi\]::(\w+)\(/.exec(script)?.[1] ?? '';
       return { code: 0, stdout: JSON.stringify({ trusted: true, ...reply(call, data) }) + '\r\n', stderr: '' };
@@ -338,5 +339,50 @@ describe('Save As: exactly the file name asked for', () => {
     expect(filled).not.toMatch(/Save as type/);
     const save = await (await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.2', action: 'press' })).run(signal);
     expect(save).toContain(`saved exactly as “notes.md” in ${dir}`);
+  });
+});
+
+describe('a file in exactly the app named, and Windows asking which app', () => {
+  it('takes `in` with a path (the app to open it in), never with an app', async () => {
+    const { parseCall } = await import('../src/bridge/protocol');
+    expect(parseCall('system_open', { path: '/tmp/a.txt', in: 'Notepad' })).toEqual({ tool: 'system_open', path: '/tmp/a.txt', in: 'Notepad' });
+    expect(parseCall('system_open', { path: '/tmp/a.txt', in: '' })).toBeNull();
+    expect(parseCall('system_open', { app: 'Notepad', in: 'Notepad' })).toBeNull();
+  });
+
+  it('on the Mac: open -a with the app the person named, then the file', async () => {
+    const dir = await appsDir('mac', ['TextEdit', 'Terminal']);
+    const file = path.join(await mkdtemp(path.join(os.tmpdir(), 'fl-open-')), 'notes.txt');
+    await writeFile(file, 'x');
+    const runs: Exec[] = [];
+    const sys = new SystemControl({ platform: 'darwin', home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [dir], run: async (e) => (runs.push(e), { code: 0, stdout: JSON.stringify({ apps: [], windows: [] }), stderr: '' }) });
+    const p = await sys.prepare({ tool: 'system_open', path: file, in: 'text edit' });
+    expect(p.summary).toBe('Open notes.txt in TextEdit');
+    expect(await p.run(signal)).toMatch(/^Opened .*notes\.txt in TextEdit\.$/);
+    expect(runs.at(-1)).toEqual({ file: '/usr/bin/open', args: ['-a', path.join(dir, 'TextEdit.app'), expect.stringMatching(/notes\.txt$/)] });
+    // Never in a terminal (it would run it), and never in an app that isn't installed.
+    await expect(sys.prepare({ tool: 'system_open', path: file, in: 'Terminal' })).rejects.toThrow(/doesn't open files in “Terminal”/);
+    await expect(sys.prepare({ tool: 'system_open', path: file, in: 'BBEdit' })).rejects.toThrow(/No installed app is named “BBEdit”.*“TextEdit”/);
+  });
+
+  it.runIf(process.platform === 'win32')('on Windows: the file to the app\'s shortcut, and "Select an app" said, not passed off as opened', async () => {
+    const dir = await appsDir('win', ['Notepad', 'Notepad++']);
+    const file = path.join(await mkdtemp(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'fl-open-')), 'my notes.txt');
+    await writeFile(file, 'x');
+    let openWith: number | null = 4321;
+    const { sys, ps } = win([dir], [], () => ({}), 'C:\\Users\\me', () => openWith);
+    const p = await sys.prepare({ tool: 'system_open', path: file, in: 'notepad plus plus' });
+    expect(p.summary).toBe('Open my notes.txt in Notepad++');
+    await p.run(signal);
+    expect(ps().at(-1)).toEqual({ script: expect.stringContaining(PS.openFileIn), data: { path: path.join(dir, 'Sub', 'Notepad++.lnk'), file: expect.stringMatching(/my notes\.txt$/) } });
+    const asked = await (await sys.prepare({ tool: 'system_open', path: file })).run(signal);
+    expect(asked).toMatch(/^Windows did not open .*my notes\.txt: it is asking which app should open it .*Ask the person which app to use, then open it with system_open `path` and `in`/);
+    openWith = null;
+    expect(await (await sys.prepare({ tool: 'system_open', path: file })).run(signal)).toMatch(/^Opened .*my notes\.txt\.$/);
+  });
+
+  it('the Open With dialog is one of the shell\'s windows app control reaches', async () => {
+    const { SHELL_APPS } = await import('../src/shared/screenRisk');
+    expect(SHELL_APPS.win.openwith).toBe('OpenWith');
   });
 });

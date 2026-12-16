@@ -7,7 +7,7 @@
 //   that file.
 // Gated by FRIEDLIVER_EXACT_APP (ci.yml). Only files in a fresh temp folder are written; what it opens is closed.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -247,6 +247,60 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
       expect(await until(() => textOf(path.join(folder, 'test.py')), (t) => t === 'print("hello")')).toBe('print("hello")');
       expect(existsSync(path.join(folder, 'test.py.txt'))).toBe(false);
     }, 180_000);
+  }
+
+  if (WIN) {
+    /** The titles of a process's windows (Windows), by the harness. */
+    const titles = (name: string): string[] => {
+      const out = execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', `@(Get-Process -Name '${name}' -ErrorAction SilentlyContinue | ForEach-Object { $_.MainWindowTitle }) -join [char]10`], { encoding: 'utf8', windowsHide: true });
+      return out.split(/\r?\n/).filter(Boolean);
+    };
+    const reg = (args: string[]) => execFileSync('reg.exe', args, { stdio: 'ignore', windowsHide: true });
+
+    // An editor newly registered for .txt (as FriedLiver's installer did with "associate with files" on by default)
+    // makes Windows ask "Select an app to open this .txt file" the next time one is opened. FRIEDLIVER_TXT_REGISTERED
+    // set: the real installer registered FriedLiver (build.yml); otherwise a stand-in handler is registered here, as
+    // the installer would, and taken off afterwards.
+    it('a .txt: when Windows asks "Select an app", FriedLiver says so; "open it in Notepad" opens it in Notepad', async () => {
+      const stand = !process.env.FRIEDLIVER_TXT_REGISTERED;
+      if (stand) {
+        reg(['add', 'HKCU\\Software\\Classes\\.txt\\OpenWithProgids', '/v', 'FriedLiverCheck.txt', '/t', 'REG_NONE', '/f']);
+        reg(['add', 'HKCU\\Software\\Classes\\FriedLiverCheck.txt\\shell\\open\\command', '/ve', '/d', '"C:\\Windows\\System32\\notepad.exe" "%1"', '/f']);
+      }
+      try {
+        const file = path.join(dir, 'open me.txt');
+        writeFileSync(file, 'hello from the test');
+        quit(['notepad', 'OpenWith']);
+        const before = new Set(processes('OpenWith'));
+        const said = await run({ tool: 'system_open', path: file });
+        await sleep(3000);
+        const asked = processes('OpenWith').filter((p) => !before.has(p));
+        log(`opened by its default app: Windows ${asked.length ? 'asked which app ("Select an app", OpenWith)' : 'did not ask'}; notepad windows: ${titles('notepad').join(' | ') || 'none'}`);
+        // Truthful either way: never "Opened" while Windows is asking instead.
+        if (asked.length) expect(said).toMatch(/^Windows did not open .*open me\.txt: it is asking which app should open it/);
+        else expect(said).toBe(`Opened ${file}.`);
+        if (asked.length) {
+          // The dialog is one of the shell's windows app control can read, by its name.
+          const outline = await run({ tool: 'system_ui_read', app: 'OpenWith' }).catch((e: Error) => `(not read: ${e.message})`);
+          log(`the dialog as read: ${outline.slice(0, 600)}`);
+        }
+        quit(['notepad', 'OpenWith']);
+        const before2 = new Set(processes('OpenWith'));
+        expect(await run({ tool: 'system_open', path: file, in: 'Notepad' })).toBe(`Opened ${file} in Notepad.`);
+        expect(await until(() => titles('notepad'), (t) => t.some((x) => /open me/i.test(x)), 20_000)).toEqual(expect.arrayContaining([expect.stringMatching(/open me/i)]));
+        expect(processes('OpenWith').filter((p) => !before2.has(p))).toEqual([]);
+      } finally {
+        quit(['notepad', 'OpenWith']);
+        if (stand) {
+          try {
+            reg(['delete', 'HKCU\\Software\\Classes\\.txt\\OpenWithProgids', '/v', 'FriedLiverCheck.txt', '/f']);
+            reg(['delete', 'HKCU\\Software\\Classes\\FriedLiverCheck.txt', '/f']);
+          } catch {
+            // Already gone.
+          }
+        }
+      }
+    }, 120_000);
   }
 
   if (MAC) {
