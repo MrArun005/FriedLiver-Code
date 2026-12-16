@@ -351,6 +351,32 @@ export class ScreenControl {
     }
   }
 
+  /**
+   * Mac: the text of small windows the app shows above its own for a moment (a tooltip, a help tag), which the
+   * accessibility tree does not have: each window's picture read by OCR (the same refusals and hiding as a read by OCR),
+   * then deleted. At most two windows.
+   */
+  async floatingText(app: RunningApp, ids: number[], signal: AbortSignal): Promise<string[]> {
+    if (this.d.platform !== 'mac' || !ids.length || !this.d.helper) return [];
+    if (ocrRefusal(app.name, await this.title(app, signal))) return [];
+    const out: string[] = [];
+    for (const id of ids.slice(0, 2)) {
+      const file = path.join(await this.folder(), `tip-${++this.count}.png`);
+      try {
+        await this.d.run({ file: '/usr/sbin/screencapture', args: ['-x', '-o', `-l${id}`, file], timeoutMs: 20_000 }, signal);
+        const v = await this.answer<{ lines?: OcrLine[] }>(this.exec(['ocr', String(app.pid), file], undefined, 60_000), signal);
+        const read = (v.lines ?? []).slice(0, 20).map((l) => ({ text: plain(l.text, 200), x: Number(l.x), y: Number(l.y), width: Number(l.width), height: Number(l.height) }));
+        const text = maskSecrets(read).lines.map((l) => l.text).join(' ').trim();
+        if (text) out.push(plain(text, 300));
+      } catch {
+        // No picture or no text: nothing to add.
+      } finally {
+        rmSync(file, { force: true });
+      }
+    }
+    return out;
+  }
+
   prepareOcr(app: RunningApp): Prepared {
     const risk = appRisk(app.name);
     return {
@@ -715,28 +741,34 @@ if ([string]$d.action -eq 'drag') {
 $ok = [FlScreen]::Mouse([string]$d.action, $start[0], $start[1], $end[0], $end[1], [int]$d.a, [int]$d.b)
 if ($ok) { Answer @{ ok = $true } } else { Answer @{ error = 'the mouse event could not be made' } }`}`,
   /** The Windows key, or Win+S: key events marked as FriedLiver's (the input watcher does not count them). */
-  winKey: String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlWinKey { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); }'
+  winKey: String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlWinKey { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type); }'
 $mark = New-Object UIntPtr ([uint64]1179407689)
-[FlWinKey]::keybd_event(0x5B, 0, 0, $mark)
-if ($d.s) { [FlWinKey]::keybd_event(0x53, 0, 0, $mark); Start-Sleep -Milliseconds 40; [FlWinKey]::keybd_event(0x53, 0, 2, $mark) }
+# As a keyboard sends them: with their scan codes, the Windows key and the arrows as extended keys (the shell's own
+# shortcuts, Win+Left among them, went unseen without).
+function Key([int]$vk, [bool]$up, [bool]$ext) { $f = 0; if ($ext) { $f = $f -bor 1 }; if ($up) { $f = $f -bor 2 }; [FlWinKey]::keybd_event([byte]$vk, [byte]([FlWinKey]::MapVirtualKey([uint32]$vk, 0) -band 0xFF), [uint32]$f, $mark) }
+Key 0x5B $false $true
+if ($d.s) { Key 0x53 $false $false; Start-Sleep -Milliseconds 40; Key 0x53 $true $false }
 Start-Sleep -Milliseconds 40
-[FlWinKey]::keybd_event(0x5B, 0, 2, $mark)
+Key 0x5B $true $true
 ${PS_FRONT}`,
   /** The Windows key with one key from screenRisk.ts's list (data: vk, the other modifiers, extended), then what is in front. */
-  winCombo: String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlWinKey { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); }'
+  winCombo: String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlWinKey { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type); }'
 $mark = New-Object UIntPtr ([uint64]1179407689)
+# As a keyboard sends them: with their scan codes, the Windows key and the arrows as extended keys (the shell's own
+# shortcuts, Win+Left among them, went unseen without).
+function Key([int]$vk, [bool]$up, [bool]$ext) { $f = 0; if ($ext) { $f = $f -bor 1 }; if ($up) { $f = $f -bor 2 }; [FlWinKey]::keybd_event([byte]$vk, [byte]([FlWinKey]::MapVirtualKey([uint32]$vk, 0) -band 0xFF), [uint32]$f, $mark) }
 $vk = [int]$d.vk
 $mods = @($d.mods | ForEach-Object { [int]$_ } | Where-Object { @(0x10, 0x11, 0x12) -contains $_ })
 if ($vk -lt 1 -or $vk -gt 254 -or @(0x5B, 0x5C, 0x10, 0x11, 0x12) -contains $vk) { throw 'not a key FriedLiver sends' }
-$ext = if ($d.extended) { 1 } else { 0 }
-[FlWinKey]::keybd_event(0x5B, 0, 0, $mark)
-foreach ($m in $mods) { [FlWinKey]::keybd_event([byte]$m, 0, 0, $mark) }
+$ext = [bool]$d.extended
+Key 0x5B $false $true
+foreach ($m in $mods) { Key $m $false $false }
 Start-Sleep -Milliseconds 30
-[FlWinKey]::keybd_event([byte]$vk, 0, $ext, $mark); Start-Sleep -Milliseconds 40; [FlWinKey]::keybd_event([byte]$vk, 0, ($ext -bor 2), $mark)
+Key $vk $false $ext; Start-Sleep -Milliseconds 40; Key $vk $true $ext
 Start-Sleep -Milliseconds 30
 [array]::Reverse($mods)
-foreach ($m in $mods) { [FlWinKey]::keybd_event([byte]$m, 0, 2, $mark) }
-[FlWinKey]::keybd_event(0x5B, 0, 2, $mark)
+foreach ($m in $mods) { Key $m $true $false }
+Key 0x5B $true $true
 ${PS_FRONT}`,
   shell: String.raw`$p = @(Get-Process -Name ([string]$d.name) -ErrorAction SilentlyContinue | Sort-Object StartTime | Select-Object -First 1)
 if ($p.Count -eq 0) { 'null' } else { ConvertTo-Json -Compress -InputObject @{ pid = $p[0].Id; name = $p[0].ProcessName } }`,

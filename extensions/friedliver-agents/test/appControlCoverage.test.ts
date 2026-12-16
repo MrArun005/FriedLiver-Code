@@ -167,23 +167,28 @@ print("null")`,
   return (oracleBin = path.join(dir, 'oracle'));
 }
 
+/** Top-level windows by EnumWindows: the shell's (Start, search, Task View, toasts) are in bands UI Automation's root leaves out. */
+const WIN_TOPS = String.raw`Add-Type -TypeDefinition 'using System; using System.Collections.Generic; using System.Text; using System.Runtime.InteropServices; public static class FlTops { [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c); public delegate bool P(IntPtr h, IntPtr l); [DllImport("user32.dll")] static extern bool EnumWindows(P f, IntPtr l); [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; } [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
+  public static List<IntPtr> Of(int[] pids) { var l = new List<IntPtr>(); P f = (h, x) => { uint p; GetWindowThreadProcessId(h, out p); if (IsWindowVisible(h) && (pids == null || Array.IndexOf(pids, (int)p) >= 0)) l.Add(h); return true; }; EnumWindows(f, IntPtr.Zero); GC.KeepAlive(f); return l; }
+  public static string Line(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); var t = new StringBuilder(256); GetWindowText(h, t, 256); var c = new StringBuilder(128); GetClassName(h, c, 128); R r; GetWindowRect(h, out r); int cl = 0; DwmGetWindowAttribute(h, 14, out cl, 4); string n = ""; try { n = System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch (Exception) { } return n + " [" + p + "] " + c + " \"" + t + "\" at " + r.L + "," + r.T + " " + (r.Rt - r.L) + "x" + (r.B - r.T) + (cl != 0 ? " cloaked" : ""); } }'
+[void][FlTops]::SetThreadDpiAwarenessContext([IntPtr](-4))
+`;
+
 const WIN_ORACLE = String.raw`$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlAware { [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c); }'
-[void][FlAware]::SetThreadDpiAwarenessContext([IntPtr](-4))
+${WIN_TOPS}
 $want = $env:FL_NAME.ToLowerInvariant()
-$procs = @(Get-Process -Name ($env:FL_PROC -split ',') -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-$root = [System.Windows.Automation.AutomationElement]::RootElement
-$hit = $null
-foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
-  if ($procs -notcontains $w.Current.ProcessId) { continue }
+$procs = [int[]]@(Get-Process -Name ($env:FL_PROC -split ',') -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+$hit = $null; $owner = 0
+foreach ($h in [FlTops]::Of($procs)) {
+  try { $w = [System.Windows.Automation.AutomationElement]::FromHandle($h) } catch { continue }
   foreach ($e in @($w) + @($w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))) {
     $n = ([string]$e.Current.Name).ToLowerInvariant()
-    if ($n -eq $want -or ($want.StartsWith('~') -and $n.Contains($want.Substring(1)))) { $b = $e.Current.BoundingRectangle; if (-not $b.IsEmpty -and $b.Width -gt 0) { $hit = $b; break } }
+    if ($n -eq $want -or ($want.StartsWith('~') -and $n.Contains($want.Substring(1)))) { $b = $e.Current.BoundingRectangle; if (-not $b.IsEmpty -and $b.Width -gt 0) { $hit = $b; $owner = $e.Current.ProcessId; break } }
   }
   if ($hit) { break }
 }
-if ($hit) { '{"x":' + [int]$hit.X + ',"y":' + [int]$hit.Y + ',"w":' + [int]$hit.Width + ',"h":' + [int]$hit.Height + ',"pid":' + [int]$w.Current.ProcessId + '}' } else { 'null' }`;
+if ($hit) { '{"x":' + [int]$hit.X + ',"y":' + [int]$hit.Y + ',"w":' + [int]$hit.Width + ',"h":' + [int]$hit.Height + ',"pid":' + [int]$owner + '}' } else { 'null' }`;
 
 interface Box {
   x: number;
@@ -205,13 +210,8 @@ function locate(proc: { pid?: number; name: string }, name: string, role = ''): 
 }
 
 /** What is on screen now, for the log when a task fails: every top-level window (Windows), every on-screen window (Mac). */
-const WIN_WINDOWS = String.raw`Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$root = [System.Windows.Automation.AutomationElement]::RootElement
-foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
-  $c = $w.Current; $p = ''; try { $p = (Get-Process -Id $c.ProcessId -ErrorAction Stop).ProcessName } catch { }
-  $b = $c.BoundingRectangle
-  '{0} [{1}] {2} "{3}" {4} at {5},{6} {7}x{8}{9}' -f $p, $c.ProcessId, $c.ClassName, $c.Name, $c.ControlType.ProgrammaticName, [int]$b.X, [int]$b.Y, [int]$b.Width, [int]$b.Height, $(if ($c.IsOffscreen) { ' offscreen' } else { '' })
-}`;
+const WIN_WINDOWS = String.raw`${WIN_TOPS}
+[FlTops]::Of($null) | Select-Object -First 60 | ForEach-Object { [FlTops]::Line($_) }`;
 function windowsNow(): string {
   try {
     if (WIN) return ps(WIN_WINDOWS);
@@ -589,12 +589,17 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     /** Mission Control is drawn by the Dock: open (⌃↑) when its "add desktop" button is there. */
     const missionControl = async (a: Agent) => {
       await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+up' }, 'none');
-      const add = await until(() => locate(dockApp(), 'add desktop'), (b) => !!b, 4000);
-      if (!add) {
-        a.log(`the Dock's tree:\n${axDump(dockApp().pid).slice(0, 5000)}`);
-        throw new Error('Mission Control did not open (no "add desktop" button)');
+      await sleep(1200);
+      // The Spaces bar along the top shows its buttons once the pointer is there, as for a person.
+      const d = displays[0];
+      await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'move', display: 0, x: Math.round((d.width / 2) * d.scale), y: 2 }).catch((e) => a.log(String(e)));
+      const onIt = (b?: Box) => !!b && b.y >= d.y && b.y + b.h / 2 < d.y + d.height && b.x + b.w / 2 < d.x + d.width;
+      const add = await until(() => locate(dockApp(), 'add desktop'), onIt, 4000);
+      if (!onIt(add)) {
+        a.log(`"add desktop" at ${JSON.stringify(add)}; the Dock's tree:\n${axDump(dockApp().pid).slice(0, 8000)}`);
+        throw new Error('Mission Control did not open (no "add desktop" button on screen)');
       }
-      return add;
+      return add!;
     };
     /** Removes the Spaces a task added, through Mission Control (each Desktop's remove button shows under the pointer). */
     const removeSpaces = async (a: Agent) => {
@@ -726,7 +731,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
 
     task('notifications', 'open the notification centre (Win+N), read it, close it', async (a) => {
       const said = await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+n' }, 'none');
-      const host = /in front now: (\S+)/.exec(said)?.[1] ?? '';
+      const host = /in front now: ([\w.-]*\w)/.exec(said)?.[1] ?? '';
       if (!host) throw new Error(`nothing came to the front: ${said}`);
       await sleep(1500);
       const all = await a.read(host);
@@ -776,11 +781,12 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
 
     task('windows key', 'Win+Shift+S starts a screen snip (closed again with Escape)', async (a) => {
       const said = await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+shift+s' }, 'none');
-      await sleep(1500);
-      const snip = ps('Get-Process -Name ScreenClippingHost, SnippingTool -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName }').trim();
+      await sleep(1000);
+      const now = front();
       winEscape();
-      if (!snip) throw new Error(`no snipping process (${said})`);
-      return `${snip.split(/\s+/).join(', ')}`;
+      const snip = [/in front now: ([\w.-]*\w)/.exec(said)?.[1] ?? '', now].find((x) => /ScreenClippingHost|SnippingTool/i.test(x));
+      if (!snip) throw new Error(`no snipping overlay in front (${said}; then ${now})`);
+      return `${snip} in front`;
     });
 
     task('windows key', 'Win+L (lock) is caution; Win+V (clipboard history) and Win+R (Run) are refused', async (a) => {
@@ -824,7 +830,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+ctrl+left' }, 'none');
       if (await until(() => cloaked('notepad'), (x) => !x, 5000)) throw new Error('not back on the first desktop');
       const said = await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+tab' }, 'none');
-      const host = /in front now: (\S+)/.exec(said)?.[1] ?? 'explorer';
+      const host = /in front now: ([\w.-]*\w)/.exec(said)?.[1] ?? 'explorer';
       await sleep(1500);
       // The window's picture in Task View, by screen point (the oracle plays the agent's eyes), then its menu.
       await pointAt(a, host, { name: host }, '~vdmove', 'right_click');
@@ -1188,13 +1194,13 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     await a.do({ tool: 'system_ui_point', app: BROWSER, screen: true, action: 'move', ...pixel(box) });
     await sleep(2500);
     // The tooltip is a window of its own once it shows: read with the app (Windows: a pop-up root; the Mac: a help tag).
-    const tip = await until(async () => (await a.read(BROWSER)).find((n) => /saves a copy/i.test(`${n.name} ${n.value ?? ''}`)), (n) => !!n, 4000);
+    const tip = await until(async () => (await a.do({ tool: 'system_ui_read', app: BROWSER })).split('\n').find((l) => /saves a copy/i.test(l)), (l) => !!l, 4000);
     if (!tip) {
       if (MAC) a.log(`Safari's tree:\n${axDump(macPid('com.apple.Safari')).split('\n').filter((l) => /help|tooltip|saves a copy|AXWindow/i.test(l)).slice(0, 60).join('\n')}`);
       a.log(`on screen:\n${windowsNow().slice(0, 3000)}`);
       throw new Error(`no tooltip read${locate(proc, '~saves a copy') ? ' (the oracle sees it)' : ''}`);
     }
-    return `tooltip read: ${tip.role} "${(tip.name || tip.value || '').slice(0, 60)}" (#${tip.id})`;
+    return `tooltip read: ${tip.trim().slice(0, 100)}`;
   }, [BROWSER]);
 
   // ---- Apps that draw themselves: OCR ----
@@ -1229,7 +1235,27 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
 
   // ---- Notifications ----
 
+  /** CI's Mac image runs no Notification Center: started here (launchd's own agent), as a logged-in Mac has it running. */
+  function notificationCenter(a: Agent) {
+    if (!MAC || macPid('com.apple.notificationcenterui')) return;
+    for (const args of [['kickstart', `gui/${process.getuid?.() ?? 501}/com.apple.notificationcenterui.agent`], ['load', '-w', '/System/Library/LaunchAgents/com.apple.notificationcenterui.plist']]) {
+      try {
+        execFileSync('/bin/launchctl', args, { stdio: 'pipe', timeout: 20_000 });
+      } catch (err) {
+        a.log(`launchctl ${args.join(' ')}: ${String(err).slice(0, 300)}`);
+      }
+    }
+    try {
+      execFileSync('/usr/bin/open', ['-b', 'com.apple.notificationcenterui'], { stdio: 'pipe', timeout: 20_000 });
+    } catch (err) {
+      a.log(`open -b com.apple.notificationcenterui: ${String(err).slice(0, 300)}`);
+    }
+    execFileSync('/bin/sleep', ['2']);
+    a.log(`Notification Center: ${macPid('com.apple.notificationcenterui') ? 'running now' : 'still not running'}`);
+  }
+
   task('notifications', 'read a notification the test posts, then dismiss it', async (a) => {
+    notificationCenter(a);
     const words = `Read me please ${Date.now() % 10000}`;
     await a.do({ tool: 'system_notify', title: 'FL coverage', body: words });
     // Where the banner is drawn: Notification Center on the Mac; on Windows one of the shell's processes (which one
@@ -1265,6 +1291,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
   });
 
   task('notifications', 'click a notification (it opens what posted it)', async (a) => {
+    notificationCenter(a);
     const words = `Click me please ${Date.now() % 10000}`;
     await a.do({ tool: 'system_notify', title: 'FL coverage', body: words });
     const proc = MAC ? { pid: macPid('com.apple.notificationcenterui'), name: 'NotificationCenter' } : { name: 'ShellExperienceHost,ShellHost,explorer,StartMenuExperienceHost' };
@@ -1384,15 +1411,14 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const row = await fileRow(a, /look at me/);
     await a.do({ tool: 'system_ui_act', app: FILES, id: row.id, action: 'select' }, 'none');
     if (MAC) {
+      // The preview is a floating panel of Finder's own (a window above the folder's, layer 3 on CI), titled for the file.
+      const panel = () => locate({ pid: macPid('com.apple.finder'), name: 'Finder' }, '~look at me', 'AXWindow') ?? (/^Finder \[\d+\] layer 3 /m.test(windowsNow()) ? { x: 0, y: 0, w: 1, h: 1 } : undefined);
+      if (panel()) throw new Error('a Quick Look panel is open before Space');
       await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'space' });
-      // The preview is a window of its own, titled with the file's name.
-      const shown = await until(() => windowsNow(), (w) => /"look at me\.txt"/.test(w), 5000);
-      if (!/"look at me\.txt"/.test(shown)) throw new Error('no Quick Look window');
-      const owner = /^(.*?) \[\d+\] layer \d+ "look at me\.txt"/m.exec(shown)?.[1] ?? '?';
+      if (!(await until(panel, (b) => !!b, 5000))) throw new Error('no Quick Look window');
       await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'escape' });
-      const gone = await until(() => windowsNow(), (w) => !/"look at me\.txt"/.test(w), 5000);
-      if (/"look at me\.txt"/.test(gone)) throw new Error('Quick Look did not close');
-      return `Quick Look window (${owner}) opened and closed`;
+      if (await until(panel, (b) => !b, 5000)) throw new Error('Quick Look did not close');
+      return 'Quick Look opened on Space and closed on Escape';
     }
     await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'alt+p' });
     const pane = await a.find('explorer', (n) => /preview pane|quick look at this text/i.test(`${n.name} ${n.value ?? ''}`), { what: 'the preview pane', tries: 6 });
@@ -1452,6 +1478,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     await a.find(BROWSER, named(/^Tab one$/), { what: 'the first tab', tries: 10 });
     await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+t' });
     await sleep(1500);
+    // The address bar, as a person would put the cursor there (⌘L / Ctrl+L), then the address.
+    await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+l' });
+    await sleep(500);
     await a.do({ tool: 'system_ui_type', app: BROWSER, text: site.url('/tab2.html') });
     await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'return' });
     if (!(await until(() => site.hits.includes('page/tab2.html'), (x) => x, 6000))) throw new Error('the second page did not load');
@@ -1476,7 +1505,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     await a.find(app, (n) => /text area|text field/.test(n.role) && /print me/.test(n.value ?? ''), { what: 'the text' });
     await a.do({ tool: 'system_ui_keys', app, keys: 'cmd+p' });
     const print = await a.find(app, (n) => n.role === 'button' && /^print$/i.test(n.name), { what: 'the Print button', tries: 8 });
-    const card = await a.card({ tool: 'system_ui_act', app, id: print.id, action: 'press' });
+    // With no printer (CI's Mac) the dialog shows Print disabled: it is read, and there is nothing it would do.
+    const card = print.disabled ? { risk: 'disabled: no printer' } : await a.card({ tool: 'system_ui_act', app, id: print.id, action: 'press' });
     const cancel = await a.find(app, (n) => n.role === 'button' && /^cancel$/i.test(n.name), { what: 'Cancel' });
     await a.do({ tool: 'system_ui_act', app, id: cancel.id, action: 'press' });
     const still = await until(async () => (await a.read(app)).some((n) => n.role === 'button' && /^print$/i.test(n.name)), (x) => !x, 4000);

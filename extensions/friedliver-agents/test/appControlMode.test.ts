@@ -12,6 +12,9 @@ describe('what a control risks, from its name', () => {
   it('caution: anything that destroys, signs out, installs or grants', () => {
     for (const n of ['Delete', 'Delete Note', 'Remove', 'Empty Trash', 'Erase', "Don't Save", 'Discard Changes', 'Replace', 'Overwrite', 'Reset', 'Uninstall', 'Install', 'Sign Out', 'Log out', 'Allow', 'Authorize', 'Accept', 'Agree', 'Confirm', 'Merge pull request', 'Deploy', 'Cancel subscription', 'Restart', 'Close', 'Close Window', 'Close All', 'Revert To', 'Revert', 'Quit TextEdit', 'Exit', 'Move to Trash'])
       expect(controlRisk(n), n).toBe('caution');
+    // Leaving full screen is not leaving the app (CI, 2026-12-16); "Exit" and "Exit and close" still are.
+    for (const n of ['Exit Full Screen', 'Exit Fullscreen', 'exit full-screen']) expect(controlRisk(n), n).toBe('none');
+    for (const n of ['Exit', 'Exit Full Screen and Quit', 'Exit and close']) expect(controlRisk(n), n).toBe('caution');
   });
 
   it('send: what leaves your hands', () => {
