@@ -382,12 +382,26 @@ let mouseSource = CGEventSource(stateID: .hidSystemState)
 /// On every event this helper posts, so `watch` can tell them from the person's.
 let FL_MARK: Int64 = 0x464C5549
 
-/// A key event for that app. While the app has the keyboard focus (checked just before), through the system as a
-/// person's keyboard would: an Open or Save panel in a sandboxed app (Safari's "Choose Files to Upload", TextEdit's
-/// Open) is drawn by another process (the open-and-save panel service), which events posted to the app's own process
-/// never reach, so ⌘⇧G and typing a path went nowhere. Otherwise to the app's process only, never to whatever is in front.
-func deliver(_ event: CGEvent, to pid: pid_t, front: Bool? = nil) {
-    if front ?? (focusedPid() == pid) { event.post(tap: .cghidEventTap) } else { event.postToPid(pid) }
+/// Whether keys for this app go through the system rather than to its process: only while it has the keyboard focus
+/// and its window shows a sheet or a dialog. An Open or Save panel in a sandboxed app (Safari's "Choose Files to
+/// Upload", TextEdit's Open) is drawn by another process (the open-and-save panel service), which events posted to the
+/// app's own process never reach, so ⌘⇧G and typing a path went nowhere. Everywhere else keys go to the app's process
+/// only, never to whatever is in front, as before.
+func throughSystem(_ app: AXUIElement, _ pid: pid_t) -> Bool {
+    guard focusedPid() == pid, let window: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String) else { return false }
+    let role: String = attribute(window, kAXRoleAttribute as String) ?? ""
+    let subrole: String = attribute(window, kAXSubroleAttribute as String) ?? ""
+    if role == "AXSheet" || subrole == "AXDialog" || subrole == "AXSystemDialog" { return true }
+    if children(window).contains(where: { (attribute($0, kAXRoleAttribute as String) as String?) == "AXSheet" }) { return true }
+    // An Open or Save panel as a window of its own: its default button says so.
+    if let button: AXUIElement = attribute(window, kAXDefaultButtonAttribute as String), let title: String = attribute(button, kAXTitleAttribute as String) {
+        return ["Open", "Save", "Choose", "Upload", "Export", "Insert", "Select"].contains(title)
+    }
+    return false
+}
+
+func deliver(_ event: CGEvent, to pid: pid_t, system: Bool) {
+    if system { event.post(tap: .cghidEventTap) } else { event.postToPid(pid) }
 }
 
 func marked(_ event: CGEvent) -> CGEvent {
@@ -425,9 +439,8 @@ func scroll(_ at: CGPoint, dx: Int, dy: Int) -> Bool {
 
 /// Text as key events to that app only: up to 20 UTF-16 units an event (the most one event carries), a
 /// newline as the Return key.
-func typeText(_ value: String, to pid: pid_t) -> Bool {
+func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
     let source = CGEventSource(stateID: .combinedSessionState)
-    let front = focusedPid() == pid
     var chunk: [UniChar] = []
     func send(_ code: CGKeyCode, _ units: [UniChar]) -> Bool {
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
@@ -438,9 +451,9 @@ func typeText(_ value: String, to pid: pid_t) -> Bool {
             down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
         }
-        deliver(marked(down), to: pid, front: front)
+        deliver(marked(down), to: pid, system: front)
         usleep(6_000)
-        deliver(marked(up), to: pid, front: front)
+        deliver(marked(up), to: pid, system: front)
         usleep(10_000)
         return true
     }
@@ -745,10 +758,26 @@ case "keys":
     up.flags = flags
     _ = marked(down)
     _ = marked(up)
-    // To that app only, never to whatever happens to be in front.
-    deliver(down, to: pid)
+    // To that app only, never to whatever happens to be in front (a panel it shows through the system, above). Through
+    // the system the modifier keys are pressed and let go as a keyboard's are, so none stays down for what comes next.
+    let system = throughSystem(app, pid)
+    let modifierKeys: [(CGEventFlags, CGKeyCode)] = [(.maskCommand, 55), (.maskShift, 56), (.maskAlternate, 58), (.maskControl, 59)]
+    var held: CGEventFlags = []
+    if system {
+        for (flag, key) in modifierKeys where flags.contains(flag) {
+            held.insert(flag)
+            if let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true) { e.flags = held; marked(e).post(tap: .cghidEventTap) }
+        }
+    }
+    deliver(down, to: pid, system: system)
     usleep(20_000)
-    deliver(up, to: pid)
+    deliver(up, to: pid, system: system)
+    if system {
+        for (flag, key) in modifierKeys.reversed() where flags.contains(flag) {
+            held.remove(flag)
+            if let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) { e.flags = held; marked(e).post(tap: .cghidEventTap) }
+        }
+    }
     finish(["trusted": true, "ok": true])
 
 case "window":
@@ -979,7 +1008,7 @@ case "type":
     guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
     // Checked again in front: focus may have moved to a password field.
     if let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String), isSecure(element) { finish(["trusted": true, "error": "secure"]) }
-    if !typeText(value, to: pid) { finish(["trusted": true, "error": "the key events could not be made"]) }
+    if !typeText(value, to: pid, system: throughSystem(app, pid)) { finish(["trusted": true, "error": "the key events could not be made"]) }
     finish(["trusted": true, "ok": true])
 
 default:

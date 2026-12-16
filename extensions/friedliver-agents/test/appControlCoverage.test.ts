@@ -258,6 +258,40 @@ foreach ($k in $vks) { [FlHk]::keybd_event([byte]$k, 0, 3, [UIntPtr]::Zero) }`,
     { FL_VKS: vks.join(',') },
   );
 }
+/**
+ * Windows: the harness's eyes on a whole-screen picture, for what UI Automation does not show (Task View's island):
+ * Windows' own OCR over a display PNG system_screen saved, each line with its box in that PNG's pixels.
+ */
+const WIN_OCR = String.raw`Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[void][Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+[void][Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+[void][Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation` + '`' + String.raw`1' })[0]
+function Await($op, [Type]$t) { $task = $asTask.MakeGenericMethod($t).Invoke($null, @($op)); [void]$task.Wait(60000); $task.Result }
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+$sf = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:FL_FILE)) ([Windows.Storage.StorageFile])
+$stream = Await ($sf.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+$soft = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+$result = Await ($engine.RecognizeAsync($soft)) ([Windows.Media.Ocr.OcrResult])
+$stream.Dispose()
+$out = @()
+foreach ($line in $result.Lines) {
+  $x0 = 1e9; $y0 = 1e9; $x1 = 0; $y1 = 0
+  foreach ($w in $line.Words) { $r = $w.BoundingRect; $x0 = [Math]::Min($x0, $r.X); $y0 = [Math]::Min($y0, $r.Y); $x1 = [Math]::Max($x1, $r.X + $r.Width); $y1 = [Math]::Max($y1, $r.Y + $r.Height) }
+  $out += @{ text = [string]$line.Text; x = [int]$x0; y = [int]$y0; w = [int]($x1 - $x0); h = [int]($y1 - $y0) }
+}
+ConvertTo-Json -Compress -Depth 3 -InputObject @($out)`;
+/** Where words matching `re` are on display 0 now, read by the harness from a fresh system_screen picture. */
+async function seeOnScreen(a: { do(c: SystemCall): Promise<string>; log(s: string): void }, re: RegExp): Promise<{ display: number; x: number; y: number } | undefined> {
+  const shot = await a.do({ tool: 'system_screen' });
+  const f = /Saved to (.+display-0\.png)/.exec(shot)?.[1]?.trim();
+  if (!f) return undefined;
+  const lines = JSON.parse(ps(WIN_OCR, { FL_FILE: f }).trim() || '[]') as { text: string; x: number; y: number; w: number; h: number }[];
+  const hit = lines.find((l) => re.test(l.text));
+  if (!hit) a.log(`on screen (OCR): ${lines.map((l) => l.text).join(' | ').slice(0, 800)}`);
+  return hit ? { display: 0, x: Math.round(hit.x + hit.w / 2), y: Math.round(hit.y + hit.h / 2) } : undefined;
+}
 const winEscape = () => ps(String.raw`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ESC}')`);
 /** The shell's own pop-ups (Start, search, Task View, Quick Settings, the notification centre) left open by a task: closed. */
 const SHELL_FRONT = /^(SearchHost|StartMenuExperienceHost|SearchApp|ShellHost|ShellExperienceHost|ScreenClippingHost)$/i;
@@ -861,19 +895,32 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       const said = await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+tab' }, 'none');
       const host = /in front now: ([\w.-]*\w)/.exec(said)?.[1] ?? 'explorer';
       await sleep(1500);
-      // The window's picture in Task View, by screen point (the oracle plays the agent's eyes), then its menu.
+      // Task View's window pictures and their menu are an island UI Automation shows as an empty group: the agent looks
+      // at the screen (the harness's OCR plays its eyes) and points there.
       const view = await a.read(host);
-      a.log(`${host} in Task View: ${view.map((n) => `#${n.id} ${n.role} ${n.name}`).join(' | ').slice(0, 1500)}`);
-      const thumb = view.find((n) => /vdmove|notepad/i.test(n.name) && !n.id.startsWith('0.'));
-      const where = locate({ name: host }, '~vdmove') ?? (thumb ? locate({ name: host }, `~${thumb.name.toLowerCase()}`) : undefined);
+      a.log(`${host} in Task View: ${view.map((n) => `#${n.id} ${n.role} ${n.name}`).join(' | ').slice(0, 600)}`);
+      const where = await seeOnScreen(a, /vdmove/i);
       if (!where) throw new Error('the window is not found in Task View');
-      await a.do({ tool: 'system_ui_point', app: host, screen: true, action: 'right_click', ...pixel(where) });
+      // What is under the point is whatever the tool names: the card says which app.
+      const under = async (at: { display: number; x: number; y: number }, action: 'right_click' | 'click' | 'move') => {
+        const call = (app: string): SystemCall => ({ tool: 'system_ui_point', app, screen: true, action, ...at });
+        let app = host;
+        try {
+          await a.card(call(app));
+        } catch (err) {
+          app = /That point is in “([^”]+)”/.exec(String(err))?.[1] ?? app;
+        }
+        return a.do(call(app));
+      };
+      await under(where, 'right_click');
       await sleep(1200);
-      const move = await a.find(host, (n) => /^move to$/i.test(n.name) && /menu item|button/.test(n.role), { what: 'Move to', tries: 5 });
-      await a.do({ tool: 'system_ui_act', app: host, id: move.id, action: 'press' });
-      await sleep(800);
-      const d2 = await a.find(host, (n) => /^desktop 2$/i.test(n.name) && /menu item|button/.test(n.role), { what: 'Desktop 2', tries: 5 });
-      await a.do({ tool: 'system_ui_act', app: host, id: d2.id, action: 'press' });
+      const moveTo = await seeOnScreen(a, /^move to\b/i);
+      if (!moveTo) throw new Error('no "Move to" in the window\'s menu');
+      await under(moveTo, 'move');
+      await sleep(1200);
+      const d2 = await seeOnScreen(a, /^desktop 2\b/i);
+      if (!d2) throw new Error('no "Desktop 2" in the "Move to" menu');
+      await under(d2, 'click');
       if (!(await until(() => cloaked('notepad'), (x) => x, 5000))) throw new Error('Notepad did not leave this desktop');
       return `moved through ${host}'s Task View menu`;
     }, ['notepad'], () => {
@@ -1285,8 +1332,20 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
   // ---- Notifications ----
 
   /** CI's Mac image runs no Notification Center: started here (launchd's own agent), as a logged-in Mac has it running. */
+  let startedNotificationCenter = false;
+  /** What a notification task started or opened is put back: CI's later steps need the screen uncovered. */
+  const notificationsAfter = () => {
+    if (WIN) return winEscape();
+    try {
+      execFileSync('/usr/bin/osascript', ['-e', 'tell application "System Events" to key code 53'], { stdio: 'ignore', timeout: 10_000 });
+    } catch {
+      // Nothing open.
+    }
+    if (startedNotificationCenter) quit(['NotificationCenter']);
+  };
   function notificationCenter(a: Agent) {
     if (!MAC || macPid('com.apple.notificationcenterui')) return;
+    startedNotificationCenter = true;
     for (const args of [['kickstart', `gui/${process.getuid?.() ?? 501}/com.apple.notificationcenterui.agent`], ['load', '-w', '/System/Library/LaunchAgents/com.apple.notificationcenterui.plist']]) {
       try {
         execFileSync('/bin/launchctl', args, { stdio: 'pipe', timeout: 20_000 });
@@ -1343,13 +1402,13 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const now = await a.read(host);
     const row = now.find((n) => `${n.name} ${n.value ?? ''}`.includes(words) && /row|group|list item/.test(n.role));
     const close = now.find((n) => /^(close|dismiss|clear)\b/i.test(n.name) && !/\ball\b/i.test(n.name) && /button/.test(n.role) && (!row || n.id.startsWith(`${row.id}.`)));
-    if (!close) return `read in ${host}: ${hit.role} "${hit.name}"; no Close button to dismiss it`;
+    if (!close) throw new Error(`read in ${host} (${hit.role} "${hit.name.slice(0, 60)}"), but it has no Close button to dismiss it`);
     const card = await a.card({ tool: 'system_ui_act', app: host, id: close.id, action: 'press' });
     await a.do({ tool: 'system_ui_act', app: host, id: close.id, action: 'press' });
     const gone = await until(() => (MAC ? locate({ pid: macPid('com.apple.notificationcenterui'), name: 'NotificationCenter' }, `~${words.toLowerCase()}`) : locate({ name: shell.join(',') }, `~${words.toLowerCase()}`)), (b) => !b, 5000);
     if (gone) throw new Error('the banner is still there after Close');
     return `read in ${host}: ${hit.role} "${hit.name.slice(0, 60)}"; dismissed by “${close.name}” [${card.risk ?? 'none'}]`;
-  });
+  }, [], notificationsAfter);
 
   task('notifications', 'click a notification (it opens what posted it)', async (a) => {
     notificationCenter(a);
@@ -1373,7 +1432,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const gone = await until(() => locate(proc, `~${words.toLowerCase()}`), (b) => !b, 5000);
     if (gone) throw new Error('the banner is still there after the click');
     return `clicked in ${host}; in front before ${was}, after ${front()}`;
-  }, MAC ? ['Script Editor'] : []);
+  }, MAC ? ['Script Editor'] : [], notificationsAfter);
 
   // ---- Settings ----
 
