@@ -300,6 +300,37 @@ FriedLiver itself); no network shares or alternate data streams. Links are
 http(s) without a user name or password, opened in FriedLiver's browser or the
 system browser as `friedliver.links.openIn` says (FriedLiver's when unset).
 
+## Exactly the app and the file the person asked for
+
+The owner's rule (2026-12-16): "it's all about what the user wants".
+
+- **The app named, matched loosely, never another.** `system_open` and `system_focus` (and the `system_ui_*`
+  tools, after the exact name) match an app's name the way a person says it (`shared/appMatch.ts`): any case,
+  without `.app`/`.exe`, "++" as "plus plus" ("notepad plus plus" is Notepad++), without the maker or a version
+  ("Chrome" is Google Chrome, "Word" is Microsoft Word 2016), known short names and Windows process names ("npp",
+  "vscode", "msedge"), initials, and a slip of a letter in a long name ("notpad++"). A name with a word more is a
+  different app: "Notepad" never opens Notepad++, nor "Paint" Paint 3D. The exact name wins; several equally good
+  matches are not guessed: the answer lists them and asks.
+- **Not installed: nothing opens, and the agent asks.** The answer says the app isn't installed and that
+  FriedLiver opened nothing, lists the installed apps of the same kind when it can tell (text and code editors,
+  web browsers, word processors, spreadsheets, image editors, media players, mail, chat, terminals), names
+  installed apps with similar names as different apps, and tells the agent to ask the person whether to install
+  it or use one of those. Installing an app stays caution (asked every time).
+- **Exactly the file name and type.** When an agent types a file name with an extension into a Save dialog's
+  name field ("File name:" on Windows, "Save As:" on the Mac): on Windows FriedLiver first sets "Save as type" to
+  "All files (*.*)" (or a type that lists the extension) when the current type would add its own (Notepad's
+  "Text documents (*.txt)" makes "game.cpp" into "game.cpp.txt"), and where no type keeps it puts the name in
+  quotes, which the dialog saves as it is; on the Mac it turns "Hide extension" off, and answers a "Use .py / Use
+  .txt" question with the person's extension. After the next press or keys in that app, the file is checked on
+  disk: "saved exactly as game.cpp in C:\…", or the name the app really used. An extension the person gave is
+  never changed.
+- **The agent is told so.** The server's instructions and Do it's instructions say: use exactly the app the
+  person named and save with exactly the name and extension they gave; don't substitute without asking.
+
+Checked on CI's real desktops by `test/exactApp.test.ts` (Notepad++ installed with choco and opened by "notepad
+plus plus"; an app that isn't installed gets the asking answer and no window opens; Notepad saves `game.cpp` and
+`test.py`, TextEdit saves `test.py`, as exactly those files), and with programs mocked by `test/appMatch.test.ts`.
+
 ## How programs are run
 
 Fixed absolute paths only, argument arrays, no shell, no `PATH` lookup. On
