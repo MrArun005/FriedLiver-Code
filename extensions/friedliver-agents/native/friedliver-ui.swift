@@ -449,6 +449,79 @@ let mouseSource = CGEventSource(stateID: .hidSystemState)
 /// On every event this helper posts, so `watch` can tell them from the person's.
 let FL_MARK: Int64 = 0x464C5549
 
+/// Whether keys for this app go through the system rather than to its process: only while it has the keyboard focus
+/// and its window shows a sheet or a dialog. An Open or Save panel in a sandboxed app (Safari's "Choose Files to
+/// Upload", TextEdit's Open) is drawn by another process (the open-and-save panel service), which events posted to the
+/// app's own process never reach, so ⌘⇧G and typing a path went nowhere. Everywhere else keys go to the app's process
+/// only, never to whatever is in front, as before.
+/// A control that takes typed text: a text field or area, a combo or search box, a web page's editable element, or
+/// anything whose value can be set or that has a text selection (editors, terminals).
+func takesText(_ e: AXUIElement) -> Bool {
+    let role: String = attribute(e, kAXRoleAttribute as String) ?? ""
+    if ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role) { return true }
+    if (attribute(e, "AXEditableAncestor") as AXUIElement?) != nil { return true }
+    if (attribute(e, kAXSelectedTextRangeAttribute as String) as AXValue?) != nil { return true }
+    var settable: DarwinBoolean = false
+    return AXUIElementIsAttributeSettable(e, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue && role != "AXCheckBox" && role != "AXSlider" && role != "AXRadioButton"
+}
+
+/// Inside a web page: its fields say what they hold late (CI: excalidraw read one character short), so typed text is not
+/// checked there.
+func inWebPage(_ e: AXUIElement) -> Bool {
+    var up: AXUIElement? = e
+    for _ in 0..<40 {
+        guard let current = up else { return false }
+        if (attribute(current, kAXRoleAttribute as String) as String?) == "AXWebArea" { return true }
+        up = attribute(current, kAXParentAttribute as String)
+    }
+    return false
+}
+
+/// What the focused field should hold once `value` is typed: its text with the selection replaced, as the text before
+/// it, the typed text and the text after it. Nil when the field does not say (no string value or selection), the text
+/// has a newline (Return can send or move on), or the field is long.
+struct TypedField { let before: String; let typed: String; let after: String }
+func typedField(_ element: AXUIElement?, _ value: String) -> TypedField? {
+    guard let e = element, !value.contains("\n"), let text: String = attribute(e, kAXValueAttribute as String), (text as NSString).length < 200_000,
+          let raw: AXValue = attribute(e, kAXSelectedTextRangeAttribute as String) else { return nil }
+    var range = CFRange()
+    guard AXValueGetValue(raw, .cfRange, &range), range.location >= 0, range.length >= 0, range.location + range.length <= (text as NSString).length else { return nil }
+    let ns = text as NSString
+    return TypedField(before: ns.substring(to: range.location), typed: value, after: ns.substring(from: range.location + range.length))
+}
+
+/// What of the typed text is not in the field yet ("" when all of it is), or nil when the field holds something else
+/// (an app's completion or formatting): only text that plainly stopped short is typed again.
+/// Letters' case is not compared: an app may capitalise as it goes (TextEdit, a sentence's first word).
+func missingPart(_ element: AXUIElement, _ want: TypedField) -> String? {
+    guard let now: String = attribute(element, kAXValueAttribute as String) else { return nil }
+    let lower = now.lowercased(), before = want.before.lowercased(), after = want.after.lowercased()
+    guard lower.hasPrefix(before), lower.hasSuffix(after), lower.count >= before.count + after.count else { return nil }
+    let middle = String(lower.dropFirst(before.count).dropLast(after.count))
+    let typed = want.typed.lowercased()
+    guard typed.hasPrefix(middle) else { return nil }
+    return String(want.typed.dropFirst(middle.count))
+}
+
+/// Set when typing stopped because the app lost the keyboard part way.
+var typingLost = false
+
+func throughSystem(_ app: AXUIElement, _ pid: pid_t) -> Bool {
+    guard focusedPid() == pid, let window: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String) else { return false }
+    let role: String = attribute(window, kAXRoleAttribute as String) ?? ""
+    let subrole: String = attribute(window, kAXSubroleAttribute as String) ?? ""
+    if role == "AXSheet" || subrole == "AXDialog" || subrole == "AXSystemDialog" { return true }
+    if children(window).contains(where: { (attribute($0, kAXRoleAttribute as String) as String?) == "AXSheet" }) { return true }
+    // An Open or Save panel as a window of its own (TextEdit's Open is an ordinary window to Accessibility): its title
+    // says so. Only a title is read here: this runs before every key, which must stay quick.
+    let title: String = attribute(window, kAXTitleAttribute as String) ?? ""
+    return ["Open", "Save", "Save As", "Export", "Import", "Choose", "Insert", "Select"].contains(title) || title.hasPrefix("Choose ")
+}
+
+func deliver(_ event: CGEvent, to pid: pid_t, system: Bool) {
+    if system { event.post(tap: .cghidEventTap) } else { event.postToPid(pid) }
+}
+
 func marked(_ event: CGEvent) -> CGEvent {
     event.setIntegerValueField(.eventSourceUserData, value: FL_MARK)
     return event
@@ -484,10 +557,14 @@ func scroll(_ at: CGPoint, dx: Int, dy: Int) -> Bool {
 
 /// Text as key events to that app only: up to 20 UTF-16 units an event (the most one event carries), a
 /// newline as the Return key.
-func typeText(_ value: String, to pid: pid_t) -> Bool {
+func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
     let source = CGEventSource(stateID: .combinedSessionState)
     var chunk: [UniChar] = []
+    var sent = 0
     func send(_ code: CGKeyCode, _ units: [UniChar]) -> Bool {
+        // Never into another app: the app is checked to still have the keyboard every 10 events, and typing stops.
+        sent += 1
+        if sent % 10 == 0 && focusedPid() != pid { typingLost = true; return false }
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return false }
         down.flags = []
@@ -496,9 +573,9 @@ func typeText(_ value: String, to pid: pid_t) -> Bool {
             down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
         }
-        marked(down).postToPid(pid)
+        deliver(marked(down), to: pid, system: front)
         usleep(6_000)
-        marked(up).postToPid(pid)
+        deliver(marked(up), to: pid, system: front)
         usleep(10_000)
         return true
     }
@@ -513,7 +590,8 @@ func typeText(_ value: String, to pid: pid_t) -> Bool {
             continue
         }
         let units = Array(String(character).utf16)
-        if chunk.count + units.count > 20 { guard flush() else { return false } }
+        // Through the system, one character an event: what a keyboard sends, whatever layout is on.
+        if !chunk.isEmpty && (front || chunk.count + units.count > 20) { guard flush() else { return false } }
         chunk.append(contentsOf: units)
     }
     return flush()
@@ -805,11 +883,13 @@ case "keys":
         default: finish(["trusted": true, "error": "not a modifier FriedLiver sends"])
         }
     }
-    guard let running = NSRunningApplication(processIdentifier: pid) else { finish(["trusted": true, "error": "gone"]) }
-    // Brought forward, and a moment for that to take; an app already in front has nothing to wait for.
+    guard let running = NSRunningApplication(processIdentifier: pid), !running.isTerminated else { finish(["trusted": true, "error": "gone"]) }
+    // Brought forward, and a moment for that to take; an app already in front has nothing to wait for. One that does not
+    // come to the front gets no keys, and the step says so (a tester saw "Pressed ⌘L in Chrome" with Chrome not running).
     if focusedPid() != pid {
         running.activate(options: [])
         usleep(200_000)
+        guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
     }
     let source = CGEventSource(stateID: .combinedSessionState)
     guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
@@ -818,10 +898,26 @@ case "keys":
     up.flags = flags
     _ = marked(down)
     _ = marked(up)
-    // To that app only, never to whatever happens to be in front.
-    down.postToPid(pid)
+    // To that app only, never to whatever happens to be in front (a panel it shows through the system, above). Through
+    // the system the modifier keys are pressed and let go as a keyboard's are, so none stays down for what comes next.
+    let system = throughSystem(app, pid)
+    let modifierKeys: [(CGEventFlags, CGKeyCode)] = [(.maskCommand, 55), (.maskShift, 56), (.maskAlternate, 58), (.maskControl, 59)]
+    var held: CGEventFlags = []
+    if system {
+        for (flag, key) in modifierKeys where flags.contains(flag) {
+            held.insert(flag)
+            if let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true) { e.flags = held; marked(e).post(tap: .cghidEventTap) }
+        }
+    }
+    deliver(down, to: pid, system: system)
     usleep(20_000)
-    up.postToPid(pid)
+    deliver(up, to: pid, system: system)
+    if system {
+        for (flag, key) in modifierKeys.reversed() where flags.contains(flag) {
+            held.remove(flag)
+            if let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) { e.flags = held; marked(e).post(tap: .cghidEventTap) }
+        }
+    }
     finish(["trusted": true, "ok": true])
 
 case "window":
@@ -1051,8 +1147,32 @@ case "type":
     if value.isEmpty { finish(["trusted": true, "error": "nothing to type"]) }
     guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
     // Checked again in front: focus may have moved to a password field.
-    if let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String), isSecure(element) { finish(["trusted": true, "error": "secure"]) }
-    if !typeText(value, to: pid) { finish(["trusted": true, "error": "the key events could not be made"]) }
+    let target: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute as String)
+    if let element = target, isSecure(element) { finish(["trusted": true, "error": "secure"]) }
+    // Only into something that takes text: with nothing focused, or a button or a window focused, the keys would go
+    // nowhere and "Typed 65 characters" would not be true (a tester saw it with an iCloud sheet up).
+    guard let focused = target, takesText(focused) else { finish(["trusted": true, "error": "notext"]) }
+    // Where the field says what it holds (never a password field, refused above): what it should hold after, to check.
+    let expected = inWebPage(focused) ? nil : typedField(focused, value)
+    let system = throughSystem(app, pid)
+    if !typeText(value, to: pid, system: system) {
+        finish(["trusted": true, "error": typingLost ? "it lost the keyboard part way, so typing stopped" : "the key events could not be made"])
+    }
+    // Checked after too: an app that lost the keyboard while the text was sent may not have it all.
+    guard focusedPid() == pid else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
+    if let want = expected, let element = target {
+        // Read back: what did not arrive is typed once more (CI: TextEdit kept "Replaced" and lost " typed by pointer"),
+        // then it must match, or the step fails. Never a silent success with text missing.
+        usleep(300_000)
+        var missing = missingPart(element, want)
+        if let rest = missing, !rest.isEmpty {
+            if !typeText(rest, to: pid, system: system) || focusedPid() != pid { finish(["trusted": true, "error": "the text did not all arrive, and typing the rest failed"]) }
+            usleep(300_000)
+            missing = missingPart(element, want)
+        }
+        // nil: the app made something else of it (a completion, formatting), which cannot be judged from here.
+        if let rest = missing, !rest.isEmpty { finish(["trusted": true, "error": "the text did not all arrive: \(rest.count) characters are missing at the end"]) }
+    }
     finish(["trusted": true, "ok": true])
 
 default:

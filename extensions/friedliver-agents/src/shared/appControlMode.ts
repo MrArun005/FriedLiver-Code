@@ -62,7 +62,9 @@ export function controlRisk(name: string): 'money' | 'caution' | 'send' | 'none'
   if (ADD_TO_CART.test(name) && !MONEY.test(name) && !OTHER_LANGUAGES.money.test(name)) return 'none';
   // English, then Hindi, Spanish, French, German, Portuguese, Japanese, Chinese and Arabic (riskWords.ts).
   if (MONEY.test(name) || PRICE.test(name) || OTHER_LANGUAGES.money.test(name) || OTHER_PRICE.test(name)) return 'money';
-  if (CAUTION.test(name) || OTHER_LANGUAGES.caution.test(name)) return 'caution';
+  // Leaving full screen quits nothing (CI: TextEdit's View ▸ "Exit Full Screen" was asked as if it quit the app).
+  const plainWords = name.replace(/\bexit (full[ -]?screen|fullscreen)\b/gi, ' ');
+  if (CAUTION.test(plainWords) || OTHER_LANGUAGES.caution.test(name)) return 'caution';
   if (SEND.test(name) || OTHER_LANGUAGES.send.test(name)) return 'send';
   return 'none';
 }
