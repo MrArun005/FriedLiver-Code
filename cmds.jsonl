@@ -25,3 +25,4 @@
 {"wait":800,"tool":"system_ui_type","args":{"app":"Google Chrome","text":"https://www.google.com/travel/flights?q=Flights%20to%20DEL%20from%20BLR%20on%202027-01-15%20oneway&curr=INR&hl=en"},"run":true,"shot":false}
 {"tool":"system_ui_keys","args":{"app":"Google Chrome","keys":"return"},"run":true,"shot":false}
 {"wait":12000,"tool":"system_ui_read","args":{"app":"Google Chrome"},"run":true}
+{"stop":true}
