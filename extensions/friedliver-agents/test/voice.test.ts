@@ -264,6 +264,17 @@ describe('a voice session', () => {
     expect(s.take({ type: 'final', utterance: 'b', seq: 0, text: 'and add milk' }, 2000)).toEqual([{ kind: 'send', text: 'and add milk', first: true }]);
     expect(s.take({ type: 'cancel', utterance: 'nope' }, 2000)).toEqual([]);
   });
+
+  it('takes new words under a finished utterance\'s id as a new request; the same words again are not sent twice', () => {
+    // CI's wake check named each utterance by the second ("wake-<seconds>"): two requests can share an id. The second
+    // was taken for a late copy of the first and dropped without a reply, so the person's follow-up never arrived.
+    const s = new VoiceSession();
+    expect(s.take({ type: 'final', utterance: 'wake-1', seq: 0, text: 'open VS Code and make a game' }, 0)).toEqual([{ kind: 'send', text: 'open VS Code and make a game', first: true }]);
+    expect(s.take({ type: 'final', utterance: 'wake-1', seq: 0, text: 'open VS Code and make a game' }, 100)).toEqual([]);
+    expect(s.take({ type: 'final', utterance: 'wake-1', seq: 0, text: 'split the window' }, 200)).toEqual([{ kind: 'send', text: 'split the window', first: true }]);
+    // A stop said after it is still a stop.
+    expect(s.take({ type: 'final', utterance: 'wake-1', seq: 0, text: 'stop' }, 300)).toEqual([{ kind: 'stop' }]);
+  });
 });
 
 /** A core that records what voice asked of it. */
