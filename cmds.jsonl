@@ -30,3 +30,7 @@
 {"wait":4000,"tool":"system_ui_read","args":{"app":"chrome"},"run":true}
 {"tool":"system_ui_act","args":{"app":"chrome","action":"press","id":"0.1.0.0.0.0.0.10"},"run":true,"shot":false}
 {"wait":3000,"tool":"system_ui_read","args":{"app":"chrome"},"run":true}
+{"tool":"system_ui_keys","args":{"app":"chrome","keys":"ctrl+l"},"run":true,"shot":false}
+{"wait":400,"tool":"system_ui_type","args":{"app":"chrome","text":"file:///D:/a/_temp/demo/tictactoe.html"},"run":true,"shot":false}
+{"tool":"system_ui_keys","args":{"app":"chrome","keys":"return"},"run":true,"shot":false}
+{"wait":5000,"tool":"system_ui_read","args":{"app":"chrome"},"run":true}
