@@ -13,7 +13,7 @@ import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
-import { isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, CLOSE_WORDS, controlRisk, unsavedState, type Unsaved, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName } from '../shared/riskWords';
@@ -464,8 +464,9 @@ public static class FlUi {
     try {
       if (Secure(e)) return;
       var type = e.Current.ControlType;
-      // Below where the reading starts: the title bar, scroll bars and the menu bar (unless asked for) are noise.
-      if (depth > 0 && (type == ControlType.TitleBar || type == ControlType.ScrollBar || (!menus && type == ControlType.MenuBar))) return;
+      // Below where the reading starts: scroll bars, and the title bar and the menu bar unless menus are asked for (the
+      // title bar holds the window's Close button), are noise.
+      if (depth > 0 && (type == ControlType.ScrollBar || (!menus && (type == ControlType.TitleBar || type == ControlType.MenuBar)))) return;
       role = RoleOf(e);
       name = NameOf(e);
       kids = Kids(e, PerParent + 1);
@@ -2031,7 +2032,7 @@ export class SystemControl {
       }
       case 'system_ui_act': {
         const app = await this.uiApp(call.app);
-        const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string; frame?: unknown }>(['describe', String(app.pid), call.id], new AbortController().signal);
+        const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string; frame?: unknown; edited?: unknown; windowTitle?: unknown }>(['describe', String(app.pid), call.id], new AbortController().signal);
         if (c.secure) throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
         const role = plain(c.role ?? 'control', 40);
@@ -2070,8 +2071,15 @@ export class SystemControl {
           this.noteUndo(app, call.action === 'set_value' ? { kind: 'value', id: call.id, before, after: call.value, what: thing } : { kind: 'menu', menu: call.action === 'press' ? fileMenuUndo(app.name, label) : undefined, what: thing });
           return `Done: ${text} in ${app.name}.`;
         };
+        // Closing a window or a tab (its close button, Close, Close Tab): caution when the window shows unsaved changes, or
+        // when FriedLiver cannot tell; a window with nothing unsaved closes as any control acts. Quitting or exiting the
+        // app (it may hold unsaved work elsewhere) stays caution by its name, in every mode.
+        const closing = call.action === 'focus' ? undefined : closingKind(label, role);
+        const unsaved: Unsaved | undefined = closing === 'window' ? await this.unsaved(app, c) : undefined;
+        const nameRisk: UiRisk = closing === 'window' ? worse(unsaved === 'clean' ? 'none' : 'caution', controlRisk(label.replace(/^\s*close\b/i, ''))) : controlRisk(label);
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
-        const risk = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(controlRisk(label), questionRisk(question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
+        const risk = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(nameRisk, questionRisk(question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
+        const closeWhy = unsaved === 'dirty' || unsaved === 'unknown' ? CLOSE_WORDS[unsaved] : undefined;
         const replyTo = this.replyTo(app.pid);
         const facts = { values: call.action === 'set_value' ? [call.value] : [], context: [label, question, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(replyTo ? { replyTo } : {}) };
         // The status bar and the audit log name the action and its target, never what was filled (its length only).
@@ -2081,6 +2089,7 @@ export class SystemControl {
           risk,
           facts,
           once: asksEveryTime('careful', risk),
+          ...(closeWhy && risk === 'caution' && questionRisk(question) === 'none' ? { why: closeWhy } : {}),
           thenRead: this.thenRead(app, act),
         };
       }
@@ -2188,6 +2197,23 @@ export class SystemControl {
       card,
       words: ` Their look is now ${describeStyle(card)}${remembered}.${fixed ? ` The text is ${fixed} so it reads at 4.5:1 or better on that background; say so if they asked for another text colour.` : ''}`,
     };
+  }
+
+  /**
+   * Whether the window a close acts on shows unsaved changes: what the app tells Accessibility (the Mac's AXEdited, in
+   * describe's answer), else the mark it puts in the window's title ("*notes.txt - Notepad", "● app.ts", "— Edited"),
+   * read fresh now (never an earlier outline's: the agent may have typed since). Unknown when neither says.
+   */
+  private async unsaved(app: RunningApp, c: { edited?: unknown; windowTitle?: unknown }): Promise<Unsaved> {
+    let title = typeof c.windowTitle === 'string' ? c.windowTitle : undefined;
+    if (title === undefined) {
+      try {
+        title = (await this.running(new AbortController().signal)).windows.find((w) => w.pid === app.pid)?.title;
+      } catch {
+        // Unknown: it asks.
+      }
+    }
+    return unsavedState({ app: app.name, ...(typeof c.edited === 'boolean' ? { edited: c.edited } : {}), ...(title !== undefined ? { title } : {}) });
   }
 
   // ---- system_window: tile, full screen, maximize, restore, minimize ----

@@ -400,12 +400,40 @@ describe('what a dialog asks', () => {
     }
   });
 
-  it('"Yes" in a plain dialog is nothing in particular; Replace, Close and Revert are caution by their own name', async () => {
-    for (const { os: where, app, sys } of both((id) => ({ role: 'button', name: { '0.1': 'Yes', '0.2': 'Replace', '0.3': 'Close', '0.4': 'Revert To' }[id], dialog: id === '0.1' ? 'Do you want to continue?' : '' }))) {
+  it('"Yes" in a plain dialog is nothing in particular; Replace, Close (of a window with unsaved changes) and Revert are caution by their own name', async () => {
+    // Close is caution while the window shows unsaved work (or that cannot be told): closeUnsaved tests below.
+    for (const { os: where, app, sys } of both((id) => ({ role: 'button', name: { '0.1': 'Yes', '0.2': 'Replace', '0.3': 'Close', '0.4': 'Revert To' }[id], dialog: id === '0.1' ? 'Do you want to continue?' : '', ...(id === '0.3' ? { windowTitle: '*Untitled - Notepad' } : {}) }))) {
       const act = (id: string) => sys.prepare({ tool: 'system_ui_act', app, id, action: 'press' });
       expect(await act('0.1'), where).toMatchObject({ risk: 'none', once: false, text: 'Press button “Yes” in a dialog that says “Do you want to continue?”' });
       for (const id of ['0.2', '0.3', '0.4']) expect((await act(id)).risk, `${where} ${id}`).toBe('caution');
     }
+  });
+
+  it('closeUnsaved: closing a window asks while it shows unsaved changes or that cannot be told; a clean one closes; quitting always asks', async () => {
+    const { CLOSE_WORDS } = await import('../src/shared/appControlMode');
+    const press = (sys: SystemControl, app: string) => sys.prepare({ tool: 'system_ui_act', app, id: '0.9', action: 'press' });
+    // The app says so (the Mac's AXEdited): edited asks, clean does not.
+    const mac = (answer: object) => control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Close window', ...answer } : { ok: true })).sys;
+    expect(await press(mac({ edited: true, windowTitle: 'notes.txt' }), 'Notes')).toMatchObject({ risk: 'caution', once: true, why: CLOSE_WORDS.dirty });
+    expect(await press(mac({ edited: false, windowTitle: 'notes.txt' }), 'Notes')).toMatchObject({ risk: 'none', once: false });
+    // Nothing said, and a title without a known mark: it cannot be told, so it asks.
+    expect(await press(mac({ windowTitle: 'notes.txt' }), 'Notes')).toMatchObject({ risk: 'caution', why: CLOSE_WORDS.unknown });
+    // The title's mark: "— Edited", "*", "●".
+    for (const windowTitle of ['notes.txt — Edited', '*notes.txt - Notepad', '● app.ts — Visual Studio Code']) expect((await press(mac({ windowTitle }), 'Notes')).risk, windowTitle).toBe('caution');
+    // A window's own close button, unnamed but for its kind.
+    const button = control((e) => (e.args[0] === 'describe' ? { role: 'close button', name: '', edited: true } : { ok: true })).sys;
+    expect((await press(button, 'Notes')).risk).toBe('caution');
+    // Quitting or exiting the app stays caution whatever the window says (other windows may hold unsaved work).
+    for (const name of ['Quit Notes', 'Exit', 'Close All']) {
+      const sys = control((e) => (e.args[0] === 'describe' ? { role: 'menu item', name, edited: false } : { ok: true })).sys;
+      expect((await press(sys, 'Notes')).risk, name).toBe('caution');
+    }
+    // "Close account" is no window: caution by its own name.
+    expect((await press(mac({ name: 'Close account', edited: false }), 'Notes')).risk).toBe('caution');
+    // Windows: Notepad marks unsaved work with "*" in its title, read fresh (the running windows): none there is clean.
+    const win = (title: string) => winControl((call) => (call === 'Describe' ? { role: 'button', name: 'Close' } : { ok: true }), { running: JSON.stringify([{ id: 601, name: 'notepad', title }]) }).sys;
+    expect((await press(win('*resume.txt - Notepad'), 'notepad')).risk).toBe('caution');
+    expect((await press(win('resume.txt - Notepad'), 'notepad')).risk).toBe('none');
   });
 
   it('a question that changed after approval is a different request (the text is checked again before acting)', async () => {
@@ -453,7 +481,7 @@ function decodePs(e: Exec): { command: string; script: string; data: Record<stri
 }
 
 /** A Windows SystemControl: the process list from PS.running, each FlUi call answered by `reply`. */
-function winControl(reply: (call: string, data: Record<string, unknown>) => object | undefined = () => undefined, over: { code?: number; stderr?: string } = {}) {
+function winControl(reply: (call: string, data: Record<string, unknown>) => object | undefined = () => undefined, over: { code?: number; stderr?: string; running?: string } = {}) {
   const runs: Exec[] = [];
   const sys = new SystemControl({
     platform: 'win32',
@@ -465,7 +493,7 @@ function winControl(reply: (call: string, data: Record<string, unknown>) => obje
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       const { script, data } = decodePs(e);
-      if (script.includes('Get-Process')) return { code: 0, stdout: WIN_RUNNING, stderr: '' };
+      if (script.includes('Get-Process')) return { code: 0, stdout: over.running ?? WIN_RUNNING, stderr: '' };
       const call = /\[FlUi\]::(\w+)\(/.exec(script)![1];
       return { code: over.code ?? 0, stdout: over.code ? '' : JSON.stringify({ trusted: true, ...reply(call, data) }) + '\r\n', stderr: over.stderr ?? '' };
     },

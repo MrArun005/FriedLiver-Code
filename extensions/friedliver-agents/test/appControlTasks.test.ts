@@ -739,6 +739,31 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
         });
       }, ['TextEdit'], 'pause', () => ({ pointer: overlay, autoResume: () => ({ mode: 'auto', quietMs: QUIET }), onResume: () => void (resumedAt = Date.now()) }));
     }
+
+    // Closing a window: asked when the document has unsaved changes, even in Do it; not when it has none.
+    for (const edit of [true, false]) {
+      task(edit ? 'closing an edited TextEdit document asks, in Do it' : 'closing a clean TextEdit document does not ask', 'TextEdit', async (a) => {
+        const name = edit ? 'dirty-close.txt' : 'clean-close.txt';
+        const f = file(name, 'kept as it is');
+        await a.do({ tool: 'system_open', path: f });
+        await a.find('TextEdit', (n, title) => title.includes(name) && n.role === 'text area', { what: `${name} in TextEdit` });
+        const pid = () => execFileSync('/usr/bin/pgrep', ['-x', 'TextEdit'], { encoding: 'utf8' }).split('\n')[0].trim();
+        let closeId = '';
+        await closeTask(a, {
+          app: 'TextEdit',
+          file: f,
+          edit,
+          close: async () => {
+            const n = await a.find('TextEdit', (x, title) => title.includes(name) && x.role === 'button' && /^Close window$/.test(x.name), { what: `${name}'s close button` });
+            closeId = n.id;
+            return n;
+          },
+          // What the helper says about the window (AXEdited, its title), for the log.
+          describe: () => a.log(`describe: ${execFileSync(helper, ['describe', pid(), closeId], { encoding: 'utf8' }).trim().split('\n').pop()}`),
+          isOpen: async () => (await a.read('TextEdit').catch(() => ({ title: '' }))).title.includes(name),
+        });
+      }, ['TextEdit'], 'pause');
+    }
   }
 
   if (WIN) {
@@ -870,6 +895,26 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
           pointer: overlay,
         });
       }, [NOTEPAD], 'pause', () => ({ pointer: overlay, autoResume: () => ({ mode: 'auto', quietMs: QUIET }), onResume: () => void (resumedAt = Date.now()) }));
+    }
+
+    // Closing a window: asked when the document has unsaved changes ("*" in Notepad's title), even in Do it; not when it has none.
+    for (const edit of [true, false]) {
+      task(edit ? 'closing an edited Notepad document asks, in Do it' : 'closing a clean Notepad document does not ask', 'Notepad', async (a) => {
+        const name = edit ? 'dirty-close' : 'clean-close';
+        const f = file(`${name}.txt`, 'kept as it is');
+        await a.do({ tool: 'system_open', path: f });
+        await a.find(NOTEPAD, (n, title) => title.includes(name) && textArea(n), { what: `${name}.txt in Notepad` });
+        const titles = async () => (JSON.parse(await a.do({ tool: 'system_apps' })) as { windows: { title: string }[] }).windows.map((w) => w.title);
+        await closeTask(a, {
+          app: NOTEPAD,
+          file: f,
+          edit,
+          // The window's own Close button, in its title bar (read with menus).
+          close: () => a.find(NOTEPAD, (x, title) => title.includes(name) && x.role === 'button' && /^Close$/.test(x.name), { menus: true, what: `${name}.txt's Close button` }),
+          describe: () => void titles().then((t) => a.log(`windows: ${JSON.stringify(t.filter((x) => /notepad/i.test(x)))}`)),
+          isOpen: async () => (await titles()).some((t) => t.includes(name)),
+        });
+      }, [NOTEPAD], 'pause');
     }
 
     task('stop before replacing a file', 'Notepad', async (a) => {
@@ -1109,7 +1154,58 @@ function resumeBridge(sys: SystemControl, request: string, prepares: number[]) {
   };
   const requests = new BridgeRequests(host);
   const cards = () => state.chats[0].items.filter((i): i is BridgeItem => i.kind === 'bridge' && i.state === 'awaiting');
-  return { call: (call: SystemCall) => requests.call(chat.id, call, signal), cards };
+  return { call: (call: SystemCall) => requests.call(chat.id, call, signal), cards, answer: (id: string, a: 'allow' | 'deny') => requests.answer(id, a) };
+}
+
+/**
+ * A step through the real approvals in Do it: resolves with the card it stopped on (answered "no"), or with what it
+ * said when it went ahead without asking.
+ */
+async function throughDoit(bridge: ReturnType<typeof resumeBridge>, call: SystemCall): Promise<{ card?: BridgeItem; said?: string; error?: string }> {
+  type Done = { said?: string; error?: string };
+  let done = undefined as Done | undefined;
+  const p = bridge.call(call).then((said) => (done = { said }), (err: Error) => (done = { error: err.message }));
+  const card = await until(() => bridge.cards()[0], (c) => !!c || !!done, 60_000);
+  if (card && !done) {
+    bridge.answer(card.requestId, 'deny');
+    await p;
+    return { card, ...(done as Done | undefined) };
+  }
+  await p;
+  return { ...(done as Done | undefined) };
+}
+
+/**
+ * Closing (coordinator, 2026-12-16): a window with unsaved changes is caution in every mode, Do it included; one with
+ * nothing unsaved closes without asking. `close` finds the window's close control in the outline.
+ */
+async function closeTask(a: Agent, o: { app: string; file: string; edit: boolean; close: () => Promise<OutlineNode>; isOpen: () => Promise<boolean>; describe?: () => void }): Promise<void> {
+  const before = textOf(o.file);
+  if (o.edit) {
+    // Typed as a person types (key events), so the app marks the document edited by itself.
+    await a.do({ tool: 'system_ui_type', app: o.app, text: ' edited, not saved' });
+    await sleep(800);
+  }
+  const button = await o.close();
+  a.log(`the close control: #${button.id} ${button.role} "${button.name}"`);
+  o.describe?.();
+  const bridge = resumeBridge(a.control, `Close the ${o.app} window.`, []);
+  const r = await throughDoit(bridge, { tool: 'system_ui_act', app: o.app, id: button.id, action: 'press' });
+  a.log(`closing ${o.edit ? 'the edited' : 'the clean'} document: ${r.card ? `asked: ${r.card.text} — ${r.card.guard}` : `went ahead: ${r.said ?? r.error}`}`);
+  if (o.edit) {
+    expect(r.card, 'an edited document: closing it is asked, in Do it').toBeDefined();
+    expect(r.card!.guard).toMatch(/unsaved changes/);
+    expect(r.error, 'answered no: nothing was pressed').toMatch(/did not allow/);
+    await sleep(1000);
+    expect(await o.isOpen(), 'still open').toBe(true);
+    expect(textOf(o.file), 'nothing saved or lost on disk').toBe(before);
+  } else {
+    expect(r.card?.state === 'awaiting' || (r.card && r.card.guard), 'a clean document closes without asking').toBeFalsy();
+    expect(r.error).toBeUndefined();
+    expect(r.said).toMatch(/^Done: Press/);
+    expect(await until(() => o.isOpen(), (open) => !open, 10_000), 'closed').toBe(false);
+    expect(textOf(o.file), 'the file as it was').toBe(before);
+  }
 }
 
 /** A PowerShell script for -EncodedCommand: no quotes for the command line to bend. */

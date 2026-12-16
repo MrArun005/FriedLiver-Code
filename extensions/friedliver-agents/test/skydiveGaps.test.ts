@@ -547,3 +547,29 @@ describe('voice: the session shortcut\'s stop, and "done" when the run ends', ()
     run.dispose();
   });
 });
+
+// ---- Closing a window with unsaved changes (coordinator, 2026-12-16) ----
+
+describe('closing: which controls close, and whether the window shows unsaved changes', () => {
+  it('a window or a tab, or the app', async () => {
+    const { closingKind } = await import('../src/shared/appControlMode');
+    for (const n of ['Close', 'close', 'Close Window', 'Close Tab', 'Close Document', '×', '✕', 'X']) expect(closingKind(n), n).toBe('window');
+    expect(closingKind('', 'close button')).toBe('window');
+    for (const n of ['Quit TextEdit', 'Quit', 'Exit', 'Close All', 'Close Other Tabs']) expect(closingKind(n), n).toBe('app');
+    for (const n of ['Close account', 'Closed captions', 'Save', 'Exited files', 'Close to tray settings', '']) expect(closingKind(n), n).toBeUndefined();
+  });
+
+  it('what the app tells Accessibility first, then the title\'s mark; unknown otherwise (which asks)', async () => {
+    const { unsavedState } = await import('../src/shared/appControlMode');
+    expect(unsavedState({ app: 'TextEdit', edited: true, title: 'a.txt' })).toBe('dirty');
+    expect(unsavedState({ app: 'TextEdit', edited: false, title: 'a.txt' })).toBe('clean');
+    expect(unsavedState({ app: 'TextEdit', edited: false, title: 'a.txt — Edited' })).toBe('dirty');
+    expect(unsavedState({ app: 'TextEdit', title: 'a.txt' })).toBe('unknown');
+    expect(unsavedState({ app: 'TextEdit' })).toBe('unknown');
+    expect(unsavedState({ app: 'notepad', title: '*a.txt - Notepad' })).toBe('dirty');
+    expect(unsavedState({ app: 'notepad', title: 'a.txt - Notepad' })).toBe('clean');
+    expect(unsavedState({ app: 'notepad', title: '' })).toBe('unknown');
+    expect(unsavedState({ app: 'Code', title: '● app.ts - FriedLiver - Visual Studio Code' })).toBe('dirty');
+    expect(unsavedState({ app: 'chrome', title: 'Inbox - Gmail' })).toBe('unknown');
+  });
+});

@@ -68,6 +68,42 @@ export function controlRisk(name: string): 'money' | 'caution' | 'send' | 'none'
 }
 
 /**
+ * Closing (owner's coordinator, 2026-12-16: a "Close window" went through in Do it on a live run). A control that closes a
+ * window or a tab (its close button, Close, Close Window, Close Tab, ×) is caution when the window shows unsaved
+ * changes or when FriedLiver cannot tell, in every mode; a window with nothing unsaved closes as any control acts.
+ * Quitting or exiting the app, and Close All, stay caution by their names (the app may hold unsaved work elsewhere).
+ */
+const CLOSES_WINDOW = /^(close|close (window|tab|document|file|this (window|tab))|[×✕✖xX])$/i;
+const CLOSES_APP = /^(quit|exit|close all|close all windows|close other tabs|close others)\b/i;
+export function closingKind(label: string, role = ''): 'window' | 'app' | undefined {
+  const n = label.trim();
+  if (CLOSES_APP.test(n)) return 'app';
+  if (CLOSES_WINDOW.test(n) || /\bclose button\b/i.test(role)) return 'window';
+  return undefined;
+}
+
+export type Unsaved = 'dirty' | 'clean' | 'unknown';
+/** The marks apps put in a window's title for unsaved work: "*notes.txt - Notepad", "● app.ts — Code", "Report — Edited". */
+const DIRTY_TITLE = /^\s*\*|\*\s*[-–—]\s|[●•]|[-–—]\s*edited\b|\bedited\s*$|\((modified|unsaved)\)|\bunsaved changes\b/i;
+/** Apps that always mark unsaved work in their window's title: there, a title without the mark means nothing unsaved. */
+const MARKS_IN_TITLE = /^(notepad|notepad\+\+|code|code - insiders|cursor|windsurf|antigravity|sublime_text|sublime text)$/i;
+
+/** Whether a window shows unsaved changes: what the app tells Accessibility first, then its title's mark; else unknown. */
+export function unsavedState(o: { app: string; title?: string; edited?: boolean }): Unsaved {
+  if (o.edited === true) return 'dirty';
+  if (o.title !== undefined && DIRTY_TITLE.test(o.title)) return 'dirty';
+  if (o.edited === false) return 'clean';
+  if (o.title && MARKS_IN_TITLE.test(o.app.trim())) return 'clean';
+  return 'unknown';
+}
+
+/** Why closing asks, on its card. */
+export const CLOSE_WORDS: Record<'dirty' | 'unknown', string> = {
+  dirty: 'Closing this loses unsaved changes: the window shows unsaved work. You decide.',
+  unknown: "Closing this can lose unsaved changes, and FriedLiver can't tell whether there are any. You decide.",
+};
+
+/**
  * What a dialog's own words ask, for every button in it: a harmless "Yes" in "a.txt already exists. Do you want to
  * replace it?" replaces the file. Caution when it asks about replacing, overwriting, deleting, erasing, discarding
  * or losing changes, or not saving.

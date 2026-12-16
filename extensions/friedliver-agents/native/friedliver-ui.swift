@@ -211,6 +211,34 @@ func resolve(_ app: AXUIElement, _ id: String) -> (element: AXUIElement, secure:
     return (element, secure)
 }
 
+/// Whether the window that holds `element` (a menu item's: the app's front window) shows unsaved changes, as the app
+/// tells Accessibility: AXEdited on the window or on its close button (the dot in it). nil when the app does not say;
+/// then the window's title, and the attributes it has (names only), go to the host, which treats it as unknown.
+func editedState(_ app: AXUIElement, _ element: AXUIElement) -> [String: Any] {
+    var up: AXUIElement? = element
+    var window: AXUIElement?
+    for _ in 0..<60 {
+        guard let current = up else { break }
+        let role: String = attribute(current, kAXRoleAttribute as String) ?? ""
+        if role == "AXWindow" { window = current; break }
+        if role == "AXApplication" { break }
+        up = attribute(current, kAXParentAttribute as String)
+    }
+    guard let win = window ?? roots(app)[0] else { return [:] }
+    var out: [String: Any] = ["windowTitle": text(attribute(win, kAXTitleAttribute as String) as String?, max: 200) ?? ""]
+    if let edited: NSNumber = attribute(win, "AXEdited") {
+        out["edited"] = edited.boolValue
+        out["editedFrom"] = "window"
+    } else if let close: AXUIElement = attribute(win, kAXCloseButtonAttribute as String), let edited: NSNumber = attribute(close, "AXEdited") {
+        out["edited"] = edited.boolValue
+        out["editedFrom"] = "close button"
+    } else {
+        var names: CFArray?
+        if AXUIElementCopyAttributeNames(win, &names) == .success, let list = names as? [String] { out["windowAttributes"] = Array(list.prefix(60)) }
+    }
+    return out
+}
+
 /// Which window "0" is, as a short token: describe hands it out and act checks it, so an id read in one window
 /// is never used in another (a dialog that took the focus in between). Its title and size, hashed (FNV-1a).
 func windowIdentity(_ app: AXUIElement) -> String {
@@ -662,7 +690,7 @@ case "describe":
     let element = found.element
     let role = roleWord(element)
     let enabled: Bool = attribute(element, kAXEnabledAttribute as String) ?? true
-    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled, "window": windowIdentity(app), "dialog": dialogQuestion(element)].merging(framed(element)) { $1 })
+    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled, "window": windowIdentity(app), "dialog": dialogQuestion(element)].merging(framed(element)) { $1 }.merging(editedState(app, element)) { a, _ in a })
 
 case "act":
     // An optional sixth argument: the window describe named. Another window in front now means the id is stale.
