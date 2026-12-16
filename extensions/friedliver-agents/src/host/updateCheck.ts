@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { once } from 'node:events';
+import path from 'node:path';
 
 const REPO = 'MrArun005/FriedLiver-Code';
 export const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`;
@@ -77,10 +78,16 @@ export function parseRelease(json: unknown): Release | null {
   return { version: r.tag_name.trim().replace(/^v/, ''), url, assets };
 }
 
-/** The installer this machine can install itself: the arm64 DMG on Apple silicon. Elsewhere null (people get the release page). */
+/**
+ * The installer this machine can install itself: the arm64 DMG on Apple silicon, the per-user setup
+ * (FriedLiverUserSetup-<arch>-<version>.exe, scripts/build.mjs) on Windows. Elsewhere null (people get the release page).
+ */
 export function pickInstaller(release: Release, platform: string, arch: string): Asset | null {
-  if (platform !== 'darwin' || arch !== 'arm64') return null;
-  return release.assets.find((a) => a.name.startsWith('FriedLiver-darwin-arm64-') && a.name.endsWith('.dmg')) ?? null;
+  if (platform === 'darwin' && arch === 'arm64') return release.assets.find((a) => a.name.startsWith('FriedLiver-darwin-arm64-') && a.name.endsWith('.dmg')) ?? null;
+  if (platform === 'win32' && (arch === 'x64' || arch === 'arm64')) {
+    return release.assets.find((a) => a.name.startsWith(`FriedLiverUserSetup-${arch}-`) && a.name.endsWith('.exe') && !/[\\/]/.test(a.name)) ?? null;
+  }
+  return null;
 }
 
 /** /X/FriedLiver.app from vscode.env.appRoot (/X/FriedLiver.app/Contents/Resources/app), else null. */
@@ -194,7 +201,9 @@ export async function checkForUpdate(deps: CheckDeps): Promise<CheckResult> {
   try {
     release = await fetchLatestRelease(deps.fetch);
   } catch (err) {
-    deps.log?.(`Update check failed: ${err instanceof Error ? err.message : String(err)}`);
+    // fetch's own "fetch failed" says why only in its cause (ENOTFOUND, a timeout…).
+    const cause = err instanceof Error && err.cause instanceof Error ? ` (${(err.cause as Error & { code?: string }).code ?? err.cause.message})` : '';
+    deps.log?.(`Update check failed: ${err instanceof Error ? err.message : String(err)}${cause}`);
     return 'failed';
   }
   if (!release) {
@@ -370,4 +379,156 @@ say "installed; relaunching $APP"
 echo "RESULT ok $VERSION" >> "$LOG"
 open -a "$APP"
 `;
+}
+
+// ---------- Windows: the per-user setup, run silently once the app has quit ----------
+
+export interface WindowsInstall {
+  /** The install folder: holds FriedLiver.exe and Inno Setup's unins000.exe. */
+  dir: string;
+  exe: string;
+}
+
+/**
+ * Where the running app was installed by the per-user setup, from vscode.env.appRoot, which is
+ * <dir>\resources\app, or <dir>\<commit>\resources\app for a versioned layout. Null unless <dir>
+ * holds both FriedLiver.exe and Inno Setup's unins000.exe: the portable zip (no uninstaller) and
+ * anything unexpected get the release page instead.
+ */
+export function windowsInstallFor(appRoot: string, exists: (p: string) => boolean, exeName = 'FriedLiver.exe'): WindowsInstall | null {
+  const w = path.win32;
+  // On a local drive (C:\...): not a network share, nor a path without a drive.
+  if (!/^[A-Za-z]:[\\/]/.test(appRoot)) return null;
+  const app = w.normalize(appRoot).replace(/[\\/]+$/, '');
+  if (!/\\resources\\app$/i.test(app)) return null;
+  const resources = w.dirname(w.dirname(app));
+  for (const dir of [resources, w.dirname(resources)]) {
+    if (dir === w.dirname(dir) || dir.includes('"')) continue;
+    const exe = w.join(dir, exeName);
+    if (exists(exe) && exists(w.join(dir, 'unins000.exe'))) return { dir, exe };
+  }
+  return null;
+}
+
+/**
+ * The Inno Setup command line for an unattended update of the per-user setup (upstream's build/win32/code.iss):
+ * no wizard, no message boxes, no reboot, into the running app's own folder, and without its "runcode" task (the
+ * script relaunches the app itself, after checking the version). The setup's log goes to `setupLog`.
+ */
+export function windowsSetupArgs(dir: string, setupLog: string): string {
+  for (const p of [dir, setupLog]) if (!path.win32.isAbsolute(p) || /["\r\n]/.test(p)) throw new Error(`bad path for the setup: ${p}`);
+  return `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /MERGETASKS=!runcode /DIR="${dir}" /LOG="${setupLog}"`;
+}
+
+/** A PowerShell single-quoted string. */
+const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+/**
+ * The PowerShell script that installs a verified setup .exe after the app quits: wait for the app's main
+ * process (then up to 60 s for anything else still running from the install folder; a FriedLiver that is still
+ * running fails the update instead of being killed), run the setup silently with windowsSetupArgs, check that
+ * product.json now says the new friedliverVersion, relaunch the app (the new one, or the old one when anything
+ * failed) and remove its own folder. Nothing touches the install before the setup runs, and a setup that fails
+ * rolls itself back (Inno Setup). Every step goes to LOG (UTF-8, no BOM, \n lines, as readInstallResult reads
+ * it): a `PAGE <release page>` line, the setup's exit code and the tail of its own log, then `RESULT ok
+ * <version>` or `RESULT failed <reason>`.
+ */
+export function windowsInstallScript(p: { pid: number; dir: string; exe: string; setup: string; work: string; log: string; version: string; page: string }): string {
+  if (!Number.isSafeInteger(p.pid) || p.pid <= 4) throw new Error('bad pid');
+  if (!parseVersion(p.version)) throw new Error('bad version');
+  const w = path.win32;
+  for (const x of [p.dir, p.exe, p.setup, p.work, p.log]) if (!w.isAbsolute(x) || /[\r\n"]/.test(x)) throw new Error(`bad path: ${x}`);
+  if (w.dirname(p.exe).toLowerCase() !== w.normalize(p.dir).toLowerCase()) throw new Error('the app must be in the install folder');
+  const setupLog = w.join(p.work, 'setup.log');
+  return `# FriedLiver update: written by the Agents extension, runs once, removes its folder.
+$ErrorActionPreference = 'Stop'
+$AppPid = ${p.pid}
+$Dir = ${psq(w.normalize(p.dir))}
+$Exe = ${psq(p.exe)}
+$Setup = ${psq(p.setup)}
+$Work = ${psq(p.work)}
+$Log = ${psq(p.log)}
+$Version = ${psq(p.version)}
+$Page = ${psq(releasePageFrom(`PAGE ${p.page}`))}
+$SetupLog = ${psq(setupLog)}
+$SetupArgs = ${psq(windowsSetupArgs(w.normalize(p.dir), setupLog))}
+function Write-Line([string]$Text) { [IO.File]::AppendAllText($Log, $Text + "\`n", (New-Object Text.UTF8Encoding $false)) }
+function Say([string]$Text) { Write-Line ((Get-Date -Format 'yyyy-MM-ddTHH:mm:ss') + ' ' + $Text) }
+function Finish([bool]$Ok, [string]$Detail, [bool]$Relaunch = $true) {
+  if ($Ok) { Write-Line "RESULT ok $Detail" } else { Say $Detail; Write-Line "RESULT failed $Detail" }
+  if ($Relaunch -and (Test-Path -LiteralPath $Exe)) {
+    try { Start-Process -FilePath $Exe -WorkingDirectory $Dir | Out-Null; Say "relaunched $Exe" } catch { Say "could not relaunch $Exe ($_)" }
+  }
+  Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
+  if ($Ok) { exit 0 } else { exit 1 }
+}
+function Get-Installed {
+  $files = @(Join-Path $Dir 'resources\\app\\product.json') + @(Get-ChildItem -LiteralPath $Dir -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'resources\\app\\product.json' })
+  $found = $files | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } -Descending | Select-Object -First 1
+  if (-not $found) { return $null }
+  try { return [string]((Get-Content -LiteralPath $found -Raw -Encoding UTF8 | ConvertFrom-Json).friedliverVersion) } catch { return $null }
+}
+function Get-Running { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Dir + '\\', [StringComparison]::OrdinalIgnoreCase) }) }
+[IO.File]::WriteAllText($Log, "PAGE $Page\`n", (New-Object Text.UTF8Encoding $false))
+Say "install script started: $Version into $Dir (waiting for pid $AppPid)"
+trap { Finish $false "the install script stopped: $_" }
+$i = 0
+while (Get-Process -Id $AppPid -ErrorAction SilentlyContinue) {
+  $i++; if ($i -gt 300) { Finish $false 'the app did not quit within 300 s' $false }
+  Start-Sleep -Seconds 1
+}
+$j = 0
+while (($left = Get-Running).Count -gt 0) {
+  $j++; if ($j -gt 60) { Finish $false ("FriedLiver is still running (" + (($left | ForEach-Object { $_.Id }) -join ', ') + ')') $false }
+  Start-Sleep -Seconds 1
+}
+Say "the app quit after $i s (others after $j s); running the setup"
+$before = Get-Installed
+$proc = Start-Process -FilePath $Setup -ArgumentList $SetupArgs -PassThru
+$null = $proc.Handle # Keeps the exit code readable once it has exited.
+if (-not $proc.WaitForExit(900000)) { Finish $false 'the setup did not finish within 15 minutes' $false }
+$code = $proc.ExitCode
+Say "setup exited $code"
+if (Test-Path -LiteralPath $SetupLog) { Get-Content -LiteralPath $SetupLog -Tail 40 | ForEach-Object { Write-Line "  setup: $_" } }
+if ($code -ne 0) { Finish $false "the setup failed (exit $code)" }
+$after = Get-Installed
+Say "installed version: $after (was $before)"
+if ($after -ne $Version) { Finish $false "the setup finished but FriedLiver is $after, not $Version" }
+Say "installed; relaunching $Exe"
+Finish $true $Version
+`;
+}
+
+/** Windows PowerShell 5.1, which every supported Windows has, by full path (never whatever is first on PATH). */
+export function windowsPowerShell(env: NodeJS.ProcessEnv = process.env): string {
+  return path.win32.join(env.SystemRoot || env.windir || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
+/**
+ * Starts `script` (a .ps1 file) so that nothing aimed at the app can stop it: through WMI's Win32_Process.Create,
+ * whose process has no parent in the app's process tree or job, hidden. Where WMI is unavailable, a detached
+ * child instead. Returns how it started and the new process id.
+ */
+export function launchWindowsScript(script: string, deps: { execFileSync: typeof import('node:child_process').execFileSync; spawn: typeof import('node:child_process').spawn }, env: NodeJS.ProcessEnv = process.env): { how: 'wmi' | 'spawn'; pid: number } {
+  const ps = windowsPowerShell(env);
+  const command = `"${ps}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "${script}"`;
+  try {
+    const out = deps.execFileSync(
+      ps,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }; $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:FRIEDLIVER_UPDATE_COMMAND; ProcessStartupInformation = $si }; if ($r.ReturnValue -ne 0) { exit 3 }; [Console]::Out.Write($r.ProcessId)",
+      ],
+      { env: { ...env, FRIEDLIVER_UPDATE_COMMAND: command }, encoding: 'utf8', timeout: 30_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const pid = Number(String(out).trim());
+    if (Number.isSafeInteger(pid) && pid > 0) return { how: 'wmi', pid };
+  } catch {
+    // WMI off or refused: a detached child is the fallback.
+  }
+  const child = deps.spawn(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script], { detached: true, stdio: 'ignore', windowsHide: true });
+  child.unref();
+  return { how: 'spawn', pid: child.pid ?? 0 };
 }

@@ -32,7 +32,7 @@ export default tseslint.config(
     files: ['companion-cross/**/*.js'],
     languageOptions: {
       sourceType: 'commonjs',
-      globals: Object.fromEntries(['require', 'module', 'exports', '__dirname', '__filename', 'process', 'console', 'Buffer', 'URL', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'window', 'document', 'navigator', 'fetch', 'requestAnimationFrame', 'cancelAnimationFrame', 'Image', 'localStorage', 'performance'].map(name => [name, 'readonly'])),
+      globals: Object.fromEntries(['require', 'module', 'exports', '__dirname', '__filename', 'process', 'console', 'Buffer', 'URL', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'window', 'document', 'navigator', 'fetch', 'Response', 'AbortSignal', 'requestAnimationFrame', 'cancelAnimationFrame', 'Image', 'localStorage', 'performance'].map(name => [name, 'readonly'])),
     },
     rules: { '@typescript-eslint/no-require-imports': 'off' },
   },
