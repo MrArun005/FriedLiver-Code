@@ -305,9 +305,10 @@ describe.runIf(ON && WIN)('the tester\'s four requests on a real Windows desktop
       // system_open waits for the window: it says so, and the first read finds the text area.
       check(/window is up/.test(opened), `system_open said "${opened}"`);
       const area = await first('Notepad', notepadText, 'Notepad\'s text');
-      // The person looks at the chat meanwhile (a click in FriedLiver's window): the next step goes on, unasked.
-      await friedliver!.click();
       await step({ tool: 'system_ui_act', app: 'Notepad', id: area.id, action: 'focus' });
+      // The person looks at the chat meanwhile (a click in FriedLiver's window, the pointer crossing Notepad on its way,
+      // FriedLiver already watching their input): the next step goes on, unasked.
+      await friedliver!.click();
       await step({ tool: 'system_ui_type', app: 'Notepad', text: 'Shopping list\nmilk\neggs\nbread\napples' });
       const after = await find('Notepad', (n) => notepadText(n) && /apples/.test(n.value ?? ''), 'the list in Notepad', 3);
       expect(after.value).toMatch(/milk\s+eggs\s+bread\s+apples/);
@@ -325,14 +326,17 @@ describe.runIf(ON && WIN)('the tester\'s four requests on a real Windows desktop
       // Named as it was opened, though it runs as win32calc (or CalculatorApp): the name sticks.
       const words: Record<string, RegExp> = { '0': /^(0|zero)$/i, '1': /^(1|one)$/i, '2': /^(2|two)$/i, '4': /^(4|four)$/i, '8': /^(8|eight)$/i, '9': /^(9|nine)$/i, '*': /^(\*|×|multiply( by)?)$/i, '/': /^(\/|÷|divide( by)?)$/i, '=': /^(=|equals?)$/i, C: /^(clear|c)$/i };
       await first('Calculator', (n) => n.role === 'button' && words['1'].test(n.name), 'a "1" button');
-      await friedliver!.click();
       const outline = parseOutline(await step({ tool: 'system_ui_read', app: 'Calculator' }));
       const id = (k: string) => {
         const b = outline.nodes.find((n) => n.role === 'button' && words[k].test(n.name));
         if (!b) throw new Error(`no "${k}" button`);
         return b.id;
       };
-      for (const k of ['C', '2', '4', '9', '9', '*', '1', '8', '/', '1', '0', '0', '=']) await step({ tool: 'system_ui_act', app: 'Calculator', id: id(k), action: 'press' });
+      for (const k of ['C', '2', '4', '9', '9', '*', '1', '8', '/', '1', '0', '0', '=']) {
+        await step({ tool: 'system_ui_act', app: 'Calculator', id: id(k), action: 'press' });
+        // The person clicks FriedLiver's chat part way: the presses go on, unasked.
+        if (k === '*') await friedliver!.click();
+      }
       const shown = await find('Calculator', (n) => n.role !== 'button' && /449[.,]82/.test(`${n.name} ${n.value ?? ''}`), 'the answer 449.82', 4);
       expect(`${shown.name} ${shown.value ?? ''}`).toMatch(/449[.,]82/);
     });
@@ -424,7 +428,10 @@ describe.runIf(ON && MAC)('FriedLiver\'s own windows and app names on a real Mac
   }, 900_000);
 
   it('a click in FriedLiver\'s window is "own"; a click in another app is the person taking over', async () => {
-    execFileSync('/usr/bin/open', ['-a', 'TextEdit']);
+    // A document, so TextEdit's window is its own (not the open panel another process draws for it).
+    const doc = path.join(mkdtempSync(path.join(os.tmpdir(), 'fl-real-run-')), 'friedliver.txt');
+    writeFileSync(doc, 'FriedLiver stands in here');
+    execFileSync('/usr/bin/open', ['-a', 'TextEdit', doc]);
     execFileSync('/usr/bin/open', ['-a', 'Calculator']);
     await sleep(4000);
     const pid = (name: string) => Number(execFileSync('/usr/bin/pgrep', ['-x', name], { encoding: 'utf8' }).trim().split('\n')[0]);
@@ -453,6 +460,7 @@ describe.runIf(ON && MAC)('FriedLiver\'s own windows and app names on a real Mac
     watch.stdin.end();
     watch.kill();
     execFileSync('/usr/bin/pkill', ['-x', 'Calculator']);
+    execFileSync('/usr/bin/pkill', ['-x', 'TextEdit']);
   }, 120_000);
 
   it('system_open waits for the window, and the name it was given reaches the app', async () => {
