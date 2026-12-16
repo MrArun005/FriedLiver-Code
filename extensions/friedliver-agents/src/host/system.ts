@@ -599,6 +599,14 @@ public static class FlUi {
   /// dialog to add nothing. Then the name. Outside a Save dialog this is an ordinary fill. The answer names the type
   /// and the dialog's folder (its address bar), for the host's check on disk after the save.
   static string SaveName(AutomationElement field, string value, bool background) {
+    // "File name:" is a combo box with an edit inside: the edit, whose own messages the dialog acts on (a combo box's
+    // Value changes what it shows, and the dialog can save under the old name).
+    try {
+      if (field.Current.ControlType == ControlType.ComboBox) {
+        var edit = field.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+        if (edit != null) field = edit;
+      }
+    } catch (Exception) { }
     AutomationElement dialog = null;
     var up = TreeWalker.RawViewWalker.GetParent(field);
     while (up != null && !Automation.Compare(up, AutomationElement.RootElement)) {
@@ -2471,7 +2479,7 @@ export class SystemControl {
       }
       return undefined;
     };
-    for (let i = 0; i < 12 && !signal.aborted; i++) {
+    for (let i = 0; i < 24 && !signal.aborted; i++) {
       const found = await look();
       if (found) {
         this.saves.delete(app.pid);

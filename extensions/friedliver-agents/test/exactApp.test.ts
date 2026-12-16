@@ -181,6 +181,7 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
   if (WIN) {
     const textArea = (n: OutlineNode) => n.role === 'text area' || (n.role === 'text field' && /text editor/i.test(n.name));
     const nameField = (n: OutlineNode) => (n.role === 'text field' || n.role === 'combo box') && /^File name/i.test(n.name);
+    // The agent may name the combo box or the edit inside it: the combo box here, the harder of the two.
 
     it('"open Notepad++" by any of its names opens Notepad++, never Notepad', async () => {
       const npp = installed.find((n) => /^notepad\+\+$/i.test(n));
@@ -226,6 +227,12 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
       const filled = await fill('notepad', field, name);
       const save = await find('notepad', (n) => n.role === 'button' && /^Save$/.test(n.name), 'the Save button', { tries: 3 });
       const saved = await press('notepad', save);
+      if (!/Checked on disk: saved exactly/.test(saved)) {
+        // What happened instead, for the log: the window now, and what the folders hold.
+        await sleep(2000);
+        log(`after Save, the window:\n${(await read('notepad').catch((e: Error) => ({ text: String(e) }))).text.slice(0, 3000)}`);
+        for (const d of [dir, path.join(os.homedir(), 'Documents'), path.join(os.homedir(), 'Desktop')]) log(`${d}: ${existsSync(d) ? readdirSync(d).join(', ') : '(none)'}`);
+      }
       return { filled, saved };
     }
 
