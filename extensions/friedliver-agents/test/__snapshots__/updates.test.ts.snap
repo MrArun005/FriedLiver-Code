@@ -29,7 +29,9 @@ function Get-Installed {
   if (-not $found) { return $null }
   try { return [string]((Get-Content -LiteralPath $found -Raw -Encoding UTF8 | ConvertFrom-Json).friedliverVersion) } catch { return $null }
 }
-function Get-Running { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Dir + '\\', [StringComparison]::OrdinalIgnoreCase) }) }
+# Path is read once: it is worked out on each read (MainModule), so a process that exits between two reads gives a
+# path, then none, and calling a method on that stopped the script ("You cannot call a method on a null-valued expression").
+function Get-Running { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $p = [string]$_.Path; $p.Length -gt 0 -and $p.StartsWith($Dir + '\\', [StringComparison]::OrdinalIgnoreCase) }) }
 [IO.File]::WriteAllText($Log, "PAGE $Page\`n", (New-Object Text.UTF8Encoding $false))
 Say "install script started: $Version into $Dir (waiting for pid $AppPid)"
 trap { Finish $false "the install script stopped: $_" }
@@ -46,6 +48,7 @@ while (($left = Get-Running).Count -gt 0) {
 Say "the app quit after $i s (others after $j s); running the setup"
 $before = Get-Installed
 $proc = Start-Process -FilePath $Setup -ArgumentList $SetupArgs -PassThru
+if ($null -eq $proc) { Finish $false 'the setup could not be started' }
 $null = $proc.Handle # Keeps the exit code readable once it has exited.
 if (-not $proc.WaitForExit(900000)) { Finish $false 'the setup did not finish within 15 minutes' $false }
 $code = $proc.ExitCode

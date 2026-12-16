@@ -45,7 +45,7 @@ async function waitFor<T>(what: string, probe: () => T | null | undefined | fals
 function runningFrom(dir: string): { Id: number; Path: string }[] {
   const out = execFileSync(
     windowsPowerShell(),
-    ['-NoProfile', '-NonInteractive', '-Command', `@(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($env:FL_DIR + '\\', [StringComparison]::OrdinalIgnoreCase) } | Select-Object Id, Path) | ConvertTo-Json -Compress`],
+    ['-NoProfile', '-NonInteractive', '-Command', `@(Get-Process | Where-Object { $p = [string]$_.Path; $p.Length -gt 0 -and $p.StartsWith($env:FL_DIR + '\\', [StringComparison]::OrdinalIgnoreCase) } | Select-Object Id, Path) | ConvertTo-Json -Compress`],
     { encoding: 'utf8', env: { ...process.env, FL_DIR: dir }, windowsHide: true },
   ).trim();
   if (!out) return [];
