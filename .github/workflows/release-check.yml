@@ -35,21 +35,6 @@ on:
         required: false
         default: '["windows-latest", "macos-latest"]'
         type: string
-  # TEMPORARY workflow_call (feat/release-check): ci.yml calls it until this file is on main, where dispatch finds it.
-  workflow_call:
-    inputs:
-      tag:
-        type: string
-        default: ''
-      companion:
-        type: string
-        default: ''
-      suites:
-        type: string
-        default: 'tasks coverage scenario overlap'
-      runners:
-        type: string
-        default: '["windows-latest", "macos-latest"]'
 
 permissions:
   contents: read
