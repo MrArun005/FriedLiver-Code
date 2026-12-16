@@ -28,7 +28,7 @@ on:
         description: Parts each OS's chores are split into for the Ollama baseline (each its own runner)
         default: '3'
       only:
-        description: Only these chores (comma-separated ids); empty for all
+        description: Only these chores (comma-separated ids, or a group like group:everyday); empty for all
         default: ''
       oses:
         description: Which systems for the Ollama baseline (windows, mac, or both)

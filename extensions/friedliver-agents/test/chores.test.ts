@@ -38,7 +38,7 @@ const BRAIN = (env.FRIEDLIVER_CHORES_BRAIN ?? 'ollama').toLowerCase();
 const MODEL = env.FRIEDLIVER_CHORES_MODEL ?? env.FRIEDLIVER_OPENAI_MODEL ?? '';
 /** Minutes one chore may take before it is stopped and checked as it stands. */
 const MINUTES = Number(env.FRIEDLIVER_CHORES_MINUTES) || 8;
-/** Only these chore ids (comma-separated), and/or one part of the list ("2/3"). */
+/** Only these chore ids or groups ("group:everyday"), comma-separated, and/or one part of the list ("2/3"). */
 const ONLY = (env.FRIEDLIVER_CHORES_ONLY ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const SHARD = /^(\d+)\/(\d+)$/.exec(env.FRIEDLIVER_CHORES_SHARD ?? '');
 /** The person said yes to chores that change OS settings (always on CI); they are put back after each. */
@@ -89,7 +89,7 @@ const rows: Row[] = [];
 
 function selected(): Chore[] {
   let list = choresFor(OS);
-  if (ONLY.length) list = list.filter((c) => ONLY.includes(c.id));
+  if (ONLY.length) list = list.filter((c) => ONLY.includes(c.id) || (!!c.group && ONLY.includes(`group:${c.group}`)));
   if (SHARD) {
     const [k, n] = [Number(SHARD[1]), Number(SHARD[2])];
     list = list.filter((_, i) => i % n === k - 1);
