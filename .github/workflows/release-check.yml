@@ -25,6 +25,11 @@ on:
         required: false
         default: ''
         type: string
+      suites:
+        description: 'Which suites (any of: tasks coverage scenario overlap)'
+        required: false
+        default: 'tasks coverage scenario overlap'
+        type: string
   # TEMPORARY workflow_call (feat/release-check): ci.yml calls it until this file is on main, where dispatch finds it.
   workflow_call:
     inputs:
@@ -34,6 +39,9 @@ on:
       companion:
         type: string
         default: ''
+      suites:
+        type: string
+        default: 'tasks coverage scenario overlap'
 
 permissions:
   contents: read
@@ -183,6 +191,7 @@ jobs:
 
       # The suites, as ci.yml runs them on the source tree, each inside the installed app (test/release/run.mjs).
       - name: App-control tasks, in the installed app
+        if: contains(inputs.suites, 'tasks')
         timeout-minutes: 45
         working-directory: extensions/friedliver-agents
         shell: bash
@@ -194,7 +203,7 @@ jobs:
           FRIEDLIVER_POINTER_CAPTURABLE: '1'
         run: node test/release/run.mjs "$FRIEDLIVER_APP" test/appControlTasks.test.ts
       - name: Action coverage suite, in the installed app
-        if: always() && env.FRIEDLIVER_APP != ''
+        if: always() && env.FRIEDLIVER_APP != '' && contains(inputs.suites, 'coverage')
         timeout-minutes: 50
         working-directory: extensions/friedliver-agents
         shell: bash
@@ -205,7 +214,7 @@ jobs:
         run: node test/release/run.mjs "$FRIEDLIVER_APP" test/appControlCoverage.test.ts
       # As in ci.yml: what the scenario opens, installed and started once before the recording.
       - name: Apps for the scenario (macOS)
-        if: always() && runner.os == 'macOS'
+        if: always() && runner.os == 'macOS' && (contains(inputs.suites, 'scenario') || contains(inputs.suites, 'overlap'))
         continue-on-error: true
         run: |
           brew install --cask antigravity || echo "::warning title=Antigravity::Antigravity could not be installed on this runner; VS Code stands in"
@@ -221,7 +230,7 @@ jobs:
             echo "launched once: $app"
           done
       - name: Apps for the scenario (Windows)
-        if: always() && runner.os == 'Windows'
+        if: always() && runner.os == 'Windows' && (contains(inputs.suites, 'scenario') || contains(inputs.suites, 'overlap'))
         continue-on-error: true
         shell: pwsh
         run: |
@@ -237,7 +246,7 @@ jobs:
             Write-Output "launched once: $exe"
           }
       - name: The voice scenario, in the installed app
-        if: always() && env.FRIEDLIVER_APP != ''
+        if: always() && env.FRIEDLIVER_APP != '' && contains(inputs.suites, 'scenario')
         timeout-minutes: 70
         working-directory: extensions/friedliver-agents
         shell: bash
@@ -249,7 +258,7 @@ jobs:
           FRIEDLIVER_RELEASE_DIR: ${{ runner.temp }}/release-check/logs
         run: node test/release/run.mjs "$FRIEDLIVER_APP" test/scenario.test.ts scenario
       - name: The overlap scenario, in the installed app
-        if: always() && env.FRIEDLIVER_APP != ''
+        if: always() && env.FRIEDLIVER_APP != '' && contains(inputs.suites, 'overlap')
         timeout-minutes: 50
         working-directory: extensions/friedliver-agents
         shell: bash

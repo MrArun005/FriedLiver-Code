@@ -16,6 +16,9 @@ on:
       release_check:
         description: 'TEMPORARY: a release tag to run release-check.yml on'
         default: ''
+      release_suites:
+        description: 'TEMPORARY: which suites of release-check.yml'
+        default: 'tasks coverage scenario overlap'
 
 # Read-only token; pull requests from forks get no secrets either (this is not pull_request_target).
 permissions:
@@ -34,6 +37,7 @@ jobs:
     uses: ./.github/workflows/release-check.yml
     with:
       tag: ${{ inputs.release_check }}
+      suites: ${{ inputs.release_suites }}
 
   test:
     if: ${{ !inputs.release_check }}
