@@ -972,8 +972,12 @@ ipcMain.on('wake:close', (e) => { if (fromWake(e)) wakeWin.close(); });
 // own setup (friedliver://…/setup) picks the agent and app control and tries it. The character is shared with FriedLiver
 // through ~/.friedliver/companion/setup.json (setup.js): the newer choice wins, from either side.
 let setupWin = null;
+let setupA11y = false;
 function openSetup() {
   if (setupWin) { setupWin.show(); setupWin.focus(); return; }
+  // Its controls readable by UI Automation while it shows (screen readers Chromium does not detect, FriedLiver's own
+  // app control, a person's automation); turned back off when it closes, unless something else had turned it on.
+  if (process.platform === 'win32' && !app.isAccessibilitySupportEnabled()) { app.setAccessibilitySupportEnabled(true); setupA11y = true; }
   const area = screen.getPrimaryDisplay().workArea;
   setupWin = new BrowserWindow({
     width: 620, height: 680, x: Math.round(area.x + area.width / 2 - 310), y: Math.round(area.y + Math.max(20, area.height / 2 - 360)),
@@ -985,7 +989,10 @@ function openSetup() {
   harden(setupWin);
   setupWin.loadFile(path.join(__dirname, 'setup.html'));
   setupWin.once('ready-to-show', () => { setupWin.show(); setupWin.focus(); });
-  setupWin.on('closed', () => { setupWin = null; });
+  setupWin.on('closed', () => {
+    setupWin = null;
+    if (setupA11y) { app.setAccessibilitySupportEnabled(false); setupA11y = false; }
+  });
 }
 /** Windows' microphone switches, read with reg.exe (nothing changed); 'none' where there is nothing to read. */
 function micNow() {

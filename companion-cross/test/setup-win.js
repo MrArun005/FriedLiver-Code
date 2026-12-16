@@ -40,18 +40,39 @@ for ($i = 0; $i -lt 60 -and $win -eq $null; $i++) {
   if ($win -eq $null) { Start-Sleep -Milliseconds 500 }
 }
 if ($win -eq $null) { 'NO WINDOW'; exit 0 }
+# Every name in the window, through the raw view (Chromium's page sits under its "Chrome Legacy Window").
+$walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+function Names($e, $depth) {
+  if ($depth -gt 30) { return }
+  $c = $walker.GetFirstChild($e)
+  while ($c -ne $null) {
+    $n = $c.Current.Name
+    if ($n) { $n }
+    Names $c ($depth + 1)
+    $c = $walker.GetNextSibling($c)
+  }
+}
 if ($env:WHAT -eq 'list') {
   for ($i = 0; $i -lt 20; $i++) {
-    $all = $win.FindAll($S::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    $names = @($all | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
+    $names = @(Names $win 0)
     if ($names -contains 'Owl') { break }
     Start-Sleep -Milliseconds 500
   }
   $names -join "\n"; exit 0
 }
-$cond = New-Object System.Windows.Automation.AndCondition((New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)), (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $env:NAME)))
 $b = $null
-for ($i = 0; $i -lt 20 -and $b -eq $null; $i++) { $b = $win.FindFirst($S::Descendants, $cond); if ($b -eq $null) { Start-Sleep -Milliseconds 500 } }
+function Find($e, $depth) {
+  if ($depth -gt 30) { return $null }
+  $c = $walker.GetFirstChild($e)
+  while ($c -ne $null) {
+    if ($c.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $c.Current.Name -eq $env:NAME) { return $c }
+    $hit = Find $c ($depth + 1)
+    if ($hit -ne $null) { return $hit }
+    $c = $walker.GetNextSibling($c)
+  }
+  return $null
+}
+for ($i = 0; $i -lt 20 -and $b -eq $null; $i++) { $b = Find $win 0; if ($b -eq $null) { Start-Sleep -Milliseconds 500 } }
 if ($b -eq $null) { 'NO BUTTON'; exit 0 }
 try { $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); 'INVOKED' }
 catch {
@@ -92,9 +113,7 @@ function regMic() {
   const shared = setup.sharedPath();
   const sharedBefore = fs.existsSync(shared) ? fs.readFileSync(shared) : null;
   if (sharedBefore) fs.unlinkSync(shared);
-  // Chromium builds its accessibility tree when a screen reader runs; the runner has none, so it is asked for here as
-  // one would (--force-renderer-accessibility), and UI Automation then sees the page's buttons and text.
-  const start = () => spawn(require('electron'), ['.', '--no-sandbox', '--force-renderer-accessibility'], { cwd: path.join(__dirname, '..'), stdio: 'ignore' });
+  const start = () => spawn(require('electron'), ['.', '--no-sandbox'], { cwd: path.join(__dirname, '..'), stdio: 'ignore' });
   let app = start();
   try {
     await sleep(6000);
