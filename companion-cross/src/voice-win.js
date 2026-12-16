@@ -295,10 +295,14 @@ function prepare(dir, installed) {
   return psFile;
 }
 
-/** The wake word's name, for the helper: its forms, one a line ("Fried Liver", "FriedLiver"). Read each time it turns on. */
-function setWakeName(name) {
+/**
+ * The wake word's names, for the helper: each name's forms, one a line ("Fried Liver", "FriedLiver"), for the
+ * Companion's own name and the editor's named agents ("Hey Pilot"). Read each time it turns on.
+ */
+function setWakeName(names) {
   if (!wakePath) throw new Error('voice-win: prepare() first');
-  keep(wakePath, wake.nameForms(name).join('\n') + '\n');
+  const all = (Array.isArray(names) ? names : [names]).flatMap((n) => wake.nameForms(n));
+  keep(wakePath, [...new Set(all)].join('\n') + '\n');
   return wakePath;
 }
 

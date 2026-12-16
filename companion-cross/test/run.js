@@ -275,6 +275,12 @@ assert.strictEqual(picked.pid, 15, 'the live window most recently in front, a Li
 assert.strictEqual(vo.pickLink([linkText(10, 5), linkText(11, 9)], () => true).pid, 11);
 assert.strictEqual(vo.pickLink([linkText(10, 5)], () => false), null, 'a window whose process is gone is not talked to');
 assert.strictEqual(vo.pickLink([linkText(14, 1, { address: 'C:\\anything.exe' })], () => true), null, 'only a FriedLiver pipe or socket');
+// The window's named agents, for the wake word; anything that is not a short name is left out.
+assert.deepStrictEqual(vo.pickLink([linkText(11, 9, { agents: ['Pilot', 'Night Owl', 'x', 'a\nb', 7, 'Scout'] })], () => true).agents, ['Pilot', 'Night Owl', 'Scout']);
+assert.deepStrictEqual(vo.pickLink([linkText(11, 9)], () => true).agents, []);
+assert.deepStrictEqual(JSON.parse(vo.wire.final('u1', 3, 'work on it', 'Pilot')), { v: 1, type: 'final', utterance: 'u1', seq: 3, text: 'work on it', to: 'Pilot' });
+assert.strictEqual(JSON.parse(vo.wire.partial('u1', 0, 'open notes')).to, undefined, 'no name: no `to`');
+assert.strictEqual(vo.sayReply(vo.parseReply(JSON.stringify({ v: 1, type: 'said', agent: 'Pilot', text: 'Pilot is working on “API”.' }))), 'Pilot is working on “API”.');
 const nextId = vo.utteranceIds('k9');
 const ids = [nextId(), nextId(), vo.utteranceIds()()];
 assert.notStrictEqual(ids[0], ids[1]);
@@ -324,6 +330,13 @@ assert.deepStrictEqual(wk.matchWake('Hey Thor, can you please open Antigravity a
 assert.deepStrictEqual(wk.matchWake('hey fried liver open notepad', 'FriedLiver'), { rest: 'open notepad' }, 'the name in two words');
 assert.deepStrictEqual(wk.matchWake('OK IronMan. Split the window', 'Iron Man'), { rest: 'Split the window' }, 'joined, after okay');
 assert.deepStrictEqual(wk.matchWake('Hey Thor', 'Thor'), { rest: '' }, 'the wake word alone: listen for the request');
+// Named agents wake it too (docs/WORKFORCE.md): which name was said, and the request after it.
+assert.deepStrictEqual(wk.matchWakeAny('Hey Pilot, work on another React project', ['Thor', 'Pilot', 'Scout']), { name: 'Pilot', rest: 'work on another React project' });
+assert.deepStrictEqual(wk.matchWakeAny('hey thor open notepad', ['Thor', 'Pilot']), { name: 'Thor', rest: 'open notepad' }, 'its own name still wakes it');
+assert.deepStrictEqual(wk.matchWakeAny('Hey Max Two, stop', ['Max', 'Max Two']), { name: 'Max Two', rest: 'stop' }, 'the longer of two names that start alike');
+assert.deepStrictEqual(wk.matchWakeAny('Hey Max, stop', ['Max', 'Max Two']), { name: 'Max', rest: 'stop' });
+assert.strictEqual(wk.matchWakeAny('they piloted it', ['Pilot']), null, 'a name inside a word does not wake it');
+assert.deepStrictEqual(wk.matchWakeAny('Hey Scout, wait. Hey Pilot, go on', ['Pilot', 'Scout']), { name: 'Pilot', rest: 'go on' }, 'the last name said');
 assert.deepStrictEqual(wk.matchWake('hey Thor stop hey thor open mail', 'Thor'), { rest: 'open mail' }, 'the last time it was said');
 assert.deepStrictEqual(wk.matchWake('Hey Thór, open mail', 'Thor'), { rest: 'open mail' }, 'accents folded');
 for (const miss of ['they thought about it', 'Thor open mail', 'hey there Thor', 'hey thorough job', '']) assert.strictEqual(wk.matchWake(miss, 'Thor'), null, miss);

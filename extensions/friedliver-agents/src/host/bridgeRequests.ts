@@ -15,6 +15,7 @@ import { auditLine, RateLimit, type Prepared } from './system';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
 import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
+import { needsDesktop, screenWaitText, type DesktopLock } from './desktopLock';
 
 /** Whether agents may reach other agents and chats through the FriedLiver tools. */
 export type AgentToAgent = 'ask' | 'allow' | 'off';
@@ -73,6 +74,8 @@ export interface ToolHost {
   redirectWaiting?(chatId: string): boolean;
   /** Takes those messages out of the queue, into the transcript as the person's, and returns their words. */
   takeRedirect?(chatId: string): string[];
+  /** The chat's step waits for the screen another agent is using ("Waiting for the screen (Pilot is using it)"), or no longer does. */
+  screenWait?(chatId: string, text: string | undefined): void;
 }
 
 /** What the system_* tools need: the user's settings, the checks and actions (system.ts), the audit log and the status bar. */
@@ -87,6 +90,8 @@ export interface SystemHost {
   secondCheckModel?: ModelCheck;
   /** Resolves once the person has been idle a few seconds (a held screen step, "when I'm idle"). */
   idle?(signal: AbortSignal): Promise<void>;
+  /** The one real screen, mouse and keyboard, shared by every agent: a step that needs it waits its turn (desktopLock.ts). */
+  desktop?: DesktopLock;
   prepare(call: SystemCall): Promise<Prepared>;
   /** One line for the "FriedLiver: System Actions" output channel. */
   audit(line: string): void;
@@ -497,17 +502,51 @@ export class BridgeRequests {
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     on();
     if (halted) sys.resume?.();
-    // The file, app or window may have changed while the user decided: act only on what they saw.
-    const now = await sys.prepare(call);
-    if (now.target !== prepared.target || now.text !== prepared.text || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');
     // After acting in an app, the window read again comes back with the result, but only where reading that app
     // would have gone ahead without asking: an action allowed once is not a way to read what was never allowed.
     // A new instruction typed while the agent works goes to it at the next step boundary, as a redirect: a step not
     // started yet is not started, a plan drops its steps not run, and the agent plans again from the person's words.
     const redirected = () => !!caller && !!this.host.redirectWaiting?.(caller.id);
+    // One screen for every agent: a step that needs it waits for the one using it, then holds it while it runs.
+    const lock = sys.desktop && needsDesktop(call, work ?? settings.whileIWork, prepared.screen) ? sys.desktop : undefined;
+    if (lock) {
+      const chatId = caller?.id ?? id;
+      const owner = { chatId, name: caller ? (caller.crew ?? agentFace(caller.agent).name) : EXTERNAL_AGENT };
+      let waited = false;
+      try {
+        return await lock.hold(
+          owner,
+          signal,
+          (held) => {
+            this.host.screenWait?.(chatId, undefined);
+            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected, waited);
+          },
+          (holder) => {
+            waited = true;
+            this.host.screenWait?.(chatId, screenWaitText(holder));
+          },
+        );
+      } finally {
+        this.host.screenWait?.(chatId, undefined);
+      }
+    }
+    return this.systemRun(id, caller, call, signal, settings, mode, work, prepared, redirected);
+  }
+
+  /** The approved step itself: checked again against what was approved, then run. */
+  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, work: WorkMode | undefined, prepared: Prepared, redirected: () => boolean, waited = false): Promise<{ text: string; summary: string }> {
+    const sys = this.host.system!;
+    if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
+    // The file, app or window may have changed while the user decided (or while the step waited for the screen): act only on what they saw.
+    const now = await sys.prepare(call);
+    // After waiting for another agent's screen step, what depends only on which app is in front may read differently.
+    const same = waited && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : now.text === prepared.text;
+    if (now.target !== prepared.target || !same || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');
     if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
     const covered = !!now.thenRead && this.readCovered(id, settings, mode, now.target, now.thenRead.risk);
-    let text = covered ? await now.thenRead!.run(signal) : await now.run(signal, { redirected });
+    // Only the wording that depends on the front app may differ after a wait; the step checks the field once in front.
+    const approved = waited && now.text !== prepared.text ? { approved: prepared.text } : {};
+    let text = covered ? await now.thenRead!.run(signal) : await now.run(signal, { redirected, ...approved });
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);
     // FriedLiver's own notes for the agent (Do it's rules, working in the background), before the window's untrusted words.

@@ -552,10 +552,11 @@ public static class FlUi {
       if (Secure(e)) return Answer("error", "secure");
       if (!background) {
         var window = Window(pid);
-        // Brought forward, and a moment for that to take; a window already in front has nothing to wait for.
+        // Brought forward, and a moment for that to take; a window already in front has nothing to wait for. Another
+        // agent's step may have just had the front (the desktop lock lets them go one after another): once more.
         IntPtr wh = window != null ? Handle(window) : IntPtr.Zero;
         bool already = wh != IntPtr.Zero && GetForegroundWindow() == wh && !IsIconic(wh);
-        if (window != null) Front(wh);
+        if (window != null && !Front(wh)) { System.Threading.Thread.Sleep(200); Front(wh); }
         if (!already) System.Threading.Thread.Sleep(120);
       }
       object p;
@@ -570,7 +571,10 @@ public static class FlUi {
         else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
         else return Answer("error", "that control does not take this action");
       } else if (action == "focus") {
-        e.SetFocus();
+        // Right after the window came forward, Windows may still refuse the focus: a moment, then again.
+        for (int i = 0; ; i++) {
+          try { e.SetFocus(); break; } catch (InvalidOperationException) { if (i >= 4) throw; System.Threading.Thread.Sleep(100); }
+        }
       } else if (action == "set") {
         // A Win32 text box first through its own messages: Value's WM_SETTEXT changes what it shows but not always
         // what its dialog acts on (Save As kept the old file name, and offered to replace that file).
@@ -732,6 +736,8 @@ const PS_UI_POINTER_CS = String.raw`
   [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
 
   [StructLayout(LayoutKind.Sequential)] public struct PtRect { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct PtGui { public int Size, Flags; public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret; public PtRect CaretRect; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref PtGui info);
 
   static readonly List<string> Pointable = new List<string> { "button", "link", "checkbox", "radio button", "popup", "menu button", "menu item", "menu", "tab", "row", "cell", "switch", "combo box", "text field", "text area", "slider", "stepper" };
 
@@ -958,7 +964,20 @@ const PS_UI_POINTER_CS = String.raw`
 
   /// The element with the keyboard focus, when it is this app's (Windows has one focus, the foreground app's).
   static AutomationElement FocusIn(int pid) {
-    try { var e = AutomationElement.FocusedElement; if (e != null && e.Current.ProcessId == pid) return e; } catch (Exception) { }
+    try {
+      var e = AutomationElement.FocusedElement;
+      if (e == null || e.Current.ProcessId != pid) return null;
+      // A tooltip never has the keyboard: UI Automation names one when the pointer rests on a control (Character Map's
+      // grid). The keyboard's window is then the foreground thread's own focus.
+      if (e.Current.ControlType == ControlType.ToolTip) {
+        uint owner;
+        var gui = new PtGui(); gui.Size = Marshal.SizeOf(typeof(PtGui));
+        if (!GetGUIThreadInfo(GetWindowThreadProcessId(GetForegroundWindow(), out owner), ref gui) || gui.Focus == IntPtr.Zero) return null;
+        var f = AutomationElement.FromHandle(gui.Focus);
+        return f != null && f.Current.ProcessId == pid ? f : null;
+      }
+      return e;
+    } catch (Exception) { }
     return null;
   }
 
@@ -1357,6 +1376,12 @@ export interface Prepared {
   thenRead?: { risk: UiRisk; run(signal: AbortSignal): Promise<string> };
   /** A plan with keys or typing: it needs the screen for a moment (held in the background, like those tools). */
   screen?: boolean;
+  /**
+   * `text` without what depends on which app is in front: typing's "in text field “To”" becomes "where the keyboard
+   * focus is" on Windows while another app is in front. A step that waited for another agent's screen step is checked
+   * against this (desktopLock.ts); the run itself checks the field again once the app is in front.
+   */
+  steady?: string;
   /** In a browser: the site its window showed when last read (doitSites.ts); absent when it cannot be told. */
   site?: string;
 }
@@ -1365,6 +1390,12 @@ export interface Prepared {
 export interface RunHooks {
   /** The person sent a new instruction for this chat (a redirect): what is not started yet is not started. */
   redirected?(): boolean;
+  /**
+   * What the approved card said, when the step waited for another agent's screen step and the wording that depends on
+   * the front app differs now (Prepared.steady): typing brings its app forward first and refuses unless the focused
+   * field there is the one on the card.
+   */
+  approved?: string;
 }
 
 export interface SystemDeps {
@@ -2538,8 +2569,14 @@ export class SystemControl {
       shown.push(p);
     }
     const risk = shown.reduce<UiRisk>((r, p) => worse(r, p?.risk ?? 'none'), appRisk(app.name));
-    const lines = call.steps.map((step, i) => `${i + 1}. ${shown[i]?.text ?? `${step.do} #${'id' in step ? step.id : ''} (not there yet: named and checked when it is reached)`}${step.expect ? `, then check ${checkWords(step.expect)}` : ''}`);
-    const text = `${call.steps.length} steps in ${app.name}:\n${lines.join('\n')}`;
+    const line = (step: PlanStep, i: number, steady: boolean) => {
+      const p = shown[i];
+      const words = p ? (steady ? (p.steady ?? p.text) : p.text) : `${step.do} #${'id' in step ? step.id : ''} (not there yet: named and checked when it is reached)`;
+      return `${i + 1}. ${words}${step.expect ? `, then check ${checkWords(step.expect)}` : ''}`;
+    };
+    const text = `${call.steps.length} steps in ${app.name}:\n${call.steps.map((s, i) => line(s, i, false)).join('\n')}`;
+    // Where typing goes depends on what is in front, and on the plan's own earlier steps (one that puts the cursor in a field).
+    const steady = `${call.steps.length} steps in ${app.name}:\n${call.steps.map((s, i) => line(s, i, true)).join('\n')}`;
     const run = async (signal: AbortSignal, hooks?: RunHooks): Promise<string> => {
       for (const [i, step] of call.steps.entries()) {
         const stop = (why: string) => `Stopped at step ${i + 1} of ${call.steps.length}${i ? ` (steps 1–${i} were done)` : ''}: ${why}`;
@@ -2553,10 +2590,19 @@ export class SystemControl {
         }
         if (p.risk && STOPS.has(p.risk)) return stop(`${p.text} needs its own approval. Ask for it on its own.`);
         const was = shown[i];
-        if (was && (was.text !== p.text || was.risk !== p.risk)) return `${stop(`it changed since it was approved (now: ${p.text}).`)}\n\n${await this.windowNow(app, signal)}`;
+        // Typing's field may read differently now: after the plan put the cursor in a field, it is that field; else the
+        // step looks again with its app in front and types only into the field on the card.
+        const cursorSet = call.steps.slice(0, i).some((x) => x.do === 'focus');
+        const loose = !!was && was.steady !== undefined && was.steady === p.steady && was.text !== p.text;
+        if (was && ((was.text !== p.text && !loose) || was.risk !== p.risk)) return `${stop(`it changed since it was approved (now: ${p.text}).`)}\n\n${await this.windowNow(app, signal)}`;
         // A step that was not on the card, and would be asked for on its own in this mode, is not done unseen.
         if (!was && p.risk && asksEveryTime(mode, p.risk) && worse(p.risk, risk) !== risk) return stop(`${p.text} was not on the card and is asked for on its own: ask for it.`);
-        await p.run(signal);
+        try {
+          await p.run(signal, loose && !cursorSet ? { approved: was.text } : undefined);
+        } catch (err) {
+          if (loose && !cursorSet && /changed after the user approved it/.test(String(err))) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
+          throw err;
+        }
         if (step.expect) {
           const failed = await this.check(app, step.expect, signal);
           if (failed) return `${stop(`after “${p.text}”, ${failed}`)}\n\n${await this.windowNow(app, signal)}`;
@@ -2568,6 +2614,7 @@ export class SystemControl {
       tool: call.tool,
       target: `app:${app.name}`,
       text,
+      steady,
       summary: `Run ${call.steps.length} steps in ${app.name}`,
       risk,
       once: asksEveryTime('careful', risk),
@@ -2624,13 +2671,17 @@ export class SystemControl {
   private async prepareType(call: Extract<PointerCall, { tool: 'system_ui_type' }>): Promise<Prepared> {
     const app = await this.uiApp(call.app);
     const pid = String(app.pid);
-    const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; frame?: unknown }>(this.uiExec(['focused', pid]), app.name, call, new AbortController().signal);
-    if (f.secure) throw new Error(PASSWORD_FIELD);
-    const role = plain(f.role ?? '', 40);
-    const label = plain(f.name ?? '', 120);
-    if (isSecretName(label)) throw new Error(PASSWORD_FIELD);
-    const where = f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}`;
-    const text = `Type ${quote(call.text, 400)} ${where}`;
+    const focused = async (signal: AbortSignal) => {
+      const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; frame?: unknown }>(this.uiExec(['focused', pid]), app.name, call, signal);
+      if (f.secure) throw new Error(PASSWORD_FIELD);
+      const role = plain(f.role ?? '', 40);
+      const label = plain(f.name ?? '', 120);
+      if (isSecretName(label)) throw new Error(PASSWORD_FIELD);
+      return { f, role, label, where: f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}` };
+    };
+    const { f, role, label, where } = await focused(new AbortController().signal);
+    const steady = `Type ${quote(call.text, 400)}`;
+    const text = `${steady} ${where}`;
     const exec = this.uiExec(['type', pid], call.text);
     const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer(exec, app.name, call, s));
     // A newline is the Return key: it sends in a chat and submits a form, but in an editor it is a new line.
@@ -2639,10 +2690,19 @@ export class SystemControl {
       tool: call.tool,
       target: `app:${app.name}`,
       text,
+      steady,
       summary: `Type ${call.text.length} characters in ${app.name}`,
       risk,
       once: asksEveryTime('careful', risk),
-      run: async (signal) => {
+      run: async (signal, hooks) => {
+        if (hooks?.approved !== undefined && hooks.approved !== text) {
+          // Approved while another app was in front (or this one was): bring it forward and look at its focus there.
+          if (this.platform === 'win') await this.checked(powershell(PS.focus, { pid: app.pid }, this.env), signal);
+          const there = await focused(signal);
+          // A card that named no field ("where the keyboard focus is") approved typing at the focus, whatever it is.
+          const anyField = hooks.approved === `${steady} where the keyboard focus is`;
+          if (!anyField && `${steady} ${there.where}` !== hooks.approved) throw new Error(`What this would type into changed after the user approved it (now: ${there.where}). Nothing was typed. Ask again.`);
+        }
         this.noteWritten(app.pid, call.text);
         await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
         this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });

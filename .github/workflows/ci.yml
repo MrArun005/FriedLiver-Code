@@ -180,6 +180,16 @@ jobs:
           # Its own install: the step that installs it may not have run (these run whatever came before).
           npm ci
           npx vitest run test/systemWindow.test.ts
+      # The desktop lock (docs/WORKFORCE.md): two named agents type into two apps' windows at the same time through the
+      # host code; their screen steps take turns, so each window ends with exactly its own sentence.
+      - name: Two agents typing at once (the desktop lock)
+        if: always() && runner.os != 'Linux'
+        timeout-minutes: 20
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_SYSTEM_SMOKE: '1'
+          FRIEDLIVER_REQUIRE_AX: ${{ runner.os == 'macOS' && '1' || '' }}
+        run: npx vitest run test/desktopLockReal.test.ts
       # Before the scenario's apps are installed: a newly installed editor makes Windows ask "How do you want to open"
       # .txt files (an OpenWith dialog), which the suite's tasks would then meet instead of Notepad.
       # The coverage suite (docs/ACTION-COVERAGE.md): what a person does on a computer, one task an action group, on the

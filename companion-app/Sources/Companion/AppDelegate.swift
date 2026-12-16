@@ -215,7 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, self.wakeFollowsCharacter else { return }
             DispatchQueue.main.async { self.wakeRenamed() }
         }
-        wake.onWake = { [weak self] heard in self?.voice.startFromWake(heard) }
+        wake.onWake = { [weak self] heard, to in self?.voice.startFromWake(heard, to: to) }
         wake.onProblem = { [weak self] problem in
             UserDefaults.standard.set(false, forKey: "wakeWord")
             self?.character?.say(problem.line, sticky: true)
@@ -250,6 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             wake.stop()
         } else if !voice.isListening {
             wake.name = wakeName
+            wake.agents = VoiceLinkClient.current()?.agents ?? []
             wake.sensitivity = wakeSensitivity
             wake.start()
         }

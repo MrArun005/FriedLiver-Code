@@ -4410,6 +4410,21 @@ button.cc-more-btn[aria-expanded='true'] > .icon:last-child {
   --fg-2: var(--block-needs-dim);
   --focus: var(--block-needs-fg);
 }
+/* A surface of its own inside a block (a whole approval card in the Command Center's Needs you): the page's text
+   tokens again, so the card reads as it does anywhere else, on its own background, in every theme. */
+.fl-block__surface {
+  --fg: var(--vscode-foreground, #e9e9e9);
+  --fg-2: var(--vscode-descriptionForeground, #adadad);
+  --sel-fg: var(--vscode-list-activeSelectionForeground, #fbfbfb);
+  --focus: rgb(from var(--focus-border) r g b / 1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  color: var(--fg);
+}
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .fl-block__surface {
+  --focus: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder, #f38518));
+}
 .fl-block--work {
   --status-done: var(--block-work-fg);
   --block-bg: var(--block-work);
@@ -4478,7 +4493,7 @@ button.fl-block__item:hover {
   margin-top: 0;
 }
 /* On a coloured block an agent's logo sits on its own dark chip; a puck's ring would only muddy the colour. */
-.fl-block:is(.fl-block--needs, .fl-block--work) .fl-avatar {
+.fl-block:is(.fl-block--needs, .fl-block--work) .fl-avatar:not(.fl-block__surface *) {
   --av: 36px;
   border-radius: 28%;
   background: var(--block-chip);
@@ -4489,7 +4504,7 @@ button.fl-block__item:hover {
   --av: 36px;
   border-radius: 28%;
 }
-.fl-block--needs .fl-btn {
+.fl-block--needs .fl-btn:not(.fl-block__surface *) {
   --btn-bg: var(--block-needs-fg);
   --btn-bg-hover: var(--block-needs-fg);
   --btn-bg-active: var(--block-needs-dim);
@@ -4604,4 +4619,58 @@ button.fl-block__item:hover {
   background: var(--tab-on);
   box-shadow: var(--card-lift);
   font-weight: var(--w-strong);
+}
+
+/* ---- Name mark (the Command Center's named agents, docs/WORKFORCE.md): an initial on a hue tile ---- */
+.fl-namemark {
+  --nm: var(--h-md);
+  --hue: var(--hue-claude);
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--nm);
+  height: var(--nm);
+  border-radius: var(--r-tile);
+  background: color-mix(in srgb, var(--hue) 18%, var(--input-bg));
+  color: var(--hue);
+  font-size: var(--t-100);
+  font-weight: var(--w-heavy);
+  line-height: 1;
+  outline: var(--line) solid color-mix(in srgb, var(--hue) 35%, transparent);
+  outline-offset: -1px;
+}
+.fl-namemark--lg {
+  --nm: var(--h-xl);
+  font-size: var(--t-title);
+}
+.fl-namemark[data-hue='1'] {
+  --hue: var(--hue-codex);
+}
+.fl-namemark[data-hue='2'] {
+  --hue: var(--hue-gemini);
+}
+.fl-namemark[data-hue='3'] {
+  --hue: var(--hue-demo);
+}
+.fl-namemark[data-working]::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--line) * -3);
+  border-radius: inherit;
+  outline: var(--line) solid var(--status-working);
+  animation: fl-namemark-pulse var(--dur-slow) var(--ease-in-out) infinite alternate;
+}
+@keyframes fl-namemark-pulse {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fl-namemark[data-working]::after {
+    animation: none;
+  }
 }

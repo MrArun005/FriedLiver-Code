@@ -78,6 +78,21 @@ public enum Wake {
      What came after "hey <name>" in what was heard (the last time it was said): the request when it was said in one
      breath ("Hey Thor, open Notes" → "open Notes"), "" for the wake word alone, nil when it is not there.
      */
+    /**
+     Which of several names was said after a greeting, the last time one was, and what came after it: the Companion's
+     own name and the editor's named agents (docs/WORKFORCE.md) all wake it ("Hey Pilot, …"). The longer of two names
+     that start alike wins ("Max Two" over "Max"). The same as companion-cross/src/wake.js matchWakeAny.
+     */
+    public static func matchAny(_ text: String, names: [String]) -> (name: String, rest: String)? {
+        var best: (name: String, rest: String)?
+        var seen = Set<String>()
+        for name in names.map({ cleanName($0) }) where seen.insert(name).inserted {
+            guard let rest = match(text, name: name) else { continue }
+            if best == nil || rest.count < best!.rest.count { best = (name, rest) }
+        }
+        return best
+    }
+
     public static func match(_ text: String, name: String?) -> String? {
         let words = tokens(text)
         let forms = nameForms(name).map { tokens($0).map { $0.word } }.filter { !$0.isEmpty }

@@ -63,6 +63,7 @@ import { createRequire } from 'node:module';
 import { accountsFixture } from './ui-fixture-accounts.mjs';
 import { historyFixture, setupFixture } from './ui-fixture-app-control.mjs';
 import { inboxFixture } from './ui-fixture-inbox.mjs';
+import { commandFixture } from './ui-fixture-command.mjs';
 import { approvalsFixture } from './ui-fixture-approvals.mjs';
 import { discussFixture } from './ui-fixture-discuss.mjs';
 import { subagentDetailFixture } from './ui-fixture-subagent-detail.mjs';
@@ -187,7 +188,7 @@ function withTabs(state, n) {
 }
 
 function page(params) {
-  const surface = ['tasks', 'chat', 'images', 'permissions', 'accounts', 'welcome', 'setup', 'history', 'restricted'].includes(params.get('surface')) ? params.get('surface') : 'tasks';
+  const surface = ['tasks', 'chat', 'images', 'permissions', 'accounts', 'welcome', 'setup', 'history', 'command', 'restricted'].includes(params.get('surface')) ? params.get('surface') : 'tasks';
   const theme = readTheme(params.get('theme') ?? 'black-blue');
   const side = params.get('side') === '1';
   const background = side ? theme.colors['sideBar.background'] : theme.colors['editor.background'];
@@ -210,6 +211,8 @@ function page(params) {
               ? overflowFixture(Date.now())
             : params.get('fixture') === 'inbox' || params.get('fixture') === 'inbox-empty'
               ? inboxFixture(Date.now(), { answered: params.get('fixture') === 'inbox-empty' })
+            : surface === 'command'
+              ? commandFixture(Date.now())
             : params.get('fixture') === 'permissions' || surface === 'permissions'
               ? permissionsFixture(Date.now())
               : params.get('fixture') === 'images'
@@ -239,10 +242,13 @@ function page(params) {
     const rules = ${JSON.stringify(data.rules ?? null).replace(/</g, '\\u003c')};
     const outside = ${JSON.stringify(data.outside ?? null).replace(/</g, '\\u003c')};
     const details = ${JSON.stringify(data.details ?? null).replace(/</g, '\\u003c')};
+    const crew = ${JSON.stringify(data.crew ?? null).replace(/</g, '\\u003c')};
     window.acquireVsCodeApi = () => ({
       postMessage(m) {
         window.__posted.push(m);
         if (m && m.type === 'ready') setTimeout(() => window.postMessage(snapshot, '*'), 0);
+        // The Command Center's named agents (?surface=command), as the host sends them after the snapshot.
+        if (m && m.type === 'ready' && crew) setTimeout(() => window.postMessage(crew, '*'), 0);
         // Images: the harness answers as the host would (real files through the host's code); a drawn stand-in for made-up paths; paths with "outside" are refused.
         if (m && (m.type === 'imageSrc' || m.type === 'imageThumb')) {
           fetch('/host-image?kind=' + m.type + '&path=' + encodeURIComponent(m.path)).then((r) => r.json()).then((a) => {
@@ -425,7 +431,7 @@ async function shoot() {
     if (!ok) problems.push(what);
   };
 
-  const only = { 'agents-config': agentsConfigChecks, discuss: discussChecks, 'discuss-models': discussModelsChecks, images: imagesChecks, inbox: inboxChecks, approvals: approvalsChecks, labels: labelChecks, gutter: gutterChecks, narrow: narrowChecks, 'subagent-detail': subagentDetailChecks, 'manager-overflow': managerOverflowChecks, 'agent-errors': agentErrorsChecks, 'first-run': firstRunChecks, 'new-user': newUserChecks }[opts.only ?? ''];
+  const only = { 'agents-config': agentsConfigChecks, discuss: discussChecks, 'discuss-models': discussModelsChecks, images: imagesChecks, inbox: inboxChecks, approvals: approvalsChecks, labels: labelChecks, gutter: gutterChecks, narrow: narrowChecks, 'subagent-detail': subagentDetailChecks, 'manager-overflow': managerOverflowChecks, 'agent-errors': agentErrorsChecks, command: commandChecks, 'first-run': firstRunChecks, 'new-user': newUserChecks }[opts.only ?? ''];
   if (only) {
     await only({ open, check, posted, save });
     await browser.close();
@@ -2341,6 +2347,39 @@ async function gutterChecks({ open, check }) {
 }
 
 // ---- The Decision Inbox ----
+
+/** The Command Center (docs/WORKFORCE.md), Dark and Light 2026, wide and narrow: screenshots command-{1280,640}-{dark,light}.png to --out. */
+async function commandChecks({ open, check, posted }) {
+  const out = opts.out;
+  fs.mkdirSync(out, { recursive: true });
+  for (const [theme, tone] of [['dark-2026', 'dark'], ['light-2026', 'light']]) {
+    for (const [width, height] of [[1280, 1000], [640, 1400]]) {
+      const p = await open(`surface=command&theme=${theme}`, width, height, 2);
+      await p.waitForSelector('.cc-card');
+      await p.waitForTimeout(300);
+      check((await p.locator('article.cc-card[data-state]').count()) === 4, `${width} ${tone}: a card for each of the four named agents`);
+      check((await p.locator('[aria-label="Pilot: Waiting for the screen"]').count()) === 1, `${width} ${tone}: Pilot waits for the screen`);
+      check((await p.getByText('Waiting for the screen (Forge is using it)').count()) >= 1, `${width} ${tone}: and says Forge is using it`);
+      check((await p.getByText('Forge is using the screen').count()) === 1, `${width} ${tone}: the screen's holder on top`);
+      check((await p.locator('section[aria-label="Pending approval (1)"]').count()) === 1, `${width} ${tone}: Pending approval (1)`);
+      check(await p.evaluate(() => document.scrollingElement.scrollWidth <= window.innerWidth), `${width} ${tone}: no sideways scroll`);
+      const file = path.join(out, `command-${width}-${tone}.png`);
+      await p.screenshot({ path: file, fullPage: true, animations: 'disabled', caret: 'hide' });
+      console.log(`  ${file}`);
+      if (width === 1280 && tone === 'dark') {
+        await p.locator('[aria-label="Stop Forge"]').click();
+        await p.locator('[aria-label="Pause Pilot"]').click();
+        await p.locator('input[aria-label="Command"]').fill('Scout, compare pdfkit with pdf-lib');
+        await p.keyboard.press('Enter');
+        const sent = await posted(p);
+        check(sent.some((m) => m.type === 'crewAct' && m.id === 'crew-forge' && m.act === 'stop'), 'Stop sends a stop for Forge only');
+        check(sent.some((m) => m.type === 'crewAct' && m.id === 'crew-pilot' && m.act === 'pause'), 'Pause pauses Pilot');
+        check(sent.some((m) => m.type === 'crewCommand' && m.text === 'Scout, compare pdfkit with pdf-lib'), 'the command box sends the words');
+      }
+      await p.close();
+    }
+  }
+}
 
 async function inboxChecks({ open, check }) {
   const out = opts.out;

@@ -291,6 +291,33 @@ describe('SystemControl: the pointer', () => {
 });
 
 describe('SystemControl: typing', () => {
+  it('after waiting for another agent\'s screen step: types only into the field on the card, looked at again with the app in front', async () => {
+    // What the helper says has the focus, as the test changes it: the field on the card, none (another app in front), another field.
+    let focus: object = { role: 'text field', name: 'To' };
+    const { sys, helper } = control(by({ focused: () => focus, type: { ok: true } }));
+    const call = { tool: 'system_ui_type', app: 'Final Cut Pro', text: 'ana@example.com' } as const;
+    const card = await sys.prepare(call);
+    expect(card.text).toBe('Type “ana@example.com” in text field “To”');
+    focus = { none: true };
+    const after = await sys.prepare(call);
+    // Only the front-dependent wording differs: what the bridge compares after a wait is the same.
+    expect(after.text).toBe('Type “ana@example.com” where the keyboard focus is');
+    expect(after.steady).toBe(card.steady);
+    // In front, the focus is another field now: refused, nothing typed.
+    focus = { role: 'text field', name: 'Bcc' };
+    await expect(after.run(signal, { approved: card.text })).rejects.toThrow('What this would type into changed after the user approved it (now: in text field “Bcc”). Nothing was typed.');
+    expect(helper().some((e) => e.args[0] === 'type')).toBe(false);
+    // The field on the card: typed.
+    focus = { role: 'text field', name: 'To' };
+    expect(await after.run(signal, { approved: card.text })).toMatch(/^Typed 15 characters/);
+    expect(helper().filter((e) => e.args[0] === 'type')).toHaveLength(1);
+    // A card that named no field approved typing wherever the focus is.
+    focus = { none: true };
+    const loose = await sys.prepare(call);
+    focus = { role: 'text field', name: 'Bcc' };
+    expect(await (await sys.prepare(call)).run(signal, { approved: loose.text })).toMatch(/^Typed/);
+  });
+
   it('names where the text goes, and gives the text on stdin, never as an argument', async () => {
     const nasty = '$(rm -rf ~); `x` "quoted" --flag';
     const { sys, helper } = control(by({ focused: { role: 'text area', name: 'Title', secure: false }, type: { ok: true } }));
