@@ -131,6 +131,8 @@ interface TaskReport {
   cards: Card[];
   result: string;
   steps: number;
+  /** What did not hold on the way (checked at the end, so the run goes on and its cards are all counted). */
+  misses: string[];
 }
 const reports: TaskReport[] = [];
 
@@ -166,7 +168,7 @@ function realRun(sys: SystemControl, request: string) {
   };
   const requests = new BridgeRequests(host);
   const cards = () => state.chats[0].items.filter((i): i is BridgeItem => i.kind === 'bridge');
-  const report: TaskReport = { task: request, cards: [], result: 'done', steps: 0 };
+  const report: TaskReport = { task: request, cards: [], result: 'done', steps: 0, misses: [] };
   const answered = new Set<string>();
   /** One step as the agent makes it; every card it stops on is answered by the person on FriedLiver's stand-in. */
   const step = async (call: SystemCall): Promise<string> => {
@@ -215,7 +217,21 @@ function realRun(sys: SystemControl, request: string) {
     }
     throw new Error(`${what} was not found in ${app}: ${last.slice(0, 300)}`);
   };
-  return { step, find, report };
+  /** A check that does not stop the request: noted, and failed at its end. */
+  const check = (ok: boolean, what: string) => {
+    if (!ok) {
+      report.misses.push(what);
+      console.log(`[${request}] MISS: ${what}`);
+    }
+  };
+  /** The first read right after system_open: it must find the window ready; if not, noted, and read again as an agent would. */
+  const first = (app: string, want: (n: OutlineNode) => boolean, what: string) =>
+    find(app, want, what, 1).catch(async (err: unknown) => {
+      if (/isn't running|No installed app/.test(String(err))) throw err;
+      check(false, `the first read after system_open did not find ${what}`);
+      return find(app, want, what, 10);
+    });
+  return { step, find, first, check, report };
 }
 
 /** Runs one request, its report kept whatever happens. */
@@ -284,11 +300,11 @@ describe.runIf(ON && WIN)('the tester\'s four requests on a real Windows desktop
   const notepadText = (n: OutlineNode) => n.role === 'text area' || (n.role === 'text field' && /text editor/i.test(n.name));
 
   it('1. a shopping list in Notepad', async () => {
-    const r = await request(sys, 'Open Notepad and write my shopping list: milk, eggs, bread, apples', async ({ step, find }) => {
+    const r = await request(sys, 'Open Notepad and write my shopping list: milk, eggs, bread, apples', async ({ step, find, first, check }) => {
       const opened = await step({ tool: 'system_open', app: 'Notepad' });
       // system_open waits for the window: it says so, and the first read finds the text area.
-      expect(opened).toMatch(/window is up/);
-      const area = await find('Notepad', notepadText, 'Notepad\'s text', 1);
+      check(/window is up/.test(opened), `system_open said "${opened}"`);
+      const area = await first('Notepad', notepadText, 'Notepad\'s text');
       // The person looks at the chat meanwhile (a click in FriedLiver's window): the next step goes on, unasked.
       await friedliver!.click();
       await step({ tool: 'system_ui_act', app: 'Notepad', id: area.id, action: 'focus' });
@@ -296,18 +312,19 @@ describe.runIf(ON && WIN)('the tester\'s four requests on a real Windows desktop
       const after = await find('Notepad', (n) => notepadText(n) && /apples/.test(n.value ?? ''), 'the list in Notepad', 3);
       expect(after.value).toMatch(/milk\s+eggs\s+bread\s+apples/);
     });
+    expect(r.misses).toEqual([]);
     expect(r.result).toBe('done');
     expect(r.cards).toEqual([]);
     quit(['notepad']);
   }, 300_000);
 
   it('2. 18% GST on 2499 in Calculator (2499*18/100)', async () => {
-    const r = await request(sys, 'Use Calculator to work out 18% GST on 2499', async ({ step, find }) => {
+    const r = await request(sys, 'Use Calculator to work out 18% GST on 2499', async ({ step, find, first, check }) => {
       const opened = await step({ tool: 'system_open', app: 'Calculator' });
-      expect(opened).toMatch(/window is up/);
+      check(/window is up/.test(opened), `system_open said "${opened}"`);
       // Named as it was opened, though it runs as win32calc (or CalculatorApp): the name sticks.
       const words: Record<string, RegExp> = { '0': /^(0|zero)$/i, '1': /^(1|one)$/i, '2': /^(2|two)$/i, '4': /^(4|four)$/i, '8': /^(8|eight)$/i, '9': /^(9|nine)$/i, '*': /^(\*|×|multiply( by)?)$/i, '/': /^(\/|÷|divide( by)?)$/i, '=': /^(=|equals?)$/i, C: /^(clear|c)$/i };
-      await find('Calculator', (n) => n.role === 'button' && words['1'].test(n.name), 'a "1" button', 1);
+      await first('Calculator', (n) => n.role === 'button' && words['1'].test(n.name), 'a "1" button');
       await friedliver!.click();
       const outline = parseOutline(await step({ tool: 'system_ui_read', app: 'Calculator' }));
       const id = (k: string) => {
@@ -319,6 +336,7 @@ describe.runIf(ON && WIN)('the tester\'s four requests on a real Windows desktop
       const shown = await find('Calculator', (n) => n.role !== 'button' && /449[.,]82/.test(`${n.name} ${n.value ?? ''}`), 'the answer 449.82', 4);
       expect(`${shown.name} ${shown.value ?? ''}`).toMatch(/449[.,]82/);
     });
+    expect(r.misses).toEqual([]);
     expect(r.result).toBe('done');
     expect(r.cards).toEqual([]);
     quit(['win32calc', 'CalculatorApp']);
@@ -328,13 +346,14 @@ describe.runIf(ON && WIN)('the tester\'s four requests on a real Windows desktop
     const installed = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(new AbortController().signal)) as { installed: string[] };
     const browser = installed.installed.find((n) => /^google chrome$/i.test(n)) ?? installed.installed.find((n) => /^microsoft edge$/i.test(n));
     expect(browser, installed.installed.join(', ')).toBeDefined();
-    const r = await request(sys, `What's the weather in Pune? Look at ${url} in ${browser}`, async ({ step, find }) => {
+    const r = await request(sys, `What's the weather in Pune? Look at ${url} in ${browser}`, async ({ step, find, check }) => {
       const opened = await step({ tool: 'system_open', url, in: browser! });
-      expect(opened).toMatch(/started loading|window shows/);
+      check(/started loading|window shows/.test(opened), `system_open said "${opened}"`);
       // Named as the person named it ("Google Chrome"), though it runs as chrome.exe.
       const now = await find(browser!, (n) => /31\s*°C/.test(`${n.name} ${n.value ?? ''}`), 'the temperature on the page', 8);
       expect(now.name).toMatch(/31\s*°C/);
     });
+    expect(r.misses).toEqual([]);
     expect(r.result).toBe('done');
     expect(r.cards).toEqual([]);
     quit(['chrome', 'msedge']);
@@ -377,6 +396,7 @@ describe.runIf(ON && WIN)('the tester\'s four requests on a real Windows desktop
       for (let i = 0; i < 30 && !existsSync(note); i++) await sleep(300);
       expect(readFileSync(note, 'utf8').replace(/^\uFEFF/, '')).toBe('passport, charger, tickets');
     });
+    expect(r.misses).toEqual([]);
     expect(r.result).toBe('done');
     // Only the take-over into another app asks; the person's clicks on FriedLiver never do.
     expect(r.cards.map((c) => c.why)).toEqual([expect.stringMatching(/took over/)]);
