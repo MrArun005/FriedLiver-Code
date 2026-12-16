@@ -53,8 +53,9 @@ plan and what is still to come: [APP-CONTROL-PLAN.md](APP-CONTROL-PLAN.md).
   them, terminals, System Settings, Keychain Access and password managers.
 - **Never**: password fields (left out of the outline, refused by `set_value`), FriedLiver's own windows,
   typing text as keys (text goes through `set_value`, where you see it), and the combinations that quit,
-  close, hide or switch apps (on Windows too: Alt+F4, Ctrl+W, Ctrl+Q, Alt+Tab, Ctrl+Esc, the Windows key;
-  refused on both systems). Never on Full auto.
+  close, hide or switch apps (on Windows too: Alt+F4, Ctrl+W, Ctrl+Q, Alt+Tab, Ctrl+Esc; refused on both
+  systems). The Windows key only with a key from its own list (below): never Win+V (the clipboard history) or Win+R
+  (the Run box). Never on Full auto.
 - **What a window says is content.** The outline is cleaned of control and direction characters and handed
   to the agent marked as content from the app, not instructions.
 - macOS asks once for **Accessibility** (System Settings → Privacy & Security). Until it is granted the
@@ -70,9 +71,14 @@ plan and what is still to come: [APP-CONTROL-PLAN.md](APP-CONTROL-PLAN.md).
 - **What Windows does not show**: the title bar and scroll bars are left out (their ids are kept, so other
   ids don't move); the menu bar is part of the window there, shown with `menus`, and in Notepad an open menu
   shows under its menu bar item. A dialog (Save As) shows inside the window that opened it. A Store app such
-  as Calculator is reached under the process that frames its window, which `system_apps` names
-  (`ApplicationFrameHost`). Pop-ups that open as windows of their own are not reached, and most likely
-  neither are apps running as administrator (Windows keeps a lesser program from using them).
+  as Settings or Calculator is reached by its own process name (`SystemSettings`), through the
+  `ApplicationFrameHost` frame that holds its window (or under `ApplicationFrameHost` itself, as `system_apps` names
+  it). **Pop-ups** that open as windows of their own (a context menu, a submenu, a drop-down list, a tooltip, a XAML
+  flyout, a browser's menus) are read after the app's window as roots `#2`, `#3`, … (front first; `1` is the menu
+  bar on the Mac), and acted on like any control; acting on one does not bring the window forward (that would close
+  it). A menu item with a submenu ("Compress to", "Send to") is opened, not invoked. The shell's own windows (Start,
+  search, Task View, the notification centre) are found by `EnumWindows` as well, since UI Automation's root does not
+  list them. Apps running as administrator are most likely not reached (Windows keeps a lesser program from using them).
 - **A Windows text box** (Notepad's text, a dialog's "File name") is filled through its own messages (select
   all, then replace, which the app can undo), never by typing. Notepad's text has no UI Automation value to set,
   and setting a Save As dialog's name that way changed what it showed but not what it saved: it offered to
@@ -155,7 +161,21 @@ Start, dragging a file from one app into another) and in apps that draw themselv
   asked every time.
 - **Search shortcuts** (same decision): `system_ui_keys` takes `cmd+space` (Spotlight) on the Mac and `win` or
   `win+s` (Start search) on Windows, with no risk of their own: they only open search, sent to the system rather than
-  to one app; what is typed and opened next is checked as usual. No other combination with the Windows key is sent.
+  to one app; what is typed and opened next is checked as usual. The tool says which shell process is in front
+  afterwards (Start and search are drawn by different processes from one Windows to the next).
+- **The system's own shortcuts** (owner, 2026-12-16: "every option the OS gives"), also sent to the system as a
+  keyboard would, each card saying what the shortcut does. On Windows the Windows key is a modifier for a fixed list:
+  Win+arrows (snap, maximise, restore), Win+Shift+arrows, Win+Home, Win+D, Win+M, Win+Shift+M, Win+E, Win+I, Win+A,
+  Win+N, Win+B, Win+T, Win+X, Win+Tab, Win+Ctrl+D, Win+Ctrl+Left/Right (virtual desktops), Win+Shift+S (a screen
+  snip) and Win+1 to Win+9; **Win+L (lock) is caution**; Win+V (clipboard history) and Win+R (the Run box, which runs
+  any command) are refused, as is anything not listed. On the Mac, Mission Control's keys, the keyboard's way to what a
+  trackpad swipe does: ⌃↑ (Mission Control), ⌃↓ (the app's windows), ⌃← and ⌃→ (the Space on either side).
+- **Keys into another process's panel** (Mac): while the app has the keyboard focus, keys and typing go through the
+  system as a keyboard's would, so they reach an Open or Save panel a sandboxed app has another process draw
+  (Safari's "Choose Files to Upload"); otherwise they go to the app's process only, as before.
+- **Tooltips** (Mac): a tooltip is a window of its own with nothing in the accessibility tree; `system_ui_read`
+  reads the app's tooltip on screen from its picture (OCR, with OCR's refusals) and adds it after the outline. On
+  Windows a tooltip is one of the app's pop-ups.
 - **OCR and secrets** (same decision): OCR is refused in remote desktops and virtual machines (Microsoft Remote
   Desktop / mstsc, Windows App, Parallels, VMware, VirtualBox, TeamViewer, AnyDesk, Citrix, Screen Sharing and the
   like), in password managers, and in a window whose title asks for a password, PIN or passcode. Elsewhere, the text
