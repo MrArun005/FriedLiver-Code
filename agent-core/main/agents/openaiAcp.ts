@@ -304,7 +304,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
       let used = 0;
       let checks = opts.checks;
       // The turn's tokens, as ACP's usage (FriedLiver keeps them in the chat's usage log).
-      const usage = () => ({ inputTokens: tokensIn, outputTokens: tokensOut, totalTokens: tokensIn + tokensOut });
+      const turnUsage = () => ({ inputTokens: tokensIn, outputTokens: tokensOut, totalTokens: tokensIn + tokensOut });
 
       const callTool = async (name: string, args: Record<string, unknown>): Promise<{ text: string; ok: boolean }> => {
         if (!s.tools.some((t) => t.function.name === name)) return { text: `There is no tool named ${name}.`, ok: false };
@@ -343,7 +343,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
           if (!calls.length) {
             log({ ...entry, end: 'answered', turnSeconds: (Date.now() - turnStarted) / 1000, tokensIn, tokensOut });
             if (!content) await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
-            return { stopReason: 'end_turn', usage: usage() };
+            return { stopReason: 'end_turn', usage: turnUsage() };
           }
           used += calls.length;
           const results: Record<string, unknown>[] = [];
@@ -371,7 +371,7 @@ export function openAiAgent(opts: OpenAiAgentOptions): acp.AgentApp {
         }
         log({ kind: 'limit', sessionId: params.sessionId, maxSteps: opts.maxSteps, turnSeconds: (Date.now() - turnStarted) / 1000, tokensIn, tokensOut });
         await notify({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Stopped after ${opts.maxSteps} model requests (FRIEDLIVER_OPENAI_MAX_STEPS).` } });
-        return { stopReason: 'max_turn_requests', usage: usage() };
+        return { stopReason: 'max_turn_requests', usage: turnUsage() };
       } catch (err) {
         if (abort.signal.aborted) return { stopReason: 'cancelled' };
         log({ kind: 'error', sessionId: params.sessionId, error: String(err instanceof Error ? err.message : err).slice(0, 1000), tokensIn, tokensOut });

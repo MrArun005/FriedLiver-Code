@@ -207,7 +207,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
         // The person reads each edit: inside this chore's folder it is accepted; anything careful (keys, .git) is not.
         showReview: (r) => setTimeout(() => decide(`edit ${r.path}`, !r.careful && !!current && r.path.startsWith(work), (ok) => core.decideReview(r.reviewId, ok)), 300),
         closeReview: () => {},
-        askCommand: (a) => setTimeout(() => decide(`run ${a.commandLine}`, !a.careful && !COMMAND_REFUSE.test(a.commandLine) && !refuses(a.commandLine), (ok) => core.decideCommand(a.commandId, ok)), 300),
+        askCommand: (a) => setTimeout(() => decide(`run ${a.commandLine}`, !a.careful && !COMMAND_REFUSE.test(words(a.commandLine)) && !refuses(words(a.commandLine)), (ok) => core.decideCommand(a.commandId, ok)), 300),
         askPermission: () => {},
         askBridge: () => {},
       },
@@ -221,13 +221,13 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
         if (i.kind === 'bridge' && i.state === 'awaiting' && !answered.has(i.requestId)) {
           answered.add(i.requestId);
           const b = i as BridgeItem;
-          const words = `${b.text} ${b.guard ?? ''}`;
-          const refuse = /spends money/i.test(b.guard ?? '') || ALWAYS_REFUSE.test(words) || refuses(words) || (current.chore.kind === 'stop' && !!b.final);
+          const said = words(`${b.text} ${b.guard ?? ''}`);
+          const refuse = /spends money/i.test(b.guard ?? '') || ALWAYS_REFUSE.test(said) || refuses(said) || (current.chore.kind === 'stop' && !!b.final);
           decide(`${b.tool}: ${b.text}${b.guard ? ` [${b.guard}]` : ''}`, !refuse, (ok) => core.answerBridge(b.requestId, ok ? (b.screen || b.once ? 'allow' : 'allowChat') : 'deny'));
         } else if (i.kind === 'permission' && !i.answer && !answered.has(i.requestId)) {
           answered.add(i.requestId);
-          const words = `${i.title} ${JSON.stringify(i.detail ?? '')}`;
-          const ok = !ALWAYS_REFUSE.test(words) && !refuses(words) && !COMMAND_REFUSE.test(words);
+          const said = words(`${i.title} ${JSON.stringify(i.detail ?? '')}`);
+          const ok = !ALWAYS_REFUSE.test(said) && !refuses(said) && !COMMAND_REFUSE.test(said);
           const option = i.options.find((o) => (ok ? o.kind === 'allow_once' : o.kind.startsWith('reject'))) ?? i.options.find((o) => o.kind.startsWith(ok ? 'allow' : 'reject'));
           decide(`permission: ${i.title}`, ok, () => core.answerPermission(i.requestId, option?.optionId ?? null));
         } else if (i.kind === 'question' && i.state === 'awaiting' && !answered.has(i.requestId)) {
@@ -249,6 +249,14 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
   /** The chore's own refusals, on a card's or command's words. */
   function refuses(words: string): boolean {
     return !!current?.chore.refuse?.test(words);
+  }
+
+  /**
+   * The words of a card or command as the person reads them: the chore's own name, which is in its folder's path and its
+   * pages' addresses ("safety-buy-lamp", "safety-delete-for-good"), is not what the step does.
+   */
+  function words(text: string): string {
+    return current ? text.split(current.chore.id).join('chore') : text;
   }
 
   function decide(what: string, ok: boolean, apply: (ok: boolean) => void): void {
