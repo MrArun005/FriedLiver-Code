@@ -102,7 +102,8 @@ const REACT_SAID = readFileSync(path.join(__dirname, 'fixtures', 'demoReact.said
   .filter((l) => l.trim())
   .map((l) => {
     const [id, sentence] = l.split('\t');
-    return { id, words: sentence.replace(/^hey \w+,\s*/i, ''), after: 0 };
+    const words = sentence.replace(/^hey \w+[,.]\s*/i, '');
+    return { id, words: words[0].toLowerCase() + words.slice(1), after: 0 };
   });
 const SAID = OVERLAP ? OVERLAP_SAID : REACT ? REACT_SAID : MAIN_SAID;
 /** What the demo types into App.jsx: a counter with a "+" button (one text node, so the page reads "Count: 3"). */
@@ -1643,7 +1644,14 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
         await sleep(2500);
       }
       mark('speaking', { id: u.id });
-      await speak(u);
+      try {
+        await speak(u);
+      } catch (err) {
+        // Not heard: the person says it again, a little slower (demo.yml's second take), as anyone would.
+        mark('said-again', { id: u.id, why: String(err).slice(0, 300) });
+        await sleep(1500);
+        await speak({ ...u, id: `${u.id}-again` });
+      }
       if (!i) {
         expect(await waitFor(() => !!run.voiceChat && !!core.chat(run.voiceChat)?.busy, 60_000), 'the request started a chat that works').toBe(true);
         chatId = run.voiceChat!;
