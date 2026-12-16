@@ -39,3 +39,5 @@
 {"relay": {"tool": "system_ui_read", "args": {"app": "calculator"}}, "relayWaitMs": 20000, "shot": true}
 {"relay": {"tool": "system_apps", "args": {}}, "relayWaitMs": 20000, "shot": false}
 {"wait":300,"shot":true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1700 773", "wait": 2500, "shot": false}
+{"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); node -e \"const o=require(process.argv[1]);console.log((o.content||[]).map(c=>c.text||'').join('\\n').slice(-900))\" \"$R/out/$f\"","shot":false}
