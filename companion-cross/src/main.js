@@ -31,6 +31,11 @@ function protectFromCapture(win) {
   if (process.platform === 'win32') win.setContentProtection(true);
 }
 
+// Windows: the Companion's pages answer UI Automation natively, as Edge's do (Chromium's UiaProvider, which Electron
+// leaves off): Narrator, FriedLiver's own app control and a person's automation read its setup window's buttons and text.
+// The tree is only built while something asks, and holds nothing MSAA did not already expose; password boxes say so.
+if (process.platform === 'win32') app.commandLine.appendSwitch('enable-features', 'UiaProvider');
+
 const BUILTIN_DIR = path.join(__dirname, 'characters');
 const USER_DATA = app.getPath('userData');
 const SETTINGS_FILE = path.join(USER_DATA, 'settings.json');
