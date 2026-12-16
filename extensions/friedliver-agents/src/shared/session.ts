@@ -15,6 +15,9 @@ export const APPROVAL_HINTS: Record<ApprovalLevel, string> = {
   full: 'Edits and commands go through without asking',
 };
 
+/** Said wherever Full auto is confirmed: what it lets the browser do, and what still asks there every time. */
+export const FULL_AUTO_BROWSER = "Browser clicks and typing go through too, except money (paying, buying, placing an order), sending, deleting for good and passwords, which always ask, in every mode.";
+
 export function isApprovalLevel(v: unknown): v is ApprovalLevel {
   return v === 'ask' || v === 'edits' || v === 'full';
 }
