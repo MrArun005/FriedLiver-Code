@@ -22,3 +22,4 @@
 {"relay": {"tool": "system_ui_read", "args": {"app": "notepad"}}, "relayWaitMs": 20000, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1800 506", "wait": 1000, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1670 675", "wait": 3000, "shot": true}
+{"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; for f in $(ls -t \"$R/out\" | head -3); do head -c 300 \"$R/out/$f\"; echo; done","shot":false}
