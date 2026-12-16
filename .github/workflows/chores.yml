@@ -30,15 +30,6 @@ on:
       only:
         description: Only these chores (comma-separated ids); empty for all
         default: ''
-  # TEMPORARY (feat/chores): called by ci.yml's temporary hook until this file is on main.
-  workflow_call:
-    inputs:
-      brains: { type: string, default: both }
-      windows-model: { type: string, default: qwen2.5:7b }
-      mac-model: { type: string, default: qwen2.5:3b }
-      minutes: { type: string, default: '6' }
-      parts: { type: string, default: '3' }
-      only: { type: string, default: '' }
   schedule:
     # Nightly, outside the busy morning hours.
     - cron: '17 21 * * *'

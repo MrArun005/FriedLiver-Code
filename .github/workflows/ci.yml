@@ -11,14 +11,6 @@ on:
   # update-prs.yml starts it on a pull request branch it merged main into: its push
   # (made with the workflow token) starts no workflow by itself.
   workflow_dispatch:
-    # TEMPORARY (feat/chores, removed before review): run the chores while chores.yml is not on main yet.
-    inputs:
-      only:
-        description: 'TEMPORARY: chores'
-        default: ''
-      chores-only:
-        description: 'TEMPORARY: chore ids'
-        default: ''
 
 # Read-only token; pull requests from forks get no secrets either (this is not pull_request_target).
 permissions:
@@ -30,20 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # TEMPORARY (feat/chores): the chores workflow, callable before it is on main.
-  temp-chores:
-    if: inputs.only == 'chores'
-    uses: ./.github/workflows/chores.yml
-    with:
-      brains: ollama
-      windows-model: qwen2.5:7b
-      mac-model: qwen2.5:3b
-      minutes: '6'
-      parts: '3'
-      only: ${{ inputs.chores-only }}
-
   test:
-    if: ${{ !inputs.only }}
     strategy:
       fail-fast: false
       matrix:
@@ -331,7 +310,7 @@ jobs:
   # on a push to main and a manual run; pull requests stay Linux-only. Packaging stays in the job above.
   extensions-windows:
     # Not after `test`: a flake there would skip it, and these results stand on their own.
-    if: ${{ !inputs.only && github.event_name != 'pull_request' }}
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     defaults:
       run:
