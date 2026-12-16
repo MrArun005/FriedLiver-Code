@@ -3,6 +3,8 @@
 // Never what was said or typed, never a picture or audio. Nothing is sent by the Companion: the person reads the text
 // first, then GitHub's own form opens with it, and they submit it there (or not). No Electron here: test/run.js tests it.
 
+const { URLSearchParams } = require('url');
+
 const REPO = 'MrArun005/FriedLiver-Code';
 const URL_MAX = 7000;
 const KEEP = 15;
