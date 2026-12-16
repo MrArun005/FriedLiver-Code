@@ -1,3 +1,5 @@
 {"prep":true,"shot":false}
 {"record":"start","shot":false}
 {"tool":"system_apps","args":{},"run":true}
+{"tool":"system_open","args":{"app":"Visual Studio Code"},"run":true,"shot":false}
+{"wait":8000,"tool":"system_apps","args":{},"run":true}
