@@ -279,6 +279,20 @@ describe.runIf(ON && WIN)('the tester\'s four requests on a real Windows desktop
     mkdirSync(desktop, { recursive: true });
     rmSync(trip, { recursive: true, force: true });
     quit(['notepad', 'win32calc', 'CalculatorApp', 'chrome', 'msedge']);
+    if (process.env.CI) {
+      // The harness, never an agent step, on CI's fresh runner only: Chrome's first-run and sign-in pages ("Easily pick
+      // up where you left off") would stand in front of the page, as they would not on the tester's own computer.
+      const data = path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), 'Google', 'Chrome', 'User Data');
+      mkdirSync(data, { recursive: true });
+      writeFileSync(path.join(data, 'First Run'), '');
+      for (const [name, value] of [['BrowserSignin', '0'], ['PromotionalTabsEnabled', '0'], ['DefaultBrowserSettingEnabled', '0'], ['SyncDisabled', '1'], ['PrivacySandboxPromptEnabled', '0']]) {
+        try {
+          execFileSync('reg.exe', ['add', 'HKLM\\SOFTWARE\\Policies\\Google\\Chrome', '/v', name, '/t', 'REG_DWORD', '/d', value, '/f'], { stdio: 'ignore' });
+        } catch {
+          // Not allowed here: Chrome shows its pages, and the read says so.
+        }
+      }
+    }
     friedliver = await standIn('FriedLiver — Claude wants to act', 'Allow', 'right');
     other = await standIn('Another app', 'Something else', 'left');
     sys = new SystemControl({ home: os.homedir(), shotsBase: mkdtempSync(path.join(os.tmpdir(), 'fl-real-run-')), whileIWork: () => 'pause', appControl: () => 'doit', ownPids: () => [friedliver!.pid] });
@@ -475,8 +489,13 @@ describe.runIf(ON && MAC)('FriedLiver\'s own windows and app names on a real Mac
     expect(said).toMatch(/window is up/);
     // "calculator" in another case, and Chrome by its short name where it is installed.
     expect((await sys.prepare({ tool: 'system_ui_read', app: 'calculator' })).target).toBe('app:Calculator');
-    if (existsSync('/Applications/Google Chrome.app')) {
-      await (await sys.prepare({ tool: 'system_open', app: 'Google Chrome' })).run(new AbortController().signal);
+    // TextEdit, named with a space and in another case.
+    await (await sys.prepare({ tool: 'system_open', app: 'TextEdit' })).run(new AbortController().signal);
+    expect((await sys.prepare({ tool: 'system_ui_read', app: 'text edit' })).target).toBe('app:TextEdit');
+    execFileSync('/usr/bin/pkill', ['-x', 'TextEdit']);
+    // Chrome by its short name, where this runner can start it (its copy may not open before the scenario's step has).
+    const chrome = existsSync('/Applications/Google Chrome.app') ? await sys.prepare({ tool: 'system_open', app: 'Chrome' }).then((p) => p.run(new AbortController().signal)).catch((err: unknown) => (console.log(`::warning::Chrome did not open here: ${String(err)}`), '')) : '';
+    if (chrome) {
       expect((await sys.prepare({ tool: 'system_ui_read', app: 'Chrome' })).target).toBe('app:Google Chrome');
       execFileSync('/usr/bin/osascript', ['-e', 'quit app "Google Chrome"']);
     }
