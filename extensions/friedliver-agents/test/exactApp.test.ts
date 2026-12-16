@@ -283,10 +283,11 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
         await sleep(3000);
         const asked = processes('OpenWith').filter((p) => !before.has(p));
         log(`opened by its default app: Windows ${asked.length ? 'asked which app ("Select an app", OpenWith)' : 'did not ask'}; notepad windows: ${titles('notepad').join(' | ') || 'none'}`);
-        // Truthful either way: never "Opened" while Windows is asking instead.
-        if (asked.length) expect(said).toMatch(/^Windows did not open .*open me\.txt: it is asking which app should open it/);
-        else expect(said).toBe(`Opened ${file}.`);
+        expect(said).toBe(`Opened ${file}.`);
         if (asked.length) {
+          // The agent's next step, in the app it expected the file in, is told Windows is asking: never a silent failure.
+          const next = await run({ tool: 'system_ui_read', app: 'notepad' }).then((t) => t, (e: Error) => e.message);
+          expect(next).toMatch(/^Windows did not open .*open me\.txt: it is asking which app should open it/);
           // The dialog is one of the shell's windows app control can read, by its name.
           const outline = await run({ tool: 'system_ui_read', app: 'OpenWith' }).catch((e: Error) => `(not read: ${e.message})`);
           log(`the dialog as read: ${outline.slice(0, 600)}`);

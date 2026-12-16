@@ -188,7 +188,7 @@ function decodePs(e: Exec): { script: string; data: Record<string, unknown> } {
   return { script: Buffer.from(script, 'base64').toString('utf8'), data: JSON.parse(Buffer.from(data, 'base64').toString('utf8')) as Record<string, unknown> };
 }
 
-function win(appDirs: string[], running: { id: number; name: string; title: string }[], reply: (call: string, data: Record<string, unknown>) => object = () => ({}), home = 'C:\\Users\\me', openWith: () => number | null = () => null) {
+function win(appDirs: string[], running: { id: number; name: string; title: string }[], reply: (call: string, data: Record<string, unknown>) => object = () => ({}), home = 'C:\\Users\\me') {
   const runs: Exec[] = [];
   const sys = new SystemControl({
     platform: 'win32',
@@ -200,7 +200,6 @@ function win(appDirs: string[], running: { id: number; name: string; title: stri
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       const { script, data } = decodePs(e);
-      if (script.includes('-Name OpenWith')) return { code: 0, stdout: JSON.stringify({ openWith: openWith() }), stderr: '' };
       if (script.includes('Get-Process') && !script.includes('[FlUi]::')) return { code: 0, stdout: JSON.stringify(running), stderr: '' };
       const call = /\[FlUi\]::(\w+)\(/.exec(script)?.[1] ?? '';
       return { code: 0, stdout: JSON.stringify({ trusted: true, ...reply(call, data) }) + '\r\n', stderr: '' };
@@ -370,16 +369,18 @@ describe('a file in exactly the app named, and Windows asking which app', () => 
     const dir = await appsDir('win', ['Notepad', 'Notepad++']);
     const file = path.join(await mkdtemp(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'fl-open-')), 'my notes.txt');
     await writeFile(file, 'x');
-    let openWith: number | null = 4321;
-    const { sys, ps } = win([dir], [], () => ({}), 'C:\\Users\\me', () => openWith);
+    const running: { id: number; name: string; title: string }[] = [];
+    const { sys, ps } = win([dir], running);
     const p = await sys.prepare({ tool: 'system_open', path: file, in: 'notepad plus plus' });
     expect(p.summary).toBe('Open my notes.txt in Notepad++');
     await p.run(signal);
     expect(ps().at(-1)).toEqual({ script: expect.stringContaining(PS.openFileIn), data: { path: path.join(dir, 'Sub', 'Notepad++.lnk'), file: expect.stringMatching(/my notes\.txt$/) } });
-    const asked = await (await sys.prepare({ tool: 'system_open', path: file })).run(signal);
-    expect(asked).toMatch(/^Windows did not open .*my notes\.txt: it is asking which app should open it .*Ask the person which app to use \(or let them answer the dialog\), then open it with system_open `path` and `in`/);
-    openWith = null;
+    // By its default app: the call returns at once; when Windows asks instead, the agent's next step there is told.
     expect(await (await sys.prepare({ tool: 'system_open', path: file })).run(signal)).toMatch(/^Opened .*my notes\.txt\.$/);
+    running.push({ id: 77, name: 'OpenWith', title: 'Select an app' });
+    await expect(sys.prepare({ tool: 'system_ui_read', app: 'notepad' })).rejects.toThrow(/^Windows did not open .*my notes\.txt: it is asking which app should open it .*Ask the person which app to use \(or let them answer the dialog\), then open it with system_open `path` and `in`/);
+    running.length = 0;
+    await expect(sys.prepare({ tool: 'system_ui_read', app: 'notepad' })).rejects.toThrow(/^“notepad” isn't running/);
   });
 
   it('the Open With dialog is one of the shell\'s windows app control reaches', async () => {

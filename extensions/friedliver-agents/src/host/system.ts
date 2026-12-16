@@ -1311,40 +1311,8 @@ export const PS = {
   /** An http(s) URL, checked before: the default browser. */
   openUrl: String.raw`Start-Process -FilePath ([string]$d.url)`,
   openUrlIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string]$d.url)`,
-  /**
-   * An app by its Start Menu shortcut, then until a new app window is on screen (at most 2.5 s): a window that comes up
-   * after the call has returned takes the front from whatever the next step (another agent's, under the desktop lock)
-   * is doing.
-   */
-  openApp: String.raw`$shown = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.Id })
-Invoke-Item -LiteralPath ([string]$d.path)
-$until = (Get-Date).AddMilliseconds(2500)
-while ((Get-Date) -lt $until) {
-  if (@(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $shown -notcontains $_.Id }).Count -gt 0) { break }
-  Start-Sleep -Milliseconds 150
-}`,
   /** A file in exactly the app named (its Start Menu shortcut), the file quoted as one argument (a path holds no "). */
   openFileIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string][char]34 + [string]$d.file + [string][char]34)`,
-  /**
-   * A file by its default app, then up to 2.5 s watching for Windows asking which app should open it instead (a new
-   * OpenWith.exe: "Select an app to open this file"), or until a new window shows the file (it opened: no wait).
-   * Prints {"openWith": pid} or {"openWith": null}.
-   */
-  openFile: String.raw`$before = @(Get-Process -Name OpenWith -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-$stem = [IO.Path]::GetFileNameWithoutExtension([string]$d.path)
-$shown = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { '' + $_.Id + '|' + $_.MainWindowTitle })
-Invoke-Item -LiteralPath ([string]$d.path)
-$asked = $null
-$until = (Get-Date).AddMilliseconds(2500)
-while ((Get-Date) -lt $until) {
-  $new = @(Get-Process -Name OpenWith -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id })
-  if ($new.Count -gt 0) { $asked = $new[0].Id; break }
-  # A window showing the file that was not there before: its app opened it, so there is nothing to wait for.
-  $opened = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle.IndexOf($stem, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $shown -notcontains ('' + $_.Id + '|' + $_.MainWindowTitle) })
-  if ($opened.Count -gt 0) { break }
-  Start-Sleep -Milliseconds 150
-}
-ConvertTo-Json -Compress -InputObject @{ openWith = $asked }`,
   focus: String.raw`Add-Type -AssemblyName Microsoft.VisualBasic
 [Microsoft.VisualBasic.Interaction]::AppActivate([int]$d.pid)`,
   clipboardRead: String.raw`$t = Get-Clipboard -Raw
@@ -1982,7 +1950,7 @@ export class SystemControl {
       case 'system_open': {
         if ('app' in call) {
           const app = await this.installedApp(call.app);
-          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : powershell(PS.openApp, { path: app.path }, this.env);
+          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : powershell(PS.openPath, { path: app.path }, this.env);
           const named = app.name.toLowerCase() === call.app.trim().toLowerCase() ? '' : ` (the app named ${quote(call.app)})`;
           return done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => (await this.checked(exec, signal), `Opened ${app.name}${named}.`));
         }
@@ -1998,16 +1966,11 @@ export class SystemControl {
           }
           if (p === 'mac') return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked({ file: MAC_BIN.open, args: [real] }, signal), `Opened ${real}.`));
           // Windows may ask which app should open it ("Select an app to open this .txt file", OpenWith.exe) instead of
-          // opening it: that is said, never passed off as opened.
+          // opening it. The call returns at once (an open that waited held the screen while the app came up, and another
+          // agent's next step lost the front); the agent's next step in an app that isn't running is told (uiApp).
           return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => {
-            const r = await this.checked(powershell(PS.openFile, { path: real }, this.env), signal);
-            let asked: unknown;
-            try {
-              asked = (JSON.parse(r.stdout.trim().split('\n').pop() || '{}') as { openWith?: unknown }).openWith;
-            } catch {
-              asked = undefined;
-            }
-            if (typeof asked === 'number' && asked > 0) return OPEN_WITH_ASKED(real);
+            await this.checked(powershell(PS.openPath, { path: real }, this.env), signal);
+            this.opened = { file: real, at: Date.now() };
             return `Opened ${real}.`;
           });
         }
@@ -2556,6 +2519,9 @@ export class SystemControl {
     return '';
   }
 
+  /** The file last opened by its default app on Windows, for telling the agent when Windows asked instead (uiApp). */
+  private opened: { file: string; at: number } | undefined;
+
   /** A running app by name, for the system_ui_* tools (FriedLiver itself is not one of them). */
   private async uiApp(name: string): Promise<RunningApp> {
     if (this.platform === 'mac' && !this.deps.uiHelper) throw new Error("This build of FriedLiver has no helper for using other apps' controls.");
@@ -2569,7 +2535,13 @@ export class SystemControl {
     };
     // Exactly the name first, then the shell's own windows, then the name as the person said it ("Google Chrome" is chrome).
     const app = apps.find((a) => key(a.name) === want) ?? (await this.screen.shellApp(name, new AbortController().signal)) ?? loose();
-    if (!app) throw new Error(`${quote(name)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
+    if (!app) {
+      // A file opened by its default app a moment ago, and Windows asking which app should open it instead.
+      if (this.platform === 'win' && this.opened && Date.now() - this.opened.at < 120_000 && (apps.some((a) => /^openwith$/i.test(a.name)) || (await this.screen.shellApp('OpenWith', new AbortController().signal)))) {
+        throw new Error(OPEN_WITH_ASKED(this.opened.file));
+      }
+      throw new Error(`${quote(name)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
+    }
     if (/^friedliver\b/i.test(app.name) || app.pid === process.pid || app.pid === process.ppid) throw new Error('FriedLiver does not act on its own windows this way.');
     return app;
   }
