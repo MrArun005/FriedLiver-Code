@@ -95,6 +95,59 @@ describe('pause: the person\'s mouse or keys pause the run', () => {
   });
 });
 
+describe('pause: FriedLiver\'s own windows are not the person taking over (the tester\'s run, 2026-12-16)', () => {
+  it('input into FriedLiver (an approval card, the chat, its notifications, the Stop pill) never pauses, while acting or not', async () => {
+    let holding = false;
+    const c = control({ mode: 'pause', hold: (e) => holding && typing(e) });
+    await (await c.sys.prepare(act)).run(signal);
+    c.input('own');
+    c.input('ownesc');
+    expect(c.sys.paused()).toBeUndefined();
+    holding = true;
+    const running = (await c.sys.prepare(act)).run(signal);
+    await new Promise((r) => setTimeout(r, 0));
+    c.input('own');
+    expect(c.sys.paused()).toBeUndefined();
+    c.sys.stop('done');
+    await expect(running).rejects.toThrow(/done/);
+  });
+
+  it('the pointer crossing another app on its way to FriedLiver pauses nothing between steps; during an action it does', async () => {
+    let holding = false;
+    const c = control({ mode: 'pause', hold: (e) => holding && typing(e) });
+    await (await c.sys.prepare(act)).run(signal);
+    c.input('move');
+    expect(c.sys.paused()).toBeUndefined();
+    holding = true;
+    const running = (await c.sys.prepare(act)).run(signal);
+    await new Promise((r) => setTimeout(r, 0));
+    c.input('move');
+    await expect(running).rejects.toThrow(/took over/);
+  });
+
+  it('a click or a key in another app between steps still pauses the run', async () => {
+    const c = control({ mode: 'pause' });
+    await (await c.sys.prepare(act)).run(signal);
+    c.input('input');
+    expect(c.sys.paused()).toMatch(/took over/);
+  });
+
+  it('Esc twice stops the run wherever it is pressed, FriedLiver\'s window included', async () => {
+    const c = control({ mode: 'pause' });
+    await (await c.sys.prepare(act)).run(signal);
+    c.input('ownesc');
+    c.input('ownesc');
+    expect(c.sys.paused()).toMatch(/Esc twice/);
+  });
+
+  it('knows FriedLiver\'s own processes: this one, its parent (the editor\'s windows) and those the host names', () => {
+    const sys = new SystemControl({ platform: 'win32', home: '/x', shotsBase: os.tmpdir(), run: async () => ({ code: 0, stdout: '', stderr: '' }), ownPids: () => [4242, -1, 0] });
+    expect(sys.ownPids()).toEqual(expect.arrayContaining([process.pid, process.ppid, 4242]));
+    expect(sys.ownPids()).not.toContain(-1);
+    expect(sys.ownPids()).not.toContain(0);
+  });
+});
+
 describe('background (the default): the person keeps working', () => {
   it('their mouse, keys and Esc stop nothing, and no watcher runs just for acting', async () => {
     const c = control({ mode: 'background' });

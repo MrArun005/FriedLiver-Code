@@ -14,6 +14,7 @@ import { siteOrigin } from '../shared/permissions';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
+import { appKey, matchRunningApp, processNamesFor } from '../shared/appNames';
 import { aroundRisk, dialogRisk, isVagueControl, asksEveryTime, pageQuestions, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, returnRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
@@ -261,8 +262,12 @@ public static class FlUi {
       var e = FromHandle(fg);
       if (e != null) return e;
     }
+    // The app's dialog in front (Save As, Open, a window it owns, a file picker a shell process draws for it): its window.
+    if (fg != IntPtr.Zero && fgPid != (uint)pid && OwnedBy(fg, pid)) { var d = FromHandle(fg); if (d != null) return d; }
     IntPtr main = IntPtr.Zero;
     try { main = Process.GetProcessById(pid).MainWindowHandle; } catch (Exception) { }
+    // A main window that a modal dialog disables: the dialog is where its keys and typing go (Save As behind FriedLiver).
+    if (main != IntPtr.Zero) { var modal = Modal(main); if (modal != IntPtr.Zero) { var d = FromHandle(modal); if (d != null) return d; } }
     if (main != IntPtr.Zero) foreach (AutomationElement w in found) if (Handle(w) == main) return w;
     // Not an open menu or a tooltip: those are windows of their own too, but not the app's window. One that shows first
     // (the shell keeps hidden, cloaked windows: Start's search box is one until it opens).
@@ -601,13 +606,43 @@ public static class FlUi {
       AutomationElement e;
       if (id == "-") {
         e = AutomationElement.FocusedElement;
-        if (e == null || e.Current.ProcessId != pid) return Answer("role", "", "name", "", "secure", false, "disabled", false, "dialog", "");
+        if (e == null || e.Current.ProcessId != pid) {
+          // Another app has the keyboard (FriedLiver, after the person clicked its card): the app's own dialog still waits
+          // for the key, and is named as it was while the app was in front, so the approved step still matches.
+          var w = Window(pid);
+          if (w != null && IsDialog(w)) return Answer("role", "", "name", "", "secure", false, "disabled", false, "dialog", Question(w), "default", DefaultButton(w, null));
+          return Answer("role", "", "name", "", "secure", false, "disabled", false, "dialog", "");
+        }
       } else e = Resolve(pid, id);
       if (e == null) return Answer("error", "gone");
       if (Secure(e)) return Answer("secure", true);
       var role = RoleOf(e);
-      return Answer("role", role, "name", NameOf(e), "secure", false, "disabled", !e.Current.IsEnabled, "dialog", Question(e), "frame", FrameOf(e));
+      var dialog = Question(e);
+      return Answer("role", role, "name", NameOf(e), "secure", false, "disabled", !e.Current.IsEnabled, "dialog", dialog, "default", dialog.Length > 0 ? DefaultButton(DialogOf(e), e) : "", "frame", FrameOf(e));
     } catch (Exception x) { return Failed(x); }
+  }
+
+  [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+
+  /// The dialog holding a control, or null.
+  static AutomationElement DialogOf(AutomationElement e) {
+    var root = AutomationElement.RootElement;
+    for (var up = e; up != null && !Automation.Compare(up, root); up = Walker.GetParent(up)) if (IsDialog(up)) return up;
+    return null;
+  }
+
+  /// What Enter presses in a dialog: the focused button, else the dialog's default push button (DM_GETDEFID: Save As's
+  /// "Save", a message box's "OK"); "" when it cannot be told.
+  static string DefaultButton(AutomationElement dialog, AutomationElement focused) {
+    try {
+      if (focused != null && focused.Current.ControlType == ControlType.Button) return NameOf(focused) ?? "";
+      var h = dialog != null ? Handle(dialog) : IntPtr.Zero;
+      if (h == IntPtr.Zero) return "";
+      long r = SendMessage(h, 0x0400, IntPtr.Zero, IntPtr.Zero).ToInt64();
+      if (((r >> 16) & 0xFFFF) != 0x534B) return "";
+      var b = FromHandle(GetDlgItem(h, (int)(r & 0xFFFF)));
+      return b != null ? (NameOf(b) ?? "") : "";
+    } catch (Exception) { return ""; }
   }
 
   /// A dialog: a modal window, or a Win32 dialog box (class #32770, as message boxes and "Confirm Save As" are).
@@ -638,20 +673,58 @@ public static class FlUi {
     return "";
   }
 
-  /// Brings the app's window to the front; true when it is there.
+  [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetLastActivePopup(IntPtr h);
+
+  /// The enabled dialog a disabled window waits on (its last active pop-up: Save As, Open, a message box), or zero.
+  static IntPtr Modal(IntPtr h) {
+    if (h == IntPtr.Zero || IsWindowEnabled(h)) return IntPtr.Zero;
+    var pop = GetLastActivePopup(h);
+    return pop != IntPtr.Zero && pop != h && IsWindowVisible(pop) && IsWindowEnabled(pop) ? pop : IntPtr.Zero;
+  }
+
+  /// Whether window w is h itself or a window h (or one of its owner's owners) owns: a dialog of the app's.
+  static bool Owns(IntPtr h, IntPtr w) {
+    for (int i = 0; i < 8 && w != IntPtr.Zero; i++) { if (w == h) return true; w = GetWindow(w, 4); } // GW_OWNER
+    return false;
+  }
+
+  /// Whether window w belongs to the app (pid): its own, or owned (up the owner chain) by one of its windows: a file
+  /// picker or an "Open with" a shell process draws for the app is the app's front window too.
+  static bool OwnedBy(IntPtr w, int pid) {
+    var chain = new List<IntPtr>();
+    for (int i = 0; i < 8 && w != IntPtr.Zero; i++) {
+      uint p; GetWindowThreadProcessId(w, out p);
+      if (p == (uint)pid) return true;
+      chain.Add(w);
+      w = GetWindow(w, 4);
+    }
+    if (chain.Count == 0) return false;
+    // A Store app's frame belongs to ApplicationFrameHost (looked up once: it walks the desktop's windows).
+    var f = Hosted(pid);
+    return f != null && chain.Contains(Handle(f));
+  }
+
+  /// Brings the app's window to the front; true when it is there, or a dialog it waits on is (keys and typing go there).
   static bool Front(IntPtr h) {
     if (h == IntPtr.Zero || !IsWindow(h)) return false;
     // Already in front: asking again could close a menu the app has open.
     if (GetForegroundWindow() == h && !IsIconic(h)) return true;
+    // A dialog of this window's is in front: that is where its keys go. Bringing the window would only bring it back.
+    var fg0 = GetForegroundWindow();
+    if (fg0 != h && Owns(h, fg0) && !IsIconic(h)) return true;
     if (IsIconic(h)) ShowWindow(h, 9);
-    SetForegroundWindow(h);
-    if (GetForegroundWindow() != h) {
+    // A window a modal dialog disables cannot take the front itself: its dialog is brought instead.
+    var modal = Modal(h);
+    var target = modal != IntPtr.Zero ? modal : h;
+    SetForegroundWindow(target);
+    if (GetForegroundWindow() != target) {
       // Windows lets a program bring a window forward only right after it received input: an empty key event counts.
       keybd_event(0, 0, 0, new UIntPtr((uint)Mark)); keybd_event(0, 0, 2, new UIntPtr((uint)Mark));
-      SetForegroundWindow(h);
+      SetForegroundWindow(target);
     }
-    for (int i = 0; i < 20 && GetForegroundWindow() != h; i++) System.Threading.Thread.Sleep(25);
-    return GetForegroundWindow() == h;
+    for (int i = 0; i < 20 && !Owns(h, GetForegroundWindow()); i++) System.Threading.Thread.Sleep(25);
+    return Owns(h, GetForegroundWindow());
   }
 
   // ---- act ----
@@ -740,9 +813,7 @@ public static class FlUi {
       if (!Front(h)) return Answer("error", "its window would not come to the front, so no keys were sent");
       if (!already) System.Threading.Thread.Sleep(200);
       // To that app only, never to whatever happens to be in front.
-      uint owner;
-      GetWindowThreadProcessId(GetForegroundWindow(), out owner);
-      if (owner != (uint)pid && GetForegroundWindow() != h) return Answer("error", "its window lost the front, so no keys were sent");
+      if (!Owns(h, GetForegroundWindow()) && !OwnedBy(GetForegroundWindow(), pid)) return Answer("error", "its window lost the front, so no keys were sent");
       if (!Press(send)) return Answer("error", "the key could not be made");
       return Answer("ok", true);
     } catch (Exception x) { return Failed(x); }
@@ -794,17 +865,42 @@ public static class FlUi {
   [StructLayout(LayoutKind.Sequential)] public struct KeyHook { public uint Vk, Scan, Flags, Time; public IntPtr Extra; }
   [StructLayout(LayoutKind.Sequential)] public struct MouseHook { public int X, Y; public uint Data, Flags, Time; public IntPtr Extra; }
   static HookProc keyHook, mouseHook;
-  static DateTime lastInput = DateTime.MinValue;
+  static DateTime lastInput = DateTime.MinValue, lastMove = DateTime.MinValue, lastOwn = DateTime.MinValue;
   static void Say(string line) { Console.Out.WriteLine(line); Console.Out.Flush(); }
   static void Saw() { if ((DateTime.UtcNow - lastInput).TotalMilliseconds < 200) return; lastInput = DateTime.UtcNow; Say("input"); }
+  static void Moved() { if ((DateTime.UtcNow - lastMove).TotalMilliseconds < 200) return; lastMove = DateTime.UtcNow; Say("move"); }
+  static void Own() { if ((DateTime.UtcNow - lastOwn).TotalMilliseconds < 200) return; lastOwn = DateTime.UtcNow; Say("own"); }
 
-  /// Until FriedLiver (parent) goes away: a line for each moment the person uses the mouse or keyboard ("input",
-  /// "esc" for Escape). Input FriedLiver sent itself carries Mark and is not counted. Listens only: nothing is held back.
-  public static void Watch(int parent) {
+  // FriedLiver's own processes (its window, the extension host, the pointer overlay): input into them is the person
+  // answering FriedLiver (an approval card, the chat, a notification, the Stop pill), never taking over from it.
+  [DllImport("user32.dll", EntryPoint = "WindowFromPoint")] static extern IntPtr WatchWindowAt(PtXY p);
+  [DllImport("user32.dll", EntryPoint = "GetAncestor")] static extern IntPtr WatchRoot(IntPtr h, uint flags);
+  // The hook's points are physical pixels: WindowFromPoint must count the same ones on a scaled monitor.
+  [DllImport("user32.dll", EntryPoint = "SetProcessDPIAware")] static extern bool WatchAware();
+  static List<int> ownPids = new List<int>();
+  static bool OwnWindow(IntPtr h) {
+    if (h == IntPtr.Zero || ownPids.Count == 0) return false;
+    var root = WatchRoot(h, 3); // GA_ROOTOWNER: a card's pop-up counts as its window's
+    if (root == IntPtr.Zero) root = h;
+    uint a, b; GetWindowThreadProcessId(h, out a); GetWindowThreadProcessId(root, out b);
+    return ownPids.Contains((int)a) || ownPids.Contains((int)b);
+  }
+  static bool OwnAt(int x, int y) { PtXY p; p.X = x; p.Y = y; try { return OwnWindow(WatchWindowAt(p)); } catch (Exception) { return false; } }
+
+  /// Until FriedLiver (parent) goes away: a line for each moment the person uses the mouse or keyboard: "input" (a
+  /// click, the wheel or a key in another app), "move" (the pointer moved over another app), "esc" (Escape), and "own"
+  /// / "ownesc" for input into FriedLiver's own windows (own: their process ids, comma-separated). Input FriedLiver sent
+  /// itself carries Mark and is not counted. Listens only: nothing is held back.
+  public static void Watch(int parent, string own) {
+    try { WatchAware(); } catch (Exception) { }
+    foreach (var part in (own ?? "").Split(',')) { int v; if (int.TryParse(part.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out v) && v > 0) ownPids.Add(v); }
     keyHook = (code, w, l) => {
       if (code >= 0 && ((int)w == 0x100 || (int)w == 0x104)) {
         var k = (KeyHook)Marshal.PtrToStructure(l, typeof(KeyHook));
-        if (k.Extra.ToInt64() != Mark) { if (k.Vk == 0x1B) Say("esc"); else Saw(); }
+        if (k.Extra.ToInt64() != Mark) {
+          bool mine = OwnWindow(GetForegroundWindow());
+          if (k.Vk == 0x1B) Say(mine ? "ownesc" : "esc"); else if (mine) Own(); else Saw();
+        }
       }
       return CallNextHookEx(IntPtr.Zero, code, w, l);
     };
@@ -813,7 +909,14 @@ public static class FlUi {
       if (code >= 0 && (m == 0x200 || m == 0x201 || m == 0x204 || m == 0x207 || m == 0x20A)) {
         var e = (MouseHook)Marshal.PtrToStructure(l, typeof(MouseHook));
         // A move another program made (SetCursorPos, say) is not the person's hand; their clicks and keys always are.
-        if (e.Extra.ToInt64() != Mark && !(m == 0x200 && (e.Flags & 1) != 0)) Saw();
+        if (e.Extra.ToInt64() != Mark && !(m == 0x200 && (e.Flags & 1) != 0)) {
+          bool move = m == 0x200;
+          // Moves are many: the window under the pointer is looked up only when one would be said.
+          if (move && (DateTime.UtcNow - lastMove).TotalMilliseconds < 200 && (DateTime.UtcNow - lastOwn).TotalMilliseconds < 200) { }
+          else if (OwnAt(e.X, e.Y)) Own();
+          else if (move) Moved();
+          else Saw();
+        }
       }
       return CallNextHookEx(IntPtr.Zero, code, w, l);
     };
@@ -936,12 +1039,9 @@ const PS_UI_POINTER_CS = String.raw`
     return (int)owner;
   }
   static bool Ours(int pid) {
-    var fg = GetForegroundWindow();
-    uint owner; GetWindowThreadProcessId(fg, out owner);
-    if (owner == (uint)pid) return true;
-    // A Store app's frame belongs to ApplicationFrameHost.
-    var f = Hosted(pid);
-    return f != null && Handle(f) == fg;
+    // The app's own window or a Store app's frame (ApplicationFrameHost's), or a dialog one of them owns (a file
+    // picker or "Open with" a shell process draws for it).
+    return OwnedBy(GetForegroundWindow(), pid);
   }
   static string ProcessName(int id) { try { using (var p = Process.GetProcessById(id)) return p.ProcessName; } catch (Exception) { return ""; } }
 
@@ -1316,13 +1416,13 @@ export const PS = {
   running: PS_RUNNING,
   /** A Store app's process by name, found through the ApplicationFrameHost frame that holds its window. */
   hosted: String.raw`Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$want = [string]$d.name
+$want = @($d.names | ForEach-Object { ([string]$_).ToLowerInvariant() })
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 $frames = $root.FindAll([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'ApplicationFrameWindow')))
 foreach ($f in $frames) {
   foreach ($k in $f.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
     $p = Get-Process -Id $k.Current.ProcessId -ErrorAction SilentlyContinue
-    if ($p -and $p.ProcessName -ieq $want) { ConvertTo-Json -Compress -InputObject @{ pid = $p.Id; name = $p.ProcessName }; return }
+    if ($p -and ($want -contains $p.ProcessName.ToLowerInvariant())) { ConvertTo-Json -Compress -InputObject @{ pid = $p.Id; name = $p.ProcessName }; return }
   }
 }
 'null'`,
@@ -1357,7 +1457,7 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
   uiAct: `${PS_UI_TYPE}${UI_CALLS.uiAct}`,
   uiKeys: `${PS_UI_TYPE}${UI_CALLS.uiKeys}`,
   /** Runs until FriedLiver goes away or stops it: a line for the person's mouse or keys ([FlUi]::Watch). */
-  uiWatch: `${PS_UI_TYPE}${String.raw`[FlUi]::Watch([int]$d.parent)`}`,
+  uiWatch: `${PS_UI_TYPE}${String.raw`[FlUi]::Watch([int]$d.parent, [string](@($d.own) -join ','))`}`,
   /** system_ui_point and system_ui_type: the Mac helper's window, point, pointer, focused and type. */
   uiWindow: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiWindow}`,
   uiPoint: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPoint}`,
@@ -1524,6 +1624,11 @@ export interface Prepared {
    * against this (desktopLock.ts); the run itself checks the field again once the app is in front.
    */
   steady?: string;
+  /**
+   * The app's focus could not be seen when this was worked out (another app, FriedLiver after the person clicked its
+   * card, has the keyboard): only `steady` is comparable then, and the step checks its field again once in front.
+   */
+  unfocused?: boolean;
   /** In a browser: the site its window showed when last read (doitSites.ts); absent when it cannot be told. */
   site?: string;
 }
@@ -1567,6 +1672,10 @@ export interface SystemDeps {
    * PS.uiWatch) is started.
    */
   watchInput?(line: (line: string) => void): () => void;
+  /** How long system_open waits for an app's window, or a page's browser window (ms); 10 s unless `run` is given (tests: 0). */
+  openWaitMs?: number;
+  /** More of FriedLiver's own processes (besides this one, its parent and the pointer): input into their windows is never a take-over. */
+  ownPids?(): number[];
   /** friedliver.system.appControl, for system_ui_plan's steps (careful without it). */
   appControl?(): UiMode;
   /** friedliver.system.whileIWork, read when acting. */
@@ -1616,6 +1725,9 @@ export async function sweepWindowShots(base = os.tmpdir(), now = Date.now()): Pr
   }
   return gone;
 }
+
+/** How long system_open waits, at most, for what it opened to show a window. */
+export const OPEN_WAIT_MS = 10_000;
 
 export const NOT_SUPPORTED = "Mac & Windows control isn't supported on this system: FriedLiver can act on macOS and Windows only.";
 /** On Linux, said plainly: not yet (docs/SYSTEM-CONTROL.md, "Linux"). */
@@ -1824,14 +1936,22 @@ export class SystemControl {
     }
     const onLine = (line: string) => {
       const t = Date.now();
-      if (line === 'input' || line === 'esc') this.lastInput = t;
+      if (line === 'input' || line === 'esc' || line === 'move' || line === 'own' || line === 'ownesc') this.lastInput = t;
       // In the background the person's input only says they are busy (and Esc is theirs): nothing is stopped.
       if (this.workMode() !== 'pause') return;
-      if (line === 'esc') {
-        // Esc twice within 600 ms: stop. Once: the person took over, as with any key.
+      if (line === 'esc' || line === 'ownesc') {
+        // Esc twice within 600 ms: stop, wherever it is pressed. Once: the person took over, as with any key, unless it
+        // was in FriedLiver's own window (closing a card or a menu there).
         if (t - this.escAt <= 600) return this.stop('Stopped by the person (Esc twice).');
         this.escAt = t;
+        if (line === 'ownesc') return;
+      } else if (line === 'move') {
+        // The pointer crossing another app on its way to FriedLiver's card is not taking over: a move counts only while
+        // an action runs (the person grabbing the mouse from it). Clicks, the wheel and keys always count.
+        if (this.acting === 0) return;
       } else if (line !== 'input') return;
+      // "own": input into FriedLiver's own windows (an approval card, the chat, its notifications, the Stop pill) is
+      // the person answering FriedLiver, never taking over from it: it is not counted.
       if (!this.halted) this.stop('Paused: the person took over (they used the mouse or keyboard).');
     };
     try {
@@ -1854,12 +1974,22 @@ export class SystemControl {
     w.idle.unref?.();
   }
 
+  /**
+   * FriedLiver's own processes, whose windows the person's input into never counts as taking over: this extension
+   * host, the editor's main process (its parent, which owns every window: the chat, approval cards, notifications),
+   * the pointer overlay (the Stop pill), and any the host names (deps.ownPids).
+   */
+  ownPids(): number[] {
+    const all = [process.pid, process.ppid, this.deps.pointer?.pid, ...(this.deps.ownPids?.() ?? [])];
+    return [...new Set(all.filter((p): p is number => Number.isSafeInteger(p) && (p as number) > 0))];
+  }
+
   private spawnWatch(line: (line: string) => void): () => void {
     let e: Exec;
     if (this.platform === 'mac') {
       if (!this.deps.uiHelper) throw new Error('no helper');
-      e = { file: this.deps.uiHelper, args: ['watch', String(process.pid)] };
-    } else e = powershell(PS.uiWatch, { parent: process.pid }, this.env);
+      e = { file: this.deps.uiHelper, args: ['watch', String(process.pid), ...this.ownPids().map(String)] };
+    } else e = powershell(PS.uiWatch, { parent: process.pid, own: this.ownPids() }, this.env);
     const child = spawn(e.file, e.args, { shell: false, windowsHide: true, env: { ...baseEnv(this.platform ?? 'mac', this.env) }, stdio: ['pipe', 'pipe', 'ignore'] });
     child.on('error', () => {});
     child.stdin.on('error', () => {});
@@ -1964,7 +2094,12 @@ export class SystemControl {
         if ('app' in call) {
           const app = await this.installedApp(call.app);
           const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : powershell(PS.openPath, { path: app.path }, this.env);
-          return done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => (await this.checked(exec, signal), `Opened ${app.name}.`));
+          return done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => {
+            const before = this.openWaitMs() ? await this.running(signal).catch(() => undefined) : undefined;
+            await this.checked(exec, signal);
+            if (!this.openWaitMs()) return `Opened ${app.name}.`;
+            return this.openedApp(call.app, app.name, before, signal);
+          });
         }
         if ('path' in call) {
           const real = await this.openablePath(call.path);
@@ -1979,13 +2114,20 @@ export class SystemControl {
           const browser = await this.installedApp(call.in);
           if (appRisk(browser.name) !== 'browser') throw new Error(`${quote(browser.name)} isn't a web browser. Name one from system_apps, like "Google Chrome", or leave \`in\` out.`);
           const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', browser.path, href] } : powershell(PS.openUrlIn, { path: browser.path, url: href }, this.env);
-          return done(`url:${siteOrigin(href)}`, href, `Open ${url.host} in ${browser.name}`, async (signal) => (await this.checked(exec, signal), `Opened ${href} in ${browser.name}.`));
+          return done(`url:${siteOrigin(href)}`, href, `Open ${url.host} in ${browser.name}`, async (signal) => {
+            const before = this.openWaitMs() ? await this.running(signal).catch(() => undefined) : undefined;
+            await this.checked(exec, signal);
+            if (!this.openWaitMs()) return `Opened ${href} in ${browser.name}.`;
+            return this.openedPage(href, call.in!, browser.name, before, signal);
+          });
         }
         const inside = (this.deps.links?.() ?? 'builtin') === 'builtin' && this.deps.openInBrowser;
         return done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
           if (inside) return this.deps.openInBrowser!(href, signal);
+          const before = this.openWaitMs() ? await this.running(signal).catch(() => undefined) : undefined;
           await this.checked(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : powershell(PS.openUrl, { url: href }, this.env), signal);
-          return `Opened ${href} in the system browser.`;
+          if (!this.openWaitMs()) return `Opened ${href} in the system browser.`;
+          return this.openedPage(href, undefined, 'the system browser', before, signal);
         });
       }
       case 'system_apps':
@@ -2003,8 +2145,7 @@ export class SystemControl {
           pid = w.pid;
           app = running.apps.find((a) => a.pid === w.pid) ?? { name: w.app, pid: w.pid };
         } else {
-          const want = call.app.toLowerCase();
-          app = running.apps.find((a) => a.name.toLowerCase() === want);
+          app = await this.findApp(call.app);
           if (!app) throw new Error(`${quote(call.app)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
           pid = app.pid;
         }
@@ -2171,13 +2312,17 @@ export class SystemControl {
         // Return and Space press what has the keyboard: in a dialog, its question decides (Return on "replace it?" replaces).
         let question = '';
         let focusFrame: unknown;
-        let keyRisk = keysRisk(keys.key);
+        let keyRisk: UiRisk = keysRisk(keys.key);
         if (keyRisk === 'send') {
-          const f = await this.ui<{ dialog?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal);
+          const f = await this.ui<{ dialog?: string; default?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal);
           question = plain(typeof f.dialog === 'string' ? f.dialog : '', 400);
           focusFrame = f.frame;
           // A bare Return in an editor, outside any dialog, is a new line; in a dialog it answers it, so it keeps its risk.
           if (keys.key === 'return' && !keys.mods.length && !question) keyRisk = returnRisk(app.name, plain(f.role ?? '', 40), plain(f.name ?? '', 120));
+          // In a dialog, Return presses its default button (Save As's "Save", Open's "Open"): it risks what that button
+          // does, and what the dialog asks. One that cannot be told keeps the risk of a send.
+          const button = keys.key === 'return' && !keys.mods.length && question ? plain(typeof f.default === 'string' ? f.default : '', 120) : '';
+          if (button) keyRisk = worse(controlRisk(button), dialogRisk(button, question));
         }
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
         const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), (s) => this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s));
@@ -2487,25 +2632,126 @@ export class SystemControl {
   /** A running app by name, for the system_ui_* tools (FriedLiver itself is not one of them). */
   private async uiApp(name: string): Promise<RunningApp> {
     if (this.platform === 'mac' && !this.deps.uiHelper) throw new Error("This build of FriedLiver has no helper for using other apps' controls.");
-    // Windows lists process names ("notepad", "msedge"): any case, with or without ".exe".
-    const key = (n: string) => (this.platform === 'win' ? n.replace(/\.exe$/i, '').trim() : n).toLowerCase();
-    const want = key(name);
-    const app = (await this.running(new AbortController().signal)).apps.find((a) => key(a.name) === want) ?? (await this.screen.shellApp(name, new AbortController().signal)) ?? (await this.hostedApp(want));
+    const app = await this.findApp(name);
     if (!app) throw new Error(`${quote(name)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
     if (/^friedliver\b/i.test(app.name) || app.pid === process.pid || app.pid === process.ppid) throw new Error('FriedLiver does not act on its own windows this way.');
     return app;
   }
 
   /**
+   * The names system_open was given and the app each turned out to be (by appKey): "Calculator" → win32calc, "Chrome"
+   * → chrome. Later calls in any chat that name it the same way reach that app.
+   */
+  private readonly aliases = new Map<string, RunningApp>();
+
+  /** How long system_open waits for what it opened (ms): 10 s, or none when the caller runs programs itself (tests) unless it says. */
+  private openWaitMs(): number {
+    return this.deps.openWaitMs ?? (this.deps.run ? 0 : OPEN_WAIT_MS);
+  }
+
+  /**
+   * After system_open started an app: waits (OPEN_WAIT_MS at most) for its window, preferring a process that was not
+   * running before, and remembers which app the name means. Says honestly when the window is not up yet.
+   */
+  private async openedApp(asked: string, name: string, before: { apps: RunningApp[] } | undefined, signal: AbortSignal): Promise<string> {
+    const old = new Set((before?.apps ?? []).map((a) => a.pid));
+    const end = Date.now() + this.openWaitMs();
+    for (;;) {
+      if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
+      const now = await this.running(signal).catch(() => undefined);
+      if (now) {
+        const fresh = now.apps.filter((a) => !old.has(a.pid));
+        const freshWindows = now.windows.filter((w) => !old.has(w.pid));
+        // A new process first; one that was already running (the app had a window open) after a moment.
+        const settled = Date.now() > end - this.openWaitMs() + 1500;
+        let found = matchRunningApp(asked, fresh, freshWindows) ?? matchRunningApp(name, fresh, freshWindows) ?? (settled ? (matchRunningApp(asked, now.apps, now.windows) ?? matchRunningApp(name, now.apps, now.windows)) : undefined);
+        if (found && /^applicationframehost$/i.test(found.name)) found = undefined;
+        // A Store app (Calculator on Windows 10 and 11): its window is ApplicationFrameHost's frame around it.
+        if (!found && this.platform === 'win') found = await this.hostedApp([...processNamesFor(asked), ...processNamesFor(name)]);
+        const window = found && now.windows.find((w) => w.pid === found!.pid);
+        if (found && (this.platform !== 'win' || window?.title || now.windows.some((w) => /^applicationframehost$/i.test(w.app) && w.title))) {
+          this.remember(asked, found);
+          this.remember(name, found);
+          // A moment for the window to take input once it is there.
+          await new Promise((r) => setTimeout(r, 300));
+          const shownAs = appKey(found.name) !== appKey(asked) ? ` It runs as ${quote(found.name)}; system_ui_* calls may name it ${quote(asked)} or ${quote(found.name)}.` : '';
+          return `Opened ${name}: its window is up${window?.title ? ` (${quote(plain(window.title, 80))})` : ''}.${shownAs}`;
+        }
+      }
+      if (Date.now() >= end) break;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return `${name} is still starting: no window of it is up after ${Math.round(this.openWaitMs() / 1000)} seconds. Wait a moment, then read it with system_ui_read (or see system_apps) before the next step.`;
+  }
+
+  /**
+   * After system_open sent a page to a browser: waits (OPEN_WAIT_MS at most) until a window of that browser (any
+   * browser, for the system's) shows a title it did not show before, the page's loading having begun, and remembers
+   * which app the browser's name means.
+   */
+  private async openedPage(href: string, asked: string | undefined, name: string, before: { windows: RunningWindow[] } | undefined, signal: AbortSignal): Promise<string> {
+    const seen = new Set((before?.windows ?? []).map((w) => `${w.pid} ${w.title}`));
+    const end = Date.now() + this.openWaitMs();
+    for (;;) {
+      if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
+      const now = await this.running(signal).catch(() => undefined);
+      if (now) {
+        const browser = asked ? (matchRunningApp(asked, now.apps, now.windows) ?? matchRunningApp(name, now.apps, now.windows)) : undefined;
+        const w = now.windows.find((x) => x.title && !seen.has(`${x.pid} ${x.title}`) && (browser ? x.pid === browser.pid || appKey(x.app) === appKey(browser.name) : appRisk(x.app) === 'browser'));
+        if (w) {
+          const app = now.apps.find((a) => a.pid === w.pid) ?? { name: w.app, pid: w.pid };
+          if (asked) this.remember(asked, app);
+          return `Opened ${href} in ${name}: its window shows ${quote(plain(w.title, 80))} (the page has started loading; read it with system_ui_read, app ${quote(app.name)}, before acting on it).`;
+        }
+      }
+      if (Date.now() >= end) break;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return `Opened ${href} in ${name}, but the page is still starting: no browser window showed it after ${Math.round(this.openWaitMs() / 1000)} seconds. Read the browser's window (system_ui_read) before acting on it.`;
+  }
+
+  /** Remembers that `name` means this running app. */
+  private remember(name: string, app: RunningApp): void {
+    const k = appKey(name);
+    if (k && appKey(app.name) !== k) this.aliases.set(k, { name: app.name, pid: app.pid });
+  }
+
+  /**
+   * The running app a name means: its own name (Windows: the process's, any case, with or without ".exe"), the app
+   * system_open found for that name, a shell part (Start, the taskbar), a Store app inside ApplicationFrameHost's
+   * frame, or the app the name plainly means (matchRunningApp: "Calculator" → win32calc, "Chrome" → chrome).
+   */
+  private async findApp(name: string): Promise<RunningApp | undefined> {
+    const signal = new AbortController().signal;
+    const want = appKey(name);
+    const running = await this.running(signal);
+    const exact = running.apps.find((a) => appKey(a.name) === want);
+    if (exact) return exact;
+    // The name system_open used: the same process while it runs, else that app by its process name.
+    const known = this.aliases.get(want);
+    if (known) {
+      const same = running.apps.find((a) => a.pid === known.pid) ?? running.apps.find((a) => appKey(a.name) === appKey(known.name)) ?? (await this.hostedApp(appKey(known.name)));
+      if (same) return same;
+    }
+    const shell = await this.screen.shellApp(name, signal);
+    if (shell) return shell;
+    const fuzzy = matchRunningApp(name, running.apps, running.windows);
+    // A Store app's frame (ApplicationFrameHost titled "Calculator") is not the app: the app inside it is.
+    if (fuzzy && !/^applicationframehost$/i.test(fuzzy.name)) return fuzzy;
+    return this.hostedApp(processNamesFor(name));
+  }
+
+  /**
    * Windows: a Store app (Settings, Calculator) by its process name. Its window is ApplicationFrameHost's frame, so the
    * process has no main window of its own and the running list leaves it out.
    */
-  private async hostedApp(want: string): Promise<RunningApp | undefined> {
-    if (this.platform !== 'win' || !want) return undefined;
+  private async hostedApp(want: string | string[]): Promise<RunningApp | undefined> {
+    const names = (Array.isArray(want) ? want : [want]).filter(Boolean);
+    if (this.platform !== 'win' || !names.length) return undefined;
     try {
-      const r = await this.run({ ...powershell(PS.hosted, { name: want }, this.env), timeoutMs: 30_000 }, new AbortController().signal);
+      const r = await this.run({ ...powershell(PS.hosted, { names }, this.env), timeoutMs: 30_000 }, new AbortController().signal);
       const v = JSON.parse(r.stdout.trim().split('\n').pop() || 'null') as { pid: number; name: string } | null;
-      return v && Number.isSafeInteger(v.pid) && v.pid > 0 ? { name: v.name || want, pid: v.pid } : undefined;
+      return v && Number.isSafeInteger(v.pid) && v.pid > 0 ? { name: v.name || names[0], pid: v.pid } : undefined;
     } catch {
       return undefined;
     }
@@ -2936,6 +3182,7 @@ export class SystemControl {
       target: `app:${app.name}`,
       text,
       steady,
+      ...(f.none ? { unfocused: true } : {}),
       summary: `Type ${call.text.length} characters in ${app.name}`,
       risk,
       once: asksEveryTime('careful', risk),

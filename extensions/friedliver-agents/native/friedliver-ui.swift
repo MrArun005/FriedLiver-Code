@@ -27,9 +27,10 @@
 //       and the visible frame in screen points (top-left origin), with fullScreen and minimized.
 //   friedliver-ui focused <pid>                      what has the keyboard focus in that app
 //   friedliver-ui type <pid>                         types the text on standard input there ("\n" is Return)
-//   friedliver-ui watch <pid>                        until standard input closes: one line for each moment the
-//       person uses the mouse or keyboard ("input", or "esc" for the Escape key); the events this helper posts
-//       carry a mark (FL_MARK in their user data) and are not counted. <pid> is FriedLiver's own (unused).
+//   friedliver-ui watch <pid> [<own pid>…]           until standard input closes: one line for each moment the
+//       person uses the mouse or keyboard ("input"; "move" for the pointer moving; "esc" for the Escape key; "own" or
+//       "ownesc" for input into the windows of the own pids, FriedLiver's); the events this helper posts carry a mark
+//       (FL_MARK in their user data) and are not counted. <pid> is FriedLiver's own (unused).
 //
 // One line of JSON on standard output, always; exit 0 unless the arguments are wrong. A control's id is
 // its path from the root, child by child: "0" is the front window, "1" the menu bar, "0.3.1" the second
@@ -235,6 +236,25 @@ func dialogQuestion(_ element: AXUIElement) -> String {
     }
     let all = said.joined(separator: " ")
     return all.count > 400 ? String(all.prefix(399)) + "…" : all
+}
+
+/// What Return presses in the sheet or dialog holding this control: the focused button, else its default button
+/// (a Save panel's "Save"); "" outside a dialog or when it cannot be told.
+func dialogDefault(_ element: AXUIElement) -> String {
+    if (attribute(element, kAXRoleAttribute as String) as String?) == (kAXButtonRole as String) { return nameOf(element, role: "button") }
+    var up: AXUIElement? = element
+    for _ in 0..<40 {
+        guard let current = up else { break }
+        let role: String = attribute(current, kAXRoleAttribute as String) ?? ""
+        let word = roleWord(current)
+        if word == "sheet" || word == "dialog" {
+            guard let button: AXUIElement = attribute(current, kAXDefaultButtonAttribute as String) else { return "" }
+            return nameOf(button, role: "button")
+        }
+        if role == "AXWindow" || role == "AXApplication" { break }
+        up = attribute(current, kAXParentAttribute as String)
+    }
+    return ""
 }
 
 func roots(_ app: AXUIElement) -> [AXUIElement?] {
@@ -597,14 +617,58 @@ func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
     return flush()
 }
 
-/// What `watch` saw: the person's mouse and keys, one line at a time ("esc" for Escape, which FriedLiver counts).
+/// What `watch` saw: the person's mouse and keys, one line at a time: "input" (a click, the wheel or a key in another
+/// app), "move" (the pointer moved over another app), "esc" for Escape, which FriedLiver counts, and "own" / "ownesc"
+/// for input into FriedLiver's own windows (`own`: their process ids), which is the person answering FriedLiver (an
+/// approval card, the chat, the Stop pill), never taking over from it.
 final class Watcher {
     var lastInput = Date.distantPast
-    func saw(_ type: CGEventType, _ code: Int64) {
-        if type == .keyDown && code == 53 { say("esc"); return }
-        if Date().timeIntervalSince(lastInput) < 0.2 { return }
-        lastInput = Date()
-        say("input")
+    var lastMove = Date.distantPast
+    var lastOwn = Date.distantPast
+    var own: Set<pid_t> = []
+
+    /// The process whose window is under the pointer for this event: the window server's own answer, else the
+    /// frontmost ordinary window (layer 0) there.
+    func ownerAt(_ event: CGEvent) -> pid_t? {
+        var number = event.getIntegerValueField(.mouseEventWindowUnderMousePointer)
+        if number <= 0 { number = event.getIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent) }
+        if number > 0, let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(number)) as? [[String: Any]], let pid = list.first?[kCGWindowOwnerPID as String] as? Int {
+            return pid_t(pid)
+        }
+        let at = event.location
+        guard let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for w in all {
+            guard (w[kCGWindowLayer as String] as? Int) == 0, let b = w[kCGWindowBounds as String] as? [String: Any], let rect = CGRect(dictionaryRepresentation: b as CFDictionary), rect.contains(at) else { continue }
+            return (w[kCGWindowOwnerPID as String] as? Int).map { pid_t($0) }
+        }
+        return nil
+    }
+
+    func saw(_ type: CGEventType, _ event: CGEvent) {
+        let now = Date()
+        let key = type == .keyDown
+        let move = type == .mouseMoved
+        // Moves are many: where the pointer is is looked up only when a line would be said.
+        if move && now.timeIntervalSince(lastMove) < 0.2 && now.timeIntervalSince(lastOwn) < 0.2 { return }
+        var mine = false
+        if !own.isEmpty {
+            if key { mine = NSWorkspace.shared.frontmostApplication.map { own.contains($0.processIdentifier) } ?? false }
+            else if let pid = ownerAt(event) { mine = own.contains(pid) }
+        }
+        if key && event.getIntegerValueField(.keyboardEventKeycode) == 53 { say(mine ? "ownesc" : "esc"); return }
+        if mine {
+            if now.timeIntervalSince(lastOwn) < 0.2 { return }
+            lastOwn = now
+            say("own")
+        } else if move {
+            if now.timeIntervalSince(lastMove) < 0.2 { return }
+            lastMove = now
+            say("move")
+        } else {
+            if now.timeIntervalSince(lastInput) < 0.2 { return }
+            lastInput = now
+            say("input")
+        }
     }
     func say(_ line: String) { FileHandle.standardOutput.write(Data("\(line)\n".utf8)) }
 }
@@ -819,7 +883,7 @@ case "describe":
     let element = found.element
     let role = roleWord(element)
     let enabled: Bool = attribute(element, kAXEnabledAttribute as String) ?? true
-    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled, "window": windowIdentity(app), "dialog": dialogQuestion(element)].merging(framed(element)) { $1 })
+    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled, "window": windowIdentity(app), "dialog": dialogQuestion(element), "default": dialogDefault(element)].merging(framed(element)) { $1 })
 
 case "act":
     // An optional sixth argument: the window describe named. Another window in front now means the id is stale.
@@ -1117,14 +1181,16 @@ case "focused":
 
 case "watch":
     // Listen only: nothing is changed or held back. Lines are flushed at once; a burst of movement is one line.
-    guard arguments.count == 3 else { usage() }
+    guard arguments.count >= 3 else { usage() }
     let watcher = Watcher()
+    // FriedLiver's own processes, after its pid: input into their windows is not the person taking over.
+    watcher.own = Set(arguments.dropFirst(3).compactMap { Int32($0) }.filter { $0 > 0 })
     let kinds: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]
     let mask = kinds.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
     let callback: CGEventTapCallBack = { _, type, event, info in
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { return Unmanaged.passUnretained(event) }
         if event.getIntegerValueField(.eventSourceUserData) == FL_MARK { return Unmanaged.passUnretained(event) }
-        if let info = info { Unmanaged<Watcher>.fromOpaque(info).takeUnretainedValue().saw(type, event.getIntegerValueField(.keyboardEventKeycode)) }
+        if let info = info { Unmanaged<Watcher>.fromOpaque(info).takeUnretainedValue().saw(type, event) }
         return Unmanaged.passUnretained(event)
     }
     guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask, callback: callback, userInfo: Unmanaged.passRetained(watcher).toOpaque()) else {
