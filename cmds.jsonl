@@ -53,3 +53,4 @@
 {"sh": "powershell -NoProfile -Command \"Add-Type @'\nusing System; using System.Runtime.InteropServices;\npublic class W { [DllImport(\\\"user32.dll\\\")] public static extern bool SetCursorPos(int x,int y); [DllImport(\\\"user32.dll\\\")] public static extern void mouse_event(uint f,uint x,uint y,int d,UIntPtr e); }\n'@; [W]::SetCursorPos(1760,500); Start-Sleep -Milliseconds 100; [W]::mouse_event(0x0800,0,0,240,[UIntPtr]::Zero); 'scrolled'\"", "wait": 0, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1687 819", "wait": 2500, "shot": true}
 {"sh":"ls -la /d/a/_temp/demo; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; tail -2 \"$R/log.jsonl\"; cat \"$R\"/out/*-52.json 2>/dev/null | head -c 400","shot":false}
+{"relay":{"tool":"system_open","args":{"url":"https://www.google.com/","in":"Google Chrome"}},"relayWaitMs":5000,"shot":true}
