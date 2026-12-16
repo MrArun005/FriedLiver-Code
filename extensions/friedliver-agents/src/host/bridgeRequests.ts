@@ -7,11 +7,12 @@ import { isLocalName, isLocalTarget, STILL_ASKS, type Lookup } from './fullAutoG
 import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, MAX_LINK_DEPTH, type Action, type AgentKey, type AppState, type BridgeItem, type ChatView } from '../shared/model';
 import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
-import { type ModelCheck, type SecondCheck, secondCheck, windowCheck } from '../shared/secondCheck';
+import { type ModelCheck, type SecondCheck, secondCheck, stepKinds, windowCheck } from '../shared/secondCheck';
+import { HELD_SEND, holdsSend, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
 import { asksEveryTime, asksPerApp, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, PAUSE_NOTE, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
-import { auditLine, RateLimit, type Prepared } from './system';
+import { auditLine, RateLimit, TEACH_REFUSES, type Prepared } from './system';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
 import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
@@ -315,9 +316,11 @@ export class BridgeRequests {
     const settings = this.host.system?.settings();
     // The second check: the person's own words in this chat (never the page's) must ask for what this spends or sends.
     // An external session has no person's words here: it asks for the risk itself.
-    const unasked = always && caller
+    // "Don't send it", "stop before submitting" (the person's latest words): a click that sends or submits is asked, saying so.
+    const held = caller && call.tool === 'browser_click' && stepKinds({ risk, text, values: [], context: [] }).includes('send') && holdsSend(this.latestWords(caller)) ? HELD_SEND : undefined;
+    const unasked = held ?? (always && caller
       ? await secondCheck(settings?.secondCheck ?? 'rules', this.personsWords(caller), { risk, text, values: call.tool === 'browser_type' && risk !== 'secrets' ? [call.text] : [], context: t ? [t.label, t.around].filter(Boolean) : [] }, this.host.system?.secondCheckModel, signal)
-      : undefined;
+      : undefined);
     const why = unasked ?? (always ? WEB_RISK_WORDS[risk as keyof typeof WEB_RISK_WORDS] : undefined);
     return { text, always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}) } };
   }
@@ -497,6 +500,9 @@ export class BridgeRequests {
       return s;
     };
     const settings = on();
+    // The person's latest words asked to be shown, not done for ("don't click", "show me where"): teach mode for this request.
+    const latest = this.latestWords(caller);
+    if (TEACH_REFUSES.has(call.tool) && showOnly(latest)) throw new Error(SHOW_ONLY_REFUSAL);
     if (call.tool === 'system_ui_read') {
       if (!this.readRate.take(id)) throw new Error(`Too many window reads: at most ${SYSTEM_LIMITS.readsPerMinute} a minute. Wait a moment before the next.`);
     } else if (!this.systemRate.take(id)) throw new Error(`Too many system actions: at most ${SYSTEM_LIMITS.perMinute} a minute. Wait a moment before the next.`);
@@ -511,11 +517,16 @@ export class BridgeRequests {
     // The second check: a step that sends, spends, deletes, installs or grants, weighed against the person's own words
     // in this chat (never an app's): what they never asked for is asked, in every mode, saying so.
     // Moving the person's windows while they work (system_window in the background) is theirs to ask for, in their words.
-    const unasked = isUiTool(call.tool) && prepared.facts
-      ? await secondCheck(settings.secondCheck ?? 'rules', this.personsWords(caller), { risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }, sys.secondCheckModel, signal)
-      : call.tool === 'system_window' && work === 'background'
-        ? windowCheck(this.personsWords(caller))
-        : undefined;
+    // "Don't send it", "stop before submitting": a step that sends is asked, in every mode, saying so.
+    const sends = prepared.risk === 'send' || (!!prepared.facts && stepKinds({ risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }).includes('send'));
+    const held = isUiTool(call.tool) && sends && holdsSend(latest) ? HELD_SEND : undefined;
+    const unasked =
+      held ??
+      (isUiTool(call.tool) && prepared.facts
+        ? await secondCheck(settings.secondCheck ?? 'rules', this.personsWords(caller), { risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }, sys.secondCheckModel, signal)
+        : call.tool === 'system_window' && work === 'background'
+          ? windowCheck(this.personsWords(caller))
+          : undefined);
     // Do it on a web page (option B) goes ahead for a vaguely named button; with "Only on sites I allow" only on those
     // sites (doitSites.ts), asking anywhere else and wherever the site cannot be told. Money, caution and secrets are `once` anyway.
     const offSite = isUiTool(call.tool) && mode === 'doit' && prepared.risk === 'browser' ? siteAsks(!!settings.doitOnlyListedSites, settings.doitSites ?? [], prepared.site) : undefined;
@@ -644,6 +655,17 @@ export class BridgeRequests {
       .slice(-20)
       .map((i) => i.text)
       .join('\n');
+  }
+
+  /** What the person typed (or said) last in this chat: the request a step serves now. Never an app's text. */
+  private latestWords(caller: ChatView | undefined): string {
+    if (!caller) return '';
+    const items = this.chat(caller.id)?.items ?? caller.items;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      if (item.kind === 'user') return item.text;
+    }
+    return '';
   }
 
   /** The person's new instruction, for the agent, after a step (or instead of one). */

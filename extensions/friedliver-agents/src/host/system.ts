@@ -1449,7 +1449,7 @@ export interface SystemDeps {
 /** What teach mode turns on: showing, not doing. */
 const TEACH_TOOLS: ReadonlySet<SystemTool> = new Set(['system_ui_read', 'system_ui_annotate', 'system_ui_say']);
 /** What teach mode refuses: everything that clicks, types or presses keys in an app. */
-const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window']);
+export const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window']);
 export const TEACH_REFUSAL =
   "Teach mode: show, don't do. The person turned on “Show me how”: show each step with system_ui_annotate (`step`, a short `text` like “Click Layers”, and `wait` so they can do it), one step at a time; they click and type themselves.";
 

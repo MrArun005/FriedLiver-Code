@@ -851,3 +851,45 @@ describe('Do it on the sites you allow (doitSites.ts)', () => {
     await expect(p).rejects.toThrow();
   });
 });
+
+describe('the person\'s latest words: "don\'t click" shows only, "don\'t send" stops before sending', () => {
+  const said = (s: ReturnType<typeof setup>, text: string) => s.h.dispatch({ t: 'items', chatId: 'chat-1', items: [{ kind: 'user', text, images: [] }] });
+
+  it('"show me where …, don\'t click anything": acting and a plan are refused before anyone is asked; reading and drawing go on', async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    said(s, "Show me where the Wi-Fi settings are, don't click anything.");
+    const act: SystemCall = { tool: 'system_ui_act', app: 'System Settings', id: '0.3', action: 'press' };
+    const plan = { tool: 'system_ui_plan', app: 'System Settings', steps: [{ action: 'press', id: '0.3' }] } as unknown as SystemCall;
+    for (const call of [act, plan, { tool: 'system_ui_keys', app: 'System Settings', keys: 'return' } as SystemCall]) await expect(s.requests.call('chat-1', call, s.signal)).rejects.toThrow(/asked to be shown, not for you to act/);
+    expect(s.items()).toEqual([]);
+    const note = { tool: 'system_ui_annotate', app: 'System Settings', shape: 'circle', id: '0.3', step: 1, wait: 30 } as unknown as SystemCall;
+    await expect(s.requests.call('chat-1', note, s.signal)).resolves.toBe('done');
+    expect(s.ran).toEqual(['system_ui_annotate app:System Settings']);
+  });
+
+  it('a newer request to act lifts it', async () => {
+    const s = setup();
+    said(s, "Circle it, don't click it.");
+    said(s, 'OK, now click it for me.');
+    const p = s.requests.call('chat-1', { tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press' }, s.signal);
+    await s.flush();
+    expect(s.last()).toMatchObject({ state: 'awaiting' });
+    s.requests.answer(s.last().requestId, 'allow');
+    await expect(p).resolves.toBe('done');
+  });
+
+  it('"draft a reply but don\'t send it": the send is asked even in Do it, saying so, with no countdown', async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    said(s, "Draft a reply to Sam saying I'll be late, but don't send it.");
+    s.setPrepared(() => ({ risk: 'send', once: true, text: 'Press button “Send”', facts: { values: [], context: ['Send', 'To: sam@example.com'] } }));
+    const p = s.requests.call('chat-1', { tool: 'system_ui_act', app: 'Mail', id: '0.9', action: 'press' }, s.signal);
+    await s.flush();
+    expect(s.last()).toMatchObject({ state: 'awaiting', once: true, guard: 'You said not to send or submit yet: this would.' });
+    expect(s.last().autoAt).toBeUndefined();
+    s.requests.answer(s.last().requestId, 'deny');
+    await expect(p).rejects.toThrow(/did not allow/);
+    expect(s.ran).toEqual([]);
+  });
+});

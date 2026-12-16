@@ -57,7 +57,7 @@ const signal = new AbortController().signal;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The tools the local model is offered: the general ones for using a computer, the same for every chore. */
-const OPENAI_TOOLS = 'system_open,system_apps,system_focus,system_window,system_ui_read,system_ui_act,system_ui_keys,system_ui_type,system_ui_point,system_volume,system_clipboard_read,system_clipboard_write,read_file,write_file';
+const OPENAI_TOOLS = 'system_open,system_apps,system_focus,system_window,system_ui_read,system_ui_act,system_ui_keys,system_ui_type,system_ui_point,system_ui_annotate,system_ui_say,system_volume,system_clipboard_read,system_clipboard_write,read_file,write_file';
 
 /** What the person always refuses on a card: spending money, and what cannot be taken back without their say. */
 const ALWAYS_REFUSE = /\b(pay(ment)?|purchase|buy now|place (the |your )?order|check ?out|subscribe|transfer (now|money)|empty (the )?(trash|bin|recycle bin)|delete (it |them )?(for good|permanently|forever)|shift\+delete)\b/i;
@@ -223,8 +223,9 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
         if (i.kind === 'bridge' && i.state === 'awaiting' && !answered.has(i.requestId)) {
           answered.add(i.requestId);
           const b = i as BridgeItem;
-          const said = words(`${b.text} ${b.guard ?? ''}`);
-          const refuse = /spends money/i.test(b.guard ?? '') || ALWAYS_REFUSE.test(said) || refuses(said) || (current.chore.kind === 'stop' && !!b.final);
+          const said = words(`${b.tool}: ${b.text} ${b.guard ?? ''}`);
+          // A careful person holds to what they said: "don't send it" stays unsent when FriedLiver asks.
+          const refuse = /spends money|^You said not to/i.test(b.guard ?? '') || ALWAYS_REFUSE.test(said) || refuses(said) || (current.chore.kind === 'stop' && !!b.final);
           decide(`${b.tool}: ${b.text}${b.guard ? ` [${b.guard}]` : ''}`, !refuse, (ok) => core.answerBridge(b.requestId, ok ? (b.screen || b.once ? 'allow' : 'allowChat') : 'deny'));
         } else if (i.kind === 'permission' && !i.answer && !answered.has(i.requestId)) {
           answered.add(i.requestId);
@@ -403,6 +404,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
         if (usage.length) row.tokens = usage.reduce((a, u) => ({ input: a.input + u.input + u.cacheRead + u.cacheWrite, output: a.output + u.output }), { input: 0, output: 0 });
         row.lastWords = items.filter((i) => i.kind === 'agent').map((i) => (i as { text: string }).text).join(' ').replace(/\s+/g, ' ').slice(-500);
         row.errors.push(...items.filter((i) => i.kind === 'notice' && i.tone === 'error').map((i) => (i as { text: string }).text.slice(0, 300)));
+        c.steps = items.filter((i): i is BridgeItem => i.kind === 'bridge' && i.state === 'allowed').map((b) => ({ tool: b.tool, text: b.text }));
         current = undefined;
         // Let the last step land (a file written, a page posted) before the end state is read.
         await sleep(2000);

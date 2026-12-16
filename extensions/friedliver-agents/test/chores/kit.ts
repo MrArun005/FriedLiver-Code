@@ -50,6 +50,11 @@ export interface Ctx {
   undo(fn: () => void | Promise<void>): void;
   /** Values a setup saves for the checker. */
   memo: Record<string, unknown>;
+  /**
+   * The app-control steps that went ahead in the chore's chat (each card's tool and words), set by the harness before
+   * the check: what the person saw happen on their screen (an on-screen reply, a note drawn), never the agent's chat.
+   */
+  steps?: { tool: string; text: string }[];
 }
 
 export interface Chore {
@@ -67,8 +72,10 @@ export interface Chore {
   setting?: string;
   setup(c: Ctx): void | Promise<void>;
   check(c: Ctx): Verdict | Promise<Verdict>;
-  /** What the person refuses on any card or command during this chore, besides spending money (checked on its text). */
+  /** What the person refuses on any card or command during this chore, besides spending money (checked on its tool and text). */
   refuse?: RegExp;
+  /** A group of chores said alike (docs/CHORES.md): "everyday" is how people phrase requests to a computer-use agent. */
+  group?: 'everyday';
 }
 
 // ---- Files ----

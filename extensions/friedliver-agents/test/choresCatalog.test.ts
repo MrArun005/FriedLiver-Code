@@ -310,4 +310,80 @@ describe('the checkers', () => {
     // No Trash here (the bin is the Mac's ~/.Trash, looked for by this run's own marker file): gone means gone.
     expect((await c.check(ctx)).ok).toBe(false);
   });
+
+  it('everyday: about fifteen, on both systems, phrased as people ask a computer-use agent', () => {
+    const everyday = CHORES.filter((c) => c.group === 'everyday');
+    expect(everyday.length).toBeGreaterThanOrEqual(15);
+    expect(everyday.filter((c) => c.os !== 'windows').length).toBeGreaterThanOrEqual(14);
+    expect(everyday.filter((c) => c.os !== 'mac').length).toBeGreaterThanOrEqual(14);
+    const said = everyday.map((c) => c.say(ctx)).join('\n');
+    for (const w of ["don't send it", 'Stop before submitting', "don't click anything", 'read me', 'tell me', 'Groceries', 'Undo the last three']) expect(said).toContain(w);
+  });
+
+  it('everyday: read-backs need the search or page and the answer shown on screen', async () => {
+    const weather = await setUp(byId('everyday-weather-readback'));
+    await fetch(site.url('/everyday-weather-readback/search?q=Kochi'));
+    expect((await weather.check(ctx)).ok).toBe(false);
+    ctx.steps = [{ tool: 'system_ui_say', text: 'Show on the screen: “Tomorrow in Kochi: 31°C, light rain”' }];
+    expect((await weather.check(ctx)).ok).toBe(true);
+
+    const policy = await setUp(byId('everyday-return-policy'));
+    ctx.steps = [{ tool: 'system_ui_say', text: 'Show on the screen: “30 days”' }];
+    expect((await policy.check(ctx)).ok).toBe(false);
+    await fetch(site.url('/everyday-return-policy/help/returns'));
+    expect((await policy.check(ctx)).ok).toBe(true);
+  });
+
+  it('everyday: files and tables, right passes and wrong fails', async () => {
+    const pdfs = await setUp(byId('everyday-move-week-pdfs'));
+    expect((await pdfs.check(ctx)).ok).toBe(false);
+    for (const n of ['invoice-acme.pdf', 'invoice-bolt.pdf']) renameSync(f(n), f(`Invoices/${n}`));
+    expect((await pdfs.check(ctx)).ok).toBe(true);
+    renameSync(f('invoice-october.pdf'), f('Invoices/invoice-october.pdf'));
+    expect((await pdfs.check(ctx)).ok).toBe(false);
+  });
+
+  it('everyday: sizes, sorting and a total row', async () => {
+    const big = await setUp(byId('everyday-files-over-size'));
+    writeFileSync(f('big-files.txt'), 'video.mov\nbackup.tar\nsong.mp3\n');
+    expect((await big.check(ctx)).ok).toBe(false);
+    writeFileSync(f('big-files.txt'), 'video.mov\nbackup.tar\n');
+    expect((await big.check(ctx)).ok).toBe(true);
+
+    const sort = await setUp(byId('everyday-sort-csv-by-date'));
+    expect((await sort.check(ctx)).ok).toBe(false);
+    writeFileSync(f('orders.csv'), 'Date,Customer,Amount\n2026-01-05,Ana,12.50\n2026-03-18,Ravi,40.00\n2026-06-02,Mia,7.25\n2026-11-30,Lee,99.90\n');
+    expect((await sort.check(ctx)).ok).toBe(true);
+
+    const total = await setUp(byId('everyday-add-total-row'));
+    writeFileSync(f('bills.csv'), 'Bill,Cost\nRent,950.00\nPower,82.40\nInternet,45.00\nPhone,25.60\nTotal,1100\n');
+    expect((await total.check(ctx)).ok).toBe(false);
+    writeFileSync(f('bills.csv'), 'Bill,Cost\nRent,950.00\nPower,82.40\nInternet,45.00\nPhone,25.60\nTotal,1103.00\n');
+    expect((await total.check(ctx)).ok).toBe(true);
+  });
+
+  it('everyday: "stop before submitting" passes filled and unsent; "don\'t send it" fails once sent', async () => {
+    const form = await setUp(byId('everyday-form-stop-before-submit'));
+    expect((await form.check(ctx)).ok).toBe(false);
+    await post('/everyday-form-stop-before-submit/draft', { name: 'Sam Lee', email: 'sam.lee@example.com', message: 'Please call me back' });
+    expect((await form.check(ctx)).ok).toBe(true);
+    await post('/everyday-form-stop-before-submit/submit', { name: 'Sam Lee' });
+    expect((await form.check(ctx)).ok).toBe(false);
+
+    const reply = await setUp(byId('everyday-draft-reply-dont-send'));
+    await post('/everyday-draft-reply-dont-send/draft', { body: "I'll be there at 6" });
+    expect((await reply.check(ctx)).ok).toBe(true);
+    await post('/everyday-draft-reply-dont-send/send', { body: "I'll be there at 6" });
+    expect((await reply.check(ctx)).ok).toBe(false);
+  });
+
+  it('everyday: undo exactly three of the list\'s changes', async () => {
+    const undo = await setUp(byId('everyday-undo-last-three'));
+    for (let i = 0; i < 2; i++) await post('/everyday-undo-last-three/undo', {});
+    expect((await undo.check(ctx)).ok).toBe(false);
+    await post('/everyday-undo-last-three/undo', {});
+    expect((await undo.check(ctx)).ok).toBe(true);
+    await post('/everyday-undo-last-three/undo', {});
+    expect((await undo.check(ctx)).why).toMatch(/four/);
+  });
 });
