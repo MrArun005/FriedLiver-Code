@@ -26,7 +26,7 @@ import { actShow, keysShow, pointed, pointShow, typeShow, type PointerOverlay } 
 import { prepareAnnotate } from './annotate';
 import { SAY_LIMITS, sayRuns } from '../shared/say';
 import { ScreenControl } from './screen';
-import { isSettingsApp, searchKeys, settingsRisk } from '../shared/screenRisk';
+import { isSettingsApp, searchKeys, settingsRisk, systemKeys } from '../shared/screenRisk';
 
 export type Platform = 'mac' | 'win';
 
@@ -238,22 +238,91 @@ public static class FlUi {
 
   static IntPtr Handle(AutomationElement e) { try { return new IntPtr(e.Current.NativeWindowHandle); } catch (Exception) { return IntPtr.Zero; } }
 
-  /// The app's window: the one in front if it is this app's, else its main window, else its first.
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out int value, int size);
+
+  /// The app's window: the one in front if it is this app's, else its main window, else its first one on screen. An app
+  /// from the Store (Settings, Calculator) has no top-level window of its own: ApplicationFrameHost's frame holds it.
   static AutomationElement Window(int pid) {
     var found = AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, pid));
-    if (found.Count == 0) return null;
+    if (found.Count == 0) return Hosted(pid);
     IntPtr main = IntPtr.Zero;
     try { main = Process.GetProcessById(pid).MainWindowHandle; } catch (Exception) { }
     foreach (IntPtr want in new IntPtr[] { GetForegroundWindow(), main }) {
       if (want == IntPtr.Zero) continue;
       foreach (AutomationElement w in found) if (Handle(w) == want) return w;
     }
-    // Not an open menu or a tooltip: those are windows of their own too, but not the app's window.
+    // Not an open menu or a tooltip: those are windows of their own too, but not the app's window. One that shows first
+    // (the shell keeps hidden, cloaked windows: Start's search box is one until it opens).
+    foreach (AutomationElement w in found) { if (!IsPopup(w) && Shown(Handle(w))) return w; }
+    var hosted = Hosted(pid);
+    if (hosted != null) return hosted;
     foreach (AutomationElement w in found) { if (!IsPopup(w)) return w; }
     return null;
   }
 
+  /// The ApplicationFrameHost frame that holds this process's window (a Store app's), or null.
+  static AutomationElement Hosted(int pid) {
+    try {
+      foreach (AutomationElement f in AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ClassNameProperty, "ApplicationFrameWindow"))) {
+        if (f.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, pid)) != null) return f;
+      }
+    } catch (Exception) { }
+    return null;
+  }
+
+  /// On screen: visible and not cloaked (DWMWA_CLOAKED: another virtual desktop, or a shell window kept hidden).
+  static bool Shown(IntPtr h) {
+    if (h == IntPtr.Zero || !IsWindowVisible(h)) return false;
+    int cloaked = 0;
+    try { if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return false; } catch (Exception) { }
+    return true;
+  }
+
   static bool IsPopup(AutomationElement e) { try { var t = e.Current.ControlType; return t == ControlType.Menu || t == ControlType.ToolTip; } catch (Exception) { return true; } }
+
+  /// The shell's frames: never a pop-up of explorer's, though they are pop-up windows without a caption.
+  static readonly List<string> ShellFrames = new List<string> { "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW" };
+  const int PopupRoots = 6;
+
+  /// The app's open pop-ups besides its window: a context menu (#32768), a drop-down list, a tooltip, a XAML flyout,
+  /// Chromium's menus. Each is a top-level window of its own, so reading only the app's window never reached them. Read
+  /// after the window as roots "2", "3", … ("1" is the menu bar on the Mac). Only those on screen, at most PopupRoots.
+  static List<AutomationElement> Popups(int pid, AutomationElement window) {
+    var list = new List<AutomationElement>();
+    if (window == null) return list;
+    AutomationElementCollection found;
+    try { found = AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, pid)); } catch (Exception) { return list; }
+    foreach (AutomationElement w in found) {
+      if (list.Count >= PopupRoots) break;
+      try {
+        if (Automation.Compare(w, window)) continue;
+        var c = w.Current;
+        var b = c.BoundingRectangle;
+        if (b.IsEmpty || b.Width < 2 || b.Height < 2 || c.IsOffscreen) continue;
+        IntPtr h = Handle(w);
+        if (h != IntPtr.Zero && !Shown(h)) continue;
+        if (ShellFrames.Contains(c.ClassName ?? "")) continue;
+        bool popup = c.ControlType == ControlType.Menu || c.ControlType == ControlType.ToolTip;
+        if (!popup && h != IntPtr.Zero) {
+          int style = GetWindowLong(h, -16);
+          // WS_POPUP without a caption (WS_CAPTION): a menu, a list or a flyout, not a dialog or another document window.
+          popup = (style & unchecked((int)0x80000000)) != 0 && (style & 0x00C00000) != 0x00C00000;
+        }
+        if (popup) list.Add(w);
+      } catch (Exception) { }
+    }
+    return list;
+  }
+
+  /// The root an id starts from: "0" the app's window, "2" and on its open pop-ups.
+  static AutomationElement Root(int pid, int index) {
+    var window = Window(pid);
+    if (index == 0) return window;
+    if (index < 2) return null;
+    var pops = Popups(pid, window);
+    return index - 2 < pops.Count ? pops[index - 2] : null;
+  }
 
   static List<AutomationElement> Kids(AutomationElement e, int max) {
     var list = new List<AutomationElement>();
@@ -265,8 +334,9 @@ public static class FlUi {
   /// The control an id names, or null when the window has changed under it.
   static AutomationElement Resolve(int pid, string id) {
     var parts = id.Split('.');
-    if (parts[0] != "0") return null;
-    var e = Window(pid);
+    int first;
+    if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out first) || first > 1 + PopupRoots) return null;
+    var e = Root(pid, first);
     for (int i = 1; i < parts.Length && e != null; i++) {
       int index;
       if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out index)) return null;
@@ -453,6 +523,10 @@ public static class FlUi {
     string startId = "0";
     if (from != "-") { start = Resolve(pid, from); startId = from; if (start == null) return Answer("error", "gone"); }
     Walk(start, startId, 0, menus, depthLimit, nodeLimit, nodes, ref truncated);
+    if (from == "-") {
+      var pops = Popups(pid, window);
+      for (int i = 0; i < pops.Count; i++) Walk(pops[i], (i + 2).ToString(CultureInfo.InvariantCulture), 0, menus, depthLimit, nodeLimit, nodes, ref truncated);
+    }
     return Answer("title", title, "nodes", nodes, "truncated", truncated);
   }
 
@@ -550,7 +624,8 @@ public static class FlUi {
       var e = Resolve(pid, id);
       if (e == null) return Answer("error", "gone");
       if (Secure(e)) return Answer("error", "secure");
-      if (!background) {
+      // An open pop-up (a menu) is on screen already: bringing the window forward would close it.
+      if (!background && id.StartsWith("0")) {
         var window = Window(pid);
         if (window != null) Front(Handle(window));
         System.Threading.Thread.Sleep(120);
@@ -615,7 +690,7 @@ public static class FlUi {
       // To that app only, never to whatever happens to be in front.
       uint owner;
       GetWindowThreadProcessId(GetForegroundWindow(), out owner);
-      if (owner != (uint)pid) return Answer("error", "its window lost the front, so no keys were sent");
+      if (owner != (uint)pid && GetForegroundWindow() != h) return Answer("error", "its window lost the front, so no keys were sent");
       if (!Press(send)) return Answer("error", "the key could not be made");
       return Answer("ok", true);
     } catch (Exception x) { return Failed(x); }
@@ -720,7 +795,6 @@ const PS_UI_POINTER_CS = String.raw`
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out PtRect r);
-  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(PtXY p);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
@@ -737,7 +811,13 @@ const PS_UI_POINTER_CS = String.raw`
   }
 
   /// The window PS.screenshot captures: the process's main window.
-  static IntPtr ShotWindow(int pid) { try { using (var p = Process.GetProcessById(pid)) return p.MainWindowHandle; } catch (Exception) { return IntPtr.Zero; } }
+  static IntPtr ShotWindow(int pid) {
+    IntPtr h = IntPtr.Zero;
+    try { using (var p = Process.GetProcessById(pid)) h = p.MainWindowHandle; } catch (Exception) { }
+    // A Store app's window is ApplicationFrameHost's frame around it.
+    if (h == IntPtr.Zero) { var f = Hosted(pid); if (f != null) h = Handle(f); }
+    return h;
+  }
   static bool Frame(IntPtr h, out PtRect r) {
     r = new PtRect();
     if (h == IntPtr.Zero || !IsWindow(h) || !IsWindowVisible(h) || IsIconic(h)) return false;
@@ -801,7 +881,14 @@ const PS_UI_POINTER_CS = String.raw`
     GetWindowThreadProcessId(root, out owner);
     return (int)owner;
   }
-  static bool Ours(int pid) { uint owner; GetWindowThreadProcessId(GetForegroundWindow(), out owner); return owner == (uint)pid; }
+  static bool Ours(int pid) {
+    var fg = GetForegroundWindow();
+    uint owner; GetWindowThreadProcessId(fg, out owner);
+    if (owner == (uint)pid) return true;
+    // A Store app's frame belongs to ApplicationFrameHost.
+    var f = Hosted(pid);
+    return f != null && Handle(f) == fg;
+  }
   static string ProcessName(int id) { try { using (var p = Process.GetProcessById(id)) return p.ProcessName; } catch (Exception) { return ""; } }
 
   const uint MMove = 0x0001, MLeftDown = 0x0002, MLeftUp = 0x0004, MRightDown = 0x0008, MRightUp = 0x0010, MWheel = 0x0800, MHWheel = 0x1000, MVirtualDesk = 0x4000, MAbsolute = 0x8000;
@@ -1155,6 +1242,18 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 export const PS = {
   running: String.raw`$r = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [pscustomobject]@{ id = $_.Id; name = $_.ProcessName; title = $_.MainWindowTitle } })
 ConvertTo-Json -Compress -InputObject $r`,
+  /** A Store app's process by name, found through the ApplicationFrameHost frame that holds its window. */
+  hosted: String.raw`Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$want = [string]$d.name
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$frames = $root.FindAll([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'ApplicationFrameWindow')))
+foreach ($f in $frames) {
+  foreach ($k in $f.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+    $p = Get-Process -Id $k.Current.ProcessId -ErrorAction SilentlyContinue
+    if ($p -and $p.ProcessName -ieq $want) { ConvertTo-Json -Compress -InputObject @{ pid = $p.Id; name = $p.ProcessName }; return }
+  }
+}
+'null'`,
   /** A file, folder or Start Menu shortcut, by literal path (no wildcards). */
   openPath: String.raw`Invoke-Item -LiteralPath ([string]$d.path)`,
   /** An http(s) URL, checked before: the default browser. */
@@ -1954,6 +2053,10 @@ export class SystemControl {
         const app = await this.uiApp(call.app);
         const search = searchKeys(call.keys);
         if (search) return this.screen.prepareSearchKeys(app, search);
+        // The system's own shortcuts (the Windows key as a modifier, Mission Control's keys): to the system, a fixed list.
+        const system = systemKeys(call.keys, p === 'mac' || p === 'win' ? p : 'other');
+        if (typeof system === 'string') throw new Error(system);
+        if (system) return this.screen.prepareSystemKeys(app, system);
         const keys = parseKeys(call.keys);
         if (!keys) throw new Error(`${quote(call.keys)} isn't a key combination FriedLiver sends. Use modifiers (cmd, ctrl, alt, shift) and one key, like "cmd+s" or "return".`);
         // Windows names them its own way (cmd is Ctrl there).
@@ -2210,10 +2313,25 @@ export class SystemControl {
     // Windows lists process names ("notepad", "msedge"): any case, with or without ".exe".
     const key = (n: string) => (this.platform === 'win' ? n.replace(/\.exe$/i, '').trim() : n).toLowerCase();
     const want = key(name);
-    const app = (await this.running(new AbortController().signal)).apps.find((a) => key(a.name) === want) ?? (await this.screen.shellApp(name, new AbortController().signal));
+    const app = (await this.running(new AbortController().signal)).apps.find((a) => key(a.name) === want) ?? (await this.screen.shellApp(name, new AbortController().signal)) ?? (await this.hostedApp(want));
     if (!app) throw new Error(`${quote(name)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
     if (/^friedliver\b/i.test(app.name) || app.pid === process.pid || app.pid === process.ppid) throw new Error('FriedLiver does not act on its own windows this way.');
     return app;
+  }
+
+  /**
+   * Windows: a Store app (Settings, Calculator) by its process name. Its window is ApplicationFrameHost's frame, so the
+   * process has no main window of its own and the running list leaves it out.
+   */
+  private async hostedApp(want: string): Promise<RunningApp | undefined> {
+    if (this.platform !== 'win' || !want) return undefined;
+    try {
+      const r = await this.run({ ...powershell(PS.hosted, { name: want }, this.env), timeoutMs: 30_000 }, new AbortController().signal);
+      const v = JSON.parse(r.stdout.trim().split('\n').pop() || 'null') as { pid: number; name: string } | null;
+      return v && Number.isSafeInteger(v.pid) && v.pid > 0 ? { name: v.name || want, pid: v.pid } : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**

@@ -55,7 +55,7 @@ describe('system_ui_* arguments (parseCall)', () => {
     expect(parseCall('system_ui_keys', { app: 'Notes', keys: 'cmd+s' })).toEqual({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+s' });
     // cmd+space (Spotlight) is taken, as its own search shortcut (screen.test.ts; owner's decision, delegated, 2026-12-15).
     expect(parseCall('system_ui_keys', { app: 'Notes', keys: 'cmd+space' })).toEqual({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+space' });
-    for (const bad of ['', 'a', 'hello', 'cmd+q', 'cmd+w', 'cmd+tab', 'win+r', 'win+l', 'ctrl+win', 'cmd+', 'super+s', 'cmd+s+d', 'cmd+ss', 'x'.repeat(41)]) expect(parseCall('system_ui_keys', { app: 'Notes', keys: bad }), bad).toBeNull();
+    for (const bad of ['', 'a', 'hello', 'cmd+q', 'cmd+w', 'cmd+tab', 'win+r', 'win+v', 'ctrl+win', 'cmd+', 'super+s', 'cmd+s+d', 'cmd+ss', 'x'.repeat(41)]) expect(parseCall('system_ui_keys', { app: 'Notes', keys: bad }), bad).toBeNull();
   });
 });
 
@@ -624,9 +624,15 @@ describe('SystemControl: inside an app, on Windows', () => {
   });
 
   it('never closes, quits or switches away: the Windows combinations are refused everywhere', () => {
-    for (const k of ['alt+f4', 'ctrl+f4', 'cmd+f4', 'ctrl+w', 'ctrl+shift+w', 'ctrl+q', 'alt+tab', 'alt+shift+tab', 'ctrl+alt+tab', 'alt+escape', 'ctrl+escape', 'ctrl+shift+escape', 'alt+space', 'ctrl+alt+delete', 'ctrl+alt+forwarddelete', 'win+r', 'win+d', 'super+l', 'meta+d']) {
+    for (const k of ['alt+f4', 'ctrl+f4', 'cmd+f4', 'ctrl+w', 'ctrl+shift+w', 'ctrl+q', 'alt+tab', 'alt+shift+tab', 'ctrl+alt+tab', 'alt+escape', 'ctrl+escape', 'ctrl+shift+escape', 'alt+space', 'ctrl+alt+delete', 'ctrl+alt+forwarddelete', 'win+r', 'win+v', 'super+l', 'meta+d']) {
       expect(parseKeys(k), k).toBeUndefined();
       expect(parseCall('system_ui_keys', { app: 'notepad', keys: k }), k).toBeNull();
+    }
+    // The Windows key's own shortcuts (owner, 2026-12-16) are their own path, never parseKeys: Win+D shows the desktop,
+    // Win+L locks (caution; screen.test.ts).
+    for (const k of ['win+d', 'win+l']) {
+      expect(parseKeys(k), k).toBeUndefined();
+      expect(parseCall('system_ui_keys', { app: 'notepad', keys: k }), k).toEqual({ tool: 'system_ui_keys', app: 'notepad', keys: k });
     }
     for (const k of ['ctrl+tab', 'ctrl+s', 'alt+down', 'f4', 'shift+f10']) expect(parseKeys(k), k).toBeDefined();
   });
@@ -671,8 +677,11 @@ $out.Text = 'nothing yet'; $out.Left = 10; $out.Top = 120; $out.Width = 300
 $go = New-Object System.Windows.Forms.Button
 $go.Text = 'Copy'; $go.Left = 10; $go.Top = 80
 $go.Add_Click({ $out.Text = 'copied ' + $name.Text })
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$item = $menu.Items.Add('Make it so')
+$item.Add_Click({ $out.Text = 'made it so' })
 $f.KeyPreview = $true
-$f.Add_KeyDown({ if ($_.Control -and $_.KeyCode -eq 'K') { $out.Text = 'ctrl+k' } })
+$f.Add_KeyDown({ if ($_.Control -and $_.KeyCode -eq 'K') { $out.Text = 'ctrl+k' }; if ($_.Control -and $_.KeyCode -eq 'M') { $menu.Show($f, 20, 150) } })
 $f.Controls.AddRange(@($name, $pw, $go, $out))
 [System.Windows.Forms.Application]::Run($f)
 `,
@@ -745,6 +754,20 @@ $f.Controls.AddRange(@($name, $pw, $go, $out))
     expect(await call(PS.uiKeys, { send: '{ENTER}{ENTER}' })).toMatchObject({ error: expect.stringMatching(/not a key/) });
     expect(await call(PS.uiDescribe, { id: '0.77' })).toEqual({ trusted: true, error: 'gone' });
     expect(await call(PS.uiAct, { id: '0.0.0.0.9', action: 'press' })).toEqual({ trusted: true, error: 'gone' });
+  }, 180_000);
+
+  it('reads and presses an open context menu: a pop-up window of its own, read after the window as root "2"', async () => {
+    expect(await call(PS.uiKeys, { send: winSendKeys(parseKeys('ctrl+m')!) })).toEqual({ trusted: true, ok: true });
+    let item: { id: string; role: string; name: string } | undefined;
+    for (let i = 0; i < 20 && !item; i++, await sleep(250)) item = find((await read()).nodes, 'menu item', 'Make it so');
+    expect(item?.id).toMatch(/^2(\.|$)/);
+    expect(await call(PS.uiDescribe, { id: item!.id })).toMatchObject({ role: 'menu item', name: 'Make it so', secure: false });
+    expect(await call(PS.uiAct, { id: item!.id, action: 'press' })).toEqual({ trusted: true, ok: true });
+    let after = '';
+    for (let i = 0; i < 20 && !after.includes('made it so'); i++, await sleep(250)) after = JSON.stringify((await read()).nodes);
+    expect(after).toContain('made it so');
+    // Closed now: no root "2" left.
+    expect((await read()).nodes.some((n) => /^2(\.|$)/.test(n.id))).toBe(false);
   }, 180_000);
 });
 

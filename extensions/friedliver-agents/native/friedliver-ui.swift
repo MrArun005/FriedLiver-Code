@@ -382,6 +382,14 @@ let mouseSource = CGEventSource(stateID: .hidSystemState)
 /// On every event this helper posts, so `watch` can tell them from the person's.
 let FL_MARK: Int64 = 0x464C5549
 
+/// A key event for that app. While the app has the keyboard focus (checked just before), through the system as a
+/// person's keyboard would: an Open or Save panel in a sandboxed app (Safari's "Choose Files to Upload", TextEdit's
+/// Open) is drawn by another process (the open-and-save panel service), which events posted to the app's own process
+/// never reach, so ⌘⇧G and typing a path went nowhere. Otherwise to the app's process only, never to whatever is in front.
+func deliver(_ event: CGEvent, to pid: pid_t, front: Bool? = nil) {
+    if front ?? (focusedPid() == pid) { event.post(tap: .cghidEventTap) } else { event.postToPid(pid) }
+}
+
 func marked(_ event: CGEvent) -> CGEvent {
     event.setIntegerValueField(.eventSourceUserData, value: FL_MARK)
     return event
@@ -419,6 +427,7 @@ func scroll(_ at: CGPoint, dx: Int, dy: Int) -> Bool {
 /// newline as the Return key.
 func typeText(_ value: String, to pid: pid_t) -> Bool {
     let source = CGEventSource(stateID: .combinedSessionState)
+    let front = focusedPid() == pid
     var chunk: [UniChar] = []
     func send(_ code: CGKeyCode, _ units: [UniChar]) -> Bool {
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
@@ -429,9 +438,9 @@ func typeText(_ value: String, to pid: pid_t) -> Bool {
             down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
         }
-        marked(down).postToPid(pid)
+        deliver(marked(down), to: pid, front: front)
         usleep(6_000)
-        marked(up).postToPid(pid)
+        deliver(marked(up), to: pid, front: front)
         usleep(10_000)
         return true
     }
@@ -446,7 +455,8 @@ func typeText(_ value: String, to pid: pid_t) -> Bool {
             continue
         }
         let units = Array(String(character).utf16)
-        if chunk.count + units.count > 20 { guard flush() else { return false } }
+        // Through the system, one character an event: what a keyboard sends, whatever layout is on.
+        if !chunk.isEmpty && (front || chunk.count + units.count > 20) { guard flush() else { return false } }
         chunk.append(contentsOf: units)
     }
     return flush()
@@ -736,9 +746,9 @@ case "keys":
     _ = marked(down)
     _ = marked(up)
     // To that app only, never to whatever happens to be in front.
-    down.postToPid(pid)
+    deliver(down, to: pid)
     usleep(20_000)
-    up.postToPid(pid)
+    deliver(up, to: pid)
     finish(["trusted": true, "ok": true])
 
 case "window":

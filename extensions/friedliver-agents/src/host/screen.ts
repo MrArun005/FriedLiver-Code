@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ScreenPointerCall } from '../bridge/protocol';
 import { asksEveryTime, controlRisk, worse, type UiRisk } from '../shared/appControlMode';
-import { dropRisk, isOsPrompt, isSettingsApp, maskSecrets, ocrOutline, ocrRefusal, ocrRisk, ocrWordsAt, settingsRisk, SHELL_APPS, shellKey, type OcrLine, type SearchKeys } from '../shared/screenRisk';
+import { dropRisk, isOsPrompt, isSettingsApp, maskSecrets, ocrOutline, ocrRefusal, ocrRisk, ocrWordsAt, settingsRisk, SHELL_APPS, shellKey, type OcrLine, type SearchKeys, type SystemKeys } from '../shared/screenRisk';
 import { isBrowserApp, isDangerousApp } from '../shared/system';
 import type { Exec, Platform, Prepared, Runner, RunningApp } from './system';
 
@@ -387,6 +387,7 @@ export class ScreenControl {
       risk: 'none',
       once: false,
       run: async (signal) => {
+        let front = '';
         await this.d.guarded(signal, async (s) => {
           if (mac) {
             const v = await this.answer<{ ok?: boolean }>(this.exec(['hotkey', 'spotlight']), s);
@@ -394,9 +395,44 @@ export class ScreenControl {
           } else {
             const r = await this.d.run(this.d.ps(PS_SCREEN.winKey, { s: keys === 'win+s' }), s);
             if (r.code !== 0 || !/ok/.test(r.stdout)) throw new Error(`The key could not be pressed${r.stderr.trim() ? `: ${plain(r.stderr, 200)}` : '.'}`);
+            front = frontOf(r.stdout);
           }
         });
-        return `Pressed ${words}. Search is open: type what to find with system_ui_type (app ${mac ? '"Spotlight"' : '"SearchHost"'}), or take a new system_screen.`;
+        // Start and search are drawn by different shell processes from one Windows to the next: the one in front is named.
+        const host = mac ? 'Spotlight' : front || 'SearchHost';
+        return `Pressed ${words}. Search is open${front ? ` (in front: ${front})` : ''}: type what to find with system_ui_type (app "${host}"), or take a new system_screen.`;
+      },
+    };
+  }
+
+  /**
+   * The system's own shortcuts (screenRisk.ts systemKeys): the Windows key with a key from a fixed list, or Mission
+   * Control's keys on the Mac. Sent to the system as a person's keyboard would, marked as FriedLiver's; the card says
+   * what the shortcut does, and Win+L (lock) is caution.
+   */
+  prepareSystemKeys(app: RunningApp, keys: SystemKeys): Prepared {
+    const text = `Press ${keys.combo.split('+').map((k) => (k === 'win' ? 'Win' : k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1))).join('+')}: ${keys.words}`;
+    return {
+      tool: 'system_ui_keys',
+      target: `app:${app.name}`,
+      text,
+      summary: text,
+      risk: keys.risk,
+      once: asksEveryTime('careful', keys.risk),
+      run: async (signal) => {
+        let front = '';
+        await this.d.guarded(signal, async (s) => {
+          if (keys.mac) {
+            const v = await this.answer<{ ok?: boolean }>(this.exec(['hotkey', keys.mac]), s);
+            if (v.error) throw new Error(`The key could not be pressed: ${plain(v.error, 100)}`);
+          } else if (keys.win) {
+            const r = await this.d.run(this.d.ps(PS_SCREEN.winCombo, keys.win), s);
+            if (r.code !== 0 || !/ok/.test(r.stdout)) throw new Error(`The key could not be pressed${r.stderr.trim() ? `: ${plain(r.stderr, 200)}` : '.'}`);
+            front = frontOf(r.stdout);
+          } else throw new Error('That shortcut is not one FriedLiver sends here.');
+        });
+        this.usedShots();
+        return `Pressed ${keys.combo}${front ? `; in front now: ${front}` : ''}. Take a new system_screen or read the app before the next step: what is on screen has likely changed.`;
       },
     };
   }
@@ -418,6 +454,16 @@ export class ScreenControl {
   /** The OCR risk at a point (its words, or what they ask). */
   static risk(words: string): UiRisk {
     return ocrRisk(words);
+  }
+}
+
+/** The process in front, as the Windows key scripts report it (`{"ok":true,"front":"SearchHost"}`). */
+function frontOf(stdout: string): string {
+  try {
+    const v = JSON.parse(stdout.trim().split('\n').pop() || '{}') as { front?: unknown };
+    return typeof v.front === 'string' ? plain(v.front, 60) : '';
+  } catch {
+    return '';
   }
 }
 
@@ -623,6 +669,12 @@ public static class FlScreen {
 '@
 `;
 
+/** After a Windows-key shortcut: a moment for the shell, then the process whose window is in front, as JSON with "ok". */
+const PS_FRONT = String.raw`Start-Sleep -Milliseconds 700
+$fp = 0; [void][FlWinKey]::GetWindowThreadProcessId([FlWinKey]::GetForegroundWindow(), [ref]$fp)
+$fn = ''; try { $fn = (Get-Process -Id $fp -ErrorAction Stop).ProcessName } catch { }
+ConvertTo-Json -Compress -InputObject @{ ok = $true; front = [string]$fn }`;
+
 const PS_SCREEN = {
   shot: `${PS_SCREEN_TYPE}${String.raw`$i = 0; $out = @()
 foreach ($s in [FlScreen]::Displays()) {
@@ -663,13 +715,29 @@ if ([string]$d.action -eq 'drag') {
 $ok = [FlScreen]::Mouse([string]$d.action, $start[0], $start[1], $end[0], $end[1], [int]$d.a, [int]$d.b)
 if ($ok) { Answer @{ ok = $true } } else { Answer @{ error = 'the mouse event could not be made' } }`}`,
   /** The Windows key, or Win+S: key events marked as FriedLiver's (the input watcher does not count them). */
-  winKey: String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlWinKey { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); }'
+  winKey: String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlWinKey { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); }'
 $mark = New-Object UIntPtr ([uint64]1179407689)
 [FlWinKey]::keybd_event(0x5B, 0, 0, $mark)
 if ($d.s) { [FlWinKey]::keybd_event(0x53, 0, 0, $mark); Start-Sleep -Milliseconds 40; [FlWinKey]::keybd_event(0x53, 0, 2, $mark) }
 Start-Sleep -Milliseconds 40
 [FlWinKey]::keybd_event(0x5B, 0, 2, $mark)
-'ok'`,
+${PS_FRONT}`,
+  /** The Windows key with one key from screenRisk.ts's list (data: vk, the other modifiers, extended), then what is in front. */
+  winCombo: String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlWinKey { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); }'
+$mark = New-Object UIntPtr ([uint64]1179407689)
+$vk = [int]$d.vk
+$mods = @($d.mods | ForEach-Object { [int]$_ } | Where-Object { @(0x10, 0x11, 0x12) -contains $_ })
+if ($vk -lt 1 -or $vk -gt 254 -or @(0x5B, 0x5C, 0x10, 0x11, 0x12) -contains $vk) { throw 'not a key FriedLiver sends' }
+$ext = if ($d.extended) { 1 } else { 0 }
+[FlWinKey]::keybd_event(0x5B, 0, 0, $mark)
+foreach ($m in $mods) { [FlWinKey]::keybd_event([byte]$m, 0, 0, $mark) }
+Start-Sleep -Milliseconds 30
+[FlWinKey]::keybd_event([byte]$vk, 0, $ext, $mark); Start-Sleep -Milliseconds 40; [FlWinKey]::keybd_event([byte]$vk, 0, ($ext -bor 2), $mark)
+Start-Sleep -Milliseconds 30
+[array]::Reverse($mods)
+foreach ($m in $mods) { [FlWinKey]::keybd_event([byte]$m, 0, 2, $mark) }
+[FlWinKey]::keybd_event(0x5B, 0, 2, $mark)
+${PS_FRONT}`,
   shell: String.raw`$p = @(Get-Process -Name ([string]$d.name) -ErrorAction SilentlyContinue | Sort-Object StartTime | Select-Object -First 1)
 if ($p.Count -eq 0) { 'null' } else { ConvertTo-Json -Compress -InputObject @{ pid = $p[0].Id; name = $p[0].ProcessName } }`,
   ocr: `${PS_SCREEN_TYPE}${String.raw`Add-Type -AssemblyName System.Runtime.WindowsRuntime

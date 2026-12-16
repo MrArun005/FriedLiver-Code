@@ -12,7 +12,8 @@
 //       click|double_click|right_click|move, drag (to <a> <b> on <to display>: from one app to another), scroll
 //       (<a> <b>: dx dy lines). Standard input: {"pid","role","name","endPid","endRole","endName"} as point named
 //       them; if anything differs now, nothing happens.
-//   friedliver-screen hotkey spotlight                           cmd+space, to the system (nothing else)
+//   friedliver-screen hotkey spotlight|mission_control|app_windows|space_left|space_right
+//       cmd+space, ctrl+up, ctrl+down, ctrl+left, ctrl+right, to the system (nothing else)
 //   friedliver-screen ocr <pid> <png of its front window>         text lines read from that screenshot, in its
 //       pixels, with password fields blacked out first
 //
@@ -343,12 +344,23 @@ case "displays":
     finish(["displays": displays().map(describe)])
 
 case "hotkey":
-    // Only Spotlight's shortcut (cmd+space): it opens search and nothing else. Posted to the system, marked.
-    guard arguments.count == 3, arguments[2] == "spotlight" else { usage() }
+    // A fixed list: Spotlight's shortcut (cmd+space), and Mission Control's (ctrl+up, ctrl+down, ctrl+left and ctrl+right:
+    // Mission Control, the app's windows, the Space on either side), the keyboard's way to what a trackpad swipe does.
+    // Posted to the system, marked. Arrow keys carry the function and keypad flags a real keyboard's arrows do, or the
+    // system's shortcuts do not match them.
+    let hotkeys: [String: (CGKeyCode, CGEventFlags)] = [
+        "spotlight": (49, .maskCommand),
+        "mission_control": (126, [.maskControl, .maskSecondaryFn, .maskNumericPad]),
+        "app_windows": (125, [.maskControl, .maskSecondaryFn, .maskNumericPad]),
+        "space_left": (123, [.maskControl, .maskSecondaryFn, .maskNumericPad]),
+        "space_right": (124, [.maskControl, .maskSecondaryFn, .maskNumericPad]),
+    ]
+    guard arguments.count == 3, let hotkey = hotkeys[arguments[2]] else { usage() }
+    let (code, keyFlags) = hotkey
     guard AXIsProcessTrusted() else { finish(["trusted": false]) }
     let keySource = CGEventSource(stateID: .hidSystemState)
-    guard let down = CGEvent(keyboardEventSource: keySource, virtualKey: 49, keyDown: true), let up = CGEvent(keyboardEventSource: keySource, virtualKey: 49, keyDown: false) else { finish(["error": "the key event could not be made"]) }
-    for e in [down, up] { e.flags = .maskCommand; e.setIntegerValueField(.eventSourceUserData, value: FL_MARK) }
+    guard let down = CGEvent(keyboardEventSource: keySource, virtualKey: code, keyDown: true), let up = CGEvent(keyboardEventSource: keySource, virtualKey: code, keyDown: false) else { finish(["error": "the key event could not be made"]) }
+    for e in [down, up] { e.flags = keyFlags; e.setIntegerValueField(.eventSourceUserData, value: FL_MARK) }
     down.post(tap: .cghidEventTap)
     usleep(40_000)
     up.post(tap: .cghidEventTap)
