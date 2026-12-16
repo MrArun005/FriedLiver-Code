@@ -8,6 +8,7 @@ import { EMPTY_STATE, reduce, type Action, type AppState, type BridgeItem, type 
 import { DOIT_INSTRUCTIONS, RISK_WORDS, type UiRisk } from '../src/shared/appControlMode';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { memoryPermissions } from './helpers';
+import { approvalOf } from '../src/shared/approval';
 
 const chat = (id: string, over: Partial<ChatView> = {}): ChatView => ({
   id,
@@ -393,6 +394,31 @@ describe('app control: careful and Do it', () => {
       expect(s.last().state).toBe('awaiting');
     });
   }
+
+  it('money, by its name or by the words around a "Continue", is the red press-and-hold card, with no Allow on its notification', async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    for (const text of ['Press button “Pay £49” in Safari', 'Press button “Continue” in Safari on a page that says “Order total ₹2,499”']) {
+      s.setPrepared((call) => (call.tool.startsWith('system_ui_') ? { risk: 'money', once: true, text } : {}));
+      void s.requests.call('chat-1', press, s.signal).catch(() => {});
+      await s.flush();
+      const item = s.last();
+      expect(item).toMatchObject({ state: 'awaiting', once: true, money: true, final: true });
+      const card = approvalOf(item, s.h.state.chats[0]);
+      expect(card).toMatchObject({ hold: true, risk: { tone: 'careful', label: 'Places an order or pays' } });
+      expect(card.allow.chat).toBeUndefined();
+      expect(card.allow.always).toBeUndefined();
+      expect(s.asks.at(-1)).toMatchObject({ requestId: item.requestId, careful: true });
+      s.requests.answer(item.requestId, 'deny');
+    }
+    // A step that is not money keeps its ordinary card.
+    s.setPrepared((call) => (call.tool.startsWith('system_ui_') ? { risk: 'send', once: true } : {}));
+    s.settings.appControl = 'careful';
+    void s.requests.call('chat-1', press, s.signal).catch(() => {});
+    await s.flush();
+    expect(s.last().money).toBeUndefined();
+    expect(approvalOf(s.last(), s.h.state.chats[0]).hold).toBe(false);
+  });
 
   it('Do it still asks in apps that hold secrets or run commands, and never remembers them', async () => {
     const s = setup();
