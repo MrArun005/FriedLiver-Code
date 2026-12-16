@@ -985,7 +985,8 @@ function openSetup() {
   if (process.platform === 'win32' && !app.isAccessibilitySupportEnabled()) { app.setAccessibilitySupportEnabled(true); setupA11y = true; }
   const area = screen.getPrimaryDisplay().workArea;
   setupWin = new BrowserWindow({
-    width: 620, height: 680, x: Math.round(area.x + area.width / 2 - 310), y: Math.round(area.y + Math.max(20, area.height / 2 - 360)),
+    // As tall as the screen allows (it scrolls on a small one), never past the work area.
+    width: 620, height: Math.min(680, area.height - 40), x: Math.round(area.x + area.width / 2 - 310), y: Math.round(area.y + Math.max(20, (area.height - Math.min(680, area.height - 40)) / 2)),
     resizable: false, minimizable: true, maximizable: false, fullscreenable: false, show: false, title: 'Set Up Companion',
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload-setup.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
