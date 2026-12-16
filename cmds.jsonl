@@ -18,3 +18,5 @@
 {"sh": "cat > \"$RUNNER_TEMP/set.js\" <<'JSEOF'\n\nconst fs=require('fs'),path=require('path');\nconst f=path.join(process.env.APPDATA,'FriedLiver','User','settings.json');\nlet s={}; try{ s=JSON.parse(fs.readFileSync(f,'utf8')); }catch(e){}\nconsole.log('before:', JSON.stringify(s));\ns['friedliver.agents.claude.command']=process.execPath;\ns['friedliver.agents.claude.args']=[path.join(process.env.LIVE_TEST_DIR,'live-relay.mjs')];\nfs.mkdirSync(path.dirname(f),{recursive:true}); fs.writeFileSync(f, JSON.stringify(s,null,1));\nconsole.log('after:', JSON.stringify(s));\n\nJSEOF\nnode \"$RUNNER_TEMP/set.js\"", "shot": false, "show": 3000}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1192 591", "wait": 2000, "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1314 407", "wait": 8000, "shot": true}
+{"tool":"system_window","args":{"app":"notepad","action":"minimize"},"run":true,"shot":false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1491 160", "wait": 2500, "shot": true}
