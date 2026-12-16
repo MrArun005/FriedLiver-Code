@@ -123,7 +123,7 @@ describe('GitHub workflows', () => {
 
   it('releases only from main after CI passed, then checks the published Mac app', () => {
     const release = read('release.yml');
-    expect(release).toMatch(/^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}ci_override:\n/m);
+    expect(release).toMatch(/^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}platforms:\n[^\n]*\n {8}type: choice\n {8}options: \[all, windows-linux, macos-add\]\n {8}default: all\n {6}version:\n[\s\S]*?\n {6}ci_override:\n/m);
     expect(release).toContain('refs/heads/main');
     expect(release).toContain('completed/success');
     // Not green: it stops unless the owner gave a reason, which then heads the notes.
@@ -137,6 +137,43 @@ describe('GitHub workflows', () => {
     expect(verify).toContain('codesign --verify --deep --strict');
     expect(verify).toContain('codesign -d -r-');
     expect(verify).toContain('CERT_ROOT: b96aa277e482e0496e8a4c1cda1b881748597643');
+  });
+
+  it('can release Windows and Linux first and add the Mac files to that release later', () => {
+    const release = read('release.yml');
+    // macos-add: an existing tag, no CI check (it passed when released), no new version, the tag's commit.
+    const guard = release.slice(release.indexOf('Main only, and only when CI passed'), release.indexOf('uses: actions/checkout@'));
+    expect(guard).toMatch(/if \[ "\$PLATFORMS" = macos-add \]; then\n[\s\S]*?\^v\[0-9\][\s\S]*?exit 1\n\s+fi\n\s+exit 0\n\s+fi\n/);
+    expect(guard.indexOf('exit 0')).toBeLessThan(guard.indexOf('gh run list'));
+    expect(release).toMatch(/- id: version\n\s+if: inputs\.platforms != 'macos-add'\n/);
+    expect(release).toMatch(/- id: existing\n\s+if: inputs\.platforms == 'macos-add'\n/);
+    expect(release).toContain('git rev-parse --verify "refs/tags/$TAG^{commit}"');
+    expect(release).toContain('sha: ${{ steps.existing.outputs.sha || github.sha }}');
+    expect(release).toMatch(/sha: \$\{\{ needs\.prepare\.outputs\.sha \}\}\n\s+notes: [^\n]*\n\s+platforms: \$\{\{ inputs\.platforms \}\}\n/);
+    expect(release.slice(release.indexOf('\n  verify:'))).toMatch(/^ {4}if: inputs\.platforms != 'windows-linux'$/m);
+
+    const build = read('build.yml');
+    expect(build).toMatch(/^ {6}platforms:\n[^\n]*\n {8}type: string\n {8}required: false\n {8}default: all\n/m);
+    const pick = build.slice(build.indexOf('\n  platforms:'), build.indexOf('\n  build:'));
+    expect(pick).toContain(`''|all) include="[$win,$mac,$linux]" ;;`);
+    expect(pick).toContain('windows-linux) include="[$win,$linux]" ;;');
+    expect(pick).toContain('macos-add) include="[$mac]" ;;');
+    expect(pick).toMatch(/\*\) echo "::error::[^\n]*; exit 1 ;;/);
+    const job = build.slice(build.indexOf('\n  build:'), build.indexOf('    runs-on: ${{ matrix.os }}'));
+    expect(job).toMatch(/needs: platforms\n\s+strategy:\n\s+fail-fast: false\n\s+matrix:\n\s+include: \$\{\{ fromJSON\(needs\.platforms\.outputs\.include\) \}\}\n/);
+    // No job waits on a macOS runner in a windows-linux release.
+    expect(build).toContain(`os: \${{ fromJSON(inputs.platforms == 'windows-linux' && '["windows-latest"]' || inputs.platforms == 'macos-add' && '["macos-latest"]' || '["macos-latest", "windows-latest"]') }}`);
+    expect(build).toContain("if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.platforms != 'windows-linux' }}");
+
+    const publish = build.slice(build.indexOf('\n  release:'));
+    // The DMG check holds for every release with Mac files; windows-linux says the Mac files follow.
+    expect(publish).toMatch(/if \[ "\$PLATFORMS" != windows-linux \]; then\n[^\n]*\n\s+grep -Eq ' {2}FriedLiver-darwin-arm64-\.\+\\\.dmg\$'[^\n]*exit 1; \}\n\s+fi\n/);
+    expect(publish).toContain(`if [ "$PLATFORMS" = windows-linux ]; then printf '\\n%s\\n' 'macOS files will be added to this release shortly.' >> "$RUNNER_TEMP/notes.md"; fi`);
+    // macos-add merges into the existing SHA256SUMS.txt and uploads into the existing release only.
+    expect(publish).toContain('gh release download "$TAG" -p SHA256SUMS.txt -O "$RUNNER_TEMP/old-sums.txt"');
+    expect(publish).toContain(`awk 'NR == FNR { new[$2] = 1; next } !($2 in new)' "$RUNNER_TEMP/new-sums.txt" "$RUNNER_TEMP/old-sums.txt" > SHA256SUMS.txt`);
+    expect(publish).toContain('cat "$RUNNER_TEMP/new-sums.txt" >> SHA256SUMS.txt');
+    expect(publish).toMatch(/if \[ "\$PLATFORMS" = macos-add \]; then\n[^\n]*\n\s+gh release view "\$TAG" > \/dev\/null \|\| \{[^\n]*exit 1; \}\n\s+gh release upload "\$TAG" release\/\* --clobber\n\s+elif /);
   });
 
   it('keeps pull requests up to date by merging main, never rebasing', () => {

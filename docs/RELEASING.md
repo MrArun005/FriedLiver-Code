@@ -26,6 +26,22 @@
    row to the Releases table (moving "live, latest" to it). `--file <path>` for
    another copy; a tag argument for a given release.
 
+### No macOS runner: Windows and Linux now, the Mac files later
+
+When GitHub has no macOS runners, run Release with **platforms: windows-linux**.
+It checks CI and picks the next version as usual, builds Windows and Linux only,
+and publishes the release with those files, a `SHA256SUMS.txt` over them and the
+line "macOS files will be added to this release shortly." in the notes (no Mac
+`verify`). Mac users can't install it yet: the release has no DMG, so the update
+toast's **Install** opens the release page instead of installing.
+
+Once macOS runners are back, run Release with **platforms: macos-add** and
+**version** set to that tag (`v1.142.0-16`). It makes no new version: it builds
+macOS from the tag's commit, uploads the DMG and zip to the existing release
+(`--clobber`), merges their lines into its `SHA256SUMS.txt` (the Windows and Linux
+lines stay), then runs the Mac `verify` against the release. **all** (the default)
+is the one-run release above.
+
 Preview the version and notes locally: `node scripts/release.mjs` (prints them;
 needs `gh`).
 

@@ -6,9 +6,21 @@ name: Release
 # release, then build.yml builds every OS and publishes the release (which creates
 # the tag on that commit). Last, a Mac downloads the published DMG and zip and checks
 # their SHA-256 and signature. docs/RELEASING.md.
+# platforms: windows-linux releases without the Mac files (no macOS runner); macos-add
+# later builds the Mac files for that release's tag and adds them to it.
 on:
   workflow_dispatch:
     inputs:
+      platforms:
+        description: 'all: every OS. windows-linux: release now without the Mac files. macos-add: add the Mac files to the existing release named in version.'
+        type: choice
+        options: [all, windows-linux, macos-add]
+        default: all
+      version:
+        description: 'macos-add only: the existing release tag, v1.142.0-16. Empty otherwise.'
+        type: string
+        required: false
+        default: ''
       ci_override:
         description: 'Only when CI on main is not green and the owner still wants this release: why (it goes at the top of the release notes). Empty: CI must be green.'
         type: string
@@ -32,7 +44,8 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      version: ${{ steps.version.outputs.version || steps.existing.outputs.version }}
+      sha: ${{ steps.existing.outputs.sha || github.sha }}
       notes: ${{ steps.version.outputs.notes }}
     steps:
       - name: Main only, and only when CI passed on it
@@ -42,9 +55,23 @@ jobs:
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
           CI_OVERRIDE: ${{ inputs.ci_override }}
+          PLATFORMS: ${{ inputs.platforms }}
+          VERSION: ${{ inputs.version }}
         run: |
           if [ "$REF" != refs/heads/main ]; then
             echo "::error::Run Release on main, not $REF."
+            exit 1
+          fi
+          if [ "$PLATFORMS" = macos-add ]; then
+            # The release passed this check when it was made; this run only adds its Mac files.
+            if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]; then
+              echo "::error::macos-add needs version: an existing release tag like v1.142.0-16, not '$VERSION'."
+              exit 1
+            fi
+            exit 0
+          fi
+          if [ -n "$VERSION" ]; then
+            echo "::error::version is only for macos-add; $PLATFORMS picks the next version itself."
             exit 1
           fi
           result=$(gh run list --workflow ci.yml --commit "$SHA" --event push --limit 1 --json status,conclusion --jq '.[0] | "\(.status)/\(.conclusion)"')
@@ -65,10 +92,24 @@ jobs:
         with:
           node-version: 22
       - id: version
+        if: inputs.platforms != 'macos-add'
         env:
           GH_TOKEN: ${{ github.token }}
           CI_OVERRIDE: ${{ inputs.ci_override }}
         run: node scripts/release.mjs
+      # macos-add: the release must exist; its tag's commit is what the Mac build checks out.
+      - id: existing
+        if: inputs.platforms == 'macos-add'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.version }}
+        run: |
+          gh release view "$TAG" --json tagName --jq .tagName > /dev/null || { echo "::error::No release $TAG to add the Mac files to."; exit 1; }
+          sha=$(git rev-parse --verify "refs/tags/$TAG^{commit}") || { echo "::error::No tag $TAG."; exit 1; }
+          echo "Adding the Mac files to $TAG ($sha)."
+          echo "version=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   build:
     needs: prepare
@@ -79,13 +120,16 @@ jobs:
     secrets: inherit
     with:
       version: ${{ needs.prepare.outputs.version }}
-      sha: ${{ github.sha }}
+      sha: ${{ needs.prepare.outputs.sha }}
       notes: ${{ needs.prepare.outputs.notes }}
+      platforms: ${{ inputs.platforms }}
 
   # What a user gets: the published DMG and zip match SHA256SUMS.txt, and the app in each
   # is signed with FriedLiver's certificate (not ad hoc, not a cdhash) and verifies strictly.
+  # Not for windows-linux, which publishes no Mac files (macos-add verifies them once added).
   verify:
     needs: [prepare, build]
+    if: inputs.platforms != 'windows-linux'
     runs-on: macos-latest
     timeout-minutes: 30
     permissions:

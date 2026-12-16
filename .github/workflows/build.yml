@@ -26,6 +26,11 @@ on:
         description: Release notes (Markdown)
         type: string
         required: true
+      platforms:
+        description: 'all, windows-linux (a release without the Mac files) or macos-add (the Mac files for the existing release `version`)'
+        type: string
+        required: false
+        default: all
 
 # Read-only everywhere; only the release job below can write, and only releases.
 permissions:
@@ -38,16 +43,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The OSes to build: every one, unless release.yml asks for windows-linux or macos-add (inputs.platforms).
+  platforms:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      include: ${{ steps.pick.outputs.include }}
+    steps:
+      - id: pick
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          win='{"os":"windows-latest","target":"win32-x64","artifact":"friedliver-fork-windows-x64"}'
+          mac='{"os":"macos-latest","target":"darwin-arm64","artifact":"friedliver-fork-macos-arm64"}'
+          # 24.04, not ubuntu-latest: on 26.04 (dpkg 1.23) upstream's bundled dpkg-shlibdeps.pl dies in the .deb step
+          # ("Can't use an undefined value as a HASH reference at Dpkg/Shlibs/SymbolFile.pm"). Lift when upstream's copy works there.
+          linux='{"os":"ubuntu-24.04","target":"linux-x64","artifact":"friedliver-fork-linux-x64"}'
+          case "$PLATFORMS" in
+            ''|all) include="[$win,$mac,$linux]" ;;
+            windows-linux) include="[$win,$linux]" ;;
+            macos-add) include="[$mac]" ;;
+            *) echo "::error::platforms is all, windows-linux or macos-add, not $PLATFORMS"; exit 1 ;;
+          esac
+          echo "include=$include" | tee -a "$GITHUB_OUTPUT"
+
   build:
+    needs: platforms
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: windows-latest, target: win32-x64, artifact: friedliver-fork-windows-x64 }
-          - { os: macos-latest, target: darwin-arm64, artifact: friedliver-fork-macos-arm64 }
-          # 24.04, not ubuntu-latest: on 26.04 (dpkg 1.23) upstream's bundled dpkg-shlibdeps.pl dies in the .deb step
-          # ("Can't use an undefined value as a HASH reference at Dpkg/Shlibs/SymbolFile.pm"). Lift when upstream's copy works there.
-          - { os: ubuntu-24.04, target: linux-x64, artifact: friedliver-fork-linux-x64 }
+        include: ${{ fromJSON(needs.platforms.outputs.include) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 300
     env:
@@ -224,7 +249,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.platforms == 'windows-linux' && '["windows-latest"]' || inputs.platforms == 'macos-add' && '["macos-latest"]' || '["macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -250,7 +275,7 @@ jobs:
   # against its computed-style baseline (scripts/workbench-shots.mjs, artifact workbench-shots).
   shots:
     needs: build
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.platforms != 'windows-linux' }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -294,13 +319,30 @@ jobs:
           pattern: friedliver-fork-*
           path: release
           merge-multiple: true
+      # windows-linux: only those files (no Mac DMG yet). macos-add: the Mac lines merged into the release's
+      # SHA256SUMS.txt, replacing any for the same names, so the Windows and Linux lines stay.
       - name: Checksums
         working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.version || github.ref_name }}
+          PLATFORMS: ${{ inputs.platforms }}
         run: |
-          sha256sum -- * > SHA256SUMS.txt
+          set -euo pipefail
+          sha256sum -- * > "$RUNNER_TEMP/new-sums.txt"
+          if [ "$PLATFORMS" != windows-linux ]; then
+            # The app's installer refuses an update whose DMG isn't listed here.
+            grep -Eq '  FriedLiver-darwin-arm64-.+\.dmg$' "$RUNNER_TEMP/new-sums.txt" || { echo "::error::no macOS arm64 DMG in the release"; exit 1; }
+          fi
+          if [ "$PLATFORMS" = macos-add ]; then
+            gh release download "$TAG" -p SHA256SUMS.txt -O "$RUNNER_TEMP/old-sums.txt"
+            awk 'NR == FNR { new[$2] = 1; next } !($2 in new)' "$RUNNER_TEMP/new-sums.txt" "$RUNNER_TEMP/old-sums.txt" > SHA256SUMS.txt
+            cat "$RUNNER_TEMP/new-sums.txt" >> SHA256SUMS.txt
+          else
+            cp "$RUNNER_TEMP/new-sums.txt" SHA256SUMS.txt
+          fi
           cat SHA256SUMS.txt
-          # The app's installer refuses an update whose DMG isn't listed here.
-          grep -Eq '  FriedLiver-darwin-arm64-.+\.dmg$' SHA256SUMS.txt || { echo "::error::no macOS arm64 DMG in the release"; exit 1; }
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -308,6 +350,7 @@ jobs:
           TAG: ${{ inputs.version || github.ref_name }}
           SHA: ${{ inputs.sha }}
           NOTES: ${{ inputs.notes }}
+          PLATFORMS: ${{ inputs.platforms }}
         run: |
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]; then
             echo "::error::Release tags look like v1.142.0 or v1.142.0-2, not $TAG"
@@ -317,12 +360,17 @@ jobs:
             echo "::error::Not a commit: $SHA"
             exit 1
           fi
-          if gh release view "$TAG" > /dev/null 2>&1; then
+          if [ "$PLATFORMS" = macos-add ]; then
+            # Into the existing release only; --clobber replaces SHA256SUMS.txt with the merged one.
+            gh release view "$TAG" > /dev/null || { echo "::error::No release $TAG to add the Mac files to."; exit 1; }
+            gh release upload "$TAG" release/* --clobber
+          elif gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" release/* --clobber
           elif [ -n "$SHA" ]; then
             # release.yml: the release creates the tag on that commit, so a failed build leaves no tag behind.
             # (A tag made with the workflow token starts no other workflow, so this doesn't build twice.)
             printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+            if [ "$PLATFORMS" = windows-linux ]; then printf '\n%s\n' 'macOS files will be added to this release shortly.' >> "$RUNNER_TEMP/notes.md"; fi
             gh release create "$TAG" release/* --target "$SHA" --title "FriedLiver ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"
           else
             gh release create "$TAG" release/* --verify-tag --title "FriedLiver ${TAG#v}" --generate-notes
