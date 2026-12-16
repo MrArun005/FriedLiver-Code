@@ -70,3 +70,5 @@
 {"sh":"powershell -NoProfile -Command \"$w=New-Object -ComObject WScript.Shell; Add-Type -AssemblyName System.Windows.Forms; Add-Type @'\nusing System; using System.Runtime.InteropServices;\npublic class K { [DllImport(\\\"user32.dll\\\")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e); }\n'@; [K]::keybd_event(0x1B,0,0,[UIntPtr]::Zero); [K]::keybd_event(0x1B,0,2,[UIntPtr]::Zero); Start-Sleep -Milliseconds 300; [K]::keybd_event(0x5B,0,0,[UIntPtr]::Zero); [K]::keybd_event(0x27,0,0,[UIntPtr]::Zero); [K]::keybd_event(0x27,0,2,[UIntPtr]::Zero); [K]::keybd_event(0x5B,0,2,[UIntPtr]::Zero); 'snap'\"","wait":0,"shot":false}
 {"wait":2000,"shot":true}
 {"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); node -e \"const o=require(process.argv[1]);console.log(o.ok,o.ms);console.log((o.content||[]).map(c=>c.text||'').join('\\n').slice(0,3000))\" \"$R/out/$f\"","shot":false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1226 1056", "wait": 2000, "shot": true}
+{"relay":{"tool":"system_ui_read","args":{"app":"chrome"}},"relayWaitMs":3000,"shot":false}
