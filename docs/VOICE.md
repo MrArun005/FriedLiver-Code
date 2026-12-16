@@ -143,26 +143,38 @@ is cheap to keep listening and it hears it reliably (16 of 16 in the bench below
 public domain), at two speeds, and hears each as the app does: System.Speech's wake grammar finds where "Hey Fox"
 ends, then the rest is fed in 50 ms pieces through the endpointing to each recognizer
 (`companion-cross/test/voice-bench.js`). Word error rate is on the request only; latency is from the end of the
-speech to the words (the 300 ms pause plus whisper's time). Run 49877590705, 4 vCPUs (Xeon Platinum 8573C):
+speech to the words (the 300 ms pause plus whisper's time). Run 49881087575, 4 vCPUs (Xeon Platinum 8573C):
 
 | Recognizer | WER | Exact (of 16) | End of speech → words, median / p90 | whisper alone, median |
 |---|---|---|---|---|
-| System.Speech dictation (before) | 83.5% | 1 | ≥ 2.5 s (waited out 2.5 s of quiet) | — |
-| whisper.cpp tiny.en q5_1 (32 MB) | 22.3% | 9 | 741 / 1480 ms | 441 ms |
-| whisper.cpp base.en q5_1 (60 MB) | 2.3% | 14 | 1095 / 1138 ms | 795 ms |
-| **whisper.cpp base.en q8_0 (82 MB), the one used** | **2.3%** | **14** | **955 / 973 ms** | **655 ms** |
-| whisper.cpp small.en q5_1 (190 MB) | 4.4% | 13 | 2971 / 3033 ms | 2671 ms |
+| System.Speech dictation (before) | 79.4% | 0 | ≥ 2.5 s (waited out 2.5 s of quiet) | — |
+| whisper.cpp tiny.en q5_1 (32 MB) | 32.7% | 7 | 685 / 1295 ms | 385 ms |
+| whisper.cpp base.en q5_1 (60 MB) | 2.1% | 15 | 994 / 1017 ms | 694 ms |
+| **whisper.cpp base.en q8_0 (82 MB), the one used** | **0.0%** | **16** | **849 / 870 ms** | **549 ms** |
+| whisper.cpp small.en q5_1 (190 MB) | 4.2% | 14 | 2643 / 2722 ms | 2343 ms |
 
-System.Speech heard "Make me a React counter app" as "But we are a tax shelter at" and "Scroll down" as "Droll don't";
-base.en heard every demo line exactly. base.en q8_0 is as accurate as q5_1 and faster on this CPU; small.en is no
-more accurate here and three times slower; tiny.en is fast but misses one word in five. **The early final** gives the
-agent the words a median 955 ms after you stop, against 2.5 s + 655 ms = about 3.2 s when waiting out the quiet: about
-**2.2 s sooner**, with no transcript dropped on these clips (every clip's final came at its first pause after the
-request). On the real-desktop check (`test/whisper-win.js`, AMD EPYC, 4 vCPUs) the median was 935 ms.
+Piper's voice varies a little from run to run; the run before (49877590705) gave System.Speech 83.5%, base.en q5_1 and
+q8_0 2.3% each (955 ms median for q8_0), small.en 4.4%. System.Speech heard "Make me a React counter app" as "But we
+are a tax shelter at" and "Scroll down" as "Droll don't". base.en q8_0 is as accurate as q5_1 or better and faster on
+this CPU; small.en is no more accurate here and three times slower; tiny.en is fast but misses a word in three to five.
+**The early final** gives the agent the words a median 849 ms after you stop, against 2.5 s + 549 ms ≈ 3.0 s when
+waiting out the quiet: about **2.2 s sooner**, with no transcript dropped on these clips (every final came at the
+first pause after the request). On the real-desktop check (`test/whisper-win.js`, AMD EPYC, 4 vCPUs) the median was
+935 ms.
 
-### On the Mac
+### On the Mac: an option
 
-The Mac keeps `SFSpeechRecognizer` with on-device recognition: MAC_DECISION
+The same bench on CI's Mac (Apple M1, virtual, 3 CPUs; whole clips, "Hey Fox" taken off the text) measured the Mac
+Companion's on-device `SFSpeechRecognizer` at **16.5% WER** (8 of 16 exact: "make me a red hack counter app", "run in
+PM install", "now tested in Chrome") against **5.2%** for whisper.cpp base.en q8_0 (13 of 16; 576 ms median from the end
+of the speech) and 3.1% for small.en q5_1 (2.5 s). That is clearly better, so the Mac offers it as an option,
+**Wake Word › Accurate Speech (whisper.cpp)**, off by default: Apple's recognizer still streams the words while you
+talk and hears the wake word, and when the request ends whisper.cpp gives the final words from the same audio
+(`WhisperRunner.swift`, `CompanionCore/Whisper.swift`: the same pinned model, SHA-256 and arguments as Windows; the
+model downloads once into `~/Library/Application Support/FriedLiver Companion/whisper` when you turn it on). The audio
+for it is held in memory (16 kHz mono, at most two minutes), handed to whisper-cli on stdin and zeroed after; if
+whisper fails, Apple's words are sent. whisper-cli is built from the pinned source by the same script and signed into
+the app (`scripts/bundle.sh`).
 
 ## Instant commands
 

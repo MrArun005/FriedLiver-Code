@@ -115,7 +115,7 @@ const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) 
   // ---- no audio written anywhere: the temp folder and the user data hold no new sound files but the test's own ----
   const fresh = [];
   const look = (d, depth) => {
-    let list = [];
+    let list;
     try { list = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
     for (const e of list) {
       const p = path.join(d, e.name);

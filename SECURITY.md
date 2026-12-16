@@ -433,7 +433,8 @@ digest GitHub recorded for the asset at upload is refused (one without a digest
 is never offered). On first use of voice on Windows the Companion downloads its
 speech model once from huggingface.co at a pinned commit and refuses it unless its
 size and SHA-256 match the pins in `companion-cross/src/whisper.js` (Settings ›
-Accurate Speech off skips it). There is no telemetry. Agents talk
+Accurate Speech off skips it); the Mac Companion does the same only when its
+Accurate Speech option is turned on. There is no telemetry. Agents talk
 to their own vendors. The Agents extension listens on one port, on 127.0.0.1
 only, for agents that reach the FriedLiver tools over HTTP ("The HTTP
 endpoint" below). FriedLiver Remote, when you turn it on, listens on the LAN
@@ -563,7 +564,10 @@ checks (`parseCall`, `src/host/bridgeRequests.ts`).
   SHA-256 are pinned in `companion-cross/src/whisper.js`: the download is hashed as it arrives and deleted on any
   mismatch (or if it grows past the size), and the file is hashed again before its first use in each run, so a
   changed model is never loaded. A model is data for whisper.cpp's parser, not code; the pin is what keeps a
-  substituted one out. Until it is there, System.Speech hears the request.
+  substituted one out. Until it is there, System.Speech hears the request. The Mac Companion offers the same model
+  as an option (Wake Word › Accurate Speech, off by default; `CompanionCore/Whisper.swift` pins the same URL and
+  SHA-256, checked before the file is moved into place and before use; redirects only to HTTPS), with whisper-cli
+  built from the same pinned source and signed into the app.
 - **Instant commands** ("scroll down", "next tab", "open Notepad", "again"; `shared/instant.ts`) are a fixed grammar
   in the editor, each run as one `system_*` call through `bridgeCall`, so the same approvals, rate limits, settings
   and audit log apply as for an agent's call; the voice link still cannot approve anything. The Companion's `front`

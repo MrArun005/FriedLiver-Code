@@ -106,9 +106,17 @@ jobs:
         with:
           name: bench-voices
           path: ${{ runner.temp }}/voices
-      - name: Build the Mac Companion
+      - name: Build whisper.cpp
+        working-directory: companion-cross
+        run: scripts/build-whisper.sh
+      - name: The Mac's whisper logic
         working-directory: companion-app
-        run: scripts/bundle.sh
+        run: swift test --filter WhisperModelTests
+      - name: Build the Mac Companion, with whisper-cli
+        working-directory: companion-app
+        run: |
+          scripts/bundle.sh
+          test -x dist/Companion.app/Contents/Resources/whisper/whisper-cli
       # The Mac Companion's own on-device recognizer on each clip (its --voice-check, as scripts/voice-check.sh runs it).
       - name: SFSpeechRecognizer on the clips
         working-directory: companion-app
@@ -128,9 +136,6 @@ jobs:
             [ -s "$out/$id.json" ] || dist/Companion.app/Contents/MacOS/Companion --voice-check "$f" --out "$out/$id.json" || true
             echo "$id: $(cat "$out/$id.json" 2>/dev/null)"
           done
-      - name: Build whisper.cpp
-        working-directory: companion-cross
-        run: scripts/build-whisper.sh
       - name: whisper.cpp on the same clips, against SFSpeechRecognizer
         working-directory: companion-cross
         run: node test/voice-bench.js "$RUNNER_TEMP/voices" test/fixtures/voice-bench.said.txt "$RUNNER_TEMP/models" base.en-q8_0,small.en-q5_1 --mac "$RUNNER_TEMP/mac"

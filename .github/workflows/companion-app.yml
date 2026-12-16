@@ -30,6 +30,9 @@ jobs:
           persist-credentials: false
       - name: Tests
         run: swift test
+      # whisper-cli for Wake Word › Accurate Speech, from whisper.cpp's pinned source; bundle.sh puts it in the app.
+      - name: Build whisper.cpp
+        run: ../companion-cross/scripts/build-whisper.sh
       - name: Build the app
         run: scripts/bundle.sh
       # The first launch (no settings): its setup window shows by itself, is used through Accessibility as a person's

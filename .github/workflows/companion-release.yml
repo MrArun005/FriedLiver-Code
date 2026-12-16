@@ -83,6 +83,9 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           echo "MACOS_SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
           echo "MACOS_SIGN_IDENTITY=$MACOS_SIGN_IDENTITY" >> "$GITHUB_ENV"
+      # whisper-cli for Wake Word › Accurate Speech, from whisper.cpp's pinned source; bundle.sh signs it into the app.
+      - name: Build whisper.cpp
+        run: ../companion-cross/scripts/build-whisper.sh
       - name: Build and sign
         env:
           VERSION: ${{ inputs.version }}
