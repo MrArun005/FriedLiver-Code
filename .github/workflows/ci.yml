@@ -105,6 +105,30 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           node scripts/ui-harness.mjs --only first-run --out "$RUNNER_TEMP/first-run"
+      # What a new user meets (Linux first): Restricted Mode's trust page, the Welcome box with no agent connected (the
+      # words kept), the mic with no microphone, Mac & Windows control greyed on Linux, chat modes vs app control.
+      - name: New-user pages
+        if: always() && runner.os == 'Linux'
+        working-directory: extensions/friedliver-agents
+        run: node scripts/ui-harness.mjs --no-build --only new-user --out "$RUNNER_TEMP/new-user"
+      - name: New-user pictures
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: new-user-pages
+          path: ${{ runner.temp }}/new-user
+          if-no-files-found: warn
+      # Every patch applies, in order, to the upstream VS Code tag upstream.json pins (as scripts/prepare.mjs applies them).
+      - name: Patches apply to the pinned upstream
+        if: runner.os == 'Linux'
+        run: |
+          tag=$(node -p "require('./upstream.json').tag")
+          git clone -q --depth 1 --branch "$tag" https://github.com/microsoft/vscode.git "$RUNNER_TEMP/vscode" 2>/dev/null
+          for p in patches/*.patch; do
+            git -C "$RUNNER_TEMP/vscode" apply --check --whitespace=nowarn "$PWD/$p" || { echo "::error::$p does not apply to $tag"; exit 1; }
+            git -C "$RUNNER_TEMP/vscode" apply --whitespace=nowarn "$PWD/$p"
+            echo "applied $p"
+          done
       - name: First-run setup pictures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

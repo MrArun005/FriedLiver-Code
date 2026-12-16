@@ -7,6 +7,7 @@ import type { VendorAgentId } from '@friedliver/main/agents/registry';
 import { Accounts } from './host/accounts';
 import { ACCOUNTS_PANEL, AccountsPage, userSettingObject } from './host/accountsPage';
 import { execFile } from 'node:child_process';
+import { activateRestricted } from './restricted';
 import { BrowserPanel } from './host/browser';
 import { ActionBatcher } from './host/batch';
 import { runRewind } from './host/rewindFlow';
@@ -20,7 +21,7 @@ import { registerBeforeProvider, viewChanges } from './host/changes';
 import { AgentCore, VENDOR_AGENTS, messageOf } from './host/core';
 import { CustomSecrets, parseCustomAgents, publicCustomAgents, type CustomAgentConfig } from './host/customAgents';
 import { OTHER_AGENTS } from './host/otherAgents';
-import { Dictation, dictationSettings, PRIVACY_PANES, helperArgs, helperPath } from './host/dictation';
+import { Dictation, dictationSettings, helperArgs, helperPath, micSettings } from './host/dictation';
 import { EditorAgent } from './host/editor';
 import { InlineEditor } from './host/inlineEditor';
 import { imagePreview, imageThumb, workerScaler } from './host/imageAccess';
@@ -34,6 +35,7 @@ import { SetupPage, type SetupHost } from './host/setupPage';
 import { runTryIt } from './host/setupTry';
 import { readSharedSetup, writeSharedSetup } from './host/setupShare';
 import { AGENT_TITLES, parseChoices, SETUP_AGENTS, SETUP_TOOLS } from './shared/firstRun';
+import { draftFrom } from './shared/welcome';
 import { ActionHistory } from './host/actionHistory';
 import { HistoryPage } from './host/historyPage';
 import { isUiTool } from './shared/system';
@@ -83,6 +85,8 @@ let controller: Controller | undefined;
 const CLAUDE_CONFIG = () => path.join(os.homedir(), '.claude.json');
 
 export async function activate(context: vscode.ExtensionContext) {
+  // Restricted Mode: only the views that say why nothing starts and offer to trust the folder (src/restricted.ts).
+  if (!vscode.workspace.isTrusted) return activateRestricted(context);
   controller = new Controller(context);
   await controller.start();
   context.subscriptions.push(startUpdateChecks(context));
@@ -224,12 +228,9 @@ export class Controller {
       return helperArgs(voice.get('language'), voice.get('silenceSeconds'));
     },
     post: (surface, chatId, update) => post(surface, { type: 'dictation', chatId, ...update }),
-    denied: (code) => {
-      void vscode.window.showWarningMessage('FriedLiver needs microphone and speech permission', 'Open System Settings').then((pick) => {
-        if (pick) void vscode.env.openExternal(vscode.Uri.parse(PRIVACY_PANES[code], true));
-      });
-    },
-    failed: (message) => void vscode.window.showWarningMessage(`Dictation stopped: ${message}`),
+    // Both are said under the message box, with a link to the settings and "type instead" (shared/dictation.ts micProblem).
+    denied: (code) => this.log.warn(`Dictation: ${code === 'mic-denied' ? 'microphone' : 'speech recognition'} permission is off.`),
+    failed: (message) => this.log.warn(`Dictation stopped: ${message}`),
   });
 
   constructor(private readonly context: vscode.ExtensionContext) {
@@ -543,7 +544,8 @@ export class Controller {
     if (context.extensionMode !== vscode.ExtensionMode.Test) void this.connectClaude(false);
     command('friedliver.toggleCodeAndChat', () => this.toggleCodeAndChat());
     command('friedliver.openTasks', () => this.openTasks());
-    command('friedliver.welcome', () => this.openWelcome());
+    // `{ draft }`: what was typed in the built-in Agents window, which patch 0230 sends here instead of opening it.
+    command('friedliver.welcome', (opts?: unknown) => this.openWelcome(draftFrom(opts)));
     // The title bar's Needs-you pill (§2.33) opens the Agent Manager, where Needs you is the first column.
     command('friedliver.needsYou.open', () => this.openTasks());
     // The first start on a Mac or PC opens the setup once, beside the Welcome page, until it is finished.
@@ -954,7 +956,11 @@ export class Controller {
             post(surface, { type: 'imageStore', store: this.imageInfo() });
             this.refreshClaudeSessions();
           }
-          if (surface.kind === 'welcome') void this.sendRecent(surface);
+          if (surface.kind === 'welcome') {
+            void this.sendRecent(surface);
+            if (this.welcomeDraft) post(surface, { type: 'draft', text: this.welcomeDraft });
+            this.welcomeDraft = undefined;
+          }
           if (surface.kind === 'chat') {
             this.replay = this.replay.filter((r) => r.until > Date.now());
             for (const r of this.replay) post(surface, r.message);
@@ -1046,6 +1052,11 @@ export class Controller {
         case 'dictationSettings': {
           const settings = dictationSettings();
           if (settings) await vscode.env.openExternal(vscode.Uri.parse(settings, true));
+          return;
+        }
+        case 'micSettings': {
+          const pane = micSettings();
+          if (pane) await vscode.env.openExternal(vscode.Uri.parse(pane, true));
           return;
         }
         case 'dictate':
@@ -1440,9 +1451,18 @@ export class Controller {
   }
 
   /** The Welcome page (COMPONENTS.md v2 §2.38): live agents, recent folders, an Ask box. */
-  openWelcome(): void {
+  /** A request typed elsewhere waiting for the Welcome page's box (sent when the page says it is ready). */
+  private welcomeDraft?: string;
+
+  openWelcome(draft?: string): void {
+    if (draft) this.welcomeDraft = draft;
     if (this.welcomePanel) {
       this.welcomePanel.reveal();
+      const surface = [...this.surfaces].find((s) => s.kind === 'welcome');
+      if (surface && this.welcomeDraft) {
+        post(surface, { type: 'draft', text: this.welcomeDraft });
+        this.welcomeDraft = undefined;
+      }
       return;
     }
     const panel = vscode.window.createWebviewPanel('friedliver.welcome', 'Welcome', vscode.ViewColumn.Active, { retainContextWhenHidden: false });
@@ -2410,3 +2430,4 @@ function markFile(agent: AgentKey): string {
 function clamp(value: number, min: number, max: number): number {
   return Number.isFinite(value) ? Math.min(Math.max(Math.round(value), min), max) : min;
 }
+

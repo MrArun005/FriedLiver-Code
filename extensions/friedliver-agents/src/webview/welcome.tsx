@@ -10,7 +10,7 @@ import type { AgentKey, ChatView } from '../shared/model';
 import { agentFace } from '../shared/model';
 import { isVendor, preselectAgents } from '../shared/accounts';
 import { ago, cardLine, needsYou, openChats, planProgress } from '../shared/view';
-import { connectStatus, welcomeSummary } from '../shared/welcome';
+import { canStart, connectStatus, welcomeSummary } from '../shared/welcome';
 import { Dot, send, useHost, useNow, useRoster } from './common';
 import { AskBox, Avatar, Block, BlockItem, BlockNote, BlockSub, BrandMark, Button, Eyebrow, Icon, Keycaps, Mega, Progress, type IconName } from './ui';
 
@@ -31,19 +31,29 @@ function Welcome() {
   const [recent, setRecent] = useState<RecentFolder[]>([]);
   const { state } = useHost((m) => {
     if (m.type === 'recent') setRecent(m.items);
+    // Words typed in the built-in Agents window (patch 0230): kept here, never sent by themselves.
+    if (m.type === 'draft') {
+      setText(m.text);
+      setBlocked(false);
+    }
   });
   const now = useNow(30_000);
   const roster = useRoster();
   const [text, setText] = useState('');
+  /** Start was pressed with no agent connected: the words stay and the page says what to do. */
+  const [blocked, setBlocked] = useState(false);
   const agent: AgentKey = preselectAgents(roster, ['claude'])[0] ?? 'claude';
   const chats = openChats(state.chats);
   const sum = welcomeSummary(chats, now);
   const firstRun = !recent.length && !state.chats.length;
+  const ready = canStart(agent, roster.signIn[agent]);
   const start = () => {
     const prompt = text.trim();
     if (!prompt) return;
+    if (!ready.ok) return setBlocked(true);
     send({ type: 'createTask', agent, prompt, worktree: false });
     setText('');
+    setBlocked(false);
   };
   const open = (c: ChatView) => send({ type: 'openChat', chatId: c.id });
 
@@ -78,6 +88,21 @@ function Welcome() {
           </Button>
         </AskBox>
       </div>
+      {blocked && !ready.ok && (
+        <div class="wl-blocked" role="alert" data-blocked="">
+          <Icon name="info" />
+          <span class="wl-two">
+            <b>{ready.title}</b>
+            <span>{ready.detail}</span>
+          </span>
+          <Button size="sm" variant="primary" onClick={() => send({ type: 'openAccounts', agent })}>
+            {roster.signIn[agent] === 'not-installed' ? `Set up ${agentFace(agent).name}` : `Sign in to ${agentFace(agent).name}`}
+          </Button>
+          <Button size="sm" variant="quiet" onClick={() => send({ type: 'createTask', agent: 'demo', prompt: text.trim(), worktree: false })}>
+            Try it with the demo agent
+          </Button>
+        </div>
+      )}
 
       {firstRun ? (
         <div class="wl-blocks wl-first">

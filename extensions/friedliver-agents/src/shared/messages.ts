@@ -39,6 +39,8 @@ export type WebviewMessage =
   | { type: 'attach'; chatId?: string }
   /** Opens System Settings › Keyboard › Dictation (the mic's hint links there). */
   | { type: 'dictationSettings' }
+  /** The composer's "Microphone settings", after the mic found no microphone or was refused. */
+  | { type: 'micSettings' }
   /** The composer's mic: start (`on`) or stop dictating into that chat's message box. */
   | { type: 'dictate'; chatId: string; on: boolean }
   /** A step's image: the host answers with imageSrc when the webview may show it. */
@@ -189,7 +191,9 @@ export type HostMessage =
   /** The Agent Manager turns to its Inbox (FriedLiver: Open Decision Inbox). */
   | { type: 'showInbox' }
   /** The Welcome page's recent folders, newest first (the webview answers with an index, never a path). */
-  | { type: 'recent'; items: RecentFolder[] };
+  | { type: 'recent'; items: RecentFolder[] }
+  /** Words typed elsewhere (the built-in Agents window FriedLiver replaces) for the Welcome page's Describe-a-task box. */
+  | { type: 'draft'; text: string };
 
 export interface RecentFolder {
   name: string;
@@ -344,6 +348,7 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
     case 'openInbox':
     case 'otherAgents':
     case 'addAgent':
+    case 'micSettings':
     case 'dictationSettings':
       return { type: m.type };
     case 'openRecent':

@@ -25,8 +25,8 @@
   ],
   "capabilities": {
     "untrustedWorkspaces": {
-      "supported": false,
-      "description": "Agents read, write and run commands in the workspace."
+      "supported": "limited",
+      "description": "In Restricted Mode FriedLiver only shows how to trust the folder: no agent starts, and nothing in the folder is read or run until you trust it."
     },
     "virtualWorkspaces": false
   },
@@ -1069,12 +1069,12 @@
             "edits"
           ],
           "enumDescriptions": [
-            "Edits and commands wait for you.",
-            "Edits go through without asking (each turn can be undone); commands wait for you."
+            "Manual: edits and commands wait for you.",
+            "Edit automatically: edits go through without asking (each turn can be undone); commands wait for you."
           ],
           "default": "ask",
           "scope": "machine",
-          "description": "The approval level new chats start at. Full auto is chosen per chat, never here. Read from user settings only, so a repository can't make agents run without asking."
+          "description": "The chat mode new chats start in: Manual or Edit automatically. Chat modes cover a chat's files and commands; Full auto, the third, is chosen per chat, never here. What agents do inside your other apps is App control (friedliver.system.appControl). Read from user settings only, so a repository can't make agents run without asking."
         },
         "friedliver.approvals.autoRoutineSeconds": {
           "type": "number",
@@ -1196,13 +1196,19 @@
           "type": "boolean",
           "default": true,
           "scope": "machine",
-          "markdownDescription": "Let agents ask to act on your Mac or Windows PC through the `system_*` tools: open apps, files and links, bring apps to the front, use the clipboard, show notifications, change the volume, run Shortcuts and screenshot a window. Each action asks you first and is logged in **FriedLiver: System Actions**. Not available on Linux. See docs/SYSTEM-CONTROL.md."
+          "markdownDescription": "**Mac & Windows only** (greyed out on Linux, where it does nothing). Let agents ask to act on your Mac or Windows PC through the `system_*` tools: open apps, files and links, bring apps to the front, use the clipboard, show notifications, change the volume, run Shortcuts and screenshot a window. Each action asks you first and is logged in **FriedLiver: System Actions**. How much they do inside apps is **App control** (`friedliver.system.appControl`). See docs/SYSTEM-CONTROL.md.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
         },
         "friedliver.system.fullAutoAllowed": {
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "Let chats on Full auto use the `system_*` tools without asking. Off: they still ask. Reading the clipboard, window screenshots and terminal-like apps ask every time either way. Only your user settings count."
+          "markdownDescription": "**Mac & Windows only.** **Full auto** is a chat mode (Manual, Edit automatically, Full auto: what an agent may do with a chat's files and commands). On: chats in Full auto may also use the Mac & Windows actions (`system_*`) without asking. Off: they still ask before they touch anything outside the project. Reading the clipboard, window screenshots and terminal-like apps ask every time either way. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
         },
         "friedliver.system.appControl": {
           "type": "string",
@@ -1211,18 +1217,24 @@
             "doit"
           ],
           "enumDescriptions": [
-            "Careful: ask before each app and before anything that sends, deletes or pays.",
-            "Do it: finish the task; stop only for money, for anything that can't be taken back (delete, overwrite, sign out, install, grant), in apps that hold secrets or run commands, and for passwords."
+            "Careful: ask before each app, and every time before anything that sends, deletes or pays.",
+            "Do it: finish the task in the app; stop only for money, for anything that can't be taken back (delete, overwrite, sign out, install, grant), in apps that hold secrets or run commands, and for passwords."
           ],
           "default": "careful",
           "scope": "machine",
-          "markdownDescription": "How much agents do inside your apps (`system_ui_*`) before they ask. Never on Full auto either way. Only your user settings count. See docs/SYSTEM-CONTROL.md, \"Careful and Do it\"."
+          "markdownDescription": "**Mac & Windows only.** **App control**: how much agents do inside your other apps (`system_ui_*`) before they ask, **Careful** or **Do it**. Separate from a chat's mode (Manual, Edit automatically, Full auto), which covers that chat's files and commands; a chat in Full auto still follows this. Only your user settings count. See docs/SYSTEM-CONTROL.md, \"Careful and Do it\".",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
         },
         "friedliver.system.showPointer": {
           "type": "boolean",
           "default": true,
           "scope": "machine",
-          "markdownDescription": "Show the FriedLiver pointer while agents act in your apps: FriedLiver's own cursor glides to the control it is about to use (or the exact point), with a small label like `Click · button \"Save\"` beside it, a moment before it acts. It never takes a click or the focus, and is never in the agent's window screenshots. Only your user settings count."
+          "markdownDescription": "**Mac & Windows only.** Show the FriedLiver pointer while agents act in your apps: FriedLiver's own cursor glides to the control it is about to use (or the exact point), with a small label like `Click · button \"Save\"` beside it, a moment before it acts. It never takes a click or the focus, and is never in the agent's window screenshots. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
         },
         "friedliver.system.pointerSpeed": {
           "type": "string",
@@ -1238,7 +1250,10 @@
           ],
           "default": "normal",
           "scope": "machine",
-          "markdownDescription": "How long the FriedLiver pointer shows what it is about to do, and how fast it moves between controls. It changes only what you see and that short wait; the safety checks are the same."
+          "markdownDescription": "**Mac & Windows only.** How long the FriedLiver pointer shows what it is about to do, and how fast it moves between controls. It changes only what you see and that short wait; the safety checks are the same.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
         },
         "friedliver.system.pointerColor": {
           "type": "string",
@@ -1246,19 +1261,28 @@
           "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
           "patternErrorMessage": "A colour like #2457e6.",
           "scope": "machine",
-          "markdownDescription": "The FriedLiver pointer's colour (cursor, label and notes), like `#2457e6`. The label's text is white or black, whichever reads at 4.5:1 or better on it."
+          "markdownDescription": "**Mac & Windows only.** The FriedLiver pointer's colour (cursor, label and notes), like `#2457e6`. The label's text is white or black, whichever reads at 4.5:1 or better on it.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
         },
         "friedliver.system.showMeHow": {
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "**Show me how** (teach mode): agents show you each step instead of doing it. FriedLiver's cursor glides to the control, circles it with a numbered note (\"1. Click Layers\") and waits for you to do it. Clicking, typing and keys in apps are refused while it is on. Turns on drawing on the screen and replies on the screen. Only your user settings count."
+          "markdownDescription": "**Mac & Windows only.** **Show me how** (teach mode): agents show you each step instead of doing it. FriedLiver's cursor glides to the control, circles it with a numbered note (\"1. Click Layers\") and waits for you to do it. Clicking, typing and keys in apps are refused while it is on. Turns on drawing on the screen and replies on the screen. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
         },
         "friedliver.system.doitOnlyListedSites": {
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "In **Do it** (`friedliver.system.appControl`), press a web page's vaguely named button (\"Continue\") only on the sites in `#friedliver.system.doitSites#`, and ask on every other site. Off (the default): Do it does so on any site, unless the page around the button is about money or deleting. Money, deleting and passwords stop everywhere either way. Only your user settings count."
+          "markdownDescription": "**Mac & Windows only.** In **Do it** (`friedliver.system.appControl`), press a web page's vaguely named button (\"Continue\") only on the sites in `#friedliver.system.doitSites#`, and ask on every other site. Off (the default): Do it does so on any site, unless the page around the button is about money or deleting. Money, deleting and passwords stop everywhere either way. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
         },
         "friedliver.system.doitSites": {
           "type": "array",
@@ -1267,7 +1291,10 @@
           },
           "default": [],
           "scope": "machine",
-          "markdownDescription": "The sites (`example.com`; subdomains count too) where **Do it** may press vaguely named web buttons when `#friedliver.system.doitOnlyListedSites#` is on. Edited on Agents & Accounts → Mac & Windows control. Only your user settings count."
+          "markdownDescription": "**Mac & Windows only.** The sites (`example.com`; subdomains count too) where **Do it** may press vaguely named web buttons when `#friedliver.system.doitOnlyListedSites#` is on. Edited on Agents & Accounts → Mac & Windows control. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
         },
         "friedliver.system.whileIWork": {
           "type": "string",
@@ -1281,7 +1308,10 @@
           ],
           "default": "background",
           "scope": "machine",
-          "markdownDescription": "What agents acting in your apps (`system_ui_*`) do while you use the computer. The Stop command stops them in either case. Only your user settings count."
+          "markdownDescription": "**Mac & Windows only.** What agents acting in your apps (`system_ui_*`) do while you use the computer. The Stop command stops them in either case. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
         },
         "friedliver.system.secondCheck": {
           "type": "string",
@@ -1295,12 +1325,15 @@
           ],
           "default": "rules",
           "scope": "machine",
-          "markdownDescription": "The second check before an agent acting in your apps (`system_ui_*`) sends, spends, deletes, installs or changes a permission: the step is weighed against your own words in the chat, never against what an app or web page says. Only your user settings count."
+          "markdownDescription": "**Mac & Windows only.** The second check before an agent acting in your apps (`system_ui_*`) sends, spends, deletes, installs or changes a permission: the step is weighed against your own words in the chat, never against what an app or web page says. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
         },
         "friedliver.system.tools": {
           "type": "object",
           "scope": "machine",
-          "markdownDescription": "Turn single `system_*` tools on or off.",
+          "markdownDescription": "**Mac & Windows only.** Turn single `system_*` tools on or off.",
           "properties": {
             "system_open": {
               "type": "boolean",
@@ -1419,7 +1452,10 @@
             "system_ui_annotate": false,
             "system_window": false,
             "system_ui_say": false
-          }
+          },
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
         },
         "friedliver.inlineEdit.agent": {
           "type": "string",
@@ -1536,6 +1572,13 @@
             ]
           }
         ]
+      }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "friedliver.accounts",
+        "contents": "Trust this folder to use agents. It is open in Restricted Mode: agents read, edit and run commands in it, so FriedLiver doesn't start them here until you trust it.\n[Trust this folder…](command:workbench.trust.manage)",
+        "when": "!isWorkspaceTrusted"
       }
     ]
   },

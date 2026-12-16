@@ -53,3 +53,21 @@ export function connectStatus(state: SignInState | undefined): { words: string; 
       return { words: 'Not checked yet', connected: false };
   }
 }
+
+/** The `{ draft }` the built-in Agents window's redirect passes (patch 0230): its text, capped, or nothing. */
+export function draftFrom(opts: unknown): string | undefined {
+  const d = typeof opts === 'object' && opts !== null ? (opts as { draft?: unknown }).draft : undefined;
+  return typeof d === 'string' && d.trim() ? d.slice(0, 20_000) : undefined;
+}
+
+/**
+ * Whether Start can hand the request to this agent now. Not when Agents & Accounts last found it not installed, not
+ * signed in, or failing: the words stay in the box and the page says what to do. Not checked yet: it starts, and the
+ * chat says what is missing if anything is (with Install and Try again).
+ */
+export function canStart(agent: string, state: SignInState | undefined): { ok: true } | { ok: false; title: string; detail: string } {
+  if (agent === 'demo' || state === undefined || state === 'signed-in') return { ok: true };
+  const name = agent === 'claude' ? 'Claude' : agent === 'codex' ? 'Codex' : agent === 'gemini' ? 'Gemini' : agent === 'antigravity' ? 'Antigravity' : 'The agent';
+  const why = state === 'not-installed' ? `${name} isn’t installed yet.` : state === 'needs-sign-in' ? `${name} is installed but not signed in.` : `${name} had a problem signing in.`;
+  return { ok: false, title: 'No agent connected yet', detail: `${why} Your request stays here: set it up, then press Start again.` };
+}

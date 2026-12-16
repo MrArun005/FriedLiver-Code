@@ -40,6 +40,9 @@
 //                   [--shot-tag before|after]: screenshots to ~/code/FriedLiver-Code-design/review/subagent-detail/
 //   --only labels   no numbered agent label ("Claude 9") in any rendered text or aria-label, tooltips aside
 //   --only narrow   the Modes and model menus and the approval cards fit a 200 and 290 px side bar, no text cut short
+//   --only new-user  what a new user meets on Linux and elsewhere: Restricted Mode's trust page, the Welcome box with no
+//                   agent connected (the words kept), the mic with no microphone, Mac & Windows control on Linux, and
+//                   the chat-mode / app-control wording (screenshots new-user-*.png to --out)
 //   --only first-run the first-run setup at every step (Mac, Windows, Linux), with what each control sends the host
 //                   (screenshots first-run-*.png to --out)
 
@@ -184,7 +187,7 @@ function withTabs(state, n) {
 }
 
 function page(params) {
-  const surface = ['tasks', 'chat', 'images', 'permissions', 'accounts', 'welcome', 'setup', 'history'].includes(params.get('surface')) ? params.get('surface') : 'tasks';
+  const surface = ['tasks', 'chat', 'images', 'permissions', 'accounts', 'welcome', 'setup', 'history', 'restricted'].includes(params.get('surface')) ? params.get('surface') : 'tasks';
   const theme = readTheme(params.get('theme') ?? 'black-blue');
   const side = params.get('side') === '1';
   const background = side ? theme.colors['sideBar.background'] : theme.colors['editor.background'];
@@ -222,7 +225,7 @@ function page(params) {
       : surface === 'history'
         ? { type: 'history', view: historyFixture(Date.now()) }
         : surface === 'accounts'
-      ? { type: 'accounts', view: { ...accountsFixture(Date.now()), ...(focus ? { focus: { agent: focus, n: 1 } } : {}), ...(params.get('form') ? { form: 1 } : {}) } }
+      ? { type: 'accounts', view: { ...accountsFixture(Date.now()), ...(params.get('platform') === 'linux' ? { system: { ...accountsFixture(Date.now()).system, supported: false, platform: 'other', enabled: true } } : {}), ...(focus ? { focus: { agent: focus, n: 1 } } : {}), ...(params.get('form') ? { form: 1 } : {}) } }
       : { type: 'snapshot', state: data.state, selected: params.get('select') ?? undefined, now: Date.now(), defaults: data.defaults, ...(params.get('discussLayout') ? { discussLayout: params.get('discussLayout') } : {}) };
   // textSize: a tab's saved text size, as vscode.setState would have kept it.
   const savedEntries = [['view', params.get('view')], ['textSize', params.get('textSize') && Number(params.get('textSize'))], ['imagesTab', params.get('imagesTab')], ['openTabs', openTabs]].filter(([, v]) => v);
@@ -422,7 +425,7 @@ async function shoot() {
     if (!ok) problems.push(what);
   };
 
-  const only = { 'agents-config': agentsConfigChecks, discuss: discussChecks, 'discuss-models': discussModelsChecks, images: imagesChecks, inbox: inboxChecks, approvals: approvalsChecks, labels: labelChecks, gutter: gutterChecks, narrow: narrowChecks, 'subagent-detail': subagentDetailChecks, 'manager-overflow': managerOverflowChecks, 'agent-errors': agentErrorsChecks, 'first-run': firstRunChecks }[opts.only ?? ''];
+  const only = { 'agents-config': agentsConfigChecks, discuss: discussChecks, 'discuss-models': discussModelsChecks, images: imagesChecks, inbox: inboxChecks, approvals: approvalsChecks, labels: labelChecks, gutter: gutterChecks, narrow: narrowChecks, 'subagent-detail': subagentDetailChecks, 'manager-overflow': managerOverflowChecks, 'agent-errors': agentErrorsChecks, 'first-run': firstRunChecks, 'new-user': newUserChecks }[opts.only ?? ''];
   if (only) {
     await only({ open, check, posted, save });
     await browser.close();
@@ -620,7 +623,7 @@ async function shoot() {
     const last = async () => (await posted(p)).at(-1);
     await p.click('.cc-mode');
     const modes = await p.locator('.cc-modes-menu .cc-item-name').allInnerTexts();
-    check(['Manual', 'Edit automatically', 'Plan', 'Auto'].every((m) => modes.includes(m)), `Modes lists Manual, Edit automatically, Plan, Auto [${modes}]`);
+    check(['Manual', 'Edit automatically', 'Plan', 'Full auto'].every((m) => modes.includes(m)), `Modes lists Manual, Edit automatically, Plan, Full auto [${modes}]`);
     check(await p.locator('.cc-modes-menu .cc-keys:has-text("tab to switch")').isVisible(), 'Modes says ⇧ + tab switches');
     check((await p.locator('.cc-modes-menu .cc-slider[role="slider"]').count()) === 1, 'Modes has the effort slider');
     await p.click('.cc-modes-menu [role="menuitemradio"]:has(.cc-item-name:text-is("Edit automatically"))');
@@ -1012,7 +1015,7 @@ async function shoot() {
       await q.close();
     }
     const p = await open('surface=chat&select=chat-c6', 1200, 700);
-    check((await p.locator('.cc-mode').innerText()).trim() === 'Auto', 'the mode button reads Auto in Full auto (the agent’s Bypass is no more permissive)');
+    check((await p.locator('.cc-mode').innerText()).trim() === 'Full auto', 'the mode button reads Full auto (the agent’s Bypass is no more permissive)');
     // Manual while Claude itself bypasses permissions: the button must say Bypass, loud, and the menu check it.
     await p.evaluate(() => window.postMessage({ type: 'action', action: { t: 'approval', chatId: 'chat-c6', level: 'ask' } }, '*'));
     await p.waitForTimeout(50);
@@ -2950,6 +2953,120 @@ async function firstRunChecks({ open, check }) {
         }
         await p.close();
       }
+    }
+  }
+}
+
+/** --only new-user: see the usage line. */
+async function newUserChecks({ open, check }) {
+  const out = opts.out;
+  fs.mkdirSync(out, { recursive: true });
+  const shot = async (p, name) => {
+    const file = path.join(out, `new-user-${name}.png`);
+    await p.screenshot({ path: file, animations: 'disabled', caret: 'hide' });
+    console.log(`  ${file}`);
+  };
+  const posted = (p) => p.evaluate(() => window.__posted.filter((m) => !['ready', 'seen', 'draft', 'imageThumb', 'imageSrc', 'select'].includes(m.type)));
+  // The product's own words for a mic problem (shared/dictation.ts), bundled as the harness does the host's image code.
+  const dictationCode = path.join(path.dirname(hostCode), 'dictation.cjs');
+  {
+    const { build } = await import('esbuild');
+    await build({ entryPoints: [path.join(ext, 'src/shared/dictation.ts')], bundle: true, platform: 'node', format: 'cjs', outfile: dictationCode, logLevel: 'error' });
+  }
+  const { micProblem } = createRequire(import.meta.url)(dictationCode);
+
+  for (const [theme, tone] of [['dark-2026', 'dark'], ['light-2026', 'light']]) {
+    // 1. Restricted Mode: the Agents view in a folder not trusted yet.
+    for (const width of [320, 900]) {
+      const p = await open(`surface=restricted&theme=${theme}&platform=linux&side=1`, width, 640);
+      const text = await p.locator('#root').innerText();
+      check(text.includes('Trust this folder to use agents') && /Restricted Mode/.test(text) && /read, edit and run commands/.test(text), `${tone} ${width}: Restricted Mode says what and why`);
+      check(await p.getByRole('button', { name: 'Trust this folder…' }).isVisible(), `${tone} ${width}: a Trust button`);
+      const box = await p.locator('main').boundingBox();
+      check(!!box && box.height > 120, `${tone} ${width}: the view is not empty`);
+      await shot(p, `restricted-${width}-${tone}`);
+      await p.getByRole('button', { name: 'Trust this folder…' }).click();
+      await p.getByRole('button', { name: 'Open another folder…' }).click();
+      check(JSON.stringify((await p.evaluate(() => window.__posted)).map((m) => m.type)) === JSON.stringify(['ready', 'trust', 'openFolder']), `${tone} ${width}: Trust asks the editor's own trust dialog, nothing else`);
+      await p.close();
+    }
+
+    // 2. The Welcome box with no agent connected: a request from the Agents window arrives as a draft and is kept.
+    {
+      const p = await open(`surface=welcome&theme=${theme}&empty=1&firstRun=1&platform=linux`, 1100, 820);
+      await p.evaluate(() => window.postMessage({ type: 'roster', roster: { agents: ['claude', 'codex', 'gemini'], signIn: { claude: 'not-installed', codex: 'not-installed', gemini: 'not-installed' } } }, '*'));
+      await p.evaluate(() => window.postMessage({ type: 'draft', text: 'add a dark mode toggle to settings' }, '*'));
+      const box = p.locator('.wl-ask-row textarea, .wl-ask-row [contenteditable], .wl-ask-row input').first();
+      await p.waitForTimeout(100);
+      check((await box.inputValue()) === 'add a dark mode toggle to settings', `${tone}: the draft from the Agents window is in the box`);
+      await p.keyboard.press('Enter');
+      await box.focus();
+      await p.keyboard.press('Enter');
+      await p.getByRole('button', { name: 'Start' }).click();
+      check(!(await posted(p)).some((m) => m.type === 'createTask'), `${tone}: with no agent connected, nothing is started`);
+      check((await box.inputValue()) === 'add a dark mode toggle to settings', `${tone}: and the words stay`);
+      const note = await p.locator('[data-blocked]').innerText();
+      check(note.includes('No agent connected yet') && note.includes('Claude isn’t installed yet') && note.includes('Your request stays here'), `${tone}: it says why [${note.replace(/\s+/g, ' ')}]`);
+      await shot(p, `welcome-no-agent-${tone}`);
+      await p.getByRole('button', { name: 'Set up Claude' }).click();
+      check((await posted(p)).some((m) => m.type === 'openAccounts' && m.agent === 'claude'), `${tone}: Set up opens Claude's card in Agents & Accounts`);
+      await p.getByRole('button', { name: 'Try it with the demo agent' }).click();
+      check((await posted(p)).some((m) => m.type === 'createTask' && m.agent === 'demo' && m.prompt === 'add a dark mode toggle to settings'), `${tone}: or the demo agent takes the same words`);
+      await p.close();
+    }
+
+    // 3. The mic with no microphone: the composer's mic (macOS's on-device helper) says so on screen, with the
+    // microphone settings and "type instead". Elsewhere the composer has no mic to sit silent.
+    for (const platform of ['mac', 'windows', 'linux']) {
+      const p = await open(`surface=chat&theme=${theme}&select=chat-c5&platform=${platform}`, 900, 760);
+      if (platform !== 'mac') {
+        check((await p.getByRole('button', { name: 'Dictate' }).count()) === 0, `${tone} ${platform}: no mic button that could only listen to nothing`);
+        await p.close();
+        continue;
+      }
+      await p.getByRole('button', { name: 'Dictate' }).click();
+      const problem = micProblem('audio', 'No microphone found.', platform);
+      await p.evaluate((problem) => {
+        window.postMessage({ type: 'dictation', chatId: 'chat-c5', problem }, '*');
+        window.postMessage({ type: 'dictation', chatId: 'chat-c5', state: 'idle' }, '*');
+      }, problem);
+      await p.waitForTimeout(150);
+      const banner = p.locator('.mic-problem');
+      check(await banner.isVisible(), `${tone}: the mic's problem is on screen, not only in the log`);
+      const words = await banner.innerText();
+      check(words.includes('No microphone found') && words.includes('type your message instead'), `${tone}: it says what [${words.replace(/\s+/g, ' ')}]`);
+      check((await p.locator('.mic-bars').count()) === 0, `${tone}: no flat waveform left listening`);
+      await shot(p, `mic-no-microphone-${tone}`);
+      await banner.getByRole('button', { name: 'Microphone settings' }).click();
+      check((await posted(p)).some((m) => m.type === 'micSettings'), `${tone}: Microphone settings asks the host by name`);
+      await banner.getByRole('button', { name: 'Type instead' }).click();
+      check(!(await banner.isVisible()), `${tone}: Type instead puts it away`);
+      check(await p.evaluate(() => document.activeElement?.tagName === 'TEXTAREA'), `${tone}: and the cursor is in the message box`);
+      await p.close();
+    }
+
+    // 4. Mac & Windows control on Linux: off and greyed, "Mac & Windows only"; and the wording of the two ideas.
+    {
+      const p = await open(`surface=accounts&theme=${theme}&platform=linux`, 1000, 900);
+      const card = p.locator('section[aria-labelledby="sys-title"]');
+      await card.scrollIntoViewIfNeeded();
+      const sw = card.getByRole('switch', { name: 'Mac & Windows control' });
+      check((await sw.getAttribute('aria-checked')) === 'false' && (await sw.isDisabled()), `${tone}: on Linux the switch is off and greyed out`);
+      check((await card.locator('[data-unsupported]').innerText()).includes('Mac & Windows only'), `${tone}: and says Mac & Windows only`);
+      const text = await card.innerText();
+      check(text.includes('App control: inside your other apps') && text.includes('Separate from a chat’s mode (Manual, Edit automatically, Full auto)') && text.includes('Chats in Full auto may use your computer without asking'), `${tone}: app control and chat modes are told apart`);
+      check((await card.getByRole('switch').evaluateAll((els) => els.filter((e) => e.getAttribute('aria-checked') === 'true').length)) === 0, `${tone}: no switch there shows on`);
+      await p.screenshot({ path: path.join(out, `new-user-system-linux-${tone}.png`), fullPage: true, animations: 'disabled' });
+      console.log(`  ${path.join(out, `new-user-system-linux-${tone}.png`)}`);
+      await p.close();
+    }
+    {
+      const p = await open(`surface=chat&theme=${theme}&select=chat-c5`, 900, 760);
+      await p.click('.cc-mode');
+      const menu = await p.locator('.cc-modes-menu').innerText();
+      check(menu.includes('Chat mode') && menu.includes('Full auto') && menu.includes('is App control'), `${tone}: the Modes menu is the chat's mode, and points to App control for other apps`);
+      await shot(p, `chat-mode-${tone}`);
+      await p.close();
     }
   }
 }

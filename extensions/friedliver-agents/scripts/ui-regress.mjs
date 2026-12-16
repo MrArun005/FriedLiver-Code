@@ -482,7 +482,7 @@ BLOCKS.F15 = async () => {
   for (const w of [1200, 640]) {
     const p = await open('surface=tasks&theme=dark-2026&view=board', w, 900);
     const seg = (await p.locator('.approval-seg [role="radio"]').allInnerTexts()).map((t) => t.trim());
-    check(JSON.stringify(seg) === JSON.stringify(['Manual', 'Edit automatically', 'Auto']), `at ${w}px the Manager's levels use the composer's names [${seg.join(' | ')}]`);
+    check(JSON.stringify(seg) === JSON.stringify(['Manual', 'Edit automatically', 'Full auto']), `at ${w}px the Manager's levels use the composer's names [${seg.join(' | ')}]`);
     const spill = await p.locator('.approval-seg').evaluate((s) => s.scrollWidth > s.clientWidth + 1 || [...s.children].some((c) => c.scrollWidth > c.clientWidth + 1));
     check(!spill, `at ${w}px the names fit their buttons`);
     await p.close();

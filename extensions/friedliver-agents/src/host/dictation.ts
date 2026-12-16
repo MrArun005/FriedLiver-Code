@@ -3,7 +3,7 @@
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import path from 'node:path';
-import type { DictationState, DictationUpdate } from '../shared/dictation';
+import { micProblem, type DictationState, type DictationUpdate } from '../shared/dictation';
 
 /** System Settings › Keyboard › Dictation: the old hint's link, kept for builds without the helper. */
 export const DICTATION_SETTINGS = 'x-apple.systempreferences:com.apple.Keyboard-Settings.extension';
@@ -11,6 +11,11 @@ export const DICTATION_SETTINGS = 'x-apple.systempreferences:com.apple.Keyboard-
 /** The OS's own dictation settings the mic hint links to: macOS's, Windows's Speech page (Win+H), none elsewhere. */
 export function dictationSettings(platform: NodeJS.Platform = process.platform): string | undefined {
   return platform === 'darwin' ? DICTATION_SETTINGS : platform === 'win32' ? 'ms-settings:speech' : undefined;
+}
+
+/** Each system's microphone page for the composer's "Microphone settings" (none on Linux: no one page to open). */
+export function micSettings(platform: NodeJS.Platform = process.platform): string | undefined {
+  return platform === 'darwin' ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone' : platform === 'win32' ? 'ms-settings:privacy-microphone' : undefined;
 }
 
 /** The privacy pane to open when macOS said no. */
@@ -94,6 +99,8 @@ export interface DictationDeps<S> {
   denied(code: DeniedCode): void;
   /** Dictation stopped for another reason. */
   failed(message: string): void;
+  /** Which system's words and settings the on-screen problem uses (the running one when not given). */
+  platform?: 'mac' | 'windows' | 'linux';
   spawn?: typeof nodeSpawn;
   /** The clock levels are throttled by (tests set it). */
   now?: () => number;
@@ -181,6 +188,8 @@ export class Dictation<S> {
       this.post({ text: e.text, final: e.kind === 'final' });
       return;
     }
+    // On screen under the box, whatever the log or a toast also says.
+    this.post({ problem: micProblem(e.code, e.message, this.deps.platform ?? (process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux')) });
     if (e.code === 'mic-denied' || e.code === 'speech-denied') this.deps.denied(e.code);
     else this.deps.failed(e.message);
   }
