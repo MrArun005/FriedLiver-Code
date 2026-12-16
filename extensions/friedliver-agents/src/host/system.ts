@@ -1429,7 +1429,7 @@ export function spawnRunner(platform: Platform, env: NodeJS.ProcessEnv = process
 /** What the agent is told when Windows asked which app should open a file instead of opening it. */
 const OPEN_WITH_ASKED = (file: string) =>
   `Windows did not open ${file}: it is asking which app should open it (its "Select an app to open this file" dialog, the app "OpenWith", is open). ` +
-  'Nothing has opened the file. Ask the person which app to use, then open it with system_open `path` and `in` set to that app (for example "Notepad"); the dialog can be read with system_ui_read app "OpenWith".';
+  'Nothing has opened the file. Ask the person which app to use (or let them answer the dialog), then open it with system_open `path` and `in` set to that app, for example "Notepad".';
 
 export const OPEN_EXTENSIONS = new Set(
   (

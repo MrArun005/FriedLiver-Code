@@ -247,7 +247,7 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
 
     it('Notepad saves "test.py", a name only, as exactly test.py where the dialog was', async () => {
       const { saved } = await saveFromNotepad('print("hello")', 'test.py');
-      const m = /Checked on disk: saved exactly as “test\.py” in (.+)\.$/m.exec(saved);
+      const m = /Checked on disk: saved exactly as “test\.py” in (.+?)\.(?: |$)/.exec(saved);
       expect(m, saved).not.toBeNull();
       const folder = m![1];
       log(`test.py went to ${folder}`);

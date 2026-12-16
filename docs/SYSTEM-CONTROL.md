@@ -328,7 +328,7 @@ The owner's rule (2026-12-16): "it's all about what the user wants".
   file to that app (`open -a <app> <file>`; on Windows its Start Menu shortcut with the file as its argument), never
   to the default handler; terminals and the other always-asked apps are refused. Opened by its default app on
   Windows, FriedLiver watches for Windows asking "Select an app to open this file" (a new OpenWith.exe) and says so
-  instead of "Opened"; the dialog is one of the shell's windows the `system_ui_*` tools reach (app "OpenWith").
+  instead of "Opened", and the agent asks the person which app to use (or lets them answer the dialog).
   The Windows setup no longer registers FriedLiver for .txt and the other common types unless "associate with
   files" is ticked (patch 0035), which is what made Windows ask; build.yml's `windows-install` job installs the
   built setup both ways and checks.
