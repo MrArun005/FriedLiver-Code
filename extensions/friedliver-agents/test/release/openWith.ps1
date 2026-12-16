@@ -51,19 +51,33 @@ if (-not $asked) {
 }
 Start-Sleep -Seconds 2
 Shot 'windows-asks-how-to-open-txt'
+# The question's window: "Select an app to open this .txt file" (Windows 11 and Server 2025) or "How do you want to
+# open this file?"; its owner process is not always OpenWith itself.
 $window = $null
 for ($i = 0; $i -lt 20 -and -not $window; $i++) {
-  $window = $A::RootElement.FindFirst($T::Children, (New-Object System.Windows.Automation.PropertyCondition($A::ProcessIdProperty, $asked.Id)))
+  $tops = $A::RootElement.FindAll($T::Children, [System.Windows.Automation.Condition]::TrueCondition)
+  $window = $tops | Where-Object { $_.Current.ProcessId -eq $asked.Id -or $_.Current.Name -match 'open this|want to open' } | Select-Object -First 1
+  if (-not $window) {
+    # A XAML dialog can sit one level down.
+    foreach ($t in $tops) {
+      $hit = $t.FindFirst($T::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Just once')))
+      if ($hit) { $window = $t; break }
+    }
+  }
   if (-not $window) { Start-Sleep -Milliseconds 500 }
 }
-if (-not $window) { throw 'the "How do you want to open" window could not be read' }
+if (-not $window) {
+  foreach ($t in $tops) { Write-Output ("  top-level: pid {0} '{1}'" -f $t.Current.ProcessId, $t.Current.Name) }
+  Get-Process -Name OpenWith -ErrorAction SilentlyContinue | Stop-Process -Force
+  throw 'the "How do you want to open" window could not be read'
+}
 Write-Output "::notice title=Windows asked after the install::$($window.Current.Name)"
 foreach ($e in $window.FindAll($T::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
   if ($e.Current.Name) { Write-Output ("  {0} '{1}'" -f $e.Current.ControlType.ProgrammaticName, $e.Current.Name) }
 }
 $choice = Named $window 'Notepad' ([System.Windows.Automation.ControlType]::ListItem)
 if (-not $choice) { $choice = Named $window 'Notepad' $null }
-if (-not $choice) { throw 'Notepad is not offered' }
+if (-not $choice) { Get-Process -Name OpenWith -ErrorAction SilentlyContinue | Stop-Process -Force; throw 'Notepad is not offered' }
 Press $choice
 Start-Sleep -Milliseconds 500
 $always = Named $window 'Always' ([System.Windows.Automation.ControlType]::Button)

@@ -139,7 +139,8 @@ const log = path.join(out, `${name}.log`);
 const results = path.join(out, `${name}-results.json`);
 writeFileSync(log, '');
 const appOut = openSync(path.join(out, `${name}-app-output.log`), 'w');
-const env = { ...process.env, FRIEDLIVER_NODE: process.execPath, FRIEDLIVER_RELEASE_SUITE: suiteBundle, FRIEDLIVER_RELEASE_LOG: log, FRIEDLIVER_RELEASE_RESULTS: results };
+// FRIEDLIVER_TEST_AGENTS as vitest.config.mts sets it for every suite: the scripted agents run as the Demo agent.
+const env = { ...process.env, FRIEDLIVER_TEST_AGENTS: '1', FRIEDLIVER_NODE: process.execPath, FRIEDLIVER_RELEASE_SUITE: suiteBundle, FRIEDLIVER_RELEASE_LOG: log, FRIEDLIVER_RELEASE_RESULTS: results };
 delete env.ELECTRON_RUN_AS_NODE;
 const args = [
   folder,
