@@ -89,3 +89,12 @@
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 20000, "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1712 771", "wait": 10000, "shot": true}
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"say": "I opened the top result (Lofi Girl live radio), but YouTube answered \"Sign in to confirm you are not a bot\" because this is a cloud computer. On your own PC it would just play; I did not try to get round the check."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1879 948", "wait": 500, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1770 880", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nMake a folder called Trip on the Desktop and save a note in it: Akasa Air, BLR to DEL, 15 Jan, 04:10, Rs 9,028.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"say": "I will write the note in Notepad and save it into a new Trip folder on the Desktop with Save As."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_open", "args": {"app": "Notepad"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_read", "args": {"app": "notepad"}}, "relayWaitMs": 20000, "shot": true}
