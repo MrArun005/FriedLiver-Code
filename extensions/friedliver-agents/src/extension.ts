@@ -63,6 +63,7 @@ import { chatOfSession, clip, linkResumeChats, needsYou, panelTitle, statusOf } 
 import { agentName, chatPick, statusTexts, turnEndedText, chatRef } from './shared/names';
 import { linkDestination, linkTarget } from './shared/links';
 import { codexModelVisibility } from './host/codexModels';
+import { perfMark, perfOn } from '@friedliver/main/perf';
 
 /** friedliver.links.openIn: where web links you click open. */
 const linkMode = () => vscode.workspace.getConfiguration('friedliver.links').get('openIn');
@@ -83,8 +84,11 @@ let controller: Controller | undefined;
 const CLAUDE_CONFIG = () => path.join(os.homedir(), '.claude.json');
 
 export async function activate(context: vscode.ExtensionContext) {
+  perfMark('activate:start');
   controller = new Controller(context);
+  perfMark('activate:constructed');
   await controller.start();
+  perfMark('activate:end');
   context.subscriptions.push(startUpdateChecks(context));
   void revealOnFirstStart(context);
   // Integration tests drive the same controller the views use.
@@ -149,6 +153,7 @@ export class Controller {
   private agentsView?: vscode.WebviewView;
   /** Chats in the editor area: each its own editor tab. */
   private readonly chatTabs = new ChatTabs<vscode.WebviewPanel>((chatId, column, preserveFocus) => {
+    perfMark('chat:panel', { chat: chatId });
     const panel = vscode.window.createWebviewPanel('friedliver.chatPanel', 'Agents', { viewColumn: column ?? vscode.ViewColumn.Active, preserveFocus }, { retainContextWhenHidden: false });
     this.adoptPanel(panel, 'chat', chatId);
   });
@@ -238,6 +243,7 @@ export class Controller {
   });
 
   constructor(private readonly context: vscode.ExtensionContext) {
+    perfMark('ctor:start');
     this.scaler = workerScaler(path.join(context.extensionUri.fsPath, 'dist', 'thumbWorker.js'));
     this.imageStore = new ImageStore(path.join(context.globalStorageUri.fsPath, 'images'), {
       tempRoots: () => this.tempRoots(),
@@ -246,9 +252,14 @@ export class Controller {
     });
     void this.imageStore
       .load()
-      .then(() => this.tidyImages())
+      .then(() => {
+        perfMark('images:loaded');
+        return this.tidyImages();
+      })
       .catch((err: unknown) => this.log.warn(`Image copies: ${messageOf(err)}`));
+    perfMark('ctor:imageStore');
     this.browser = new BrowserPanel(context, (line) => this.log.info(line));
+    perfMark('ctor:browser');
     context.subscriptions.push(
       this.browser,
       vscode.window.onDidChangeActiveTextEditor((e) => {
@@ -271,6 +282,7 @@ export class Controller {
       sensitive: [appBundle(vscode.env.appRoot), userDataDir(context.globalStorageUri.fsPath)],
       onChange: () => this.postPermissions(),
     });
+    perfMark('ctor:accounts+permissions');
     const noFolderCwd = path.join(context.globalStorageUri.fsPath, 'no-folder');
     try {
       mkdirSync(noFolderCwd, { recursive: true });
@@ -307,6 +319,7 @@ export class Controller {
       },
     });
     this.systemControl = system;
+    perfMark('ctor:pointer+system');
     this.setupPage = new SetupPage(context.extensionUri, context.globalState);
     this.actionHistory = new ActionHistory(context.globalState, (file) => system.windowShots().includes(file), () => system.undoable(), () => void this.historyPage?.refresh());
     this.historyPage = new HistoryPage(context.extensionUri, this.actionHistory, system, (line) => this.systemLog.appendLine(line));
@@ -319,6 +332,7 @@ export class Controller {
     void sweepWindowShots().catch(() => {});
     // The Stop pill on the pointer stops app control, as the Stop command does.
     context.subscriptions.push({ dispose: system.onStop(() => system.stop('Stopped by the person (the Stop button on screen).')) });
+    perfMark('ctor:pages');
     this.customSecrets = new CustomSecrets(context.secrets);
     void this.customSecrets.load(this.customConfig.map((c) => c.id)).catch((err: unknown) => this.log.warn(`Custom agents' variables: ${messageOf(err)}`));
     this.accountsPage = new AccountsPage(context.extensionUri, this.accounts, () => this.core, () => testAgentsOn(), (line) => this.log.warn(line), {
@@ -431,6 +445,7 @@ export class Controller {
         unsavedText: (file) => vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && d.uri.fsPath === file && d.isDirty)?.getText(),
       },
     });
+    perfMark('ctor:core');
     this.reviews = new ReviewUi(() => this.core);
     this.statusItem.name = 'FriedLiver decisions';
     this.statusItem.command = 'friedliver.openInbox';
@@ -444,8 +459,10 @@ export class Controller {
   async start(): Promise<void> {
     const { context } = this;
     await this.accounts.loadKeys();
+    perfMark('start:keys');
     // Before any view asks for a snapshot, so restored chats are in the first one.
     await this.openStateFile(true);
+    perfMark('start:stateFile', { chats: this.core.snapshot.chats.length });
     const command = (id: string, fn: (...args: never[]) => unknown) => context.subscriptions.push(vscode.commands.registerCommand(id, fn));
 
     context.subscriptions.push(
@@ -477,6 +494,7 @@ export class Controller {
       vscode.workspace.onDidChangeConfiguration((e) => this.onConfig(e)),
       registerBeforeProvider(() => this.core),
     );
+    perfMark('start:views+index');
     this.remote = new RemoteControl(context, {
       core: this.core,
       folders: () => this.folders(),
@@ -486,6 +504,7 @@ export class Controller {
       log: (line) => this.log.info(line),
     });
     context.subscriptions.push(this.remote);
+    perfMark('start:remote');
     // What FriedLiver's compact answers saved, per chat, for the usage tooltip and the Agent Manager.
     const saved = (chatId: string, naive: number, sent: number) => this.core.noteTokens(chatId, { naive, sent });
     this.projectIndex!.onSaved = saved;
@@ -519,6 +538,7 @@ export class Controller {
       (line) => this.log.warn(line),
     );
     this.companionFeed.schedule();
+    perfMark('start:workforce+companion');
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('friedliver.companion.share') && this.companionFeed?.schedule()));
     // Spoken requests from the Companion: words in, a chat's work out. Nothing on that channel approves anything.
     void this.setVoice();
@@ -528,6 +548,7 @@ export class Controller {
       vscode.window.onDidChangeWindowState((w) => w.focused && void this.voiceLink?.focused()),
     );
 
+    perfMark('start:voice');
     command('friedliver.newChat', (agent?: unknown) => this.newChat(isAgentKey(agent) ? agent : undefined));
     // The editor title's chat button (every tab, beside Split Editor): the same "New chat with…" picker.
     command('friedliver.newChatFromTitle', () => this.newChat());
@@ -613,6 +634,7 @@ export class Controller {
     command('friedliver.rewind', (chatId?: unknown) => this.rewindCommand(typeof chatId === 'string' ? chatId : undefined));
     command('friedliver.pipe', (chatId?: unknown) => this.pipeCommand(typeof chatId === 'string' ? chatId : undefined));
     command('friedliver.diagnoseClaudeSessions', () => this.diagnoseClaudeSessions());
+    perfMark('start:commands');
     this.editor = new EditorAgent(context, {
       core: this.core,
       showChat: (chatId, revealItem) => this.showChat(chatId, revealItem),
@@ -955,13 +977,15 @@ export class Controller {
   async handle(surface: Surface, m: WebviewMessage): Promise<void> {
     try {
       switch (m.type) {
-        case 'ready':
+        case 'ready': {
           // Queued actions are already in the snapshot: send them first, while this surface isn't ready, so it never gets them twice.
           this.batcher.flush();
           surface.ready = true;
+          const state = stateFor(surface.kind, this.core.snapshot);
+          perfMark('webview:ready', { kind: surface.kind, ...(perfOn ? { bytes: JSON.stringify(state).length } : {}) });
           post(surface, {
             type: 'snapshot',
-            state: stateFor(surface.kind, this.core.snapshot),
+            state,
             selected: surface.selected ?? this.lastSelected,
             now: Date.now(),
             defaults: this.core.agentDefaults(),
@@ -984,6 +1008,7 @@ export class Controller {
             for (const r of this.replay) post(surface, r.message);
           }
           return;
+        }
         case 'newChat':
           await this.newChat(m.agent, surface.list ? undefined : surface);
           return;
@@ -1430,6 +1455,7 @@ export class Controller {
     const chosen = picked?.agent;
     if (!chosen) return undefined;
     try {
+      perfMark('chat:create', { agent: chosen });
       const chat = await this.core.createChat(chosen);
       if (surface) this.selectOn(surface, chat.id);
       else await this.showChat(chat.id);
