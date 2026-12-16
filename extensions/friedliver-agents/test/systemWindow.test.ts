@@ -304,6 +304,14 @@ describe.runIf(SMOKE && process.platform === 'darwin')('system_window and a draw
     const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-chrome-reads-'));
     const page = path.join(dir, 'probe.html');
     writeFileSync(page, '<!doctype html><title>Probe page</title><h1>Probe heading</h1><button>Probe button</button>');
+    // As the scenario's setup does before Chrome's first start: without it, macOS's first-open question for an app
+    // from the internet (a CoreServicesUIAgent window) came up over Chrome here and stayed on top for every later step
+    // (CI 49698263541: this test hung, then coverage and both scenarios found that window over Chrome).
+    try {
+      execFileSync('/usr/bin/xattr', ['-dr', 'com.apple.quarantine', '/Applications/Google Chrome.app'], { stdio: 'ignore' });
+    } catch {
+      // Not quarantined, or not ours to change: the reads below say if Chrome cannot be used.
+    }
     // Its own profile, so nothing of the runner's Chrome comes into it.
     execFileSync('/usr/bin/open', ['-na', 'Google Chrome', '--args', `--user-data-dir=${path.join(dir, 'profile')}`, '--no-first-run', '--no-default-browser-check', page]);
     try {
