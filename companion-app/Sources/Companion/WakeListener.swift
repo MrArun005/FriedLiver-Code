@@ -14,10 +14,13 @@ import Speech
 /// recognizer in memory and is never written anywhere.
 final class WakeListener {
     var name = Wake.defaultName
+    /// The named agents of the FriedLiver window voice goes to (docs/WORKFORCE.md): "Hey Pilot" wakes it too.
+    var agents: [String] = []
     /// How readily it wakes (Wake Word › Sensitivity): the recognizer's confidence it must reach (WakeGate).
     var sensitivity = WakeSensitivity.default
-    /// Heard: what came after the wake word in the same breath ("" when nothing yet). Listening has stopped.
-    var onWake: (String) -> Void = { _ in }
+    /// Heard: what came after the wake word in the same breath ("" when nothing yet), and the named agent it was
+    /// said to (nil for the Companion's own name). Listening has stopped.
+    var onWake: (String, String?) -> Void = { _, _ in }
     var onProblem: (VoiceListener.Problem) -> Void = { _ in }
     /// Listening started or stopped (for the menu-bar indicator).
     var onState: () -> Void = {}
@@ -100,19 +103,21 @@ final class WakeListener {
         request.requiresOnDeviceRecognition = true // never Apple's servers
         request.shouldReportPartialResults = true
         request.taskHint = .search
-        request.contextualStrings = [Wake.phrase(name)] + Wake.nameForms(name)
+        let names = [name] + agents
+        request.contextualStrings = Array((names.map { Wake.phrase($0) } + names.flatMap { Wake.nameForms($0) }).prefix(100))
         for b in preroll { request.append(b) }
         preroll.removeAll()
         prerollFrames = 0
         self.request = request
         startedAt = Date()
-        let wanted = name
+        let own = Wake.cleanName(name)
         // One gate per request, kept with its task: a request ended for quiet still delivers its final result to it.
         var gate = WakeGate(sensitivity)
         task = recognizer.recognitionTask(with: request) { [weak self] result, _ in
             guard let self, let result else { return }
             let text = result.bestTranscription.formattedString
-            let rest = Wake.match(text, name: wanted)
+            let heard = Wake.matchAny(text, names: names)
+            let rest = heard?.rest
             let confidences = result.bestTranscription.segments.map { $0.confidence }
             self.queue.async {
                 guard !self.fired, gate.heard(matched: rest != nil, isFinal: result.isFinal, confidences: confidences), let rest else { return }
@@ -120,7 +125,7 @@ final class WakeListener {
                 self.endRequest()
                 DispatchQueue.main.async {
                     self.stop()
-                    self.onWake(rest)
+                    self.onWake(rest, heard.map { $0.name == own ? nil : $0.name } ?? nil)
                 }
             }
         }

@@ -36,6 +36,10 @@ import { isUiTool } from './shared/system';
 import { NotesRun } from './host/notesRun';
 import { VoiceLink } from './host/voiceLink';
 import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
+import { DesktopLock } from './host/desktopLock';
+import { MachineLock } from './host/machineLock';
+import { Workforce } from './host/workforce';
+import type { CrewMember } from './shared/workforce';
 import { SystemControl, sweepWindowShots, systemPlatform, systemSettings } from './host/system';
 import { PointerOverlay, pointerSettings } from './host/pointerOverlay';
 import { ReviewUi, type ReviewPlacement } from './host/review';
@@ -52,7 +56,7 @@ import { LIMITS, parseWebviewMessage, type Attachment, type ClaudeSession, type 
 import { agentFace, customAgent, isAgentKey, isBuiltinAgent, setCustomAgents, type Action, type AgentKey, type AppState, type ChatView, type CodeRef, type Item, type NoticeAction } from './shared/model';
 import { describeRule } from './shared/rules';
 import { appBundle, Permissions, userDataDir } from './host/permissions';
-import { APPROVAL_HINTS, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
+import { APPROVAL_HINTS, FULL_AUTO_BROWSER, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
 import { shownCommand } from './shared/steps';
 import { isImagePath } from './shared/stepImages';
 import { chatOfSession, clip, linkResumeChats, needsYou, panelTitle, statusOf } from './shared/view';
@@ -149,6 +153,11 @@ export class Controller {
     this.adoptPanel(panel, 'chat', chatId);
   });
   private tasksPanel?: vscode.WebviewPanel;
+  /** The Command Center: the named agents at a glance (docs/WORKFORCE.md). */
+  private commandPanel?: vscode.WebviewPanel;
+  /** The one real screen, mouse and keyboard: every agent's screen steps take turns, in every FriedLiver window (desktopLock.ts, machineLock.ts). */
+  private readonly desktop = new DesktopLock({ machine: new MachineLock() });
+  private workforce!: Workforce;
   /** The Welcome page (COMPONENTS.md v2 §2.38) and the recent folders it was last sent, by index. */
   private welcomePanel?: vscode.WebviewPanel;
   private recent: vscode.Uri[] = [];
@@ -326,10 +335,11 @@ export class Controller {
       agyAdapterScript: context.asAbsolutePath(path.join('dist', 'agy-acp.js')),
       bridgeScript: context.asAbsolutePath(path.join('dist', 'bridge.js')),
       agentToAgent: () => this.agentToAgent(),
-      browser: (chatId, call, signal, expectOrigin, askDownload) => this.browser.call(call, signal, expectOrigin, chatId, askDownload),
+      browser: (chatId, call, signal, expectOrigin, askDownload, expect) => this.browser.call(call, signal, expectOrigin, chatId, askDownload, expect),
       externalAutoApprove: () => this.browserSetting('externalAutoApprove', false),
       autoAllowLinkedReads: () => userSetting(vscode.workspace.getConfiguration('friedliver.chat').inspect<unknown>('autoAllowLinkedReads')).value === true,
       browserPage: (selector) => this.browser.inspect(selector),
+      browserTarget: (call) => this.browser.target(call),
       discussSettings: () => {
         const c = vscode.workspace.getConfiguration('friedliver.discuss');
         return { maxRounds: c.get<number>('maxRounds'), tokenBudget: c.get<number>('tokenBudget') };
@@ -350,6 +360,7 @@ export class Controller {
         paused: () => system.paused(),
         idle: (signal) => system.idle(signal),
         resume: () => system.resume(),
+        desktop: this.desktop,
         audit: (line) => this.systemLog.appendLine(line),
         // Codicon syntax in an agent's words stays text.
         done: (summary) => void vscode.window.setStatusBarMessage(`$(device-desktop) Agent used: ${plainText(summary).replace(/\$\(/g, '$ (')}`, 5000),
@@ -461,6 +472,7 @@ export class Controller {
       { dispose: () => this.scaler.dispose() },
       vscode.window.registerWebviewPanelSerializer('friedliver.tasks', { deserializeWebviewPanel: async (panel) => this.adoptPanel(panel, 'tasks') }),
       vscode.window.registerWebviewPanelSerializer('friedliver.welcome', { deserializeWebviewPanel: async (panel) => this.adoptPanel(panel, 'welcome') }),
+      vscode.window.registerWebviewPanelSerializer('friedliver.command', { deserializeWebviewPanel: async (panel) => this.adoptPanel(panel, 'command') }),
       vscode.window.registerWebviewPanelSerializer('friedliver.chatPanel', { deserializeWebviewPanel: async (panel, state) => this.restoreChatTab(panel, state) }),
       vscode.workspace.onDidChangeConfiguration((e) => this.onConfig(e)),
       registerBeforeProvider(() => this.core),
@@ -478,6 +490,20 @@ export class Controller {
     const saved = (chatId: string, naive: number, sent: number) => this.core.noteTokens(chatId, { naive, sent });
     this.projectIndex!.onSaved = saved;
     this.browser.onSaved = saved;
+    // The named agents: each its own chat and folder, several at once (docs/WORKFORCE.md).
+    this.workforce = new Workforce({
+      core: this.core,
+      load: () => context.workspaceState.get<CrewMember[]>('friedliver.workforce'),
+      save: (members) => context.workspaceState.update('friedliver.workforce', members),
+      folders: () => this.folders(),
+      defaultAgent: () => this.voiceAgent(),
+      changed: () => {
+        this.postCrew();
+        void this.voiceLink?.renamed();
+      },
+      error: (err) => this.error(err),
+    });
+    context.subscriptions.push({ dispose: this.desktop.onChange(() => this.postCrew()) });
     const unsubscribe = this.core.onAction((action, state) => {
       this.remote?.onAction(action);
       this.batcher.push(action);
@@ -539,6 +565,7 @@ export class Controller {
     if (context.extensionMode !== vscode.ExtensionMode.Test) void this.connectClaude(false);
     command('friedliver.toggleCodeAndChat', () => this.toggleCodeAndChat());
     command('friedliver.openTasks', () => this.openTasks());
+    command('friedliver.commandCenter', () => this.openCommandCenter());
     command('friedliver.welcome', () => this.openWelcome());
     // The title bar's Needs-you pill (§2.33) opens the Agent Manager, where Needs you is the first column.
     command('friedliver.needsYou.open', () => this.openTasks());
@@ -838,6 +865,7 @@ export class Controller {
         if (e.webviewPanel.active) this.lastSelected = chatId;
       });
     } else if (kind === 'welcome') this.welcomePanel = panel;
+    else if (kind === 'command') this.commandPanel = panel;
     else this.tasksPanel = panel;
     const icon = (name: string) => vscode.Uri.joinPath(this.context.extensionUri, 'media', `${name}.svg`);
     panel.iconPath = kind === 'welcome' ? { dark: icon('agent-demo'), light: icon('agent-demo-light') } : icon('agents');
@@ -862,6 +890,7 @@ export class Controller {
       if (chatId) this.chatTabs.closed(chatId, panel);
       if (this.tasksPanel === panel) this.tasksPanel = undefined;
       if (this.welcomePanel === panel) this.welcomePanel = undefined;
+      if (this.commandPanel === panel) this.commandPanel = undefined;
     });
   }
 
@@ -949,6 +978,7 @@ export class Controller {
             this.refreshClaudeSessions();
           }
           if (surface.kind === 'welcome') void this.sendRecent(surface);
+          if (surface.kind === 'command') this.postCrew();
           if (surface.kind === 'chat') {
             this.replay = this.replay.filter((r) => r.until > Date.now());
             for (const r of this.replay) post(surface, r.message);
@@ -956,6 +986,22 @@ export class Controller {
           return;
         case 'newChat':
           await this.newChat(m.agent, surface.list ? undefined : surface);
+          return;
+        case 'crewCommand':
+          return this.crewCommand(m.text, m.to);
+        case 'crewAct': {
+          const member = this.workforce.get(m.id);
+          if (!member) return;
+          if (m.act === 'stop') await this.workforce.stop(m.id);
+          else if (m.act === 'pause') await this.workforce.pause(m.id);
+          else if (m.act === 'resume') await this.workforce.resume(m.id);
+          else if (m.act === 'remove') this.workforce.remove(m.id);
+          else if (member.chatId && this.core.chat(member.chatId)) await this.showChat(member.chatId);
+          else this.postCrew(`${member.name} has no task yet.`);
+          return;
+        }
+        case 'crewAdd':
+          this.postCrew(`${this.workforce.add(m.name, { role: m.role, ...(m.agent ? { agent: m.agent } : {}) }).name} is ready.`);
           return;
         case 'select':
           if (surface.single) return;
@@ -1460,6 +1506,56 @@ export class Controller {
     });
   }
 
+  /** The Command Center: the named agents, what each does, and what waits for you (docs/WORKFORCE.md). */
+  openCommandCenter(): void {
+    if (this.commandPanel) {
+      this.commandPanel.reveal();
+      return;
+    }
+    const panel = vscode.window.createWebviewPanel('friedliver.command', 'Command Center', vscode.ViewColumn.Active, { retainContextWhenHidden: false });
+    this.adoptPanel(panel, 'command');
+  }
+
+  /** The named agents, to every Command Center; `said` answers the command just given. */
+  private postCrew(said?: string): void {
+    const surfaces = [...this.surfaces].filter((s) => s.kind === 'command');
+    if (!surfaces.length || !this.workforce) return;
+    const members = this.workforce.list();
+    const views = this.workforce.views();
+    const lock = this.desktop.state();
+    const message: HostMessage = {
+      type: 'crew',
+      members,
+      folders: Object.fromEntries(views.map((v) => [v.id, v.folder])),
+      agents: Object.fromEntries(views.map((v) => [v.id, v.agent])),
+      screen: { ...(lock.holder ? { holder: lock.holder.name } : lock.elsewhere ? { holder: lock.elsewhere } : {}), waiting: lock.waiting.map((w) => w.name) },
+      ...(said ? { said } : {}),
+    };
+    for (const s of surfaces) post(s, message);
+  }
+
+  /** A command typed in the Command Center: to the agent it names, else to the one picked beside the box. */
+  private async crewCommand(text: string, to?: string): Promise<void> {
+    const wf = this.workforce;
+    const picked = to ? wf.get(to) : undefined;
+    const r = wf.route(text, picked?.name);
+    if (r.kind === 'none') return this.postCrew('Start with a name (“Pilot, …”), or pick an agent beside the box.');
+    if (r.kind === 'create') {
+      const made = wf.add(r.name);
+      if (r.text) await wf.assign(made.id, r.text);
+      return this.postCrew(r.text ? `${made.name} is new, and on it.` : `${made.name} is ready. What should ${made.name} do?`);
+    }
+    const m = wf.find(r.name)!;
+    if (r.kind === 'stop') {
+      await wf.stop(m.id);
+      return this.postCrew(`${m.name} stopped. The others keep working.`);
+    }
+    if (r.kind === 'status') return this.postCrew(wf.status(m.id));
+    if (!r.text) return this.postCrew(`What should ${m.name} do?`);
+    const { into } = await wf.assign(m.id, r.text);
+    this.postCrew(into === 'new' ? `${m.name} is on it.` : `${m.name} got that while working.`);
+  }
+
   openTasks(): void {
     if (this.tasksPanel) {
       this.tasksPanel.reveal();
@@ -1806,14 +1902,14 @@ export class Controller {
     });
   }
 
-  /** Full auto, once per chat: the agent edits and runs commands without asking until switched back. */
+  /** Full auto, once per chat: the agent edits, runs commands and uses the browser without asking until switched back (money, sending, deleting for good and passwords still ask). */
   private async confirmFullAuto(ask: { label: string; agent: string; mode?: string }): Promise<boolean> {
     const mode = ask.mode ? ` FriedLiver switches ${ask.agent} to its "${ask.mode}" mode.` : '';
     const picked = await vscode.window.showWarningMessage(
       `Run ${ask.label} in Auto?`,
       {
         modal: true,
-        detail: `${APPROVAL_HINTS.full}, until you switch the chat back.${mode} In that mode the agent itself may not ask at all; FriedLiver still asks before commands in folders outside the workspace and before plans. Each turn can still be undone from its "Changed files" card.`,
+        detail: `${APPROVAL_HINTS.full}, until you switch the chat back.${mode} In that mode the agent itself may not ask at all; FriedLiver still asks before commands in folders outside the workspace and before plans. ${FULL_AUTO_BROWSER} Each turn can still be undone from its "Changed files" card.`,
       },
       'Use Auto',
     );
@@ -2261,6 +2357,7 @@ export class Controller {
     const run = new VoiceRun({
       core: this.core,
       agent: () => this.voiceAgent(),
+      crew: this.workforce,
       show: (chatId) => void this.showChat(chatId),
       reply: (m) => this.voiceLink?.reply(m),
       listening: (text) => this.showListening(text),
@@ -2277,6 +2374,7 @@ export class Controller {
     const link = new VoiceLink({
       message: (m) => void (m.type === 'notes' ? notes.take(m) : run.take(m)),
       workspace: () => vscode.workspace.name ?? '',
+      agents: () => this.workforce.names(),
       log: (line) => this.log.warn(line),
     });
     this.voiceRun = run;
