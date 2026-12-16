@@ -58,3 +58,4 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1680 593", "wait": 6000, "shot": true}
 {"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; ls -t \"$R/out\" | head -1 | xargs -I{} cat \"$R/out/{}\" | head -c 600","shot":false}
 {"relay":{"tool":"system_ui_read","args":{"app":"chrome"}},"relayWaitMs":8000,"shot":false,"show":2500}
+{"wait":500,"shot":true}
