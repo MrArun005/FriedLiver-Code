@@ -1311,6 +1311,18 @@ export const PS = {
   /** An http(s) URL, checked before: the default browser. */
   openUrl: String.raw`Start-Process -FilePath ([string]$d.url)`,
   openUrlIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string]$d.url)`,
+  /**
+   * An app by its Start Menu shortcut, then until a new app window is on screen (at most 2.5 s): a window that comes up
+   * after the call has returned takes the front from whatever the next step (another agent's, under the desktop lock)
+   * is doing.
+   */
+  openApp: String.raw`$shown = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.Id })
+Invoke-Item -LiteralPath ([string]$d.path)
+$until = (Get-Date).AddMilliseconds(2500)
+while ((Get-Date) -lt $until) {
+  if (@(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $shown -notcontains $_.Id }).Count -gt 0) { break }
+  Start-Sleep -Milliseconds 150
+}`,
   /** A file in exactly the app named (its Start Menu shortcut), the file quoted as one argument (a path holds no "). */
   openFileIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string][char]34 + [string]$d.file + [string][char]34)`,
   /**
@@ -1970,7 +1982,7 @@ export class SystemControl {
       case 'system_open': {
         if ('app' in call) {
           const app = await this.installedApp(call.app);
-          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : powershell(PS.openPath, { path: app.path }, this.env);
+          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : powershell(PS.openApp, { path: app.path }, this.env);
           const named = app.name.toLowerCase() === call.app.trim().toLowerCase() ? '' : ` (the app named ${quote(call.app)})`;
           return done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => (await this.checked(exec, signal), `Opened ${app.name}${named}.`));
         }
