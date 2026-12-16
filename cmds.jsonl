@@ -1,3 +1,11 @@
 {"tool":"system_apps","args":{},"run":true}
 {"tool":"system_open","args":{"app":"Calculator"},"run":true}
 {"wait":2500,"tool":"system_ui_read","args":{"app":"Calculator"},"run":true}
+{"tool":"system_ui_act","args":{"app":"Calculator","action":"press","id":"0.0.0.0.0.13"},"run":true,"shot":false}
+{"tool":"system_ui_act","args":{"app":"Calculator","action":"press","id":"0.0.0.0.0.14"},"run":true,"shot":false}
+{"tool":"system_ui_act","args":{"app":"Calculator","action":"press","id":"0.0.0.0.0.16"},"run":true,"shot":false}
+{"tool":"system_ui_act","args":{"app":"Calculator","action":"press","id":"0.0.0.0.0.15"},"run":true,"shot":false}
+{"tool":"system_ui_act","args":{"app":"Calculator","action":"press","id":"0.0.0.0.0.18"},"run":true}
+{"tool":"system_ui_read","args":{"app":"Calculator"},"run":true,"shot":false}
+{"tool":"system_ui_act","args":{"app":"Calculator","action":"press","id":"0.0.0.0.0.1"},"run":false,"shot":false}
+{"tool":"system_ui_keys","args":{"app":"Calculator","keys":"ctrl+left"},"run":false,"shot":false}
