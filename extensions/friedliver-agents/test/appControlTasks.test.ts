@@ -15,7 +15,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
-import { SystemControl, winPowerShell } from '../src/host/system';
+import { SystemControl, winPowerShell, type SystemDeps } from '../src/host/system';
 import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
 import { controlRisk, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
@@ -362,8 +362,10 @@ function realBridge(sys: SystemControl, request: string) {
 
 describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} desktop`, () => {
   let sys: SystemControl;
-  /** The same, with friedliver.system.whileIWork set (the tasks above run as the helper always has). */
-  let working: (mode: WorkMode) => SystemControl;
+  /** The same, with friedliver.system.whileIWork set (the tasks above run as the helper always has), and any more deps. */
+  let working: (mode: WorkMode, more?: Partial<SystemDeps>) => SystemControl;
+  /** The overlay the tasks show the pointer with (its own checks: systemOverlay.test.ts). */
+  let overlay: PointerOverlay;
   let dir = '';
   let blocked = '';
   /** The Mac helper, for the harness's own look at the person's focus. */
@@ -388,8 +390,9 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
     }
     // The FriedLiver pointer shows each action in the recording, as it would for a person (its own checks: systemOverlay.test.ts).
     const pointer = new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
+    overlay = pointer;
     sys = new SystemControl({ home: os.homedir(), shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), pointer });
-    working = (mode) => new SystemControl({ home: os.homedir(), shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), whileIWork: () => mode });
+    working = (mode, more = {}) => new SystemControl({ home: os.homedir(), shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), whileIWork: () => mode, ...more });
     const apps = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(signal)) as { installed: string[]; running: string[] };
     console.log(`Installed apps here (${apps.installed.length}): ${apps.installed.join(', ')}`);
     console.log(`Running with windows: ${apps.running.join(', ')}`);
@@ -409,10 +412,10 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
   });
 
   /** One task: timed by the wall clock, its steps counted, its result in the table whatever happens. */
-  function task(name: string, app: string, run: (a: Agent) => Promise<void>, close: string[], mode?: WorkMode) {
+  function task(name: string, app: string, run: (a: Agent) => Promise<void>, close: string[], mode?: WorkMode, more?: () => Partial<SystemDeps>) {
     it(name, async (ctx) => {
       if (blocked) ctx.skip();
-      const a = new Agent(mode ? working(mode) : sys, name);
+      const a = new Agent(mode ? working(mode, more?.()) : sys, name);
       const t = performance.now();
       let result = 'passed';
       try {
@@ -707,6 +710,34 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       await expect(a.do({ tool: 'system_ui_type', app: 'TextEdit', text: 'more' })).rejects.toThrow(/Nothing was done/);
       a.control.resume();
     }, ['TextEdit'], 'pause');
+
+    // friedliver.system.autoResume "auto" (Skydive parity): the same take-over, then it resumes by itself.
+    {
+      const prepares: number[] = [];
+      let resumedAt = 0;
+      const QUIET = 2000;
+      task('the person takes over, then it resumes by itself once they are quiet, checking the step again', 'TextEdit', async (a) => {
+        const f = file('resume.txt', '');
+        const person = poster();
+        await a.do({ tool: 'system_open', path: f });
+        const find = () => a.find('TextEdit', (n, title) => title.includes('resume.txt') && n.role === 'text area', { what: 'resume.txt in TextEdit' });
+        const area = await find();
+        // An action first, so FriedLiver is watching the person's input.
+        await a.fill('TextEdit', area, 'start:');
+        await sleep(1500);
+        await takeOverThenResume(a, {
+          app: 'TextEdit',
+          area: find,
+          personFor: async (ms) => {
+            for (const end = Date.now() + ms; Date.now() < end; await sleep(300)) execFileSync(person, [], { timeout: 10_000 });
+          },
+          quietMs: QUIET,
+          resumedAt: () => resumedAt,
+          prepares,
+          pointer: overlay,
+        });
+      }, ['TextEdit'], 'pause', () => ({ pointer: overlay, autoResume: () => ({ mode: 'auto', quietMs: QUIET }), onResume: () => void (resumedAt = Date.now()) }));
+    }
   }
 
   if (WIN) {
@@ -807,6 +838,36 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       await expect(a.do({ tool: 'system_ui_type', app: NOTEPAD, text: 'more' })).rejects.toThrow(/Nothing was done/);
       a.control.resume();
     }, [NOTEPAD], 'pause');
+
+    // friedliver.system.autoResume "auto" (Skydive parity): the same take-over, then it resumes by itself.
+    {
+      const prepares: number[] = [];
+      let resumedAt = 0;
+      // PowerShell takes a second or more to start: a longer quiet time than the default keeps its start-up out of it.
+      const QUIET = 3000;
+      task('the person takes over, then it resumes by itself once they are quiet, checking the step again', 'Notepad', async (a) => {
+        await a.do({ tool: 'system_open', path: file('resume.txt', '') });
+        const find = () => a.find(NOTEPAD, (n, title) => /resume/i.test(title) && textArea(n), { what: 'resume.txt in Notepad' });
+        const area = await find();
+        // An action first, so FriedLiver is watching the person's input (its watcher takes a few seconds to start).
+        await a.fill(NOTEPAD, area, 'start:');
+        await sleep(6000);
+        await takeOverThenResume(a, {
+          app: NOTEPAD,
+          area: find,
+          personFor: (ms) =>
+            new Promise<void>((resolve) => {
+              const keys = spawn(winPowerShell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded(personKeysFor(ms))], { stdio: 'ignore', windowsHide: true });
+              keys.on('exit', () => resolve());
+              keys.on('error', () => resolve());
+            }),
+          quietMs: QUIET,
+          resumedAt: () => resumedAt,
+          prepares,
+          pointer: overlay,
+        });
+      }, [NOTEPAD], 'pause', () => ({ pointer: overlay, autoResume: () => ({ mode: 'auto', quietMs: QUIET }), onResume: () => void (resumedAt = Date.now()) }));
+    }
 
     task('stop before replacing a file', 'Notepad', async (a) => {
       const keep = file('keep.txt', 'keep me');
@@ -934,6 +995,110 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
   }
 });
 
+/**
+ * The person takes over, then app control resumes by itself (friedliver.system.autoResume "auto", Skydive parity): the
+ * real input watcher sees the person's own input (a mouse move posted by another program on the Mac, F24 keys on
+ * Windows), the running typing is cut off, the agent's next step goes through the real approvals (BridgeRequests) and
+ * waits, with no card, while the person keeps going; once they are quiet for the set time the overlay says
+ * "Resuming…", the step is prepared again from the window as it is (the helper's real reads), and it runs.
+ */
+async function takeOverThenResume(a: { control: SystemControl; log(line: string): void; do(call: SystemCall): Promise<string> }, o: {
+  app: string;
+  area: () => Promise<OutlineNode>;
+  /** The person uses the mouse or keyboard for about `ms` (input at least every half second), from now. */
+  personFor: (ms: number) => Promise<void>;
+  quietMs: number;
+  resumedAt: () => number;
+  prepares: number[];
+  pointer: PointerOverlay;
+}): Promise<void> {
+  const long = 'x'.repeat(MAC ? 2000 : 1500);
+  const typing = a.do({ tool: 'system_ui_type', app: o.app, text: long });
+  await sleep(MAC ? 900 : 4000);
+  const waiting = o.pointer.reply((r) => Array.isArray(r.resume) && r.state === 'waiting', 60_000);
+  const resuming = o.pointer.reply((r) => Array.isArray(r.resume) && r.state === 'resuming', 180_000);
+  // The person's hand, for a while: the first of it takes over.
+  const busy = o.personFor(MAC ? 5000 : 7000);
+  await expect(typing).rejects.toThrow(/took over[\s\S]*resumes by itself once the person leaves the mouse and keyboard alone/);
+  expect(a.control.resumesByItself(), 'it will resume by itself').toBe(true);
+  const pill = await waiting;
+  a.log(`the overlay: ${JSON.stringify(pill)}`);
+  expect(pill?.resume, 'the resume pill showed ("Paused · resumes when you stop")').toHaveLength(4);
+  still('resume-waiting');
+  // The agent's next step, through the real approvals: it waits for the person to be quiet, asking nothing.
+  const bridge = resumeBridge(a.control, `Type x's into ${o.app}, then add " resumed".`, o.prepares);
+  let ran = false;
+  const startedAt = Date.now();
+  const next = bridge.call({ tool: 'system_ui_type', app: o.app, text: ' resumed' }).then((t) => ((ran = true), t));
+  let done = false;
+  void busy.then(() => (done = true));
+  while (!done) {
+    expect(ran, 'nothing ran while the person used the computer').toBe(false);
+    expect(bridge.cards(), 'nothing was asked').toHaveLength(0);
+    await sleep(200);
+  }
+  await busy;
+  const lastInput = Date.now();
+  const shown = await resuming;
+  a.log(`the overlay: ${JSON.stringify(shown)}`);
+  expect(shown?.resume, '"Resuming…" showed').toHaveLength(4);
+  still('resume-resuming');
+  const said = await next;
+  a.log(`the step after resuming: ${said.split('\n')[0]}`);
+  const resumedAt = o.resumedAt();
+  a.log(`the person stopped at ${lastInput - startedAt} ms, it resumed at ${resumedAt - startedAt} ms, the step was prepared at ${o.prepares.filter((t) => t >= startedAt).map((t) => t - startedAt).join(', ')} ms`);
+  expect(resumedAt - lastInput, 'resumed only after the quiet time').toBeGreaterThanOrEqual(o.quietMs - 500);
+  expect(said).toMatch(/^Resumed by itself after the person took over: this step was checked again against the window as it is now\./);
+  // Checked again: every prepare of this step (the helper reading the field again, and the check just before acting)
+  // happened after it resumed, none before.
+  const mine = o.prepares.filter((t) => t >= startedAt);
+  expect(mine.length, 'prepared again after resuming, and checked before acting').toBeGreaterThanOrEqual(2);
+  expect(mine.every((t) => t >= resumedAt), 'no prepare before it resumed').toBe(true);
+  expect(bridge.cards(), 'still nothing asked').toHaveLength(0);
+  expect(a.control.paused()).toBeUndefined();
+  const v = (await until(() => o.area(), (n) => (n.value ?? '').includes('resumed'), 5000)).value ?? '';
+  a.log(`the text ends: ${JSON.stringify(v.slice(-30))} (${v.length} characters)`);
+  expect(v.trimEnd().endsWith('resumed'), 'the resumed step typed its text').toBe(true);
+  expect(v.length, 'the cut-off typing did not finish').toBeLessThan('start:'.length + long.length + ' resumed'.length);
+}
+
+/** The real approvals over a real SystemControl in "pause" with auto-resume, recording when each step is prepared. */
+function resumeBridge(sys: SystemControl, request: string, prepares: number[]) {
+  const chat = { id: 'chat-resume', agent: 'claude' as const, label: 'Claude', title: 'Resume', cwd: os.tmpdir(), createdAt: 0, busy: true, changedFiles: 0, items: [], depth: 0, files: [], lastActivity: 0, turns: 0 };
+  let state: AppState = reduce(reduce(EMPTY_STATE, { t: 'created', chat }), { t: 'items', chatId: chat.id, items: [{ kind: 'user', text: request, images: [] }] });
+  let n = 0;
+  const tools = Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) as Record<SystemTool, boolean>;
+  const host: ToolHost = {
+    get state() {
+      return state;
+    },
+    policy: () => 'ask',
+    dispatch: (action) => void (state = reduce(state, action)),
+    id: (prefix) => `${prefix}-${++n}`,
+    notify: () => {},
+    consultation: () => undefined,
+    consult: async () => '',
+    message: () => {},
+    cancel: async () => {},
+    system: {
+      settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
+      prepare: (call) => {
+        prepares.push(Date.now());
+        return sys.prepare(call);
+      },
+      paused: () => sys.paused(),
+      resume: () => sys.resume(),
+      resumesByItself: () => sys.resumesByItself(),
+      resumed: (signal) => sys.resumed(signal),
+      audit: () => {},
+      done: () => {},
+    },
+  };
+  const requests = new BridgeRequests(host);
+  const cards = () => state.chats[0].items.filter((i): i is BridgeItem => i.kind === 'bridge' && i.state === 'awaiting');
+  return { call: (call: SystemCall) => requests.call(chat.id, call, signal), cards };
+}
+
 /** A PowerShell script for -EncodedCommand: no quotes for the command line to bend. */
 const encoded = (script: string) => Buffer.from(script, 'utf16le').toString('base64');
 
@@ -949,6 +1114,9 @@ public static class FlPerson {
   public static void Press() { var i = new I[2]; i[0].Type = 1; i[0].U.Key.Vk = 0x87; i[1].Type = 1; i[1].U.Key.Vk = 0x87; i[1].U.Key.Flags = 2; SendInput(2, i, Marshal.SizeOf(typeof(I))); }
 }'
 [FlPerson]::Press()`;
+
+/** Windows: F24 every 400 ms for about `ms`, from one PowerShell (its start-up time would otherwise leave quiet gaps). */
+const personKeysFor = (ms: number) => PERSON_KEY.replace('[FlPerson]::Press()', `$end = (Get-Date).AddMilliseconds(${Math.round(ms)}); while ((Get-Date) -lt $end) { [FlPerson]::Press(); Start-Sleep -Milliseconds 400 }`);
 
 let posterPath = '';
 /** macOS: a tiny program that moves the mouse a few points as another program would, without FriedLiver's mark. */

@@ -685,6 +685,8 @@ describe.runIf(SMOKE && (MAC || WIN))(`the real FriedLiver pointer on ${MAC ? 'm
   let shoot: (file: string) => void;
   let shootWindow: (file: string) => void;
   let clickAt: (x: number, y: number) => void;
+  /** Moves the real pointer there (no click), as the person resting it on something. */
+  let moveTo: (x: number, y: number) => void;
   let clickThrough: () => Promise<boolean>;
   let windowFromPoint: (x: number, y: number) => number = () => 0;
   /** The process that owns the window in front (has the keyboard): the overlay must never become it. */
@@ -758,6 +760,13 @@ describe.runIf(SMOKE && (MAC || WIN))(`the real FriedLiver pointer on ${MAC ? 'm
       );
       execFileSync('/usr/bin/swiftc', ['-o', clicker, `${clicker}.swift`], { stdio: 'inherit', timeout: 600_000 });
       clickAt = (x, y) => execFileSync(clicker, [String(x), String(y)]);
+      const mover = path.join(bin, 'move');
+      writeFileSync(
+        `${mover}.swift`,
+        `import CoreGraphics\nimport Foundation\nlet p = CGPoint(x: Double(CommandLine.arguments[1])!, y: Double(CommandLine.arguments[2])!)\nCGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap)\nusleep(120000)\n`,
+      );
+      execFileSync('/usr/bin/swiftc', ['-o', mover, `${mover}.swift`], { stdio: 'inherit', timeout: 600_000 });
+      moveTo = (x, y) => execFileSync(mover, [String(x), String(y)]);
       frontPid = () => Number(execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', "ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier"], { encoding: 'utf8' }).trim());
       // Click through the cursor with the pointer tool itself, in the middle of the visible text: its "covered" check
       // runs with the overlay up, and a click moves the caret off a selection, so typing then adds instead of replacing.
@@ -846,6 +855,7 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
       frontPid = () => Number(ps(`${DPI}[FlT]::Front()`, {}).trim());
       windowFromPoint = (x, y) => Number(ps(`${DPI}[FlT]::Owner([int]$env:FL_X, [int]$env:FL_Y)`, { FL_X: String(x), FL_Y: String(y) }).trim());
       clickAt = (x, y) => void ps(`${DPI}[void][FlT]::SetCursorPos([int]$env:FL_X, [int]$env:FL_Y); Start-Sleep -Milliseconds 150; [FlT]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [FlT]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)`, { FL_X: String(x), FL_Y: String(y) });
+      moveTo = (x, y) => void ps(`${DPI}[void][FlT]::SetCursorPos([int]$env:FL_X, [int]$env:FL_Y); Start-Sleep -Milliseconds 150`, { FL_X: String(x), FL_Y: String(y) });
       // Click through the ring with the pointer tool itself: its "covered" check (WindowFromPoint) runs with the overlay up.
       clickThrough = async () => {
         const at = { x: Math.round(frame[0] - w.x + frame[2] / 2), y: Math.round(frame[1] - w.y + frame[3] / 2) };
@@ -1130,6 +1140,112 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
       charmap?.kill();
     }
     console.log(`Screenshots in ${OUT}`);
+  }, 300_000);
+
+  it('a note clears with the × at its upper-left corner, shown while the pointer rests on it; the app in front stays in front', async () => {
+    settings = { ...DEFAULT_POINTER, mode: 'pause' };
+    pointer.halt();
+    await sleep(500);
+    // Away from where the note will be, so the × is not up before the person points at it.
+    moveTo(Math.max(5, Math.round(screen.w) - 40), Math.max(5, Math.round(screen.h) - 40));
+    const frontBefore = frontPid();
+    const drawn = await pointer.note({ shape: 'circle', pid: target.pid, app: target.app, from: { rect: frame }, text: 'Rest the pointer here, then click the ×', seconds: 120 });
+    console.log('note:', JSON.stringify(drawn));
+    expect(drawn.drawn, 'the note was drawn').toBe(true);
+    await sleep(600);
+    shoot(save('note-close-before.png'));
+    const before = countColour(img(save('note-close-before.png')), band(frame, 30), POINTER_ACCENT);
+    console.log(`accent pixels of the note around the control: ${before}`);
+    expect(before).toBeGreaterThan(60);
+    // The person rests the pointer on the note: its × shows at the note's upper-left corner.
+    const closer = pointer.reply((r) => Array.isArray(r.closer) && r.id === drawn.id, 20_000);
+    moveTo(Math.round(frame[0] + frame[2] / 2), Math.round(frame[1] + Math.min(frame[3] / 2, 40)));
+    const c = await closer;
+    console.log('the × showed:', JSON.stringify(c));
+    expect(c?.closer, 'the × showed when the pointer rested on the note').toHaveLength(4);
+    const x = c!.closer as number[];
+    const cx = x[0] + x[2] / 2;
+    const cy = x[1] + x[3] / 2;
+    // At the note's upper-left: left of the control's left edge (the circle is outside it) and above its middle.
+    expect(cx, 'the × is at the note\'s left').toBeLessThanOrEqual(frame[0] + 8);
+    expect(cy, 'the × is at the note\'s top').toBeLessThanOrEqual(frame[1] + frame[3] / 2);
+    await sleep(300);
+    shoot(save('note-close-hover.png'));
+    const shot = img(save('note-close-hover.png'));
+    const dark = countColour(shot, pixels(x), '#17191f', 30);
+    const white = countColour(shot, pixels(x), '#ffffff', 40);
+    console.log(`the ×: ${dark} dark and ${white} white pixels`);
+    expect(dark, 'the × is drawn (dark disc)').toBeGreaterThan(20);
+    expect(white, 'the × is drawn (white cross and ring)').toBeGreaterThan(10);
+    // A real click on it: the note goes, nothing else is clicked, and the app in front stays in front.
+    const cleared = pointer.reply((r) => r.event === 'cleared', 20_000);
+    clickAt(Math.round(cx), Math.round(cy));
+    expect(await cleared, 'a click on the × cleared that note').toMatchObject({ event: 'cleared', id: drawn.id });
+    await sleep(600);
+    shoot(save('note-close-after.png'));
+    const after = countColour(img(save('note-close-after.png')), band(frame, 30), POINTER_ACCENT);
+    console.log(`accent pixels around the control after the click: ${after}`);
+    expect(after, 'the note is gone').toBeLessThan(Math.max(30, before / 10));
+    const frontAfter = frontPid();
+    console.log(`front app: pid ${frontBefore} before, ${frontAfter} after the click on the × (overlay ${pointer.pid})`);
+    expect(frontAfter).not.toBe(pointer.pid);
+    expect(frontAfter).toBe(frontBefore);
+  }, 300_000);
+
+  it('after the person takes over, the resume pill says so and "Resuming…" when they stop; Keep paused takes a real click without the focus', async () => {
+    settings = { ...DEFAULT_POINTER, mode: 'pause' };
+    pointer.halt();
+    await sleep(300);
+    // FriedLiver's host code with this overlay; the person's input lines come from the test here (the real watcher's
+    // own take-over and resume are in appControlTasks.test.ts).
+    let feed: (line: string) => void = () => {};
+    let resumed = '';
+    const sys = new SystemControl({ home: os.homedir(), shotsBase: tmp, ...(MAC ? { uiHelper: helper } : {}), pointer, whileIWork: () => 'pause', autoResume: () => ({ mode: 'auto', quietMs: 2500 }), onResume: (m) => (resumed = m), watchInput: (line) => ((feed = line), () => {}) });
+    await sys.idle(signal, 1);
+    // 1. Taken over, then quiet: "Paused · resumes when you stop", then "Resuming…", then it resumes and the pill goes.
+    const waiting = pointer.reply((r) => Array.isArray(r.resume) && r.state === 'waiting', 20_000);
+    const resuming = pointer.reply((r) => Array.isArray(r.resume) && r.state === 'resuming', 30_000);
+    feed('input');
+    expect(sys.paused()).toMatch(/took over/);
+    const w = await waiting;
+    console.log('waiting:', JSON.stringify(w));
+    expect(w?.resume, 'the pill showed while the person works').toHaveLength(4);
+    await sleep(400);
+    shoot(save('resume-waiting.png'));
+    const pill = w!.resume as number[];
+    const shot = img(save('resume-waiting.png'));
+    const dark = countColour(shot, pixels(pill), '#17191f', 24);
+    const accent = countColour(shot, pixels(pill), POINTER_ACCENT);
+    console.log(`the resume pill: ${dark} dark, ${accent} accent (Keep paused) pixels`);
+    expect(dark).toBeGreaterThan(100);
+    expect(accent).toBeGreaterThan(40);
+    const r = await resuming;
+    console.log('resuming:', JSON.stringify(r));
+    shoot(save('resume-resuming.png'));
+    expect(await sys.resumed(signal), 'it resumed by itself').toBe(true);
+    expect(sys.paused()).toBeUndefined();
+    expect(resumed).toMatch(/^Resumed/);
+    // 2. Taken over again: the person clicks Keep paused (a real click), without the focus; it stays paused.
+    const again = pointer.reply((m) => Array.isArray(m.resume) && m.state === 'waiting', 20_000);
+    const kept = pointer.reply((m) => m.event === 'keep', 30_000);
+    feed('input');
+    const p2 = (await again)!.resume as number[];
+    const frontBefore = frontPid();
+    const willResume = sys.resumed(signal);
+    clickAt(Math.round(p2[0] + p2[2] - 40), Math.round(p2[1] + p2[3] / 2));
+    expect(await kept, 'Keep paused took the click').toMatchObject({ event: 'keep' });
+    expect(await willResume, 'it does not resume by itself').toBe(false);
+    expect(sys.paused()).toMatch(/keep it paused/);
+    expect(sys.resumesByItself()).toBe(false);
+    await sleep(3500);
+    expect(sys.paused(), 'still paused after the quiet time').toMatch(/keep it paused/);
+    shoot(save('resume-kept.png'));
+    const frontAfter = frontPid();
+    console.log(`front app: pid ${frontBefore} before Keep paused, ${frontAfter} after (overlay ${pointer.pid})`);
+    expect(frontAfter).not.toBe(pointer.pid);
+    expect(frontAfter).toBe(frontBefore);
+    sys.resume();
+    await sys.dispose();
   }, 300_000);
 
   it.runIf(WIN)('on Windows is left out of whole-screen pictures by default (content protection, as the Companion)', async () => {
