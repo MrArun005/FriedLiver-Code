@@ -21,3 +21,4 @@
 {"relay": {"tool": "system_open", "args": {"app": "Notepad"}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "notepad"}}, "relayWaitMs": 20000, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1800 506", "wait": 1000, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1670 675", "wait": 3000, "shot": true}
