@@ -457,13 +457,6 @@ let FL_MARK: Int64 = 0x464C5549
 /// Set when typing stopped because the app lost the keyboard part way.
 var typingLost = false
 
-/// Whether the app's focused window is the window on screen in front of its others: not on another Space, minimised or
-/// hidden, where key events sent to the app would go to a window nobody sees.
-func focusedWindowShows(_ app: AXUIElement, _ pid: pid_t) -> Bool {
-    guard let window: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String), let frame = rectOf(window), let shown = frontWindow(pid) else { return false }
-    return abs(frame.minX - shown.frame.minX) <= 2 && abs(frame.minY - shown.frame.minY) <= 2 && abs(frame.width - shown.frame.width) <= 2 && abs(frame.height - shown.frame.height) <= 2
-}
-
 func throughSystem(_ app: AXUIElement, _ pid: pid_t) -> Bool {
     guard focusedPid() == pid, let window: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String) else { return false }
     let role: String = attribute(window, kAXRoleAttribute as String) ?? ""
@@ -1104,13 +1097,11 @@ case "type":
     guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
     // Checked again in front: focus may have moved to a password field.
     if let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String), isSecure(element) { finish(["trusted": true, "error": "secure"]) }
-    // Only into the window a person sees: its focused window must be the one on screen (not on another Space).
-    guard focusedWindowShows(app, pid) else { finish(["trusted": true, "error": "its focused window is not on screen (another Space, minimised or hidden), so nothing was typed"]) }
     if !typeText(value, to: pid, system: throughSystem(app, pid)) {
         finish(["trusted": true, "error": typingLost ? "it lost the keyboard part way, so typing stopped" : "the key events could not be made"])
     }
-    // Checked after too: a window that went away while the text was sent would have taken it nowhere.
-    guard focusedPid() == pid, focusedWindowShows(app, pid) else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
+    // Checked after too: an app that lost the keyboard while the text was sent may not have it all.
+    guard focusedPid() == pid else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
     finish(["trusted": true, "ok": true])
 
 default:
