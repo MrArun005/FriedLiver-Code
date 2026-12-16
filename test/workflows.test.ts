@@ -29,7 +29,7 @@ function runScripts(text: string): string[] {
 
 describe('GitHub workflows', () => {
   it('exist', () => {
-    expect(workflows.sort()).toEqual(['build.yml', 'ci.yml', 'companion-app.yml', 'companion-cross.yml', 'companion-release.yml', 'index-bench.yml', 'live-model.yml', 'release.yml', 'update-prs.yml', 'upstream.yml', 'workbench-shots.yml']);
+    expect(workflows.sort()).toEqual(['build.yml', 'chores.yml', 'ci.yml', 'companion-app.yml', 'companion-cross.yml', 'companion-release.yml', 'index-bench.yml', 'live-model.yml', 'release.yml', 'update-prs.yml', 'upstream.yml', 'workbench-shots.yml']);
   });
 
   for (const file of workflows) {
@@ -110,6 +110,22 @@ describe('GitHub workflows', () => {
     const bench = triggers('index-bench.yml');
     expect(bench).toMatch(/^ {2}push:\n {4}paths:\n/m);
     expect(bench).not.toMatch(/pull_request|branches/);
+  });
+
+  it('runs the chores by hand or nightly, Claude only with its secret, which no script prints or saves', () => {
+    const chores = read('chores.yml');
+    const on = triggers('chores.yml');
+    expect(on).toMatch(/^ {2}workflow_dispatch:\n/m);
+    expect(on).toMatch(/^ {2}schedule:\n(?: {4}#.*\n)* {4}- cron: '[\d*]+ [\d*]+ \* \* \*'\n/m);
+    expect(on).not.toMatch(/^ {2}(push|pull_request):/m);
+    // The secret is named in two places only: whether it is there (the plan), and the chores step's environment.
+    expect([...chores.matchAll(/secrets\.CLAUDE_CODE_OAUTH_TOKEN/g)]).toHaveLength(2);
+    expect(chores).toContain("HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}");
+    expect(chores).toContain("CLAUDE_CODE_OAUTH_TOKEN: ${{ matrix.brain == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}");
+    expect(chores).toContain('Claude run skipped');
+    for (const script of runScripts(chores)) expect(script, script).not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|\bset -x\b/);
+    // The adapter is a pinned version, never whatever is newest.
+    expect(chores).toMatch(/npm install -g @agentclientprotocol\/claude-agent-acp@\d+\.\d+\.\d+\n/);
   });
 
   it('installs an Open VSX extension into the Linux build and requires a successful signature check', () => {
