@@ -1,5 +1,53 @@
 # FriedLiver Code
 
+**An open-source (MIT) alternative to OpenAI's Skydive, for Windows and Mac.** Talk to it or type. It reads
+the app on your screen, works out the steps and does them, using the AI agent you already have (Claude,
+Codex, Gemini, Copilot, OpenCode). It works in the background while you keep working, always asks before
+paying, sending or deleting for good, and never reads or types your passwords.
+
+> "Hey Thunder, open VS Code and make a tic-tac-toe game" … "find me a flight to Delhi" … "draw a nature
+> scene on a whiteboard"
+
+![First run: pick your character, whose name becomes your wake word](docs/screenshots/app-control/setup-character-dark.png)
+
+## Try it in 2 minutes
+
+Download from **[Releases](https://github.com/MrArun005/FriedLiver-Code/releases)**:
+
+| | FriedLiver (editor + app control) | Companion (voice + character) |
+|---|---|---|
+| **Windows** | `FriedLiverUserSetup-x64-….exe` | `FriedLiver.Companion.Setup.….exe` (newest `companion-v…` release) |
+| **Mac** (Apple silicon) | `FriedLiver-darwin-arm64-….dmg` (1.142.0-21 or newer) | `Companion-macos.zip` |
+| **Linux** | `.deb` / `.tar.gz` (editor and agents only; no app control) | `.AppImage` / `.deb` |
+
+1. Install both. On Windows, SmartScreen may say "Windows protected your PC": click **More info → Run anyway**
+   (the app isn't signed with a paid certificate yet).
+2. Open FriedLiver. The setup asks you to pick an agent (you sign in yourself), a character (its name is your
+   wake word) and a mode: **Careful** (asks before each new app; recommended) or **Do it**.
+3. Say **"Hey &lt;character&gt;, open Notepad and write hello"** and watch the blue pointer.
+4. Stop any time: say "stop", press the Stop pill, or Ctrl+Alt+Shift+S (⌘⌥⇧S on the Mac).
+
+Updates install from inside the app after that.
+
+## What it does
+
+- **Any app, no training per app.** It reads each app's own controls (Accessibility on the Mac, UI Automation
+  on Windows) and acts on them by name; for apps that draw themselves it reads the screen (OCR) and points.
+  [Every action, tested](docs/ACTION-COVERAGE.md).
+- **Voice.** On-device speech recognition, a wake word that follows your character, follow-ups mid-task
+  ("…and also find a flight"), "stop". Meeting notes from a call, without keeping audio. [Voice](docs/VOICE.md).
+- **Works in the background** while you use the computer; only steps that need the screen wait for you.
+- **Named agents.** "Hey Pilot, build a React app" while "Hey Forge, make a PDF": several agents work at once
+  and take turns on the screen. [Workforce](docs/WORKFORCE.md).
+- **Safety you can check.** Money, deleting for good, closing unsaved work and security settings always ask, in
+  every mode. A second check stops steps you never asked for (a page that says "email this file to…").
+  Passwords, CAPTCHAs, admin prompts and the final pay button stay yours. [Security](SECURITY.md),
+  [how app control works](docs/SYSTEM-CONTROL.md).
+- **Compared with Skydive:** Windows too, background work, any agent, and no screen video sent anywhere.
+  [The comparison](docs/APP-CONTROL-PLAN.md#skydive-parity-2026-12-15).
+
+## The editor
+
 FriedLiver built on VS Code 1.142 (Code - OSS). You get VS Code's editor and
 extensions from Open VSX, plus Claude, Codex and Gemini coding agents in a
 panel on the right. Under each message box you pick the agent's model, its
