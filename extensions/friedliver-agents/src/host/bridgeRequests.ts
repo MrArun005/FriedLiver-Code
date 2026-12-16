@@ -584,7 +584,10 @@ export class BridgeRequests {
     }
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     on();
-    if (halted) sys.resume?.();
+    // The person allowed it on its card after whatever they did meanwhile (their click on the card itself, or in another
+    // app while it waited): that is their go-ahead, so a take-over seen while it waited no longer holds the next step.
+    const answered = !!caller && !auto && !review;
+    if (halted || answered) sys.resume?.();
     // After acting in an app, the window read again comes back with the result, but only where reading that app
     // would have gone ahead without asking: an action allowed once is not a way to read what was never allowed.
     // A new instruction typed while the agent works goes to it at the next step boundary, as a redirect: a step not
@@ -602,7 +605,7 @@ export class BridgeRequests {
           signal,
           (held) => {
             this.host.screenWait?.(chatId, undefined);
-            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected, waited);
+            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected, waited, answered);
           },
           (holder) => {
             waited = true;
@@ -613,22 +616,25 @@ export class BridgeRequests {
         this.host.screenWait?.(chatId, undefined);
       }
     }
-    return this.systemRun(id, caller, call, signal, settings, mode, work, prepared, redirected);
+    return this.systemRun(id, caller, call, signal, settings, mode, work, prepared, redirected, false, answered);
   }
 
   /** The approved step itself: checked again against what was approved, then run. */
-  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, work: WorkMode | undefined, prepared: Prepared, redirected: () => boolean, waited = false): Promise<{ text: string; summary: string }> {
+  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, work: WorkMode | undefined, prepared: Prepared, redirected: () => boolean, waited = false, answered = false): Promise<{ text: string; summary: string }> {
     const sys = this.host.system!;
     if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
     // The file, app or window may have changed while the user decided (or while the step waited for the screen): act only on what they saw.
     const now = await sys.prepare(call);
-    // After waiting for another agent's screen step, what depends only on which app is in front may read differently.
-    const same = waited && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : now.text === prepared.text;
+    // After waiting for another agent's screen step, or after the person's click on the card itself took the front (it
+    // moved the keyboard to FriedLiver), what depends only on which app is in front may read differently: the step
+    // checks it again once its app is in front (RunHooks.approved).
+    const loose = waited || (answered && !!now.unfocused);
+    const same = loose && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : now.text === prepared.text;
     if (now.target !== prepared.target || !same || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');
     if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
     const covered = !!now.thenRead && this.readCovered(id, settings, mode, now.target, now.thenRead.risk);
     // Only the wording that depends on the front app may differ after a wait; the step checks the field once in front.
-    const approved = waited && now.text !== prepared.text ? { approved: prepared.text } : {};
+    const approved = loose && now.text !== prepared.text ? { approved: prepared.text } : {};
     let text = covered ? await now.thenRead!.run(signal) : await now.run(signal, { redirected, ...approved });
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);

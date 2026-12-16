@@ -35,6 +35,22 @@ export function actionsFor(kind: SurfaceKind, actions: Action[]): Action[] {
   return out ?? actions;
 }
 
+/** Whether a chat's message box is on screen in any webview (a chat view or the Agent Manager): what a toast could cover. */
+export function composerOnScreen(surfaces: Iterable<{ kind: SurfaceKind; list?: boolean; visible(): boolean }>): boolean {
+  for (const s of surfaces) if (s.visible() && (s.kind === 'tasks' || (s.kind === 'chat' && !s.list))) return true;
+  return false;
+}
+
+/**
+ * Whether a "finished" notification still up should be put away (into the notification centre, where it stays): the
+ * person is in the message box (focused or typing), or came back to the window with a message box on screen, which the
+ * toast in the window's corner would cover. Never while a decision's toast is up: that one has buttons to press.
+ */
+export function hideFinishedToast(e: { finishedUp: boolean; decisionToasts: number; composerActive?: boolean; windowFocused?: boolean; composerVisible?: boolean }): boolean {
+  if (!e.finishedUp || e.decisionToasts > 0) return false;
+  return !!e.composerActive || (!!e.windowFocused && !!e.composerVisible);
+}
+
 /**
  * Whether a webview puts this chat in front of the user: a visible chat view
  * showing it, or the Agent Manager, which shows every chat. The side bar's
