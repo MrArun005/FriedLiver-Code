@@ -491,3 +491,57 @@ describe('declared in package.json: user (machine) scoped settings and the comma
     expect(src).toContain('resumeWin.Clicked = () => { Say("{\\"event\\":\\"keep\\"}"); resumeState = ""; };');
   });
 });
+
+// ---- 5. The Companion's session shortcut: start, and pressed again during a run, stop ----
+
+describe('voice: the session shortcut\'s stop, and "done" when the run ends', () => {
+  it('"stop" is a message of its own and stops like a spoken stop; nothing else rides on it', async () => {
+    const { parseVoiceMessage, VoiceSession } = await import('../src/shared/voice');
+    expect(parseVoiceMessage('{"v":1,"type":"stop"}\n'.trim())).toEqual({ type: 'stop' });
+    expect(parseVoiceMessage('{"v":1,"type":"stop","text":"rm -rf /"}')).toEqual({ type: 'stop' });
+    expect(parseVoiceMessage('{"v":2,"type":"stop"}')).toBeNull();
+    expect(new VoiceSession().take({ type: 'stop' }, 0)).toEqual([{ kind: 'stop' }]);
+  });
+
+  it('the run: started, then done once the turn ended and nothing runs; the shortcut\'s stop stops it', async () => {
+    const { VoiceRun } = await import('../src/host/voiceRun');
+    let busy = false;
+    let finish: () => void = () => {};
+    const calls: string[] = [];
+    const core = {
+      createChat: async () => ({ id: 'chat-v', label: 'Claude' }),
+      chat: () => ({ busy, archived: false, label: 'Claude' }),
+      send: (_id: string, text: string) => {
+        calls.push(`send ${text}`);
+        busy = true;
+        return new Promise<void>((r) => (finish = () => ((busy = false), r())));
+      },
+      followUp: async () => ({ into: 'turn' as const, done: Promise.resolve() }),
+      cancel: async () => {
+        calls.push('cancel');
+        finish();
+      },
+      clearQueue: () => void calls.push('clearQueue'),
+    };
+    const replies: { type: string }[] = [];
+    const stops: string[] = [];
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => void replies.push(m) });
+    run.onStop({ voiceStop: (id) => void stops.push(String(id)) });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'open TextEdit and type hello' });
+    expect(replies.map((r) => r.type)).toEqual(['started']);
+    // The shortcut pressed again while it runs.
+    await run.take({ type: 'stop' });
+    expect(calls).toEqual(['send open TextEdit and type hello', 'clearQueue', 'cancel']);
+    expect(stops).toEqual(['chat-v']);
+    await wait(10);
+    // "stopped" says it: no "done" after a stop.
+    expect(replies.map((r) => r.type)).toEqual(['started', 'stopped']);
+    // A run that ends by itself says done too.
+    busy = false;
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'now open Notes' });
+    finish();
+    await wait(10);
+    expect(replies.map((r) => r.type).slice(-1)).toEqual(['done']);
+    run.dispose();
+  });
+});

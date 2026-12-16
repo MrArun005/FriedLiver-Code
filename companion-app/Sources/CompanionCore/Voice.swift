@@ -47,6 +47,8 @@ public enum VoiceReply: Equatable {
     /// `into`: "turn" (into the running request), "queue" (right after it) or "next" (the chat's next turn).
     case sent(text: String, into: String)
     case stopped
+    /// The voice chat's turn ended and nothing more runs: the session shortcut starts a new request again.
+    case done
     case error(String)
     /// Meeting notes: an agent is on them; here they are (Markdown); or why not.
     case notesWorking(id: String, agent: String)
@@ -76,6 +78,8 @@ public enum VoiceWire {
     public static func ended(utterance: String, seq: Int, text: String) -> String { line(["type": "final", "utterance": utterance, "seq": seq, "text": clean(text)]) }
     public static func cancel(utterance: String) -> String { line(["type": "cancel", "utterance": utterance]) }
     public static func typed(_ text: String) -> String { line(["type": "typed", "text": clean(text)]) }
+    /// The session shortcut pressed again while the request runs: stop it, as a spoken "stop" does.
+    public static func stop() -> String { line(["type": "stop"]) }
     /// A call's transcript (text only), for the editor's agent to make notes of.
     public static func notes(id: String, partial: Bool, started: Date, ended: Date, segments: [NotesSegment]) -> String {
         let ms = { (d: Date) in Int((d.timeIntervalSince1970 * 1000).rounded()) }
@@ -109,6 +113,7 @@ public enum VoiceWire {
             let into = o["into"] as? String ?? ""
             return ["turn", "queue", "next"].contains(into) ? .sent(text: text("text"), into: into) : nil
         case "stopped": return .stopped
+        case "done": return .done
         case "error": return .error(String(text("message").prefix(300)))
         default: return nil
         }
@@ -121,6 +126,7 @@ public enum VoiceWire {
         case .started(let agent, let text): return "\(agent.isEmpty ? "The agent" : agent) is on it: \(ClipboardHistory.label(for: text, max: 60))"
         case .sent(_, let into): return into == "turn" ? "Added to the running request" : into == "queue" ? "Comes right after this step" : "Sent"
         case .stopped: return "Stopped"
+        case .done: return "Done"
         case .error(let message): return message.isEmpty ? "FriedLiver could not take that" : message
         case .notesWorking(_, let agent): return "\(agent.isEmpty ? "The agent" : agent) is making the notes…"
         case .notes(_, let partial, _): return partial ? "Notes so far ready" : "Notes ready"

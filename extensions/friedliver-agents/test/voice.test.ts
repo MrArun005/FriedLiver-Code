@@ -375,7 +375,9 @@ describe('what voice does in the editor', () => {
     const said = c.chat(id)!.items.flatMap((i) => (i.kind === 'agent' ? [i.text] : []));
     expect(said).toContain('Steered: and then reply to her');
     expect(c.chat(id)!.items.filter((i) => i.kind === 'user').map((i) => (i.kind === 'user' ? i.text : ''))).toEqual(['wait', 'and then reply to her']);
-    expect(replies.map((r) => r.type)).toEqual(['started', 'sent']);
+    // Once the turn has ended and nothing more runs, the Companion is told: its session shortcut starts anew.
+    await waitFor(() => replies.some((r) => r.type === 'done'));
+    expect(replies.map((r) => r.type)).toEqual(['started', 'sent', 'done']);
     expect(replies[1]).toMatchObject({ into: 'turn' });
 
     // "stop" ends the next one.

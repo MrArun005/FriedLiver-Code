@@ -187,6 +187,19 @@ final class VoicePanelController: NSObject, NSTextFieldDelegate {
         layout()
     }
 
+    /// What is typed in the field and not sent yet: kept when switching to voice (⌃⌥T).
+    var draft: String { field.stringValue }
+
+    /// The field set from voice (what was heard and not sent), and, with `focus`, the keyboard to type on it. The panel
+    /// takes the keyboard without bringing the Companion forward (a non-activating panel).
+    func setDraft(_ text: String, focus: Bool) {
+        field.stringValue = text
+        guard focus, isVisible else { return }
+        panel.makeKey()
+        panel.makeFirstResponder(field)
+        field.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+    }
+
     private func pulse(_ on: Bool) {
         guard let layer = badge.layer else { return }
         layer.removeAnimation(forKey: "pulse")

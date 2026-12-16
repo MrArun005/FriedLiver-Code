@@ -50,6 +50,8 @@ export class VoiceRun {
   private work: Promise<void> = Promise.resolve();
   private readonly stops = new Set<VoiceStopListener>();
   private disposed = false;
+  /** Moves on at each stop: a turn that ends after a stop says nothing more ("stopped" said it). */
+  private epoch = 0;
 
   constructor(private readonly deps: VoiceRunDeps) {
     this.session = new VoiceSession(deps.timing ?? DEFAULT_VOICE_TIMING);
@@ -119,6 +121,7 @@ export class VoiceRun {
   private async act(action: VoiceAction): Promise<void> {
     const { core } = this.deps;
     if (action.kind === 'stop') {
+      this.epoch++;
       const id = this.current();
       if (id) {
         core.clearQueue(id);
@@ -135,19 +138,33 @@ export class VoiceRun {
     let id = this.current();
     if (!id) {
       const chat = await core.createChat(this.deps.agent(), { title: action.text, messageFollows: true });
-      id = chat.id;
+      const started = chat.id;
+      id = started;
       this.chatId = id;
       this.lastAt = this.now();
       this.deps.show(id);
       // Not awaited: the turn runs while the person keeps talking; its follow-ups find it busy.
-      core.send(id, action.text).catch(failed);
+      const epoch = this.epoch;
+      core.send(started, action.text).then(() => this.ended(started, epoch), failed);
       this.deps.reply({ type: 'started', agent: chat.label, text: action.text });
       return;
     }
     this.lastAt = this.now();
-    const { into, done } = await core.followUp(id, action.text);
-    done.catch(failed);
+    const running = id;
+    const epoch = this.epoch;
+    const { into, done } = await core.followUp(running, action.text);
+    done.then(() => this.ended(running, epoch), failed);
     this.deps.reply({ type: 'sent', text: action.text, into });
+  }
+
+  /** A turn of the voice chat ended: when nothing more of it runs or waits, the Companion is told ("done"). */
+  private ended(id: string, epoch: number): void {
+    if (this.disposed || this.chatId !== id || epoch !== this.epoch) return;
+    // The next turn may start at once (a queued follow-up): only once the chat is idle.
+    setTimeout(() => {
+      if (this.disposed || this.chatId !== id || epoch !== this.epoch || this.deps.core.chat(id)?.busy) return;
+      this.deps.reply({ type: 'done' });
+    }, 0);
   }
 
   /** The voice chat, while it is still the one to talk to: running, or used in the last few minutes. */

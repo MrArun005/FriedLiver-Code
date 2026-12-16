@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, clipboard, screen, shell, safeStorage, nativeTheme, globalShortcut, desktopCapturer, powerMonitor } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, clipboard, screen, shell, safeStorage, nativeTheme, globalShortcut, desktopCapturer, powerMonitor, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -17,6 +17,9 @@ const wakeControls = require('./wake-controls');
 const { VoiceLink } = require('./voice-link');
 const notes = require('./notes');
 const notesWin = require('./notes-win');
+const feedback = require('./feedback');
+/** The Companion's last actions by name only, for Send Feedback (feedback.js). */
+const recent = new feedback.Recent();
 const { execFile } = require('child_process');
 
 /**
@@ -220,6 +223,7 @@ function menuTemplate() {
     : characterItems.length ? [{ type: 'separator' }, ...characterItems[0].submenu] : [{ type: 'separator' }, { label: 'No characters found', enabled: false }];
   return [
     { label: VOICE.ok ? 'Talk to FriedLiver' : `Talk to FriedLiver — ${VOICE.why}`, glyph: 'mic', enabled: VOICE.ok, click: () => voiceToggle() },
+    ...(VOICE.ok ? [{ label: `Start or Stop a Session  (${prettyAccel(voice.SESSION_SHORTCUT)})`, glyph: 'mic', click: () => voiceSession() }, { label: `Switch Voice ⇄ Typing  (${prettyAccel(voice.SWITCH_SHORTCUT)})`, glyph: 'send', click: () => voiceSwitch() }] : []),
     ...notesMenuItems(),
     { ...claudeCodeItem(), glyph: 'bell' },
     { label: 'Prompt an App', glyph: 'send', submenu: [
@@ -267,6 +271,7 @@ function menuTemplate() {
       ...notesSettingsItems(),
     ] },
     { type: 'separator' },
+    { label: 'Send Feedback…', glyph: 'send', click: () => sendFeedback() },
     { label: 'Quit Companion', glyph: 'power', click: () => app.quit() },
   ];
 }
@@ -672,6 +677,7 @@ function saveConnections() { settings.connections = connections.toJSON(); saveSe
 let promptWin = null;
 let promptFor = { mode: 'connect', key: '', preferred: '', quote: '' };
 function openPrompt(what) {
+  recent.add('prompt: opened');
   promptFor = { mode: what.mode, key: what.key || '', preferred: what.preferred || '', quote: what.quote || '' };
   if (promptWin) { promptWin.reload(); promptWin.show(); promptWin.focus(); return; }
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
@@ -770,6 +776,7 @@ ipcMain.handle('reach:send', async (e, key, ids, text) => {
 let captureWin = null;
 let pendingShot = null; // { image, dataURL, scale, mode }
 async function capture(mode) {
+  recent.add('capture: started');
   if (captureWin) return;
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const scale = display.scaleFactor || 1;
@@ -833,7 +840,9 @@ async function finishCapture(rect) {
 // stops it. The audio is never kept. Not on Linux yet: the mic shows, greyed, and says so.
 const VOICE = voice.support();
 const nextUtterance = voice.utteranceIds();
-const voiceNow = { utterance: null, seq: 0, mode: 'toggle', pressedAt: 0, startedAt: 0, lastWords: 0, heardAny: false, words: '', status: '', listening: false, level: 0 };
+const voiceNow = { utterance: null, seq: 0, mode: 'toggle', pressedAt: 0, startedAt: 0, lastWords: 0, heardAny: false, words: '', status: '', listening: false, level: 0, sent: [], prefix: '', draft: '' };
+/** Whether the request runs in the editor (its started/sent until stopped, done or an error): the session shortcut stops it then. */
+let voiceRunning = false;
 let voiceLink = null;
 let listener = null;
 let voiceWatch = null;
@@ -859,7 +868,7 @@ function setVoiceShortcut(accel) { settings.voiceShortcut = accel; saveSettings(
 function voiceState() { return { listening: voiceNow.listening, words: voice.tail(voiceNow.words), status: voiceNow.status, level: voiceNow.level, tail: voiceTail }; }
 function voiceUpdate() { if (voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:state', voiceState()); }
 
-async function voiceStart(mode) {
+async function voiceStart(mode, prefix = '') {
   if (!VOICE.ok) { say(VOICE.why, { sticky: true }); return; }
   if (voiceNow.utterance) return;
   if (notesNow.id) { say('Taking notes: say "stop taking notes", or click the red dot', { sticky: true }); return; }
@@ -868,10 +877,11 @@ async function voiceStart(mode) {
   if (!(await voiceLink.connect())) { say('Open FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
   listener = listener || new voiceWin.WinListener(voiceEvent);
   const now = Date.now();
-  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, words: '', listening: true, level: 0,
+  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, words: voice.clean(prefix), listening: true, level: 0, sent: [], prefix: voice.clean(prefix),
     status: voiceLink.workspace ? `Talking to FriedLiver · ${voiceLink.workspace}` : 'Talking to FriedLiver' });
   characterWin?.webContents.send('listening', true);
   showVoicePanel();
+  recent.add('voice: listening');
   listener.start(mode === 'hold');
   clearInterval(voiceWatch);
   // Hands-free (a click on the mic): done after a pause once something was said, or a long silence; never past two minutes.
@@ -992,14 +1002,15 @@ function voiceEvent(e) {
   switch (e.kind) {
     case 'partial':
       if (!id) return;
-      voiceNow.words = e.text;
+      // A typed draft the person switched from comes first (voiceSwitch).
+      voiceNow.words = voice.withDraft(voiceNow.prefix, e.text);
       if (e.text) { voiceNow.heardAny = true; voiceNow.lastWords = Date.now(); }
-      voiceLink?.send(voice.wire.partial(id, voiceNow.seq++, e.text));
+      voiceLink?.send(voice.wire.partial(id, voiceNow.seq++, voiceNow.words));
       voiceUpdate();
       return;
     case 'final': {
       if (!id) return;
-      if (e.text) voiceNow.words = e.text;
+      if (e.text) voiceNow.words = voice.withDraft(voiceNow.prefix, e.text);
       // "Take notes", "stop taking notes", "notes so far": the Companion's own, never sent as a request.
       const cmd = notes.notesCommand(voiceNow.words);
       if (cmd) {
@@ -1046,6 +1057,10 @@ function voiceEvent(e) {
 }
 function voiceReply(r) {
   if (notesReply(r)) return;
+  voiceRunning = voice.runningAfter(voiceRunning, r);
+  // What the editor took of this utterance: switching to typing keeps only the rest (voice.draftAfter).
+  if ((r.type === 'started' || r.type === 'sent') && voiceNow.utterance) voiceNow.sent.push(r.text);
+  if (r.type === 'stopped' || r.type === 'done') recent.add(`voice: ${r.type}`);
   const line = voice.sayReply(r);
   if (r.type === 'ready' && voiceNow.listening) return; // it already says where it talks to
   if (voicePanel && voicePanel.isVisible()) {
@@ -1054,6 +1069,67 @@ function voiceReply(r) {
     if (!voiceNow.listening) voiceHideSoon();
   } else if (r.type !== 'ready') say(line);
 }
+/**
+ * The session shortcut (Ctrl+Alt+F): starts a session (the panel, listening); while it listens, that's all; while the
+ * request runs, stop it, as Skydive's same shortcut does.
+ */
+function voiceSession() {
+  const action = voice.sessionAction({ listening: !!voiceNow.utterance, running: voiceRunning });
+  recent.add(`session: ${action}`);
+  if (action === 'start') voiceStart('toggle', voiceNow.draft);
+  else if (action === 'finish') voiceFinish();
+  else {
+    voiceLink?.send(voice.wire.stop());
+    voiceNow.status = 'Stopping…';
+    showVoicePanel();
+    voiceUpdate();
+  }
+}
+/**
+ * The switch shortcut (Ctrl+Alt+T): from listening to the typing field, with what was heard and not sent yet in it;
+ * from typing back to listening, with the typed draft as the start of what is said. One session, nothing sent twice.
+ */
+function voiceSwitch() {
+  if (!VOICE.ok) { say(VOICE.why, { sticky: true }); return; }
+  if (voiceNow.utterance) {
+    const draft = voice.draftAfter(voiceNow.words, voiceNow.sent);
+    listener?.cancel();
+    voiceLink?.send(voice.wire.cancel(voiceNow.utterance));
+    voiceStopped();
+    voiceNow.draft = draft;
+    voiceNow.words = '';
+    voiceNow.status = 'Typing — Ctrl+Alt+T to talk again';
+    recent.add('switch: typing');
+    showVoicePanel();
+    clearTimeout(voiceHide);
+    if (voicePanel && !voicePanel.isDestroyed()) {
+      voicePanel.focus();
+      voicePanel.webContents.focus();
+      voicePanel.webContents.send('voice:set-draft', { text: draft, focus: true });
+    }
+    return;
+  }
+  const draft = voiceNow.draft;
+  voiceNow.draft = '';
+  if (voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:set-draft', { text: '', focus: false });
+  recent.add('switch: voice');
+  voiceStart('toggle', draft);
+}
+/** Send Feedback…: the person reads what goes into the issue, then GitHub's own form opens; nothing is sent from here. */
+async function sendFeedback() {
+  const { url, body } = feedback.issueUrl({ product: 'FriedLiver Companion', version: app.getVersion(), os: `${os.type()} ${os.release()}`, arch: process.arch, actions: recent.items });
+  const { response } = await dialog.showMessageBox({
+    type: 'info',
+    title: 'Send Feedback',
+    message: 'This is all that goes into the issue. Nothing is sent until you submit it on GitHub.',
+    detail: body,
+    buttons: ['Open GitHub Issue', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (response === 0) await shell.openExternal(url);
+}
 /** Typed into the panel: the same request gets it, as spoken words would. */
 async function voiceType(text) {
   const t = voice.clean(text);
@@ -1061,6 +1137,8 @@ async function voiceType(text) {
   voiceLink = voiceLink || new VoiceLink(voiceReply);
   if (!(await voiceLink.connect())) { voiceNow.status = 'Open FriedLiver first'; voiceUpdate(); return; }
   voiceLink.send(voice.wire.typed(t));
+  voiceNow.draft = '';
+  recent.add('voice: typed');
   voiceNow.words = t;
   voiceNow.status = 'Sending…';
   voiceUpdate();
@@ -1105,6 +1183,8 @@ ipcMain.handle('voice:state', (e) => (fromVoice(e) ? voiceState() : null));
 ipcMain.on('voice:size', (e, height) => { if (fromVoice(e) && Number.isFinite(height)) { voicePanelHeight = Math.ceil(height); placeVoicePanel(); voiceUpdate(); } });
 ipcMain.on('voice:focus', (e) => { if (fromVoice(e)) { clearTimeout(voiceHide); voicePanel.focus(); voicePanel.webContents.focus(); } });
 ipcMain.on('voice:type', (e, text) => { if (fromVoice(e) && typeof text === 'string') voiceType(text); });
+// What is in the typing field, as it is typed: the draft the switch to voice keeps.
+ipcMain.on('voice:draft', (e, text) => { if (fromVoice(e) && typeof text === 'string') voiceNow.draft = voice.clean(text); });
 ipcMain.on('voice:close', (e) => { if (fromVoice(e)) voiceClose(); });
 ipcMain.on('voice:finish', (e) => { if (fromVoice(e)) voiceFinish(); });
 
@@ -1167,6 +1247,7 @@ function askNotesConsent() {
 ipcMain.handle('consent:text', () => notes.CONSENT);
 
 async function notesStart() {
+  recent.add('notes: started');
   if (!NOTES.ok) { say(NOTES.why, { sticky: true }); return; }
   if (notesNow.id) return;
   if (!(await notes.consentGate(settings, askNotesConsent, (v) => { settings.notesConsent = v; saveSettings(); }))) { say('Not taking notes'); return; }
@@ -1229,6 +1310,7 @@ function notesFailed(message) {
 
 /** One click: stop listening; the notes are made from what was heard. */
 function notesStop() {
+  recent.add('notes: stopped');
   if (!notesNow.id || notesNow.stopping) return;
   if (notesNow.demo) { notesNow.id = null; notesShown(false); return; }
   notesNow.helper?.stop();
@@ -1528,6 +1610,12 @@ if (!single) {
     reachOS.prepare(path.join(USER_DATA, 'reach'));
     if (VOICE.ok) voiceWin.prepare(path.join(USER_DATA, 'voice'));
     registerVoiceShortcut();
+    // One session by voice or typing: start it (and pressed again during a run, stop it); switch between the two.
+    if (VOICE.ok) {
+      for (const [accel, fn] of [[voice.SESSION_SHORTCUT, voiceSession], [voice.SWITCH_SHORTCUT, voiceSwitch]]) {
+        try { if (!globalShortcut.register(accel, fn)) say(`${prettyAccel(accel)} is taken by another app; the tray menu does the same.`); } catch { /* an accelerator this Electron cannot register */ }
+      }
+    }
     if (VOICE.ok) setTimeout(wakeListen, 1500);
     if (NOTES.ok) { notesWin.prepare(path.join(USER_DATA, 'notes')); registerNotesShortcut(); setInterval(() => { retryPendingNotes().catch(() => {}); }, 30_000); setTimeout(() => { retryPendingNotes().catch(() => {}); }, 5000); }
     if (process.env.COMPANION_NOTES_DEMO) setTimeout(() => notesDemo(process.env.COMPANION_NOTES_DEMO), 2500);

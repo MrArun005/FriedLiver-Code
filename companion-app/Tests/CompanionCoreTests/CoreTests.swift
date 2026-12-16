@@ -720,3 +720,72 @@ final class WakeControlsTests: XCTestCase {
         XCTAssertTrue(WakeIndicator.listening.symbol(phrase: "Hey Thor").words.contains("Hey Thor"))
     }
 }
+
+final class SessionTests: XCTestCase {
+    func testTheSessionShortcutStartsSendsAndStopsARunningRequest() {
+        XCTAssertEqual(VoiceSession.action(listening: false, running: false), .start)
+        XCTAssertEqual(VoiceSession.action(listening: true, running: true), .finish, "while it listens: that's all, send it")
+        XCTAssertEqual(VoiceSession.action(listening: false, running: true), .stop, "pressed again during a run: stop it")
+        var running = false
+        let steps: [(VoiceReply, Bool)] = [(.ready(workspace: ""), false), (.started(agent: "Claude", text: "x"), true), (.sent(text: "y", into: "turn"), true),
+                                           (.ready(workspace: "shop"), true), (.done, false), (.sent(text: "z", into: "next"), true), (.stopped, false),
+                                           (.started(agent: "", text: "a"), true), (.error("no"), false)]
+        for (reply, want) in steps {
+            running = VoiceSession.running(running, after: reply)
+            XCTAssertEqual(running, want, "\(reply)")
+        }
+    }
+
+    func testSwitchingToTypingKeepsWhatWasNotSentAndNeverTheSameWordsTwice() {
+        XCTAssertEqual(VoiceSession.draft(heard: "open TextEdit and type hello, and then save it", sent: ["open TextEdit and type hello"]), "and then save it")
+        XCTAssertEqual(VoiceSession.draft(heard: "Open text edit and type hello and save", sent: ["open TextEdit", "and type hello"]), "and save", "respelt words line up by their letters")
+        XCTAssertEqual(VoiceSession.draft(heard: "open notes", sent: []), "open notes")
+        XCTAssertEqual(VoiceSession.draft(heard: "open notes", sent: ["close the window"]), "", "not lined up: nothing")
+        XCTAssertEqual(VoiceSession.draft(heard: "open notes", sent: ["open notes"]), "")
+        XCTAssertEqual(VoiceSession.withDraft("write to Sam", "and say thanks"), "write to Sam and say thanks")
+        XCTAssertEqual(VoiceSession.withDraft("", "say thanks"), "say thanks")
+    }
+
+    func testTheWireHasStopAndDone() {
+        let stop = (try? JSONSerialization.jsonObject(with: Data(VoiceWire.stop().utf8))) as? [String: Any] ?? [:]
+        XCTAssertEqual(stop["type"] as? String, "stop")
+        XCTAssertEqual(stop["v"] as? Int, 1)
+        XCTAssertEqual(stop.count, 2, "nothing else rides on it")
+        XCTAssertEqual(VoiceWire.reply("{\"v\":1,\"type\":\"done\"}"), .done)
+        XCTAssertEqual(VoiceWire.say(.done), "Done")
+    }
+}
+
+final class FeedbackTests: XCTestCase {
+    func testOnlyFixedNamesAreKeptNeverWhatWasSaid() {
+        var recent = Feedback.Recent()
+        recent.add("voice: listening")
+        recent.add("voice: open my bank and type hunter2")
+        recent.add("notes: started", ok: false)
+        XCTAssertEqual(recent.items.map(\.name), ["voice: listening", "notes: started"])
+        for _ in 0..<40 { recent.add("voice: typed") }
+        XCTAssertEqual(recent.items.count, Feedback.keep)
+    }
+
+    func testTheIssueHasTheVersionTheSystemAndTheLastActionsNewestFirst() {
+        let t0 = Date(timeIntervalSince1970: 1_797_411_600) // 2026-12-16 09:00:00 UTC
+        let actions = [Feedback.Action(at: t0, name: "voice: listening", ok: true), Feedback.Action(at: t0.addingTimeInterval(60), name: "notes: started", ok: false),
+                       Feedback.Action(at: t0, name: "voice: say my password is hunter2 ok", ok: true)]
+        let report = Feedback.report(product: "FriedLiver Companion", version: "0.3.0", os: "macOS Version 26.1", arch: "arm64", actions: actions)
+        XCTAssertEqual(report.title, "Feedback: FriedLiver Companion 0.3.0")
+        XCTAssertTrue(report.body.contains("- FriedLiver Companion: 0.3.0"))
+        XCTAssertTrue(report.body.contains("- System: macOS Version 26.1 (arm64)"))
+        let later = report.body.range(of: "09:01:00 notes: started (failed)")
+        let earlier = report.body.range(of: "09:00:00 voice: listening")
+        XCTAssertNotNil(later)
+        XCTAssertNotNil(earlier)
+        XCTAssertTrue(later!.lowerBound < earlier!.lowerBound, "newest first")
+        XCTAssertFalse(report.body.contains("hunter2"))
+        let issue = Feedback.issueURL(product: "FriedLiver Companion", version: "0.3.0", os: "macOS", arch: "arm64", actions: actions)
+        let parts = URLComponents(url: issue.url, resolvingAgainstBaseURL: false)!
+        XCTAssertEqual(parts.host, "github.com")
+        XCTAssertEqual(parts.path, "/MrArun005/FriedLiver-Code/issues/new")
+        XCTAssertEqual(parts.queryItems?.first(where: { $0.name == "body" })?.value, issue.body, "the text arrives as it was shown")
+        XCTAssertLessThanOrEqual(issue.url.absoluteString.count, Feedback.urlMax)
+    }
+}

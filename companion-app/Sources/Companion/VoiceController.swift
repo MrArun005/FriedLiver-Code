@@ -23,6 +23,14 @@ final class VoiceController {
     var busy: () -> String? = { nil }
     /// Listening ended (sent, dropped or failed): the wake word listens again, when it is on.
     var onIdle: () -> Void = {}
+    /// What it did, by fixed name ("voice: listening"), for Send Feedback (never the words).
+    var recent: (String) -> Void = { _ in }
+    /// Whether the request runs in the editor (started or sent, until stopped, done or an error).
+    private(set) var running = false
+    /// What the editor took of this utterance (its started/sent replies): switching to typing keeps only the rest.
+    private var sent: [String] = []
+    /// The words heard so far in this utterance, with any typed draft before them.
+    private var words = ""
     /// Words heard with the wake word in the same breath ("Hey Thor, open…"), put before what is heard next.
     private var prefix = ""
     private let panel = VoicePanelController()
@@ -93,6 +101,9 @@ final class VoiceController {
         if let why = busy() { return say(why) }
         guard link.connect() else { return problem("Open FriedLiver first: I pass what you say to its agents.") }
         self.mode = mode
+        sent = []
+        words = ""
+        recent("voice: listening")
         pressedAt = Date()
         startedAt = Date()
         lastWords = Date()
@@ -147,6 +158,7 @@ final class VoiceController {
             onNotesCommand(command)
             return
         }
+        words = text
         panel.setTranscript(text)
         if !text.isEmpty, !final {
             heardAny = true
@@ -161,9 +173,66 @@ final class VoiceController {
         }
     }
 
+    // MARK: - One session, by voice or typing
+
+    /// The session shortcut (⌃⌥F): start listening; while it listens, that's all (send it); while the request runs, stop
+    /// it, as Skydive's same shortcut does.
+    func session() {
+        let action = VoiceSession.action(listening: isListening, running: running)
+        switch action {
+        case .start:
+            recent("session: start")
+            let draft = panel.draft
+            start(.toggle)
+            if isListening, !draft.isEmpty {
+                prefix = draft
+                panel.setDraft("", focus: false)
+                panel.setTranscript(draft)
+            }
+        case .finish:
+            recent("session: finish")
+            finish()
+        case .stop:
+            recent("session: stop")
+            guard link.connect() else { return problem("Open FriedLiver first: I pass what you say to its agents.") }
+            link.send(VoiceWire.stop())
+            panel.setStatus("Stopping…")
+            showPanel()
+        }
+    }
+
+    /// The switch shortcut (⌃⌥T): from listening to typing, with what was heard and not sent yet in the field; from
+    /// typing back to listening, with the typed draft as the start of what is said. One session, nothing sent twice.
+    func switchMode() {
+        if isListening, let id = utterance {
+            let draft = VoiceSession.draft(heard: words, sent: sent)
+            listener.cancel()
+            link.send(VoiceWire.cancel(utterance: id))
+            stopListening()
+            recent("switch: typing")
+            hideLater?.cancel()
+            panel.setTranscript("")
+            panel.setStatus("Typing — ⌃⌥T to talk again")
+            showPanel()
+            panel.setDraft(draft, focus: true)
+            return
+        }
+        recent("switch: voice")
+        let draft = panel.draft
+        start(.toggle)
+        guard isListening else { return }
+        panel.setDraft("", focus: false)
+        if !draft.isEmpty {
+            prefix = draft
+            words = draft
+            panel.setTranscript(draft)
+        }
+    }
+
     /// Typed into the panel: the same request gets it, as spoken words would.
     private func type(_ text: String) {
         guard link.connect() else { return problem("Open FriedLiver first: I pass what you type to its agents.") }
+        recent("voice: typed")
         link.send(VoiceWire.typed(text))
         panel.setTranscript(text)
         panel.setStatus("Sending…")
@@ -171,6 +240,13 @@ final class VoiceController {
     }
 
     private func replied(_ reply: VoiceReply) {
+        running = VoiceSession.running(running, after: reply)
+        switch reply {
+        case .started(_, let text), .sent(let text, _): if isListening { sent.append(text) }
+        case .stopped: recent("voice: stopped")
+        case .done: recent("voice: done")
+        default: break
+        }
         let line = VoiceWire.say(reply)
         if case .ready = reply, isListening { return } // already says where it talks to
         if panel.isVisible {

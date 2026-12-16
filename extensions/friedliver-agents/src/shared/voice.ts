@@ -8,11 +8,13 @@
 //   {"v":1,"type":"final","utterance":"u7","seq":9,"text":"open TextEdit and type hello"}   the end of it
 //   {"v":1,"type":"cancel","utterance":"u7"}   the person dropped it: what was not sent is not sent
 //   {"v":1,"type":"typed","text":"and make it bold"}   typed in the Companion instead of spoken
+//   {"v":1,"type":"stop"}   the session shortcut pressed again during a run: stop it (as a spoken "stop")
 //   {"v":1,"type":"notes","id":"n1","partial":false,"started":…,"ended":…,"segments":[{"who":"you","at":1200,"text":"…"}]}
 //      a call's transcript (text only, "you" from the microphone, "others" from what the computer played):
 //      make meeting notes of it
 //
-// The editor answers on the same connection with `ready`, `started`, `sent`, `stopped` and `error` (VoiceOut), and
+// The editor answers on the same connection with `ready`, `started`, `sent`, `stopped`, `done` (the voice chat's turn
+// ended: nothing runs now) and `error` (VoiceOut), and
 // for notes with `notes-working`, then `notes` (the Markdown) or `notes-error`.
 // Nothing on this channel can approve anything: it can only say what a person said, or stop.
 //
@@ -44,6 +46,8 @@ export type VoiceIn =
   | { type: 'partial' | 'final'; utterance: string; seq: number; text: string }
   | { type: 'cancel'; utterance: string }
   | { type: 'typed'; text: string }
+  /** The Companion's session shortcut, pressed again while the request runs: stop it, as a spoken "stop" does. */
+  | { type: 'stop' }
   /** `partial`: the notes so far, while it still listens. */
   | { type: 'notes'; id: string; partial: boolean; started: number; ended: number; segments: NotesSegment[] };
 
@@ -54,6 +58,8 @@ export type VoiceOut =
   /** Words went to the running request (`turn`: into it now; `queue`: right after it) or as the chat's next turn (`next`). */
   | { type: 'sent'; text: string; into: 'turn' | 'queue' | 'next' }
   | { type: 'stopped' }
+  /** The voice chat's turn ended and nothing more of it is queued: the Companion's session shortcut starts a new request again. */
+  | { type: 'done' }
   | { type: 'error'; message: string }
   /** An agent is making the notes. */
   | { type: 'notes-working'; id: string; agent: string }
@@ -94,6 +100,8 @@ export function parseVoiceMessage(line: string): VoiceIn | null {
       return typeof o.utterance === 'string' && ID.test(o.utterance) ? { type: 'cancel', utterance: o.utterance } : null;
     case 'typed':
       return typeof o.text === 'string' ? { type: 'typed', text: cleanSpoken(o.text) } : null;
+    case 'stop':
+      return { type: 'stop' };
     case 'notes': {
       if (typeof o.id !== 'string' || !ID.test(o.id) || typeof o.partial !== 'boolean' || !Array.isArray(o.segments) || o.segments.length > MAX_NOTES_SEGMENTS) return null;
       const time = (t: unknown) => (typeof t === 'number' && Number.isFinite(t) && t >= 0 ? Math.round(t) : 0);
@@ -373,6 +381,7 @@ export class VoiceSession {
   /** A message from the Companion (already parsed): what to do now. `hello` is the link's business, not this. */
   take(message: VoiceIn, now: number): VoiceAction[] {
     if (message.type === 'hello' || message.type === 'notes') return [];
+    if (message.type === 'stop') return [{ kind: 'stop' }];
     if (message.type === 'typed') {
       if (!message.text || isNoise(message.text) || notesCommand(message.text)) return [];
       return isStopPhrase(message.text) ? [{ kind: 'stop' }] : [{ kind: 'send', text: message.text, first: true }];

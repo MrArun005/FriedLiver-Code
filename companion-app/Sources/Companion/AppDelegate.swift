@@ -30,6 +30,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var notesKey: GlobalHotKey?
     /// ⌃⌥M mutes or unmutes the wake word from any app.
     private var wakeMuteKey: GlobalHotKey?
+    /// ⌃⌥F starts a session (and, pressed again during a run, stops it); ⌃⌥T switches it between voice and typing.
+    private var sessionKey: GlobalHotKey?
+    private var switchKey: GlobalHotKey?
+    /// The Companion's last actions by fixed name only, for Send Feedback.
+    private var recent = Feedback.Recent()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         clipboard.start()
@@ -60,6 +65,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         voice.say = { [weak self] line in self?.character?.say(line, sticky: true) }
         controller.clickedWhileListening = { [weak self] in self?.voice.finish() }
         registerVoiceKey()
+        voice.recent = { [weak self] name in self?.recent.add(name) }
+        sessionKey = GlobalHotKey(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(controlKey | optionKey)) { [weak self] in self?.voice.session() }
+        switchKey = GlobalHotKey(keyCode: UInt32(kVK_ANSI_T), modifiers: UInt32(controlKey | optionKey)) { [weak self] in self?.voice.switchMode() }
         if let words = ProcessInfo.processInfo.environment["COMPANION_VOICE_DEMO"], !words.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.voice.demo(words) }
         }
@@ -78,7 +86,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         voice.busy = { [weak self] in self?.notes.isOn == true ? "Taking notes: say \"stop taking notes\", or click the red dot" : nil }
-        notesKey = GlobalHotKey(keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(controlKey | optionKey)) { [weak self] in self?.notes.toggle() }
+        notesKey = GlobalHotKey(keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(controlKey | optionKey)) { [weak self] in
+            self?.recent.add(self?.notes.isOn == true ? "notes: stopped" : "notes: started")
+            self?.notes.toggle()
+        }
         notes.watchPending()
         if let what = ProcessInfo.processInfo.environment["COMPANION_NOTES_DEMO"], !what.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.notes.demo(what) }
@@ -405,6 +416,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setHelp(notify, "Replies arrive as notifications")
         menu.addItem(notify)
         menu.addItem(action("Talk to FriedLiver", symbol: "mic", help: voiceShortcut.map { "\($0.title) and speak" } ?? "Speak a request") { [weak self] in self?.voice.toggle() })
+        menu.addItem(action(voice.running ? "Stop the Session" : "Start a Session", symbol: voice.running ? "stop.circle" : "waveform", help: "⌃⌥F from any app; again during a run stops it") { [weak self] in self?.voice.session() })
+        menu.addItem(action("Switch Voice ⇄ Typing", symbol: "keyboard", help: "⌃⌥T · keeps what you have not sent") { [weak self] in self?.voice.switchMode() })
         notesItems().forEach(menu.addItem)
         menu.addItem(submenu("Prompt an App", symbol: "paperplane", help: "Send a prompt into an app", items: appsItems()))
         menu.addItem(submenu(agentsLabel, symbol: "person.2", help: "Your editor chats", items: agentItems()))
@@ -421,7 +434,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(submenu("Character", symbol: "person.crop.circle", help: "Pick and set up the character", items: characterActions() + characterItems()))
         menu.addItem(.separator())
         updateItems().forEach(menu.addItem)
+        menu.addItem(action("Send Feedback…", symbol: "envelope", help: "A GitHub issue you read first") { [weak self] in self?.sendFeedback() })
         menu.addItem(action("Quit Companion", symbol: "power") { NSApp.terminate(nil) })
+    }
+
+    /// Send Feedback: the person reads what goes into the issue (version, system, the last actions by name only),
+    /// then GitHub's own form opens with it; nothing is sent from here.
+    private func sendFeedback() {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
+        #if arch(arm64)
+        let arch = "arm64"
+        #else
+        let arch = "x86_64"
+        #endif
+        let issue = Feedback.issueURL(product: "FriedLiver Companion", version: version, os: "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)", arch: arch, actions: recent.items)
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Send Feedback"
+        alert.informativeText = "This is all that goes into the issue. Nothing is sent until you submit it on GitHub.\n\n\(issue.body)"
+        alert.addButton(withTitle: "Open GitHub Issue")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(issue.url) }
     }
 
     /// What the character itself does and how it behaves: the top of its own list, above the characters to choose from.
