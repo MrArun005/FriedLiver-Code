@@ -173,6 +173,9 @@ Start, dragging a file from one app into another) and in apps that draw themselv
 - **Keys into another process's panel** (Mac): while the app has the keyboard focus, keys and typing go through the
   system as a keyboard's would, so they reach an Open or Save panel a sandboxed app has another process draw
   (Safari's "Choose Files to Upload"); otherwise they go to the app's process only, as before.
+- **Typing goes only where it shows** (Mac): before typing, the app's focused window must be the one on screen (not on
+  another Space, minimised or hidden); the app is checked to still have the keyboard every 10 key events and after,
+  and typing stops with an error rather than dropping text into a window nobody sees.
 - **Tooltips** (Mac): a tooltip is a window of its own with nothing in the accessibility tree; `system_ui_read`
   reads the app's tooltip on screen from its picture (OCR, with OCR's refusals) and adds it after the outline. On
   Windows a tooltip is one of the app's pop-ups.

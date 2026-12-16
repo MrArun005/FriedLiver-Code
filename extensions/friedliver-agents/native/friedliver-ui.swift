@@ -454,6 +454,16 @@ let FL_MARK: Int64 = 0x464C5549
 /// Upload", TextEdit's Open) is drawn by another process (the open-and-save panel service), which events posted to the
 /// app's own process never reach, so ⌘⇧G and typing a path went nowhere. Everywhere else keys go to the app's process
 /// only, never to whatever is in front, as before.
+/// Set when typing stopped because the app lost the keyboard part way.
+var typingLost = false
+
+/// Whether the app's focused window is the window on screen in front of its others: not on another Space, minimised or
+/// hidden, where key events sent to the app would go to a window nobody sees.
+func focusedWindowShows(_ app: AXUIElement, _ pid: pid_t) -> Bool {
+    guard let window: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String), let frame = rectOf(window), let shown = frontWindow(pid) else { return false }
+    return abs(frame.minX - shown.frame.minX) <= 2 && abs(frame.minY - shown.frame.minY) <= 2 && abs(frame.width - shown.frame.width) <= 2 && abs(frame.height - shown.frame.height) <= 2
+}
+
 func throughSystem(_ app: AXUIElement, _ pid: pid_t) -> Bool {
     guard focusedPid() == pid, let window: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String) else { return false }
     let role: String = attribute(window, kAXRoleAttribute as String) ?? ""
@@ -508,7 +518,11 @@ func scroll(_ at: CGPoint, dx: Int, dy: Int) -> Bool {
 func typeText(_ value: String, to pid: pid_t, system front: Bool) -> Bool {
     let source = CGEventSource(stateID: .combinedSessionState)
     var chunk: [UniChar] = []
+    var sent = 0
     func send(_ code: CGKeyCode, _ units: [UniChar]) -> Bool {
+        // Never into another app: the app is checked to still have the keyboard every 10 events, and typing stops.
+        sent += 1
+        if sent % 10 == 0 && focusedPid() != pid { typingLost = true; return false }
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return false }
         down.flags = []
@@ -1090,7 +1104,13 @@ case "type":
     guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
     // Checked again in front: focus may have moved to a password field.
     if let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String), isSecure(element) { finish(["trusted": true, "error": "secure"]) }
-    if !typeText(value, to: pid, system: throughSystem(app, pid)) { finish(["trusted": true, "error": "the key events could not be made"]) }
+    // Only into the window a person sees: its focused window must be the one on screen (not on another Space).
+    guard focusedWindowShows(app, pid) else { finish(["trusted": true, "error": "its focused window is not on screen (another Space, minimised or hidden), so nothing was typed"]) }
+    if !typeText(value, to: pid, system: throughSystem(app, pid)) {
+        finish(["trusted": true, "error": typingLost ? "it lost the keyboard part way, so typing stopped" : "the key events could not be made"])
+    }
+    // Checked after too: a window that went away while the text was sent would have taken it nowhere.
+    guard focusedPid() == pid, focusedWindowShows(app, pid) else { finish(["trusted": true, "error": "its window left the front while typing: the text may not all have arrived"]) }
     finish(["trusted": true, "ok": true])
 
 default:

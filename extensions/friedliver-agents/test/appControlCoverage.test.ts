@@ -463,7 +463,21 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     // The documents the suite opened in TextEdit are not reopened by the steps after it (ui-check.sh opens its own):
     // TextEdit quit, its saved windows dropped. Only what this suite left; never on someone's own Mac (CI only).
     if (MAC && process.env.CI) {
-      quit(['TextEdit']);
+      // As it found it: on the first Space (⌃← until there), what the suite opened quit, Finder's windows closed.
+      for (let i = 0; i < 3; i++) {
+        try {
+          await (await sys.prepare({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+left' })).run(signal);
+        } catch {
+          // Already on the first Space, or the key could not be sent.
+        }
+        await sleep(700);
+      }
+      quit(['TextEdit', 'Safari', 'Calculator', 'System Settings', 'Script Editor', 'Preview']);
+      try {
+        execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to close every window'], { stdio: 'ignore', timeout: 15_000 });
+      } catch {
+        // No Finder windows.
+      }
       for (const d of [path.join(os.homedir(), 'Library/Containers/com.apple.TextEdit/Data/Library/Saved Application State/com.apple.TextEdit.savedState'), path.join(os.homedir(), 'Library/Saved Application State/com.apple.TextEdit.savedState')]) {
         try {
           execFileSync('/bin/rm', ['-rf', d]);
