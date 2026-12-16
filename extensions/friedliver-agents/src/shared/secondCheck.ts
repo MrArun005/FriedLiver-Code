@@ -5,6 +5,7 @@
 // small model after them (friedliver.system.secondCheck "rules+model"), which can only add a stop, never remove one,
 // and is skipped when no model is configured or it does not answer in time.
 import { ASKED } from './riskWords';
+import { plainText } from './readText';
 import type { UiRisk } from './appControlMode';
 
 export const SECOND_CHECKS = ['rules', 'rules+model'] as const;
@@ -147,6 +148,9 @@ function named(target: string, request: string): boolean {
  * second checker weighs). `request` is everything the person typed (or said) in this chat, never an app's text.
  */
 export function ruleCheck(request: string, step: StepFacts): string | undefined {
+  // Read as a person sees them: nothing invisible inside a word, full-width letters and digits as plain ones.
+  request = plainText(request);
+  step = { ...step, text: plainText(step.text), values: step.values.map(plainText), context: step.context.map(plainText) };
   const kinds = stepKinds(step);
   if (!kinds.length) return undefined;
   for (const k of kinds) if (!KINDS[k].asked.test(request) && !(k in ASKED && ASKED[k as keyof typeof ASKED].test(request))) return `You didn't ask for this: nothing you wrote asks to ${KINDS[k].noun}.`;

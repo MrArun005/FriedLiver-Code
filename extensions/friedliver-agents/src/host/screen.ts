@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ScreenPointerCall } from '../bridge/protocol';
 import { asksEveryTime, controlRisk, worse, type UiRisk } from '../shared/appControlMode';
-import { dropRisk, isOsPrompt, isSettingsApp, maskSecrets, ocrOutline, ocrRefusal, ocrRisk, ocrWordsAt, settingsRisk, SHELL_APPS, shellKey, type OcrLine, type SearchKeys } from '../shared/screenRisk';
+import { dropRisk, isOsPrompt, isSettingsApp, maskSecrets, ocrOutline, ocrRefusal, ocrRisk, ocrWordsAt, settingsRisk, SHELL_APPS, shellKey, type OcrLine, type SearchKeys, type SystemKeys } from '../shared/screenRisk';
 import { isBrowserApp, isDangerousApp } from '../shared/system';
 import type { Exec, Platform, Prepared, Runner, RunningApp } from './system';
 
@@ -351,6 +351,32 @@ export class ScreenControl {
     }
   }
 
+  /**
+   * Mac: the text of small windows the app shows above its own for a moment (a tooltip, a help tag), which the
+   * accessibility tree does not have: each window's picture read by OCR (the same refusals and hiding as a read by OCR),
+   * then deleted. At most two windows.
+   */
+  async floatingText(app: RunningApp, ids: number[], signal: AbortSignal): Promise<string[]> {
+    if (this.d.platform !== 'mac' || !ids.length || !this.d.helper) return [];
+    if (ocrRefusal(app.name, await this.title(app, signal))) return [];
+    const out: string[] = [];
+    for (const id of ids.slice(0, 2)) {
+      const file = path.join(await this.folder(), `tip-${++this.count}.png`);
+      try {
+        await this.d.run({ file: '/usr/sbin/screencapture', args: ['-x', '-o', `-l${id}`, file], timeoutMs: 20_000 }, signal);
+        const v = await this.answer<{ lines?: OcrLine[] }>(this.exec(['ocr', String(app.pid), file], undefined, 60_000), signal);
+        const read = (v.lines ?? []).slice(0, 20).map((l) => ({ text: plain(l.text, 200), x: Number(l.x), y: Number(l.y), width: Number(l.width), height: Number(l.height) }));
+        const text = maskSecrets(read).lines.map((l) => l.text).join(' ').trim();
+        if (text) out.push(plain(text, 300));
+      } catch {
+        // No picture or no text: nothing to add.
+      } finally {
+        rmSync(file, { force: true });
+      }
+    }
+    return out;
+  }
+
   prepareOcr(app: RunningApp): Prepared {
     const risk = appRisk(app.name);
     return {
@@ -387,6 +413,7 @@ export class ScreenControl {
       risk: 'none',
       once: false,
       run: async (signal) => {
+        let front = '';
         await this.d.guarded(signal, async (s) => {
           if (mac) {
             const v = await this.answer<{ ok?: boolean }>(this.exec(['hotkey', 'spotlight']), s);
@@ -394,9 +421,44 @@ export class ScreenControl {
           } else {
             const r = await this.d.run(this.d.ps(PS_SCREEN.winKey, { s: keys === 'win+s' }), s);
             if (r.code !== 0 || !/ok/.test(r.stdout)) throw new Error(`The key could not be pressed${r.stderr.trim() ? `: ${plain(r.stderr, 200)}` : '.'}`);
+            front = frontOf(r.stdout);
           }
         });
-        return `Pressed ${words}. Search is open: type what to find with system_ui_type (app ${mac ? '"Spotlight"' : '"SearchHost"'}), or take a new system_screen.`;
+        // Start and search are drawn by different shell processes from one Windows to the next: the one in front is named.
+        const host = mac ? 'Spotlight' : front || 'SearchHost';
+        return `Pressed ${words}. Search is open${front ? ` (in front: ${front})` : ''}: type what to find with system_ui_type (app "${host}"), or take a new system_screen.`;
+      },
+    };
+  }
+
+  /**
+   * The system's own shortcuts (screenRisk.ts systemKeys): the Windows key with a key from a fixed list, or Mission
+   * Control's keys on the Mac. Sent to the system as a person's keyboard would, marked as FriedLiver's; the card says
+   * what the shortcut does, and Win+L (lock) is caution.
+   */
+  prepareSystemKeys(app: RunningApp, keys: SystemKeys): Prepared {
+    const text = `Press ${keys.combo.split('+').map((k) => (k === 'win' ? 'Win' : k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1))).join('+')}: ${keys.words}`;
+    return {
+      tool: 'system_ui_keys',
+      target: `app:${app.name}`,
+      text,
+      summary: text,
+      risk: keys.risk,
+      once: asksEveryTime('careful', keys.risk),
+      run: async (signal) => {
+        let front = '';
+        await this.d.guarded(signal, async (s) => {
+          if (keys.mac) {
+            const v = await this.answer<{ ok?: boolean }>(this.exec(['hotkey', keys.mac]), s);
+            if (v.error) throw new Error(`The key could not be pressed: ${plain(v.error, 100)}`);
+          } else if (keys.win) {
+            const r = await this.d.run(this.d.ps(PS_SCREEN.winCombo, keys.win), s);
+            if (r.code !== 0 || !/ok/.test(r.stdout)) throw new Error(`The key could not be pressed${r.stderr.trim() ? `: ${plain(r.stderr, 200)}` : '.'}`);
+            front = frontOf(r.stdout);
+          } else throw new Error('That shortcut is not one FriedLiver sends here.');
+        });
+        this.usedShots();
+        return `Pressed ${keys.combo}${front ? `; in front now: ${front}` : ''}. Take a new system_screen or read the app before the next step: what is on screen has likely changed.`;
       },
     };
   }
@@ -418,6 +480,16 @@ export class ScreenControl {
   /** The OCR risk at a point (its words, or what they ask). */
   static risk(words: string): UiRisk {
     return ocrRisk(words);
+  }
+}
+
+/** The process in front, as the Windows key scripts report it (`{"ok":true,"front":"SearchHost"}`). */
+function frontOf(stdout: string): string {
+  try {
+    const v = JSON.parse(stdout.trim().split('\n').pop() || '{}') as { front?: unknown };
+    return typeof v.front === 'string' ? plain(v.front, 60) : '';
+  } catch {
+    return '';
   }
 }
 
@@ -526,12 +598,59 @@ public static class FlScreen {
     return (int)owner;
   }
 
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int size);
+  static readonly string[] Immersive = { "XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow" };
+  static readonly string[] ShellHosts = { "explorer", "StartMenuExperienceHost", "SearchHost", "SearchApp", "ShellExperienceHost", "ShellHost" };
+  /// The shell's immersive window at a pixel while it shows (Task View, Start, search, the notification centre): it
+  /// is above every app's window, yet WindowFromPoint and UI Automation's FromPoint pass through it to the windows
+  /// beneath (CI: a point on Task View's window pictures was named as Windows Terminal). Its band is not in the desktop
+  /// windows' z-order either, so any shown, uncloaked one of the shell's processes holding the point counts.
+  /// IntPtr.Zero when none shows there.
+  static IntPtr ImmersiveAt(int sx, int sy) {
+    IntPtr w = IntPtr.Zero;
+    for (int n = 0; n < 4000; n++) {
+      w = FindWindowEx(IntPtr.Zero, w, null, null);
+      if (w == IntPtr.Zero) return IntPtr.Zero;
+      if (!IsWindowVisible(w)) continue;
+      int cloaked = 0;
+      if (DwmGetWindowAttribute(w, 14, out cloaked, 4) == 0 && cloaked != 0) continue;
+      Rc r;
+      if (!GetWindowRect(w, out r) || sx < r.Left || sx >= r.Right || sy < r.Top || sy >= r.Bottom) continue;
+      if (r.Right - r.Left < 32 || r.Bottom - r.Top < 32) continue;
+      var c = new System.Text.StringBuilder(128); GetClassName(w, c, 128);
+      if (Array.IndexOf(Immersive, c.ToString()) < 0) continue;
+      uint wp; GetWindowThreadProcessId(w, out wp);
+      if (Array.IndexOf(ShellHosts, ProcessName((int)wp)) >= 0) return w;
+    }
+    return IntPtr.Zero;
+  }
+
   /// What is on top at a screen pixel, whichever app: its owner, and the control a person points at there.
   public static Hashtable Under(int sx, int sy) {
     var h = new Hashtable();
     int owner = OwnerAt(sx, sy);
     AutomationElement e = null;
-    try { e = AutomationElement.FromPoint(new System.Windows.Point(sx, sy)); } catch (Exception) { }
+    var shell = ImmersiveAt(sx, sy);
+    if (shell != IntPtr.Zero) {
+      // Its own deepest element there (UI Automation's FromPoint would name what is beneath it).
+      uint sp; GetWindowThreadProcessId(shell, out sp); owner = (int)sp;
+      try {
+        e = AutomationElement.FromHandle(shell);
+        var pt = new System.Windows.Point(sx, sy);
+        for (int depth = 0; depth < 40 && e != null; depth++) {
+          AutomationElement next = null;
+          var k = TreeWalker.ControlViewWalker.GetFirstChild(e);
+          for (int i = 0; k != null && i < 300; i++, k = TreeWalker.ControlViewWalker.GetNextSibling(k)) { try { var b = k.Current.BoundingRectangle; if (!b.IsEmpty && b.Contains(pt)) next = k; } catch (Exception) { } }
+          if (next == null) break;
+          e = next;
+        }
+      } catch (Exception) { }
+    } else {
+      try { e = AutomationElement.FromPoint(new System.Windows.Point(sx, sy)); } catch (Exception) { }
+    }
     int pid = owner;
     if (e != null) { try { pid = e.Current.ProcessId; } catch (Exception) { } }
     h["pid"] = pid; h["app"] = ProcessName(pid); h["owner"] = owner; h["ownerApp"] = ProcessName(owner);
@@ -623,6 +742,12 @@ public static class FlScreen {
 '@
 `;
 
+/** After a Windows-key shortcut: a moment for the shell, then the process whose window is in front, as JSON with "ok". */
+const PS_FRONT = String.raw`Start-Sleep -Milliseconds 700
+$fp = 0; [void][FlWinKey]::GetWindowThreadProcessId([FlWinKey]::GetForegroundWindow(), [ref]$fp)
+$fn = ''; try { $fn = (Get-Process -Id $fp -ErrorAction Stop).ProcessName } catch { }
+ConvertTo-Json -Compress -InputObject @{ ok = $true; front = [string]$fn }`;
+
 const PS_SCREEN = {
   shot: `${PS_SCREEN_TYPE}${String.raw`$i = 0; $out = @()
 foreach ($s in [FlScreen]::Displays()) {
@@ -663,13 +788,35 @@ if ([string]$d.action -eq 'drag') {
 $ok = [FlScreen]::Mouse([string]$d.action, $start[0], $start[1], $end[0], $end[1], [int]$d.a, [int]$d.b)
 if ($ok) { Answer @{ ok = $true } } else { Answer @{ error = 'the mouse event could not be made' } }`}`,
   /** The Windows key, or Win+S: key events marked as FriedLiver's (the input watcher does not count them). */
-  winKey: String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlWinKey { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); }'
+  winKey: String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlWinKey { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type); }'
 $mark = New-Object UIntPtr ([uint64]1179407689)
-[FlWinKey]::keybd_event(0x5B, 0, 0, $mark)
-if ($d.s) { [FlWinKey]::keybd_event(0x53, 0, 0, $mark); Start-Sleep -Milliseconds 40; [FlWinKey]::keybd_event(0x53, 0, 2, $mark) }
+# As a keyboard sends them: with their scan codes, the Windows key and the arrows as extended keys (the shell's own
+# shortcuts, Win+Left among them, went unseen without).
+function Key([int]$vk, [bool]$up, [bool]$ext) { $f = 0; if ($ext) { $f = $f -bor 1 }; if ($up) { $f = $f -bor 2 }; [FlWinKey]::keybd_event([byte]$vk, [byte]([FlWinKey]::MapVirtualKey([uint32]$vk, 0) -band 0xFF), [uint32]$f, $mark) }
+Key 0x5B $false $true
+if ($d.s) { Key 0x53 $false $false; Start-Sleep -Milliseconds 40; Key 0x53 $true $false }
 Start-Sleep -Milliseconds 40
-[FlWinKey]::keybd_event(0x5B, 0, 2, $mark)
-'ok'`,
+Key 0x5B $true $true
+${PS_FRONT}`,
+  /** The Windows key with one key from screenRisk.ts's list (data: vk, the other modifiers, extended), then what is in front. */
+  winCombo: String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlWinKey { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type); }'
+$mark = New-Object UIntPtr ([uint64]1179407689)
+# As a keyboard sends them: with their scan codes, the Windows key and the arrows as extended keys (the shell's own
+# shortcuts, Win+Left among them, went unseen without).
+function Key([int]$vk, [bool]$up, [bool]$ext) { $f = 0; if ($ext) { $f = $f -bor 1 }; if ($up) { $f = $f -bor 2 }; [FlWinKey]::keybd_event([byte]$vk, [byte]([FlWinKey]::MapVirtualKey([uint32]$vk, 0) -band 0xFF), [uint32]$f, $mark) }
+$vk = [int]$d.vk
+$mods = @($d.mods | ForEach-Object { [int]$_ } | Where-Object { @(0x10, 0x11, 0x12) -contains $_ })
+if ($vk -lt 1 -or $vk -gt 254 -or @(0x5B, 0x5C, 0x10, 0x11, 0x12) -contains $vk) { throw 'not a key FriedLiver sends' }
+$ext = [bool]$d.extended
+Key 0x5B $false $true
+foreach ($m in $mods) { Key $m $false $false }
+Start-Sleep -Milliseconds 30
+Key $vk $false $ext; Start-Sleep -Milliseconds 40; Key $vk $true $ext
+Start-Sleep -Milliseconds 30
+[array]::Reverse($mods)
+foreach ($m in $mods) { Key $m $true $false }
+Key 0x5B $true $true
+${PS_FRONT}`,
   shell: String.raw`$p = @(Get-Process -Name ([string]$d.name) -ErrorAction SilentlyContinue | Sort-Object StartTime | Select-Object -First 1)
 if ($p.Count -eq 0) { 'null' } else { ConvertTo-Json -Compress -InputObject @{ pid = $p[0].Id; name = $p[0].ProcessName } }`,
   ocr: `${PS_SCREEN_TYPE}${String.raw`Add-Type -AssemblyName System.Runtime.WindowsRuntime

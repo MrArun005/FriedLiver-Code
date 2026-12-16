@@ -224,6 +224,11 @@ export interface BridgeItem {
   autoAt?: number;
   /** It can't be taken back once it runs (a send, a payment, a delete for good): said on its card first. */
   final?: true;
+  /**
+   * It spends money, by its own name ("Pay") or by the words around a vaguely named one ("Continue" under "Order total
+   * ₹2,499"), in app control or the built-in browser: the red press-and-hold card, like any payment.
+   */
+  money?: true;
 }
 
 /**

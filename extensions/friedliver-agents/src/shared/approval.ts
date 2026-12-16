@@ -7,7 +7,7 @@
 import type { WebviewMessage } from './messages';
 import { agentFace, type AppState, type ChatView, type Item } from './model';
 import { describeGrant, siteOrigin, type Grant } from './permissions';
-import { agentToolRisk, browserRisk, commandRisk, filesRisk, type DroppedCommits, type Risk } from './risk';
+import { agentToolRisk, browserRisk, CAREFUL_LOCK, commandRisk, filesRisk, type DroppedCommits, type Risk } from './risk';
 import { ruleCandidates, ruleSafe } from './rules';
 import { isSystemTool, SYSTEM_VERBS } from './system';
 import { chatRef } from './names';
@@ -198,7 +198,11 @@ export function approvalOf(item: Approvable, chat: Pick<ChatView, 'agent' | 'lab
   const browser = 'browser' in item.target;
   // Mac & Windows control (system_*): the app, link, file or Shortcut it acts on.
   const system = 'system' in item.target ? item.target.system : undefined;
-  const risk: Risk = browser
+  // Money, however it was found (its name, or a total around a "Continue"), in an app or a page: one card, held.
+  const money = !!item.money;
+  const risk: Risk = money
+    ? MONEY_RISK(browser ? origin : undefined)
+    : browser
     ? browserRisk(item.tool, item.text, origin)
     : system !== undefined
       ? { tone: 'review', label: item.once ? 'Asked every time' : 'Acts on your computer', consequences: [] }
@@ -249,14 +253,23 @@ export function approvalOf(item: Approvable, chat: Pick<ChatView, 'agent' | 'lab
     locked,
     grants: [],
     // A step that needs the screen while the person works: when they are idle (the default), now, or skip it.
-    allow: item.screen ? { once: answer('allowIdle') } : { once: answer('allow'), ...(locked.chat ? {} : { chat: answer('allowChat') }), ...(locked.always ? {} : { always: () => answer('allowAlways') }) },
+    // Money is held to allow, now: no "When I'm idle" or "Go now" beside the hold that would say yes another way.
+    allow: item.screen && !money ? { once: answer('allowIdle') } : { once: answer('allow'), ...(locked.chat ? {} : { chat: answer('allowChat') }), ...(locked.always ? {} : { always: () => answer('allowAlways') }) },
     deny: answer('deny'),
-    others: item.screen ? [{ label: 'Go now', message: answer('allow') }, { label: 'Skip', message: answer('deny') }] : [],
+    others: item.screen && !money ? [{ label: 'Go now', message: answer('allow') }, { label: 'Skip', message: answer('deny') }] : [],
     hold: careful,
-    yes: item.screen ? 'When I’m idle' : 'Allow',
+    yes: item.screen && !money ? 'When I’m idle' : 'Allow',
     ...(shares ? { shares } : {}),
   };
 }
+
+/** What a step that spends money says on its card, in an app or on a page: the same as an explicit Pay in the browser. */
+const MONEY_RISK = (origin?: string): Risk => ({
+  tone: 'careful',
+  label: 'Places an order or pays',
+  consequences: [`Can place a real order or payment${origin ? ` on ${origin.replace(/^https?:\/\//, '')}` : ''}`, 'Money spent or orders sent can’t be taken back from here'],
+  lock: CAREFUL_LOCK,
+});
 
 const BRIDGE_WORDS: Record<string, string> = {
   ask_agent: 'Ask',

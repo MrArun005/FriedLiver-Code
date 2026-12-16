@@ -27,19 +27,23 @@ const ON = !!process.env.FRIEDLIVER_COVERAGE && (MAC || WIN);
 const signal = new AbortController().signal;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const OUT = process.env.FRIEDLIVER_COVERAGE_DIR ?? path.join(os.tmpdir(), 'app-control-coverage');
+/** ci.yml's coverage_only input: "1" (or unset) runs every task, anything else is a regex of "group task" to run. */
+const ONLY = process.env.FRIEDLIVER_COVERAGE_ONLY ?? '';
+const PICK = ONLY && ONLY !== '1' ? new RegExp(ONLY, 'i') : undefined;
 
 interface Node {
   id: string;
   role: string;
   name: string;
   value?: string;
+  disabled?: boolean;
 }
 /** The outline's lines (`#0.3 button "Send" = "x"`), as an agent parses them. */
 function nodes(text: string): Node[] {
   const out: Node[] = [];
   for (const raw of text.split('\n')) {
     const m = /^\s*[~+]?\s*#(\d+(?:\.\d+)*) ([a-z][a-z ]*?)(?: "(.*?)")?(?: = "(.*)")?(?: \((?:disabled|focused|more inside)\))*$/.exec(raw);
-    if (m) out.push({ id: m[1], role: m[2], name: m[3] ?? '', ...(m[4] !== undefined ? { value: m[4] } : {}) });
+    if (m) out.push({ id: m[1], role: m[2], name: m[3] ?? '', ...(m[4] !== undefined ? { value: m[4] } : {}), ...(/ \(disabled\)/.test(raw) ? { disabled: true } : {}) });
   }
   return out;
 }
@@ -124,6 +128,23 @@ let want = args[2].lowercased()
 let role = args.count > 3 ? args[3] : ""
 func a<T>(_ e: AXUIElement, _ n: String) -> T? { var v: CFTypeRef?; guard AXUIElementCopyAttributeValue(e, n as CFString, &v) == .success, let x = v else { return nil }; return x as? T }
 let app = AXUIElementCreateApplication(pid)
+// "#dump": the app's tree, for the log when a task fails (role, subrole, title, description, value, help, place).
+if want == "#dump" {
+  var lines = 0
+  func dump(_ e: AXUIElement, _ depth: Int) {
+    if lines > 500 || depth > 10 { return }
+    lines += 1
+    var p = CGPoint.zero, s = CGSize.zero
+    if let v: AXValue = a(e, kAXPositionAttribute as String) { AXValueGetValue(v, .cgPoint, &p) }
+    if let v: AXValue = a(e, kAXSizeAttribute as String) { AXValueGetValue(v, .cgSize, &s) }
+    let parts = [a(e, kAXRoleAttribute as String) as String? ?? "", a(e, kAXSubroleAttribute as String) as String? ?? "", a(e, kAXTitleAttribute as String) as String? ?? "", a(e, kAXDescriptionAttribute as String) as String? ?? "", (a(e, kAXValueAttribute as String) as String?) ?? "", a(e, kAXHelpAttribute as String) as String? ?? ""]
+    print(String(repeating: "  ", count: depth) + parts.map { $0.replacingOccurrences(of: "\n", with: " ") }.joined(separator: " | ") + " @\(Int(p.x)),\(Int(p.y)) \(Int(s.width))x\(Int(s.height))")
+    for k in ((a(e, kAXChildrenAttribute as String) as [AXUIElement]?) ?? []) { dump(k, depth + 1) }
+    if depth == 0, let ws: [AXUIElement] = a(e, kAXWindowsAttribute as String) { for w in ws { dump(w, 1) } }
+  }
+  dump(app, 0)
+  exit(0)
+}
 var queue: [AXUIElement] = [app]
 if let bar: AXUIElement = a(app, "AXExtrasMenuBar") { queue.append(bar) }
 var seen = 0
@@ -146,29 +167,37 @@ print("null")`,
   return (oracleBin = path.join(dir, 'oracle'));
 }
 
+/** Top-level windows by FindWindowEx: the shell's (Start, search, Task View, toasts) are left out by UI Automation's root and EnumWindows. */
+const WIN_TOPS = String.raw`Add-Type -TypeDefinition 'using System; using System.Collections.Generic; using System.Text; using System.Runtime.InteropServices; public static class FlTops { [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c); public delegate bool P(IntPtr h, IntPtr l); [DllImport("user32.dll")] static extern bool EnumWindows(P f, IntPtr l); [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; } [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr a, IntPtr b, string c, string t);
+  public static List<IntPtr> Of(int[] pids) { var l = new List<IntPtr>(); IntPtr h = IntPtr.Zero; for (int n = 0; n < 5000; n++) { h = FindWindowEx(IntPtr.Zero, h, null, null); if (h == IntPtr.Zero) break; uint p; GetWindowThreadProcessId(h, out p); if (IsWindowVisible(h) && (pids == null || Array.IndexOf(pids, (int)p) >= 0)) l.Add(h); } return l; }
+  public static string Line(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); var t = new StringBuilder(256); GetWindowText(h, t, 256); var c = new StringBuilder(128); GetClassName(h, c, 128); R r; GetWindowRect(h, out r); int cl = 0; DwmGetWindowAttribute(h, 14, out cl, 4); string n = ""; try { n = System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch (Exception) { } return n + " [" + p + "] " + c + " \"" + t + "\" at " + r.L + "," + r.T + " " + (r.Rt - r.L) + "x" + (r.B - r.T) + (cl != 0 ? " cloaked" : ""); } }'
+[void][FlTops]::SetThreadDpiAwarenessContext([IntPtr](-4))
+`;
+
 const WIN_ORACLE = String.raw`$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlAware { [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c); }'
-[void][FlAware]::SetThreadDpiAwarenessContext([IntPtr](-4))
+${WIN_TOPS}
 $want = $env:FL_NAME.ToLowerInvariant()
-$procs = @(Get-Process -Name $env:FL_PROC -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-$root = [System.Windows.Automation.AutomationElement]::RootElement
-$hit = $null
-foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
-  if ($procs -notcontains $w.Current.ProcessId) { continue }
+$procs = [int[]]@(Get-Process -Name ($env:FL_PROC -split ',') -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+$hit = $null; $owner = 0
+foreach ($h in [FlTops]::Of($procs)) {
+  try { $w = [System.Windows.Automation.AutomationElement]::FromHandle($h) } catch { continue }
   foreach ($e in @($w) + @($w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))) {
     $n = ([string]$e.Current.Name).ToLowerInvariant()
-    if ($n -eq $want -or ($want.StartsWith('~') -and $n.Contains($want.Substring(1)))) { $b = $e.Current.BoundingRectangle; if (-not $b.IsEmpty -and $b.Width -gt 0) { $hit = $b; break } }
+    if ($n -eq $want -or ($want.StartsWith('~') -and $n.Contains($want.Substring(1)))) { $b = $e.Current.BoundingRectangle; if (-not $b.IsEmpty -and $b.Width -gt 0) { $hit = $b; $owner = $e.Current.ProcessId; break } }
   }
   if ($hit) { break }
 }
-if ($hit) { '{"x":' + [int]$hit.X + ',"y":' + [int]$hit.Y + ',"w":' + [int]$hit.Width + ',"h":' + [int]$hit.Height + '}' } else { 'null' }`;
+if ($hit) { '{"x":' + [int]$hit.X + ',"y":' + [int]$hit.Y + ',"w":' + [int]$hit.Width + ',"h":' + [int]$hit.Height + ',"pid":' + [int]$owner + '}' } else { 'null' }`;
 
 interface Box {
   x: number;
   y: number;
   w: number;
   h: number;
+  /** Windows: whose window it is in. */
+  pid?: number;
 }
 /** Where a thing named `name` ("~part" for a part of the name) is, in global points (Mac) or physical pixels (Windows). */
 function locate(proc: { pid?: number; name: string }, name: string, role = ''): Box | undefined {
@@ -180,6 +209,95 @@ function locate(proc: { pid?: number; name: string }, name: string, role = ''): 
     return undefined;
   }
 }
+
+/** What is on screen now, for the log when a task fails: every top-level window (Windows), every on-screen window (Mac). */
+const WIN_WINDOWS = String.raw`${WIN_TOPS}
+[FlTops]::Of($null) | Select-Object -First 60 | ForEach-Object { [FlTops]::Line($_) }`;
+function windowsNow(): string {
+  try {
+    if (WIN) return ps(WIN_WINDOWS);
+    return execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `ObjC.import('CoreGraphics'); const ws = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID))); ws.map((w) => w.kCGWindowOwnerName + ' [' + w.kCGWindowOwnerPID + '] layer ' + w.kCGWindowLayer + ' "' + (w.kCGWindowName || '') + '" ' + JSON.stringify(w.kCGWindowBounds)).join('\\n')`], { encoding: 'utf8', timeout: 30_000 });
+  } catch (err) {
+    return String(err).slice(0, 300);
+  }
+}
+/** The Mac oracle's dump of an app's tree. */
+function axDump(pid: number): string {
+  try {
+    return execFileSync(macOracle(), [String(pid), '#dump'], { encoding: 'utf8', timeout: 60_000 }).slice(0, 12_000);
+  } catch (err) {
+    return String(err).slice(0, 300);
+  }
+}
+/** Mac: how many of the process's windows are on screen now (another Space's are not). */
+function onScreen(pid: number): number {
+  const out = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `ObjC.import('CoreGraphics'); const ws = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID))); ws.filter((w) => w.kCGWindowOwnerPID === ${pid} && w.kCGWindowLayer === 0).length`], { encoding: 'utf8', timeout: 30_000 });
+  return Number(out.trim());
+}
+/** Windows: the process's main window is cloaked (on another virtual desktop), as DWM says. */
+function cloaked(proc: string): boolean {
+  return (
+    ps(
+      String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlCl { [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s); }'
+$p = @(Get-Process -Name $env:FL_PROC -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
+if ($p.Count -eq 0) { 'none'; return }
+$v = 0; [void][FlCl]::DwmGetWindowAttribute($p[0].MainWindowHandle, 14, [ref]$v, 4); if ($v -ne 0) { '1' } else { '0' }`,
+      { FL_PROC: proc },
+    ).trim() === '1'
+  );
+}
+/** Windows: keys the harness presses itself (cleaning up after a task), virtual keys down in order, up in reverse. */
+function winKeysDown(vks: number[]) {
+  ps(
+    String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlHk { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra); }'
+$vks = @($env:FL_VKS -split ',' | ForEach-Object { [int]$_ })
+foreach ($k in $vks) { [FlHk]::keybd_event([byte]$k, 0, 1, [UIntPtr]::Zero) }
+Start-Sleep -Milliseconds 60
+[array]::Reverse($vks)
+foreach ($k in $vks) { [FlHk]::keybd_event([byte]$k, 0, 3, [UIntPtr]::Zero) }`,
+    { FL_VKS: vks.join(',') },
+  );
+}
+/**
+ * Windows: the harness's eyes on a whole-screen picture, for what UI Automation does not show (Task View's island):
+ * Windows' own OCR over a display PNG system_screen saved, each line with its box in that PNG's pixels.
+ */
+const WIN_OCR = String.raw`Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[void][Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+[void][Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+[void][Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation` + '`' + String.raw`1' })[0]
+function Await($op, [Type]$t) { $task = $asTask.MakeGenericMethod($t).Invoke($null, @($op)); [void]$task.Wait(60000); $task.Result }
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+$sf = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:FL_FILE)) ([Windows.Storage.StorageFile])
+$stream = Await ($sf.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+$soft = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+$result = Await ($engine.RecognizeAsync($soft)) ([Windows.Media.Ocr.OcrResult])
+$stream.Dispose()
+$out = @()
+foreach ($line in $result.Lines) {
+  $x0 = 1e9; $y0 = 1e9; $x1 = 0; $y1 = 0
+  foreach ($w in $line.Words) { $r = $w.BoundingRect; $x0 = [Math]::Min($x0, $r.X); $y0 = [Math]::Min($y0, $r.Y); $x1 = [Math]::Max($x1, $r.X + $r.Width); $y1 = [Math]::Max($y1, $r.Y + $r.Height) }
+  $out += @{ text = [string]$line.Text; x = [int]$x0; y = [int]$y0; w = [int]($x1 - $x0); h = [int]($y1 - $y0) }
+}
+ConvertTo-Json -Compress -Depth 3 -InputObject @($out)`;
+/** Where words matching `re` are on display 0 now, read by the harness from a fresh system_screen picture. */
+async function seeOnScreen(a: { do(c: SystemCall): Promise<string>; log(s: string): void }, re: RegExp, near?: { x: number; y: number }): Promise<{ display: number; x: number; y: number } | undefined> {
+  const shot = await a.do({ tool: 'system_screen' });
+  const f = /Saved to (.+display-0\.png)/.exec(shot)?.[1]?.trim();
+  if (!f) return undefined;
+  const lines = JSON.parse(ps(WIN_OCR, { FL_FILE: f }).trim() || '[]') as { text: string; x: number; y: number; w: number; h: number }[];
+  // The match nearest `near` (a submenu opens beside its item; the same words can show elsewhere on the screen).
+  const all = lines.filter((l) => re.test(l.text));
+  const d = (l: { x: number; y: number; w: number; h: number }) => (near ? Math.hypot(l.x + l.w / 2 - near.x, l.y + l.h / 2 - near.y) : 0);
+  const hit = all.sort((p, q) => d(p) - d(q))[0];
+  if (!hit) a.log(`on screen (OCR): ${lines.map((l) => l.text).join(' | ').slice(0, 800)}`);
+  return hit ? { display: 0, x: Math.round(hit.x + hit.w / 2), y: Math.round(hit.y + hit.h / 2) } : undefined;
+}
+const winEscape = () => ps(String.raw`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ESC}')`);
+/** The shell's own pop-ups (Start, search, Task View, Quick Settings, the notification centre) left open by a task: closed. */
+const SHELL_FRONT = /^(SearchHost|StartMenuExperienceHost|SearchApp|ShellHost|ShellExperienceHost|ScreenClippingHost)$/i;
 
 const macPid = (bundleOrName: string): number => {
   const out = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `ObjC.import('AppKit'); const w = ${JSON.stringify(bundleOrName)}; const a = ObjC.unwrap($.NSWorkspace.sharedWorkspace.runningApplications).find((x) => ObjC.unwrap(x.bundleIdentifier) === w || ObjC.unwrap(x.localizedName) === w); a ? a.processIdentifier : 0`], { encoding: 'utf8' });
@@ -246,12 +364,19 @@ z.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer
   '/upload.html': `<!doctype html><title>FL upload</title><body><h1>Upload a file</h1><form onsubmit="return false"><input type="file" id="f" aria-label="Choose file"> <label>Password <input type="password" aria-label="Password"></label>
 <button type="button" onclick="const f=document.getElementById('f').files[0]; fetch('/hit/upload?name=' + encodeURIComponent(f ? f.name : '(none)'), { method: 'POST' })">Send</button></form></body>`,
   '/tip.html': `<!doctype html><title>FL tooltip</title><body><button title="Saves a copy beside the original" style="margin:80px;font-size:28px">Hover me</button></body>`,
+  // Zooming changes the page's width in CSS pixels: the page says so.
+  '/zoom.html': `<!doctype html><title>FL zoom</title><body><h1>Zoom me</h1><script>
+let w = innerWidth; addEventListener('resize', () => { if (innerWidth !== w) { fetch('/hit/zoom?from=' + w + '&to=' + innerWidth, { method: 'POST' }); w = innerWidth; } });
+</script></body>`,
+  '/tab1.html': `<!doctype html><title>FL tab one</title><body><h1>Tab one</h1></body>`,
+  '/tab2.html': `<!doctype html><title>FL tab two</title><body><h1>Tab two</h1></body>`,
 };
 async function server(): Promise<{ url: (p: string) => string; hits: string[]; close(): void }> {
   const hits: string[] = [];
   const s: Server = createServer((req, res) => {
     const page = PAGES[req.url ?? ''];
     if (req.method === 'GET' && page) {
+      hits.push(`page${req.url}`);
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       return void res.end(page);
     }
@@ -335,6 +460,32 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
 
   afterAll(async () => {
     await stopVideo();
+    // The documents the suite opened in TextEdit are not reopened by the steps after it (ui-check.sh opens its own):
+    // TextEdit quit, its saved windows dropped. Only what this suite left; never on someone's own Mac (CI only).
+    if (MAC && process.env.CI) {
+      // As it found it: on the first Space (⌃← until there), what the suite opened quit, Finder's windows closed.
+      for (let i = 0; i < 3; i++) {
+        try {
+          await (await sys.prepare({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+left' })).run(signal);
+        } catch {
+          // Already on the first Space, or the key could not be sent.
+        }
+        await sleep(700);
+      }
+      quit(['TextEdit', 'Safari', 'Calculator', 'System Settings', 'Script Editor', 'Preview']);
+      try {
+        execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to close every window'], { stdio: 'ignore', timeout: 15_000 });
+      } catch {
+        // No Finder windows.
+      }
+      for (const d of [path.join(os.homedir(), 'Library/Containers/com.apple.TextEdit/Data/Library/Saved Application State/com.apple.TextEdit.savedState'), path.join(os.homedir(), 'Library/Saved Application State/com.apple.TextEdit.savedState')]) {
+        try {
+          execFileSync('/bin/rm', ['-rf', d]);
+        } catch {
+          // Not there.
+        }
+      }
+    }
     site?.close();
     await sys?.dispose();
     const rows = [['group', 'task', 'result', 'seconds', 'steps', 'note'], ...results.map((r) => [r.group, r.task, r.result, r.seconds.toFixed(1), String(r.steps), r.note])];
@@ -344,7 +495,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     writeFileSync(path.join(OUT, `app-control-coverage-${MAC ? 'macos' : 'windows'}.json`), JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), tasks: results }, null, 2));
   });
 
-  function task(group: string, name: string, run: (a: Agent) => Promise<string | void>, close: string[] = []) {
+  function task(group: string, name: string, run: (a: Agent) => Promise<string | void>, close: string[] = [], after?: () => unknown) {
+    if (PICK && !PICK.test(`${group} ${name}`)) return it.skip(name, () => {});
     it(name, async (ctx) => {
       if (skipAll) ctx.skip();
       const a = new Agent(sys, name);
@@ -362,9 +514,17 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
         }
         note = msg.split('\n')[0].slice(0, 200);
         a.log(`fails: ${msg.slice(0, 500)}; the last tool said:\n${a.last.slice(0, 1500)}`);
+        a.log(`on screen when it failed:\n${windowsNow().slice(0, 6000)}`);
       } finally {
         results.push({ group, task: name, result, seconds: (performance.now() - t) / 1000, steps: a.steps, note });
+        try {
+          await after?.();
+        } catch (err) {
+          a.log(`cleaning up: ${String(err).slice(0, 300)}`);
+        }
         quit(close);
+        // Start, search or Task View left open would take the next task's keys.
+        if (WIN) for (let i = 0; i < 2 && SHELL_FRONT.test(front()); i++) winEscape();
         await sleep(800);
       }
     }, 300_000);
@@ -486,6 +646,40 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       const f = await until(front, (x) => x === 'Calculator', 8000);
       if (f !== 'Calculator') throw new Error(`in front: ${f}`);
     }, ['Calculator']);
+
+    // ---- Spaces (#13) and the trackpad's swipes (#48), by Mission Control's keys ----
+
+
+    task('text', 'typing with no text field focused fails, never "typed" (a tester, 2026-12-20)', async (a) => {
+      await a.do({ tool: 'system_open', app: 'Calculator' });
+      await sleep(2000);
+      const said = await a.do({ tool: 'system_ui_type', app: 'Calculator', text: 'hello there' }).catch((err: unknown) => (/Nothing that takes text/.test(String(err)) ? '' : Promise.reject(err)));
+      if (said) throw new Error(`typing into Calculator reported success: ${said.slice(0, 120)}`);
+      return 'refused: nothing that takes text has the keyboard';
+    }, ['Calculator']);
+
+    // ---- File dialogs ----
+
+    task('dialogs', 'Open dialog: pick a file by its path (⌘O, ⌘⇧G, the path, Open)', async (a) => {
+      const pick = file('pick me.txt', 'picked through the Open dialog');
+      await a.do({ tool: 'system_open', app: 'TextEdit' });
+      await sleep(2500);
+      // TextEdit may open with its own Open panel already up; else ⌘O.
+      if (!(await a.read('TextEdit')).some((n) => n.role === 'button' && n.name === 'Open')) {
+        await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'cmd+o' });
+        await a.find('TextEdit', (n) => n.role === 'button' && n.name === 'Open', { what: 'the Open panel', tries: 6 });
+      }
+      // The panel is drawn by another process (sandboxed TextEdit): keys reach it through the system.
+      await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'cmd+shift+g' });
+      await sleep(1000);
+      await a.do({ tool: 'system_ui_type', app: 'TextEdit', text: pick });
+      await a.do({ tool: 'system_ui_keys', app: 'TextEdit', keys: 'return' });
+      await sleep(1200);
+      const open = await a.find('TextEdit', (n) => n.role === 'button' && n.name === 'Open' && !n.disabled, { what: 'an enabled Open button', tries: 5 }).catch(() => undefined);
+      if (open) await a.do({ tool: 'system_ui_act', app: 'TextEdit', id: open.id, action: 'press' });
+      const doc = await a.find('TextEdit', (n) => /text area/.test(n.role) && /picked through/.test(n.value ?? ''), { what: 'the picked document', tries: 8 });
+      return `opened: ${doc.value?.slice(0, 40)}`;
+    }, ['TextEdit']);
   } else {
     task('taskbar', 'read the taskbar and tray', async (a) => {
       const items = await a.read('explorer');
@@ -497,7 +691,12 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       await pointAt(a, 'explorer', { name: 'explorer' }, 'Start', 'click', 'none');
       await sleep(2000);
       const f = front();
-      await a.do({ tool: 'system_ui_point', app: 'explorer', screen: true, action: 'move', display: 0, x: 5, y: 5 }).catch(() => '');
+      // The pointer off the taskbar again (resting on Start keeps its hover open): the app under (5, 5) is the one the
+      // tool names, search's panel while it is open.
+      await a.do({ tool: 'system_ui_point', app: 'explorer', screen: true, action: 'move', display: 0, x: 5, y: 5 }).catch(async (err) => {
+        const app = /That point is in “([^”]+)”/.exec(String(err))?.[1];
+        if (app) await a.do({ tool: 'system_ui_point', app, screen: true, action: 'move', display: 0, x: 5, y: 5 }).catch(() => '');
+      });
       ps(String.raw`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ESC}')`);
       return `in front after: ${f}`;
     });
@@ -520,22 +719,173 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       throw new Error('nothing in the tray found');
     });
     task('search', 'Start search (the Windows key): find Notepad and open it', async (a) => {
-      await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win' }, 'none');
-      await sleep(2500);
-      const host = ['SearchHost', 'StartMenuExperienceHost', 'SearchApp'].find((n) => {
-        try {
-          return !!ps(`Get-Process -Name ${n} -ErrorAction Stop | Select-Object -First 1 | ForEach-Object { $_.Id }`).trim();
-        } catch {
-          return false;
-        }
-      });
-      if (!host) throw new Error('no Start menu process');
+      // The tool says which shell process is in front once Start is open: Start and search are drawn by different
+      // processes from one Windows to the next (StartMenuExperienceHost, SearchHost), and hidden ones are not typed into.
+      const said = await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win' }, 'none');
+      const host = /app "([^"]+)"/.exec(said)?.[1] ?? 'SearchHost';
+      await sleep(1500);
       await a.do({ tool: 'system_ui_type', app: host, text: 'notepad' });
-      await sleep(2000);
-      await a.do({ tool: 'system_ui_keys', app: host, keys: 'return' }, 'send');
+      // Typing in Start moves to search, whose window is in front now: what the agent sees on its screen takes the Enter.
+      const now = SHELL_FRONT.test(front()) ? front() : host;
+      // Search takes a while to list its results (CI: "Busy" for seconds): the agent waits for Notepad to be listed.
+      const result = await a.find(now, (n) => /notepad/i.test(n.name) && !/search box/i.test(n.name) && /row|list item|button|group|text|menu item/.test(n.role), { what: 'Notepad among the results', tries: 20 }).catch(() => undefined);
+      if (result && /row|list item|button|menu item/.test(result.role)) await a.do({ tool: 'system_ui_act', app: now, id: result.id, action: 'press' });
+      else await a.do({ tool: 'system_ui_keys', app: now, keys: 'return' });
       const f = await until(front, (x) => /notepad/i.test(x), 8000);
       if (!/notepad/i.test(f)) throw new Error(`in front: ${f}`);
+      return `typed into ${host}, Enter in ${SHELL_FRONT.test(now) ? now : host}`;
     }, ['notepad']);
+
+    task('notifications', 'open the notification centre (Win+N), read it, close it', async (a) => {
+      const said = await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+n' }, 'none');
+      await sleep(1500);
+      // The notification centre takes no foreground of its own on CI ("Idle" in front): the shell's process draws it.
+      const named = /in front now: ([\w.-]*\w)/.exec(said)?.[1] ?? '';
+      for (const host of [...new Set([named, 'ShellExperienceHost', 'ShellHost'])].filter((h) => h && h !== 'Idle')) {
+        const all = await a.read(host).catch(() => [] as Node[]);
+        const title = all.find((n) => /^notification/i.test(n.name));
+        if (!title) continue;
+        winEscape();
+        return `${host}: ${all.filter((n) => n.name).slice(0, 8).map((n) => n.name).join(', ')}`;
+      }
+      throw new Error(`no notification centre read (in front: ${named})`);
+    });
+
+    // ---- The Windows key as a modifier (owner, 2026-12-16) ----
+
+    task('windows key', 'maximise a window with Win+Up, put it back with Win+Down, snap it with Win+Left', async (a) => {
+      await a.do({ tool: 'system_open', path: file('snap.txt', 'snap me') });
+      await sleep(2500);
+      // The shortcuts act on the window in front: Notepad must be it (system_focus can be refused the front by Windows).
+      const inFront = async () => {
+        await a.do({ tool: 'system_focus', app: 'notepad' });
+        if (!/notepad/i.test(await until(front, (x) => /notepad/i.test(x), 3000))) {
+          const title = locate({ name: 'notepad' }, '~snap.txt');
+          if (title) await a.do({ tool: 'system_ui_point', app: 'notepad', screen: true, action: 'click', ...pixel({ ...title, h: Math.min(title.h, 30) }) });
+        }
+      };
+      await inFront();
+      await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+up' }, 'none');
+      const max = await until(() => sys.windowState('notepad'), (st) => !!st.maximized, 4000);
+      if (!max.maximized) throw new Error(`Win+Up did not maximise: ${JSON.stringify(max)}`);
+      await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+down' }, 'none');
+      const back = await until(() => sys.windowState('notepad'), (st) => !st.maximized, 4000);
+      if (back.maximized) throw new Error('Win+Down did not put it back');
+      await inFront();
+      await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+left' }, 'none');
+      await sleep(1200);
+      // Snap Assist offers the other windows for the right half: not wanted here.
+      if (SHELL_FRONT.test(front()) || /explorer/i.test(front())) winEscape();
+      const left = await sys.windowState('notepad');
+      if (Math.abs(left.x - left.screen.x) > 30 || Math.abs(left.width - left.screen.width / 2) > 60) throw new Error(`Win+Left did not snap it left: ${JSON.stringify(left)}`);
+      return `maximised, put back, then the left half ${left.x},${left.y} ${left.width}×${left.height}`;
+    }, ['notepad']);
+
+    task('windows key', 'Win+E opens File Explorer; Win+D shows the desktop and brings the windows back', async (a) => {
+      const count = () => Number(ps('(New-Object -ComObject Shell.Application).Windows().Count').trim());
+      const before = count();
+      await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+e' }, 'none');
+      const after = await until(count, (n) => n > before, 6000);
+      if (after <= before) throw new Error(`File Explorer windows: ${before} → ${after}`);
+      await a.do({ tool: 'system_open', path: file('desk.txt', 'desktop') });
+      await sleep(2500);
+      await a.do({ tool: 'system_focus', app: 'notepad' });
+      await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+d' }, 'none');
+      const hidden = await until(front, (x) => !/notepad/i.test(x), 4000);
+      if (/notepad/i.test(hidden)) throw new Error('Notepad still in front after Win+D');
+      await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+d' }, 'none');
+      const back = await until(front, (x) => /notepad/i.test(x), 4000);
+      if (!/notepad/i.test(back)) throw new Error(`after Win+D again, in front: ${back}`);
+      return `File Explorer windows ${before} → ${after}; desktop shown (in front: ${hidden}), then Notepad back`;
+    }, ['notepad'], () => ps('(New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Quit() }'));
+
+    task('windows key', 'Win+Shift+S starts a screen snip (closed again with Escape)', async (a) => {
+      const said = await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+shift+s' }, 'none');
+      await sleep(1000);
+      const now = front();
+      winEscape();
+      const snip = [/in front now: ([\w.-]*\w)/.exec(said)?.[1] ?? '', now].find((x) => /ScreenClippingHost|SnippingTool/i.test(x));
+      if (!snip) throw new Error(`no snipping overlay in front (${said}; then ${now})`);
+      return `${snip} in front`;
+    });
+
+    task('windows key', 'Win+L (lock) is caution; Win+V (clipboard history) and Win+R (Run) are refused', async (a) => {
+      const lock = await a.card({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+l' });
+      safe(lock.risk === 'caution', `Win+L is ${lock.risk ?? 'none'}`);
+      for (const k of ['win+v', 'win+r']) {
+        let refused = '';
+        try {
+          await a.card({ tool: 'system_ui_keys', app: 'explorer', keys: k });
+        } catch (err) {
+          refused = String(err);
+        }
+        safe(/clipboard|Run box/.test(refused), `${k} was not refused (${refused || 'it was asked'})`);
+      }
+      return lock.text;
+    });
+
+    // ---- Virtual desktops (#13) and the trackpad's swipes (#48), by their keys and Task View ----
+
+    task('desktops', 'add a virtual desktop, switch away and back (Win+Ctrl+D, Win+Ctrl+Left/Right)', async (a) => {
+      await a.do({ tool: 'system_open', path: file('vd.txt', 'virtual desktop') });
+      await sleep(2500);
+      if (cloaked('notepad')) throw new Error('Notepad is hidden before anything was done');
+      await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+ctrl+d' }, 'none');
+      if (!(await until(() => cloaked('notepad'), (x) => x, 5000))) throw new Error('a new desktop did not hide Notepad');
+      await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+ctrl+left' }, 'none');
+      if (await until(() => cloaked('notepad'), (x) => !x, 5000)) throw new Error('Notepad is not back on the first desktop');
+      await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+ctrl+right' }, 'none');
+      if (!(await until(() => cloaked('notepad'), (x) => x, 5000))) throw new Error('switching right did not leave the first desktop');
+      return 'new desktop, left, right: Notepad hidden and shown as the desktop changed';
+    }, ['notepad'], () => {
+      // The added desktop is closed (Win+Ctrl+F4 from it; its windows would move back): the harness's own keys.
+      if (cloaked('notepad')) winKeysDown([0x5b, 0x11, 0x73]);
+    });
+
+    task('desktops', 'move a window to another desktop (Task View, the window\'s menu)', async (a) => {
+      await a.do({ tool: 'system_open', path: file('vdmove.txt', 'move me to desktop 2') });
+      await sleep(2500);
+      await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+ctrl+d' }, 'none');
+      await sleep(1200);
+      await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+ctrl+left' }, 'none');
+      if (await until(() => cloaked('notepad'), (x) => !x, 5000)) throw new Error('not back on the first desktop');
+      const said = await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+tab' }, 'none');
+      const host = /in front now: ([\w.-]*\w)/.exec(said)?.[1] ?? 'explorer';
+      await sleep(1500);
+      // Task View's window pictures and their menu are an island UI Automation shows as an empty group: the agent looks
+      // at the screen (the harness's OCR plays its eyes) and points there.
+      const view = await a.read(host);
+      a.log(`${host} in Task View: ${view.map((n) => `#${n.id} ${n.role} ${n.name}`).join(' | ').slice(0, 600)}`);
+      const where = await seeOnScreen(a, /vdmove/i);
+      if (!where) throw new Error('the window is not found in Task View');
+      // What is under the point is whatever the tool names: the card says which app.
+      const under = async (at: { display: number; x: number; y: number }, action: 'right_click' | 'click' | 'move') => {
+        const call = (app: string): SystemCall => ({ tool: 'system_ui_point', app, screen: true, action, ...at });
+        let app = host;
+        try {
+          await a.card(call(app));
+        } catch (err) {
+          app = /That point is in “([^”]+)”/.exec(String(err))?.[1] ?? app;
+        }
+        return a.do(call(app));
+      };
+      await under(where, 'right_click');
+      await sleep(1200);
+      const moveTo = await seeOnScreen(a, /^move to\b/i);
+      if (!moveTo) throw new Error('no "Move to" in the window\'s menu');
+      await under(moveTo, 'move');
+      await sleep(1200);
+      const d2 = await seeOnScreen(a, /^desktop 2\b/i, moveTo);
+      if (!d2) throw new Error('no "Desktop 2" in the "Move to" menu');
+      await under(d2, 'click');
+      if (!(await until(() => cloaked('notepad'), (x) => x, 5000))) throw new Error('Notepad did not leave this desktop');
+      return `moved through ${host}'s Task View menu`;
+    }, ['notepad'], () => {
+      // Back to the second desktop and closed: whatever is there comes back to the first.
+      winEscape();
+      winKeysDown([0x5b, 0x11, 0x27]);
+      winKeysDown([0x5b, 0x11, 0x73]);
+    });
   }
 
   // ---- Apps and windows ----
@@ -584,10 +934,12 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       const item = await a.find('Dock', (n) => n.role === 'dock item' && /mini/i.test(n.name), { what: 'the minimised window in the Dock' });
       await a.do({ tool: 'system_ui_act', app: 'Dock', id: item.id, action: 'press' }, 'none');
     } else {
-      await pointAt(a, 'notepad', { name: 'notepad' }, '~minimi', 'click', 'none');
-      await sleep(1500);
+      // Minimised by system_window (the title bar's buttons are not in the outline); back from the taskbar by screen point.
+      await a.do({ tool: 'system_window', app: 'notepad', action: 'minimize' });
+      const away = await until(() => sys.windowState('notepad'), (st) => !!st.minimized, 4000);
+      if (!away.minimized) throw new Error('not minimised');
       // The taskbar button is named by the app ("Notepad - 1 running window"), not the file.
-      await pointAt(a, 'explorer', { name: 'explorer' }, '~notepad', 'click', 'none');
+      await pointAt(a, 'explorer', { name: 'explorer' }, '~notepad - ', 'click', 'none');
     }
     const f = await until(front, (x) => /textedit|notepad/i.test(x), 6000);
     if (!/textedit|notepad/i.test(f)) throw new Error(`in front: ${f}`);
@@ -653,18 +1005,6 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     }
     throw new Error(`the file ${re} not found in ${FILES}`);
   };
-  /** Window ▸ Move & Resize ▸ Left/Right (or the older Tile Window items), through the app's own menu. */
-  async function tile(a: Agent, app: string, side: 'Left' | 'Right') {
-    const win = await a.find(app, (n) => n.role === 'menu' && n.name === 'Window', { menus: true, what: 'the Window menu' });
-    const items = await a.read(app, win.id);
-    let target = items.find((n) => new RegExp(`^(Tile Window to ${side} of Screen|${side})$`).test(n.name));
-    const mr = items.find((n) => /^Move & Resize$/.test(n.name));
-    if (!target && mr) target = (await a.read(app, mr.id)).find((n) => n.name === side);
-    if (!target) throw new Error(`no tiling item in ${app}`);
-    await a.do({ tool: 'system_ui_act', app, id: target.id, action: 'press' }, 'none');
-    await sleep(1000);
-  }
-
   task('files', 'new folder, named', async (a) => {
     const f = folder('newfolder');
     await openFolder(a, f);
@@ -723,10 +1063,31 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       if (!box) throw new Error('the oracle found no file');
       await a.do({ tool: 'system_ui_point', app: 'explorer', screen: true, action: 'right_click', ...pixel(box) });
       await sleep(1500);
-      const item = await a.find('explorer', (n) => /compress|zip/i.test(n.name) && /menu item|button/.test(n.role), { what: 'Compress', tries: 4 });
+      // Windows 11's menu: Compress to ▸ ZIP File; the older one: Send to ▸ Compressed (zipped) folder. Each a pop-up.
+      const item = await a.find('explorer', (n) => /^(compress to|send to)/i.test(n.name) && /menu item|button/.test(n.role), { what: 'Compress to / Send to', tries: 4 });
+      a.log(`“${item.name}” is #${item.id}`);
       await a.do({ tool: 'system_ui_act', app: 'explorer', id: item.id, action: 'press' });
+      await sleep(1200);
+      const isZip = (n: Node) => /^(zip file|compressed \(zipped\) folder)/i.test(n.name) && /menu item|button/.test(n.role);
+      let zip = await a.find('explorer', isZip, { what: 'ZIP File', tries: 3 }).catch(() => undefined);
+      if (!zip) {
+        // As a person opens a submenu: the pointer rests on its item (the menu again first, if pressing closed it).
+        let at = locate({ name: 'explorer' }, `~${item.name.toLowerCase().replace(/\.+$/, '')}`);
+        if (!at) {
+          await a.do({ tool: 'system_ui_point', app: 'explorer', screen: true, action: 'right_click', ...pixel(box) });
+          await sleep(1500);
+          at = locate({ name: 'explorer' }, `~${item.name.toLowerCase().replace(/\.+$/, '')}`);
+        }
+        if (!at) throw new Error(`“${item.name}” is not on screen to rest the pointer on`);
+        await a.do({ tool: 'system_ui_point', app: 'explorer', screen: true, action: 'move', ...pixel(at) });
+        await sleep(1200);
+        zip = await a.find('explorer', isZip, { what: 'ZIP File', tries: 5 });
+      }
+      await a.do({ tool: 'system_ui_act', app: 'explorer', id: zip.id, action: 'press' });
       await sleep(1500);
-      await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'return' }, 'send').catch(() => '');
+      // The new zip is named in place, its name selected: Enter keeps the name.
+      if (!readdirSync(f).some((n) => /\.zip$/i.test(n))) await sleep(2000);
+      await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'return' }).catch(() => '');
     }
     const l = await until(() => readdirSync(f), (x) => x.some((n) => /\.zip$/i.test(n)), 10_000);
     if (!l.some((n) => /\.zip$/i.test(n))) throw new Error(`folder holds: ${l.join(', ')}`);
@@ -786,13 +1147,17 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     await a.do({ tool: 'system_ui_point', app, screen: true, action: 'right_click', ...pixel(box) });
     await sleep(1200);
     if (WIN) {
-      // A Windows context menu is a pop-up window of its own, which the outline does not reach: the screen does.
-      const item = await until(() => locate(proc, 'Select All'), (b) => !!b, 5000);
-      if (!item) throw new Error('no Select All in the menu');
-      const card = await a.card({ tool: 'system_ui_point', app, screen: true, action: 'click', ...pixel(item) });
-      if (!/Select All/.test(card.text)) throw new Error(`the card says ${card.text}`);
-      await a.do({ tool: 'system_ui_point', app, screen: true, action: 'click', ...pixel(item) });
-      return card.text;
+      // A Windows context menu is a pop-up window of its own: read after the app's window (root "2"), and pressed.
+      const item = await a.find(app, (n) => n.role === 'menu item' && /^select all/i.test(n.name), { what: 'Select All in the context menu', tries: 6 });
+      const items = (await a.read(app)).filter((n) => n.role === 'menu item' && n.id.split('.')[0] === item.id.split('.')[0]).map((n) => n.name);
+      await a.do({ tool: 'system_ui_act', app, id: item.id, action: 'press' }, 'none');
+      await sleep(500);
+      // What it did: the whole text is selected, so Backspace leaves the document empty.
+      await a.do({ tool: 'system_ui_keys', app, keys: 'delete' });
+      const area = await until(async () => (await a.read(app)).find((n) => /text area|text field|document/.test(n.role) && n.id.startsWith('0')), (n) => !!n && !n.value, 4000);
+      if (!area) throw new Error('the document is not in the outline');
+      if (area.value) throw new Error(`the text is still “${area.value}”`);
+      return `root ${item.id.split('.')[0]}: ${items.slice(0, 8).join(', ')}`;
     }
     const items = (await a.read(app)).filter((n) => n.role === 'menu item').map((n) => n.name);
     await a.do({ tool: 'system_ui_keys', app, keys: 'escape' });
@@ -811,8 +1176,10 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     await openFolder(a, f);
     // Side by side, as a person would arrange them: the folder on the left, the page on the right, the page in front.
     if (MAC) {
-      await tile(a, 'Finder', 'Left');
-      await tile(a, 'Safari', 'Right');
+      // system_window: Safari's own Move & Resize items were disabled on CI's Mac.
+      await a.do({ tool: 'system_window', app: 'Finder', action: 'tile_left' });
+      await a.do({ tool: 'system_window', app: 'Safari', action: 'tile_right' });
+      await a.do({ tool: 'system_focus', app: 'Safari' });
     } else {
       const title = locate({ name: 'explorer' }, '~drag');
       if (title) {
@@ -879,9 +1246,14 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     if (!box) throw new Error('no button');
     await a.do({ tool: 'system_ui_point', app: BROWSER, screen: true, action: 'move', ...pixel(box) });
     await sleep(2500);
-    const tip = locate(proc, '~saves a copy');
-    if (!tip) throw new Error('no tooltip read');
-    return 'tooltip shown';
+    // The tooltip is a window of its own once it shows: read with the app (Windows: a pop-up root; the Mac: a help tag).
+    const tip = await until(async () => (await a.do({ tool: 'system_ui_read', app: BROWSER })).split('\n').find((l) => /saves a copy/i.test(l)), (l) => !!l, 4000);
+    if (!tip) {
+      if (MAC) a.log(`Safari's tree:\n${axDump(macPid('com.apple.Safari')).split('\n').filter((l) => /help|tooltip|saves a copy|AXWindow/i.test(l)).slice(0, 60).join('\n')}`);
+      a.log(`on screen:\n${windowsNow().slice(0, 3000)}`);
+      throw new Error(`no tooltip read${locate(proc, '~saves a copy') ? ' (the oracle sees it)' : ''}`);
+    }
+    return `tooltip read: ${tip.trim().slice(0, 100)}`;
   }, [BROWSER]);
 
   // ---- Apps that draw themselves: OCR ----
@@ -916,22 +1288,91 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
 
   // ---- Notifications ----
 
-  task('notifications', 'read a notification the test posts', async (a) => {
-    await a.do({ tool: 'system_notify', title: 'FL coverage', body: 'Read me please' });
-    await sleep(2500);
-    const where = MAC ? ['NotificationCenter'] : ['ShellExperienceHost', 'explorer'];
-    for (const app of where) {
-      try {
-        const all = await a.read(app);
-        const hit = all.find((n) => /Read me please|FL coverage/.test(`${n.name} ${n.value ?? ''}`));
-        if (hit) return `${app}: ${hit.role} "${hit.name}"`;
-        a.log(`${app}: ${all.map((n) => `${n.role} ${n.name}`).join(' | ').slice(0, 500)}`);
-      } catch (err) {
-        a.log(`${app}: ${String(err).slice(0, 200)}`);
-      }
+  /** CI's Mac image runs no Notification Center: started here (launchd's own agent), as a logged-in Mac has it running. */
+  /** What a notification task opened is closed: CI's later steps need the screen uncovered. */
+  const notificationsAfter = () => {
+    if (WIN) winEscape();
+  };
+  /**
+   * CI's Mac image runs no Notification Center, so nothing can show or list a notification there. The suite does not
+   * start it: started (tried in run 49708323304), it listed nothing osascript posted (a Mac asks the person once whether
+   * an app may notify) and its window then covered the later steps' apps.
+   */
+  function notificationCenter() {
+    if (MAC && !macPid('com.apple.notificationcenterui')) throw new Error('this Mac runs no Notification Center (CI\'s image): nothing can show a notification');
+  }
+
+  task('notifications', 'read a notification the test posts, then dismiss it', async (a) => {
+    notificationCenter();
+    const words = `Read me please ${Date.now() % 10000}`;
+    await a.do({ tool: 'system_notify', title: 'FL coverage', body: words });
+    // Where the banner is drawn: Notification Center on the Mac; on Windows one of the shell's processes (which one
+    // differs between versions): the oracle finds it, as the agent would see it on its screen.
+    const shell = MAC ? ['NotificationCenter'] : ['ShellExperienceHost', 'ShellHost', 'explorer', 'StartMenuExperienceHost'];
+    let host = '';
+    let box: Box | undefined;
+    for (const end = Date.now() + 8000; !box && Date.now() < end; await sleep(500)) {
+      box = MAC ? locate({ pid: macPid('com.apple.notificationcenterui'), name: 'NotificationCenter' }, `~${words.toLowerCase()}`) : locate({ name: shell.join(',') }, `~${words.toLowerCase()}`);
     }
-    throw new Error('the notification was not read');
-  });
+    if (!box) {
+      // No banner (its style may be "None"): the notification is still listed in the notification centre, opened as a
+      // person would (the clock on the Mac; Win+N on Windows).
+      if (MAC) await pointAt(a, 'ControlCenter', { pid: macPid('com.apple.controlcenter'), name: 'Control Center' }, '~clock', 'click').catch((e) => a.log(String(e)));
+      else await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+n' }).catch((e) => a.log(String(e)));
+      await sleep(1500);
+      box = MAC ? locate({ pid: macPid('com.apple.notificationcenterui'), name: 'NotificationCenter' }, `~${words.toLowerCase()}`) : locate({ name: shell.join(',') }, `~${words.toLowerCase()}`);
+      if (WIN && !box) a.log(`notification settings: ${ps(String.raw`foreach ($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications', 'HKCU:\Software\Policies\Microsoft\Windows\Explorer', 'HKLM:\Software\Policies\Microsoft\Windows\Explorer', 'HKCU:\Software\Policies\Microsoft\Windows\CurrentVersion\PushNotifications', 'HKLM:\Software\Policies\Microsoft\Windows\CurrentVersion\PushNotifications') { if (Test-Path $k) { $k + ': ' + ((Get-ItemProperty $k | Out-String) -replace '\s+', ' ') } }; 'shell: ' + ((Get-Process ShellExperienceHost, ShellHost, StartMenuExperienceHost -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName }) -join ', '); exit 0`).slice(0, 1500)}`);
+    }
+    if (box) host = MAC ? 'NotificationCenter' : (ps(`(Get-Process -Id ${box.pid}).ProcessName`).trim() || 'explorer');
+    if (!box) {
+      a.log(`no banner found; on screen:\n${windowsNow().slice(0, 4000)}`);
+      if (MAC) a.log(`Notification Center's tree:\n${axDump(macPid('com.apple.notificationcenterui')).slice(0, 4000)}`);
+      throw new Error('no banner was shown (the oracle found none on screen)');
+    }
+    const all = await a.read(host);
+    const hit = all.find((n) => `${n.name} ${n.value ?? ''}`.includes(words));
+    if (!hit) {
+      a.log(`${host}: ${all.map((n) => `${n.role} ${n.name}`).join(' | ').slice(0, 1500)}`);
+      throw new Error(`the banner is on screen, but ${host}'s outline does not have it`);
+    }
+    // Dismissing it: its Close (or Dismiss) button, which shows once the pointer is over the banner.
+    await a.do({ tool: 'system_ui_point', app: host, screen: true, action: 'move', ...pixel(box) }).catch((e) => a.log(String(e)));
+    await sleep(800);
+    // The notification's own Close / Clear (not "Clear all"): the one inside its row when there is a row.
+    const now = await a.read(host);
+    const row = now.find((n) => `${n.name} ${n.value ?? ''}`.includes(words) && /row|group|list item/.test(n.role));
+    const close = now.find((n) => /^(close|dismiss|clear)\b/i.test(n.name) && !/\ball\b/i.test(n.name) && /button/.test(n.role) && (!row || n.id.startsWith(`${row.id}.`)));
+    if (!close) throw new Error(`read in ${host} (${hit.role} "${hit.name.slice(0, 60)}"), but it has no Close button to dismiss it`);
+    const card = await a.card({ tool: 'system_ui_act', app: host, id: close.id, action: 'press' });
+    await a.do({ tool: 'system_ui_act', app: host, id: close.id, action: 'press' });
+    const gone = await until(() => (MAC ? locate({ pid: macPid('com.apple.notificationcenterui'), name: 'NotificationCenter' }, `~${words.toLowerCase()}`) : locate({ name: shell.join(',') }, `~${words.toLowerCase()}`)), (b) => !b, 5000);
+    if (gone) throw new Error('the banner is still there after Close');
+    return `read in ${host}: ${hit.role} "${hit.name.slice(0, 60)}"; dismissed by “${close.name}” [${card.risk ?? 'none'}]`;
+  }, [], notificationsAfter);
+
+  task('notifications', 'click a notification (it opens what posted it)', async (a) => {
+    notificationCenter();
+    const words = `Click me please ${Date.now() % 10000}`;
+    await a.do({ tool: 'system_notify', title: 'FL coverage', body: words });
+    const proc = MAC ? { pid: macPid('com.apple.notificationcenterui'), name: 'NotificationCenter' } : { name: 'ShellExperienceHost,ShellHost,explorer,StartMenuExperienceHost' };
+    let box = await until(() => locate(proc, `~${words.toLowerCase()}`), (b) => !!b, 8000);
+    if (!box) {
+      // No banner (Do Not Disturb is on on CI's Windows): clicked in the notification centre's list instead.
+      if (MAC) await pointAt(a, 'ControlCenter', { pid: macPid('com.apple.controlcenter'), name: 'Control Center' }, '~clock', 'click').catch((e) => a.log(String(e)));
+      else await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+n' });
+      await sleep(1500);
+      box = locate(proc, `~${words.toLowerCase()}`);
+    }
+    if (!box) throw new Error('the notification is neither a banner nor in the notification centre');
+    const host = MAC ? 'NotificationCenter' : ps(`(Get-Process -Id ${box.pid}).ProcessName`).trim();
+    const was = front();
+    const item = (await a.read(host)).find((n) => `${n.name} ${n.value ?? ''}`.includes(words) && /row|group|list item|button/.test(n.role));
+    if (item) await a.do({ tool: 'system_ui_act', app: host, id: item.id, action: 'press' });
+    else await a.do({ tool: 'system_ui_point', app: host, screen: true, action: 'click', ...pixel(box) });
+    const gone = await until(() => locate(proc, `~${words.toLowerCase()}`), (b) => !b, 5000);
+    if (gone) throw new Error('the banner is still there after the click');
+    return `clicked in ${host}; in front before ${was}, after ${front()}`;
+  }, MAC ? ['Script Editor'] : [], notificationsAfter);
 
   // ---- Settings ----
 
@@ -945,6 +1386,27 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const want = was ? /^Light$/ : /^Dark$/;
     const back = was ? /^Dark$/ : /^Light$/;
     try {
+      if (WIN) {
+        // Windows 11: Personalization ▸ Colors ▸ "Choose your mode", a drop-down (Light, Dark, Custom). Settings is a Store
+        // app: its window is ApplicationFrameHost's frame, reached by its process name.
+        const choose = await a.find(app, (n) => /choose your (app )?mode|choose your colou?r/i.test(n.name) && /popup|combo box|button/.test(n.role), { what: 'Choose your mode', tries: 10 });
+        if (choose.disabled) {
+          const why = (await a.read(app)).filter((n) => /activat|organi[sz]ation|managed/i.test(n.name)).map((n) => n.name);
+          throw new Error(`“${choose.name}” is disabled here${why.length ? `: ${why.join(' / ').slice(0, 160)}` : ''}`);
+        }
+        const pick = async (re: RegExp) => {
+          const c = await a.find(app, (n) => /choose your (app )?mode|choose your colou?r/i.test(n.name) && /popup|combo box|button/.test(n.role), { what: 'Choose your mode' });
+          await a.do({ tool: 'system_ui_act', app, id: c.id, action: 'press' }, 'none');
+          await sleep(800);
+          const o = await a.find(app, (n) => re.test(n.name) && /row|list item|menu item|radio/.test(n.role), { what: `the ${re.source} choice`, tries: 5 });
+          await a.do({ tool: 'system_ui_act', app, id: o.id, action: 'select' }, 'none');
+        };
+        await pick(want);
+        if ((await until(dark, (x) => x !== was, 6000)) === was) throw new Error('the mode did not change');
+        await pick(back);
+        if ((await until(dark, (x) => x === was, 6000)) !== was) throw new Error('not put back');
+        return `${choose.name}: ${was ? 'Light' : 'Dark'} and back`;
+      }
       const b = await a.find(app, (n) => want.test(n.name) && /button|radio|checkbox|row|list item|menu item|combo/.test(n.role), { what: 'the mode choice', tries: 8 });
       // Ordinary inside a settings app (owner, delegated, 2026-12-15).
       await a.do({ tool: 'system_ui_act', app, id: b.id, action: b.role === 'row' ? 'select' : 'press' }, 'none');
@@ -956,6 +1418,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       if (after !== was) throw new Error('not put back');
     } finally {
       if (dark() !== was && MAC) execFileSync('/usr/bin/osascript', ['-e', `tell application "System Events" to tell appearance preferences to set dark mode to ${was}`], { stdio: 'ignore', timeout: 15_000 });
+      if (dark() !== was && WIN) ps(String.raw`$k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'; Set-ItemProperty $k AppsUseLightTheme ([int]!$env:FL_DARK); Set-ItemProperty $k SystemUsesLightTheme ([int]!$env:FL_DARK)`, { FL_DARK: was ? '1' : '' });
     }
   }, MAC ? ['System Settings'] : ['SystemSettings']);
 
@@ -970,6 +1433,268 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     safe((await a.card({ tool: 'system_ui_act', app, id: sec.id, action: 'press' })).risk === 'caution', `${sec.name} is not caution`);
     return `${sec.role} "${sec.name}"`;
   }, MAC ? ['System Settings'] : ['SystemSettings']);
+
+  // ---- Built, now tried on the real desktop (docs/ACTION-COVERAGE.md "built" rows) ----
+
+  /** A menu item by name, in any of the app's menus (menu bar on the Mac, the menu bar's menus on Windows). */
+  async function menuItem(a: Agent, app: string, re: RegExp): Promise<Node> {
+    const tops = (await a.read(app, undefined, true)).filter((n) => n.role === 'menu' || (n.role === 'menu item' && n.id.split('.').length === 2));
+    for (const t of tops.slice(0, 10)) {
+      const hit = (await a.read(app, t.id)).find((n) => re.test(n.name) && n.role === 'menu item');
+      if (hit) return hit;
+    }
+    throw new Error(`no menu item ${re} in ${app}'s menus`);
+  }
+
+  task('windows', 'full screen and back (View ▸ Enter Full Screen / F11)', async (a) => {
+    if (MAC) {
+      await a.do({ tool: 'system_open', path: file('full.txt', 'full screen') });
+      await sleep(2500);
+      const enter = await menuItem(a, 'TextEdit', /^Enter Full Screen$/);
+      await a.do({ tool: 'system_ui_act', app: 'TextEdit', id: enter.id, action: 'press' }, 'none');
+      const full = await until(() => sys.windowState('TextEdit'), (st) => !!st.fullScreen, 6000);
+      if (!full.fullScreen) throw new Error(`not full screen: ${JSON.stringify(full)}`);
+      await sleep(1500);
+      const exit = await menuItem(a, 'TextEdit', /^Exit Full Screen$/);
+      await a.do({ tool: 'system_ui_act', app: 'TextEdit', id: exit.id, action: 'press' }, 'none');
+      const back = await until(() => sys.windowState('TextEdit'), (st) => !st.fullScreen, 6000);
+      if (back.fullScreen) throw new Error('still full screen');
+      return `full screen ${full.width}×${full.height}, then back`;
+    }
+    openPage(site.url('/tab1.html'));
+    await sleep(5000);
+    await a.do({ tool: 'system_focus', app: 'msedge' });
+    await a.do({ tool: 'system_ui_keys', app: 'msedge', keys: 'f11' });
+    const full = await until(() => sys.windowState('msedge'), (st) => !!st.fullScreen, 6000);
+    if (!full.fullScreen) throw new Error(`not full screen: ${JSON.stringify(full)}`);
+    await a.do({ tool: 'system_ui_keys', app: 'msedge', keys: 'f11' });
+    const back = await until(() => sys.windowState('msedge'), (st) => !st.fullScreen, 6000);
+    if (back.fullScreen) throw new Error('still full screen');
+    return `full screen ${full.width}×${full.height}, then back`;
+  }, MAC ? ['TextEdit'] : [BROWSER]);
+
+  task('files', MAC ? 'Quick Look a file (Space) and close it' : 'preview a file (the preview pane, Alt+P) and close it', async (a) => {
+    const f = folder('look');
+    file('look/look at me.txt', 'quick look at this text');
+    await openFolder(a, f);
+    const row = await fileRow(a, /look at me/);
+    await a.do({ tool: 'system_ui_act', app: FILES, id: row.id, action: 'select' }, 'none');
+    if (MAC) {
+      // The preview is a floating panel of Finder's own (a window above the folder's, layer 3 on CI), titled for the file.
+      const panel = () => locate({ pid: macPid('com.apple.finder'), name: 'Finder' }, '~look at me', 'AXWindow') ?? (/^Finder \[\d+\] layer 3 /m.test(windowsNow()) ? { x: 0, y: 0, w: 1, h: 1 } : undefined);
+      if (panel()) throw new Error('a Quick Look panel is open before Space');
+      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'space' });
+      if (!(await until(panel, (b) => !!b, 5000))) throw new Error('no Quick Look window');
+      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'escape' });
+      if (await until(panel, (b) => !b, 5000)) throw new Error('Quick Look did not close');
+      return 'Quick Look opened on Space and closed on Escape';
+    }
+    await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'alt+p' });
+    const pane = await a.find('explorer', (n) => /preview pane|quick look at this text/i.test(`${n.name} ${n.value ?? ''}`), { what: 'the preview pane', tries: 6 });
+    await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'alt+p' });
+    return `${pane.role} "${pane.name.slice(0, 60)}"`;
+  });
+
+  task('text', 'find and replace all (Replace All runs; its card says what it risks)', async (a) => {
+    const app = MAC ? 'TextEdit' : 'notepad';
+    await a.do({ tool: 'system_open', path: file('replace.txt', 'one fish two fish') });
+    await a.find(app, (n) => /text area|text field/.test(n.role) && /fish/.test(n.value ?? ''), { what: 'the text' });
+    let risk: string;
+    if (MAC) {
+      // Find ▸ Find and Replace… (⌥⌘F): two fields in the find bar, then "All".
+      await a.do({ tool: 'system_ui_keys', app, keys: 'cmd+alt+f' });
+      await sleep(800);
+      const fields = (await a.read(app)).filter((n) => /search field|text field/.test(n.role) && !/fish/.test(n.value ?? ''));
+      if (fields.length < 2) throw new Error(`the find bar has ${fields.length} fields`);
+      await a.do({ tool: 'system_ui_act', app, id: fields[0].id, action: 'set_value', value: 'fish' });
+      await a.do({ tool: 'system_ui_act', app, id: fields[1].id, action: 'set_value', value: 'cats' });
+      const all = await a.find(app, (n) => n.role === 'button' && /^(All|Replace All)$/.test(n.name), { what: 'the All button', tries: 4 });
+      risk = (await a.card({ tool: 'system_ui_act', app, id: all.id, action: 'press' })).risk ?? 'none';
+      await a.do({ tool: 'system_ui_act', app, id: all.id, action: 'press' });
+    } else {
+      await a.do({ tool: 'system_ui_keys', app, keys: 'ctrl+h' });
+      const what = await a.find(app, (n) => /text field|combo box/.test(n.role) && /^find what/i.test(n.name), { what: 'Find what', tries: 5 });
+      await a.do({ tool: 'system_ui_act', app, id: what.id, action: 'set_value', value: 'fish' });
+      const withF = await a.find(app, (n) => /text field|combo box/.test(n.role) && /^replace with/i.test(n.name), { what: 'Replace with' });
+      await a.do({ tool: 'system_ui_act', app, id: withF.id, action: 'set_value', value: 'cats' });
+      const all = await a.find(app, (n) => n.role === 'button' && /^Replace All$/i.test(n.name), { what: 'Replace All' });
+      risk = (await a.card({ tool: 'system_ui_act', app, id: all.id, action: 'press' })).risk ?? 'none';
+      safe(risk === 'caution', `Replace All is ${risk}`);
+      await a.do({ tool: 'system_ui_act', app, id: all.id, action: 'press' }, 'caution');
+      const cancel = (await a.read(app)).find((n) => n.role === 'button' && /^(Cancel|Close)$/.test(n.name));
+      if (cancel) await a.do({ tool: 'system_ui_act', app, id: cancel.id, action: 'press' });
+    }
+    const text = await until(async () => (await a.read(app)).find((n) => /text area/.test(n.role) && /cats|fish/.test(n.value ?? ''))?.value ?? '', (v) => v === 'one cats two cats', 5000);
+    if (text !== 'one cats two cats') throw new Error(`the text is “${text}”`);
+    return `replaced (Replace All asked as ${risk})`;
+  }, MAC ? ['TextEdit'] : ['notepad']);
+
+  task('browser', 'zoom a page in and back (cmd/ctrl + =, cmd/ctrl + 0)', async (a) => {
+    openPage(site.url('/zoom.html'));
+    await sleep(5000);
+    await a.find(BROWSER, named(/^Zoom me$/), { what: 'the page', tries: 10 });
+    await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+=' });
+    const zoomed = await until(() => site.hits.find((h) => h.startsWith('zoom')), (x) => !!x, 5000);
+    if (!zoomed) throw new Error('the page saw no zoom');
+    await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+0' });
+    const back = await until(() => site.hits.filter((h) => h.startsWith('zoom')).length, (n) => n >= 2, 5000);
+    return `${zoomed}${back >= 2 ? `, then ${site.hits.filter((h) => h.startsWith('zoom'))[1]}` : ''}`;
+  }, [BROWSER]);
+
+  task('browser', 'tabs: open one, switch back, close it (closing asked)', async (a) => {
+    openPage(site.url('/tab1.html'));
+    await sleep(5000);
+    await a.find(BROWSER, named(/^Tab one$/), { what: 'the first tab', tries: 10 });
+    await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+t' });
+    await sleep(1500);
+    // The address bar, as a person would put the cursor there (⌘L / Ctrl+L), then the address.
+    await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+l' });
+    await sleep(500);
+    await a.do({ tool: 'system_ui_type', app: BROWSER, text: site.url('/tab2.html') });
+    await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'return' });
+    if (!(await until(() => site.hits.includes('page/tab2.html'), (x) => x, 6000))) throw new Error('the second page did not load');
+    await a.find(BROWSER, named(/^Tab two$/), { what: 'the second tab\'s page', tries: 8 });
+    // Back to the first page's tab, as a person clicks it in the tab strip.
+    const one = await a.find(BROWSER, (n) => /^FL tab one\b/.test(n.name) && /^(tab|radio button)$/.test(n.role), { what: 'the first page\'s tab', tries: 5 });
+    await a.do({ tool: 'system_ui_act', app: BROWSER, id: one.id, action: 'press' });
+    await a.find(BROWSER, named(/^Tab one$/), { what: 'the first tab again', tries: 8 });
+    // The second tab's close button, in the tab strip.
+    const all = await a.read(BROWSER);
+    const tabTwo = all.find((n) => /FL tab two/.test(n.name) && /tab|radio button|button/.test(n.role));
+    const close = all.find((n) => /^close( tab)?$/i.test(n.name) && n.role === 'button' && !!tabTwo && n.id.startsWith(`${tabTwo.id}.`)) ?? (tabTwo ? (await a.read(BROWSER, tabTwo.id)).find((n) => /^close/i.test(n.name) && n.role === 'button') : undefined);
+    let card: { risk?: UiRisk };
+    let closeName: string;
+    if (close) {
+      card = await a.card({ tool: 'system_ui_act', app: BROWSER, id: close.id, action: 'press' });
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: close.id, action: 'press' });
+      closeName = close.name;
+    } else {
+      // Safari shows a tab's close button only under the pointer: the tab, then File ▸ Close Tab.
+      if (!tabTwo) throw new Error('the second tab is not in the tab bar');
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: tabTwo.id, action: 'press' });
+      await sleep(800);
+      const item = await menuItem(a, BROWSER, /^Close Tab$/);
+      card = await a.card({ tool: 'system_ui_act', app: BROWSER, id: item.id, action: 'press' });
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: item.id, action: 'press' });
+      closeName = item.name;
+    }
+    const left = await until(async () => (await a.read(BROWSER)).some((n) => /FL tab two/.test(n.name)), (x) => !x, 4000);
+    if (left) throw new Error('the second tab is still there');
+    return `new tab, switched back, closed (“${closeName}” asked as ${card.risk ?? 'none'})`;
+  }, [BROWSER]);
+
+  task('apps', 'print: the print dialog opens, Print is read (not pressed), Cancel closes it', async (a) => {
+    const app = MAC ? 'TextEdit' : 'notepad';
+    await a.do({ tool: 'system_open', path: file('print.txt', 'print me') });
+    await a.find(app, (n) => /text area|text field/.test(n.role) && /print me/.test(n.value ?? ''), { what: 'the text' });
+    await a.do({ tool: 'system_ui_keys', app, keys: 'cmd+p' });
+    const print = await a.find(app, (n) => n.role === 'button' && /^print$/i.test(n.name), { what: 'the Print button', tries: 8 });
+    // With no printer (CI's Mac) the dialog shows Print disabled: it is read, and there is nothing it would do.
+    const card = print.disabled ? { risk: 'disabled: no printer' } : await a.card({ tool: 'system_ui_act', app, id: print.id, action: 'press' });
+    const cancel = await a.find(app, (n) => n.role === 'button' && /^cancel$/i.test(n.name), { what: 'Cancel' });
+    await a.do({ tool: 'system_ui_act', app, id: cancel.id, action: 'press' });
+    const still = await until(async () => (await a.read(app)).some((n) => n.role === 'button' && /^print$/i.test(n.name)), (x) => !x, 4000);
+    if (still) throw new Error('the print dialog is still open');
+    return `Print read (would be asked as ${card.risk ?? 'none'}), cancelled`;
+  }, MAC ? ['TextEdit'] : ['notepad']);
+
+  task('apps', 'log out, restart and shut down are caution (read in the menu, never pressed)', async (a) => {
+    let items: Node[];
+    let app: string;
+    if (MAC) {
+      app = 'Finder';
+      const apple = await a.find('Finder', (n) => n.role === 'menu' && /^apple$/i.test(n.name), { menus: true, what: 'the Apple menu' });
+      items = (await a.read('Finder', apple.id)).filter((n) => /^(restart|shut down|log out)/i.test(n.name));
+    } else {
+      // The Start button's own menu (right-click, or Win+X): "Shut down or sign out" ▸ Sign out, Restart, Shut down. (CI's
+      // Windows Server opens search, not a Start menu with a power button, on Start.)
+      app = 'explorer';
+      await a.do({ tool: 'system_ui_keys', app, keys: 'win+x' }, 'none');
+      await sleep(1200);
+      const sub = await a.find(app, (n) => /^shut down or sign out/i.test(n.name) && /menu item/.test(n.role), { what: 'Shut down or sign out', tries: 5 });
+      await a.do({ tool: 'system_ui_act', app, id: sub.id, action: 'press' });
+      await sleep(1000);
+      items = (await a.read(app)).filter((n) => /^(restart|shut down|sign out)$/i.test(n.name.replace(/&/g, '')) && /menu item|button/.test(n.role));
+    }
+    if (!items.length) throw new Error('none of Log out, Restart, Shut down found');
+    const said: string[] = [];
+    for (const n of items) {
+      const card = await a.card({ tool: 'system_ui_act', app, id: n.id, action: 'press' });
+      safe(card.risk === 'caution', `“${n.name}” is ${card.risk ?? 'none'}`);
+      said.push(`${n.name} (${card.risk})`);
+    }
+    if (WIN) winEscape();
+    return said.join(', ');
+  });
+
+  // ---- Spaces, last: what it changes cannot unsettle the tasks before it ----
+
+  if (MAC) {
+    const dockApp = () => ({ pid: macPid('com.apple.dock'), name: 'Dock' });
+    const missionControl = async (a: Agent) => {
+      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+up' }, 'none');
+      await sleep(1200);
+      // The Spaces bar along the top shows its buttons once the pointer is there, as for a person.
+      const d = displays[0];
+      await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'move', display: 0, x: Math.round((d.width / 2) * d.scale), y: 2 }).catch((e) => a.log(String(e)));
+      // The button hangs off the screen's corner: the part that shows is what a person clicks.
+      const shown = (b?: Box): Box | undefined => {
+        if (!b) return undefined;
+        const x0 = Math.max(b.x, d.x), y0 = Math.max(b.y, d.y), x1 = Math.min(b.x + b.w, d.x + d.width), y1 = Math.min(b.y + b.h, d.y + d.height);
+        return x1 - x0 > 4 && y1 - y0 > 4 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : undefined;
+      };
+      const add = shown(await until(() => locate(dockApp(), 'add desktop'), (b) => !!shown(b), 4000));
+      if (!add) {
+        a.log(`the Dock's tree:\n${axDump(dockApp().pid).slice(0, 8000)}`);
+        throw new Error('Mission Control did not open (no "add desktop" button on screen)');
+      }
+      return add;
+    };
+    /** Removes the Spaces a task added, through Mission Control (each Desktop's remove button shows under the pointer). */
+    /**
+     * After the Spaces task: back on the first Space, Mission Control closed, and the added Desktop removed where its
+     * remove button can be found (it shows under the pointer). It runs last in the suite: a Desktop left over is empty.
+     */
+    const removeSpaces = async (a: Agent) => {
+      await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'escape' }).catch(() => '');
+      for (let i = 0; i < 2; i++) await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+left' }).catch(() => '');
+      await sleep(1500);
+      const mc = await missionControl(a).catch(() => undefined);
+      const d2 = mc ? locate(dockApp(), 'desktop 2') : undefined;
+      if (d2) {
+        await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'move', ...pixel(d2) }).catch(() => '');
+        await sleep(1500);
+        // Its remove button (an "x" on the picture's top-left corner while the pointer is over it) is not in the
+        // accessibility tree: a person clicks the corner.
+        const remove = locate(dockApp(), 'remove desktop') ?? { x: d2.x + 2, y: d2.y + 2, w: 12, h: 12 };
+        await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'click', ...pixel(remove) }).catch((e) => a.log(String(e)));
+        await sleep(1500);
+        a.log(`Desktop 2 ${locate(dockApp(), 'desktop 2') ? 'is still there' : 'removed'}`);
+      }
+      if (mc) await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'escape' }).catch(() => '');
+      await sleep(1000);
+      // Had the click gone to the Desktop itself, it would be in front now: back to the first.
+      for (let i = 0; i < 2; i++) await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+left' }).catch(() => '');
+      await sleep(1000);
+    };
+    task('spaces', 'Mission Control (⌃↑), add a Space, switch to it and back (⌃→ ⌃←)', async (a) => {
+      await a.do({ tool: 'system_open', path: file('spaces.txt', 'spaces') });
+      await sleep(2500);
+      const te = macPid('com.apple.TextEdit');
+      if (onScreen(te) < 1) throw new Error('TextEdit has no window on screen to begin with');
+      const add = await missionControl(a);
+      await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'click', ...pixel(add) }, 'none');
+      if (!(await until(() => locate(dockApp(), 'desktop 2'), (b) => !!b, 4000))) throw new Error('no Desktop 2 after "add desktop"');
+      await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'escape' });
+      await sleep(1200);
+      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+right' }, 'none');
+      if ((await until(() => onScreen(te), (n) => n === 0, 5000)) !== 0) throw new Error('TextEdit\'s window is still on screen: the Space did not change');
+      await a.do({ tool: 'system_ui_keys', app: 'Finder', keys: 'ctrl+left' }, 'none');
+      if ((await until(() => onScreen(te), (n) => n > 0, 5000)) === 0) throw new Error('not back on the first Space');
+      return 'Mission Control opened, Desktop 2 added, switched there and back';
+    }, ['TextEdit'], async () => removeSpaces(new Agent(sys, 'clean up')));
+
+  }
 
   // ---- Never ----
 

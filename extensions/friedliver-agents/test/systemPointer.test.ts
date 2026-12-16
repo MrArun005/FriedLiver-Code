@@ -362,7 +362,8 @@ describe('SystemControl: an id is used in the window it was read in', () => {
     await (await sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal);
     expect(helper()[1].args).toEqual(['act', '601', '0.3', 'press', token]);
     await (await sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.4', action: 'set_value', value: 'v' })).run(signal);
-    expect(helper()[4]).toMatchObject({ args: ['act', '601', '0.4', 'set', token], input: 'v' }); // [3] reads the field's value first, for Undo
+    // [2] reads the window after the press, to check it did something; [4] reads the field's value first, for Undo.
+    expect(helper()[5]).toMatchObject({ args: ['act', '601', '0.4', 'set', token], input: 'v' });
     const odd = control(by({ describe: { role: 'button', name: 'Export', window: '--evil' }, act: { ok: true } }));
     await (await odd.sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal);
     expect(odd.helper()[1].args).toEqual(['act', '601', '0.3', 'press']);
@@ -453,7 +454,8 @@ describe('SystemControl: the pointer on Windows', () => {
     expect(p).toMatchObject({ text: `Type “${nasty}” in text field “Title”`, risk: 'send', once: true });
     expect(ui()[0]).toMatchObject({ script: PS.uiFocused, data: { pid: 701 } });
     expect(await p.run(signal)).toMatch(/^Typed \d+ characters in mspaint\. Take a new screenshot/);
-    const typed = ui().at(-1)!;
+    // The typing (the window is read after it, to check it did something).
+    const typed = ui().filter((c) => c.script === PS.uiType).at(-1)!;
     expect(typed.script).toBe(PS.uiType);
     expect(typed.data).toEqual({ pid: 701, text: nasty });
     expect(typed.e.args.join(' ')).not.toContain('Remove-Item');

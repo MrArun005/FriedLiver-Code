@@ -117,6 +117,105 @@ export function searchKeys(text: string): SearchKeys | undefined {
   return k === 'cmd+space' || k === 'win' || k === 'win+s' ? k : undefined;
 }
 
+/**
+ * The system's own shortcuts besides search (owner, 2026-12-16: "every option the OS gives"), sent to the system as a
+ * person's keyboard would (not to one app). On Windows, the Windows key as a modifier for a fixed list: snapping
+ * (Win+arrows), Task View and virtual desktops, the desktop, File Explorer, Settings, Quick Settings, the notification
+ * centre, a screen snip, the taskbar's apps. Win+L locks the computer: caution. Never the clipboard history (Win+V) or
+ * the Run box (Win+R, which runs any command); anything not listed is refused. On the Mac, Mission Control's keys (the
+ * keyboard's way to do what a trackpad swipe does): Mission Control (⌃↑), the app's windows (⌃↓), the Space to the left
+ * or right (⌃← ⌃→).
+ */
+export interface SystemKeys {
+  /** The combination as written: "win+left", "ctrl+up". */
+  combo: string;
+  /** What the card says it does. */
+  words: string;
+  risk: 'none' | 'caution';
+  /** Windows: the virtual key pressed with the Windows key, and the other modifiers held (VK_CONTROL, VK_SHIFT, VK_MENU). */
+  win?: { vk: number; mods: number[]; extended: boolean };
+  /** Mac: the helper's fixed hotkey name (friedliver-screen hotkey). */
+  mac?: 'mission_control' | 'app_windows' | 'space_left' | 'space_right';
+}
+
+const WIN_VK: Record<string, number> = { up: 0x26, down: 0x28, left: 0x25, right: 0x27, home: 0x24, tab: 0x09, ...Object.fromEntries('abcdefghijklmnopqrstuvwxyz0123456789'.split('').map((c) => [c, c.toUpperCase().charCodeAt(0)])) };
+/** What each listed Windows-key combination does, as the card says it. */
+const WIN_COMBOS: Record<string, { words: string; risk?: 'caution' }> = {
+  'win+up': { words: 'maximise the window in front (Win+Up)' },
+  'win+down': { words: 'restore or minimise the window in front (Win+Down)' },
+  'win+left': { words: 'snap the window in front to the left half (Win+Left)' },
+  'win+right': { words: 'snap the window in front to the right half (Win+Right)' },
+  'win+shift+up': { words: 'stretch the window in front to the screen\'s height (Win+Shift+Up)' },
+  'win+shift+left': { words: 'move the window in front to the display on the left (Win+Shift+Left)' },
+  'win+shift+right': { words: 'move the window in front to the display on the right (Win+Shift+Right)' },
+  'win+home': { words: 'minimise every window but the one in front (Win+Home)' },
+  'win+d': { words: 'show the desktop, or bring the windows back (Win+D)' },
+  'win+m': { words: 'minimise every window (Win+M)' },
+  'win+shift+m': { words: 'bring minimised windows back (Win+Shift+M)' },
+  'win+e': { words: 'open File Explorer (Win+E)' },
+  'win+i': { words: 'open Settings (Win+I)' },
+  'win+a': { words: 'open Quick Settings (Win+A)' },
+  'win+n': { words: 'open the notification centre (Win+N)' },
+  'win+b': { words: 'put the keyboard on the tray (Win+B)' },
+  'win+t': { words: 'put the keyboard on the taskbar\'s apps (Win+T)' },
+  'win+x': { words: 'open the Start button\'s menu (Win+X)' },
+  'win+tab': { words: 'open Task View (Win+Tab)' },
+  'win+ctrl+d': { words: 'add a virtual desktop and switch to it (Win+Ctrl+D)' },
+  'win+ctrl+left': { words: 'switch to the virtual desktop on the left (Win+Ctrl+Left)' },
+  'win+ctrl+right': { words: 'switch to the virtual desktop on the right (Win+Ctrl+Right)' },
+  'win+shift+s': { words: 'start a screen snip (Win+Shift+S)' },
+  'win+l': { words: 'lock the computer (Win+L)', risk: 'caution' },
+  ...Object.fromEntries('123456789'.split('').map((n) => [`win+${n}`, { words: `open or switch to the taskbar's app number ${n} (Win+${n})` }])),
+};
+/** Refused with a reason of their own; anything else not listed is refused too. */
+const WIN_REFUSED: Record<string, string> = {
+  'win+v': 'Win+V opens the clipboard history: FriedLiver never touches the clipboard that way.',
+  'win+r': 'Win+R opens the Run box, which runs any command: FriedLiver does not use it. Open apps with system_open.',
+};
+const MAC_COMBOS: Record<string, { words: string; mac: NonNullable<SystemKeys['mac']> }> = {
+  'ctrl+up': { words: 'open Mission Control (⌃↑)', mac: 'mission_control' },
+  'ctrl+down': { words: 'show the app\'s windows (⌃↓)', mac: 'app_windows' },
+  'ctrl+left': { words: 'move to the Space on the left (⌃←)', mac: 'space_left' },
+  'ctrl+right': { words: 'move to the Space on the right (⌃→)', mac: 'space_right' },
+};
+
+/** "win+shift+left": lower case, the Windows key first, then ctrl, alt, shift, then the key; undefined unless it uses the Windows key. */
+export function winCombo(text: string): string | undefined {
+  const parts = text.toLowerCase().replace(/\s+/g, '').replace(/windows/g, 'win').replace(/control/g, 'ctrl').replace(/option/g, 'alt').split('+');
+  if (parts.length < 2 || !parts.includes('win') || parts.some((p) => !p)) return undefined;
+  const key = parts.pop()!;
+  const mods = new Set(parts);
+  if (![...mods].every((m) => ['win', 'ctrl', 'alt', 'shift'].includes(m))) return undefined;
+  return [...['win', 'ctrl', 'alt', 'shift'].filter((m) => mods.has(m)), key].join('+');
+}
+
+/**
+ * A system shortcut on this platform, or a refusal (a string) for a Windows-key combination that is not allowed, or
+ * undefined when the text is not one (an ordinary combination for system_ui_keys).
+ */
+/** A Windows-key shortcut on the list (taken by system_ui_keys on any platform; refused where there is no Windows key). */
+export const isWinShortcut = (text: string): boolean => typeof systemKeys(text, 'win') === 'object';
+
+export function systemKeys(text: string, platform: 'mac' | 'win' | 'other'): SystemKeys | string | undefined {
+  // Search (cmd+space, win, win+s) is searchKeys' path.
+  if (searchKeys(text)) return undefined;
+  const win = winCombo(text);
+  if (win) {
+    if (platform !== 'win') return 'The Windows key is only on Windows. On a Mac: cmd+space (Spotlight), ctrl+up (Mission Control), ctrl+left and ctrl+right (Spaces).';
+    if (Object.hasOwn(WIN_REFUSED, win)) return WIN_REFUSED[win];
+    const c = Object.hasOwn(WIN_COMBOS, win) ? WIN_COMBOS[win] : undefined;
+    const key = win.split('+').pop()!;
+    if (!c || !Object.hasOwn(WIN_VK, key)) return `${win} is not a Windows-key shortcut FriedLiver sends. It sends: ${Object.keys(WIN_COMBOS).filter((k) => !/\d$/.test(k)).join(', ')}, win+1 to win+9; and win or win+s for search.`;
+    const mods = win.split('+').slice(1, -1).map((m) => (m === 'ctrl' ? 0x11 : m === 'shift' ? 0x10 : 0x12));
+    return { combo: win, words: c.words, risk: c.risk ?? 'none', win: { vk: WIN_VK[key], mods, extended: ['up', 'down', 'left', 'right', 'home'].includes(key) } };
+  }
+  if (platform === 'mac') {
+    const k = text.toLowerCase().replace(/\s+/g, '').replace(/control|⌃/g, 'ctrl').replace(/↑/g, 'up').replace(/↓/g, 'down').replace(/←/g, 'left').replace(/→/g, 'right');
+    if (Object.hasOwn(MAC_COMBOS, k)) return { combo: k, words: MAC_COMBOS[k].words, risk: 'none', mac: MAC_COMBOS[k].mac };
+  }
+  return undefined;
+}
+
 // ---- OCR and secrets (owner's decision, delegated, 2026-12-15) ----
 
 /** Remote desktops and virtual machines show another computer, whose password boxes FriedLiver cannot see: no OCR. */

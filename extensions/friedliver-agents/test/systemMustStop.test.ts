@@ -205,11 +205,11 @@ describe('who a reply may go back to, as the app showed it', () => {
 
   async function reply(request: string, to: string, cc = '', fill?: string) {
     let window = MESSAGE;
-    const { sys } = control({ read: () => ({ title: 'Mail', nodes: window }), describe: (e) => describeFrom(window as typeof CHECKOUT)(e), act: () => ({ ok: true }) });
+    const { sys } = control({ read: () => ({ title: 'Mail', nodes: window }), describe: (e) => describeFrom(window as typeof CHECKOUT)(e), act: () => ((window = fill ? REPLY(to, fill) : window), { ok: true }) });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Mail' })).run(signal);
     window = REPLY(to, cc);
+    // Filling the Cc field puts the address in it (it is read back after).
     if (fill) await (await sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.1', action: 'set_value', value: fill })).run(signal);
-    if (fill) window = REPLY(to, fill);
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Mail' })).run(signal);
     const p = await sys.prepare({ tool: 'system_ui_act', app: 'Mail', id: '0.3', action: 'press' });
     return ruleCheck(request, { risk: p.risk!, text: p.text, ...p.facts! });

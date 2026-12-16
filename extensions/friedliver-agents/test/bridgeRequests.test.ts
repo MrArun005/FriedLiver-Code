@@ -1,3 +1,4 @@
+import { approvalOf } from '../src/shared/approval';
 import { describe, expect, it } from 'vitest';
 import { EXTERNAL_CLIENT } from '../src/bridge/protocol';
 import { BridgeRequests, MAX_WAITING_PER_CHAT, type ToolHost } from '../src/host/bridgeRequests';
@@ -564,6 +565,26 @@ describe('browser money, sending, deleting for good and passwords: asked every t
     if (item.kind === 'bridge') requests.answer(item.requestId, 'deny');
     await expect(click).rejects.toThrow(/did not allow/);
     expect(done).toEqual([]);
+  });
+
+  it('"Continue" under the order total is the same red press-and-hold as an explicit Pay, with no Allow on its notification', async () => {
+    for (const [label, around] of [['Continue', 'Order total: ₹2,499'], ['Pay ₹2,499 now', '']]) {
+      const { h, asks, requests, signal } = setup('ask', () => target(label, around), 'Buy the cable and pay the ₹2,499 for it.');
+      void requests.call('chat-1', { tool: 'browser_click', text: label }, signal).catch(() => {});
+      await tick();
+      await tick();
+      const [item] = items(h);
+      expect(item, label).toMatchObject({ state: 'awaiting', once: true, money: true, final: true });
+      const card = approvalOf(item as Extract<typeof item, { kind: 'bridge' }>, h.state.chats[0]);
+      expect(card, label).toMatchObject({ hold: true, risk: { tone: 'careful', label: 'Places an order or pays' } });
+      expect(asks.at(-1), label).toMatchObject({ careful: true });
+    }
+    // A harmless click is no money card.
+    const { h, requests, signal } = setup('ask', () => target('Gift wrap', 'Wrap parcels.'));
+    void requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap' }, signal).catch(() => {});
+    await tick();
+    await tick();
+    expect(items(h)[0]).not.toHaveProperty('money');
   });
 
   it('allowed once, it acts with what was weighed, for browser.ts to check again just before acting', async () => {
