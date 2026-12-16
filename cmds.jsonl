@@ -46,3 +46,4 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1718 772", "wait": 4000, "shot": false}
 {"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; for f in $(ls -t \"$R/out\" | head -2); do node -e \"const o=require(process.argv[1]);console.log(o.ok,o.ms);console.log((o.content||[]).map(c=>c.text||'').join('\\n').slice(-700))\" \"$R/out/$f\"; done","shot":true}
 {"wait":8000,"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; ls -t \"$R/cmd\" \"$R/out\" | head; f=$(ls -t \"$R/out\" | head -1); head -c 400 \"$R/out/$f\"","shot":true}
+{"relay": {"tool": "system_ui_type", "args": {"app": "win32calc", "text": "2499*0.18="}}, "relayWaitMs": 20000, "shot": false}
