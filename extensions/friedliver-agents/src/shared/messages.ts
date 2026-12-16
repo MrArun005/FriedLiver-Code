@@ -10,6 +10,7 @@ import { cleanGrant, isGrant, type Grant, type Remembered } from './permissions'
 import { isApprovalLevel, type AgentDefaults, type ApprovalLevel } from './session';
 import { typeable } from './steps';
 import type { SubagentDetail } from './subagentDetail';
+import { isRoleKey, type CrewMember, type RoleKey } from './workforce';
 
 /** Choices for a new task's agents, per agent: optionKey → value (see session.ts). */
 export type TaskChoices = Partial<Record<AgentKey, Record<string, string | boolean>>>;
@@ -23,6 +24,10 @@ export interface Attachment {
 
 export type WebviewMessage =
   | { type: 'ready' }
+  /** The Command Center (named agents, docs/WORKFORCE.md): a command for an agent, by its id or by a name in the words. */
+  | { type: 'crewCommand'; text: string; to?: string }
+  | { type: 'crewAct'; id: string; act: 'stop' | 'pause' | 'resume' | 'open' | 'remove' }
+  | { type: 'crewAdd'; name: string; role: RoleKey; agent?: AgentKey }
   | { type: 'newChat'; agent: AgentKey }
   | { type: 'select'; chatId: string }
   /** `refs`: code from the editor the message is about (Add Selection to Chat); optional. */
@@ -189,7 +194,9 @@ export type HostMessage =
   /** The Agent Manager turns to its Inbox (FriedLiver: Open Decision Inbox). */
   | { type: 'showInbox' }
   /** The Welcome page's recent folders, newest first (the webview answers with an index, never a path). */
-  | { type: 'recent'; items: RecentFolder[] };
+  | { type: 'recent'; items: RecentFolder[] }
+  /** The named agents, with each one's folder as shown and agent's name; `screen`: who uses the screen and who waits. */
+  | { type: 'crew'; members: CrewMember[]; folders: Record<string, string>; agents: Record<string, string>; screen?: { holder?: string; waiting: string[] }; said?: string };
 
 export interface RecentFolder {
   name: string;
@@ -336,6 +343,12 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
   if (!isObj(raw) || typeof raw.type !== 'string') return null;
   const m = raw;
   switch (m.type) {
+    case 'crewCommand':
+      return str(m.text, LIMITS.text) && m.text.trim() ? { type: 'crewCommand', text: m.text, ...(id(m.to) ? { to: m.to } : {}) } : null;
+    case 'crewAct':
+      return id(m.id) && typeof m.act === 'string' && ['stop', 'pause', 'resume', 'open', 'remove'].includes(m.act) ? { type: 'crewAct', id: m.id, act: m.act as 'stop' } : null;
+    case 'crewAdd':
+      return str(m.name, 40) && isRoleKey(m.role) && (m.agent === undefined || isAgentKey(m.agent)) ? { type: 'crewAdd', name: m.name, role: m.role, ...(m.agent ? { agent: m.agent as AgentKey } : {}) } : null;
     case 'ready':
     case 'moveToCenter':
     case 'openTasks':

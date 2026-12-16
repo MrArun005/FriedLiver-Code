@@ -60,6 +60,23 @@ function matchWake(text, name) {
 }
 
 /**
+ * Which of several names was said after a greeting ("Hey Pilot, …" with names Thor, Pilot, Scout), the last time one
+ * was, and what came after it: { name, rest }, or null. The Companion's own name and the editor's named agents
+ * (docs/WORKFORCE.md) all wake it; the longest name wins where two start the same ("Max" and "Max Two").
+ */
+function matchWakeAny(text, names) {
+  let best = null;
+  const heard = String(text == null ? '' : text);
+  for (const name of [...new Set((names || []).map(cleanName))].sort((a, b) => b.length - a.length)) {
+    const m = matchWake(heard, name);
+    if (!m) continue;
+    const at = heard.length - m.rest.length;
+    if (!best || at > best.at) best = { name, rest: m.rest, at };
+  }
+  return best && { name: best.name, rest: best.rest };
+}
+
+/**
  * The name it answers to: the person's own name for it when they set one (an override), else the chosen character's
  * name ("Thor" for thor.svg), else FriedLiver. Clearing the override follows the character again.
  */
@@ -75,4 +92,4 @@ function nameWarning(name) {
   return letters < 3 ? `“${cleanName(name)}” is short for a wake word and may be missed or heard by mistake; set a longer name under Wake Word › Name.` : '';
 }
 
-module.exports = { effectiveName, nameWarning, DEFAULT_NAME, GREETINGS, cleanName, nameForms, wakePhrase, listeningLine, matchWake };
+module.exports = { matchWakeAny, effectiveName, nameWarning, DEFAULT_NAME, GREETINGS, cleanName, nameForms, wakePhrase, listeningLine, matchWake };

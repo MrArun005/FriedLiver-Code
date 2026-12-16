@@ -9,6 +9,7 @@ import { stepFacts, withRawOutput, type StepFacts } from './steps';
 import { isSystemTool, SYSTEM_VERBS, type SystemTool } from './system';
 import type { DiscussionItem } from './discuss';
 import type { AgentGlyph } from './agentForm';
+import type { RoleKey } from './workforce';
 
 export const AGENT_KEYS = ['claude', 'codex', 'gemini', 'antigravity', 'copilot', 'opencode', 'demo'] as const;
 export type BuiltinAgentKey = (typeof AGENT_KEYS)[number];
@@ -360,6 +361,12 @@ export interface ChatView {
   tokens?: TokenTally;
   /** The agent's own token counts, one entry per finished turn, newest last (at most MAX_USAGE_LOG). Kept on this machine only. */
   usageLog?: TurnUsage[];
+  /** The named agent this chat is ("Pilot"; docs/WORKFORCE.md). */
+  crew?: string;
+  /** What a named agent may use (shared/workforce.ts); every tool when unset. */
+  role?: RoleKey;
+  /** A step of this chat waits for the screen another agent is using: what the chat shows meanwhile. */
+  screenWait?: string;
 }
 
 /** One turn's tokens as the agent reported them: its prompt response's usage, and the context and cost from its last usage_update. */
@@ -444,6 +451,7 @@ export type Action =
   /** The chat's session as the agent started or reloaded it; undefined forgets it. */
   | { t: 'session'; chatId: string; session: ChatSession | undefined }
   | { t: 'approval'; chatId: string; level: ApprovalLevel }
+  | { t: 'screenWait'; chatId: string; text?: string }
   | { t: 'queue'; chatId: string; queue: QueuedMessage[] }
   /** Adds to a chat's token totals. */
   | { t: 'tokens'; chatId: string; add: Partial<TokenTally> }
@@ -605,6 +613,8 @@ export function reduce(state: AppState, action: Action): AppState {
       return editChat(state, action.chatId, (c) => ({ ...c, approval: action.level === 'ask' ? undefined : action.level }));
     case 'queue':
       return editChat(state, action.chatId, (c) => ({ ...c, queue: action.queue.length ? action.queue : undefined }));
+    case 'screenWait':
+      return editChat(state, action.chatId, (c) => (c.screenWait === action.text ? c : { ...c, screenWait: action.text }));
     case 'restore':
       return action.state;
   }

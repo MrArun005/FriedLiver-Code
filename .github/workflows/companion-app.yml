@@ -71,6 +71,12 @@ jobs:
       # The wake word with a name chosen here ("Hey Thor"): heard on the Mac itself, and the request after it.
       - name: The wake word is heard on the Mac itself
         run: scripts/wake-check.sh dist/Companion.app Thor
+      # The editor's named agents (docs/WORKFORCE.md) wake it too: "Hey Forge, …" while it is called Thor goes to Forge.
+      - name: A named agent's name wakes it on the Mac itself
+        env:
+          WAKE_AGENTS: Pilot,Forge
+          WAKE_SAY: Forge
+        run: scripts/wake-check.sh dist/Companion.app Thor
       # The listening state (the ring on the character, the words arriving over its head), shown without a
       # microphone or an editor, and a picture of it kept.
       - name: The listening state shows
