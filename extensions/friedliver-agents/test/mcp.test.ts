@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { OMIT_ENV, PROTOCOL_VERSIONS, TOOLS, handle, omittedTools, toolsFor } from '../src/bridge/mcp';
 import { BRIDGE_LIMITS, TOKEN_ENV, BRIDGE_ENV } from '../src/bridge/protocol';
 import { AGENT_KEYS } from '../src/shared/model';
-import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
+import { SYSTEM_TOOLS, UI_TOOLS, type SystemTool } from '../src/shared/system';
 import { buildBridge } from './helpers';
 
 const request = (id: number, method: string, params?: object) => ({ jsonrpc: '2.0', id, method, ...(params ? { params } : {}) });
@@ -149,4 +149,30 @@ describe('tools/list carries only what a session can use', () => {
     expect(tools).toContain('index_read');
     child.stdin.end();
   }, 20_000);
+});
+
+describe('a fresh install (no settings of the user’s) on the Mac and Windows', () => {
+  it('offers the agent the tools that act in apps: its tools/list over stdio has system_ui_*, system_window and system_screen', async () => {
+    const { systemSettings } = await import('../src/host/system');
+    const fresh = systemSettings(() => undefined);
+    for (const platform of ['mac', 'win'] as const) {
+      const omit = omittedTools({ platform, system: fresh, index: true });
+      const script = await buildBridge();
+      const child = spawn(process.execPath, [script], { env: { ...process.env, [BRIDGE_ENV]: '/nonexistent/friedliver.sock', [TOKEN_ENV]: 'a'.repeat(64), [OMIT_ENV]: omit.join(',') }, stdio: ['pipe', 'pipe', 'inherit'] });
+      let out = '';
+      child.stdout.setEncoding('utf8').on('data', (d: string) => (out += d));
+      child.stdin.write(`${JSON.stringify(request(1, 'tools/list'))}\n`);
+      const end = Date.now() + 10_000;
+      while (!out.includes('\n') && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+      child.stdin.end();
+      const tools = (JSON.parse(out.split('\n')[0]) as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name);
+      for (const t of UI_TOOLS) expect(tools, `${platform}: ${t}`).toContain(t);
+      expect(tools).toContain('system_open');
+      // The tools an agent would otherwise reach for PowerShell or AppleScript instead of.
+      expect(tools.filter((t) => t.startsWith('system_ui_')).length).toBeGreaterThanOrEqual(8);
+      if (platform === 'win') expect(tools).not.toContain('system_shortcut');
+    }
+    // Linux: none, as before.
+    expect(toolsFor(omittedTools({ platform: 'other', system: fresh, index: true })).some((t) => t.name.startsWith('system_'))).toBe(false);
+  }, 40_000);
 });

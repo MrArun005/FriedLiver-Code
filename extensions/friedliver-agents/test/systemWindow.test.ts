@@ -61,10 +61,10 @@ describe('system_window arguments and lists', () => {
     }
   });
 
-  it('acts inside other apps: off until turned on, offered with its actions, on the Mac and Windows', () => {
+  it('acts inside other apps: on by default, offered with its actions, on the Mac and Windows', () => {
     expect(SYSTEM_TOOLS).toContain('system_window');
     expect(isUiTool('system_window')).toBe(true);
-    expect(systemSettings(() => undefined).tools.system_window).toBe(false);
+    expect(systemSettings(() => undefined).tools.system_window).toBe(true);
     const tool = TOOLS.find((t) => t.name === 'system_window')!;
     expect(tool.description).toMatch(/tile_left/);
     expect(tool.description).toMatch(/FriedLiver's own windows are refused/);

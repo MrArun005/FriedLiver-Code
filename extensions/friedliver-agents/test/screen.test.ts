@@ -58,13 +58,14 @@ const by = (answers: Record<string, object | ((e: Exec) => object)>) => (e: Exec
 };
 
 describe('system_screen and screen: true (parseCall, schemas, settings)', () => {
-  it('system_screen takes nothing; it is off until turned on and asked every time', () => {
+  it('system_screen takes nothing; it is on by default (the user can turn it off) and asked every time', () => {
     expect(parseCall('system_screen', {})).toEqual({ tool: 'system_screen' });
     expect(SYSTEM_TOOLS).toContain('system_screen');
-    expect(DEFAULT_OFF.has('system_screen')).toBe(true);
+    expect(DEFAULT_OFF.has('system_screen')).toBe(false);
     expect(isUiTool('system_screen')).toBe(true);
     expect(alwaysAllowable('system_screen', '')).toBe(false);
-    expect(systemSettings(() => undefined).tools.system_screen).toBe(false);
+    expect(systemSettings(() => undefined).tools.system_screen).toBe(true);
+    expect(systemSettings((k) => (k === 'tools' ? { globalValue: { system_screen: false } } : undefined)).tools.system_screen).toBe(false);
     expect(TOOLS.find((t) => t.name === 'system_screen')?.annotations?.readOnlyHint).toBe(true);
   });
 

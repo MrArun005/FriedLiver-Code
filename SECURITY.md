@@ -304,7 +304,7 @@ read the clipboard or screenshot a window. What stands in the way:
   a send to someone you named but on a page you did not mean is still a send you asked for; an optional model
   check ("rules+model") can add stops but is not wired in this build.
 - **The whole screen, OCR and the shell** (`system_screen`, `system_ui_point` with `screen: true`, `system_ui_read`
-  with `ocr: true`; docs/ACTION-COVERAGE.md). Off until turned on. A whole-screen picture is asked for every time
+  with `ocr: true`; docs/ACTION-COVERAGE.md). On by default (owner, 2026-12-16), in Careful each app asked first; any can be turned off. A whole-screen picture is asked for every time
   (never remembered), kept like window screenshots (a private temp folder, deleted after the next screen step or
   10 minutes) and, on the Mac, leaves FriedLiver's own windows out; on Windows it cannot (a window is left out
   only when it asks the OS itself, which the Companion's and the FriedLiver pointer's overlay windows do). A point anywhere on the screen names the

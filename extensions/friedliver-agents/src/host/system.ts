@@ -2939,7 +2939,7 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
     whileIWork: isWorkMode(whileIWork) ? whileIWork : 'background',
     // The rules alone unless the user's own settings add the model.
     secondCheck: isSecondCheck(secondCheck) ? secondCheck : 'rules',
-    // The tools that act inside other apps are off until the user turns each on.
+    // Every tool on unless the user's own settings turn it off (DEFAULT_OFF is empty: app control works out of the box).
     // Teach mode needs drawing on the screen and replies there: "Show me how" turns those two on.
     tools: Object.fromEntries(SYSTEM_TOOLS.map((k) => [k, (teach && TEACH_TOOLS.has(k)) || (DEFAULT_OFF.has(k) ? t[k] === true : t[k] !== false)])) as Record<SystemTool, boolean>,
     // On unless the user's own settings turn it off: a repository never hides what an agent does on the desktop.

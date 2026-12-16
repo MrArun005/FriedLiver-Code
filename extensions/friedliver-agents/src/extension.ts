@@ -548,8 +548,11 @@ export class Controller {
     command('friedliver.welcome', (opts?: unknown) => this.openWelcome(draftFrom(opts)));
     // The title bar's Needs-you pill (§2.33) opens the Agent Manager, where Needs you is the first column.
     command('friedliver.needsYou.open', () => this.openTasks());
-    // The first start on a Mac or PC opens the setup once, beside the Welcome page, until it is finished.
-    if (context.extensionMode !== vscode.ExtensionMode.Test && systemPlatform() && !this.setupPage.finished) setTimeout(() => this.setupPage.showOnce(), 1500);
+    // The first start on a Mac or PC: until the setup is finished, it opens once by itself in an empty window; with a
+    // file open it never takes the editor away, and a status bar entry offers it instead.
+    if (context.extensionMode !== vscode.ExtensionMode.Test && systemPlatform() && !this.setupPage.finished) {
+      setTimeout(() => (vscode.window.visibleTextEditors.length ? this.offerSetup(context) : this.setupPage.showOnce()), 1500);
+    }
     // An empty window opens on the Welcome page (§6.15: the stock walkthrough can't show live agents).
     if (context.extensionMode !== vscode.ExtensionMode.Test && !vscode.workspace.workspaceFolders?.length && !vscode.window.visibleTextEditors.length && vscode.workspace.getConfiguration('friedliver.welcome').get<boolean>('onEmptyWindow', true))
       setTimeout(() => this.openWelcome(), 0);
@@ -2268,6 +2271,23 @@ export class Controller {
   }
 
   // ---- First-run setup (host/setupPage.ts, shared/firstRun.ts) ----
+
+  /** "Set up FriedLiver" in the status bar until the setup is finished: the quiet way to offer it with files open. */
+  private offerSetup(context: vscode.ExtensionContext): void {
+    const item = vscode.window.createStatusBarItem('friedliver.setup', vscode.StatusBarAlignment.Left, 0);
+    item.name = 'FriedLiver setup';
+    item.text = '$(rocket) Set up FriedLiver';
+    item.tooltip = 'Pick an agent and a character, set up app control and voice, and try it (3 minutes)';
+    item.command = 'friedliver.system.setup';
+    item.show();
+    const hide = setInterval(() => {
+      if (this.setupPage.finished) {
+        item.dispose();
+        clearInterval(hide);
+      }
+    }, 5000);
+    context.subscriptions.push(item, { dispose: () => clearInterval(hide) });
+  }
 
   /** What the setup reads and writes: the user's own settings, Agents & Accounts, the shared character, the try-it. */
   private setupHost(system: SystemControl): SetupHost {

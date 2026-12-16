@@ -34,14 +34,15 @@ Windows control".
 | `system_ui_annotate` | Draws on screen over an app's window to explain: a circle, an arrow, a highlight or a short note; never clicks or types. With `step` and `wait`, a lesson step that waits for the person to do it (see "Show me how") | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
 | `system_window` | An app's front window on its screen: `tile_left`, `tile_right` (half the usable area), `maximize`, `full_screen`, `restore`, `minimize` | `AXPosition`, `AXSize`, `AXFullScreen`, `AXMinimized` on the window, through `bin/friedliver-ui`, on the screen's visible frame (no menu bar or Dock); never keys | `SetWindowPos` / `ShowWindow` on the process's main window, on the monitor's work area (no taskbar), the visible frame measured by DWM; `full_screen` covers the whole monitor (Windows has no full-screen mode for any window) |
 | `system_ui_say` | A short reply on screen (280 characters, bold, code, line breaks) in a card by the corner pill; never clicks or types | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
-| `system_screen` | A PNG of each display (the whole desktop), with each display's place and scale; off until turned on, asked every time | `bin/friedliver-screen shot` (CGWindowListCreateImageFromArray without FriedLiver's windows; `screencapture -D` if that is refused) | `CopyFromScreen` per monitor, per-monitor DPI aware |
+| `system_screen` | A PNG of each display (the whole desktop), with each display's place and scale; on by default, asked every time | `bin/friedliver-screen shot` (CGWindowListCreateImageFromArray without FriedLiver's windows; `screencapture -D` if that is refused) | `CopyFromScreen` per monitor, per-monitor DPI aware |
 | `system_ui_plan` | Up to 20 steps in one app (`press`, `select`, `focus`, `set_value`, `keys`, `type`), approved once, each with an optional check of the window afterwards; stops at the first failed check and before any step that spends, cannot be taken back or holds secrets | The same helper, step by step | The same scripts, step by step |
 
 No brightness: neither OS has a built-in way without extra programs.
 
 ### Inside an app (`system_ui_*`)
 
-Off until you turn each on (Agents & Accounts → Mac & Windows control, or `friedliver.system.tools`). The
+On by default on the Mac and Windows, in Careful (each app asked first), so an agent can use apps from a fresh install;
+turn any of them off in Agents & Accounts → Mac & Windows control, or `friedliver.system.tools`. The
 plan and what is still to come: [APP-CONTROL-PLAN.md](APP-CONTROL-PLAN.md).
 
 - **A control's id** is its path from the window (`0.3.1`); it is good until the window changes, so agents
@@ -428,7 +429,7 @@ anything). A click prints `{"event":"stop"}` from the overlay;
 `SystemControl.stop()` with it, as the Stop command does. A stop takes the
 pointer, the notes and the pill away at once.
 
-**Notes (`system_ui_annotate`, off until you turn it on).** An agent can draw to
+**Notes (`system_ui_annotate`, on by default).** An agent can draw to
 explain without acting: `circle` a control (an id from `system_ui_read`) or a
 point of the window's screenshot, an `arrow` between two, `highlight` a control
 or an area, a `text` note (140 characters), or `clear`. Notes stay until
@@ -451,7 +452,7 @@ teach mode is on the host refuses `system_ui_act`, `_keys`, `_point`, `_type`
 and `_plan` with "Teach mode: show, don't do" before anything reaches the app,
 and it turns on `system_ui_read`, `system_ui_annotate` and `system_ui_say`.
 
-**Replies on screen (`system_ui_say`, off until you turn it on).** An agent can
+**Replies on screen (`system_ui_say`, on by default).** An agent can
 answer where you are looking: a small dark card with an accent stripe by the
 corner pill (top right on a Mac, above the tray corner on Windows), at most 280
 characters and 8 lines of markdown-lite (`**bold**`, `` `code` ``, line breaks).
@@ -523,7 +524,7 @@ The Mac check is one fixed JXA script through osascript (macOS attributes it to 
 person or changes anything. The page asks again every two seconds while it is visible and when the editor gets the
 focus back. The page names a row; the URL comes from the fixed table.
 
-**When it shows**: by itself once, on the first start of FriedLiver on a Mac or PC and on the first `system_ui_*` call
+**When it shows**: by itself once, on the first start of FriedLiver on a Mac or PC in a window with no file open (with files open it never takes the editor: a "Set up FriedLiver" status bar entry offers it until it is finished) and on the first `system_ui_*` call
 (`friedliver.system.setupShown` in global state), and never again once **Finish** was pressed
 (`friedliver.setup.finished`). Any time from **FriedLiver: Set Up App Control**, Agents & Accounts → Mac & Windows
 control → *Check permissions*, and the Companion's menu (`friedliver://friedliver.friedliver-agents/setup`). On Linux

@@ -107,7 +107,7 @@ function ModeStep({ view }: { view: FlowView }) {
   const mode = view.choices.mode;
   return (
     <>
-      <p class="hint">Choosing one turns on the tools that let agents read and use other apps. Agents & Accounts → Mac & Windows control has each one.</p>
+      <p class="hint">App control is on, in Careful unless you choose Do it: agents can read and use your other apps from now on. Agents & Accounts → Mac & Windows control can turn off each tool.</p>
       <div class="setup-choices" role="listbox" aria-label="App control">
         <ChoiceRow
           data-mode="careful"

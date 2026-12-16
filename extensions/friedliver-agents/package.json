@@ -1333,7 +1333,7 @@
         "friedliver.system.tools": {
           "type": "object",
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only.** Turn single `system_*` tools on or off.",
+          "markdownDescription": "**Mac & Windows only.** Turn single `system_*` tools on or off. All are on by default: in **Careful** (`friedliver.system.appControl`) each app is asked first, and a picture of the whole screen (`system_screen`) is asked every time. Set one to `false` to take it away from agents.",
           "properties": {
             "system_open": {
               "type": "boolean",
@@ -1382,52 +1382,52 @@
             },
             "system_screen": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "description": "Screenshot the whole screen, every display, without FriedLiver's own windows (macOS and Windows; asked every time; off until you turn it on)"
             },
             "system_ui_read": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "description": "See what is in an app's window (macOS and Windows; asked per app; off until you turn it on)"
             },
             "system_ui_act": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "description": "Press, fill and choose things in an app (macOS and Windows; asked per app, and every time for anything that sends, deletes or pays)"
             },
             "system_ui_keys": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "description": "Press keys in an app (macOS and Windows, where cmd is Ctrl; asked per app)"
             },
             "system_ui_point": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "description": "Click, drag and scroll in an app at a point of its window's screenshot (macOS and Windows; asked per app, and every time on anything that sends, deletes or pays)"
             },
             "system_ui_type": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "description": "Type text as keys into what has the focus in an app (macOS and Windows; asked per app, and every time for text with a newline)"
             },
             "system_ui_annotate": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "description": "Draw on the screen to explain: circles, arrows, highlights and short notes over an app's window (never clicks or types, so not asked)"
             },
             "system_ui_say": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "description": "Show short replies on the screen, in a card by the corner pill (never clicks or types, so not asked)"
             },
             "system_ui_plan": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "description": "Run several steps in an app with one approval, checking the window after each (macOS and Windows; stops before anything that spends, cannot be taken back, or holds secrets)"
             },
             "system_window": {
               "type": "boolean",
-              "default": false,
+              "default": true,
               "description": "Arrange an app's window: tile left or right, maximize, full screen, restore, minimize (macOS and Windows; never FriedLiver's own; while you use the computer, only when you asked for it)"
             }
           },
@@ -1442,16 +1442,16 @@
             "system_notify": true,
             "system_volume": true,
             "system_screenshot_window": true,
-            "system_screen": false,
-            "system_ui_read": false,
-            "system_ui_act": false,
-            "system_ui_keys": false,
-            "system_ui_point": false,
-            "system_ui_type": false,
-            "system_ui_plan": false,
-            "system_ui_annotate": false,
-            "system_window": false,
-            "system_ui_say": false
+            "system_screen": true,
+            "system_ui_read": true,
+            "system_ui_act": true,
+            "system_ui_keys": true,
+            "system_ui_point": true,
+            "system_ui_type": true,
+            "system_ui_plan": true,
+            "system_ui_annotate": true,
+            "system_window": true,
+            "system_ui_say": true
           },
           "tags": [
             "friedliver:mac-windows-only"
