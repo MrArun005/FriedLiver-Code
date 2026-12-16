@@ -106,3 +106,8 @@
 {"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; for f in $(ls -t \"$R/out\" | head -3); do node -e \"const o=require(process.argv[1]);const t=(o.content||[]).map(c=>c.text||'').join('\\n');console.log('##',o.ok,o.ms,t.slice(0,160).replace(/\\n/g,' '));console.log(t.split('\\n').filter(l=>/window|New folder|File name|Save|Desktop|combo|text field/.test(l)).join('\\n').slice(0,1500))\" \"$R/out/$f\"; done","shot":true}
 {"wait":2000,"shot":true}
 {"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); node -e \"const o=require(process.argv[1]);const t=(o.content||[]).map(c=>c.text||'').join('\\n');console.log(t.split('\\n').filter(l=>/#/.test(l)).join('\\n').slice(0,6000))\" \"$R/out/$f\"","shot":false}
+{"relay": {"tool": "system_ui_act", "args": {"app": "notepad", "action": "set_value", "id": "0.0.0.4.0", "value": "C:\\Users\\runneradmin\\Desktop"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_act", "args": {"app": "notepad", "action": "press", "id": "0.0.4"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_act", "args": {"app": "notepad", "action": "press", "id": "0.0.0.0.3"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_type", "args": {"app": "notepad", "text": "Trip"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_keys", "args": {"app": "notepad", "keys": "enter"}}, "relayWaitMs": 20000, "shot": true}
