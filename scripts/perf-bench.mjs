@@ -105,6 +105,7 @@ const KEYS = {
   closeSide: 'ctrl+alt+shift+b',
   back: 'ctrl+alt+shift+j',
   close: 'ctrl+alt+shift+w',
+  closeAll: 'ctrl+alt+shift+k',
 };
 function profile(dir) {
   const user = path.join(dir, 'data', 'User');
@@ -143,6 +144,7 @@ function profile(dir) {
         { key: KEYS.closeSide, command: 'workbench.action.closeAuxiliaryBar' },
         { key: KEYS.back, command: 'workbench.action.openPreviousRecentlyUsedEditor' },
         { key: KEYS.close, command: 'workbench.action.closeActiveEditor' },
+        { key: KEYS.closeAll, command: 'workbench.action.closeAllEditors' },
       ],
       null,
       2,
@@ -165,7 +167,8 @@ function history(cwd) {
   const n = Number(values.chats);
   const turns = Number(values.turns);
   for (let c = 0; c < n; c++) {
-    const id = `chat-${c + 1}`;
+    // Ids no chat of the first launch has, so no tab it left open shows one of these.
+    const id = `chat-${101 + c}`;
     const items = [];
     for (let t = 1; t <= turns; t++) {
       items.push({ kind: 'user', text: `Turn ${t}: make formatCents handle case ${t} and explain the change, keeping the locale rules we agreed on earlier.`, images: [] });
@@ -187,7 +190,7 @@ function history(cwd) {
     chats.push({ id, agent: 'claude', label: `Claude ${c + 1}`, title: c ? `Older chat ${c}` : 'Long chat', cwd, createdAt: now - (n - c) * 3600e3, busy: false, changedFiles: 1, items, depth: 0, files: ['src/format.ts'], lastActivity: now - c * 60e3, turns });
     saved[id] = { agent: 'claude', cwd };
   }
-  return { version: 1, state: { chats, images: [], links: [] }, chats: saved, nextId: n + 1, chatCount: { claude: n } };
+  return { version: 1, state: { chats, images: [], links: [] }, chats: saved, nextId: 101 + n, chatCount: { claude: n } };
 }
 /** Writes the history where FriedLiver keeps this folder's chats: workspaceStorage/<id>/friedliver.friedliver-agents. */
 function seedHistory(dir, ws) {
@@ -455,6 +458,9 @@ async function launch(build, dir, ws, kind, run, record) {
     } catch (e) {
       r.reportError = String(e.message).split('\n')[0];
     }
+    // The next launch restores no editors: each scenario opens what it times itself.
+    await press(win, KEYS.closeAll);
+    await sleep(500);
   } catch (e) {
     r.error = String(e.message).split('\n')[0];
     if (win) await win.screenshot({ path: path.join(OUT, 'launches', `${build.label}-run${run}-${kind}-error.png`) }).catch(() => {});
