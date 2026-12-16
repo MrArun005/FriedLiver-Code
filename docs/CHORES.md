@@ -49,7 +49,8 @@ npm run chores -- --brain=claude
 What happens:
 
 1. It tells you what it will do and asks: "Allow the chores that change settings?" (dark mode, volume and so
-   on). If you say yes, each setting is **put back** right after its chore. If you say no, those chores are skipped.
+   on). If you say yes, each setting is **put back** right after its chore, and also if you stop the run with
+   Ctrl+C (or the next time you start it, if the computer was turned off). If you say no, those chores are skipped.
 2. It asks "Start now?". Then **do not use the mouse or keyboard** until it ends. Press Ctrl+C to stop.
 3. Each chore gets a fresh chat and a fresh folder. All its files are in `~/FriedLiver chores/workspace-…`,
    which is **deleted at the end**. Your own files are not touched. (One chore downloads a file into Downloads;
@@ -68,6 +69,10 @@ work folder). With a local model instead: `npm run chores -- --brain=ollama --mo
 `.github/workflows/chores.yml` runs nightly and by hand (Actions → Chores → Run workflow). The **Ollama**
 baseline always runs (a free model on the runner, split into parts per OS). Each part uploads its video, a
 picture after each chore and the JSON; the summary job shows the success rate per OS and brain.
+
+On the Mac runner, the check of Reminders, Calendar and Notes uses AppleScript. A person answers macOS's
+"wants to control Reminders" question once; the runner cannot, so the workflow writes that answer first. If
+it still cannot read them, those chores are **skipped** (and say why), not failed.
 
 **Claude on CI is optional.** It runs only when the repository has the secret `CLAUDE_CODE_OAUTH_TOKEN`
 (a Claude subscription token made with `claude setup-token`). Without it, the Claude part is skipped with a notice.
