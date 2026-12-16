@@ -1,0 +1,3 @@
+{"tool":"system_apps","args":{},"run":true}
+{"tool":"system_open","args":{"app":"Calculator"},"run":true}
+{"wait":2500,"tool":"system_ui_read","args":{"app":"Calculator"},"run":true}
