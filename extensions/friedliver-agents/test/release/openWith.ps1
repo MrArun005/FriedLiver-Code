@@ -5,6 +5,8 @@
 #   powershell -File openWith.ps1 <folder for screenshots>
 param([Parameter(Mandatory = $true)][string]$Shots)
 $ErrorActionPreference = 'Stop'
+# Whatever fails, the question is not left on screen for the suites to meet.
+trap { Get-Process -Name OpenWith -ErrorAction SilentlyContinue | Stop-Process -Force; break }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 New-Item -ItemType Directory -Force -Path $Shots | Out-Null
 
@@ -52,22 +54,22 @@ if (-not $asked) {
 Start-Sleep -Seconds 2
 Shot 'windows-asks-how-to-open-txt'
 # The question's window: "Select an app to open this .txt file" (Windows 11 and Server 2025) or "How do you want to
-# open this file?"; its owner process is not always OpenWith itself.
+# open this file?"; its owner process is not always OpenWith itself. (PowerShell names ignore case: no $t beside $T.)
 $window = $null
 for ($i = 0; $i -lt 20 -and -not $window; $i++) {
   $tops = $A::RootElement.FindAll($T::Children, [System.Windows.Automation.Condition]::TrueCondition)
   $window = $tops | Where-Object { $_.Current.ProcessId -eq $asked.Id -or $_.Current.Name -match 'open this|want to open' } | Select-Object -First 1
   if (-not $window) {
     # A XAML dialog can sit one level down.
-    foreach ($t in $tops) {
-      $hit = $t.FindFirst($T::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Just once')))
-      if ($hit) { $window = $t; break }
+    foreach ($top in $tops) {
+      $hit = $top.FindFirst($T::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, 'Just once')))
+      if ($hit) { $window = $top; break }
     }
   }
   if (-not $window) { Start-Sleep -Milliseconds 500 }
 }
 if (-not $window) {
-  foreach ($t in $tops) { Write-Output ("  top-level: pid {0} '{1}'" -f $t.Current.ProcessId, $t.Current.Name) }
+  foreach ($top in $tops) { Write-Output ("  top-level: pid {0} '{1}'" -f $top.Current.ProcessId, $top.Current.Name) }
   Get-Process -Name OpenWith -ErrorAction SilentlyContinue | Stop-Process -Force
   throw 'the "How do you want to open" window could not be read'
 }
@@ -87,8 +89,8 @@ if ($always) {
   # The older dialog: "Always use this app to open .txt files", then OK.
   $box = $window.FindAll($T::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox))) | Where-Object { $_.Current.Name -like 'Always use this app*' } | Select-Object -First 1
   if ($box) {
-    $t = $null
-    if ($box.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$t) -and $t.Current.ToggleState -ne 'On') { $t.Toggle() }
+    $toggle = $null
+    if ($box.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$toggle) -and $toggle.Current.ToggleState -ne 'On') { $toggle.Toggle() }
   }
   $ok = Named $window 'OK' ([System.Windows.Automation.ControlType]::Button)
   if (-not $ok) { throw 'neither "Always" nor "OK" is offered' }
