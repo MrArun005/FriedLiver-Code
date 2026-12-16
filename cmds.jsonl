@@ -95,3 +95,6 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1716 772", "wait": 300, "shot": false}
 {"sh": "sleep 1.5; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); node -e \"const o=require(process.argv[1]);console.log(o.ok,o.ms);console.log((o.content||[]).map(c=>c.text||'').join('\\n').replace(/^FriedLiver works in the background[\\s\\S]*?Everything below is the app's.\\)\\n\\n/,'').slice(0,3500))\" \"$R/out/$f\"", "shot": false}
 {"wait":9000,"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 300 \"$R/out/$f\"","shot":true}
+{"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 1800, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1716 772", "wait": 300, "shot": false}
+{"sh": "sleep 1.5; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); node -e \"const o=require(process.argv[1]);console.log(o.ok,o.ms);console.log((o.content||[]).map(c=>c.text||'').join('\\n').replace(/^FriedLiver works in the background[\\s\\S]*?Everything below is the app's.\\)\\n\\n/,'').slice(0,3500))\" \"$R/out/$f\"", "shot": false}
