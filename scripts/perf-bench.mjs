@@ -184,7 +184,7 @@ function history(cwd) {
       });
       items.push({
         kind: 'agent',
-        text: `Case ${t} now works.\n\n- The sign is kept, and negative amounts format the same way as positive ones.\n- \`locale\` defaults to \`en-US\`, and \`de-DE\` puts the symbol last.\n\n\`\`\`ts\nformatCents(-${t}00, 'EUR', 'de-DE'); // "-${t},00 €"\nformatCents(${t}00, 'USD'); // "$${t}.00"\n\`\`\`\n\n${'The tests in format.test.ts cover both, and the old cases still pass. '.repeat(4)}`,
+        text: `Case ${t} now works.\n\n- The sign is kept, and negative amounts format the same way as positive ones.\n- \`locale\` defaults to \`en-US\`, and \`de-DE\` puts the symbol last.\n\n\`\`\`ts\nformatCents(-${t}00, 'EUR', 'de-DE'); // "-${t},00 €"\nformatCents(${t}00, 'USD'); // "$${t}.00"\n\`\`\`\n\n${'The tests in format.test.ts cover both, and the old cases still pass. '.repeat(12)}`,
       });
     }
     chats.push({ id, agent: 'claude', label: `Claude ${c + 1}`, title: c ? `Older chat ${c}` : 'Long chat', cwd, createdAt: now - (n - c) * 3600e3, busy: false, changedFiles: 1, items, depth: 0, files: ['src/format.ts'], lastActivity: now - c * 60e3, turns });
@@ -392,6 +392,16 @@ async function launch(build, dir, ws, kind, run, record) {
       // FriedLiver activates on onStartupFinished, after the workbench is restored.
       for (let i = 0; i < 120 && !readMarks(marksFile).some((x) => x.name === 'activate:end'); i++) await sleep(250);
     }
+    if (build.friedliver && kind === 'warm') {
+      // The worst case: the long chat opened the moment the app is up after a restart, before any chat was shown.
+      const t0 = Date.now();
+      await press(win, KEYS.chatTab);
+      const [loading, latest] = await Promise.all([waitFrames(win, t0, () => !!document.querySelector('.boot, .user-msg') || undefined, {}), waitFrames(win, t0, composerState, { history: true })]);
+      r.historyRestartFeedback = loading.ms;
+      r.historyRestart = latest.ms;
+      await sleep(1000);
+      await press(win, KEYS.close);
+    }
     await sleep(SETTLE);
     // Anything a first start puts over the window (a welcome dialog) goes, as a person would close it.
     if (await win.$('.monaco-dialog-box, .onboarding-a-overlay, .monaco-modal-block')) await win.keyboard.press('Escape');
@@ -548,6 +558,8 @@ const ROWS = [
   ['first', 'chat_agentInitialize', '  ACP initialize', 'ms'],
   ['first', 'chat_sessionNew', '  session/new', 'ms'],
   ['warm', 'chatReady', 'New Claude chat after a chat was shown: composer usable', 'ms'],
+  ['warm', 'historyRestartFeedback', 'Long chat right after a restart: something shown', 'ms'],
+  ['warm', 'historyRestart', 'Long chat right after a restart: newest messages shown', 'ms'],
   ['warm', 'historyOpen', 'Long chat: opened in a tab', 'ms'],
   ['warm', 'historyBack', 'Long chat: back to its tab (2nd time)', 'ms'],
   ['warm', 'historyReopen', 'Long chat: closed and opened again', 'ms'],
