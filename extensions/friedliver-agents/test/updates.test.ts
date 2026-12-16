@@ -13,6 +13,8 @@ import {
   checkForUpdate,
   compareVersions,
   downloadVerified,
+  fetchSums,
+  launchWindowsScript,
   UPDATER_APP,
   UPDATER_INFO_PLIST,
   installScript,
@@ -25,6 +27,10 @@ import {
   parseRelease,
   pickInstaller,
   sumFor,
+  windowsInstallFor,
+  windowsInstallScript,
+  windowsPowerShell,
+  windowsSetupArgs,
   type Release,
 } from '../src/host/updateCheck';
 
@@ -106,9 +112,19 @@ describe('installer per platform', () => {
   it('picks the arm64 DMG on Apple silicon only', () => {
     expect(pickInstaller(r, 'darwin', 'arm64')?.name).toBe('FriedLiver-darwin-arm64-1.143.0.dmg');
     expect(pickInstaller(r, 'darwin', 'x64')).toBeNull();
-    expect(pickInstaller(r, 'win32', 'x64')).toBeNull();
     expect(pickInstaller(r, 'linux', 'x64')).toBeNull();
     expect(pickInstaller({ ...r, assets: r.assets.filter((a) => !a.name.endsWith('.dmg')) }, 'darwin', 'arm64')).toBeNull();
+  });
+
+  it('picks the per-user setup for this architecture on Windows', () => {
+    expect(pickInstaller(r, 'win32', 'x64')?.name).toBe('FriedLiverUserSetup-x64-1.143.0.exe');
+    // No arm64 setup in this release, and never another architecture's.
+    expect(pickInstaller(r, 'win32', 'arm64')).toBeNull();
+    expect(pickInstaller(r, 'win32', 'ia32')).toBeNull();
+    const arm = parseRelease(release('v1.143.0', { assets: [asset('v1.143.0', 'FriedLiverUserSetup-arm64-1.143.0.exe'), asset('v1.143.0', 'FriedLiverSetup-x64-1.143.0.exe')] }))!;
+    expect(pickInstaller(arm, 'win32', 'arm64')?.name).toBe('FriedLiverUserSetup-arm64-1.143.0.exe');
+    // The system-wide setup (admin rights) is never picked.
+    expect(pickInstaller(arm, 'win32', 'x64')).toBeNull();
   });
 
   it('finds the running .app from the app root, else null', () => {
@@ -126,6 +142,35 @@ describe('checksums', () => {
     expect(sumFor(`${hex} *x.dmg`, 'x.dmg')).toBe(hex);
     expect(sumFor(sums, 'missing.dmg')).toBeNull();
     expect(sumFor(`nothex  x.dmg`, 'x.dmg')).toBeNull();
+  });
+});
+
+describe('the checksum listing', () => {
+  const sumsAsset = { name: SUMS_ASSET, size: 100, url: `${DL}/v1.143.0/${SUMS_ASSET}` };
+  const rel = (assets: Release['assets']): Release => ({ version: '1.143.0', url: `${RELEASES_PAGE}/tag/v1.143.0`, assets });
+  it('refuses a release without SHA256SUMS.txt', async () => {
+    const { calls, fetchFn } = respond('x');
+    await expect(fetchSums(fetchFn, rel([{ name: 'FriedLiverUserSetup-x64-1.143.0.exe', size: 10, url: `${DL}/v1.143.0/FriedLiverUserSetup-x64-1.143.0.exe` }]))).rejects.toThrow(/has no SHA256SUMS/);
+    expect(calls).toEqual([]);
+  });
+  it('refuses one too large, and a redirect off the allowlist', async () => {
+    await expect(fetchSums(respond('x').fetchFn, rel([{ ...sumsAsset, size: 2 * 1024 * 1024 }]))).rejects.toThrow(/has no SHA256SUMS/);
+    const evil = (async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/SHA256SUMS.txt' } })) as unknown as typeof fetch;
+    await expect(fetchSums(evil, rel([sumsAsset]))).rejects.toThrow(/not allowed/);
+  });
+  it('reads it through GitHub’s redirect', async () => {
+    const seen: string[] = [];
+    const fetchFn = (async (u: string) => {
+      seen.push(u);
+      return u === sumsAsset.url ? new Response(null, { status: 302, headers: { location: 'https://release-assets.githubusercontent.com/x?sig=1' } }) : new Response(`${'a'.repeat(64)}  x.exe\n`);
+    }) as unknown as typeof fetch;
+    expect(sumFor(await fetchSums(fetchFn, rel([sumsAsset])), 'x.exe')).toBe('a'.repeat(64));
+    expect(seen).toEqual([sumsAsset.url, 'https://release-assets.githubusercontent.com/x?sig=1']);
+  });
+  it('a setup the listing does not name has no sum (the install refuses it)', () => {
+    expect(sumFor(`${'a'.repeat(64)}  FriedLiver-darwin-arm64-1.143.0.dmg\n`, 'FriedLiverUserSetup-x64-1.143.0.exe')).toBeNull();
+    // A name that only ends the same is not the same file.
+    expect(sumFor(`${'a'.repeat(64)}  evil-FriedLiverUserSetup-x64-1.143.0.exe\n`, 'FriedLiverUserSetup-x64-1.143.0.exe')).toBeNull();
   });
 });
 
@@ -413,3 +458,84 @@ function spawnDead(): number {
   const r = spawnSync('/usr/bin/true');
   return r.pid;
 }
+
+describe('Windows install', () => {
+  const D = 'C:\\Users\\me\\AppData\\Local\\Programs\\FriedLiver';
+  const has = (...files: string[]) => (p: string) => files.some((f) => f.toLowerCase() === p.toLowerCase());
+  it('finds the setup install from the app root, in both layouts', () => {
+    const installed = has(`${D}\\FriedLiver.exe`, `${D}\\unins000.exe`);
+    expect(windowsInstallFor(`${D}\\resources\\app`, installed)).toEqual({ dir: D, exe: `${D}\\FriedLiver.exe` });
+    expect(windowsInstallFor(`${D}\\d956e8a6ac\\resources\\app\\`, installed)).toEqual({ dir: D, exe: `${D}\\FriedLiver.exe` });
+  });
+  it('a portable copy (no uninstaller), a network share or another layout is not an install', () => {
+    expect(windowsInstallFor(`${D}\\resources\\app`, has(`${D}\\FriedLiver.exe`))).toBeNull();
+    expect(windowsInstallFor('\\\\server\\share\\FriedLiver\\resources\\app', () => true)).toBeNull();
+    expect(windowsInstallFor(`${D}\\app`, () => true)).toBeNull();
+    expect(windowsInstallFor('resources\\app', () => true)).toBeNull();
+    expect(windowsInstallFor('/Applications/FriedLiver.app/Contents/Resources/app', () => true)).toBeNull();
+  });
+  it('runs the setup unattended into the app’s own folder, without launching it', () => {
+    const args = windowsSetupArgs(D, `${D}-update\\setup.log`);
+    expect(args.split(' ').slice(0, 5)).toEqual(['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/MERGETASKS=!runcode']);
+    expect(args).toContain(`/DIR="${D}"`);
+    expect(() => windowsSetupArgs('C:\\a" /evil', 'C:\\l.log')).toThrow(/bad path/);
+    expect(() => windowsSetupArgs('relative', 'C:\\l.log')).toThrow(/bad path/);
+  });
+
+  const p = {
+    pid: 4242,
+    dir: D,
+    exe: `${D}\\FriedLiver.exe`,
+    setup: "C:\\Users\\me\\AppData\\Local\\Temp\\friedliver-update-x\\O'Brien.exe",
+    work: 'C:\\Users\\me\\AppData\\Local\\Temp\\friedliver-update-x',
+    log: 'C:\\Users\\me\\AppData\\Local\\Temp\\friedliver-update.log',
+    version: '1.142.0-19',
+    page: `${RELEASES_PAGE}/tag/v1.142.0-19`,
+  };
+  it('waits for the app, runs the setup, checks the installed version and relaunches', () => {
+    const script = windowsInstallScript(p);
+    expect(script).toMatchSnapshot();
+    expect(script).toContain('$AppPid = 4242');
+    expect(script).toContain("$Setup = 'C:\\Users\\me\\AppData\\Local\\Temp\\friedliver-update-x\\O''Brien.exe'");
+    expect(script).toContain(`$SetupArgs = '${windowsSetupArgs(D, `${p.work}\\setup.log`)}'`);
+    expect(script).toContain('if ($after -ne $Version) { Finish $false');
+    expect(script).toContain('Write-Line "RESULT ok $Detail"');
+    expect(script).toContain(`$Page = '${RELEASES_PAGE}/tag/v1.142.0-19'`);
+    // Log lines end in \n, without a BOM, as readInstallResult and releasePageFrom read them.
+    expect(script).toContain('New-Object Text.UTF8Encoding $false');
+    expect(script).not.toMatch(/Stop-Process|taskkill/);
+  });
+  it('names only this repo’s release page, and refuses what it should never run', () => {
+    expect(windowsInstallScript({ ...p, page: 'https://evil.example/x' })).toContain(`$Page = '${RELEASES_PAGE}'`);
+    expect(() => windowsInstallScript({ ...p, pid: 0 })).toThrow(/pid/);
+    expect(() => windowsInstallScript({ ...p, version: "1.0'; Remove-Item C:\\" })).toThrow(/version/);
+    expect(() => windowsInstallScript({ ...p, exe: 'C:\\Windows\\System32\\cmd.exe' })).toThrow(/install folder/);
+    expect(() => windowsInstallScript({ ...p, setup: 'C:\\x"y.exe' })).toThrow(/bad path/);
+    expect(() => windowsInstallScript({ ...p, log: 'C:\\x\nRESULT ok' })).toThrow(/bad path/);
+  });
+  it('starts the script through WMI, hidden, and falls back to a detached child', () => {
+    const env = { SystemRoot: 'C:\\Windows', PATH: 'C:\\evil' };
+    expect(windowsPowerShell(env)).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+    const calls: { cmd: string; args: readonly string[]; env?: NodeJS.ProcessEnv }[] = [];
+    const spawned: { cmd: string; args: readonly string[]; opts: unknown }[] = [];
+    const spawnFake = ((cmd: string, args: readonly string[], opts: unknown) => {
+      spawned.push({ cmd, args, opts });
+      return { pid: 77, unref() {} };
+    }) as unknown as typeof spawn;
+    const wmi = ((cmd: string, args: readonly string[], opts: { env?: NodeJS.ProcessEnv }) => {
+      calls.push({ cmd, args, env: opts.env });
+      return '5150';
+    }) as unknown as typeof execFileSync;
+    expect(launchWindowsScript('C:\\T\\install.ps1', { execFileSync: wmi, spawn: spawnFake }, env)).toEqual({ how: 'wmi', pid: 5150 });
+    expect(calls[0].cmd).toBe(windowsPowerShell(env));
+    expect(calls[0].args.join(' ')).toContain('Win32_Process -MethodName Create');
+    expect(calls[0].env?.FRIEDLIVER_UPDATE_COMMAND).toBe('"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\\T\\install.ps1"');
+    expect(spawned).toEqual([]);
+    const noWmi = (() => {
+      throw new Error('Access denied');
+    }) as unknown as typeof execFileSync;
+    expect(launchWindowsScript('C:\\T\\install.ps1', { execFileSync: noWmi, spawn: spawnFake }, env)).toEqual({ how: 'spawn', pid: 77 });
+    expect(spawned[0].args.at(-1)).toBe('C:\\T\\install.ps1');
+    expect(spawned[0].opts).toMatchObject({ detached: true, stdio: 'ignore' });
+  });
+});

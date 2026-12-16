@@ -1,5 +1,65 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`Windows install > waits for the app, runs the setup, checks the installed version and relaunches 1`] = `
+"# FriedLiver update: written by the Agents extension, runs once, removes its folder.
+$ErrorActionPreference = 'Stop'
+$AppPid = 4242
+$Dir = 'C:\\Users\\me\\AppData\\Local\\Programs\\FriedLiver'
+$Exe = 'C:\\Users\\me\\AppData\\Local\\Programs\\FriedLiver\\FriedLiver.exe'
+$Setup = 'C:\\Users\\me\\AppData\\Local\\Temp\\friedliver-update-x\\O''Brien.exe'
+$Work = 'C:\\Users\\me\\AppData\\Local\\Temp\\friedliver-update-x'
+$Log = 'C:\\Users\\me\\AppData\\Local\\Temp\\friedliver-update.log'
+$Version = '1.142.0-19'
+$Page = 'https://github.com/MrArun005/FriedLiver-Code/releases/tag/v1.142.0-19'
+$SetupLog = 'C:\\Users\\me\\AppData\\Local\\Temp\\friedliver-update-x\\setup.log'
+$SetupArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /MERGETASKS=!runcode /DIR="C:\\Users\\me\\AppData\\Local\\Programs\\FriedLiver" /LOG="C:\\Users\\me\\AppData\\Local\\Temp\\friedliver-update-x\\setup.log"'
+function Write-Line([string]$Text) { [IO.File]::AppendAllText($Log, $Text + "\`n", (New-Object Text.UTF8Encoding $false)) }
+function Say([string]$Text) { Write-Line ((Get-Date -Format 'yyyy-MM-ddTHH:mm:ss') + ' ' + $Text) }
+function Finish([bool]$Ok, [string]$Detail, [bool]$Relaunch = $true) {
+  if ($Ok) { Write-Line "RESULT ok $Detail" } else { Say $Detail; Write-Line "RESULT failed $Detail" }
+  if ($Relaunch -and (Test-Path -LiteralPath $Exe)) {
+    try { Start-Process -FilePath $Exe -WorkingDirectory $Dir | Out-Null; Say "relaunched $Exe" } catch { Say "could not relaunch $Exe ($_)" }
+  }
+  Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
+  if ($Ok) { exit 0 } else { exit 1 }
+}
+function Get-Installed {
+  $files = @(Join-Path $Dir 'resources\\app\\product.json') + @(Get-ChildItem -LiteralPath $Dir -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'resources\\app\\product.json' })
+  $found = $files | Where-Object { Test-Path -LiteralPath $_ } | Sort-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } -Descending | Select-Object -First 1
+  if (-not $found) { return $null }
+  try { return [string]((Get-Content -LiteralPath $found -Raw -Encoding UTF8 | ConvertFrom-Json).friedliverVersion) } catch { return $null }
+}
+function Get-Running { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Dir + '\\', [StringComparison]::OrdinalIgnoreCase) }) }
+[IO.File]::WriteAllText($Log, "PAGE $Page\`n", (New-Object Text.UTF8Encoding $false))
+Say "install script started: $Version into $Dir (waiting for pid $AppPid)"
+trap { Finish $false "the install script stopped: $_" }
+$i = 0
+while (Get-Process -Id $AppPid -ErrorAction SilentlyContinue) {
+  $i++; if ($i -gt 300) { Finish $false 'the app did not quit within 300 s' $false }
+  Start-Sleep -Seconds 1
+}
+$j = 0
+while (($left = Get-Running).Count -gt 0) {
+  $j++; if ($j -gt 60) { Finish $false ("FriedLiver is still running (" + (($left | ForEach-Object { $_.Id }) -join ', ') + ')') $false }
+  Start-Sleep -Seconds 1
+}
+Say "the app quit after $i s (others after $j s); running the setup"
+$before = Get-Installed
+$proc = Start-Process -FilePath $Setup -ArgumentList $SetupArgs -PassThru
+$null = $proc.Handle # Keeps the exit code readable once it has exited.
+if (-not $proc.WaitForExit(900000)) { Finish $false 'the setup did not finish within 15 minutes' $false }
+$code = $proc.ExitCode
+Say "setup exited $code"
+if (Test-Path -LiteralPath $SetupLog) { Get-Content -LiteralPath $SetupLog -Tail 40 | ForEach-Object { Write-Line "  setup: $_" } }
+if ($code -ne 0) { Finish $false "the setup failed (exit $code)" }
+$after = Get-Installed
+Say "installed version: $after (was $before)"
+if ($after -ne $Version) { Finish $false "the setup finished but FriedLiver is $after, not $Version" }
+Say "installed; relaunching $Exe"
+Finish $true $Version
+"
+`;
+
 exports[`install script > waits for the app, swaps the bundle from the DMG, clears quarantine and reopens the real path 1`] = `
 "#!/bin/sh
 # FriedLiver update: written by the Agents extension, runs once as its own app, removes its folder.
