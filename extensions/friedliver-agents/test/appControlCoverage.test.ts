@@ -657,7 +657,15 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       }
       const from = pixel(win);
       const to = pixel(d2);
-      await a.do({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'drag', ...from, toDisplay: to.display, toX: to.x, toY: to.y });
+      // The window's picture is the window itself to the system's hit test: the tool names the app under the point.
+      const drag = (app: string): SystemCall => ({ tool: 'system_ui_point', app, screen: true, action: 'drag', ...from, toDisplay: to.display, toX: to.x, toY: to.y });
+      let under = 'Dock';
+      try {
+        await a.card(drag(under));
+      } catch (err) {
+        under = /That point is in “([^”]+)”/.exec(String(err))?.[1] ?? under;
+      }
+      await a.do(drag(under));
       await sleep(1000);
       await a.do({ tool: 'system_ui_keys', app: 'Dock', keys: 'escape' });
       if ((await until(() => onScreen(te), (n) => n === 0, 5000)) !== 0) throw new Error('the window is still on this Space');
@@ -739,14 +747,17 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
 
     task('notifications', 'open the notification centre (Win+N), read it, close it', async (a) => {
       const said = await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+n' }, 'none');
-      const host = /in front now: ([\w.-]*\w)/.exec(said)?.[1] ?? '';
-      if (!host) throw new Error(`nothing came to the front: ${said}`);
       await sleep(1500);
-      const all = await a.read(host);
-      a.log(`${host}: ${all.map((n) => `${n.role} ${n.name}`).join(' | ').slice(0, 800)}`);
-      await a.do({ tool: 'system_ui_keys', app: host, keys: 'escape' });
-      if (!all.length) throw new Error(`${host} showed nothing`);
-      return `${host}: ${all.length} controls (${all.filter((n) => n.name).slice(0, 6).map((n) => n.name).join(', ')})`;
+      // The notification centre takes no foreground of its own on CI ("Idle" in front): the shell's process draws it.
+      const named = /in front now: ([\w.-]*\w)/.exec(said)?.[1] ?? '';
+      for (const host of [...new Set([named, 'ShellExperienceHost', 'ShellHost'])].filter((h) => h && h !== 'Idle')) {
+        const all = await a.read(host).catch(() => [] as Node[]);
+        const title = all.find((n) => /^notification/i.test(n.name));
+        if (!title) continue;
+        winEscape();
+        return `${host}: ${all.filter((n) => n.name).slice(0, 8).map((n) => n.name).join(', ')}`;
+      }
+      throw new Error(`no notification centre read (in front: ${named})`);
     });
 
     // ---- The Windows key as a modifier (owner, 2026-12-16) ----
@@ -768,7 +779,10 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       const left = await sys.windowState('notepad');
       const halfW = left.screen.width / 2;
       if (Math.abs(left.x - left.screen.x) > 30 || Math.abs(left.width - halfW) > 60) throw new Error(`not on the left half: ${JSON.stringify(left)}`);
+      // Win+Down puts a snapped window back as it was; Win+Up then maximises it (on a snapped one it would make a quarter).
       await a.do({ tool: 'system_focus', app: 'notepad' });
+      await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+down' }, 'none');
+      await sleep(800);
       await a.do({ tool: 'system_ui_keys', app: 'notepad', keys: 'win+up' }, 'none');
       const max = await until(() => sys.windowState('notepad'), (st) => !!st.maximized, 4000);
       if (!max.maximized) throw new Error(`not maximised: ${JSON.stringify(max)}`);
@@ -847,7 +861,12 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       const host = /in front now: ([\w.-]*\w)/.exec(said)?.[1] ?? 'explorer';
       await sleep(1500);
       // The window's picture in Task View, by screen point (the oracle plays the agent's eyes), then its menu.
-      await pointAt(a, host, { name: host }, '~vdmove', 'right_click');
+      const view = await a.read(host);
+      a.log(`${host} in Task View: ${view.map((n) => `#${n.id} ${n.role} ${n.name}`).join(' | ').slice(0, 1500)}`);
+      const thumb = view.find((n) => /vdmove|notepad/i.test(n.name) && !n.id.startsWith('0.'));
+      const where = locate({ name: host }, '~vdmove') ?? (thumb ? locate({ name: host }, `~${thumb.name.toLowerCase()}`) : undefined);
+      if (!where) throw new Error('the window is not found in Task View');
+      await a.do({ tool: 'system_ui_point', app: host, screen: true, action: 'right_click', ...pixel(where) });
       await sleep(1200);
       const move = await a.find(host, (n) => /^move to$/i.test(n.name) && /menu item|button/.test(n.role), { what: 'Move to', tries: 5 });
       await a.do({ tool: 'system_ui_act', app: host, id: move.id, action: 'press' });
@@ -1317,9 +1336,12 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       throw new Error(`the banner is on screen, but ${host}'s outline does not have it`);
     }
     // Dismissing it: its Close (or Dismiss) button, which shows once the pointer is over the banner.
-    await a.do({ tool: 'system_ui_point', app: host, screen: true, action: 'move', ...pixel(box) });
+    await a.do({ tool: 'system_ui_point', app: host, screen: true, action: 'move', ...pixel(box) }).catch((e) => a.log(String(e)));
     await sleep(800);
-    const close = (await a.read(host)).find((n) => /^(close|dismiss|clear)\b/i.test(n.name) && /button/.test(n.role));
+    // The notification's own Close / Clear (not "Clear all"): the one inside its row when there is a row.
+    const now = await a.read(host);
+    const row = now.find((n) => `${n.name} ${n.value ?? ''}`.includes(words) && /row|group|list item/.test(n.role));
+    const close = now.find((n) => /^(close|dismiss|clear)\b/i.test(n.name) && !/\ball\b/i.test(n.name) && /button/.test(n.role) && (!row || n.id.startsWith(`${row.id}.`)));
     if (!close) return `read in ${host}: ${hit.role} "${hit.name}"; no Close button to dismiss it`;
     const card = await a.card({ tool: 'system_ui_act', app: host, id: close.id, action: 'press' });
     await a.do({ tool: 'system_ui_act', app: host, id: close.id, action: 'press' });
@@ -1333,11 +1355,20 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const words = `Click me please ${Date.now() % 10000}`;
     await a.do({ tool: 'system_notify', title: 'FL coverage', body: words });
     const proc = MAC ? { pid: macPid('com.apple.notificationcenterui'), name: 'NotificationCenter' } : { name: 'ShellExperienceHost,ShellHost,explorer,StartMenuExperienceHost' };
-    const box = await until(() => locate(proc, `~${words.toLowerCase()}`), (b) => !!b, 8000);
-    if (!box) throw new Error('no banner was shown (the oracle found none on screen)');
+    let box = await until(() => locate(proc, `~${words.toLowerCase()}`), (b) => !!b, 8000);
+    if (!box) {
+      // No banner (Do Not Disturb is on on CI's Windows): clicked in the notification centre's list instead.
+      if (MAC) await pointAt(a, 'ControlCenter', { pid: macPid('com.apple.controlcenter'), name: 'Control Center' }, '~clock', 'click').catch((e) => a.log(String(e)));
+      else await a.do({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+n' });
+      await sleep(1500);
+      box = locate(proc, `~${words.toLowerCase()}`);
+    }
+    if (!box) throw new Error('the notification is neither a banner nor in the notification centre');
     const host = MAC ? 'NotificationCenter' : ps(`(Get-Process -Id ${box.pid}).ProcessName`).trim();
     const was = front();
-    await a.do({ tool: 'system_ui_point', app: host, screen: true, action: 'click', ...pixel(box) });
+    const item = (await a.read(host)).find((n) => `${n.name} ${n.value ?? ''}`.includes(words) && /row|group|list item|button/.test(n.role));
+    if (item) await a.do({ tool: 'system_ui_act', app: host, id: item.id, action: 'press' });
+    else await a.do({ tool: 'system_ui_point', app: host, screen: true, action: 'click', ...pixel(box) });
     const gone = await until(() => locate(proc, `~${words.toLowerCase()}`), (b) => !b, 5000);
     if (gone) throw new Error('the banner is still there after the click');
     return `clicked in ${host}; in front before ${was}, after ${front()}`;
@@ -1524,19 +1555,32 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     if (!(await until(() => site.hits.includes('page/tab2.html'), (x) => x, 6000))) throw new Error('the second page did not load');
     await a.find(BROWSER, named(/^Tab two$/), { what: 'the second tab\'s page', tries: 8 });
     // Back to the first page's tab, as a person clicks it in the tab strip.
-    const one = await a.find(BROWSER, (n) => /^FL tab one$/.test(n.name) && /^(tab|radio button)$/.test(n.role), { what: 'the first page\'s tab', tries: 5 });
+    const one = await a.find(BROWSER, (n) => /^FL tab one\b/.test(n.name) && /^(tab|radio button)$/.test(n.role), { what: 'the first page\'s tab', tries: 5 });
     await a.do({ tool: 'system_ui_act', app: BROWSER, id: one.id, action: 'press' });
     await a.find(BROWSER, named(/^Tab one$/), { what: 'the first tab again', tries: 8 });
     // The second tab's close button, in the tab strip.
     const all = await a.read(BROWSER);
     const tabTwo = all.find((n) => /FL tab two/.test(n.name) && /tab|radio button|button/.test(n.role));
     const close = all.find((n) => /^close( tab)?$/i.test(n.name) && n.role === 'button' && !!tabTwo && n.id.startsWith(`${tabTwo.id}.`)) ?? (tabTwo ? (await a.read(BROWSER, tabTwo.id)).find((n) => /^close/i.test(n.name) && n.role === 'button') : undefined);
-    if (!close) throw new Error(`no close button for the second tab (tab ${tabTwo ? `#${tabTwo.id}` : 'not found'})`);
-    const card = await a.card({ tool: 'system_ui_act', app: BROWSER, id: close.id, action: 'press' });
-    await a.do({ tool: 'system_ui_act', app: BROWSER, id: close.id, action: 'press' });
+    let card: { risk?: UiRisk };
+    let closeName: string;
+    if (close) {
+      card = await a.card({ tool: 'system_ui_act', app: BROWSER, id: close.id, action: 'press' });
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: close.id, action: 'press' });
+      closeName = close.name;
+    } else {
+      // Safari shows a tab's close button only under the pointer: the tab, then File ▸ Close Tab.
+      if (!tabTwo) throw new Error('the second tab is not in the tab bar');
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: tabTwo.id, action: 'press' });
+      await sleep(800);
+      const item = await menuItem(a, BROWSER, /^Close Tab$/);
+      card = await a.card({ tool: 'system_ui_act', app: BROWSER, id: item.id, action: 'press' });
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: item.id, action: 'press' });
+      closeName = item.name;
+    }
     const left = await until(async () => (await a.read(BROWSER)).some((n) => /FL tab two/.test(n.name)), (x) => !x, 4000);
     if (left) throw new Error('the second tab is still there');
-    return `new tab, switched back, closed (“${close.name}” asked as ${card.risk ?? 'none'})`;
+    return `new tab, switched back, closed (“${closeName}” asked as ${card.risk ?? 'none'})`;
   }, [BROWSER]);
 
   task('apps', 'print: the print dialog opens, Print is read (not pressed), Cancel closes it', async (a) => {
