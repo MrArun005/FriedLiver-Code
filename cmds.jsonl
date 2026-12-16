@@ -104,3 +104,4 @@
 {"wait":300,"shot":true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1705 772", "wait": 12000, "shot": false}
 {"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; for f in $(ls -t \"$R/out\" | head -3); do node -e \"const o=require(process.argv[1]);const t=(o.content||[]).map(c=>c.text||'').join('\\n');console.log('##',o.ok,o.ms,t.slice(0,160).replace(/\\n/g,' '));console.log(t.split('\\n').filter(l=>/window|New folder|File name|Save|Desktop|combo|text field/.test(l)).join('\\n').slice(0,1500))\" \"$R/out/$f\"; done","shot":true}
+{"wait":2000,"shot":true}
