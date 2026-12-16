@@ -9,6 +9,7 @@ name: Demo
 # model key here). Uploads demo-react-windows: desktop.mp4 and desktop-with-voice.mp4. Manual runs only.
 on:
   workflow_dispatch:
+  workflow_call:
 
 # Read-only token; nothing here pushes.
 permissions:

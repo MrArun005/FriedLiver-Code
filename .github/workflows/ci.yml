@@ -22,7 +22,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  demo:
+    if: github.ref == 'refs/heads/demo/react'
+    uses: ./.github/workflows/demo.yml
   test:
+    if: github.ref != 'refs/heads/demo/react'
     strategy:
       fail-fast: false
       matrix:
@@ -340,6 +344,7 @@ jobs:
         run: extensions/friedliver-agents/native/ui-check.sh
 
   extensions:
+    if: github.ref != 'refs/heads/demo/react'
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -373,7 +378,7 @@ jobs:
   # on a push to main and a manual run; pull requests stay Linux-only. Packaging stays in the job above.
   extensions-windows:
     # Not after `test`: a flake there would skip it, and these results stand on their own.
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref != 'refs/heads/demo/react'
     runs-on: windows-latest
     defaults:
       run:
