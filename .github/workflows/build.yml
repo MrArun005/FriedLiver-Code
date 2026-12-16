@@ -336,7 +336,10 @@ jobs:
       - name: This ref's Agents extension
         run: |
           npm ci
-          cd extensions/friedliver-agents && npm ci && npm run build
+          # Built the way this ref's prepare.mjs builds it for the app.
+          prod=$(grep -q "'--production'" scripts/prepare.mjs && echo '-- --production' || true)
+          # shellcheck disable=SC2086
+          cd extensions/friedliver-agents && npm ci && npm run build $prod
       # The token is in this step only; later steps run what was downloaded.
       - name: Download and verify the release and upstream VS Code
         env:
@@ -404,7 +407,9 @@ jobs:
             label=${pair%%=*}; ref=${pair#*=}
             case "$label" in *[!A-Za-z0-9_-]*|'') echo "::error::bad label $label"; exit 1 ;; esac
             git worktree add -q "$RUNNER_TEMP/ref-$label" "$ref"
-            (cd "$RUNNER_TEMP/ref-$label" && npm ci --silent && cd extensions/friedliver-agents && npm ci --silent && npm run build)
+            prod=$(grep -q "'--production'" "$RUNNER_TEMP/ref-$label/scripts/prepare.mjs" && echo '-- --production' || true)
+            # shellcheck disable=SC2086
+            (cd "$RUNNER_TEMP/ref-$label" && npm ci --silent && cd extensions/friedliver-agents && npm ci --silent && npm run build $prod)
             app=$(node "$RUNNER_TEMP/ref-$label/scripts/perf-candidate.mjs" "$FRIEDLIVER_APP" "$RUNNER_TEMP/cand-$label/FriedLiver$ext" | tail -1)
             apps="$apps --app $label=$app"
           done
