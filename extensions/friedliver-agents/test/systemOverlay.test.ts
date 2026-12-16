@@ -1150,7 +1150,8 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     moveTo(Math.max(5, Math.round(screen.w) - 40), Math.max(5, Math.round(screen.h) - 40));
     const frontBefore = frontPid();
     const drawn = await pointer.note({ shape: 'circle', pid: target.pid, app: target.app, from: { rect: frame }, text: 'Rest the pointer here, then click the ×', seconds: 120 });
-    console.log('note:', JSON.stringify(drawn));
+    const noteId = pointer.lastNoteId;
+    console.log('note:', JSON.stringify(drawn), noteId);
     expect(drawn.drawn, 'the note was drawn').toBe(true);
     await sleep(600);
     shoot(save('note-close-before.png'));
@@ -1158,7 +1159,7 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     console.log(`accent pixels of the note around the control: ${before}`);
     expect(before).toBeGreaterThan(60);
     // The person rests the pointer on the note: its × shows at the note's upper-left corner.
-    const closer = pointer.reply((r) => Array.isArray(r.closer) && r.id === drawn.id, 20_000);
+    const closer = pointer.reply((r) => Array.isArray(r.closer) && r.id === noteId, 20_000);
     moveTo(Math.round(frame[0] + frame[2] / 2), Math.round(frame[1] + Math.min(frame[3] / 2, 40)));
     const c = await closer;
     console.log('the × showed:', JSON.stringify(c));
@@ -1180,7 +1181,7 @@ $bmp.Save($env:FL_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
     // A real click on it: the note goes, nothing else is clicked, and the app in front stays in front.
     const cleared = pointer.reply((r) => r.event === 'cleared', 20_000);
     clickAt(Math.round(cx), Math.round(cy));
-    expect(await cleared, 'a click on the × cleared that note').toMatchObject({ event: 'cleared', id: drawn.id });
+    expect(await cleared, 'a click on the × cleared that note').toMatchObject({ event: 'cleared', id: noteId });
     await sleep(600);
     shoot(save('note-close-after.png'));
     const after = countColour(img(save('note-close-after.png')), band(frame, 30), POINTER_ACCENT);

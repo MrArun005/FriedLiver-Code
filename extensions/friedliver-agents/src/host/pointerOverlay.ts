@@ -1152,11 +1152,12 @@ export class PointerOverlay {
   }
 
   /** Draws a note (system_ui_annotate) and says what became of it. `card`: the style just chosen, when the settings may not have it yet. */
-  async note(n: PointerNote, card?: CardStyle): Promise<{ drawn: boolean; id?: number; why?: 'off' | 'hidden' | 'nowindow' | 'nowhere' | 'noanswer' }> {
+  async note(n: PointerNote, card?: CardStyle): Promise<{ drawn: boolean; why?: 'off' | 'hidden' | 'nowindow' | 'nowhere' | 'noanswer' }> {
     const s = this.settings();
     if (!s) return { drawn: false, why: 'off' };
     const ready = this.start();
     const id = this.next++;
+    this.lastNote = id;
     const answer = this.reply((r) => r.noted === id, this.timing.readyMs + this.timing.noteMs);
     this.send(noteMessage(id, n, { ...s, card: card ?? s.card }));
     if (!(await Promise.race([ready, sleep(this.timing.readyMs).then(() => false)]))) return { drawn: false, why: 'noanswer' };
@@ -1164,8 +1165,14 @@ export class PointerOverlay {
     if (!r) return { drawn: false, why: 'noanswer' };
     if (r.hidden) return { drawn: false, why: 'hidden' };
     if (r.error === 'nowindow' || r.error === 'nowhere') return { drawn: false, why: r.error };
-    return r.error ? { drawn: false } : { drawn: true, id };
+    return { drawn: !r.error };
   }
+
+  /** The id of the last note sent to the overlay: its × and "cleared" event name it. */
+  get lastNoteId(): number | undefined {
+    return this.lastNote;
+  }
+  private lastNote?: number;
 
   /**
    * Shows a reply card (system_ui_say) by the corner pill, clear of where the pointer last acted; it goes after a click

@@ -727,6 +727,7 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
         await sleep(1500);
         await takeOverThenResume(a, {
           app: 'TextEdit',
+          file: f,
           area: find,
           personFor: async (ms) => {
             for (const end = Date.now() + ms; Date.now() < end; await sleep(300)) execFileSync(person, [], { timeout: 10_000 });
@@ -846,7 +847,8 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       // PowerShell takes a second or more to start: a longer quiet time than the default keeps its start-up out of it.
       const QUIET = 3000;
       task('the person takes over, then it resumes by itself once they are quiet, checking the step again', 'Notepad', async (a) => {
-        await a.do({ tool: 'system_open', path: file('resume.txt', '') });
+        const f = file('resume.txt', '');
+        await a.do({ tool: 'system_open', path: f });
         const find = () => a.find(NOTEPAD, (n, title) => /resume/i.test(title) && textArea(n), { what: 'resume.txt in Notepad' });
         const area = await find();
         // An action first, so FriedLiver is watching the person's input (its watcher takes a few seconds to start).
@@ -854,6 +856,7 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
         await sleep(6000);
         await takeOverThenResume(a, {
           app: NOTEPAD,
+          file: f,
           area: find,
           personFor: (ms) =>
             new Promise<void>((resolve) => {
@@ -1004,6 +1007,8 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
  */
 async function takeOverThenResume(a: { control: SystemControl; log(line: string): void; do(call: SystemCall): Promise<string> }, o: {
   app: string;
+  /** The document the app has open: saved at the end, to check what was typed (a window's read value is capped). */
+  file: string;
   area: () => Promise<OutlineNode>;
   /** The person uses the mouse or keyboard for about `ms` (input at least every half second), from now. */
   personFor: (ms: number) => Promise<void>;
@@ -1056,10 +1061,17 @@ async function takeOverThenResume(a: { control: SystemControl; log(line: string)
   expect(mine.every((t) => t >= resumedAt), 'no prepare before it resumed').toBe(true);
   expect(bridge.cards(), 'still nothing asked').toHaveLength(0);
   expect(a.control.paused()).toBeUndefined();
-  const v = (await until(() => o.area(), (n) => (n.value ?? '').includes('resumed'), 5000)).value ?? '';
-  a.log(`the text ends: ${JSON.stringify(v.slice(-30))} (${v.length} characters)`);
-  expect(v.trimEnd().endsWith('resumed'), 'the resumed step typed its text').toBe(true);
-  expect(v.length, 'the cut-off typing did not finish').toBeLessThan('start:'.length + long.length + ' resumed'.length);
+  // What is in the document: saved (a window's read value is capped at 300 characters), then read from disk.
+  await a.do({ tool: 'system_ui_keys', app: o.app, keys: MAC ? 'cmd+s' : 'ctrl+s' });
+  const v = await until(() => textOf(o.file), (t) => t.includes('resumed'), 15_000);
+  a.log(`the document: ${JSON.stringify(v.slice(0, 12))}…${JSON.stringify(v.slice(-30))} (${v.length} characters)`);
+  expect(v, 'what was filled before is there').toContain('start:');
+  // Typed where the cut-off typing stopped (the caret: the start of the document or its end, depending on the app).
+  expect(v, 'the resumed step typed its text where the typing had stopped').toMatch(/x resumed/);
+  const xs = (v.match(/x/g) ?? []).length;
+  a.log(`typed before the take-over: ${xs} of ${long.length}`);
+  expect(xs, 'some was typed before the take-over').toBeGreaterThan(0);
+  expect(xs, 'the cut-off typing did not finish').toBeLessThan(long.length);
 }
 
 /** The real approvals over a real SystemControl in "pause" with auto-resume, recording when each step is prepared. */

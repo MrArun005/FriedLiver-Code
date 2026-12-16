@@ -256,11 +256,13 @@ describe('a note\'s × (the person clears one note)', () => {
   it('the overlay\'s "cleared" reaches whoever waits for it; the tool says the person can clear a note', async () => {
     const f = fakeOverlay();
     const r = await f.o.note({ shape: 'circle', pid: 1, app: 'Mail', from: { rect: [10, 10, 40, 20] }, seconds: 30 });
-    expect(r).toEqual({ drawn: true, id: expect.any(Number) });
-    const cleared = f.o.reply((m) => m.event === 'cleared' && m.id === r.id, 1000);
-    f.emit({ closer: [0, 0, 22, 22], id: r.id });
-    f.emit({ event: 'cleared', id: r.id });
-    expect(await cleared).toEqual({ event: 'cleared', id: r.id });
+    expect(r).toEqual({ drawn: true });
+    const id = f.o.lastNoteId;
+    expect(f.lines().find((l) => l.op === 'note')?.id).toBe(id);
+    const cleared = f.o.reply((m) => m.event === 'cleared' && m.id === id, 1000);
+    f.emit({ closer: [0, 0, 22, 22], id });
+    f.emit({ event: 'cleared', id });
+    expect(await cleared).toEqual({ event: 'cleared', id });
     expect(TOOLS.find((t) => t.name === 'system_ui_annotate')!.description).toMatch(/the person clears one with the × that shows when the pointer rests on it/);
   });
 
