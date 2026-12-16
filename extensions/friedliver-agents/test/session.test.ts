@@ -7,6 +7,7 @@ import { EMPTY_STATE, reduce, type AppState, type ChatView } from '../src/shared
 import { isRule, matchesRule, ruleCandidates, ruleSafe } from '../src/shared/rules';
 import {
   applySessionUpdate,
+  FULL_AUTO_BROWSER,
   levelOfMode,
   modeClass,
   modeFor,
@@ -271,5 +272,15 @@ describe('messages for the session controls', () => {
     expect(parseWebviewMessage({ type: 'createTask', agent: 'demo', prompt: 'x', worktree: false, choices: { nobody: {} } })).toBeNull();
     expect(parseWebviewMessage({ type: 'copy', text: '' })).toBeNull();
     expect(parseWebviewMessage({ type: 'steer', chatId: 'chat-1', id: 'queued-3' })).toEqual({ type: 'steer', chatId: 'chat-1', id: 'queued-3' });
+  });
+});
+
+describe('the Full auto confirmation (finding FL-39)', () => {
+  it('says browser clicks go through too, except money, sending, deleting for good and passwords, which always ask', async () => {
+    expect(FULL_AUTO_BROWSER).toMatch(/^Browser clicks and typing go through too, except money .*, sending, deleting for good and passwords, which always ask/);
+    const { readFileSync } = await import('node:fs');
+    // Both places that confirm Full auto say it: the editor's modal and a phone's request on the Mac.
+    expect(readFileSync('src/extension.ts', 'utf8')).toMatch(/before plans\. \$\{FULL_AUTO_BROWSER\}/);
+    expect(readFileSync('src/host/core.ts', 'utf8')).toMatch(/until the chat is switched back\. \$\{FULL_AUTO_BROWSER\}/);
   });
 });

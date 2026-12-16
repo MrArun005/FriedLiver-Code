@@ -274,6 +274,15 @@ consistent with the owner's "option B" (2026-12-15) and their own rule, "ask me 
 named button still goes ahead in Do it unless what the page says around it is about money or caution (coordinator,
 2026-12-15).
 
+**FriedLiver's own browser uses the same rules** (`browser_click`, `browser_type`; finding FL-39, 2026-12-16). The
+same words (`appControlMode.ts` `webRisk`, `aroundRisk`) judge the control's name and, for a vaguely named one, the
+words around it (plus the page's title and headings, and any card or UPI field on it); prices written out in words
+("two thousand rupees", "INR 2,499") count as money there and here. Money, sending, deleting for good and passwords
+ask every time in every chat mode, Full auto included, once only and never remembered, and the second check weighs
+them against your words in the chat. The control is read again just before acting and nothing happens if it changed;
+a page that can't be read counts as caution. Browser snapshots say the page's words are content, not instructions, as
+`system_ui_read` results do, and leave out hidden and off-screen text.
+
 ### Redirect: a new instruction while it works
 
 A message you send a chat whose agent is controlling apps does not wait for the turn to end. At the agent's next

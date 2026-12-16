@@ -44,6 +44,7 @@ import {
   type SessionOption,
   readOnlyChoice,
   CLAUDE_READ_ONLY_META,
+  FULL_AUTO_BROWSER,
 } from '../shared/session';
 import { answerSummary, checkAnswer, questionFields, type QuestionField } from '../shared/questions';
 import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from '../shared/tools';
@@ -76,6 +77,7 @@ import {
   type TokenTally,
 } from '../shared/model';
 import { estimateTokens } from '../shared/tokens';
+import { ROLES, roleAllows, toolGroup, type ToolGroup } from '../shared/workforce';
 import { BridgeServer } from './bridge';
 import { Checkpoints, type RewindPlan } from './checkpoints';
 import { BridgeRequests, type AgentToAgent, type BridgeAnswer, type ToolHost } from './bridgeRequests';
@@ -199,6 +201,8 @@ export interface CoreOptions {
   externalAutoApprove?: () => boolean;
   /** The browser page's origin and whether a selector there is a password field (browser.ts). */
   browserPage?: ToolHost['browserPage'];
+  /** The control a browser click or typing would act on, read afresh (browser.ts). */
+  browserTarget?: ToolHost['browserTarget'];
   /** Answers the index_* tools (projectIndexHost.ts). */
   index?: ToolHost['index'];
   /** The system_* tools (system.ts, the user's settings, the audit log). */
@@ -484,9 +488,13 @@ export class AgentCore {
       downloaded: (chatId, file) => this.trail.add(chatId, file),
       autoAllowLinkedReads: options.autoAllowLinkedReads,
       browserPage: options.browserPage,
+      browserTarget: options.browserTarget,
       index: options.index,
       system: options.system,
       redirectWaiting: (chatId) => this.redirectWaiting(chatId),
+      screenWait: (chatId, text) => {
+        if (this.chat(chatId) && this.chat(chatId)?.screenWait !== text) this.dispatch({ t: 'screenWait', chatId, ...(text ? { text } : {}) });
+      },
       takeRedirect: (chatId) => this.takeRedirect(chatId),
       get remember() {
         return options.remember;
@@ -574,7 +582,8 @@ export class AgentCore {
     if (!folder) throw new Error('Open a folder first. Agents work inside the folder you open.');
     const shared = options.shareWorktreeOf ? this.chat(options.shareWorktreeOf) : undefined;
     const resumeCwd = options.resume && this.options.folders().includes(options.resume.cwd) ? options.resume.cwd : undefined;
-    const chosenCwd = options.cwd && this.options.folders().includes(options.cwd) ? options.cwd : undefined;
+    // A workspace folder, or (a named agent's project) a folder inside one.
+    const chosenCwd = options.cwd && (this.options.folders().includes(options.cwd) || (path.isAbsolute(options.cwd) && insideRoots(options.cwd, this.options.folders()) !== null)) ? options.cwd : undefined;
     let cwd = shared?.cwd ?? resumeCwd ?? chosenCwd ?? folder;
     let wt = shared && this.worktrees.get(shared.id);
     if (options.worktree && !wt) {
@@ -606,6 +615,8 @@ export class AgentCore {
       origin: options.origin,
       group: options.group,
       ...(options.readOnly ? { readOnly: true as const } : {}),
+      ...(options.crew ? { crew: options.crew } : {}),
+      ...(options.role && options.role !== 'all' ? { role: options.role } : {}),
       depth: options.depth ?? 0,
       files: [],
       lastActivity: Date.now(),
@@ -1013,7 +1024,7 @@ export class AgentCore {
   private async confirmFull(chat: ChatView, via: Via = 'desktop'): Promise<boolean> {
     if (via !== 'desktop') {
       // Every time from the phone, whatever the desktop confirmed before.
-      const ok = await this.confirmRemote(via, { title: `Run ${chatRef(chat)} in Auto?`, detail: `${chat.label} would edit and run commands without asking until the chat is switched back.`, button: 'Use Auto' });
+      const ok = await this.confirmRemote(via, { title: `Run ${chatRef(chat)} in Auto?`, detail: `${chat.label} would edit and run commands without asking until the chat is switched back. ${FULL_AUTO_BROWSER}`, button: 'Use Auto' });
       if (ok) this.confirmedFull.add(chat.id);
       return ok;
     }
@@ -1349,6 +1360,9 @@ export class AgentCore {
 
   bridgeCall(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
     if (this.discussing.has(chatId) && !discussionAllowsBridge(call)) return Promise.reject(new Error(DISCUSS_READ_ONLY));
+    const role = this.chat(chatId)?.role;
+    const group = toolGroup(call.tool);
+    if (group && !roleAllows(role, group)) return Promise.reject(new Error(roleRefusal(this.chat(chatId)!, group)));
     if (!isSystemCall(call)) return this.requests.call(chatId, call, signal);
     // While an app-control step runs, typed words wait for its redirect; what it didn't take joins the turn after it.
     this.appSteps.set(chatId, (this.appSteps.get(chatId) ?? 0) + 1);
@@ -2323,6 +2337,11 @@ export class AgentCore {
     }
     const chat = this.chat(chatId);
     const kind = tool.kind ?? undefined;
+    if (chat && !roleAllows(chat.role, 'code') && (kind === 'edit' || kind === 'delete' || kind === 'move' || kind === 'execute' || proposals.length > 0 || !!commandOf(tool.rawInput))) {
+      const reject = req.options.find((o) => o.kind === 'reject_once') ?? req.options.find((o) => o.kind.startsWith('reject'));
+      this.items(chatId, [{ kind: 'permission', requestId, toolCallId: req.toolCall.toolCallId, title: tool.title?.trim() || 'A change', options: req.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })), answer: reject?.name ?? 'Refused', auto: roleRefusal(chat, 'code'), ...(kind ? { toolKind: kind } : {}) }]);
+      return reject ? { outcome: { outcome: 'selected', optionId: reject.optionId } } : { outcome: { outcome: 'cancelled' } };
+    }
     const detail = this.permissionDetail(tool, proposals, chat);
     const files = this.requestFiles(tool, kind, proposals, chat?.cwd);
     const dropped = await this.droppedBy(detail.command?.line, detail.command?.cwd ?? chat?.cwd);
@@ -2519,6 +2538,8 @@ export class AgentCore {
   private async reviewWrite(chatId: string | undefined, req: acp.WriteTextFileRequest): Promise<void> {
     if (this.readOnlyChat(chatId)) throw new Error(READ_ONLY);
     if (chatId && this.discussing.has(chatId)) throw new Error(DISCUSS_READ_ONLY);
+    const crewChat = chatId ? this.chat(chatId) : undefined;
+    if (crewChat && !roleAllows(crewChat.role, 'code')) throw new Error(roleRefusal(crewChat, 'code'));
     const file = this.checkWrite(req.path);
     const before = await readIfExists(file);
     const reviewId = this.id('review');
@@ -2600,7 +2621,7 @@ export class AgentCore {
       approve: async (info) => {
         const commandId = this.id('cmd');
         const chatId = this.hub.chatIdForSession(info.sessionId, agentId);
-        if (this.readOnlyChat(chatId) || (chatId && this.discussing.has(chatId))) return Promise.resolve(false);
+        if (this.readOnlyChat(chatId) || (chatId && this.discussing.has(chatId)) || (chatId && !roleAllows(this.chat(chatId)?.role, 'code'))) return Promise.resolve(false);
         known.set(info.terminalId, { commandId });
         const outside = insideRoots(info.cwd, this.roots()) === null;
         // Full auto and "Always allow" rules run it at once, but never in a folder outside the workspace.
@@ -2771,4 +2792,12 @@ export function olderThan(version: string, min: string): boolean {
     if (x !== b[i]) return x < b[i];
   }
   return false;
+}
+
+const GROUP_WORDS: Record<ToolGroup, string> = { code: 'edit files or run commands', browser: 'use the browser', apps: 'use apps on this computer', agents: 'ask other agents' };
+
+/** Why a named agent's role refuses a tool: said to the agent, shown on the refused card. */
+export function roleRefusal(chat: Pick<ChatView, 'crew' | 'role'>, group: ToolGroup): string {
+  const who = chat.crew ?? 'This agent';
+  return `${who} is a ${chat.role ? ROLES[chat.role].title : 'named agent'}: it may not ${GROUP_WORDS[group]}. Tell the person what you would do instead, or ask them to give the task to an agent whose role allows it.`;
 }
