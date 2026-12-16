@@ -49,7 +49,8 @@ function control(screen: Reply, ui: Reply = () => ({}), platform: NodeJS.Platfor
       return { code: 0, stdout: RUNNING, stderr: '' };
     },
   });
-  return { sys, runs, screen: () => runs.filter((r) => r.file === SCREEN) };
+  // The helper's `apps` (which apps run, asked before each step) takes no picture: the rest of its calls are what is checked.
+  return { sys, runs, screen: () => runs.filter((r) => r.file === SCREEN && r.args[0] !== 'apps') };
 }
 const by = (answers: Record<string, object | ((e: Exec) => object)>) => (e: Exec) => {
   const a = answers[e.args[0]];
@@ -325,7 +326,8 @@ describe('OCR and secrets (owner, delegated, 2026-12-15)', () => {
     const runs: Exec[] = [];
     const sys = new SystemControl({ platform: 'darwin', home: '/x', shotsBase: os.tmpdir(), appDirs: [], uiHelper: UI, run: async (e) => (runs.push(e), { code: 0, stdout: titled, stderr: '' }) });
     await expect((await sys.prepare({ tool: 'system_ui_read', app: 'Canvas', ocr: true })).run(signal)).rejects.toThrow(/does not read it by OCR/);
-    expect(runs.some((e) => e.file === '/usr/sbin/screencapture' || e.file === SCREEN)).toBe(false);
+    // Nothing taken: no screenshot, no screen helper call but its list of running apps.
+    expect(runs.some((e) => e.file === '/usr/sbin/screencapture' || (e.file === SCREEN && e.args[0] !== 'apps'))).toBe(false);
   });
 
   it('a read in a password manager by OCR is refused', async () => {
