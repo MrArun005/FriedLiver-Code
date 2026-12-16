@@ -1104,8 +1104,9 @@ async function takeOverThenResume(a: { control: SystemControl; log(line: string)
   const long = 'x'.repeat(MAC ? 2000 : 1500);
   const typing = a.do({ tool: 'system_ui_type', app: o.app, text: long });
   await sleep(MAC ? 900 : 4000);
-  // The person's hand comes once some of it is typed (a run that starts typing late would otherwise be cut before any).
-  await until(() => o.area().catch(() => undefined), (n) => /x/.test(n?.value ?? ''), 10_000);
+  // On the Mac the person's hand comes once some of it is typed (TextEdit sometimes starts typing late, and the move
+  // would cut it before any). On Windows reading Notepad meanwhile takes long enough for the typing to finish.
+  if (MAC) await until(() => o.area().catch(() => undefined), (n) => /x/.test(n?.value ?? ''), 10_000);
   const waiting = o.pointer.reply((r) => Array.isArray(r.resume) && r.state === 'waiting', 60_000);
   const resuming = o.pointer.reply((r) => Array.isArray(r.resume) && r.state === 'resuming', 180_000);
   // The person's hand, for a while: the first of it takes over.
