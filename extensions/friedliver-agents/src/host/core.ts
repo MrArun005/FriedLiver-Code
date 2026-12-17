@@ -112,6 +112,8 @@ export const KEY_ENV: Partial<Record<VendorAgentId, string>> = {
 };
 export const VENDOR_AGENTS: VendorAgentId[] = ['claude', 'codex', 'gemini', 'antigravity', 'copilot', 'opencode'];
 
+/** How long an allowed permission card covers the terminal its command opens (ms). */
+const APPROVED_COMMAND_MS = 60_000;
 const SIGN_IN_TIMEOUT_MS = 5 * 60 * 1000;
 /** Files larger than this aren't read to show a permission request's whole diff. */
 const MAX_PROPOSAL_BYTES = 4 * 1024 * 1024;
@@ -2397,6 +2399,7 @@ export class AgentCore {
     if (auto) {
       this.items(chatId, [{ ...item, answer: auto.option.name, auto: auto.reason }]);
       if (auto.option.kind.startsWith('allow')) this.approveWrites(chatId, proposals);
+      if (auto.option.kind.startsWith('allow')) this.approveCommand(chatId, detail.command);
       return { outcome: { outcome: 'selected', optionId: auto.option.optionId } };
     }
     if (proposals.some((p) => p.after !== undefined)) {
@@ -2414,6 +2417,7 @@ export class AgentCore {
           this.endAuto(requestId);
           const chosen = answer.outcome.outcome === 'selected' ? options.find((o) => o.optionId === (answer.outcome as { optionId: string }).optionId) : undefined;
           if (chosen?.kind.startsWith('allow')) this.approveWrites(chatId, proposals);
+          if (chosen?.kind.startsWith('allow')) this.approveCommand(chatId, detail.command);
           this.dispatch({ t: 'permissionAnswered', requestId, answer: chosen?.name ?? 'Cancelled', ...(autoFired ? { auto: 'Routine, allowed after the countdown' } : {}) });
           resolve(answer);
         },
@@ -2646,6 +2650,28 @@ export class AgentCore {
     return commandGuard(line, this.trail.names(chatId), this.chat(chatId)?.approval === 'full', /^(?:pwsh|powershell)$/.test(agentShell().kind));
   }
 
+  /**
+   * A command the person (or the chat's level or a rule) just allowed on the agent's permission card: the terminal it
+   * then opens for it is not asked about again (a tester saw each command asked twice). Once each, for a minute.
+   */
+  private readonly approvedCommands = new Map<string, { line: string; at: number }[]>();
+  private approveCommand(chatId: string, command: { line: string } | undefined): void {
+    if (!command?.line.trim()) return;
+    const now = Date.now();
+    const list = (this.approvedCommands.get(chatId) ?? []).filter((c) => now - c.at < APPROVED_COMMAND_MS).slice(-9);
+    list.push({ line: command.line.trim().replace(/\s+/g, ' '), at: now });
+    this.approvedCommands.set(chatId, list);
+  }
+  /** Whether `line` was just allowed on its permission card in this chat; that approval is used up. */
+  private takeApprovedCommand(chatId: string, line: string): boolean {
+    const list = this.approvedCommands.get(chatId);
+    const want = line.trim().replace(/\s+/g, ' ');
+    const i = list?.findIndex((c) => c.line === want && Date.now() - c.at < APPROVED_COMMAND_MS) ?? -1;
+    if (i < 0) return false;
+    list!.splice(i, 1);
+    return true;
+  }
+
   /** Nothing an agent asks to run starts before the user approves it. */
   private commandHooks(agentId: AgentKey): TerminalListener {
     const known = new Map<string, { commandId: string; startedAt?: number }>();
@@ -2662,7 +2688,9 @@ export class AgentCore {
         const guard = this.commandGuard(chatId, info.commandLine);
         // A careful command asks every time: no remembered rule runs it; nor does Full auto run a guarded one.
         const rule = outside || guard || risk.tone === 'careful' ? undefined : matchesRule(info.commandLine, this.options.permissions?.commands() ?? []);
-        const auto = outside || !chat || guard ? undefined : chat.approval === 'full' ? APPROVAL_NAMES.full : rule ? `Always allowed: ${describeRule(rule)}` : undefined;
+        // Allowed a moment ago on the agent's own permission card for this very command: asked once, not twice.
+        const above = !!chatId && this.takeApprovedCommand(chatId, info.commandLine);
+        const auto = above ? 'Approved above' : outside || !chat || guard ? undefined : chat.approval === 'full' ? APPROVAL_NAMES.full : rule ? `Always allowed: ${describeRule(rule)}` : undefined;
         if (chatId && auto) {
           this.items(chatId, [{ kind: 'command', commandId, commandLine: info.commandLine, cwd: info.cwd, outside, state: 'running', output: '', auto }]);
           return true;
