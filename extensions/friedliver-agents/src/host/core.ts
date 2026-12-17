@@ -14,7 +14,7 @@ import { findProgram } from '@friedliver/main/agents/processes';
 import { allowedSignInUrl, signInMethods } from '@friedliver/main/agents/signIn';
 import { visibleText, type TerminalListener } from '@friedliver/main/agents/terminals';
 import { TurnLog } from '@friedliver/main/agents/turnLog';
-import { commandGuard, downloadTargets, FileTrail } from './fullAutoGuards';
+import { ASKS_EVERY_TIME, commandGuard, downloadTargets, FileTrail } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
 import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall } from '../bridge/protocol';
 import { OMIT_ENV, omittedTools } from '../bridge/mcp';
@@ -50,7 +50,7 @@ import {
 import { answerSummary, checkAnswer, questionFields, type QuestionField } from '../shared/questions';
 import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from '../shared/tools';
 import { approvalOf, type Approvable } from '../shared/approval';
-import { autoRoutineCommand, commandRisk, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
+import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
 import { chatRef } from '../shared/names';
 import {
   agentFace,
@@ -2638,6 +2638,9 @@ export class AgentCore {
    * What a curl or wget in it saves joins the chat's trail first, so fetch-then-run in one line asks.
    */
   private commandGuard(chatId: string | undefined, line: string): string | undefined {
+    // Destructive git asks every time, in every mode: no setting, level or rule turns that off.
+    const git = destructiveGit(line);
+    if (git) return `${ASKS_EVERY_TIME}: ${git}`;
     if (!chatId || this.options.fullAutoGuards?.() === false) return undefined;
     for (const f of downloadTargets(line)) this.trail.add(chatId, f);
     return commandGuard(line, this.trail.names(chatId), this.chat(chatId)?.approval === 'full', /^(?:pwsh|powershell)$/.test(agentShell().kind));

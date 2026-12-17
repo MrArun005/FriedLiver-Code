@@ -92,6 +92,26 @@ export interface ForcePush {
 const REF = /^[A-Za-z0-9._/-]+$/;
 const safeRef = (r: string | undefined) => r === undefined || (REF.test(r) && !r.startsWith('-') && !r.includes('..') && r.length <= 200);
 
+/**
+ * Git that destroys work for good, in words: a force push (--force, -f, --force-with-lease, a +ref), reset --hard,
+ * branch -D, clean -f, a checkout or restore of everything. These ask every time, in every mode, Full auto included
+ * (a tester saw `git push --force` run with no card in Full auto). Undefined for any other line.
+ */
+export function destructiveGit(line: string): string | undefined {
+  for (const s of segments(line)) {
+    const { words } = program(s);
+    if (words[0] !== 'git') continue;
+    const { sub, args } = gitSub(words);
+    const f = flags(args);
+    if (sub === 'push' && (f.long.includes('force') || f.long.includes('force-with-lease') || f.long.includes('force-if-includes') || f.short.includes('f') || args.filter((a) => !a.startsWith('-')).slice(1).some((a) => a.startsWith('+')) || f.long.includes('mirror') || f.long.includes('delete') || f.short.includes('d'))) return 'a force push (git push --force) overwrites shared history';
+    if (sub === 'reset' && f.long.includes('hard')) return 'git reset --hard throws away uncommitted work';
+    if (sub === 'branch' && (f.short.includes('D') || (f.long.includes('delete') && f.long.includes('force')))) return 'git branch -D deletes a branch even if its commits are not merged';
+    if (sub === 'clean' && (f.short.includes('f') || f.long.includes('force'))) return 'git clean -f deletes untracked files for good';
+    if ((sub === 'checkout' || sub === 'restore') && args.includes('.') && !args.includes('--staged')) return `git ${sub} . throws away uncommitted work`;
+  }
+  return undefined;
+}
+
 /** `git push --force [remote] [src:dst]`: what it would overwrite, or undefined for any other line. */
 export function forcePush(line: string): ForcePush | undefined {
   for (const s of segments(line)) {

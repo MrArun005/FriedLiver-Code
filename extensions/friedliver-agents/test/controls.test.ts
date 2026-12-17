@@ -213,7 +213,8 @@ describe('approval levels and the agent’s own modes', () => {
     expect(option(c, chat.id, 'mode')!.current).toBe('default');
     await c.setApproval(chat.id, 'full');
     expect(seen.confirms).toBe(1);
-    expect(option(c, chat.id, 'mode')!.current).toBe('bypassPermissions');
+    // Full auto keeps the agent asking FriedLiver, which answers for it (destructive git still asks).
+    expect(option(c, chat.id, 'mode')!.current).toBe('acceptEdits');
     expect(c.chat(chat.id)!.approval).toBe('full');
     // Confirmed once per chat.
     await c.setApproval(chat.id, 'ask');
