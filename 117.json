@@ -1,0 +1,10 @@
+{
+ "n": 117,
+ "cmd": {
+  "sh": "set -e; mkdir -p \"$RUNNER_TEMP/vb\" && cd \"$RUNNER_TEMP/vb\"; curl -sSL -o vb.zip https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip; ls -la vb.zip; powershell -NoProfile -Command \"Expand-Archive -Force vb.zip .\" </dev/null; ls",
+  "timeout": 300000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:46:36.601Z",
+ "sh": "-rw-r--r-- 1 runneradmin 197121 1139147 Dec 17 03:46 vb.zip\nVBCABLE_ControlPanel.exe\nVBCABLE_Setup.exe\nVBCABLE_Setup_x64.exe\npin_in.ico\npin_out.ico\nreadme.txt\nvb.zip\nvbMmeCable64_2003.inf\nvbMmeCable64_vista.inf\nvbMmeCable64_win7.inf\nvbMmeCable_2003.inf\nvbMmeCable_vista.inf\nvbMmeCable_win7.inf\nvbMmeCable_xp.inf\nvbaudio_cable64_2003.cat\nvbaudio_cable64_2003.sys\nvbaudio_cable64_vista.cat\nvbaudio_cable64_vista.sys\nvbaudio_cable64_win7.cat\nvbaudio_cable64_win7.sys\nvbaudio_cable_2003.cat\nvbaudio_cable_2003.sys\nvbaudio_cable_vista.cat\nvbaudio_cable_vista.sys\nvbaudio_cable_win7.cat\nvbaudio_cable_win7.sys\nvbaudio_cable_xp.cat\nvbaudio_cable_xp.sys\n"
+}
