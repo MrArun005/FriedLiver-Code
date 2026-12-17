@@ -53,6 +53,7 @@ import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
 import { takeStartHidden } from './host/startHidden';
+import { voiceModel } from './shared/voiceModel';
 import { installCommandFor } from './host/signin';
 import { actionsFor, composerOnScreen, hideFinishedToast, showsChat, slimActions, slimFor, stateFor } from './host/surfaceState';
 import { ChatTabs, restoredChats, tabTitle } from './host/chatTabs';
@@ -2599,6 +2600,8 @@ export class Controller {
     const run = new VoiceRun({
       core: this.core,
       agent: () => this.voiceAgent(),
+      // The quick model for what you say ("hands"); chats it hands work to keep their own ("brain").
+      model: (agent) => voiceModel(vscode.workspace.getConfiguration('friedliver.voice').get<unknown>('model', 'fast'), agent, this.core.modelsOf(agent)),
       started: (chatId) => this.voiceChatStarted(chatId),
       mode: (change) => this.applyVoiceMode(change),
       crew: this.workforce,

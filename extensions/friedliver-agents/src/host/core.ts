@@ -41,6 +41,7 @@ import {
   type AgentDefaults,
   type ApprovalLevel,
   type ChatSession,
+  type OptionChoice,
   type SessionOption,
   readOnlyChoice,
   CLAUDE_READ_ONLY_META,
@@ -1055,6 +1056,11 @@ export class AgentCore {
    * agreed to that once, with a click, when they turned hands-free on (extension.ts, HANDS_FREE_CONFIRM); Full
    * auto's hard limits (fullAutoGuards) still ask. A chat that must stay read-only stays so.
    */
+  /** The models `agent` reported (its cached options and every chat's session), as /discuss resolves them. */
+  modelsOf(agent: AgentKey): OptionChoice[] {
+    return modelCatalog(this.agentDefaults(), this.state.chats)[agent] ?? [];
+  }
+
   async startHandsFree(chatId: string): Promise<void> {
     const chat = this.requireChat(chatId);
     if (chat.approval === 'full' || this.mustStayReadOnly(chatId)) return;

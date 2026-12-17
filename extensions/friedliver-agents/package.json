@@ -852,6 +852,12 @@
           "scope": "application",
           "description": "Which agent a spoken request from the Companion starts."
         },
+        "friedliver.voice.model": {
+          "type": "string",
+          "default": "fast",
+          "scope": "application",
+          "markdownDescription": "The model a spoken request starts on. `fast` (the default) is the agent's quick model (Claude: Haiku; Gemini and Antigravity: Flash; Codex has none here, so it keeps its default), for quick clicks and keys. `default` keeps the agent's own model. Or name a model or family, such as `opus` or `claude-sonnet-4-5`. Work a voice chat hands to other chats, such as named agents, keeps those chats' own models. A name the agent does not offer keeps its default."
+        },
         "friedliver.agents.claude.command": {
           "scope": "machine",
           "type": "string",

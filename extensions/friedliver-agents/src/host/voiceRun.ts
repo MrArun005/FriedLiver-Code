@@ -29,7 +29,7 @@ export interface VoiceStopListener {
 
 /** The part of AgentCore voice uses. */
 export interface VoiceCore {
-  createChat(agent: AgentKey, options?: { title?: string; messageFollows?: boolean }): Promise<Pick<ChatView, 'id' | 'label'>>;
+  createChat(agent: AgentKey, options?: { title?: string; messageFollows?: boolean; choices?: Record<string, string | boolean> }): Promise<Pick<ChatView, 'id' | 'label'>>;
   chat(chatId: string): Pick<ChatView, 'busy' | 'archived' | 'label'> | undefined;
   send(chatId: string, text: string): Promise<void>;
   followUp(chatId: string, text: string): Promise<{ into: 'turn' | 'queue' | 'next'; done: Promise<void> }>;
@@ -52,6 +52,8 @@ export interface VoiceRunDeps {
    * Without it, those words go to the agent.
    */
   mode?(change: ModeChange): Promise<string>;
+  /** The model a new voice chat starts on (friedliver.voice.model, shared/voiceModel.ts), or undefined for the agent's own. */
+  model?(agent: AgentKey): string | undefined;
   /** A chat voice just made, before its first words go: hands-free starts it on Full auto (extension.ts). */
   started?(chatId: string): Promise<void>;
   /** Shows a chat voice started, so the person sees the work begin. */
@@ -144,11 +146,18 @@ export class VoiceRun {
     return true;
   }
 
+  /** The voice model (deps.model), as the new chat's session choice; nothing when the agent keeps its own. */
+  private modelFor(agent: AgentKey): { choices?: Record<string, string> } {
+    const model = this.deps.model?.(agent);
+    return model ? { choices: { model } } : {};
+  }
+
   private async instant(plan: { call: SystemCall; did: Instant }, text: string, utterance: string): Promise<void> {
     const { core } = this.deps;
     let id = this.current();
     if (!id) {
-      const chat = await core.createChat(this.deps.agent(), { title: text });
+      const agent = this.deps.agent();
+      const chat = await core.createChat(agent, { title: text, ...this.modelFor(agent) });
       await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
@@ -293,7 +302,8 @@ export class VoiceRun {
     };
     let id = this.current();
     if (!id) {
-      const chat = await core.createChat(this.deps.agent(), { title: action.text, messageFollows: true });
+      const agent = this.deps.agent();
+      const chat = await core.createChat(agent, { title: action.text, messageFollows: true, ...this.modelFor(agent) });
       await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;

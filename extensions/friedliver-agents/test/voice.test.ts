@@ -336,6 +336,23 @@ describe('what voice does in the editor', () => {
     expect(stopped).toEqual(['chat-1']);
   });
 
+  it('starts a voice chat on the voice model, and on the agent\'s own when there is none', async () => {
+    const { core, chats } = fakeCore();
+    const made: unknown[] = [];
+    const create = core.createChat.bind(core);
+    core.createChat = (agent, options) => (made.push(options?.choices), create(agent, options));
+    let model: string | undefined = 'claude-haiku-4-5';
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', model: () => model, show: () => {}, reply: () => {}, now: () => now });
+    await run.take({ type: 'typed', text: 'open notes' });
+    model = undefined;
+    chats.get('chat-1')!.busy = false;
+    now += VOICE_CONTINUE_MS * 3;
+    await run.take({ type: 'typed', text: 'open mail' });
+    run.dispose();
+    expect(made).toEqual([{ model: 'claude-haiku-4-5' }, undefined]);
+  });
+
   it('acts on a stable partial by its own timer, while the person is still talking', async () => {
     const { core, calls } = fakeCore();
     const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {}, timing: { ...DEFAULT_VOICE_TIMING, stableMs: 40 } });
