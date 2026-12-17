@@ -26,3 +26,9 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '^{F4}'", "wait": 600, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" snapright", "wait": 1500, "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1670 260", "wait": 6000, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 948 610", "wait": 600, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1774 880", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nRename the photos in Downloads by date and move them into a folder called Goa Trip.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"say": "Let me look at what is in Downloads first."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"exec": {"command": "powershell", "args": ["-NoProfile", "-Command", "Get-ChildItem $env:USERPROFILE\\Downloads -File | Select-Object Name,LastWriteTime | Format-Table -AutoSize | Out-String -Width 120"]}}, "relayWaitMs": 4000, "shot": true}
