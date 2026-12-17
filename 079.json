@@ -1,0 +1,10 @@
+{
+ "n": 79,
+ "cmd": {
+  "sh": "node -e \"const fs=require('fs'),p=require('path');const f=p.join(process.env.APPDATA,'FriedLiver','User','settings.json');const s=JSON.parse(fs.readFileSync(f,'utf8'));s['friedliver.system.appControl']='doit';fs.writeFileSync(f,JSON.stringify(s,null,1));console.log(JSON.stringify(s))\"",
+  "wait": 1500,
+  "shot": false
+ },
+ "at": "2026-12-17T03:36:51.973Z",
+ "sh": "{\"friedliver.agents.claude.command\":\"C:\\\\hostedtoolcache\\\\windows\\\\node\\\\22.23.5\\\\x64\\\\node.exe\",\"friedliver.agents.claude.args\":[\"D:\\\\a\\\\FriedLiver-Code\\\\FriedLiver-Code\\\\extensions\\\\friedliver-agents\\\\test\\\\live-relay.mjs\"],\"friedliver.voice.agent\":\"claude\",\"security.workspace.trust.enabled\":false,\"window.restoreWindows\":\"none\",\"friedliver.system.appControl\":\"doit\",\"friedliver.system.tools\":{\"system_ui_read\":true,\"system_ui_act\":true,\"system_ui_keys\":true,\"system_ui_point\":true,\"system_ui_type\":true,\"system_ui_plan\":true,\"system_ui_annotate\":true,\"system_ui_say\":true,\"system_window\":true},\"friedliver.system.whileIWork\":\"background\"}\n"
+}
