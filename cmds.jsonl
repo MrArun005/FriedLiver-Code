@@ -68,3 +68,10 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1700 772", "wait": 3000, "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1700 772", "wait": 6000, "shot": true}
 {"sh": "cat \"$USERPROFILE/Desktop/budget.csv\"; echo; ls \"$USERPROFILE/Desktop\"", "shot": true}
+{"relay": {"say": "Done: budget.csv is sorted by amount (largest first) with a TOTAL row of 33,149. The original is saved as budget.backup.csv."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1774 880", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nFill the registration form at localhost:8777 with my name Arun M and email arun@example.com, then stop before submitting.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"say": "Opening the form in Chrome."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_open", "args": {"url": "http://localhost:8777/", "in": "Chrome"}}, "relayWaitMs": 3500, "shot": true}
