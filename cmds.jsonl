@@ -62,3 +62,10 @@
 {"relay": {"tool": "system_ui_act", "args": {"app": "chrome", "action": "press", "id": "0.1.0.0.0.0.0.10"}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 25000, "shot": true}
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome", "from": "0.1.0.0.1.1.0.1"}}, "relayWaitMs": 20000, "shot": true}
+{"relay": {"say": "Tomorrow (Fri 18 Dec) in Bengaluru: partly cloudy, about 28\u00b0C in the day and 21\u00b0C at night."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1774 880", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nMake a folder called Trip on the Desktop and save a note in it: Akasa Air, BLR to DEL, 15 Jan, 04:10, Rs 9,028.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"say": "Writing the note in Notepad, then saving it into a new Trip folder on the Desktop."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_open", "args": {"app": "Notepad"}}, "relayWaitMs": 4000, "shot": true}
