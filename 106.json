@@ -1,0 +1,9 @@
+{
+ "n": 106,
+ "cmd": {
+  "sh": "sleep 8; tasklist | grep -i companion | head -5; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/w.ps1\" | grep -iv \"chrome\\|explorer\\|terminal\"",
+  "shot": true
+ },
+ "at": "2026-12-17T03:42:34.485Z",
+ "sh": "FriedLiver Companion.exe      2528 Console                    2    127,560 K\nFriedLiver Companion.exe      4212 Console                    2     69,404 K\nFriedLiver Companion.exe      6280 Console                    2     44,728 K\nFriedLiver Companion.exe      5100 Console                    2     75,180 K\nFriedLiver Companion | Companion | min=False | 0,0,1920,1032\nFriedLiver | Welcome - demo - FriedLiver [Administrator] | min=True | -32000,-32000,-31840,-31972\n"
+}
