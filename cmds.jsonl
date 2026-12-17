@@ -49,3 +49,5 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1090 771", "wait": 1000, "shot": false}
 {"wait":4000,"sh":"R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 400 \"$R/out/$f\"","shot":false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "Chrome"}}, "relayWaitMs": 25000, "shot": true}
+{"relay": {"tool": "system_window", "args": {"app": "chrome", "action": "tile_left"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 20000, "shot": true}
