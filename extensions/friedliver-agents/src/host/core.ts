@@ -1211,7 +1211,10 @@ export class AgentCore {
   async cancel(chatId: string): Promise<void> {
     if (this.chat(chatId)?.busy) this.stopping.add(chatId);
     this.settleChat(chatId);
-    if (this.hub.getChat(chatId)) await this.hub.cancel(chatId);
+    if (!this.hub.getChat(chatId)) return;
+    const killed = await this.hub.cancel(chatId);
+    // Said in the chat: the command that was running is ended, not left running behind the stopped turn.
+    if (killed) this.items(chatId, [{ kind: 'notice', tone: 'info', text: `Stopped: ${killed === 1 ? 'the running command was' : `${killed} running commands were`} ended, with everything it started, and the agent's turn stopped.` }]);
   }
 
   // ---- Connections between chats ----

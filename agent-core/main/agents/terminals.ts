@@ -263,6 +263,20 @@ export class TerminalManager {
     return latest !== undefined;
   }
 
+  /**
+   * Stop: ends the commands still running for one session, each with its whole process tree. They stay listed, so
+   * the agent can still read what they printed and how they ended. Returns how many were running.
+   */
+  killSession(sessionId: string): number {
+    let n = 0;
+    for (const command of this.commands.values()) {
+      if (command.info.sessionId !== sessionId || !command.running) continue;
+      command.kill();
+      n++;
+    }
+    return n;
+  }
+
   killAll(): void {
     for (const command of this.commands.values()) command.kill();
     this.commands.clear();

@@ -307,12 +307,16 @@ export class AgentHub {
     return agent.conn.steer(sessionId, this.fitToAgent(chat, agent, blocks));
   }
 
-  async cancel(chatId: string): Promise<void> {
+  /** Stops the chat's turn: the agent is told, and the commands it runs in FriedLiver's terminals end. Returns how many ended. */
+  async cancel(chatId: string): Promise<number> {
     const chat = this.requireChat(chatId);
     // Before the session exists there is nothing to tell the agent; the turn stops once it does.
     if (chat.busy) chat.cancelled = true;
     const agent = this.agents.get(chat.agentId);
+    // The running command first, process tree and all: the agent's own stop may wait for it to end by itself.
+    const killed = chat.sessionId ? (agent?.conn.terminals.killSession(chat.sessionId) ?? 0) : 0;
     if (chat.sessionId && agent?.conn.running) await agent.conn.cancel(chat.sessionId);
+    return killed;
   }
 
   async authMethods(agentId: AgentId): Promise<acp.AuthMethod[]> {
