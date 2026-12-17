@@ -18,3 +18,9 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 403 572", "wait": 400, "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1248 928", "wait": 1200, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1090 717", "wait": 1500, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1566 607", "wait": 1200, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1165 875", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nMake me a shopping list in Notepad: milk, eggs, bread, coffee.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"say": "Opening Notepad and writing the list."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_open", "args": {"app": "Notepad"}}, "relayWaitMs": 3000, "shot": true}
