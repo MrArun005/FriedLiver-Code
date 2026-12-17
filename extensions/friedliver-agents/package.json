@@ -1246,9 +1246,9 @@
         },
         "friedliver.system.fullAutoAllowed": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only.** **Full auto** is a chat mode (Manual, Edit automatically, Full auto: what an agent may do with a chat's files and commands). On: chats in Full auto may also use the Mac & Windows actions (`system_*`) without asking. Off: they still ask before they touch anything outside the project. Reading the clipboard, window screenshots and terminal-like apps ask every time either way. Only your user settings count.",
+          "markdownDescription": "**Mac & Windows only.** **Full auto** is a chat mode (Manual, Edit automatically, Full auto: what an agent may do with a chat's files and commands). On (the default): chats in Full auto also use the Mac & Windows actions (`system_*`) without asking, and work inside your apps as **Do it** whatever App control says; money, secrets, risky steps and anything you did not ask for still ask. Off: they ask before they touch anything outside the project. Reading the clipboard, window screenshots and terminal-like apps ask every time either way. Only your user settings count.",
           "tags": [
             "friedliver:mac-windows-only"
           ]

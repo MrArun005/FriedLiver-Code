@@ -147,8 +147,8 @@ the safe half.
   with "more inside #12" to go deeper on request; tune on real apps.
 - **Electron and web apps** expose their tree only when asked (VS Code, Slack, Discord). The helper has to
   ask (`AXManualAccessibility`); check it does not slow them.
-- **Full auto.** Proposed: never for acting, even with `friedliver.system.fullAutoAllowed`. The owner
-  decides.
+- **Full auto.** Decided (owner, 2026-12-18): a chat on Full auto works in apps as Do it, with
+  `friedliver.system.fullAutoAllowed` on by default; what asks in every mode still asks.
 - **The Companion.** Its "Prompt an App" could later use the same helper to find an app's prompt box
   rather than pasting into whatever has focus.
 

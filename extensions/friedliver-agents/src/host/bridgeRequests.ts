@@ -514,7 +514,10 @@ export class BridgeRequests {
     } else if (!this.systemRate.take(id)) throw new Error(`Too many system actions: at most ${SYSTEM_LIMITS.perMinute} a minute. Wait a moment before the next.`);
     const prepared = await sys.prepare(call);
     // Inside apps, the user's mode (appControlMode.ts) decides what a risk stops for; a call without a risk keeps its own `once`.
-    const mode: UiMode = isUiTool(call.tool) ? (settings.appControl ?? 'careful') : 'careful';
+    // A chat on Full auto works in apps as Do it (the owner, 2026-12-18: "approve every second time even after Full Auto
+    // is selected" is not Full auto). What asks in every mode still asks: money, caution, secrets, the second check.
+    const chatFullAuto = !!caller && caller.approval === 'full' && settings.fullAutoAllowed;
+    const mode: UiMode = isUiTool(call.tool) ? (chatFullAuto ? 'doit' : (settings.appControl ?? 'careful')) : 'careful';
     // After the person took over or stopped it, the next action in an app is theirs to allow, whatever the mode.
     const halted = isUiTool(call.tool) && call.tool !== 'system_ui_read' ? sys.paused?.() : undefined;
     // In the background, a step that needs the screen (keys, pointer, typing) never takes it unasked: now, when idle, or skip.
@@ -540,7 +543,7 @@ export class BridgeRequests {
     const overwrite = !!prepared.overwrite && !askedToReplace(this.personsWords(caller)) ? OVERWRITE_WORDS : undefined;
     // "Do it": opening an app, listing apps, bringing one forward and a window's screenshot are harmless steps of a task:
     // no card (an app that holds secrets or runs commands still asks). Only money, caution, secrets and sending ask.
-    const harmless = (settings.appControl ?? 'careful') === 'doit' && (doitHarmless(call.tool, prepared.target) || (!!settings.handsFree && handsFreeHarmless(call.tool, prepared.target))) && !['money', 'caution', 'secrets', 'send'].includes(prepared.risk ?? 'none');
+    const harmless = ((settings.appControl ?? 'careful') === 'doit' || chatFullAuto) && (doitHarmless(call.tool, prepared.target) || (!!settings.handsFree && handsFreeHarmless(call.tool, prepared.target))) && !['money', 'caution', 'secrets', 'send'].includes(prepared.risk ?? 'none');
     // Hands-free's spending limit (spendLimit.ts): a purchase the person asked for, at a plain price within the limit and
     // the day's amount, goes after 5 seconds on its card (cancel stops it) instead of the press-and-hold.
     const spendCheck = !!settings.handsFree && mode === 'doit' && prepared.risk === 'money' && !!caller && !!sys.spent && !unasked && !overwrite && !offSite && !halted
@@ -551,8 +554,8 @@ export class BridgeRequests {
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;
     const remembered = grant ? this.host.permissions?.system?.(call.tool, prepared.target) : undefined;
-    // Acting inside another app is never on Full auto (docs/APP-CONTROL-PLAN.md): each app is the user's to allow.
-    const fullAuto = !!caller && caller.approval === 'full' && settings.fullAutoAllowed && !isUiTool(call.tool);
+    // Inside apps Full auto works through Do it (`mode` above), so it stops where Do it stops; elsewhere it covers the call.
+    const fullAuto = chatFullAuto && !isUiTool(call.tool);
     // "Do it": a task is not stopped to ask about each app it passes through; what still asks is `once` above.
     const doit = ((harmless || !!spend) && !once) || (mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk));
     // Do it's review pause: what sends goes after 3 seconds on its card, unless the person cancels it.

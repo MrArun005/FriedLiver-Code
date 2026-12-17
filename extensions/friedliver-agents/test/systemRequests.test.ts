@@ -161,7 +161,6 @@ describe('system tools in a chat', () => {
 
   for (const call of [
     { tool: 'system_clipboard_read' },
-    { tool: 'system_screenshot_window', window: 7 },
     { tool: 'system_open', app: 'Terminal' },
     { tool: 'system_open', app: 'iTerm' },
     { tool: 'system_open', app: 'Windows PowerShell' },
@@ -187,6 +186,22 @@ describe('system tools in a chat', () => {
       expect(s.ran).toHaveLength(3);
     });
   }
+
+  // A window's screenshot is a harmless step of Do it, and a chat on Full auto works as Do it (owner, 2026-12-18).
+  it('system_screenshot_window: asked every time on Ask, a harmless step on Full auto', async () => {
+    const s = setup();
+    const shot = { tool: 'system_screenshot_window', window: 7 } as SystemCall;
+    const p = s.requests.call('chat-1', shot, s.signal);
+    await s.flush();
+    expect(s.last()).toMatchObject({ state: 'awaiting', once: true });
+    s.requests.answer(s.last().requestId, 'allow');
+    await expect(p).resolves.toBe('done');
+    s.setLevel('full');
+    s.settings.fullAutoAllowed = true;
+    await expect(s.requests.call('chat-1', shot, s.signal)).resolves.toBe('done');
+    expect(s.last().state).toBe('allowed');
+    expect(s.permissions!.list()).toEqual([]);
+  });
 
   it('Full auto alone does not cover them; friedliver.system.fullAutoAllowed does', async () => {
     const s = setup();
@@ -364,6 +379,30 @@ describe('app control: careful and Do it', () => {
     expect(s.audit.at(-1)).toMatch(/system_ui_act .* → ok: Do system_ui_act$/);
     // Nothing remembered by it.
     expect(s.permissions!.list()).toEqual([]);
+  });
+
+  // The owner (2026-12-18): asked "every second time even after Full Auto is selected". A chat on Full auto is Do it in apps.
+  it('a chat on Full auto works in apps as Do it, whatever App control says; money still asks', async () => {
+    const s = setup();
+    s.setLevel('full');
+    s.settings.fullAutoAllowed = true;
+    expect(s.settings.appControl ?? 'careful').toBe('careful');
+    for (const risk of ['none', 'browser'] as const) {
+      risky(s, risk);
+      await expect(s.requests.call('chat-1', press, s.signal), risk).resolves.toBe('done');
+      expect(s.last()).toMatchObject({ state: 'allowed', auto: 'Do it' });
+    }
+    expect(s.asks).toEqual([]);
+    risky(s, 'money');
+    void s.requests.call('chat-1', press, s.signal).catch(() => {});
+    await s.flush();
+    expect(s.last()).toMatchObject({ state: 'awaiting', once: true });
+    // Turned off in the user's settings: careful again, asked per app.
+    s.settings.fullAutoAllowed = false;
+    risky(s, 'none');
+    void s.requests.call('chat-2', press, s.signal).catch(() => {});
+    await s.flush();
+    expect(s.last('chat-2').state).toBe('awaiting');
   });
 
   for (const risk of ['money', 'caution'] as const) {

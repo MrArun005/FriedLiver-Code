@@ -252,9 +252,14 @@ read the clipboard or screenshot a window. What stands in the way:
   Reading the clipboard, window screenshots, and opening or focusing a
   terminal, shell, System Settings, Keychain Access, Registry Editor, Task
   Manager and the like are **Allow once only**: never for a chat, never
-  remembered (a stored rule for them is dropped), and not covered by Full auto.
-  Full auto covers the rest only if you turn on
-  `friedliver.system.fullAutoAllowed` (off by default; turning it on asks).
+  remembered (a stored rule for them is dropped), and not covered by Full auto
+  (a window screenshot excepted: on Full auto, as in Do it, it is a harmless step).
+  Full auto covers the rest, and works inside apps as **Do it** whatever
+  `friedliver.system.appControl` says, unless you turn
+  `friedliver.system.fullAutoAllowed` off (on by default since 2026-12-18: the owner
+  found Full auto that still asked at every other step useless; choosing Full auto on a
+  chat is the click that allows it). Money, caution, secrets, overwriting, the second
+  check and Full auto's hard limits still ask.
   Agent-to-agent "allow" and `friedliver.browser.externalAutoApprove` never
   cover them. Read-only chats and inline edits don't get them, and neither
   does Claude Code outside FriedLiver (the `friedliver-browser` server offers

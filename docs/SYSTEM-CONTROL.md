@@ -408,7 +408,7 @@ waiting on you per chat.
 
 - `friedliver.system.enabled` (on): all of it.
 - `friedliver.system.tools`: each tool on or off.
-- `friedliver.system.fullAutoAllowed` (off): Full auto chats act without asking (not for the always-asked kinds).
+- `friedliver.system.fullAutoAllowed` (on): Full auto chats act without asking (not for the always-asked kinds), and inside apps work as Do it whatever App control says.
 - `friedliver.system.appControl` ("careful"): or "doit" (see "Careful and Do it").
 - `friedliver.system.whileIWork` ("background"): or "pause" (see "While you work").
 - `friedliver.system.secondCheck` ("rules"): or "rules+model" (see "The second check").

@@ -3882,7 +3882,8 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
     handsFree,
     ...(spend ? { spend } : {}),
     enabled: enabled !== false,
-    fullAutoAllowed: fullAuto === true,
+    // On unless the user's own settings turn it off: choosing Full auto on a chat is the click that allows it.
+    fullAutoAllowed: fullAuto !== false,
     // Careful unless the user's own settings say "doit" (or turn hands-free on): a workspace never makes app control ask less.
     appControl: handsFree ? 'doit' : isUiMode(appControl) ? appControl : 'careful',
     // In the background unless the user's own settings say "pause".
