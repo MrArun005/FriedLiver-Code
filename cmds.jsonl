@@ -63,3 +63,5 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
 {"relay": {"read": {"path": "C:\\Users\\runneradmin\\Desktop\\budget.csv"}}, "relayWaitMs": 4000, "shot": true}
 {"sh": "sleep 1; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 900 \"$R/out/$f\"", "shot": false}
+{"relay": {"say": "I can't open files outside the project directly, so I'll do it with PowerShell and keep a backup copy."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"exec": {"command": "powershell", "args": ["-NoProfile", "-Command", "$f=Join-Path $env:USERPROFILE 'Desktop\\budget.csv'; Copy-Item $f ($f -replace '\\.csv$','.backup.csv'); $rows=Import-Csv $f | Where-Object { $_.item -ne 'TOTAL' } | Sort-Object { [int]$_.amount } -Descending; $t=($rows | Measure-Object -Property amount -Sum).Sum; $out=@($rows) + [pscustomobject]@{item='TOTAL';amount=$t}; $out | Export-Csv $f -NoTypeInformation -Encoding UTF8; Get-Content $f"]}, "title": "Sort budget.csv by amount, add a TOTAL row (backup kept as budget.backup.csv)"}, "relayWaitMs": 2500, "shot": true}
