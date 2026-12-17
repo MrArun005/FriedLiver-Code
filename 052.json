@@ -1,0 +1,15 @@
+{
+ "n": 52,
+ "cmd": {
+  "relay": {
+   "say": "Zipping the PDFs from the last 7 days onto your Desktop."
+  },
+  "relayWaitMs": 20000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:32:50.474Z",
+ "relay": {
+  "ok": true,
+  "text": ""
+ }
+}
