@@ -1,0 +1,9 @@
+{
+ "n": 4,
+ "cmd": {
+  "sh": "powershell -NoProfile -Command \"Set-DisplayResolution -Width 1920 -Height 1080 -Force\" >/dev/null 2>&1; echo res",
+  "shot": false
+ },
+ "at": "2026-12-17T03:25:12.237Z",
+ "sh": "res\n"
+}
