@@ -1,0 +1,24 @@
+{
+ "n": 67,
+ "cmd": {
+  "relay": {
+   "exec": {
+    "command": "powershell",
+    "args": [
+     "-NoProfile",
+     "-Command",
+     "$f=Join-Path $env:USERPROFILE 'Desktop\\budget.csv'; Copy-Item $f ($f -replace '\\.csv$','.backup.csv'); $rows=Import-Csv $f | Where-Object { $_.item -ne 'TOTAL' } | Sort-Object { [int]$_.amount } -Descending; $t=($rows | Measure-Object -Property amount -Sum).Sum; $out=@($rows) + [pscustomobject]@{item='TOTAL';amount=$t}; $out | Export-Csv $f -NoTypeInformation -Encoding UTF8; Get-Content $f"
+    ]
+   },
+   "title": "Sort budget.csv by amount, add a TOTAL row (backup kept as budget.backup.csv)"
+  },
+  "relayWaitMs": 2500,
+  "shot": true
+ },
+ "at": "2026-12-17T03:34:38.851Z",
+ "relay": {
+  "pending": true,
+  "waitedMs": 2563,
+  "note": "no answer yet: an approval card may be open"
+ }
+}
