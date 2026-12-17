@@ -1,0 +1,10 @@
+{
+ "n": 108,
+ "cmd": {
+  "sh": "powershell -NoProfile -Command \"Add-Type -Name M -Namespace W -MemberDefinition '[DllImport(\\\"user32.dll\\\")] public static extern bool SetCursorPos(int x,int y); [DllImport(\\\"user32.dll\\\")] public static extern void mouse_event(uint f,uint x,uint y,int d,UIntPtr e);'; [W.M]::SetCursorPos(1530,960); Start-Sleep -m 150; [W.M]::mouse_event(8,0,0,0,[UIntPtr]::Zero); Start-Sleep -m 60; [W.M]::mouse_event(16,0,0,0,[UIntPtr]::Zero)\"",
+  "wait": 1500,
+  "shot": true
+ },
+ "at": "2026-12-17T03:43:14.609Z",
+ "sh": "True\r\n"
+}
