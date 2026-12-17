@@ -1,0 +1,10 @@
+{
+ "n": 58,
+ "cmd": {
+  "sh": "sleep 1; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 900 \"$R/out/$f\"; echo; ls -la \"$USERPROFILE/Desktop\"; unzip -l \"$USERPROFILE/Desktop/PDFs this week.zip\"",
+  "shot": true
+ },
+ "at": "2026-12-17T03:33:31.840Z",
+ "sh": "{\"ok\":true,\"ms\":40533,\"content\":[{\"type\":\"text\",\"text\":\"exit {\\\"exitCode\\\":0,\\\"signal\\\":null}\\nElectricity_bill_Dec.pdf\\nFlight_ticket_BLR_DEL.pdf\\nzip: C:\\\\Users\\\\runneradmin\\\\Desktop\\\\PDFs this week.zip (306 bytes)\\n\"}]}\ntotal 11\ndrwxr-xr-x 1 runneradmin 197121   0 Dec 17 03:33 .\ndrwxr-xr-x 1 runneradmin 197121   0 Dec 17 03:26 ..\n-rw-r--r-- 1 runneradmin 197121 306 Dec 17 03:33 PDFs this week.zip\n-rw-r--r-- 1 runneradmin 197121  92 Dec 17 03:26 budget.csv\n-rw-r--r-- 1 runneradmin 197121 282 Dec 17 03:23 desktop.ini\n",
+ "shErr": "bash: line 1: unzip: command not found\n"
+}
