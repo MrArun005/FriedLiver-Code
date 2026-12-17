@@ -1,0 +1,10 @@
+{
+ "n": 125,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/vb/dev.ps1\" <<'PSEOF'\n$ErrorActionPreference='Continue'\nGet-Module -ListAvailable AudioDeviceCmdlets | Select Name,Version,Path | Format-List | Out-String\ntry { Import-Module AudioDeviceCmdlets -ErrorAction Stop; \"imported\" } catch { \"import failed: $_\" }\ntry { Get-AudioDevice -List | Select Index,Default,Type,Name | Format-Table -AutoSize | Out-String -Width 160 } catch { \"list failed: $_\" }\nGet-CimInstance Win32_SoundDevice | Select Name,Status | Format-Table -AutoSize | Out-String\nPSEOF\npowershell -NoProfile -ExecutionPolicy Bypass -File \"$(cygpath -w \"$RUNNER_TEMP/vb/dev.ps1\")\" </dev/null 2>&1 | head -40",
+  "timeout": 120000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:52:36.653Z",
+ "sh": "\r\n\r\nName    : AudioDeviceCmdlets\r\nVersion : 3.1.0.2\r\nPath    : C:\\Users\\runneradmin\\Documents\\WindowsPowerShell\\Modules\\AudioDeviceCmdlets\\3.1.0.2\\AudioDeviceCmdlets.psd1\r\n\r\n\r\n\r\n\r\nimported\r\n\r\n\r\n"
+}
