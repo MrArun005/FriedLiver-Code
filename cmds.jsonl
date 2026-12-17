@@ -39,3 +39,10 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1100 772", "wait": 3000, "shot": false}
 {"relay": {"tool": "system_ui_type", "args": {"app": "Calculator", "text": "2499*0.18="}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "Calculator"}}, "relayWaitMs": 20000, "shot": true}
+{"relay": {"say": "18% GST on Rs 2,499 is Rs 449.82, so Rs 2,948.82 in total."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1165 875", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nWhat's the weather in Bengaluru tomorrow?\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"say": "Checking a Bengaluru forecast page in Chrome."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_open", "args": {"url": "https://wttr.in/Bengaluru?3&n&m", "in": "Chrome"}}, "relayWaitMs": 3000, "shot": true}
