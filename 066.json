@@ -1,0 +1,15 @@
+{
+ "n": 66,
+ "cmd": {
+  "relay": {
+   "say": "I can't open files outside the project directly, so I'll do it with PowerShell and keep a backup copy."
+  },
+  "relayWaitMs": 20000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:34:37.280Z",
+ "relay": {
+  "ok": true,
+  "text": ""
+ }
+}
