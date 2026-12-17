@@ -1518,6 +1518,16 @@ foreach ($f in $frames) {
   }
 }
 'null'`,
+  /** FriedLiver's own windows flash on the taskbar until it comes to the front (FlashWindowEx, FLASHW_ALL | TIMERNOFG). */
+  flash: String.raw`Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class FlFlash {
+  [StructLayout(LayoutKind.Sequential)] public struct Info { public uint Size; public IntPtr Hwnd; public uint Flags, Count, Timeout; }
+  [DllImport("user32.dll")] static extern bool FlashWindowEx(ref Info i);
+  public static void Flash(IntPtr h) { var i = new Info(); i.Size = (uint)Marshal.SizeOf(typeof(Info)); i.Hwnd = h; i.Flags = 3 | 12; FlashWindowEx(ref i); }
+}
+'@
+foreach ($id in @($d.pids)) { $p = Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { [FlFlash]::Flash($p.MainWindowHandle) } }`,
   /** A file, folder or Start Menu shortcut, by literal path (no wildcards). */
   openPath: String.raw`Invoke-Item -LiteralPath ([string]$d.path)`,
   /** An http(s) URL, checked before: the default browser. */
@@ -2569,6 +2579,23 @@ export class SystemControl {
     };
   }
 
+  /**
+   * A decision waits and FriedLiver is not in front (minimized, behind another app): said where the person is. A
+   * notification from the system, the overlay's pill by the corner ("Waiting for you in FriedLiver"), and on Windows
+   * FriedLiver's taskbar button flashing. What spends money is still allowed only by the hold on its card in FriedLiver.
+   * Best effort: each part that cannot be shown is left out.
+   */
+  async waitingAlert(a: { body: string; careful: boolean; pids?: number[] }): Promise<void> {
+    const w = waitingWords(a.body, a.careful);
+    const p = this.platform;
+    const signal = new AbortController().signal;
+    const shown: Promise<unknown>[] = [];
+    if (p) shown.push(this.checked(p === 'mac' ? jxa(JXA.notify, w) : powershell(PS.notify, w, this.env), signal));
+    if (p === 'win' && a.pids?.length) shown.push(this.checked(powershell(PS.flash, { pids: a.pids }, this.env), signal));
+    if (this.deps.pointer) shown.push(this.deps.pointer.say([{ text: w.pill }], 8));
+    await Promise.allSettled(shown);
+  }
+
   /** Where an app's front window is now (the harness's check after system_window; not a tool). */
   async windowState(appName: string, signal = new AbortController().signal): Promise<WindowState> {
     const app = await this.uiApp(appName);
@@ -3593,6 +3620,16 @@ export interface WindowState {
 }
 
 /** "Chrome's window is now 960 × 1050 at (960, 0), the right half of the screen's 1920 × 1050." */
+/** What a waiting decision says outside FriedLiver: the notification's title and body, and the overlay's pill. */
+export function waitingWords(body: string, careful: boolean): { title: string; body: string; pill: string } {
+  const what = plain(body, 160);
+  return {
+    title: 'FriedLiver is waiting for you',
+    body: careful ? `${what} — open FriedLiver and hold on its card to allow.` : `${what} — open FriedLiver to allow or deny.`,
+    pill: 'Waiting for you in FriedLiver',
+  };
+}
+
 export function windowWords(app: string, r: WindowState): string {
   if (r.minimized) return `${app}'s window is minimized.`;
   const where = windowPlace(r);

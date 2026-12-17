@@ -1863,6 +1863,9 @@ export class Controller {
    */
   private notifyDecision(id: string, chatId: string | undefined, message: string, buttons: { title: string; run(): void }[]): void {
     if (!vscode.workspace.getConfiguration('friedliver.notify').get<boolean>('decisions', true) || this.onScreen(chatId)) return;
+    // FriedLiver minimized or behind another app: its own notification would not be seen. Said where the person is (the
+    // system's notification, the overlay's pill, the taskbar flashing); money still needs the hold on its card.
+    if (!vscode.window.state.focused) void this.systemControl?.waitingAlert({ body: message, careful: !buttons.some((b) => b.title === 'Allow' || b.title === 'Run'), pids: [process.ppid] }).catch(() => {});
     if (this.toasts.size > 0) {
       this.notifySummary();
       return;
