@@ -4,6 +4,7 @@
 // runner that has no drawing app (Freeform is tried first on the Mac, Paint on Windows).
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { winPowerShell } from '../src/host/system';
@@ -563,11 +564,50 @@ export function titleLine(line: string, now: number): [number, string] {
   return [at <= now && now - at < 60_000 ? at : now, m[2].trim()];
 }
 
+/**
+ * The Mac's title watcher, compiled: the window server's list read natively about every 100 ms. The JavaScript one
+ * (osascript -l JavaScript) went quiet for 1-2 s while Chrome loaded the page, in every slow run (CI 50133306776: looks
+ * at 850 then 2061 ms; 49981291172: 305 then 2147; 49893582010: 1049 then 2114), so "on screen" was the end of a
+ * stalled look, not when the page was there. The stamp is still taken after the list is read: the title was on screen
+ * no later than that.
+ */
+export const MAC_TITLE_WATCH_SWIFT = String.raw`import CoreGraphics
+import Foundation
+setvbuf(stdout, nil, _IOLBF, 0)
+while true {
+  let list = (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]) ?? []
+  var title = ""
+  for w in list where (w[kCGWindowOwnerName as String] as? String) == "Google Chrome" && (w[kCGWindowLayer as String] as? Int) == 0 {
+    if let name = w[kCGWindowName as String] as? String, !name.isEmpty { title = name; break }
+  }
+  let at = Int64(Date().timeIntervalSince1970 * 1000)
+  print("\(at)\t\(title.replacingOccurrences(of: "\n", with: " "))")
+  usleep(100_000)
+}
+`;
+
+/** Builds the compiled Mac watcher into `dir`; undefined (and the JavaScript one is used) if swiftc cannot. */
+function macTitleWatcher(dir: string): string | undefined {
+  try {
+    mkdirSync(dir, { recursive: true });
+    const src = path.join(dir, 'fl-title-watch.swift');
+    const exe = path.join(dir, 'fl-title-watch');
+    writeFileSync(src, MAC_TITLE_WATCH_SWIFT);
+    execFileSync('/usr/bin/swiftc', ['-O', '-o', exe, src], { timeout: 600_000, stdio: ['ignore', 'ignore', 'pipe'] });
+    return exe;
+  } catch (err) {
+    console.warn(`Title watcher: the compiled one could not be built, the JavaScript one is used (${String(err).slice(0, 300)})`);
+    return undefined;
+  }
+}
+
 export class TitleWatch {
   /** [epoch ms, title] at each change. */
   readonly seen: [number, string][] = [];
   /** When each look at the title finished (epoch ms; the last 400): how finely `seen` was sampled around a moment. */
   readonly looks: number[] = [];
+  /** Which watcher ran: 'compiled' (Mac), 'javascript' (Mac, when swiftc failed) or 'powershell' (Windows). */
+  by = '';
   private proc?: ChildProcess;
 
   start(): void {
@@ -585,7 +625,11 @@ export class TitleWatch {
     // accessibility switches (AXManualAccessibility, AXEnhancedUserInterface), and with that every 150 ms the Mac runs
     // (49618075755, 49623570459) lost Chrome's page from its outline and Chrome "did not come to the front"; the run
     // before the watcher was added (49607011890) had neither.
-    const [cmd, args] = MAC
+    const compiled = MAC ? macTitleWatcher(path.join(os.tmpdir(), `fl-title-watch-${process.pid}`)) : undefined;
+    this.by = compiled ? 'compiled' : MAC ? 'javascript' : 'powershell';
+    const [cmd, args] = compiled
+      ? [compiled, []]
+      : MAC
       ? ['/usr/bin/osascript', ['-l', 'JavaScript', '-e', String.raw`ObjC.import('CoreGraphics'); ObjC.import('Foundation');
 const out = $.NSFileHandle.fileHandleWithStandardOutput;
 for (;;) {
@@ -624,8 +668,9 @@ for (;;) {
   }
 
   /** The title's changes and the looks taken from `from` to `to` (epoch ms), as ms after `from`: for the timeline. */
-  around(from: number, to: number): { changes: [number, string][]; looks: number[] } {
+  around(from: number, to: number): { by: string; changes: [number, string][]; looks: number[] } {
     return {
+      by: this.by,
       changes: this.seen.filter(([t]) => t >= from - 3000 && t <= to).map(([t, title]): [number, string] => [t - from, title.slice(0, 80)]),
       looks: this.looks.filter((t) => t >= from && t <= to).map((t) => t - from),
     };
