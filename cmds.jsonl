@@ -111,3 +111,6 @@
 {"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nShow me where the dark mode setting is in Windows. Don't click anything.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 5000, "shot": true}
 {"sh": "R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; cat \"$R/prompt.txt\"; echo; node -e \"const t=require(process.argv[1]);console.log(t.tools.map(x=>x.name).join(' '))\" \"$R/tools.json\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1480 829", "wait": 500, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1480 829", "wait": 500, "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nShow me where dark mode is in Windows settings. Don't click.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/w.ps1\" | head -3", "wait": 800, "shot": true}
