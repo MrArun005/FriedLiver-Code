@@ -399,6 +399,12 @@ window.companion.onDoMove(() => doMove());
 // The global shortcut: come out if peeking, then do the move.
 window.companion.onSummon(async () => { if (!placed) { placed = true; placePet(); } await doMove(); });
 window.companion.onSay((line) => say(line));
+// Speak Replies: the system's own voices (Windows: its speech voices, on this PC), one answer at a time.
+window.companion.onSpeak((words) => {
+  if (!('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  if (words) speechSynthesis.speak(new SpeechSynthesisUtterance(words.slice(0, 300)));
+});
 window.companion.onPower(() => usePower());
 // Word came from Claude Code (its card shows at the top of the screen): out it comes, with a hop.
 let holding = false; // notifications are showing over its head: it stays where it is

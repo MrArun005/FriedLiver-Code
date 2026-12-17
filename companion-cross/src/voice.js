@@ -73,6 +73,20 @@ function sayReply(r) {
 }
 
 /**
+ * What the Companion says aloud for a reply (Speak Replies), or '' for nothing: short, never the request read back.
+ * Where the words went and that it is ready stay on the panel only. The same as the Mac's VoiceWire.spoken.
+ */
+function spokenReply(r) {
+  switch (r.type) {
+    case 'started': return r.agent ? `${r.agent} is on it.` : 'On it.';
+    case 'stopped': return 'Stopped.';
+    case 'said': return clean(r.text || '').slice(0, 300);
+    case 'error': return sayReply(r);
+    default: return '';
+  }
+}
+
+/**
  * The editor window to talk to, from the link files (~/.friedliver/companion/voice-<pid>.json): of the live
  * ones, the one most recently in front. `alive(pid)` says whether a process runs.
  */
@@ -200,4 +214,4 @@ const NOT_CAUGHT_MS = 30_000;
 /** Said when listening started but no audio at all came (no microphone, or it gives nothing). */
 const NO_AUDIO = 'No audio came from the microphone';
 
-module.exports = { NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard };
+module.exports = { NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, spokenReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard };

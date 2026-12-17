@@ -21,9 +21,11 @@ first clause and gets "and then save it as notes" as more for the same request.
 - **Type as well.** The panel has a field: what you type there goes to the same request as what you say. The
   chat itself is an ordinary FriedLiver chat, so you can type into it in the editor too.
 - **Esc or ×** drops what was not sent yet and closes the panel.
-- **It answers aloud (Mac).** With *Character › Wake Word › Speak Replies* (on unless you turn it off), the
-  Companion says a short answer with the Mac's voice: "Claude is on it.", "Stopped.", what a named agent tells you,
-  and errors. It never reads your request back, never talks while the mic listens, and stops as soon as you talk.
+- **It answers aloud.** With *Speak Replies* (on unless you turn it off: *Character › Wake Word* on a Mac,
+  *Settings › Wake Word* on Windows), the Companion says a short answer with the computer's own voice: "Claude is on
+  it.", "Stopped.", "Done." with the first sentence of the agent's answer when the request is finished, what a named
+  agent tells you, and errors. It never reads your request back, never talks while the mic listens, and stops as soon
+  as you talk.
 - **Linux**: the mic shows greyed out: "Voice isn't available on Linux yet".
 - **Or say its name: "Hey FriedLiver"** — or any name you give it ("Hey Thor", "Hey IronMan"). Off until you turn
   it on: *Character › Wake Word* on a Mac, *Settings › Wake Word* on Windows, where *Name…* sets the name (one to
@@ -51,7 +53,8 @@ it starts FriedLiver, the Companion writes `~/.friedliver/companion/start-hidden
 window that starts next takes that note once and deletes it: it opens no Setup or Welcome page, and voice chats are
 not brought forward, until you bring the window forward yourself. A note older than 60 seconds, from the future, larger
 than 1 KB or a link is ignored and deleted. The note only keeps pages from opening; it cannot approve, start or change
-anything. Windows does not do this yet.
+anything. **On Windows** the Companion starts FriedLiver through its `friedliver://open` link with the same note
+and holds what you say the same way, but FriedLiver's window does show: it cannot be started hidden there yet.
 
 ## Privacy
 

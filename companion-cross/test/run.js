@@ -780,3 +780,51 @@ require('./whisper-logic.js').catch((err) => { console.error(err); process.exitC
   assert.ok(/if \(state\.offerTyping && !listening && document\.activeElement !== input\) input\.focus\(\);/.test(html), 'the typing field is ready');
   console.log('nothing recognized: ok');
 }
+
+// ---- no FriedLiver open: voice starts it, holds what is said, and sends it once it listens ----
+{
+  const vo = require('../src/voice.js');
+  assert.strictEqual(vo.spokenReply({ type: 'started', agent: 'Claude', text: 'open my bank statement' }), 'Claude is on it.', 'never the request read back');
+  assert.strictEqual(vo.spokenReply({ type: 'started', agent: '', text: 'x' }), 'On it.');
+  assert.strictEqual(vo.spokenReply({ type: 'stopped' }), 'Stopped.');
+  assert.strictEqual(vo.spokenReply({ type: 'said', agent: 'Scout', text: 'Done. The PDF is open.' }), 'Done. The PDF is open.');
+  assert.strictEqual(vo.spokenReply({ type: 'said', agent: 'Scout', text: 'a'.repeat(900) }).length, 300);
+  assert.strictEqual(vo.spokenReply({ type: 'ready', workspace: 'shop' }), '');
+  assert.strictEqual(vo.spokenReply({ type: 'sent', text: 'x', into: 'turn' }), '');
+  console.log('spoken replies: ok');
+}
+(async () => {
+  const net = require('net');
+  const { VoiceLink, START_HIDDEN_FILE } = require('../src/voice-link.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-voice-start-'));
+  const hex = require('crypto').randomBytes(8).toString('hex');
+  const address = process.platform === 'win32' ? `\\\\.\\pipe\\friedliver-voice-${process.pid}-${hex}` : path.join(dir, `voice-${process.pid}.sock`);
+  const got = [];
+  let server;
+  const open = () => {
+    // The editor starts: it listens, then writes its link file.
+    server = net.createServer((s) => { s.setEncoding('utf8'); s.on('data', (d) => got.push(...d.split('\n').filter(Boolean))); });
+    server.listen(address, () => fs.writeFileSync(path.join(dir, `voice-${process.pid}.json`), JSON.stringify({ version: 1, pid: process.pid, address, token: 'a'.repeat(32), focusedAt: 1 })));
+  };
+  const link = new VoiceLink(() => {}, dir);
+  assert.strictEqual(await link.connect(), false, 'nothing listens yet');
+  const done = new Promise((resolve) => link.startEditor(open, resolve, { everyMs: 20, waitMs: 5000 }));
+  assert.ok(link.starting);
+  const note = JSON.parse(fs.readFileSync(path.join(dir, START_HIDDEN_FILE), 'utf8'));
+  assert.ok(Math.abs(note.at - Date.now()) < 5000, 'the one-time note for the editor, with the time');
+  link.send('{"type":"partial","text":"open"}\n');
+  link.send('{"type":"final","text":"open notes"}\n');
+  assert.strictEqual(await done, true);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepStrictEqual(got.map((l) => JSON.parse(l).type), ['hello', 'partial', 'final'], 'the hello first, then what was held, in order');
+  link.close();
+  server.close();
+
+  // Nothing ever listens: it gives up and drops what was held.
+  const quiet = new VoiceLink(() => {}, fs.mkdtempSync(path.join(os.tmpdir(), 'fl-voice-none-')));
+  const failed = new Promise((resolve) => quiet.startEditor(() => {}, resolve, { everyMs: 10, waitMs: 60 }));
+  quiet.send('{"type":"final","text":"x"}\n');
+  assert.strictEqual(await failed, false);
+  assert.strictEqual(quiet.starting, false);
+  console.log('starting FriedLiver for voice: ok');
+})().catch((err) => { console.error(err); process.exit(1); });

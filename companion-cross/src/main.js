@@ -289,7 +289,8 @@ function menuTemplate() {
         { label: 'Its own small recognizer listens while on', enabled: false },
         { type: 'separator' },
         { label: 'Accurate Speech (whisper.cpp, on this PC)', type: 'checkbox', checked: settings.accurateSpeech !== false, enabled: !!whisper.findBinary(), click: (item) => setAccurateSpeech(item.checked) },
-        { label: whisperNow.state === 'ready' ? 'Model ready; the audio is never kept' : whisperNow.state === 'getting' ? 'Getting the model…' : 'Downloaded once, checked by SHA-256', enabled: false }] : []),
+        { label: whisperNow.state === 'ready' ? 'Model ready; the audio is never kept' : whisperNow.state === 'getting' ? 'Getting the model…' : 'Downloaded once, checked by SHA-256', enabled: false },
+        { label: 'Speak Replies', type: 'checkbox', checked: settings.speakReplies !== false, click: (item) => { settings.speakReplies = item.checked; saveSettings(); say(item.checked ? "I'll say my answers aloud." : "I'll answer on screen only.", { sticky: true }); } }] : []),
       ...notesSettingsItems(),
       { type: 'separator' },
       { label: 'Check for Updates Automatically', type: 'checkbox', checked: settings.autoUpdate !== false, click: (item) => { settings.autoUpdate = item.checked; saveSettings(); } },
@@ -898,12 +899,14 @@ async function voiceStart(mode, to = null) {
   if (voiceNow.utterance) return;
   if (notesNow.id) { say('Taking notes: say "stop taking notes", or click the red dot', { sticky: true }); return; }
   clearTimeout(voiceHide);
+  hush(); // you talk: it stops talking
   voiceLink = voiceLink || new VoiceLink(voiceReply);
-  if (!(await voiceLink.connect())) { say('Open FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
+  // No FriedLiver window listens: start it; what is said meanwhile goes once it listens.
+  if (!(await voiceLink.connect()) && !startEditorForVoice()) { say('Install FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
   listener = listener || makeListener();
   const now = Date.now();
   Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: '', listening: true, level: 0,
-    status: voiceLink.workspace ? `Talking to FriedLiver · ${voiceLink.workspace}` : 'Talking to FriedLiver' });
+    status: talkingTo() });
   characterWin?.webContents.send('listening', true);
   showVoicePanel();
   listener.start(mode === 'hold');
@@ -1260,8 +1263,34 @@ function voiceEvent(e) {
     default:
   }
 }
+function talkingTo() {
+  if (voiceLink?.starting) return 'Starting FriedLiver…';
+  return voiceLink?.workspace ? `Talking to FriedLiver · ${voiceLink.workspace}` : 'Talking to FriedLiver';
+}
+/**
+ * No FriedLiver window listens: start FriedLiver (its link), with the note that keeps its Setup and Welcome pages
+ * and voice chats off screen. What is said meanwhile is held and sent once it listens (voice-link.js).
+ */
+function startEditorForVoice() {
+  return voiceLink.startEditor(() => shell.openExternal('friedliver://open'), (ok) => {
+    if (!ok) {
+      if (voiceNow.utterance) { listener?.cancel(); voiceStopped(); hideVoicePanel(); }
+      say('FriedLiver did not start: open it, then try again.', { sticky: true });
+      return;
+    }
+    if (voicePanel && voicePanel.isVisible()) { voiceNow.status = talkingTo(); voiceUpdate(); }
+  });
+}
+/** Speak Replies (on unless turned off): the answer said aloud with Windows' own voice, never while the mic listens. */
+function speakReply(r) {
+  if (settings.speakReplies === false || voiceNow.listening) return;
+  const words = voice.spokenReply(r);
+  if (words) characterWin?.webContents.send('speak', words);
+}
+function hush() { characterWin?.webContents.send('speak', ''); }
 function voiceReply(r) {
   if (notesReply(r)) return;
+  speakReply(r);
   const line = voice.sayReply(r);
   if (r.type === 'ready' && voiceNow.listening) return; // it already says where it talks to
   if (voicePanel && voicePanel.isVisible()) {
@@ -1275,7 +1304,7 @@ async function voiceType(text) {
   const t = voice.clean(text);
   if (!t) return;
   voiceLink = voiceLink || new VoiceLink(voiceReply);
-  if (!(await voiceLink.connect())) { voiceNow.status = 'Open FriedLiver first'; voiceUpdate(); return; }
+  if (!(await voiceLink.connect()) && !startEditorForVoice()) { voiceNow.status = 'Install FriedLiver first'; voiceUpdate(); return; }
   voiceLink.send(voice.wire.typed(t));
   voiceNow.words = t;
   voiceNow.status = 'Sending…';

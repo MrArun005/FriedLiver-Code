@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('companion', {
   shelfCopy: (id) => ipcRenderer.send('shelf:copy', id),
   onShelf: (fn) => ipcRenderer.on('shelf', (_e, items) => fn(items)),
   onSay: (fn) => ipcRenderer.on('say', (_e, line) => fn(line)),
+  // Speak Replies: words to say aloud ('' stops talking).
+  onSpeak: (fn) => ipcRenderer.on('speak', (_e, words) => fn(typeof words === 'string' ? words : '')),
   // A click on a bubble that leads somewhere (to the editor, for an agent that waits).
   bubble: (action) => ipcRenderer.send('bubble', action),
   onPower: (fn) => ipcRenderer.on('power', () => fn()),
