@@ -1,0 +1,24 @@
+{
+ "n": 40,
+ "cmd": {
+  "relay": {
+   "exec": {
+    "command": "powershell",
+    "args": [
+     "-NoProfile",
+     "-Command",
+     "$d=Join-Path $env:USERPROFILE 'Downloads'; $t=Join-Path $d 'Goa Trip'; New-Item -ItemType Directory -Force $t | Out-Null; Get-ChildItem $d -File | Where-Object { $_.Extension -match '^\\.(jpe?g|png|heic)$' } | Sort-Object LastWriteTime | ForEach-Object { $n=$_.LastWriteTime.ToString('yyyy-MM-dd HH.mm') + $_.Extension.ToLower(); Move-Item -LiteralPath $_.FullName -Destination (Join-Path $t $n); '{0} -> Goa Trip\\{1}' -f $_.Name,$n }"
+    ]
+   },
+   "title": "Rename photos by date and move them into Downloads\\Goa Trip"
+  },
+  "relayWaitMs": 3500,
+  "shot": true
+ },
+ "at": "2026-12-17T03:30:25.182Z",
+ "relay": {
+  "pending": true,
+  "waitedMs": 3617,
+  "note": "no answer yet: an approval card may be open"
+ }
+}
