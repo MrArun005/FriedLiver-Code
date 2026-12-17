@@ -1,0 +1,9 @@
+{
+ "n": 10,
+ "cmd": {
+  "record": "start",
+  "shot": false
+ },
+ "at": "2026-12-17T03:26:06.247Z",
+ "record": "ffmpeg gdigrab"
+}
