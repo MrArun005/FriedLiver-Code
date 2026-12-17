@@ -278,6 +278,8 @@ var pinnedWindow: AXUIElement? = nil
 /// and when it is the app's focused window it is followed instead of the pinned one. Nil: none followed.
 let knownWindows: Set<Int>? = ProcessInfo.processInfo.environment["FL_UI_KNOWN"].map { Set($0.split(separator: ",").compactMap { Int($0) }) }
 var followedNumber: Int? = nil
+/// The window worked in now: the pinned one, or a new one taken in its place when the pinned one went away.
+var pinnedNow: Int? = pinnedNumber
 
 let dialogSubroles: Set<String> = ["AXDialog", "AXSystemDialog"]
 
@@ -446,7 +448,7 @@ func frontWindow(_ pid: pid_t) -> FrontWindow? {
         guard (info[kCGWindowOwnerPID as String] as? Int) == Int(pid), (info[kCGWindowLayer as String] as? Int) == 0, visible(info),
               let id = info[kCGWindowNumber as String] as? Int, let frame = boundsOf(info), frame.width >= 2, frame.height >= 2 else { continue }
         // The pinned window only: never another window of the app.
-        if let pin = pinnedNumber, id != pin { continue }
+        if let pin = pinnedNow, id != pin { continue }
         return FrontWindow(id: id, frame: frame, scale: scaleAt(CGPoint(x: frame.midX, y: frame.midY)))
     }
     return nil
@@ -853,8 +855,17 @@ if let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
 // The window FriedLiver works in, found among the app's windows; gone (closed), the request is refused.
 if let pin = pinnedNumber, ["read", "describe", "act", "keys", "window", "point", "pointer", "focused", "type"].contains(command) {
     let all: [AXUIElement] = attribute(app, kAXWindowsAttribute as String) ?? []
-    guard let found = all.first(where: { windowNumber($0) == pin }) else { finish(["trusted": true, "error": "window-gone"]) }
-    pinnedWindow = found
+    if let found = all.first(where: { windowNumber($0) == pin }) {
+        pinnedWindow = found
+    } else if let known = knownWindows, let focused: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String),
+              let number = windowNumber(focused), !known.contains(number) {
+        // The pinned window went away and the app put a window up that was not there before (a saved copy, a new
+        // document): that one. One of the windows that were already open (the person's own) is never taken.
+        pinnedWindow = focused
+        pinnedNow = number
+    } else {
+        finish(["trusted": true, "error": "window-gone"])
+    }
 }
 
 /// Before keys, typing or the pointer: the pinned window raised to be the app's front one (unless its dialog is).
@@ -965,7 +976,7 @@ case "read":
     }
     // Which window this was (its number), for FriedLiver to name it in the next requests.
     let front = roots(app)[0]
-    let which: Int? = followedNumber ?? pinnedNumber ?? front.flatMap { windowNumber($0) }
+    let which: Int? = followedNumber ?? pinnedNow ?? front.flatMap { windowNumber($0) }
     let seen: [String] = ((attribute(app, kAXWindowsAttribute as String) as [AXUIElement]?) ?? []).compactMap { windowNumber($0) }.map { String($0) }
     finish(["trusted": true, "title": title, "nodes": nodes, "truncated": truncated, "window": which.map { String($0) } ?? "", "windows": seen])
 

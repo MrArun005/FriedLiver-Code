@@ -511,7 +511,8 @@ describe.runIf(ON && WIN)('the tester\'s requests on a real Windows desktop', ()
       });
       expect(r.misses).toEqual([]);
       expect(r.result).toBe('done');
-      expect(r.cards).toEqual([]);
+      // Nothing about the person's list asks; only the harness's own click may read as a take-over (as in 4.).
+      expect(r.cards.filter((c) => !/took over/.test(c.why))).toEqual([]);
       // The old one still holds the list, and nothing else.
       const kept = await old.find('Notepad', (n) => notepadText(n) && /milk/.test(n.value ?? ''), 'the list in the first Notepad', 3);
       expect(kept.value).toMatch(/Shopping list\s+milk\s+eggs/);

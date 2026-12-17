@@ -260,7 +260,6 @@ public static class FlUi {
     if (Pin != 0) {
       if (PinGone(pid)) return null;
       var ph = new IntPtr(Pin);
-      Followed = 0;
       // A window the app opened since FriedLiver last looked (Duplicate, New), in front of the pinned one: that one now.
       if (Known != null) {
         foreach (var h in TopWindows(pid)) {
@@ -315,13 +314,26 @@ public static class FlUi {
   /// The pinned window is closed, or no longer this app's: nothing is done in another window instead.
   static bool PinGone(int pid) {
     if (Pin == 0) return false;
+    if (PinStillThere(pid)) return false;
+    // Gone, and the app put up a window that was not there before (a saved copy, a new document): that one now.
+    if (Known != null) {
+      foreach (var h in TopWindows(pid)) {
+        if (PopupWindow(h) || Known.Contains("," + h.ToInt64().ToString(CultureInfo.InvariantCulture) + ",")) continue;
+        Pin = h.ToInt64();
+        Followed = Pin;
+        return false;
+      }
+    }
+    return true;
+  }
+  static bool PinStillThere(int pid) {
     var h = new IntPtr(Pin);
-    if (!IsWindow(h)) return true;
+    if (!IsWindow(h)) return false;
     uint p; GetWindowThreadProcessId(h, out p);
-    if (p == (uint)pid) return false;
+    if (p == (uint)pid) return true;
     // A Store app's window is ApplicationFrameHost's frame around it.
     var f = Hosted(pid);
-    return f == null || Handle(f) != h;
+    return f != null && Handle(f) == h;
   }
   /// What a request in a window that is gone answers; '' while it is there.
   public static string Gone(int pid) { return PinGone(pid) ? Answer("error", "window-gone") : ""; }
@@ -1473,6 +1485,7 @@ const pinned = (call: string) => `${String.raw`$asked = {
 `}${call}${String.raw`
 }
 [FlUi]::Pin = [long]('0' + $d.window)
+[FlUi]::Followed = 0
 [FlUi]::Known = $(if ($d.known) { ',' + [string]$d.known + ',' } else { $null })
 $gone = [FlUi]::Gone([int]$d.pid)
 if ($gone) { $gone } else { & $asked }`}`;
