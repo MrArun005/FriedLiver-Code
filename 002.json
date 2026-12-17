@@ -1,0 +1,9 @@
+{
+ "n": 2,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/w.ps1\" <<'PSEOF'\nAdd-Type @\"\nusing System; using System.Runtime.InteropServices; using System.Text;\npublic class W { public delegate bool CB(IntPtr h, IntPtr l);\n[DllImport(\"user32.dll\")] public static extern bool EnumWindows(CB cb, IntPtr l);\n[DllImport(\"user32.dll\")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);\n[DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr h);\n[DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr h);\n[DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);\n[DllImport(\"user32.dll\")] public static extern bool GetWindowRect(IntPtr h, out RECT r);\npublic struct RECT { public int L,T,R,B; } }\n\"@\n$global:o=@(); [W]::EnumWindows({ param($h,$l) if ([W]::IsWindowVisible($h)) { $s=New-Object Text.StringBuilder 256; [void][W]::GetWindowText($h,$s,256); if ($s.Length) { $p=0; [void][W]::GetWindowThreadProcessId($h,[ref]$p); $r=New-Object W+RECT; [void][W]::GetWindowRect($h,[ref]$r); $n=(Get-Process -Id $p).ProcessName; $global:o+=(\"{0} | {1} | min={2} | {3},{4},{5},{6}\" -f $n,$s,[W]::IsIconic($h),$r.L,$r.T,$r.R,$r.B) } }; $true }, [IntPtr]::Zero) | Out-Null; $global:o\nPSEOF\necho ok",
+  "shot": false
+ },
+ "at": "2026-12-17T03:25:08.374Z",
+ "sh": "ok\n"
+}
