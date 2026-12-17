@@ -1,0 +1,9 @@
+{
+ "n": 101,
+ "cmd": {
+  "sh": "cat \"$RUNNER_TEMP/form-posts.log\" 2>&1",
+  "shot": false
+ },
+ "at": "2026-12-17T03:40:54.171Z",
+ "sh": "2026-12-17T03:40:44.702991 name=Arun+M&email=arun%40example.com&phone=\r\n"
+}
