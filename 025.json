@@ -1,0 +1,10 @@
+{
+ "n": 25,
+ "cmd": {
+  "sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1000 160",
+  "wait": 400,
+  "shot": false
+ },
+ "at": "2026-12-17T03:28:09.753Z",
+ "sh": "True\r\nclicked 1000,160\r\n"
+}
