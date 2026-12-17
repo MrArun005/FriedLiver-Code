@@ -2313,22 +2313,27 @@ export class AgentCore {
     this.requests.settle(chatId, true);
   }
 
-  private checkPath(file: string): string {
+  private checkPath(file: string, chatId?: string, access: 'read' | 'write' = 'read'): string {
     const resolved = insideRoots(file, this.roots());
-    if (!resolved) throw new Error(`${file} is outside the workspace folders, so FriedLiver won't let the agent touch it.`);
+    if (!resolved) {
+      const why = outsideWords(file, access);
+      // Never silently: the chat says what was refused and how to allow it, as the agent is told.
+      if (chatId && this.chat(chatId)) this.items(chatId, [{ kind: 'notice', tone: 'error', text: why.chat, detail: file, detailKind: 'code' }]);
+      throw new Error(why.agent);
+    }
     return resolved;
   }
 
   /** Writes also stay out of `.git`, whose config and hooks run programs and never show in a diff. */
-  private checkWrite(file: string): string {
-    const resolved = this.checkPath(file);
+  private checkWrite(file: string, chatId?: string): string {
+    const resolved = this.checkPath(file, chatId, 'write');
     if (inGitFolder(resolved, this.roots())) throw new Error(`${file} is inside a .git folder. FriedLiver doesn't let agents write there; use a git command instead.`);
     return resolved;
   }
 
   private async readForAgent(req: acp.ReadTextFileRequest, chatId?: string): Promise<acp.ReadTextFileResponse> {
     if (this.readOnlyChat(chatId)) throw new Error(READ_ONLY);
-    const file = this.checkPath(req.path);
+    const file = this.checkPath(req.path, chatId, 'read');
     const unsaved = this.options.ui.unsavedText?.(file);
     if (unsaved === undefined) {
       // Regular files of a sane size only: not a FIFO that never ends, not gigabytes into memory.
@@ -2576,7 +2581,7 @@ export class AgentCore {
     if (chatId && this.discussing.has(chatId)) throw new Error(DISCUSS_READ_ONLY);
     const crewChat = chatId ? this.chat(chatId) : undefined;
     if (crewChat && !roleAllows(crewChat.role, 'code')) throw new Error(roleRefusal(crewChat, 'code'));
-    const file = this.checkWrite(req.path);
+    const file = this.checkWrite(req.path, chatId);
     const before = await readIfExists(file);
     const reviewId = this.id('review');
     const chat = chatId ? this.chat(chatId) : undefined;
@@ -2864,6 +2869,15 @@ export function olderThan(version: string, min: string): boolean {
 const GROUP_WORDS: Record<ToolGroup, string> = { code: 'edit files or run commands', browser: 'use the browser', apps: 'use apps on this computer', agents: 'ask other agents' };
 
 /** Why a named agent's role refuses a tool: said to the agent, shown on the refused card. */
+/** What a refused read or write outside the workspace says: to the person in the chat, and to the agent. */
+export function outsideWords(file: string, access: 'read' | 'write'): { chat: string; agent: string } {
+  const verb = access === 'write' ? 'write' : 'read';
+  return {
+    chat: `Refused: the agent tried to ${verb} a file outside this project's folders. To let agents use it, add its folder to the workspace (File ▸ Add Folder to Workspace), or move the file into the project.`,
+    agent: `Refused: ${file} is outside the workspace folders, so FriedLiver did not let you ${verb} it. Tell the person which file you need and ask them to add its folder to the workspace, or to move it into the project; do not try another way round.`,
+  };
+}
+
 export function roleRefusal(chat: Pick<ChatView, 'crew' | 'role'>, group: ToolGroup): string {
   const who = chat.crew ?? 'This agent';
   return `${who} is a ${chat.role ? ROLES[chat.role].title : 'named agent'}: it may not ${GROUP_WORDS[group]}. Tell the person what you would do instead, or ask them to give the task to an agent whose role allows it.`;
