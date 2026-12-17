@@ -810,7 +810,8 @@ const TOPIC_WORDS = 6;
 export function topicTitle(text: string): string | null {
   const t = text.trim().replace(/^@[a-z]+[\s,:]*/i, '');
   if (!t || t.startsWith('/') || SHELL_LINE.test(t)) return null;
-  for (const clause of t.split(/[.!?\n,;:]+/)) {
+  // A sentence ends at . ! ? before a space or the end, never at a file's dot ("cart.js", "budget.csv").
+  for (const clause of t.split(/[.!?]+(?=\s|$)|[\n,;]+|:(?=\s|$)/)) {
     const words = clause.trim().replace(FILLER, '').trim().split(/\s+/).filter(Boolean);
     if (words.length < 3 || words.every((w) => ACK_WORDS.has(w.toLowerCase().replace(/[^a-z]/g, '')))) continue;
     const kept = words.filter((w) => !ARTICLES.has(w.toLowerCase())).slice(0, TOPIC_WORDS);
