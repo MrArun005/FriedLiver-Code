@@ -1,0 +1,10 @@
+{
+ "n": 152,
+ "cmd": {
+  "sh": "ls \"$LOCALAPPDATA/Programs/friedliver-companion/resources\"; ls \"$LOCALAPPDATA/Programs/friedliver-companion/resources/whisper\" 2>&1 | head -5",
+  "timeout": 30000,
+  "shot": false
+ },
+ "at": "2026-12-17T04:09:50.797Z",
+ "sh": "app.asar\nelevate.exe\nls: cannot access 'C:\\Users\\runneradmin\\AppData\\Local/Programs/friedliver-companion/resources/whisper': No such file or directory\n"
+}
