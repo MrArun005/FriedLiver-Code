@@ -103,3 +103,7 @@
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome", "from": "0.1.0.0.1.1.0.1.0.1"}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome", "from": "0.1.0.0.1.1.0.1.0"}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_act", "args": {"app": "chrome", "action": "press", "id": "0.1.0.0.1.1.0.1.0.1.0.0.27.0.0.6"}}, "relayWaitMs": 3500, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1680 738", "wait": 2500, "shot": true}
+{"sh": "sleep 1; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 600 \"$R/out/$f\"", "shot": false}
+{"relay": {"say": "I stopped at the last step. Cheapest: Akasa Air, 04:10 to 07:00 direct, Rs 9,028 on EaseMyTrip (Kayak). You declined the booking, so nothing was bought. Say the word and I will open it for you to pay yourself."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": true}
