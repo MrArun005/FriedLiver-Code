@@ -1,0 +1,10 @@
+{
+ "n": 141,
+ "cmd": {
+  "sh": "taskkill //IM \"FriedLiver Companion.exe\" //F >/dev/null 2>&1; sleep 2; E=$(find \"$LOCALAPPDATA/Programs\" -maxdepth 2 -iname \"FriedLiver Companion.exe\" | head -1); cmd //c start \"\" \"$(cygpath -w \"$E\")\" </dev/null >/dev/null 2>&1; sleep 12; echo relaunched",
+  "timeout": 60000,
+  "shot": false
+ },
+ "at": "2026-12-17T04:05:14.786Z",
+ "sh": "relaunched\n"
+}
