@@ -604,7 +604,7 @@ console.log('first-launch setup: ok');
   const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
   // \r?\n: Windows' checkout has CRLF line ends.
   assert.ok(/adoptSharedQuietly\(\);\r?\n\s*createCharacterWindow\(\);/.test(main), "FriedLiver's choice is taken before the character first shows");
-  assert.ok(/function chooseCharacter\(file\) \{[\s\S]{0,200}shareChoice\(\);/.test(main), 'a character chosen in the tray is shared with FriedLiver too');
+  assert.ok(/click: \(\) => \{ chooseCharacter\(c\.file\); shareChoice\(\); \}/.test(main), 'a character chosen in the tray is shared with FriedLiver too');
   assert.ok(/alive\.stageArea\(process\.platform, screen\.getPrimaryDisplay\(\)\)/.test(main), 'the character window is placed by stageArea');
   assert.ok(/fs\.watch\(path\.dirname\(setup\.sharedPath\(\)\)/.test(main), 'a change to setup.json is taken at once');
   const vo = require('../src/voice.js');

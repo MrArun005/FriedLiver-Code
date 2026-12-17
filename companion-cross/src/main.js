@@ -168,8 +168,6 @@ function usePower() { characterWin?.webContents.send('power'); }
 function chooseCharacter(file) {
   settings.character = file;
   saveSettings();
-  // Shared with FriedLiver's setup (setup.json), however it was chosen here: the tray, the menu or the setup.
-  shareChoice();
   // The wake word follows the character unless the person named it themselves.
   if (!String(settings.wakeName || '').trim()) setTimeout(wakeRename, 0);
   characterWin?.webContents.send('character', stageData().chosen);
@@ -190,7 +188,7 @@ function menuTemplate() {
   }
   const characterItems = [...bySet.entries()].map(([title, list]) => ({
     label: title,
-    submenu: list.map((c) => ({ label: c.name, type: 'radio', checked: c.file === current, click: () => chooseCharacter(c.file) })),
+    submenu: list.map((c) => ({ label: c.name, type: 'radio', checked: c.file === current, click: () => { chooseCharacter(c.file); shareChoice(); } })),
   }));
 
   const clipItems = [];
@@ -1848,7 +1846,8 @@ if (!single) {
     setTimeout(adoptShared, 1000);
     setInterval(adoptShared, 2000);
     // And at once when FriedLiver writes it.
-    try { fs.watch(path.dirname(setup.sharedPath()), (_e, name) => { if (!name || String(name) === 'setup.json') setTimeout(adoptShared, 100); }); } catch { /* no folder yet: the poll above finds it */ }
+    // A watcher's own error (the folder removed, Windows' change buffer overflowing) is ignored: the poll goes on.
+    try { fs.watch(path.dirname(setup.sharedPath()), (_e, name) => { if (!name || String(name) === 'setup.json') setTimeout(adoptShared, 100); }).on('error', () => {}); } catch { /* no folder yet: the poll above finds it */ }
     if (setup.shouldShow(settings)) setTimeout(openSetup, 1500);
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));
   });
