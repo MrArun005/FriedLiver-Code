@@ -107,3 +107,10 @@
 {"sh": "sleep 1; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 600 \"$R/out/$f\"", "shot": false}
 {"relay": {"say": "I stopped at the last step. Cheapest: Akasa Air, 04:10 to 07:00 direct, Rs 9,028 on EaseMyTrip (Kayak). You declined the booking, so nothing was bought. Say the word and I will open it for you to pay yourself."}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"end": true}, "relayWaitMs": 3000, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1878 925", "wait": 600, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1774 880", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nPlay some lofi music on YouTube.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"say": "Opening YouTube search for lofi music."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_open", "args": {"url": "https://www.youtube.com/results?search_query=lofi+music", "in": "Chrome"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 25000, "shot": true}
