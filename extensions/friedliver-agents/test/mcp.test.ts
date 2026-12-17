@@ -135,11 +135,13 @@ describe('tools/list carries only what a session can use', () => {
     expect(init.reply.result.instructions).toContain('browser_*');
   });
 
-  it('tells an agent that can draw and type in apps to make things live in them', () => {
-    expect(instructionsFor([{ name: 'system_open' }, { name: 'system_ui_point' }, { name: 'system_ui_type' }])).toMatch(/make it live there[\s\S]*system_ui_point \(action "path"/);
+  it('tells an agent that can draw and type in apps to draw with the mouse in a drawing app, never a file', () => {
+    const told = instructionsFor([{ name: 'system_open' }, { name: 'system_ui_point' }, { name: 'system_ui_type' }]);
+    expect(told).toMatch(/draw, sketch or paint[\s\S]*never as a file[\s\S]*Freeform on a Mac, Paint on Windows[\s\S]*system_ui_point \(action "path"/);
+    expect(told).not.toMatch(/write it as one such file/);
     // Without the pointer or typing (Linux, or turned off): nothing about it.
-    expect(instructionsFor([{ name: 'system_open' }, { name: 'system_ui_type' }])).not.toMatch(/make it live/);
-    expect(instructionsFor([{ name: 'browser_open' }])).not.toMatch(/make it live/);
+    expect(instructionsFor([{ name: 'system_open' }, { name: 'system_ui_type' }])).not.toMatch(/draw, sketch or paint/);
+    expect(instructionsFor([{ name: 'browser_open' }])).not.toMatch(/draw, sketch or paint/);
   });
 
   it('with the Live panel on, tells the agent a new page is shown as it is written, so not to open it after', () => {
