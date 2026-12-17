@@ -8,3 +8,7 @@
 {"sh": "set -e; mkdir -p \"$RUNNER_TEMP/rel\" && cd \"$RUNNER_TEMP/rel\"; gh api -H 'Accept: application/octet-stream' repos/MrArun005/FriedLiver-Code/releases/assets/891545869 > setup.exe; ./setup.exe //VERYSILENT //SUPPRESSMSGBOXES //NORESTART '//MERGETASKS=!runcode'; I=\"$LOCALAPPDATA/Programs/FriedLiver/resources/app/extensions/friedliver-agents\"; ls \"$I\"; cd \"$LIVE_TEST_DIR/..\"; node esbuild.mjs >/dev/null; cp -r dist/. \"$I/dist/\"; cp -r media/. \"$I/media/\"; cp package.json \"$I/package.json\"; grep -c 'took over' \"$I/dist/extension.js\"; git -C \"$LIVE_TEST_DIR/../../..\" log --oneline -3 | cat", "timeout": 900000, "shot": true}
 {"sh": "cmd //c start \"\" \"%LOCALAPPDATA%\\Programs\\FriedLiver\\FriedLiver.exe\" \"D:\\a\\_temp\\demo\" </dev/null >/dev/null 2>&1; echo launched", "shot": false}
 {"wait": 30000, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1000 750", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '^{F4}'", "wait": 600, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" snapright", "wait": 800, "shot": false}
+{"wait": 2500, "shot": true}
