@@ -1,0 +1,23 @@
+{
+ "n": 34,
+ "cmd": {
+  "relay": {
+   "exec": {
+    "command": "powershell",
+    "args": [
+     "-NoProfile",
+     "-Command",
+     "Get-ChildItem $env:USERPROFILE\\Downloads -File | Select-Object Name,LastWriteTime | Format-Table -AutoSize | Out-String -Width 120"
+    ]
+   }
+  },
+  "relayWaitMs": 4000,
+  "shot": true
+ },
+ "at": "2026-12-17T03:29:00.803Z",
+ "relay": {
+  "pending": true,
+  "waitedMs": 4070,
+  "note": "no answer yet: an approval card may be open"
+ }
+}
