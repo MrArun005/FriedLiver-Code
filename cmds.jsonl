@@ -62,3 +62,4 @@
 {"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nOpen budget.csv on my Desktop, sort it by amount and add a total row.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
 {"relay": {"read": {"path": "C:\\Users\\runneradmin\\Desktop\\budget.csv"}}, "relayWaitMs": 4000, "shot": true}
+{"sh": "sleep 1; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 900 \"$R/out/$f\"", "shot": false}
