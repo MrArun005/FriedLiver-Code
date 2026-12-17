@@ -199,6 +199,23 @@ installed), with the same words. A command you decline on its card is not handed
 is an instant command waits for its final, so the agent is not started on "scroll down" meanwhile. The Mac Companion
 does not send `front` yet, so there scrolling and tabs go to the agent; "open <app>" is instant on both.
 
+### Changing the mode by voice
+
+Said on their own, these change how agents work (`matchModeChange` in `src/shared/instant.ts`; the editor applies
+them in `extension.ts` `applyVoiceMode`, to your user settings), with no agent turn, and the answer is said back:
+
+| Said | Setting | How |
+|---|---|---|
+| "use auto mode", "switch to automatic mode", "go auto" | `friedliver.system.appControl` → `doit` | **Asks for a click** (a modal in FriedLiver; the system's notification says it waits). Words alone never make agents ask less |
+| "be careful", "careful mode", "ask me first" | `appControl` → `careful`, and hands-free off | At once |
+| "do it in front", "work in the foreground", "do it in front of me" | `friedliver.system.whileIWork` → `pause` | At once |
+| "do it in the background", "in the background" | `whileIWork` → `background` | At once |
+| "I just want to see it on the screen", "show me how", "just show me" | `friedliver.system.showMeHow` → on | At once |
+| "stop showing me", "do it yourself", "you do it" | `showMeHow` → off | At once |
+
+"Do it" alone, or "just do it", is not a mode change: it is how a request ends ("Hey Jarvis, do it"). Anything longer
+("do it in front of the file list", "run the tests in the background") is a request for the agent.
+
 ## How the editor decides when to start
 
 The Companion streams each utterance (one press of the mic) as the recognizer revises it: the whole transcript

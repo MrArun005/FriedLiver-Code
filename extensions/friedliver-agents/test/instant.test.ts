@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { VoiceRun, type VoiceCore } from '../src/host/voiceRun';
-import { instantCall, matchInstant, refused } from '../src/shared/instant';
+import { asksLess, instantCall, matchInstant, matchModeChange, refused, type ModeChange } from '../src/shared/instant';
 import { parseKeys } from '../src/shared/system';
 import { parseVoiceMessage, type VoiceOut } from '../src/shared/voice';
 
@@ -135,5 +135,52 @@ describe('instant commands in the editor', () => {
     await run.idle();
     run.dispose();
     expect(calls).toEqual(['create "Scroll down."', 'send chat-1 Scroll down.']);
+  });
+});
+
+describe('changing the mode by voice', () => {
+  it('knows the phrases, said plainly or politely', () => {
+    expect(matchModeChange('Use auto mode.')).toEqual({ kind: 'appControl', to: 'doit' });
+    expect(matchModeChange('okay switch to automatic mode please')).toEqual({ kind: 'appControl', to: 'doit' });
+    expect(matchModeChange('Be careful.')).toEqual({ kind: 'appControl', to: 'careful' });
+    expect(matchModeChange('ask me first')).toEqual({ kind: 'appControl', to: 'careful' });
+    expect(matchModeChange('Do it in front.')).toEqual({ kind: 'whileIWork', to: 'pause' });
+    expect(matchModeChange('work in the foreground')).toEqual({ kind: 'whileIWork', to: 'pause' });
+    expect(matchModeChange('do it in front of me')).toEqual({ kind: 'whileIWork', to: 'pause' });
+    expect(matchModeChange('Do it in the background.')).toEqual({ kind: 'whileIWork', to: 'background' });
+    expect(matchModeChange('in the background')).toEqual({ kind: 'whileIWork', to: 'background' });
+    expect(matchModeChange('I just want to see it on the screen.')).toEqual({ kind: 'showMeHow', on: true });
+    expect(matchModeChange('just show me')).toEqual({ kind: 'showMeHow', on: true });
+    expect(matchModeChange('Stop showing me, do it yourself.')).toBeNull();
+    expect(matchModeChange('do it yourself')).toEqual({ kind: 'showMeHow', on: false });
+    expect(matchModeChange('stop showing me')).toEqual({ kind: 'showMeHow', on: false });
+  });
+
+  it('leaves requests to the agent', () => {
+    for (const t of ['Do it.', 'just do it', 'Hey Jarvis, do it', 'Open Notepad.', 'Do it in front of the file list.', 'show me the flights to Delhi', 'make it automatic', 'be careful with the database and run the migration', 'run the tests in the background and tell me when they pass']) {
+      expect(matchModeChange(t), t).toBeNull();
+    }
+  });
+
+  it('only switching to auto mode asks less, so only it waits for a click', () => {
+    expect(asksLess({ kind: 'appControl', to: 'doit' })).toBe(true);
+    for (const c of [{ kind: 'appControl', to: 'careful' }, { kind: 'whileIWork', to: 'pause' }, { kind: 'whileIWork', to: 'background' }, { kind: 'showMeHow', on: true }, { kind: 'showMeHow', on: false }] as const) {
+      expect(asksLess(c), JSON.stringify(c)).toBe(false);
+    }
+  });
+
+  it('goes to the editor, never to the agent, and what the editor says comes back', async () => {
+    const { core, calls } = fakeCore(async () => 'x');
+    const replies: VoiceOut[] = [];
+    const changes: ModeChange[] = [];
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), mode: async (c) => (changes.push(c), 'Working in front.') });
+    await run.take({ type: 'partial', utterance: 'u1', seq: 0, text: 'do it in front' });
+    await run.take({ type: 'final', utterance: 'u1', seq: 1, text: 'Do it in front.' });
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'Do it in front of the file list.' });
+    await run.idle();
+    run.dispose();
+    expect(changes).toEqual([{ kind: 'whileIWork', to: 'pause' }]);
+    expect(replies[0]).toEqual({ type: 'said', agent: 'FriedLiver', text: 'Working in front.' });
+    expect(calls).toEqual(['create "Do it in front of the file list."', 'send chat-1 Do it in front of the file list.']);
   });
 });

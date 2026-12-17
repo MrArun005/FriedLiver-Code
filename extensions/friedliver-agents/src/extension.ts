@@ -39,6 +39,7 @@ import { draftFrom, pendingTask } from './shared/welcome';
 import { ActionHistory } from './host/actionHistory';
 import { HistoryPage } from './host/historyPage';
 import { HANDS_FREE_CONFIRM, isUiTool } from './shared/system';
+import type { ModeChange } from './shared/instant';
 import { NotesRun } from './host/notesRun';
 import { VoiceLink } from './host/voiceLink';
 import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
@@ -2588,6 +2589,7 @@ export class Controller {
       core: this.core,
       agent: () => this.voiceAgent(),
       started: (chatId) => this.voiceChatStarted(chatId),
+      mode: (change) => this.applyVoiceMode(change),
       crew: this.workforce,
       show: (chatId) => void this.showChat(chatId),
       reply: (m) => this.voiceLink?.reply(m),
@@ -2629,6 +2631,37 @@ export class Controller {
     this.voiceRun = undefined;
     this.voiceItem.hide();
     await link?.dispose().catch(() => undefined);
+  }
+
+  /**
+   * "Use auto mode", "be careful", "do it in front", "in the background", "I just want to see it on the screen"
+   * (shared/instant.ts matchModeChange): the user's own settings change at once where agents then ask as much or more;
+   * where they would ask less (auto mode) a click on a modal decides, never the words. Returns what is said back.
+   */
+  private async applyVoiceMode(change: ModeChange): Promise<string> {
+    const config = vscode.workspace.getConfiguration('friedliver.system');
+    const now = systemSettings((key) => config.inspect<unknown>(key));
+    const set = (key: string, value: unknown) => config.update(key, value, vscode.ConfigurationTarget.Global);
+    if (change.kind === 'appControl' && change.to === 'careful') {
+      if (now.handsFree) await set('handsFree', false);
+      await set('appControl', 'careful');
+      return now.handsFree ? 'Careful mode: hands-free is off, and I ask before each new app and anything risky.' : 'Careful mode: I ask before each new app and anything risky.';
+    }
+    if (change.kind === 'appControl') {
+      if (now.appControl === 'doit') return now.handsFree ? 'Already in auto mode: hands-free is on.' : 'Already in auto mode (Do it).';
+      // Asking less is the person's click, on screen. The window may be hidden: the system tells them it waits.
+      void this.systemControl?.waitingAlert({ body: 'Switch app control to Do it? Click in FriedLiver to decide.', careful: true, pids: [process.ppid] }).catch(() => {});
+      const yes = await vscode.window.showWarningMessage('Switch app control to Do it (auto mode)?', { modal: true, detail: 'Agents finish tasks in your apps without asking at each step. Money, deleting, apps that hold secrets and passwords still ask, every time. This was asked by voice: only your click decides.' }, 'Use Do It');
+      if (yes !== 'Use Do It') return 'Staying careful: auto mode was not confirmed.';
+      await set('appControl', 'doit');
+      return 'Auto mode: I finish tasks without asking at each step. Money, deleting and secrets still ask.';
+    }
+    if (change.kind === 'whileIWork') {
+      await set('whileIWork', change.to);
+      return change.to === 'pause' ? 'Working in front: I use the screen while I work, and you can take over any time.' : 'Working in the background: steps that need your mouse and keys wait until you pause.';
+    }
+    await set('showMeHow', change.on);
+    return change.on ? 'Show me how is on: I point at each step on the screen, and you do it.' : 'Show me how is off: I do the steps myself again.';
   }
 
   /** A chat voice (or a named agent) just started: with hands-free on, it runs on Full auto (core.startHandsFree). */

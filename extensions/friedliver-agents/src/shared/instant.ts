@@ -60,5 +60,36 @@ export function instantCall(cmd: Instant, front: string | undefined, last?: Inst
   return { call: { tool: 'system_ui_keys', app: front, keys: cmd.dir === 'next' ? 'ctrl+tab' : 'ctrl+shift+tab' }, did: cmd };
 }
 
+/**
+ * A change of how agents work, said in a few words ("use auto mode", "do it in front", "in the background", "I just
+ * want to see it on the screen"), applied by the editor with no model (extension.ts applyVoiceMode):
+ * - appControl: Do it ("auto mode") or Careful. Asking less is never done on words alone: it waits for a click.
+ * - whileIWork: in front (pause) or in the background.
+ * - showMeHow: Show me how on (it shows each step, the person does it) or off ("you do it", "stop showing me").
+ * "Do it" alone is not one: it is how a request ends ("Hey Jarvis, do it"), and "just" is dropped as polite.
+ */
+export type ModeChange =
+  | { kind: 'appControl'; to: 'doit' | 'careful' }
+  | { kind: 'whileIWork'; to: 'pause' | 'background' }
+  | { kind: 'showMeHow'; on: boolean };
+
+/** Whether a change lets agents do more without asking: that one waits for the person's click, never their voice. */
+export const asksLess = (change: ModeChange): boolean => change.kind === 'appControl' && change.to === 'doit';
+
+const DOING = '(?:(?:do|run|work on|carry on with) (?:it|this|that|them)|work|carry on|keep going)';
+
+/** The mode change these words are, or null for anything else ("do it in front of the file" is a request). */
+export function matchModeChange(text: string): ModeChange | null {
+  const said = (POLITE.exec(words(text))?.[1] ?? '').trim().replace(/^(?:i want you to|i'd like you to|you can|you should) /, '');
+  if (!said || said.split(' ').length > 9) return null;
+  if (/^(?:(?:use|switch to|go to|turn on|go into|put it in|change to) )?(?:the )?(?:auto|automatic|full auto|do it) mode$|^go auto$/.test(said)) return { kind: 'appControl', to: 'doit' };
+  if (/^(?:be careful|(?:(?:use|switch to|go to|turn on|go into|back to|change to) )?(?:the )?careful mode|ask (?:me )?(?:first|before (?:each|every) step|before you do anything))$/.test(said)) return { kind: 'appControl', to: 'careful' };
+  if (new RegExp(`^(?:${DOING} )?in (?:the )?(?:front|foreground)(?: of me)?$|^(?:${DOING} )?in front of me$|^(?:use|take) the screen$`).test(said)) return { kind: 'whileIWork', to: 'pause' };
+  if (new RegExp(`^(?:${DOING} )?in the background$|^background(?: mode)?$`).test(said)) return { kind: 'whileIWork', to: 'background' };
+  if (/^(?:i (?:just )?want to see (?:it|how)(?: on (?:the|my) screen)?|(?:just )?show me(?: how| on (?:the|my) screen)?|show me how(?: to do it)?|teach me(?: how)?|(?:turn on |use )?(?:show me how|teach) mode)$/.test(said)) return { kind: 'showMeHow', on: true };
+  if (/^(?:stop showing me|you do it|do it (?:yourself|for me)|stop teaching(?: me)?|(?:turn off |no more )?(?:show me how|teach) mode(?: off)?)$/.test(said)) return { kind: 'showMeHow', on: false };
+  return null;
+}
+
 /** The person said no, or nobody answered: not a reason to hand the words to an agent instead. */
 export const refused = (message: string): boolean => /^(?:The user did not allow|Nobody answered)/.test(message);

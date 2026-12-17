@@ -2,7 +2,7 @@
 // request in a chat of its own, later words go into that running request as follow-ups, and "stop" stops it.
 // The words come checked from voiceLink.ts; when to act on them is decided in shared/voice.ts.
 import type { SystemCall } from '../bridge/protocol';
-import { instantCall, matchInstant, refused, type Instant } from '../shared/instant';
+import { instantCall, matchInstant, matchModeChange, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
 import { DEFAULT_VOICE_TIMING, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
@@ -46,6 +46,12 @@ export interface VoiceRunDeps {
   core: VoiceCore;
   /** The agent a new voice chat uses. */
   agent(): AgentKey;
+  /**
+   * "Use auto mode", "do it in front", "in the background", "I just want to see it on the screen" (shared/instant.ts
+   * matchModeChange): the editor changes the setting, or asks for a click where it would ask less; the answer is said.
+   * Without it, those words go to the agent.
+   */
+  mode?(change: ModeChange): Promise<string>;
   /** A chat voice just made, before its first words go: hands-free starts it on Full auto (extension.ts). */
   started?(chatId: string): Promise<void>;
   /** Shows a chat voice started, so the person sees the work begin. */
@@ -111,7 +117,22 @@ export class VoiceRun {
    * for its final; a final that is one runs at once, with no model, through the usual approvals. True when taken.
    */
   private instantly(message: VoiceIn): boolean {
-    if (!this.deps.core.bridgeCall || (message.type !== 'partial' && message.type !== 'final') || message.to || this.acted.has(message.utterance)) return false;
+    if ((message.type !== 'partial' && message.type !== 'final') || message.to || this.acted.has(message.utterance)) return false;
+    // A change of mode: the editor's own, never the agent's.
+    const change = this.deps.mode ? matchModeChange(message.text) : null;
+    if (change) {
+      if (message.type === 'partial') return true;
+      this.session.takeFor({ type: 'cancel', utterance: message.utterance }, this.now());
+      this.deps.listening?.('');
+      this.work = this.work
+        .then(async () => this.deps.reply({ type: 'said', agent: 'FriedLiver', text: await this.deps.mode!(change) }))
+        .catch((err: unknown) => {
+          this.deps.error?.(err);
+          this.deps.reply({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+        });
+      return true;
+    }
+    if (!this.deps.core.bridgeCall) return false;
     const cmd = matchInstant(message.text);
     if (!cmd) return false;
     if (message.type === 'partial') return true;
