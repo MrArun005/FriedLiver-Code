@@ -229,6 +229,11 @@ export interface BridgeItem {
    * ₹2,499"), in app control or the built-in browser: the red press-and-hold card, like any payment.
    */
   money?: true;
+  /**
+   * A money card's first line, from the control and its nearest context (moneyCard.ts): "Book · ₹9,028 · EaseMyTrip".
+   * The full text (the page's words) is then behind "Details".
+   */
+  moneyLine?: string;
 }
 
 /**

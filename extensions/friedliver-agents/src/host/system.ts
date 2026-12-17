@@ -15,6 +15,7 @@ import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, 
 import type { PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
 import { appKey, matchRunningApp, processNamesFor } from '../shared/appNames';
+import { moneySummary } from '../shared/moneyCard';
 import { aroundRisk, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, replacesText, pageQuestions, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, returnRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
@@ -1677,6 +1678,8 @@ export interface Prepared {
    * asked (caution) unless the person asked for that text to be replaced (appControlMode.ts askedToReplace).
    */
   overwrite?: boolean;
+  /** It spends money: the card's first line, from the control and its nearest context (moneyCard.ts). */
+  moneyLine?: string;
 }
 
 /** What the host can say while a call runs: a plan checks it between its steps. */
@@ -2351,6 +2354,7 @@ export class SystemControl {
           facts,
           once: asksEveryTime('careful', risk),
           ...(overwrite ? { overwrite: true } : {}),
+          ...(risk === 'money' ? { moneyLine: moneySummary({ label, around: page || question, site: this.sites.get(app.name.toLowerCase()) }) } : {}),
           thenRead: this.thenRead(app, act),
         };
       }
@@ -2368,6 +2372,7 @@ export class SystemControl {
         const words = p === 'win' ? winKeysWords(keys) : keysWords(keys);
         // Return and Space press what has the keyboard: in a dialog, its question decides (Return on "replace it?" replaces).
         let question = '';
+        let button = '';
         let focusFrame: unknown;
         let keyRisk: UiRisk = keysRisk(keys.key);
         if (keyRisk === 'send') {
@@ -2378,7 +2383,7 @@ export class SystemControl {
           if (keys.key === 'return' && !keys.mods.length && !question) keyRisk = returnRisk(app.name, plain(f.role ?? '', 40), plain(f.name ?? '', 120));
           // In a dialog, Return presses its default button (Save As's "Save", Open's "Open"): it risks what that button
           // does, and what the dialog asks. One that cannot be told keeps the risk of a send.
-          const button = keys.key === 'return' && !keys.mods.length && question ? plain(typeof f.default === 'string' ? f.default : '', 120) : '';
+          button = keys.key === 'return' && !keys.mods.length && question ? plain(typeof f.default === 'string' ? f.default : '', 120) : '';
           if (button) keyRisk = worse(controlRisk(button), dialogRisk(button, question));
         }
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
@@ -2399,6 +2404,7 @@ export class SystemControl {
           risk,
           facts: { values: [], context: [question, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}) },
           once: asksEveryTime('careful', risk),
+          ...(risk === 'money' ? { moneyLine: moneySummary({ label: button || words, around: question }) } : {}),
           thenRead: this.thenRead(app, press),
         };
       }

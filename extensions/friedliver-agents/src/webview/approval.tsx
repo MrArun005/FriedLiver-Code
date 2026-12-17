@@ -447,6 +447,11 @@ function Preview({ a, item, chat, state, diff }: { a: Approval; item: Approvable
   const guard = item.kind === 'permission' ? item.detail?.guard : item.kind === 'command' || item.kind === 'bridge' ? item.guard : undefined;
   return (
     <div class="apv-bd">
+      {item.kind === 'bridge' && item.money && item.moneyLine && (
+        <div class="apv-money" data-money-line="">
+          {item.moneyLine}
+        </div>
+      )}
       {guard && <div class="apv-warn">{guard}</div>}
       {item.kind === 'bridge' && item.final && <div class="apv-warn" data-final="">{CANNOT_UNDO_WORDS}</div>}
       {why && (
@@ -540,7 +545,19 @@ function MiniDiff({ file, chat, open: startOpen, diff, requestId }: { file: Prop
   );
 }
 
+/** A money card's full text (the page's words around the button), out of the way until asked for. */
+function MoneyDetails({ text }: { text: string }) {
+  return (
+    <details class="apv-details" data-money-details="">
+      <summary>Details</summary>
+      <span>{text}</span>
+    </details>
+  );
+}
+
 function BridgePreview({ item, a, state }: { item: Extract<Approvable, { kind: 'bridge' }>; a: Approval; state?: Pick<AppState, 'chats'> }) {
+  // A money card leads with its one line (Preview): the full text is behind "Details".
+  const lead = !!item.money && !!item.moneyLine;
   if ('browser' in item.target) {
     const origin = item.tool === 'browser_open' ? siteOrigin(item.text) : item.always ? siteOrigin(item.always) : undefined;
     const url = item.tool === 'browser_open' ? item.text : origin;
@@ -555,12 +572,13 @@ function BridgePreview({ item, a, state }: { item: Extract<Approvable, { kind: '
           {h}
           {rest.length > 0 && <span class="apv-path">/{rest.join('/')}</span>}
         </span>
-        {item.tool !== 'browser_open' && item.text && (
+        {item.tool !== 'browser_open' && item.text && !lead && (
           <span class="mono apv-el" title={item.text}>
             <Icon name={item.tool === 'browser_download' ? 'file' : 'pointer'} size={12} />
             {item.text}
           </span>
         )}
+        {item.tool !== 'browser_open' && item.text && lead && <MoneyDetails text={item.text} />}
       </div>
     );
   }
@@ -572,12 +590,13 @@ function BridgePreview({ item, a, state }: { item: Extract<Approvable, { kind: '
           to <Glyph agent={other.agent} size="sm" /> {chatTip(other)}
         </div>
       )}
-      {item.text && (
+      {item.text && !lead && (
         <div class="apv-text">
           <Icon name="ask" size={14} />
           <span>{item.text}</span>
         </div>
       )}
+      {item.text && lead && <MoneyDetails text={item.text} />}
       {a.shares && (
         <div class="apv-shares">
           {item.tool === 'read_chat' ? 'Reads' : 'Shares'}

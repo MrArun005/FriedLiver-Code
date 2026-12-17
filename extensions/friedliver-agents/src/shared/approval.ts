@@ -215,7 +215,8 @@ export function approvalOf(item: Approvable, chat: Pick<ChatView, 'agent' | 'lab
     : browser
     ? item.tool === 'browser_open'
       ? item.text.replace(/^https?:\/\//, '')
-      : item.text || host(origin) || 'the open page'
+      : // A money card leads with its one line below; the page's words are not its title.
+        (item.money && item.moneyLine ? host(origin) : item.text) || host(origin) || 'the open page'
     : 'memory' in item.target
       ? clip(item.text, 120)
       : 'agent' in item.target

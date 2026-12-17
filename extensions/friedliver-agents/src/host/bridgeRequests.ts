@@ -7,6 +7,7 @@ import { isLocalName, isLocalTarget, STILL_ASKS, type Lookup } from './fullAutoG
 import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, MAX_LINK_DEPTH, type Action, type AgentKey, type AppState, type BridgeItem, type ChatView } from '../shared/model';
 import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
+import { moneySummary } from '../shared/moneyCard';
 import { type ModelCheck, type SecondCheck, secondCheck, windowCheck } from '../shared/secondCheck';
 import { askedToReplace, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, PAUSE_NOTE, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
@@ -275,6 +276,7 @@ export class BridgeRequests {
       ...(always ? { once: true as const } : {}),
       ...(web?.final ? { final: true as const } : {}),
       ...(web?.money ? { money: true as const } : {}),
+      ...(web?.money && web.moneyLine ? { moneyLine: web.moneyLine } : {}),
     };
     // Careful: no grant to remember, but the origin still rides along for the card and browser.ts's recheck.
     settled(await this.approve(caller, careful && !always ? { ...item, ...(origin ? { always: origin } : {}) } : item, auto, signal, origin && !careful ? { kind: 'site', origin } : undefined, careful));
@@ -300,7 +302,7 @@ export class BridgeRequests {
     caller: ChatView | undefined,
     call: BrowserCall,
     signal: AbortSignal,
-  ): Promise<{ text: string; always: boolean; why?: string; final: boolean; money: boolean; expect: { label: string; risk: UiRisk; origin?: string } } | undefined> {
+  ): Promise<{ text: string; always: boolean; why?: string; final: boolean; money: boolean; moneyLine?: string; expect: { label: string; risk: UiRisk; origin?: string } } | undefined> {
     if ((call.tool !== 'browser_click' && call.tool !== 'browser_type') || !this.host.browserTarget) return undefined;
     const t = await this.host.browserTarget(call).catch(() => null);
     if (t && 'missing' in t) throw new Error(t.missing);
@@ -320,7 +322,9 @@ export class BridgeRequests {
       ? await secondCheck(settings?.secondCheck ?? 'rules', this.personsWords(caller), { risk, text, values: call.tool === 'browser_type' && risk !== 'secrets' ? [call.text] : [], context: t ? [t.label, t.around].filter(Boolean) : [] }, this.host.system?.secondCheckModel, signal)
       : undefined;
     const why = unasked ?? (always ? WEB_RISK_WORDS[risk as keyof typeof WEB_RISK_WORDS] : undefined);
-    return { text, always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', money: risk === 'money', expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}) } };
+    // A money card leads with one line, "Book · ₹9,028 · EaseMyTrip"; the page's words go behind "Details".
+    const moneyLine = risk === 'money' ? clean(moneySummary({ label: t?.label || what, around: t?.around ?? '', ...(t ? { site: t.origin } : {}) }), 160) : undefined;
+    return { text, always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', money: risk === 'money', ...(moneyLine ? { moneyLine } : {}), expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}) } };
   }
 
   /**
@@ -568,6 +572,7 @@ export class BridgeRequests {
         ...(final ? { final: true as const } : {}),
         // Spending money: the red press-and-hold, whether its name says so or the words around it do.
         ...(prepared.risk === 'money' ? { money: true as const } : {}),
+        ...(prepared.risk === 'money' && prepared.moneyLine ? { moneyLine: clean(prepared.moneyLine, 160) } : {}),
         ...(review ? { autoAt: Date.now() + 3000 } : {}),
         ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit && !review ? { auto: 'Do it' } : {}),
       };

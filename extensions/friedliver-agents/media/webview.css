@@ -3727,6 +3727,19 @@ body[data-platform='windows'] .apv-ft > .apv-act {
   color: color-mix(in srgb, var(--warn) var(--tone-ink), var(--fg));
   font-size: var(--t-85);
 }
+/* A money card's first line: what, how much, to whom. The page's words are behind "Details". */
+.apv-money {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.apv-details {
+  color: var(--fg-2);
+  font-size: var(--t-85);
+  overflow-wrap: anywhere;
+}
+.apv-details > summary {
+  cursor: pointer;
+}
 /* Routine, counting down: the bar drains linearly; Esc stops it. */
 .apv-auto {
   position: relative;
