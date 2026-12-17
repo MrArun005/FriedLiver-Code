@@ -98,3 +98,4 @@
 {"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nOk, register.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
 {"relay": {"tool": "system_ui_act", "args": {"app": "chrome", "action": "press", "id": "0.1.0.0.1.1.0.1.7"}}, "relayWaitMs": 4000, "shot": true}
+{"sh": "cat \"$RUNNER_TEMP/form-posts.log\" 2>&1", "shot": false}
