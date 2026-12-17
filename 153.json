@@ -1,0 +1,10 @@
+{
+ "n": 153,
+ "cmd": {
+  "sh": "powershell -NoProfile -Command \"Add-Type -AssemblyName System.Speech; [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers() | ForEach-Object { 'REC ' + `$_.Culture.Name + ' ' + `$_.Description }; 'count done'\" </dev/null 2>&1 | tail -5",
+  "timeout": 60000,
+  "shot": false
+ },
+ "at": "2026-12-17T04:09:52.339Z",
+ "sh": "+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\r\nUnexpected token 'C:/hostedtoolcache/windows/node/22.23.5/x64/node.exe.Description' in expression or statement.\r\n    + CategoryInfo          : ParserError: (:) [], ParentContainsErrorRecordException\r\n    + FullyQualifiedErrorId : ExpectedValueExpression\r\n \r\n"
+}
