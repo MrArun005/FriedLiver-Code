@@ -1,0 +1,10 @@
+{
+ "n": 104,
+ "cmd": {
+  "sh": "set -e; mkdir -p \"$RUNNER_TEMP/comp\" && cd \"$RUNNER_TEMP/comp\"; gh release download companion-v0.3.0 -R MrArun005/FriedLiver-Code -p 'FriedLiver.Companion.Setup.0.3.0.exe' --clobber; ls -la; W=$(cygpath -w \"$RUNNER_TEMP/comp/FriedLiver.Companion.Setup.0.3.0.exe\"); powershell -NoProfile -Command \"Start-Process -Wait '$W' -ArgumentList '/S'\" </dev/null; ls \"$LOCALAPPDATA/Programs\"; find \"$LOCALAPPDATA/Programs\" -maxdepth 2 -iname '*companion*.exe' | head",
+  "timeout": 300000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:41:52.990Z",
+ "sh": "total 103084\ndrwxr-xr-x 1 runneradmin 197121         0 Dec 17 03:41 .\ndrwxr-xr-x 1 runneradmin 197121         0 Dec 17 03:41 ..\n-rwxr-xr-x 1 runneradmin 197121 105549898 Dec 17 03:41 FriedLiver.Companion.Setup.0.3.0.exe\nFriedLiver\nfriedliver-companion\nC:\\Users\\runneradmin\\AppData\\Local/Programs/friedliver-companion/FriedLiver Companion.exe\nC:\\Users\\runneradmin\\AppData\\Local/Programs/friedliver-companion/Uninstall FriedLiver Companion.exe\n"
+}
