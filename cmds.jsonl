@@ -91,3 +91,7 @@
 {"relay": {"tool": "system_ui_read", "args": {"app": "Chrome"}}, "relayWaitMs": 25000, "shot": true}
 {"wait":15000,"shot":false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "Chrome"}}, "relayWaitMs": 25000, "shot": true}
+{"relay": {"say": "Kayak is asking for an I-am-not-a-robot check on this cloud computer, so I stopped: answering it is for you. Nothing is booked. On your own PC the search should go straight to results; then I can find the cheapest and stop at the booking step for your OK."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": false}
+{"wait":3000,"shot":true}
+{"stop":true}
