@@ -1,0 +1,10 @@
+{
+ "n": 136,
+ "cmd": {
+  "sh": "powershell -NoProfile -Command \"Set-PSRepository PSGallery -InstallationPolicy Trusted; Install-Module AudioDeviceCmdlets -Force -Scope CurrentUser -ErrorAction Stop; Import-Module AudioDeviceCmdlets; Get-AudioDevice -List | Select Index,Default,Type,Name | ft -auto | Out-String -Width 160\" </dev/null 2>&1 | tail -15",
+  "timeout": 300000,
+  "shot": false
+ },
+ "at": "2026-12-17T04:01:01.450Z",
+ "sh": "\r\n"
+}
