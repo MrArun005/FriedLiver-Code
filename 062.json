@@ -1,0 +1,9 @@
+{
+ "n": 62,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nOpen budget.csv on my Desktop, sort it by amount and add a total row.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"",
+  "shot": false
+ },
+ "at": "2026-12-17T03:34:01.520Z",
+ "sh": "typed 69\r\n"
+}
