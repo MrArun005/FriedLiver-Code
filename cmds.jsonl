@@ -57,3 +57,5 @@
 {"relay": {"tool": "system_open", "args": {"url": "https://wttr.in/Bengaluru?3&n&m", "in": "Chrome"}}, "relayWaitMs": 3500, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1700 772", "wait": 6000, "shot": true}
 {"relay": {"tool": "system_ui_read", "args": {"app": "Chrome"}}, "relayWaitMs": 25000, "shot": true}
+{"relay": {"tool": "system_window", "args": {"app": "chrome", "action": "tile_left"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 20000, "shot": true}
