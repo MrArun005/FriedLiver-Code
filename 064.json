@@ -1,0 +1,19 @@
+{
+ "n": 64,
+ "cmd": {
+  "relay": {
+   "read": {
+    "path": "C:\\Users\\runneradmin\\Desktop\\budget.csv"
+   }
+  },
+  "relayWaitMs": 4000,
+  "shot": true
+ },
+ "at": "2026-12-17T03:34:07.945Z",
+ "relay": {
+  "ok": false,
+  "ms": 9,
+  "error": "RequestError: Internal error",
+  "text": ""
+ }
+}
