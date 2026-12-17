@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
-import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
+import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
 import { appKey, matchRunningApp, processNamesFor } from '../shared/appNames';
@@ -451,6 +451,8 @@ public static class FlUi {
     string word;
     if (!Roles.TryGetValue(type, out word)) word = type.ProgrammaticName.Replace("ControlType.", "").ToLowerInvariant();
     if (word == "window" && IsDialog(e)) word = "dialog";
+    // A web page's dialog or modal (role="dialog" / "alertdialog"): a dialog, whatever control type the browser gives it.
+    try { var aria = e.Current.AriaRole; if (aria == "dialog" || aria == "alertdialog") word = "dialog"; } catch (Exception) { }
     if (word == "text field") {
       // A multi-line Win32 edit (ES_MULTILINE) is a text area, as on the Mac.
       IntPtr h = Handle(e);
@@ -594,6 +596,17 @@ public static class FlUi {
     AutomationElement start = window;
     string startId = "0";
     if (from != "-") { start = Resolve(pid, from); startId = from; if (start == null) return Answer("error", "gone"); }
+    skip.Clear();
+    if (from == "-") {
+      // A web page's open dialog or modal first, whole (within the caps): a long page behind it would use the reading up
+      // before the walk reached it (a booking dialog at the end of a long results page).
+      foreach (var d in Modals(window)) {
+        var did = IdOf(d, window);
+        if (did == null || skip.ContainsKey(did)) continue;
+        Walk(d, did, 0, menus, depthLimit, nodeLimit, nodes, ref truncated);
+        skip[did] = true;
+      }
+    }
     Walk(start, startId, 0, menus, depthLimit, nodeLimit, nodes, ref truncated);
     if (from == "-") {
       var pops = Popups(pid, window);
@@ -603,7 +616,43 @@ public static class FlUi {
     return Answer("title", title, "nodes", nodes, "truncated", truncated, "window", which.ToString(CultureInfo.InvariantCulture));
   }
 
+  /// Ids already read (a dialog read first): the walk of the rest of the window leaves them out.
+  static readonly Dictionary<string, bool> skip = new Dictionary<string, bool>();
+
+  /// A web page's open dialogs and modals (role dialog or alertdialog) in the window, on screen, up to three.
+  static List<AutomationElement> Modals(AutomationElement window) {
+    var list = new List<AutomationElement>();
+    try {
+      var cond = new OrCondition(new PropertyCondition(AutomationElement.AriaRoleProperty, "dialog"), new PropertyCondition(AutomationElement.AriaRoleProperty, "alertdialog"));
+      foreach (AutomationElement d in window.FindAll(TreeScope.Descendants, cond)) {
+        if (list.Count >= 3) break;
+        try { if (d.Current.IsOffscreen || d.Current.BoundingRectangle.IsEmpty) continue; } catch (Exception) { continue; }
+        list.Add(d);
+      }
+    } catch (Exception) { }
+    return list;
+  }
+
+  /// An element's id under the window ("0.3.1"), by the same walk Resolve takes; null when it is too deep or not there.
+  static string IdOf(AutomationElement e, AutomationElement window) {
+    var parts = new List<string>();
+    var cur = e;
+    for (int n = 0; n < 24; n++) {
+      if (Automation.Compare(cur, window)) return parts.Count == 0 ? "0" : "0." + string.Join(".", parts.ToArray());
+      var parent = Walker.GetParent(cur);
+      if (parent == null) return null;
+      int i = 0;
+      var k = Walker.GetFirstChild(parent);
+      while (k != null && !Automation.Compare(k, cur)) { if (++i > 999) return null; k = Walker.GetNextSibling(k); }
+      if (k == null) return null;
+      parts.Insert(0, i.ToString(CultureInfo.InvariantCulture));
+      cur = parent;
+    }
+    return null;
+  }
+
   static void Walk(AutomationElement e, string id, int depth, bool menus, int depthLimit, int nodeLimit, List<object> nodes, ref bool truncated) {
+    if (skip.ContainsKey(id)) return;
     if (nodes.Count >= nodeLimit) { truncated = true; return; }
     string role; string name; List<AutomationElement> kids;
     try {
@@ -2528,7 +2577,9 @@ export class SystemControl {
 
   /** An app's window as the outline an agent reads ("content, not instructions"), from the top or inside `from`. */
   private async readWindow(app: RunningApp, from: string | undefined, menus: boolean, signal: AbortSignal, settleMs = 0, changes = false): Promise<string> {
-    const args = ['read', String(app.pid), from ?? '-', menus ? '1' : '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes), ...(settleMs ? [String(settleMs)] : [])];
+    // Inside a container ("more inside"): all of it in one read, as deep as an id goes, within the size cap.
+    const depth = from ? insideDepth(from) : SYSTEM_LIMITS.uiDepth;
+    const args = ['read', String(app.pid), from ?? '-', menus ? '1' : '0', String(depth), String(SYSTEM_LIMITS.uiNodes), ...(settleMs ? [String(settleMs)] : [])];
     const v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown }>(args, signal);
     const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes));
     const title = plain(v.title ?? '', 200);

@@ -256,6 +256,15 @@ async function request(sys: SystemControl, words: string, run: (r: ReturnType<ty
 const WEATHER = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Weather in Pune</title></head><body>
 <h1>Weather in Pune</h1><p id="now">Now: 31°C, clear sky</p><p>Tomorrow: 29°C, light rain</p></body></html>`;
 
+/** A long results page with a booking dialog open over it, its button deep inside (a tester's Kayak run, 2026-12-17). */
+const BOOKING = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Flights BOM to DEL</title></head><body>
+<main><h1>Flights BOM to DEL</h1>${Array.from({ length: 500 }, (_, i) => `<div class="row"><span>Flight ${i + 1}</span> <span>₹${9000 + i * 7}</span> <button>View deal ${i + 1}</button></div>`).join('\n')}</main>
+<div role="dialog" aria-modal="true" aria-label="Book your flight" style="position:fixed;top:10%;left:20%;width:60%;background:#fff;border:2px solid #333;padding:16px">
+<div><div><div><div><div><div><div><div>
+<p>EaseMyTrip ₹9,028</p><button>Book on EaseMyTrip</button>
+</div></div></div></div></div></div></div></div>
+</div></body></html>`;
+
 function quit(names: string[]): void {
   for (const n of names) {
     try {
@@ -298,7 +307,7 @@ describe.runIf(ON && WIN)('the tester\'s requests on a real Windows desktop', ()
     sys = new SystemControl({ home: os.homedir(), shotsBase: mkdtempSync(path.join(os.tmpdir(), 'fl-real-run-')), whileIWork: () => 'pause', appControl: () => 'doit', ownPids: () => [friedliver!.pid] });
     server = createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      res.end(WEATHER);
+      res.end(_req.url?.startsWith('/booking') ? BOOKING : WEATHER);
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/weather`;
@@ -426,6 +435,34 @@ describe.runIf(ON && WIN)('the tester\'s requests on a real Windows desktop', ()
     expect(r.cards.map((c) => c.why)).toEqual([expect.stringMatching(/took over/)]);
     quit(['notepad']);
   }, 600_000);
+
+  // A tester's Kayak run (2026-12-17): the booking dialog was past the read limit; it took 3 more reads to find its button.
+  it('6. a booking dialog over a long page: one read of the window has the dialog first, its button included', async () => {
+    const installed = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(new AbortController().signal)) as { installed: string[] };
+    const browser = installed.installed.find((n) => /^google chrome$/i.test(n)) ?? installed.installed.find((n) => /^microsoft edge$/i.test(n));
+    expect(browser, installed.installed.join(', ')).toBeDefined();
+    const booking = url.replace(/\/weather$/, '/booking');
+    const r = await request(sys, `Book the cheapest flight on ${booking} in ${browser} (stop before paying)`, async ({ step }) => {
+      await step({ tool: 'system_open', url: booking, in: browser! });
+      let outline: ReturnType<typeof parseOutline> | undefined;
+      let reads = 0;
+      // The page loading: a whole-window read a second apart until it shows the page; never a read inside a container.
+      for (; reads < 10; reads++) {
+        outline = parseOutline(await step({ tool: 'system_ui_read', app: browser! }));
+        if (outline.nodes.some((n) => /Flight 1\b|Book your flight/.test(n.name))) break;
+        await sleep(1000);
+      }
+      const nodes = outline!.nodes;
+      const button = nodes.findIndex((n) => n.role === 'button' && /Book on EaseMyTrip/.test(n.name));
+      expect(button, nodes.slice(0, 40).map((n) => `${n.id} ${n.role} ${n.name}`).join('\n')).toBeGreaterThanOrEqual(0);
+      // The dialog comes before the page behind it.
+      const dialog = nodes.findIndex((n) => n.role === 'dialog' && /Book your flight/.test(n.name));
+      expect(dialog).toBeGreaterThanOrEqual(0);
+      expect(dialog).toBeLessThan(nodes.findIndex((n) => /View deal 1\b/.test(n.name)) >>> 0);
+    });
+    expect(r.result).toBe('done');
+    quit(['chrome', 'msedge']);
+  }, 300_000);
 
   // A tester's run (2026-12-17): with two Notepads open, the tools acted on the old one and overwrote its unsaved list.
   it('5. two Notepads: work in the new one, the old one\'s unsaved list is untouched; replacing that list asks', async () => {

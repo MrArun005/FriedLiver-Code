@@ -173,6 +173,8 @@ func roleWord(role: String, subrole: String) -> String {
     if subrole == "AXMenuExtra" { return "menu extra" }
     // An alert or a dialog window: what it asks decides what pressing its buttons risks (dialogQuestion).
     if role == "AXWindow" && (subrole == "AXDialog" || subrole == "AXSystemDialog") { return "dialog" }
+    // A web page's dialog or modal (role="dialog" / "alertdialog").
+    if subrole == "AXApplicationDialog" || subrole == "AXApplicationAlertDialog" { return "dialog" }
     if let word = roleWords[role] { return word }
     return role.hasPrefix("AX") ? String(role.dropFirst(2)).lowercased() : (role.isEmpty ? "control" : role.lowercased())
 }
@@ -274,6 +276,28 @@ let pinnedNumber: Int? = ProcessInfo.processInfo.environment["FL_UI_WINDOW"].fla
 var pinnedWindow: AXUIElement? = nil
 
 let dialogSubroles: Set<String> = ["AXDialog", "AXSystemDialog"]
+
+/// A web page's open dialogs (role dialog or alertdialog) in a window, with their ids, up to three: a search through
+/// the tree that asks only each element's subrole and children, bounded in elements and time.
+func webDialogs(_ window: AXUIElement) -> [(AXUIElement, String)] {
+    var found: [(AXUIElement, String)] = []
+    var visited = 0
+    let until = Date().addingTimeInterval(2.5)
+    var stack: [(AXUIElement, String)] = [(window, "0")]
+    while found.count < 3, visited < 4000, Date() < until, let top = stack.popLast() {
+        let (element, id) = top
+        visited += 1
+        let sub: String = attribute(element, kAXSubroleAttribute as String) ?? ""
+        if id != "0" && (sub == "AXApplicationDialog" || sub == "AXApplicationAlertDialog") {
+            found.append((element, id))
+            continue
+        }
+        if id.split(separator: ".").count >= 24 { continue }
+        let kids = children(element)
+        for (index, kid) in kids.enumerated().reversed() where index < 1000 { stack.append((kid, "\(id).\(index)")) }
+    }
+    return found
+}
 
 func roots(_ app: AXUIElement) -> [AXUIElement?] {
     if let pinned = pinnedWindow {
@@ -846,7 +870,10 @@ case "read":
     // what it has and `truncated` set.
     let deadline = Date().addingTimeInterval(12)
 
+    // Ids already read (a web dialog read first): the walk of the rest of the window leaves them out.
+    var skip = Set<String>()
     func walk(_ element: AXUIElement, _ id: String, _ depth: Int) {
+        if skip.contains(id) { return }
         if nodes.count >= nodeLimit || Date() > deadline { truncated = true; return }
         let f = facts(element)
         if f.secure { return }
@@ -882,6 +909,15 @@ case "read":
             if start.secure { finish(["trusted": true, "error": "secure"]) }
             walk(start.element, from, 0)
         } else {
+            skip = []
+            // A web page's open dialog or modal first, whole (within the caps): a long page behind it would use the
+            // reading up before the walk reached it (a booking dialog at the end of a long results page).
+            if let window = all[0] {
+                for (dialog, id) in webDialogs(window) where !skip.contains(id) {
+                    walk(dialog, id, 0)
+                    skip.insert(id)
+                }
+            }
             if let window = all[0] { walk(window, "0", 0) }
             if menus, let bar = all[1] { walk(bar, "1", 0) }
         }

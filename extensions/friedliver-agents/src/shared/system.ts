@@ -353,6 +353,9 @@ export interface UiNode {
   more?: boolean;
 }
 
+/** How deep a read inside a container goes: to the deepest id there is (24 parts), at least as deep as a whole read. */
+export const insideDepth = (from: string): number => Math.max(SYSTEM_LIMITS.uiDepth, 24 - from.split('.').length);
+
 /** The outline an agent reads: one control a line, indented by depth, capped in bytes. */
 export function uiOutline(app: string, title: string, nodes: UiNode[], truncated: boolean): string {
   const lines = [`${app}${title ? ` — ${title}` : ''}`];
@@ -368,7 +371,7 @@ export function uiOutline(app: string, title: string, nodes: UiNode[], truncated
     }
     lines.push(line);
   }
-  if (cut) lines.push('(More than fits: read again with `from` set to a control marked "more inside", or one whose children you need.)');
+  if (cut) lines.push('(More than fits: read again with `from` set to a control marked "more inside", or one whose children you need: everything inside it comes in that one read. An open dialog is listed first.)');
   return lines.join('\n');
 }
 
