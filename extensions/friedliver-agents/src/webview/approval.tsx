@@ -459,16 +459,13 @@ function Preview({ a, item, chat, state, diff }: { a: Approval; item: Approvable
           <b>Why:</b> {why.length > 300 ? `${why.slice(0, 299)}…` : why}
         </div>
       )}
-      {line !== undefined && (
-        <div class="apv-pre">
-          <pre>
-            <span class="prompt" aria-hidden="true">
-              ${' '}
-            </span>
-            {line}
-          </pre>
-          <CopyButton text={line} label="Copy the command" />
-        </div>
+      {line !== undefined && !a.plain && <CommandPre line={line} />}
+      {line !== undefined && a.plain && (
+        // The plain-English line is the card's title; the exact command is here, open when it is a careful one.
+        <details class="apv-details" data-command-details="" open={a.hold}>
+          <summary>Details</summary>
+          <CommandPre line={line} />
+        </details>
       )}
       {item.kind === 'command' && item.outside && <div class="apv-warn">This folder is outside the workspace.</div>}
       {item.kind === 'permission' && item.detail?.files?.map((f, n) => <MiniDiff key={f.path} file={f} chat={chat} open={n < 3} diff={n === 0 ? diff : undefined} requestId={item.requestId} />)}
@@ -541,6 +538,21 @@ function MiniDiff({ file, chat, open: startOpen, diff, requestId }: { file: Prop
         )}
       </div>
       {open && file.lines.length > 0 && <DiffView lines={file.lines} more={file.more} />}
+    </div>
+  );
+}
+
+/** The exact command, as it will run. */
+function CommandPre({ line }: { line: string }) {
+  return (
+    <div class="apv-pre">
+      <pre>
+        <span class="prompt" aria-hidden="true">
+          ${' '}
+        </span>
+        {line}
+      </pre>
+      <CopyButton text={line} label="Copy the command" />
     </div>
   );
 }
