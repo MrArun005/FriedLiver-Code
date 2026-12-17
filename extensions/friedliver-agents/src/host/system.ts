@@ -260,6 +260,16 @@ public static class FlUi {
     if (Pin != 0) {
       if (PinGone(pid)) return null;
       var ph = new IntPtr(Pin);
+      Followed = 0;
+      // A window the app opened since FriedLiver last looked (Duplicate, New), in front of the pinned one: that one now.
+      if (Known != null) {
+        foreach (var h in TopWindows(pid)) {
+          if (h == ph) break;
+          if (PopupWindow(h) || Owns(ph, h) || Known.Contains("," + h.ToInt64().ToString(CultureInfo.InvariantCulture) + ",")) continue;
+          var nw = FromHandle(h);
+          if (nw != null) { Followed = h.ToInt64(); return nw; }
+        }
+      }
       var front = GetForegroundWindow();
       if (front != ph && front != IntPtr.Zero && Owns(ph, front) && !PopupWindow(front)) { var d = FromHandle(front); if (d != null) return d; }
       var held = Modal(ph);
@@ -298,6 +308,10 @@ public static class FlUi {
   /// The window FriedLiver works in (the one system_open opened or system_ui_read read), by its handle; 0: the app's
   /// front window. Set before every request.
   public static long Pin;
+  /// The app's windows FriedLiver has seen (",h1,h2,"), or null: one not among them is new, and is followed.
+  public static string Known;
+  /// The new window this request followed instead of the pinned one, or 0.
+  public static long Followed;
   /// The pinned window is closed, or no longer this app's: nothing is done in another window instead.
   static bool PinGone(int pid) {
     if (Pin == 0) return false;
@@ -613,8 +627,10 @@ public static class FlUi {
       var pops = Popups(pid, window);
       for (int i = 0; i < pops.Count; i++) Walk(pops[i], (i + 2).ToString(CultureInfo.InvariantCulture), 0, menus, depthLimit, nodeLimit, nodes, ref truncated);
     }
-    long which = Pin != 0 ? Pin : Handle(window).ToInt64();
-    return Answer("title", title, "nodes", nodes, "truncated", truncated, "window", which.ToString(CultureInfo.InvariantCulture));
+    long which = Followed != 0 ? Followed : Pin != 0 ? Pin : Handle(window).ToInt64();
+    var all = new List<string>();
+    foreach (var h in TopWindows(pid)) if (!PopupWindow(h)) all.Add(h.ToInt64().ToString(CultureInfo.InvariantCulture));
+    return Answer("title", title, "nodes", nodes, "truncated", truncated, "window", which.ToString(CultureInfo.InvariantCulture), "windows", all);
   }
 
   /// How Chromium and Firefox name a web dialog's kind (role dialog, alertdialog) to UI Automation.
@@ -1457,6 +1473,7 @@ const pinned = (call: string) => `${String.raw`$asked = {
 `}${call}${String.raw`
 }
 [FlUi]::Pin = [long]('0' + $d.window)
+[FlUi]::Known = $(if ($d.known) { ',' + [string]$d.known + ',' } else { $null })
 $gone = [FlUi]::Gone([int]$d.pid)
 if ($gone) { $gone } else { & $asked }`}`;
 
@@ -2614,19 +2631,24 @@ export class SystemControl {
     // Inside a container ("more inside"): all of it in one read, as deep as an id goes, within the size cap.
     const depth = from ? insideDepth(from) : SYSTEM_LIMITS.uiDepth;
     const args = ['read', String(app.pid), from ?? '-', menus ? '1' : '0', String(depth), String(SYSTEM_LIMITS.uiNodes), ...(settleMs ? [String(settleMs)] : [])];
-    let v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown }>(args, signal);
+    let v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(args, signal);
     // A browser behind other windows (working in the background) builds its page's tree only once something asks for
     // it: a first read can show the frame alone (a tester's run: Chrome looked empty to the agent). Asked again, twice.
     for (let again = 0; again < 2 && !from && appRisk(app.name) === 'browser' && (v.nodes?.length ?? 0) < 12; again++) {
       await new Promise((r) => setTimeout(r, this.deps.uiSettleMs === 0 ? 0 : 700));
-      v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown }>(args, signal);
+      v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(args, signal);
     }
     const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes));
     const title = plain(v.title ?? '', 200);
     // The first window read is the one worked in from now on (unless system_open already chose one).
     if (typeof v.window === 'string' && /^\d{1,20}$/.test(v.window) && v.window !== '0' && nodes.length) {
       const pin = this.windowsOf.get(app.pid);
-      if (!pin || pin.id === v.window) this.windowsOf.set(app.pid, { id: v.window, title: plain(title, 80) });
+      // The pinned window, or a new one the app opened since the last look (Duplicate, New: the helper followed it).
+      const followed = !!pin && pin.id !== v.window && !!pin.known && !pin.known.includes(v.window);
+      // Every window seen now is an old one from here on: only a window opened after this is new.
+      const seen = [...new Set([...(pin?.known ?? []), ...windowIds(v.windows), v.window])];
+      if (!pin || pin.id === v.window || followed) this.windowsOf.set(app.pid, { id: v.window, title: plain(title, 80), known: seen });
+      else this.windowsOf.set(app.pid, { ...pin, known: seen });
       this.lastPid.set(appKey(app.name), app.pid);
     }
     // The last whole window each app showed: after an action, only what changed is handed back.
@@ -2831,7 +2853,7 @@ export class SystemControl {
    * (a Mac window's number, a Windows handle). Every later request names it, so two windows of one app (two Notepads)
    * are never mixed up; when it is gone, the request is refused rather than done in the app's other window.
    */
-  private readonly windowsOf = new Map<number, { id: string; title: string }>();
+  private readonly windowsOf = new Map<number, { id: string; title: string; known?: string[] }>();
   /** The process each app's name last meant here (opened or read): with two of them running, that one. */
   private readonly lastPid = new Map<string, number>();
   /** Which pid each request is for, to forget a window that is gone. */
@@ -2843,8 +2865,8 @@ export class SystemControl {
     this.lastPid.set(appKey(asked), app.pid);
     this.lastPid.set(appKey(app.name), app.pid);
     try {
-      const v = await this.ui<{ title?: string; window?: unknown }>(['read', String(app.pid), '-', '0', '0', '1'], signal);
-      if (typeof v.window === 'string' && /^\d{1,20}$/.test(v.window) && v.window !== '0') this.windowsOf.set(app.pid, { id: v.window, title: plain(v.title ?? '', 80) });
+      const v = await this.ui<{ title?: string; window?: unknown; windows?: unknown }>(['read', String(app.pid), '-', '0', '0', '1'], signal);
+      if (typeof v.window === 'string' && /^\d{1,20}$/.test(v.window) && v.window !== '0') this.windowsOf.set(app.pid, { id: v.window, title: plain(v.title ?? '', 80), known: [...new Set([...windowIds(v.windows), v.window])] });
     } catch {
       // The next read finds it.
     }
@@ -2993,15 +3015,18 @@ export class SystemControl {
     const acting = ['act', 'keys', 'pointer', 'type'].includes(args[0]);
     const background = acting && this.workMode() === 'background';
     // The window this app is worked in, by its number (Mac) or handle (Windows): every request but arranging names it.
-    const pinned = args[0] !== 'arrange' ? this.windowsOf.get(Number(args[1]))?.id : undefined;
+    const pin = args[0] !== 'arrange' ? this.windowsOf.get(Number(args[1])) : undefined;
+    const pinned = pin?.id;
+    // The app's windows seen so far: one not among them is new, and the helper follows it (Duplicate, New).
+    const known = pin?.known?.length ? pin.known.join(',') : undefined;
     if (this.platform !== 'win') {
-      const env = background || pinned ? { ...(background ? { FL_UI_RESTORE: '1', ...(args[0] === 'act' ? { FL_UI_BACKGROUND: '1' } : {}) } : {}), ...(pinned ? { FL_UI_WINDOW: pinned } : {}) } : undefined;
+      const env = background || pinned ? { ...(background ? { FL_UI_RESTORE: '1', ...(args[0] === 'act' ? { FL_UI_BACKGROUND: '1' } : {}) } : {}), ...(pinned ? { FL_UI_WINDOW: pinned, ...(known ? { FL_UI_KNOWN: known } : {}) } : {}) } : undefined;
       const e: Exec = { file: this.deps.uiHelper!, args, ...(input !== undefined ? { input } : {}), ...(env ? { env } : {}), timeoutMs: 20_000 };
       this.execPids.set(e, Number(args[1]));
       return e;
     }
     const [command, pid, a, b, depth, nodes] = args;
-    const flags = { ...(background ? { restore: true, ...(command === 'act' ? { background: true } : {}) } : {}), ...(pinned ? { window: pinned } : {}) };
+    const flags = { ...(background ? { restore: true, ...(command === 'act' ? { background: true } : {}) } : {}), ...(pinned ? { window: pinned, ...(known ? { known } : {}) } : {}) };
     // The same request as a one-off script, or, through uiOps, as an op for the long-lived host.
     const ps = (script: string, data: object): Exec => {
       const all = { pid: Number(pid), ...data, ...flags };
@@ -3642,6 +3667,9 @@ export function waitingWords(body: string, careful: boolean): { title: string; b
     pill: 'Waiting for you in FriedLiver',
   };
 }
+
+/** The window ids a read reported (numbers or handles, as strings), checked. */
+const windowIds = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^\d{1,20}$/.test(x) && x !== '0').slice(0, 200) : []);
 
 export function windowWords(app: string, r: WindowState): string {
   if (r.minimized) return `${app}'s window is minimized.`;

@@ -188,3 +188,32 @@ describe('typing or filling over a document\'s words asks', () => {
     expect(asked.cards()).toHaveLength(0);
   });
 });
+
+describe('a window the app opens itself is followed', () => {
+  it('Duplicate or New: the helper is told the windows seen, follows a new one, and later steps act in it', async () => {
+    const runs: Exec[] = [];
+    let reads = 0;
+    const sys = new SystemControl({
+      platform: 'darwin',
+      home: '/Users/me',
+      shotsBase: os.tmpdir(),
+      appDirs: [],
+      uiSettleMs: 0,
+      uiHelper: '/app/bin/friedliver-ui',
+      run: async (e): Promise<ExecResult> => {
+        runs.push(e);
+        if (e.file !== '/app/bin/friedliver-ui') return { code: 0, stdout: JSON.stringify({ apps: [{ name: 'TextEdit', pid: 70 }], windows: [] }), stderr: '' };
+        // The first read: the original window; the second: the helper followed the duplicate the app opened.
+        const reply = e.args[0] === 'read' ? (++reads === 1 ? { title: 'notes', window: '4242', windows: ['4242'] } : { title: 'notes copy', window: '5151', windows: ['5151', '4242'] }) : e.args[0] === 'describe' ? { role: 'button', name: 'Bold' } : { ok: true };
+        return { code: 0, stdout: `${JSON.stringify({ trusted: true, nodes: [{ id: '0', role: 'window', name: 'w' }], ...reply })}\n`, stderr: '' };
+      },
+    });
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'TextEdit' })).run(signal);
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'TextEdit' })).run(signal);
+    expect(runs.filter((e) => e.args[0] === 'read')[1].env).toMatchObject({ FL_UI_WINDOW: '4242', FL_UI_KNOWN: '4242' });
+    await (await sys.prepare({ tool: 'system_ui_act', app: 'TextEdit', id: '0.1', action: 'press' })).run(signal);
+    const act = runs.find((e) => e.args[0] === 'act')!;
+    expect(act.env).toMatchObject({ FL_UI_WINDOW: '5151' });
+    expect(act.env!.FL_UI_KNOWN!.split(',').sort()).toEqual(['4242', '5151']);
+  });
+});

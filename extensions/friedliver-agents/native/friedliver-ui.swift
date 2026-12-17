@@ -274,6 +274,10 @@ func windowNumber(_ element: AXUIElement) -> Int? {
 /// app's front window. When it is set and that window is gone, nothing is done in another window instead.
 let pinnedNumber: Int? = ProcessInfo.processInfo.environment["FL_UI_WINDOW"].flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }
 var pinnedWindow: AXUIElement? = nil
+/// The app's windows FriedLiver has seen (FL_UI_KNOWN, their numbers): one not among them is new (Duplicate, New),
+/// and when it is the app's focused window it is followed instead of the pinned one. Nil: none followed.
+let knownWindows: Set<Int>? = ProcessInfo.processInfo.environment["FL_UI_KNOWN"].map { Set($0.split(separator: ",").compactMap { Int($0) }) }
+var followedNumber: Int? = nil
 
 let dialogSubroles: Set<String> = ["AXDialog", "AXSystemDialog"]
 
@@ -303,9 +307,15 @@ func roots(_ app: AXUIElement) -> [AXUIElement?] {
     if let pinned = pinnedWindow {
         // Its dialog in front (a window of the app's own that asks something): that dialog; else the pinned window.
         var window = pinned
-        if let focused: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String), !CFEqual(focused, pinned),
-           let sub: String = attribute(focused, kAXSubroleAttribute as String), dialogSubroles.contains(sub) {
-            window = focused
+        followedNumber = nil
+        if let focused: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String), !CFEqual(focused, pinned) {
+            let sub: String = attribute(focused, kAXSubroleAttribute as String) ?? ""
+            if dialogSubroles.contains(sub) {
+                window = focused
+            } else if let known = knownWindows, let number = windowNumber(focused), !known.contains(number) {
+                window = focused
+                followedNumber = number
+            }
         }
         let menuBar: AXUIElement? = attribute(app, kAXMenuBarAttribute as String)
         return [window, menuBar]
@@ -954,8 +964,10 @@ case "read":
         }
     }
     // Which window this was (its number), for FriedLiver to name it in the next requests.
-    let which: Int? = pinnedNumber ?? roots(app)[0].flatMap { windowNumber($0) }
-    finish(["trusted": true, "title": title, "nodes": nodes, "truncated": truncated, "window": which.map { String($0) } ?? ""])
+    let front = roots(app)[0]
+    let which: Int? = followedNumber ?? pinnedNumber ?? front.flatMap { windowNumber($0) }
+    let seen: [String] = ((attribute(app, kAXWindowsAttribute as String) as [AXUIElement]?) ?? []).compactMap { windowNumber($0) }.map { String($0) }
+    finish(["trusted": true, "title": title, "nodes": nodes, "truncated": truncated, "window": which.map { String($0) } ?? "", "windows": seen])
 
 case "describe":
     // The id "-" is what has the keyboard focus (for keys: what Return or Space would press).
