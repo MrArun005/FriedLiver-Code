@@ -253,8 +253,24 @@ Off Hands-Free**. On:
 - **Still asked, on screen, every time:** money, caution (deleting, overwriting, installing, signing out), apps that
   hold secrets or run commands, reading the clipboard, typing over a document's words, the second check ("You didn't
   ask for this"), and the next step after you took over. Passwords are never typed. Nothing said approves anything.
+- **Spending limit** (`friedliver.system.handsFreeSpend`, off by default). Set with **FriedLiver: Set Hands-Free
+  Spending Limit…**: a currency, the most one purchase may be, the most for a day, then a modal click. Only your own
+  settings count; voice and workspaces cannot set or raise it. With it, a purchase goes without the press-and-hold
+  only when **all** of these hold:
+  - you asked for it in your own words (the second check passed);
+  - the price is plain: the one price on the button itself, or the one right after "Total" / "Amount due"
+    (`paidPrice`). A price found only elsewhere on the page ("Save $5", an item, a fee) does not count;
+  - it is in the limit's currency (`$` is read as US dollars);
+  - it is within the per-purchase amount, and with what was paid this way in the last 24 hours, within the per-day
+    amount. That total is kept in `~/.friedliver/hands-free-spent.json` (0600), shared by every window. A purchase
+    counts once it is let go. A damaged file stops every purchase going without the hold until it reads again.
 
-Code: `src/host/bridgeRequests.ts` (`idleFirst`), tests in `test/systemRequests.test.ts` ("hands-free").
+  It then shows on its card for 5 seconds ("Within your spending limit: paying ₹499 in 5 seconds"), and **Cancel**
+  stops it. Anything else asks with the hold as before. This applies to app control (`system_ui_act`, and Return on a
+  dialog's pay button); the agent's own browser keeps asking for every purchase.
+
+Code: `src/host/bridgeRequests.ts` (`idleFirst`, `spendCheck`), `src/shared/spendLimit.ts`, `src/host/spentLog.ts`;
+tests in `test/systemRequests.test.ts` ("hands-free"), `test/spendLimit.test.ts`, `test/spentLog.test.ts`.
 
 ### Do it on the sites you allow (`friedliver.system.doitOnlyListedSites`, `friedliver.system.doitSites`)
 

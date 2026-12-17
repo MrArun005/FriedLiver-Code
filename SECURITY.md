@@ -560,6 +560,13 @@ checks (`parseCall`, `src/host/bridgeRequests.ts`).
   socket's token) can run commands and act in apps without a card. Bounded by what still asks in every mode
   (money, caution, secrets, clipboard reads, the second check, a take-over; Full auto's guards for downloads,
   installs and the local network) and by Stop. Accepted for the person who turns it on; the modal says so.
+- **Hands-free spending limit** (`friedliver.system.handsFreeSpend`, off by default, user settings only, set through
+  a quick pick and a modal click, never by voice). With hands-free on, a purchase the person asked for, at a price
+  plain on the button or after a total, in the limit's currency, within the per-purchase and 24-hour amounts, goes
+  after 5 seconds on its card instead of the press-and-hold. Accepted risk: something that speaks near the microphone
+  can buy within that limit; bounded by the limit, the second check, the countdown and Stop. The day's total is one
+  file (`~/.friedliver/hands-free-spent.json`); a program running as you could delete it and so reset the day, as it
+  could change your settings.
 - **Started hidden** (Mac). With no FriedLiver window open, voice starts FriedLiver hidden and leaves the one-time
   note `~/.friedliver/companion/start-hidden`. Any program running as you could write that note; all it does is keep
   the next window's Setup and Welcome pages and voice chats off screen until the window is brought forward. It is

@@ -54,6 +54,8 @@ import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
 import { takeStartHidden } from './host/startHidden';
 import { voiceModel } from './shared/voiceModel';
+import { addSpent, readSpent, SPENT_FILE } from './host/spentLog';
+import { SPEND_CURRENCIES, spendLimitOf } from './shared/spendLimit';
 import { installCommandFor } from './host/signin';
 import { actionsFor, composerOnScreen, hideFinishedToast, showsChat, slimActions, slimFor, stateFor } from './host/surfaceState';
 import { ChatTabs, restoredChats, tabTitle } from './host/chatTabs';
@@ -384,6 +386,11 @@ export class Controller {
       primer: async (_chatId, text, maxTokens) => this.projectIndex?.primer(text, maxTokens),
       system: {
         settings: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)),
+        // Hands-free's purchases within the spending limit, in one file for every window (spentLog.ts).
+        spent: {
+          list: () => readSpent(path.join(os.homedir(), '.friedliver', SPENT_FILE)),
+          add: (s) => addSpent(path.join(os.homedir(), '.friedliver', SPENT_FILE), s),
+        },
         prepare: (call) => {
           // The first use of app control on this machine opens the setup screen once (the command opens it again).
           if (isUiTool(call.tool) && system.platform) this.setupPage.showOnce();
@@ -612,6 +619,8 @@ export class Controller {
       await vscode.workspace.getConfiguration('friedliver.system').update('handsFree', false, vscode.ConfigurationTarget.Global);
       void vscode.window.setStatusBarMessage('Hands-free is off: app control asks as your settings say.', 6000);
     });
+    // Hands-free's spending limit (shared/spendLimit.ts): set here with a click, never by voice or a workspace.
+    command('friedliver.system.handsFreeSpendLimit', () => this.setSpendLimit());
     command('friedliver.connectClaudeBrowser', () => this.connectClaudeCommand());
     // Integration tests must not write the developer's ~/.claude.json.
     // Opt-in (friedliver.browser.externalClients, off by default): on, this launch's token is written and the
@@ -2058,6 +2067,44 @@ export class Controller {
     if (!hideFinishedToast({ finishedUp: this.finishedUp > 0, decisionToasts: this.toasts.size, ...e })) return;
     this.finishedUp = 0;
     void vscode.commands.executeCommand('notifications.hideToasts');
+  }
+
+  /** Asks for the currency and the two amounts, then a modal click; or turns the limit off. User settings only. */
+  private async setSpendLimit(): Promise<void> {
+    const cfg = () => vscode.workspace.getConfiguration('friedliver.system');
+    const now = spendLimitOf(cfg().inspect<unknown>('handsFreeSpend')?.globalValue);
+    const currency = await vscode.window.showQuickPick([...SPEND_CURRENCIES.map((c) => ({ label: c })), ...(now ? [{ label: 'Off', description: 'Every purchase asks with the hold again' }] : [])], {
+      title: 'Hands-free spending limit',
+      placeHolder: now ? `Now: up to ${now.currency} ${now.perPurchase} a purchase, ${now.currency} ${now.perDay} a day` : 'The currency of the limit',
+    });
+    if (!currency) return;
+    if (currency.label === 'Off') {
+      await cfg().update('handsFreeSpend', undefined, vscode.ConfigurationTarget.Global);
+      void vscode.window.setStatusBarMessage('Spending limit off: every purchase asks with the hold.', 6000);
+      return;
+    }
+    const amount = (prompt: string, value?: number) =>
+      vscode.window.showInputBox({ title: 'Hands-free spending limit', prompt, value: value ? String(value) : '', validateInput: (v) => (Number(v) > 0 && Number.isFinite(Number(v)) ? undefined : 'A number above 0') });
+    const per = await amount(`The most one purchase may be, in ${currency.label}`, now?.perPurchase);
+    if (!per) return;
+    const day = await amount(`The most all purchases may come to in a day, in ${currency.label}`, now?.perDay ?? Number(per) * 3);
+    if (!day) return;
+    const limit = spendLimitOf({ currency: currency.label, perPurchase: Number(per), perDay: Number(day) });
+    if (!limit) return;
+    const yes = await vscode.window.showWarningMessage(
+      `With hands-free on, let agents pay up to ${limit.currency} ${limit.perPurchase} a purchase and ${limit.currency} ${limit.perDay} a day without the hold?`,
+      {
+        modal: true,
+        detail:
+          'Only a purchase you asked for in your own words, at a price shown plainly on the button or after "Total", in ' +
+          `${limit.currency}. It shows on its card for 5 seconds first; Cancel stops it. Anything over the limit, in another currency or ` +
+          'with an unclear price asks with the hold as before. Voice can never change this limit.',
+      },
+      'Set Limit',
+    );
+    if (yes !== 'Set Limit') return;
+    await cfg().update('handsFreeSpend', limit, vscode.ConfigurationTarget.Global);
+    void vscode.window.setStatusBarMessage(`Spending limit: ${limit.currency} ${limit.perPurchase} a purchase, ${limit.currency} ${limit.perDay} a day.`, 6000);
   }
 
   /** Full auto, once per chat: the agent edits, runs commands and uses the browser without asking until switched back (money, sending, deleting for good and passwords still ask). */

@@ -16,6 +16,7 @@ import type { PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
 import { appKey, matchRunningApp, processNamesFor } from '../shared/appNames';
 import { moneySummary } from '../shared/moneyCard';
+import { paidPrice, spendLimitOf, type SpendLimit } from '../shared/spendLimit';
 import { WORKING_TOOL_MS } from '../shared/view';
 import { aroundRisk, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, replacesText, pageQuestions, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, returnRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
@@ -1777,6 +1778,8 @@ export interface Prepared {
   overwrite?: boolean;
   /** It spends money: the card's first line, from the control and its nearest context (moneyCard.ts). */
   moneyLine?: string;
+  /** The price it pays where that is plain (spendLimit.ts paidPrice): hands-free's spending limit reads only this. */
+  price?: string;
 }
 
 /** What the host can say while a call runs: a plan checks it between its steps. */
@@ -2481,7 +2484,7 @@ export class SystemControl {
           facts,
           once: asksEveryTime('careful', risk),
           ...(overwrite ? { overwrite: true } : {}),
-          ...(risk === 'money' ? { moneyLine: moneySummary({ label, around: page || question, site: this.sites.get(app.name.toLowerCase()) }) } : {}),
+          ...(risk === 'money' ? { moneyLine: moneySummary({ label, around: page || question, site: this.sites.get(app.name.toLowerCase()) }), price: paidPrice(label, page || question) } : {}),
           thenRead: this.thenRead(app, act),
         };
       }
@@ -2531,7 +2534,7 @@ export class SystemControl {
           risk,
           facts: { values: [], context: [question, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}) },
           once: asksEveryTime('careful', risk),
-          ...(risk === 'money' ? { moneyLine: moneySummary({ label: button || words, around: question }) } : {}),
+          ...(risk === 'money' ? { moneyLine: moneySummary({ label: button || words, around: question }), price: paidPrice(button, question) } : {}),
           thenRead: this.thenRead(app, press),
         };
       }
@@ -3837,13 +3840,15 @@ export function auditLine(e: { at: number; agent: string; chat: string; call: Sy
  * friedliver.system.* from the user's own settings only (a repository's settings never turn these on):
  * on by default, Full auto never covering them unless the user says so, every tool on unless turned off.
  */
-export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools' | 'showPointer' | 'showMeHow' | 'doitSites' | 'doitOnlyListedSites' | 'handsFree') => InspectedSetting<unknown> | undefined): {
+export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools' | 'showPointer' | 'showMeHow' | 'doitSites' | 'doitOnlyListedSites' | 'handsFree' | 'handsFreeSpend') => InspectedSetting<unknown> | undefined): {
   /**
    * friedliver.system.handsFree ("Hey Jarvis, do it"): app control is Do it, a step that needs mouse and keys in the
    * background waits for the person to pause instead of asking, and a few more harmless tools go ahead
    * (HANDS_FREE_HARMLESS). Money, caution, secrets, overwriting, the second check and a take-over still ask.
    */
   handsFree: boolean;
+  /** friedliver.system.handsFreeSpend: what hands-free may pay without the hold (spendLimit.ts); only with hands-free on. */
+  spend?: SpendLimit;
   enabled: boolean;
   fullAutoAllowed: boolean;
   appControl: UiMode;
@@ -3871,8 +3876,11 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
   const teach = inspect('showMeHow')?.globalValue === true;
   // The user's own value only, never a default or a workspace's: hands-free asks least of all.
   const handsFree = inspect('handsFree')?.globalValue === true;
+  // The user's own value only, and only with hands-free on: a workspace can never let anything pay.
+  const spend = handsFree ? spendLimitOf(inspect('handsFreeSpend')?.globalValue) : undefined;
   return {
     handsFree,
+    ...(spend ? { spend } : {}),
     enabled: enabled !== false,
     fullAutoAllowed: fullAuto === true,
     // Careful unless the user's own settings say "doit" (or turn hands-free on): a workspace never makes app control ask less.

@@ -411,6 +411,11 @@
         "command": "friedliver.system.handsFreeOff",
         "title": "Turn Off Hands-Free",
         "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.system.handsFreeSpendLimit",
+        "title": "Set Hands-Free Spending Limit…",
+        "category": "FriedLiver"
       }
     ],
     "menus": {
@@ -1303,6 +1308,40 @@
           "default": false,
           "scope": "machine",
           "markdownDescription": "**Mac & Windows only.** **Hands-free** (\"Hey Jarvis, do it\"): App control works as **Do it**; a step that needs the mouse and keys while you work waits until you pause instead of asking; arranging windows, the volume, notifications, copying text and a picture of the screen go ahead without a card. Money, deleting, apps that hold secrets, overwriting your words, steps you never asked for and the step after you take over still ask, on screen; a spoken \"yes\" never approves. Turn it on with **FriedLiver: Turn On Hands-Free**. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
+        },
+        "friedliver.system.handsFreeSpend": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "default": null,
+          "scope": "machine",
+          "properties": {
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD",
+                "INR",
+                "EUR",
+                "GBP",
+                "AUD",
+                "CAD",
+                "JPY"
+              ]
+            },
+            "perPurchase": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "perDay": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "markdownDescription": "With hands-free on, what agents may pay without the press-and-hold: a purchase you asked for in your own words, at a price shown plainly on the button or after \"Total\", in this currency, up to `perPurchase` each and `perDay` in all over 24 hours. It shows on its card for 5 seconds first; Cancel stops it. Anything else asks as before. Set it with **FriedLiver: Set Hands-Free Spending Limit…**; only your own settings count, never a workspace's, and voice can never change it. Off (`null`) by default.",
           "tags": [
             "friedliver:mac-windows-only"
           ]

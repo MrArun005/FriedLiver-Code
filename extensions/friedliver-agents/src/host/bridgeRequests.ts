@@ -8,6 +8,7 @@ import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, MAX_LINK_DEPT
 import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
 import { moneySummary } from '../shared/moneyCard';
+import { withinSpend, type Spent, type SpendLimit } from '../shared/spendLimit';
 import { type ModelCheck, type SecondCheck, secondCheck, windowCheck } from '../shared/secondCheck';
 import { askedToReplace, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, PAUSE_NOTE, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
@@ -35,6 +36,8 @@ const APPROVAL_TIMEOUT_MS = BRIDGE_TIMEOUT_MS;
 const DEFAULT_READ = 10;
 /** Requests one chat may have waiting on the user, so an agent can't bury its chat in questions. */
 export const MAX_WAITING_PER_CHAT = 3;
+/** How long a purchase within hands-free's spending limit shows on its card before it goes (cancel stops it). */
+export const SPEND_REVIEW_MS = 5000;
 /** Shown on the chat's card while a hands-free step waits for the person to leave mouse and keys alone. */
 export const HANDS_FREE_IDLE_WORDS = 'Waiting for you to pause: this step needs the mouse and keys for a moment.';
 
@@ -94,7 +97,9 @@ export interface SystemHost {
   /** The person allowed the next action after a stop. */
   resume?(): void;
   /** `appControl` absent is careful. */
-  settings(): { enabled: boolean; fullAutoAllowed: boolean; doitOnlyListedSites?: boolean; doitSites?: string[]; appControl?: UiMode; whileIWork?: WorkMode; secondCheck?: SecondCheck; tools: Record<SystemTool, boolean>; handsFree?: boolean };
+  settings(): { enabled: boolean; fullAutoAllowed: boolean; doitOnlyListedSites?: boolean; doitSites?: string[]; appControl?: UiMode; whileIWork?: WorkMode; secondCheck?: SecondCheck; tools: Record<SystemTool, boolean>; handsFree?: boolean; spend?: SpendLimit };
+  /** What hands-free paid within the spending limit, for the per-day amount (spendLimit.ts); without it nothing pays unasked. */
+  spent?: { list(): Spent[]; add(spent: Spent): void };
   /** The optional small model for the second check ("rules+model"); absent when no model is configured. */
   secondCheckModel?: ModelCheck;
   /** Resolves once the person has been idle a few seconds (a held screen step, "when I'm idle"). */
@@ -536,16 +541,23 @@ export class BridgeRequests {
     // "Do it": opening an app, listing apps, bringing one forward and a window's screenshot are harmless steps of a task:
     // no card (an app that holds secrets or runs commands still asks). Only money, caution, secrets and sending ask.
     const harmless = (settings.appControl ?? 'careful') === 'doit' && (doitHarmless(call.tool, prepared.target) || (!!settings.handsFree && handsFreeHarmless(call.tool, prepared.target))) && !['money', 'caution', 'secrets', 'send'].includes(prepared.risk ?? 'none');
-    const once = !!unasked || !!overwrite || !!offSite || !!halted || (!harmless && (screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once)));
+    // Hands-free's spending limit (spendLimit.ts): a purchase the person asked for, at a plain price within the limit and
+    // the day's amount, goes after 5 seconds on its card (cancel stops it) instead of the press-and-hold.
+    const spendCheck = !!settings.handsFree && mode === 'doit' && prepared.risk === 'money' && !!caller && !!sys.spent && !unasked && !overwrite && !offSite && !halted
+      ? withinSpend(prepared.price, settings.spend, sys.spent.list(), Date.now())
+      : undefined;
+    const spend = spendCheck && 'ok' in spendCheck ? spendCheck.ok : undefined;
+    const once = !!unasked || !!overwrite || !!offSite || !!halted || (!harmless && !spend && (screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once)));
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;
     const remembered = grant ? this.host.permissions?.system?.(call.tool, prepared.target) : undefined;
     // Acting inside another app is never on Full auto (docs/APP-CONTROL-PLAN.md): each app is the user's to allow.
     const fullAuto = !!caller && caller.approval === 'full' && settings.fullAutoAllowed && !isUiTool(call.tool);
     // "Do it": a task is not stopped to ask about each app it passes through; what still asks is `once` above.
-    const doit = (harmless && !once) || (mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk));
+    const doit = ((harmless || !!spend) && !once) || (mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk));
     // Do it's review pause: what sends goes after 3 seconds on its card, unless the person cancels it.
-    const review = doit && prepared.risk === 'send' && !!caller;
+    const review = doit && (prepared.risk === 'send' || !!spend) && !!caller;
+    const reviewMs = spend ? SPEND_REVIEW_MS : 3000;
     // Drawing a note or showing a reply on the screen (system_ui_annotate, system_ui_say) never clicks or types: it is
     // not asked for, unless app control was stopped.
     const drawsOnly = (call.tool === 'system_ui_annotate' || call.tool === 'system_ui_say') && !halted;
@@ -560,7 +572,9 @@ export class BridgeRequests {
       : screen
         ? `${SCREEN_WORDS}${riskWords ? ` ${riskWords}` : ''}`
         : review
-          ? `${RISK_WORDS.send} Sending in 3 seconds; cancel to stop it.`
+          ? spend
+            ? `Within your spending limit: paying ${prepared.price ?? ''} in ${SPEND_REVIEW_MS / 1000} seconds; cancel to stop it.`
+            : `${RISK_WORDS.send} Sending in 3 seconds; cancel to stop it.`
           : riskWords;
     // Names come from disk (an app's folder name): no control or direction characters that could make it read as another.
     const shown = clean(prepared.target.replace(/^(app|url|file):/, ''), 300);
@@ -582,12 +596,14 @@ export class BridgeRequests {
         // Spending money: the red press-and-hold, whether its name says so or the words around it do.
         ...(prepared.risk === 'money' ? { money: true as const } : {}),
         ...(prepared.risk === 'money' && prepared.moneyLine ? { moneyLine: clean(prepared.moneyLine, 160) } : {}),
-        ...(review ? { autoAt: Date.now() + 3000 } : {}),
+        ...(review ? { autoAt: Date.now() + reviewMs } : {}),
         ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit && !review ? { auto: 'Do it' } : {}),
       };
       const decided = this.approve(caller, item, auto, signal, grant, false, allowKey);
-      if (review) setTimeout(() => this.answer(item.requestId, 'allow'), 3000).unref?.();
+      if (review) setTimeout(() => this.answer(item.requestId, 'allow'), reviewMs).unref?.();
       settled(await decided);
+      // Counted once it is let go, not once it worked: the day's amount never comes out lower than what was paid.
+      if (spend) sys.spent?.add({ at: Date.now(), ...spend });
       // "When I'm idle": the step waits for the person to leave mouse and keys alone, then is checked again below.
       if (this.idleAnswers.delete(item.requestId)) {
         if (!sys.idle) throw new Error("FriedLiver can't tell when you are idle here: ask the person to choose “Go now”.");

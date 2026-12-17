@@ -2,7 +2,8 @@
 // cover, what is asked every time, Full auto, the settings, the rate limit and the audit log.
 import { describe, expect, it } from 'vitest';
 import { EXTERNAL_CLIENT, type SystemCall } from '../src/bridge/protocol';
-import { BridgeRequests, HANDS_FREE_IDLE_WORDS, type SystemHost, type ToolHost } from '../src/host/bridgeRequests';
+import { BridgeRequests, HANDS_FREE_IDLE_WORDS, SPEND_REVIEW_MS, type SystemHost, type ToolHost } from '../src/host/bridgeRequests';
+import type { Spent } from '../src/shared/spendLimit';
 import { systemSettings, type Prepared } from '../src/host/system';
 import { EMPTY_STATE, reduce, type Action, type AppState, type BridgeItem, type ChatView } from '../src/shared/model';
 import { DOIT_INSTRUCTIONS, RISK_WORDS, type UiRisk } from '../src/shared/appControlMode';
@@ -705,6 +706,50 @@ describe('while the person works, and after a stop', () => {
       await asked({ tool: 'system_ui_act', app: 'Safari', id: '0.1', action: 'press' }, { risk: 'money', once: true });
       await asked({ tool: 'system_open', app: 'Terminal' });
       expect(s.ran).toEqual([]);
+    });
+
+    it('pays within the spending limit after its countdown; over it, unclear, cancelled or without the limit it asks with the hold', async () => {
+      const s = setup();
+      handsFree(s);
+      const spent: Spent[] = [];
+      s.h.system!.spent = { list: () => spent, add: (x) => void spent.push(x) };
+      const pay: SystemCall = { tool: 'system_ui_act', app: 'Safari', id: '0.1', action: 'press' };
+      const money = (price?: string): Partial<Prepared> => ({ risk: 'money', once: true, moneyLine: `Pay · ${price ?? ''}`, ...(price ? { price } : {}) });
+      const start = async (price?: string) => {
+        s.setPrepared(() => money(price));
+        const call = s.requests.call('chat-1', pay, s.signal);
+        await s.flush();
+        return { call };
+      };
+      const denied = async (price?: string) => {
+        const { call } = await start(price);
+        expect(s.last().autoAt, price).toBeUndefined();
+        s.requests.answer(s.last().requestId, 'deny');
+        await expect(call).rejects.toThrow(/did not allow/);
+      };
+      // No limit set: the hold, as before.
+      await denied('₹499');
+
+      s.settings.spend = { currency: 'INR', perPurchase: 2000, perDay: 2500 };
+      // Within it: a countdown on its card, saying so; the amount is counted once it goes.
+      const { call } = await start('₹499');
+      expect(s.last()).toMatchObject({ state: 'awaiting', money: true });
+      expect(s.last().autoAt).toBeGreaterThan(Date.now() + SPEND_REVIEW_MS - 1000);
+      expect(s.last().guard).toMatch(/Within your spending limit: paying ₹499 in 5 seconds/);
+      s.requests.answer(s.last().requestId, 'allow'); // what the countdown does
+      await expect(call).resolves.toBe('done');
+      expect(spent).toEqual([expect.objectContaining({ amount: 499, currency: 'INR' })]);
+
+      // Cancelled on its card: nothing paid, nothing counted.
+      const cancelled = await start('₹100');
+      expect(s.last().autoAt).toBeDefined();
+      s.requests.answer(s.last().requestId, 'deny');
+      await expect(cancelled.call).rejects.toThrow(/did not allow/);
+      expect(spent).toHaveLength(1);
+
+      // Over one purchase, over the day (499 + 2,100 > 2,500), another currency, or no plain price: the hold.
+      for (const price of ['₹2,001', '₹2,100', '$10', undefined]) await denied(price);
+      expect(s.ran).toHaveLength(1);
     });
 
     it("is read from the user's own settings only, and makes app control Do it", () => {
