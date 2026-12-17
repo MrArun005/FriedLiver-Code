@@ -1,0 +1,10 @@
+{
+ "n": 5,
+ "cmd": {
+  "sh": "set -e; mkdir -p \"$RUNNER_TEMP/rel\" && cd \"$RUNNER_TEMP/rel\"; gh api -H 'Accept: application/octet-stream' repos/MrArun005/FriedLiver-Code/releases/assets/893358083 > setup.exe; sha256sum setup.exe; ./setup.exe //VERYSILENT //SUPPRESSMSGBOXES //NORESTART '//MERGETASKS=!runcode'; I=\"$LOCALAPPDATA/Programs/FriedLiver/resources/app/extensions/friedliver-agents\"; sha256sum \"$I/dist/extension.js\"; grep -o '\"version\":\"[^\"]*\"' \"$LOCALAPPDATA/Programs/FriedLiver/resources/app/product.json\" | head -2; grep -o 'secondarySidebar' \"$I/package.json\" | head -1",
+  "timeout": 600000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:25:14.290Z",
+ "sh": "117717e602917e93409e52e9f1208a0e86d2d554abf8389cfc9465a2aaad84f0 *setup.exe\n\\754807b7bdf1778298dd02275e49c420e8a7d283f9591eeeb70ea2e70f88a2d5 *C:\\\\Users\\\\runneradmin\\\\AppData\\\\Local/Programs/FriedLiver/resources/app/extensions/friedliver-agents/dist/extension.js\nsecondarySidebar\n"
+}
