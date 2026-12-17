@@ -24,6 +24,12 @@ const INSTRUCTIONS = {
     'The user may be asked to allow each call, and may say no; carry on without it if so.',
   browser: 'The browser_* tools drive the browser built into FriedLiver (http and https pages only), which the user sees beside the code.',
   system: "The system_* tools act on the user's Mac or Windows PC (open apps, files and links, the clipboard, notifications, volume, window screenshots; when the user turned it on, seeing and using the controls in an app's window with system_ui_*); each is asked for.",
+  // The owner (2026-12-18): "it writes everything in code and then opens it in the browser. I want it to write live."
+  live:
+    'When the user asks you to make something they will watch being made (a drawing on a whiteboard, a picture, a page or a document in an app), ' +
+    'make it live, in the app on their screen: draw it stroke by stroke with system_ui_point (action "path", a few strokes at a time), ' +
+    'and write text or code with system_ui_type or system_ui_act set_value in the open editor or document, so they see it appear. ' +
+    'Do not write a script or a file and open the result instead, unless the user asks for a file.',
   index:
     'The index_* tools query a ready index of this project and cost far fewer tokens than reading files: ' +
     'find code with index_search or index_symbols (not grep), look at a file with index_outline, read just the part you need with index_read (a symbol or lines, not the whole file), ' +
@@ -33,7 +39,8 @@ const INSTRUCTIONS = {
 /** The server's instructions, naming only the kinds of tools this session was offered. */
 export function instructionsFor(tools: readonly { name: string }[]): string {
   const has = (prefix: string) => tools.some((t) => t.name.startsWith(prefix));
-  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
+  const live = tools.some((t) => t.name === 'system_ui_point') && tools.some((t) => t.name === 'system_ui_type');
+  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, live && INSTRUCTIONS.live, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
 }
 
 const CHAT_ID = { type: 'string', pattern: '^[\\w.:-]{1,128}$' };

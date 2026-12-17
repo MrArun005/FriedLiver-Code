@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { OMIT_ENV, PROTOCOL_VERSIONS, TOOLS, handle, omittedTools, toolsFor } from '../src/bridge/mcp';
+import { OMIT_ENV, PROTOCOL_VERSIONS, TOOLS, handle, instructionsFor, omittedTools, toolsFor } from '../src/bridge/mcp';
 import { BRIDGE_LIMITS, TOKEN_ENV, BRIDGE_ENV } from '../src/bridge/protocol';
 import { AGENT_KEYS } from '../src/shared/model';
 import { SYSTEM_TOOLS, UI_TOOLS, type SystemTool } from '../src/shared/system';
@@ -133,6 +133,13 @@ describe('tools/list carries only what a session can use', () => {
     const init = handle(request(3, 'initialize', { protocolVersion: '2025-06-18' }), false, omit) as { reply: { result: { instructions: string } } };
     expect(init.reply.result.instructions).not.toMatch(/index_|system_/);
     expect(init.reply.result.instructions).toContain('browser_*');
+  });
+
+  it('tells an agent that can draw and type in apps to make things live on screen, not as a file opened after', () => {
+    expect(instructionsFor([{ name: 'system_open' }, { name: 'system_ui_point' }, { name: 'system_ui_type' }])).toMatch(/make it live[\s\S]*system_ui_point \(action "path"[\s\S]*Do not write a script or a file and open the result instead/);
+    // Without the pointer or typing (Linux, or turned off): nothing about it.
+    expect(instructionsFor([{ name: 'system_open' }, { name: 'system_ui_type' }])).not.toMatch(/make it live/);
+    expect(instructionsFor([{ name: 'browser_open' }])).not.toMatch(/make it live/);
   });
 
   it('takes the list the editor worked out over stdio', async () => {
