@@ -75,3 +75,6 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
 {"relay": {"say": "Opening the form in Chrome."}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_open", "args": {"url": "http://localhost:8777/", "in": "Chrome"}}, "relayWaitMs": 3500, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1700 772", "wait": 4000, "shot": true}
+{"sh": "node -e \"const fs=require('fs'),p=require('path');const f=p.join(process.env.APPDATA,'FriedLiver','User','settings.json');const s=JSON.parse(fs.readFileSync(f,'utf8'));s['friedliver.system.appControl']='doit';fs.writeFileSync(f,JSON.stringify(s,null,1));console.log(JSON.stringify(s))\"", "wait": 1500, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1850 926", "wait": 1200, "shot": true}
