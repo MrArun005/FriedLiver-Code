@@ -32,3 +32,5 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
 {"relay": {"say": "Let me look at what is in Downloads first."}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"exec": {"command": "powershell", "args": ["-NoProfile", "-Command", "Get-ChildItem $env:USERPROFILE\\Downloads -File | Select-Object Name,LastWriteTime | Format-Table -AutoSize | Out-String -Width 120"]}}, "relayWaitMs": 4000, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 426 88", "wait": 400, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1700 772", "wait": 4000, "shot": true}
