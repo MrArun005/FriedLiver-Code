@@ -1,0 +1,10 @@
+{
+ "n": 105,
+ "cmd": {
+  "sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$(cygpath -w \"$RUNNER_TEMP/minfl.ps1\")\"; E=$(find \"$LOCALAPPDATA/Programs\" -maxdepth 2 -iname \"FriedLiver Companion.exe\" | head -1); echo \"$E\"; cmd //c start \"\" \"$(cygpath -w \"$E\")\" </dev/null >/dev/null 2>&1; echo launched",
+  "wait": 12000,
+  "shot": true
+ },
+ "at": "2026-12-17T03:42:05.316Z",
+ "sh": "minimized Welcome - demo - FriedLiver [Administrator]\r\nC:\\Users\\runneradmin\\AppData\\Local/Programs/friedliver-companion/FriedLiver Companion.exe\nlaunched\n"
+}
