@@ -3,3 +3,8 @@
 {"record": "start", "shot": false}
 {"sh": "cmd //c start \"\" \"%LOCALAPPDATA%\\Programs\\FriedLiver\\FriedLiver.exe\" \"D:\\a\\_temp\\demo\" </dev/null >/dev/null 2>&1; echo launched", "shot": false}
 {"wait": 30000, "shot": true}
+{"prep": true, "shot": false}
+{"sh": "powershell -NoProfile -Command \"Set-DisplayResolution -Width 1920 -Height 1080 -Force\" >/dev/null 2>&1; echo res", "shot": false}
+{"sh": "set -e; mkdir -p \"$RUNNER_TEMP/rel\" && cd \"$RUNNER_TEMP/rel\"; gh api -H 'Accept: application/octet-stream' repos/MrArun005/FriedLiver-Code/releases/assets/891545869 > setup.exe; ./setup.exe //VERYSILENT //SUPPRESSMSGBOXES //NORESTART '//MERGETASKS=!runcode'; I=\"$LOCALAPPDATA/Programs/FriedLiver/resources/app/extensions/friedliver-agents\"; ls \"$I\"; cd \"$LIVE_TEST_DIR/..\"; node esbuild.mjs >/dev/null; cp -r dist/. \"$I/dist/\"; cp -r media/. \"$I/media/\"; cp package.json \"$I/package.json\"; grep -c 'took over' \"$I/dist/extension.js\"; git -C \"$LIVE_TEST_DIR/../../..\" log --oneline -3 | cat", "timeout": 900000, "shot": true}
+{"sh": "cmd //c start \"\" \"%LOCALAPPDATA%\\Programs\\FriedLiver\\FriedLiver.exe\" \"D:\\a\\_temp\\demo\" </dev/null >/dev/null 2>&1; echo launched", "shot": false}
+{"wait": 30000, "shot": true}
