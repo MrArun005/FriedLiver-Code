@@ -114,3 +114,5 @@
 {"relay": {"say": "Opening YouTube search for lofi music."}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_open", "args": {"url": "https://www.youtube.com/results?search_query=lofi+music", "in": "Chrome"}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 25000, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1700 772", "wait": 10000, "shot": true}
+{"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 25000, "shot": true}
