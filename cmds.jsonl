@@ -96,3 +96,4 @@
 {"relay": {"tool": "system_ui_read", "args": {"app": "Chrome"}}, "relayWaitMs": 25000, "shot": true}
 {"wait": 15000, "shot": true}
 {"relay": {"tool": "system_ui_read", "args": {"app": "Chrome"}}, "relayWaitMs": 25000, "shot": true}
+{"relay": {"tool": "system_ui_act", "args": {"app": "chrome", "action": "press", "id": "0.1.0.0.1.1.0.1.0.0.3.9.3.5.2"}}, "relayWaitMs": 3500, "shot": true}
