@@ -1,0 +1,24 @@
+{
+ "n": 53,
+ "cmd": {
+  "relay": {
+   "exec": {
+    "command": "powershell",
+    "args": [
+     "-NoProfile",
+     "-Command",
+     "$d=Join-Path $env:USERPROFILE 'Downloads'; $z=Join-Path $env:USERPROFILE 'Desktop\\PDFs this week.zip'; $f=Get-ChildItem $d -File -Filter *.pdf | Where-Object { $_.LastWriteTime -ge (Get-Date).Date.AddDays(-7) }; $f | ForEach-Object { $_.Name }; Compress-Archive -LiteralPath $f.FullName -DestinationPath $z -Force; 'zip: ' + $z + ' (' + (Get-Item $z).Length + ' bytes)'"
+    ]
+   },
+   "title": "Zip this week's PDFs from Downloads to Desktop\\PDFs this week.zip"
+  },
+  "relayWaitMs": 2500,
+  "shot": false
+ },
+ "at": "2026-12-17T03:32:52.069Z",
+ "relay": {
+  "pending": true,
+  "waitedMs": 2567,
+  "note": "no answer yet: an approval card may be open"
+ }
+}
