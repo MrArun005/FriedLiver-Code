@@ -1,0 +1,9 @@
+{
+ "n": 146,
+ "cmd": {
+  "sh": "R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; cat \"$R/prompt.txt\"; echo; tail -3 \"$R/log.jsonl\" | cut -c1-200",
+  "shot": false
+ },
+ "at": "2026-12-17T04:06:20.276Z",
+ "sh": "Ok, register.\n{\"at\":\"2026-12-17T03:40:42.386Z\",\"event\":\"prompt\",\"text\":\"Ok, register.\"}\n{\"at\":\"2026-12-17T03:40:45.155Z\",\"event\":\"tool\",\"tool\":\"system_ui_act\",\"ok\":true,\"ms\":1263}\n{\"at\":\"2026-12-17T03:41:48.604Z\",\"event\":\"end\",\"cancelled\":false}\n"
+}
