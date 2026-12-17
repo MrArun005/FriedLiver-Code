@@ -1,0 +1,9 @@
+{
+ "n": 113,
+ "cmd": {
+  "sh": "R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; cat \"$R/prompt.txt\"; echo; node -e \"const t=require(process.argv[1]);console.log(t.tools.map(x=>x.name).join(' '))\" \"$R/tools.json\"",
+  "shot": false
+ },
+ "at": "2026-12-17T03:44:13.423Z",
+ "sh": "Ok, register.\nlist_agents list_chats ask_agent send_to_chat read_chat remember index_search index_symbols index_read index_outline index_related index_diff index_changes browser_open browser_snapshot browser_click browser_type browser_screenshot browser_console browser_back browser_reload system_open system_apps system_focus system_clipboard_read system_clipboard_write system_notify system_volume system_screenshot_window system_screen system_ui_read system_ui_act system_ui_keys system_ui_point system_ui_type system_ui_plan system_ui_annotate system_window system_ui_say\n"
+}
