@@ -1,0 +1,9 @@
+{
+ "n": 82,
+ "cmd": {
+  "sh": "R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 700 \"$R/out/$f\"; echo; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/w.ps1\" | grep -iE 'chrome|friedliver'",
+  "shot": false
+ },
+ "at": "2026-12-17T03:37:24.513Z",
+ "sh": "{\"ok\":true,\"ms\":74560,\"content\":[{\"type\":\"text\",\"text\":\"Opened http://localhost:8777/ in Google Chrome: its window shows “Google Chrome” (the page has started loading; read it with system_ui_read, app “chrome”, before acting on it).\"}]}\nFriedLiver | Welcome - demo - FriedLiver [Administrator] | min=False | 953,0,1927,1039\nchrome | Google Chrome | min=False | 440,117,1480,914\n"
+}
