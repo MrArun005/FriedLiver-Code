@@ -1,0 +1,9 @@
+{
+ "n": 17,
+ "cmd": {
+  "sh": "base64 -d \"$RUNNER_TEMP/relay.b64\" > \"$LIVE_TEST_DIR/live-relay.mjs\" && grep -c 'terminal.create' \"$LIVE_TEST_DIR/live-relay.mjs\" && node --check \"$LIVE_TEST_DIR/live-relay.mjs\" && echo SYNTAX_OK",
+  "shot": false
+ },
+ "at": "2026-12-17T03:27:12.747Z",
+ "sh": "1\nSYNTAX_OK\n"
+}
