@@ -1,0 +1,10 @@
+{
+ "n": 124,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/vb/audio.ps1\" <<'PSEOF'\nSet-Service AudioEndpointBuilder -StartupType Automatic; Set-Service Audiosrv -StartupType Automatic\nStart-Service AudioEndpointBuilder -ErrorAction SilentlyContinue; Start-Service Audiosrv -ErrorAction SilentlyContinue\nGet-Service Audiosrv,AudioEndpointBuilder | Select Name,Status | Format-Table -AutoSize | Out-String\nStart-Sleep 3\nSet-PSRepository PSGallery -InstallationPolicy Trusted\nif (-not (Get-Module -ListAvailable AudioDeviceCmdlets)) { Install-PackageProvider NuGet -Force -Scope CurrentUser | Out-Null; Install-Module AudioDeviceCmdlets -Force -Scope CurrentUser }\nImport-Module AudioDeviceCmdlets\nGet-AudioDevice -List | Select Index,Default,Type,Name | Format-Table -AutoSize | Out-String -Width 160\n$play = Get-AudioDevice -List | Where-Object { $_.Type -eq 'Playback' -and $_.Name -like '*CABLE Input*' } | Select -First 1\n$rec  = Get-AudioDevice -List | Where-Object { $_.Type -eq 'Recording' -and $_.Name -like '*CABLE Output*' } | Select -First 1\nif ($play) { Set-AudioDevice -ID $play.ID | Out-Null; \"default playback: \" + $play.Name }\nif ($rec)  { Set-AudioDevice -ID $rec.ID | Out-Null; \"default recording: \" + $rec.Name }\nPSEOF\npowershell -NoProfile -ExecutionPolicy Bypass -File \"$(cygpath -w \"$RUNNER_TEMP/vb/audio.ps1\")\" </dev/null 2>&1 | tail -25",
+  "timeout": 240000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:52:13.690Z",
+ "sh": "\r\nName                  Status\r\n----                  ------\r\nAudioEndpointBuilder Running\r\nAudiosrv             Running\r\n\r\n\r\n\r\n\r\n"
+}
