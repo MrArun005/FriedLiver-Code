@@ -1,0 +1,11 @@
+{
+ "n": 118,
+ "cmd": {
+  "sh": "cd \"$RUNNER_TEMP/vb\"; powershell -NoProfile -Command \"$cat=(Get-ChildItem *64*.cat,*.cat | Select -First 1).FullName; $s=Get-AuthenticodeSignature $cat; $c=$s.SignerCertificate; 'signer: ' + $c.Subject; $st=New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher','LocalMachine'); $st.Open('ReadWrite'); $st.Add($c); $st.Close(); 'trusted'\" </dev/null 2>&1; W=$(cygpath -w \"$RUNNER_TEMP/vb/VBCABLE_Setup_x64.exe\"); timeout 150 powershell -NoProfile -Command \"Start-Process -Wait '$W' -ArgumentList '-i','-h'\" </dev/null; echo setup-exit $?; sleep 5; powershell -NoProfile -Command \"Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Select FriendlyName,Status | ft -auto | Out-String -Width 120\" </dev/null",
+  "timeout": 300000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:46:40.188Z",
+ "sh": "At line:1 char:123\r\n+ ... Get-AuthenticodeSignature ; =.SignerCertificate; 'signer: ' + .Subjec ...\r\n+                                                                  ~\r\nYou must provide a value expression following the '+' operator.\r\nAt line:1 char:124\r\n+ ... nticodeSignature ; =.SignerCertificate; 'signer: ' + .Subject; =New-O ...\r\n+                                                          ~~~~~~~~\r\nUnexpected token '.Subject' in expression or statement.\r\nAt line:1 char:263\r\n+ ... 'TrustedPublisher','LocalMachine'); .Open('ReadWrite'); .Add(); .Clos ...\r\n+                                                                  ~\r\nAn expression was expected after '('.\r\nAt line:1 char:273\r\n+ ... blisher','LocalMachine'); .Open('ReadWrite'); .Add(); .Close(); 'trus ...\r\n+                                                                  ~\r\nAn expression was expected after '('.\r\n    + CategoryInfo          : ParserError: (:) [], ParentContainsErrorRecordException\r\n    + FullyQualifiedErrorId : ExpectedValueExpression\r\n \r\nsetup-exit 124\n\r\n",
+ "shErr": ""
+}
