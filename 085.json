@@ -1,0 +1,19 @@
+{
+ "n": 85,
+ "cmd": {
+  "relay": {
+   "tool": "system_ui_read",
+   "args": {
+    "app": "chrome"
+   }
+  },
+  "relayWaitMs": 25000,
+  "shot": true
+ },
+ "at": "2026-12-17T03:38:41.530Z",
+ "relay": {
+  "pending": true,
+  "waitedMs": 25023,
+  "note": "no answer yet: an approval card may be open"
+ }
+}
