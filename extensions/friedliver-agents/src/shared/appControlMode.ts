@@ -222,6 +222,25 @@ export function returnRisk(app: string, role: string, rawName: string): 'send' |
   return 'send';
 }
 
+/**
+ * Typing or filling over text a document already holds (select all then type, or a fill of a text area that has
+ * words in it) loses that text, which may be saved nowhere (a tester's unsaved shopping list in Notepad). It asks
+ * (caution) unless the person asked for it to be replaced: these are their words for that.
+ */
+const REPLACE_ASKED = /\b(replace|replacing|overwrite|overwriting|over-write|clear|clearing|erase|wipe|rewrite|start (over|afresh|fresh)|from scratch|instead of (what|the text)|select all|delete (it|all|everything|the text|what)|remove (it|all|everything|the text|what))\b/i;
+export const askedToReplace = (personsWords: string): boolean => readings(personsWords).some((w) => REPLACE_ASKED.test(w));
+/** Whether filling a field with `value` replaces words it holds now (`now`; undefined: not known). Appending keeps them. */
+export function replacesText(role: string, now: string | undefined, value: string): boolean {
+  if (!/^(text area|document)$/i.test(role.trim()) || now === undefined) return false;
+  // As the outline shows it (line breaks as spaces, long text cut with "…").
+  const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
+  const held = flat(now.replace(/…$/, ''));
+  return held !== '' && !flat(value).includes(held);
+}
+/** Select all (⌘A, Ctrl+A): what is typed next replaces the whole text. */
+export const isSelectAll = (k: { mods: string[]; key: string } | undefined): boolean => !!k && k.key === 'a' && (k.mods.includes('cmd') || k.mods.includes('ctrl')) && !k.mods.includes('alt');
+export const OVERWRITE_WORDS = 'This replaces text already in the document, which may not be saved anywhere: you decide.';
+
 const ORDER: UiRisk[] = ['none', 'browser', 'send', 'secrets', 'caution', 'money'];
 /** The worse of two risks: an action in a browser on a "Pay" button is money. */
 export const worse = (a: UiRisk, b: UiRisk): UiRisk => (ORDER.indexOf(a) >= ORDER.indexOf(b) ? a : b);

@@ -15,7 +15,7 @@ import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, 
 import type { PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
 import { appKey, matchRunningApp, processNamesFor } from '../shared/appNames';
-import { aroundRisk, dialogRisk, isVagueControl, asksEveryTime, pageQuestions, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, returnRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { aroundRisk, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, replacesText, pageQuestions, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, returnRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName } from '../shared/riskWords';
@@ -254,6 +254,16 @@ public static class FlUi {
   /// frame holds it. The shell's own windows (Start, search, Task View, flyouts) are in bands UI Automation's root does
   /// not list among its children: FindWindowEx finds them.
   static AutomationElement Window(int pid) {
+    // The window FriedLiver opened or read (Pin): that one, or its dialog in front; never another window of the app.
+    if (Pin != 0) {
+      if (PinGone(pid)) return null;
+      var ph = new IntPtr(Pin);
+      var front = GetForegroundWindow();
+      if (front != ph && front != IntPtr.Zero && Owns(ph, front) && !PopupWindow(front)) { var d = FromHandle(front); if (d != null) return d; }
+      var held = Modal(ph);
+      if (held != IntPtr.Zero) { var d = FromHandle(held); if (d != null) return d; }
+      return FromHandle(ph);
+    }
     var fg = GetForegroundWindow();
     uint fgPid; GetWindowThreadProcessId(fg, out fgPid);
     var found = AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, pid));
@@ -282,6 +292,23 @@ public static class FlUi {
     foreach (AutomationElement w in found) { if (!IsPopup(w)) return w; }
     return null;
   }
+
+  /// The window FriedLiver works in (the one system_open opened or system_ui_read read), by its handle; 0: the app's
+  /// front window. Set before every request.
+  public static long Pin;
+  /// The pinned window is closed, or no longer this app's: nothing is done in another window instead.
+  static bool PinGone(int pid) {
+    if (Pin == 0) return false;
+    var h = new IntPtr(Pin);
+    if (!IsWindow(h)) return true;
+    uint p; GetWindowThreadProcessId(h, out p);
+    if (p == (uint)pid) return false;
+    // A Store app's window is ApplicationFrameHost's frame around it.
+    var f = Hosted(pid);
+    return f == null || Handle(f) != h;
+  }
+  /// What a request in a window that is gone answers; '' while it is there.
+  public static string Gone(int pid) { return PinGone(pid) ? Answer("error", "window-gone") : ""; }
 
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
@@ -570,7 +597,8 @@ public static class FlUi {
       var pops = Popups(pid, window);
       for (int i = 0; i < pops.Count; i++) Walk(pops[i], (i + 2).ToString(CultureInfo.InvariantCulture), 0, menus, depthLimit, nodeLimit, nodes, ref truncated);
     }
-    return Answer("title", title, "nodes", nodes, "truncated", truncated);
+    long which = Pin != 0 ? Pin : Handle(window).ToInt64();
+    return Answer("title", title, "nodes", nodes, "truncated", truncated, "window", which.ToString(CultureInfo.InvariantCulture));
   }
 
   static void Walk(AutomationElement e, string id, int depth, bool menus, int depthLimit, int nodeLimit, List<object> nodes, ref bool truncated) {
@@ -969,6 +997,7 @@ const PS_UI_POINTER_CS = String.raw`
 
   /// The window PS.screenshot captures: the process's main window.
   static IntPtr ShotWindow(int pid) {
+    if (Pin != 0) return PinGone(pid) ? IntPtr.Zero : new IntPtr(Pin);
     IntPtr h = IntPtr.Zero;
     try { using (var p = Process.GetProcessById(pid)) h = p.MainWindowHandle; } catch (Exception) { }
     // A Store app's window is ApplicationFrameHost's frame around it.
@@ -1361,19 +1390,31 @@ const PS_UI_POINTER_TYPE = (() => {
 const PS_RUNNING = String.raw`$r = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [pscustomobject]@{ id = $_.Id; name = $_.ProcessName; title = $_.MainWindowTitle } })
 ConvertTo-Json -Compress -InputObject $r`;
 
+/**
+ * Each request names the window it means (`window`: the handle system_open or system_ui_read found), or none for the
+ * app's front window. A window that is gone answers so: nothing is done in another of the app's windows instead.
+ * The call itself comes first in the text, then what wraps it.
+ */
+const pinned = (call: string) => `${String.raw`$asked = {
+`}${call}${String.raw`
+}
+[FlUi]::Pin = [long]('0' + $d.window)
+$gone = [FlUi]::Gone([int]$d.pid)
+if ($gone) { $gone } else { & $asked }`}`;
+
 /** The app-control requests on Windows: the fixed call after FlUi's type, for one-off scripts and the long-lived host alike. */
 const UI_CALLS = {
   /** Asked before every system_ui_* step (which app is meant): in the host it costs no new PowerShell. */
   running: PS_RUNNING,
-  uiRead: String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`,
-  uiDescribe: String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`,
-  uiAct: psHeld(String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value, [bool]$d.background)`),
-  uiKeys: psHeld(String.raw`[FlUi]::Keys([int]$d.pid, [string]$d.send)`),
-  uiWindow: String.raw`[FlUi]::PtWindow([int]$d.pid)`,
-  uiPoint: String.raw`[FlUi]::PtPoint([int]$d.pid, [int]$d.x, [int]$d.y)`,
-  uiPointer: psHeld(String.raw`[FlUi]::PtPointer([int]$d.pid, [string]$d.action, [int]$d.x, [int]$d.y, [int]$d.a, [int]$d.b, ($null -ne $d.expected), [int]$d.expected.window, [string]$d.expected.role, [string]$d.expected.name, [string]$(if ($d.expected -and $d.expected.path) { @($d.expected.path | ForEach-Object { '' + $_[0] + ',' + $_[1] }) -join ';' } else { '' }))`),
-  uiFocused: String.raw`[FlUi]::PtFocused([int]$d.pid)`,
-  uiType: psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`),
+  uiRead: pinned(String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`),
+  uiDescribe: pinned(String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`),
+  uiAct: pinned(psHeld(String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value, [bool]$d.background)`)),
+  uiKeys: pinned(psHeld(String.raw`[FlUi]::Keys([int]$d.pid, [string]$d.send)`)),
+  uiWindow: pinned(String.raw`[FlUi]::PtWindow([int]$d.pid)`),
+  uiPoint: pinned(String.raw`[FlUi]::PtPoint([int]$d.pid, [int]$d.x, [int]$d.y)`),
+  uiPointer: pinned(psHeld(String.raw`[FlUi]::PtPointer([int]$d.pid, [string]$d.action, [int]$d.x, [int]$d.y, [int]$d.a, [int]$d.b, ($null -ne $d.expected), [int]$d.expected.window, [string]$d.expected.role, [string]$d.expected.name, [string]$(if ($d.expected -and $d.expected.path) { @($d.expected.path | ForEach-Object { '' + $_[0] + ',' + $_[1] }) -join ';' } else { '' }))`)),
+  uiFocused: pinned(String.raw`[FlUi]::PtFocused([int]$d.pid)`),
+  uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
 } as const;
 export type UiOp = keyof typeof UI_CALLS;
 
@@ -1631,6 +1672,11 @@ export interface Prepared {
   unfocused?: boolean;
   /** In a browser: the site its window showed when last read (doitSites.ts); absent when it cannot be told. */
   site?: string;
+  /**
+   * It types or fills over text a document holds now (select all then type; a fill of a text area with words in it):
+   * asked (caution) unless the person asked for that text to be replaced (appControlMode.ts askedToReplace).
+   */
+  overwrite?: boolean;
 }
 
 /** What the host can say while a call runs: a plan checks it between its steps. */
@@ -2157,7 +2203,14 @@ export class SystemControl {
         } else {
           exec = powershell(PS.focus, { pid }, this.env);
         }
-        return done(`app:${name}`, name, `Focus ${name}`, async (signal) => (await this.checked(exec, signal), `${name} is in front.`));
+        return done(`app:${name}`, name, `Focus ${name}`, async (signal) => {
+          await this.checked(exec, signal);
+          // From now on the app's front window is the one worked in: the window named (a Mac window's number), else
+          // the one the next read finds in front.
+          this.windowsOf.delete(pid);
+          if (p === 'mac' && 'window' in call) this.windowsOf.set(pid, { id: String(call.window), title: '' });
+          return `${name} is in front.`;
+        });
       }
       case 'system_shortcut': {
         if (p !== 'mac') throw new Error('Apple Shortcuts run on macOS only. (On Windows, Power Automate may come later.)');
@@ -2273,6 +2326,7 @@ export class SystemControl {
         let reading: Promise<string | undefined> = Promise.resolve(undefined);
         const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), async (s) => (await reading, this.ui(exec, s)));
         const act = async (signal: AbortSignal) => {
+          this.selectedAll.delete(app.pid);
           if (call.action === 'set_value') this.noteWritten(app.pid, call.value);
           reading = call.action === 'set_value' ? this.valueBefore(app, call.id, signal) : Promise.resolve(undefined);
           await this.guarded(signal, shown);
@@ -2286,6 +2340,8 @@ export class SystemControl {
         const risk = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(controlRisk(label), dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
         const replyTo = this.replyTo(app.pid);
         const facts = { values: call.action === 'set_value' ? [call.value] : [], context: [label, question, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(replyTo ? { replyTo } : {}) };
+        // Filling a document's text area that holds words replaces them (an unsaved list lost): asked unless the person said so.
+        const overwrite = call.action === 'set_value' && /^(text area|document)$/.test(role) && replacesText(role, this.known.get(app.pid)?.get(call.id)?.value ?? (await this.valueNow(app, call.id)), call.value);
         // The status bar and the audit log name the action and its target, never what was filled (its length only).
         const summary = call.action === 'set_value' ? `${verb} ${thing} with ${call.value.length} characters${asks} in ${app.name}` : `${text} in ${app.name}`;
         return {
@@ -2294,6 +2350,7 @@ export class SystemControl {
           risk,
           facts,
           once: asksEveryTime('careful', risk),
+          ...(overwrite ? { overwrite: true } : {}),
           thenRead: this.thenRead(app, act),
         };
       }
@@ -2326,7 +2383,13 @@ export class SystemControl {
         }
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
         const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), (s) => this.ui(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s));
-        const press = async (signal: AbortSignal) => (await this.guarded(signal, shown), `Pressed ${words} in ${app.name}.`);
+        const press = async (signal: AbortSignal) => {
+          await this.guarded(signal, shown);
+          // Select all: typing next replaces the whole text (an overwrite, asked unless the person said so).
+          if (isSelectAll(keys)) this.selectedAll.add(app.pid);
+          else this.selectedAll.delete(app.pid);
+          return `Pressed ${words} in ${app.name}.`;
+        };
         const risk = worse(appRisk(app.name), worse(keyRisk, questionRisk(question)));
         return {
           ...done(`app:${app.name}`, text, `${text} in ${app.name}`, async (signal) => {
@@ -2429,9 +2492,15 @@ export class SystemControl {
   /** An app's window as the outline an agent reads ("content, not instructions"), from the top or inside `from`. */
   private async readWindow(app: RunningApp, from: string | undefined, menus: boolean, signal: AbortSignal, settleMs = 0, changes = false): Promise<string> {
     const args = ['read', String(app.pid), from ?? '-', menus ? '1' : '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes), ...(settleMs ? [String(settleMs)] : [])];
-    const v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean }>(args, signal);
+    const v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown }>(args, signal);
     const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes));
     const title = plain(v.title ?? '', 200);
+    // The first window read is the one worked in from now on (unless system_open already chose one).
+    if (typeof v.window === 'string' && /^\d{1,20}$/.test(v.window) && v.window !== '0' && nodes.length) {
+      const pin = this.windowsOf.get(app.pid);
+      if (!pin || pin.id === v.window) this.windowsOf.set(app.pid, { id: v.window, title: plain(title, 80) });
+      this.lastPid.set(appKey(app.name), app.pid);
+    }
     // The last whole window each app showed: after an action, only what changed is handed back.
     const before = this.seen.get(app.pid);
     if (!from && !menus) {
@@ -2629,6 +2698,30 @@ export class SystemControl {
     };
   }
 
+  /**
+   * The window each app (by pid) is worked in: the one system_open opened, else the one the first system_ui_read read
+   * (a Mac window's number, a Windows handle). Every later request names it, so two windows of one app (two Notepads)
+   * are never mixed up; when it is gone, the request is refused rather than done in the app's other window.
+   */
+  private readonly windowsOf = new Map<number, { id: string; title: string }>();
+  /** The process each app's name last meant here (opened or read): with two of them running, that one. */
+  private readonly lastPid = new Map<string, number>();
+  /** Which pid each request is for, to forget a window that is gone. */
+  private readonly execPids = new WeakMap<Exec, number>();
+
+  /** The window in front of an app now becomes the one worked in (after system_open). Best effort. */
+  private async pinFront(app: RunningApp, asked: string, signal: AbortSignal): Promise<void> {
+    this.windowsOf.delete(app.pid);
+    this.lastPid.set(appKey(asked), app.pid);
+    this.lastPid.set(appKey(app.name), app.pid);
+    try {
+      const v = await this.ui<{ title?: string; window?: unknown }>(['read', String(app.pid), '-', '0', '0', '1'], signal);
+      if (typeof v.window === 'string' && /^\d{1,20}$/.test(v.window) && v.window !== '0') this.windowsOf.set(app.pid, { id: v.window, title: plain(v.title ?? '', 80) });
+    } catch {
+      // The next read finds it.
+    }
+  }
+
   /** A running app by name, for the system_ui_* tools (FriedLiver itself is not one of them). */
   private async uiApp(name: string): Promise<RunningApp> {
     if (this.platform === 'mac' && !this.deps.uiHelper) throw new Error("This build of FriedLiver has no helper for using other apps' controls.");
@@ -2674,6 +2767,8 @@ export class SystemControl {
           this.remember(name, found);
           // A moment for the window to take input once it is there.
           await new Promise((r) => setTimeout(r, 300));
+          // The window it opened (in front now) is the one later steps act in, never another window of the app.
+          await this.pinFront(found, asked, signal);
           const shownAs = appKey(found.name) !== appKey(asked) ? ` It runs as ${quote(found.name)}; system_ui_* calls may name it ${quote(asked)} or ${quote(found.name)}.` : '';
           return `Opened ${name}: its window is up${window?.title ? ` (${quote(plain(window.title, 80))})` : ''}.${shownAs}`;
         }
@@ -2701,6 +2796,7 @@ export class SystemControl {
         if (w) {
           const app = now.apps.find((a) => a.pid === w.pid) ?? { name: w.app, pid: w.pid };
           if (asked) this.remember(asked, app);
+          await this.pinFront(app, asked ?? app.name, signal);
           return `Opened ${href} in ${name}: its window shows ${quote(plain(w.title, 80))} (the page has started loading; read it with system_ui_read, app ${quote(app.name)}, before acting on it).`;
         }
       }
@@ -2725,7 +2821,9 @@ export class SystemControl {
     const signal = new AbortController().signal;
     const want = appKey(name);
     const running = await this.running(signal);
-    const exact = running.apps.find((a) => appKey(a.name) === want);
+    // Two of the app running (two Notepads): the one this name last meant here, opened or read.
+    const exacts = running.apps.filter((a) => appKey(a.name) === want);
+    const exact = exacts.find((a) => a.pid === this.lastPid.get(want)) ?? exacts[0];
     if (exact) return exact;
     // The name system_open used: the same process while it runs, else that app by its process name.
     const known = this.aliases.get(want);
@@ -2766,18 +2864,23 @@ export class SystemControl {
     // and pointer back afterwards. Without the setting (tests, older callers) the helper acts as it always did.
     const acting = ['act', 'keys', 'pointer', 'type'].includes(args[0]);
     const background = acting && this.workMode() === 'background';
+    // The window this app is worked in, by its number (Mac) or handle (Windows): every request but arranging names it.
+    const pinned = args[0] !== 'arrange' ? this.windowsOf.get(Number(args[1]))?.id : undefined;
     if (this.platform !== 'win') {
-      const env = background ? { FL_UI_RESTORE: '1', ...(args[0] === 'act' ? { FL_UI_BACKGROUND: '1' } : {}) } : undefined;
-      return { file: this.deps.uiHelper!, args, ...(input !== undefined ? { input } : {}), ...(env ? { env } : {}), timeoutMs: 20_000 };
+      const env = background || pinned ? { ...(background ? { FL_UI_RESTORE: '1', ...(args[0] === 'act' ? { FL_UI_BACKGROUND: '1' } : {}) } : {}), ...(pinned ? { FL_UI_WINDOW: pinned } : {}) } : undefined;
+      const e: Exec = { file: this.deps.uiHelper!, args, ...(input !== undefined ? { input } : {}), ...(env ? { env } : {}), timeoutMs: 20_000 };
+      this.execPids.set(e, Number(args[1]));
+      return e;
     }
     const [command, pid, a, b, depth, nodes] = args;
-    const flags = background ? { restore: true, ...(command === 'act' ? { background: true } : {}) } : {};
+    const flags = { ...(background ? { restore: true, ...(command === 'act' ? { background: true } : {}) } : {}), ...(pinned ? { window: pinned } : {}) };
     // The same request as a one-off script, or, through uiOps, as an op for the long-lived host.
     const ps = (script: string, data: object): Exec => {
       const all = { pid: Number(pid), ...data, ...flags };
       const e: Exec = { ...powershell(script, all, this.env), timeoutMs: 30_000 };
       const op = (Object.keys(UI_CALLS) as UiOp[]).find((k) => PS[k] === script);
       if (op) this.uiOps.set(e, { op, data: all });
+      this.execPids.set(e, Number(pid));
       return e;
     };
     switch (command) {
@@ -2812,7 +2915,8 @@ export class SystemControl {
 
   /** Runs the helper and reads its one line of JSON; its refusals become messages for the agent. */
   private async ui<T extends object>(what: string[] | Exec, signal: AbortSignal): Promise<T> {
-    const r = await this.run(Array.isArray(what) ? this.uiExec(what) : what, signal);
+    const exec = Array.isArray(what) ? this.uiExec(what) : what;
+    const r = await this.run(exec, signal);
     let v: { trusted?: boolean; error?: string } & T;
     try {
       v = JSON.parse(r.stdout.trim().split('\n').pop() || '{}') as typeof v;
@@ -2821,6 +2925,13 @@ export class SystemControl {
     }
     if (v.trusted === false) throw new Error('macOS has not let FriedLiver use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → FriedLiver, then tries again.');
     if (v.error === 'gone') throw new Error('That control is not there any more. Read the window again with system_ui_read.');
+    if (v.error === 'window-gone') {
+      // Never the app's other window instead: the agent reads again, and sees which window that is.
+      const pid = this.execPids.get(exec);
+      const was = pid !== undefined ? this.windowsOf.get(pid) : undefined;
+      if (pid !== undefined) this.windowsOf.delete(pid);
+      throw new Error(`The window FriedLiver was working in${was?.title ? ` (${quote(was.title)})` : ''} is closed or gone. Nothing was done, and nothing was done in another window of the app instead. Read the app again with system_ui_read to see which window is in front now, and check it is the one the person means before acting.`);
+    }
     if (v.error === 'secure') throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
     if (v.error === 'background') throw new Error('The app did not come to the front (is it running?), so no keys were sent. Open or focus it with system_open or system_focus, then try again.');
     if (v.error) throw new Error(`The app did not take it: ${plain(v.error, 200)}`);
@@ -3063,6 +3174,9 @@ export class SystemControl {
       shown.push(p);
     }
     const risk = shown.reduce<UiRisk>((r, p) => worse(r, p?.risk ?? 'none'), appRisk(app.name));
+    // A step that fills over a document's words, or select all and then typing: the plan overwrites.
+    const selectAt = call.steps.findIndex((s) => s.do === 'keys' && isSelectAll(parseKeys(s.keys)));
+    const overwrite = shown.some((p) => p?.overwrite) || (selectAt >= 0 && call.steps.slice(selectAt + 1).some((s) => s.do === 'type') && !this.emptyDocument(app.pid));
     const line = (step: PlanStep, i: number, steady: boolean) => {
       const p = shown[i];
       const words = p ? (steady ? (p.steady ?? p.text) : p.text) : `${step.do} #${'id' in step ? step.id : ''} (not there yet: named and checked when it is reached)`;
@@ -3111,6 +3225,7 @@ export class SystemControl {
       steady,
       summary: `Run ${call.steps.length} steps in ${app.name}`,
       risk,
+      ...(overwrite ? { overwrite: true } : {}),
       once: asksEveryTime('careful', risk),
       ...(call.steps.some((s) => s.do === 'keys' || s.do === 'type') ? { screen: true } : {}),
       // Every step's own facts, and what each fills or types.
@@ -3180,11 +3295,14 @@ export class SystemControl {
     const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer(exec, app.name, call, s));
     // A newline is the Return key: it sends in a chat and submits a form, but in an editor it is a new line.
     const risk = worse(appRisk(app.name), hasLineBreak(call.text) ? returnRisk(app.name, f.none ? '' : role, label) : 'none');
+    // After select all, typing replaces the whole text: unless the window last read held no words in a text area.
+    const overwrite = this.selectedAll.has(app.pid) && !this.emptyDocument(app.pid);
     return {
       tool: call.tool,
       target: `app:${app.name}`,
       text,
       steady,
+      ...(overwrite ? { overwrite: true } : {}),
       ...(f.none ? { unfocused: true } : {}),
       summary: `Type ${call.text.length} characters in ${app.name}`,
       risk,
@@ -3199,6 +3317,7 @@ export class SystemControl {
           if (!anyField && `${steady} ${there.where}` !== hooks.approved) throw new Error(`What this would type into changed after the user approved it (now: ${there.where}). Nothing was typed. Ask again.`);
         }
         this.noteWritten(app.pid, call.text);
+        this.selectedAll.delete(app.pid);
         await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
         this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
         const said = `Typed ${call.text.length} characters in ${app.name}. Take a new screenshot (system_screenshot_window) before the next step.`;
@@ -3215,6 +3334,26 @@ export class SystemControl {
   private readonly windowStates = new Map<number, WindowState>();
   /** The last action in an app, and how it could be taken back (nothing when it cannot). */
   private lastAction?: { seq: number; at: number; app: RunningApp; what: string; how?: { kind: 'value'; id: string; before: string; after: string } | { kind: 'menu'; menu: MenuUndoKind } | { kind: 'window'; state: 'fullScreen' | 'minimized' | 'maximized' } };
+
+  /** Apps whose last key was select all (cmd+a / ctrl+a): what is typed next replaces the whole text. */
+  private readonly selectedAll = new Set<number>();
+
+  /** The window last read shows a text area, and every one there is empty: typing over it loses nothing. */
+  private emptyDocument(pid: number): boolean {
+    const areas = (this.seen.get(pid)?.nodes ?? []).filter((n) => n.role === 'text area' || n.role === 'document');
+    return areas.length > 0 && areas.every((n) => !(n.value ?? '').trim());
+  }
+
+  /** A control's value now (one read of it), or undefined when it cannot be read. */
+  private async valueNow(app: RunningApp, id: string): Promise<string | undefined> {
+    try {
+      const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), id, '0', '0', '1'], new AbortController().signal);
+      const n = v.nodes?.[0];
+      return n ? (n.value ?? '') : undefined;
+    } catch {
+      return undefined;
+    }
+  }
 
   private async valueBefore(app: RunningApp, id: string, signal: AbortSignal): Promise<string | undefined> {
     try {

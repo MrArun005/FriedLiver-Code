@@ -266,7 +266,7 @@ function quit(names: string[]): void {
   }
 }
 
-describe.runIf(ON && WIN)('the tester\'s four requests on a real Windows desktop', () => {
+describe.runIf(ON && WIN)('the tester\'s requests on a real Windows desktop', () => {
   let sys: SystemControl;
   let other: StandIn;
   let server: Server;
@@ -425,6 +425,44 @@ describe.runIf(ON && WIN)('the tester\'s four requests on a real Windows desktop
     // Only the take-over into another app asks; the person's clicks on FriedLiver never do.
     expect(r.cards.map((c) => c.why)).toEqual([expect.stringMatching(/took over/)]);
     quit(['notepad']);
+  }, 600_000);
+
+  // A tester's run (2026-12-17): with two Notepads open, the tools acted on the old one and overwrote its unsaved list.
+  it('5. two Notepads: work in the new one, the old one\'s unsaved list is untouched; replacing that list asks', async () => {
+    quit(['notepad']);
+    // The person's own Notepad with an unsaved list, made by another chat (its own SystemControl).
+    const theirs = new SystemControl({ home: os.homedir(), shotsBase: mkdtempSync(path.join(os.tmpdir(), 'fl-real-run-')), whileIWork: () => 'pause', appControl: () => 'doit', ownPids: () => [friedliver!.pid] });
+    try {
+      const old = realRun(theirs, 'Open Notepad and write my shopping list');
+      await old.step({ tool: 'system_open', app: 'Notepad' });
+      const oldArea = await old.find('Notepad', notepadText, 'the first Notepad\'s text');
+      await old.step({ tool: 'system_ui_act', app: 'Notepad', id: oldArea.id, action: 'set_value', value: 'Shopping list\nmilk\neggs' });
+      const r = await request(sys, 'Open a new Notepad and write: call mom', async ({ step, find, first, check }) => {
+        await step({ tool: 'system_open', app: 'Notepad' });
+        const area = await first('Notepad', notepadText, 'the new Notepad\'s text');
+        check(!/milk/.test(area.value ?? ''), `the first read showed the old Notepad: ${area.value ?? ''}`);
+        await step({ tool: 'system_ui_act', app: 'Notepad', id: area.id, action: 'focus' });
+        // The person looks at the chat: Notepad is no longer in front, and the old one may be next behind FriedLiver.
+        await friedliver!.click();
+        await step({ tool: 'system_ui_type', app: 'Notepad', text: 'call mom' });
+        const after = await find('Notepad', (n) => notepadText(n) && /call mom/.test(n.value ?? ''), 'the note in the new Notepad', 3);
+        expect(after.value).not.toMatch(/milk/);
+      });
+      expect(r.misses).toEqual([]);
+      expect(r.result).toBe('done');
+      expect(r.cards).toEqual([]);
+      // The old one still holds the list, and nothing else.
+      const kept = await old.find('Notepad', (n) => notepadText(n) && /milk/.test(n.value ?? ''), 'the list in the first Notepad', 3);
+      expect(kept.value).toMatch(/Shopping list\s+milk\s+eggs/);
+      expect(kept.value).not.toMatch(/call mom/);
+      // Filling that list with other words replaces it: it asks, though the chat is in Do it.
+      const replace = realRun(theirs, 'Put bread in my list');
+      await replace.step({ tool: 'system_ui_act', app: 'Notepad', id: kept.id, action: 'set_value', value: 'bread' });
+      expect(replace.report.cards.map((c) => c.why)).toEqual([expect.stringMatching(/replaces text already in the document/)]);
+    } finally {
+      await theirs.dispose();
+      quit(['notepad']);
+    }
   }, 600_000);
 });
 
