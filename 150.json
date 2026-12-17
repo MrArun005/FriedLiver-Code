@@ -1,0 +1,10 @@
+{
+ "n": 150,
+ "cmd": {
+  "sh": "for d in \"$APPDATA/FriedLiver Companion\" \"$APPDATA/friedliver-companion\" \"$LOCALAPPDATA/friedliver-companion\" \"$USERPROFILE/.friedliver\"; do [ -d \"$d\" ] && { echo \"== $d\"; find \"$d\" -maxdepth 3 -type f -newer \"$RUNNER_TEMP/say.txt\" -o -maxdepth 3 -type f -name '*.log' | head -20; }; done; for f in $(find \"$APPDATA\" \"$LOCALAPPDATA\" \"$USERPROFILE/.friedliver\" -maxdepth 4 -iname '*.log' -path '*ompanion*' 2>/dev/null | head -3); do echo \"--- $f\"; tail -25 \"$f\" | cut -c1-220; done; find \"$APPDATA\" \"$LOCALAPPDATA\" -maxdepth 5 -iname 'ggml*.bin' 2>/dev/null | head",
+  "timeout": 60000,
+  "shot": false
+ },
+ "at": "2026-12-17T04:07:24.857Z",
+ "sh": "== C:\\Users\\runneradmin\\AppData\\Roaming/FriedLiver Companion\nC:\\Users\\runneradmin\\AppData\\Roaming/FriedLiver Companion/Local Storage/leveldb/000003.log\n== C:\\Users\\runneradmin/.friedliver\n--- C:\\Users\\runneradmin\\AppData\\Roaming/FriedLiver\n--- Companion/Local\n--- Storage/leveldb/000003.log\n"
+}
