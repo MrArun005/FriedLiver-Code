@@ -44,3 +44,11 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1700 772", "wait": 3000, "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1700 772", "wait": 6000, "shot": true}
 {"sh": "sleep 1; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 1500 \"$R/out/$f\"; echo; ls \"$USERPROFILE/Downloads\" \"$USERPROFILE/Downloads/Goa Trip\"", "shot": true}
+{"relay": {"say": "Done: 5 photos renamed by date (yyyy-MM-dd HH.mm) and moved into Downloads\\Goa Trip."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1774 880", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nFind the PDFs I downloaded this week and zip them onto the Desktop.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"say": "Zipping the PDFs from the last 7 days onto your Desktop."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"exec": {"command": "powershell", "args": ["-NoProfile", "-Command", "$d=Join-Path $env:USERPROFILE 'Downloads'; $z=Join-Path $env:USERPROFILE 'Desktop\\PDFs this week.zip'; $f=Get-ChildItem $d -File -Filter *.pdf | Where-Object { $_.LastWriteTime -ge (Get-Date).Date.AddDays(-7) }; $f | ForEach-Object { $_.Name }; Compress-Archive -LiteralPath $f.FullName -DestinationPath $z -Force; 'zip: ' + $z + ' (' + (Get-Item $z).Length + ' bytes)'"]}, "title": "Zip this week's PDFs from Downloads to Desktop\\PDFs this week.zip"}, "relayWaitMs": 2500, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$(cygpath -w \"$RUNNER_TEMP/minfl.ps1\")\"", "wait": 2000, "shot": true}
