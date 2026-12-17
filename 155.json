@@ -1,0 +1,10 @@
+{
+ "n": 155,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/rec3.ps1\" <<'PSEOF'\nAdd-Type -AssemblyName System.Speech\n$e = New-Object System.Speech.Recognition.SpeechRecognitionEngine([System.Globalization.CultureInfo]'en-US')\n$e.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))\n$e.SetInputToDefaultAudioDevice()\n$p = Start-Process powershell -ArgumentList '-NoProfile','-Command','Start-Sleep 2; Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToDefaultAudioDevice(); $s.Speak(''Show me where dark mode is in Windows settings'')' -PassThru -WindowStyle Hidden\n$res = $e.Recognize([TimeSpan]::FromSeconds(12))\n\"heard: \" + $(if ($res) { $res.Text + ' (confidence ' + [math]::Round($res.Confidence,2) + ')' } else { '(nothing)' })\nPSEOF\ntimeout 50 powershell -NoProfile -ExecutionPolicy Bypass -File \"$(cygpath -w \"$RUNNER_TEMP/rec3.ps1\")\" </dev/null 2>&1 | tail -4",
+  "timeout": 70000,
+  "shot": false
+ },
+ "at": "2026-12-17T04:10:27.084Z",
+ "sh": ""
+}
