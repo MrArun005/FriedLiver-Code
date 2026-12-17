@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CompanionCore
 
 /// Talking to FriedLiver through the character: hold the shortcut (or click the mic) and say what to do.
@@ -99,6 +100,7 @@ final class VoiceController {
 
     func start(_ mode: Mode) {
         hideLater?.cancel()
+        speech.stopSpeaking(at: .immediate) // you talk: it stops talking
         prefix = ""
         to = nil
         if let why = busy() { return say(why) }
@@ -190,7 +192,18 @@ final class VoiceController {
         hideSoon(after: 20)
     }
 
+    /// Speak Replies (Wake Word menu; on unless turned off): the answer said aloud, never while the mic listens.
+    static var speaksReplies: Bool { UserDefaults.standard.object(forKey: "speakReplies") as? Bool ?? true }
+    private let speech = AVSpeechSynthesizer()
+
+    private func speak(_ reply: VoiceReply) {
+        guard VoiceController.speaksReplies, !isListening, let words = VoiceWire.spoken(reply) else { return }
+        speech.stopSpeaking(at: .word)
+        speech.speak(AVSpeechUtterance(string: words))
+    }
+
     private func replied(_ reply: VoiceReply) {
+        speak(reply)
         let line = VoiceWire.say(reply)
         if case .ready = reply, isListening { return } // already says where it talks to
         if panel.isVisible {

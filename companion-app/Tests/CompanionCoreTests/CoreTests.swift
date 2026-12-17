@@ -480,6 +480,20 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(VoiceWire.say(.stopped), "Stopped")
     }
 
+    func testWhatIsSaidAloudIsShortAndNeverTheRequestBack() {
+        XCTAssertEqual(VoiceWire.spoken(.started(agent: "Claude", text: "open my bank statement")), "Claude is on it.")
+        XCTAssertEqual(VoiceWire.spoken(.started(agent: "", text: "x")), "On it.")
+        XCTAssertEqual(VoiceWire.spoken(.stopped), "Stopped.")
+        XCTAssertEqual(VoiceWire.spoken(.said(agent: "Scout", text: "Done: the PDF is open.")), "Done: the PDF is open.")
+        XCTAssertNil(VoiceWire.spoken(.said(agent: "Scout", text: "")))
+        XCTAssertEqual(VoiceWire.spoken(.said(agent: "Scout", text: String(repeating: "a", count: 900)))?.count, 300)
+        XCTAssertEqual(VoiceWire.spoken(.error("Open a folder first.")), "Open a folder first.")
+        XCTAssertNil(VoiceWire.spoken(.ready(workspace: "shop")))
+        XCTAssertNil(VoiceWire.spoken(.sent(text: "x", into: "turn")))
+        XCTAssertNil(VoiceWire.spoken(.notes(id: "m1", partial: true, markdown: "")))
+        XCTAssertEqual(VoiceWire.spoken(.notes(id: "m1", partial: false, markdown: "")), "Notes ready.")
+    }
+
     func testUtteranceIdsAreDistinctAndFitTheProtocol() {
         var ids = UtteranceIDs(prefix: "k9")
         let a = ids.make(), b = ids.make()

@@ -146,6 +146,20 @@ public enum VoiceWire {
         case .notesError(_, let message): return "No notes: \(message)"
         }
     }
+
+    /// What the Companion says aloud for a reply (Speak Replies), or nil: short, and never the request read back.
+    /// Where the words went ("Added to the running request") and that it is ready stay on the panel only.
+    public static func spoken(_ reply: VoiceReply) -> String? {
+        switch reply {
+        case .started(let agent, _): return "\(agent.isEmpty ? "On it" : "\(agent) is on it")."
+        case .stopped: return "Stopped."
+        case .said(_, let text): return text.isEmpty ? nil : String(clean(text).prefix(300))
+        case .error: return say(reply)
+        case .notes(_, let partial, _): return partial ? nil : "Notes ready."
+        case .notesError: return say(reply)
+        case .ready, .sent, .notesWorking: return nil
+        }
+    }
 }
 
 /// A short id for each press of the mic, unique enough within a session.

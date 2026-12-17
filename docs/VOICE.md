@@ -21,6 +21,9 @@ first clause and gets "and then save it as notes" as more for the same request.
 - **Type as well.** The panel has a field: what you type there goes to the same request as what you say. The
   chat itself is an ordinary FriedLiver chat, so you can type into it in the editor too.
 - **Esc or ×** drops what was not sent yet and closes the panel.
+- **It answers aloud (Mac).** With *Character › Wake Word › Speak Replies* (on unless you turn it off), the
+  Companion says a short answer with the Mac's voice: "Claude is on it.", "Stopped.", what a named agent tells you,
+  and errors. It never reads your request back, never talks while the mic listens, and stops as soon as you talk.
 - **Linux**: the mic shows greyed out: "Voice isn't available on Linux yet".
 - **Or say its name: "Hey FriedLiver"** — or any name you give it ("Hey Thor", "Hey IronMan"). Off until you turn
   it on: *Character › Wake Word* on a Mac, *Settings › Wake Word* on Windows, where *Name…* sets the name (one to

@@ -312,7 +312,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             note("Listens while on, so it uses some battery"),
             .separator(),
             accurateSpeechItem(),
+            speakRepliesItem(),
         ])
+    }
+
+    /// The answer said aloud ("Claude is on it.", "Stopped.", what a named agent says); on unless turned off.
+    private func speakRepliesItem() -> NSMenuItem {
+        let on = VoiceController.speaksReplies
+        let item = action("Speak Replies", help: "Says the answer aloud, with this Mac's voice") { [weak self] in
+            UserDefaults.standard.set(!on, forKey: "speakReplies")
+            self?.character?.say(on ? "I'll answer on screen only." : "I'll say my answers aloud.", sticky: true)
+        }
+        item.state = on ? .on : .off
+        return item
     }
 
     /// whisper.cpp for the request (off by default on the Mac): its model is downloaded once, checked by SHA-256.
