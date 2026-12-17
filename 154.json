@@ -1,0 +1,10 @@
+{
+ "n": 154,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/rec2.ps1\" <<'PSEOF'\nAdd-Type -AssemblyName System.Speech\n$r = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()\n\"recognizers: \" + $r.Count\n$r | ForEach-Object { \"REC \" + $_.Culture.Name + \" \" + $_.Description }\nPSEOF\ntimeout 50 powershell -NoProfile -ExecutionPolicy Bypass -File \"$(cygpath -w \"$RUNNER_TEMP/rec2.ps1\")\" </dev/null 2>&1 | tail -5",
+  "timeout": 60000,
+  "shot": false
+ },
+ "at": "2026-12-17T04:10:08.006Z",
+ "sh": "recognizers: 1\r\nREC en-US Microsoft Speech Recognizer 8.0 for Windows (English - US)\r\n"
+}
