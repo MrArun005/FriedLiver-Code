@@ -1,0 +1,15 @@
+{
+ "n": 71,
+ "cmd": {
+  "relay": {
+   "say": "Done: budget.csv is sorted by amount (largest first) with a TOTAL row of 33,149. The original is saved as budget.backup.csv."
+  },
+  "relayWaitMs": 20000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:35:28.852Z",
+ "relay": {
+  "ok": true,
+  "text": ""
+ }
+}
