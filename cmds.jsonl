@@ -98,3 +98,5 @@
 {"relay": {"tool": "system_ui_read", "args": {"app": "Chrome"}}, "relayWaitMs": 25000, "shot": true}
 {"relay": {"tool": "system_ui_act", "args": {"app": "chrome", "action": "press", "id": "0.1.0.0.1.1.0.1.0.0.3.9.3.5.2"}}, "relayWaitMs": 3500, "shot": true}
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_read", "args": {"app": "chrome", "from": "0.1.0.0.1.1.0.1.1"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_read", "args": {"app": "chrome", "from": "0.1.0.0.1.1.0.1.2"}}, "relayWaitMs": 20000, "shot": false}
