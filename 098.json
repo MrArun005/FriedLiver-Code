@@ -1,0 +1,9 @@
+{
+ "n": 98,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nOk, register.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"",
+  "shot": false
+ },
+ "at": "2026-12-17T03:40:39.447Z",
+ "sh": "typed 13\r\n"
+}
