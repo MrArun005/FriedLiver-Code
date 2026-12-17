@@ -400,10 +400,18 @@ window.companion.onDoMove(() => doMove());
 window.companion.onSummon(async () => { if (!placed) { placed = true; placePet(); } await doMove(); });
 window.companion.onSay((line) => say(line));
 // Speak Replies: the system's own voices (Windows: its speech voices, on this PC), one answer at a time.
+let speaking = null; // the answer being said: its 'end' is dropped when it is cut off
 window.companion.onSpeak((words) => {
   if (!('speechSynthesis' in window)) return;
+  if (speaking) speaking.onend = null;
+  speaking = null;
   speechSynthesis.cancel();
-  if (words) speechSynthesis.speak(new SpeechSynthesisUtterance(words.slice(0, 300)));
+  if (!words) return;
+  const u = new SpeechSynthesisUtterance(words.slice(0, 300));
+  // Said in full (a cut-off answer's end was dropped above): the Companion may listen for more.
+  u.onend = () => { if (speaking === u) { speaking = null; window.companion.spoke(); } };
+  speaking = u;
+  speechSynthesis.speak(u);
 });
 window.companion.onPower(() => usePower());
 // Word came from Claude Code (its card shows at the top of the screen): out it comes, with a hop.

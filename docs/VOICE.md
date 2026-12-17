@@ -26,6 +26,10 @@ first clause and gets "and then save it as notes" as more for the same request.
   it.", "Stopped.", "Done." with the first sentence of the agent's answer when the request is finished, what a named
   agent tells you, and errors. It never reads your request back, never talks while the mic listens, and stops as soon
   as you talk.
+- **It keeps listening after an answer.** With the wake word on and *Keep Listening After an Answer* (next to Speak
+  Replies; on unless you turn it off), once the Companion has said an answer in full it listens about six seconds for
+  more, without the name: "Hey Thor, open Notes" … "Notes is on it." … "and make a shopping list". Silence ends it
+  quietly and the wake word listens again; an answer cut off because you started talking does not start it.
 - **Linux**: the mic shows greyed out: "Voice isn't available on Linux yet".
 - **Or say its name: "Hey FriedLiver"** — or any name you give it ("Hey Thor", "Hey IronMan"). Off until you turn
   it on: *Character › Wake Word* on a Mac, *Settings › Wake Word* on Windows, where *Name…* sets the name (one to

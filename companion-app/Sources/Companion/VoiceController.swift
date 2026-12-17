@@ -103,6 +103,7 @@ final class VoiceController {
         speech.stopSpeaking(at: .immediate) // you talk: it stops talking
         prefix = ""
         to = nil
+        followUp = false
         if let why = busy() { return say(why) }
         // No FriedLiver window listens: start it hidden; what is said meanwhile goes once it listens.
         guard link.connect() || link.startEditor() else { return problem("Install FriedLiver first: I pass what you say to its agents.") }
@@ -177,7 +178,9 @@ final class VoiceController {
         link.send(final ? VoiceWire.ended(utterance: id, seq: seq, text: text, to: to) : VoiceWire.partial(utterance: id, seq: seq, text: text, to: to))
         seq += 1
         if final {
+            let wasFollowUp = followUp
             stopListening()
+            if text.isEmpty, wasFollowUp { return panel.hide() }
             if text.isEmpty { panel.setStatus("I didn't catch that") }
             hideSoon()
         }
@@ -195,9 +198,32 @@ final class VoiceController {
     /// Speak Replies (Wake Word menu; on unless turned off): the answer said aloud, never while the mic listens.
     static var speaksReplies: Bool { UserDefaults.standard.object(forKey: "speakReplies") as? Bool ?? true }
     private let speech = AVSpeechSynthesizer()
+    /// Keep Listening (Wake Word menu; on unless turned off): once it has said its answer, it listens a few seconds
+    /// for more without the name, as in a conversation (the owner, 2026-12-18: "always ready to listen, just asking a
+    /// name to start, then it'll keep listening"). Silence ends it quietly and the wake word listens again.
+    static var keepsListening: Bool { UserDefaults.standard.object(forKey: "keepListening") as? Bool ?? true }
+    /// It finished saying an answer: the app frees the mic from the wake word, then calls listenAfterReply().
+    var onSpokeReply: () -> Void = {}
+    /// This listening is a follow-up after an answer: quiet means "nothing more", not "I didn't catch that".
+    private var followUp = false
+    private lazy var speechDone = SpeechDone { [weak self] in self?.spoke() }
+
+    private func spoke() {
+        guard VoiceController.keepsListening, !isListening, !speech.isSpeaking, busy() == nil else { return }
+        onSpokeReply()
+    }
+
+    /// Listens for more after an answer, without the name; a few seconds of silence ends it.
+    func listenAfterReply() {
+        guard !isListening else { return }
+        start(.toggle)
+        followUp = isListening
+        if followUp { panel.setStatus("Listening for more… stay quiet if that's all") }
+    }
 
     private func speak(_ reply: VoiceReply) {
         guard VoiceController.speaksReplies, !isListening, let words = VoiceWire.spoken(reply) else { return }
+        speech.delegate = speechDone
         speech.stopSpeaking(at: .word)
         speech.speak(AVSpeechUtterance(string: words))
     }
@@ -229,6 +255,7 @@ final class VoiceController {
         watch = nil
         utterance = nil
         prefix = ""
+        followUp = false
         character?.setListening(false)
         panel.setListening(false)
         if was { DispatchQueue.main.async { [weak self] in self?.onIdle() } }
@@ -256,7 +283,17 @@ final class VoiceController {
             guard let self, self.isListening else { return }
             let quiet = Date().timeIntervalSince(self.lastWords)
             let long = Date().timeIntervalSince(self.startedAt) > 120
-            if long || (self.mode == .toggle && (self.heardAny ? quiet > 2.5 : quiet > 8)) { self.finish() }
+            // A follow-up waits less for the first word: it was not asked for with the name.
+            if long || (self.mode == .toggle && (self.heardAny ? quiet > 2.5 : quiet > (self.followUp ? 6 : 8))) { self.finish() }
+        }
+    }
+
+    /// Told when an answer has been said in full (not when it was cut off: you started talking).
+    final class SpeechDone: NSObject, AVSpeechSynthesizerDelegate {
+        private let done: () -> Void
+        init(_ done: @escaping () -> Void) { self.done = done }
+        func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+            DispatchQueue.main.async(execute: done)
         }
     }
 

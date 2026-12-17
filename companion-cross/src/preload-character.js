@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('companion', {
   onSay: (fn) => ipcRenderer.on('say', (_e, line) => fn(line)),
   // Speak Replies: words to say aloud ('' stops talking).
   onSpeak: (fn) => ipcRenderer.on('speak', (_e, words) => fn(typeof words === 'string' ? words : '')),
+  // An answer was said in full (not cut off): Keep Listening may listen for more.
+  spoke: () => ipcRenderer.send('spoke'),
   // A click on a bubble that leads somewhere (to the editor, for an agent that waits).
   bubble: (action) => ipcRenderer.send('bubble', action),
   onPower: (fn) => ipcRenderer.on('power', () => fn()),

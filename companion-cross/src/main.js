@@ -290,7 +290,8 @@ function menuTemplate() {
         { type: 'separator' },
         { label: 'Accurate Speech (whisper.cpp, on this PC)', type: 'checkbox', checked: settings.accurateSpeech !== false, enabled: !!whisper.findBinary(), click: (item) => setAccurateSpeech(item.checked) },
         { label: whisperNow.state === 'ready' ? 'Model ready; the audio is never kept' : whisperNow.state === 'getting' ? 'Getting the model…' : 'Downloaded once, checked by SHA-256', enabled: false },
-        { label: 'Speak Replies', type: 'checkbox', checked: settings.speakReplies !== false, click: (item) => { settings.speakReplies = item.checked; saveSettings(); say(item.checked ? "I'll say my answers aloud." : "I'll answer on screen only.", { sticky: true }); } }] : []),
+        { label: 'Speak Replies', type: 'checkbox', checked: settings.speakReplies !== false, click: (item) => { settings.speakReplies = item.checked; saveSettings(); say(item.checked ? "I'll say my answers aloud." : "I'll answer on screen only.", { sticky: true }); } },
+        { label: 'Keep Listening After an Answer', type: 'checkbox', checked: settings.keepListening !== false, click: (item) => { settings.keepListening = item.checked; saveSettings(); say(item.checked ? "After an answer I'll listen a few seconds for more: no name needed." : "After an answer I'll wait for the name again.", { sticky: true }); } }] : []),
       ...notesSettingsItems(),
       { type: 'separator' },
       { label: 'Check for Updates Automatically', type: 'checkbox', checked: settings.autoUpdate !== false, click: (item) => { settings.autoUpdate = item.checked; saveSettings(); } },
@@ -894,7 +895,7 @@ function setVoiceShortcut(accel) { settings.voiceShortcut = accel; saveSettings(
 function voiceState() { return { listening: voiceNow.listening, words: voice.tail(voiceNow.words), status: voiceNow.status, level: voiceNow.level, tail: voiceTail, offerTyping: !!voiceNow.offerTyping }; }
 function voiceUpdate() { if (voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:state', voiceState()); }
 
-async function voiceStart(mode, to = null) {
+async function voiceStart(mode, to = null, followUp = false) {
   if (!VOICE.ok) { say(VOICE.why, { sticky: true }); return; }
   if (voiceNow.utterance) return;
   if (notesNow.id) { say('Taking notes: say "stop taking notes", or click the red dot', { sticky: true }); return; }
@@ -905,8 +906,8 @@ async function voiceStart(mode, to = null) {
   if (!(await voiceLink.connect()) && !startEditorForVoice()) { say('Install FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
   listener = listener || makeListener();
   const now = Date.now();
-  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: '', listening: true, level: 0,
-    status: talkingTo() });
+  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, followUp, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: '', listening: true, level: 0,
+    status: followUp ? "Listening for more… stay quiet if that's all" : talkingTo() });
   characterWin?.webContents.send('listening', true);
   showVoicePanel();
   listener.start(mode === 'hold');
@@ -918,7 +919,7 @@ async function voiceStart(mode, to = null) {
     // that quietly closes (a tester saw the menu's "Talk to FriedLiver" do that with no microphone).
     if (!voiceNow.gotAudio && Date.now() - voiceNow.startedAt > NO_AUDIO_MS) { voiceEvent({ kind: 'error', code: 'audio', message: voice.NO_AUDIO }); return; }
     const quiet = Date.now() - voiceNow.lastWords;
-    if (Date.now() - voiceNow.startedAt > 120_000 || (voiceNow.mode === 'toggle' && (voiceNow.heardAny ? quiet > 2500 : quiet > 8000))) voiceFinish();
+    if (Date.now() - voiceNow.startedAt > 120_000 || (voiceNow.mode === 'toggle' && (voiceNow.heardAny ? quiet > 2500 : quiet > (voiceNow.followUp ? 6000 : 8000)))) voiceFinish();
   }, 250);
 }
 // ---------- accurate speech: whisper.cpp on this PC (whisper.js) ----------
@@ -1221,6 +1222,8 @@ function voiceEvent(e) {
       voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words, voiceNow.to, e.front || voiceNow.front));
       // Heard sound but no words: said, out loud in the bubble and on the panel, which stays up with typing offered.
       const caught = !!String(voiceNow.words || '').trim();
+      // A follow-up after an answer that heard nothing: that was all; the panel goes quietly.
+      if (!caught && voiceNow.followUp) { voiceStopped(); hideVoicePanel(); return; }
       if (!caught) { voiceNow.status = voice.NOT_CAUGHT; voiceNow.offerTyping = true; say(voice.NOT_CAUGHT, { sticky: true }); }
       voiceStopped();
       voiceHideSoon(caught ? undefined : voice.NOT_CAUGHT_MS);
@@ -1288,6 +1291,16 @@ function speakReply(r) {
   if (words) characterWin?.webContents.send('speak', words);
 }
 function hush() { characterWin?.webContents.send('speak', ''); }
+/**
+ * Keep Listening (on unless turned off; with the wake word on): once an answer has been said in full, it listens a
+ * few seconds for more without the name, as in a conversation. Silence ends it quietly and the wake word listens again.
+ */
+function spokeReply() {
+  if (settings.keepListening === false || !settings.wakeWord || settings.wakeMuted || voiceNow.utterance || notesNow.id) return;
+  listener?.wakeOff();
+  wakeListening = false;
+  voiceStart('toggle', null, true);
+}
 function voiceReply(r) {
   if (notesReply(r)) return;
   speakReply(r);
@@ -1712,6 +1725,8 @@ ipcMain.on('menu:pick', (e, id, checked) => {
 });
 ipcMain.on('context-menu', (e) => { if (fromCharacter(e)) openMenu(); });
 ipcMain.on('bar', (e, name) => { if (fromCharacter(e)) openMenu(typeof name === 'string' ? name : null); });
+// The character window said an answer in full (Keep Listening).
+ipcMain.on('spoke', (e) => { if (e.sender === characterWin?.webContents) spokeReply(); });
 ipcMain.on('voice', (e, action) => {
   if (!fromCharacter(e)) return;
   if (action === 'toggle') voiceToggle();

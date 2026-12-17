@@ -228,6 +228,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wakeMuteKey = GlobalHotKey(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(controlKey | optionKey)) { [weak self] in self?.toggleWakeMute() }
         // After each request it listens for the wake word again.
         voice.onIdle = { [weak self] in self?.listenForWake() }
+        // Once it has said an answer, it listens for more without the name (Keep Listening), when the wake word is.
+        voice.onSpokeReply = { [weak self] in
+            guard let self, self.wakeOn, !self.wakeMuted, !self.notes.isOn else { return }
+            self.wake.stop()
+            self.voice.listenAfterReply()
+            if !self.voice.isListening { self.listenForWake() }
+        }
         listenForWake()
     }
 
@@ -313,6 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .separator(),
             accurateSpeechItem(),
             speakRepliesItem(),
+            keepListeningItem(),
         ])
     }
 
@@ -322,6 +330,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let item = action("Speak Replies", help: "Says the answer aloud, with this Mac's voice") { [weak self] in
             UserDefaults.standard.set(!on, forKey: "speakReplies")
             self?.character?.say(on ? "I'll answer on screen only." : "I'll say my answers aloud.", sticky: true)
+        }
+        item.state = on ? .on : .off
+        return item
+    }
+
+    private func keepListeningItem() -> NSMenuItem {
+        let on = VoiceController.keepsListening
+        let item = action("Keep Listening After an Answer", help: "A few seconds for more, without saying the name again") { [weak self] in
+            UserDefaults.standard.set(!on, forKey: "keepListening")
+            self?.character?.say(on ? "After an answer I'll wait for the name again." : "After an answer I'll listen a few seconds for more: no name needed.", sticky: true)
         }
         item.state = on ? .on : .off
         return item
