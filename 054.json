@@ -1,0 +1,10 @@
+{
+ "n": 54,
+ "cmd": {
+  "sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$(cygpath -w \"$RUNNER_TEMP/minfl.ps1\")\"",
+  "wait": 2000,
+  "shot": true
+ },
+ "at": "2026-12-17T03:32:56.102Z",
+ "sh": "minimized Welcome - demo - FriedLiver [Administrator]\r\n"
+}
