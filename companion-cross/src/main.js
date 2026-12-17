@@ -41,6 +41,18 @@ if (process.platform === 'win32') app.commandLine.appendSwitch('enable-features'
 const BUILTIN_DIR = path.join(__dirname, 'characters');
 const USER_DATA = app.getPath('userData');
 const SETTINGS_FILE = path.join(USER_DATA, 'settings.json');
+// An error nothing caught is written to errors.log and the Companion goes on. Electron's own answer, a modal error box,
+// stops the main process until someone closes it: a tray app with nobody at the screen then answers nothing (CI's
+// first-launch check saw the setup's Done and FriedLiver's choice go unanswered).
+const ERRORS_FILE = path.join(USER_DATA, 'errors.log');
+function logError(kind, err) {
+  try {
+    fs.mkdirSync(USER_DATA, { recursive: true });
+    fs.appendFileSync(ERRORS_FILE, `${new Date().toISOString()} ${kind}: ${err && err.stack ? err.stack : String(err)}\n`);
+  } catch { /* best effort */ }
+}
+process.on('uncaughtException', (err) => logError('uncaught', err));
+process.on('unhandledRejection', (err) => logError('unhandled rejection', err));
 // One press summons the character: brings it out if it is peeking, and plays its move.
 const DEFAULT_SHORTCUT = process.platform === 'darwin' ? 'Command+Shift+Space' : 'Control+Shift+Space';
 

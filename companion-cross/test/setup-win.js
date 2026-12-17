@@ -89,6 +89,8 @@ const press = (name) => ps(UIA, { WHAT: 'press', NAME: name });
 const dirs = ['FriedLiver Companion', 'friedliver-companion'].map((d) => path.join(process.env.APPDATA, d));
 const settingsFile = () => dirs.map((d) => path.join(d, 'settings.json')).find((f) => fs.existsSync(f));
 const readSettings = () => { const f = settingsFile(); return f ? JSON.parse(fs.readFileSync(f, 'utf8')) : {}; };
+/** What the Companion logged as errors nothing caught (main.js errors.log), for the log. */
+const errorsLogged = () => dirs.map((d) => path.join(d, 'errors.log')).filter((f) => fs.existsSync(f)).map((f) => fs.readFileSync(f, 'utf8')).join('\n').slice(-4000);
 const until = async (what, ok, ms = 20_000) => {
   const end = Date.now() + ms;
   for (;;) {
@@ -141,6 +143,7 @@ function regMic() {
     assert.deepStrictEqual(own && [own.character, own.by], ['owl', 'companion'], 'the choice is shared for FriedLiver');
     console.log('Done:', press('Done'));
     const done = await until(readSettings, (s) => s.setupDone === true);
+    if (done.setupDone !== true) { console.log('Done not taken; errors logged:', errorsLogged() || 'none'); picture('done-not-taken'); }
     assert.strictEqual(done.setupDone, true, 'the setup is finished');
     assert.strictEqual(done.wakeWord, true, 'the wake word is on');
     assert.deepStrictEqual(list(), ['NO WINDOW'], 'the window closed');
@@ -154,6 +157,7 @@ function regMic() {
       console.log('not taken: companion running', app.exitCode === null, 'settings', JSON.stringify({ character: panda.character, sharedSetupAt: panda.sharedSetupAt }), 'shared', fs.existsSync(shared) ? fs.readFileSync(shared, 'utf8') : 'none');
       console.log('windows now:', ps(String.raw`Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.ProcessName + ': ' + $_.MainWindowTitle }`).trim().split(/\r?\n/).join(' | '));
       picture('panda-not-taken');
+      console.log('errors logged:', errorsLogged() || 'none');
     }
     assert.strictEqual(panda.character, 'panda.svg', 'the character chosen in FriedLiver is taken');
     assert.strictEqual(panda.wakeWord, true);
