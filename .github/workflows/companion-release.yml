@@ -160,7 +160,8 @@ jobs:
         run: |
           npm version "$VERSION" --no-git-tag-version --allow-same-version
           npm run "dist:$TARGET"
-          if [ "$TARGET" = win ]; then test -f dist/win-unpacked/resources/whisper/whisper-cli.exe || { echo "::error::whisper-cli is not in the app"; exit 1; }; fi
+          # What is shipped (the unpacked app, the zip and the installer) carries whisper-cli and its checksum.
+          if [ "$TARGET" = win ]; then node scripts/check-package.js dist; fi
       - name: Add to the release
         env:
           GH_TOKEN: ${{ github.token }}

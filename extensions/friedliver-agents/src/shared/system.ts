@@ -199,6 +199,15 @@ export function alwaysAllowable(tool: SystemTool, target: string): boolean {
   return true;
 }
 
+/** The steps "Do it" takes without a card: they open, list, bring forward or look; nothing in an app is pressed. */
+export const DOIT_HARMLESS: ReadonlySet<SystemTool> = new Set(['system_open', 'system_apps', 'system_focus', 'system_screenshot_window', 'system_ui_read']);
+/** Whether "Do it" takes this step without a card: a harmless tool, not on an app that holds secrets or runs commands. */
+export function doitHarmless(tool: SystemTool, target: string): boolean {
+  if (!DOIT_HARMLESS.has(tool)) return false;
+  if (target.startsWith('app:') && isDangerousApp(target.slice(4))) return false;
+  return true;
+}
+
 /** A target for people: "Spotify", "https://example.com", "/Users/me/report.pdf", or "any chat" for none. */
 export function describeTarget(target: string): string {
   const m = /^(app|url|file):(.*)$/s.exec(target);
@@ -353,6 +362,9 @@ export interface UiNode {
   more?: boolean;
 }
 
+/** How deep a read inside a container goes: to the deepest id there is (24 parts), at least as deep as a whole read. */
+export const insideDepth = (from: string): number => Math.max(SYSTEM_LIMITS.uiDepth, 24 - from.split('.').length);
+
 /** The outline an agent reads: one control a line, indented by depth, capped in bytes. */
 export function uiOutline(app: string, title: string, nodes: UiNode[], truncated: boolean): string {
   const lines = [`${app}${title ? ` — ${title}` : ''}`];
@@ -368,7 +380,7 @@ export function uiOutline(app: string, title: string, nodes: UiNode[], truncated
     }
     lines.push(line);
   }
-  if (cut) lines.push('(More than fits: read again with `from` set to a control marked "more inside", or one whose children you need.)');
+  if (cut) lines.push('(More than fits: read again with `from` set to a control marked "more inside", or one whose children you need: everything inside it comes in that one read. An open dialog is listed first.)');
   return lines.join('\n');
 }
 

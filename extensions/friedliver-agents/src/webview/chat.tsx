@@ -56,6 +56,7 @@ import {
   needsYou,
   turnsOf,
   messageStamp,
+  workingLine,
 } from '../shared/view';
 import { agentName, chatName, chatTip, chatRef } from '../shared/names';
 import { applyFile, hashQuery, nextInCycle, slashOptions, slashQuery } from '../shared/session';
@@ -981,11 +982,7 @@ function TranscriptView({ chat, state, roster, conflicts, conflictKey, reveal, o
         ),
       )}
       <QueueList chat={chat} />
-      {chat.busy && !waitingNow && (
-        <div class="working" role="status">
-          <span class="spinner" aria-hidden="true" /> Working…
-        </div>
-      )}
+      <WorkingRow chat={chat} waiting={waitingNow} />
       {/* Read out what matters, not every streamed word. */}
       <div class="sr" aria-live="polite">
         {waitingNow ? `${agentName(chat.agent)} needs your decision` : chat.busy ? '' : turnsOf(chat) ? `${agentName(chat.agent)} finished` : ''}
@@ -1418,6 +1415,19 @@ function Composer({
   const [drafts, setDrafts] = usePersisted<Record<string, string>>('drafts', {});
   const [text, setTextState] = useState(drafts[chat.id] ?? '');
   const [caret, setCaret] = useState(0);
+  // The banners over the composer: their height is room at the transcript's foot (--banners-h), so they never
+  // cover the last card's own Allow button (a tester's -22 run: "Edits waiting" covered it).
+  const bannersRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = bannersRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const root = document.documentElement;
+    const set = () => root.style.setProperty('--banners-h', `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    set();
+    return () => (ro.disconnect(), root.style.removeProperty('--banners-h'));
+  }, []);
   const [pick, setPick] = useState(0);
   const [shut, setShut] = useState(false);
   /** The /discuss mention the picker is settling (its chip pressed, or Send pressed while it was unsettled). */
@@ -1513,7 +1523,10 @@ function Composer({
     if (asking) {
       if (!question) return;
       // Images go with an ordinary message; the host reads the leading @ there too.
-      if (attachments.length || refs.length) send({ type: 'send', chatId: chat.id, text: text.trim(), images: attachments, ...withRefs });
+      if (attachments.length || refs.length) {
+        sentAt.set(chat.id, Date.now());
+        send({ type: 'send', chatId: chat.id, text: text.trim(), images: attachments, ...withRefs });
+      }
       else send({ type: 'consult', chatId: chat.id, agent: question.agent, text: question.text });
       reset();
       return;
@@ -1534,6 +1547,7 @@ function Composer({
       return;
     }
     // While the agent works, the message waits in the queue and goes when the turn ends.
+    sentAt.set(chat.id, Date.now());
     send({ type: 'send', chatId: chat.id, text: text.trim(), images: attachments, ...withRefs });
     reset();
   };
@@ -1705,7 +1719,7 @@ function Composer({
             </p>
           </div>
         )}
-        <div class="banners">
+        <div class="banners" ref={bannersRef}>
           <AskingBar chat={chat} />
           {removed && (
             <div class="banner" role="status">
@@ -2000,3 +2014,19 @@ function Composer({
 }
 
 render(<App />, document.getElementById('root')!);
+
+/** When a message was sent from this view, per chat, until the host says its turn began: "Working…" shows at once. */
+const sentAt = new Map<string, number>();
+
+/** "Working…" from the moment a message is sent, with the step in flight named once it runs past a second. */
+function WorkingRow({ chat, waiting }: { chat: ChatView; waiting: boolean }) {
+  const now = useNow(chat.busy || sentAt.has(chat.id) ? 500 : 60_000);
+  if (chat.busy) sentAt.delete(chat.id);
+  const line = workingLine(chat, now, sentAt.get(chat.id), waiting);
+  if (!line) return null;
+  return (
+    <div class="working" role="status" data-working="">
+      <span class="spinner" aria-hidden="true" /> {line}
+    </div>
+  );
+}

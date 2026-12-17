@@ -695,8 +695,8 @@ export function markWindow(width: number, step: number, total: number): { marks:
   return { marks, openWidth: width - marks * step };
 }
 
-/** A mark-only tab's tooltip: the title, the agent, the status, and Auto when on. */
-export const tabTip = (chat: ChatView): string => `${chatTip(chat)} · ${STATUS_TITLES[statusOf(chat)]}${chat.approval === 'full' ? ' · Auto' : ''}`;
+/** A mark-only tab's tooltip: the title, the agent, the status, and Full auto when on. */
+export const tabTip = (chat: ChatView): string => `${chatTip(chat)} · ${STATUS_TITLES[statusOf(chat)]}${chat.approval === 'full' ? ' · Full auto' : ''}`;
 
 /** The tab a key goes to: Ctrl+Tab / Ctrl+Shift+Tab cycle (as browsers do, on every platform); Cmd+1..8 (Ctrl elsewhere) pick that tab, 9 the last. */
 export function tabForKey(
@@ -1201,7 +1201,7 @@ export function mapLayout(state: Pick<AppState, 'chats' | 'links'>, outsideSessi
     const next = () => top + M.laneHead + row++ * M.row;
     for (const chat of inLane) {
       const ny = next();
-      // An Auto chat's badge sits in the title's corner, so its title stops short of it.
+      // A Full auto chat's badge sits in the title's corner, so its title stops short of it.
       nodes.push({ chat, status: statusOf(chat), lane: agent, col: colOf(chat), x: colX(colOf(chat)), y: ny, cy: ny + M.nodeH / 2, title: clip(chat.title, chat.approval === 'full' ? 23 : 27) });
       grow(chat.id, chat.id, undefined, { x: colX(colOf(chat)), y: ny, col: colOf(chat) }, next, { agent });
     }
@@ -1434,4 +1434,30 @@ const agentsKey = (chat: ChatView, linked: ChatView[]) =>
 /** Agents button: its subagents' and linked chats' state, not the transcript text. */
 export function sameAgents<T extends { chat: ChatView; linked: ChatView[] }>(a: T, b: T): boolean {
   return agentsKey(a.chat, a.linked) === agentsKey(b.chat, b.linked);
+}
+
+/** How long a tool call runs before the chat names it beside "Working…" (ms). */
+export const WORKING_TOOL_MS = 1000;
+/** How long a message just sent shows "Working…" before the host has said the turn began (ms). */
+export const SENT_WORKING_MS = 15_000;
+
+/**
+ * The chat's "Working…" line (a tester's run, 2026-12-17: on a fresh machine the first steps took 9 s with nothing
+ * shown): from the moment a message is sent (`sentAt`, the webview's own clock, until the host says the turn began),
+ * all through the turn, with the step in flight named once it has run for more than a second ("Working… · Open
+ * Notepad · 3 s"). Undefined when nothing runs, or a decision waits (its card says so).
+ */
+export function workingLine(chat: Pick<ChatView, 'busy' | 'items'>, now: number, sentAt?: number, waiting = false): string | undefined {
+  if (waiting) return undefined;
+  const sent = sentAt !== undefined && now - sentAt < SENT_WORKING_MS;
+  if (!chat.busy && !sent) return undefined;
+  let tool: Extract<ChatView['items'][number], { kind: 'tool' }> | undefined;
+  for (let i = chat.items.length - 1; i >= 0 && !tool; i--) {
+    const it = chat.items[i];
+    if (it.kind === 'user') break;
+    if (it.kind === 'tool' && (it.status === 'pending' || it.status === 'in_progress') && it.startedAt !== undefined) tool = it;
+  }
+  if (!chat.busy || !tool || now - tool.startedAt! <= WORKING_TOOL_MS) return 'Working…';
+  const title = tool.title.replace(/\s+/g, ' ').trim();
+  return `Working… · ${title.length > 60 ? `${title.slice(0, 59)}…` : title} · ${Math.floor((now - tool.startedAt!) / 1000)} s`;
 }

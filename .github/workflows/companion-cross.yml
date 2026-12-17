@@ -123,7 +123,8 @@ jobs:
         shell: bash
         run: |
           npm run "dist:$TARGET"
-          if [ "$TARGET" = win ]; then test -f dist/win-unpacked/resources/whisper/whisper-cli.exe || { echo "::error::whisper-cli is not in the app"; exit 1; }; fi
+          # What is shipped (the unpacked app, the zip and the installer) carries whisper-cli and its checksum.
+          if [ "$TARGET" = win ]; then node scripts/check-package.js dist; fi
         env:
           TARGET: ${{ matrix.name }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

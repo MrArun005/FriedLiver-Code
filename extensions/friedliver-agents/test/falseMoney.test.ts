@@ -1,0 +1,47 @@
+// No red money card for what spends nothing (a tester's -22 run: "Sort order", "Order history", "Book a demo" and
+// downloads came up as payments), and the real ones stay red.
+import { describe, expect, it } from 'vitest';
+import { aroundRisk, controlRisk, isVagueControl, webRisk } from '../src/shared/appControlMode';
+
+const click = (label: string, around: string) => webRisk('browser_click', { label, around });
+const SHOP = 'Your basket · 2 items · Subtotal ₹2,399 · Delivery ₹100 · Order total ₹2,499 · Place order';
+
+describe('not money', () => {
+  it('sorting and order history, on a shop page with prices all around', () => {
+    for (const label of ['Sort order', 'Sort by price', 'Order history', 'Your order history', 'Track order', 'Order details']) {
+      expect(controlRisk(label), label).toBe('none');
+      expect(isVagueControl(label), label).toBe(false);
+      expect(click(label, SHOP), label).toBe('none');
+    }
+  });
+
+  it('booking a demo, a call or a meeting, with no price or checkout around', () => {
+    const page = 'See FriedLiver in action · Talk to our team · Book a demo · Pick a time that suits you';
+    for (const label of ['Book a demo', 'Book a call', 'Book a meeting', 'Book your free consultation']) {
+      expect(controlRisk(label), label).toBe('none');
+      expect(click(label, page), label).toBe('none');
+      expect(aroundRisk(page, label), label).toBe('none');
+    }
+  });
+
+  it('a download is never a payment, invoices and receipts included', () => {
+    for (const label of ['Download', 'Download invoice', 'Download receipt', 'Export to CSV', 'Print receipt'])
+      expect(click(label, 'Invoice #4411 · Amount paid ₹2,499 · Payment method UPI'), label).toBe('none');
+  });
+});
+
+describe('still money: the red hold', () => {
+  it('Book on EaseMyTrip with the fare, Place order, Pay, Continue under the total', () => {
+    expect(click('Book on EaseMyTrip', 'EaseMyTrip · ₹9,028 · Economy')).toBe('money');
+    expect(controlRisk('Place order')).toBe('money');
+    expect(controlRisk('Pay')).toBe('money');
+    expect(controlRisk('Pay ₹2,499')).toBe('money');
+    expect(click('Continue', SHOP)).toBe('money');
+    expect(controlRisk('Buy now')).toBe('money');
+  });
+
+  it('booking a demo where a price or a checkout is around it', () => {
+    expect(click('Book a demo', 'Pro plan · $49 per seat · Book a demo · Checkout')).toBe('money');
+    expect(controlRisk('Book a demo for ₹999')).toBe('money');
+  });
+});

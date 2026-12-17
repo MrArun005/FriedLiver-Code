@@ -2,6 +2,7 @@
 // A tiny ACP agent for tests. What it does depends on the prompt text:
 //   "edit <path>"     asks permission with a diff (in Ask mode), then writes <path> through the client
 //   "run"             runs a command in a client terminal and reports its output
+//   "perm-run <line>" like Gemini: asks permission to run <line> (kind execute), then runs it in a client terminal
 //   "native-edit <p>" edits <p> itself with node:fs, like Claude and Codex: a diff in the
 //                     permission request (Ask mode) and in the tool call, no fs/write_text_file
 //   "native-run"      runs a command itself, like Claude and Codex: no terminal/create, the output
@@ -1056,8 +1057,9 @@ async function run(client, sessionId) {
       // Inside FriedLiver this agent runs on Electron's binary; make the command run as Node too.
       env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }],
     }));
-  } catch {
-    await say(client, sessionId, 'You denied the command, so I skipped it.');
+  } catch (err) {
+    // What FriedLiver said, as a real agent shows it: its message and code.
+    await say(client, sessionId, `You denied the command, so I skipped it. (${err?.code ?? ''} ${err?.message ?? ''})`);
     return;
   }
   await tool(client, sessionId, {
@@ -1072,6 +1074,28 @@ async function run(client, sessionId) {
   const { output } = await client.request(acp.methods.client.terminal.output, { sessionId, terminalId });
   await client.request(acp.methods.client.terminal.release, { sessionId, terminalId });
   await tool(client, sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'run-1', status: 'completed' });
+  await say(client, sessionId, `exit ${exit.exitCode}: ${output.trim()}`);
+}
+
+/** Like Gemini: a permission request for the shell line, then the same line in a client terminal. */
+async function permRun(client, sessionId, line) {
+  const call = { toolCallId: 'perm-run-1', title: line, kind: 'execute', rawInput: { command: line } };
+  await tool(client, sessionId, { sessionUpdate: 'tool_call', ...call, status: 'pending' });
+  if (!(await allowed(client, sessionId, 'execute', call, ASK_OPTIONS))) {
+    await tool(client, sessionId, { sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: 'failed' });
+    return say(client, sessionId, 'You said no, so I skipped the command.');
+  }
+  let terminalId;
+  try {
+    ({ terminalId } = await client.request(acp.methods.client.terminal.create, { sessionId, command: line }));
+  } catch {
+    await tool(client, sessionId, { sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: 'failed' });
+    return say(client, sessionId, 'The terminal was refused.');
+  }
+  const exit = await client.request(acp.methods.client.terminal.waitForExit, { sessionId, terminalId });
+  const { output } = await client.request(acp.methods.client.terminal.output, { sessionId, terminalId });
+  await client.request(acp.methods.client.terminal.release, { sessionId, terminalId });
+  await tool(client, sessionId, { sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: 'completed' });
   await say(client, sessionId, `exit ${exit.exitCode}: ${output.trim()}`);
 }
 
@@ -1300,6 +1324,7 @@ acp
       await say(client, sessionId, 'Context cleared.');
     } else if (command.startsWith('/review')) await say(client, sessionId, `Reviewed ${command.slice(7).trim() || 'nothing'}: looks fine.`);
     else if (command === 'run') await run(client, sessionId);
+    else if (command.startsWith('perm-run ')) await permRun(client, sessionId, command.slice(9).trim());
     else if (command.startsWith('read-image ')) {
       const path = command.slice(11);
       await tool(client, sessionId, {

@@ -256,6 +256,15 @@ async function request(sys: SystemControl, words: string, run: (r: ReturnType<ty
 const WEATHER = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Weather in Pune</title></head><body>
 <h1>Weather in Pune</h1><p id="now">Now: 31°C, clear sky</p><p>Tomorrow: 29°C, light rain</p></body></html>`;
 
+/** A long results page with a booking dialog open over it, its button deep inside (a tester's Kayak run, 2026-12-17). */
+const BOOKING = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Flights BOM to DEL</title></head><body>
+<main><h1>Flights BOM to DEL</h1>${Array.from({ length: 500 }, (_, i) => `<div class="row"><span>Flight ${i + 1}</span> <span>₹${9000 + i * 7}</span> <button>View deal ${i + 1}</button></div>`).join('\n')}</main>
+<div role="dialog" aria-modal="true" aria-label="Book your flight" style="position:fixed;top:10%;left:20%;width:60%;background:#fff;border:2px solid #333;padding:16px">
+<div><div><div><div><div><div><div><div>
+<p>EaseMyTrip ₹9,028</p><button>Book on EaseMyTrip</button>
+</div></div></div></div></div></div></div></div>
+</div></body></html>`;
+
 function quit(names: string[]): void {
   for (const n of names) {
     try {
@@ -266,7 +275,7 @@ function quit(names: string[]): void {
   }
 }
 
-describe.runIf(ON && WIN)('the tester\'s four requests on a real Windows desktop', () => {
+describe.runIf(ON && WIN)('the tester\'s requests on a real Windows desktop', () => {
   let sys: SystemControl;
   let other: StandIn;
   let server: Server;
@@ -298,7 +307,7 @@ describe.runIf(ON && WIN)('the tester\'s four requests on a real Windows desktop
     sys = new SystemControl({ home: os.homedir(), shotsBase: mkdtempSync(path.join(os.tmpdir(), 'fl-real-run-')), whileIWork: () => 'pause', appControl: () => 'doit', ownPids: () => [friedliver!.pid] });
     server = createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      res.end(WEATHER);
+      res.end(_req.url?.startsWith('/booking') ? BOOKING : WEATHER);
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/weather`;
@@ -425,6 +434,126 @@ describe.runIf(ON && WIN)('the tester\'s four requests on a real Windows desktop
     // Only the take-over into another app asks; the person's clicks on FriedLiver never do.
     expect(r.cards.map((c) => c.why)).toEqual([expect.stringMatching(/took over/)]);
     quit(['notepad']);
+  }, 600_000);
+
+  // A tester's run (2026-12-17): with FriedLiver minimized, a waiting approval gave no sign at all. FriedLiver's window
+  // (its stand-in) is really minimized; the person must be told by the system's notification, and the window stays down.
+  it('8. FriedLiver minimized: a waiting decision is said by the system\'s notification', async () => {
+    const MIN = String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlMin { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h); }'
+$p = Get-Process -Id ([int]$env:FL_PID)
+if ($env:FL_ACT -eq 'min') { [void][FlMin]::ShowWindow($p.MainWindowHandle, 6); Start-Sleep -Milliseconds 500 }
+if ($env:FL_ACT -eq 'restore') { [void][FlMin]::ShowWindow($p.MainWindowHandle, 9) }
+[FlMin]::IsIconic($p.MainWindowHandle)`;
+    const HISTORY = String.raw`[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+$h = [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($app)
+@($h | ForEach-Object { $_.Content.GetXml() }) -join "
+"`;
+    try {
+      expect(ps(MIN, { FL_PID: String(friedliver!.pid), FL_ACT: 'min' }).trim()).toBe('True');
+      await sys.waitingAlert({ body: 'Claude wants to use Notepad', careful: false, pids: [friedliver!.pid] });
+      await sleep(1500);
+      const shown = ps(HISTORY);
+      console.log(`[minimized] toast history: ${shown.slice(0, 400)}`);
+      expect(shown).toMatch(/FriedLiver is waiting for you/);
+      // (Windows' toast may show the dash as a hyphen.)
+      expect(shown).toMatch(/Claude wants to use Notepad [—-] open FriedLiver to allow or deny\./);
+      // Said, not pulled up over the person's work: still minimized.
+      expect(ps(MIN, { FL_PID: String(friedliver!.pid), FL_ACT: 'check' }).trim()).toBe('True');
+    } finally {
+      ps(MIN, { FL_PID: String(friedliver!.pid), FL_ACT: 'restore' });
+    }
+  }, 120_000);
+
+  // A tester's run (2026-12-17): working in the background, Chrome behind another window looked empty to the agent.
+  it('7. in the background, a browser behind another window is still listed and read', async () => {
+    const installed = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(new AbortController().signal)) as { installed: string[] };
+    const browser = installed.installed.find((n) => /^google chrome$/i.test(n)) ?? installed.installed.find((n) => /^microsoft edge$/i.test(n));
+    expect(browser, installed.installed.join(', ')).toBeDefined();
+    const bg = new SystemControl({ home: os.homedir(), shotsBase: mkdtempSync(path.join(os.tmpdir(), 'fl-real-run-')), whileIWork: () => 'background', appControl: () => 'doit', ownPids: () => [friedliver!.pid] });
+    try {
+      const r = await request(bg, `What's the weather on ${url}? (${browser} is behind my other work)`, async ({ step, find }) => {
+        await step({ tool: 'system_open', url, in: browser! });
+        await sleep(2000);
+        // The person goes back to their own app: the browser is behind it now.
+        await other.click();
+        const apps = JSON.parse(await step({ tool: 'system_apps' })) as { running: string[] };
+        expect(apps.running.map((a) => a.toLowerCase())).toEqual(expect.arrayContaining([expect.stringMatching(/^(chrome|msedge)$/)]));
+        const now = await find(browser!, (n) => /31\s*°C/.test(`${n.name} ${n.value ?? ''}`), 'the temperature, with the browser behind', 3);
+        expect(now.name).toMatch(/31\s*°C/);
+      });
+      expect(r.result).toBe('done');
+    } finally {
+      await bg.dispose();
+      quit(['chrome', 'msedge']);
+    }
+  }, 300_000);
+
+  // A tester's Kayak run (2026-12-17): the booking dialog was past the read limit; it took 3 more reads to find its button.
+  it('6. a booking dialog over a long page: one read of the window has the dialog first, its button included', async () => {
+    const installed = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(new AbortController().signal)) as { installed: string[] };
+    const browser = installed.installed.find((n) => /^google chrome$/i.test(n)) ?? installed.installed.find((n) => /^microsoft edge$/i.test(n));
+    expect(browser, installed.installed.join(', ')).toBeDefined();
+    const booking = url.replace(/\/weather$/, '/booking');
+    const r = await request(sys, `Book the cheapest flight on ${booking} in ${browser} (stop before paying)`, async ({ step }) => {
+      await step({ tool: 'system_open', url: booking, in: browser! });
+      let outline: ReturnType<typeof parseOutline> | undefined;
+      let reads = 0;
+      // The page loading: a whole-window read a second apart until it shows the page; never a read inside a container.
+      for (; reads < 10; reads++) {
+        outline = parseOutline(await step({ tool: 'system_ui_read', app: browser! }));
+        if (outline.nodes.some((n) => /Flight 1\b|Book your flight/.test(n.name))) break;
+        await sleep(1000);
+      }
+      const nodes = outline!.nodes;
+      const button = nodes.findIndex((n) => n.role === 'button' && /Book on EaseMyTrip/.test(n.name));
+      expect(button, nodes.slice(0, 40).map((n) => `${n.id} ${n.role} ${n.name}`).join('\n')).toBeGreaterThanOrEqual(0);
+      // The dialog comes before the page behind it.
+      const dialog = nodes.findIndex((n) => n.role === 'dialog' && /Book your flight/.test(n.name));
+      expect(dialog).toBeGreaterThanOrEqual(0);
+      expect(dialog).toBeLessThan(nodes.findIndex((n) => /View deal 1\b/.test(n.name)) >>> 0);
+    });
+    expect(r.result).toBe('done');
+    quit(['chrome', 'msedge']);
+  }, 300_000);
+
+  // A tester's run (2026-12-17): with two Notepads open, the tools acted on the old one and overwrote its unsaved list.
+  it('5. two Notepads: work in the new one, the old one\'s unsaved list is untouched; replacing that list asks', async () => {
+    quit(['notepad']);
+    // The person's own Notepad with an unsaved list, made by another chat (its own SystemControl).
+    const theirs = new SystemControl({ home: os.homedir(), shotsBase: mkdtempSync(path.join(os.tmpdir(), 'fl-real-run-')), whileIWork: () => 'pause', appControl: () => 'doit', ownPids: () => [friedliver!.pid] });
+    try {
+      const old = realRun(theirs, 'Open Notepad and write my shopping list');
+      await old.step({ tool: 'system_open', app: 'Notepad' });
+      const oldArea = await old.find('Notepad', notepadText, 'the first Notepad\'s text');
+      await old.step({ tool: 'system_ui_act', app: 'Notepad', id: oldArea.id, action: 'set_value', value: 'Shopping list\nmilk\neggs' });
+      const r = await request(sys, 'Open a new Notepad and write: call mom', async ({ step, find, first, check }) => {
+        await step({ tool: 'system_open', app: 'Notepad' });
+        const area = await first('Notepad', notepadText, 'the new Notepad\'s text');
+        check(!/milk/.test(area.value ?? ''), `the first read showed the old Notepad: ${area.value ?? ''}`);
+        await step({ tool: 'system_ui_act', app: 'Notepad', id: area.id, action: 'focus' });
+        // The person looks at the chat: Notepad is no longer in front, and the old one may be next behind FriedLiver.
+        await friedliver!.click();
+        await step({ tool: 'system_ui_type', app: 'Notepad', text: 'call mom' });
+        const after = await find('Notepad', (n) => notepadText(n) && /call mom/.test(n.value ?? ''), 'the note in the new Notepad', 3);
+        expect(after.value).not.toMatch(/milk/);
+      });
+      expect(r.misses).toEqual([]);
+      expect(r.result).toBe('done');
+      // Nothing about the person's list asks; only the harness's own click may read as a take-over (as in 4.).
+      expect(r.cards.filter((c) => !/took over/.test(c.why))).toEqual([]);
+      // The old one still holds the list, and nothing else.
+      const kept = await old.find('Notepad', (n) => notepadText(n) && /milk/.test(n.value ?? ''), 'the list in the first Notepad', 3);
+      expect(kept.value).toMatch(/Shopping list\s+milk\s+eggs/);
+      expect(kept.value).not.toMatch(/call mom/);
+      // Filling that list with other words replaces it: it asks, though the chat is in Do it.
+      const replace = realRun(theirs, 'Put bread in my list');
+      await replace.step({ tool: 'system_ui_act', app: 'Notepad', id: kept.id, action: 'set_value', value: 'bread' });
+      expect(replace.report.cards.map((c) => c.why)).toEqual([expect.stringMatching(/replaces text already in the document/)]);
+    } finally {
+      await theirs.dispose();
+      quit(['notepad']);
+    }
   }, 600_000);
 });
 

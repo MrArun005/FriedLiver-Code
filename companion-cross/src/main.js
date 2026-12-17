@@ -41,6 +41,18 @@ if (process.platform === 'win32') app.commandLine.appendSwitch('enable-features'
 const BUILTIN_DIR = path.join(__dirname, 'characters');
 const USER_DATA = app.getPath('userData');
 const SETTINGS_FILE = path.join(USER_DATA, 'settings.json');
+// An error nothing caught is written to errors.log and the Companion goes on. Electron's own answer, a modal error box,
+// stops the main process until someone closes it: a tray app with nobody at the screen then answers nothing (CI's
+// first-launch check saw the setup's Done and FriedLiver's choice go unanswered).
+const ERRORS_FILE = path.join(USER_DATA, 'errors.log');
+function logError(kind, err) {
+  try {
+    fs.mkdirSync(USER_DATA, { recursive: true });
+    fs.appendFileSync(ERRORS_FILE, `${new Date().toISOString()} ${kind}: ${err && err.stack ? err.stack : String(err)}\n`);
+  } catch { /* best effort */ }
+}
+process.on('uncaughtException', (err) => logError('uncaught', err));
+process.on('unhandledRejection', (err) => logError('unhandled rejection', err));
 // One press summons the character: brings it out if it is peeking, and plays its move.
 const DEFAULT_SHORTCUT = process.platform === 'darwin' ? 'Command+Shift+Space' : 'Control+Shift+Space';
 
@@ -120,9 +132,9 @@ function harden(win) {
 }
 
 function createCharacterWindow() {
-  const display = screen.getPrimaryDisplay();
+  const area = alive.stageArea(process.platform, screen.getPrimaryDisplay());
   characterWin = new BrowserWindow({
-    x: display.bounds.x, y: display.bounds.y, width: display.bounds.width, height: display.bounds.height,
+    x: area.x, y: area.y, width: area.width, height: area.height,
     transparent: true, frame: false, hasShadow: false, resizable: false, movable: false,
     skipTaskbar: true, focusable: false, fullscreenable: false, show: false,
     // ponytail: one window is both the resting pet and the full-screen stage a move flies across
@@ -143,8 +155,8 @@ function createCharacterWindow() {
 }
 function fitToScreen() {
   if (!characterWin) return;
-  const b = screen.getPrimaryDisplay().bounds;
-  characterWin.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
+  const b = alive.stageArea(process.platform, screen.getPrimaryDisplay());
+  characterWin.setBounds(b);
   characterWin.webContents.send('fit', b);
 }
 
@@ -188,7 +200,7 @@ function menuTemplate() {
   }
   const characterItems = [...bySet.entries()].map(([title, list]) => ({
     label: title,
-    submenu: list.map((c) => ({ label: c.name, type: 'radio', checked: c.file === current, click: () => chooseCharacter(c.file) })),
+    submenu: list.map((c) => ({ label: c.name, type: 'radio', checked: c.file === current, click: () => { chooseCharacter(c.file); shareChoice(); } })),
   }));
 
   const clipItems = [];
@@ -374,7 +386,12 @@ function watchPointer() {
     const p = screen.getCursorScreenPoint();
     const b = characterWin.getBounds();
     const on = hot.held || alive.inAny({ x: p.x - b.x, y: p.y - b.y }, hot.rects);
-    if (on !== hot.on) { hot.on = on; characterWin.setIgnoreMouseEvents(!on, { forward: true }); }
+    if (on !== hot.on) {
+      hot.on = on;
+      characterWin.setIgnoreMouseEvents(!on, { forward: true });
+      // Windows lets the taskbar (also always on top) come above it after a click there: back on top as the pointer arrives.
+      if (on && process.platform === 'win32') characterWin.moveTop();
+    }
   }, 50);
 }
 
@@ -873,7 +890,7 @@ function registerVoiceShortcut() {
 }
 function setVoiceShortcut(accel) { settings.voiceShortcut = accel; saveSettings(); registerVoiceShortcut(); refreshTray(); }
 
-function voiceState() { return { listening: voiceNow.listening, words: voice.tail(voiceNow.words), status: voiceNow.status, level: voiceNow.level, tail: voiceTail }; }
+function voiceState() { return { listening: voiceNow.listening, words: voice.tail(voiceNow.words), status: voiceNow.status, level: voiceNow.level, tail: voiceTail, offerTyping: !!voiceNow.offerTyping }; }
 function voiceUpdate() { if (voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:state', voiceState()); }
 
 async function voiceStart(mode, to = null) {
@@ -885,7 +902,7 @@ async function voiceStart(mode, to = null) {
   if (!(await voiceLink.connect())) { say('Open FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
   listener = listener || makeListener();
   const now = Date.now();
-  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, words: '', listening: true, level: 0,
+  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: '', listening: true, level: 0,
     status: voiceLink.workspace ? `Talking to FriedLiver · ${voiceLink.workspace}` : 'Talking to FriedLiver' });
   characterWin?.webContents.send('listening', true);
   showVoicePanel();
@@ -894,6 +911,9 @@ async function voiceStart(mode, to = null) {
   // Hands-free (a click on the mic): done after a pause once something was said, or a long silence; never past two minutes.
   voiceWatch = setInterval(() => {
     if (!voiceNow.utterance || voiceFinishing) return;
+    // Listening, but no sound at all came from a microphone (none there): said as the shortcut says it, not "Listening…"
+    // that quietly closes (a tester saw the menu's "Talk to FriedLiver" do that with no microphone).
+    if (!voiceNow.gotAudio && Date.now() - voiceNow.startedAt > NO_AUDIO_MS) { voiceEvent({ kind: 'error', code: 'audio', message: voice.NO_AUDIO }); return; }
     const quiet = Date.now() - voiceNow.lastWords;
     if (Date.now() - voiceNow.startedAt > 120_000 || (voiceNow.mode === 'toggle' && (voiceNow.heardAny ? quiet > 2500 : quiet > 8000))) voiceFinish();
   }, 250);
@@ -947,6 +967,8 @@ function setAccurateSpeech(on) {
   if (on) whisperPrepare();
   refreshTray();
 }
+/** How long listening may go without any sound from a microphone before it says there is none (ms). */
+const NO_AUDIO_MS = 4000;
 function voiceToggle() { if (voiceNow.utterance) voiceFinish(); else voiceStart('toggle'); }
 
 // The wake word: "Hey <name>" (Settings › Wake Word, off until turned on; any name, FriedLiver by default). Its own
@@ -1091,6 +1113,13 @@ function shareChoice() {
   const at = Date.now();
   if (setup.writeShared({ character: id, wake: !!settings.wakeWord, at })) { settings.sharedSetupAt = at; saveSettings(); }
 }
+/** At start, before the character shows: the shared choice, taken without a word. */
+function adoptSharedQuietly() {
+  const patch = setup.adopt(settings, setup.readShared());
+  if (!patch) return;
+  Object.assign(settings, patch);
+  saveSettings();
+}
 /** FriedLiver's setup chose a character: take it, and the wake word with it, and say what it listens for now. */
 function adoptShared() {
   const patch = setup.adopt(settings, setup.readShared());
@@ -1187,12 +1216,16 @@ function voiceEvent(e) {
         return;
       }
       voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words, voiceNow.to, e.front || voiceNow.front));
-      if (!voiceNow.words) voiceNow.status = "I didn't catch that";
+      // Heard sound but no words: said, out loud in the bubble and on the panel, which stays up with typing offered.
+      const caught = !!String(voiceNow.words || '').trim();
+      if (!caught) { voiceNow.status = voice.NOT_CAUGHT; voiceNow.offerTyping = true; say(voice.NOT_CAUGHT, { sticky: true }); }
       voiceStopped();
-      voiceHideSoon();
+      voiceHideSoon(caught ? undefined : voice.NOT_CAUGHT_MS);
+      if (!caught && voicePanel && !voicePanel.isDestroyed()) { voicePanel.show(); voicePanel.focus(); }
       return;
     }
     case 'level':
+      if (id) voiceNow.gotAudio = true;
       if (!id || Date.now() - lastVoiceLevel < 33) return;
       lastVoiceLevel = Date.now();
       voiceNow.level = e.level;
@@ -1222,7 +1255,7 @@ function voiceEvent(e) {
       if (id) { listener?.cancel(); voiceLink?.send(voice.wire.cancel(id)); }
       voiceStopped();
       hideVoicePanel();
-      say(e.message, { sticky: true });
+      { const m = voice.micMessage(e.message); say(m.text, { sticky: true, ...(m.action ? { action: m.action } : {}) }); }
       return;
     default:
   }
@@ -1401,13 +1434,17 @@ function notesEvent(e) {
     default:
   }
 }
-function notesFailed(message) {
+function notesFailed(raw) {
+  // A microphone that did not start is said in plain words (voice.js micMessage), with a link to its settings.
+  const m = voice.micMessage(raw);
+  const message = m.text;
+  const link = m.action ? { action: m.action } : {};
   const had = notesNow.transcript && !notesNow.transcript.empty;
-  if (had) { notesFinish(); say(`Notes stopped: ${message}`, { sticky: true }); return; }
+  if (had) { notesFinish(); say(`Notes stopped: ${message}`, { sticky: true, ...link }); return; }
   notesNow.helper?.stop();
   notesNow.id = null;
   notesShown(false);
-  say(message, { sticky: true });
+  say(message, { sticky: true, ...link });
 }
 
 /** One click: stop listening; the notes are made from what was heard. */
@@ -1575,7 +1612,11 @@ function notesDemo(what) {
 }
 
 // ---------- IPC from the renderers ----------
-ipcMain.on('bubble', (e, action) => { if (fromCharacter(e) && action === 'editor') openEditor(); });
+ipcMain.on('bubble', (e, action) => {
+  if (!fromCharacter(e)) return;
+  if (action === 'editor') openEditor();
+  else if (action === 'mic-settings' && process.platform === 'win32') shell.openExternal(setup.MIC_PANE).catch(() => {});
+});
 ipcMain.handle('stage', () => ({ ...stageData(), voice: { ...VOICE, shortcut: prettyAccel(voice.voiceShortcut(settings.voiceShortcut)) }, notes: { ...NOTES, shortcut: prettyAccel(notes.DEFAULT_SHORTCUT), on: !!notesNow.id }, powers: powersCode, strollAfter: STROLL_AFTER, mood: mood(), shelf: shelfView, timerEndsAt: timer ? timer.endsAt : 0, greeting: settings.reactions !== false ? alive.greeting(new Date().getHours()) : '' }));
 // Only the character window speaks on these channels.
 const fromCharacter = (e) => characterWin && e.sender === characterWin.webContents;
@@ -1793,6 +1834,8 @@ if (!single) {
     tray.setContextMenu(buildMenu());
     tray.on('click', () => tray.popUpContextMenu());
     require('electron').session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+    // The character FriedLiver's setup chose, taken before the character first shows (never Bolt first, then Fox).
+    adoptSharedQuietly();
     createCharacterWindow();
     registerShortcut(settings.shortcut);
     watchClipboard();
@@ -1814,6 +1857,9 @@ if (!single) {
     // A character chosen in FriedLiver's setup comes over by itself; the first launch shows the setup.
     setTimeout(adoptShared, 1000);
     setInterval(adoptShared, 2000);
+    // And at once when FriedLiver writes it.
+    // A watcher's own error (the folder removed, Windows' change buffer overflowing) is ignored: the poll goes on.
+    try { fs.watch(path.dirname(setup.sharedPath()), (_e, name) => { if (!name || String(name) === 'setup.json') setTimeout(adoptShared, 100); }).on('error', () => {}); } catch { /* no folder yet: the poll above finds it */ }
     if (setup.shouldShow(settings)) setTimeout(openSetup, 1500);
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));
   });

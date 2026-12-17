@@ -92,12 +92,12 @@ update right after installing.
      shell commands come as a card with the command.
    - **Antigravity**: in Manual and Plan it only talks (FriedLiver reads the
      project for it) and changes nothing; switch to **Edit automatically** or
-     **Auto** to let it edit.
+     **Full auto** to let it edit.
 4. After the turn: "Changed N files" lists what changed, and **Undo this turn**
    puts it back, for every agent.
 5. Switch the chip to **Edit automatically** (or press Shift+Tab) and ask for
    another small edit: it should go through without a card, still listed and
-   undoable. **Auto** should ask you to confirm, then show red badges.
+   undoable. **Full auto** should ask you to confirm, then show red badges.
 
 Report: an edit or command that happened without a card in Manual (serious), a
 card without its diff or command, chips that stay empty, a model or effort

@@ -593,6 +593,31 @@ console.log('wake controls: ok');
   assert.strictEqual(s.EDITOR_SETUP, 'friedliver://friedliver.friedliver-agents/setup');
 }
 console.log('first-launch setup: ok');
+
+// ---- a tester's Windows run (2026-12-17): Fox behind the taskbar, Bolt instead of Fox, raw microphone errors ----
+{
+  const al = require('../src/alive.js');
+  const display = { bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1032 } };
+  assert.deepStrictEqual(al.stageArea('win32', display), { x: 0, y: 0, width: 1920, height: 1032 }, 'on Windows the character stands in the work area, above the taskbar');
+  assert.deepStrictEqual(al.stageArea('linux', display), { x: 0, y: 0, width: 1920, height: 1080 });
+  assert.deepStrictEqual(al.stageArea('win32', { bounds: display.bounds, workArea: { x: 0, y: 0, width: 0, height: 0 } }), display.bounds, 'no work area: the whole screen');
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  // \r?\n: Windows' checkout has CRLF line ends.
+  assert.ok(/adoptSharedQuietly\(\);\r?\n\s*createCharacterWindow\(\);/.test(main), "FriedLiver's choice is taken before the character first shows");
+  assert.ok(/click: \(\) => \{ chooseCharacter\(c\.file\); shareChoice\(\); \}/.test(main), 'a character chosen in the tray is shared with FriedLiver too');
+  assert.ok(/alive\.stageArea\(process\.platform, screen\.getPrimaryDisplay\(\)\)/.test(main), 'the character window is placed by stageArea');
+  assert.ok(/fs\.watch\(path\.dirname\(setup\.sharedPath\(\)\)/.test(main), 'a change to setup.json is taken at once');
+  const vo = require('../src/voice.js');
+  const win = vo.micMessage("The microphone didn't start: Cannot find the requested data item, such as a data key or value.", 'win32');
+  assert.strictEqual(win.text, 'No microphone found — check Windows Settings → Privacy → Microphone, or plug one in. Click here to open those settings.');
+  assert.strictEqual(win.action, 'mic-settings');
+  assert.match(vo.micMessage("The microphone didn't start (waveIn error 2)", 'win32').text, /^No microphone found/);
+  assert.match(vo.micMessage(vo.NO_AUDIO, 'win32').text, /^No microphone found/, 'listening with no audio at all says so, as the shortcut does');
+  assert.match(vo.micMessage("The microphone didn't start: x", 'darwin').text, /^No microphone found — check System Settings/);
+  assert.deepStrictEqual(vo.micMessage('Open FriedLiver first', 'win32'), { text: 'Open FriedLiver first' }, 'other messages are said as they came');
+  assert.ok(/voiceNow\.gotAudio && Date\.now\(\) - voiceNow\.startedAt > NO_AUDIO_MS/.test(main.replace('!voiceNow.gotAudio', 'voiceNow.gotAudio')), 'the menu\'s Talk to FriedLiver reports no microphone instead of closing quietly');
+  console.log('taskbar, shared character, microphone words: ok');
+}
 // ---- updates: companion-v… releases from GitHub only, checked against GitHub's recorded SHA-256 ----
 (async () => {
   const u = require('../src/updates.js');
@@ -724,3 +749,34 @@ console.log('first-launch setup: ok');
 
 // whisper.js, vad.js and the whisper listener (test/whisper-logic.js).
 require('./whisper-logic.js').catch((err) => { console.error(err); process.exitCode = 1; });
+
+// ---- whisper-cli: checked against the checksum shipped beside it (whisper.js binaryOk) ----
+{
+  const w = require('../src/whisper.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whisper-bin-'));
+  const bin = path.join(dir, 'whisper-cli.exe');
+  fs.writeFileSync(bin, 'program bytes');
+  assert.strictEqual(w.binaryOk(bin), true, 'a build without a checksum file is taken as it is');
+  fs.writeFileSync(`${bin}.sha256`, require('crypto').createHash('sha256').update('program bytes').digest('hex') + '\n');
+  assert.strictEqual(w.binaryOk(bin), true, 'a program that matches its checksum runs');
+  assert.strictEqual(w.findBinary({ COMPANION_WHISPER_BIN: bin }, null), bin);
+  fs.writeFileSync(bin, 'swapped bytes!');
+  fs.utimesSync(bin, new Date(), new Date(Date.now() + 5000));
+  assert.strictEqual(w.binaryOk(bin), false, 'a damaged or swapped program is not run');
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  assert.ok(pkg.build.win.extraResources[0].filter.includes('whisper-cli.exe.sha256'), 'the checksum ships beside the program');
+  assert.ok(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-whisper.sh'), 'utf8').includes('> "$out/$exe.sha256"'), 'the build writes it');
+  console.log('whisper-cli checksum: ok');
+}
+
+// ---- a working microphone that heard no words: said, with typing offered (never a silent "Listening…") ----
+{
+  const vo = require('../src/voice.js');
+  assert.strictEqual(vo.NOT_CAUGHT, "Didn't catch that — try again, or type it below.");
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  assert.ok(/if \(!caught\) \{ voiceNow\.status = voice\.NOT_CAUGHT; voiceNow\.offerTyping = true; say\(voice\.NOT_CAUGHT/.test(main), 'said in the bubble and on the panel');
+  assert.ok(/voiceHideSoon\(caught \? undefined : voice\.NOT_CAUGHT_MS\)/.test(main), 'the panel stays up for typing');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'voice.html'), 'utf8');
+  assert.ok(/if \(state\.offerTyping && !listening && document\.activeElement !== input\) input\.focus\(\);/.test(html), 'the typing field is ready');
+  console.log('nothing recognized: ok');
+}

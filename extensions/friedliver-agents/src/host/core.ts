@@ -12,9 +12,9 @@ import { DEFAULT_AGENTS, demoAgentSpec, type AgentSpec, type VendorAgentId } fro
 import type { CustomAgentConfig } from './customAgents';
 import { findProgram } from '@friedliver/main/agents/processes';
 import { allowedSignInUrl, signInMethods } from '@friedliver/main/agents/signIn';
-import { visibleText, type TerminalListener } from '@friedliver/main/agents/terminals';
+import { REFUSED_COMMAND, visibleText, type TerminalListener } from '@friedliver/main/agents/terminals';
 import { TurnLog } from '@friedliver/main/agents/turnLog';
-import { commandGuard, downloadTargets, FileTrail } from './fullAutoGuards';
+import { ASKS_EVERY_TIME, commandGuard, downloadTargets, FileTrail } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
 import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall } from '../bridge/protocol';
 import { OMIT_ENV, omittedTools } from '../bridge/mcp';
@@ -45,11 +45,13 @@ import {
   readOnlyChoice,
   CLAUDE_READ_ONLY_META,
   FULL_AUTO_BROWSER,
+  FULL_AUTO_CONFIRM,
 } from '../shared/session';
 import { answerSummary, checkAnswer, questionFields, type QuestionField } from '../shared/questions';
 import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from '../shared/tools';
 import { approvalOf, type Approvable } from '../shared/approval';
-import { autoRoutineCommand, commandRisk, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
+import { overwritesFiles } from '../shared/commandWords';
+import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
 import { chatRef } from '../shared/names';
 import {
   agentFace,
@@ -111,6 +113,8 @@ export const KEY_ENV: Partial<Record<VendorAgentId, string>> = {
 };
 export const VENDOR_AGENTS: VendorAgentId[] = ['claude', 'codex', 'gemini', 'antigravity', 'copilot', 'opencode'];
 
+/** How long an allowed permission card covers the terminal its command opens (ms). */
+const APPROVED_COMMAND_MS = 60_000;
 const SIGN_IN_TIMEOUT_MS = 5 * 60 * 1000;
 /** Files larger than this aren't read to show a permission request's whole diff. */
 const MAX_PROPOSAL_BYTES = 4 * 1024 * 1024;
@@ -158,7 +162,7 @@ export interface CoreUi {
   confirmFullAuto?(ask: { label: string; agent: string; mode?: string }): Promise<boolean>;
   /** Asks before adding an "Always allow" command rule. */
   confirmRule?(rule: Extract<Grant, { kind: 'exact' | 'prefix' }>): Promise<boolean>;
-  /** FriedLiver Remote asked for something that keeps allowing (Auto, "Always allow"): the user's OK on the Mac. No hook: refused. */
+  /** FriedLiver Remote asked for something that keeps allowing (Full auto, "Always allow"): the user's OK on the Mac. No hook: refused. */
   confirmRemote?(ask: { title: string; detail: string; button: string }): Promise<boolean>;
   /** An agent asks, through the FriedLiver tools, to reach another agent or chat. */
   askBridge?(ask: { chatId: string; requestId: string; title: string; detail?: string; always?: string; careful?: boolean; once?: boolean }): void;
@@ -343,7 +347,7 @@ export class AgentCore {
   private readonly proposals = new Map<string, Proposal[]>();
   /** Content the user approved on a permission card that showed its diff: the write that follows isn't asked again. */
   private readonly approvedWrites = new Map<string, Map<string, string>>();
-  /** Accept all / Reject all: the rest of the turn's edits go the same way. */
+  /** Reject all: the rest of the turn's edits are rejected too. (Accept all answers only what waits now.) */
   private readonly turnDecision = new Map<string, 'accept' | 'reject'>();
   /** Files each chat's running turn said it touches, for checkpoints shared with another chat. */
   private readonly reported = new Map<string, Set<string>>();
@@ -690,11 +694,14 @@ export class AgentCore {
     await this.sendMessage(chatId, text, images, options);
   }
 
-  /** The chat is named after your latest real request; the first message names it even when it is only "hi". */
+  /**
+   * The chat is named after its first real request, and keeps that name (only you rename it); the first message names
+   * it even when it is only "hi", until a real request comes.
+   */
   private retitle(chat: ChatView, text: string): void {
     const topic = topicTitle(text);
-    if (topic) this.dispatch({ t: 'title', chatId: chat.id, title: topic });
-    else if (!chat.items.some((i) => i.kind === 'user' || i.kind === 'link') && text.trim()) this.dispatch({ t: 'title', chatId: chat.id, title: titleFrom(text) });
+    if (topic) this.dispatch({ t: 'title', chatId: chat.id, title: topic, auto: 'topic' });
+    else if (!chat.items.some((i) => i.kind === 'user' || i.kind === 'link') && text.trim()) this.dispatch({ t: 'title', chatId: chat.id, title: titleFrom(text), auto: 'first' });
   }
 
   star(chatId: string, starred: boolean): void {
@@ -1046,7 +1053,7 @@ export class AgentCore {
   private async confirmFull(chat: ChatView, via: Via = 'desktop'): Promise<boolean> {
     if (via !== 'desktop') {
       // Every time from the phone, whatever the desktop confirmed before.
-      const ok = await this.confirmRemote(via, { title: `Run ${chatRef(chat)} in Auto?`, detail: `${chat.label} would edit and run commands without asking until the chat is switched back. ${FULL_AUTO_BROWSER}`, button: 'Use Auto' });
+      const ok = await this.confirmRemote(via, { title: FULL_AUTO_CONFIRM.title(chatRef(chat)), detail: `${chat.label} would edit and run commands without asking until the chat is switched back. ${FULL_AUTO_BROWSER}`, button: FULL_AUTO_CONFIRM.button });
       if (ok) this.confirmedFull.add(chat.id);
       return ok;
     }
@@ -1205,7 +1212,10 @@ export class AgentCore {
   async cancel(chatId: string): Promise<void> {
     if (this.chat(chatId)?.busy) this.stopping.add(chatId);
     this.settleChat(chatId);
-    if (this.hub.getChat(chatId)) await this.hub.cancel(chatId);
+    if (!this.hub.getChat(chatId)) return;
+    const killed = await this.hub.cancel(chatId);
+    // Said in the chat: the command that was running is ended, not left running behind the stopped turn.
+    if (killed) this.items(chatId, [{ kind: 'notice', tone: 'info', text: `Stopped: ${killed === 1 ? 'the running command was' : `${killed} running commands were`} ended, with everything it started, and the agent's turn stopped.` }]);
   }
 
   // ---- Connections between chats ----
@@ -2174,7 +2184,7 @@ export class AgentCore {
     if (!once) return undefined;
     // Accept all never covers a careful edit (secrets, keys, .git): that one is held and allowed on its own.
     if (edit && all === 'accept' && !careful) return { option: once, reason: 'Accept all' };
-    // Nor does "Edit automatically": secrets, keys and .git ask every time. Only Auto, the user's full access, answers them.
+    // Nor does "Edit automatically": secrets, keys and .git ask every time. Only Full auto, the user's full access, answers them.
     if (edit && level !== 'ask' && !(careful && level === 'edits')) return { option: once, reason: APPROVAL_NAMES[level] };
     const outside = detail.command?.cwd !== undefined && insideRoots(detail.command.cwd, this.roots()) === null;
     if (level === 'full' && !outside) return { option: once, reason: APPROVAL_NAMES.full };
@@ -2304,22 +2314,27 @@ export class AgentCore {
     this.requests.settle(chatId, true);
   }
 
-  private checkPath(file: string): string {
+  private checkPath(file: string, chatId?: string, access: 'read' | 'write' = 'read'): string {
     const resolved = insideRoots(file, this.roots());
-    if (!resolved) throw new Error(`${file} is outside the workspace folders, so FriedLiver won't let the agent touch it.`);
+    if (!resolved) {
+      const why = outsideWords(file, access);
+      // Never silently: the chat says what was refused and how to allow it, as the agent is told.
+      if (chatId && this.chat(chatId)) this.items(chatId, [{ kind: 'notice', tone: 'error', text: why.chat, detail: file, detailKind: 'code' }]);
+      throw new Error(why.agent);
+    }
     return resolved;
   }
 
   /** Writes also stay out of `.git`, whose config and hooks run programs and never show in a diff. */
-  private checkWrite(file: string): string {
-    const resolved = this.checkPath(file);
+  private checkWrite(file: string, chatId?: string): string {
+    const resolved = this.checkPath(file, chatId, 'write');
     if (inGitFolder(resolved, this.roots())) throw new Error(`${file} is inside a .git folder. FriedLiver doesn't let agents write there; use a git command instead.`);
     return resolved;
   }
 
   private async readForAgent(req: acp.ReadTextFileRequest, chatId?: string): Promise<acp.ReadTextFileResponse> {
     if (this.readOnlyChat(chatId)) throw new Error(READ_ONLY);
-    const file = this.checkPath(req.path);
+    const file = this.checkPath(req.path, chatId, 'read');
     const unsaved = this.options.ui.unsavedText?.(file);
     if (unsaved === undefined) {
       // Regular files of a sane size only: not a FIFO that never ends, not gigabytes into memory.
@@ -2393,6 +2408,7 @@ export class AgentCore {
     if (auto) {
       this.items(chatId, [{ ...item, answer: auto.option.name, auto: auto.reason }]);
       if (auto.option.kind.startsWith('allow')) this.approveWrites(chatId, proposals);
+      if (auto.option.kind.startsWith('allow')) this.approveCommand(chatId, detail.command);
       return { outcome: { outcome: 'selected', optionId: auto.option.optionId } };
     }
     if (proposals.some((p) => p.after !== undefined)) {
@@ -2410,6 +2426,7 @@ export class AgentCore {
           this.endAuto(requestId);
           const chosen = answer.outcome.outcome === 'selected' ? options.find((o) => o.optionId === (answer.outcome as { optionId: string }).optionId) : undefined;
           if (chosen?.kind.startsWith('allow')) this.approveWrites(chatId, proposals);
+          if (chosen?.kind.startsWith('allow')) this.approveCommand(chatId, detail.command);
           this.dispatch({ t: 'permissionAnswered', requestId, answer: chosen?.name ?? 'Cancelled', ...(autoFired ? { auto: 'Routine, allowed after the countdown' } : {}) });
           resolve(answer);
         },
@@ -2537,10 +2554,13 @@ export class AgentCore {
     return confirm ? (await confirm({ ...ask, title: `Phone “${via.device}” asks: ${ask.title}` })) === true && via.valid?.() !== false : false;
   }
 
-  /** Accept all / Reject all: the edits waiting now (the editor decides its reviews) and the rest of this turn's. */
+  /**
+   * Accept all: the edits waiting now only (the editor decides its reviews); what the agent asks next waits for you
+   * (a tester saw Accept all approve the rest of the turn). Reject all: those and the rest of this turn's.
+   */
   decideAll(chatId: string, action: 'accept' | 'reject'): string[] {
     const chat = this.requireChat(chatId);
-    if (chat.busy) this.turnDecision.set(chatId, action);
+    if (chat.busy && action === 'reject') this.turnDecision.set(chatId, action);
     for (const [id, p] of this.permissions) {
       if (p.chatId !== chatId) continue;
       const item = chat.items.find((i) => i.kind === 'permission' && i.requestId === id);
@@ -2562,11 +2582,11 @@ export class AgentCore {
     if (chatId && this.discussing.has(chatId)) throw new Error(DISCUSS_READ_ONLY);
     const crewChat = chatId ? this.chat(chatId) : undefined;
     if (crewChat && !roleAllows(crewChat.role, 'code')) throw new Error(roleRefusal(crewChat, 'code'));
-    const file = this.checkWrite(req.path);
+    const file = this.checkWrite(req.path, chatId);
     const before = await readIfExists(file);
     const reviewId = this.id('review');
     const chat = chatId ? this.chat(chatId) : undefined;
-    // Secrets, keys and .git are shown and decided every time: as on a permission card, only Auto or a yes to this very content writes them.
+    // Secrets, keys and .git are shown and decided every time: as on a permission card, only Full auto or a yes to this very content writes them.
     const careful = filesRisk([file], 'write', chat?.cwd).tone === 'careful';
     if (chatId && chat) {
       this.reported.get(chatId)?.add(file);
@@ -2631,9 +2651,36 @@ export class AgentCore {
    * What a curl or wget in it saves joins the chat's trail first, so fetch-then-run in one line asks.
    */
   private commandGuard(chatId: string | undefined, line: string): string | undefined {
+    // Destructive git asks every time, in every mode: no setting, level or rule turns that off.
+    const git = destructiveGit(line);
+    if (git) return `${ASKS_EVERY_TIME}: ${git}`;
+    const files = overwritesFiles(line);
+    if (files) return `${ASKS_EVERY_TIME}: ${files}`;
     if (!chatId || this.options.fullAutoGuards?.() === false) return undefined;
     for (const f of downloadTargets(line)) this.trail.add(chatId, f);
     return commandGuard(line, this.trail.names(chatId), this.chat(chatId)?.approval === 'full', /^(?:pwsh|powershell)$/.test(agentShell().kind));
+  }
+
+  /**
+   * A command the person (or the chat's level or a rule) just allowed on the agent's permission card: the terminal it
+   * then opens for it is not asked about again (a tester saw each command asked twice). Once each, for a minute.
+   */
+  private readonly approvedCommands = new Map<string, { line: string; at: number }[]>();
+  private approveCommand(chatId: string, command: { line: string } | undefined): void {
+    if (!command?.line.trim()) return;
+    const now = Date.now();
+    const list = (this.approvedCommands.get(chatId) ?? []).filter((c) => now - c.at < APPROVED_COMMAND_MS).slice(-9);
+    list.push({ line: command.line.trim().replace(/\s+/g, ' '), at: now });
+    this.approvedCommands.set(chatId, list);
+  }
+  /** Whether `line` was just allowed on its permission card in this chat; that approval is used up. */
+  private takeApprovedCommand(chatId: string, line: string): boolean {
+    const list = this.approvedCommands.get(chatId);
+    const want = line.trim().replace(/\s+/g, ' ');
+    const i = list?.findIndex((c) => c.line === want && Date.now() - c.at < APPROVED_COMMAND_MS) ?? -1;
+    if (i < 0) return false;
+    list!.splice(i, 1);
+    return true;
   }
 
   /** Nothing an agent asks to run starts before the user approves it. */
@@ -2643,7 +2690,10 @@ export class AgentCore {
       approve: async (info) => {
         const commandId = this.id('cmd');
         const chatId = this.hub.chatIdForSession(info.sessionId, agentId);
-        if (this.readOnlyChat(chatId) || (chatId && this.discussing.has(chatId)) || (chatId && !roleAllows(this.chat(chatId)?.role, 'code'))) return Promise.resolve(false);
+        // Refused, with the reason in words for the agent (never "Internal error").
+        if (this.readOnlyChat(chatId)) return READ_ONLY;
+        if (chatId && this.discussing.has(chatId)) return DISCUSS_READ_ONLY;
+        if (chatId && !roleAllows(this.chat(chatId)?.role, 'code')) return roleRefusal(this.chat(chatId)!, 'code');
         known.set(info.terminalId, { commandId });
         const outside = insideRoots(info.cwd, this.roots()) === null;
         // Full auto and "Always allow" rules run it at once, but never in a folder outside the workspace.
@@ -2652,7 +2702,9 @@ export class AgentCore {
         const guard = this.commandGuard(chatId, info.commandLine);
         // A careful command asks every time: no remembered rule runs it; nor does Full auto run a guarded one.
         const rule = outside || guard || risk.tone === 'careful' ? undefined : matchesRule(info.commandLine, this.options.permissions?.commands() ?? []);
-        const auto = outside || !chat || guard ? undefined : chat.approval === 'full' ? APPROVAL_NAMES.full : rule ? `Always allowed: ${describeRule(rule)}` : undefined;
+        // Allowed a moment ago on the agent's own permission card for this very command: asked once, not twice.
+        const above = !!chatId && this.takeApprovedCommand(chatId, info.commandLine);
+        const auto = above ? 'Approved above' : outside || !chat || guard ? undefined : chat.approval === 'full' ? APPROVAL_NAMES.full : rule ? `Always allowed: ${describeRule(rule)}` : undefined;
         if (chatId && auto) {
           this.items(chatId, [{ kind: 'command', commandId, commandLine: info.commandLine, cwd: info.cwd, outside, state: 'running', output: '', auto }]);
           return true;
@@ -2666,7 +2718,7 @@ export class AgentCore {
           ]);
         const agentLabel = (chatId && this.chat(chatId)?.label) || this.label(agentId);
         this.options.ui.askCommand?.({ chatId, commandId, agentLabel, commandLine: info.commandLine, ...(risk.tone === 'careful' || guard ? { careful: true } : {}) });
-        return new Promise<boolean>((resolve) => {
+        return new Promise<boolean | string>((resolve) => {
           this.commands.set(commandId, {
             chatId,
             resolve: (ok) => {
@@ -2675,7 +2727,8 @@ export class AgentCore {
               if (autoFired) this.dispatch({ t: 'command', commandId, patch: { auto: 'Routine, run after the countdown' } });
               if (!ok) known.delete(info.terminalId);
               this.dispatch({ t: 'command', commandId, patch: { state: ok ? 'running' : 'denied' } });
-              resolve(ok);
+              // The person said no: the agent is told so, with why it asked when it asks every time.
+              resolve(ok || `${REFUSED_COMMAND}${guard ? ` (${guard})` : ''}: ${info.commandLine}`);
             },
           });
         });
@@ -2819,6 +2872,15 @@ export function olderThan(version: string, min: string): boolean {
 const GROUP_WORDS: Record<ToolGroup, string> = { code: 'edit files or run commands', browser: 'use the browser', apps: 'use apps on this computer', agents: 'ask other agents' };
 
 /** Why a named agent's role refuses a tool: said to the agent, shown on the refused card. */
+/** What a refused read or write outside the workspace says: to the person in the chat, and to the agent. */
+export function outsideWords(file: string, access: 'read' | 'write'): { chat: string; agent: string } {
+  const verb = access === 'write' ? 'write' : 'read';
+  return {
+    chat: `Refused: the agent tried to ${verb} a file outside this project's folders. To let agents use it, add its folder to the workspace (File ▸ Add Folder to Workspace), or move the file into the project.`,
+    agent: `Refused: ${file} is outside the workspace folders, so FriedLiver did not let you ${verb} it. Tell the person which file you need and ask them to add its folder to the workspace, or to move it into the project; do not try another way round.`,
+  };
+}
+
 export function roleRefusal(chat: Pick<ChatView, 'crew' | 'role'>, group: ToolGroup): string {
   const who = chat.crew ?? 'This agent';
   return `${who} is a ${chat.role ? ROLES[chat.role].title : 'named agent'}: it may not ${GROUP_WORDS[group]}. Tell the person what you would do instead, or ask them to give the task to an agent whose role allows it.`;

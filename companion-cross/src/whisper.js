@@ -34,7 +34,29 @@ const modelPath = (dir, id = DEFAULT_MODEL) => path.join(dir, MODELS[id].file);
 function findBinary(env = process.env, resources = process.resourcesPath) {
   const exe = process.platform === 'win32' ? 'whisper-cli.exe' : 'whisper-cli';
   const places = [env.COMPANION_WHISPER_BIN, resources && path.join(resources, 'whisper', exe), path.join(__dirname, '..', 'vendor', 'whisper', exe)];
-  return places.find((p) => p && fs.existsSync(p)) || null;
+  return places.find((p) => p && fs.existsSync(p) && binaryOk(p)) || null;
+}
+
+const checkedBinaries = new Map();
+/**
+ * The program matches the checksum shipped beside it (<program>.sha256, written by scripts/build-whisper.sh): a
+ * damaged or swapped whisper-cli is not run. One without a checksum file (a developer's own build) is taken as it is.
+ */
+function binaryOk(bin) {
+  const sumFile = `${bin}.sha256`;
+  if (!fs.existsSync(sumFile)) return true;
+  try {
+    const st = fs.statSync(bin);
+    const key = `${bin}|${st.size}|${st.mtimeMs}`;
+    if (!checkedBinaries.has(key)) {
+      const want = fs.readFileSync(sumFile, 'utf8').trim().slice(0, 64).toLowerCase();
+      const got = crypto.createHash('sha256').update(fs.readFileSync(bin)).digest('hex');
+      checkedBinaries.set(key, /^[0-9a-f]{64}$/.test(want) && got === want);
+    }
+    return checkedBinaries.get(key);
+  } catch {
+    return false;
+  }
 }
 
 /** A file's SHA-256, streamed. */
@@ -193,4 +215,4 @@ function transcribe(pcm, { bin, model, promptText = '', timeoutMs = 30_000, spaw
   });
 }
 
-module.exports = { MODELS, MODEL_COMMIT, DEFAULT_MODEL, RATE, modelUrl, modelPath, findBinary, sha256File, modelReady, download, wav, audioContext, prompt, args, cleanText, wordErrorRate, transcribe };
+module.exports = { MODELS, MODEL_COMMIT, DEFAULT_MODEL, RATE, modelUrl, modelPath, findBinary, binaryOk, sha256File, modelReady, download, wav, audioContext, prompt, args, cleanText, wordErrorRate, transcribe };

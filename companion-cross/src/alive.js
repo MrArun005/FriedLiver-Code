@@ -212,4 +212,14 @@ function statusMark(status) {
   return { 'needs-you': '● Needs you', working: '◌ Working', done: '✓ Done', error: '! Problem' }[status] || status;
 }
 
-module.exports = { Shelf, SHELF_MAX, label, TIMER_PRESETS, remaining, minutesLabel, greeting, batteryLine, mprisPlayers, mprisTrack, trackLine, cropRect, inAny, powerFor, fall, GRAVITY, BOUNCE, strollTarget, readFeeds, feedNews, statusMark };
+/**
+ * Where the character's window goes on a display: on Windows the work area, so the character stands above the taskbar
+ * and every part of it can be clicked (a tester saw Fox sink behind the taskbar, clicks going through to the desktop);
+ * elsewhere the whole screen, as before (the Mac's page keeps it above the Dock itself).
+ */
+function stageArea(platform, display) {
+  const a = platform === 'win32' && display.workArea && display.workArea.width > 0 && display.workArea.height > 0 ? display.workArea : display.bounds;
+  return { x: a.x, y: a.y, width: a.width, height: a.height };
+}
+
+module.exports = { stageArea, Shelf, SHELF_MAX, label, TIMER_PRESETS, remaining, minutesLabel, greeting, batteryLine, mprisPlayers, mprisTrack, trackLine, cropRect, inAny, powerFor, fall, GRAVITY, BOUNCE, strollTarget, readFeeds, feedNews, statusMark };

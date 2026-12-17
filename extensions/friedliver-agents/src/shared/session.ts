@@ -16,6 +16,8 @@ export const APPROVAL_HINTS: Record<ApprovalLevel, string> = {
 };
 
 /** Said wherever Full auto is confirmed: what it lets the browser do, and what still asks there every time. */
+/** The confirmation that turns Full auto on, wherever it is asked (the editor's dialog, a phone's request on the Mac). */
+export const FULL_AUTO_CONFIRM = { title: (chat: string) => `Run ${chat} in Full auto?`, button: 'Use Full auto' } as const;
 export const FULL_AUTO_BROWSER = "Browser clicks and typing go through too, except money (paying, buying, placing an order), sending, deleting for good and passwords, which always ask, in every mode.";
 
 export function isApprovalLevel(v: unknown): v is ApprovalLevel {
@@ -304,11 +306,15 @@ export const MODE_TONE: Record<ModeClass, 'quiet' | 'edits' | 'plan' | 'auto' | 
  */
 const COPILOT_MODE = (m: string) => `https://agentclientprotocol.com/protocol/session-modes#${m}`;
 const KNOWN_MODES: Partial<Record<AgentKey, Partial<Record<ApprovalLevel | 'plan', string[]>>>> = {
-  claude: { ask: ['default'], edits: ['acceptEdits'], full: ['bypassPermissions', 'auto'], plan: ['plan'] },
+  // Full auto keeps Claude asking FriedLiver, which answers for it: in its own bypass mode its commands never reached
+  // FriedLiver, and a tester saw `git push --force` run with no card. What always asks (destructive git, a download
+  // run, outside the workspace) is held; the rest goes through without a card, as before.
+  claude: { ask: ['default'], edits: ['acceptEdits'], full: ['acceptEdits'], plan: ['plan'] },
   codex: { ask: ['read-only'], edits: ['workspace-write'], full: ['agent-full-access'] },
   // Gemini writes through FriedLiver, which shows each write as a diff to accept, so Ask
   // uses Auto Edit: one decision per edit, not Gemini's question and then the diff. Shell commands still ask.
-  gemini: { ask: ['autoEdit'], edits: ['autoEdit'], full: ['yolo'], plan: ['plan'] },
+  // Full auto likewise: Gemini's yolo would run shell commands without FriedLiver seeing them.
+  gemini: { ask: ['autoEdit'], edits: ['autoEdit'], full: ['autoEdit'], plan: ['plan'] },
   // FriedLiver's agy adapter (agyAcp.ts): headless agy can't ask, so Manual and Plan are its talk-only modes.
   antigravity: { ask: ['read-only'], edits: ['accept-edits'], full: ['full'], plan: ['plan'] },
   // Copilot's Autopilot turns its own allow-all on, which FriedLiver's approvals and Full auto guards can't see:
@@ -320,7 +326,8 @@ const KNOWN_MODES: Partial<Record<AgentKey, Partial<Record<ApprovalLevel | 'plan
 
 
 /** Fallback order when no mode matches a level exactly. */
-const LEVEL_CLASSES: Record<ApprovalLevel | 'plan', ModeClass[]> = { ask: ['ask'], edits: ['edits'], full: ['full', 'auto', 'edits'], plan: ['plan'] };
+// Full auto prefers a mode in which the agent still asks FriedLiver (which answers for it), so what always asks can.
+const LEVEL_CLASSES: Record<ApprovalLevel | 'plan', ModeClass[]> = { ask: ['ask'], edits: ['edits'], full: ['edits', 'full', 'auto'], plan: ['plan'] };
 
 /** The agent's mode for a FriedLiver level, or undefined when it has none that fits. */
 export function modeFor(agent: AgentKey, option: SessionOption | undefined, level: ApprovalLevel | 'plan'): string | undefined {

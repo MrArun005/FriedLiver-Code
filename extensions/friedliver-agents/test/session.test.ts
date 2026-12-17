@@ -60,10 +60,10 @@ describe('modes, matched by what they do', () => {
     const claude = asOption(CLAUDE_MODES, 'default');
     const codex = asOption(CODEX_MODES, 'agent');
     const gemini = asOption(GEMINI_MODES, 'default');
-    expect(['ask', 'edits', 'full'].map((l) => modeFor('claude', claude, l as 'ask'))).toEqual(['default', 'acceptEdits', 'bypassPermissions']);
+    expect(['ask', 'edits', 'full'].map((l) => modeFor('claude', claude, l as 'ask'))).toEqual(['default', 'acceptEdits', 'acceptEdits']);
     expect(['ask', 'edits', 'full'].map((l) => modeFor('codex', codex, l as 'ask'))).toEqual(['read-only', 'workspace-write', 'agent-full-access']);
     // Gemini writes through FriedLiver's review, so Ask is its Auto Edit: one decision per edit.
-    expect(['ask', 'edits', 'full'].map((l) => modeFor('gemini', gemini, l as 'ask'))).toEqual(['autoEdit', 'autoEdit', 'yolo']);
+    expect(['ask', 'edits', 'full'].map((l) => modeFor('gemini', gemini, l as 'ask'))).toEqual(['autoEdit', 'autoEdit', 'autoEdit']);
     expect(modeFor('claude', claude, 'plan')).toBe('plan');
   });
 
@@ -78,8 +78,8 @@ describe('modes, matched by what they do', () => {
     );
     expect(modeFor('claude', renamed, 'ask')).toBe('manual-2');
     expect(modeFor('claude', renamed, 'edits')).toBe('edits-2');
-    // Without a bypass mode, Full auto takes the mode where the agent decides.
-    expect(modeFor('claude', renamed, 'full')).toBe('auto-2');
+    // Full auto keeps the agent asking FriedLiver (which answers for it): the accept-edits mode, not one where it decides.
+    expect(modeFor('claude', renamed, 'full')).toBe('edits-2');
     expect(levelOfMode('claude', renamed, 'auto-2')).toBe('full');
   });
 

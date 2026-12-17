@@ -35,7 +35,7 @@ import { SetupPage, type SetupHost } from './host/setupPage';
 import { runTryIt } from './host/setupTry';
 import { readSharedSetup, writeSharedSetup } from './host/setupShare';
 import { AGENT_TITLES, parseChoices, SETUP_AGENTS, SETUP_TOOLS } from './shared/firstRun';
-import { draftFrom } from './shared/welcome';
+import { draftFrom, pendingTask } from './shared/welcome';
 import { ActionHistory } from './host/actionHistory';
 import { HistoryPage } from './host/historyPage';
 import { isUiTool } from './shared/system';
@@ -62,7 +62,7 @@ import { LIMITS, parseWebviewMessage, type Attachment, type ClaudeSession, type 
 import { agentFace, customAgent, isAgentKey, isBuiltinAgent, setCustomAgents, type Action, type AgentKey, type AppState, type ChatView, type CodeRef, type Item, type NoticeAction } from './shared/model';
 import { describeRule } from './shared/rules';
 import { appBundle, Permissions, userDataDir } from './host/permissions';
-import { APPROVAL_HINTS, FULL_AUTO_BROWSER, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
+import { APPROVAL_HINTS, FULL_AUTO_BROWSER, FULL_AUTO_CONFIRM, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
 import { shownCommand } from './shared/steps';
 import { isImagePath } from './shared/stepImages';
 import { chatOfSession, clip, linkResumeChats, needsYou, panelTitle, statusOf } from './shared/view';
@@ -466,7 +466,7 @@ export class Controller {
     this.statusItem.color = new vscode.ThemeColor('friedliver.decision');
     this.workingItem.name = 'FriedLiver agents working';
     this.workingItem.command = 'friedliver.openTasks';
-    this.autoItem.name = 'FriedLiver Auto mode';
+    this.autoItem.name = 'FriedLiver Full auto';
     this.autoItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
   }
 
@@ -657,6 +657,7 @@ export class Controller {
     command('friedliver.pipe', (chatId?: unknown) => this.pipeCommand(typeof chatId === 'string' ? chatId : undefined));
     command('friedliver.diagnoseClaudeSessions', () => this.diagnoseClaudeSessions());
     perfMark('start:commands');
+    void this.startPendingTask();
     this.editor = new EditorAgent(context, {
       core: this.core,
       showChat: (chatId, revealItem) => this.showChat(chatId, revealItem),
@@ -1190,6 +1191,11 @@ export class Controller {
           return;
         }
         case 'createTask': {
+          // No folder open: the words stay on the page with an Open folder button, and the task starts once it is open.
+          if (!this.core.roots().length) {
+            post(surface, { type: 'needFolder' });
+            return;
+          }
           const approval = await this.taskApproval(m.approval, [m.agent]);
           if (approval === null) return;
           const chat = await this.core.createChat(m.agent, { worktree: m.worktree, title: m.prompt, choices: m.choices?.[m.agent], approval, messageFollows: true });
@@ -1248,6 +1254,8 @@ export class Controller {
           this.openTasks();
           return;
         case 'openFolder':
+          // The task typed before: kept for the window the folder opens in, and started there (startPendingTask).
+          if (m.task) await this.context.globalState.update(PENDING_TASK, { ...m.task, at: Date.now() });
           await vscode.commands.executeCommand('workbench.action.files.openFolder');
           return;
         case 'cloneRepo':
@@ -1577,6 +1585,23 @@ export class Controller {
     this.adoptPanel(panel, 'welcome');
   }
 
+  /**
+   * A task typed on the Welcome page with no folder open, kept when "Open folder" was pressed: started in the window
+   * the folder opened in (within ten minutes), and its chat shown. Once only.
+   */
+  private async startPendingTask(): Promise<void> {
+    const task = pendingTask(this.context.globalState.get(PENDING_TASK), Date.now(), isAgentKey) as { agent: AgentKey; prompt: string } | undefined;
+    if (!task || !this.core.roots().length) return;
+    await this.context.globalState.update(PENDING_TASK, undefined);
+    try {
+      const chat = await this.core.createChat(task.agent, { worktree: false, title: task.prompt, messageFollows: true });
+      void this.core.send(chat.id, task.prompt).catch((err: unknown) => this.error(err));
+      await this.showChat(chat.id);
+    } catch (err) {
+      this.error(err);
+    }
+  }
+
   /** Recent folders for the Welcome page, newest first: the window's own first. */
   private async sendRecent(surface: Surface): Promise<void> {
     type Recent = { workspaces?: ({ folderUri?: vscode.Uri; label?: string } | undefined)[] };
@@ -1863,6 +1888,9 @@ export class Controller {
    */
   private notifyDecision(id: string, chatId: string | undefined, message: string, buttons: { title: string; run(): void }[]): void {
     if (!vscode.workspace.getConfiguration('friedliver.notify').get<boolean>('decisions', true) || this.onScreen(chatId)) return;
+    // FriedLiver minimized or behind another app: its own notification would not be seen. Said where the person is (the
+    // system's notification, the overlay's pill, the taskbar flashing); money still needs the hold on its card.
+    if (!vscode.window.state.focused) void this.systemControl?.waitingAlert({ body: message, careful: !buttons.some((b) => b.title === 'Allow' || b.title === 'Run'), pids: [process.ppid] }).catch(() => {});
     if (this.toasts.size > 0) {
       this.notifySummary();
       return;
@@ -2011,14 +2039,14 @@ export class Controller {
   private async confirmFullAuto(ask: { label: string; agent: string; mode?: string }): Promise<boolean> {
     const mode = ask.mode ? ` FriedLiver switches ${ask.agent} to its "${ask.mode}" mode.` : '';
     const picked = await vscode.window.showWarningMessage(
-      `Run ${ask.label} in Auto?`,
+      FULL_AUTO_CONFIRM.title(ask.label),
       {
         modal: true,
         detail: `${APPROVAL_HINTS.full}, until you switch the chat back.${mode} In that mode the agent itself may not ask at all; FriedLiver still asks before commands in folders outside the workspace and before plans. ${FULL_AUTO_BROWSER} Each turn can still be undone from its "Changed files" card.`,
       },
-      'Use Auto',
+      FULL_AUTO_CONFIRM.button,
     );
-    return picked === 'Use Auto';
+    return picked === FULL_AUTO_CONFIRM.button;
   }
 
   /** A new task's level: Full auto is confirmed once for all its chats, here. Null: the user said no; undefined: the default. */
@@ -2028,7 +2056,7 @@ export class Controller {
     return (await this.confirmFullAuto({ label: agents.length > 1 ? `these ${agents.length} agents (${who})` : who, agent: who })) ? 'full' : null;
   }
 
-  /** Accept all / Reject all for a chat (the one shown, from the command palette): what waits now and the rest of its turn. */
+  /** Accept all / Reject all for a chat (the one shown, from the command palette): what waits now (Reject all: and the rest of its turn). */
   private decideAll(chatId: string | undefined, action: 'accept' | 'reject'): void {
     const id = chatId ?? (this.reviews.activeReviewId() && this.core.review(this.reviews.activeReviewId()!)?.chatId) ?? this.lastSelected;
     if (!id || !this.core.chat(id)) {
@@ -2616,6 +2644,9 @@ export class Controller {
     });
   }
 }
+
+/** Where a task typed with no folder open waits for the folder (globalState). */
+const PENDING_TASK = 'friedliver.pendingTask';
 
 /** The last item of the host's agent pickers: Agents & Accounts on its "Add an agent" form. */
 export const ADD_AGENT_PICK: vscode.QuickPickItem = { label: '$(add) Add an agent…', description: 'any ACP agent' };

@@ -2291,7 +2291,10 @@ body[data-surface='chat'] {
      and diffs keep their own sideways scroll. */
   overflow-x: hidden;
   overflow-wrap: anywhere;
-  padding: var(--sp-5) var(--gutter) 40px;
+  /* The banners over the composer (Edits waiting, …) stand over the transcript's foot: room for them, so a card's own
+     Allow button at the end is never under them (--banners-h, measured by the composer). */
+  padding: var(--sp-5) var(--gutter) calc(40px + var(--banners-h, 0px));
+  scroll-padding-bottom: calc(40px + var(--banners-h, 0px));
   line-height: 1.5;
 }
 /* The edge of the window: reaching it brings earlier items in. */
@@ -3726,6 +3729,19 @@ body[data-platform='windows'] .apv-ft > .apv-act {
 .apv-warn {
   color: color-mix(in srgb, var(--warn) var(--tone-ink), var(--fg));
   font-size: var(--t-85);
+}
+/* A money card's first line: what, how much, to whom. The page's words are behind "Details". */
+.apv-money {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.apv-details {
+  color: var(--fg-2);
+  font-size: var(--t-85);
+  overflow-wrap: anywhere;
+}
+.apv-details > summary {
+  cursor: pointer;
 }
 /* Routine, counting down: the bar drains linearly; Esc stops it. */
 .apv-auto {

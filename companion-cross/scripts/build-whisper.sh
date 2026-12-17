@@ -36,4 +36,6 @@ cp "$src/LICENSE" "$out/LICENSE.txt"
 printf 'whisper.cpp %s (commit %s), https://github.com/ggml-org/whisper.cpp, MIT. Built by scripts/build-whisper.sh.\n' "$WHISPER_TAG" "$WHISPER_COMMIT" > "$out/SOURCE.txt"
 "$out/$exe" --help >/dev/null 2>&1 || { echo "::error::the built whisper-cli does not run"; exit 1; }
 sum="$( (sha256sum "$out/$exe" 2>/dev/null || shasum -a 256 "$out/$exe") | cut -c1-64)"
+# Its checksum ships beside it: the app checks the program against it before running it (whisper.js findBinary).
+printf '%s\n' "$sum" > "$out/$exe.sha256"
 echo "whisper-cli $WHISPER_TAG built: $out/$exe ($(wc -c < "$out/$exe") bytes, sha256 $sum)"

@@ -29,14 +29,14 @@ function setup(dir: string, remoteAnswer: boolean | undefined) {
   return { c, asked, permissions };
 }
 
-describe('Auto from the phone', () => {
+describe('Full auto from the phone', () => {
   it('needs the OK on the Mac every time, even for a chat the desktop already confirmed', async () => {
     const dir = await gitRepo();
     const { c, asked } = setup(dir, false);
     const chat = await c.createChat('demo');
     await c.setApproval(chat.id, 'full', PHONE);
     expect(c.chat(chat.id)!.approval).toBeUndefined();
-    expect(asked.remote).toEqual(['Phone “Arun’s iPhone” asks: Run Demo in Auto?']);
+    expect(asked.remote).toEqual(['Phone “Arun’s iPhone” asks: Run Demo in Full auto?']);
     expect(asked.desktopFull).toBe(0);
 
     await c.setApproval(chat.id, 'full');

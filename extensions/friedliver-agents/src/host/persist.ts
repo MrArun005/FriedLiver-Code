@@ -187,6 +187,7 @@ export function parseSaved(raw: unknown): SavedState | null {
       label: agentFace(c.agent).name,
       title: str(c.title) ? c.title : 'Untitled task',
       titlePinned: c.titlePinned === true || undefined,
+      titled: c.titled === true || undefined,
       cwd: c.cwd,
       branch: str(c.branch) ? c.branch : undefined,
       merged: c.merged === true || undefined,

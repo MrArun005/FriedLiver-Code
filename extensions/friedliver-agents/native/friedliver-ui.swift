@@ -6,6 +6,8 @@
 //   friedliver-ui act <pid> <id> press|select|focus [window]
 //   friedliver-ui act <pid> <id> set [window]  (the new text on standard input)
 //       window: the token describe returned; if window "0" is another window now, the answer is "gone"
+//   FL_UI_WINDOW (environment): the number of the window to work in (read reports it as "window"); without it, the
+//       app's front window. A window that is gone answers "window-gone" and nothing is done in another one.
 //   friedliver-ui keys <pid> <mods, comma separated | -> <key>
 //
 // Screen and pointer (system_ui_point, system_ui_type), for what an app draws itself. A point is in pixels of
@@ -171,6 +173,8 @@ func roleWord(role: String, subrole: String) -> String {
     if subrole == "AXMenuExtra" { return "menu extra" }
     // An alert or a dialog window: what it asks decides what pressing its buttons risks (dialogQuestion).
     if role == "AXWindow" && (subrole == "AXDialog" || subrole == "AXSystemDialog") { return "dialog" }
+    // A web page's dialog or modal (role="dialog" / "alertdialog").
+    if subrole == "AXApplicationDialog" || subrole == "AXApplicationAlertDialog" { return "dialog" }
     if let word = roleWords[role] { return word }
     return role.hasPrefix("AX") ? String(role.dropFirst(2)).lowercased() : (role.isEmpty ? "control" : role.lowercased())
 }
@@ -257,7 +261,67 @@ func dialogDefault(_ element: AXUIElement) -> String {
     return ""
 }
 
+/// A window's number in the window server (CGWindowID): what system_ui_read reports and FL_UI_WINDOW names.
+@_silgen_name("_AXUIElementGetWindow") @discardableResult
+func axWindowNumber(_ element: AXUIElement, _ id: inout CGWindowID) -> AXError
+
+func windowNumber(_ element: AXUIElement) -> Int? {
+    var number: CGWindowID = 0
+    return axWindowNumber(element, &number) == .success && number != 0 ? Int(number) : nil
+}
+
+/// The window FriedLiver works in (FL_UI_WINDOW: the one system_open opened or system_ui_read read), or nil for the
+/// app's front window. When it is set and that window is gone, nothing is done in another window instead.
+let pinnedNumber: Int? = ProcessInfo.processInfo.environment["FL_UI_WINDOW"].flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }
+var pinnedWindow: AXUIElement? = nil
+/// The app's windows FriedLiver has seen (FL_UI_KNOWN, their numbers): one not among them is new (Duplicate, New),
+/// and when it is the app's focused window it is followed instead of the pinned one. Nil: none followed.
+let knownWindows: Set<Int>? = ProcessInfo.processInfo.environment["FL_UI_KNOWN"].map { Set($0.split(separator: ",").compactMap { Int($0) }) }
+var followedNumber: Int? = nil
+/// The window worked in now: the pinned one, or a new one taken in its place when the pinned one went away.
+var pinnedNow: Int? = pinnedNumber
+
+let dialogSubroles: Set<String> = ["AXDialog", "AXSystemDialog"]
+
+/// A web page's open dialogs (role dialog or alertdialog) in a window, with their ids, up to three: a search through
+/// the tree that asks only each element's subrole and children, bounded in elements and time.
+func webDialogs(_ window: AXUIElement) -> [(AXUIElement, String)] {
+    var found: [(AXUIElement, String)] = []
+    var visited = 0
+    let until = Date().addingTimeInterval(2.5)
+    var stack: [(AXUIElement, String)] = [(window, "0")]
+    while found.count < 3, visited < 4000, Date() < until, let top = stack.popLast() {
+        let (element, id) = top
+        visited += 1
+        let sub: String = attribute(element, kAXSubroleAttribute as String) ?? ""
+        if id != "0" && (sub == "AXApplicationDialog" || sub == "AXApplicationAlertDialog") {
+            found.append((element, id))
+            continue
+        }
+        if id.split(separator: ".").count >= 24 { continue }
+        let kids = children(element)
+        for (index, kid) in kids.enumerated().reversed() where index < 1000 { stack.append((kid, "\(id).\(index)")) }
+    }
+    return found
+}
+
 func roots(_ app: AXUIElement) -> [AXUIElement?] {
+    if let pinned = pinnedWindow {
+        // Its dialog in front (a window of the app's own that asks something): that dialog; else the pinned window.
+        var window = pinned
+        followedNumber = nil
+        if let focused: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String), !CFEqual(focused, pinned) {
+            let sub: String = attribute(focused, kAXSubroleAttribute as String) ?? ""
+            if dialogSubroles.contains(sub) {
+                window = focused
+            } else if let known = knownWindows, let number = windowNumber(focused), !known.contains(number) {
+                window = focused
+                followedNumber = number
+            }
+        }
+        let menuBar: AXUIElement? = attribute(app, kAXMenuBarAttribute as String)
+        return [window, menuBar]
+    }
     var window: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
     if window == nil { window = attribute(app, kAXMainWindowAttribute as String) }
     if window == nil { window = (attribute(app, kAXWindowsAttribute as String) as [AXUIElement]?)?.first }
@@ -383,6 +447,8 @@ func frontWindow(_ pid: pid_t) -> FrontWindow? {
     for info in onScreenWindows() {
         guard (info[kCGWindowOwnerPID as String] as? Int) == Int(pid), (info[kCGWindowLayer as String] as? Int) == 0, visible(info),
               let id = info[kCGWindowNumber as String] as? Int, let frame = boundsOf(info), frame.width >= 2, frame.height >= 2 else { continue }
+        // The pinned window only: never another window of the app.
+        if let pin = pinnedNow, id != pin { continue }
         return FrontWindow(id: id, frame: frame, scale: scaleAt(CGPoint(x: frame.midX, y: frame.midY)))
     }
     return nil
@@ -786,6 +852,37 @@ if let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
     switchOnOnce("AXEnhancedUserInterface")
 }
 
+// The window FriedLiver works in, found among the app's windows; gone (closed), the request is refused.
+if let pin = pinnedNumber, ["read", "describe", "act", "keys", "window", "point", "pointer", "focused", "type"].contains(command) {
+    let all: [AXUIElement] = attribute(app, kAXWindowsAttribute as String) ?? []
+    // The app's focused window counts too: with a save sheet up, TextEdit's window can be missing from its own list
+    // (CI: wanted 71, front 71, listed 64 and 60).
+    let focusedNow: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
+    if let found = all.first(where: { windowNumber($0) == pin }) ?? focusedNow.flatMap({ windowNumber($0) == pin ? $0 : nil }) {
+        pinnedWindow = found
+    } else if let known = knownWindows, let focused: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String),
+              let number = windowNumber(focused), !known.contains(number) {
+        // The pinned window went away and the app put a window up that was not there before (a saved copy, a new
+        // document): that one. One of the windows that were already open (the person's own) is never taken.
+        pinnedWindow = focused
+        pinnedNow = number
+    } else {
+        // Said with what was looked for and what is there, for the log.
+        let focused: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
+        let there = all.compactMap { windowNumber($0) }.map { String($0) }.joined(separator: ",")
+        finish(["trusted": true, "error": "window-gone", "wanted": String(pin), "focused": focused.flatMap { windowNumber($0) }.map { String($0) } ?? "none", "windows": there, "known": (knownWindows ?? []).map { String($0) }.sorted().joined(separator: ",")])
+    }
+}
+
+/// Before keys, typing or the pointer: the pinned window raised to be the app's front one (unless its dialog is).
+func raisePinned() {
+    guard let pinned = pinnedWindow, let front = roots(app)[0], CFEqual(front, pinned) else { return }
+    if let focused: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String), CFEqual(focused, pinned) { return }
+    AXUIElementSetAttributeValue(pinned, kAXMainAttribute as CFString, kCFBooleanTrue)
+    AXUIElementPerformAction(pinned, kAXRaiseAction as CFString)
+    usleep(150_000)
+}
+
 switch command {
 case "read":
     // An optional eighth argument: settle for up to that many ms, reading again until two reads agree (after an action).
@@ -800,7 +897,10 @@ case "read":
     // what it has and `truncated` set.
     let deadline = Date().addingTimeInterval(12)
 
+    // Ids already read (a web dialog read first): the walk of the rest of the window leaves them out.
+    var skip = Set<String>()
     func walk(_ element: AXUIElement, _ id: String, _ depth: Int) {
+        if skip.contains(id) { return }
         if nodes.count >= nodeLimit || Date() > deadline { truncated = true; return }
         let f = facts(element)
         if f.secure { return }
@@ -836,6 +936,15 @@ case "read":
             if start.secure { finish(["trusted": true, "error": "secure"]) }
             walk(start.element, from, 0)
         } else {
+            skip = []
+            // A web page's open dialog or modal first, whole (within the caps): a long page behind it would use the
+            // reading up before the walk reached it (a booking dialog at the end of a long results page).
+            if let window = all[0] {
+                for (dialog, id) in webDialogs(window) where !skip.contains(id) {
+                    walk(dialog, id, 0)
+                    skip.insert(id)
+                }
+            }
             if let window = all[0] { walk(window, "0", 0) }
             if menus, let bar = all[1] { walk(bar, "1", 0) }
         }
@@ -871,7 +980,11 @@ case "read":
             last = now
         }
     }
-    finish(["trusted": true, "title": title, "nodes": nodes, "truncated": truncated])
+    // Which window this was (its number), for FriedLiver to name it in the next requests.
+    let front = roots(app)[0]
+    let which: Int? = followedNumber ?? pinnedNow ?? front.flatMap { windowNumber($0) }
+    let seen: [String] = ((attribute(app, kAXWindowsAttribute as String) as [AXUIElement]?) ?? []).compactMap { windowNumber($0) }.map { String($0) }
+    finish(["trusted": true, "title": title, "nodes": nodes, "truncated": truncated, "window": which.map { String($0) } ?? "", "windows": seen])
 
 case "describe":
     // The id "-" is what has the keyboard focus (for keys: what Return or Space would press).
@@ -948,6 +1061,7 @@ case "keys":
         }
     }
     guard let running = NSRunningApplication(processIdentifier: pid), !running.isTerminated else { finish(["trusted": true, "error": "gone"]) }
+    raisePinned()
     // Brought forward, and a moment for that to take; an app already in front has nothing to wait for. One that does not
     // come to the front gets no keys, and the step says so (a tester saw "Pressed ⌘L in Chrome" with Chrome not running).
     if focusedPid() != pid {
@@ -1009,6 +1123,7 @@ case "pointer":
         expected = parsed
     }
     guard frontWindow(pid) != nil else { finish(["trusted": true, "error": "nowindow"]) }
+    raisePinned()
     guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
     // In front now: the window and the point are worked out again, as they are on screen.
     guard let window = frontWindow(pid) else { finish(["trusted": true, "error": "nowindow"]) }
@@ -1211,6 +1326,7 @@ case "type":
     guard arguments.count == 3 else { usage() }
     let value = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
     if value.isEmpty { finish(["trusted": true, "error": "nothing to type"]) }
+    raisePinned()
     guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
     // Checked again in front: focus may have moved to a password field.
     let target: AXUIElement? = attribute(app, kAXFocusedUIElementAttribute as String)

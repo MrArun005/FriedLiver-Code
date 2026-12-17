@@ -104,7 +104,7 @@ describe('mode changes the agent refuses', () => {
     expect(notices(core.chat(c.id))).toEqual([]);
     expect(core.chat(c.id)!.approval).toBe('full');
     expect(log.join('\n')).toContain('session/set_config_option failed: code -32603 "Internal error" data {"details":"Cannot enable privileged approval modes in an untrusted folder."}');
-    expect(log.join('\n')).toMatch(/refused Mode = bypassPermissions .*set by FriedLiver.*untrusted folder/);
+    expect(log.join('\n')).toMatch(/refused Mode = acceptEdits .*set by FriedLiver.*untrusted folder/);
   });
 
   it("a level the user picks: shows the agent's reason and goes back to the old level", async () => {

@@ -4,13 +4,13 @@
 // "less things, more clean"). First run (no
 // folders, no chats): the Ask box, "Connect an agent" and "Try the demo agent" instead of the lists.
 import { render } from 'preact';
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import type { RecentFolder } from '../shared/messages';
 import type { AgentKey, ChatView } from '../shared/model';
 import { agentFace } from '../shared/model';
 import { isVendor, preselectAgents } from '../shared/accounts';
 import { ago, cardLine, needsYou, openChats, planProgress } from '../shared/view';
-import { canStart, connectStatus, welcomeSummary } from '../shared/welcome';
+import { agentWords, canStart, connectStatus, welcomeSummary } from '../shared/welcome';
 import { Dot, send, useHost, useNow, useRoster } from './common';
 import { AskBox, Avatar, Block, BlockItem, BlockNote, BlockSub, BrandMark, Button, Eyebrow, Icon, Keycaps, Mega, Progress, type IconName } from './ui';
 
@@ -31,6 +31,11 @@ function Welcome() {
   const [recent, setRecent] = useState<RecentFolder[]>([]);
   const { state } = useHost((m) => {
     if (m.type === 'recent') setRecent(m.items);
+    // Started with no folder open: the words come back, with Open folder (the task starts once it is open).
+    if (m.type === 'needFolder') {
+      setText(sent.current);
+      setNeedFolder(true);
+    }
     // Words typed in the built-in Agents window (patch 0230): kept here, never sent by themselves.
     if (m.type === 'draft') {
       setText(m.text);
@@ -42,6 +47,9 @@ function Welcome() {
   const [text, setText] = useState('');
   /** Start was pressed with no agent connected: the words stay and the page says what to do. */
   const [blocked, setBlocked] = useState(false);
+  /** Start was pressed with no folder open: the words stay, with an Open folder button that carries the task. */
+  const [needFolder, setNeedFolder] = useState(false);
+  const sent = useRef('');
   const agent: AgentKey = preselectAgents(roster, ['claude'])[0] ?? 'claude';
   const chats = openChats(state.chats);
   const sum = welcomeSummary(chats, now);
@@ -51,9 +59,11 @@ function Welcome() {
     const prompt = text.trim();
     if (!prompt) return;
     if (!ready.ok) return setBlocked(true);
+    sent.current = prompt;
     send({ type: 'createTask', agent, prompt, worktree: false });
     setText('');
     setBlocked(false);
+    setNeedFolder(false);
   };
   const open = (c: ChatView) => send({ type: 'openChat', chatId: c.id });
 
@@ -88,6 +98,18 @@ function Welcome() {
           </Button>
         </AskBox>
       </div>
+      {needFolder && (
+        <div class="wl-blocked" role="alert" data-need-folder="">
+          <Icon name="folder" />
+          <span class="wl-two">
+            <b>Open a folder first</b>
+            <span>Agents work inside the folder you open. Your task starts there once it is open.</span>
+          </span>
+          <Button size="sm" variant="primary" icon="folder" onClick={() => send({ type: 'openFolder', ...(text.trim() ? { task: { agent, prompt: text.trim() } } : {}) })}>
+            Open folder
+          </Button>
+        </div>
+      )}
       {blocked && !ready.ok && (
         <div class="wl-blocked" role="alert" data-blocked="">
           <Icon name="info" />
@@ -219,14 +241,24 @@ function Welcome() {
                 const mine = chats.filter((c) => c.agent === a);
                 const working = mine.filter((c) => c.busy).length;
                 const waiting = mine.filter(needsYou).length;
-                const words = [working && `${working} working`, waiting && `${waiting} need${waiting === 1 ? 's' : ''} you`].filter(Boolean).join(', ') || 'idle';
+                const words = agentWords(roster.signIn[a], working, waiting);
+                const missing = roster.signIn[a] === 'not-installed';
                 return (
-                  <BlockItem key={a} label={`${agentFace(a).name}: ${words}`} onPress={() => send({ type: 'openAccounts', agent: a })}>
+                  <BlockItem key={a} label={`${agentFace(a).name}: ${words}${missing ? '. Install' : ''}`} onPress={() => send({ type: 'openAccounts', agent: a })}>
                     <Avatar agent={a} working={working > 0} />
                     <span class="wl-two">
                       <b>{agentFace(a).name}</b>
-                      <span>{words}</span>
+                      <span data-not-installed={missing ? '' : undefined}>{words}</span>
                     </span>
+                    {missing && (
+                      // The whole row opens Agents & Accounts, where it installs: said as its action.
+                      <>
+                        <span class="wl-grow" />
+                        <span class="fl-pill" data-install="">
+                          Install
+                        </span>
+                      </>
+                    )}
                   </BlockItem>
                 );
               })}

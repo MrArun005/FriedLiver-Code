@@ -81,7 +81,8 @@ export type WebviewMessage =
   | { type: 'moveToCenter' }
   | { type: 'openTasks' }
   /** The Welcome page (COMPONENTS.md v2 §2.38): open a folder, clone one, or open the host's recent entry by its index. */
-  | { type: 'openFolder' }
+  /** `task`: a task typed with no folder open, started once the folder is (the Welcome page's "Open folder"). */
+  | { type: 'openFolder'; task?: { agent: AgentKey; prompt: string } }
   | { type: 'cloneRepo' }
   | { type: 'openRecent'; index: number }
   /** The Agent Manager on its Inbox: everything any agent waits on. */
@@ -199,6 +200,8 @@ export type HostMessage =
   | { type: 'showInbox' }
   /** The Welcome page's recent folders, newest first (the webview answers with an index, never a path). */
   | { type: 'recent'; items: RecentFolder[] }
+  /** A task was started with no folder open: the Welcome page keeps the words and offers Open folder. */
+  | { type: 'needFolder' }
   /** The named agents, with each one's folder as shown and agent's name; `screen`: who uses the screen and who waits. */
   | { type: 'crew'; members: CrewMember[]; folders: Record<string, string>; agents: Record<string, string>; screen?: { holder?: string; waiting: string[] }; said?: string }
   /** Words typed elsewhere (the built-in Agents window FriedLiver replaces) for the Welcome page's Describe-a-task box. */
@@ -359,7 +362,6 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
     case 'composerActive':
     case 'moveToCenter':
     case 'openTasks':
-    case 'openFolder':
     case 'cloneRepo':
     case 'openInbox':
     case 'otherAgents':
@@ -547,6 +549,11 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | null {
       if (m.line === undefined) return { type: 'openFile', path: m.path };
       if (!line(m.line) || (m.endLine !== undefined && (!line(m.endLine) || m.endLine < m.line))) return null;
       return { type: 'openFile', path: m.path, line: m.line, ...(m.endLine !== undefined ? { endLine: m.endLine } : {}) };
+    case 'openFolder': {
+      const t = m.task as { agent?: unknown; prompt?: unknown } | undefined;
+      if (t === undefined) return { type: 'openFolder' };
+      return t && typeof t === 'object' && isAgentKey(t.agent) && str(t.prompt, LIMITS.text) && t.prompt.trim() ? { type: 'openFolder', task: { agent: t.agent, prompt: t.prompt } } : null;
+    }
     case 'createTask': {
       const extras = taskExtras(m);
       return extras && isAgentKey(m.agent) && str(m.prompt, LIMITS.text) && m.prompt.trim() && typeof m.worktree === 'boolean'

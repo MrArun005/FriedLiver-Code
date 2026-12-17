@@ -4,6 +4,7 @@
 // Pure: the chat card, the Agent Manager card and the Inbox all draw this, and every answer is
 // a message the host already takes, with its own checks (an option the agent offered, a grant the
 // request offered, the origin again), so the scopes offered here can never widen what policy allows.
+import { commandSummary } from './commandWords';
 import type { WebviewMessage } from './messages';
 import { agentFace, type AppState, type ChatView, type Item } from './model';
 import { describeGrant, siteOrigin, type Grant } from './permissions';
@@ -48,6 +49,8 @@ export interface Approval {
   chatOption?: string;
   /** What travels with a request to another agent or chat, besides its text. */
   shares?: string[];
+  /** A command in plain English ("Zip 3 PDFs to Desktop"): the title, with the exact command under Details. */
+  plain?: string;
 }
 
 const MODE_CHANGE = /bypass|auto mode|auto-accept|accept edits|full access|yolo|clear context|plan mode/i;
@@ -83,10 +86,11 @@ export function approvalOf(item: Approvable, chat: Pick<ChatView, 'agent' | 'lab
     let mono = false;
     let where: string | undefined;
     let risk: Risk;
+    const plainCmd = cmd ? commandSummary(cmd.line) : undefined;
     if (cmd) {
-      verb = 'Run';
-      target = cmd.line.split('\n')[0] + (cmd.line.includes('\n') ? ' …' : '');
-      mono = true;
+      verb = plainCmd ? '' : 'Run';
+      target = plainCmd ?? cmd.line.split('\n')[0] + (cmd.line.includes('\n') ? ' …' : '');
+      mono = !plainCmd;
       where = `in ${tilde(cmd.cwd ?? chat.cwd)}`;
       risk = commandRisk(cmd.line);
     } else if (plan) {
@@ -146,6 +150,7 @@ export function approvalOf(item: Approvable, chat: Pick<ChatView, 'agent' | 'lab
       hold: careful,
       yes: plan ? 'Approve' : 'Allow',
       ...(chatOption ? { chatOption: chatOption.name } : {}),
+      ...(plainCmd ? { plain: plainCmd } : {}),
     };
   }
   if (item.kind === 'review') {
@@ -173,11 +178,13 @@ export function approvalOf(item: Approvable, chat: Pick<ChatView, 'agent' | 'lab
     const careful = risk.tone === 'careful';
     const grants = item.outside || careful ? [] : ruleCandidates(item.commandLine);
     const run = (approve: boolean): WebviewMessage => ({ type: 'command', commandId: item.commandId, approve });
+    const plain = commandSummary(item.commandLine);
     return {
       id: item.commandId,
-      verb: 'Run',
-      target: item.commandLine.split('\n')[0] + (item.commandLine.includes('\n') ? ' …' : ''),
-      mono: true,
+      verb: plain ? '' : 'Run',
+      target: plain ?? item.commandLine.split('\n')[0] + (item.commandLine.includes('\n') ? ' …' : ''),
+      mono: !plain,
+      ...(plain ? { plain } : {}),
       where: `in ${tilde(item.cwd)}`,
       risk,
       locked: {
@@ -215,7 +222,8 @@ export function approvalOf(item: Approvable, chat: Pick<ChatView, 'agent' | 'lab
     : browser
     ? item.tool === 'browser_open'
       ? item.text.replace(/^https?:\/\//, '')
-      : item.text || host(origin) || 'the open page'
+      : // A money card leads with its one line below; the page's words are not its title.
+        (item.money && item.moneyLine ? host(origin) : item.text) || host(origin) || 'the open page'
     : 'memory' in item.target
       ? clip(item.text, 120)
       : 'agent' in item.target

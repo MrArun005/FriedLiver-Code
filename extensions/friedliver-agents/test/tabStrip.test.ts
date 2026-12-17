@@ -103,8 +103,8 @@ describe('a mark-only tab says what it is', () => {
     expect(tabTip(chat('a', { title: 'Ship it', busy: true }))).toBe('Ship it · Claude · Working');
   });
 
-  it('and says Auto when edits and commands go through without asking', () => {
-    expect(tabTip(chat('a', { title: 'Ship it', approval: 'full' }))).toBe('Ship it · Claude · Idle · Auto');
+  it('and says Full auto when edits and commands go through without asking', () => {
+    expect(tabTip(chat('a', { title: 'Ship it', approval: 'full' }))).toBe('Ship it · Claude · Idle · Full auto');
   });
 });
 

@@ -1,6 +1,6 @@
 // What a paired phone may do, through the same core calls the desktop makes.
 // Only chats the phone may see; only requests waiting in them; and anything
-// that keeps allowing (Auto, "Always allow", an agent's "don't ask again")
+// that keeps allowing (Full auto, "Always allow", an agent's "don't ask again")
 // waits for the user's OK on the Mac first.
 import type { AgentCore } from '../host/core';
 import { parseMention, waitingItems, type AgentKey, type ChatView, type Item } from '../shared/model';

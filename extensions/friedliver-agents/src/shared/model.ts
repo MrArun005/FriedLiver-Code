@@ -229,7 +229,17 @@ export interface BridgeItem {
    * ₹2,499"), in app control or the built-in browser: the red press-and-hold card, like any payment.
    */
   money?: true;
+  /**
+   * A money card's first line, from the control and its nearest context (moneyCard.ts): "Book · ₹9,028 · EaseMyTrip".
+   * The full text (the page's words) is then behind "Details".
+   */
+  moneyLine?: string;
+  /** The chat's title when the card was made: the card keeps it if the chat is renamed later. */
+  chatTitle?: string;
 }
+
+/** The chat title a card shows: the one it was made under, else the chat's own. */
+export const cardChatTitle = (item: Item | undefined, chat: Pick<ChatView, 'title'>): string => (item && item.kind === 'bridge' && item.chatTitle) || chat.title;
 
 /**
  * A message that crossed a link, shown in both chats:
@@ -328,10 +338,15 @@ export interface ChatView {
   agent: AgentKey;
   /** Agent name, numbered when several chats use the same agent. */
   label: string;
-  /** What the chat is about: the agent's session title, or your latest real request, shortened. */
+  /** What the chat is about: its first real request (or the agent's session title), shortened. */
   title: string;
   /** You renamed it: the title no longer follows the conversation. */
   titlePinned?: boolean;
+  /**
+   * It has its title: a chat does not rename itself after its first real title (a tester saw old approval cards take
+   * a later request's title), only you rename it.
+   */
+  titled?: true;
   cwd: string;
   /** Set while the task has its own git worktree. */
   branch?: string;
@@ -425,7 +440,17 @@ export type Action =
   | { t: 'update'; chatId: string; update: acp.SessionUpdate; at?: number }
   | { t: 'busy'; chatId: string; busy: boolean; at?: number }
   /** `pinned`: the user named it, and automatic titles stop. */
-  | { t: 'title'; chatId: string; title: string; pinned?: boolean }
+  | {
+      t: 'title';
+      chatId: string;
+      title: string;
+      pinned?: boolean;
+      /**
+       * Named by the conversation, not by you: only while the chat has no title of its own yet. 'topic': its first real
+       * request (the title then stays); 'first': a first message that is only a greeting, which a real request replaces.
+       */
+      auto?: 'topic' | 'first';
+    }
   | { t: 'permissionAnswered'; requestId: string; answer: string; auto?: string }
   /** A routine request's countdown was stopped: it waits for you like any other. */
   | { t: 'autoOff'; id: string }
@@ -496,7 +521,7 @@ export function reduce(state: AppState, action: Action): AppState {
     case 'update':
       if (action.update.sessionUpdate === 'session_info_update') {
         const title = action.update.title?.trim();
-        return title ? reduce(state, { t: 'title', chatId: action.chatId, title: titleFrom(title) }) : state;
+        return title ? reduce(state, { t: 'title', chatId: action.chatId, title: titleFrom(title), auto: 'topic' }) : state;
       }
       if (isSessionUpdate(action.update)) {
         const update = action.update;
@@ -513,7 +538,9 @@ export function reduce(state: AppState, action: Action): AppState {
     case 'star':
       return editChat(state, action.chatId, (c) => ({ ...c, starred: action.starred || undefined }));
     case 'title':
-      return editChat(state, action.chatId, (c) => (c.titlePinned && !action.pinned ? c : { ...c, title: action.title, ...(action.pinned ? { titlePinned: true } : {}) }));
+      return editChat(state, action.chatId, (c) =>
+        (c.titlePinned && !action.pinned) || (action.auto && c.titled) ? c : { ...c, title: action.title, ...(action.pinned ? { titlePinned: true } : {}), ...(action.auto !== 'first' ? { titled: true as const } : {}) },
+      );
     case 'permissionAnswered':
       return editItems(state, (i) =>
         i.kind === 'permission' && i.requestId === action.requestId ? { ...i, answer: action.answer, ...(action.auto ? { auto: action.auto } : {}) } : i,
@@ -783,7 +810,8 @@ const TOPIC_WORDS = 6;
 export function topicTitle(text: string): string | null {
   const t = text.trim().replace(/^@[a-z]+[\s,:]*/i, '');
   if (!t || t.startsWith('/') || SHELL_LINE.test(t)) return null;
-  for (const clause of t.split(/[.!?\n,;:]+/)) {
+  // A sentence ends at . ! ? before a space or the end, never at a file's dot ("cart.js", "budget.csv").
+  for (const clause of t.split(/[.!?]+(?=\s|$)|[\n,;]+|:(?=\s|$)/)) {
     const words = clause.trim().replace(FILLER, '').trim().split(/\s+/).filter(Boolean);
     if (words.length < 3 || words.every((w) => ACK_WORDS.has(w.toLowerCase().replace(/[^a-z]/g, '')))) continue;
     const kept = words.filter((w) => !ARTICLES.has(w.toLowerCase())).slice(0, TOPIC_WORDS);
@@ -863,7 +891,8 @@ export const topic = (title: string): string => `“${title.length > 40 ? `${tit
  * ("“Fix formatCents” wants to message “Add tests”"), or on the chat's own card with `self` ("Wants to message “Add tests”").
  */
 export function bridgeTitle(state: Pick<AppState, 'chats'>, chat: ChatView, item: BridgeItem, self = false): string {
-  const wants = self ? 'Wants to' : `${topic(chat.title)} wants to`;
+  // The title the card was made under, whatever the chat is called now.
+  const wants = self ? 'Wants to' : `${topic(cardChatTitle(item, chat))} wants to`;
   if ('memory' in item.target) return `${wants} remember a fact for every agent`;
   if ('browser' in item.target) return `${wants} ${BROWSER_VERBS[item.tool] ?? 'use'} in the browser`;
   if ('system' in item.target) {

@@ -9,6 +9,8 @@ import ipaddr from 'ipaddr.js';
 import path from 'node:path';
 
 export const STILL_ASKS = 'Full auto still asks';
+/** Said where something asks in every mode, whatever the level or a rule: destructive git. */
+export const ASKS_EVERY_TIME = 'Asks every time';
 /** A file this chat downloaded or wrote counts as fresh for this many turns, the running one included. */
 export const GUARD_TURNS = 3;
 

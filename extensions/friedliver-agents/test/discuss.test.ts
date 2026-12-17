@@ -463,7 +463,7 @@ describe('/discuss: read-only', () => {
     const core = makeCore(dir);
     const c = await core.createChat('claude', { approval: 'full' });
     await core.send(c.id, 'hi');
-    expect(mode(core, c.id)).toBe('bypassPermissions');
+    expect(mode(core, c.id)).toBe('acceptEdits');
     await guard(core, c.id, true);
     expect(mode(core, c.id)).toBe('plan');
     // Asked to edit: the request is refused before any rule or level, and says why.
@@ -504,7 +504,7 @@ describe('/discuss: read-only', () => {
     expect(await readFile(file, 'utf8')).toBe('keep\n');
     await guard(core, c.id, false);
     expect(await refused()).toBe(false);
-    expect(mode(core, c.id)).toBe('bypassPermissions');
+    expect(mode(core, c.id)).toBe('acceptEdits');
     // A second end (Stop after a crash, say) doesn't go below zero or put a mode back again.
     await guard(core, c.id, false);
     await guard(core, c.id, true);
@@ -540,7 +540,7 @@ describe('/discuss: read-only', () => {
     await core.send(c.id, 'hi');
     await guard(core, c.id, true);
     await guard(core, c.id, false);
-    expect(mode(core, c.id)).toBe('bypassPermissions');
+    expect(mode(core, c.id)).toBe('acceptEdits');
   });
 });
 

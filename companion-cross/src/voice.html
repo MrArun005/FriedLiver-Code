@@ -75,6 +75,8 @@ function draw(state) {
   words.classList.toggle('empty', !text);
   status.textContent = state.status || '';
   status.hidden = !state.status;
+  // Nothing was recognized: the typing field is ready, so the request can be typed instead.
+  if (state.offerTyping && !listening && document.activeElement !== input) input.focus();
   if (typeof state.level === 'number') level = state.level;
   if (typeof state.tail === 'number') panel.style.setProperty('--tail', state.tail + 'px');
   fit();

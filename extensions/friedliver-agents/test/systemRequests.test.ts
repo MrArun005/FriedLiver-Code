@@ -197,7 +197,8 @@ describe('system tools in a chat', () => {
     await expect(s.requests.call('chat-1', spotify, s.signal)).resolves.toBe('done');
     expect(s.last()).toMatchObject({ state: 'allowed', auto: 'Full auto' });
     // Only on Full auto: an Ask chat still asks.
-    void s.requests.call('chat-2', spotify, s.signal).catch(() => {});
+    // Writing the clipboard is not a harmless step of a task (opening, listing, focusing and looking are: no card).
+    void s.requests.call('chat-2', { tool: 'system_clipboard_write', text: 'x' }, s.signal).catch(() => {});
     await s.flush();
     expect(s.last('chat-2').state).toBe('awaiting');
   });
@@ -483,13 +484,14 @@ describe('app control: careful and Do it', () => {
     await expect(s.requests.call('chat-1', press, s.signal)).rejects.toThrow(/Too many system actions/);
   });
 
-  it('Do it is still rate limited, and never covers the other system tools', async () => {
+  it('Do it is still rate limited, and never covers system tools beyond the harmless ones', async () => {
     const s = setup();
     s.settings.appControl = 'doit';
     risky(s, 'none');
     for (let i = 0; i < SYSTEM_LIMITS.perMinute; i++) await s.requests.call('chat-1', press, s.signal);
     await expect(s.requests.call('chat-1', press, s.signal)).rejects.toThrow(/Too many system actions/);
-    void s.requests.call('chat-2', spotify, s.signal).catch(() => {});
+    // Writing the clipboard is not a harmless step of a task (opening, listing, focusing and looking are: no card).
+    void s.requests.call('chat-2', { tool: 'system_clipboard_write', text: 'x' }, s.signal).catch(() => {});
     await s.flush();
     expect(s.last('chat-2').state).toBe('awaiting');
   });
@@ -875,5 +877,36 @@ describe('Do it on the sites you allow (doitSites.ts)', () => {
     expect(s.last()).toMatchObject({ state: 'awaiting', once: true });
     s.requests.answer(s.last().requestId, 'deny');
     await expect(p).rejects.toThrow();
+  });
+});
+
+// The owner (2026-12-17): in "Do it", the harmless steps of a task need no card; only money, caution, secrets and
+// sending ever ask.
+describe('Do it: no card for the harmless steps of a task', () => {
+  const harmless: SystemCall[] = [spotify, { tool: 'system_apps' }, { tool: 'system_focus', app: 'Spotify' }, { tool: 'system_screenshot_window', window: 7 } as SystemCall, { tool: 'system_ui_read', app: 'Spotify' }];
+
+  it('opening, listing, focusing, a window\'s screenshot and a read go ahead without a card', async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    s.setPrepared((call) => (call.tool === 'system_ui_read' ? { risk: 'none' } : {}));
+    for (const call of harmless) await s.requests.call('chat-1', call, s.signal);
+    expect(s.items().map((i) => [i.tool, i.state, i.auto])).toEqual(harmless.map((c) => [c.tool, 'allowed', 'Do it']));
+    expect(s.ran).toHaveLength(harmless.length);
+  });
+
+  it('in Careful they still ask; an app that runs commands asks in Do it too; money still asks', async () => {
+    const careful = setup();
+    void careful.requests.call('chat-1', spotify, careful.signal).catch(() => {});
+    await careful.flush();
+    expect(careful.last().state).toBe('awaiting');
+    const s = setup();
+    s.settings.appControl = 'doit';
+    void s.requests.call('chat-1', { tool: 'system_open', app: 'Terminal' }, s.signal).catch(() => {});
+    await s.flush();
+    expect(s.last()).toMatchObject({ state: 'awaiting', target: { system: 'Terminal' } });
+    s.setPrepared(() => ({ risk: 'money' }));
+    void s.requests.call('chat-2', { tool: 'system_ui_read', app: 'Spotify' }, s.signal).catch(() => {});
+    await s.flush();
+    expect(s.last('chat-2')).toMatchObject({ state: 'awaiting', money: true });
   });
 });
