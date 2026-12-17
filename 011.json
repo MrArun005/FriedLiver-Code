@@ -1,0 +1,9 @@
+{
+ "n": 11,
+ "cmd": {
+  "sh": "cmd //c start \"\" \"%LOCALAPPDATA%\\Programs\\FriedLiver\\FriedLiver.exe\" \"D:\\a\\_temp\\demo\" </dev/null >/dev/null 2>&1; echo launched",
+  "shot": false
+ },
+ "at": "2026-12-17T03:26:12.331Z",
+ "sh": "launched\n"
+}
