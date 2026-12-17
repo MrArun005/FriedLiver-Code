@@ -119,3 +119,6 @@
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 25000, "shot": false}
 {"relay": {"tool": "system_ui_act", "args": {"app": "chrome", "action": "press", "id": "0.1.0.0.1.1.0.1.0.0.2.3.1.0.0"}}, "relayWaitMs": 20000, "shot": false}
 {"wait": 12000, "shot": true}
+{"relay": {"say": "YouTube opened the first lofi video but asks this computer to sign in to prove it is not a bot. I will not sign in for you: sign in and press play, or tell me to try another site."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": true}
+{"stop": true}
