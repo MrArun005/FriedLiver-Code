@@ -33,3 +33,4 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
 {"relay": {"say": "Opening Notepad and writing the list."}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_open", "args": {"app": "Notepad"}}, "relayWaitMs": 3500, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1800 506", "wait": 900, "shot": true}
