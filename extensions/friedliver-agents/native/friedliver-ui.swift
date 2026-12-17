@@ -855,7 +855,10 @@ if let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
 // The window FriedLiver works in, found among the app's windows; gone (closed), the request is refused.
 if let pin = pinnedNumber, ["read", "describe", "act", "keys", "window", "point", "pointer", "focused", "type"].contains(command) {
     let all: [AXUIElement] = attribute(app, kAXWindowsAttribute as String) ?? []
-    if let found = all.first(where: { windowNumber($0) == pin }) {
+    // The app's focused window counts too: with a save sheet up, TextEdit's window can be missing from its own list
+    // (CI: wanted 71, front 71, listed 64 and 60).
+    let focusedNow: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
+    if let found = all.first(where: { windowNumber($0) == pin }) ?? focusedNow.flatMap({ windowNumber($0) == pin ? $0 : nil }) {
         pinnedWindow = found
     } else if let known = knownWindows, let focused: AXUIElement = attribute(app, kAXFocusedWindowAttribute as String),
               let number = windowNumber(focused), !known.contains(number) {
