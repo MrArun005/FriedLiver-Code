@@ -1,0 +1,15 @@
+{
+ "n": 47,
+ "cmd": {
+  "relay": {
+   "say": "Done: 5 photos renamed by date (yyyy-MM-dd HH.mm) and moved into Downloads\\Goa Trip."
+  },
+  "relayWaitMs": 20000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:32:35.144Z",
+ "relay": {
+  "ok": true,
+  "text": ""
+ }
+}
