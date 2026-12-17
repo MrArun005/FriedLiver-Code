@@ -80,3 +80,4 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1850 926", "wait": 1200, "shot": true}
 {"wait": 8000, "shot": true}
 {"sh": "R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 700 \"$R/out/$f\"; echo; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/w.ps1\" | grep -iE 'chrome|friedliver'", "shot": false}
+{"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 25000, "shot": false}
