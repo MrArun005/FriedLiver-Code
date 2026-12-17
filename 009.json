@@ -1,0 +1,9 @@
+{
+ "n": 9,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/form.py\" <<'PYEOF'\nimport http.server, os, json, datetime\nos.chdir(os.path.join(os.environ['RUNNER_TEMP'],'form'))\nclass H(http.server.SimpleHTTPRequestHandler):\n    def do_POST(self):\n        n=int(self.headers.get('content-length',0)); b=self.rfile.read(n).decode()\n        open(os.path.join(os.environ['RUNNER_TEMP'],'form-posts.log'),'a').write(datetime.datetime.now().isoformat()+' '+b+'\\n')\n        self.send_response(200); self.end_headers(); self.wfile.write(b'<h1>Registered!</h1>')\nhttp.server.ThreadingHTTPServer(('127.0.0.1',8777),H).serve_forever()\nPYEOF\n(python \"$RUNNER_TEMP/form.py\" </dev/null >/dev/null 2>&1 &) ; sleep 2; curl -s 127.0.0.1:8777/ | head -c 120",
+  "shot": false
+ },
+ "at": "2026-12-17T03:26:02.561Z",
+ "sh": "<!doctype html><title>Event registration</title><h1>Tech meetup registration</h1><form method=\"post\" action=\"/submit\"><p"
+}
