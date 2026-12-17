@@ -1415,6 +1415,19 @@ function Composer({
   const [drafts, setDrafts] = usePersisted<Record<string, string>>('drafts', {});
   const [text, setTextState] = useState(drafts[chat.id] ?? '');
   const [caret, setCaret] = useState(0);
+  // The banners over the composer: their height is room at the transcript's foot (--banners-h), so they never
+  // cover the last card's own Allow button (a tester's -22 run: "Edits waiting" covered it).
+  const bannersRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = bannersRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const root = document.documentElement;
+    const set = () => root.style.setProperty('--banners-h', `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    set();
+    return () => (ro.disconnect(), root.style.removeProperty('--banners-h'));
+  }, []);
   const [pick, setPick] = useState(0);
   const [shut, setShut] = useState(false);
   /** The /discuss mention the picker is settling (its chip pressed, or Send pressed while it was unsettled). */
@@ -1706,7 +1719,7 @@ function Composer({
             </p>
           </div>
         )}
-        <div class="banners">
+        <div class="banners" ref={bannersRef}>
           <AskingBar chat={chat} />
           {removed && (
             <div class="banner" role="status">

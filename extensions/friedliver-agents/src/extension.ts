@@ -35,7 +35,7 @@ import { SetupPage, type SetupHost } from './host/setupPage';
 import { runTryIt } from './host/setupTry';
 import { readSharedSetup, writeSharedSetup } from './host/setupShare';
 import { AGENT_TITLES, parseChoices, SETUP_AGENTS, SETUP_TOOLS } from './shared/firstRun';
-import { draftFrom } from './shared/welcome';
+import { draftFrom, pendingTask } from './shared/welcome';
 import { ActionHistory } from './host/actionHistory';
 import { HistoryPage } from './host/historyPage';
 import { isUiTool } from './shared/system';
@@ -657,6 +657,7 @@ export class Controller {
     command('friedliver.pipe', (chatId?: unknown) => this.pipeCommand(typeof chatId === 'string' ? chatId : undefined));
     command('friedliver.diagnoseClaudeSessions', () => this.diagnoseClaudeSessions());
     perfMark('start:commands');
+    void this.startPendingTask();
     this.editor = new EditorAgent(context, {
       core: this.core,
       showChat: (chatId, revealItem) => this.showChat(chatId, revealItem),
@@ -1190,6 +1191,11 @@ export class Controller {
           return;
         }
         case 'createTask': {
+          // No folder open: the words stay on the page with an Open folder button, and the task starts once it is open.
+          if (!this.core.roots().length) {
+            post(surface, { type: 'needFolder' });
+            return;
+          }
           const approval = await this.taskApproval(m.approval, [m.agent]);
           if (approval === null) return;
           const chat = await this.core.createChat(m.agent, { worktree: m.worktree, title: m.prompt, choices: m.choices?.[m.agent], approval, messageFollows: true });
@@ -1248,6 +1254,8 @@ export class Controller {
           this.openTasks();
           return;
         case 'openFolder':
+          // The task typed before: kept for the window the folder opens in, and started there (startPendingTask).
+          if (m.task) await this.context.globalState.update(PENDING_TASK, { ...m.task, at: Date.now() });
           await vscode.commands.executeCommand('workbench.action.files.openFolder');
           return;
         case 'cloneRepo':
@@ -1575,6 +1583,23 @@ export class Controller {
     }
     const panel = vscode.window.createWebviewPanel('friedliver.welcome', 'Welcome', vscode.ViewColumn.Active, { retainContextWhenHidden: false });
     this.adoptPanel(panel, 'welcome');
+  }
+
+  /**
+   * A task typed on the Welcome page with no folder open, kept when "Open folder" was pressed: started in the window
+   * the folder opened in (within ten minutes), and its chat shown. Once only.
+   */
+  private async startPendingTask(): Promise<void> {
+    const task = pendingTask(this.context.globalState.get(PENDING_TASK), Date.now(), isAgentKey) as { agent: AgentKey; prompt: string } | undefined;
+    if (!task || !this.core.roots().length) return;
+    await this.context.globalState.update(PENDING_TASK, undefined);
+    try {
+      const chat = await this.core.createChat(task.agent, { worktree: false, title: task.prompt, messageFollows: true });
+      void this.core.send(chat.id, task.prompt).catch((err: unknown) => this.error(err));
+      await this.showChat(chat.id);
+    } catch (err) {
+      this.error(err);
+    }
   }
 
   /** Recent folders for the Welcome page, newest first: the window's own first. */
@@ -2619,6 +2644,9 @@ export class Controller {
     });
   }
 }
+
+/** Where a task typed with no folder open waits for the folder (globalState). */
+const PENDING_TASK = 'friedliver.pendingTask';
 
 /** The last item of the host's agent pickers: Agents & Accounts on its "Add an agent" form. */
 export const ADD_AGENT_PICK: vscode.QuickPickItem = { label: '$(add) Add an agent…', description: 'any ACP agent' };

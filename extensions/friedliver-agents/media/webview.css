@@ -2291,7 +2291,10 @@ body[data-surface='chat'] {
      and diffs keep their own sideways scroll. */
   overflow-x: hidden;
   overflow-wrap: anywhere;
-  padding: var(--sp-5) var(--gutter) 40px;
+  /* The banners over the composer (Edits waiting, …) stand over the transcript's foot: room for them, so a card's own
+     Allow button at the end is never under them (--banners-h, measured by the composer). */
+  padding: var(--sp-5) var(--gutter) calc(40px + var(--banners-h, 0px));
+  scroll-padding-bottom: calc(40px + var(--banners-h, 0px));
   line-height: 1.5;
 }
 /* The edge of the window: reaching it brings earlier items in. */

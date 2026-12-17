@@ -71,3 +71,17 @@ export function canStart(agent: string, state: SignInState | undefined): { ok: t
   const why = state === 'not-installed' ? `${name} isn’t installed yet.` : state === 'needs-sign-in' ? `${name} is installed but not signed in.` : `${name} had a problem signing in.`;
   return { ok: false, title: 'No agent connected yet', detail: `${why} Your request stays here: set it up, then press Start again.` };
 }
+
+/** What an agent is doing, on the Welcome page: never "idle" for one that is not installed (it can't be). */
+export function agentWords(signIn: SignInState | string | undefined, working: number, waiting: number): string {
+  if (signIn === 'not-installed') return 'Not installed';
+  return [working && `${working} working`, waiting && `${waiting} need${waiting === 1 ? 's' : ''} you`].filter(Boolean).join(', ') || 'idle';
+}
+
+/** The task typed with no folder open, waiting for the folder: when it is one and less than ten minutes old. */
+export function pendingTask(v: unknown, now: number, isAgent: (a: unknown) => boolean): { agent: string; prompt: string } | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const t = v as { agent?: unknown; prompt?: unknown; at?: unknown };
+  if (!isAgent(t.agent) || typeof t.prompt !== 'string' || !t.prompt.trim() || typeof t.at !== 'number' || now - t.at > 10 * 60_000 || now < t.at) return undefined;
+  return { agent: t.agent as string, prompt: t.prompt };
+}
