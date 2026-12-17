@@ -38,7 +38,7 @@ import { AGENT_TITLES, parseChoices, SETUP_AGENTS, SETUP_TOOLS } from './shared/
 import { draftFrom, pendingTask } from './shared/welcome';
 import { ActionHistory } from './host/actionHistory';
 import { HistoryPage } from './host/historyPage';
-import { isUiTool } from './shared/system';
+import { HANDS_FREE_CONFIRM, isUiTool } from './shared/system';
 import { NotesRun } from './host/notesRun';
 import { VoiceLink } from './host/voiceLink';
 import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
@@ -530,6 +530,7 @@ export class Controller {
       save: (members) => context.workspaceState.update('friedliver.workforce', members),
       folders: () => this.folders(),
       defaultAgent: () => this.voiceAgent(),
+      started: (chatId) => this.voiceChatStarted(chatId),
       changed: () => {
         this.postCrew();
         void this.voiceLink?.renamed();
@@ -594,6 +595,17 @@ export class Controller {
       const on = config.inspect<unknown>('showMeHow')?.globalValue !== true;
       await config.update('showMeHow', on, vscode.ConfigurationTarget.Global);
       void vscode.window.setStatusBarMessage(on ? '$(mortar-board) Show me how is on: agents show each step, you do it.' : 'Show me how is off: agents can act in your apps again (as your settings allow).', 6000);
+    });
+    // Hands-free ("Hey Jarvis, do it"): on only after a click on this modal, never by voice; off at once.
+    command('friedliver.system.handsFreeOn', async () => {
+      const yes = await vscode.window.showWarningMessage(HANDS_FREE_CONFIRM.title, { modal: true, detail: HANDS_FREE_CONFIRM.detail }, HANDS_FREE_CONFIRM.button);
+      if (yes !== HANDS_FREE_CONFIRM.button) return;
+      await vscode.workspace.getConfiguration('friedliver.system').update('handsFree', true, vscode.ConfigurationTarget.Global);
+      void vscode.window.setStatusBarMessage('$(rocket) Hands-free is on: say what to do; money, deleting and secrets still ask on screen.', 8000);
+    });
+    command('friedliver.system.handsFreeOff', async () => {
+      await vscode.workspace.getConfiguration('friedliver.system').update('handsFree', false, vscode.ConfigurationTarget.Global);
+      void vscode.window.setStatusBarMessage('Hands-free is off: app control asks as your settings say.', 6000);
     });
     command('friedliver.connectClaudeBrowser', () => this.connectClaudeCommand());
     // Integration tests must not write the developer's ~/.claude.json.
@@ -2575,6 +2587,7 @@ export class Controller {
     const run = new VoiceRun({
       core: this.core,
       agent: () => this.voiceAgent(),
+      started: (chatId) => this.voiceChatStarted(chatId),
       crew: this.workforce,
       show: (chatId) => void this.showChat(chatId),
       reply: (m) => this.voiceLink?.reply(m),
@@ -2616,6 +2629,12 @@ export class Controller {
     this.voiceRun = undefined;
     this.voiceItem.hide();
     await link?.dispose().catch(() => undefined);
+  }
+
+  /** A chat voice (or a named agent) just started: with hands-free on, it runs on Full auto (core.startHandsFree). */
+  private async voiceChatStarted(chatId: string): Promise<void> {
+    if (!systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).handsFree) return;
+    await this.core.startHandsFree(chatId).catch((err: unknown) => this.log.warn(`Hands-free: ${messageOf(err)}`));
   }
 
   /** `friedliver.voice.agent`, or else the agent of the chat used last, or else Claude. */

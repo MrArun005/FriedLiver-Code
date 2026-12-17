@@ -3837,7 +3837,13 @@ export function auditLine(e: { at: number; agent: string; chat: string; call: Sy
  * friedliver.system.* from the user's own settings only (a repository's settings never turn these on):
  * on by default, Full auto never covering them unless the user says so, every tool on unless turned off.
  */
-export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools' | 'showPointer' | 'showMeHow' | 'doitSites' | 'doitOnlyListedSites') => InspectedSetting<unknown> | undefined): {
+export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools' | 'showPointer' | 'showMeHow' | 'doitSites' | 'doitOnlyListedSites' | 'handsFree') => InspectedSetting<unknown> | undefined): {
+  /**
+   * friedliver.system.handsFree ("Hey Jarvis, do it"): app control is Do it, a step that needs mouse and keys in the
+   * background waits for the person to pause instead of asking, and a few more harmless tools go ahead
+   * (HANDS_FREE_HARMLESS). Money, caution, secrets, overwriting, the second check and a take-over still ask.
+   */
+  handsFree: boolean;
   enabled: boolean;
   fullAutoAllowed: boolean;
   appControl: UiMode;
@@ -3863,11 +3869,14 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
   const t = typeof tools === 'object' && tools !== null ? (tools as Record<string, unknown>) : {};
   // The user's own value only: a repository never turns teach mode on or off.
   const teach = inspect('showMeHow')?.globalValue === true;
+  // The user's own value only, never a default or a workspace's: hands-free asks least of all.
+  const handsFree = inspect('handsFree')?.globalValue === true;
   return {
+    handsFree,
     enabled: enabled !== false,
     fullAutoAllowed: fullAuto === true,
-    // Careful unless the user's own settings say "doit": a workspace never makes app control ask less.
-    appControl: isUiMode(appControl) ? appControl : 'careful',
+    // Careful unless the user's own settings say "doit" (or turn hands-free on): a workspace never makes app control ask less.
+    appControl: handsFree ? 'doit' : isUiMode(appControl) ? appControl : 'careful',
     // In the background unless the user's own settings say "pause".
     whileIWork: isWorkMode(whileIWork) ? whileIWork : 'background',
     // The rules alone unless the user's own settings add the model.

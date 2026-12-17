@@ -1050,6 +1050,18 @@ export class AgentCore {
     if (level !== 'full') this.saveDefaults(chat.agent, { approval: level });
   }
 
+  /**
+   * Hands-free (friedliver.system.handsFree): a chat voice started runs on Full auto without asking again. The person
+   * agreed to that once, with a click, when they turned hands-free on (extension.ts, HANDS_FREE_CONFIRM); Full
+   * auto's hard limits (fullAutoGuards) still ask. A chat that must stay read-only stays so.
+   */
+  async startHandsFree(chatId: string): Promise<void> {
+    const chat = this.requireChat(chatId);
+    if (chat.approval === 'full' || this.mustStayReadOnly(chatId)) return;
+    this.confirmedFull.add(chatId);
+    await this.setApproval(chatId, 'full');
+  }
+
   private async confirmFull(chat: ChatView, via: Via = 'desktop'): Promise<boolean> {
     if (via !== 'desktop') {
       // Every time from the phone, whatever the desktop confirmed before.

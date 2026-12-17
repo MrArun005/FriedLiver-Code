@@ -554,6 +554,12 @@ checks (`parseCall`, `src/host/bridgeRequests.ts`).
   spoken or typed words and "cancel": they start or add to a chat as your own messages would. There is no
   message that approves, answers a question or changes a chat's approval level; a voice chat starts at your
   usual level for that agent. `friedliver.voice.companion: false` turns the socket off.
+- **Hands-free** (`friedliver.system.handsFree`, off by default, user settings only, turned on through a modal
+  click and never by voice). With it on, a voice chat starts on Full auto and app control works as Do it, so a
+  spoken request (and so anything able to speak near the microphone, or a program running as you that reads the
+  socket's token) can run commands and act in apps without a card. Bounded by what still asks in every mode
+  (money, caution, secrets, clipboard reads, the second check, a take-over; Full auto's guards for downloads,
+  installs and the local network) and by Stop. Accepted for the person who turns it on; the modal says so.
 - **What it does not protect against.** A program running as you can read the token, as it could read any
   of your files, and start a request this way, as it could by running an agent's CLI itself.
 - **Audio.** Recognition runs on the computer only (macOS: `requiresOnDeviceRecognition`; Windows: the desktop

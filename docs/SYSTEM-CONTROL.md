@@ -234,6 +234,28 @@ listened to, until two reads agree). When the window was read before, only what 
 **Do it's review pause**: something that sends (a message, a post, a form, Return) is no longer asked for in
 "Do it", but its card counts down for 3 seconds ("Sending in 3 seconds"); Cancel refuses it.
 
+### Hands-free (`friedliver.system.handsFree`)
+
+"Hey Jarvis, do it", and it is done without "Allow once" at each step. Off by default; turned on only by a click on
+the modal of **FriedLiver: Turn On Hands-Free** (never by voice, never from a workspace), off at once with **Turn
+Off Hands-Free**. On:
+
+- App control is **Do it**, whatever `appControl` says.
+- A step that needs the mouse and keys (`system_ui_keys`, `system_ui_point`, `system_ui_type`, or one that brings
+  an app forward) while it works in the background does not ask: it waits until you have left mouse and keys alone
+  for a few seconds, the chat saying "Waiting for you to pause", then runs, as "When I'm idle" on its card would. In
+  front (`whileIWork: pause`) it uses them at once.
+- Beside Do it's harmless steps, `system_window`, `system_volume`, `system_notify`, `system_clipboard_write` and
+  `system_screen` go ahead (`HANDS_FREE_HARMLESS`, `src/shared/system.ts`); arranging windows while you work still
+  needs your own words asking for it.
+- Chats started by voice, and named agents' chats, run on **Full auto** (`AgentCore.startHandsFree`): the click that
+  turned hands-free on is the confirmation. Full auto's hard limits (`friedliver.approvals.fullAutoGuards`) still ask.
+- **Still asked, on screen, every time:** money, caution (deleting, overwriting, installing, signing out), apps that
+  hold secrets or run commands, reading the clipboard, typing over a document's words, the second check ("You didn't
+  ask for this"), and the next step after you took over. Passwords are never typed. Nothing said approves anything.
+
+Code: `src/host/bridgeRequests.ts` (`idleFirst`), tests in `test/systemRequests.test.ts` ("hands-free").
+
 ### Do it on the sites you allow (`friedliver.system.doitOnlyListedSites`, `friedliver.system.doitSites`)
 
 By default Do it presses a web page's vaguely named button ("Continue") on any site, unless the page around it is about

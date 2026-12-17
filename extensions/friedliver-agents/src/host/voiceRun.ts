@@ -46,6 +46,8 @@ export interface VoiceRunDeps {
   core: VoiceCore;
   /** The agent a new voice chat uses. */
   agent(): AgentKey;
+  /** A chat voice just made, before its first words go: hands-free starts it on Full auto (extension.ts). */
+  started?(chatId: string): Promise<void>;
   /** Shows a chat voice started, so the person sees the work begin. */
   show(chatId: string): void;
   /** What happened, for the Companion's bubble. */
@@ -126,6 +128,7 @@ export class VoiceRun {
     let id = this.current();
     if (!id) {
       const chat = await core.createChat(this.deps.agent(), { title: text });
+      await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
       this.deps.show(id);
@@ -270,6 +273,7 @@ export class VoiceRun {
     let id = this.current();
     if (!id) {
       const chat = await core.createChat(this.deps.agent(), { title: action.text, messageFollows: true });
+      await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
       this.lastAt = this.now();

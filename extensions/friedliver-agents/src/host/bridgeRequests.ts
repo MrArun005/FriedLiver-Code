@@ -10,7 +10,7 @@ import { browserRisk } from '../shared/risk';
 import { moneySummary } from '../shared/moneyCard';
 import { type ModelCheck, type SecondCheck, secondCheck, windowCheck } from '../shared/secondCheck';
 import { askedToReplace, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, PAUSE_NOTE, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
-import { alwaysAllowable, describeTarget, doitHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
+import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, type Prepared } from './system';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
@@ -35,6 +35,8 @@ const APPROVAL_TIMEOUT_MS = BRIDGE_TIMEOUT_MS;
 const DEFAULT_READ = 10;
 /** Requests one chat may have waiting on the user, so an agent can't bury its chat in questions. */
 export const MAX_WAITING_PER_CHAT = 3;
+/** Shown on the chat's card while a hands-free step waits for the person to leave mouse and keys alone. */
+export const HANDS_FREE_IDLE_WORDS = 'Waiting for you to pause: this step needs the mouse and keys for a moment.';
 
 /** What the tools need from the core. */
 export interface ToolHost {
@@ -92,7 +94,7 @@ export interface SystemHost {
   /** The person allowed the next action after a stop. */
   resume?(): void;
   /** `appControl` absent is careful. */
-  settings(): { enabled: boolean; fullAutoAllowed: boolean; doitOnlyListedSites?: boolean; doitSites?: string[]; appControl?: UiMode; whileIWork?: WorkMode; secondCheck?: SecondCheck; tools: Record<SystemTool, boolean> };
+  settings(): { enabled: boolean; fullAutoAllowed: boolean; doitOnlyListedSites?: boolean; doitSites?: string[]; appControl?: UiMode; whileIWork?: WorkMode; secondCheck?: SecondCheck; tools: Record<SystemTool, boolean>; handsFree?: boolean };
   /** The optional small model for the second check ("rules+model"); absent when no model is configured. */
   secondCheckModel?: ModelCheck;
   /** Resolves once the person has been idle a few seconds (a held screen step, "when I'm idle"). */
@@ -512,7 +514,11 @@ export class BridgeRequests {
     const halted = isUiTool(call.tool) && call.tool !== 'system_ui_read' ? sys.paused?.() : undefined;
     // In the background, a step that needs the screen (keys, pointer, typing) never takes it unasked: now, when idle, or skip.
     const work = isUiTool(call.tool) ? settings.whileIWork : undefined;
-    const screen = work === 'background' && (SCREEN_TOOLS.includes(call.tool) || !!prepared.screen);
+    const needsScreen = work === 'background' && (SCREEN_TOOLS.includes(call.tool) || !!prepared.screen);
+    // Hands-free ("Hey Jarvis, do it"): such a step does not ask; it waits until the person has left mouse and keys
+    // alone for a few seconds, as "When I'm idle" on its card would, and then runs. The other reasons to ask stand.
+    const idleFirst = needsScreen && !!settings.handsFree && !!sys.idle;
+    const screen = needsScreen && !idleFirst;
     // The second check: a step that sends, spends, deletes, installs or grants, weighed against the person's own words
     // in this chat (never an app's): what they never asked for is asked, in every mode, saying so.
     // Moving the person's windows while they work (system_window in the background) is theirs to ask for, in their words.
@@ -529,7 +535,7 @@ export class BridgeRequests {
     const overwrite = !!prepared.overwrite && !askedToReplace(this.personsWords(caller)) ? OVERWRITE_WORDS : undefined;
     // "Do it": opening an app, listing apps, bringing one forward and a window's screenshot are harmless steps of a task:
     // no card (an app that holds secrets or runs commands still asks). Only money, caution, secrets and sending ask.
-    const harmless = (settings.appControl ?? 'careful') === 'doit' && doitHarmless(call.tool, prepared.target) && !['money', 'caution', 'secrets', 'send'].includes(prepared.risk ?? 'none');
+    const harmless = (settings.appControl ?? 'careful') === 'doit' && (doitHarmless(call.tool, prepared.target) || (!!settings.handsFree && handsFreeHarmless(call.tool, prepared.target))) && !['money', 'caution', 'secrets', 'send'].includes(prepared.risk ?? 'none');
     const once = !!unasked || !!overwrite || !!offSite || !!halted || (!harmless && (screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once)));
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;
@@ -595,6 +601,18 @@ export class BridgeRequests {
     }
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     on();
+    // Hands-free: a step that needs mouse and keys waits, without a card, until the person leaves them alone.
+    let idled = false;
+    if (idleFirst && sys.idle) {
+      const chatId = caller?.id ?? id;
+      this.host.screenWait?.(chatId, HANDS_FREE_IDLE_WORDS);
+      try {
+        await sys.idle(signal);
+      } finally {
+        this.host.screenWait?.(chatId, undefined);
+      }
+      idled = true;
+    }
     // The person allowed it on its card after whatever they did meanwhile (their click on the card itself, or in another
     // app while it waited): that is their go-ahead, so a take-over seen while it waited no longer holds the next step.
     const answered = !!caller && !auto && !review;
@@ -616,7 +634,7 @@ export class BridgeRequests {
           signal,
           (held) => {
             this.host.screenWait?.(chatId, undefined);
-            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected, waited, answered, auto && !waited);
+            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected, waited || idled, answered, auto && !waited && !idled);
           },
           (holder) => {
             waited = true;
@@ -627,7 +645,7 @@ export class BridgeRequests {
         this.host.screenWait?.(chatId, undefined);
       }
     }
-    return this.systemRun(id, caller, call, signal, settings, mode, work, prepared, redirected, false, answered, auto);
+    return this.systemRun(id, caller, call, signal, settings, mode, work, prepared, redirected, idled, answered, auto && !idled);
   }
 
   /** The approved step itself: checked again against what was approved, then run. */

@@ -34,7 +34,9 @@ The request goes to the FriedLiver window that was in front most recently, to th
 own, shown in the editor. More speech goes to that chat while it works (into the running turn where the agent takes
 that, else queued; during an app-control step, at that step's redirect), and for five minutes after; after that,
 a new request starts a new chat. The chat starts with your usual approval level for that agent (Ask unless you changed it); voice never
-raises it, and nothing on this channel can approve an edit or a command.
+raises it, and nothing on this channel can approve an edit or a command. The one exception is **hands-free**
+(`friedliver.system.handsFree`, [SYSTEM-CONTROL.md](SYSTEM-CONTROL.md#hands-free-friedliversystemhandsfree)): turned on
+with a click, never by voice, it starts voice chats on Full auto; what always asks still asks, on screen.
 
 ## Privacy
 

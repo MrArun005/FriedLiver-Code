@@ -401,6 +401,16 @@
         "command": "friedliver.system.showMeHow",
         "title": "Show Me How (Teach Mode) On or Off",
         "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.system.handsFreeOn",
+        "title": "Turn On Hands-Free (Hey Jarvis, Do It)",
+        "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.system.handsFreeOff",
+        "title": "Turn Off Hands-Free",
+        "category": "FriedLiver"
       }
     ],
     "menus": {
@@ -1278,6 +1288,15 @@
           "default": false,
           "scope": "machine",
           "markdownDescription": "**Mac & Windows only.** **Show me how** (teach mode): agents show you each step instead of doing it. FriedLiver's cursor glides to the control, circles it with a numbered note (\"1. Click Layers\") and waits for you to do it. Clicking, typing and keys in apps are refused while it is on. Turns on drawing on the screen and replies on the screen. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
+        },
+        "friedliver.system.handsFree": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "**Mac & Windows only.** **Hands-free** (\"Hey Jarvis, do it\"): App control works as **Do it**; a step that needs the mouse and keys while you work waits until you pause instead of asking; arranging windows, the volume, notifications, copying text and a picture of the screen go ahead without a card. Money, deleting, apps that hold secrets, overwriting your words, steps you never asked for and the step after you take over still ask, on screen; a spoken \"yes\" never approves. Turn it on with **FriedLiver: Turn On Hands-Free**. Only your user settings count.",
           "tags": [
             "friedliver:mac-windows-only"
           ]
