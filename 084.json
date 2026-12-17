@@ -1,0 +1,20 @@
+{
+ "n": 84,
+ "cmd": {
+  "relay": {
+   "tool": "system_window",
+   "args": {
+    "app": "chrome",
+    "action": "maximize"
+   }
+  },
+  "relayWaitMs": 20000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:38:20.011Z",
+ "relay": {
+  "pending": true,
+  "waitedMs": 20046,
+  "note": "no answer yet: an approval card may be open"
+ }
+}
