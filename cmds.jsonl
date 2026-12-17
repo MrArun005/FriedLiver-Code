@@ -34,3 +34,7 @@
 {"relay": {"say": "Opening Notepad and writing the list."}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_open", "args": {"app": "Notepad"}}, "relayWaitMs": 3500, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1800 506", "wait": 900, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1668 676", "wait": 3000, "shot": true}
+{"relay": {"tool": "system_ui_read", "args": {"app": "notepad"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_act", "args": {"app": "notepad", "action": "set_value", "id": "0.0", "value": "Shopping list\r\n- Milk\r\n- Eggs\r\n- Bread\r\n- Coffee\r\n"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_window", "args": {"app": "notepad", "action": "tile_left"}}, "relayWaitMs": 20000, "shot": true}
