@@ -69,3 +69,7 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
 {"relay": {"say": "Writing the note in Notepad, then saving it into a new Trip folder on the Desktop."}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_open", "args": {"app": "Notepad"}}, "relayWaitMs": 4000, "shot": true}
+{"relay": {"tool": "system_ui_read", "args": {"app": "Notepad"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_act", "args": {"app": "Notepad", "action": "set_value", "id": "0.0", "value": "Trip: Bengaluru to Delhi\r\nAkasa Air, BLR -> DEL\r\nFri 15 Jan 2027, 04:10 - 07:00, direct\r\nRs 9,028 (cheapest, via EaseMyTrip)\r\n"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_keys", "args": {"app": "Notepad", "keys": "ctrl+s"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_read", "args": {"app": "Notepad"}}, "relayWaitMs": 20000, "shot": true}
