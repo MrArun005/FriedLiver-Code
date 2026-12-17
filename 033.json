@@ -1,0 +1,15 @@
+{
+ "n": 33,
+ "cmd": {
+  "relay": {
+   "say": "Let me look at what is in Downloads first."
+  },
+  "relayWaitMs": 20000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:28:59.012Z",
+ "relay": {
+  "ok": true,
+  "text": ""
+ }
+}
