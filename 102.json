@@ -1,0 +1,15 @@
+{
+ "n": 102,
+ "cmd": {
+  "relay": {
+   "say": "Registered: the page says Registered!"
+  },
+  "relayWaitMs": 20000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:41:46.760Z",
+ "relay": {
+  "ok": true,
+  "text": ""
+ }
+}
