@@ -52,6 +52,7 @@ import { PointerOverlay, pointerSettings } from './host/pointerOverlay';
 import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
+import { takeStartHidden } from './host/startHidden';
 import { installCommandFor } from './host/signin';
 import { actionsFor, composerOnScreen, hideFinishedToast, showsChat, slimActions, slimFor, stateFor } from './host/surfaceState';
 import { ChatTabs, restoredChats, tabTitle } from './host/chatTabs';
@@ -223,6 +224,8 @@ export class Controller {
   /** Voice from the Companion (host/voiceLink.ts, host/voiceRun.ts), while `friedliver.voice.companion` is on. */
   private voiceLink?: VoiceLink;
   private voiceRun?: VoiceRun;
+  /** Started hidden by the Companion (host/startHidden.ts), until the person brings the window forward. */
+  private startedHidden = false;
   private readonly voiceItem = vscode.window.createStatusBarItem('friedliver.voice', vscode.StatusBarAlignment.Right, 102);
   /** What else a spoken "stop" stops (app control registers here; see docs/VOICE.md). */
   private readonly voiceStops = new Set<VoiceStopListener>();
@@ -622,12 +625,20 @@ export class Controller {
     command('friedliver.needsYou.open', () => this.openTasks());
     // The first start on a Mac or PC: until the setup is finished, it opens once by itself in an empty window; with a
     // file open it never takes the editor away, and a status bar entry offers it instead.
+    // Started hidden by the Companion ("Hey Jarvis" with no window open, host/startHidden.ts): no page opens by itself,
+    // and voice chats stay in the background until the person brings the window forward.
+    const hidden = context.extensionMode === vscode.ExtensionMode.Test ? Promise.resolve(false) : takeStartHidden(path.join(os.homedir(), '.friedliver', 'companion'));
+    void hidden.then((h) => {
+      this.startedHidden = h;
+      if (h) this.log.info('Started hidden by the Companion: no pages open until the window is brought forward.');
+    });
+    context.subscriptions.push(vscode.window.onDidChangeWindowState((s) => s.focused && (this.startedHidden = false)));
     if (context.extensionMode !== vscode.ExtensionMode.Test && systemPlatform() && !this.setupPage.finished) {
-      setTimeout(() => (vscode.window.visibleTextEditors.length ? this.offerSetup(context) : this.setupPage.showOnce()), 1500);
+      setTimeout(() => void hidden.then((h) => h || (vscode.window.visibleTextEditors.length ? this.offerSetup(context) : this.setupPage.showOnce())), 1500);
     }
     // An empty window opens on the Welcome page (§6.15: the stock walkthrough can't show live agents).
     if (context.extensionMode !== vscode.ExtensionMode.Test && !vscode.workspace.workspaceFolders?.length && !vscode.window.visibleTextEditors.length && vscode.workspace.getConfiguration('friedliver.welcome').get<boolean>('onEmptyWindow', true))
-      setTimeout(() => this.openWelcome(), 0);
+      void hidden.then((h) => h || this.openWelcome());
     command('friedliver.nextDecision', () => this.nextDecision());
     command('friedliver.openInbox', () => this.openInbox());
     command('friedliver.review.accept', (reviewId?: unknown) => {
@@ -2591,7 +2602,8 @@ export class Controller {
       started: (chatId) => this.voiceChatStarted(chatId),
       mode: (change) => this.applyVoiceMode(change),
       crew: this.workforce,
-      show: (chatId) => void this.showChat(chatId),
+      // Started hidden: the chat waits in the background until the person brings FriedLiver forward.
+      show: (chatId) => this.startedHidden || void this.showChat(chatId),
       reply: (m) => this.voiceLink?.reply(m),
       listening: (text) => this.showListening(text),
       error: (err) => this.log.warn(`Voice: ${messageOf(err)}`),
