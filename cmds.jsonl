@@ -99,3 +99,7 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
 {"relay": {"tool": "system_ui_act", "args": {"app": "chrome", "action": "press", "id": "0.1.0.0.1.1.0.1.7"}}, "relayWaitMs": 4000, "shot": true}
 {"sh": "cat \"$RUNNER_TEMP/form-posts.log\" 2>&1", "shot": false}
+{"relay": {"say": "Registered: the page says Registered!"}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": false}
+{"sh": "set -e; mkdir -p \"$RUNNER_TEMP/comp\" && cd \"$RUNNER_TEMP/comp\"; gh release download companion-v0.3.0 -R MrArun005/FriedLiver-Code -p 'FriedLiver.Companion.Setup.0.3.0.exe' --clobber; ls -la; W=$(cygpath -w \"$RUNNER_TEMP/comp/FriedLiver.Companion.Setup.0.3.0.exe\"); powershell -NoProfile -Command \"Start-Process -Wait '$W' -ArgumentList '/S'\" </dev/null; ls \"$LOCALAPPDATA/Programs\"; find \"$LOCALAPPDATA/Programs\" -maxdepth 2 -iname '*companion*.exe' | head", "timeout": 300000, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$(cygpath -w \"$RUNNER_TEMP/minfl.ps1\")\"; E=$(find \"$LOCALAPPDATA/Programs\" -maxdepth 2 -iname \"FriedLiver Companion.exe\" | head -1); echo \"$E\"; cmd //c start \"\" \"$(cygpath -w \"$E\")\" </dev/null >/dev/null 2>&1; echo launched", "wait": 12000, "shot": true}
