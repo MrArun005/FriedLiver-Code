@@ -53,10 +53,37 @@ describe('"more inside" in one call', () => {
     });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'chrome', from: '0.4' })).run(signal);
     await (await sys.prepare({ tool: 'system_ui_read', app: 'chrome' })).run(signal);
-    expect(runs.map((r) => [r.data.from, r.data.depth])).toEqual([
+    // (A browser window that shows almost nothing is read again: only the first two requests are these.)
+    expect(runs.slice(0, 2).map((r) => [r.data.from, r.data.depth])).toEqual([
       ['0.4', 22],
       ['-', SYSTEM_LIMITS.uiDepth],
     ]);
     expect(insideDepth('0.1.2.3.4.5.6.7.8.9.10.11.12.13.14')).toBe(SYSTEM_LIMITS.uiDepth);
+  });
+});
+
+describe('a browser behind other windows', () => {
+  it('a read that shows only its frame is asked again, and the page comes', async () => {
+    let reads = 0;
+    const sys = new SystemControl({
+      platform: 'win32',
+      home: 'C:\\Users\\me',
+      shotsBase: os.tmpdir(),
+      appDirs: [],
+      uiSettleMs: 0,
+      env: { SystemRoot: 'C:\\Windows' },
+      whileIWork: () => 'background',
+      run: async (e: Exec): Promise<ExecResult> => {
+        const command = Buffer.from(e.args[e.args.indexOf('-EncodedCommand') + 1], 'base64').toString('utf16le');
+        const script = command === PS_LOADER ? Buffer.from(e.input!.split('\n')[0], 'base64').toString('utf8') : command;
+        if (script.includes('Get-Process')) return { code: 0, stdout: JSON.stringify([{ id: 9, name: 'chrome', title: 'Weather in Pune - Google Chrome' }]), stderr: '' };
+        reads++;
+        const page = Array.from({ length: 14 }, (_, i) => ({ id: `0.0.${i}`, role: 'text', name: i === 3 ? 'Now: 31°C, clear sky' : `line ${i}` }));
+        return { code: 0, stdout: JSON.stringify({ trusted: true, title: 'Weather', nodes: [{ id: '0', role: 'window', name: 'Weather' }, ...(reads >= 2 ? page : [])] }), stderr: '' };
+      },
+    });
+    const text = await (await sys.prepare({ tool: 'system_ui_read', app: 'chrome' })).run(signal);
+    expect(text).toMatch(/Now: 31°C/);
+    expect(reads).toBe(2);
   });
 });

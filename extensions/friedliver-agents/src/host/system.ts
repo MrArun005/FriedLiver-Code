@@ -2607,7 +2607,13 @@ export class SystemControl {
     // Inside a container ("more inside"): all of it in one read, as deep as an id goes, within the size cap.
     const depth = from ? insideDepth(from) : SYSTEM_LIMITS.uiDepth;
     const args = ['read', String(app.pid), from ?? '-', menus ? '1' : '0', String(depth), String(SYSTEM_LIMITS.uiNodes), ...(settleMs ? [String(settleMs)] : [])];
-    const v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown }>(args, signal);
+    let v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown }>(args, signal);
+    // A browser behind other windows (working in the background) builds its page's tree only once something asks for
+    // it: a first read can show the frame alone (a tester's run: Chrome looked empty to the agent). Asked again, twice.
+    for (let again = 0; again < 2 && !from && appRisk(app.name) === 'browser' && (v.nodes?.length ?? 0) < 12; again++) {
+      await new Promise((r) => setTimeout(r, this.deps.uiSettleMs === 0 ? 0 : 700));
+      v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown }>(args, signal);
+    }
     const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes));
     const title = plain(v.title ?? '', 200);
     // The first window read is the one worked in from now on (unless system_open already chose one).

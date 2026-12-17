@@ -436,6 +436,30 @@ describe.runIf(ON && WIN)('the tester\'s requests on a real Windows desktop', ()
     quit(['notepad']);
   }, 600_000);
 
+  // A tester's run (2026-12-17): working in the background, Chrome behind another window looked empty to the agent.
+  it('7. in the background, a browser behind another window is still listed and read', async () => {
+    const installed = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(new AbortController().signal)) as { installed: string[] };
+    const browser = installed.installed.find((n) => /^google chrome$/i.test(n)) ?? installed.installed.find((n) => /^microsoft edge$/i.test(n));
+    expect(browser, installed.installed.join(', ')).toBeDefined();
+    const bg = new SystemControl({ home: os.homedir(), shotsBase: mkdtempSync(path.join(os.tmpdir(), 'fl-real-run-')), whileIWork: () => 'background', appControl: () => 'doit', ownPids: () => [friedliver!.pid] });
+    try {
+      const r = await request(bg, `What's the weather on ${url}? (${browser} is behind my other work)`, async ({ step, find }) => {
+        await step({ tool: 'system_open', url, in: browser! });
+        await sleep(2000);
+        // The person goes back to their own app: the browser is behind it now.
+        await other.click();
+        const apps = JSON.parse(await step({ tool: 'system_apps' })) as { running: string[] };
+        expect(apps.running.map((a) => a.toLowerCase())).toEqual(expect.arrayContaining([expect.stringMatching(/^(chrome|msedge)$/)]));
+        const now = await find(browser!, (n) => /31\s*°C/.test(`${n.name} ${n.value ?? ''}`), 'the temperature, with the browser behind', 3);
+        expect(now.name).toMatch(/31\s*°C/);
+      });
+      expect(r.result).toBe('done');
+    } finally {
+      await bg.dispose();
+      quit(['chrome', 'msedge']);
+    }
+  }, 300_000);
+
   // A tester's Kayak run (2026-12-17): the booking dialog was past the read limit; it took 3 more reads to find its button.
   it('6. a booking dialog over a long page: one read of the window has the dialog first, its button included', async () => {
     const installed = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(new AbortController().signal)) as { installed: string[] };
