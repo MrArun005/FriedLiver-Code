@@ -10,7 +10,7 @@ import { browserRisk } from '../shared/risk';
 import { moneySummary } from '../shared/moneyCard';
 import { type ModelCheck, type SecondCheck, secondCheck, windowCheck } from '../shared/secondCheck';
 import { askedToReplace, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, PAUSE_NOTE, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
-import { alwaysAllowable, describeTarget, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
+import { alwaysAllowable, describeTarget, doitHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, type Prepared } from './system';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
@@ -527,14 +527,17 @@ export class BridgeRequests {
     // Typing or filling over a document's words (select all then type, a fill of a text area that holds text): asked,
     // in every mode, unless the person asked for that text to be replaced.
     const overwrite = !!prepared.overwrite && !askedToReplace(this.personsWords(caller)) ? OVERWRITE_WORDS : undefined;
-    const once = !!unasked || !!overwrite || !!offSite || !!halted || screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once);
+    // "Do it": opening an app, listing apps, bringing one forward and a window's screenshot are harmless steps of a task:
+    // no card (an app that holds secrets or runs commands still asks). Only money, caution, secrets and sending ask.
+    const harmless = (settings.appControl ?? 'careful') === 'doit' && doitHarmless(call.tool, prepared.target) && !['money', 'caution', 'secrets', 'send'].includes(prepared.risk ?? 'none');
+    const once = !!unasked || !!overwrite || !!offSite || !!halted || (!harmless && (screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once)));
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;
     const remembered = grant ? this.host.permissions?.system?.(call.tool, prepared.target) : undefined;
     // Acting inside another app is never on Full auto (docs/APP-CONTROL-PLAN.md): each app is the user's to allow.
     const fullAuto = !!caller && caller.approval === 'full' && settings.fullAutoAllowed && !isUiTool(call.tool);
     // "Do it": a task is not stopped to ask about each app it passes through; what still asks is `once` above.
-    const doit = mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk);
+    const doit = (harmless && !once) || (mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk));
     // Do it's review pause: what sends goes after 3 seconds on its card, unless the person cancels it.
     const review = doit && prepared.risk === 'send' && !!caller;
     // Drawing a note or showing a reply on the screen (system_ui_annotate, system_ui_say) never clicks or types: it is
