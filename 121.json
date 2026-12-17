@@ -1,0 +1,10 @@
+{
+ "n": 121,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/vb/trust.ps1\" <<'PSEOF'\nGet-Process VBCABLE_Setup_x64 -ErrorAction SilentlyContinue | Stop-Process -Force\nSet-Location $PSScriptRoot\n$cat = Get-ChildItem 'vbaudio_cable64_win7.cat' | Select-Object -First 1\n$sig = Get-AuthenticodeSignature $cat.FullName\n$cert = $sig.SignerCertificate\n\"signer: \" + $cert.Subject\n$store = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher','LocalMachine')\n$store.Open('ReadWrite'); $store.Add($cert); $store.Close()\n\"trusted\"\n$p = Start-Process -PassThru (Join-Path $PSScriptRoot 'VBCABLE_Setup_x64.exe') -ArgumentList '-i','-h'\nif (-not $p.WaitForExit(120000)) { \"setup still running after 120 s\"; } else { \"setup exit \" + $p.ExitCode }\nStart-Sleep 5\nGet-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Select-Object FriendlyName,Status | Format-Table -AutoSize | Out-String -Width 120\nPSEOF\npowershell -NoProfile -ExecutionPolicy Bypass -File \"$(cygpath -w \"$RUNNER_TEMP/vb/trust.ps1\")\" </dev/null 2>&1 | tail -20",
+  "timeout": 240000,
+  "shot": true
+ },
+ "at": "2026-12-17T03:51:15.489Z",
+ "sh": "signer: CN=Vincent Burel, OU=Individual Developer, OU=Digital ID Class 3 - Microsoft Software Validation v2, O=No Organization Affiliation, L=Eymet, S=Dordogne, C=FR\r\ntrusted\r\nsetup exit 0\r\n\r\n"
+}
