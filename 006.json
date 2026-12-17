@@ -1,0 +1,9 @@
+{
+ "n": 6,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/set.js\" <<'JSEOF'\nconst fs=require('fs'),p=require('path');const f=p.join(process.env.APPDATA,'FriedLiver','User','settings.json');fs.mkdirSync(p.dirname(f),{recursive:true});\nconst s={\"friedliver.agents.claude.command\":process.execPath,\"friedliver.agents.claude.args\":[p.join(process.env.LIVE_TEST_DIR,'live-relay.mjs')],\"friedliver.voice.agent\":\"claude\",\"security.workspace.trust.enabled\":false,\"window.restoreWindows\":\"none\"};\nfs.writeFileSync(f,JSON.stringify(s,null,1));console.log(JSON.stringify(s));\nJSEOF\nnode \"$RUNNER_TEMP/set.js\"",
+  "shot": false
+ },
+ "at": "2026-12-17T03:25:57.329Z",
+ "sh": "{\"friedliver.agents.claude.command\":\"C:\\\\hostedtoolcache\\\\windows\\\\node\\\\22.23.5\\\\x64\\\\node.exe\",\"friedliver.agents.claude.args\":[\"D:\\\\a\\\\FriedLiver-Code\\\\FriedLiver-Code\\\\extensions\\\\friedliver-agents\\\\test\\\\live-relay.mjs\"],\"friedliver.voice.agent\":\"claude\",\"security.workspace.trust.enabled\":false,\"window.restoreWindows\":\"none\"}\n"
+}
