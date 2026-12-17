@@ -602,7 +602,8 @@ console.log('first-launch setup: ok');
   assert.deepStrictEqual(al.stageArea('linux', display), { x: 0, y: 0, width: 1920, height: 1080 });
   assert.deepStrictEqual(al.stageArea('win32', { bounds: display.bounds, workArea: { x: 0, y: 0, width: 0, height: 0 } }), display.bounds, 'no work area: the whole screen');
   const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
-  assert.ok(main.indexOf('adoptSharedQuietly();\n    createCharacterWindow();') > 0, "FriedLiver's choice is taken before the character first shows");
+  // \r?\n: Windows' checkout has CRLF line ends.
+  assert.ok(/adoptSharedQuietly\(\);\r?\n\s*createCharacterWindow\(\);/.test(main), "FriedLiver's choice is taken before the character first shows");
   assert.ok(/function chooseCharacter\(file\) \{[\s\S]{0,200}shareChoice\(\);/.test(main), 'a character chosen in the tray is shared with FriedLiver too');
   assert.ok(/alive\.stageArea\(process\.platform, screen\.getPrimaryDisplay\(\)\)/.test(main), 'the character window is placed by stageArea');
   assert.ok(/fs\.watch\(path\.dirname\(setup\.sharedPath\(\)\)/.test(main), 'a change to setup.json is taken at once');
