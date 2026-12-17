@@ -1,0 +1,15 @@
+{
+ "n": 59,
+ "cmd": {
+  "relay": {
+   "say": "Done: Desktop\\PDFs this week.zip has Electricity_bill_Dec.pdf and Flight_ticket_BLR_DEL.pdf."
+  },
+  "relayWaitMs": 20000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:33:53.146Z",
+ "relay": {
+  "ok": true,
+  "text": ""
+ }
+}
