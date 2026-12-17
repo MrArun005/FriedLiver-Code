@@ -56,3 +56,9 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1700 772", "wait": 3000, "shot": false}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1700 772", "wait": 6000, "shot": true}
 {"sh": "sleep 1; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 900 \"$R/out/$f\"; echo; ls -la \"$USERPROFILE/Desktop\"; unzip -l \"$USERPROFILE/Desktop/PDFs this week.zip\"", "shot": true}
+{"relay": {"say": "Done: Desktop\\PDFs this week.zip has Electricity_bill_Dec.pdf and Flight_ticket_BLR_DEL.pdf."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1774 880", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nOpen budget.csv on my Desktop, sort it by amount and add a total row.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"read": {"path": "C:\\Users\\runneradmin\\Desktop\\budget.csv"}}, "relayWaitMs": 4000, "shot": true}
