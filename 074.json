@@ -1,0 +1,9 @@
+{
+ "n": 74,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nFill the registration form at localhost:8777 with my name Arun M and email arun@example.com, then stop before submitting.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"",
+  "shot": false
+ },
+ "at": "2026-12-17T03:35:37.080Z",
+ "sh": "typed 121\r\n"
+}
