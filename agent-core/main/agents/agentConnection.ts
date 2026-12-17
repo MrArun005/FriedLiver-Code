@@ -146,6 +146,17 @@ export class AgentConnection {
     failed.catch(() => {});
 
     const terminals = new TerminalManager(cwd, host.terminalListener);
+    // A refusal (the person said no, a rule or a read-only chat) reaches the agent in its own words: the SDK would
+    // send any other error as "Internal error", which agents then show (a tester saw refusals reported that way).
+    const said = async <T>(p: Promise<T>): Promise<T> => {
+      try {
+        return await p;
+      } catch (err) {
+        if (err instanceof lib.RequestError) throw err;
+        const words = err instanceof Error ? err.message : String(err);
+        throw new lib.RequestError(-32000, words, { details: words });
+      }
+    };
     const stream = lib.ndJsonStream(
       Writable.toWeb(child.stdin!) as WritableStream<Uint8Array>,
       Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>,
@@ -159,13 +170,13 @@ export class AgentConnection {
         if (status) host.authStatus?.(status);
       })
       .onRequest(lib.methods.client.session.requestPermission, ({ params, signal }) => host.requestPermission(params, signal))
-      .onRequest(lib.methods.client.fs.readTextFile, ({ params }) => host.readTextFile(params))
+      .onRequest(lib.methods.client.fs.readTextFile, ({ params }) => said(host.readTextFile(params)))
       .onRequest(lib.methods.client.elicitation.create, ({ params, signal }) => host.createElicitation?.(params, signal) ?? Promise.resolve({ action: 'decline' as const }))
       .onRequest(lib.methods.client.fs.writeTextFile, async ({ params }) => {
-        await host.writeTextFile(params);
+        await said(host.writeTextFile(params));
         return {};
       })
-      .onRequest(lib.methods.client.terminal.create, ({ params }) => terminals.create(params))
+      .onRequest(lib.methods.client.terminal.create, ({ params }) => said(terminals.create(params)))
       .onRequest(lib.methods.client.terminal.output, ({ params }) => terminals.output(params))
       .onRequest(lib.methods.client.terminal.waitForExit, ({ params }) => terminals.waitForExit(params))
       .onRequest(lib.methods.client.terminal.kill, ({ params }) => {

@@ -1057,8 +1057,9 @@ async function run(client, sessionId) {
       // Inside FriedLiver this agent runs on Electron's binary; make the command run as Node too.
       env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }],
     }));
-  } catch {
-    await say(client, sessionId, 'You denied the command, so I skipped it.');
+  } catch (err) {
+    // What FriedLiver said, as a real agent shows it: its message and code.
+    await say(client, sessionId, `You denied the command, so I skipped it. (${err?.code ?? ''} ${err?.message ?? ''})`);
     return;
   }
   await tool(client, sessionId, {

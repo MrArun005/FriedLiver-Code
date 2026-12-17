@@ -12,7 +12,7 @@ import { DEFAULT_AGENTS, demoAgentSpec, type AgentSpec, type VendorAgentId } fro
 import type { CustomAgentConfig } from './customAgents';
 import { findProgram } from '@friedliver/main/agents/processes';
 import { allowedSignInUrl, signInMethods } from '@friedliver/main/agents/signIn';
-import { visibleText, type TerminalListener } from '@friedliver/main/agents/terminals';
+import { REFUSED_COMMAND, visibleText, type TerminalListener } from '@friedliver/main/agents/terminals';
 import { TurnLog } from '@friedliver/main/agents/turnLog';
 import { ASKS_EVERY_TIME, commandGuard, downloadTargets, FileTrail } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
@@ -2682,7 +2682,10 @@ export class AgentCore {
       approve: async (info) => {
         const commandId = this.id('cmd');
         const chatId = this.hub.chatIdForSession(info.sessionId, agentId);
-        if (this.readOnlyChat(chatId) || (chatId && this.discussing.has(chatId)) || (chatId && !roleAllows(this.chat(chatId)?.role, 'code'))) return Promise.resolve(false);
+        // Refused, with the reason in words for the agent (never "Internal error").
+        if (this.readOnlyChat(chatId)) return READ_ONLY;
+        if (chatId && this.discussing.has(chatId)) return DISCUSS_READ_ONLY;
+        if (chatId && !roleAllows(this.chat(chatId)?.role, 'code')) return roleRefusal(this.chat(chatId)!, 'code');
         known.set(info.terminalId, { commandId });
         const outside = insideRoots(info.cwd, this.roots()) === null;
         // Full auto and "Always allow" rules run it at once, but never in a folder outside the workspace.
@@ -2707,7 +2710,7 @@ export class AgentCore {
           ]);
         const agentLabel = (chatId && this.chat(chatId)?.label) || this.label(agentId);
         this.options.ui.askCommand?.({ chatId, commandId, agentLabel, commandLine: info.commandLine, ...(risk.tone === 'careful' || guard ? { careful: true } : {}) });
-        return new Promise<boolean>((resolve) => {
+        return new Promise<boolean | string>((resolve) => {
           this.commands.set(commandId, {
             chatId,
             resolve: (ok) => {
@@ -2716,7 +2719,8 @@ export class AgentCore {
               if (autoFired) this.dispatch({ t: 'command', commandId, patch: { auto: 'Routine, run after the countdown' } });
               if (!ok) known.delete(info.terminalId);
               this.dispatch({ t: 'command', commandId, patch: { state: ok ? 'running' : 'denied' } });
-              resolve(ok);
+              // The person said no: the agent is told so, with why it asked when it asks every time.
+              resolve(ok || `${REFUSED_COMMAND}${guard ? ` (${guard})` : ''}: ${info.commandLine}`);
             },
           });
         });

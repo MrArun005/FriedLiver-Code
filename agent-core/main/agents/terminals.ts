@@ -33,10 +33,13 @@ export interface TerminalInfo {
   cwd: string;
 }
 
+/** What the agent is told when the person says no to a command (never "Internal error"). */
+export const REFUSED_COMMAND = 'Refused: the person denied this command, so it did not run';
+
 /** Lets the editor approve agent commands and mirror them where the user can watch. */
 export interface TerminalListener {
-  /** Asked before anything runs. Resolving false refuses the command. */
-  approve?(info: TerminalInfo): Promise<boolean>;
+  /** Asked before anything runs. Resolving false, or the reason in words, refuses the command. */
+  approve?(info: TerminalInfo): Promise<boolean | string>;
   onStart(info: TerminalInfo): void;
   onData(terminalId: string, data: string): void;
   onExit(terminalId: string, status: acp.TerminalExitStatus): void;
@@ -203,9 +206,8 @@ export class TerminalManager {
     // Resolved before asking, so a command that can't start doesn't wait for a decision.
     const launch = args.length ? launchFor(req.command, args) : undefined;
 
-    if (this.listener?.approve && !(await this.listener.approve(info))) {
-      throw new Error(`The user denied this command: ${commandLine}`);
-    }
+    const approved = this.listener?.approve ? await this.listener.approve(info) : true;
+    if (approved !== true) throw new Error(typeof approved === 'string' && approved ? approved : `${REFUSED_COMMAND}: ${commandLine}`);
 
     // A bare command string ("npm test") goes to the shell; a command with
     // arguments starts directly, so nothing re-splits them (see launchFor).
