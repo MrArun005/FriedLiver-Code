@@ -2028,7 +2028,7 @@ export class Controller {
     return (await this.confirmFullAuto({ label: agents.length > 1 ? `these ${agents.length} agents (${who})` : who, agent: who })) ? 'full' : null;
   }
 
-  /** Accept all / Reject all for a chat (the one shown, from the command palette): what waits now and the rest of its turn. */
+  /** Accept all / Reject all for a chat (the one shown, from the command palette): what waits now (Reject all: and the rest of its turn). */
   private decideAll(chatId: string | undefined, action: 'accept' | 'reject'): void {
     const id = chatId ?? (this.reviews.activeReviewId() && this.core.review(this.reviews.activeReviewId()!)?.chatId) ?? this.lastSelected;
     if (!id || !this.core.chat(id)) {

@@ -344,7 +344,7 @@ export class AgentCore {
   private readonly proposals = new Map<string, Proposal[]>();
   /** Content the user approved on a permission card that showed its diff: the write that follows isn't asked again. */
   private readonly approvedWrites = new Map<string, Map<string, string>>();
-  /** Accept all / Reject all: the rest of the turn's edits go the same way. */
+  /** Reject all: the rest of the turn's edits are rejected too. (Accept all answers only what waits now.) */
   private readonly turnDecision = new Map<string, 'accept' | 'reject'>();
   /** Files each chat's running turn said it touches, for checkpoints shared with another chat. */
   private readonly reported = new Map<string, Set<string>>();
@@ -2541,10 +2541,13 @@ export class AgentCore {
     return confirm ? (await confirm({ ...ask, title: `Phone “${via.device}” asks: ${ask.title}` })) === true && via.valid?.() !== false : false;
   }
 
-  /** Accept all / Reject all: the edits waiting now (the editor decides its reviews) and the rest of this turn's. */
+  /**
+   * Accept all: the edits waiting now only (the editor decides its reviews); what the agent asks next waits for you
+   * (a tester saw Accept all approve the rest of the turn). Reject all: those and the rest of this turn's.
+   */
   decideAll(chatId: string, action: 'accept' | 'reject'): string[] {
     const chat = this.requireChat(chatId);
-    if (chat.busy) this.turnDecision.set(chatId, action);
+    if (chat.busy && action === 'reject') this.turnDecision.set(chatId, action);
     for (const [id, p] of this.permissions) {
       if (p.chatId !== chatId) continue;
       const item = chat.items.find((i) => i.kind === 'permission' && i.requestId === id);

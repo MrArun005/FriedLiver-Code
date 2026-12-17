@@ -237,7 +237,7 @@ export function EditsBar({ chat }: { chat: ChatView }) {
       <span class="spacer" />
       {/* One group: in a narrow side bar the two wrap together, never one beside the words and one below. */}
       <span class="edits-actions">
-        <Button size="sm" title="Accept these and the rest of this turn's edits (Ctrl+Alt+Shift+Y)" onClick={() => send({ type: 'reviewAll', chatId: chat.id, action: 'accept' })}>
+        <Button size="sm" title="Accept the edits waiting now; later ones still ask (Ctrl+Alt+Shift+Y)" onClick={() => send({ type: 'reviewAll', chatId: chat.id, action: 'accept' })}>
           Accept all
         </Button>
         <Button size="sm" title="Reject these and the rest of this turn's edits" onClick={() => send({ type: 'reviewAll', chatId: chat.id, action: 'reject' })}>
