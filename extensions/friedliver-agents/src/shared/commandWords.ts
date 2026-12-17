@@ -126,13 +126,21 @@ export function commandSummary(line: string): string | undefined {
       }
       case 'set-content':
       case 'add-content':
-      case 'out-file': {
+      case 'out-file':
+      case 'export-csv': {
         const path = param(w, ['Path', 'LiteralPath', 'FilePath'], 0);
-        return `${c === 'add-content' ? 'Add to' : 'Write'} ${filesWords(list(path))}`;
+        return `${c === 'add-content' ? 'Add to' : 'Overwrite'} ${filesWords(list(path))}`;
       }
-      case 'import-csv':
-        if (segs.some((x) => /^(sort-object|sort)$/.test(cmd(x)))) return `Sort ${filesWords(list(param(w, ['Path', 'LiteralPath'], 0)))}`;
+      case 'import-csv': {
+        const src = filesWords(list(param(w, ['Path', 'LiteralPath'], 0)));
+        const out = segs.find((x) => cmd(x) === 'export-csv');
+        const dst = out ? filesWords(list(param(out, ['Path', 'LiteralPath'], 0))) : '';
+        const sorted = segs.some((x) => /^(sort-object|sort)$/.test(cmd(x)));
+        if (dst && dst === src) return `${sorted ? 'Sort' : 'Change'} ${src} and overwrite it`;
+        if (dst) return `${sorted ? `Sort ${src} into` : 'Overwrite'} ${dst}${sorted ? ', overwriting it' : ''}`;
+        if (sorted) return `Sort ${src}`;
         break;
+      }
       case 'invoke-webrequest':
       case 'iwr':
       case 'curl':
@@ -152,5 +160,42 @@ export function commandSummary(line: string): string | undefined {
     }
   }
   if (listing && segs.length === 1) return `List ${listed!.what}${where(listed!.folder, 'in')}`;
+  // A redirect onto a file (">", not ">>") writes over it.
+  const over = /(?:^|[^>0-9&])>\s*("[^"]+"|'[^']+'|[^\s|;&>]+)\s*$/.exec(line.replace(/\d?>&\d|\s2>\s*\S+/g, ''));
+  if (over && !/^\/dev\/null$|^\$null$|^nul$/i.test(over[1])) return `Overwrite ${filesWords([over[1]])}`;
+  return undefined;
+}
+
+/**
+ * Whether a command writes over files or deletes many at once, in words for its card ("it overwrites budget.csv"),
+ * or undefined. One file deleted by name stays an ordinary command (its card says "Delete stale.txt").
+ * Asked every time, in every mode, like a destructive git command (a tester's -22 run: a command that overwrote
+ * budget.csv said only "Runs a command"). Moving or copying onto a file only with -Force / -f is counted: a plain move
+ * says so on its card.
+ */
+export function overwritesFiles(line: string): string | undefined {
+  const segs = line.split(/\s*(?:\||;|&&|\n)\s*/).map(split).filter((w) => w.length);
+  const cmd = (w: string[]) => w[0].replace(/^&\s*/, '').toLowerCase();
+  const read = new Set<string>();
+  for (const w of segs) if (/^(import-csv|get-content|gc|cat|type)$/.test(cmd(w))) for (const p of list(param(w, ['Path', 'LiteralPath'], 0))) read.add(p.replace(/^['"]|['"]$/g, '').toLowerCase());
+  for (const w of segs) {
+    const c = cmd(w);
+    const target = (names: string[], n: number) => list(param(w, names, n)).map((p) => p.replace(/^['"]|['"]$/g, ''));
+    // Deleting many at once (a pattern, or everything under a folder): risk.ts asks for rm -r; Remove-Item's the same.
+    if (/^(remove-item|ri|del|erase)$/.test(c)) {
+      const what = target(['Path', 'LiteralPath'], 0);
+      if (w.some((x) => /^-r(ecurse)?$/i.test(x)) || what.some((p) => /[*?]/.test(p))) return `it deletes ${filesWords(what)}`;
+    }
+    if (/^(set-content|out-file|export-csv)$/.test(c)) {
+      const what = target(['Path', 'LiteralPath', 'FilePath'], 0);
+      // Written over a file the same command reads (sort budget.csv into itself): its old contents are gone.
+      if (what.some((p) => read.has(p.toLowerCase()))) return `it overwrites ${filesWords(what)}`;
+    }
+    if (/^(move-item|mi|copy-item|cpi|mv|cp|move|copy)$/.test(c) && w.some((x) => /^(-force|-f)$/i.test(x))) return `it ${/^(copy|cp)/.test(c) ? 'copies' : 'moves'} over existing files`;
+  }
+  const over = /(?:^|[^>0-9&])>\s*("[^"]+"|'[^']+'|[^\s|;&>]+)\s*$/.exec(line.replace(/\d?>&\d|\s2>\s*\S+/g, ''));
+  // Redirected onto a file the command itself reads ("sort budget.csv > budget.csv" empties it before sort reads it).
+  const name = over?.[1].replace(/^['"]|['"]$/g, '').toLowerCase();
+  if (over && name && (read.has(name) || split(line.slice(0, over.index + 1)).some((x) => x.replace(/^['"]|['"]$/g, '').toLowerCase() === name))) return `it overwrites ${filesWords([over[1]])}`;
   return undefined;
 }

@@ -8,6 +8,8 @@
 // ponytail: pattern lists, not a shell parser. They catch the common destructive forms; anything they
 // don't recognise is "review", never "routine", so a miss costs a click, not safety.
 
+import { overwritesFiles } from './commandWords';
+
 export type RiskTone = 'routine' | 'review' | 'careful';
 
 export interface Risk {
@@ -229,6 +231,9 @@ export function commandRisk(line: string): Risk {
     const push = forcePush(line);
     return { tone: 'careful', ...hit, lock: CAREFUL_LOCK, ...(push ? { push } : {}) };
   }
+  // Writing over or deleting files ("it overwrites budget.csv"): asked every time, said on its card.
+  const over = overwritesFiles(line);
+  if (over) return { tone: 'careful', label: over.startsWith('it deletes') ? 'Deletes files' : 'Overwrites files', consequences: [over.replace(/^it /, 'It ')], lock: CAREFUL_LOCK };
   // Routine comes only from the exact list; every other command is review, and the rest only names it.
   if (autoRoutineCommand(line)) return { tone: 'routine', label: AUTO_LABEL[normalizeLine(line).split(' ')[0]] ?? 'Runs project scripts', consequences: [] };
   const segs = segments(line);

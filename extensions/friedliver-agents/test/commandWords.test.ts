@@ -9,7 +9,7 @@ describe('a command in plain English', () => {
     expect(commandSummary("Get-ChildItem -Path \"$env:USERPROFILE\\Downloads\" -Filter *.jpg | Rename-Item -NewName { 'Goa_' + $_.Name }")).toBe('Rename photos in Downloads');
     expect(commandSummary('Move-Item -Path "C:\\Users\\me\\Downloads\\IMG_01.jpg","C:\\Users\\me\\Downloads\\IMG_02.jpg" -Destination "C:\\Users\\me\\Pictures\\Goa Trip"')).toBe('Move 2 photos to Goa Trip');
     expect(commandSummary('New-Item -ItemType Directory -Path "$env:USERPROFILE\\Pictures\\Goa Trip"')).toBe('Create the folder Goa Trip in Pictures');
-    expect(commandSummary('Import-Csv "$env:USERPROFILE\\Documents\\budget.csv" | Sort-Object Amount | Export-Csv sorted.csv')).toBe('Sort budget.csv');
+    expect(commandSummary('Import-Csv "$env:USERPROFILE\\Documents\\budget.csv" | Sort-Object Amount | Export-Csv sorted.csv')).toBe('Sort budget.csv into sorted.csv, overwriting it');
   });
 
   it('the usual shell verbs', () => {
@@ -50,5 +50,29 @@ describe('on the card', () => {
     expect(approvalOf(perm, chat)).toMatchObject({ target: 'Zip 3 PDFs to Desktop', plain: 'Zip 3 PDFs to Desktop' });
     // A command it can't say plainly keeps "Run <command>".
     expect(approvalOf({ ...item, commandLine: 'python3 train.py' }, chat)).toMatchObject({ verb: 'Run', target: 'python3 train.py', mono: true });
+  });
+});
+
+// A tester's -22 run: a command that overwrote budget.csv said only "Runs a command".
+describe('a command that writes over files says so, and asks', () => {
+  it('names the overwrite, and asks every time (careful, and Full auto too)', async () => {
+    const { overwritesFiles } = await import('../src/shared/commandWords');
+    const { commandRisk } = await import('../src/shared/risk');
+    const inPlace = 'Import-Csv "$env:USERPROFILE\\Desktop\\budget.csv" | Sort-Object Amount | Export-Csv "$env:USERPROFILE\\Desktop\\budget.csv" -NoTypeInformation';
+    expect(commandSummary(inPlace)).toBe('Sort budget.csv and overwrite it');
+    expect(overwritesFiles(inPlace)).toBe('it overwrites budget.csv');
+    expect(commandRisk(inPlace)).toMatchObject({ tone: 'careful', label: 'Overwrites files', consequences: ['It overwrites budget.csv'] });
+    const content = 'Get-Content notes.txt | ForEach-Object { $_.ToUpper() } | Set-Content notes.txt';
+    expect(commandSummary(content)).toBe('Overwrite notes.txt');
+    expect(overwritesFiles(content)).toBe('it overwrites notes.txt');
+    expect(overwritesFiles('sort budget.csv > budget.csv')).toBe('it overwrites budget.csv');
+    expect(commandSummary('sort budget.csv > budget.csv')).toBe('Overwrite budget.csv');
+    expect(overwritesFiles('Remove-Item -Path "$env:USERPROFILE\\Downloads\\*.pdf"')).toBe('it deletes PDFs');
+    expect(overwritesFiles('Move-Item a.txt b.txt -Force')).toBe('it moves over existing files');
+    // Not: a new file, a plain move, one file deleted by name.
+    expect(overwritesFiles('Import-Csv budget.csv | Sort-Object Amount | Export-Csv sorted.csv')).toBeUndefined();
+    expect(overwritesFiles('mv a.png ~/Desktop/')).toBeUndefined();
+    expect(overwritesFiles('rm stale.txt')).toBeUndefined();
+    expect(commandSummary('rm stale.txt')).toBe('Delete stale.txt');
   });
 });
