@@ -1,0 +1,15 @@
+{
+ "n": 76,
+ "cmd": {
+  "relay": {
+   "say": "Opening the form in Chrome."
+  },
+  "relayWaitMs": 20000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:35:45.188Z",
+ "relay": {
+  "ok": true,
+  "text": ""
+ }
+}
