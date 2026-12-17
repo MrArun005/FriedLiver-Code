@@ -11,11 +11,12 @@ import os from 'node:os';
 import path from 'node:path';
 import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
-import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
+import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
 import { appKey, matchRunningApp, processNamesFor } from '../shared/appNames';
 import { moneySummary } from '../shared/moneyCard';
+import { WORKING_TOOL_MS } from '../shared/view';
 import { aroundRisk, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, replacesText, pageQuestions, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, returnRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
@@ -2125,10 +2126,40 @@ export class SystemControl {
   private readonly sites = new Map<string, string | undefined>();
 
   async prepare(call: SystemCall): Promise<Prepared> {
-    const prepared = await this.prepareCall(call);
+    const prepared = this.working(call, await this.prepareCall(call));
     // In a browser, the site its window shows, for Do it's per-site list (doitSites.ts); undefined when unknown.
     if (prepared.risk === 'browser' && 'app' in call && typeof call.app === 'string') return { ...prepared, site: this.sites.get(call.app.toLowerCase()) };
     return prepared;
+  }
+
+  /**
+   * A step in an app still running after WORKING_TOOL_MS: the overlay's pill says FriedLiver is working in that app
+   * (a tester saw 9 s with nothing shown on a fresh machine), until the step ends.
+   */
+  private working(call: SystemCall, prepared: Prepared): Prepared {
+    const pointer = this.deps.pointer;
+    const app = prepared.target.startsWith('app:') ? prepared.target.slice(4) : '';
+    if (!pointer || !app || !isUiTool(call.tool) || call.tool === 'system_ui_say' || call.tool === 'system_ui_annotate') return prepared;
+    const shown = <A extends unknown[]>(run: (signal: AbortSignal, ...rest: A) => Promise<string>) =>
+      async (signal: AbortSignal, ...rest: A): Promise<string> => {
+        let stop: (() => void) | undefined;
+        let done = false;
+        const timer = setTimeout(() => {
+          void this.findApp(app)
+            .then((a) => {
+              if (a && !done) stop = pointer.working({ pid: a.pid, app: a.name, label: 'Working…', kind: 'window' });
+            })
+            .catch(() => {});
+        }, WORKING_TOOL_MS);
+        try {
+          return await run(signal, ...rest);
+        } finally {
+          done = true;
+          clearTimeout(timer);
+          stop?.();
+        }
+      };
+    return { ...prepared, run: shown(prepared.run), ...(prepared.thenRead ? { thenRead: { ...prepared.thenRead, run: shown(prepared.thenRead.run) } } : {}) };
   }
 
   private async prepareCall(call: SystemCall): Promise<Prepared> {

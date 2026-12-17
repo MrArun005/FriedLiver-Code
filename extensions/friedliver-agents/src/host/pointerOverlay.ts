@@ -990,6 +990,24 @@ export class PointerOverlay {
     }
   }
 
+  /**
+   * "Working…" in the overlay's pill while a step runs long (no lead wait, nothing pointed at): returns how to take it
+   * away. Nothing when the pointer is off.
+   */
+  working(show: PointerShow): () => void {
+    const s = this.settings();
+    if (!s) return () => {};
+    try {
+      this.start();
+      const id = this.next++;
+      this.send({ op: 'show', id, ...show, ...POINTER_SPEEDS[s.speed], color: s.color, ink: s.ink, mode: s.mode });
+      return () => this.send({ op: 'done', id, holdMs: 0 });
+    } catch (err) {
+      this.deps.log?.(`FriedLiver pointer: ${err instanceof Error ? err.message : String(err)}`);
+      return () => {};
+    }
+  }
+
   /** Draws a note (system_ui_annotate) and says what became of it. */
   async note(n: PointerNote): Promise<{ drawn: boolean; why?: 'off' | 'hidden' | 'nowindow' | 'nowhere' | 'noanswer' }> {
     const s = this.settings();

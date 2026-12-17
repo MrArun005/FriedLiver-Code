@@ -1435,3 +1435,29 @@ const agentsKey = (chat: ChatView, linked: ChatView[]) =>
 export function sameAgents<T extends { chat: ChatView; linked: ChatView[] }>(a: T, b: T): boolean {
   return agentsKey(a.chat, a.linked) === agentsKey(b.chat, b.linked);
 }
+
+/** How long a tool call runs before the chat names it beside "Working…" (ms). */
+export const WORKING_TOOL_MS = 1000;
+/** How long a message just sent shows "Working…" before the host has said the turn began (ms). */
+export const SENT_WORKING_MS = 15_000;
+
+/**
+ * The chat's "Working…" line (a tester's run, 2026-12-17: on a fresh machine the first steps took 9 s with nothing
+ * shown): from the moment a message is sent (`sentAt`, the webview's own clock, until the host says the turn began),
+ * all through the turn, with the step in flight named once it has run for more than a second ("Working… · Open
+ * Notepad · 3 s"). Undefined when nothing runs, or a decision waits (its card says so).
+ */
+export function workingLine(chat: Pick<ChatView, 'busy' | 'items'>, now: number, sentAt?: number, waiting = false): string | undefined {
+  if (waiting) return undefined;
+  const sent = sentAt !== undefined && now - sentAt < SENT_WORKING_MS;
+  if (!chat.busy && !sent) return undefined;
+  let tool: Extract<ChatView['items'][number], { kind: 'tool' }> | undefined;
+  for (let i = chat.items.length - 1; i >= 0 && !tool; i--) {
+    const it = chat.items[i];
+    if (it.kind === 'user') break;
+    if (it.kind === 'tool' && (it.status === 'pending' || it.status === 'in_progress') && it.startedAt !== undefined) tool = it;
+  }
+  if (!chat.busy || !tool || now - tool.startedAt! <= WORKING_TOOL_MS) return 'Working…';
+  const title = tool.title.replace(/\s+/g, ' ').trim();
+  return `Working… · ${title.length > 60 ? `${title.slice(0, 59)}…` : title} · ${Math.floor((now - tool.startedAt!) / 1000)} s`;
+}
