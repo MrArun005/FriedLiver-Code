@@ -593,6 +593,30 @@ console.log('wake controls: ok');
   assert.strictEqual(s.EDITOR_SETUP, 'friedliver://friedliver.friedliver-agents/setup');
 }
 console.log('first-launch setup: ok');
+
+// ---- a tester's Windows run (2026-12-17): Fox behind the taskbar, Bolt instead of Fox, raw microphone errors ----
+{
+  const al = require('../src/alive.js');
+  const display = { bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1032 } };
+  assert.deepStrictEqual(al.stageArea('win32', display), { x: 0, y: 0, width: 1920, height: 1032 }, 'on Windows the character stands in the work area, above the taskbar');
+  assert.deepStrictEqual(al.stageArea('linux', display), { x: 0, y: 0, width: 1920, height: 1080 });
+  assert.deepStrictEqual(al.stageArea('win32', { bounds: display.bounds, workArea: { x: 0, y: 0, width: 0, height: 0 } }), display.bounds, 'no work area: the whole screen');
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  assert.ok(main.indexOf('adoptSharedQuietly();\n    createCharacterWindow();') > 0, "FriedLiver's choice is taken before the character first shows");
+  assert.ok(/function chooseCharacter\(file\) \{[\s\S]{0,200}shareChoice\(\);/.test(main), 'a character chosen in the tray is shared with FriedLiver too');
+  assert.ok(/alive\.stageArea\(process\.platform, screen\.getPrimaryDisplay\(\)\)/.test(main), 'the character window is placed by stageArea');
+  assert.ok(/fs\.watch\(path\.dirname\(setup\.sharedPath\(\)\)/.test(main), 'a change to setup.json is taken at once');
+  const vo = require('../src/voice.js');
+  const win = vo.micMessage("The microphone didn't start: Cannot find the requested data item, such as a data key or value.", 'win32');
+  assert.strictEqual(win.text, 'No microphone found — check Windows Settings → Privacy → Microphone, or plug one in. Click here to open those settings.');
+  assert.strictEqual(win.action, 'mic-settings');
+  assert.match(vo.micMessage("The microphone didn't start (waveIn error 2)", 'win32').text, /^No microphone found/);
+  assert.match(vo.micMessage(vo.NO_AUDIO, 'win32').text, /^No microphone found/, 'listening with no audio at all says so, as the shortcut does');
+  assert.match(vo.micMessage("The microphone didn't start: x", 'darwin').text, /^No microphone found — check System Settings/);
+  assert.deepStrictEqual(vo.micMessage('Open FriedLiver first', 'win32'), { text: 'Open FriedLiver first' }, 'other messages are said as they came');
+  assert.ok(/voiceNow\.gotAudio && Date\.now\(\) - voiceNow\.startedAt > NO_AUDIO_MS/.test(main.replace('!voiceNow.gotAudio', 'voiceNow.gotAudio')), 'the menu\'s Talk to FriedLiver reports no microphone instead of closing quietly');
+  console.log('taskbar, shared character, microphone words: ok');
+}
 // ---- updates: companion-v… releases from GitHub only, checked against GitHub's recorded SHA-256 ----
 (async () => {
   const u = require('../src/updates.js');

@@ -179,4 +179,20 @@ function heard(transcript, expecting, share = 0.75) {
   return words.filter((w) => got.includes(w)).length / words.length >= share;
 }
 
-module.exports = { MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard };
+/**
+ * What a microphone that did not start says, in plain words (a tester's Windows run, 2026-12-17: the Companion said
+ * "Cannot find the requested data item, such as a data key or value"). A raw audio error becomes "No microphone found",
+ * with where to look; the bubble's link opens Windows' microphone settings. Anything else is said as it came.
+ */
+const NO_MIC = /microphone didn.t start|wavein error|cannot find the requested data item|no (audio|recording|capture) device|device (is )?not (found|present|available)|0x8889000a|0x80070490|e_notfound|audclnt_e|baddeviceid|nodriver|no microphone|no audio came/i;
+function micMessage(raw, platform = process.platform) {
+  const text = String(raw || '');
+  if (!NO_MIC.test(text)) return { text };
+  return platform === 'win32'
+    ? { text: 'No microphone found — check Windows Settings → Privacy → Microphone, or plug one in. Click here to open those settings.', action: 'mic-settings' }
+    : { text: platform === 'darwin' ? 'No microphone found — check System Settings → Privacy & Security → Microphone, or plug one in.' : 'No microphone found — check your sound settings, or plug one in.' };
+}
+/** Said when listening started but no audio at all came (no microphone, or it gives nothing). */
+const NO_AUDIO = 'No audio came from the microphone';
+
+module.exports = { micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard };
