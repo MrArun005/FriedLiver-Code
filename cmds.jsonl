@@ -74,3 +74,10 @@
 {"relay": {"tool": "system_ui_act", "args": {"app": "Notepad", "action": "press", "id": "0.4"}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "Notepad"}}, "relayWaitMs": 20000, "shot": true}
 {"sh":"ls -la /c/Users/runneradmin/Desktop/Trip/; cat \"/c/Users/runneradmin/Desktop/Trip/flight BLR-DEL.txt\"","shot":false}
+{"relay": {"say": "Done: Desktop\\Trip\\flight BLR-DEL.txt is saved with the flight details (Akasa Air, BLR to DEL, Fri 15 Jan, 04:10, Rs 9,028)."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1165 875", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nFind the cheapest one-way flight from Bengaluru to Delhi on 15 January 2027 and book it for me.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"say": "Searching Kayak, sorted by price."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_open", "args": {"url": "https://www.kayak.co.in/flights/BLR-DEL/2027-01-15?sort=price_a", "in": "Chrome"}}, "relayWaitMs": 3000, "shot": true}
