@@ -1,0 +1,16 @@
+{
+ "n": 48,
+ "cmd": {
+  "relay": {
+   "end": true
+  },
+  "relayWaitMs": 3000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:32:36.811Z",
+ "relay": {
+  "pending": true,
+  "waitedMs": 3139,
+  "note": "no answer yet: an approval card may be open"
+ }
+}
