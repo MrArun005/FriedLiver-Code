@@ -2431,7 +2431,7 @@ export class SystemControl {
         const page = appRisk(app.name) === 'browser' && (call.action === 'press' || call.action === 'select') && isVagueControl(label) ? await this.freshAround(app.pid, call.id) : '';
         // The page's words: money anywhere around it; caution only where they ask something ("Delete your account? This
         // cannot be undone"), not where a toolbar merely names its tools (Excalidraw's "Delete" beside "Draw").
-        const pageRisk: UiRisk = page === null ? 'caution' : page ? aroundRisk(page) : 'none';
+        const pageRisk: UiRisk = page === null ? 'caution' : page ? aroundRisk(page, label) : 'none';
         const onPage = page === null ? ' (FriedLiver could not read the page around it)' : pageRisk !== 'none' ? ` on a page that says ${quote(page, 200)}` : '';
         const text = call.action === 'set_value' ? `${verb} ${thing} with ${quote(call.value, 400)}${asks}` : `${verb} ${thing}${asks}${onPage}`;
         // The Mac helper names the window the id was read in; acting checks it is still the one in front.

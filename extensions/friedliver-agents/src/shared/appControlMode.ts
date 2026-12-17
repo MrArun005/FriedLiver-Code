@@ -53,9 +53,20 @@ export const ADD_TO_CART = /^\s*add\s+(it\s+|this\s+|one\s+|item\s+)?to\s+(the\s
  * "Add to Cart", which says what it does.
  */
 const GENERIC = /^(continue|ok|okay|next|go|yes|confirm|submit|done|proceed|apply|accept|agree|finish|complete|save|send|pay|buy|order|book|start|get( it)?( now)?|let'?s go|\W*)$/i;
+/**
+ * Names that say what they do and spend nothing, whatever the page around them shows (a tester's -22 run: "Sort order",
+ * "Order history", "Book a demo" and downloads came up as red money cards). A download is never a payment.
+ */
+const SAYS_ITSELF = /^\s*(download|export|print|view|open|show|see|track|sort|filter|compare|copy|preview)\b/i;
+/** Booking time with someone, not buying: money only when a price or a checkout is around it. */
+export const BOOK_TIME = /\bbook\s+(?:a\s+|an\s+|your\s+|my\s+|free\s+)*(?:demo|call|meeting|appointment|consultation|tour|session|time|slot|chat|viewing|visit|test drive|callback)\b/i;
+/** A name that is only a record or a list ("Order history", "Sort order"): nothing about it spends. */
+const onlyRecord = (n: string): boolean => /\w/.test(n) && !withoutRecords(n).replace(/\b(your|my|the|all|past|recent|previous)\b/gi, '').replace(/\W+/g, '');
+
 export function isVagueControl(name: string): boolean {
   const n = readable(name).trim();
   if (ADD_TO_CART.test(n)) return false;
+  if (SAYS_ITSELF.test(n) || onlyRecord(n)) return false;
   return !n || GENERIC.test(n) || n.split(/\s+/).length <= 3;
 }
 
@@ -68,7 +79,9 @@ const RECORD_NOUN = '(?:order|orders|payment|payments|transfer|transfers|purchas
 const RECORDS = new RegExp(`\\b${RECORD_NOUN}\\s+(?:history|histories|details?|status|summary|summaries|receipts?|log|logs|list|settings|preferences|options|methods?|info|information|items|number|no\\.|id|tracking|reference|records?)\\b`, 'gi');
 const LOOK_AT = new RegExp(`\\b(?:track|view|see|show|find|past|recent|previous|all)\\s+(?:my\\s+|your\\s+|the\\s+)?${RECORD_NOUN}\\b`, 'gi');
 /** The name with the words that only name a record taken out. */
-export const withoutRecords = (name: string): string => name.replace(RECORDS, ' ').replace(LOOK_AT, ' ');
+export const withoutRecords = (name: string): string => name.replace(RECORDS, ' ').replace(LOOK_AT, ' ').replace(SORTING, ' ');
+/** "Sort order", "Sort by price", "Order by": how a list is ordered, nothing bought. */
+const SORTING = /\b(?:sort(?:ed|ing)?\s+(?:order|by)|order\s+by|(?:ascending|descending)\s+order)\b/gi;
 
 /**
  * What a control's own name says pressing it risks. Money before caution: "Confirm purchase" spends. The name is read
@@ -87,6 +100,12 @@ const RANK = { none: 0, send: 1, caution: 2, money: 3 } as const;
 function ownRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
   // An "Add to Cart" spends nothing (owner, 2026-12-15) unless a money word in any language is on it too.
   if (ADD_TO_CART.test(name) && !MONEY.test(name) && !OTHER_LANGUAGES.money.test(name)) return 'none';
+  // A download, an export, booking a demo: they say what they do, and spend nothing unless a price is on them.
+  if ((SAYS_ITSELF.test(name) || BOOK_TIME.test(name)) && !PRICE.test(name) && !OTHER_PRICE.test(name)) {
+    const rest = name.replace(BOOK_TIME, ' ');
+    if (SAYS_ITSELF.test(name)) return CAUTION.test(rest) || OTHER_LANGUAGES.caution.test(rest) ? 'caution' : 'none';
+    name = rest;
+  }
   // English, then Hindi, Spanish, French, German, Portuguese, Japanese, Chinese and Arabic (riskWords.ts).
   if (MONEY.test(name) || PRICE.test(name) || OTHER_LANGUAGES.money.test(name) || OTHER_PRICE.test(name)) return 'money';
   // Leaving full screen quits nothing (CI: TextEdit's View ▸ "Exit Full Screen" was asked as if it quit the app).
@@ -128,10 +147,12 @@ const WRITTEN_PRICE =
  * it (a total, a price, Pay, Place order), caution only where they ask something ("Delete it permanently?"), not where a
  * toolbar merely names its tools. `null`: the words could not be read, which counts as caution.
  */
-export function aroundRisk(page: string | null): UiRisk {
+export function aroundRisk(page: string | null, label = ''): UiRisk {
   if (page === null) return 'caution';
   if (!readable(page).trim()) return 'none';
-  const money: UiRisk = controlRisk(page) === 'money' || readings(page).some((r) => WRITTEN_PRICE.test(withoutRecords(r))) ? 'money' : 'none';
+  // "Book a demo": money only where a price or a checkout is around it, not the page's own word "book".
+  const priced = (r: string) => PRICE.test(r) || OTHER_PRICE.test(r) || WRITTEN_PRICE.test(withoutRecords(r)) || /\b(checkout|check out|payment|pay now|card number|billing)\b/i.test(r);
+  const money: UiRisk = BOOK_TIME.test(readable(label)) ? (readings(page).some(priced) ? 'money' : 'none') : controlRisk(page) === 'money' || readings(page).some((r) => WRITTEN_PRICE.test(withoutRecords(r))) ? 'money' : 'none';
   return worse(money, questionRisk(pageQuestions(page)));
 }
 
@@ -173,7 +194,7 @@ export function webRisk(tool: 'browser_click' | 'browser_type', t: WebTarget | n
   const own = controlRisk(t.label);
   let risk: UiRisk = own === 'caution' ? (readings(t.label).some((l) => FOR_GOOD.test(l) || OTHER_LANGUAGES.caution.test(l)) ? 'caution' : 'none') : own;
   const vague = isVagueControl(t.label);
-  if (vague || t.paymentForm) risk = worse(risk, aroundRisk(t.around));
+  if (vague || t.paymentForm) risk = worse(risk, aroundRisk(t.around, t.label));
   if (t.paymentForm || (vague && t.paymentPage)) risk = worse(risk, 'money');
   return risk;
 }
