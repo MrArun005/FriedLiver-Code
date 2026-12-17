@@ -1,0 +1,9 @@
+{
+ "n": 50,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nFind the PDFs I downloaded this week and zip them onto the Desktop.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"",
+  "shot": false
+ },
+ "at": "2026-12-17T03:32:44.425Z",
+ "sh": "typed 67\r\n"
+}
