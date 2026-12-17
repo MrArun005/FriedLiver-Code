@@ -107,3 +107,7 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1530 1010", "wait": 1500, "shot": true}
 {"sh": "powershell -NoProfile -Command \"Add-Type -Name M -Namespace W -MemberDefinition '[DllImport(\\\"user32.dll\\\")] public static extern bool SetCursorPos(int x,int y); [DllImport(\\\"user32.dll\\\")] public static extern void mouse_event(uint f,uint x,uint y,int d,UIntPtr e);'; [W.M]::SetCursorPos(1530,960); Start-Sleep -m 150; [W.M]::mouse_event(8,0,0,0,[UIntPtr]::Zero); Start-Sleep -m 60; [W.M]::mouse_event(16,0,0,0,[UIntPtr]::Zero)\"", "wait": 1500, "shot": true}
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1256 530", "wait": 3000, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1504 828", "wait": 400, "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nShow me where the dark mode setting is in Windows. Don't click anything.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 5000, "shot": true}
+{"sh": "R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; cat \"$R/prompt.txt\"; echo; node -e \"const t=require(process.argv[1]);console.log(t.tools.map(x=>x.name).join(' '))\" \"$R/tools.json\"", "shot": false}
