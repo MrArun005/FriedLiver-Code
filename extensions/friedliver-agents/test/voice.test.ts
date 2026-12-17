@@ -13,6 +13,7 @@ import {
   Utterance,
   VoiceSession,
   cleanSpoken,
+  doneLine,
   encodeVoice,
   isNoise,
   isStopPhrase,
@@ -336,6 +337,44 @@ describe('what voice does in the editor', () => {
     expect(stopped).toEqual(['chat-1']);
   });
 
+  it('"Done." says the first sentence of the answer as words: no code, links or Markdown, and short', () => {
+    expect(doneLine('')).toBe('Done.');
+    expect(doneLine('```ts\nconst x = 1;\n```')).toBe('Done.');
+    expect(doneLine('Saved the file to `notes.md`. Anything else?')).toBe('Done. Saved the file to .');
+    expect(doneLine('- **Opened** Spotify and started your playlist')).toBe('Done. Opened Spotify and started your playlist');
+    const long = doneLine(`I ${'really '.repeat(40)}did it.`);
+    expect(long.length).toBeLessThanOrEqual(167);
+    expect(long.endsWith('…')).toBe(true);
+  });
+
+  it('says when the request is done, with the first sentence of the answer; not when stopped or still busy', async () => {
+    const { core, chats } = fakeCore();
+    const replies: VoiceOut[] = [];
+    let finish!: () => void;
+    core.send = async (id) => {
+      chats.get(id)!.busy = true;
+      await new Promise<void>((r) => (finish = r));
+      chats.get(id)!.busy = false;
+    };
+    core.lastReplyOf = () => '## Opened\n\nThe **PDF** is open in [Preview](https://x.test). I also checked `page 2`.';
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), now: () => now });
+    await run.take({ type: 'typed', text: 'open the PDF' });
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(replies.at(-1)).toEqual({ type: 'said', agent: 'Claude', text: 'Done. Opened The PDF is open in Preview.' });
+
+    // Stopped: "Stopped", never "Done".
+    now += VOICE_CONTINUE_MS * 3;
+    await run.take({ type: 'typed', text: 'open mail' });
+    const stop = finish;
+    await run.take({ type: 'typed', text: 'stop' });
+    stop();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(replies.at(-1)).toEqual({ type: 'stopped' });
+    run.dispose();
+  });
+
   it('starts a voice chat on the voice model, and on the agent\'s own when there is none', async () => {
     const { core, chats } = fakeCore();
     const made: unknown[] = [];
@@ -403,7 +442,10 @@ describe('what voice does in the editor', () => {
     const said = c.chat(id)!.items.flatMap((i) => (i.kind === 'agent' ? [i.text] : []));
     expect(said).toContain('Steered: and then reply to her');
     expect(c.chat(id)!.items.filter((i) => i.kind === 'user').map((i) => (i.kind === 'user' ? i.text : ''))).toEqual(['wait', 'and then reply to her']);
-    expect(replies.map((r) => r.type)).toEqual(['started', 'sent']);
+    // Then, once the request is done, the agent's answer in a line the Companion can say aloud.
+    await waitFor(() => replies.length === 3);
+    expect(replies.map((r) => r.type)).toEqual(['started', 'sent', 'said']);
+    expect(replies[2]).toMatchObject({ type: 'said', text: expect.stringMatching(/^Done\./) });
     expect(replies[1]).toMatchObject({ into: 'turn' });
 
     // "stop" ends the next one.

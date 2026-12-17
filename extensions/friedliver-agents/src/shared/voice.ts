@@ -76,6 +76,25 @@ export function cleanSpoken(text: string): string {
   return text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_VOICE_TEXT);
 }
 
+/**
+ * What is said when a voice request is done: "Done." and the first sentence of the agent's answer, without its
+ * Markdown, code or links, at most about 160 characters; just "Done." when the answer is code or nothing.
+ */
+export function doneLine(reply: string): string {
+  const prose = reply
+    .replace(/```[\s\S]*?(```|$)/g, ' ')
+    .replace(/`[^`]*`/g, ' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/^\s{0,3}(#{1,6}|[-*+>]|\d+\.)\s+/gm, '')
+    .replace(/[*_~|]+/g, '');
+  const flat = cleanSpoken(prose);
+  if (!/[a-z]/i.test(flat)) return 'Done.';
+  const first = /^.+?[.!?](?=\s|$)/.exec(flat)?.[0] ?? flat;
+  const cut = first.length > 160 ? `${first.slice(0, 159).replace(/\s+\S*$/, '')}…` : first;
+  return `Done. ${cut}`;
+}
+
 /** One line from the Companion, checked: anything else is null and ignored. */
 export function parseVoiceMessage(line: string): VoiceIn | null {
   if (line.length > MAX_NOTES_LINE) return null;

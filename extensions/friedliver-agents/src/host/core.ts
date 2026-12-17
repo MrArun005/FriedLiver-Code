@@ -1056,6 +1056,12 @@ export class AgentCore {
    * agreed to that once, with a click, when they turned hands-free on (extension.ts, HANDS_FREE_CONFIRM); Full
    * auto's hard limits (fullAutoGuards) still ask. A chat that must stay read-only stays so.
    */
+  /** The agent's words since the person last wrote in the chat ('' when none): what voice says when it is done. */
+  lastReplyOf(chatId: string): string {
+    const chat = this.chat(chatId);
+    return chat ? lastReply(chat) : '';
+  }
+
   /** The models `agent` reported (its cached options and every chat's session), as /discuss resolves them. */
   modelsOf(agent: AgentKey): OptionChoice[] {
     return modelCatalog(this.agentDefaults(), this.state.chats)[agent] ?? [];

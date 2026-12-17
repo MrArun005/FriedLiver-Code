@@ -4,7 +4,7 @@
 import type { SystemCall } from '../bridge/protocol';
 import { instantCall, matchInstant, matchModeChange, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
-import { DEFAULT_VOICE_TIMING, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
+import { DEFAULT_VOICE_TIMING, doneLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
 
 /** The named agents, for "Hey Pilot, …" (host/workforce.ts). */
@@ -35,6 +35,8 @@ export interface VoiceCore {
   followUp(chatId: string, text: string): Promise<{ into: 'turn' | 'queue' | 'next'; done: Promise<void> }>;
   cancel(chatId: string): Promise<void>;
   clearQueue(chatId: string): void;
+  /** The agent's words since the person last wrote (shared/model.ts lastReply): what "Done" says. */
+  lastReplyOf?(chatId: string): string;
   /**
    * One system_* call for an instant command ("scroll down", "next tab", "open Notepad": shared/instant.ts), through
    * the same approvals as an agent's in that chat. Without it, every request goes to the agent.
@@ -76,6 +78,8 @@ export class VoiceRun {
   private readonly session: VoiceSession;
   private chatId: string | undefined;
   private lastAt = 0;
+  /** When "stop" was last said: a turn that began before it ends stopped, not done. */
+  private stoppedAt = Number.NEGATIVE_INFINITY;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private work: Promise<void> = Promise.resolve();
   private readonly stops = new Set<VoiceStopListener>();
@@ -144,6 +148,16 @@ export class VoiceRun {
     this.deps.listening?.('');
     this.work = this.work.then(() => this.instant(plan, message.text, message.utterance)).catch((err: unknown) => this.deps.error?.(err));
     return true;
+  }
+
+  /**
+   * A turn voice started ended: when the whole request is done (nothing more queued, not stopped since), the
+   * Companion is told in a line it can say aloud ("Done. The PDF is open.").
+   */
+  private finished(chatId: string, began: number): void {
+    const chat = this.deps.core.chat(chatId);
+    if (!chat || chat.busy || chat.archived || this.stoppedAt >= began) return;
+    this.deps.reply({ type: 'said', agent: chat.label, text: doneLine(this.deps.core.lastReplyOf?.(chatId) ?? '') });
   }
 
   /** The voice model (deps.model), as the new chat's session choice; nothing when the agent keeps its own. */
@@ -289,6 +303,7 @@ export class VoiceRun {
     if (action.kind === 'stop') {
       const id = this.current();
       if (id) {
+        this.stoppedAt = this.now();
         core.clearQueue(id);
         if (core.chat(id)?.busy) await core.cancel(id);
       }
@@ -310,13 +325,16 @@ export class VoiceRun {
       this.lastAt = this.now();
       this.deps.show(id);
       // Not awaited: the turn runs while the person keeps talking; its follow-ups find it busy.
-      core.send(id, action.text).catch(failed);
+      const began = this.now();
+      core.send(chat.id, action.text).then(() => this.finished(chat.id, began), failed);
       this.deps.reply({ type: 'started', agent: chat.label, text: action.text });
       return;
     }
     this.lastAt = this.now();
+    const began = this.now();
     const { into, done } = await core.followUp(id, action.text);
-    done.catch(failed);
+    const chatId = id;
+    done.then(() => this.finished(chatId, began), failed);
     this.deps.reply({ type: 'sent', text: action.text, into });
   }
 
