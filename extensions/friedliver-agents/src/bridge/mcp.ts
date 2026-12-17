@@ -26,21 +26,31 @@ const INSTRUCTIONS = {
   system: "The system_* tools act on the user's Mac or Windows PC (open apps, files and links, the clipboard, notifications, volume, window screenshots; when the user turned it on, seeing and using the controls in an app's window with system_ui_*); each is asked for.",
   // The owner (2026-12-18): "it writes everything in code and then opens it in the browser. I want it to write live."
   live:
-    'When the user asks you to make something they will watch being made (a drawing on a whiteboard, a picture, a page or a document in an app), ' +
-    'make it live, in the app on their screen: draw it stroke by stroke with system_ui_point (action "path", a few strokes at a time), ' +
-    'and write text or code with system_ui_type or system_ui_act set_value in the open editor or document, so they see it appear. ' +
-    'Do not write a script or a file and open the result instead, unless the user asks for a file.',
+    'When the user asks you to make something in an app on their screen (a drawing on a whiteboard, a document in an app they have open), ' +
+    'make it live there: draw it stroke by stroke with system_ui_point (action "path", a few strokes at a time), ' +
+    'and write text with system_ui_type or system_ui_act set_value in the open document, so they see it appear.',
+  // The Live panel (host/liveView.ts): FriedLiver plays back a new page or drawing as it is written.
+  page:
+    'When you write a new .html, .htm or .svg file, FriedLiver shows it to the user as it is written, line by line, beside what it looks like, ' +
+    'and then the finished page. So for a page, a picture or a drawing the user wants to see, write it as one such file, ' +
+    'and do not open it in a browser or another app afterwards unless the user asks you to.',
   index:
     'The index_* tools query a ready index of this project and cost far fewer tokens than reading files: ' +
     'find code with index_search or index_symbols (not grep), look at a file with index_outline, read just the part you need with index_read (a symbol or lines, not the whole file), ' +
     'and after a file changed use index_diff (what changed since you saw it) or index_changes with since "last_turn" instead of reading it again.',
 };
 
-/** The server's instructions, naming only the kinds of tools this session was offered. */
-export function instructionsFor(tools: readonly { name: string }[]): string {
+/** Set by the editor for its own chats when the Live panel plays new pages and drawings back (core.ts). */
+export const LIVE_ENV = 'FRIEDLIVER_LIVE_WRITING';
+
+/**
+ * The server's instructions, naming only the kinds of tools this session was offered; the Live panel only for the
+ * editor's own chats with it on (an outside client's writes never pass through FriedLiver).
+ */
+export function instructionsFor(tools: readonly { name: string }[], livePanel = false): string {
   const has = (prefix: string) => tools.some((t) => t.name.startsWith(prefix));
   const live = tools.some((t) => t.name === 'system_ui_point') && tools.some((t) => t.name === 'system_ui_type');
-  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, live && INSTRUCTIONS.live, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
+  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
 }
 
 const CHAT_ID = { type: 'string', pattern: '^[\\w.:-]{1,128}$' };
@@ -546,7 +556,7 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
           protocolVersion: typeof asked === 'string' && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: true } },
           serverInfo: { name: 'friedliver', version: '1.0.0' },
-          instructions: instructionsFor(tools),
+          instructions: instructionsFor(tools, !external && process.env[LIVE_ENV] === '1'),
         }),
       };
     }

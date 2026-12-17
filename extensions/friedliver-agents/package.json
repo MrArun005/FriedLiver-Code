@@ -786,6 +786,21 @@
           "default": "",
           "markdownDescription": "Font for the chat, the Agent Manager and the other FriedLiver views. Empty uses the editor's chat font (the system font). Takes effect when a view next opens."
         },
+        "friedliver.chat.liveWriting": {
+          "type": "string",
+          "default": "new",
+          "enum": [
+            "new",
+            "always",
+            "off"
+          ],
+          "enumDescriptions": [
+            "A new page or drawing (.html, .htm, .svg) an agent writes",
+            "Every page or drawing an agent writes, new or changed",
+            "Never"
+          ],
+          "markdownDescription": "Watch it write: when an agent writes a page or a drawing, the Live panel types it in line by line beside what it looks like so far, then shows the finished page. Agents get the whole file at once, so this is a playback at writing speed (6 seconds at most), not the model typing. With it on, agents are told the page is already on screen, so they do not open it in a browser afterwards."
+        },
         "friedliver.chat.fontSize": {
           "type": "number",
           "default": 13,

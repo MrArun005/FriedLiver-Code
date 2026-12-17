@@ -375,6 +375,14 @@ vendor's key, it can't forge links in notifications, it reaches other chats
 only through the FriedLiver tools and within your setting, its sign-in
 arguments are checked, and its images and output are bounded.
 
+A page or drawing it writes is played back in the Live panel
+(`friedliver.chat.liveWriting`, docs/EDITOR.md): the text goes into the panel
+as escaped JSON, never as markup; the preview while it plays has no scripts;
+the finished page runs in an iframe with `allow-scripts` but not
+`allow-same-origin`, so it has no way into the editor or the panel's API. It
+can do what that page could in your browser, which is where the agent would
+otherwise have opened it.
+
 ### Data at rest
 
 - **API keys** are kept in VS Code's SecretStorage (the OS keychain). On Linux

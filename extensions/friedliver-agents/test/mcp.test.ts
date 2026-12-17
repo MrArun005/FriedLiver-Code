@@ -135,11 +135,28 @@ describe('tools/list carries only what a session can use', () => {
     expect(init.reply.result.instructions).toContain('browser_*');
   });
 
-  it('tells an agent that can draw and type in apps to make things live on screen, not as a file opened after', () => {
-    expect(instructionsFor([{ name: 'system_open' }, { name: 'system_ui_point' }, { name: 'system_ui_type' }])).toMatch(/make it live[\s\S]*system_ui_point \(action "path"[\s\S]*Do not write a script or a file and open the result instead/);
+  it('tells an agent that can draw and type in apps to make things live in them', () => {
+    expect(instructionsFor([{ name: 'system_open' }, { name: 'system_ui_point' }, { name: 'system_ui_type' }])).toMatch(/make it live there[\s\S]*system_ui_point \(action "path"/);
     // Without the pointer or typing (Linux, or turned off): nothing about it.
     expect(instructionsFor([{ name: 'system_open' }, { name: 'system_ui_type' }])).not.toMatch(/make it live/);
     expect(instructionsFor([{ name: 'browser_open' }])).not.toMatch(/make it live/);
+  });
+
+  it('with the Live panel on, tells the agent a new page is shown as it is written, so not to open it after', () => {
+    const page = /\.html, \.htm or \.svg file, FriedLiver shows it[\s\S]*do not open it in a browser/;
+    expect(instructionsFor([{ name: 'index_search' }], true)).toMatch(page);
+    expect(instructionsFor([{ name: 'index_search' }])).not.toMatch(page);
+    // An outside client's writes never pass through FriedLiver: never told so, whatever the environment says.
+    const before = process.env.FRIEDLIVER_LIVE_WRITING;
+    process.env.FRIEDLIVER_LIVE_WRITING = '1';
+    try {
+      const init = (external: boolean) => JSON.stringify(handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, external));
+      expect(init(false)).toMatch(/FriedLiver shows it/);
+      expect(init(true)).not.toMatch(/FriedLiver shows it/);
+    } finally {
+      if (before === undefined) delete process.env.FRIEDLIVER_LIVE_WRITING;
+      else process.env.FRIEDLIVER_LIVE_WRITING = before;
+    }
   });
 
   it('takes the list the editor worked out over stdio', async () => {

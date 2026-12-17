@@ -54,6 +54,8 @@ import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
 import { takeStartHidden } from './host/startHidden';
 import { voiceModel } from './shared/voiceModel';
+import { LiveView } from './host/liveView';
+import { liveWritingOf, showsLive } from './shared/liveWrite';
 import { addSpent, readSpent, SPENT_FILE } from './host/spentLog';
 import { SPEND_CURRENCIES, spendLimitOf } from './shared/spendLimit';
 import { installCommandFor } from './host/signin';
@@ -229,6 +231,8 @@ export class Controller {
   private voiceRun?: VoiceRun;
   /** Started hidden by the Companion (host/startHidden.ts), until the person brings the window forward. */
   private startedHidden = false;
+  /** The Live panel: pages and drawings agents write, played back line by line (liveWrite.ts). */
+  private liveView?: LiveView;
   private readonly voiceItem = vscode.window.createStatusBarItem('friedliver.voice', vscode.StatusBarAlignment.Right, 102);
   /** What else a spoken "stop" stops (app control registers here; see docs/VOICE.md). */
   private readonly voiceStops = new Set<VoiceStopListener>();
@@ -370,6 +374,7 @@ export class Controller {
       agyAdapterScript: context.asAbsolutePath(path.join('dist', 'agy-acp.js')),
       bridgeScript: context.asAbsolutePath(path.join('dist', 'bridge.js')),
       agentToAgent: () => this.agentToAgent(),
+      liveWriting: () => liveWritingOf(vscode.workspace.getConfiguration('friedliver.chat').get<unknown>('liveWriting')) !== 'off',
       browser: (chatId, call, signal, expectOrigin, askDownload, expect) => this.browser.call(call, signal, expectOrigin, chatId, askDownload, expect),
       externalAutoApprove: () => this.browserSetting('externalAutoApprove', false),
       autoAllowLinkedReads: () => userSetting(vscode.workspace.getConfiguration('friedliver.chat').inspect<unknown>('autoAllowLinkedReads')).value === true,
@@ -468,6 +473,14 @@ export class Controller {
           )) === 'Always allow',
         confirmRemote: (ask) => this.remote?.confirm(ask) ?? Promise.resolve(false),
         signInUrl: (agent, url) => void this.offerSignInUrl(agent, url),
+        // A page or drawing an agent wrote, typed in line by line beside what it looks like (liveWrite.ts). Not while
+        // FriedLiver was started hidden for voice: the window stays where the person left it.
+        liveWrite: (file, content, info) => {
+          const setting = liveWritingOf(vscode.workspace.getConfiguration('friedliver.chat').get<unknown>('liveWriting'));
+          if (this.startedHidden || !showsLive(file, info.isNew, setting)) return;
+          this.liveView ??= new LiveView(context.extensionUri);
+          this.liveView.show(file, content, info.agent);
+        },
         unsavedText: (file) => vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && d.uri.fsPath === file && d.isDirty)?.getText(),
       },
     });
