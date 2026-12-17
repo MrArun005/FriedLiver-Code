@@ -560,6 +560,10 @@ checks (`parseCall`, `src/host/bridgeRequests.ts`).
   socket's token) can run commands and act in apps without a card. Bounded by what still asks in every mode
   (money, caution, secrets, clipboard reads, the second check, a take-over; Full auto's guards for downloads,
   installs and the local network) and by Stop. Accepted for the person who turns it on; the modal says so.
+- **Started hidden** (Mac). With no FriedLiver window open, voice starts FriedLiver hidden and leaves the one-time
+  note `~/.friedliver/companion/start-hidden`. Any program running as you could write that note; all it does is keep
+  the next window's Setup and Welcome pages and voice chats off screen until the window is brought forward. It is
+  read only if fresh (60 s), small and not a link, and deleted either way; it never approves or starts anything.
 - **What it does not protect against.** A program running as you can read the token, as it could read any
   of your files, and start a request this way, as it could by running an agent's CLI itself.
 - **Audio.** Recognition runs on the computer only (macOS: `requiresOnDeviceRecognition`; Windows: the desktop

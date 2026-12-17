@@ -38,6 +38,15 @@ raises it, and nothing on this channel can approve an edit or a command. The one
 (`friedliver.system.handsFree`, [SYSTEM-CONTROL.md](SYSTEM-CONTROL.md#hands-free-friedliversystemhandsfree)): turned on
 with a click, never by voice, it starts voice chats on Full auto; what always asks still asks, on screen.
 
+**No FriedLiver window open (Mac).** The Companion starts FriedLiver in the background: hidden, not brought forward,
+not added to recent items. The panel says "Starting FriedLiver…"; what you say or type meanwhile is held, in order,
+and sent once the editor listens (up to 30 seconds; after that it is dropped and the Companion says so). Just before
+it starts FriedLiver, the Companion writes `~/.friedliver/companion/start-hidden` (`{"at": <ms>}`, mode 0600). The
+window that starts next takes that note once and deletes it: it opens no Setup or Welcome page, and voice chats are
+not brought forward, until you bring the window forward yourself. A note older than 60 seconds, from the future, larger
+than 1 KB or a link is ignored and deleted. The note only keeps pages from opening; it cannot approve, start or change
+anything. Windows does not do this yet.
+
 ## Privacy
 
 - **The audio never leaves your computer and is never stored.** It goes from the microphone straight to the

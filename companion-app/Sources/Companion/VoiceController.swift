@@ -55,6 +55,11 @@ final class VoiceController {
             guard let self, !self.onNotesReply(reply) else { return }
             self.replied(reply)
         }
+        link.onStarted = { [weak self] ok in
+            guard let self else { return }
+            if !ok { return self.problem("FriedLiver did not start: open it, then try again.") }
+            if self.panel.isVisible { self.panel.setStatus(self.talkingTo) }
+        }
         panel.onClose = { [weak self] in self?.close() }
         panel.onType = { [weak self] text in self?.type(text) }
     }
@@ -97,7 +102,8 @@ final class VoiceController {
         prefix = ""
         to = nil
         if let why = busy() { return say(why) }
-        guard link.connect() else { return problem("Open FriedLiver first: I pass what you say to its agents.") }
+        // No FriedLiver window listens: start it hidden; what is said meanwhile goes once it listens.
+        guard link.connect() || link.startEditor() else { return problem("Install FriedLiver first: I pass what you say to its agents.") }
         self.mode = mode
         pressedAt = Date()
         startedAt = Date()
@@ -107,7 +113,7 @@ final class VoiceController {
         seq = 0
         character?.setListening(true)
         panel.setTranscript("")
-        panel.setStatus(link.workspace.map { $0.isEmpty ? "Talking to FriedLiver" : "Talking to FriedLiver · \($0)" } ?? "")
+        panel.setStatus(talkingTo)
         panel.setListening(true)
         showPanel()
         VoiceListener.authorize { [weak self] problem in
@@ -119,6 +125,11 @@ final class VoiceController {
             self.listener.start()
             if self.listener.isListening { self.watchSilence() }
         }
+    }
+
+    private var talkingTo: String {
+        if link.isStarting { return "Starting FriedLiver…" }
+        return link.workspace.map { $0.isEmpty ? "Talking to FriedLiver" : "Talking to FriedLiver · \($0)" } ?? ""
     }
 
     /// That's all: what was heard goes as the end of this utterance.
@@ -172,7 +183,7 @@ final class VoiceController {
 
     /// Typed into the panel: the same request gets it, as spoken words would.
     private func type(_ text: String) {
-        guard link.connect() else { return problem("Open FriedLiver first: I pass what you type to its agents.") }
+        guard link.connect() || link.startEditor() else { return problem("Install FriedLiver first: I pass what you type to its agents.") }
         link.send(VoiceWire.typed(text))
         panel.setTranscript(text)
         panel.setStatus("Sending…")
