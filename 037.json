@@ -1,0 +1,9 @@
+{
+ "n": 37,
+ "cmd": {
+  "sh": "sleep 1; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 1500 \"$R/out/$f\"",
+  "shot": true
+ },
+ "at": "2026-12-17T03:29:38.201Z",
+ "sh": "{\"ok\":true}"
+}
