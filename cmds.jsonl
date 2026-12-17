@@ -90,3 +90,11 @@
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 25000, "shot": false}
 {"relay": {"tool": "system_ui_act", "args": {"app": "chrome", "action": "press", "id": "0.1.0.0.0.0.0.10"}}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 25000, "shot": false}
+{"relay": {"tool": "system_ui_act", "args": {"app": "chrome", "action": "set_value", "id": "0.1.0.0.1.1.0.1.2", "value": "Arun M"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_act", "args": {"app": "chrome", "action": "set_value", "id": "0.1.0.0.1.1.0.1.4", "value": "arun@example.com"}}, "relayWaitMs": 20000, "shot": true}
+{"relay": {"say": "Filled in Full name (Arun M) and Email (arun@example.com). Phone is empty because you did not give one. I stopped before Register: press it when you are ready."}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"end": true}, "relayWaitMs": 3000, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1774 880", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nOk, register.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"relay": {"tool": "system_ui_act", "args": {"app": "chrome", "action": "press", "id": "0.1.0.0.1.1.0.1.7"}}, "relayWaitMs": 4000, "shot": true}
