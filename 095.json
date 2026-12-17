@@ -1,0 +1,15 @@
+{
+ "n": 95,
+ "cmd": {
+  "relay": {
+   "say": "Filled in Full name (Arun M) and Email (arun@example.com). Phone is empty because you did not give one. I stopped before Register: press it when you are ready."
+  },
+  "relayWaitMs": 20000,
+  "shot": false
+ },
+ "at": "2026-12-17T03:40:31.017Z",
+ "relay": {
+  "ok": true,
+  "text": ""
+ }
+}
