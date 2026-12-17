@@ -1,0 +1,9 @@
+{
+ "n": 31,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nRename the photos in Downloads by date and move them into a folder called Goa Trip.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"",
+  "shot": false
+ },
+ "at": "2026-12-17T03:28:51.836Z",
+ "sh": "typed 83\r\n"
+}
