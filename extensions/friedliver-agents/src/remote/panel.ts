@@ -144,7 +144,7 @@ h2 { margin: 0 0 8px; font-size: 1em; font-weight: 600; color: var(--sel-fg); }
 </style></head>
 <body><main>
 <h1>FriedLiver Remote</h1>
-<p class="lead">Control your agents from your phone. Paired phones can read chats, send messages and answer approvals; Auto, Edits and Always allow from a phone still ask here first, and each new phone needs your OK.</p>
+<p class="lead">Control your agents from your phone. Paired phones can read chats, send messages and answer approvals; Full auto, Edit automatically and Always allow from a phone still ask here first, and each new phone needs your OK.</p>
 <section class="pair">
   ${viaTabs}
   ${qr}

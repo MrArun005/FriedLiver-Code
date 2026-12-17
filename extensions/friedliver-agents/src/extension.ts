@@ -62,7 +62,7 @@ import { LIMITS, parseWebviewMessage, type Attachment, type ClaudeSession, type 
 import { agentFace, customAgent, isAgentKey, isBuiltinAgent, setCustomAgents, type Action, type AgentKey, type AppState, type ChatView, type CodeRef, type Item, type NoticeAction } from './shared/model';
 import { describeRule } from './shared/rules';
 import { appBundle, Permissions, userDataDir } from './host/permissions';
-import { APPROVAL_HINTS, FULL_AUTO_BROWSER, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
+import { APPROVAL_HINTS, FULL_AUTO_BROWSER, FULL_AUTO_CONFIRM, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
 import { shownCommand } from './shared/steps';
 import { isImagePath } from './shared/stepImages';
 import { chatOfSession, clip, linkResumeChats, needsYou, panelTitle, statusOf } from './shared/view';
@@ -466,7 +466,7 @@ export class Controller {
     this.statusItem.color = new vscode.ThemeColor('friedliver.decision');
     this.workingItem.name = 'FriedLiver agents working';
     this.workingItem.command = 'friedliver.openTasks';
-    this.autoItem.name = 'FriedLiver Auto mode';
+    this.autoItem.name = 'FriedLiver Full auto';
     this.autoItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
   }
 
@@ -2011,14 +2011,14 @@ export class Controller {
   private async confirmFullAuto(ask: { label: string; agent: string; mode?: string }): Promise<boolean> {
     const mode = ask.mode ? ` FriedLiver switches ${ask.agent} to its "${ask.mode}" mode.` : '';
     const picked = await vscode.window.showWarningMessage(
-      `Run ${ask.label} in Auto?`,
+      FULL_AUTO_CONFIRM.title(ask.label),
       {
         modal: true,
         detail: `${APPROVAL_HINTS.full}, until you switch the chat back.${mode} In that mode the agent itself may not ask at all; FriedLiver still asks before commands in folders outside the workspace and before plans. ${FULL_AUTO_BROWSER} Each turn can still be undone from its "Changed files" card.`,
       },
-      'Use Auto',
+      FULL_AUTO_CONFIRM.button,
     );
-    return picked === 'Use Auto';
+    return picked === FULL_AUTO_CONFIRM.button;
   }
 
   /** A new task's level: Full auto is confirmed once for all its chats, here. Null: the user said no; undefined: the default. */

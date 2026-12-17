@@ -695,8 +695,8 @@ export function markWindow(width: number, step: number, total: number): { marks:
   return { marks, openWidth: width - marks * step };
 }
 
-/** A mark-only tab's tooltip: the title, the agent, the status, and Auto when on. */
-export const tabTip = (chat: ChatView): string => `${chatTip(chat)} · ${STATUS_TITLES[statusOf(chat)]}${chat.approval === 'full' ? ' · Auto' : ''}`;
+/** A mark-only tab's tooltip: the title, the agent, the status, and Full auto when on. */
+export const tabTip = (chat: ChatView): string => `${chatTip(chat)} · ${STATUS_TITLES[statusOf(chat)]}${chat.approval === 'full' ? ' · Full auto' : ''}`;
 
 /** The tab a key goes to: Ctrl+Tab / Ctrl+Shift+Tab cycle (as browsers do, on every platform); Cmd+1..8 (Ctrl elsewhere) pick that tab, 9 the last. */
 export function tabForKey(
@@ -1201,7 +1201,7 @@ export function mapLayout(state: Pick<AppState, 'chats' | 'links'>, outsideSessi
     const next = () => top + M.laneHead + row++ * M.row;
     for (const chat of inLane) {
       const ny = next();
-      // An Auto chat's badge sits in the title's corner, so its title stops short of it.
+      // A Full auto chat's badge sits in the title's corner, so its title stops short of it.
       nodes.push({ chat, status: statusOf(chat), lane: agent, col: colOf(chat), x: colX(colOf(chat)), y: ny, cy: ny + M.nodeH / 2, title: clip(chat.title, chat.approval === 'full' ? 23 : 27) });
       grow(chat.id, chat.id, undefined, { x: colX(colOf(chat)), y: ny, col: colOf(chat) }, next, { agent });
     }

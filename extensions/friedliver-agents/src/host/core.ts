@@ -45,6 +45,7 @@ import {
   readOnlyChoice,
   CLAUDE_READ_ONLY_META,
   FULL_AUTO_BROWSER,
+  FULL_AUTO_CONFIRM,
 } from '../shared/session';
 import { answerSummary, checkAnswer, questionFields, type QuestionField } from '../shared/questions';
 import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from '../shared/tools';
@@ -158,7 +159,7 @@ export interface CoreUi {
   confirmFullAuto?(ask: { label: string; agent: string; mode?: string }): Promise<boolean>;
   /** Asks before adding an "Always allow" command rule. */
   confirmRule?(rule: Extract<Grant, { kind: 'exact' | 'prefix' }>): Promise<boolean>;
-  /** FriedLiver Remote asked for something that keeps allowing (Auto, "Always allow"): the user's OK on the Mac. No hook: refused. */
+  /** FriedLiver Remote asked for something that keeps allowing (Full auto, "Always allow"): the user's OK on the Mac. No hook: refused. */
   confirmRemote?(ask: { title: string; detail: string; button: string }): Promise<boolean>;
   /** An agent asks, through the FriedLiver tools, to reach another agent or chat. */
   askBridge?(ask: { chatId: string; requestId: string; title: string; detail?: string; always?: string; careful?: boolean; once?: boolean }): void;
@@ -1049,7 +1050,7 @@ export class AgentCore {
   private async confirmFull(chat: ChatView, via: Via = 'desktop'): Promise<boolean> {
     if (via !== 'desktop') {
       // Every time from the phone, whatever the desktop confirmed before.
-      const ok = await this.confirmRemote(via, { title: `Run ${chatRef(chat)} in Auto?`, detail: `${chat.label} would edit and run commands without asking until the chat is switched back. ${FULL_AUTO_BROWSER}`, button: 'Use Auto' });
+      const ok = await this.confirmRemote(via, { title: FULL_AUTO_CONFIRM.title(chatRef(chat)), detail: `${chat.label} would edit and run commands without asking until the chat is switched back. ${FULL_AUTO_BROWSER}`, button: FULL_AUTO_CONFIRM.button });
       if (ok) this.confirmedFull.add(chat.id);
       return ok;
     }
@@ -2177,7 +2178,7 @@ export class AgentCore {
     if (!once) return undefined;
     // Accept all never covers a careful edit (secrets, keys, .git): that one is held and allowed on its own.
     if (edit && all === 'accept' && !careful) return { option: once, reason: 'Accept all' };
-    // Nor does "Edit automatically": secrets, keys and .git ask every time. Only Auto, the user's full access, answers them.
+    // Nor does "Edit automatically": secrets, keys and .git ask every time. Only Full auto, the user's full access, answers them.
     if (edit && level !== 'ask' && !(careful && level === 'edits')) return { option: once, reason: APPROVAL_NAMES[level] };
     const outside = detail.command?.cwd !== undefined && insideRoots(detail.command.cwd, this.roots()) === null;
     if (level === 'full' && !outside) return { option: once, reason: APPROVAL_NAMES.full };
@@ -2569,7 +2570,7 @@ export class AgentCore {
     const before = await readIfExists(file);
     const reviewId = this.id('review');
     const chat = chatId ? this.chat(chatId) : undefined;
-    // Secrets, keys and .git are shown and decided every time: as on a permission card, only Auto or a yes to this very content writes them.
+    // Secrets, keys and .git are shown and decided every time: as on a permission card, only Full auto or a yes to this very content writes them.
     const careful = filesRisk([file], 'write', chat?.cwd).tone === 'careful';
     if (chatId && chat) {
       this.reported.get(chatId)?.add(file);

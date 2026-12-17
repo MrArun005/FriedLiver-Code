@@ -33,14 +33,14 @@ export const NUMBERED_LABEL = /\b(Claude|Codex|Gemini|Antigravity|Demo) \d+\b/;
 const short = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
 const list = (chats: Named[]) => chats.map((c) => `“${short(chatName(c), 60)}” (${agentName(c.agent)})`).join(', ');
 
-/** The status bar's "N working" and "Auto: …" items. */
+/** The status bar's "N working" and "Full auto: …" items. */
 export function statusTexts(busy: Named[], full: Named[]): { working?: { text: string; tooltip: string }; auto?: { text: string; tooltip: string } } {
   return {
     ...(busy.length ? { working: { text: `$(loading~spin) ${busy.length} agent${busy.length === 1 ? '' : 's'} working`, tooltip: `${list(busy)} ${busy.length === 1 ? 'is' : 'are'} working. Open the Agent Manager.` } } : {}),
     ...(full.length
       ? {
           auto: {
-            text: `$(zap) Auto: ${full.length === 1 ? short(chatName(full[0]), 40) : `${full.length} chats`}`,
+            text: `$(zap) Full auto: ${full.length === 1 ? short(chatName(full[0]), 40) : `${full.length} chats`}`,
             tooltip: `${list(full)} edit${full.length === 1 ? 's' : ''} and run${full.length === 1 ? 's' : ''} commands without asking. Click to see.`,
           },
         }

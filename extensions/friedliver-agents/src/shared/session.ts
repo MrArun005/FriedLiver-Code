@@ -16,6 +16,8 @@ export const APPROVAL_HINTS: Record<ApprovalLevel, string> = {
 };
 
 /** Said wherever Full auto is confirmed: what it lets the browser do, and what still asks there every time. */
+/** The confirmation that turns Full auto on, wherever it is asked (the editor's dialog, a phone's request on the Mac). */
+export const FULL_AUTO_CONFIRM = { title: (chat: string) => `Run ${chat} in Full auto?`, button: 'Use Full auto' } as const;
 export const FULL_AUTO_BROWSER = "Browser clicks and typing go through too, except money (paying, buying, placing an order), sending, deleting for good and passwords, which always ask, in every mode.";
 
 export function isApprovalLevel(v: unknown): v is ApprovalLevel {

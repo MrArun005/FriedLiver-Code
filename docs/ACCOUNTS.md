@@ -41,7 +41,7 @@ needs sign-in. What was learned is kept in the editor's global storage
 
 Antigravity is listed first. It runs on macOS only for now, and because agy
 can't stop to ask, its Manual, Plan and /discuss chats are talk only
-(FriedLiver reads the project for it); Edit automatically and Auto run it in
+(FriedLiver reads the project for it); Edit automatically and Full auto run it in
 the project.
 
 | | Antigravity | Claude | Codex | Gemini | Copilot | OpenCode |

@@ -24,10 +24,10 @@ describe('naming a chat', () => {
 
   it('the status bar names chats by topic, never by a numbered label', () => {
     const one = statusTexts([fix], [fix]);
-    expect(one.auto?.text).toBe('$(zap) Auto: Fix the login redirect');
+    expect(one.auto?.text).toBe('$(zap) Full auto: Fix the login redirect');
     expect(one.working?.text).toBe('$(loading~spin) 1 agent working');
     const many = statusTexts([fix, tests, fresh], [fix, tests]);
-    expect(many.auto?.text).toBe('$(zap) Auto: 2 chats');
+    expect(many.auto?.text).toBe('$(zap) Full auto: 2 chats');
     expect(many.auto?.tooltip).toContain('“Fix the login redirect” (Claude), “Add tests for the cart” (Codex)');
     for (const s of [...strings(one), ...strings(many)]) expect(s).not.toMatch(NUMBERED_LABEL);
     expect(statusTexts([], [])).toEqual({});

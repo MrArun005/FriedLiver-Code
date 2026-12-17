@@ -257,7 +257,7 @@ its own adapter over agy's documented headless mode (`--output-format
 stream-json`). Headless agy can't stop to ask for approval, and its tools never
 pass through FriedLiver. **Edit automatically** lets agy edit files itself
 (`--mode accept-edits --sandbox`; commands are refused unless your agy settings
-allow them) and **Auto** is `--dangerously-skip-permissions`. **Manual**,
+allow them) and **Full auto** is `--dangerously-skip-permissions`. **Manual**,
 **Plan**, /discuss, Inline Edit and consultations are **talk only**: agy runs
 in an empty folder of its own under a deny-by-default macOS sandbox (it can
 start nothing but itself, read no project file, and write only that folder

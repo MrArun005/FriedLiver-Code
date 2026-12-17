@@ -80,12 +80,12 @@ describe('phone actions', () => {
     await turn;
   });
 
-  it('turn on Auto or auto-accept edits only after the Mac says yes', async () => {
+  it('turn on Full auto or auto-accept edits only after the Mac says yes', async () => {
     const no = await setup(false);
     const chat = await no.core.createChat('demo');
     await no.actions.run({ type: 'approval', chatId: chat.id, level: 'full' }, PHONE);
     expect(no.core.chat(chat.id)!.approval).toBeUndefined();
-    expect(no.confirms).toEqual(['Phone “Arun’s iPhone” asks: Run Demo in Auto?']);
+    expect(no.confirms).toEqual(['Phone “Arun’s iPhone” asks: Run Demo in Full auto?']);
     await no.actions.run({ type: 'approval', chatId: chat.id, level: 'edits' }, PHONE);
     expect(no.core.chat(chat.id)!.approval).toBeUndefined();
     expect(no.confirms).toHaveLength(2);
