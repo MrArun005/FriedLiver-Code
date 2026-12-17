@@ -1,0 +1,9 @@
+{
+ "n": 123,
+ "cmd": {
+  "sh": "powershell -NoProfile -Command \"Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Select FriendlyName,Status | ft -auto | Out-String -Width 120; Get-PnpDevice -FriendlyName *CABLE* -ErrorAction SilentlyContinue | Select FriendlyName,Status,Class | ft -auto | Out-String -Width 120\" </dev/null",
+  "shot": true
+ },
+ "at": "2026-12-17T03:51:49.526Z",
+ "sh": "\r\n\r\nFriendlyName           Status Class\r\n------------           ------ -----\r\nVB-Audio Virtual Cable OK     MEDIA\r\n\r\n\r\n\r\n"
+}
