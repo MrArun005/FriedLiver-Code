@@ -1,0 +1,9 @@
+{
+ "n": 70,
+ "cmd": {
+  "sh": "cat \"$USERPROFILE/Desktop/budget.csv\"; echo; ls \"$USERPROFILE/Desktop\"",
+  "shot": true
+ },
+ "at": "2026-12-17T03:35:09.068Z",
+ "sh": "﻿\"item\",\"amount\"\r\n\"Rent\",\"18000\"\r\n\"Groceries\",\"6500\"\r\n\"Petrol\",\"4200\"\r\n\"Electricity\",\"2300\"\r\n\"Gym\",\"1500\"\r\n\"Netflix\",\"649\"\r\n\"TOTAL\",\"33149\"\r\n\nPDFs this week.zip\nbudget.backup.csv\nbudget.csv\ndesktop.ini\n"
+}
