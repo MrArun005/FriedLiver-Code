@@ -19,11 +19,19 @@ describe('the model a voice chat starts on', () => {
     expect(voiceModel('fast', 'gemini', gemini)).toBe('gemini-2.5-flash');
   });
 
+  it('takes the next quickest when the account has no Haiku, with the ids Claude reports', () => {
+    // As Claude reported them on a real machine (state.vscdb): aliases, no Haiku.
+    expect(voiceModel('fast', 'claude', [{ value: 'default', name: 'Default (recommended)' }, { value: 'sonnet', name: 'Sonnet' }])).toBe('sonnet');
+    // Aliases with Haiku (scripts/ui-fixture-reference.mjs): the alias, not an older pinned id.
+    expect(voiceModel('fast', 'claude', [{ value: 'opus', name: 'Opus 5.5' }, { value: 'sonnet', name: 'Sonnet 5.5' }, { value: 'haiku', name: 'Haiku 5.5' }, { value: 'haiku-4-5', name: 'Haiku 4.5' }])).toBe('haiku');
+  });
+
   it('keeps the agent\'s own default when asked to, when nothing fits, or before it reported its models', () => {
     expect(voiceModel('default', 'claude', claude)).toBeUndefined();
     expect(voiceModel('', 'claude', claude)).toBeUndefined();
     expect(voiceModel('fast', 'codex', [{ value: 'gpt-5.6-terra', name: 'GPT-5.6 Terra' }])).toBeUndefined();
     expect(voiceModel('sonnet', 'claude', claude)).toBeUndefined();
+    expect(voiceModel('fast', 'claude', [{ value: 'default', name: 'Default (recommended)' }, { value: 'opus', name: 'Opus' }])).toBeUndefined();
     expect(voiceModel('fast', 'claude', [])).toBeUndefined();
   });
 
