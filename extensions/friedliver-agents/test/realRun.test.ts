@@ -436,6 +436,34 @@ describe.runIf(ON && WIN)('the tester\'s requests on a real Windows desktop', ()
     quit(['notepad']);
   }, 600_000);
 
+  // A tester's run (2026-12-17): with FriedLiver minimized, a waiting approval gave no sign at all. FriedLiver's window
+  // (its stand-in) is really minimized; the person must be told by the system's notification, and the window stays down.
+  it('8. FriedLiver minimized: a waiting decision is said by the system\'s notification', async () => {
+    const MIN = String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlMin { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h); }'
+$p = Get-Process -Id ([int]$env:FL_PID)
+if ($env:FL_ACT -eq 'min') { [void][FlMin]::ShowWindow($p.MainWindowHandle, 6); Start-Sleep -Milliseconds 500 }
+if ($env:FL_ACT -eq 'restore') { [void][FlMin]::ShowWindow($p.MainWindowHandle, 9) }
+[FlMin]::IsIconic($p.MainWindowHandle)`;
+    const HISTORY = String.raw`[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+$h = [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($app)
+@($h | ForEach-Object { $_.Content.GetXml() }) -join "
+"`;
+    try {
+      expect(ps(MIN, { FL_PID: String(friedliver!.pid), FL_ACT: 'min' }).trim()).toBe('True');
+      await sys.waitingAlert({ body: 'Claude wants to use Notepad', careful: false, pids: [friedliver!.pid] });
+      await sleep(1500);
+      const shown = ps(HISTORY);
+      console.log(`[minimized] toast history: ${shown.slice(0, 400)}`);
+      expect(shown).toMatch(/FriedLiver is waiting for you/);
+      expect(shown).toMatch(/Claude wants to use Notepad — open FriedLiver to allow or deny\./);
+      // Said, not pulled up over the person's work: still minimized.
+      expect(ps(MIN, { FL_PID: String(friedliver!.pid), FL_ACT: 'check' }).trim()).toBe('True');
+    } finally {
+      ps(MIN, { FL_PID: String(friedliver!.pid), FL_ACT: 'restore' });
+    }
+  }, 120_000);
+
   // A tester's run (2026-12-17): working in the background, Chrome behind another window looked empty to the agent.
   it('7. in the background, a browser behind another window is still listed and read', async () => {
     const installed = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(new AbortController().signal)) as { installed: string[] };
