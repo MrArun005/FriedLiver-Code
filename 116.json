@@ -1,0 +1,10 @@
+{
+ "n": 116,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nShow me where dark mode is in Windows settings. Don't click.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/w.ps1\" | head -3",
+  "wait": 800,
+  "shot": true
+ },
+ "at": "2026-12-17T03:44:40.341Z",
+ "sh": "typed 60\r\nFriedLiver Companion | Companion | min=False | 0,0,1920,1032\r\nchrome | localhost:8777/submit - Google Chrome | min=False | 10,10,955,1022\r\nWindowsTerminal | C:\\ProgramData\\GitHub\\HostedComputeAgent\\hosted-compute-agent | min=True | -32000,-32000,-31840,-31972\r\n"
+}
