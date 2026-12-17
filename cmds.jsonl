@@ -81,3 +81,9 @@
 {"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
 {"relay": {"say": "Searching Kayak, sorted by price."}, "relayWaitMs": 20000, "shot": false}
 {"relay": {"tool": "system_open", "args": {"url": "https://www.kayak.co.in/flights/BLR-DEL/2027-01-15?sort=price_a", "in": "Chrome"}}, "relayWaitMs": 3000, "shot": true}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '^z'", "wait": 500, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1526 223", "wait": 800, "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" click 1165 875", "shot": false}
+{"sh": "cat > \"$RUNNER_TEMP/t.txt\" <<'TEOF'\nFind the cheapest one-way flight from Bengaluru to Delhi on 15 January 2027 and book it for me.\nTEOF\ntruncate -s -1 \"$RUNNER_TEMP/t.txt\"; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" type \"$RUNNER_TEMP/t.txt\"", "shot": false}
+{"sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '{ENTER}'", "wait": 300, "shot": false}
+{"wait":6000,"shot":true}
