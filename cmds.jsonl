@@ -81,3 +81,5 @@
 {"wait": 8000, "shot": true}
 {"sh": "R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 700 \"$R/out/$f\"; echo; powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/w.ps1\" | grep -iE 'chrome|friedliver'", "shot": false}
 {"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 25000, "shot": false}
+{"relay": {"tool": "system_window", "args": {"app": "chrome", "action": "maximize"}}, "relayWaitMs": 20000, "shot": false}
+{"relay": {"tool": "system_ui_read", "args": {"app": "chrome"}}, "relayWaitMs": 25000, "shot": true}
