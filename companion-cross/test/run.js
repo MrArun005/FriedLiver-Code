@@ -767,3 +767,15 @@ require('./whisper-logic.js').catch((err) => { console.error(err); process.exitC
   assert.ok(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-whisper.sh'), 'utf8').includes('> "$out/$exe.sha256"'), 'the build writes it');
   console.log('whisper-cli checksum: ok');
 }
+
+// ---- a working microphone that heard no words: said, with typing offered (never a silent "Listening…") ----
+{
+  const vo = require('../src/voice.js');
+  assert.strictEqual(vo.NOT_CAUGHT, "Didn't catch that — try again, or type it below.");
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  assert.ok(/if \(!caught\) \{ voiceNow\.status = voice\.NOT_CAUGHT; voiceNow\.offerTyping = true; say\(voice\.NOT_CAUGHT/.test(main), 'said in the bubble and on the panel');
+  assert.ok(/voiceHideSoon\(caught \? undefined : voice\.NOT_CAUGHT_MS\)/.test(main), 'the panel stays up for typing');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'voice.html'), 'utf8');
+  assert.ok(/if \(state\.offerTyping && !listening && document\.activeElement !== input\) input\.focus\(\);/.test(html), 'the typing field is ready');
+  console.log('nothing recognized: ok');
+}

@@ -192,7 +192,12 @@ function micMessage(raw, platform = process.platform) {
     ? { text: 'No microphone found — check Windows Settings → Privacy → Microphone, or plug one in. Click here to open those settings.', action: 'mic-settings' }
     : { text: platform === 'darwin' ? 'No microphone found — check System Settings → Privacy & Security → Microphone, or plug one in.' : 'No microphone found — check your sound settings, or plug one in.' };
 }
+/** Said when the microphone worked but nothing was recognized: never a silent "Listening…" that just closes. */
+const NOT_CAUGHT = "Didn't catch that — try again, or type it below.";
+/** How long the panel stays up after that, for typing (ms). */
+const NOT_CAUGHT_MS = 30_000;
+
 /** Said when listening started but no audio at all came (no microphone, or it gives nothing). */
 const NO_AUDIO = 'No audio came from the microphone';
 
-module.exports = { micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard };
+module.exports = { NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard };

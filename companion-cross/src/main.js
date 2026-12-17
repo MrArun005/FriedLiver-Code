@@ -880,7 +880,7 @@ function registerVoiceShortcut() {
 }
 function setVoiceShortcut(accel) { settings.voiceShortcut = accel; saveSettings(); registerVoiceShortcut(); refreshTray(); }
 
-function voiceState() { return { listening: voiceNow.listening, words: voice.tail(voiceNow.words), status: voiceNow.status, level: voiceNow.level, tail: voiceTail }; }
+function voiceState() { return { listening: voiceNow.listening, words: voice.tail(voiceNow.words), status: voiceNow.status, level: voiceNow.level, tail: voiceTail, offerTyping: !!voiceNow.offerTyping }; }
 function voiceUpdate() { if (voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:state', voiceState()); }
 
 async function voiceStart(mode, to = null) {
@@ -892,7 +892,7 @@ async function voiceStart(mode, to = null) {
   if (!(await voiceLink.connect())) { say('Open FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
   listener = listener || makeListener();
   const now = Date.now();
-  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, words: '', listening: true, level: 0,
+  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: '', listening: true, level: 0,
     status: voiceLink.workspace ? `Talking to FriedLiver · ${voiceLink.workspace}` : 'Talking to FriedLiver' });
   characterWin?.webContents.send('listening', true);
   showVoicePanel();
@@ -1206,9 +1206,12 @@ function voiceEvent(e) {
         return;
       }
       voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words, voiceNow.to, e.front || voiceNow.front));
-      if (!voiceNow.words) voiceNow.status = "I didn't catch that";
+      // Heard sound but no words: said, out loud in the bubble and on the panel, which stays up with typing offered.
+      const caught = !!String(voiceNow.words || '').trim();
+      if (!caught) { voiceNow.status = voice.NOT_CAUGHT; voiceNow.offerTyping = true; say(voice.NOT_CAUGHT, { sticky: true }); }
       voiceStopped();
-      voiceHideSoon();
+      voiceHideSoon(caught ? undefined : voice.NOT_CAUGHT_MS);
+      if (!caught && voicePanel && !voicePanel.isDestroyed()) { voicePanel.show(); voicePanel.focus(); }
       return;
     }
     case 'level':
