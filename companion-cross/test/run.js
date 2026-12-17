@@ -748,3 +748,22 @@ console.log('first-launch setup: ok');
 
 // whisper.js, vad.js and the whisper listener (test/whisper-logic.js).
 require('./whisper-logic.js').catch((err) => { console.error(err); process.exitCode = 1; });
+
+// ---- whisper-cli: checked against the checksum shipped beside it (whisper.js binaryOk) ----
+{
+  const w = require('../src/whisper.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whisper-bin-'));
+  const bin = path.join(dir, 'whisper-cli.exe');
+  fs.writeFileSync(bin, 'program bytes');
+  assert.strictEqual(w.binaryOk(bin), true, 'a build without a checksum file is taken as it is');
+  fs.writeFileSync(`${bin}.sha256`, require('crypto').createHash('sha256').update('program bytes').digest('hex') + '\n');
+  assert.strictEqual(w.binaryOk(bin), true, 'a program that matches its checksum runs');
+  assert.strictEqual(w.findBinary({ COMPANION_WHISPER_BIN: bin }, null), bin);
+  fs.writeFileSync(bin, 'swapped bytes!');
+  fs.utimesSync(bin, new Date(), new Date(Date.now() + 5000));
+  assert.strictEqual(w.binaryOk(bin), false, 'a damaged or swapped program is not run');
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  assert.ok(pkg.build.win.extraResources[0].filter.includes('whisper-cli.exe.sha256'), 'the checksum ships beside the program');
+  assert.ok(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-whisper.sh'), 'utf8').includes('> "$out/$exe.sha256"'), 'the build writes it');
+  console.log('whisper-cli checksum: ok');
+}

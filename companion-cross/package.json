@@ -20,7 +20,7 @@
     "directories": { "output": "dist" },
     "files": ["src/**/*", "!**/*.map"],
     "mac": { "target": ["dmg", "zip"], "category": "public.app-category.utilities", "icon": "src/icon.png" },
-    "win": { "target": ["nsis", "zip"], "icon": "src/icon.png", "extraResources": [{ "from": "vendor/whisper", "to": "whisper", "filter": ["whisper-cli.exe", "LICENSE.txt", "SOURCE.txt"] }] },
+    "win": { "target": ["nsis", "zip"], "icon": "src/icon.png", "extraResources": [{ "from": "vendor/whisper", "to": "whisper", "filter": ["whisper-cli.exe", "whisper-cli.exe.sha256", "LICENSE.txt", "SOURCE.txt"] }] },
     "linux": { "target": ["AppImage", "deb"], "category": "Utility", "maintainer": "FriedLiver <MrArun005@users.noreply.github.com>", "icon": "src/icon.png" }
   },
   "dependencies": {
