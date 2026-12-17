@@ -1,0 +1,20 @@
+{
+ "n": 77,
+ "cmd": {
+  "relay": {
+   "tool": "system_open",
+   "args": {
+    "url": "http://localhost:8777/",
+    "in": "Chrome"
+   }
+  },
+  "relayWaitMs": 3500,
+  "shot": true
+ },
+ "at": "2026-12-17T03:35:46.873Z",
+ "relay": {
+  "pending": true,
+  "waitedMs": 3614,
+  "note": "no answer yet: an approval card may be open"
+ }
+}
