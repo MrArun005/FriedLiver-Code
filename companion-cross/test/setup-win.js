@@ -150,7 +150,11 @@ function regMic() {
     fs.writeFileSync(shared, JSON.stringify({ v: 1, character: 'panda', wake: true, at: Date.now() + 1000, by: 'editor' }));
     const panda = await until(readSettings, (s) => s.character === 'panda.svg', 15_000);
     // What to look at when it was not taken: whether the Companion still runs, and what each side holds now.
-    if (panda.character !== 'panda.svg') console.log('not taken: companion running', app.exitCode === null, 'settings', JSON.stringify({ character: panda.character, sharedSetupAt: panda.sharedSetupAt }), 'shared', fs.existsSync(shared) ? fs.readFileSync(shared, 'utf8') : 'none');
+    if (panda.character !== 'panda.svg') {
+      console.log('not taken: companion running', app.exitCode === null, 'settings', JSON.stringify({ character: panda.character, sharedSetupAt: panda.sharedSetupAt }), 'shared', fs.existsSync(shared) ? fs.readFileSync(shared, 'utf8') : 'none');
+      console.log('windows now:', ps(String.raw`Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.ProcessName + ': ' + $_.MainWindowTitle }`).trim().split(/\r?\n/).join(' | '));
+      picture('panda-not-taken');
+    }
     assert.strictEqual(panda.character, 'panda.svg', 'the character chosen in FriedLiver is taken');
     assert.strictEqual(panda.wakeWord, true);
     await sleep(1500);

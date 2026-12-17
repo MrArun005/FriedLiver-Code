@@ -3096,7 +3096,10 @@ export class SystemControl {
       const pid = this.execPids.get(exec);
       const was = pid !== undefined ? this.windowsOf.get(pid) : undefined;
       if (pid !== undefined) this.windowsOf.delete(pid);
-      throw new Error(`The window FriedLiver was working in${was?.title ? ` (${quote(was.title)})` : ''} is closed or gone. Nothing was done, and nothing was done in another window of the app instead. Read the app again with system_ui_read to see which window is in front now, and check it is the one the person means before acting.`);
+      // What the helper looked for and found, for the log (window numbers only).
+      const seen = v as { wanted?: unknown; focused?: unknown; windows?: unknown; known?: unknown };
+      const detail = [seen.wanted, seen.focused, seen.windows, seen.known].every((x) => x === undefined) ? '' : ` [wanted ${plain(String(seen.wanted ?? ''), 24)}, front ${plain(String(seen.focused ?? ''), 24)}, open ${plain(String(seen.windows ?? ''), 120)}, seen ${plain(String(seen.known ?? ''), 120)}]`;
+      throw new Error(`The window FriedLiver was working in${was?.title ? ` (${quote(was.title)})` : ''} is closed or gone. Nothing was done, and nothing was done in another window of the app instead. Read the app again with system_ui_read to see which window is in front now, and check it is the one the person means before acting.${detail}`);
     }
     if (v.error === 'secure') throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
     if (v.error === 'background') throw new Error('The app did not come to the front (is it running?), so no keys were sent. Open or focus it with system_open or system_focus, then try again.');

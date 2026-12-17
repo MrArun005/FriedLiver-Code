@@ -456,7 +456,8 @@ $h = [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($ap
       const shown = ps(HISTORY);
       console.log(`[minimized] toast history: ${shown.slice(0, 400)}`);
       expect(shown).toMatch(/FriedLiver is waiting for you/);
-      expect(shown).toMatch(/Claude wants to use Notepad — open FriedLiver to allow or deny\./);
+      // (Windows' toast may show the dash as a hyphen.)
+      expect(shown).toMatch(/Claude wants to use Notepad [—-] open FriedLiver to allow or deny\./);
       // Said, not pulled up over the person's work: still minimized.
       expect(ps(MIN, { FL_PID: String(friedliver!.pid), FL_ACT: 'check' }).trim()).toBe('True');
     } finally {

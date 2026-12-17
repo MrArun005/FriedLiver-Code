@@ -864,7 +864,10 @@ if let pin = pinnedNumber, ["read", "describe", "act", "keys", "window", "point"
         pinnedWindow = focused
         pinnedNow = number
     } else {
-        finish(["trusted": true, "error": "window-gone"])
+        // Said with what was looked for and what is there, for the log.
+        let focused: AXUIElement? = attribute(app, kAXFocusedWindowAttribute as String)
+        let there = all.compactMap { windowNumber($0) }.map { String($0) }.joined(separator: ",")
+        finish(["trusted": true, "error": "window-gone", "wanted": String(pin), "focused": focused.flatMap { windowNumber($0) }.map { String($0) } ?? "none", "windows": there, "known": (knownWindows ?? []).map { String($0) }.sorted().joined(separator: ",")])
     }
 }
 
