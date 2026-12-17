@@ -2271,7 +2271,7 @@ export class SystemControl {
           const app = await this.installedApp(call.app);
           const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : powershell(PS.openPath, { path: app.path }, this.env);
           return done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => {
-            const before = this.openWaitMs() ? await this.running(signal).catch(() => undefined) : undefined;
+            const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
             await this.checked(exec, signal);
             if (!this.openWaitMs()) return `Opened ${app.name}.`;
             return this.openedApp(call.app, app.name, before, signal);
@@ -2291,7 +2291,7 @@ export class SystemControl {
           if (appRisk(browser.name) !== 'browser') throw new Error(`${quote(browser.name)} isn't a web browser. Name one from system_apps, like "Google Chrome", or leave \`in\` out.`);
           const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', browser.path, href] } : powershell(PS.openUrlIn, { path: browser.path, url: href }, this.env);
           return done(`url:${siteOrigin(href)}`, href, `Open ${url.host} in ${browser.name}`, async (signal) => {
-            const before = this.openWaitMs() ? await this.running(signal).catch(() => undefined) : undefined;
+            const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
             await this.checked(exec, signal);
             if (!this.openWaitMs()) return `Opened ${href} in ${browser.name}.`;
             return this.openedPage(href, call.in!, browser.name, before, signal);
@@ -2300,7 +2300,7 @@ export class SystemControl {
         const inside = (this.deps.links?.() ?? 'builtin') === 'builtin' && this.deps.openInBrowser;
         return done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
           if (inside) return this.deps.openInBrowser!(href, signal);
-          const before = this.openWaitMs() ? await this.running(signal).catch(() => undefined) : undefined;
+          const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
           await this.checked(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : powershell(PS.openUrl, { url: href }, this.env), signal);
           if (!this.openWaitMs()) return `Opened ${href} in the system browser.`;
           return this.openedPage(href, undefined, 'the system browser', before, signal);
@@ -2937,7 +2937,7 @@ export class SystemControl {
         }
       }
       if (Date.now() >= end) break;
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, openPollMs(end - this.openWaitMs())));
     }
     return `${name} is still starting: no window of it is up after ${Math.round(this.openWaitMs() / 1000)} seconds. Wait a moment, then read it with system_ui_read (or see system_apps) before the next step.`;
   }
@@ -2964,7 +2964,7 @@ export class SystemControl {
         }
       }
       if (Date.now() >= end) break;
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, openPollMs(end - this.openWaitMs())));
     }
     return `Opened ${href} in ${name}, but the page is still starting: no browser window showed it after ${Math.round(this.openWaitMs() / 1000)} seconds. Read the browser's window (system_ui_read) before acting on it.`;
   }
@@ -3150,7 +3150,29 @@ export class SystemControl {
     return app;
   }
 
+  /** The last list of running apps and windows, and when it was read (runningBefore). */
+  private lastRunning?: { at: number; value: Awaited<ReturnType<SystemControl['running']>> };
+
+  /**
+   * What ran before system_open acted, for telling its new window from the ones already there: a list read in the last
+   * 2 s (every system_ui_* step reads one), else a fresh one. Reading it fresh first kept the page or app from being
+   * opened for one more helper run (CI 49995554815: the flight search 0.1 s over its 1.5 s). A list a moment old can
+   * only miss a window opened in that moment, which is then taken as already there: the wait then goes on to the next
+   * change or its usual end.
+   */
+  private async runningBefore(signal: AbortSignal): Promise<{ apps: RunningApp[]; windows: RunningWindow[] } | undefined> {
+    const last = this.lastRunning;
+    if (last && Date.now() - last.at < 2000) return last.value;
+    return this.running(signal).catch(() => undefined);
+  }
+
   async running(signal: AbortSignal): Promise<{ apps: RunningApp[]; windows: RunningWindow[]; tips?: { id: number; pid: number }[] }> {
+    const value = await this.readRunning(signal);
+    this.lastRunning = { at: Date.now(), value };
+    return value;
+  }
+
+  private async readRunning(signal: AbortSignal): Promise<{ apps: RunningApp[]; windows: RunningWindow[]; tips?: { id: number; pid: number }[] }> {
     if (this.platform === 'mac') {
       // Asked before every system_ui_* step (which app is meant): friedliver-screen answers what JXA.running does without
       // starting osascript. Without it (or if it does not answer), osascript as before.
@@ -3623,6 +3645,14 @@ function holds(now: string, want: string): boolean {
 
 /** How long the helper may keep reading a window after an action until it holds still. */
 const SETTLE_MS = 1500;
+
+/**
+ * How long system_open waits between looks for what it opened: 100 ms for the first 2 s, when a window or a page's
+ * title usually appears, then 300 ms. Before, 300 ms throughout, so a window up at 0.35 s was seen at 0.6 s.
+ */
+export function openPollMs(since: number, now = Date.now()): number {
+  return now - since < 2000 ? 100 : 300;
+}
 
 /**
  * What changed between two reads of a window, one line a change (`~` changed, `+` new, `-` gone), or undefined when

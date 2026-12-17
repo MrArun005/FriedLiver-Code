@@ -616,7 +616,7 @@ export class BridgeRequests {
           signal,
           (held) => {
             this.host.screenWait?.(chatId, undefined);
-            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected, waited, answered);
+            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected, waited, answered, auto && !waited);
           },
           (holder) => {
             waited = true;
@@ -627,15 +627,19 @@ export class BridgeRequests {
         this.host.screenWait?.(chatId, undefined);
       }
     }
-    return this.systemRun(id, caller, call, signal, settings, mode, work, prepared, redirected, false, answered);
+    return this.systemRun(id, caller, call, signal, settings, mode, work, prepared, redirected, false, answered, auto);
   }
 
   /** The approved step itself: checked again against what was approved, then run. */
-  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, work: WorkMode | undefined, prepared: Prepared, redirected: () => boolean, waited = false, answered = false): Promise<{ text: string; summary: string }> {
+  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, work: WorkMode | undefined, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false): Promise<{ text: string; summary: string }> {
     const sys = this.host.system!;
     if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
     // The file, app or window may have changed while the user decided (or while the step waited for the screen): act only on what they saw.
-    const now = await sys.prepare(call);
+    // A step outside apps (opening a link or an app, listing, a notification) that went ahead at once (no card, no
+    // countdown, no wait for the screen) was prepared a moment ago with nothing in between: it is not prepared again,
+    // which took a second lookup off the path to the page (CI 49995554815). Inside an app the control is always read
+    // again just before acting, even in Do it: its name or risk can change in that moment (docs/SYSTEM-CONTROL.md).
+    const now = unseen && !isUiTool(call.tool) ? prepared : await sys.prepare(call);
     // After waiting for another agent's screen step, or after the person's click on the card itself took the front (it
     // moved the keyboard to FriedLiver), what depends only on which app is in front may read differently: the step
     // checks it again once its app is in front (RunHooks.approved).
