@@ -452,7 +452,8 @@ public static class FlUi {
     if (!Roles.TryGetValue(type, out word)) word = type.ProgrammaticName.Replace("ControlType.", "").ToLowerInvariant();
     if (word == "window" && IsDialog(e)) word = "dialog";
     // A web page's dialog or modal (role="dialog" / "alertdialog"): a dialog, whatever control type the browser gives it.
-    try { var aria = e.Current.AriaRole; if (aria == "dialog" || aria == "alertdialog") word = "dialog"; } catch (Exception) { }
+    // Windows PowerShell's UI Automation has no ARIA role: browsers name the kind in LocalizedControlType instead.
+    try { if (WebDialogKinds.Contains(e.Current.LocalizedControlType)) word = "dialog"; } catch (Exception) { }
     if (word == "text field") {
       // A multi-line Win32 edit (ES_MULTILINE) is a text area, as on the Mac.
       IntPtr h = Handle(e);
@@ -616,14 +617,20 @@ public static class FlUi {
     return Answer("title", title, "nodes", nodes, "truncated", truncated, "window", which.ToString(CultureInfo.InvariantCulture));
   }
 
+  /// How Chromium and Firefox name a web dialog's kind (role dialog, alertdialog) to UI Automation.
+  static readonly List<string> WebDialogKinds = new List<string> { "dialog", "alert dialog", "alertdialog" };
+
   /// Ids already read (a dialog read first): the walk of the rest of the window leaves them out.
   static readonly Dictionary<string, bool> skip = new Dictionary<string, bool>();
 
   /// A web page's open dialogs and modals (role dialog or alertdialog) in the window, on screen, up to three.
   static List<AutomationElement> Modals(AutomationElement window) {
     var list = new List<AutomationElement>();
+    // Web pages only (Chromium's and Electron's windows, Firefox's): searching a whole native app's tree costs a read.
+    var cls = ClassOf(Handle(window));
+    if (cls != "Chrome_WidgetWin_1" && cls != "MozillaWindowClass") return list;
     try {
-      var cond = new OrCondition(new PropertyCondition(AutomationElement.AriaRoleProperty, "dialog"), new PropertyCondition(AutomationElement.AriaRoleProperty, "alertdialog"));
+      var cond = new OrCondition(new PropertyCondition(AutomationElement.LocalizedControlTypeProperty, "dialog"), new PropertyCondition(AutomationElement.LocalizedControlTypeProperty, "alert dialog"));
       foreach (AutomationElement d in window.FindAll(TreeScope.Descendants, cond)) {
         if (list.Count >= 3) break;
         try { if (d.Current.IsOffscreen || d.Current.BoundingRectangle.IsEmpty) continue; } catch (Exception) { continue; }

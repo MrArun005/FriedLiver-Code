@@ -10,12 +10,12 @@ const signal = new AbortController().signal;
 
 describe('an open web dialog first, whole', () => {
   it('Windows: dialogs found by their ARIA role are walked before the window, and not again after', () => {
-    expect(PS.uiRead).toMatch(/AriaRoleProperty, "dialog"\), new PropertyCondition\(AutomationElement\.AriaRoleProperty, "alertdialog"/);
+    expect(PS.uiRead).toMatch(/LocalizedControlTypeProperty, "dialog"\), new PropertyCondition\(AutomationElement\.LocalizedControlTypeProperty, "alert dialog"/);
     const read = PS.uiRead.slice(PS.uiRead.indexOf('static string ReadOnce('));
     expect(read.indexOf('foreach (var d in Modals(window))')).toBeLessThan(read.indexOf('Walk(start, startId'));
     expect(PS.uiRead).toMatch(/if \(skip\.ContainsKey\(id\)\) return;/);
     // A web dialog is named a dialog whatever control type the browser gives it.
-    expect(PS.uiRead).toMatch(/aria == "dialog" \|\| aria == "alertdialog"\) word = "dialog"/);
+    expect(PS.uiRead).toMatch(/if \(WebDialogKinds\.Contains\(e\.Current\.LocalizedControlType\)\) word = "dialog";/);
   });
 
   it('the outline lists the dialog and its button first, within the size cap, however long the page behind it', () => {
