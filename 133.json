@@ -1,0 +1,10 @@
+{
+ "n": 133,
+ "cmd": {
+  "sh": "powershell -NoProfile -ExecutionPolicy Bypass -File \"$RUNNER_TEMP/ui.ps1\" keys '^%( )'",
+  "wait": 2500,
+  "shot": true
+ },
+ "at": "2026-12-17T03:54:39.330Z",
+ "sh": "keys ^%( )\r\n"
+}
