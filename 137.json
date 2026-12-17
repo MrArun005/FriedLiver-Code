@@ -1,0 +1,10 @@
+{
+ "n": 137,
+ "cmd": {
+  "sh": "cat > \"$RUNNER_TEMP/vbtrust.ps1\" <<'PSEOF'\nSet-Location \"$env:RUNNER_TEMP\\vb\"\n$cat = Get-ChildItem vbaudio_cable64_win10.cat -ErrorAction SilentlyContinue | Select -First 1\nif (-not $cat) { $cat = Get-ChildItem *64*.cat | Select -First 1 }\n$c = (Get-AuthenticodeSignature $cat.FullName).SignerCertificate\n\"signer: \" + $c.Subject\n$st = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher','LocalMachine'); $st.Open('ReadWrite'); $st.Add($c); $st.Close(); 'trusted'\n$p = Start-Process \"$env:RUNNER_TEMP\\vb\\VBCABLE_Setup_x64.exe\" -ArgumentList '-i','-h' -PassThru -Wait; \"setup exit \" + $p.ExitCode\nStart-Sleep 8\nGet-CimInstance Win32_SoundDevice | Select Name,Status | ft -auto | Out-String -Width 120\nPSEOF\ntimeout 200 powershell -NoProfile -ExecutionPolicy Bypass -File \"$(cygpath -w \"$RUNNER_TEMP/vbtrust.ps1\")\" </dev/null 2>&1 | tail -15",
+  "timeout": 300000,
+  "shot": false
+ },
+ "at": "2026-12-17T04:03:47.048Z",
+ "sh": "signer: CN=Vincent Burel, OU=Individual Developer, OU=Digital ID Class 3 - Microsoft Software Validation v2, O=No Organization Affiliation, L=Eymet, S=Dordogne, C=FR\r\ntrusted\r\nsetup exit 0\r\n\r\n"
+}
