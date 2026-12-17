@@ -1,0 +1,9 @@
+{
+ "n": 39,
+ "cmd": {
+  "sh": "sleep 1; R=$(node -e \"console.log(require('os').tmpdir())\")/fl-relay-rt; f=$(ls -t \"$R/out\" | head -1); head -c 2500 \"$R/out/$f\"",
+  "shot": true
+ },
+ "at": "2026-12-17T03:30:04.366Z",
+ "sh": "{\"ok\":true,\"ms\":60888,\"content\":[{\"type\":\"text\",\"text\":\"exit {\\\"exitCode\\\":0,\\\"signal\\\":null}\\n\\nName                          LastWriteTime         \\n----                          -------------         \\nBank_statement_Nov.pdf        11/17/2026 3:26:00 AM \\nDSC0091.JPG                   12/11/2026 7:58:00 AM \\nElectricity_bill_Dec.pdf      12/15/2026 3:26:00 AM \\nFlight_ticket_BLR_DEL.pdf     12/16/2026 3:26:00 AM \\nIMG_4821.jpg                  12/12/2026 9:14:00 AM \\nIMG_4822.jpg                  12/12/2026 5:40:00 PM \\nIMG_4830.jpg                  12/13/2026 11:05:00 AM\\nnotes.txt                     12/17/2026 3:26:00 AM \\nOffer_letter_2025.pdf         5/31/2026 3:26:00 AM  \\nWhatsApp Image 2026-12-14.jpg 12/14/2026 8:22:00 PM \\n\\n\\n\\n\"}]}"
+}
