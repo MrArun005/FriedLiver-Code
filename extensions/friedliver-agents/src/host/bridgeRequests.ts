@@ -811,6 +811,8 @@ export class BridgeRequests {
    */
   private approve(caller: ChatView, item: BridgeItem, auto: boolean, signal: AbortSignal, grant?: Grant, careful = false, systemKey?: string): Promise<Answer> {
     const requestId = item.requestId;
+    // The card keeps the chat's title as it is now, whatever the chat is called later.
+    item = { ...item, chatTitle: (this.chat(caller.id) ?? caller).title };
     if (!auto && grant?.kind === 'tool' && this.host.permissions?.tool(grant.tool)) {
       auto = true;
       item = { ...item, auto: 'Always allowed' };

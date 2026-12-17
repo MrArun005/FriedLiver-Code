@@ -690,11 +690,14 @@ export class AgentCore {
     await this.sendMessage(chatId, text, images, options);
   }
 
-  /** The chat is named after your latest real request; the first message names it even when it is only "hi". */
+  /**
+   * The chat is named after its first real request, and keeps that name (only you rename it); the first message names
+   * it even when it is only "hi", until a real request comes.
+   */
   private retitle(chat: ChatView, text: string): void {
     const topic = topicTitle(text);
-    if (topic) this.dispatch({ t: 'title', chatId: chat.id, title: topic });
-    else if (!chat.items.some((i) => i.kind === 'user' || i.kind === 'link') && text.trim()) this.dispatch({ t: 'title', chatId: chat.id, title: titleFrom(text) });
+    if (topic) this.dispatch({ t: 'title', chatId: chat.id, title: topic, auto: 'topic' });
+    else if (!chat.items.some((i) => i.kind === 'user' || i.kind === 'link') && text.trim()) this.dispatch({ t: 'title', chatId: chat.id, title: titleFrom(text), auto: 'first' });
   }
 
   star(chatId: string, starred: boolean): void {

@@ -17,7 +17,7 @@ import {
   type InboxKind,
 } from '../shared/inbox';
 import type { WebviewMessage } from '../shared/messages';
-import { agentFace, age, formatDuration, type AppState, type ChatView } from '../shared/model';
+import { agentFace, age, cardChatTitle, formatDuration, type AppState, type ChatView } from '../shared/model';
 import { oneClickQuestion, recommended } from '../shared/questions';
 import { Glyph, Icon, Markdown, isTyping, ownKey, send, type IconName } from './common';
 import { ApprovalCard, cardKeys } from './approval';
@@ -191,7 +191,7 @@ function Row({ entry: e, chat, now, on, leaving, onPick }: { entry: InboxEntry; 
         <Icon name={KIND[e.kind].icon} size={14} />
       </span>
       <span class="inbox-title">{e.title}</span>
-      <span class="inbox-chat">{chat.title}</span>
+      <span class="inbox-chat">{cardChatTitle(e.item, chat)}</span>
       {e.at !== undefined && <span class="inbox-age">{age(e.at, now)}</span>}
     </div>
   );
@@ -236,8 +236,8 @@ function Detail({ entry: e, chat, state, now, same, confirming, reply, onBatch, 
         <Glyph agent={chat.agent} size="sm" />
         <span title={chatTip(chat)}>{agentFace(chat.agent).name}</span>
         <span class="sep">·</span>
-        <span class="inbox-meta-topic" title={chat.title}>
-          {chat.title}
+        <span class="inbox-meta-topic" title={cardChatTitle(e.item, chat)}>
+          {cardChatTitle(e.item, chat)}
         </span>
         {e.at !== undefined && (
           <>
@@ -390,7 +390,7 @@ function Confirm({ entries, state, now, onAnswer, onCancel }: { entries: InboxEn
             <li key={e.id}>
               {chat && <Glyph agent={chat.agent} size="sm" />}
               <span class="inbox-confirm-chat" title={chat ? chatTip(chat) : undefined}>
-                {chat ? `${agentFace(chat.agent).name} · ${chat.title}` : e.chatId}
+                {chat ? `${agentFace(chat.agent).name} · ${cardChatTitle(e.item, chat)}` : e.chatId}
               </span>
               {where && <span class="hint mono inbox-confirm-where">{where}</span>}
               {e.at !== undefined && <span class="inbox-age">{age(e.at, now)}</span>}
