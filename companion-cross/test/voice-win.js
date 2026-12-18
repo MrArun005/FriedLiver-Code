@@ -103,9 +103,13 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
       const guarded = await voiceWin.wakeFile(wave, 'Thor', 150_000, false, true);
       delete process.env.FL_WAKE_DEBUG;
       console.log(`voice-win: wake word, fewer false wakes: ${JSON.stringify({ ...guarded, debug: undefined })}`);
-      if (!guarded.wake) console.log(`voice-win: what it guessed and heard:\n${guarded.debug || '(no trace)'}`);
+      const guardedRest = guarded.wake && voiceWin.trimWave(wave, path.join(work, 'wake-rest-guarded.wav'), guarded.endMs);
+      const guardedHeard = guardedRest ? await voiceWin.transcribeFile(guardedRest) : { text: '' };
+      console.log(`voice-win: after it the recognizer heard "${guardedHeard.text}"`);
+      const guardedOk = guarded.wake && voice.heard(guardedHeard.text, 'open Notepad and type hello');
+      if (!guardedOk) console.log(`voice-win: what it guessed and heard:\n${guarded.debug || '(no trace)'}`);
       assert.ok(guarded.wake, `with fewer false wakes the wake grammar heard "Hey Thor" (${guarded.error || 'not heard'})`);
-      assert.ok(Math.abs(guarded.endMs - woke.endMs) < 400, `it ends where it does without (${guarded.endMs} against ${woke.endMs} ms)`);
+      assert.ok(guardedOk, `with fewer false wakes, the request after the wake word (cut at ${guarded.endMs} ms, ${woke.endMs} without; got "${guardedHeard.text}")`);
       console.log(`voice-win: without the wake word: ${JSON.stringify(quiet)}`);
       assert.ok(!quiet.wake, 'no wake word, no wake');
 

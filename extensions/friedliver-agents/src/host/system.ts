@@ -1523,7 +1523,6 @@ const UI_CALLS = {
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
   /** Looked for again and again while system_open waits for a Store app's window: in the host, no new PowerShell each time. */
   hosted: PS_HOSTED,
-  startApps: PS_START_APPS,
 } as const;
 export type UiOp = keyof typeof UI_CALLS;
 
@@ -3194,7 +3193,11 @@ export class SystemControl {
     if (this.deps.run || this.deps.appDirs) return Promise.resolve([]);
     const kept = this.storeAppsRead;
     if (kept && Date.now() - kept.at < 10 * 60_000) return kept.value;
-    const value = this.checked(this.hostable('startApps', {}, 20_000), new AbortController().signal)
+    // A PowerShell of its own, not the long-lived host that acts in apps: after Get-StartApps moved into the host, CI's
+    // two-agents check (desktopLockReal) could not put the focus in a text box on both runs, having passed on main
+    // before (that this was the cause is not proven).
+    // Kept 10 minutes, it costs one PowerShell now and then.
+    const value = this.checked({ ...powershell(PS.startApps, {}, this.env), timeoutMs: 20_000 }, new AbortController().signal)
       .then((r) => parseStoreApps(r.stdout))
       .catch(() => [] as { name: string; id: string }[]);
     this.storeAppsRead = { at: Date.now(), value };

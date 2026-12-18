@@ -153,18 +153,24 @@ public static class FlVoice {
       // utterance ends (not on SpeechDetected, which CI's runner raised after the first guess on a cold start). Said in one breath ("Hey Thor, open Notepad and type hello"), dictation may
       // take the whole sentence in the end and garble the name ("paperwork all the notepad"), but the wake grammar's
       // early guess held "hey Thor" (0.58); for ordinary speech its guesses never got past the greeting alone ("okay").
-      string guess = null; float guessSure = 0f;
+      string guess = null; float guessSure = 0f; long guessEnd = 0;
       WakeEngine.SpeechHypothesized += delegate(object s, SpeechHypothesizedEventArgs e) {
         if (WakeDebug) Console.Error.WriteLine("wake-debug guess " + (e.Result.Grammar == null ? "?" : e.Result.Grammar.Name) + " " + e.Result.Confidence.ToString("0.00", CultureInfo.InvariantCulture) + " " + e.Result.Text);
         if (!strict || guess != null || e.Result.Grammar == null || e.Result.Grammar.Name != "wake" || e.Result.Confidence < GuessFloor) return;
         if (NameEnd(e.Result, names) < 0) return;
         guess = e.Result.Text; guessSure = e.Result.Confidence;
+        // Where the guess ends, should hearing the utterance again fail (it did on CI's runner, and the whole sentence
+        // was taken for the wake word): the guess's own audio, else how far the recognizer had heard when it guessed.
+        guessEnd = 0;
+        try { if (e.Result.Audio != null) guessEnd = (long)(e.Result.Audio.AudioPosition + e.Result.Audio.Duration).TotalMilliseconds; } catch (Exception) { }
+        if (guessEnd <= 0) { try { guessEnd = (long)WakeEngine.RecognizerAudioPosition.TotalMilliseconds; } catch (Exception) { } }
+        if (WakeDebug) Console.Error.WriteLine("wake-debug guess ends " + guessEnd.ToString(CultureInfo.InvariantCulture) + " ms");
       };
       // The utterance ended: the wake grammar's own result, the phrase in dictation's words, or an early guess, timed
       // by hearing the utterance's audio again with the wake grammar alone (where the name ends: what follows is the request).
       EventHandler<RecognitionEventArgs> ended = delegate(object s, RecognitionEventArgs e) {
         if (WakeDebug && e.Result != null) Console.Error.WriteLine("wake-debug " + (e is SpeechRecognizedEventArgs ? "heard " : "rejected ") + (e.Result.Grammar == null ? "?" : e.Result.Grammar.Name) + " " + e.Result.Confidence.ToString("0.00", CultureInfo.InvariantCulture) + " " + e.Result.Text);
-        string guessed = guess; float guessedSure = guessSure;
+        string guessed = guess; float guessedSure = guessSure; long guessedEnd = guessEnd;
         guess = null;
         if (e.Result == null) return;
         long end = 0;
@@ -181,6 +187,8 @@ public static class FlVoice {
         } else if (guessed != null) {
           sure = guessedSure; heard = guessed;
           end = WakeEndIn(e.Result.Audio, phrase);
+          if (WakeDebug) Console.Error.WriteLine("wake-debug heard again: " + end.ToString(CultureInfo.InvariantCulture) + " ms");
+          if (end <= 0) end = guessedEnd;
           if (end <= 0) { try { end = (long)(e.Result.Audio.AudioPosition + e.Result.Audio.Duration).TotalMilliseconds; } catch (Exception) { } }
         } else return;
         if (sure < (heard == guessed ? GuessFloor : 0.5f)) return;
