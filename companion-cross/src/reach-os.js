@@ -13,8 +13,22 @@ const run = (file, args, timeout = 8000) => new Promise((resolve) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- Windows ----------
-const PS_SCRIPT = String.raw`param([string]$Action = "list", [string]$Hwnd = "0", [string]$Focus = "", [string]$Submit = "", [string]$PasteKeys = "^v")
+const PS_SCRIPT = String.raw`param([string]$Action = "list", [string]$Hwnd = "0", [string]$Focus = "", [string]$Submit = "", [string]$PasteKeys = "^v", [string]$Media = "")
 $ErrorActionPreference = "Stop"
+# The music, through Windows' own media sessions (what the volume flyout shows): one of four fixed calls, never more.
+if ($Action -eq "media") {
+  $call = @{ play = "TryPlayAsync"; pause = "TryPauseAsync"; next = "TrySkipNextAsync"; previous = "TrySkipPreviousAsync" }[$Media]
+  if (-not $call) { "bad"; exit 0 }
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation${"`"}1' } | Select-Object -First 1
+  $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+  $t = $asTask.MakeGenericMethod([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]).Invoke($null, @([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync())); $null = $t.Wait(5000)
+  $session = $t.Result.GetCurrentSession()
+  if ($null -eq $session) { "none"; exit 0 }
+  $done = $asTask.MakeGenericMethod([bool]).Invoke($null, @($session.$call())); $null = $done.Wait(5000)
+  if ($done.Result) { "ok" } else { "no" }
+  exit 0
+}
 Add-Type @"
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class CompanionWin {
@@ -178,4 +192,11 @@ async function pasteInto(id, { focus, submit, paste } = {}) {
   return true;
 }
 
-module.exports = { prepare, available, list, raise, pasteInto, parseWmctrl, PS_SCRIPT };
+/** The music on Windows: play, pause, next or previous in the current media session. "ok", "none" (nothing plays), "no" or "bad". */
+async function media(action) {
+  if (process.platform !== 'win32' || !['play', 'pause', 'next', 'previous'].includes(action)) return 'bad';
+  const r = await ps(['-Action', 'media', '-Media', action], 15000);
+  return r.ok ? (r.out.trim().split(/\r?\n/).pop() || 'no') : 'no';
+}
+
+module.exports = { prepare, available, list, raise, pasteInto, parseWmctrl, media, PS_SCRIPT };

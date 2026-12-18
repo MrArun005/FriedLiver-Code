@@ -544,6 +544,23 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
   assert.strictEqual(vo.talkWindowMs({ talkSeconds: 30 }), 30_000);
   assert.strictEqual(vo.talkWindowMs({ talkSeconds: 0 }), 0);
   assert.strictEqual(vo.talkWindowMs({ talkSeconds: 99999 }), 120_000, 'only the choices on the menu');
+
+  // Said to the Companion itself (own-commands.js): done at once, never sent; only when the whole utterance is one.
+  const oc = require('../src/own-commands.js');
+  const timers = { 'set a timer for 5 minutes': 5, 'Set a timer for five minutes.': 5, 'timer for 25 minutes': 25, 'start a 10 minute timer': 10,
+    '15-minute timer': 15, 'set a timer for an hour': 60, 'timer for two hours': 120, 'set a timer for half an hour': 30, 'okay set a timer for 1 minute please': 1 };
+  for (const [t, minutes] of Object.entries(timers)) assert.deepStrictEqual(oc.ownCommand(t), { kind: 'timer', minutes }, t);
+  for (const t of ['set a timer for 0 minutes', 'set a timer for 500 minutes', 'set a timer for later', 'timer for four hours']) assert.strictEqual(oc.ownCommand(t), null, t);
+  for (const t of ['cancel the timer', 'stop timer', 'Cancel my timer.']) assert.deepStrictEqual(oc.ownCommand(t), { kind: 'cancel-timer' }, t);
+  const music = { 'pause the music': 'pause', 'Pause.': 'pause', 'stop the music': 'pause', 'play music': 'play', 'resume the song': 'play',
+    'next song': 'next', 'skip this song': 'next', 'next': 'next', 'skip': 'next', 'previous track': 'previous', 'go back a song': 'previous' };
+  for (const [t, action] of Object.entries(music)) assert.deepStrictEqual(oc.ownCommand(t), { kind: 'media', action }, t);
+  assert.deepStrictEqual(oc.ownCommand('clear the shelf'), { kind: 'clear-shelf' });
+  // A request that mentions one still goes to the agent.
+  for (const t of ['add a timer to the React app', 'set a timer for 5 minutes in the countdown component and test it', 'pause the video in the player we built',
+    'play the next level', 'make the next button blue', 'skip the tests', 'clear the shelf component', 'open Spotify and play music', '', 'timer']) assert.strictEqual(oc.ownCommand(t), null, t);
+  assert.strictEqual(oc.doneLine({ kind: 'timer', minutes: 5 }, (m) => `${m} minutes`), '5 minutes, starting now');
+  assert.strictEqual(oc.doneLine({ kind: 'media', action: 'next' }, String), 'Next one');
   console.log('companion-cross logic: all checks pass');
 })().catch((err) => { console.error(err); process.exitCode = 1; });
 

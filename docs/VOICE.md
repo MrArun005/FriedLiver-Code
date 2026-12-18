@@ -40,6 +40,12 @@ first clause and gets "and then save it as notes" as more for the same request.
   tooltip (Windows) says so, and the system shows its own microphone-in-use indicator. Say the name, then what you
   want, as if you had clicked the mic; once that request is sent it listens for its name again. More words while the
   agent works go into that request, as for hold-to-talk. It pauses while you take notes of a call.
+- **Things it does itself (Windows, Linux).** "Set a timer for 5 minutes", "cancel the timer", "pause the music",
+  "play music", "next song", "go back a song", "clear the shelf": done by the Companion at once and said back, never sent
+  to an agent, and the conversation goes on (`companion-cross/src/own-commands.js`). Only when the whole thing said is
+  the command: "add a timer to the React app" or "skip the tests" still go to the agent. The music is Windows' own
+  media session (what the volume flyout shows: Play, Pause, Next, Previous, so "pause" never starts music; "Nothing
+  is playing" when no player has one), MPRIS on Linux. Timers by voice run 1 minute to 3 hours.
 - **Or just the name: "Jarvis, open Notepad".** *Wake Word › Name Alone* (off by default) lets the name wake it
   without "Hey", when the name is the first thing you say: "I told Jarvis about it" does not wake it. Only for names
   of 4 letters or more ("Max" still needs "Hey Max"), and it must be heard more surely than "Hey <name>" (Windows:

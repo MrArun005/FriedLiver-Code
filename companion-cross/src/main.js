@@ -17,6 +17,7 @@ const wake = require('./wake');
 const wakeControls = require('./wake-controls');
 const { VoiceLink, current: voiceLinkCurrent } = require('./voice-link');
 const notes = require('./notes');
+const ownCommands = require('./own-commands');
 const notesWin = require('./notes-win');
 const setup = require('./setup');
 const updates = require('./updates');
@@ -505,6 +506,25 @@ async function media(method) {
   if (!playing.player) return;
   await gdbus(['--dest', playing.player, '--object-path', '/org/mpris/MediaPlayer2', '--method', `org.mpris.MediaPlayer2.Player.${method}`]);
   setTimeout(readPlaying, 400);
+}
+
+/** A command said to the Companion itself (own-commands.js): done, and said aloud as an answer is. */
+async function runOwnCommand(cmd) {
+  let line = ownCommands.doneLine(cmd, alive.minutesLabel);
+  if (cmd.kind === 'timer') { startTimer(cmd.minutes); speakReply({ type: 'said', text: line }); return; }
+  if (cmd.kind === 'cancel-timer') { if (timer) cancelTimer(true); else line = 'No timer is running'; }
+  if (cmd.kind === 'clear-shelf') { shelf.clear(); shelfChanged(); }
+  if (cmd.kind === 'media') {
+    if (process.platform === 'win32') {
+      const r = await reachOS.media(cmd.action);
+      if (r === 'none') line = 'Nothing is playing';
+      else if (r !== 'ok') line = "The player didn't take that";
+    } else if (process.platform === 'linux' && playing.player) {
+      await media({ play: 'Play', pause: 'Pause', next: 'Next', previous: 'Previous' }[cmd.action] || 'PlayPause');
+    } else line = 'Nothing is playing';
+  }
+  say(line);
+  speakReply({ type: 'said', text: line });
 }
 
 // ---------- its mood: asleep when you are away, dancing while music plays, strolling otherwise ----------
@@ -1273,6 +1293,16 @@ function voiceEvent(e) {
         voiceStopped();
         hideVoicePanel();
         say(settings.wakeWord ? `Okay. Say “${wakeSaid()}” when you need me.` : 'Okay.');
+        return;
+      }
+      // "Set a timer for 5 minutes", "pause the music", "next song", "clear the shelf": the Companion's own, done here at
+      // once and never sent; the conversation goes on.
+      const own = ownCommands.ownCommand(voiceNow.words);
+      if (own) {
+        voiceLink?.send(voice.wire.cancel(id));
+        voiceStopped();
+        hideVoicePanel();
+        runOwnCommand(own).then(() => listenOnInTalk());
         return;
       }
       // "Take notes", "stop taking notes", "notes so far": the Companion's own, never sent as a request.
