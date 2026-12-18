@@ -1755,7 +1755,8 @@ export interface Prepared {
    * system_ui_act and system_ui_keys: the same action, then the window read again (same caps, same framing),
    * so the agent sees the result without another call. Used only where reading that app would not have asked.
    */
-  thenRead?: { risk: UiRisk; run(signal: AbortSignal): Promise<string> };
+  /** `screenFree`: called once the action is done, before the read: the read needs no mouse or keys (desktopLock.ts). */
+  thenRead?: { risk: UiRisk; run(signal: AbortSignal, screenFree?: () => void): Promise<string> };
   /** A plan with keys or typing: it needs the screen for a moment (held in the background, like those tools). */
   screen?: boolean;
   /**
@@ -2846,8 +2847,11 @@ export class SystemControl {
   private thenRead(app: RunningApp, action: (signal: AbortSignal) => Promise<string>): NonNullable<Prepared['thenRead']> {
     return {
       risk: appRisk(app.name),
-      run: async (signal) => {
+      run: async (signal, screenFree) => {
         const said = await action(signal);
+        // The keys and clicks are done: another task may have the screen while this one reads the window (CI 50149793193:
+        // a ⌘N held the screen 2 s, most of it this read, while a flight search just asked for waited).
+        screenFree?.();
         // A short pause, then the helper reads until the window holds still (up to 1.5 s) instead of a fixed wait.
         await new Promise((r) => setTimeout(r, this.deps.uiSettleMs ?? 80));
         try {

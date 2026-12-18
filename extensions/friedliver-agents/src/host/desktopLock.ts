@@ -107,14 +107,17 @@ export class DesktopLock {
     });
   }
 
-  /** Runs `step` holding the screen; its signal is aborted when the person cancels or the hold runs too long. */
-  async hold<T>(owner: DesktopOwner, signal: AbortSignal, step: (signal: AbortSignal) => Promise<T>, onWait?: (holder: string) => void): Promise<T> {
+  /**
+   * Runs `step` holding the screen; its signal is aborted when the person cancels or the hold runs too long. `letGo`
+   * gives the screen back before the step ends (its acting is done; what is left reads), once.
+   */
+  async hold<T>(owner: DesktopOwner, signal: AbortSignal, step: (signal: AbortSignal, letGo: () => void) => Promise<T>, onWait?: (holder: string) => void): Promise<T> {
     const lease = await this.acquire(owner, signal, onWait);
     try {
       const held = AbortSignal.any([signal, lease.signal]);
       // Stopped in the moment the screen came free: the step never starts.
       if (held.aborted) throw reasonOf(held);
-      return await step(held);
+      return await step(held, () => void lease.release());
     } finally {
       await lease.release();
     }

@@ -27,6 +27,7 @@ import { AgentCore } from '../src/host/core';
 import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
 import { SystemControl, windowPlace, winPowerShell, type WindowState } from '../src/host/system';
 import { VoiceLink } from '../src/host/voiceLink';
+import { DesktopLock } from '../src/host/desktopLock';
 import { VoiceRun } from '../src/host/voiceRun';
 import type { BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
@@ -187,6 +188,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       system: {
         settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
         prepare: (call) => sys.prepare(call),
+        // The one screen, as the editor has it (extension.ts): screen steps take turns, and what was just asked for goes first.
+        desktop: new DesktopLock({ spokenTo: () => run?.spokenTo() }),
         paused: () => sys.paused(),
         idle: (s) => sys.idle(s),
         resume: () => sys.resume(),

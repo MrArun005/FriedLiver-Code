@@ -651,9 +651,9 @@ export class BridgeRequests {
         return await lock.hold(
           owner,
           signal,
-          (held) => {
+          (held, letGo) => {
             this.host.screenWait?.(chatId, undefined);
-            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected, waited || idled, answered, auto && !waited && !idled);
+            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected, waited || idled, answered, auto && !waited && !idled, letGo);
           },
           (holder) => {
             waited = true;
@@ -668,7 +668,7 @@ export class BridgeRequests {
   }
 
   /** The approved step itself: checked again against what was approved, then run. */
-  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, work: WorkMode | undefined, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false): Promise<{ text: string; summary: string }> {
+  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, work: WorkMode | undefined, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false, screenFree?: () => void): Promise<{ text: string; summary: string }> {
     const sys = this.host.system!;
     if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
     // The file, app or window may have changed while the user decided (or while the step waited for the screen): act only on what they saw.
@@ -687,7 +687,7 @@ export class BridgeRequests {
     const covered = !!now.thenRead && this.readCovered(id, settings, mode, now.target, now.thenRead.risk);
     // Only the wording that depends on the front app may differ after a wait; the step checks the field once in front.
     const approved = loose && now.text !== prepared.text ? { approved: prepared.text } : {};
-    let text = covered ? await now.thenRead!.run(signal) : await now.run(signal, { redirected, ...approved });
+    let text = covered ? await now.thenRead!.run(signal, screenFree) : await now.run(signal, { redirected, ...approved });
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);
     // FriedLiver's own notes for the agent (Do it's rules, working in the background), before the window's untrusted words.

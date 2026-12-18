@@ -70,6 +70,26 @@ describe('the desktop lock', () => {
     await Promise.all(later);
   });
 
+  it('a step that is done acting lets go early: the next one goes while it reads', async () => {
+    const lock = new DesktopLock();
+    const log: string[] = [];
+    let reading!: () => void;
+    const first = lock.hold({ chatId: 'game', name: 'game' }, never, async (_s, letGo) => {
+      log.push('keys');
+      letGo();
+      letGo(); // twice is once
+      await new Promise<void>((r) => (reading = r));
+      log.push('read done');
+    });
+    const second = lock.hold({ chatId: 'flight', name: 'flight' }, never, async () => void log.push('flight opens'));
+    await second;
+    expect(log).toEqual(['keys', 'flight opens']);
+    reading();
+    await first;
+    expect(log).toEqual(['keys', 'flight opens', 'read done']);
+    expect(lock.state()).toEqual({ waiting: [] });
+  });
+
   it('tells a waiter who uses the screen, and shows who waits', async () => {
     const lock = new DesktopLock();
     const told: string[] = [];
