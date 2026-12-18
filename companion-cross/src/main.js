@@ -665,7 +665,19 @@ function showCards(fresh) {
   cardsWin.once('ready-to-show', () => { placeCards(); cardsWin.showInactive(); }); // it arrives without taking the keyboard from what you are doing
   cardsWin.on('closed', () => { cardsWin = null; });
 }
-function watchClaudeCode() { setInterval(readClaudeEvents, 1000); }
+/**
+ * A card the moment Claude Code drops a file (the folder is watched), and every second besides, in case a watch
+ * misses one or the folder is made after the Companion started.
+ */
+let claudeWatch = null;
+function watchClaudeFolder() {
+  if (claudeWatch) return;
+  try {
+    claudeWatch = fs.watch(HOOK_EVENTS, () => { clearTimeout(watchClaudeFolder.soon); watchClaudeFolder.soon = setTimeout(readClaudeEvents, 30); });
+    claudeWatch.on('error', () => { try { claudeWatch.close(); } catch { /* gone */ } claudeWatch = null; });
+  } catch { claudeWatch = null; } // not made yet: tried again each second
+}
+function watchClaudeCode() { watchClaudeFolder(); setInterval(() => { watchClaudeFolder(); readClaudeEvents(); }, 1000); }
 const fromCards = (e) => cardsWin && e.sender === cardsWin.webContents;
 ipcMain.handle('cards:state', (e) => (fromCards(e) ? cardsView() : null));
 ipcMain.on('cards:focus', (e) => { if (fromCards(e)) { cardsWin.focus(); cardsWin.webContents.focus(); } });
