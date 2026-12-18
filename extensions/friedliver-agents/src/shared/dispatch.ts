@@ -120,6 +120,9 @@ const JOINS = /(\s*[.;!?]+\s+|\s*,?\s+(?:and\s+then|and|then)\s+)/i;
  */
 export function newTaskAfter(before: string, part: string): boolean {
   const p = part.trim();
+  // A word alone is no task: whisper heard "save it on the desktop as todo.txt" as "… as todo. text.", and "text" alone
+  // was started as a second task.
+  if (p.replace(/[.;!?,]+$/, '').split(/\s+/).length < 2) return false;
   if (!STARTS_TASK.test(p) || POINTS_BACK.test(p)) return false;
   // "Open Chrome and search for flights", "open a whiteboard and draw": what follows an opening is done there.
   if (OPENS.test(before.trim()) && !JOINS.test(before)) return false;

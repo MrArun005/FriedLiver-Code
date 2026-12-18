@@ -62,6 +62,8 @@ describe('the brain: which task a request is about', () => {
 describe('"do this and do that": one breath, several tasks', () => {
   it('parts a sentence where a new job starts that has nothing to do with the one before', () => {
     expect(splitTasks('make a tic-tac-toe game and find me a flight to Delhi')).toEqual(['make a tic-tac-toe game', 'find me a flight to Delhi']);
+    // A file name heard as two sentences ("todo.txt" as "todo. text.") is still one task.
+    expect(splitTasks('Open Notepad. Write a to-do list for tomorrow with 5 items, and save it on the desktop as todo. text.')).toEqual(['Open Notepad. Write a to-do list for tomorrow with 5 items, and save it on the desktop as todo. text.']);
     expect(splitTasks('open VS Code and make a game, and then search flights to Delhi. Play some jazz on Spotify')).toEqual(['open VS Code and make a game', 'search flights to Delhi', 'Play some jazz on Spotify']);
   });
 
