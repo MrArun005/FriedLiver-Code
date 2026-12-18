@@ -33,8 +33,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var notesKey: GlobalHotKey?
     /// ⌃⌥M mutes or unmutes the wake word from any app.
     private var wakeMuteKey: GlobalHotKey?
+    private lazy var appleAgent = AppleAgent(
+        onTimer: { [weak self] minutes in self?.countdown.start(minutes: minutes) },
+        onAct: { [weak self] in
+            guard let c = self?.character else { return }
+            if c.hasAct { c.showAct() } else { c.showMove() }
+        },
+        onStatus: { [weak self] status in
+            DispatchQueue.main.async { self?.character?.say(status, sticky: true) }
+        }
+    )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        keepOne()
         clipboard.start()
         apps.start()
         shortcuts.refresh()
@@ -513,6 +524,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         listenForWake()
     }
 
+    // MARK: - The toolbar beside the character
+
+    /// One button per thing it does; each opens one flat list under itself.
+    private func toolbarActions() -> [ToolbarAction] {
+        shortcuts.refresh() // for the next time; this one shows the names read last
+        var actions = [
+            ToolbarAction(symbol: "bolt.fill", label: "Shortcuts") { [weak self] view in self?.open(self?.shortcutItems() ?? [], under: view) },
+            ToolbarAction(symbol: "doc.on.clipboard", label: "Clipboard history") { [weak self] view in self?.open(self?.clipboardItems() ?? [], under: view) },
+            ToolbarAction(symbol: shelf.items.isEmpty ? "tray" : "tray.full", label: shelf.items.isEmpty ? "Shelf: drop files or text on me" : "Shelf (\(shelf.items.count))") { [weak self] view in self?.shelfButton(view) },
+            ToolbarAction(symbol: "camera.viewfinder", label: "Capture the screen") { [weak self] view in self?.open(self?.captureItems() ?? [], under: view) },
+            ToolbarAction(symbol: "timer", label: timerLabel) { [weak self] view in self?.open(self?.timerItems() ?? [], under: view) },
+            ToolbarAction(symbol: "music.note", label: "Now playing") { [weak self] view in
+                self?.startPlaying()
+                self?.open(self?.playingItems() ?? [], under: view)
+            },
+            ToolbarAction(symbol: "clock.arrow.circlepath", label: "Recent apps") { [weak self] view in self?.open(self?.recentAppItems() ?? [], under: view) },
+            ToolbarAction(symbol: "person.crop.circle", label: "Character") { [weak self] view in self?.open(self?.characterItems() ?? [], under: view) },
+        ]
+        if character?.hasMove == true {
+            actions.append(ToolbarAction(symbol: "sparkles", label: "Do its move") { [weak self] _ in self?.character?.showMove() })
+        }
+        if character?.isPlaced == true {
+            actions.append(ToolbarAction(symbol: "wand.and.stars", label: "Use its power") { [weak self] _ in
+                guard let c = self?.character else { return }
+                c.hasAct ? c.showAct() : c.usePower()
+            })
+        }
+        actions.append(ToolbarAction(symbol: "brain.head.profile", label: "Ask Apple Intelligence") { [weak self] _ in self?.askAppleAgent() })
+        actions.append(ToolbarAction(symbol: "mic.fill", label: "Listen (Voice direction)") { [weak self] _ in self?.askAppleAgent(listen: true) })
+        actions.append(ToolbarAction(symbol: "paperplane", label: "Prompt an app") { [weak self] view in self?.open(self?.appsItems() ?? [], under: view) })
+        actions.append(ToolbarAction(symbol: agents.waiting > 0 ? "person.crop.circle.badge.exclamationmark" : "person.2", label: agentsLabel) { [weak self] view in self?.open(self?.agentItems() ?? [], under: view) })
+        if let update = updater.available {
+            actions.append(ToolbarAction(symbol: "arrow.down.circle.fill", label: "Update to \(update.version)") { [weak self] view in self?.open(self?.updateItems() ?? [], under: view) })
+        }
+        if character?.isPlaced == true {
+            actions.append(ToolbarAction(symbol: "arrow.down.to.line", label: "Tuck away at the bottom") { [weak self] _ in self?.character?.tuckAway() })
+        }
+        // The three dots: everything, as the menu bar and a right-click have it (Quit too: the menu bar's icon
+        // can be out of sight behind the notch).
+        actions.append(ToolbarAction(symbol: "ellipsis.circle", label: "More") { [weak self] view in
+            guard let self else { return }
+            let all = NSMenu()
+            self.menuNeedsUpdate(all)
+            let items = all.items
+            all.removeAllItems()
+            self.open(items, under: view)
+        })
+        return actions
+    }
+
+    private func open(_ items: [NSMenuItem], under view: NSView) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        items.forEach(menu.addItem)
+        character?.listOpen = true
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -6), in: view)
+        character?.listOpen = false
+    }
+
     // MARK: - The menu bar
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -529,6 +599,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(notify)
         menu.addItem(action("Talk to FriedLiver", symbol: "mic", help: voiceShortcut.map { "\($0.title) and speak" } ?? "Speak a request") { [weak self] in self?.voice.toggle() })
         notesItems().forEach(menu.addItem)
+        menu.addItem(submenu("Notifications Clear After", symbol: "clock", help: "How long each one stays", items: cardLifeItems()))
+        menu.addItem(action("Ask Apple Intelligence…", symbol: "brain.head.profile") { [weak self] in self?.askAppleAgent() })
+        menu.addItem(action("Listen for Direction…", symbol: "mic.fill") { [weak self] in self?.askAppleAgent(listen: true) })
+        menu.addItem(action("New Apple Intelligence Chat", symbol: "arrow.counterclockwise") { [weak self] in
+            self?.appleAgent.reset()
+            self?.character?.say("Fresh chat ready")
+        })
         menu.addItem(submenu("Prompt an App", symbol: "paperplane", help: "Send a prompt into an app", items: appsItems()))
         menu.addItem(submenu(agentsLabel, symbol: "person.2", help: "Your editor chats", items: agentItems()))
         menu.addItem(.separator())
@@ -547,6 +624,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(action("Quit Companion", symbol: "power") { NSApp.terminate(nil) })
     }
 
+    // MARK: - One Companion at a time
+
+    /// Two copies running draw two characters and two bars, and an old copy left in Downloads is easily opened
+    /// by mistake. Every other copy is settled with: now, and whenever one turns up.
+    private func keepOne() {
+        guard let id = Bundle.main.bundleIdentifier else { return } // run from the sources: nothing to tell apart
+        let me = NSRunningApplication.current.processIdentifier
+        func others() -> [NSRunningApplication] {
+            NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { $0.processIdentifier != me && !$0.isTerminated }
+        }
+        others().forEach(settle)
+        // ponytail: looked for every few seconds. macOS does not announce the launch of an app with no Dock icon.
+        let watch = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+            others().forEach { self?.settle(with: $0) }
+        }
+        watch.tolerance = 2
+    }
+
+    /// The newer version stays; of two alike, the one opened last.
+    private func settle(with other: NSRunningApplication) {
+        func version(_ bundle: Bundle?) -> String { bundle?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
+        let order = version(other.bundleURL.flatMap(Bundle.init(url:))).compare(version(.main), options: .numeric)
+        // Which was opened last, from the launch dates: both copies then agree, even when they start together.
+        let me = NSRunningApplication.current
+        let mine = me.launchDate ?? .distantPast, theirs = other.launchDate ?? .distantPast
+        let otherIsLater = theirs != mine ? theirs > mine : other.processIdentifier > me.processIdentifier
+        if order == .orderedDescending || (order == .orderedSame && otherIsLater) {
+            NSApp.terminate(nil)
+        } else if !other.terminate() {
+            other.forceTerminate()
+        }
+    }
+
     /// What the character itself does and how it behaves: the top of its own list, above the characters to choose from.
     private func characterActions() -> [NSMenuItem] {
         var items: [NSMenuItem] = []
@@ -554,6 +664,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let move = action("Do Its Move", symbol: "sparkles", help: "Play its move") { [weak self] in self?.character?.showMove() }
             if hotKey != nil { move.keyEquivalent = " "; move.keyEquivalentModifierMask = [.command, .shift] } // shows ⇧⌘Space; the Carbon key does the work
             items.append(move)
+        }
+        // Shows a characters folder supplies (window.SHOWS), by the titles it gives them: none, nothing here.
+        for show in stage.shows where character?.performing != true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { // not over a move that is playing; with Reduce Motion a show plays nothing
+            items.append(action(show.title, symbol: "sparkles.tv", help: "Play this show") { [weak self] in
+                guard let self else { return }
+                self.stage.show(show.name, cast: self.store.stageCast(self.stage.moves), on: self.character?.whereItShows.screen ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)) // on the character's screen
+            })
         }
         if character?.isPlaced == true {
             items.append(action("Use Its Power", symbol: "wand.and.stars", help: "Trigger its power") { [weak self] in self?.character?.usePower() })
@@ -580,6 +697,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return [chatter, wander]
     }
 
+    /// How long a notification stays before it clears itself: 5 or 10 seconds.
+    private var cardSeconds: Double {
+        let saved = UserDefaults.standard.double(forKey: "cardSeconds")
+        return saved == 0 ? 5 : saved
+    }
+
+    private func cardLifeItems() -> [NSMenuItem] {
+        [5.0, 10.0].map { secs in
+            let item = action("\(Int(secs)) seconds") { [weak self] in
+                UserDefaults.standard.set(secs, forKey: "cardSeconds")
+                self?.cards.life = secs
+            }
+            item.state = cardSeconds == secs ? .on : .off
+            return item
+        }
+    }
+
 
     // MARK: - Alive: it reacts, holds things, keeps time, names the song, and reads the screen
 
@@ -587,6 +721,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var reactions: Bool { !UserDefaults.standard.bool(forKey: "quiet") }
     /// Whether it strolls along the floor when left alone.
     private var wanders: Bool { !UserDefaults.standard.bool(forKey: "stay") }
+    /// True while the character is out only because a notification summoned it, so it tucks back once they clear.
+    private var broughtOutForCard = false
 
     // The apps it is connected to: a prompt typed here goes into the window you pick
 
@@ -676,6 +812,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func askAppleAgent(listen: Bool = false) {
+        if character?.isPlaced != true { character?.bringOut() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, let place = self.character?.whereItShows else { return }
+            if listen { self.character?.say("Listening…", sticky: true) }
+            self.promptBox.openLocal(over: place.frame, on: place.screen, listenNow: listen, onError: { [weak self] err in
+                self?.character?.say(err, sticky: true)
+            }) { [weak self] text in
+                guard let self else { return }
+                self.character?.say("Thinking…", sticky: true)
+                self.appleAgent.ask(text) { [weak self] reply in
+                    self?.character?.say(reply, sticky: true, hop: true) {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(reply, forType: .string)
+                    }
+                }
+            }
+        }
+    }
+
     private func askFocusKeys(_ connection: Connection) {
         let alert = NSAlert()
         alert.messageText = "Shortcut to \(connection.name)'s prompt box"
@@ -750,18 +907,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.voice.follow()
             self?.notes.follow()
         }
+        character?.placedByHand = { [weak self] in self?.broughtOutForCard = false } // put somewhere on purpose: it stays when the cards clear
+        cards.life = cardSeconds
         claude.onEvent = { [weak self] event in
             guard let self else { return }
             // Out it comes, so the notification stands on its head and not on a head half below the screen.
             let wasOut = self.character?.isPlaced == true
-            if !wasOut { self.character?.bringOut() }
+            if !wasOut { self.character?.bringOut(); self.broughtOutForCard = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + (wasOut ? 0 : 0.35)) {
                 self.cards.add(event)
                 self.character?.holdStill = true
                 self.character?.hop()
             }
         }
-        cards.onEmpty = { [weak self] in self?.character?.holdStill = false }
+        // When the last card clears, tuck back to peeking if it only came out to show one.
+        cards.onEmpty = { [weak self] in
+            guard let self else { return }
+            self.character?.holdStill = false
+            if self.broughtOutForCard { self.character?.tuckAway(); self.broughtOutForCard = false }
+        }
         claude.start()
         cards.onShow = { [weak self] event in
             if event.session.hasPrefix("notes:") {
@@ -803,6 +967,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.character?.say("♪ \(ClipboardHistory.label(for: track.line, max: 60))")
         }
         playing.onState = { [weak self] isPlaying in self?.character?.dancing = isPlaying }
+        playing.youTube = UserDefaults.standard.bool(forKey: "youTube")
         if UserDefaults.standard.bool(forKey: "nowPlaying") { playing.start() }
     }
 
@@ -939,16 +1104,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func playingItems() -> [NSMenuItem] {
         guard UserDefaults.standard.bool(forKey: "nowPlaying") else {
-            return [action("Show What Is Playing") { [weak self] in self?.startPlaying() }, note("Spotify and Music; macOS asks once for each")]
+            return [action("Show What Is Playing") { [weak self] in self?.startPlaying() }, note("Spotify, Music and YouTube; macOS asks once for each")]
         }
-        guard let track = playing.track else { return [note("Nothing is playing in Spotify or Music")] }
-        return [
-            note(ClipboardHistory.label(for: track.line, max: 60)),
-            .separator(),
-            action(track.playing ? "Pause" : "Play", symbol: track.playing ? "pause.fill" : "play.fill") { [weak self] in self?.playing.send("playpause") },
-            action("Next", symbol: "forward.fill") { [weak self] in self?.playing.send("next track") },
-            action("Previous", symbol: "backward.fill") { [weak self] in self?.playing.send("previous track") },
-        ]
+        var items: [NSMenuItem] = [note("Nothing is playing")]
+        if let track = playing.track {
+            items = [
+                note(ClipboardHistory.label(for: track.line, max: 60)),
+                .separator(),
+                action(track.playing ? "Pause" : "Play", symbol: track.playing ? "pause.fill" : "play.fill") { [weak self] in self?.playing.send("playpause") },
+                action("Next", symbol: "forward.fill") { [weak self] in self?.playing.send("next track") },
+                action("Previous", symbol: "backward.fill") { [weak self] in self?.playing.send("previous track") },
+            ]
+        }
+        items.append(.separator())
+        if playing.youTube {
+            items.append(action("Search and Play…", symbol: "magnifyingglass") { [weak self] in self?.askSong() })
+        }
+        let tube = action("YouTube in Chrome") { [weak self] in
+            guard let self else { return }
+            self.playing.youTube.toggle()
+            UserDefaults.standard.set(self.playing.youTube, forKey: "youTube")
+            self.playing.refresh()
+        }
+        tube.state = playing.youTube ? .on : .off
+        setHelp(tube, "YouTube and YouTube Music tabs")
+        items.append(tube)
+        if playing.chromeNeedsJS { items.append(note(AppDelegate.chromeHint)) }
+        return items
+    }
+
+    private static let chromeHint = "In Chrome: View › Developer › Allow JavaScript from Apple Events"
+
+    /// Asks for a song or video, then plays the first result on YouTube or YouTube Music.
+    private func askSong() {
+        let alert = NSAlert()
+        alert.messageText = "Search and play"
+        alert.informativeText = "The first result plays in Chrome."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        field.placeholderString = "A song, artist or video"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "YouTube")
+        alert.addButton(withTitle: "YouTube Music")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        let choice = alert.runModal()
+        let words = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard choice != .alertThirdButtonReturn, !words.isEmpty else { return }
+        playing.searchAndPlay(words, music: choice == .alertSecondButtonReturn) { [weak self] in
+            self?.character?.say(AppDelegate.chromeHint, sticky: true)
+        }
     }
 
     // MARK: - What the lists hold

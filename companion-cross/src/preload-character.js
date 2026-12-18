@@ -41,6 +41,9 @@ contextBridge.exposeInMainWorld('companion', {
   onCharacter: (fn) => ipcRenderer.on('character', (_e, c) => fn(c)),
   onReload: (fn) => ipcRenderer.on('reload', (_e, s) => fn(s)),
   onDoMove: (fn) => ipcRenderer.on('do-move', () => fn()),
+  // Shows a characters folder supplies (window.SHOWS): the page says which, the app asks for one by name.
+  shows: (list) => ipcRenderer.send('shows', list),
+  onShow: (fn) => ipcRenderer.on('show', (_e, name, cast) => fn(name, cast)),
   onSummon: (fn) => ipcRenderer.on('summon', () => fn()),
   onFit: (fn) => ipcRenderer.on('fit', (_e, b) => fn(b)),
   onTheme: (fn) => ipcRenderer.on('theme', (_e, dark) => fn(dark)),

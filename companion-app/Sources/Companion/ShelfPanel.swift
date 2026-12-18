@@ -165,7 +165,7 @@ final class ShelfController {
         x = min(max(x, screen.minX + 6), screen.maxX - size.width - 6)
         let bottom = min(max(character.minY, screen.minY + 6), screen.maxY - size.height - 6)
         panel.setFrame(NSRect(x: x, y: bottom, width: size.width, height: size.height), display: true)
-        panel.orderFrontRegardless()
+        panel.showOnEverySpace()
         isVisible = true
     }
 

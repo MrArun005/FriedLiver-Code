@@ -584,6 +584,12 @@ checks (`parseCall`, `src/host/bridgeRequests.ts`).
   note `~/.friedliver/companion/start-hidden`. Any program running as you could write that note; all it does is keep
   the next window's Setup and Welcome pages and voice chats off screen until the window is brought forward. It is
   read only if fresh (60 s), small and not a link, and deleted either way; it never approves or starts anything.
+- **Apple Intelligence in the Companion** (Mac, macOS 26+). Ask Apple Intelligence… and Listen for Direction… send
+  what you type or say to Apple's on-device model (FoundationModels), never to FriedLiver or the network. Its tools open
+  apps, read and write the clipboard, start a timer and play the character's act without asking. Running a zsh
+  command or a Shortcut always asks first in a dialog that shows the exact command ("Don't Run" is the default),
+  because the model's words come from what it heard or read, clipboard text included. A command runs as you, with a
+  10 s limit; it is not sandboxed.
 - **What it does not protect against.** A program running as you can read the token, as it could read any
   of your files, and start a request this way, as it could by running an agent's CLI itself.
 - **Audio.** Recognition runs on the computer only (macOS: `requiresOnDeviceRecognition`; Windows: the desktop
