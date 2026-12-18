@@ -78,7 +78,7 @@ private struct RunShellTool: Tool {
         let result = await Task.detached(priority: .userInitiated) { () -> String in
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            proc.arguments = ["-lc", cmd]
+            proc.arguments = ["-c", cmd]
             let pipe = Pipe()
             proc.standardOutput = pipe
             proc.standardError = pipe
@@ -302,7 +302,45 @@ final class AppleAgent {
         lastTask?.cancel()
         lastTask = nil
         sessionStorage = nil
+        prewarm()
     }
+
+    /// Preloads the on-device model & tool schemas in the background so the first prompt is fast.
+    func prewarm() {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            guard SystemLanguageModel.default.availability == .available else { return }
+            let session = ensureSession()
+            session.prewarm()
+        }
+        #endif
+    }
+
+    #if canImport(FoundationModels)
+    @available(macOS 26.0, *)
+    private func ensureSession() -> LanguageModelSession {
+        if let existing = sessionStorage as? LanguageModelSession {
+            return existing
+        }
+        let tools: [any Tool] = [
+            OpenAppTool(status: onStatus),
+            RunShellTool(status: onStatus),
+            ListShortcutsTool(status: onStatus),
+            RunShortcutTool(status: onStatus),
+            ClipboardTool(status: onStatus),
+            StartTimerTool(start: onTimer),
+            PerformActionTool(perform: onAct),
+        ]
+        let created = LanguageModelSession(
+            tools: tools,
+            instructions: """
+            You are Companion, a fast on-device macOS assistant. Use tools when asked to open apps, run shell commands (use $HOME instead of quoted ~), run shortcuts, use clipboard, start timers, or do character actions. Reply in 1-2 short sentences.
+            """
+        )
+        sessionStorage = created
+        return created
+    }
+    #endif
 
     func ask(_ prompt: String, completion: @escaping @MainActor (String) -> Void) {
         #if canImport(FoundationModels)
@@ -311,30 +349,7 @@ final class AppleAgent {
                 Task { @MainActor in completion(self.statusNote) }
                 return
             }
-            let session: LanguageModelSession
-            if let existing = sessionStorage as? LanguageModelSession {
-                session = existing
-            } else {
-                let tools: [any Tool] = [
-                    OpenAppTool(status: onStatus),
-                    RunShellTool(status: onStatus),
-                    ListShortcutsTool(status: onStatus),
-                    RunShortcutTool(status: onStatus),
-                    ClipboardTool(status: onStatus),
-                    StartTimerTool(start: onTimer),
-                    PerformActionTool(perform: onAct),
-                ]
-                let created = LanguageModelSession(
-                    tools: tools,
-                    instructions: """
-                    You are Companion, a concise on-device macOS assistant running on Apple Silicon.
-                    Use your tools whenever the user asks you to open apps, check files/system info, run shortcuts, read/write the clipboard, start timers, or perform a character move.
-                    Keep final replies short and direct (1-3 sentences) so they fit cleanly in a speech bubble.
-                    """
-                )
-                sessionStorage = created
-                session = created
-            }
+            let session = ensureSession()
             let previous = lastTask
             let task = Task {
                 _ = await previous?.result
@@ -345,6 +360,10 @@ final class AppleAgent {
                     let response = try await session.respond(to: prompt)
                     let text = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
                     await completion(text.isEmpty ? "Done." : text)
+                } catch LanguageModelSession.GenerationError.guardrailViolation {
+                    // Reset session so subsequent prompts aren't poisoned by the flagged turn.
+                    await MainActor.run { self.sessionStorage = nil; self.prewarm() }
+                    await completion("Apple's safety filter blocked that phrasing — try rewording.")
                 } catch {
                     await completion("Apple Intelligence error: \(error.localizedDescription)")
                 }

@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let promptBox = PromptPanelController()
     private let claude = ClaudeCodeListener()
     private let cards = CardsController()
+    private let speaker = VoiceSpeaker()
+    private var voiceConversationActive = false
     private var awayTimer: Timer?
     private var shelf = Shelf(paths: UserDefaults.standard.stringArray(forKey: "shelf") ?? [])
     private var lastNod = Date.distantPast
@@ -43,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updater.start()
 
         stage.load(store.moves())
+        appleAgent.prewarm()
         let controller = CharacterWindowController(store: store, stage: stage, actions: { [weak self] in self?.toolbarActions() ?? [] })
         controller.menu = { [weak self] in
             let menu = NSMenu()
@@ -145,7 +148,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(submenu("Notifications Clear After", symbol: "clock", help: "How long each one stays", items: cardLifeItems()))
         menu.addItem(action("Ask Apple Intelligence…", symbol: "brain.head.profile") { [weak self] in self?.askAppleAgent() })
         menu.addItem(action("Listen for Direction…", symbol: "mic.fill") { [weak self] in self?.askAppleAgent(listen: true) })
+        let speakItem = action("Speak Replies", symbol: "waveform") { [weak self] in
+            guard let self else { return }
+            self.speaker.enabled.toggle()
+        }
+        speakItem.state = speaker.enabled ? .on : .off
+        menu.addItem(speakItem)
+        let continuousItem = action("Continuous Voice Chat", symbol: "mic.badge.plus") { [weak self] in
+            guard let self else { return }
+            self.speaker.continuousVoice.toggle()
+            if !self.speaker.continuousVoice { self.voiceConversationActive = false }
+        }
+        continuousItem.state = speaker.continuousVoice ? .on : .off
+        menu.addItem(continuousItem)
+        let voiceItems: [NSMenuItem] = [
+            ("Jarvis (Personal Voice)", VoiceSpeaker.Choice.jarvis),
+            ("Arun's Personal Voice", VoiceSpeaker.Choice.arun),
+            ("System Voice (Daniel)", VoiceSpeaker.Choice.system),
+        ].map { label, choice in
+            let item = action(label) { [weak self] in
+                self?.speaker.choice = choice
+                self?.speaker.speak("All systems nominal, sir. Ready when you are.")
+            }
+            item.state = speaker.choice == choice ? .on : .off
+            return item
+        }
+        menu.addItem(submenu("Voice", symbol: "speaker.wave.2", help: "Pick Companion's speaking voice", items: voiceItems))
         menu.addItem(action("New Apple Intelligence Chat", symbol: "arrow.counterclockwise") { [weak self] in
+            self?.voiceConversationActive = false
+            self?.speaker.stop()
             self?.appleAgent.reset()
             self?.character?.say("Fresh chat ready")
         })
@@ -356,20 +387,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func askAppleAgent(listen: Bool = false) {
-        if character?.isPlaced != true { character?.bringOut() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+        if listen { speaker.stop() }
+        voiceConversationActive = listen && speaker.continuousVoice
+        let wasPlaced = character?.isPlaced == true
+        if !wasPlaced { character?.bringOut() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (wasPlaced ? 0 : 0.35)) { [weak self] in
             guard let self, let place = self.character?.whereItShows else { return }
             if listen { self.character?.say("Listening…", sticky: true) }
-            self.promptBox.openLocal(over: place.frame, on: place.screen, listenNow: listen, onError: { [weak self] err in
-                self?.character?.say(err, sticky: true)
-            }) { [weak self] text in
+            self.promptBox.openLocal(
+                over: place.frame,
+                on: place.screen,
+                listenNow: listen,
+                onError: { [weak self] err in
+                    self?.voiceConversationActive = false
+                    self?.character?.say(err, sticky: true)
+                },
+                onCancel: { [weak self] in
+                    self?.voiceConversationActive = false
+                }
+            ) { [weak self] text in
                 guard let self else { return }
+                let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if listen, ["stop", "stop listening", "bye", "goodbye", "never mind", "cancel", "that's all"].contains(lower) {
+                    self.voiceConversationActive = false
+                    self.character?.say("Standing by.")
+                    return
+                }
                 self.character?.say("Thinking…", sticky: true)
                 self.appleAgent.ask(text) { [weak self] reply in
-                    self?.character?.say(reply, sticky: true, hop: true) {
+                    guard let self else { return }
+                    self.character?.say(reply, sticky: true, hop: true) {
                         let pb = NSPasteboard.general
                         pb.clearContents()
                         pb.setString(reply, forType: .string)
+                    }
+                    self.speaker.speak(reply) { [weak self] in
+                        guard let self, self.voiceConversationActive else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                            guard let self, self.voiceConversationActive else { return }
+                            self.askAppleAgent(listen: true)
+                        }
                     }
                 }
             }

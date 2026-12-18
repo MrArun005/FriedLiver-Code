@@ -21,6 +21,7 @@ final class PromptPanelController: NSObject, NSTextFieldDelegate {
     private var onSend: (String, [Int?]) -> Void = { _, _ in }
     private var onLocalSend: ((String) -> Void)?
     private var onListenError: ((String) -> Void)?
+    private var onCancel: (() -> Void)?
     /// The windows each choice in the list stands for: one window, or all of them.
     private var choices: [[Int?]] = []
 
@@ -33,7 +34,10 @@ final class PromptPanelController: NSObject, NSTextFieldDelegate {
         panel.level = .companion
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.hidesOnDeactivate = false
-        panel.onEscape = { [weak self] in self?.close() }
+        panel.onEscape = { [weak self] in
+            self?.close()
+            self?.onCancel?()
+        }
 
         let background = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 420, height: 112))
         background.material = .popover
@@ -118,13 +122,14 @@ final class PromptPanelController: NSObject, NSTextFieldDelegate {
     }
 
     /// Opens the box over `character` for an on-device Apple Intelligence direction (optionally starting voice listening immediately).
-    func openLocal(over character: NSRect, on screen: NSRect, listenNow: Bool = false, onError: @escaping (String) -> Void = { _ in }, send: @escaping (String) -> Void) {
+    func openLocal(over character: NSRect, on screen: NSRect, listenNow: Bool = false, onError: @escaping (String) -> Void = { _ in }, onCancel: @escaping () -> Void = {}, send: @escaping (String) -> Void) {
         speech.stop()
         onLocalSend = send
         onListenError = onError
+        self.onCancel = onCancel
         target.isHidden = true
         micButton.isHidden = false
-        heading.stringValue = listenNow ? "Listening…  ·  pauses 2.5s to send" : "Ask Apple Intelligence  ·  on-device"
+        heading.stringValue = listenNow ? "Listening…  ·  pauses 1.6s to send" : "Ask Apple Intelligence  ·  on-device"
         field.stringValue = ""
 
         let size = panel.frame.size

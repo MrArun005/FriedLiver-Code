@@ -26,6 +26,8 @@
 	<string>Companion listens to your voice directions for Apple Intelligence when you press Listen.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Companion transcribes your voice directions on-device for Apple Intelligence.</string>
+	<key>NSPersonalVoiceUsageDescription</key>
+	<string>Companion can speak Apple Intelligence replies using your Personal Voice.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

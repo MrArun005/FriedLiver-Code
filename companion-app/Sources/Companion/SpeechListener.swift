@@ -8,7 +8,7 @@ final class SpeechListener {
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
-    private static let silenceDelay: TimeInterval = 2.5
+    private static let silenceDelay: TimeInterval = 1.6
     private var silenceTimer: DispatchWorkItem?
     private var lastTranscript = ""
     private var didFinish = false
