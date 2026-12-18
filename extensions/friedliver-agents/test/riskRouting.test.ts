@@ -397,6 +397,9 @@ describe("Full auto's hard limits on commands", () => {
     const voice = await core.createChat('demo');
     await core.startHandsFree(voice.id);
     expect(core.chat(voice.id)!.approval).toBe('full');
+    // Told first that nobody will answer a question: the demo agent echoes what it was sent.
+    await core.send(voice.id, 'hello');
+    expect(JSON.stringify(core.chat(voice.id)!.items.at(-1))).toContain('the person is hands-free');
     await core.send(voice.id, `native-perm execute ${JSON.stringify({ command: line })}`);
     expect(perm(core, voice.id)).toMatchObject({ auto: 'Full auto' });
     expect(perm(core, voice.id)?.detail?.guard).toBeUndefined();

@@ -53,6 +53,7 @@ import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from
 import { approvalOf, type Approvable } from '../shared/approval';
 import { overwritesFiles } from '../shared/commandWords';
 import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
+import { HANDS_FREE_BRIEF } from '../shared/system';
 import { chatRef } from '../shared/names';
 import {
   agentFace,
@@ -1072,12 +1073,15 @@ export class AgentCore {
    * Hands-free (friedliver.system.handsFree): a chat voice started runs on Full auto without asking again. The person
    * agreed to that once, with a click, when they turned hands-free on (extension.ts, HANDS_FREE_CONFIRM). Full auto's
    * hard limits (fullAutoGuards) still ask, except that a command line is not asked about only for being hard to read:
-   * it asks when it could hide or start other code, or deletes (handsFreeUnclear). A chat that must stay read-only stays so.
+   * it asks when it could hide or start other code, or deletes (handsFreeUnclear). Before its first request the agent is told that
+   * nobody will answer a question (HANDS_FREE_BRIEF). A chat that must stay read-only stays so.
    */
   async startHandsFree(chatId: string): Promise<void> {
     const chat = this.requireChat(chatId);
     if (this.mustStayReadOnly(chatId)) return;
     this.handsFreeChats.add(chatId);
+    // Told once, before its first request: nobody is there to answer a question (HANDS_FREE_BRIEF).
+    if (!chat.items.some((i) => i.kind === 'user')) this.preambles.set(chatId, [this.preambles.get(chatId), HANDS_FREE_BRIEF].filter(Boolean).join('\n\n'));
     if (chat.approval === 'full') return;
     this.confirmedFull.add(chatId);
     await this.setApproval(chatId, 'full');
