@@ -172,6 +172,33 @@ describe('hands-free: a chat voice started asks only for what matters', () => {
     ['npm install left-pad', /installs or fetches packages/],
   ])('a POSIX shell still asks: %s', (line, why) => expect(sh(line)).toMatch(why));
 
+  it.each([
+    // The owner's second run: finding Chrome, and checking the game's script in a temporary file.
+    "Test-Path C:\\Users\\me\\Desktop\\tic-tac-toe.html; (Get-Command code -ErrorAction SilentlyContinue).Source; (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe' -ErrorAction SilentlyContinue).'(default)'",
+    "$h = Get-Content C:\\Users\\me\\Desktop\\tic-tac-toe.html -Raw; $js = [regex]::Match($h, '(?s)<script>(.*)</script>').Groups[1].Value; $tmp = Join-Path $env:TEMP 'ttt-check.js'; Set-Content $tmp $js; node --check $tmp; if ($LASTEXITCODE -eq 0) { 'syntax OK' }; Remove-Item $tmp",
+    '$f = New-TemporaryFile; Set-Content $f.FullName x; Remove-Item -Path $f -Force -ErrorAction SilentlyContinue',
+    'Remove-Item $env:TEMP\\check.js',
+  ])('PowerShell reading the registry or removing its own temporary file runs: %s', (line) => expect(ps(line)).toBeUndefined());
+
+  it('a POSIX shell removing its own temporary file runs', () => {
+    expect(sh('tmp=$(mktemp); echo hi > "$tmp"; node --check "$tmp"; rm -f "$tmp"')).toBeUndefined();
+    expect(sh('rm /tmp/check.js')).toBeUndefined();
+  });
+
+  it.each([
+    ["$x = 'C:\\Users\\me\\notes.txt'; Remove-Item $x", /deletes files/],
+    ['$t = $env:TEMP; Remove-Item $t', /deletes files/],
+    ["$tmp = Join-Path $env:TEMP 'a.js'; $tmp = 'C:\\notes.txt'; Remove-Item $tmp", /deletes files/],
+    ['Remove-Item $env:TEMP\\..\\notes.txt', /deletes files/],
+    ['Remove-Item $env:TEMP\\*', /deletes files/],
+    ['Remove-ItemProperty HKCU:\\Software\\x -Name y', /changes how the computer starts/],
+    ['New-Item -Path HKCU:\\Software\\x', /changes how the computer starts/],
+  ])('PowerShell still asks: %s', (line, why) => expect(ps(line)).toMatch(why));
+
+  it.each(['rm -rf /tmp/build', 'tmp=/home/me/notes.txt; rm "$tmp"', 'rm "$HOME/notes.txt"'])('a POSIX shell still asks before deleting: %s', (line) =>
+    expect(sh(line)).toMatch(/deletes files/),
+  );
+
   it('only on Full auto: a lower level is not changed', () => {
     expect(commandGuard('rm notes.txt', none, false, false, true)).toBeUndefined();
     expect(commandGuard("echo 'a'", none, true, false, false)).toMatch(/quotes, backslashes/);

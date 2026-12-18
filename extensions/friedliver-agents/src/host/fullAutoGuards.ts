@@ -201,14 +201,59 @@ const HF_RUNS_CODE = new RegExp(
 const HF_VAR_RUN = new RegExp(AT + String.raw`\$\{?\w`);
 /** A quoted or backslashed program, in POSIX shells: 'rm' -rf x, \rm x. (In PowerShell a quoted string there is data.) */
 const HF_QUOTED_PROGRAM = new RegExp(AT + String.raw`(?:(?:''|"")\s*[^\s|;&)>]|\\\w)`);
-/** Words that build or load code, or change the machine for good, anywhere in the line, quoted or not. */
+/** Words that build or load code, or change the machine for good (reg add, the startup folder), anywhere in the line. */
 const HF_RISKY_WORDS =
-  /\b(?:scriptblock|invokecommand|executioncontext|add-type|frombase64string|download(?:string|file|data)|webclient|net\.http|reflection\.assembly|assembly\]::load|comobject|set-alias|new-alias|set-executionpolicy|register-scheduledtask|schtasks|crontab|launchctl|systemctl|base64\s+(?:-d|--decode)|xxd\s+-r)\b|\.invoke\s*\(|\bHK(?:LM|CU|CR|U|EY_\w+)\b|registry::|\breg(?:\.exe)?\s+(?:add|delete|import)\b|start menu[\\/]programs[\\/]startup/i;
-/** Deleting: a delete program where a command starts, find -delete, xargs or -exec rm, a .NET Delete(). */
-const HF_DELETES = new RegExp(
-  AT + String.raw`(?:rm|rmdir|rd|del|erase|unlink|shred|remove-item|ri|clear-content|clc)(?:\.exe)?(?=[\s;|&)]|$)|\s-delete\b|(?:xargs|-exec(?:dir)?)\s+(?:-\S+\s+)*(?:rm|del)\b|(?:\.|::)delete\s*\(`,
-  'i',
-);
+  /\b(?:scriptblock|invokecommand|executioncontext|add-type|frombase64string|download(?:string|file|data)|webclient|net\.http|reflection\.assembly|assembly\]::load|comobject|set-alias|new-alias|set-executionpolicy|register-scheduledtask|schtasks|crontab|launchctl|systemctl|base64\s+(?:-d|--decode)|xxd\s+-r)\b|\.invoke\s*\(|\breg(?:\.exe)?\s+(?:add|delete|import|copy|restore|load)\b|start menu[\\/]programs[\\/]startup/i;
+/** The registry: reading it (where an app is installed) is fine; a cmdlet that writes there asks. */
+const HF_REGISTRY = /\bHK(?:LM|CU|CR|U|EY_\w+)\b|registry::/i;
+const HF_WRITES_ITEM = /\b(?:set|new|remove|rename|clear|copy|move)-item(?:property)?\b|(?:^|[;|{(\s])(?:sp|ni|ri|rp|rni|rnp|clp|cpp|mp|cpi|mi)(?=\s)/i;
+/** A delete program where a command starts. */
+const DELETE_PROGRAMS = 'rm|rmdir|rd|del|erase|unlink|shred|remove-item|ri|clear-content|clc';
+const HF_DELETES = new RegExp(AT + String.raw`(?:${DELETE_PROGRAMS})(?:\.exe)?(?=[\s;|&)]|$)`, 'i');
+/** Deleting any other way: find -delete, xargs or -exec rm, a .NET Delete(). These always ask. */
+const HF_DELETES_OTHER = /\s-delete\b|(?:xargs|-exec(?:dir)?)\s+(?:-\S+\s+)*(?:rm|del)\b|(?:\.|::)delete\s*\(/i;
+/**
+ * A value naming one temporary file (or a new temporary folder): a child of $env:TEMP, GetTempFileName(), New-TemporaryFile,
+ * mktemp, a path under $TMPDIR or /tmp. The temporary folder itself is not one.
+ */
+const TEMP_VALUE = /^\(?\s*(?:join-path\s+(?:-path\s+)?["']?\$env:(?:temp|tmp)["']?\s+(?:-childpath\s+)?["']?[\w.-]|["']?\$env:(?:temp|tmp)[\\/][^*?\s"']|\[(?:system\.)?io\.path\]::gettempfilename\(\)|\(?new-temporaryfile\b|\$\(\s*mktemp\b|["']?\$\{?TMPDIR\}?\/[^*?\s"']|["']?\/tmp\/[^*?\s"'])/i;
+const TEMP_PATH = /^(?:\$env:(?:temp|tmp)|\$\{?TMPDIR\}?|\/tmp)[\\/][^*?\s]+$/i;
+
+/**
+ * Whether every delete program in `line` deletes only temporary files the line itself names: a variable each of whose
+ * assignments in the line is a temporary place ($tmp = Join-Path $env:TEMP 'check.js', tmp=$(mktemp)), or a path under
+ * $env:TEMP, $TMPDIR or /tmp. An agent checking its work (write a file, run node --check on it, remove it) then
+ * does not ask; any other target, a pattern, "..", or a recursive delete asks. Fails closed: a delete it cannot read asks.
+ */
+function deletesOnlyTemp(line: string): boolean {
+  const temp = new Map<string, boolean>();
+  for (const [, name, value] of line.matchAll(/(?:^|[;&|{(\n]\s*)\$?([A-Za-z_]\w*)\s*=(?!=)\s*([^;\n]*)/g))
+    temp.set(name.toLowerCase(), (temp.get(name.toLowerCase()) ?? true) && TEMP_VALUE.test(value.trim()));
+  const isTemp = (word: string) => {
+    const w = word.replace(/^["']|["']$/g, '');
+    if (w.includes('..')) return false;
+    const v = /^\$\{?(\w+)\}?$/.exec(w);
+    return v ? temp.get(v[1].toLowerCase()) === true : TEMP_PATH.test(w);
+  };
+  let seen = 0;
+  for (const seg of line.split(/;|&&|\|\||\n|\||[{}()]|\$\(/)) {
+    const words = seg.trim().split(/\s+/).filter(Boolean);
+    if (words[0] === 'sudo') words.shift();
+    if (!new RegExp(`^(?:${DELETE_PROGRAMS})(?:\\.exe)?$`, 'i').test(words[0] ?? '')) continue;
+    seen++;
+    const targets: string[] = [];
+    for (let i = 1; i < words.length; i++) {
+      const w = words[i];
+      if (/^-(?:path|literalpath)$/i.test(w)) continue;
+      if (/^-(?:erroraction|ea|warningaction|wa|include|exclude|filter)$/i.test(w)) { i++; continue; }
+      if (/^-(?:recurse|-recursive|[fivdR]*[rR][fivdR]*)$/i.test(w)) return false;
+      if (w.startsWith('-')) continue;
+      targets.push(w);
+    }
+    if (!targets.length || !targets.every(isTemp)) return false;
+  }
+  return seen > 0;
+}
 
 /**
  * The parts of `line` a shell runs as code. Quoted text is dropped, in one pass so a quote inside the other kind
@@ -235,8 +280,8 @@ function handsFreeUnclear(line: string, powershell: boolean): string | undefined
   if (/`|<\(|>\(/.test(code)) return 'the command uses command substitution, which FriedLiver can\'t check';
   if (HF_RUNS_CODE.test(code) || (!powershell && HF_VAR_RUN.test(code))) return 'the command runs code it builds, or another shell';
   if (!powershell && HF_QUOTED_PROGRAM.test(code)) return 'the command\'s program is quoted, which FriedLiver can\'t check';
-  if (HF_RISKY_WORDS.test(line)) return 'the command builds or loads code, or changes how the computer starts';
-  if (HF_DELETES.test(code)) return 'the command deletes files';
+  if (HF_RISKY_WORDS.test(line) || (HF_REGISTRY.test(line) && HF_WRITES_ITEM.test(code))) return 'the command builds or loads code, or changes how the computer starts';
+  if (HF_DELETES_OTHER.test(code) || (HF_DELETES.test(code) && !deletesOnlyTemp(line))) return 'the command deletes files';
   if (PIPE_FROM_FETCHER.test(line)) return 'the command pipes a download into another program';
   for (const part of unquoted(line).split(/[;&|\n]/)) {
     const words = part.trim().split(/\s+/);
