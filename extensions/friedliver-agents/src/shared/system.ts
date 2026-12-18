@@ -245,7 +245,7 @@ export function describeTarget(target: string): string {
 export interface SystemSettingsView {
   /** macOS or Windows; false on Linux, where every tool says it isn't supported. */
   supported: boolean;
-  platform: 'mac' | 'win' | 'other';
+  platform: 'mac' | 'win' | 'linux' | 'other';
   enabled: boolean;
   fullAutoAllowed: boolean;
   /** friedliver.system.appControl: how much the system_ui_* tools do before they ask (appControlMode.ts). */
@@ -262,7 +262,8 @@ export interface SystemSettingsView {
 
 /** Tools that don't exist on a platform: the page shows them off, and they answer "not supported". */
 export function unsupportedOn(platform: SystemSettingsView['platform']): SystemTool[] {
-  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut'] : [...SYSTEM_TOOLS];
+  // Linux (X11, with its helper): no Apple Shortcuts, and the volume is not set from here yet.
+  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut'] : platform === 'linux' ? ['system_shortcut', 'system_volume'] : [...SYSTEM_TOOLS];
 }
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----

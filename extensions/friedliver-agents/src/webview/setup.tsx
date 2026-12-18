@@ -272,7 +272,9 @@ export function FlowPage({ view }: { view: FlowView | null }) {
         <h1>
           <BrandMark size={20} /> Set up FriedLiver
         </h1>
-        {view.platform === 'other' ? (
+        {view.platform === 'other' && view.linuxControl ? (
+          <p class="hint">App control works here (Linux, X11) with nothing to grant: agents can read and use other apps' windows. Voice and the guided try are not on Linux yet. Pick the agent you work with.</p>
+        ) : view.platform === 'other' ? (
           <p class="hint">App control and voice are not supported on Linux yet: agents cannot read or use other apps here. Pick the agent you work with.</p>
         ) : (
           <p class="hint">A few choices, then a quick try. You can come back any time: FriedLiver: Set Up App Control, or the Companion’s menu.</p>

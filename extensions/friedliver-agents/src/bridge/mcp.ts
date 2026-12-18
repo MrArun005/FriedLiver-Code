@@ -527,7 +527,7 @@ export const OMIT_ENV = 'FRIEDLIVER_OMIT_TOOLS';
  * when the user turned them off or there is no system host, the ones turned off one by one, and the
  * index_* tools when the project index is off.
  */
-export function omittedTools(o: { platform: 'mac' | 'win' | 'other'; system?: { enabled: boolean; tools: Record<SystemTool, boolean> }; index: boolean }): string[] {
+export function omittedTools(o: { platform: 'mac' | 'win' | 'linux' | 'other'; system?: { enabled: boolean; tools: Record<SystemTool, boolean> }; index: boolean }): string[] {
   const off = new Set<string>(!o.system?.enabled ? SYSTEM_TOOLS : [...unsupportedOn(o.platform), ...SYSTEM_TOOLS.filter((t) => !o.system!.tools[t])]);
   if (!o.index) for (const t of TOOLS) if (t.name.startsWith('index_')) off.add(t.name);
   return [...off];

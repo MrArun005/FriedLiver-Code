@@ -332,7 +332,8 @@ export class Controller {
       links: () => (vscode.workspace.getConfiguration('friedliver.links').get('openIn') === 'external' ? 'external' : 'builtin'),
       openInBrowser: (url, signal) => this.browser.call({ tool: 'browser_open', url }, signal),
       // The Mac's helper, built on macOS only (native/build.sh); a Mac build without it says so. Windows uses PowerShell instead.
-      ...(process.platform === 'darwin' && existsSync(path.join(context.extensionPath, 'bin', 'friedliver-ui')) ? { uiHelper: path.join(context.extensionPath, 'bin', 'friedliver-ui') } : {}),
+      // Linux (X11): the same commands from native/linux/friedliver-linux.py, put in bin/ by native/linux/install.sh.
+      ...((process.platform === 'darwin' || process.platform === 'linux') && existsSync(path.join(context.extensionPath, 'bin', 'friedliver-ui')) ? { uiHelper: path.join(context.extensionPath, 'bin', 'friedliver-ui') } : {}),
       appControl: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).appControl,
       whileIWork: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).whileIWork,
       teach: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).showMeHow,
@@ -2624,6 +2625,7 @@ export class Controller {
       tryIt: async (progress) => {
         const platform = system.platform;
         if (!platform) return { status: 'failed', steps: [], error: 'App control is not supported on this system yet.' };
+        if (platform === 'linux') return { status: 'failed', steps: [], error: "The guided try isn't on Linux yet. App control works: ask an agent to use an app." };
         const result = await runTryIt({ control: system, platform, progress });
         this.systemLog.appendLine(`${new Date().toISOString()} setup try-it: ${result.status}${result.error ? ` (${result.error})` : ''}`);
         return result;

@@ -3,6 +3,7 @@
 // attributes to the editor that started it, as it does the system_ui_* helper. Windows: the microphone privacy
 // switches in the registry (UI Automation needs no permission). Fixed programs and text, as in system.ts.
 import { jxa, powershell, spawnRunner, systemPlatform, type Exec, type Runner } from './system';
+import { controlPlatform } from './controlPlatform';
 import { parseChecker, setupRows, type SetupPlatform, type SetupView } from '../shared/setup';
 
 /**
@@ -79,12 +80,12 @@ export function checkExec(platform: 'mac' | 'win'): Exec {
   return platform === 'mac' ? { ...jxa(MAC_CHECK), timeoutMs: 10_000 } : { ...powershell(WIN_CHECK), timeoutMs: 20_000 };
 }
 
-/** What the OS says now. On Linux (and anything else), no rows: app control is not supported there yet. */
+/** What the OS says now. On Linux (and anything else), no rows: there is nothing to grant (X11), or no app control. */
 export async function checkPermissions(opts: { platform?: NodeJS.Platform; run?: Runner; now?: () => number } = {}): Promise<SetupView> {
   const p = systemPlatform(opts.platform);
   const platform: SetupPlatform = p ?? 'other';
   const at = (opts.now ?? Date.now)();
-  if (!p) return { platform, rows: [], at };
+  if (!p) return { platform, rows: [], at, ...(controlPlatform(opts.platform) === 'linux' ? { linuxControl: true } : {}) };
   const run = opts.run ?? spawnRunner(p);
   const r = await run(checkExec(p), new AbortController().signal).catch(() => ({ code: 1, stdout: '', stderr: '' }));
   return { platform, rows: setupRows(platform, parseChecker(r.stdout)), at };

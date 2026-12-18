@@ -98,6 +98,7 @@ import { RULES_CAP, type Rules } from './sharedRules';
 import { DISCUSS_READ_ONLY, Discussions, discussionAllows, discussionAllowsBridge } from './discuss';
 import { currentModel, modelCatalog, sameModel, type Who } from '../shared/discussMentions';
 import { perfMark } from '@friedliver/main/perf';
+import { controlPlatform } from './controlPlatform';
 
 const READ_ONLY = 'This chat only proposes text: FriedLiver refuses file access, commands and tools in it.';
 /** Each prompt of a chat that must stay read only says so: an adapter that can hold itself to it (Antigravity's talk only) does, whatever its mode. */
@@ -1948,7 +1949,7 @@ export class AgentCore {
 
   /** The tools a session isn't offered: system_* this computer lacks or the user turned off, index_* with the index off. */
   private omittedTools(): string[] {
-    const platform = process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'other';
+    const platform = controlPlatform() ?? 'other';
     const index = !!this.options.index && (this.options.indexEnabled?.() ?? true);
     return omittedTools({ platform, system: this.options.system?.settings(), index });
   }

@@ -56,7 +56,7 @@ export function findUndoItem(nodes: { id: string; role: string; name: string; di
 }
 
 /** What a system_window action left that the window's own "restore" takes back; undefined when it cannot be undone. */
-export function windowUndoable(platform: 'mac' | 'win' | null, action: string, before: { fullScreen?: boolean; minimized?: boolean; maximized?: boolean } | undefined): 'fullScreen' | 'minimized' | 'maximized' | undefined {
+export function windowUndoable(platform: 'mac' | 'win' | 'linux' | null, action: string, before: { fullScreen?: boolean; minimized?: boolean; maximized?: boolean } | undefined): 'fullScreen' | 'minimized' | 'maximized' | undefined {
   if (!before || before.fullScreen || before.minimized || before.maximized) return undefined;
   if (action === 'full_screen') return 'fullScreen';
   if (action === 'minimize') return 'minimized';

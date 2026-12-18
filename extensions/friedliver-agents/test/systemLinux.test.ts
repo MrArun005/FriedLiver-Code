@@ -1,0 +1,145 @@
+// App control on Linux (X11): the same helper protocol as the Mac's, from native/linux/friedliver-linux.py under the
+// names bin/friedliver-ui and bin/friedliver-screen. The helper is mocked here; native/linux/install.sh puts it in bin/.
+import os from 'node:os';
+import path from 'node:path';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { describe, expect, it } from 'vitest';
+import { controlPlatform } from '../src/host/controlPlatform';
+import { desktopEntryName, linuxAppDirs, linuxControl, NOT_ON_LINUX, SystemControl, type Exec, type ExecResult } from '../src/host/system';
+import { unsupportedOn } from '../src/shared/system';
+
+const signal = new AbortController().signal;
+const BIN = '/app/bin';
+const UI = path.join(BIN, 'friedliver-ui');
+const SCREEN = path.join(BIN, 'friedliver-screen');
+const APPS = { apps: [{ name: 'Mousepad', pid: 701, path: '/usr/bin/mousepad' }], windows: [{ id: 31457283, app: 'Mousepad', pid: 701, title: 'note.txt - Mousepad' }] };
+
+function control(reply: (e: Exec) => object | undefined = () => undefined, over: { env?: NodeJS.ProcessEnv; helper?: string | null; other?: (e: Exec) => ExecResult } = {}) {
+  const runs: Exec[] = [];
+  const sys = new SystemControl({
+    platform: 'linux',
+    env: over.env ?? { DISPLAY: ':99', PATH: '/usr/bin' },
+    home: '/nonexistent-home',
+    shotsBase: os.tmpdir(),
+    appDirs: [],
+    uiSettleMs: 0,
+    ...(over.helper === null ? {} : { uiHelper: over.helper ?? UI }),
+    run: async (e): Promise<ExecResult> => {
+      runs.push(e);
+      if (e.file === SCREEN && e.args[0] === 'apps') return { code: 0, stdout: `${JSON.stringify(APPS)}\n`, stderr: '' };
+      if (e.file === UI || e.file === SCREEN) return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...reply(e) })}\n`, stderr: '' };
+      return over.other?.(e) ?? { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  return { sys, runs, ui: () => runs.filter((r) => r.file === UI) };
+}
+
+describe('when Linux app control is on', () => {
+  it('needs the helper and an X display', () => {
+    expect(linuxControl('linux', UI, { DISPLAY: ':0' })).toBe(true);
+    expect(linuxControl('linux', undefined, { DISPLAY: ':0' })).toBe(false);
+    expect(linuxControl('linux', UI, {})).toBe(false);
+    expect(linuxControl('darwin', UI, { DISPLAY: ':0' })).toBe(false);
+  });
+
+  it('says "not on Linux" without the helper or without a display, and runs nothing', async () => {
+    for (const over of [{ helper: null }, { env: { PATH: '/usr/bin' } }]) {
+      const { sys, runs } = control(undefined, over);
+      await expect(sys.prepare({ tool: 'system_apps' })).rejects.toThrow(NOT_ON_LINUX);
+      expect(runs).toEqual([]);
+    }
+  });
+
+  it('is off for the shared platform check until a real Linux control turns it on', () => {
+    expect(controlPlatform('darwin')).toBe('mac');
+    expect(controlPlatform('win32')).toBe('win');
+    // Tests name their platform, so they never turn it on: Linux reads as unsupported here.
+    expect(controlPlatform('linux')).toBeNull();
+  });
+
+  it('leaves out only Shortcuts and the volume', () => {
+    expect(unsupportedOn('linux')).toEqual(['system_shortcut', 'system_volume']);
+  });
+});
+
+describe('installed apps on Linux (.desktop files)', () => {
+  it('reads an application entry, and skips hidden ones and other types', () => {
+    expect(desktopEntryName('[Desktop Entry]\nType=Application\nName=Mousepad\nExec=mousepad %U\n')).toBe('Mousepad');
+    expect(desktopEntryName('[Desktop Entry]\nType=Application\nName=X\nNoDisplay=true\n')).toBeUndefined();
+    expect(desktopEntryName('[Desktop Entry]\nType=Application\nName=X\nHidden=true\n')).toBeUndefined();
+    expect(desktopEntryName('[Desktop Entry]\nType=Link\nName=X\n')).toBeUndefined();
+    // Only the [Desktop Entry] group's Name: an action's own name is not the app's.
+    expect(desktopEntryName('[Desktop Action new]\nName=New Window\n[Desktop Entry]\nType=Application\nName=Firefox\n')).toBe('Firefox');
+  });
+
+  it('looks in XDG_DATA_HOME, then each XDG_DATA_DIRS folder', () => {
+    expect(linuxAppDirs('/home/a', { XDG_DATA_HOME: '/d/home', XDG_DATA_DIRS: '/d/one:/d/two' })).toEqual(['/d/home/applications', '/d/one/applications', '/d/two/applications']);
+    expect(linuxAppDirs('/home/a', {})).toEqual(['/home/a/.local/share/applications', '/usr/local/share/applications', '/usr/share/applications']);
+  });
+
+  it('lists the apps found in those folders by name', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'fl-desktop-'));
+    await mkdir(path.join(dir, 'applications'));
+    await writeFile(path.join(dir, 'applications', 'mousepad.desktop'), '[Desktop Entry]\nType=Application\nName=Mousepad\n');
+    await writeFile(path.join(dir, 'applications', 'hidden.desktop'), '[Desktop Entry]\nType=Application\nName=Hidden\nNoDisplay=true\n');
+    const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':99' }, uiHelper: UI, home: dir, shotsBase: os.tmpdir(), appDirs: [path.join(dir, 'applications')], run: async () => ({ code: 0, stdout: '', stderr: '' }) });
+    expect(await sys.installedApps()).toEqual([{ name: 'Mousepad', path: path.join(dir, 'applications', 'mousepad.desktop') }]);
+  });
+});
+
+describe('Linux tools through the helper', () => {
+  it('lists running apps and windows with the screen helper', async () => {
+    const { sys, runs } = control();
+    const text = await (await sys.prepare({ tool: 'system_apps' })).run(signal);
+    expect(text).toContain('Mousepad');
+    expect(runs.some((r) => r.file === SCREEN && r.args[0] === 'apps')).toBe(true);
+  });
+
+  it('reads an app window with the same read command as the Mac', async () => {
+    const { sys, ui } = control((e) => (e.args[0] === 'read' ? { app: 'Mousepad', window: 'note.txt - Mousepad', nodes: [{ id: '0', role: 'window', name: 'note.txt - Mousepad' }] } : undefined));
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Mousepad' })).run(signal);
+    const read = ui().find((r) => r.args[0] === 'read');
+    expect(read?.args[1]).toBe('701');
+  });
+
+  it('brings an app or a named window to the front with the helper', async () => {
+    const { sys, ui } = control();
+    await (await sys.prepare({ tool: 'system_focus', app: 'Mousepad' })).run(signal);
+    expect(ui().at(-1)?.args).toEqual(['focus', '701']);
+    await (await sys.prepare({ tool: 'system_focus', window: 31457283 })).run(signal);
+    expect(ui().at(-1)?.args).toEqual(['focus', '701', '31457283']);
+  });
+
+  it('says when the app would not come to the front', async () => {
+    const { sys } = control((e) => (e.args[0] === 'focus' ? { error: 'background' } : undefined));
+    await expect((await sys.prepare({ tool: 'system_focus', app: 'Mousepad' })).run(signal)).rejects.toThrow(/did not come to the front/);
+  });
+
+  it('copies through the helper (xclip stays alive there), and reads with xclip', async () => {
+    const { sys, ui, runs } = control(undefined, { other: (e) => (e.args.includes('-o') ? { code: 1, stdout: '', stderr: 'Error: target STRING not available' } : { code: 0, stdout: '', stderr: '' }) });
+    await (await sys.prepare({ tool: 'system_clipboard_write', text: 'hi there' })).run(signal);
+    expect(ui().at(-1)).toMatchObject({ args: ['copy'], input: 'hi there' });
+    // xclip answers 1 for an empty clipboard: that is no text, not a failure.
+    expect(await (await sys.prepare({ tool: 'system_clipboard_read' })).run(signal)).toMatch(/holds no text/);
+    expect(runs.some((r) => r.file === '/usr/bin/xclip' && r.args.includes('-o'))).toBe(true);
+  });
+
+  it('turns the helper\'s Linux refusals into words the agent can act on', async () => {
+    for (const [error, words] of [
+      ['wayland', /X11 session only/],
+      ['noaccessibility', /no accessibility tree/],
+      ['nowindow', /no window on screen/],
+      ['noclipboard', /clipboard did not take/],
+    ] as const) {
+      const { sys } = control(() => ({ error }));
+      const tool = error === 'noclipboard' ? ({ tool: 'system_clipboard_write', text: 'x' } as const) : ({ tool: 'system_ui_read', app: 'Mousepad' } as const);
+      await expect((await sys.prepare(tool)).run(signal), error).rejects.toThrow(words);
+    }
+  });
+
+  it('does not set the volume or run Shortcuts on Linux', async () => {
+    const { sys } = control();
+    await expect(sys.prepare({ tool: 'system_volume', level: 50 } as never).then((p) => p.run(signal))).rejects.toThrow(/volume on Linux/);
+    await expect(sys.prepare({ tool: 'system_shortcut', name: 'X' })).rejects.toThrow(/macOS only/);
+  });
+});

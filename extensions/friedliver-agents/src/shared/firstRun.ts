@@ -66,6 +66,8 @@ export interface TryState {
 
 export interface FlowView {
   platform: SetupPlatform;
+  /** Linux with its X11 helper (SetupView.linuxControl). */
+  linuxControl?: boolean;
   /** The steps for this machine, fixed when the page opened (so granting the last permission does not move them). */
   steps: FlowStep[];
   step: FlowStep;
