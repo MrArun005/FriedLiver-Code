@@ -150,9 +150,12 @@ function audioContext(bytes) {
   return Math.min(1500, Math.max(512, Math.ceil((frames * 1.25 + 128) / 64) * 64));
 }
 
-/** Words whisper is told to expect: the wake word's name and a few app names, so "React" is not "Rehact". */
+/**
+ * Words whisper is told to expect: the wake word's name, a few app names (so "React" is not "Rehact") and the commands
+ * the Companion does itself (so "pause the music" is not "pass the music", heard so from Windows' Zira voice).
+ */
 function prompt(names = [], apps = []) {
-  const said = [...names.slice(0, 3).map((n) => `Hey ${n}.`), 'Open VS Code, Chrome, Notepad.', 'Scroll down. Next tab.', 'React, Vite, npm.'];
+  const said = [...names.slice(0, 3).map((n) => `Hey ${n}.`), 'Open VS Code, Chrome, Notepad.', 'Scroll down. Next tab.', 'Pause the music. Next song. Set a timer for 5 minutes.', 'React, Vite, npm.'];
   const extra = apps.filter((a) => /^[\p{L}\p{N} .+-]{2,24}$/u.test(a)).slice(0, 12);
   return (said.join(' ') + (extra.length ? ` ${extra.join(', ')}.` : '')).slice(0, 400);
 }
