@@ -36,8 +36,8 @@ On the first start FriedLiver opens **Set Up App Control** beside the Welcome pa
 6. **Try it**: FriedLiver opens TextEdit (Mac) or Notepad (Windows), makes a new document and fills in a line with
    its pointer showing. Close the window afterwards without saving. Then **Finish**: it doesn't open by itself again.
 
-For voice, install the **Companion** from the same release page (Mac: `Companion-macos.zip`; Windows: the
-Companion's `.exe`). On its first launch it shows its own setup: the character (the one you picked in FriedLiver
+For voice, install the **Companion**: it has its own releases (**Companion x.y** on the Releases page; the setup's
+Try it step has **Get the Companion**, which opens them). Mac: `Companion-macos.zip`; Windows: the Companion's Setup `.exe`. On its first launch it shows its own setup: the character (the one you picked in FriedLiver
 is already chosen), the wake word, and on the Mac **Allow…** for Microphone and Speech Recognition (macOS asks once).
 Then say "Hey Fox, open TextEdit and type hello": the try-it step ticks "Heard" when the request reaches FriedLiver.
 

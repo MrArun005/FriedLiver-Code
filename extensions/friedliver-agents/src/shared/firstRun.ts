@@ -165,6 +165,8 @@ export type FlowMessage =
   | { type: 'choose'; choices: SetupChoices }
   | { type: 'open'; key: string }
   | { type: 'reveal' }
+  /** Where to download the Companion (the host opens its own fixed page). */
+  | { type: 'companion' }
   | { type: 'checkAgent'; agent: SetupAgent }
   | { type: 'signIn'; agent: SetupAgent }
   | { type: 'try' }
@@ -193,6 +195,7 @@ export function parseFlowMessage(raw: unknown): FlowMessage | null {
     case 'ready':
     case 'recheck':
     case 'reveal':
+    case 'companion':
     case 'try':
     case 'finish':
     case 'close':

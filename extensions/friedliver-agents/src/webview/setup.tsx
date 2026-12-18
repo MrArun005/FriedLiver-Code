@@ -19,7 +19,8 @@ const AGENT_WORDS: Record<AgentTile['state'], string> = {
   'needs-sign-in': 'Installed, needs you to sign in',
   'not-installed': 'Not installed yet',
   error: 'Problem signing in',
-  unknown: 'Not checked yet',
+  // The page checks every unchecked agent as it opens (host/setupFlow.ts checkAgents).
+  unknown: 'Checking…',
 };
 
 /** The character pictures ship beside the stylesheets (media/characters): found from the page's own stylesheet link. */
@@ -37,7 +38,7 @@ function AgentStep({ view }: { view: FlowView }) {
   const tile = view.agents.find((a) => a.key === chosen);
   return (
     <>
-      <p class="hint">Your requests, typed or spoken, go to this agent. You can change it any time (Settings: friedliver.voice.agent).</p>
+      <p class="hint">Your requests, typed or spoken, go to this agent. You can change it any time.</p>
       <div class="setup-choices" role="listbox" aria-label="Agent">
         {view.agents.map((a) => (
           <ChoiceRow
@@ -254,6 +255,13 @@ function TryStep({ view }: { view: FlowView }) {
             'Waiting to hear you… (no Companion? typing in a chat works the same)'
           )}
         </p>
+        {!t.voiceHeard && (
+          <div class="setup-actions">
+            <Button size="sm" onClick={() => post({ type: 'companion' })}>
+              Get the Companion
+            </Button>
+          </div>
+        )}
       </div>
     </>
   );

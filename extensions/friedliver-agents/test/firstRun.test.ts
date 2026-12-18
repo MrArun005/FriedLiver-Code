@@ -28,6 +28,7 @@ import {
   wakePhrase,
   type AgentTile,
   type FlowView,
+  type SetupAgent,
   type SetupChoices,
   type TryState,
 } from '../src/shared/firstRun';
@@ -95,6 +96,7 @@ describe('the page’s messages', () => {
     expect(parseFlowMessage({ type: 'open', key: 'accessibility' })).toEqual({ type: 'open', key: 'accessibility' });
     expect(parseFlowMessage({ type: 'go', step: 'permissions' })).toEqual({ type: 'go', step: 'permissions' });
     expect(parseFlowMessage({ type: 'go', step: 'done; rm' })).toBeNull();
+    expect(parseFlowMessage({ type: 'companion', url: 'https://example.com' })).toEqual({ type: 'companion' });
     expect(parseFlowMessage({ type: 'signIn', agent: 'codex', method: 'password' })).toEqual({ type: 'signIn', agent: 'codex' });
     expect(parseFlowMessage({ type: 'signIn', agent: 'copilot' })).toBeNull();
     expect(parseFlowMessage({ type: 'reveal', path: '/Applications/Evil.app' })).toEqual({ type: 'reveal' });
@@ -158,16 +160,23 @@ describe('the character shared with the Companion', () => {
 });
 
 /** The flow with fake OS answers and settings that keep what is applied. */
-function harness(opts: { platform?: SetupView['platform']; rows?: PermissionRow[]; saved?: SetupChoices; finished?: boolean; agents?: AgentTile[]; refuse?: SetupChoices } = {}) {
+function harness(opts: { platform?: SetupView['platform']; rows?: PermissionRow[]; saved?: SetupChoices; finished?: boolean; agents?: AgentTile[]; refuse?: SetupChoices; found?: Partial<Record<SetupAgent, AgentTile['state']>> } = {}) {
   let now = 1_000_000;
   let rows = opts.rows ?? mac({ ...ALL_MAC, accessibility: 'missing' });
   const saved: SetupChoices = { ...opts.saved };
   const views: FlowView[] = [];
+  /** Each page drawn, with what was saved when it was drawn. */
+  const drawn: { step: string; saved: SetupChoices }[] = [];
   const calls: string[] = [];
+  let agents = opts.agents ?? [{ key: 'claude', name: 'Claude', state: 'needs-sign-in', available: true }, { key: 'codex', name: 'Codex', state: 'signed-in', available: true }];
   const deps: FlowDeps = {
     check: async () => ({ platform: opts.platform ?? 'mac', rows, at: now }),
-    agents: () => opts.agents ?? [{ key: 'claude', name: 'Claude', state: 'needs-sign-in', available: true }, { key: 'codex', name: 'Codex', state: 'signed-in', available: true }],
-    checkAgent: async (a) => void calls.push(`check ${a}`),
+    agents: () => agents,
+    checkAgent: async (a) => {
+      calls.push(`check ${a}`);
+      // As Agents & Accounts finds it: opts.found, else signed in.
+      agents = agents.map((t) => (t.key === a ? { ...t, state: opts.found?.[a] ?? 'signed-in' } : t));
+    },
     signIn: (a) => void calls.push(`signIn ${a}`),
     load: async () => ({ choices: { ...saved }, finished: !!opts.finished }),
     apply: async (c) => {
@@ -183,8 +192,12 @@ function harness(opts: { platform?: SetupView['platform']; rows?: PermissionRow[
       return { status: 'passed', app: 'TextEdit', steps: [{ what: 'Opened TextEdit', ok: true }, { what: 'Read it back', ok: true }] };
     },
     openPane: (k) => void calls.push(`open ${k}`),
+    getCompanion: () => void calls.push('companion'),
     reveal: () => void calls.push('reveal'),
-    post: (v) => void views.push(v),
+    post: (v) => {
+      views.push(v);
+      drawn.push({ step: v.step, saved: { ...saved } });
+    },
     close: () => void calls.push('close'),
     now: () => now,
   };
@@ -192,6 +205,7 @@ function harness(opts: { platform?: SetupView['platform']; rows?: PermissionRow[
   return {
     flow,
     views,
+    drawn,
     calls,
     saved,
     last: () => views.at(-1)!,
@@ -208,6 +222,31 @@ describe('the flow', () => {
     expect(h.last().choices).toEqual({ agent: 'codex', mode: 'careful', work: 'background' });
     expect(h.calls.filter((c) => c.startsWith('apply'))).toEqual([]);
     await h.flow.handle({ type: 'go', step: 'character' });
+    expect(h.saved).toEqual({ agent: 'codex', mode: 'careful', work: 'background' });
+    expect(h.last().step).toBe('character');
+  });
+
+  it('checks the agents nobody checked yet as it opens, and suggests the one found signed in', async () => {
+    const h = harness({
+      agents: [
+        { key: 'claude', name: 'Claude', state: 'unknown', available: true },
+        { key: 'codex', name: 'Codex', state: 'unknown', available: true },
+        { key: 'antigravity', name: 'Antigravity', state: 'unknown', available: false },
+      ],
+      found: { claude: 'not-installed', codex: 'signed-in' },
+    });
+    await h.flow.handle({ type: 'ready' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(h.calls.filter((c) => c.startsWith('check')).sort()).toEqual(['check claude', 'check codex']);
+    expect(h.last().agents.map((a) => a.state)).toEqual(['not-installed', 'signed-in', 'unknown']);
+    expect(h.last().choices.agent).toBe('codex');
+  });
+
+  it('Continue moves the page at once, and saves the suggestions after', async () => {
+    const h = harness();
+    await h.flow.handle({ type: 'ready' });
+    await h.flow.handle({ type: 'go', step: 'character' });
+    expect(h.drawn.find((d) => d.step === 'character')?.saved).toEqual({});
     expect(h.saved).toEqual({ agent: 'codex', mode: 'careful', work: 'background' });
     expect(h.last().step).toBe('character');
   });
@@ -265,7 +304,8 @@ describe('the flow', () => {
     await h.flow.handle({ type: 'ready' });
     await h.flow.handle({ type: 'signIn', agent: 'claude' });
     await h.flow.handle({ type: 'checkAgent', agent: 'claude' });
-    expect(h.calls).toEqual(['signIn claude', 'check claude']);
+    await h.flow.handle({ type: 'companion' });
+    expect(h.calls).toEqual(['signIn claude', 'check claude', 'companion']);
   });
 
   it('try it shows each step, a voice request heard, and Finish ends it for good', async () => {

@@ -23,6 +23,8 @@ export interface FlowDeps {
   openPane(key: string): void;
   /** Shows the app in Finder, to drag into a permission list. */
   reveal(): void;
+  /** Opens the Companion's downloads (it ships in its own releases, not FriedLiver's). */
+  getCompanion(): void;
   post(view: FlowView): void;
   close(): void;
   now(): number;
@@ -96,6 +98,9 @@ export class SetupFlow {
       case 'reveal':
         this.deps.reveal();
         return;
+      case 'companion':
+        this.deps.getCompanion();
+        return;
       case 'checkAgent':
         await this.deps.checkAgent(m.agent);
         this.deps.post(this.current());
@@ -131,6 +136,19 @@ export class SetupFlow {
     if (!choices.work) this.pending.work = RECOMMENDED.work;
     this.step = firstStep(this.steps, choices, finished);
     this.deps.post(this.current());
+    void this.checkAgents();
+  }
+
+  /**
+   * The agents nobody has checked yet are checked as the page opens, so a new person sees "Signed in" or "Not installed
+   * yet" without pressing Check; the suggestion follows what the checks find until the person picks one.
+   */
+  private async checkAgents(): Promise<void> {
+    const unchecked = this.deps.agents().filter((a) => a.available && a.state === 'unknown');
+    if (!unchecked.length) return;
+    await Promise.all(unchecked.map((a) => this.deps.checkAgent(a.key).catch(() => undefined)));
+    if (!this.choices.agent) this.pending.agent = suggestAgent(this.deps.agents());
+    this.deps.post(this.current());
   }
 
   /** To another step: back always; forward only past steps that are done (permissions may be skipped). */
@@ -139,17 +157,28 @@ export class SetupFlow {
     const from = steps.indexOf(this.step);
     const target = steps.indexOf(to);
     if (target < 0) return;
+    // The first step that still needs a choice, between here and there (permissions may be skipped).
+    const blocked = (choices: SetupChoices): FlowStep | undefined =>
+      steps.slice(from, target).find((s) => s !== 'permissions' && !canContinue(s, choices, this.view.rows).ok);
     if (target > from) {
-      await this.savePending();
-      const all = { ...this.choices };
-      for (let i = from; i < target; i++) {
-        const s = steps[i];
-        if (s !== 'permissions' && !canContinue(s, all, this.view.rows).ok) {
-          this.step = s;
-          this.deps.post(this.current());
-          return;
-        }
+      // As the page shows it: the recommendations count as picked.
+      const stop = blocked({ ...this.pending, ...this.choices });
+      if (stop) {
+        this.step = stop;
+        this.deps.post(this.current());
+        return;
       }
+      // The page moves at once; saving the recommendations (a few settings writes) follows. Should the save not keep
+      // a choice, the page goes back to the step that needs it.
+      this.step = to;
+      this.deps.post(this.current());
+      await this.savePending();
+      const lost = blocked(this.choices);
+      if (lost) {
+        this.step = lost;
+        this.deps.post(this.current());
+      }
+      return;
     }
     this.step = to;
     this.deps.post(this.current());

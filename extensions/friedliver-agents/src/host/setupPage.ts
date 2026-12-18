@@ -3,6 +3,7 @@ import { parseFlowMessage, type FlowView, type SetupChoices } from '../shared/fi
 import { SETTINGS_PANES, type SetupView } from '../shared/setup';
 import { checkPermissions } from './permissionCheck';
 import { SetupFlow, type FlowDeps } from './setupFlow';
+import { RELEASES_PAGE } from './updateCheck';
 import { webviewHtml, webviewOptions } from './webviews';
 
 export const SETUP_PANEL = 'friedliver.setupPanel';
@@ -97,6 +98,8 @@ export class SetupPage implements vscode.Disposable {
         if (url) void vscode.env.openExternal(vscode.Uri.parse(url, true));
       },
       reveal: () => host?.reveal(),
+      // The Companion has its own releases (companion-v*): the releases page, filtered to them, newest first.
+      getCompanion: () => void vscode.env.openExternal(vscode.Uri.parse(`${RELEASES_PAGE}?q=Companion`, true)),
       post: (view) => void this.post(view),
       close: () => panel.dispose(),
       now: () => Date.now(),
