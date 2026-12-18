@@ -28,6 +28,8 @@
 	<string>When you ask Companion to take notes of a call, it listens to the sound your Mac plays to hear the others in the call. The sound is turned into text on this Mac and is never recorded, kept or sent anywhere.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Companion turns what you say into text on this Mac only (on-device recognition), and sends just the text to FriedLiver or Apple Intelligence on this computer. No audio leaves the Mac or is kept.</string>
+	<key>NSPersonalVoiceUsageDescription</key>
+	<string>Companion can speak its replies using your Personal Voice.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>
