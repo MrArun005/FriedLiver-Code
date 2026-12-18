@@ -299,6 +299,7 @@ function menuTemplate() {
         { label: "Use the Character's Name", type: 'checkbox', checked: !String(settings.wakeName || '').trim(), click: (item) => setWakeOverride(item.checked ? '' : wakeNameNow()) },
         { label: `Name: ${wakeNameNow()}…`, click: openWakeName },
         { label: `Name Alone: “${wakeNameNow()}” Wakes Me Too`, type: 'checkbox', checked: !!settings.wakeBare, click: (item) => setWakeBare(item.checked) },
+        { label: 'Fewer False Wakes (beta)', type: 'checkbox', checked: !!settings.wakeStrict, click: (item) => { settings.wakeStrict = item.checked; saveSettings(); wakeRename(); } },
         ...(settings.wakeWord ? [{ label: settings.wakeMuted ? 'Unmute Wake Word' : 'Mute Wake Word', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
         { label: 'Sensitivity', submenu: wakeControls.SENSITIVITIES.map((s) => ({ label: wakeControls.TITLES[s], type: 'radio', checked: wakeControls.sensitivity(settings.wakeSensitivity) === s, click: () => { settings.wakeSensitivity = s; saveSettings(); } })) },
         { label: 'Its own small recognizer listens while on', enabled: false },
@@ -1078,7 +1079,7 @@ function wakeRename() {
 }
 function wakeListen() {
   if (!VOICE.ok || !settings.wakeWord || settings.wakeMuted || voiceNow.utterance || notesNow.id) { listener?.wakeOff(); wakeListening = false; wakeShown(); return; }
-  voiceWin.setWakeName(wakeNames(), !!settings.wakeBare);
+  voiceWin.setWakeName(wakeNames(), !!settings.wakeBare, !!settings.wakeStrict);
   listener = listener || makeListener();
   listener.wakeOn();
   wakeListening = true;

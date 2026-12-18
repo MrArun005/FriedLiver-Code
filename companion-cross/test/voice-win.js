@@ -101,8 +101,8 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
       console.log(`voice-win: without the wake word: ${JSON.stringify(quiet)}`);
       assert.ok(!quiet.wake, 'no wake word, no wake');
 
-      // Ordinary speech is not forced into the wake phrase: with the wake grammar alone, these came back as
-      // "okay <name>" / "hi <name>" at 0.68–0.85 (a dictation grammar beside it now hears them as themselves).
+      // Fewer False Wakes (beta): ordinary speech is not forced into the wake phrase. With the wake grammar alone these
+      // came back as "okay <name>" / "hi <name>" at 0.68–0.85; a dictation grammar beside it hears them as themselves.
       const speak = (text, file) => ps(String.raw`Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
 $s.Rate = -1
@@ -113,7 +113,7 @@ $s.Dispose()`, { VOICE_WAV: file, VOICE_SAID: text });
         const f = path.join(work, `ordinary-${i}.wav`);
         speak(text, f);
         for (const bare of [false, true]) {
-          const r = await voiceWin.wakeFile(f, 'Jarvis', 150_000, bare);
+          const r = await voiceWin.wakeFile(f, 'Jarvis', 150_000, bare, true);
           console.log(`voice-win: "${text}" (name alone ${bare ? 'on' : 'off'}): ${JSON.stringify(r)}`);
           assert.ok(!r.wake, `ordinary speech does not wake it: "${text}" heard as "${r.heard}"`);
         }
@@ -122,7 +122,7 @@ $s.Dispose()`, { VOICE_WAV: file, VOICE_SAID: text });
       // The name alone (Wake Word › Name Alone): "Jarvis, open Notepad" wakes it only when that is on.
       const named = path.join(work, 'name-alone.wav');
       speak('Jarvis, open Notepad and type hello', named);
-      const off = await voiceWin.wakeFile(named, 'Jarvis');
+      const off = await voiceWin.wakeFile(named, 'Jarvis', 150_000, false, true); // without the beta guard the grammar hears "okay Jarvis"
       const on = await voiceWin.wakeFile(named, 'Jarvis', 150_000, true);
       console.log(`voice-win: name alone off ${JSON.stringify(off)}, on ${JSON.stringify(on)}`);
       assert.ok(on.wake, `the name alone woke it (${on.error || 'not heard'})`);

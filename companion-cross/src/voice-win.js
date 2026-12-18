@@ -136,8 +136,9 @@ public static class FlVoice {
       if (String.IsNullOrEmpty(file) || !System.IO.File.Exists(file)) { Out("{\"error\":\"no wake word is set\",\"code\":\"recognition\"}"); return false; }
       var names = new List<string>();
       // A first line of "*": the name alone wakes it too (the greeting is optional).
-      bool bare = false;
-      foreach (string line in System.IO.File.ReadAllLines(file)) { string n = line.Trim(); if (n == "*") { bare = true; continue; } if (n.Length > 0 && n.Length <= 40 && !names.Contains(n)) names.Add(n); }
+      // A line of "!": Fewer False Wakes (beta): dictation beside the wake grammar, so ordinary speech is heard as itself.
+      bool bare = false, strict = false;
+      foreach (string line in System.IO.File.ReadAllLines(file)) { string n = line.Trim(); if (n == "*") { bare = true; continue; } if (n == "!") { strict = true; continue; } if (n.Length > 0 && n.Length <= 40 && !names.Contains(n)) names.Add(n); }
       if (names.Count == 0) { Out("{\"error\":\"no wake word is set\",\"code\":\"recognition\"}"); return false; }
       WakeEngine = new SpeechRecognitionEngine(Info);
       var phrase = new GrammarBuilder(); phrase.Culture = Info.Culture;
@@ -147,7 +148,7 @@ public static class FlVoice {
       WakeEngine.LoadGrammar(g);
       // Everything else people say, so ordinary speech is heard as itself and not forced into the wake phrase: with the
       // wake grammar alone, "open the browser and search for the weather" came back as "okay <name>" at 0.85.
-      try { var other = new DictationGrammar(); other.Name = "other"; WakeEngine.LoadGrammar(other); } catch (Exception) { }
+      if (strict) { try { var other = new DictationGrammar(); other.Name = "other"; WakeEngine.LoadGrammar(other); } catch (Exception) { } }
       // guess: the wake grammar's early guess in this utterance, when it already held the name; cleared once the
       // utterance ends (not on SpeechDetected, which CI's runner raised after the first guess on a cold start). Said in one breath ("Hey Thor, open Notepad and type hello"), dictation may
       // take the whole sentence in the end and garble the name ("paperwork all the notepad"), but the wake grammar's
@@ -155,7 +156,7 @@ public static class FlVoice {
       string guess = null; float guessSure = 0f;
       WakeEngine.SpeechHypothesized += delegate(object s, SpeechHypothesizedEventArgs e) {
         if (WakeDebug) Console.Error.WriteLine("wake-debug guess " + (e.Result.Grammar == null ? "?" : e.Result.Grammar.Name) + " " + e.Result.Confidence.ToString("0.00", CultureInfo.InvariantCulture) + " " + e.Result.Text);
-        if (guess != null || e.Result.Grammar == null || e.Result.Grammar.Name != "wake" || e.Result.Confidence < GuessFloor) return;
+        if (!strict || guess != null || e.Result.Grammar == null || e.Result.Grammar.Name != "wake" || e.Result.Confidence < GuessFloor) return;
         if (NameEnd(e.Result, names) < 0) return;
         guess = e.Result.Text; guessSure = e.Result.Confidence;
       };
@@ -173,7 +174,7 @@ public static class FlVoice {
         int last; float wordsSure; string said;
         if (recognized && e.Result.Grammar.Name == "wake") {
           try { end = (long)(e.Result.Audio.AudioPosition + e.Result.Audio.Duration).TotalMilliseconds; } catch (Exception) { }
-        } else if (recognized && WakeIn(e.Result, names, bare, out last, out wordsSure, out said)) {
+        } else if (strict && recognized && WakeIn(e.Result, names, bare, out last, out wordsSure, out said)) {
           sure = wordsSure; heard = said;
           end = WakeEndIn(e.Result.Audio, phrase);
           if (end <= 0) end = WordsEnd(e.Result, last);
@@ -554,11 +555,11 @@ function prepare(dir, installed) {
  * Companion's own name and the editor's named agents ("Hey Pilot"). Read each time it turns on.
  */
 /** bare: the name alone wakes it too, when a name is long enough (wake.bareAllowed); the helper reads a first line of "*". */
-function setWakeName(names, bare = false) {
+function setWakeName(names, bare = false, strict = false) {
   if (!wakePath) throw new Error('voice-win: prepare() first');
   const list = Array.isArray(names) ? names : [names];
   const all = list.flatMap((n) => wake.nameForms(n));
-  const head = bare && list.some(wake.bareAllowed) ? '*\n' : '';
+  const head = (bare && list.some(wake.bareAllowed) ? '*\n' : '') + (strict ? '!\n' : '');
   keep(wakePath, head + [...new Set(all)].join('\n') + '\n');
   return wakePath;
 }
@@ -667,8 +668,8 @@ function transcribeFile(wave, timeoutMs = 150_000) {
  * { wake: true, heard, confidence, endMs } (the first time it is heard, endMs where it ends in the audio),
  * { wake: false } or { wake: false, error, code }.
  */
-function wakeFile(wave, name, timeoutMs = 150_000, bare = false) {
-  const file = setWakeName(name, bare);
+function wakeFile(wave, name, timeoutMs = 150_000, bare = false, strict = false) {
+  const file = setWakeName(name, bare, strict);
   return new Promise((resolve) => {
     let result = null;
     const child = runHelper(['-Mode', 'wakefile', '-Wave', wave, '-Wake', file], (e) => {
