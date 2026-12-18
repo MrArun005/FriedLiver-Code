@@ -146,7 +146,7 @@ final class ToolbarController {
         var y = character.maxY + 4
         if y + size.height > screen.maxY { y = max(screen.minY + 6, character.minY - size.height - 4) }
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
-        panel.orderFrontRegardless()
+        panel.showOnEverySpace()
         let was = isVisible
         isVisible = true
         if !was { onChange() }

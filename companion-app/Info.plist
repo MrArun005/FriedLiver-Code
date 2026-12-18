@@ -21,7 +21,11 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Companion asks Spotify and Music what is playing, and tells them to play, pause and skip when you click those buttons.</string>
+	<string>Companion asks Spotify, Music and YouTube tabs in Chrome what is playing, and tells them to play, pause, skip and search when you ask.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Companion listens to your voice directions for Apple Intelligence when you press Listen.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Companion transcribes your voice directions on-device for Apple Intelligence.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>
