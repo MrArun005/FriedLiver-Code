@@ -1491,6 +1491,23 @@ const pinned = (call: string) => `${String.raw`$asked = {
 $gone = [FlUi]::Gone([int]$d.pid)
 if ($gone) { $gone } else { & $asked }`}`;
 
+/** A Store app's process by name, found through the ApplicationFrameHost frame that holds its window. */
+const PS_HOSTED = String.raw`Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$want = @($d.names | ForEach-Object { ([string]$_).ToLowerInvariant() })
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$frames = $root.FindAll([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'ApplicationFrameWindow')))
+foreach ($f in $frames) {
+  foreach ($k in $f.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+    $p = Get-Process -Id $k.Current.ProcessId -ErrorAction SilentlyContinue
+    if ($p -and ($want -contains $p.ProcessName.ToLowerInvariant())) { ConvertTo-Json -Compress -InputObject @{ pid = $p.Id; name = $p.ProcessName }; return }
+  }
+}
+'null'`;
+
+/** The Store (packaged) apps in Start: Calculator, Notepad, Paint on Windows 11 have no Start menu shortcut file. */
+const PS_START_APPS = String.raw`$all = @(Get-StartApps | Where-Object { $_.AppID -match '^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$' } | ForEach-Object { @{ name = [string]$_.Name; id = [string]$_.AppID } })
+ConvertTo-Json -Compress -Depth 3 -InputObject $all`;
+
 /** The app-control requests on Windows: the fixed call after FlUi's type, for one-off scripts and the long-lived host alike. */
 const UI_CALLS = {
   /** Asked before every system_ui_* step (which app is meant): in the host it costs no new PowerShell. */
@@ -1504,6 +1521,9 @@ const UI_CALLS = {
   uiPointer: pinned(psHeld(String.raw`[FlUi]::PtPointer([int]$d.pid, [string]$d.action, [int]$d.x, [int]$d.y, [int]$d.a, [int]$d.b, ($null -ne $d.expected), [int]$d.expected.window, [string]$d.expected.role, [string]$d.expected.name, [string]$(if ($d.expected -and $d.expected.path) { @($d.expected.path | ForEach-Object { '' + $_[0] + ',' + $_[1] }) -join ';' } else { '' }))`)),
   uiFocused: pinned(String.raw`[FlUi]::PtFocused([int]$d.pid)`),
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
+  /** Looked for again and again while system_open waits for a Store app's window: in the host, no new PowerShell each time. */
+  hosted: PS_HOSTED,
+  startApps: PS_START_APPS,
 } as const;
 export type UiOp = keyof typeof UI_CALLS;
 
@@ -1545,17 +1565,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 export const PS = {
   running: PS_RUNNING,
   /** A Store app's process by name, found through the ApplicationFrameHost frame that holds its window. */
-  hosted: String.raw`Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$want = @($d.names | ForEach-Object { ([string]$_).ToLowerInvariant() })
-$root = [System.Windows.Automation.AutomationElement]::RootElement
-$frames = $root.FindAll([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'ApplicationFrameWindow')))
-foreach ($f in $frames) {
-  foreach ($k in $f.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
-    $p = Get-Process -Id $k.Current.ProcessId -ErrorAction SilentlyContinue
-    if ($p -and ($want -contains $p.ProcessName.ToLowerInvariant())) { ConvertTo-Json -Compress -InputObject @{ pid = $p.Id; name = $p.ProcessName }; return }
-  }
-}
-'null'`,
+  hosted: PS_HOSTED,
   /** FriedLiver's own windows flash on the taskbar until it comes to the front (FlashWindowEx, FLASHW_ALL | TIMERNOFG). */
   flash: String.raw`Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices;
@@ -1568,6 +1578,12 @@ public static class FlFlash {
 foreach ($id in @($d.pids)) { $p = Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowHandle -ne 0) { [FlFlash]::Flash($p.MainWindowHandle) } }`,
   /** A file, folder or Start Menu shortcut, by literal path (no wildcards). */
   openPath: String.raw`Invoke-Item -LiteralPath ([string]$d.path)`,
+  /** The Store (packaged) apps in Start: Calculator, Notepad, Paint on Windows 11 have no Start menu shortcut file. */
+  startApps: PS_START_APPS,
+  /** One of those by its AppID (checked here and before), as Start opens it. */
+  openStoreApp: String.raw`$id = [string]$d.id
+if ($id -notmatch '^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$') { throw 'not a Store app id' }
+Start-Process -FilePath 'explorer.exe' -ArgumentList @(('shell:AppsFolder\' + $id))`,
   /** An http(s) URL, checked before: the default browser. */
   openUrl: String.raw`Start-Process -FilePath ([string]$d.url)`,
   openUrlIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string]$d.url)`,
@@ -1644,6 +1660,29 @@ $d = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($fl[1].Trim()))
 `;
 /** Past this many characters of -EncodedCommand a script goes on stdin behind PS_LOADER (the whole command line stays far under 32,767). */
 const PS_INLINE_MAX = 24_000;
+
+/** How a Store app's path is kept in the installed list: this, then its AppID. */
+const STORE_APP = 'shell:AppsFolder\\';
+const STORE_ID = /^[A-Za-z0-9.-]+_[a-z0-9]{13}![A-Za-z0-9._-]+$/;
+
+/** A Store app's AppID ("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App") from its kept path, or undefined. */
+export function storeAppId(p: string): string | undefined {
+  if (!p.startsWith(STORE_APP)) return undefined;
+  const id = p.slice(STORE_APP.length);
+  return STORE_ID.test(id) ? id : undefined;
+}
+
+/** Get-StartApps' Store apps as PS.startApps prints them: only well-formed names and AppIDs, at most 500. */
+export function parseStoreApps(stdout: string): { name: string; id: string }[] {
+  let raw: unknown;
+  try { raw = JSON.parse(stdout || '[]'); } catch { return []; }
+  const list = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? [raw] : [];
+  return list
+    .filter((x): x is { name: string; id: string } => !!x && typeof x.name === 'string' && typeof x.id === 'string')
+    .map((x) => ({ name: x.name.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 120), id: x.id }))
+    .filter((x) => x.name && STORE_ID.test(x.id))
+    .slice(0, 500);
+}
 
 export function powershell(script: string, data: unknown = {}, env: NodeJS.ProcessEnv = process.env): Exec {
   const json = Buffer.from(JSON.stringify(data), 'utf8').toString('base64');
@@ -1814,6 +1853,8 @@ export interface SystemDeps {
   openInBrowser?(url: string, signal: AbortSignal): Promise<string>;
   /** Where installed apps are looked for; the platform's own folders when not given. */
   appDirs?: string[];
+  /** Windows' Store apps (Get-StartApps: name and AppID), for tests; read from Windows when not given. */
+  storeApps?: { name: string; id: string }[];
   /** How long a window is given to settle after an action before it is read again (ms). */
   uiSettleMs?: number;
   /**
@@ -2273,7 +2314,8 @@ export class SystemControl {
       case 'system_open': {
         if ('app' in call) {
           const app = await this.installedApp(call.app);
-          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : powershell(PS.openPath, { path: app.path }, this.env);
+          const store = storeAppId(app.path);
+          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : store ? powershell(PS.openStoreApp, { id: store }, this.env) : powershell(PS.openPath, { path: app.path }, this.env);
           return done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
             await this.checked(exec, signal);
@@ -2293,6 +2335,7 @@ export class SystemControl {
           // A browser the person has, named: the page opens in it directly (a new tab, or its first window).
           const browser = await this.installedApp(call.in);
           if (appRisk(browser.name) !== 'browser') throw new Error(`${quote(browser.name)} isn't a web browser. Name one from system_apps, like "Google Chrome", or leave \`in\` out.`);
+          if (storeAppId(browser.path)) throw new Error(`${quote(browser.name)} is a Store app, which cannot be handed a page. Leave \`in\` out to use the system browser.`);
           const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', browser.path, href] } : powershell(PS.openUrlIn, { path: browser.path, url: href }, this.env);
           return done(`url:${siteOrigin(href)}`, href, `Open ${url.host} in ${browser.name}`, async (signal) => {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
@@ -3013,11 +3056,18 @@ export class SystemControl {
    * Windows: a Store app (Settings, Calculator) by its process name. Its window is ApplicationFrameHost's frame, so the
    * process has no main window of its own and the running list leaves it out.
    */
+  /** A fixed script as a one-off PowerShell, or as that op in the long-lived host when there is one (no new PowerShell). */
+  private hostable(op: UiOp, data: object, timeoutMs: number): Exec {
+    const e: Exec = { ...powershell(PS[op], data, this.env), timeoutMs };
+    if (this.uiHost) this.uiOps.set(e, { op, data });
+    return e;
+  }
+
   private async hostedApp(want: string | string[]): Promise<RunningApp | undefined> {
     const names = (Array.isArray(want) ? want : [want]).filter(Boolean);
     if (this.platform !== 'win' || !names.length) return undefined;
     try {
-      const r = await this.run({ ...powershell(PS.hosted, { names }, this.env), timeoutMs: 30_000 }, new AbortController().signal);
+      const r = await this.run(this.hostable('hosted', { names }, 30_000), new AbortController().signal);
       const v = JSON.parse(r.stdout.trim().split('\n').pop() || 'null') as { pid: number; name: string } | null;
       return v && Number.isSafeInteger(v.pid) && v.pid > 0 ? { name: v.name || names[0], pid: v.pid } : undefined;
     } catch {
@@ -3129,7 +3179,26 @@ export class SystemControl {
         if (out.size >= 2000) break;
       }
     }
+    // A Start menu shortcut wins where an app has both; a Store app is opened by its AppID (storeAppId).
+    for (const s of await this.storeApps()) {
+      if (!out.has(s.name.toLowerCase()) && out.size < 2000) out.set(s.name.toLowerCase(), { name: s.name, path: `${STORE_APP}${s.id}` });
+    }
     return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Windows' Store apps in Start (Get-StartApps), read once and kept 10 minutes; none in tests unless they say. */
+  private storeAppsRead?: { at: number; value: Promise<{ name: string; id: string }[]> };
+  private storeApps(): Promise<{ name: string; id: string }[]> {
+    if (this.platform !== 'win') return Promise.resolve([]);
+    if (this.deps.storeApps) return Promise.resolve(this.deps.storeApps);
+    if (this.deps.run || this.deps.appDirs) return Promise.resolve([]);
+    const kept = this.storeAppsRead;
+    if (kept && Date.now() - kept.at < 10 * 60_000) return kept.value;
+    const value = this.checked(this.hostable('startApps', {}, 20_000), new AbortController().signal)
+      .then((r) => parseStoreApps(r.stdout))
+      .catch(() => [] as { name: string; id: string }[]);
+    this.storeAppsRead = { at: Date.now(), value };
+    return value;
   }
 
   private appDirs(): string[] {
