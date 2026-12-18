@@ -40,6 +40,11 @@ export interface NewChat {
   /** The named agent this chat is (workforce.ts), and what it may use. */
   crew?: string;
   role?: RoleKey;
+  /**
+   * With no folder open, work in FriedLiver's own empty folder (CoreOptions.noFolderCwd) instead of refusing: a spoken
+   * request is mostly about apps, and a new person has no folder open yet.
+   */
+  noFolder?: boolean;
 }
 
 /** How a turn ended, and what the agent said in it. */

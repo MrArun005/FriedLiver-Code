@@ -31,7 +31,8 @@ export interface VoiceStopListener {
 
 /** The part of AgentCore voice uses. */
 export interface VoiceCore {
-  createChat(agent: AgentKey, options?: { title?: string; messageFollows?: boolean; choices?: Record<string, string | boolean> }): Promise<Pick<ChatView, 'id' | 'label'>>;
+  /** `noFolder`: with no folder open, the chat works in FriedLiver's own empty folder (a request is mostly about apps). */
+  createChat(agent: AgentKey, options?: { title?: string; messageFollows?: boolean; choices?: Record<string, string | boolean>; noFolder?: boolean }): Promise<Pick<ChatView, 'id' | 'label'>>;
   chat(chatId: string): Pick<ChatView, 'busy' | 'archived' | 'label'> | undefined;
   send(chatId: string, text: string): Promise<void>;
   followUp(chatId: string, text: string): Promise<{ into: 'turn' | 'queue' | 'next'; done: Promise<void> }>;
@@ -192,7 +193,7 @@ export class VoiceRun {
     let id = this.current();
     if (!id) {
       const agent = this.deps.agent();
-      const chat = await core.createChat(agent, { title: text, ...this.modelFor(agent) });
+      const chat = await core.createChat(agent, { title: text, noFolder: true, ...this.modelFor(agent) });
       await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
@@ -342,7 +343,7 @@ export class VoiceRun {
     let id = this.current();
     if (!id) {
       const agent = this.deps.agent();
-      const chat = await core.createChat(agent, { title: action.text, messageFollows: true, ...this.modelFor(agent, action.text) });
+      const chat = await core.createChat(agent, { title: action.text, messageFollows: true, noFolder: true, ...this.modelFor(agent, action.text) });
       await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
@@ -413,7 +414,7 @@ export class VoiceRun {
       return;
     }
     const agent = this.deps.agent();
-    const chat = await core.createChat(agent, { title: text, messageFollows: true, ...this.modelFor(agent, text) });
+    const chat = await core.createChat(agent, { title: text, messageFollows: true, noFolder: true, ...this.modelFor(agent, text) });
     await this.deps.started?.(chat.id);
     this.cards.push({ chatId: chat.id, asked: text, at: now });
     if (this.cards.length > TASK_MAX) this.cards.splice(0, this.cards.length - TASK_MAX);

@@ -547,8 +547,14 @@ export class AgentCore {
 
   /** Workspace folders and task worktrees: the only places agents may read or write. */
   roots(): string[] {
-    return [...new Set([...this.options.folders(), ...[...this.worktrees.values()].map((w) => w.path)])];
+    const folders = this.options.folders();
+    // With no folder open, FriedLiver's own empty folder once a chat works there (NewChat.noFolder).
+    const own = !folders.length && this.noFolderUsed && this.options.noFolderCwd ? [this.options.noFolderCwd] : [];
+    return [...new Set([...folders, ...own, ...[...this.worktrees.values()].map((w) => w.path)])];
   }
+
+  /** Whether a chat was started in noFolderCwd (no folder was open): from then on it counts as a root. */
+  private noFolderUsed = false;
 
   /** The agent's command, with the user's settings and that agent's own API key applied. */
   spec(id: AgentKey): AgentSpec {
@@ -595,8 +601,10 @@ export class AgentCore {
   async createChat(agent: AgentKey, options: NewChat = {}): Promise<ChatView> {
     const unavailable = unavailableOn(agent, this.platform);
     if (unavailable) throw new Error(unavailable);
-    const folder = this.options.folders()[0];
+    const own = options.noFolder && !this.options.folders().length ? this.options.noFolderCwd : undefined;
+    const folder = this.options.folders()[0] ?? own;
     if (!folder) throw new Error('Open a folder first. Agents work inside the folder you open.');
+    if (own) this.noFolderUsed = true;
     const shared = options.shareWorktreeOf ? this.chat(options.shareWorktreeOf) : undefined;
     const resumeCwd = options.resume && this.options.folders().includes(options.resume.cwd) ? options.resume.cwd : undefined;
     // A workspace folder, or (a named agent's project) a folder inside one.

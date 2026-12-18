@@ -241,4 +241,19 @@ describe('no folder open', () => {
     expect(cwd(makeCore('', { folders: () => [], noFolderCwd: empty }))).toBe(empty);
     expect(cwd(makeCore('/w', { noFolderCwd: empty }))).toBe('/w');
   });
+
+  it('a spoken request (noFolder) works in that folder instead of failing; a typed chat still asks for a folder', async () => {
+    const empty = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'fl-no-folder-')));
+    const c = makeCore('', { folders: () => [], noFolderCwd: empty });
+    await expect(c.createChat('demo', { title: 'typed' })).rejects.toThrow('Open a folder first');
+    expect(c.roots()).toEqual([]);
+    const chat = await c.createChat('demo', { title: 'spoken', noFolder: true });
+    expect(chat.cwd).toBe(empty);
+    expect(c.roots()).toEqual([empty]);
+    // With a folder open, the folder wins.
+    const w = makeCore('/w', { noFolderCwd: empty });
+    expect(w.roots()).toEqual(['/w']);
+    c.dispose();
+    w.dispose();
+  });
 });
