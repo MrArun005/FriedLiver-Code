@@ -148,15 +148,14 @@ public static class FlVoice {
       // Everything else people say, so ordinary speech is heard as itself and not forced into the wake phrase: with the
       // wake grammar alone, "open the browser and search for the weather" came back as "okay <name>" at 0.85.
       try { var other = new DictationGrammar(); other.Name = "other"; WakeEngine.LoadGrammar(other); } catch (Exception) { }
-      // Once per utterance (SpeechDetected starts one): told, when its wake was reported; guess, when the wake grammar's
-      // early guess already held the name. Said in one breath ("Hey Thor, open Notepad and type hello"), dictation may
+      // guess: the wake grammar's early guess in this utterance, when it already held the name; cleared once the
+      // utterance ends (not on SpeechDetected, which CI's runner raised after the first guess on a cold start). Said in one breath ("Hey Thor, open Notepad and type hello"), dictation may
       // take the whole sentence in the end and garble the name ("paperwork all the notepad"), but the wake grammar's
       // early guess held "hey Thor" (0.58); for ordinary speech its guesses never got past the greeting alone ("okay").
-      bool told = false; string guess = null; float guessSure = 0f;
-      WakeEngine.SpeechDetected += delegate(object s, SpeechDetectedEventArgs e) { told = false; guess = null; };
+      string guess = null; float guessSure = 0f;
       WakeEngine.SpeechHypothesized += delegate(object s, SpeechHypothesizedEventArgs e) {
         if (WakeDebug) Console.Error.WriteLine("wake-debug guess " + (e.Result.Grammar == null ? "?" : e.Result.Grammar.Name) + " " + e.Result.Confidence.ToString("0.00", CultureInfo.InvariantCulture) + " " + e.Result.Text);
-        if (told || guess != null || e.Result.Grammar == null || e.Result.Grammar.Name != "wake" || e.Result.Confidence < GuessFloor) return;
+        if (guess != null || e.Result.Grammar == null || e.Result.Grammar.Name != "wake" || e.Result.Confidence < GuessFloor) return;
         if (NameEnd(e.Result, names) < 0) return;
         guess = e.Result.Text; guessSure = e.Result.Confidence;
       };
@@ -164,7 +163,9 @@ public static class FlVoice {
       // by hearing the utterance's audio again with the wake grammar alone (where the name ends: what follows is the request).
       EventHandler<RecognitionEventArgs> ended = delegate(object s, RecognitionEventArgs e) {
         if (WakeDebug && e.Result != null) Console.Error.WriteLine("wake-debug " + (e is SpeechRecognizedEventArgs ? "heard " : "rejected ") + (e.Result.Grammar == null ? "?" : e.Result.Grammar.Name) + " " + e.Result.Confidence.ToString("0.00", CultureInfo.InvariantCulture) + " " + e.Result.Text);
-        if (told || e.Result == null) return;
+        string guessed = guess; float guessedSure = guessSure;
+        guess = null;
+        if (e.Result == null) return;
         long end = 0;
         float sure = e.Result.Confidence;
         string heard = e.Result.Text;
@@ -176,13 +177,12 @@ public static class FlVoice {
           sure = wordsSure; heard = said;
           end = WakeEndIn(e.Result.Audio, phrase);
           if (end <= 0) end = WordsEnd(e.Result, last);
-        } else if (guess != null) {
-          sure = guessSure; heard = guess;
+        } else if (guessed != null) {
+          sure = guessedSure; heard = guessed;
           end = WakeEndIn(e.Result.Audio, phrase);
           if (end <= 0) { try { end = (long)(e.Result.Audio.AudioPosition + e.Result.Audio.Duration).TotalMilliseconds; } catch (Exception) { } }
         } else return;
-        if (sure < (heard == guess ? GuessFloor : 0.5f)) return;
-        told = true;
+        if (sure < (heard == guessed ? GuessFloor : 0.5f)) return;
         TellWake(heard, sure, end);
       };
       WakeEngine.SpeechRecognized += delegate(object s, SpeechRecognizedEventArgs e) { ended(s, e); };

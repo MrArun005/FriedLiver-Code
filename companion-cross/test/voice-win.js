@@ -79,19 +79,15 @@ $s.Rate = -1
 $s.SetOutputToWaveFile($env:VOICE_WAV)
 $s.Speak($env:VOICE_SAID)
 $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
+    // FL_WAKE_DEBUG: the helper says each guess on stderr, printed below when it missed (this first, cold run included).
+    process.env.FL_WAKE_DEBUG = '1';
     const woke = await voiceWin.wakeFile(wave, 'Thor');
+    delete process.env.FL_WAKE_DEBUG;
     if (woke.code === 'unavailable') {
       console.log(`::warning title=Wake word check skipped::no speech recognizer on this runner: ${woke.error}`);
     } else {
-      console.log(`voice-win: wake word: ${JSON.stringify(woke)}`);
-      if (!woke.wake) {
-        // What the recognizer guessed and heard, to see why (FL_WAKE_DEBUG: the helper says each guess on stderr).
-        process.env.FL_WAKE_DEBUG = '1';
-        const again = await voiceWin.wakeFile(wave, 'Thor');
-        delete process.env.FL_WAKE_DEBUG;
-        console.log(`voice-win: wake word again, with its guesses: ${JSON.stringify({ ...again, debug: undefined })}
-${again.debug || '(no trace)'}`);
-      }
+      console.log(`voice-win: wake word: ${JSON.stringify({ ...woke, debug: undefined })}`);
+      if (!woke.wake) console.log(`voice-win: what it guessed and heard:\n${woke.debug || '(no trace)'}`);
       assert.ok(woke.wake, `the wake grammar heard "Hey Thor" (${woke.error || 'not heard'})`);
       assert.ok(woke.endMs > 0, 'it says where the wake word ends');
       const rest = voiceWin.trimWave(wave, path.join(work, 'wake-rest.wav'), woke.endMs);
