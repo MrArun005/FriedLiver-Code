@@ -1679,7 +1679,7 @@ export function parseStoreApps(stdout: string): { name: string; id: string }[] {
   const list = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? [raw] : [];
   return list
     .filter((x): x is { name: string; id: string } => !!x && typeof x.name === 'string' && typeof x.id === 'string')
-    .map((x) => ({ name: x.name.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 120), id: x.id }))
+    .map((x) => ({ name: [...x.name].filter((c) => c.charCodeAt(0) >= 0x20).join('').trim().slice(0, 120), id: x.id }))
     .filter((x) => x.name && STORE_ID.test(x.id))
     .slice(0, 500);
 }
