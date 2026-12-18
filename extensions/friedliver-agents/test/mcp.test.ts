@@ -144,6 +144,12 @@ describe('tools/list carries only what a session can use', () => {
     expect(instructionsFor([{ name: 'browser_open' }])).not.toMatch(/draw, sketch or paint/);
   });
 
+  it('tells an agent that reads apps to read text (the outline, then OCR on this computer) before taking a picture', () => {
+    const told = instructionsFor([{ name: 'system_ui_read' }, { name: 'system_screenshot_window' }]);
+    expect(told).toMatch(/system_ui_read: its outline is text[\s\S]*ocr: true, which reads the text on this computer[\s\S]*screenshot only to see what words cannot say/);
+    expect(instructionsFor([{ name: 'system_open' }])).not.toMatch(/ocr: true/);
+  });
+
   it('with the Live panel on, tells the agent a new page is shown as it is written, so not to open it after', () => {
     const page = /\.html, \.htm or \.svg file, FriedLiver shows it[\s\S]*do not open it in a browser/;
     expect(instructionsFor([{ name: 'index_search' }], true)).toMatch(page);

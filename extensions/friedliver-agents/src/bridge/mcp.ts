@@ -33,6 +33,12 @@ const INSTRUCTIONS = {
     'take its window\'s screenshot to see the canvas, then draw stroke by stroke with system_ui_point (action "path", one stroke a call, ' +
     'outline first, then details), so they watch it appear. Write an image or a code file for it only if they ask for a file. ' +
     'Likewise when they ask for a document in an app they have open: write in it with system_ui_type or system_ui_act set_value.',
+  // The owner (2026-12-18): to use installed apps, little should go over the internet.
+  see:
+    'To see what an app shows, read it with system_ui_read: its outline is text, small and exact. When the outline shows little ' +
+    '(an app that draws its own interface: a canvas, a game, a remote desktop), read it again with ocr: true, which reads the text on ' +
+    'this computer and still gives you text. Take a window\'s screenshot only to see what words cannot say (a drawing, a picture, ' +
+    'colours, a layout): a picture is far larger than the words in it and is sent to you as one.',
   // The Live panel (host/liveView.ts): FriedLiver plays back a new page as it is written.
   page:
     'When you write a new .html, .htm or .svg file, FriedLiver shows it to the user as it is written, line by line, beside what it looks like, ' +
@@ -53,7 +59,8 @@ export const LIVE_ENV = 'FRIEDLIVER_LIVE_WRITING';
 export function instructionsFor(tools: readonly { name: string }[], livePanel = false): string {
   const has = (prefix: string) => tools.some((t) => t.name.startsWith(prefix));
   const live = tools.some((t) => t.name === 'system_ui_point') && tools.some((t) => t.name === 'system_ui_type');
-  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
+  const see = tools.some((t) => t.name === 'system_ui_read');
+  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, see && INSTRUCTIONS.see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
 }
 
 const CHAT_ID = { type: 'string', pattern: '^[\\w.:-]{1,128}$' };
