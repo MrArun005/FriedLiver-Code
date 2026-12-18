@@ -18,13 +18,21 @@ final class StageController: NSObject, WKNavigationDelegate {
     private static let longest: TimeInterval = 15
     /// How long the stage stays after a move, for its dust to settle.
     private static let linger: TimeInterval = 2.5
+    /// A show that has not finished by now is given up on, so its stage never stays over the screen.
+    private static let longestShow: TimeInterval = 30
 
     private let panel: NSPanel
     private let web: WKWebView
     /// The characters that have a move, by the name it is filed under.
     private(set) var moves = Set<String>()
+    /// The characters whose MOVES entry has an `act`.
+    private(set) var acts = Set<String>()
+    /// The shows a characters folder put in `window.SHOWS`: the name to run each by, and its menu title.
+    private(set) var shows: [(name: String, title: String)] = []
     /// Counts performances: the stage is only cleared away by the last one.
     private var run = 0
+    /// A show has the stage: a character's move or power waits it out (it is skipped).
+    private var showing = false
 
     override init() {
         let frame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -55,16 +63,19 @@ final class StageController: NSObject, WKNavigationDelegate {
     /// Reads the moves again: at the start, and when the characters folder changes.
     func load(_ scripts: [String]) {
         moves = []
+        acts = []
+        shows = []
         // The powers come with the app and are always there, moves or no moves.
         web.loadHTMLString(StagePage.html(scripts + [StagePage.powers].compactMap { $0 }), baseURL: nil)
     }
 
     /// Draws a character's power around it where it rests at `rest`, over `screen`; `done` when it is over.
     func power(_ kind: String, rest: NSRect, on screen: NSRect, done: @escaping () -> Void = {}) {
+        guard !showing else { return done() }
         run += 1
         let mine = run
         panel.setFrame(screen, display: true)
-        panel.orderFrontRegardless()
+        panel.showOnEverySpace()
         var over = false
         let finish = { [weak self] in
             guard !over else { return }
@@ -85,14 +96,21 @@ final class StageController: NSObject, WKNavigationDelegate {
         web.evaluateJavaScript("Object.keys(window.MOVES || {})") { [weak self] result, _ in
             self?.moves = Set(result as? [String] ?? [])
         }
+        web.evaluateJavaScript("Object.keys(window.MOVES || {}).filter(k => window.MOVES[k].act)") { [weak self] result, _ in
+            self?.acts = Set(result as? [String] ?? [])
+        }
+        web.evaluateJavaScript("Object.entries(window.SHOWS || {}).filter(([, s]) => s && s.run).map(([k, s]) => [k, String(s.title || k)])") { [weak self] result, _ in
+            self?.shows = (result as? [[String]] ?? []).compactMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
+        }
     }
 
     /// Plays `phase` ("enter" or "exit") for the character whose own window rests at `rest`, over `screen`.
     /// `done` is called once, when the move is over or has been given up on.
     func perform(_ phase: String, art: StageArt, rest: NSRect, on screen: NSRect, done: @escaping () -> Void) {
+        guard !showing else { return done() }
         run += 1
         panel.setFrame(screen, display: true)
-        panel.orderFrontRegardless()
+        panel.showOnEverySpace()
         var over = false
         let finish = {
             guard !over else { return }
@@ -108,8 +126,33 @@ final class StageController: NSObject, WKNavigationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + StageController.longest, execute: finish)
     }
 
+    /// Runs the show `name` from a characters folder's `window.SHOWS` over `screen`, handing it `cast`.
+    func show(_ name: String, cast: [StageArt], on screen: NSRect) {
+        guard !showing else { return }
+        showing = true
+        run += 1
+        let mine = run
+        panel.setFrame(screen, display: true)
+        panel.showOnEverySpace()
+        let list = cast.map { ["id": $0.id, "idle": $0.idle, "run": $0.run] }
+        var over = false
+        let finish = { [weak self] in
+            guard !over, let self else { return }
+            over = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + StageController.linger) {
+                self.showing = false
+                guard self.run == mine else { return }
+                self.web.evaluateJavaScript("leave(); layer.replaceChildren()") // whatever a show left, or one given up on
+                self.panel.orderOut(nil)
+            }
+        }
+        web.callAsyncJavaScript("return await show(name, cast, w)", arguments: ["name": name, "cast": list, "w": screen.width], in: nil, in: .page) { _ in finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + StageController.longestShow, execute: finish)
+    }
+
     /// The real character is back: the stage's copy of it goes now, the stage itself once the dust has settled.
     func leave() {
+        guard !showing else { return } // a move skipped for a show: the show's own end clears the stage
         web.evaluateJavaScript("leave()")
         let mine = run
         DispatchQueue.main.asyncAfter(deadline: .now() + StageController.linger) { [weak self] in
@@ -185,6 +228,16 @@ enum StagePage {
           layer.append(el);
           last = el;
           await playMove(phase, { el, id: o.id, img: { idle: o.idle, run: o.run }, layer, setArt });
+          return true;
+        }
+        // A show from a characters folder: window.SHOWS[name] = { title, run({ cast, layer, setArt }) }.
+        async function show(name, cast, w) {
+          const s = window.SHOWS?.[name];
+          if (!s?.run || matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+          for (let i = 0; i < 90 && innerWidth !== w; i++) await new Promise(requestAnimationFrame);
+          leave();
+          layer.style.height = innerHeight + 'px';
+          await s.run({ cast, layer, setArt });
           return true;
         }
         async function power(kind, o) {

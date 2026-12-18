@@ -124,6 +124,14 @@ final class CharacterStore {
         }
     }
 
+    /// Pictures for the stage of your characters filed under one of `ids` (the ones with a move): a show's cast.
+    func stageCast(_ ids: Set<String>) -> [StageArt] {
+        own().filter { !$0.isRun && ids.contains(CharacterLibrary.id(ofFile: $0.file)) }.compactMap { character in
+            guard let idle = picture(character.url) else { return nil }
+            return StageArt(id: CharacterLibrary.id(ofFile: character.file), idle: idle, run: character.run.flatMap(picture) ?? idle)
+        }
+    }
+
     var choice: CharacterChoice {
         get { CharacterChoice(saved: defaults.string(forKey: "character")) }
         set { defaults.set(newValue.saved, forKey: "character") }
@@ -170,6 +178,17 @@ final class CharacterStore {
         if let url = picture(character.url) { return "<img alt=\"\" src=\"\(url)\">" }
         guard case .video(let mime) = kind else { return nil }
         return "<video autoplay loop muted playsinline src=\"data:\(mime);base64,\(data.base64EncodedString())\"></video>"
+    }
+
+    /// Where the chosen picture's head is, for its headphones: nil for a clip, or a picture with no head to find.
+    func head(for choice: CharacterChoice) -> Head? {
+        if case .file(let file) = choice, let character = own().first(where: { $0.file == file }), let (kind, data) = read(character.url) {
+            if case .video = kind { return nil }
+            return NSImage(data: data).flatMap(Headphones.head(of:))
+        }
+        // One of the app's own, or the one shown in place of a file that is gone.
+        if case .builtIn(let name) = choice { return Headphones.builtIn[Cast.valid(name)] }
+        return Headphones.builtIn[Cast.fallback]
     }
 
     /// Asks for a folder of characters.

@@ -208,6 +208,33 @@ export function doitHarmless(tool: SystemTool, target: string): boolean {
   return true;
 }
 
+/**
+ * Hands-free (friedliver.system.handsFree, "Hey Jarvis, do it"): besides Do it's harmless steps, arranging windows,
+ * the volume, a notification, putting text on the clipboard and a picture of the screen go ahead without a card.
+ * Reading the clipboard still asks (it often holds a password or a token), and so does anything with a risk.
+ */
+export const HANDS_FREE_HARMLESS: ReadonlySet<SystemTool> = new Set(['system_window', 'system_volume', 'system_notify', 'system_clipboard_write', 'system_screen']);
+
+/** The one click that turns hands-free on (extension.ts): what it lets through, and what still asks. */
+export const HANDS_FREE_CONFIRM = {
+  title: 'Turn on hands-free?',
+  detail: [
+    'Say what to do ("Hey Jarvis, …") and it is done without asking at each step:',
+    '• App control works as Do it: apps, web pages, windows, the volume, notifications, copying text and pictures of the screen.',
+    '• A step that needs the mouse and keys while you work waits until you pause, then runs.',
+    '• Chats you start by voice run on Full auto: they edit files and run commands without asking. Full auto\'s limits still ask before downloads, installs and reaching your local network.',
+    '',
+    'Still asked every time, on screen: paying or buying, deleting or overwriting, apps that hold secrets, steps you never asked for, and the step after you take over the mouse. Passwords are never typed. A spoken "yes" never approves anything.',
+  ].join('\n'),
+  button: 'Turn On Hands-Free',
+} as const;
+
+export function handsFreeHarmless(tool: SystemTool, target: string): boolean {
+  if (!HANDS_FREE_HARMLESS.has(tool)) return false;
+  if (target.startsWith('app:') && isDangerousApp(target.slice(4))) return false;
+  return true;
+}
+
 /** A target for people: "Spotify", "https://example.com", "/Users/me/report.pdf", or "any chat" for none. */
 export function describeTarget(target: string): string {
   const m = /^(app|url|file):(.*)$/s.exec(target);

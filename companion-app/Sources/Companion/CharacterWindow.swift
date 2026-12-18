@@ -8,6 +8,21 @@ extension NSWindow.Level {
     static let companion = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
 }
 
+extension NSWindow {
+    /// Shown on the Space you are in, and on every other. A panel for every Space that was hidden while a
+    /// full-screen Space opened is never added to that Space, and ordering it front does not add it either:
+    /// it "shows" where you are not. Only then is it taken off "every Space" and put back, which adds it.
+    func showOnEverySpace() {
+        orderFrontRegardless()
+        guard !isOnActiveSpace else { return } // the usual case: ordered front, and nothing else is touched
+        let all = collectionBehavior.union(.canJoinAllSpaces)
+        collectionBehavior = all.subtracting(.canJoinAllSpaces)
+        // ponytail: put back on the next turn; undone at once, macOS skips it. "Move to the active Space" is
+        // not needed for this, and is left alone: a window moved between Spaces is a risk to a full-screen app.
+        DispatchQueue.main.async { [weak self] in self?.collectionBehavior = all }
+    }
+}
+
 /// A borderless, see-through panel that floats over every app and Space without taking the keyboard.
 final class CharacterPanel: NSPanel {
     init(size: NSSize) {
@@ -93,6 +108,9 @@ final class CharacterWindowController {
     private let panel = CharacterPanel(size: CharacterWindowController.size)
     private let web: WKWebView
     private let pointer = PointerView()
+    /// What it wears: its headphones while music plays, z's over its head while it sleeps.
+    private let phones = NSView()
+    private var phonesFit: String?
     private let progress = NSProgressIndicator()
     /// A blue ring behind the character while it listens to you.
     private let ring = CAShapeLayer()
@@ -118,7 +136,7 @@ final class CharacterWindowController {
     private var originAtPress = NSPoint.zero
     private var dragging = false
     /// Its move is on the stage: the window here is out of sight and takes nothing from the pointer.
-    private var performing = false
+    private(set) var performing = false
     /// It has made its entrance. A move is for once: seen each time it comes out, it would be noise.
     private var entered = false
 
@@ -131,6 +149,8 @@ final class CharacterWindowController {
     var barShowing: Bool { toolbar.isVisible }
     /// It moved (dragged, brought out, tucked away): what stands on its head follows, and so does the toolbar.
     var moved: () -> Void = {}
+    /// Called when it is dragged somewhere and let go.
+    var placedByHand: () -> Void = {}
     /// Something is held over its head (Claude's notifications): it does not stroll off with it.
     var holdStill = false { didSet { if holdStill { stopStroll(); hover?.cancel(); toolbar.hide() } } } // and no bar of buttons: the notification has the place to itself
     /// It came out for the first time since the app started.
@@ -153,6 +173,11 @@ final class CharacterWindowController {
         pointer.autoresizingMask = [.width, .height]
         content.addSubview(web)
         content.addSubview(pointer, positioned: .above, relativeTo: web)
+        phones.frame = content.bounds
+        phones.autoresizingMask = [.width, .height]
+        phones.wantsLayer = true
+        phones.isHidden = true
+        content.addSubview(phones, positioned: .above, relativeTo: web) // over the picture, under the pointer
         // A thin line across the top while an update downloads; hidden otherwise.
         progress.frame = NSRect(x: 24, y: CharacterWindowController.size.height - 8, width: CharacterWindowController.size.width - 48, height: 4)
         progress.style = .bar
@@ -428,8 +453,15 @@ final class CharacterWindowController {
             pose()
         }
     }
-    /// Music is playing: it sways where it stands.
-    var dancing = false { didSet { if dancing != oldValue { if dancing { stopStroll() }; pose() } } }
+    /// Music is playing: it sways and nods where it stands, with its headphones on.
+    var dancing = false {
+        didSet {
+            guard dancing != oldValue else { return }
+            if dancing { stopStroll() }
+            pose()
+            if dancing, !asleep, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { phones.layer?.sublayers?.first.map(Headphones.pop) }
+        }
+    }
 
     private var life: Timer?
     private var quietSince = Date()
@@ -498,14 +530,33 @@ final class CharacterWindowController {
         web.wantsLayer = true
         guard let layer = web.layer else { return }
         let width = web.bounds.width
-        let tilt = dancing && !asleep && strollTo == nil ? sin(sway * 2 * .pi / 0.9) * 0.11 : 0
+        // Eight beats swaying, eight nodding, and round again. Both are at rest where one hands over to the other.
+        let beat = 0.9
+        let moving = dancing && !asleep && strollTo == nil
+        let nodding = moving && Int(sway / (beat * 8)) % 2 == 1
+        let tilt = moving && !nodding ? sin(sway * 2 * .pi / beat) * 0.11 : 0
+        let dip = nodding ? (1 - cos(sway * 4 * .pi / beat)) / 2 : 0 // down and up on each half beat
         var transform = CATransform3DMakeTranslation(width / 2, 0, 0)
         transform = CATransform3DRotate(transform, tilt, 0, 0, 1)
-        transform = CATransform3DScale(transform, strollTo != nil && facingLeft ? -1 : 1, 1, 1)
+        transform = CATransform3DScale(transform, (strollTo != nil && facingLeft ? -1 : 1) * (1 + 0.035 * dip), 1 - 0.07 * dip, 1)
         transform = CATransform3DTranslate(transform, -width / 2, 0, 0)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.transform = transform
+        // The headphones go on with the music, the z's rise while it sleeps; both sit as the picture sits.
+        let wears = asleep ? "zzz" : (dancing ? "phones" : nil)
+        phones.isHidden = wears == nil
+        if let wears {
+            let fit = "\(wears) \(store.choiceID)"
+            if phonesFit != fit {
+                phonesFit = fit
+                let head = store.head(for: store.choice), size = phones.bounds.size
+                phones.layer?.sublayers = asleep
+                    ? [Headphones.snore(over: head, in: size, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)]
+                    : head.map { [Headphones.layer(for: $0, in: size)] }
+            }
+            phones.layer?.transform = transform
+        }
         CATransaction.commit()
     }
 
@@ -525,6 +576,29 @@ final class CharacterWindowController {
     func summon() {
         guard !performing else { return }
         if isPlaced { showMove() } else { bringOut() }
+    }
+
+    /// Whether the chosen character's move entry defines an in-place `act`.
+    var hasAct: Bool { stage.acts.contains(store.choiceID) }
+
+    /// Plays the character's action in place without leaving the stage.
+    func showAct() {
+        guard isPlaced, !performing, stage.acts.contains(store.choiceID), let art = act else { return }
+        performing = true
+        toolbar.hide()
+        bubble.dismiss()
+        shelfPanel.hide()
+        // The window goes once the stage's copy is drawn over it, so the character is never missing for a frame.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            if self?.performing == true { self?.panel.alphaValue = 0 }
+        }
+        let screen = screenFrame(containing: NSPoint(x: panel.frame.midX, y: panel.frame.midY))
+        stage.perform("act", art: art, rest: panel.frame, on: screen) { [weak self] in
+            guard let self else { return }
+            self.panel.alphaValue = 1
+            self.stage.leave()
+            self.performing = false
+        }
     }
 
     /// Its whole move where it stands: off the way it leaves, and back the way it comes.
@@ -598,6 +672,7 @@ final class CharacterWindowController {
         defer { pressAt = nil; dragging = false }
         if dragging {
             place(at: panel.frame.origin, animated: true)
+            placedByHand()
             quietUntil = Date().addingTimeInterval(0.6) // dropped under the pointer: no toolbar until it leaves and returns
             return
         }
@@ -669,6 +744,7 @@ final class CharacterWindowController {
     }
 
     func loadPicture() {
+        phonesFit = nil // a new or changed picture: the headphones and z's fit its head afresh
         web.loadHTMLString(store.html(for: store.choice), baseURL: nil)
     }
 }

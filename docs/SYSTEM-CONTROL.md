@@ -234,6 +234,44 @@ listened to, until two reads agree). When the window was read before, only what 
 **Do it's review pause**: something that sends (a message, a post, a form, Return) is no longer asked for in
 "Do it", but its card counts down for 3 seconds ("Sending in 3 seconds"); Cancel refuses it.
 
+### Hands-free (`friedliver.system.handsFree`)
+
+"Hey Jarvis, do it", and it is done without "Allow once" at each step. Off by default; turned on only by a click on
+the modal of **FriedLiver: Turn On Hands-Free** (never by voice, never from a workspace), off at once with **Turn
+Off Hands-Free**. On:
+
+- App control is **Do it**, whatever `appControl` says.
+- A step that needs the mouse and keys (`system_ui_keys`, `system_ui_point`, `system_ui_type`, or one that brings
+  an app forward) while it works in the background does not ask: it waits until you have left mouse and keys alone
+  for a few seconds, the chat saying "Waiting for you to pause", then runs, as "When I'm idle" on its card would. In
+  front (`whileIWork: pause`) it uses them at once.
+- Beside Do it's harmless steps, `system_window`, `system_volume`, `system_notify`, `system_clipboard_write` and
+  `system_screen` go ahead (`HANDS_FREE_HARMLESS`, `src/shared/system.ts`); arranging windows while you work still
+  needs your own words asking for it.
+- Chats started by voice, and named agents' chats, run on **Full auto** (`AgentCore.startHandsFree`): the click that
+  turned hands-free on is the confirmation. Full auto's hard limits (`friedliver.approvals.fullAutoGuards`) still ask.
+- **Still asked, on screen, every time:** money, caution (deleting, overwriting, installing, signing out), apps that
+  hold secrets or run commands, reading the clipboard, typing over a document's words, the second check ("You didn't
+  ask for this"), and the next step after you took over. Passwords are never typed. Nothing said approves anything.
+- **Spending limit** (`friedliver.system.handsFreeSpend`, off by default). Set with **FriedLiver: Set Hands-Free
+  Spending Limit…**: a currency, the most one purchase may be, the most for a day, then a modal click. Only your own
+  settings count; voice and workspaces cannot set or raise it. With it, a purchase goes without the press-and-hold
+  only when **all** of these hold:
+  - you asked for it in your own words (the second check passed);
+  - the price is plain: the one price on the button itself, or the one right after "Total" / "Amount due"
+    (`paidPrice`). A price found only elsewhere on the page ("Save $5", an item, a fee) does not count;
+  - it is in the limit's currency (`$` is read as US dollars);
+  - it is within the per-purchase amount, and with what was paid this way in the last 24 hours, within the per-day
+    amount. That total is kept in `~/.friedliver/hands-free-spent.json` (0600), shared by every window. A purchase
+    counts once it is let go. A damaged file stops every purchase going without the hold until it reads again.
+
+  It then shows on its card for 5 seconds ("Within your spending limit: paying ₹499 in 5 seconds"), and **Cancel**
+  stops it. Anything else asks with the hold as before. This applies to app control (`system_ui_act`, and Return on a
+  dialog's pay button); the agent's own browser keeps asking for every purchase.
+
+Code: `src/host/bridgeRequests.ts` (`idleFirst`, `spendCheck`), `src/shared/spendLimit.ts`, `src/host/spentLog.ts`;
+tests in `test/systemRequests.test.ts` ("hands-free"), `test/spendLimit.test.ts`, `test/spentLog.test.ts`.
+
 ### Do it on the sites you allow (`friedliver.system.doitOnlyListedSites`, `friedliver.system.doitSites`)
 
 By default Do it presses a web page's vaguely named button ("Continue") on any site, unless the page around it is about
@@ -370,7 +408,7 @@ waiting on you per chat.
 
 - `friedliver.system.enabled` (on): all of it.
 - `friedliver.system.tools`: each tool on or off.
-- `friedliver.system.fullAutoAllowed` (off): Full auto chats act without asking (not for the always-asked kinds).
+- `friedliver.system.fullAutoAllowed` (on): Full auto chats act without asking (not for the always-asked kinds), and inside apps work as Do it whatever App control says.
 - `friedliver.system.appControl` ("careful"): or "doit" (see "Careful and Do it").
 - `friedliver.system.whileIWork` ("background"): or "pause" (see "While you work").
 - `friedliver.system.secondCheck` ("rules"): or "rules+model" (see "The second check").

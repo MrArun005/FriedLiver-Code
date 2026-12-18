@@ -1,3 +1,4 @@
+import AppKit
 import CompanionCore
 import Darwin
 import Foundation
@@ -66,7 +67,62 @@ final class VoiceLinkClient {
     /// The window it talks to, while connected.
     var workspace: String? { fd >= 0 ? connectedTo?.workspace : nil }
 
+    // MARK: - Starting FriedLiver for voice
+
+    private static let editorBundleID = "com.friedliver.app"
+    /// How long a started editor has to open its voice link.
+    private static let startWait: TimeInterval = 30
+    /// What was said while FriedLiver was starting, sent in order once it listens.
+    private var held: [String] = []
+    private var startTimer: Timer?
+    /// FriedLiver is starting for voice: lines are held until it listens.
+    var isStarting: Bool { startTimer != nil }
+    /// The started editor listens (true), or did not within the wait (false; what was held is dropped).
+    var onStarted: (Bool) -> Void = { _ in }
+
+    /// No FriedLiver window listens: start FriedLiver in the background, hidden and not brought forward, with the
+    /// one-time note that keeps its setup and Welcome pages and voice chats off screen (src/host/startHidden.ts).
+    /// False when FriedLiver is not installed.
+    func startEditor() -> Bool {
+        if isStarting { return true }
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: VoiceLinkClient.editorBundleID) else { return false }
+        let note = VoiceLinkClient.folder.appendingPathComponent("start-hidden")
+        let at = Int64(Date().timeIntervalSince1970 * 1000)
+        try? FileManager.default.createDirectory(at: VoiceLinkClient.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? FileManager.default.removeItem(at: note) // never write through a link left there
+        FileManager.default.createFile(atPath: note.path, contents: Data("{\"at\":\(at)}".utf8), attributes: [.posixPermissions: 0o600])
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.hides = true
+        configuration.addsToRecentItems = false
+        NSWorkspace.shared.openApplication(at: app, configuration: configuration) { _, error in
+            guard error != nil else { return }
+            DispatchQueue.main.async { [weak self] in self?.startEnded(false) }
+        }
+        let began = Date()
+        startTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if self.connect() { return self.startEnded(true) }
+            if Date().timeIntervalSince(began) > VoiceLinkClient.startWait { self.startEnded(false) }
+        }
+        return true
+    }
+
+    private func startEnded(_ ok: Bool) {
+        guard isStarting else { return }
+        startTimer?.invalidate()
+        startTimer = nil
+        let lines = held
+        held = []
+        if ok { lines.forEach(send) } // after the hello connect() sent, on the same ordered queue
+        onStarted(ok)
+    }
+
     func send(_ line: String) {
+        if fd < 0, isStarting, !line.isEmpty {
+            if held.count < 1000 { held.append(line) }
+            return
+        }
         let sock = fd
         guard sock >= 0, !line.isEmpty else { return }
         writes.async { [weak self] in

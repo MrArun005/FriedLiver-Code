@@ -21,6 +21,18 @@ first clause and gets "and then save it as notes" as more for the same request.
 - **Type as well.** The panel has a field: what you type there goes to the same request as what you say. The
   chat itself is an ordinary FriedLiver chat, so you can type into it in the editor too.
 - **Esc or ×** drops what was not sent yet and closes the panel.
+- **It answers aloud.** With *Speak Replies* (on unless you turn it off: *Character › Wake Word* on a Mac,
+  *Settings › Wake Word* on Windows), the Companion says a short answer with the computer's own voice: "Claude is on
+  it.", "Stopped.", "Done." with the first sentence of the agent's answer when the request is finished, what a named
+  agent tells you, and errors. It never reads your request back, never talks while the mic listens, and stops as soon
+  as you talk.
+- **It keeps listening: a conversation.** With the wake word on, once you have said the name you can keep talking
+  with no name and no click. As soon as a request is sent it listens for the next one, while the agent works; when
+  an answer is said it pauses the mic for it, then listens again. It ends after the quiet you choose under *Keep
+  Listening* (next to Speak Replies: 10 s, 30 s, 1 or 2 minutes of quiet, 2 minutes unless you change it; *Off*
+  asks for the name each time), or when you say **"that's all"**, "thanks, bye", "stop listening", "I'm done" or just
+  "thanks": those words are never sent to an agent. Then the wake word listens for the name again. While you are
+  talking it never speaks over you: the answer only shows. Each listening still ends after two minutes at most.
 - **Linux**: the mic shows greyed out: "Voice isn't available on Linux yet".
 - **Or say its name: "Hey FriedLiver"** — or any name you give it ("Hey Thor", "Hey IronMan"). Off until you turn
   it on: *Character › Wake Word* on a Mac, *Settings › Wake Word* on Windows, where *Name…* sets the name (one to
@@ -30,11 +42,28 @@ first clause and gets "and then save it as notes" as more for the same request.
   agent works go into that request, as for hold-to-talk. It pauses while you take notes of a call.
 
 The request goes to the FriedLiver window that was in front most recently, to the agent in
-`friedliver.voice.agent` (`auto`: the agent of the chat you used last, else Claude). It starts a chat of its
+`friedliver.voice.agent` (`auto`: the agent of the chat you used last, else Claude), on the model in
+`friedliver.voice.model`: `fast` by default, the agent's quick model (Claude: Haiku, else Sonnet; Gemini and Antigravity: Flash;
+Codex keeps its default), so clicks and keys come quickly; `default` keeps the agent's own model, or name one
+(`opus`). With `fast`, a request that is thinking work (making or fixing software: "make a tic-tac-toe game",
+"fix the login bug", "refactor the API") starts on the agent's own model instead: quick hands for opening, clicking,
+searching and drawing, the bigger brain for building. Chats a voice chat hands work to, such as named agents, keep their own models. It starts a chat of its
 own, shown in the editor. More speech goes to that chat while it works (into the running turn where the agent takes
 that, else queued; during an app-control step, at that step's redirect), and for five minutes after; after that,
 a new request starts a new chat. The chat starts with your usual approval level for that agent (Ask unless you changed it); voice never
-raises it, and nothing on this channel can approve an edit or a command.
+raises it, and nothing on this channel can approve an edit or a command. The one exception is **hands-free**
+(`friedliver.system.handsFree`, [SYSTEM-CONTROL.md](SYSTEM-CONTROL.md#hands-free-friedliversystemhandsfree)): turned on
+with a click, never by voice, it starts voice chats on Full auto; what always asks still asks, on screen.
+
+**No FriedLiver window open (Mac).** The Companion starts FriedLiver in the background: hidden, not brought forward,
+not added to recent items. The panel says "Starting FriedLiver…"; what you say or type meanwhile is held, in order,
+and sent once the editor listens (up to 30 seconds; after that it is dropped and the Companion says so). Just before
+it starts FriedLiver, the Companion writes `~/.friedliver/companion/start-hidden` (`{"at": <ms>}`, mode 0600). The
+window that starts next takes that note once and deletes it: it opens no Setup or Welcome page, and voice chats are
+not brought forward, until you bring the window forward yourself. A note older than 60 seconds, from the future, larger
+than 1 KB or a link is ignored and deleted. The note only keeps pages from opening; it cannot approve, start or change
+anything. **On Windows** the Companion starts FriedLiver through its `friedliver://open` link with the same note
+and holds what you say the same way, but FriedLiver's window does show: it cannot be started hidden there yet.
 
 ## Privacy
 
@@ -197,6 +226,23 @@ installed), with the same words. A command you decline on its card is not handed
 is an instant command waits for its final, so the agent is not started on "scroll down" meanwhile. The Mac Companion
 does not send `front` yet, so there scrolling and tabs go to the agent; "open <app>" is instant on both.
 
+### Changing the mode by voice
+
+Said on their own, these change how agents work (`matchModeChange` in `src/shared/instant.ts`; the editor applies
+them in `extension.ts` `applyVoiceMode`, to your user settings), with no agent turn, and the answer is said back:
+
+| Said | Setting | How |
+|---|---|---|
+| "use auto mode", "switch to automatic mode", "go auto" | `friedliver.system.appControl` → `doit` | **Asks for a click** (a modal in FriedLiver; the system's notification says it waits). Words alone never make agents ask less |
+| "be careful", "careful mode", "ask me first" | `appControl` → `careful`, and hands-free off | At once |
+| "do it in front", "work in the foreground", "do it in front of me" | `friedliver.system.whileIWork` → `pause` | At once |
+| "do it in the background", "in the background" | `whileIWork` → `background` | At once |
+| "I just want to see it on the screen", "show me how", "just show me" | `friedliver.system.showMeHow` → on | At once |
+| "stop showing me", "do it yourself", "you do it" | `showMeHow` → off | At once |
+
+"Do it" alone, or "just do it", is not a mode change: it is how a request ends ("Hey Jarvis, do it"). Anything longer
+("do it in front of the file list", "run the tests in the background") is a request for the agent.
+
 ## How the editor decides when to start
 
 The Companion streams each utterance (one press of the mic) as the recognizer revises it: the whole transcript
@@ -212,6 +258,42 @@ so far, again and again, then a final one when you let go. The editor (`src/shar
 - **Never empty, never twice**: what was handled is remembered by its letters, so a recognizer respelling
   "TextEdit" as "text edit" does not resend it; "um" and punctuation alone are never sent; lines that arrive
   out of order are ignored.
+
+## Separate tasks: the brain in front of the agents
+
+With `friedliver.voice.separateTasks` (on by default), each new spoken request that names no agent is a task of its
+own, in a chat of its own, and the tasks work at once. A later request about one of them goes back to its chat
+(`src/shared/dispatch.ts`, wired in `src/host/voiceRun.ts`):
+
+| You say | Goes to |
+|---|---|
+| "Make a tic-tac-toe game in VS Code" | a new task (chat 1) |
+| "And find me a flight to Delhi" | a new task (chat 2), while the game is still being written |
+| "Open a whiteboard and draw a tree" | a new task (chat 3) |
+| "Change the button colour of the game" | back to chat 1 |
+| "Make it bigger" | the task spoken to last |
+
+- **How it picks, without a model:** the words a request shares with each task: what was asked of it (counted
+  twice) and what its agent answered when it was done (so "the buttons" it made finds the game). Asking words and
+  the apps the work happens in ("open", "change", "Chrome", "VS Code") are not a topic: two things in Chrome are two
+  tasks. On a tie, the task spoken to last. A request that points back ("make it bigger", "do that again") and says
+  little else goes to the task spoken to last, within 10 minutes. Nothing shared: a new task.
+- **Said aloud:** a request that goes back to an earlier task (not the one just spoken to) is answered "Back to
+  “make a tic-tac-toe game in VS…”", the first words of that task, so you know where it went without looking.
+- **"How's it going?"** with no agent named is answered from the tasks, with no model: "One task working: “make a
+  tic-tac-toe game”. Finished: “find me a flight to Delhi”."
+- **Forgetting:** a task not spoken to for 30 minutes and not working is no longer looked for; at most 12 are kept.
+- **The rest of a sentence** goes where its start went: "make a game … with a reset button" is one task.
+- **Two jobs in one breath** are two tasks: "Hey Captain, make a tic-tac-toe game and find me a flight to Delhi". A part
+  is a task of its own when it starts a job (find, search, book, play, open…), points back at nothing ("it", "that"),
+  shares no topic with what came before, and what came before was more than opening a place: "open Chrome and search
+  for flights", "open a whiteboard and draw a tree" and "make a game and then open it in Chrome" stay one task.
+- **"Stop"** on its own stops every task voice started that is working. "Hey Pilot, stop" still stops only Pilot.
+- **Screen steps take turns** through the desktop lock (`docs/WORKFORCE.md`): two tasks never type or click at the
+  same moment.
+- **Off:** every request goes into the one voice chat as a follow-up, as before.
+
+Named agents ("Hey Pilot, …") are unchanged: words that name one go to it, before any of this.
 
 ## Stopping other things: the hook for app control
 

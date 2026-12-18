@@ -65,7 +65,7 @@ final class BubbleController {
         var y = character.maxY + 6 + lift
         if y + size.height > screen.maxY { y = max(screen.minY + 6, character.minY - size.height - 6) }
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
-        panel.orderFrontRegardless()
+        panel.showOnEverySpace()
         isVisible = true
 
         hide?.cancel()

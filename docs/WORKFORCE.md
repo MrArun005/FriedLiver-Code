@@ -52,7 +52,8 @@ One screen, one mouse, one keyboard. A step that needs them holds a host-wide lo
   `system_focus`, `system_open`, a plan that types or focuses; in "pause" mode (foreground) every act in an app.
 - **Never**: background press / set value / select, reads, screenshots, notifications, the clipboard, files, terminals,
   FriedLiver's browser.
-- First come, first served; held for one step. A waiting chat shows **"Waiting for the screen (Forge is using it)"**
+- First come, first served, except that the task the person just spoke a request to goes first in line for 20 s
+  (never ahead of the step holding the screen: what was just asked for comes on screen next); held for one step. A waiting chat shows **"Waiting for the screen (Forge is using it)"**
   (on its Command Center card, and to "how's it going").
 - Released when the step ends however it ends: finished, failed, stopped (the chat cancelled, Stop, "Hey Pilot, stop"),
   or after **90 s**, when the step is cut off and the next agent goes. A step stopped while it waits never runs.

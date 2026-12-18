@@ -517,7 +517,7 @@ describe('settings (friedliver.system.*)', () => {
   it('come from the user only: a workspace can neither turn them on nor let Full auto cover them', async () => {
     const { systemSettings } = await import('../src/host/system');
     // Everything is on, in Careful (owner, 2026-12-16: app control works out of the box); the user can turn any tool off.
-    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: false, appControl: 'careful', whileIWork: 'background', secondCheck: 'rules', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])), showPointer: true, showMeHow: false, doitOnlyListedSites: false, doitSites: [] });
+    expect(systemSettings(() => undefined)).toEqual({ enabled: true, fullAutoAllowed: true, appControl: 'careful', whileIWork: 'background', secondCheck: 'rules', tools: Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])), showPointer: true, showMeHow: false, doitOnlyListedSites: false, doitSites: [], handsFree: false });
     const fromWorkspace = systemSettings((k) => ({ defaultValue: k === 'fullAutoAllowed' ? false : k === 'enabled' ? true : {}, workspaceValue: k === 'fullAutoAllowed' ? true : k === 'enabled' ? true : {} }));
     expect(fromWorkspace.fullAutoAllowed).toBe(false);
     const user = systemSettings((k) => ({ globalValue: k === 'enabled' ? false : k === 'fullAutoAllowed' ? true : { system_clipboard_read: false, system_open: 'yes' } }));

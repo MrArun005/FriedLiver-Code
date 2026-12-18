@@ -17,7 +17,7 @@ import { TurnLog } from '@friedliver/main/agents/turnLog';
 import { ASKS_EVERY_TIME, commandGuard, downloadTargets, FileTrail } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
 import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall } from '../bridge/protocol';
-import { OMIT_ENV, omittedTools } from '../bridge/mcp';
+import { LIVE_ENV, OMIT_ENV, omittedTools } from '../bridge/mcp';
 import type { Attachment } from '../shared/messages';
 import { describeRule, matchesRule } from '../shared/rules';
 import { describeGrant, sameGrant, siteOrigin, type Access, type Grant } from '../shared/permissions';
@@ -41,6 +41,7 @@ import {
   type AgentDefaults,
   type ApprovalLevel,
   type ChatSession,
+  type OptionChoice,
   type SessionOption,
   readOnlyChoice,
   CLAUDE_READ_ONLY_META,
@@ -170,6 +171,8 @@ export interface CoreUi {
   askQuestion?(ask: { chatId: string; requestId: string; agentLabel: string; message: string }): void;
   signInUrl?(agent: AgentKey, url: string): void;
   fileChanged?(file: string): void;
+  /** An agent's file was written (after any review): a page or drawing is played back in the Live panel (liveWrite.ts). */
+  liveWrite?(file: string, content: string, info: { agent: string; isNew: boolean }): void;
   /** The text of an open editor with unsaved changes, so agents read what the user sees. */
   unsavedText?(file: string): string | undefined;
 }
@@ -222,6 +225,8 @@ export interface CoreOptions {
   indexTurnEnded?(chatId: string): void;
   /** Whether agents may reach other agents and chats through those tools. "ask" when not given. */
   agentToAgent?(): AgentToAgent;
+  /** Whether new pages and drawings agents write are played back in the Live panel (friedliver.chat.liveWriting not off): agents are told so. */
+  liveWriting?(): boolean;
   /** The level new chats start at, from the user's own settings (never a workspace's). Ask when not given. */
   approvalDefault?(): Exclude<ApprovalLevel, 'full'>;
   /**
@@ -1048,6 +1053,29 @@ export class AgentCore {
   private setLevel(chat: ChatView, level: ApprovalLevel): void {
     this.dispatch({ t: 'approval', chatId: chat.id, level });
     if (level !== 'full') this.saveDefaults(chat.agent, { approval: level });
+  }
+
+  /**
+   * Hands-free (friedliver.system.handsFree): a chat voice started runs on Full auto without asking again. The person
+   * agreed to that once, with a click, when they turned hands-free on (extension.ts, HANDS_FREE_CONFIRM); Full
+   * auto's hard limits (fullAutoGuards) still ask. A chat that must stay read-only stays so.
+   */
+  /** The agent's words since the person last wrote in the chat ('' when none): what voice says when it is done. */
+  lastReplyOf(chatId: string): string {
+    const chat = this.chat(chatId);
+    return chat ? lastReply(chat) : '';
+  }
+
+  /** The models `agent` reported (its cached options and every chat's session), as /discuss resolves them. */
+  modelsOf(agent: AgentKey): OptionChoice[] {
+    return modelCatalog(this.agentDefaults(), this.state.chats)[agent] ?? [];
+  }
+
+  async startHandsFree(chatId: string): Promise<void> {
+    const chat = this.requireChat(chatId);
+    if (chat.approval === 'full' || this.mustStayReadOnly(chatId)) return;
+    this.confirmedFull.add(chatId);
+    await this.setApproval(chatId, 'full');
   }
 
   private async confirmFull(chat: ChatView, via: Via = 'desktop'): Promise<boolean> {
@@ -1912,6 +1940,7 @@ export class AgentCore {
           { name: BRIDGE_ENV, value: this.bridge.address },
           { name: TOKEN_ENV, value: token },
           ...(omit.length ? [{ name: OMIT_ENV, value: omit.join(',') }] : []),
+          ...(this.options.liveWriting?.() ? [{ name: LIVE_ENV, value: '1' }] : []),
         ],
       },
     ];
@@ -2617,6 +2646,7 @@ export class AgentCore {
         this.turns.record(chatId, file, before);
         await writeTextFile(file, req.content);
         this.options.ui.fileChanged?.(file);
+        this.options.ui.liveWrite?.(file, req.content, { agent: chat.label, isNew: before === null });
         return;
       }
     }
@@ -2644,6 +2674,7 @@ export class AgentCore {
     if (chatId) this.turns.record(chatId, file, before);
     await writeTextFile(file, decision.content ?? req.content);
     this.options.ui.fileChanged?.(file);
+    this.options.ui.liveWrite?.(file, decision.content ?? req.content, { agent: chat?.label ?? 'Agent', isNew: before === null });
   }
 
   /**

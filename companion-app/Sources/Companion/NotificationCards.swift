@@ -215,7 +215,7 @@ final class CardsController {
     private var opened = Set<Int>()
     private var notes: [Int: String] = [:]
     /// Each notification clears itself after this long, so the character is not held still by one left on screen.
-    private static let life: TimeInterval = 5
+    var life: TimeInterval = 5 { didSet { timers.keys.forEach(scheduleDismiss) } } // cards up now get the new time too
     private var timers: [Int: Timer] = [:]
 
     /// A reply typed on a card: the event it answers, the text, and what to call with an error (nil when sent).
@@ -256,7 +256,7 @@ final class CardsController {
     private func scheduleDismiss(_ id: Int) {
         timers[id]?.invalidate()
         let notes = cards.first { $0.id == id }?.event.session.hasPrefix("notes:") == true // a file to open: it stays a minute
-        timers[id] = Timer.scheduledTimer(withTimeInterval: notes ? 60 : CardsController.life, repeats: false) { [weak self] _ in
+        timers[id] = Timer.scheduledTimer(withTimeInterval: notes ? 60 : life, repeats: false) { [weak self] _ in
             guard let self else { return }
             self.timers[id] = nil
             guard !self.opened.contains(id), (self.drafts[id] ?? "").isEmpty else { return } // being read or answered: it stays
@@ -345,7 +345,7 @@ final class CardsController {
             // It rises out of the character.
             panel.alphaValue = 0
             panel.setFrame(frame.offsetBy(dx: 0, dy: -14), display: true)
-            panel.orderFrontRegardless()
+            panel.showOnEverySpace()
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.25
                 context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -355,7 +355,7 @@ final class CardsController {
         } else {
             panel.alphaValue = 1
             panel.setFrame(frame, display: true)
-            panel.orderFrontRegardless()
+            panel.showOnEverySpace()
         }
         // Whoever was typing keeps the keyboard through the redraw.
         if let id = focus ?? typing, let view = content.subviews.compactMap({ $0 as? CardView }).first(where: { $0.id == id }) {

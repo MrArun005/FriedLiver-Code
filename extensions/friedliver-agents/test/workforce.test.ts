@@ -48,6 +48,48 @@ describe('the desktop lock', () => {
     expect(lock.state()).toEqual({ waiting: [] });
   });
 
+  it('the task the person just spoke to goes first in line, never ahead of the holder, and only for a while', async () => {
+    let now = 0;
+    let spoken: { chatId: string; at: number } | undefined = { chatId: 'flight', at: 0 };
+    const lock = new DesktopLock({ now: () => now, spokenTo: () => spoken });
+    const order: string[] = [];
+    const held = await lock.acquire({ chatId: 'game', name: 'game' }, never);
+    const take = (chatId: string) => lock.acquire({ chatId, name: chatId }, never).then(async (l) => { order.push(chatId); await l.release(); });
+    const waits = [take('game'), take('board'), take('flight'), take('flight')];
+    expect(lock.state().waiting.map((w) => w.chatId)).toEqual(['flight', 'flight', 'game', 'board']);
+    await held.release();
+    await Promise.all(waits);
+    expect(order).toEqual(['flight', 'flight', 'game', 'board']);
+    // Twenty seconds on, first come first served again.
+    now = 20_001;
+    const held2 = await lock.acquire({ chatId: 'game', name: 'game' }, never);
+    const later = [take('board'), take('flight')];
+    expect(lock.state().waiting.map((w) => w.chatId)).toEqual(['board', 'flight']);
+    spoken = undefined;
+    await held2.release();
+    await Promise.all(later);
+  });
+
+  it('a step that is done acting lets go early: the next one goes while it reads', async () => {
+    const lock = new DesktopLock();
+    const log: string[] = [];
+    let reading!: () => void;
+    const first = lock.hold({ chatId: 'game', name: 'game' }, never, async (_s, letGo) => {
+      log.push('keys');
+      letGo();
+      letGo(); // twice is once
+      await new Promise<void>((r) => (reading = r));
+      log.push('read done');
+    });
+    const second = lock.hold({ chatId: 'flight', name: 'flight' }, never, async () => void log.push('flight opens'));
+    await second;
+    expect(log).toEqual(['keys', 'flight opens']);
+    reading();
+    await first;
+    expect(log).toEqual(['keys', 'flight opens', 'read done']);
+    expect(lock.state()).toEqual({ waiting: [] });
+  });
+
   it('tells a waiter who uses the screen, and shows who waits', async () => {
     const lock = new DesktopLock();
     const told: string[] = [];

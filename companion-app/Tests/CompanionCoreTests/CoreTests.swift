@@ -480,6 +480,20 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(VoiceWire.say(.stopped), "Stopped")
     }
 
+    func testWhatIsSaidAloudIsShortAndNeverTheRequestBack() {
+        XCTAssertEqual(VoiceWire.spoken(.started(agent: "Claude", text: "open my bank statement")), "Claude is on it.")
+        XCTAssertEqual(VoiceWire.spoken(.started(agent: "", text: "x")), "On it.")
+        XCTAssertEqual(VoiceWire.spoken(.stopped), "Stopped.")
+        XCTAssertEqual(VoiceWire.spoken(.said(agent: "Scout", text: "Done: the PDF is open.")), "Done: the PDF is open.")
+        XCTAssertNil(VoiceWire.spoken(.said(agent: "Scout", text: "")))
+        XCTAssertEqual(VoiceWire.spoken(.said(agent: "Scout", text: String(repeating: "a", count: 900)))?.count, 300)
+        XCTAssertEqual(VoiceWire.spoken(.error("Open a folder first.")), "Open a folder first.")
+        XCTAssertNil(VoiceWire.spoken(.ready(workspace: "shop")))
+        XCTAssertNil(VoiceWire.spoken(.sent(text: "x", into: "turn")))
+        XCTAssertNil(VoiceWire.spoken(.notes(id: "m1", partial: true, markdown: "")))
+        XCTAssertEqual(VoiceWire.spoken(.notes(id: "m1", partial: false, markdown: "")), "Notes ready.")
+    }
+
     func testUtteranceIdsAreDistinctAndFitTheProtocol() {
         var ids = UtteranceIDs(prefix: "k9")
         let a = ids.make(), b = ids.make()
@@ -608,6 +622,19 @@ final class NotesTests: XCTestCase {
         let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
         XCTAssertFalse(files.contains(where: NotesFile.isAudio), "text only")
         XCTAssertNotNil(PendingCall.makeID().range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression))
+    }
+
+    func testDoneTalking() {
+        for t in ["that's all", "That’s it.", "thanks, that is all", "okay thank you, that's all for now", "bye", "Goodbye!", "stop listening", "go to sleep", "I’m done", "thank you"] {
+            XCTAssertTrue(Talk.ends(t), t)
+        }
+        for t in ["that's all the files, delete them", "thanks, now open Notes", "stop", "open notes", "done", "say goodbye to Sam", ""] {
+            XCTAssertFalse(Talk.ends(t), t)
+        }
+        XCTAssertEqual(Talk.seconds(saved: nil, keepListening: true), 120)
+        XCTAssertEqual(Talk.seconds(saved: 30, keepListening: true), 30)
+        XCTAssertEqual(Talk.seconds(saved: 30, keepListening: false), 0)
+        XCTAssertEqual(Talk.seconds(saved: 999, keepListening: true), 120)
     }
 
     func testSayingItAndTheWire() {

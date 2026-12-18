@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { OMIT_ENV, PROTOCOL_VERSIONS, TOOLS, handle, omittedTools, toolsFor } from '../src/bridge/mcp';
+import { OMIT_ENV, PROTOCOL_VERSIONS, TOOLS, handle, instructionsFor, omittedTools, toolsFor } from '../src/bridge/mcp';
 import { BRIDGE_LIMITS, TOKEN_ENV, BRIDGE_ENV } from '../src/bridge/protocol';
 import { AGENT_KEYS } from '../src/shared/model';
 import { SYSTEM_TOOLS, UI_TOOLS, type SystemTool } from '../src/shared/system';
@@ -133,6 +133,38 @@ describe('tools/list carries only what a session can use', () => {
     const init = handle(request(3, 'initialize', { protocolVersion: '2025-06-18' }), false, omit) as { reply: { result: { instructions: string } } };
     expect(init.reply.result.instructions).not.toMatch(/index_|system_/);
     expect(init.reply.result.instructions).toContain('browser_*');
+  });
+
+  it('tells an agent that can draw and type in apps to draw with the mouse in a drawing app, never a file', () => {
+    const told = instructionsFor([{ name: 'system_open' }, { name: 'system_ui_point' }, { name: 'system_ui_type' }]);
+    expect(told).toMatch(/draw, sketch or paint[\s\S]*never as a file[\s\S]*Freeform on a Mac, Paint on Windows[\s\S]*system_ui_point \(action "path"/);
+    expect(told).not.toMatch(/write it as one such file/);
+    // Without the pointer or typing (Linux, or turned off): nothing about it.
+    expect(instructionsFor([{ name: 'system_open' }, { name: 'system_ui_type' }])).not.toMatch(/draw, sketch or paint/);
+    expect(instructionsFor([{ name: 'browser_open' }])).not.toMatch(/draw, sketch or paint/);
+  });
+
+  it('tells an agent that reads apps to read text (the outline, then OCR on this computer) before taking a picture', () => {
+    const told = instructionsFor([{ name: 'system_ui_read' }, { name: 'system_screenshot_window' }]);
+    expect(told).toMatch(/system_ui_read: its outline is text[\s\S]*ocr: true, which reads the text on this computer[\s\S]*screenshot only to see what words cannot say/);
+    expect(instructionsFor([{ name: 'system_open' }])).not.toMatch(/ocr: true/);
+  });
+
+  it('with the Live panel on, tells the agent a new page is shown as it is written, so not to open it after', () => {
+    const page = /\.html, \.htm or \.svg file, FriedLiver shows it[\s\S]*do not open it in a browser/;
+    expect(instructionsFor([{ name: 'index_search' }], true)).toMatch(page);
+    expect(instructionsFor([{ name: 'index_search' }])).not.toMatch(page);
+    // An outside client's writes never pass through FriedLiver: never told so, whatever the environment says.
+    const before = process.env.FRIEDLIVER_LIVE_WRITING;
+    process.env.FRIEDLIVER_LIVE_WRITING = '1';
+    try {
+      const init = (external: boolean) => JSON.stringify(handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, external));
+      expect(init(false)).toMatch(/FriedLiver shows it/);
+      expect(init(true)).not.toMatch(/FriedLiver shows it/);
+    } finally {
+      if (before === undefined) delete process.env.FRIEDLIVER_LIVE_WRITING;
+      else process.env.FRIEDLIVER_LIVE_WRITING = before;
+    }
   });
 
   it('takes the list the editor worked out over stdio', async () => {

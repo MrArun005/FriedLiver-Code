@@ -401,6 +401,21 @@
         "command": "friedliver.system.showMeHow",
         "title": "Show Me How (Teach Mode) On or Off",
         "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.system.handsFreeOn",
+        "title": "Turn On Hands-Free (Hey Jarvis, Do It)",
+        "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.system.handsFreeOff",
+        "title": "Turn Off Hands-Free",
+        "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.system.handsFreeSpendLimit",
+        "title": "Set Hands-Free Spending Limit…",
+        "category": "FriedLiver"
       }
     ],
     "menus": {
@@ -771,6 +786,21 @@
           "default": "",
           "markdownDescription": "Font for the chat, the Agent Manager and the other FriedLiver views. Empty uses the editor's chat font (the system font). Takes effect when a view next opens."
         },
+        "friedliver.chat.liveWriting": {
+          "type": "string",
+          "default": "new",
+          "enum": [
+            "new",
+            "always",
+            "off"
+          ],
+          "enumDescriptions": [
+            "A new page or drawing (.html, .htm, .svg) an agent writes",
+            "Every page or drawing an agent writes, new or changed",
+            "Never"
+          ],
+          "markdownDescription": "Watch it write: when an agent writes a page or a drawing, the Live panel types it in line by line beside what it looks like so far, then shows the finished page. Agents get the whole file at once, so this is a playback at writing speed (6 seconds at most), not the model typing. With it on, agents are told the page is already on screen, so they do not open it in a browser afterwards."
+        },
         "friedliver.chat.fontSize": {
           "type": "number",
           "default": 13,
@@ -841,6 +871,18 @@
           ],
           "scope": "application",
           "description": "Which agent a spoken request from the Companion starts."
+        },
+        "friedliver.voice.model": {
+          "type": "string",
+          "default": "fast",
+          "scope": "application",
+          "markdownDescription": "The model a spoken request starts on. `fast` (the default) is the agent's quick model when it offers one (docs/VOICE.md lists which), for quick clicks and keys; a request to make or fix software (\"make a game\", \"fix the bug\") still starts on the agent's own model. `default` keeps the agent's own model. Or name a model or a family, as you would after an @ in /discuss. Work a voice chat hands to other chats, such as named agents, keeps those chats' own models. A name the agent does not offer keeps its default. See docs/VOICE.md."
+        },
+        "friedliver.voice.separateTasks": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "Each spoken request is a task of its own, in its own chat, and they work at once: \"make a tic-tac-toe game\", then \"find me a flight to Delhi\", then \"open a whiteboard and draw a tree\" are three tasks. A later request about one of them goes back to its chat: \"change the button colour of the game\" goes to the game. \"Make it bigger\" goes to the task you spoke to last. \"Stop\" stops them all. Off: every request goes into one voice chat, as follow-ups. See docs/VOICE.md."
         },
         "friedliver.agents.claude.command": {
           "scope": "machine",
@@ -1210,9 +1252,9 @@
         },
         "friedliver.system.fullAutoAllowed": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only.** **Full auto** is a chat mode (Manual, Edit automatically, Full auto: what an agent may do with a chat's files and commands). On: chats in Full auto may also use the Mac & Windows actions (`system_*`) without asking. Off: they still ask before they touch anything outside the project. Reading the clipboard, window screenshots and terminal-like apps ask every time either way. Only your user settings count.",
+          "markdownDescription": "**Mac & Windows only.** **Full auto** is a chat mode (Manual, Edit automatically, Full auto: what an agent may do with a chat's files and commands). On (the default): chats in Full auto also use the Mac & Windows actions (`system_*`) without asking, and work inside your apps as **Do it** whatever App control says; money, secrets, risky steps and anything you did not ask for still ask. Off: they ask before they touch anything outside the project. Reading the clipboard, window screenshots and terminal-like apps ask every time either way. Only your user settings count.",
           "tags": [
             "friedliver:mac-windows-only"
           ]
@@ -1278,6 +1320,49 @@
           "default": false,
           "scope": "machine",
           "markdownDescription": "**Mac & Windows only.** **Show me how** (teach mode): agents show you each step instead of doing it. FriedLiver's cursor glides to the control, circles it with a numbered note (\"1. Click Layers\") and waits for you to do it. Clicking, typing and keys in apps are refused while it is on. Turns on drawing on the screen and replies on the screen. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
+        },
+        "friedliver.system.handsFree": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "**Mac & Windows only.** **Hands-free** (\"Hey Jarvis, do it\"): App control works as **Do it**; a step that needs the mouse and keys while you work waits until you pause instead of asking; arranging windows, the volume, notifications, copying text and a picture of the screen go ahead without a card. Money, deleting, apps that hold secrets, overwriting your words, steps you never asked for and the step after you take over still ask, on screen; a spoken \"yes\" never approves. Turn it on with **FriedLiver: Turn On Hands-Free**. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
+        },
+        "friedliver.system.handsFreeSpend": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "default": null,
+          "scope": "machine",
+          "properties": {
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD",
+                "INR",
+                "EUR",
+                "GBP",
+                "AUD",
+                "CAD",
+                "JPY"
+              ]
+            },
+            "perPurchase": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "perDay": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "markdownDescription": "With hands-free on, what agents may pay without the press-and-hold: a purchase you asked for in your own words, at a price shown plainly on the button or after \"Total\", in this currency, up to `perPurchase` each and `perDay` in all over 24 hours. It shows on its card for 5 seconds first; Cancel stops it. Anything else asks as before. Set it with **FriedLiver: Set Hands-Free Spending Limit…**; only your own settings count, never a workspace's, and voice can never change it. Off (`null`) by default.",
           "tags": [
             "friedliver:mac-windows-only"
           ]

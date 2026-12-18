@@ -4,6 +4,7 @@
 // runner that has no drawing app (Freeform is tried first on the Mac, Paint on Windows).
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { winPowerShell } from '../src/host/system';
@@ -551,34 +552,93 @@ if (-not [FlWall]::SystemParametersInfo(20, 0, $env:FL_WALL, 3)) { exit 1 }`], {
  * every 150 ms, to time when a page is on screen without adding a tool call's duration to it. macOS: the window
  * server's list of windows (CGWindowList); Windows: one PowerShell loop over chrome's main window titles.
  */
+/**
+ * One line of the title watcher: "<epoch ms>\t<title>" → [when it looked, the title]. The watcher's own stamp is used
+ * when it is a time no later than `now` and less than a minute before it; otherwise (an old watcher's bare title, a
+ * clock that jumped) `now`, as before.
+ */
+export function titleLine(line: string, now: number): [number, string] {
+  const m = /^(\d{12,14})\t(.*)$/s.exec(line.replace(/\r$/, ''));
+  if (!m) return [now, line.trim()];
+  const at = Number(m[1]);
+  return [at <= now && now - at < 60_000 ? at : now, m[2].trim()];
+}
+
+/**
+ * The Mac's title watcher, compiled: the window server's list read natively about every 100 ms. The JavaScript one
+ * (osascript -l JavaScript) went quiet for 1-2 s while Chrome loaded the page, in every slow run (CI 50133306776: looks
+ * at 850 then 2061 ms; 49981291172: 305 then 2147; 49893582010: 1049 then 2114), so "on screen" was the end of a
+ * stalled look, not when the page was there. The stamp is still taken after the list is read: the title was on screen
+ * no later than that.
+ */
+export const MAC_TITLE_WATCH_SWIFT = String.raw`import CoreGraphics
+import Foundation
+setvbuf(stdout, nil, _IOLBF, 0)
+while true {
+  let list = (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]) ?? []
+  var title = ""
+  for w in list where (w[kCGWindowOwnerName as String] as? String) == "Google Chrome" && (w[kCGWindowLayer as String] as? Int) == 0 {
+    if let name = w[kCGWindowName as String] as? String, !name.isEmpty { title = name; break }
+  }
+  let at = Int64(Date().timeIntervalSince1970 * 1000)
+  print("\(at)\t\(title.replacingOccurrences(of: "\n", with: " "))")
+  usleep(100_000)
+}
+`;
+
+/** Builds the compiled Mac watcher into `dir`; undefined (and the JavaScript one is used) if swiftc cannot. */
+function macTitleWatcher(dir: string): string | undefined {
+  try {
+    mkdirSync(dir, { recursive: true });
+    const src = path.join(dir, 'fl-title-watch.swift');
+    const exe = path.join(dir, 'fl-title-watch');
+    writeFileSync(src, MAC_TITLE_WATCH_SWIFT);
+    execFileSync('/usr/bin/swiftc', ['-O', '-o', exe, src], { timeout: 600_000, stdio: ['ignore', 'ignore', 'pipe'] });
+    return exe;
+  } catch (err) {
+    console.warn(`Title watcher: the compiled one could not be built, the JavaScript one is used (${String(err).slice(0, 300)})`);
+    return undefined;
+  }
+}
+
 export class TitleWatch {
   /** [epoch ms, title] at each change. */
   readonly seen: [number, string][] = [];
   /** When each look at the title finished (epoch ms; the last 400): how finely `seen` was sampled around a moment. */
   readonly looks: number[] = [];
+  /** Which watcher ran: 'compiled' (Mac), 'javascript' (Mac, when swiftc failed) or 'powershell' (Windows). */
+  by = '';
   private proc?: ChildProcess;
 
   start(): void {
-    const note = (title: string) => {
-      this.looks.push(Date.now());
+    const note = (line: string) => {
+      // The moment the watcher looked, as it stamped it: not when this process got round to reading the line (CI
+      // 49995554815: the test's own process was busy for a second, and a title Chrome showed by about 0.8 s was
+      // recorded at 1.6 s).
+      const [at, title] = titleLine(line, Date.now());
+      this.looks.push(at);
       if (this.looks.length > 400) this.looks.shift();
-      if (this.seen.at(-1)?.[1] !== title) this.seen.push([Date.now(), title]);
+      if (this.seen.at(-1)?.[1] !== title) this.seen.push([at, title]);
     };
     // One long-lived process per platform that prints the front Chrome window's title about every 150 ms. On the Mac it
     // asks the window server (CGWindowList), never the app: each read through FriedLiver's helper sets Chrome's
     // accessibility switches (AXManualAccessibility, AXEnhancedUserInterface), and with that every 150 ms the Mac runs
     // (49618075755, 49623570459) lost Chrome's page from its outline and Chrome "did not come to the front"; the run
     // before the watcher was added (49607011890) had neither.
-    const [cmd, args] = MAC
+    const compiled = MAC ? macTitleWatcher(path.join(os.tmpdir(), `fl-title-watch-${process.pid}`)) : undefined;
+    this.by = compiled ? 'compiled' : MAC ? 'javascript' : 'powershell';
+    const [cmd, args] = compiled
+      ? [compiled, []]
+      : MAC
       ? ['/usr/bin/osascript', ['-l', 'JavaScript', '-e', String.raw`ObjC.import('CoreGraphics'); ObjC.import('Foundation');
 const out = $.NSFileHandle.fileHandleWithStandardOutput;
 for (;;) {
   const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))) || [];
   const w = all.find((x) => x.kCGWindowOwnerName === 'Google Chrome' && x.kCGWindowLayer === 0 && x.kCGWindowName);
-  out.writeData($((w ? w.kCGWindowName : '') + '\n').dataUsingEncoding($.NSUTF8StringEncoding));
+  out.writeData($(Date.now() + '\t' + (w ? w.kCGWindowName : '') + '\n').dataUsingEncoding($.NSUTF8StringEncoding));
   delay(0.15);
 }`]]
-      : [winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`while ($true) { $t = (Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle; [Console]::Out.WriteLine([string]$t); [Console]::Out.Flush(); Start-Sleep -Milliseconds 150 }`]];
+      : [winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`while ($true) { $t = (Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Select-Object -First 1).MainWindowTitle; [Console]::Out.WriteLine([string][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + [char]9 + [string]$t); [Console]::Out.Flush(); Start-Sleep -Milliseconds 150 }`]];
     this.proc = spawn(cmd as string, args as string[], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     // A watcher that cannot run says why in the log (CI 49704816431: a newline inside the script's string, so osascript
     // never started and every "on screen" moment was missing).
@@ -589,7 +649,8 @@ for (;;) {
       buf += c.toString();
       let i;
       while ((i = buf.indexOf('\n')) >= 0) {
-        note(buf.slice(0, i).trim());
+        // Not trimmed here: "<ms>\t" with an empty title would lose its tab (titleLine trims the title).
+        note(buf.slice(0, i));
         buf = buf.slice(i + 1);
       }
     });
@@ -607,8 +668,9 @@ for (;;) {
   }
 
   /** The title's changes and the looks taken from `from` to `to` (epoch ms), as ms after `from`: for the timeline. */
-  around(from: number, to: number): { changes: [number, string][]; looks: number[] } {
+  around(from: number, to: number): { by: string; changes: [number, string][]; looks: number[] } {
     return {
+      by: this.by,
       changes: this.seen.filter(([t]) => t >= from - 3000 && t <= to).map(([t, title]): [number, string] => [t - from, title.slice(0, 80)]),
       looks: this.looks.filter((t) => t >= from && t <= to).map((t) => t - from),
     };

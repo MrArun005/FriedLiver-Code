@@ -17,7 +17,9 @@ const RUNNING = JSON.stringify({
     { name: 'Finder', pid: 701 },
     { name: 'Mail', pid: 702 },
     { name: 'Canvas', pid: 703 },
-    { name: 'System Settings', pid: 704 },
+    // Not 704: Windows pids are multiples of 4, and CI 50207758387's test runner had 704 for a parent, so FriedLiver took
+    // this app for its own window. An odd pid is never a Windows process's.
+    { name: 'System Settings', pid: 709 },
     { name: 'FriedLiver', pid: 705 },
   ],
   windows: [{ id: 91, app: 'Canvas', pid: 703, title: 'Draw' }],

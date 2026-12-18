@@ -518,6 +518,15 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
   // The helper: WASAPI loopback and the microphone, into recognizers, in memory. It writes no file and runs nothing it is given.
   for (const part of ['AUDCLNT', 'GetDefaultAudioEndpoint', '0x00020000', 'SetInputToAudioStream', 'SetInputToDefaultAudioDevice', 'FeedStream', '"others"', '"you"']) assert.ok(nw.NOTES_PS.includes(part) || (part === 'AUDCLNT' && nw.NOTES_PS.includes('IAudioCaptureClient')), part);
   assert.ok(!/SetOutputToWaveFile|WaveFileWriter|File\.Write|FileStream|Out-File|Set-Content|Invoke-Expression|iex\b|Start-Process/i.test(nw.NOTES_PS), 'no audio written, nothing run');
+
+  // A conversation: "that's all" ends it (never sent), and how long it keeps listening after the last words.
+  for (const t of ["that's all", "That's it.", 'thanks, that is all', "okay thank you, that's all for now", 'bye', 'Goodbye!', 'stop listening', 'go to sleep', "I'm done", 'thank you']) assert.ok(vo.endsTalk(t), t);
+  for (const t of ["that's all the files, delete them", 'thanks, now open Notes', 'stop', 'open notes', 'done', 'say goodbye to Sam', '']) assert.ok(!vo.endsTalk(t), t);
+  assert.strictEqual(vo.talkWindowMs({}), 120_000, 'two minutes unless changed');
+  assert.strictEqual(vo.talkWindowMs({ keepListening: false }), 0, 'Keep Listening off stays off');
+  assert.strictEqual(vo.talkWindowMs({ talkSeconds: 30 }), 30_000);
+  assert.strictEqual(vo.talkWindowMs({ talkSeconds: 0 }), 0);
+  assert.strictEqual(vo.talkWindowMs({ talkSeconds: 99999 }), 120_000, 'only the choices on the menu');
   console.log('companion-cross logic: all checks pass');
 })().catch((err) => { console.error(err); process.exitCode = 1; });
 
@@ -780,3 +789,51 @@ require('./whisper-logic.js').catch((err) => { console.error(err); process.exitC
   assert.ok(/if \(state\.offerTyping && !listening && document\.activeElement !== input\) input\.focus\(\);/.test(html), 'the typing field is ready');
   console.log('nothing recognized: ok');
 }
+
+// ---- no FriedLiver open: voice starts it, holds what is said, and sends it once it listens ----
+{
+  const vo = require('../src/voice.js');
+  assert.strictEqual(vo.spokenReply({ type: 'started', agent: 'Claude', text: 'open my bank statement' }), 'Claude is on it.', 'never the request read back');
+  assert.strictEqual(vo.spokenReply({ type: 'started', agent: '', text: 'x' }), 'On it.');
+  assert.strictEqual(vo.spokenReply({ type: 'stopped' }), 'Stopped.');
+  assert.strictEqual(vo.spokenReply({ type: 'said', agent: 'Scout', text: 'Done. The PDF is open.' }), 'Done. The PDF is open.');
+  assert.strictEqual(vo.spokenReply({ type: 'said', agent: 'Scout', text: 'a'.repeat(900) }).length, 300);
+  assert.strictEqual(vo.spokenReply({ type: 'ready', workspace: 'shop' }), '');
+  assert.strictEqual(vo.spokenReply({ type: 'sent', text: 'x', into: 'turn' }), '');
+  console.log('spoken replies: ok');
+}
+(async () => {
+  const net = require('net');
+  const { VoiceLink, START_HIDDEN_FILE } = require('../src/voice-link.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-voice-start-'));
+  const hex = require('crypto').randomBytes(8).toString('hex');
+  const address = process.platform === 'win32' ? `\\\\.\\pipe\\friedliver-voice-${process.pid}-${hex}` : path.join(dir, `voice-${process.pid}.sock`);
+  const got = [];
+  let server;
+  const open = () => {
+    // The editor starts: it listens, then writes its link file.
+    server = net.createServer((s) => { s.setEncoding('utf8'); s.on('data', (d) => got.push(...d.split('\n').filter(Boolean))); });
+    server.listen(address, () => fs.writeFileSync(path.join(dir, `voice-${process.pid}.json`), JSON.stringify({ version: 1, pid: process.pid, address, token: 'a'.repeat(32), focusedAt: 1 })));
+  };
+  const link = new VoiceLink(() => {}, dir);
+  assert.strictEqual(await link.connect(), false, 'nothing listens yet');
+  const done = new Promise((resolve) => link.startEditor(open, resolve, { everyMs: 20, waitMs: 5000 }));
+  assert.ok(link.starting);
+  const note = JSON.parse(fs.readFileSync(path.join(dir, START_HIDDEN_FILE), 'utf8'));
+  assert.ok(Math.abs(note.at - Date.now()) < 5000, 'the one-time note for the editor, with the time');
+  link.send('{"type":"partial","text":"open"}\n');
+  link.send('{"type":"final","text":"open notes"}\n');
+  assert.strictEqual(await done, true);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepStrictEqual(got.map((l) => JSON.parse(l).type), ['hello', 'partial', 'final'], 'the hello first, then what was held, in order');
+  link.close();
+  server.close();
+
+  // Nothing ever listens: it gives up and drops what was held.
+  const quiet = new VoiceLink(() => {}, fs.mkdtempSync(path.join(os.tmpdir(), 'fl-voice-none-')));
+  const failed = new Promise((resolve) => quiet.startEditor(() => {}, resolve, { everyMs: 10, waitMs: 60 }));
+  quiet.send('{"type":"final","text":"x"}\n');
+  assert.strictEqual(await failed, false);
+  assert.strictEqual(quiet.starting, false);
+  console.log('starting FriedLiver for voice: ok');
+})().catch((err) => { console.error(err); process.exit(1); });

@@ -2,10 +2,12 @@
 // request in a chat of its own, later words go into that running request as follow-ups, and "stop" stops it.
 // The words come checked from voiceLink.ts; when to act on them is decided in shared/voice.ts.
 import type { SystemCall } from '../bridge/protocol';
-import { instantCall, matchInstant, refused, type Instant } from '../shared/instant';
+import { instantCall, matchInstant, matchModeChange, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
-import { DEFAULT_VOICE_TIMING, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
+import { DEFAULT_VOICE_TIMING, doneLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
+import { moreAsked, newTaskAfter, pickTask, splitTasks, taskName, tasksLine, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
+import { isStatusQuestion } from '../shared/workforce';
 
 /** The named agents, for "Hey Pilot, …" (host/workforce.ts). */
 export interface VoiceCrew {
@@ -29,12 +31,14 @@ export interface VoiceStopListener {
 
 /** The part of AgentCore voice uses. */
 export interface VoiceCore {
-  createChat(agent: AgentKey, options?: { title?: string; messageFollows?: boolean }): Promise<Pick<ChatView, 'id' | 'label'>>;
+  createChat(agent: AgentKey, options?: { title?: string; messageFollows?: boolean; choices?: Record<string, string | boolean> }): Promise<Pick<ChatView, 'id' | 'label'>>;
   chat(chatId: string): Pick<ChatView, 'busy' | 'archived' | 'label'> | undefined;
   send(chatId: string, text: string): Promise<void>;
   followUp(chatId: string, text: string): Promise<{ into: 'turn' | 'queue' | 'next'; done: Promise<void> }>;
   cancel(chatId: string): Promise<void>;
   clearQueue(chatId: string): void;
+  /** The agent's words since the person last wrote (shared/model.ts lastReply): what "Done" says. */
+  lastReplyOf?(chatId: string): string;
   /**
    * One system_* call for an instant command ("scroll down", "next tab", "open Notepad": shared/instant.ts), through
    * the same approvals as an agent's in that chat. Without it, every request goes to the agent.
@@ -46,6 +50,17 @@ export interface VoiceRunDeps {
   core: VoiceCore;
   /** The agent a new voice chat uses. */
   agent(): AgentKey;
+  /**
+   * "Use auto mode", "do it in front", "in the background", "I just want to see it on the screen" (shared/instant.ts
+   * matchModeChange): the editor changes the setting, or asks for a click where it would ask less; the answer is said.
+   * Without it, those words go to the agent.
+   */
+  mode?(change: ModeChange): Promise<string>;
+  /** The model a new voice chat starts on (friedliver.voice.model, shared/voiceModel.ts), or undefined for the agent's own.
+   * Given the request's words, a request that needs thinking may keep the agent's own model (needsBrain). */
+  model?(agent: AgentKey, text?: string): string | undefined;
+  /** A chat voice just made, before its first words go: hands-free starts it on Full auto (extension.ts). */
+  started?(chatId: string): Promise<void>;
   /** Shows a chat voice started, so the person sees the work begin. */
   show(chatId: string): void;
   /** What happened, for the Companion's bubble. */
@@ -57,6 +72,11 @@ export interface VoiceRunDeps {
   timing?: VoiceTiming;
   /** Named agents: "Hey Pilot, …" goes to Pilot, "Hey Pilot, stop" stops only Pilot. Without it, one voice chat. */
   crew?: VoiceCrew;
+  /**
+   * friedliver.voice.separateTasks: each new request is a task in a chat of its own, and one about an earlier task goes
+   * back to its chat (shared/dispatch.ts). Without it (or false), every request goes to the one voice chat.
+   */
+  separateTasks?(): boolean;
 }
 
 /** An idle voice chat this recent takes the next request as its next turn; an older one gets a new chat. */
@@ -66,10 +86,16 @@ export class VoiceRun {
   private readonly session: VoiceSession;
   private chatId: string | undefined;
   private lastAt = 0;
+  /** When "stop" was last said: a turn that began before it ends stopped, not done. */
+  private stoppedAt = Number.NEGATIVE_INFINITY;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private work: Promise<void> = Promise.resolve();
   private readonly stops = new Set<VoiceStopListener>();
   private disposed = false;
+  /** The tasks voice started (separate tasks), newest last. */
+  private readonly cards: TaskCard[] = [];
+  /** The task each utterance went to: its later clauses go there too. */
+  private readonly taskOf = new Map<string, string>();
 
   constructor(private readonly deps: VoiceRunDeps) {
     this.session = new VoiceSession(deps.timing ?? DEFAULT_VOICE_TIMING);
@@ -78,6 +104,11 @@ export class VoiceRun {
   /** The chat voice is working in, if any. */
   get voiceChat(): string | undefined {
     return this.chatId;
+  }
+
+  /** The chat the person last spoke a request to, and when: its screen steps go first (desktopLock.ts). */
+  spokenTo(): { chatId: string; at: number } | undefined {
+    return this.chatId ? { chatId: this.chatId, at: this.lastAt } : undefined;
   }
 
   /** Registers something else "stop" stops (app control); returns how to unregister it. */
@@ -109,7 +140,22 @@ export class VoiceRun {
    * for its final; a final that is one runs at once, with no model, through the usual approvals. True when taken.
    */
   private instantly(message: VoiceIn): boolean {
-    if (!this.deps.core.bridgeCall || (message.type !== 'partial' && message.type !== 'final') || message.to || this.acted.has(message.utterance)) return false;
+    if ((message.type !== 'partial' && message.type !== 'final') || message.to || this.acted.has(message.utterance)) return false;
+    // A change of mode: the editor's own, never the agent's.
+    const change = this.deps.mode ? matchModeChange(message.text) : null;
+    if (change) {
+      if (message.type === 'partial') return true;
+      this.session.takeFor({ type: 'cancel', utterance: message.utterance }, this.now());
+      this.deps.listening?.('');
+      this.work = this.work
+        .then(async () => this.deps.reply({ type: 'said', agent: 'FriedLiver', text: await this.deps.mode!(change) }))
+        .catch((err: unknown) => {
+          this.deps.error?.(err);
+          this.deps.reply({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+        });
+      return true;
+    }
+    if (!this.deps.core.bridgeCall) return false;
     const cmd = matchInstant(message.text);
     if (!cmd) return false;
     if (message.type === 'partial') return true;
@@ -121,11 +167,33 @@ export class VoiceRun {
     return true;
   }
 
+  /**
+   * A turn voice started ended: when the whole request is done (nothing more queued, not stopped since), the
+   * Companion is told in a line it can say aloud ("Done. The PDF is open.").
+   */
+  private finished(chatId: string, began: number): void {
+    const chat = this.deps.core.chat(chatId);
+    if (!chat || chat.busy || chat.archived || this.stoppedAt >= began) return;
+    const reply = this.deps.core.lastReplyOf?.(chatId) ?? '';
+    // What the agent answered is part of what the task is known by ("the button" it made).
+    const card = this.cards.find((c) => c.chatId === chatId);
+    if (card) card.answered = reply.slice(0, TASK_REPLY_CHARS);
+    this.deps.reply({ type: 'said', agent: chat.label, text: doneLine(reply) });
+  }
+
+  /** The voice model (deps.model), as the new chat's session choice; nothing when the agent keeps its own. */
+  private modelFor(agent: AgentKey, text?: string): { choices?: Record<string, string> } {
+    const model = this.deps.model?.(agent, text);
+    return model ? { choices: { model } } : {};
+  }
+
   private async instant(plan: { call: SystemCall; did: Instant }, text: string, utterance: string): Promise<void> {
     const { core } = this.deps;
     let id = this.current();
     if (!id) {
-      const chat = await core.createChat(this.deps.agent(), { title: text });
+      const agent = this.deps.agent();
+      const chat = await core.createChat(agent, { title: text, ...this.modelFor(agent) });
+      await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
       this.deps.show(id);
@@ -255,9 +323,12 @@ export class VoiceRun {
     if (await this.crewAct(action)) return;
     if (action.kind === 'stop') {
       const id = this.current();
-      if (id) {
-        core.clearQueue(id);
-        if (core.chat(id)?.busy) await core.cancel(id);
+      // Separate tasks: a plain "stop" stops every task voice started that is working, as it stopped the one chat before.
+      const ids = new Set([...(id ? [id] : []), ...this.cards.filter((c) => core.chat(c.chatId)?.busy).map((c) => c.chatId)]);
+      if (ids.size) this.stoppedAt = this.now();
+      for (const one of ids) {
+        core.clearQueue(one);
+        if (core.chat(one)?.busy) await core.cancel(one);
       }
       for (const l of this.stops) await Promise.resolve(l.voiceStop(id)).catch((err: unknown) => this.deps.error?.(err));
       this.deps.reply({ type: 'stopped' });
@@ -267,22 +338,90 @@ export class VoiceRun {
       this.deps.error?.(err);
       this.deps.reply({ type: 'error', message: err instanceof Error ? err.message : String(err) });
     };
+    if (this.deps.separateTasks?.()) return this.task(action, failed);
     let id = this.current();
     if (!id) {
-      const chat = await core.createChat(this.deps.agent(), { title: action.text, messageFollows: true });
+      const agent = this.deps.agent();
+      const chat = await core.createChat(agent, { title: action.text, messageFollows: true, ...this.modelFor(agent, action.text) });
+      await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
       this.lastAt = this.now();
       this.deps.show(id);
       // Not awaited: the turn runs while the person keeps talking; its follow-ups find it busy.
-      core.send(id, action.text).catch(failed);
+      const began = this.now();
+      core.send(chat.id, action.text).then(() => this.finished(chat.id, began), failed);
       this.deps.reply({ type: 'started', agent: chat.label, text: action.text });
       return;
     }
     this.lastAt = this.now();
+    const began = this.now();
     const { into, done } = await core.followUp(id, action.text);
-    done.catch(failed);
+    const chatId = id;
+    done.then(() => this.finished(chatId, began), failed);
     this.deps.reply({ type: 'sent', text: action.text, into });
+  }
+
+  /**
+   * Separate tasks (shared/dispatch.ts): a later clause of the same utterance goes where its start went; a new
+   * request goes to the task it is about, or starts a task of its own in a new chat. Tasks run at once; only the
+   * desktop lock makes their screen steps take turns.
+   */
+  private async task(action: Extract<VoiceAction, { kind: 'send' }>, failed: (err: unknown) => void): Promise<void> {
+    const { core } = this.deps;
+    for (let i = this.cards.length - 1; i >= 0; i--) {
+      const chat = core.chat(this.cards[i].chatId);
+      if (!chat || chat.archived) this.cards.splice(i, 1);
+    }
+    // "How's it going?" with no agent named: answered from the tasks, never sent to an agent as work.
+    if (this.cards.length && isStatusQuestion(action.text)) {
+      this.deps.reply({ type: 'said', agent: 'FriedLiver', text: tasksLine(this.cards.map((c) => ({ asked: c.asked, busy: !!core.chat(c.chatId)?.busy }))) });
+      return;
+    }
+    // "Open Notes and find me a flight to Delhi": two tasks said in one breath, each its own (shared/dispatch.ts).
+    const parts = splitTasks(action.text);
+    for (const [i, part] of parts.entries()) {
+      const heldId = action.utterance ? this.taskOf.get(action.utterance) : undefined;
+      const held = heldId ? this.cards.find((c) => c.chatId === heldId) : undefined;
+      // The rest of a sentence goes where its start went, unless it is a new job of its own ("… and then book a cab").
+      const follows = held && (i > 0 ? false : !newTaskAfter(held.asked, part)) ? held.chatId : undefined;
+      await this.oneTask(part, action.utterance, follows, failed);
+    }
+  }
+
+  private async oneTask(text: string, utterance: string | undefined, follows: string | undefined, failed: (err: unknown) => void): Promise<void> {
+    const { core } = this.deps;
+    const now = this.now();
+    const to = follows ?? pickTask(text, this.cards.map((c) => ({ ...c, busy: !!core.chat(c.chatId)?.busy })), now)?.chatId;
+    const remember = (chatId: string) => {
+      if (utterance) this.taskOf.set(utterance, chatId);
+      for (const k of [...this.taskOf.keys()].slice(0, -16)) this.taskOf.delete(k);
+      this.chatId = chatId;
+      this.lastAt = now;
+    };
+    if (to) {
+      const card = this.cards.find((c) => c.chatId === to)!;
+      // Back to a task other than the one just spoken to: said, so the person knows where the words went.
+      const back = !follows && to !== this.chatId ? taskName(card.asked) : undefined;
+      card.asked = moreAsked(card.asked, text);
+      card.at = now;
+      remember(to);
+      const { into, done } = await core.followUp(to, text);
+      done.then(() => this.finished(to, now), failed);
+      this.deps.reply({ type: 'sent', text, into });
+      if (back) this.deps.reply({ type: 'said', agent: core.chat(to)?.label ?? 'FriedLiver', text: `Back to “${back}”.` });
+      return;
+    }
+    const agent = this.deps.agent();
+    const chat = await core.createChat(agent, { title: text, messageFollows: true, ...this.modelFor(agent, text) });
+    await this.deps.started?.(chat.id);
+    this.cards.push({ chatId: chat.id, asked: text, at: now });
+    if (this.cards.length > TASK_MAX) this.cards.splice(0, this.cards.length - TASK_MAX);
+    remember(chat.id);
+    this.deps.show(chat.id);
+    // Not awaited: this task runs while the person asks for the next one.
+    core.send(chat.id, text).then(() => this.finished(chat.id, now), failed);
+    this.deps.reply({ type: 'started', agent: chat.label, text });
   }
 
   /** The voice chat, while it is still the one to talk to: running, or used in the last few minutes. */

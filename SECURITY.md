@@ -252,9 +252,14 @@ read the clipboard or screenshot a window. What stands in the way:
   Reading the clipboard, window screenshots, and opening or focusing a
   terminal, shell, System Settings, Keychain Access, Registry Editor, Task
   Manager and the like are **Allow once only**: never for a chat, never
-  remembered (a stored rule for them is dropped), and not covered by Full auto.
-  Full auto covers the rest only if you turn on
-  `friedliver.system.fullAutoAllowed` (off by default; turning it on asks).
+  remembered (a stored rule for them is dropped), and not covered by Full auto
+  (a window screenshot excepted: on Full auto, as in Do it, it is a harmless step).
+  Full auto covers the rest, and works inside apps as **Do it** whatever
+  `friedliver.system.appControl` says, unless you turn
+  `friedliver.system.fullAutoAllowed` off (on by default since 2026-12-18: the owner
+  found Full auto that still asked at every other step useless; choosing Full auto on a
+  chat is the click that allows it). Money, caution, secrets, overwriting, the second
+  check and Full auto's hard limits still ask.
   Agent-to-agent "allow" and `friedliver.browser.externalAutoApprove` never
   cover them. Read-only chats and inline edits don't get them, and neither
   does Claude Code outside FriedLiver (the `friedliver-browser` server offers
@@ -374,6 +379,14 @@ no more than a well-behaved agent: approvals still apply, it gets only its own
 vendor's key, it can't forge links in notifications, it reaches other chats
 only through the FriedLiver tools and within your setting, its sign-in
 arguments are checked, and its images and output are bounded.
+
+A page or drawing it writes is played back in the Live panel
+(`friedliver.chat.liveWriting`, docs/EDITOR.md): the text goes into the panel
+as escaped JSON, never as markup; the preview while it plays has no scripts;
+the finished page runs in an iframe with `allow-scripts` but not
+`allow-same-origin`, so it has no way into the editor or the panel's API. It
+can do what that page could in your browser, which is where the agent would
+otherwise have opened it.
 
 ### Data at rest
 
@@ -554,6 +567,29 @@ checks (`parseCall`, `src/host/bridgeRequests.ts`).
   spoken or typed words and "cancel": they start or add to a chat as your own messages would. There is no
   message that approves, answers a question or changes a chat's approval level; a voice chat starts at your
   usual level for that agent. `friedliver.voice.companion: false` turns the socket off.
+- **Hands-free** (`friedliver.system.handsFree`, off by default, user settings only, turned on through a modal
+  click and never by voice). With it on, a voice chat starts on Full auto and app control works as Do it, so a
+  spoken request (and so anything able to speak near the microphone, or a program running as you that reads the
+  socket's token) can run commands and act in apps without a card. Bounded by what still asks in every mode
+  (money, caution, secrets, clipboard reads, the second check, a take-over; Full auto's guards for downloads,
+  installs and the local network) and by Stop. Accepted for the person who turns it on; the modal says so.
+- **Hands-free spending limit** (`friedliver.system.handsFreeSpend`, off by default, user settings only, set through
+  a quick pick and a modal click, never by voice). With hands-free on, a purchase the person asked for, at a price
+  plain on the button or after a total, in the limit's currency, within the per-purchase and 24-hour amounts, goes
+  after 5 seconds on its card instead of the press-and-hold. Accepted risk: something that speaks near the microphone
+  can buy within that limit; bounded by the limit, the second check, the countdown and Stop. The day's total is one
+  file (`~/.friedliver/hands-free-spent.json`); a program running as you could delete it and so reset the day, as it
+  could change your settings.
+- **Started hidden** (Mac). With no FriedLiver window open, voice starts FriedLiver hidden and leaves the one-time
+  note `~/.friedliver/companion/start-hidden`. Any program running as you could write that note; all it does is keep
+  the next window's Setup and Welcome pages and voice chats off screen until the window is brought forward. It is
+  read only if fresh (60 s), small and not a link, and deleted either way; it never approves or starts anything.
+- **Apple Intelligence in the Companion** (Mac, macOS 26+). Ask Apple Intelligence… and Listen for Direction… send
+  what you type or say to Apple's on-device model (FoundationModels), never to FriedLiver or the network. Its tools open
+  apps, read and write the clipboard, start a timer and play the character's act without asking. Running a zsh
+  command or a Shortcut always asks first in a dialog that shows the exact command ("Don't Run" is the default),
+  because the model's words come from what it heard or read, clipboard text included. A command runs as you, with a
+  10 s limit; it is not sandboxed.
 - **What it does not protect against.** A program running as you can read the token, as it could read any
   of your files, and start a request this way, as it could by running an agent's CLI itself.
 - **Audio.** Recognition runs on the computer only (macOS: `requiresOnDeviceRecognition`; Windows: the desktop

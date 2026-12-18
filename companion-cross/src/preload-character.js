@@ -16,6 +16,10 @@ contextBridge.exposeInMainWorld('companion', {
   shelfCopy: (id) => ipcRenderer.send('shelf:copy', id),
   onShelf: (fn) => ipcRenderer.on('shelf', (_e, items) => fn(items)),
   onSay: (fn) => ipcRenderer.on('say', (_e, line) => fn(line)),
+  // Speak Replies: words to say aloud ('' stops talking).
+  onSpeak: (fn) => ipcRenderer.on('speak', (_e, words) => fn(typeof words === 'string' ? words : '')),
+  // An answer was said in full (not cut off): Keep Listening may listen for more.
+  spoke: () => ipcRenderer.send('spoke'),
   // A click on a bubble that leads somewhere (to the editor, for an agent that waits).
   bubble: (action) => ipcRenderer.send('bubble', action),
   onPower: (fn) => ipcRenderer.on('power', () => fn()),
@@ -37,6 +41,9 @@ contextBridge.exposeInMainWorld('companion', {
   onCharacter: (fn) => ipcRenderer.on('character', (_e, c) => fn(c)),
   onReload: (fn) => ipcRenderer.on('reload', (_e, s) => fn(s)),
   onDoMove: (fn) => ipcRenderer.on('do-move', () => fn()),
+  // Shows a characters folder supplies (window.SHOWS): the page says which, the app asks for one by name.
+  shows: (list) => ipcRenderer.send('shows', list),
+  onShow: (fn) => ipcRenderer.on('show', (_e, name, cast) => fn(name, cast)),
   onSummon: (fn) => ipcRenderer.on('summon', () => fn()),
   onFit: (fn) => ipcRenderer.on('fit', (_e, b) => fn(b)),
   onTheme: (fn) => ipcRenderer.on('theme', (_e, dark) => fn(dark)),

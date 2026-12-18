@@ -13,6 +13,8 @@ import {
   Utterance,
   VoiceSession,
   cleanSpoken,
+  doneLine,
+  endsTalk,
   encodeVoice,
   isNoise,
   isStopPhrase,
@@ -251,6 +253,26 @@ describe('stop', () => {
   });
 });
 
+describe('"that\'s all": the person is done talking', () => {
+  it('knows the ways of saying it, alone or with thanks around it', () => {
+    for (const t of ["that's all", "That's it.", 'thanks, that is all', "okay thank you, that's all for now", 'bye', 'Goodbye!', 'bye bye', 'stop listening', 'go to sleep', "I'm done", 'we are done', 'nothing else', 'thanks', 'thank you', 'ok thanks'])
+      expect(endsTalk(t), t).toBe(true);
+  });
+
+  it('is not a request that only starts with those words', () => {
+    for (const t of ["that's all the files, delete them", 'thanks, now open Notes', 'stop the listening server', 'say goodbye to Sam in Slack', 'done', 'open notes', 'thank you note for Sam', '', 'stop'])
+      expect(endsTalk(t), t).toBe(false);
+  });
+
+  it('is never sent to an agent, spoken or typed', () => {
+    const s = new VoiceSession();
+    expect(s.take({ type: 'partial', utterance: 'a', seq: 0, text: "thanks, that's all" }, 0)).toEqual([]);
+    expect(s.tick(5000)).toEqual([]);
+    expect(s.take({ type: 'final', utterance: 'a', seq: 1, text: "thanks, that's all" }, 5100)).toEqual([]);
+    expect(s.take({ type: 'typed', text: 'bye' }, 6000)).toEqual([]);
+  });
+});
+
 describe('a voice session', () => {
   it('keeps utterances apart and says what is still being spoken', () => {
     const s = new VoiceSession();
@@ -336,6 +358,70 @@ describe('what voice does in the editor', () => {
     expect(stopped).toEqual(['chat-1']);
   });
 
+  it('"Done." says the first sentence of the answer as words: no code, links or Markdown, and short', () => {
+    expect(doneLine('')).toBe('Done.');
+    expect(doneLine('```ts\nconst x = 1;\n```')).toBe('Done.');
+    expect(doneLine('Saved the file to `notes.md`. Anything else?')).toBe('Done. Saved the file to .');
+    expect(doneLine('- **Opened** Spotify and started your playlist')).toBe('Done. Opened Spotify and started your playlist');
+    const long = doneLine(`I ${'really '.repeat(40)}did it.`);
+    expect(long.length).toBeLessThanOrEqual(167);
+    expect(long.endsWith('…')).toBe(true);
+  });
+
+  it('says when the request is done, with the first sentence of the answer; not when stopped or still busy', async () => {
+    const { core, chats } = fakeCore();
+    const replies: VoiceOut[] = [];
+    let finish!: () => void;
+    core.send = async (id) => {
+      chats.get(id)!.busy = true;
+      await new Promise<void>((r) => (finish = r));
+      chats.get(id)!.busy = false;
+    };
+    core.lastReplyOf = () => '## Opened\n\nThe **PDF** is open in [Preview](https://x.test). I also checked `page 2`.';
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), now: () => now });
+    await run.take({ type: 'typed', text: 'open the PDF' });
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(replies.at(-1)).toEqual({ type: 'said', agent: 'Claude', text: 'Done. Opened The PDF is open in Preview.' });
+
+    // Stopped: "Stopped", never "Done".
+    now += VOICE_CONTINUE_MS * 3;
+    await run.take({ type: 'typed', text: 'open mail' });
+    const stop = finish;
+    await run.take({ type: 'typed', text: 'stop' });
+    stop();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(replies.at(-1)).toEqual({ type: 'stopped' });
+    run.dispose();
+  });
+
+  it('starts a voice chat on the voice model, and on the agent\'s own when there is none', async () => {
+    const { core, chats } = fakeCore();
+    const made: unknown[] = [];
+    const create = core.createChat.bind(core);
+    core.createChat = (agent, options) => (made.push(options?.choices), create(agent, options));
+    let model: string | undefined = 'claude-haiku-4-5';
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', model: () => model, show: () => {}, reply: () => {}, now: () => now });
+    await run.take({ type: 'typed', text: 'open notes' });
+    model = undefined;
+    chats.get('chat-1')!.busy = false;
+    now += VOICE_CONTINUE_MS * 3;
+    await run.take({ type: 'typed', text: 'open mail' });
+    run.dispose();
+    expect(made).toEqual([{ model: 'claude-haiku-4-5' }, undefined]);
+  });
+
+  it('passes the request\'s words to the model choice, so a build can start on the bigger model', async () => {
+    const { core } = fakeCore();
+    const asked: (string | undefined)[] = [];
+    const run = new VoiceRun({ core, agent: () => 'claude', model: (_a, text) => (asked.push(text), undefined), show: () => {}, reply: () => {} });
+    await run.take({ type: 'typed', text: 'make a tic-tac-toe game' });
+    run.dispose();
+    expect(asked).toEqual(['make a tic-tac-toe game']);
+  });
+
   it('acts on a stable partial by its own timer, while the person is still talking', async () => {
     const { core, calls } = fakeCore();
     const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {}, timing: { ...DEFAULT_VOICE_TIMING, stableMs: 40 } });
@@ -386,7 +472,10 @@ describe('what voice does in the editor', () => {
     const said = c.chat(id)!.items.flatMap((i) => (i.kind === 'agent' ? [i.text] : []));
     expect(said).toContain('Steered: and then reply to her');
     expect(c.chat(id)!.items.filter((i) => i.kind === 'user').map((i) => (i.kind === 'user' ? i.text : ''))).toEqual(['wait', 'and then reply to her']);
-    expect(replies.map((r) => r.type)).toEqual(['started', 'sent']);
+    // Then, once the request is done, the agent's answer in a line the Companion can say aloud.
+    await waitFor(() => replies.length === 3);
+    expect(replies.map((r) => r.type)).toEqual(['started', 'sent', 'said']);
+    expect(replies[2]).toMatchObject({ type: 'said', text: expect.stringMatching(/^Done\./) });
     expect(replies[1]).toMatchObject({ into: 'turn' });
 
     // "stop" ends the next one.
@@ -561,3 +650,108 @@ describe('the voice link', () => {
 });
 
 
+
+describe('separate tasks: the brain in front of the agents', () => {
+  it("the owner's four requests: three chats at once, and the fourth goes back to the game's", async () => {
+    const { core, calls, chats } = fakeCore();
+    const replies: VoiceOut[] = [];
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: (m) => replies.push(m), now: () => now });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game in VS Code' });
+    now = 10_000;
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'and find me a flight to Delhi' });
+    now = 20_000;
+    await run.take({ type: 'final', utterance: 'u3', seq: 0, text: 'open a whiteboard and draw a tree' });
+    now = 30_000;
+    await run.take({ type: 'final', utterance: 'u4', seq: 0, text: 'change the button colour of the game' });
+    expect(calls.filter((c) => !c.startsWith('show'))).toEqual([
+      'create claude "make a tic-tac-toe game in VS Code"',
+      'send chat-1 make a tic-tac-toe game in VS Code',
+      'create claude "and find me a flight to Delhi"',
+      'send chat-2 and find me a flight to Delhi',
+      'create claude "open a whiteboard and draw a tree"',
+      'send chat-3 open a whiteboard and draw a tree',
+      'followUp chat-1 change the button colour of the game',
+    ]);
+    expect(replies.slice(-2)).toEqual([
+      { type: 'sent', text: 'change the button colour of the game', into: 'turn' },
+      // Said, so the person knows where the words went.
+      { type: 'said', agent: 'Claude', text: 'Back to “make a tic-tac-toe game in VS…”.' },
+    ]);
+    // "Make it bigger": the task spoken to last (the game, just now).
+    now = 40_000;
+    await run.take({ type: 'final', utterance: 'u5', seq: 0, text: 'make it bigger' });
+    expect(calls.at(-1)).toBe('followUp chat-1 make it bigger');
+    // The task just spoken to: nothing to say about where it went.
+    expect(replies.at(-1)).toMatchObject({ type: 'sent', text: 'make it bigger' });
+    // "Stop" stops every task that works.
+    chats.get('chat-2')!.busy = true;
+    chats.get('chat-3')!.busy = false;
+    await run.take({ type: 'typed', text: 'stop' });
+    run.dispose();
+    expect(calls.filter((c) => c.startsWith('cancel')).sort()).toEqual(['cancel chat-1', 'cancel chat-2']);
+    expect(replies.at(-1)).toEqual({ type: 'stopped' });
+  });
+
+  it('"Hey Captain, make a game and find me a flight": two tasks from one breath; its next words go to the last', async () => {
+    const { core, calls } = fakeCore();
+    const replies: VoiceOut[] = [];
+    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: (m) => replies.push(m), now: () => 0 });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game and find me a flight to Delhi' });
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'open Chrome and search for hotels too' });
+    run.dispose();
+    expect(calls.filter((c) => !c.startsWith('show'))).toEqual([
+      'create claude "make a tic-tac-toe game"',
+      'send chat-1 make a tic-tac-toe game',
+      'create claude "find me a flight to Delhi"',
+      'send chat-2 find me a flight to Delhi',
+      'create claude "open Chrome and search for hotels too"',
+      'send chat-3 open Chrome and search for hotels too',
+    ]);
+    expect(replies.filter((r) => r.type === 'started')).toHaveLength(3);
+  });
+
+  it('"how\'s it going?" is answered from the tasks, not sent to an agent', async () => {
+    const { core, calls } = fakeCore();
+    const replies: VoiceOut[] = [];
+    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: (m) => replies.push(m), now: () => 0 });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game' });
+    const before = calls.length;
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: "how's it going" });
+    run.dispose();
+    expect(calls.length).toBe(before);
+    expect(replies.at(-1)).toEqual({ type: 'said', agent: 'FriedLiver', text: 'One task working: “make a tic-tac-toe game”.' });
+  });
+
+  it('off: every request goes into the one voice chat, as before', async () => {
+    const { core, calls } = fakeCore();
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => false, show: () => {}, reply: () => {}, now: () => now });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game in VS Code' });
+    now = 10_000;
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'and find me a flight to Delhi' });
+    run.dispose();
+    expect(calls.filter((c) => c.startsWith('create'))).toHaveLength(1);
+    expect(calls.at(-1)).toBe('followUp chat-1 and find me a flight to Delhi');
+  });
+
+  it("what the agent answered joins the task's words once it is done", async () => {
+    const { core, calls, chats } = fakeCore();
+    const c: VoiceCore = { ...core, lastReplyOf: () => 'Made index.html: a board of nine buttons.' };
+    let now = 0;
+    const run = new VoiceRun({ core: c, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: () => {}, now: () => now });
+    let finish!: () => void;
+    c.send = async (id, text) => {
+      calls.push(`send ${id} ${text}`);
+      await new Promise<void>((r) => (finish = r));
+      chats.get(id)!.busy = false;
+    };
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game' });
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    now = 60_000;
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'turn the buttons green' });
+    run.dispose();
+    expect(calls.at(-1)).toBe('followUp chat-1 turn the buttons green');
+  });
+});

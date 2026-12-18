@@ -330,9 +330,20 @@ async function doMove() {
   if (busy || !chosen) return;
   busy = true;
   moving = true; placePet();
-  await play('exit');
-  await play('enter');
+  // Its act where it stands, when it has one (then its catchphrase); otherwise off and back on.
+  if (window.MOVES?.[chosen.id]?.act) await play('act');
+  else { await play('exit'); await play('enter'); }
   moving = false; placePet();
+  busy = false;
+}
+
+// A show from the characters folder: window.SHOWS[name] = { title, run({ cast, layer, setArt }) }.
+async function playShow(name, cast) {
+  const s = window.SHOWS?.[name];
+  if (busy || !s?.run || reduced.matches) return;
+  busy = true;
+  layer.style.height = layerHeight() + 'px';
+  try { await s.run({ cast, layer, setArt }); } catch (e) { console.error('show', name, e); }
   busy = false;
 }
 
@@ -353,6 +364,7 @@ function runMoves(code) {
   if (!code) return;
   try { const s = document.createElement('script'); s.textContent = code; document.body.appendChild(s); s.remove(); }
   catch (e) { console.error('moves failed to load', e); }
+  window.companion.shows(Object.entries(window.SHOWS || {}).filter(([, s]) => s?.run).map(([k, s]) => [k, String(s.title || k)]));
 }
 
 async function boot() {
@@ -396,9 +408,24 @@ async function setCharacter(c, firstBoot) {
 window.companion.onCharacter(async (c) => { await setCharacter(c); if (placed) arrive(); });
 window.companion.onReload(async (s) => { runMoves(s.moves); await setCharacter(s.chosen); });
 window.companion.onDoMove(() => doMove());
+window.companion.onShow((name, cast) => playShow(name, cast));
 // The global shortcut: come out if peeking, then do the move.
 window.companion.onSummon(async () => { if (!placed) { placed = true; placePet(); } await doMove(); });
 window.companion.onSay((line) => say(line));
+// Speak Replies: the system's own voices (Windows: its speech voices, on this PC), one answer at a time.
+let speaking = null; // the answer being said: its 'end' is dropped when it is cut off
+window.companion.onSpeak((words) => {
+  if (!('speechSynthesis' in window)) return;
+  if (speaking) speaking.onend = null;
+  speaking = null;
+  speechSynthesis.cancel();
+  if (!words) return;
+  const u = new SpeechSynthesisUtterance(words.slice(0, 300));
+  // Said in full (a cut-off answer's end was dropped above): the Companion may listen for more.
+  u.onend = () => { if (speaking === u) { speaking = null; window.companion.spoke(); } };
+  speaking = u;
+  speechSynthesis.speak(u);
+});
 window.companion.onPower(() => usePower());
 // Word came from Claude Code (its card shows at the top of the screen): out it comes, with a hop.
 let holding = false; // notifications are showing over its head: it stays where it is

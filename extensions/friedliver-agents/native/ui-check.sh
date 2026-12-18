@@ -170,17 +170,28 @@ ok(run("pointer", pid, "scroll", str(cx), str(cy), "0", "3", text=expect), 'poin
 ok(run("pointer", pid, "scroll", str(cx), str(cy), "0", "-3", text=expect), 'pointer scroll')
 ok(run("pointer", pid, "double_click", str(cx), str(cy), "0", "0", text=expect), 'pointer double_click')
 ok(run("pointer", pid, "move", str(cx), str(cy), "0", "0", text=expect), 'pointer move')
-ok(run("pointer", pid, "drag", str(cx), str(cy), str(cx + 40), str(cy + 10), text=expect), 'pointer drag')
+# A right click opens a menu; Escape closes it. Before the drag: a drag that starts on the word the double click
+# selected drags that text, and after it TextEdit has had another window in front (401 x 326, CI 50133306776,
+# 49991466744, 49975620107, 49970134651), so a right click after it was rightly refused as "changed".
+ok(run("pointer", pid, "right_click", str(cx), str(cy), "0", "0", text=expect), 'pointer right_click')
+time.sleep(0.5)
+ok(run("keys", pid, "-", "escape"), 'keys -')
+time.sleep(0.3)
 # Outside the window: refused, with the window's size in screenshot pixels.
 far = run("point", pid, str(pw * 4), str(ph * 4))
 assert far.get("error") == "outside" and far.get("width") == pw, far
 refused(run("pointer", pid, "click", str(pw + 5), "5", "0", "0", text=expect), "outside", 'pointer click')
 refused(run("pointer", pid, "drag", str(cx), str(cy), str(pw * 2), str(cy), text=expect), "outside", 'pointer drag')
 assert "error" in run("type", pid, text="")
-# Last, as it opens a menu: a right click, then Escape closes it.
-ok(run("pointer", pid, "right_click", str(cx), str(cy), "0", "0", text=expect), 'pointer right_click')
-time.sleep(0.5)
-ok(run("keys", pid, "-", "escape"), 'keys -')
+# Last: the drag. In the failed runs the other window was not yet in front for the checks just after it (they passed)
+# but was by the right click, about a second later; so it is looked for after a pause and said rather than failed on:
+# that is TextEdit's handling of a text drag, not the helper.
+ok(run("pointer", pid, "drag", str(cx), str(cy), str(cx + 40), str(cy + 10), text=expect), 'pointer drag')
+time.sleep(2)
+after = run("window", pid)
+if after.get("id") != w["id"]:
+    top = run("read", pid, "-", "0", "1", "400")
+    print("::warning::after the drag TextEdit has another window in front:", after, top.get("title"), top.get("windows"))
 print("friedliver-ui: window, point, click, type, scroll, double click, move, drag, right click, a changed target and points outside all behave on a real window")
 PY
 kill "$pid" 2>/dev/null || true

@@ -72,6 +72,32 @@ The diff runs with external diff programs and textconv filters turned off
 repository's git config or `.gitattributes` can't make FriedLiver run a
 program.
 
+## Watch it write (the Live panel)
+
+When an agent writes a new page or drawing (`.html`, `.htm`, `.svg`), the
+**Live** panel opens beside the chat: the file is typed in line by line on
+the left, and what it looks like so far builds up on the right. When it
+finishes, the real file is shown, scripts and all.
+
+Agents hand FriedLiver a whole file in one write, so this is a playback at
+writing speed (about 40 lines a second, 6 seconds at most; a file over
+512 KB shows at once), not the model typing. With it on, the agent is told
+the page is already on screen, so it does not open it in a browser
+afterwards. Agents outside FriedLiver (the HTTP bridge) write files
+themselves and are never told this.
+
+`friedliver.chat.liveWriting`: `new` (default) for new pages and drawings,
+`always` for changed ones too, `off` for never. It does not open while
+FriedLiver was started hidden for voice.
+
+While it plays, the preview is drawn in a sandbox with no scripts, under the
+panel's policy (no network, images only from `data:`). The finished page runs
+in an iframe with `allow-scripts` and without `allow-same-origin`: it cannot
+reach the editor, the panel or VS Code's API, and it can do what it could in
+a browser. Code: `src/host/liveView.ts`, `src/host/liveHtml.ts`,
+`src/shared/liveWrite.ts`; tests in `test/liveWrite.test.ts` and
+`test/liveHtml.test.ts`.
+
 ## Settings
 
 | Setting | Scope | What it does |

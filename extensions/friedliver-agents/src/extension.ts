@@ -38,7 +38,8 @@ import { AGENT_TITLES, parseChoices, SETUP_AGENTS, SETUP_TOOLS } from './shared/
 import { draftFrom, pendingTask } from './shared/welcome';
 import { ActionHistory } from './host/actionHistory';
 import { HistoryPage } from './host/historyPage';
-import { isUiTool } from './shared/system';
+import { HANDS_FREE_CONFIRM, isUiTool } from './shared/system';
+import type { ModeChange } from './shared/instant';
 import { NotesRun } from './host/notesRun';
 import { VoiceLink } from './host/voiceLink';
 import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
@@ -51,6 +52,12 @@ import { PointerOverlay, pointerSettings } from './host/pointerOverlay';
 import { ReviewUi, type ReviewPlacement } from './host/review';
 import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
+import { takeStartHidden } from './host/startHidden';
+import { voiceModel } from './shared/voiceModel';
+import { LiveView } from './host/liveView';
+import { liveWritingOf, showsLive } from './shared/liveWrite';
+import { addSpent, readSpent, SPENT_FILE } from './host/spentLog';
+import { SPEND_CURRENCIES, spendLimitOf } from './shared/spendLimit';
 import { installCommandFor } from './host/signin';
 import { actionsFor, composerOnScreen, hideFinishedToast, showsChat, slimActions, slimFor, stateFor } from './host/surfaceState';
 import { ChatTabs, restoredChats, tabTitle } from './host/chatTabs';
@@ -173,7 +180,7 @@ export class Controller {
   /** The Command Center: the named agents at a glance (docs/WORKFORCE.md). */
   private commandPanel?: vscode.WebviewPanel;
   /** The one real screen, mouse and keyboard: every agent's screen steps take turns, in every FriedLiver window (desktopLock.ts, machineLock.ts). */
-  private readonly desktop = new DesktopLock({ machine: new MachineLock() });
+  private readonly desktop = new DesktopLock({ machine: new MachineLock(), spokenTo: () => this.voiceRun?.spokenTo() });
   private workforce!: Workforce;
   /** The Welcome page (COMPONENTS.md v2 §2.38) and the recent folders it was last sent, by index. */
   private welcomePanel?: vscode.WebviewPanel;
@@ -222,6 +229,10 @@ export class Controller {
   /** Voice from the Companion (host/voiceLink.ts, host/voiceRun.ts), while `friedliver.voice.companion` is on. */
   private voiceLink?: VoiceLink;
   private voiceRun?: VoiceRun;
+  /** Started hidden by the Companion (host/startHidden.ts), until the person brings the window forward. */
+  private startedHidden = false;
+  /** The Live panel: pages and drawings agents write, played back line by line (liveWrite.ts). */
+  private liveView?: LiveView;
   private readonly voiceItem = vscode.window.createStatusBarItem('friedliver.voice', vscode.StatusBarAlignment.Right, 102);
   /** What else a spoken "stop" stops (app control registers here; see docs/VOICE.md). */
   private readonly voiceStops = new Set<VoiceStopListener>();
@@ -363,6 +374,7 @@ export class Controller {
       agyAdapterScript: context.asAbsolutePath(path.join('dist', 'agy-acp.js')),
       bridgeScript: context.asAbsolutePath(path.join('dist', 'bridge.js')),
       agentToAgent: () => this.agentToAgent(),
+      liveWriting: () => liveWritingOf(vscode.workspace.getConfiguration('friedliver.chat').get<unknown>('liveWriting')) !== 'off',
       browser: (chatId, call, signal, expectOrigin, askDownload, expect) => this.browser.call(call, signal, expectOrigin, chatId, askDownload, expect),
       externalAutoApprove: () => this.browserSetting('externalAutoApprove', false),
       autoAllowLinkedReads: () => userSetting(vscode.workspace.getConfiguration('friedliver.chat').inspect<unknown>('autoAllowLinkedReads')).value === true,
@@ -379,6 +391,11 @@ export class Controller {
       primer: async (_chatId, text, maxTokens) => this.projectIndex?.primer(text, maxTokens),
       system: {
         settings: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)),
+        // Hands-free's purchases within the spending limit, in one file for every window (spentLog.ts).
+        spent: {
+          list: () => readSpent(path.join(os.homedir(), '.friedliver', SPENT_FILE)),
+          add: (s) => addSpent(path.join(os.homedir(), '.friedliver', SPENT_FILE), s),
+        },
         prepare: (call) => {
           // The first use of app control on this machine opens the setup screen once (the command opens it again).
           if (isUiTool(call.tool) && system.platform) this.setupPage.showOnce();
@@ -456,6 +473,14 @@ export class Controller {
           )) === 'Always allow',
         confirmRemote: (ask) => this.remote?.confirm(ask) ?? Promise.resolve(false),
         signInUrl: (agent, url) => void this.offerSignInUrl(agent, url),
+        // A page or drawing an agent wrote, typed in line by line beside what it looks like (liveWrite.ts). Not while
+        // FriedLiver was started hidden for voice: the window stays where the person left it.
+        liveWrite: (file, content, info) => {
+          const setting = liveWritingOf(vscode.workspace.getConfiguration('friedliver.chat').get<unknown>('liveWriting'));
+          if (this.startedHidden || !showsLive(file, info.isNew, setting)) return;
+          this.liveView ??= new LiveView(context.extensionUri);
+          this.liveView.show(file, content, info.agent);
+        },
         unsavedText: (file) => vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && d.uri.fsPath === file && d.isDirty)?.getText(),
       },
     });
@@ -530,6 +555,7 @@ export class Controller {
       save: (members) => context.workspaceState.update('friedliver.workforce', members),
       folders: () => this.folders(),
       defaultAgent: () => this.voiceAgent(),
+      started: (chatId) => this.voiceChatStarted(chatId),
       changed: () => {
         this.postCrew();
         void this.voiceLink?.renamed();
@@ -595,6 +621,19 @@ export class Controller {
       await config.update('showMeHow', on, vscode.ConfigurationTarget.Global);
       void vscode.window.setStatusBarMessage(on ? '$(mortar-board) Show me how is on: agents show each step, you do it.' : 'Show me how is off: agents can act in your apps again (as your settings allow).', 6000);
     });
+    // Hands-free ("Hey Jarvis, do it"): on only after a click on this modal, never by voice; off at once.
+    command('friedliver.system.handsFreeOn', async () => {
+      const yes = await vscode.window.showWarningMessage(HANDS_FREE_CONFIRM.title, { modal: true, detail: HANDS_FREE_CONFIRM.detail }, HANDS_FREE_CONFIRM.button);
+      if (yes !== HANDS_FREE_CONFIRM.button) return;
+      await vscode.workspace.getConfiguration('friedliver.system').update('handsFree', true, vscode.ConfigurationTarget.Global);
+      void vscode.window.setStatusBarMessage('$(rocket) Hands-free is on: say what to do; money, deleting and secrets still ask on screen.', 8000);
+    });
+    command('friedliver.system.handsFreeOff', async () => {
+      await vscode.workspace.getConfiguration('friedliver.system').update('handsFree', false, vscode.ConfigurationTarget.Global);
+      void vscode.window.setStatusBarMessage('Hands-free is off: app control asks as your settings say.', 6000);
+    });
+    // Hands-free's spending limit (shared/spendLimit.ts): set here with a click, never by voice or a workspace.
+    command('friedliver.system.handsFreeSpendLimit', () => this.setSpendLimit());
     command('friedliver.connectClaudeBrowser', () => this.connectClaudeCommand());
     // Integration tests must not write the developer's ~/.claude.json.
     // Opt-in (friedliver.browser.externalClients, off by default): on, this launch's token is written and the
@@ -609,12 +648,20 @@ export class Controller {
     command('friedliver.needsYou.open', () => this.openTasks());
     // The first start on a Mac or PC: until the setup is finished, it opens once by itself in an empty window; with a
     // file open it never takes the editor away, and a status bar entry offers it instead.
+    // Started hidden by the Companion ("Hey Jarvis" with no window open, host/startHidden.ts): no page opens by itself,
+    // and voice chats stay in the background until the person brings the window forward.
+    const hidden = context.extensionMode === vscode.ExtensionMode.Test ? Promise.resolve(false) : takeStartHidden(path.join(os.homedir(), '.friedliver', 'companion'));
+    void hidden.then((h) => {
+      this.startedHidden = h;
+      if (h) this.log.info('Started hidden by the Companion: no pages open until the window is brought forward.');
+    });
+    context.subscriptions.push(vscode.window.onDidChangeWindowState((s) => s.focused && (this.startedHidden = false)));
     if (context.extensionMode !== vscode.ExtensionMode.Test && systemPlatform() && !this.setupPage.finished) {
-      setTimeout(() => (vscode.window.visibleTextEditors.length ? this.offerSetup(context) : this.setupPage.showOnce()), 1500);
+      setTimeout(() => void hidden.then((h) => h || (vscode.window.visibleTextEditors.length ? this.offerSetup(context) : this.setupPage.showOnce())), 1500);
     }
     // An empty window opens on the Welcome page (§6.15: the stock walkthrough can't show live agents).
     if (context.extensionMode !== vscode.ExtensionMode.Test && !vscode.workspace.workspaceFolders?.length && !vscode.window.visibleTextEditors.length && vscode.workspace.getConfiguration('friedliver.welcome').get<boolean>('onEmptyWindow', true))
-      setTimeout(() => this.openWelcome(), 0);
+      void hidden.then((h) => h || this.openWelcome());
     command('friedliver.nextDecision', () => this.nextDecision());
     command('friedliver.openInbox', () => this.openInbox());
     command('friedliver.review.accept', (reviewId?: unknown) => {
@@ -2035,6 +2082,44 @@ export class Controller {
     void vscode.commands.executeCommand('notifications.hideToasts');
   }
 
+  /** Asks for the currency and the two amounts, then a modal click; or turns the limit off. User settings only. */
+  private async setSpendLimit(): Promise<void> {
+    const cfg = () => vscode.workspace.getConfiguration('friedliver.system');
+    const now = spendLimitOf(cfg().inspect<unknown>('handsFreeSpend')?.globalValue);
+    const currency = await vscode.window.showQuickPick([...SPEND_CURRENCIES.map((c) => ({ label: c })), ...(now ? [{ label: 'Off', description: 'Every purchase asks with the hold again' }] : [])], {
+      title: 'Hands-free spending limit',
+      placeHolder: now ? `Now: up to ${now.currency} ${now.perPurchase} a purchase, ${now.currency} ${now.perDay} a day` : 'The currency of the limit',
+    });
+    if (!currency) return;
+    if (currency.label === 'Off') {
+      await cfg().update('handsFreeSpend', undefined, vscode.ConfigurationTarget.Global);
+      void vscode.window.setStatusBarMessage('Spending limit off: every purchase asks with the hold.', 6000);
+      return;
+    }
+    const amount = (prompt: string, value?: number) =>
+      vscode.window.showInputBox({ title: 'Hands-free spending limit', prompt, value: value ? String(value) : '', validateInput: (v) => (Number(v) > 0 && Number.isFinite(Number(v)) ? undefined : 'A number above 0') });
+    const per = await amount(`The most one purchase may be, in ${currency.label}`, now?.perPurchase);
+    if (!per) return;
+    const day = await amount(`The most all purchases may come to in a day, in ${currency.label}`, now?.perDay ?? Number(per) * 3);
+    if (!day) return;
+    const limit = spendLimitOf({ currency: currency.label, perPurchase: Number(per), perDay: Number(day) });
+    if (!limit) return;
+    const yes = await vscode.window.showWarningMessage(
+      `With hands-free on, let agents pay up to ${limit.currency} ${limit.perPurchase} a purchase and ${limit.currency} ${limit.perDay} a day without the hold?`,
+      {
+        modal: true,
+        detail:
+          'Only a purchase you asked for in your own words, at a price shown plainly on the button or after "Total", in ' +
+          `${limit.currency}. It shows on its card for 5 seconds first; Cancel stops it. Anything over the limit, in another currency or ` +
+          'with an unclear price asks with the hold as before. Voice can never change this limit.',
+      },
+      'Set Limit',
+    );
+    if (yes !== 'Set Limit') return;
+    await cfg().update('handsFreeSpend', limit, vscode.ConfigurationTarget.Global);
+    void vscode.window.setStatusBarMessage(`Spending limit: ${limit.currency} ${limit.perPurchase} a purchase, ${limit.currency} ${limit.perDay} a day.`, 6000);
+  }
+
   /** Full auto, once per chat: the agent edits, runs commands and uses the browser without asking until switched back (money, sending, deleting for good and passwords still ask). */
   private async confirmFullAuto(ask: { label: string; agent: string; mode?: string }): Promise<boolean> {
     const mode = ask.mode ? ` FriedLiver switches ${ask.agent} to its "${ask.mode}" mode.` : '';
@@ -2575,8 +2660,15 @@ export class Controller {
     const run = new VoiceRun({
       core: this.core,
       agent: () => this.voiceAgent(),
+      // The quick model for what you say ("hands"); chats it hands work to keep their own ("brain").
+      model: (agent, text) => voiceModel(vscode.workspace.getConfiguration('friedliver.voice').get<unknown>('model', 'fast'), agent, this.core.modelsOf(agent), text),
+      started: (chatId) => this.voiceChatStarted(chatId),
+      mode: (change) => this.applyVoiceMode(change),
       crew: this.workforce,
-      show: (chatId) => void this.showChat(chatId),
+      // The brain: each request a task of its own, a later one about it back to its chat (shared/dispatch.ts).
+      separateTasks: () => vscode.workspace.getConfiguration('friedliver.voice').get<boolean>('separateTasks', true) !== false,
+      // Started hidden: the chat waits in the background until the person brings FriedLiver forward.
+      show: (chatId) => this.startedHidden || void this.showChat(chatId),
       reply: (m) => this.voiceLink?.reply(m),
       listening: (text) => this.showListening(text),
       error: (err) => this.log.warn(`Voice: ${messageOf(err)}`),
@@ -2616,6 +2708,43 @@ export class Controller {
     this.voiceRun = undefined;
     this.voiceItem.hide();
     await link?.dispose().catch(() => undefined);
+  }
+
+  /**
+   * "Use auto mode", "be careful", "do it in front", "in the background", "I just want to see it on the screen"
+   * (shared/instant.ts matchModeChange): the user's own settings change at once where agents then ask as much or more;
+   * where they would ask less (auto mode) a click on a modal decides, never the words. Returns what is said back.
+   */
+  private async applyVoiceMode(change: ModeChange): Promise<string> {
+    const config = vscode.workspace.getConfiguration('friedliver.system');
+    const now = systemSettings((key) => config.inspect<unknown>(key));
+    const set = (key: string, value: unknown) => config.update(key, value, vscode.ConfigurationTarget.Global);
+    if (change.kind === 'appControl' && change.to === 'careful') {
+      if (now.handsFree) await set('handsFree', false);
+      await set('appControl', 'careful');
+      return now.handsFree ? 'Careful mode: hands-free is off, and I ask before each new app and anything risky.' : 'Careful mode: I ask before each new app and anything risky.';
+    }
+    if (change.kind === 'appControl') {
+      if (now.appControl === 'doit') return now.handsFree ? 'Already in auto mode: hands-free is on.' : 'Already in auto mode (Do it).';
+      // Asking less is the person's click, on screen. The window may be hidden: the system tells them it waits.
+      void this.systemControl?.waitingAlert({ body: 'Switch app control to Do it? Click in FriedLiver to decide.', careful: true, pids: [process.ppid] }).catch(() => {});
+      const yes = await vscode.window.showWarningMessage('Switch app control to Do it (auto mode)?', { modal: true, detail: 'Agents finish tasks in your apps without asking at each step. Money, deleting, apps that hold secrets and passwords still ask, every time. This was asked by voice: only your click decides.' }, 'Use Do It');
+      if (yes !== 'Use Do It') return 'Staying careful: auto mode was not confirmed.';
+      await set('appControl', 'doit');
+      return 'Auto mode: I finish tasks without asking at each step. Money, deleting and secrets still ask.';
+    }
+    if (change.kind === 'whileIWork') {
+      await set('whileIWork', change.to);
+      return change.to === 'pause' ? 'Working in front: I use the screen while I work, and you can take over any time.' : 'Working in the background: steps that need your mouse and keys wait until you pause.';
+    }
+    await set('showMeHow', change.on);
+    return change.on ? 'Show me how is on: I point at each step on the screen, and you do it.' : 'Show me how is off: I do the steps myself again.';
+  }
+
+  /** A chat voice (or a named agent) just started: with hands-free on, it runs on Full auto (core.startHandsFree). */
+  private async voiceChatStarted(chatId: string): Promise<void> {
+    if (!systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).handsFree) return;
+    await this.core.startHandsFree(chatId).catch((err: unknown) => this.log.warn(`Hands-free: ${messageOf(err)}`));
   }
 
   /** `friedliver.voice.agent`, or else the agent of the chat used last, or else Claude. */

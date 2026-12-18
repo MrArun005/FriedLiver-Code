@@ -24,16 +24,43 @@ const INSTRUCTIONS = {
     'The user may be asked to allow each call, and may say no; carry on without it if so.',
   browser: 'The browser_* tools drive the browser built into FriedLiver (http and https pages only), which the user sees beside the code.',
   system: "The system_* tools act on the user's Mac or Windows PC (open apps, files and links, the clipboard, notifications, volume, window screenshots; when the user turned it on, seeing and using the controls in an app's window with system_ui_*); each is asked for.",
+  // The owner (2026-12-18): "it writes everything in code and then opens it in the browser. I want it to write live."
+  // The owner (2026-12-18): "if I ask it to draw it creates an HTML file, completes the task, then opens the folder.
+  // The flow should be: open a whiteboard and start drawing."
+  live:
+    'When the user asks you to draw, sketch or paint something, do it with the mouse in a drawing app, never as a file: ' +
+    'open one with system_open (Freeform on a Mac, Paint on Windows, or the whiteboard or drawing app they name or have open), ' +
+    'take its window\'s screenshot to see the canvas, then draw stroke by stroke with system_ui_point (action "path", one stroke a call, ' +
+    'outline first, then details), so they watch it appear. Write an image or a code file for it only if they ask for a file. ' +
+    'Likewise when they ask for a document in an app they have open: write in it with system_ui_type or system_ui_act set_value.',
+  // The owner (2026-12-18): to use installed apps, little should go over the internet.
+  see:
+    'To see what an app shows, read it with system_ui_read: its outline is text, small and exact. When the outline shows little ' +
+    '(an app that draws its own interface: a canvas, a game, a remote desktop), read it again with ocr: true, which reads the text on ' +
+    'this computer and still gives you text. Take a window\'s screenshot only to see what words cannot say (a drawing, a picture, ' +
+    'colours, a layout): a picture is far larger than the words in it and is sent to you as one.',
+  // The Live panel (host/liveView.ts): FriedLiver plays back a new page as it is written.
+  page:
+    'When you write a new .html, .htm or .svg file, FriedLiver shows it to the user as it is written, line by line, beside what it looks like, ' +
+    'and then the finished page; so do not open it in a browser or another app afterwards unless the user asks you to.',
   index:
     'The index_* tools query a ready index of this project and cost far fewer tokens than reading files: ' +
     'find code with index_search or index_symbols (not grep), look at a file with index_outline, read just the part you need with index_read (a symbol or lines, not the whole file), ' +
     'and after a file changed use index_diff (what changed since you saw it) or index_changes with since "last_turn" instead of reading it again.',
 };
 
-/** The server's instructions, naming only the kinds of tools this session was offered. */
-export function instructionsFor(tools: readonly { name: string }[]): string {
+/** Set by the editor for its own chats when the Live panel plays new pages and drawings back (core.ts). */
+export const LIVE_ENV = 'FRIEDLIVER_LIVE_WRITING';
+
+/**
+ * The server's instructions, naming only the kinds of tools this session was offered; the Live panel only for the
+ * editor's own chats with it on (an outside client's writes never pass through FriedLiver).
+ */
+export function instructionsFor(tools: readonly { name: string }[], livePanel = false): string {
   const has = (prefix: string) => tools.some((t) => t.name.startsWith(prefix));
-  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
+  const live = tools.some((t) => t.name === 'system_ui_point') && tools.some((t) => t.name === 'system_ui_type');
+  const see = tools.some((t) => t.name === 'system_ui_read');
+  return [INSTRUCTIONS.head, has('browser_') && INSTRUCTIONS.browser, has('system_') && INSTRUCTIONS.system, see && INSTRUCTIONS.see, live && INSTRUCTIONS.live, livePanel && INSTRUCTIONS.page, has('index_') && INSTRUCTIONS.index].filter(Boolean).join(' ');
 }
 
 const CHAT_ID = { type: 'string', pattern: '^[\\w.:-]{1,128}$' };
@@ -539,7 +566,7 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
           protocolVersion: typeof asked === 'string' && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: true } },
           serverInfo: { name: 'friedliver', version: '1.0.0' },
-          instructions: instructionsFor(tools),
+          instructions: instructionsFor(tools, !external && process.env[LIVE_ENV] === '1'),
         }),
       };
     }

@@ -25,6 +25,8 @@ export interface WorkforceDeps {
   save(members: CrewMember[]): void | Thenable<void>;
   /** The workspace folders, first one first. */
   folders(): string[];
+  /** A member's chat just made, before its first words go: hands-free starts it on Full auto (extension.ts). Its role still limits it. */
+  started?(chatId: string): Promise<void>;
   /** The agent a member without its own uses. */
   defaultAgent(): AgentKey;
   /** Something changed: the Command Center redraws. */
@@ -154,6 +156,7 @@ export class Workforce {
       const cwd = this.folderOf(m);
       await mkdir(cwd, { recursive: true });
       const made = await core.createChat(m.agent ?? this.deps.defaultAgent(), { title: words, messageFollows: true, cwd, crew: m.name, role: m.role });
+      await this.deps.started?.(made.id);
       m.chatId = made.id;
       chat = core.chat(made.id);
     }

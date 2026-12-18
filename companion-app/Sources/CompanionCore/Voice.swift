@@ -146,6 +146,20 @@ public enum VoiceWire {
         case .notesError(_, let message): return "No notes: \(message)"
         }
     }
+
+    /// What the Companion says aloud for a reply (Speak Replies), or nil: short, and never the request read back.
+    /// Where the words went ("Added to the running request") and that it is ready stay on the panel only.
+    public static func spoken(_ reply: VoiceReply) -> String? {
+        switch reply {
+        case .started(let agent, _): return "\(agent.isEmpty ? "On it" : "\(agent) is on it")."
+        case .stopped: return "Stopped."
+        case .said(_, let text): return text.isEmpty ? nil : String(clean(text).prefix(300))
+        case .error: return say(reply)
+        case .notes(_, let partial, _): return partial ? nil : "Notes ready."
+        case .notesError: return say(reply)
+        case .ready, .sent, .notesWorking: return nil
+        }
+    }
 }
 
 /// A short id for each press of the mic, unique enough within a session.
@@ -220,6 +234,40 @@ public enum VoiceCheck {
     /// Whether the app's name came back as one word spelled as it is ("TextEdit", not "text edit" or "text added").
     public static func named(_ transcript: String, app: String) -> Bool {
         transcript.split(whereSeparator: { $0 == " " }).contains { $0.trimmingCharacters(in: .punctuationCharacters) == app }
+    }
+}
+
+/// A conversation: after the name it keeps listening, with no name and no click, as soon as a request is sent and
+/// after each answer is said, until the person is quiet this long or says "that's all". As companion-cross/src/voice.js
+/// and the editor's shared/voice.ts endsTalk, which keeps those words from ever being sent as a request.
+public enum Talk {
+    /// The choices on the menu, in seconds of quiet; 0 is off (the name each time).
+    public static let windows = [0, 10, 30, 60, 120]
+    public static let defaultSeconds = 120
+
+    /// Seconds it keeps listening after the last words. The old Keep Listening switch turned off stays off.
+    public static func seconds(saved: Int?, keepListening: Bool) -> Int {
+        guard keepListening else { return 0 }
+        guard let saved, windows.contains(saved) else { return defaultSeconds }
+        return saved
+    }
+
+    private static let around: Set<String> = ["um", "umm", "uh", "uhh", "erm", "er", "hmm", "hm", "mm", "mmm", "ah", "eh", "oh", "okay", "ok", "no", "nope", "wait", "please", "now", "hey", "actually", "just", "right", "oops", "thanks", "thank", "you", "cheers", "great", "perfect", "cool", "alright", "good", "so", "for"]
+    private static let polite: Set<String> = ["thanks", "thank", "you", "okay", "ok"]
+    private static let endings = "^(that'?s|that is|that'?ll be|that will be) (all|it)( for (now|today))?$|^(good ?)?bye( bye)?$|^(stop|quit) listening$|^go to sleep$|^(i'?m|i am|we'?re|we are|all) done$|^nothing (else|more)$"
+
+    /// "That's all", "thanks, bye", "stop listening" said on its own: done talking. "Thanks" alone ends it too.
+    public static func ends(_ text: String) -> Bool {
+        let flat = text.replacingOccurrences(of: "\u{2019}", with: "'").replacingOccurrences(of: "\u{2018}", with: "'")
+            .lowercased().folding(options: .diacriticInsensitive, locale: nil)
+        let all = flat.split { !$0.isLetter && !$0.isNumber && $0 != "'" }
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "'")) }.filter { !$0.isEmpty }
+        if !all.isEmpty, all.count <= 3, all.allSatisfy(polite.contains) { return all.contains("thanks") || all.contains("thank") }
+        var w = all
+        while let first = w.first, around.contains(first) { w.removeFirst() }
+        while let last = w.last, around.contains(last) { w.removeLast() }
+        guard !w.isEmpty, w.count <= 6 else { return false }
+        return w.joined(separator: " ").range(of: endings, options: .regularExpression) != nil
     }
 }
 

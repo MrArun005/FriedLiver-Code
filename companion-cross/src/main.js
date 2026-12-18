@@ -167,6 +167,18 @@ function stageData() {
   const chosen = withPower(all.find((c) => c.file === settings.character) || all.find((c) => c.builtIn) || all[0] || null);
   return { chosen, moves: chars.moves(BUILTIN_DIR, roots).join('\n;\n') };
 }
+// Shows the characters folder supplies, as [name, menu title], told by the page; it is a folder's script, so checked.
+let shows = [];
+ipcMain.on('shows', (_e, list) => {
+  shows = Array.isArray(list) ? list.filter((s) => Array.isArray(s) && typeof s[0] === 'string' && typeof s[1] === 'string').slice(0, 20) : [];
+  refreshTray();
+});
+// A show gets every character's pictures; it picks its own cast from them.
+function playShow(name) {
+  const roots = settings.charactersFolder ? [settings.charactersFolder] : [];
+  const cast = chars.characters(BUILTIN_DIR, roots).map((c) => ({ id: c.id, idle: c.idle, run: c.run || c.idle }));
+  characterWin?.webContents.send('show', name, cast);
+}
 // A character's power goes with its name: Thor's lightning, Spider-Man's web, sparks for one without.
 function withPower(c) { return c ? { ...c, power: alive.powerFor(c.id) } : c; }
 let powersCode = '';
@@ -263,6 +275,7 @@ function menuTemplate() {
     { label: 'Character', glyph: 'face', submenu: [
       { label: 'Do Its Move', click: () => characterWin?.webContents.send('do-move') },
       { label: 'Use Its Power', click: usePower },
+      ...shows.map(([name, title]) => ({ label: title, click: () => playShow(name) })),
       { type: 'separator' },
       { label: 'Reactions', type: 'checkbox', checked: settings.reactions !== false, click: (item) => { settings.reactions = item.checked; saveSettings(); } },
       { label: 'Wander About', type: 'checkbox', checked: settings.wander !== false, click: (item) => { settings.wander = item.checked; saveSettings(); sendMood(); } },
@@ -289,7 +302,9 @@ function menuTemplate() {
         { label: 'Its own small recognizer listens while on', enabled: false },
         { type: 'separator' },
         { label: 'Accurate Speech (whisper.cpp, on this PC)', type: 'checkbox', checked: settings.accurateSpeech !== false, enabled: !!whisper.findBinary(), click: (item) => setAccurateSpeech(item.checked) },
-        { label: whisperNow.state === 'ready' ? 'Model ready; the audio is never kept' : whisperNow.state === 'getting' ? 'Getting the model…' : 'Downloaded once, checked by SHA-256', enabled: false }] : []),
+        { label: whisperNow.state === 'ready' ? 'Model ready; the audio is never kept' : whisperNow.state === 'getting' ? 'Getting the model…' : 'Downloaded once, checked by SHA-256', enabled: false },
+        { label: 'Speak Replies', type: 'checkbox', checked: settings.speakReplies !== false, click: (item) => { settings.speakReplies = item.checked; saveSettings(); say(item.checked ? "I'll say my answers aloud." : "I'll answer on screen only.", { sticky: true }); } },
+        { label: 'Keep Listening', submenu: voice.TALK_WINDOWS.map((sec) => ({ label: sec ? (sec < 60 ? `${sec} seconds of quiet` : `${sec / 60} minute${sec > 60 ? 's' : ''} of quiet`) : 'Off: the name each time', type: 'radio', checked: voice.talkWindowMs(settings) === sec * 1000, click: () => setTalkSeconds(sec) })) }] : []),
       ...notesSettingsItems(),
       { type: 'separator' },
       { label: 'Check for Updates Automatically', type: 'checkbox', checked: settings.autoUpdate !== false, click: (item) => { settings.autoUpdate = item.checked; saveSettings(); } },
@@ -867,6 +882,24 @@ async function finishCapture(rect) {
 // stops it. The audio is never kept. Not on Linux yet: the mic shows, greyed, and says so.
 const VOICE = voice.support();
 const nextUtterance = voice.utteranceIds();
+/**
+ * A conversation (voice.talkWindowMs): after the name, it listens again as soon as a request is sent and after each
+ * answer is said, with no name and no click, until the person is quiet that long or says "that's all".
+ */
+let talkUntil = 0;
+/** Saying an answer until about then (the voice says when it ends; this is in case it never does). */
+let speakingUntil = 0;
+const talking = () => talkUntil > Date.now();
+function extendTalk() { const ms = voice.talkWindowMs(settings); talkUntil = ms ? Date.now() + ms : 0; }
+function setTalkSeconds(sec) {
+  settings.talkSeconds = sec; settings.keepListening = sec > 0; saveSettings();
+  if (!sec) talkUntil = 0;
+  say(sec ? `After you talk I'll keep listening until ${sec < 60 ? sec + ' seconds' : sec / 60 + ' minute' + (sec > 60 ? 's' : '')} of quiet, or you say “that's all”: no name needed.` : "I'll wait for the name each time.", { sticky: true });
+}
+/** A request went, or an answer was said: listen again, without the name, while the conversation lasts. */
+function listenOnInTalk() {
+  setTimeout(() => { if (talking() && Date.now() > speakingUntil) spokeReply(); }, 600);
+}
 const voiceNow = { utterance: null, seq: 0, mode: 'toggle', to: null, pressedAt: 0, startedAt: 0, lastWords: 0, heardAny: false, words: '', status: '', listening: false, level: 0 };
 let voiceLink = null;
 let listener = null;
@@ -893,19 +926,22 @@ function setVoiceShortcut(accel) { settings.voiceShortcut = accel; saveSettings(
 function voiceState() { return { listening: voiceNow.listening, words: voice.tail(voiceNow.words), status: voiceNow.status, level: voiceNow.level, tail: voiceTail, offerTyping: !!voiceNow.offerTyping }; }
 function voiceUpdate() { if (voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:state', voiceState()); }
 
-async function voiceStart(mode, to = null) {
+async function voiceStart(mode, to = null, followUp = false) {
   if (!VOICE.ok) { say(VOICE.why, { sticky: true }); return; }
   if (voiceNow.utterance) return;
   if (notesNow.id) { say('Taking notes: say "stop taking notes", or click the red dot', { sticky: true }); return; }
   clearTimeout(voiceHide);
+  hush(); // you talk: it stops talking
   voiceLink = voiceLink || new VoiceLink(voiceReply);
-  if (!(await voiceLink.connect())) { say('Open FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
+  // No FriedLiver window listens: start it; what is said meanwhile goes once it listens.
+  if (!(await voiceLink.connect()) && !startEditorForVoice()) { say('Install FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
   listener = listener || makeListener();
   const now = Date.now();
-  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: '', listening: true, level: 0,
-    status: voiceLink.workspace ? `Talking to FriedLiver · ${voiceLink.workspace}` : 'Talking to FriedLiver' });
+  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, followUp, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: '', listening: true, level: 0,
+    status: followUp ? "Listening… say “that's all” when you're done" : talkingTo() });
   characterWin?.webContents.send('listening', true);
   showVoicePanel();
+  extendTalk();
   listener.start(mode === 'hold');
   clearInterval(voiceWatch);
   // Hands-free (a click on the mic): done after a pause once something was said, or a long silence; never past two minutes.
@@ -915,7 +951,7 @@ async function voiceStart(mode, to = null) {
     // that quietly closes (a tester saw the menu's "Talk to FriedLiver" do that with no microphone).
     if (!voiceNow.gotAudio && Date.now() - voiceNow.startedAt > NO_AUDIO_MS) { voiceEvent({ kind: 'error', code: 'audio', message: voice.NO_AUDIO }); return; }
     const quiet = Date.now() - voiceNow.lastWords;
-    if (Date.now() - voiceNow.startedAt > 120_000 || (voiceNow.mode === 'toggle' && (voiceNow.heardAny ? quiet > 2500 : quiet > 8000))) voiceFinish();
+    if (Date.now() - voiceNow.startedAt > 120_000 || (voiceNow.mode === 'toggle' && (voiceNow.heardAny ? quiet > 2500 : quiet > (voiceNow.followUp ? Math.max(6000, talkUntil - voiceNow.startedAt) : 8000)))) voiceFinish();
   }, 250);
 }
 // ---------- accurate speech: whisper.cpp on this PC (whisper.js) ----------
@@ -1199,13 +1235,22 @@ function voiceEvent(e) {
     case 'partial':
       if (!id) return;
       voiceNow.words = e.text;
-      if (e.text) { voiceNow.heardAny = true; voiceNow.lastWords = Date.now(); }
+      if (e.text) { voiceNow.heardAny = true; voiceNow.lastWords = Date.now(); extendTalk(); }
       voiceLink?.send(voice.wire.partial(id, voiceNow.seq++, e.text, voiceNow.to));
       voiceUpdate();
       return;
     case 'final': {
       if (!id) return;
       if (e.text) voiceNow.words = e.text;
+      // "That's all", "thanks, bye": done talking. The Companion's own, never sent; the name wakes it again.
+      if (voice.endsTalk(voiceNow.words)) {
+        voiceLink?.send(voice.wire.cancel(id));
+        talkUntil = 0;
+        voiceStopped();
+        hideVoicePanel();
+        say(settings.wakeWord ? `Okay. Say “Hey ${wakeNameNow()}” when you need me.` : 'Okay.');
+        return;
+      }
       // "Take notes", "stop taking notes", "notes so far": the Companion's own, never sent as a request.
       const cmd = notes.notesCommand(voiceNow.words);
       if (cmd) {
@@ -1218,8 +1263,11 @@ function voiceEvent(e) {
       voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words, voiceNow.to, e.front || voiceNow.front));
       // Heard sound but no words: said, out loud in the bubble and on the panel, which stays up with typing offered.
       const caught = !!String(voiceNow.words || '').trim();
+      // A follow-up after an answer that heard nothing: that was all; the panel goes quietly.
+      if (!caught && voiceNow.followUp) { talkUntil = 0; voiceStopped(); hideVoicePanel(); return; }
       if (!caught) { voiceNow.status = voice.NOT_CAUGHT; voiceNow.offerTyping = true; say(voice.NOT_CAUGHT, { sticky: true }); }
       voiceStopped();
+      if (caught) listenOnInTalk();
       voiceHideSoon(caught ? undefined : voice.NOT_CAUGHT_MS);
       if (!caught && voicePanel && !voicePanel.isDestroyed()) { voicePanel.show(); voicePanel.focus(); }
       return;
@@ -1260,8 +1308,55 @@ function voiceEvent(e) {
     default:
   }
 }
+function talkingTo() {
+  if (voiceLink?.starting) return 'Starting FriedLiver…';
+  return voiceLink?.workspace ? `Talking to FriedLiver · ${voiceLink.workspace}` : 'Talking to FriedLiver';
+}
+/**
+ * No FriedLiver window listens: start FriedLiver (its link), with the note that keeps its Setup and Welcome pages
+ * and voice chats off screen. What is said meanwhile is held and sent once it listens (voice-link.js).
+ */
+function startEditorForVoice() {
+  return voiceLink.startEditor(() => shell.openExternal('friedliver://open'), (ok) => {
+    if (!ok) {
+      if (voiceNow.utterance) { listener?.cancel(); voiceStopped(); hideVoicePanel(); }
+      say('FriedLiver did not start: open it, then try again.', { sticky: true });
+      return;
+    }
+    if (voicePanel && voicePanel.isVisible()) { voiceNow.status = talkingTo(); voiceUpdate(); }
+  });
+}
+/** Speak Replies (on unless turned off): the answer said aloud with Windows' own voice, never while the mic listens. */
+function speakReply(r) {
+  if (settings.speakReplies === false) return;
+  const words = voice.spokenReply(r);
+  if (!words) return;
+  if (voiceNow.listening) {
+    // Listening for more in a conversation and nothing said yet: the mic pauses for the answer, then listens again
+    // (spokeReply). While the person is talking, the answer is only shown: it never talks over them.
+    if (!voiceNow.followUp || voiceNow.heardAny) return;
+    listener?.cancel();
+    voiceLink?.send(voice.wire.cancel(voiceNow.utterance));
+    voiceStopped();
+  }
+  speakingUntil = Date.now() + Math.min(60_000, 3000 + words.length * 90);
+  characterWin?.webContents.send('speak', words);
+}
+function hush() { speakingUntil = 0; characterWin?.webContents.send('speak', ''); }
+/**
+ * Keep Listening (on unless turned off; with the wake word on): once an answer has been said in full, it listens for
+ * more without the name, as in a conversation, for as long as Keep Listening says. Silence or "that's all" ends it.
+ */
+function spokeReply() {
+  speakingUntil = 0;
+  if (!voice.talkWindowMs(settings) || !settings.wakeWord || settings.wakeMuted || voiceNow.utterance || notesNow.id) return;
+  listener?.wakeOff();
+  wakeListening = false;
+  voiceStart('toggle', null, true);
+}
 function voiceReply(r) {
   if (notesReply(r)) return;
+  speakReply(r);
   const line = voice.sayReply(r);
   if (r.type === 'ready' && voiceNow.listening) return; // it already says where it talks to
   if (voicePanel && voicePanel.isVisible()) {
@@ -1275,7 +1370,7 @@ async function voiceType(text) {
   const t = voice.clean(text);
   if (!t) return;
   voiceLink = voiceLink || new VoiceLink(voiceReply);
-  if (!(await voiceLink.connect())) { voiceNow.status = 'Open FriedLiver first'; voiceUpdate(); return; }
+  if (!(await voiceLink.connect()) && !startEditorForVoice()) { voiceNow.status = 'Install FriedLiver first'; voiceUpdate(); return; }
   voiceLink.send(voice.wire.typed(t));
   voiceNow.words = t;
   voiceNow.status = 'Sending…';
@@ -1683,6 +1778,8 @@ ipcMain.on('menu:pick', (e, id, checked) => {
 });
 ipcMain.on('context-menu', (e) => { if (fromCharacter(e)) openMenu(); });
 ipcMain.on('bar', (e, name) => { if (fromCharacter(e)) openMenu(typeof name === 'string' ? name : null); });
+// The character window said an answer in full (Keep Listening).
+ipcMain.on('spoke', (e) => { if (e.sender === characterWin?.webContents) spokeReply(); });
 ipcMain.on('voice', (e, action) => {
   if (!fromCharacter(e)) return;
   if (action === 'toggle') voiceToggle();
