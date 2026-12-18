@@ -1051,7 +1051,6 @@ function wakeNameNow() {
   try { character = (stageData().chosen || {}).name || ''; } catch { /* no characters: the default name */ }
   return wake.effectiveName(settings.wakeName, character);
 }
-/** Whether the name alone wakes it now: turned on (Wake Word › Name Alone) and the name long enough (wake.bareAllowed). */
 /**
  * Fewer False Wakes: on by default, but not with Name Alone unless chosen: on CI's runner "Jarvis, open Notepad" did not
  * wake it with both (dictation did not give the name first), where it did with the wake grammar alone.
@@ -1061,6 +1060,7 @@ function wakeStrictNow() {
   return !settings.wakeBare;
 }
 
+/** Whether the name alone wakes it now: turned on (Wake Word › Name Alone) and the name long enough (wake.bareAllowed). */
 function wakeBareNow() { return !!settings.wakeBare && wake.bareAllowed(wakeNameNow()); }
 /** What the person says to wake it: "Hey Jarvis", or "Jarvis" when the name alone wakes it. */
 function wakeSaid() { return wake.wakePhrase(wakeNameNow(), wakeBareNow()); }

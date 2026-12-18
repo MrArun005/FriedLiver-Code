@@ -52,6 +52,12 @@ const OVERLAP = process.env.FRIEDLIVER_SCENARIO_PART === 'overlap';
  * it, and every card that still shows is counted: none may, but the money stop.
  */
 const HANDS_FREE = process.env.FRIEDLIVER_SCENARIO_HANDSFREE === '1';
+/**
+ * FRIEDLIVER_SCENARIO_LOCAL=1: on the owner's own laptop, not a runner. VS Code stands in for Antigravity (which runs
+ * their own session: Ctrl+N and the game would go into it), and the desktop picture is left alone (theirs is locked).
+ * The editor settings it writes are put back by whoever runs it.
+ */
+const LOCAL = process.env.FRIEDLIVER_SCENARIO_LOCAL === '1';
 const REPO = path.resolve(__dirname, '..', '..', '..');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const req = createRequire(__filename);
@@ -654,12 +660,14 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const code = installed.find((n) => /^visual studio code$/i.test(n)) ?? 'Visual Studio Code';
     // The direct route first: the stand-in starts opening at once, while Antigravity is looked at (an editor takes
     // seconds to come up; waiting for one before starting the other doubles it).
-    const codeOpening = signInApps.has('antigravity') ? undefined : tool('system_open', { app: code }).then(() => true, () => false);
+    const codeOpening = signInApps.has('antigravity') && !LOCAL ? undefined : tool('system_open', { app: code }).then(() => true, () => false);
     // Chrome too, which plays the game at the end: a cold start takes 10–20 s on a runner, so it starts now.
     if (!chrome && !chromeLaunch) chromeLaunch = tool('system_open', { app: CHROME_APP }).then(() => true, () => false);
     // Antigravity, as asked, if this computer has it and it opens to an editor; else VS Code (said so). Once its first
     // run has asked for a sign-in, that is remembered for the session and it goes straight to the stand-in.
-    if (signInApps.has('antigravity')) {
+    if (LOCAL) {
+      note = 'Antigravity runs the owner\'s own session on this laptop, so VS Code stood in. ';
+    } else if (signInApps.has('antigravity')) {
       note = 'Antigravity asked for a Google sign-in earlier in this session, so VS Code stood in straight away. ';
     } else if (installed.some((n) => /^antigravity$/i.test(n))) {
       try {
@@ -1163,7 +1171,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
    * on a person's laptop. Nothing after the recording starts is cut or sped up.
    */
   async function warmUp(): Promise<void> {
-    mark('warm-up', { wallpaper: setWallpaper() });
+    mark('warm-up', { wallpaper: LOCAL ? 'left as it is (a laptop of its own)' : setWallpaper() });
     for (const u of SAID) await voiceOf(u);
     if (WIN && !winHelperReady) {
       req(path.join(REPO, 'companion-cross', 'src', 'voice-win.js')).prepare(path.join(dir, 'voice-helper'));
