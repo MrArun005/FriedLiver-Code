@@ -135,8 +135,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             actions.append(ToolbarAction(symbol: "sparkles", label: "Do its move") { [weak self] _ in self?.character?.showMove() })
         }
         if character?.isPlaced == true {
-            actions.append(ToolbarAction(symbol: "wand.and.stars", label: "Use its power") { [weak self] _ in self?.character?.usePower() })
+            actions.append(ToolbarAction(symbol: "wand.and.stars", label: "Use its power") { [weak self] _ in
+                guard let c = self?.character else { return }
+                c.hasAct ? c.showAct() : c.usePower()
+            })
         }
+        actions.append(ToolbarAction(symbol: "brain.head.profile", label: "Ask Apple Intelligence") { [weak self] _ in self?.askAppleAgent() })
+        actions.append(ToolbarAction(symbol: "ear", label: "Tell Apple Intelligence by voice") { [weak self] _ in self?.askAppleAgent(listen: true) })
         actions.append(ToolbarAction(symbol: "paperplane", label: "Prompt an app") { [weak self] view in self?.open(self?.appsItems() ?? [], under: view) })
         actions.append(ToolbarAction(symbol: agents.waiting > 0 ? "person.crop.circle.badge.exclamationmark" : "person.2", label: agentsLabel) { [weak self] view in self?.open(self?.agentItems() ?? [], under: view) })
         if let update = updater.available {
@@ -522,65 +527,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // Notes have the microphone; the wake word waits for them.
         listenForWake()
-    }
-
-    // MARK: - The toolbar beside the character
-
-    /// One button per thing it does; each opens one flat list under itself.
-    private func toolbarActions() -> [ToolbarAction] {
-        shortcuts.refresh() // for the next time; this one shows the names read last
-        var actions = [
-            ToolbarAction(symbol: "bolt.fill", label: "Shortcuts") { [weak self] view in self?.open(self?.shortcutItems() ?? [], under: view) },
-            ToolbarAction(symbol: "doc.on.clipboard", label: "Clipboard history") { [weak self] view in self?.open(self?.clipboardItems() ?? [], under: view) },
-            ToolbarAction(symbol: shelf.items.isEmpty ? "tray" : "tray.full", label: shelf.items.isEmpty ? "Shelf: drop files or text on me" : "Shelf (\(shelf.items.count))") { [weak self] view in self?.shelfButton(view) },
-            ToolbarAction(symbol: "camera.viewfinder", label: "Capture the screen") { [weak self] view in self?.open(self?.captureItems() ?? [], under: view) },
-            ToolbarAction(symbol: "timer", label: timerLabel) { [weak self] view in self?.open(self?.timerItems() ?? [], under: view) },
-            ToolbarAction(symbol: "music.note", label: "Now playing") { [weak self] view in
-                self?.startPlaying()
-                self?.open(self?.playingItems() ?? [], under: view)
-            },
-            ToolbarAction(symbol: "clock.arrow.circlepath", label: "Recent apps") { [weak self] view in self?.open(self?.recentAppItems() ?? [], under: view) },
-            ToolbarAction(symbol: "person.crop.circle", label: "Character") { [weak self] view in self?.open(self?.characterItems() ?? [], under: view) },
-        ]
-        if character?.hasMove == true {
-            actions.append(ToolbarAction(symbol: "sparkles", label: "Do its move") { [weak self] _ in self?.character?.showMove() })
-        }
-        if character?.isPlaced == true {
-            actions.append(ToolbarAction(symbol: "wand.and.stars", label: "Use its power") { [weak self] _ in
-                guard let c = self?.character else { return }
-                c.hasAct ? c.showAct() : c.usePower()
-            })
-        }
-        actions.append(ToolbarAction(symbol: "brain.head.profile", label: "Ask Apple Intelligence") { [weak self] _ in self?.askAppleAgent() })
-        actions.append(ToolbarAction(symbol: "mic.fill", label: "Listen (Voice direction)") { [weak self] _ in self?.askAppleAgent(listen: true) })
-        actions.append(ToolbarAction(symbol: "paperplane", label: "Prompt an app") { [weak self] view in self?.open(self?.appsItems() ?? [], under: view) })
-        actions.append(ToolbarAction(symbol: agents.waiting > 0 ? "person.crop.circle.badge.exclamationmark" : "person.2", label: agentsLabel) { [weak self] view in self?.open(self?.agentItems() ?? [], under: view) })
-        if let update = updater.available {
-            actions.append(ToolbarAction(symbol: "arrow.down.circle.fill", label: "Update to \(update.version)") { [weak self] view in self?.open(self?.updateItems() ?? [], under: view) })
-        }
-        if character?.isPlaced == true {
-            actions.append(ToolbarAction(symbol: "arrow.down.to.line", label: "Tuck away at the bottom") { [weak self] _ in self?.character?.tuckAway() })
-        }
-        // The three dots: everything, as the menu bar and a right-click have it (Quit too: the menu bar's icon
-        // can be out of sight behind the notch).
-        actions.append(ToolbarAction(symbol: "ellipsis.circle", label: "More") { [weak self] view in
-            guard let self else { return }
-            let all = NSMenu()
-            self.menuNeedsUpdate(all)
-            let items = all.items
-            all.removeAllItems()
-            self.open(items, under: view)
-        })
-        return actions
-    }
-
-    private func open(_ items: [NSMenuItem], under view: NSView) {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        items.forEach(menu.addItem)
-        character?.listOpen = true
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -6), in: view)
-        character?.listOpen = false
     }
 
     // MARK: - The menu bar
