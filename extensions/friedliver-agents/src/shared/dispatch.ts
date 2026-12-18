@@ -96,3 +96,43 @@ export function moreAsked(before: string, more: string): string {
   const all = `${before} ${more}`.trim();
   return all.length > TASK_REPLY_CHARS ? all.slice(-TASK_REPLY_CHARS) : all;
 }
+
+// ---- "Do this and do that": one sentence, two tasks ----
+
+// What starts a job of its own: "find me a flight", "search for…", "book…", "play…", "open Spotify"… Not "make",
+// "type", "write" or "draw": those are what is done in the place just opened ("open Notes and type a list").
+const STARTS_TASK = /^(?:please\s+|can you\s+|could you\s+|also\s+|now\s+|next\s+)*(?:find|search|look\s+up|book|play|order|buy|email|message|text|call|remind|schedule|check|open|launch|start|go\s+to|switch\s+to|bring\s+up)\b/i;
+// A part that only sets up a place ("open VS Code", "go to Gmail"): what follows is done there.
+const OPENS = /^(?:please\s+|can you\s+|could you\s+|hey\s+\w+,?\s+)*(?:open|launch|start|go\s+to|switch\s+to|bring\s+up)\b/i;
+// Where a sentence may part: a sentence's end, "and then", "and", "then" (with or without a comma before).
+const JOINS = /(\s*[.;!?]+\s+|\s*,?\s+(?:and\s+then|and|then)\s+)/i;
+
+/**
+ * Whether `part`, said after `before` in the same breath, is a task of its own: it starts a job, points back at
+ * nothing, shares no topic with what came before, and what came before was more than opening a place.
+ */
+export function newTaskAfter(before: string, part: string): boolean {
+  const p = part.trim();
+  if (!STARTS_TASK.test(p) || POINTS_BACK.test(p)) return false;
+  // "Open Chrome and search for flights", "open a whiteboard and draw": what follows an opening is done there.
+  if (OPENS.test(before.trim()) && !JOINS.test(before)) return false;
+  const mine = topicWords(p);
+  if (!mine.size) return false;
+  const theirs = topicWords(before);
+  return ![...mine].some((w) => theirs.has(w));
+}
+
+/**
+ * One request said as several ("open VS Code and make a game, and find me a flight to Delhi"): the tasks in it, in
+ * order, each as said. A sentence that is one task comes back whole.
+ */
+export function splitTasks(text: string): string[] {
+  const bits = text.split(JOINS);
+  const groups: string[] = [bits[0] ?? ''];
+  for (let i = 1; i + 1 < bits.length; i += 2) {
+    const piece = bits[i + 1];
+    if (piece.trim() && newTaskAfter(groups[groups.length - 1], piece)) groups.push(piece.trim());
+    else groups[groups.length - 1] += bits[i] + piece;
+  }
+  return groups.map((g) => g.trim()).filter(Boolean);
+}

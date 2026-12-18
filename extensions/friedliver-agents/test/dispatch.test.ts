@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moreAsked, pickTask, stem, TASK_FORGET_MS, TASK_IT_MS, topicWords, type TaskCard } from '../src/shared/dispatch';
+import { moreAsked, newTaskAfter, pickTask, splitTasks, stem, TASK_FORGET_MS, TASK_IT_MS, topicWords, type TaskCard } from '../src/shared/dispatch';
 
 const game: TaskCard = { chatId: 'game', asked: 'make a tic-tac-toe game in VS Code', at: 1000 };
 const flight: TaskCard = { chatId: 'flight', asked: 'and find me a flight to Delhi', at: 2000 };
@@ -56,5 +56,35 @@ describe('the brain: which task a request is about', () => {
     expect(stem('class')).toBe('class');
     expect([...topicWords('Change the colors of 3 buttons in VS Code, please')]).toEqual(['colour', 'button']);
     expect(moreAsked('a'.repeat(1990), 'b'.repeat(20)).length).toBe(2000);
+  });
+});
+
+describe('"do this and do that": one breath, several tasks', () => {
+  it('parts a sentence where a new job starts that has nothing to do with the one before', () => {
+    expect(splitTasks('make a tic-tac-toe game and find me a flight to Delhi')).toEqual(['make a tic-tac-toe game', 'find me a flight to Delhi']);
+    expect(splitTasks('open VS Code and make a game, and then search flights to Delhi. Play some jazz on Spotify')).toEqual(['open VS Code and make a game', 'search flights to Delhi', 'Play some jazz on Spotify']);
+  });
+
+  it('keeps together what is one task', () => {
+    for (const one of [
+      'open Chrome and search for flights to Delhi',
+      'open a whiteboard and draw a tree',
+      'open Notes and type a shopping list',
+      'open Google Flights and search Delhi',
+      'make a game and then open it in Chrome',
+      'find flights and hotels in Delhi',
+      'search for salt and pepper grinders',
+      'make a game and add a reset button',
+      'find a flight to Delhi and book the cheapest flight',
+      'write the report. Email the report to Sam',
+    ]) expect(splitTasks(one), one).toEqual([one]);
+  });
+
+  it('a new job: starts like one, points back at nothing, shares no topic, and follows more than an opening', () => {
+    expect(newTaskAfter('make a game', 'find me a flight')).toBe(true);
+    expect(newTaskAfter('make a game', 'open it in Chrome')).toBe(false);
+    expect(newTaskAfter('open Chrome', 'find me a flight')).toBe(false);
+    expect(newTaskAfter('make a game', 'make it blue')).toBe(false);
+    expect(newTaskAfter('make a game', 'open Chrome')).toBe(false);
   });
 });

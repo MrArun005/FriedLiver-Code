@@ -275,6 +275,10 @@ own, in a chat of its own, and the tasks work at once. A later request about one
   little else goes to the task spoken to last, within 10 minutes. Nothing shared: a new task.
 - **Forgetting:** a task not spoken to for 30 minutes and not working is no longer looked for; at most 12 are kept.
 - **The rest of a sentence** goes where its start went: "make a game … with a reset button" is one task.
+- **Two jobs in one breath** are two tasks: "Hey Captain, make a tic-tac-toe game and find me a flight to Delhi". A part
+  is a task of its own when it starts a job (find, search, book, play, open…), points back at nothing ("it", "that"),
+  shares no topic with what came before, and what came before was more than opening a place: "open Chrome and search
+  for flights", "open a whiteboard and draw a tree" and "make a game and then open it in Chrome" stay one task.
 - **"Stop"** on its own stops every task voice started that is working. "Hey Pilot, stop" still stops only Pilot.
 - **Screen steps take turns** through the desktop lock (`docs/WORKFORCE.md`): two tasks never type or click at the
   same moment.

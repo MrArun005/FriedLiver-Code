@@ -6,7 +6,7 @@ import { instantCall, matchInstant, matchModeChange, refused, type Instant, type
 import type { AgentKey, ChatView } from '../shared/model';
 import { DEFAULT_VOICE_TIMING, doneLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
-import { moreAsked, pickTask, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
+import { moreAsked, newTaskAfter, pickTask, splitTasks, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
 
 /** The named agents, for "Hey Pilot, …" (host/workforce.ts). */
 export interface VoiceCrew {
@@ -367,39 +367,51 @@ export class VoiceRun {
    */
   private async task(action: Extract<VoiceAction, { kind: 'send' }>, failed: (err: unknown) => void): Promise<void> {
     const { core } = this.deps;
-    const now = this.now();
     for (let i = this.cards.length - 1; i >= 0; i--) {
       const chat = core.chat(this.cards[i].chatId);
       if (!chat || chat.archived) this.cards.splice(i, 1);
     }
-    const held = action.utterance ? this.taskOf.get(action.utterance) : undefined;
-    const to = held && this.cards.some((c) => c.chatId === held) ? held : pickTask(action.text, this.cards.map((c) => ({ ...c, busy: !!core.chat(c.chatId)?.busy })), now)?.chatId;
+    // "Open Notes and find me a flight to Delhi": two tasks said in one breath, each its own (shared/dispatch.ts).
+    const parts = splitTasks(action.text);
+    for (const [i, part] of parts.entries()) {
+      const heldId = action.utterance ? this.taskOf.get(action.utterance) : undefined;
+      const held = heldId ? this.cards.find((c) => c.chatId === heldId) : undefined;
+      // The rest of a sentence goes where its start went, unless it is a new job of its own ("… and then book a cab").
+      const follows = held && (i > 0 ? false : !newTaskAfter(held.asked, part)) ? held.chatId : undefined;
+      await this.oneTask(part, action.utterance, follows, failed);
+    }
+  }
+
+  private async oneTask(text: string, utterance: string | undefined, follows: string | undefined, failed: (err: unknown) => void): Promise<void> {
+    const { core } = this.deps;
+    const now = this.now();
+    const to = follows ?? pickTask(text, this.cards.map((c) => ({ ...c, busy: !!core.chat(c.chatId)?.busy })), now)?.chatId;
     const remember = (chatId: string) => {
-      if (action.utterance) this.taskOf.set(action.utterance, chatId);
+      if (utterance) this.taskOf.set(utterance, chatId);
       for (const k of [...this.taskOf.keys()].slice(0, -16)) this.taskOf.delete(k);
       this.chatId = chatId;
       this.lastAt = now;
     };
     if (to) {
       const card = this.cards.find((c) => c.chatId === to)!;
-      card.asked = moreAsked(card.asked, action.text);
+      card.asked = moreAsked(card.asked, text);
       card.at = now;
       remember(to);
-      const { into, done } = await core.followUp(to, action.text);
+      const { into, done } = await core.followUp(to, text);
       done.then(() => this.finished(to, now), failed);
-      this.deps.reply({ type: 'sent', text: action.text, into });
+      this.deps.reply({ type: 'sent', text, into });
       return;
     }
     const agent = this.deps.agent();
-    const chat = await core.createChat(agent, { title: action.text, messageFollows: true, ...this.modelFor(agent) });
+    const chat = await core.createChat(agent, { title: text, messageFollows: true, ...this.modelFor(agent) });
     await this.deps.started?.(chat.id);
-    this.cards.push({ chatId: chat.id, asked: action.text, at: now });
+    this.cards.push({ chatId: chat.id, asked: text, at: now });
     if (this.cards.length > TASK_MAX) this.cards.splice(0, this.cards.length - TASK_MAX);
     remember(chat.id);
     this.deps.show(chat.id);
     // Not awaited: this task runs while the person asks for the next one.
-    core.send(chat.id, action.text).then(() => this.finished(chat.id, now), failed);
-    this.deps.reply({ type: 'started', agent: chat.label, text: action.text });
+    core.send(chat.id, text).then(() => this.finished(chat.id, now), failed);
+    this.deps.reply({ type: 'started', agent: chat.label, text });
   }
 
   /** The voice chat, while it is still the one to talk to: running, or used in the last few minutes. */

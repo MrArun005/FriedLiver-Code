@@ -657,6 +657,24 @@ describe('separate tasks: the brain in front of the agents', () => {
     expect(replies.at(-1)).toEqual({ type: 'stopped' });
   });
 
+  it('"Hey Captain, make a game and find me a flight": two tasks from one breath; its next words go to the last', async () => {
+    const { core, calls } = fakeCore();
+    const replies: VoiceOut[] = [];
+    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: (m) => replies.push(m), now: () => 0 });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game and find me a flight to Delhi' });
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'open Chrome and search for hotels too' });
+    run.dispose();
+    expect(calls.filter((c) => !c.startsWith('show'))).toEqual([
+      'create claude "make a tic-tac-toe game"',
+      'send chat-1 make a tic-tac-toe game',
+      'create claude "find me a flight to Delhi"',
+      'send chat-2 find me a flight to Delhi',
+      'create claude "open Chrome and search for hotels too"',
+      'send chat-3 open Chrome and search for hotels too',
+    ]);
+    expect(replies.filter((r) => r.type === 'started')).toHaveLength(3);
+  });
+
   it('off: every request goes into the one voice chat, as before', async () => {
     const { core, calls } = fakeCore();
     let now = 0;
