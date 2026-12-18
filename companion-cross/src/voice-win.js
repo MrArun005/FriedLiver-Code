@@ -156,7 +156,7 @@ public static class FlVoice {
       WakeEngine.SpeechDetected += delegate(object s, SpeechDetectedEventArgs e) { told = false; guess = null; };
       WakeEngine.SpeechHypothesized += delegate(object s, SpeechHypothesizedEventArgs e) {
         if (WakeDebug) Console.Error.WriteLine("wake-debug guess " + (e.Result.Grammar == null ? "?" : e.Result.Grammar.Name) + " " + e.Result.Confidence.ToString("0.00", CultureInfo.InvariantCulture) + " " + e.Result.Text);
-        if (told || guess != null || e.Result.Grammar == null || e.Result.Grammar.Name != "wake" || e.Result.Confidence < 0.5f) return;
+        if (told || guess != null || e.Result.Grammar == null || e.Result.Grammar.Name != "wake" || e.Result.Confidence < GuessFloor) return;
         if (NameEnd(e.Result, names) < 0) return;
         guess = e.Result.Text; guessSure = e.Result.Confidence;
       };
@@ -181,7 +181,7 @@ public static class FlVoice {
           end = WakeEndIn(e.Result.Audio, phrase);
           if (end <= 0) { try { end = (long)(e.Result.Audio.AudioPosition + e.Result.Audio.Duration).TotalMilliseconds; } catch (Exception) { } }
         } else return;
-        if (sure < 0.5f) return;
+        if (sure < (heard == guess ? GuessFloor : 0.5f)) return;
         told = true;
         TellWake(heard, sure, end);
       };
@@ -194,6 +194,13 @@ public static class FlVoice {
 
   /** FL_WAKE_DEBUG=1 (CI, when a wake check fails): each guess and result of the wake recognizer, on stderr. */
   static readonly bool WakeDebug = Environment.GetEnvironmentVariable("FL_WAKE_DEBUG") == "1";
+
+  /**
+   * The least confidence an early guess holding the name needs: CI's runner guessed "hey Thor" at 0.50 where this
+   * PC did at 0.58, and ordinary speech never had a guess with the name in it. The Companion's sensitivity decides
+   * above this (Normal 0.45, Low 0.75: wake-controls.js).
+   */
+  const float GuessFloor = 0.3f;
 
   static void TellWake(string heard, float sure, long end) {
     // Where it ended in the microphone's own samples too, when they are being taken (whisper: what follows is the request).
