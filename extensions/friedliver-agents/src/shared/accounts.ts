@@ -456,8 +456,8 @@ export type AccountsMessage =
   | { type: 'terminal'; agent: LineKey; what: CliWhat }
   | { type: 'copy'; agent: LineKey; what: CliWhat }
   | { type: 'setDefault'; agent: AgentKey; key: DefaultKey; value: string }
-  /** friedliver.system.enabled, .fullAutoAllowed, or one tool in .tools (the host confirms turning Full auto on). */
-  | { type: 'setSystem'; key: 'enabled' | 'fullAutoAllowed' | SystemTool; value: boolean }
+  /** friedliver.system.enabled, .fullAutoAllowed, .handsFree, or one tool in .tools (the host confirms Full auto and hands-free). */
+  | { type: 'setSystem'; key: 'enabled' | 'fullAutoAllowed' | 'handsFree' | SystemTool; value: boolean }
   /** friedliver.system.appControl (the host confirms turning "Do it" on). */
   | { type: 'setAppControl'; mode: UiMode }
   /** friedliver.system.whileIWork. */
@@ -502,7 +502,7 @@ export function parseAccountsMessage(raw: unknown, shown: readonly AgentKey[]): 
   if (m.type === 'setSecondCheck') return isSecondCheck(m.mode) ? { type: 'setSecondCheck', mode: m.mode } : null;
   if (m.type === 'setSystem') {
     const key = m.key;
-    return (key === 'enabled' || key === 'fullAutoAllowed' || isSystemTool(key)) && typeof m.value === 'boolean' ? { type: 'setSystem', key, value: m.value } : null;
+    return (key === 'enabled' || key === 'fullAutoAllowed' || key === 'handsFree' || isSystemTool(key)) && typeof m.value === 'boolean' ? { type: 'setSystem', key, value: m.value } : null;
   }
   if (m.type === 'saveAgent' || m.type === 'testAgent') {
     const draft = parseDraft(m.draft);

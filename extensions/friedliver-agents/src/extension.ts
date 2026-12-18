@@ -2724,6 +2724,15 @@ export class Controller {
       await set('appControl', 'careful');
       return now.handsFree ? 'Careful mode: hands-free is off, and I ask before each new app and anything risky.' : 'Careful mode: I ask before each new app and anything risky.';
     }
+    if (change.kind === 'handsFree') {
+      if (now.handsFree) return 'Hands-free is already on: say it and I do it.';
+      // Asking less is the person's click, on screen (the one Allow). The window may be hidden: the system tells them it waits.
+      void this.systemControl?.waitingAlert({ body: 'Turn on hands-free? Click in FriedLiver to decide.', careful: true, pids: [process.ppid] }).catch(() => {});
+      const yes = await vscode.window.showWarningMessage(HANDS_FREE_CONFIRM.title, { modal: true, detail: `${HANDS_FREE_CONFIRM.detail}\n\nThis was asked by voice: only your click decides.` }, HANDS_FREE_CONFIRM.button);
+      if (yes !== HANDS_FREE_CONFIRM.button) return 'Hands-free stays off: it was not confirmed.';
+      await set('handsFree', true);
+      return 'Hands-free is on: say it and I do it, no Allow at each step. Paying, deleting and secrets still ask.';
+    }
     if (change.kind === 'appControl') {
       if (now.appControl === 'doit') return now.handsFree ? 'Already in auto mode: hands-free is on.' : 'Already in auto mode (Do it).';
       // Asking less is the person's click, on screen. The window may be hidden: the system tells them it waits.

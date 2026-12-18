@@ -71,10 +71,12 @@ export function instantCall(cmd: Instant, front: string | undefined, last?: Inst
 export type ModeChange =
   | { kind: 'appControl'; to: 'doit' | 'careful' }
   | { kind: 'whileIWork'; to: 'pause' | 'background' }
-  | { kind: 'showMeHow'; on: boolean };
+  | { kind: 'showMeHow'; on: boolean }
+  /** Hands-free (friedliver.system.handsFree): one Allow, then what is said is done without a card at each step. */
+  | { kind: 'handsFree' };
 
 /** Whether a change lets agents do more without asking: that one waits for the person's click, never their voice. */
-export const asksLess = (change: ModeChange): boolean => change.kind === 'appControl' && change.to === 'doit';
+export const asksLess = (change: ModeChange): boolean => (change.kind === 'appControl' && change.to === 'doit') || change.kind === 'handsFree';
 
 const DOING = '(?:(?:do|run|work on|carry on with) (?:it|this|that|them)|work|carry on|keep going)';
 
@@ -83,6 +85,8 @@ export function matchModeChange(text: string): ModeChange | null {
   const said = (POLITE.exec(words(text))?.[1] ?? '').trim().replace(/^(?:i want you to|i'd like you to|you can|you should) /, '');
   if (!said || said.split(' ').length > 9) return null;
   if (/^(?:(?:use|switch to|go to|turn on|go into|put it in|change to) )?(?:the )?(?:auto|automatic|full auto|do it) mode$|^go auto$/.test(said)) return { kind: 'appControl', to: 'doit' };
+  // "Allow always", "stop asking me": the owner (2026-12-18) wanted one Allow for everything said, not one per step.
+  if (/^(?:(?:use|switch to|go to|turn on|go|go into|put it in|change to) )?hands[ -]?free(?: mode)?$|^(?:just )?(?:always allow|allow always|allow (?:it )?(?:all|everything)(?: always)?)$|^(?:stop|no more) asking(?: me)?(?: (?:every|each) (?:time|step))?$|^(?:don't|do not) ask (?:me )?(?:again|every time|each time|at (?:every|each) step)$/.test(said)) return { kind: 'handsFree' };
   if (/^(?:be careful|(?:(?:use|switch to|go to|turn on|go into|back to|change to) )?(?:the )?careful mode|ask (?:me )?(?:first|before (?:each|every) step|before you do anything))$/.test(said)) return { kind: 'appControl', to: 'careful' };
   if (new RegExp(`^(?:${DOING} )?in (?:the )?(?:front|foreground)(?: of me)?$|^(?:${DOING} )?in front of me$|^(?:use|take) the screen$`).test(said)) return { kind: 'whileIWork', to: 'pause' };
   if (new RegExp(`^(?:${DOING} )?in the background$|^background(?: mode)?$`).test(said)) return { kind: 'whileIWork', to: 'background' };

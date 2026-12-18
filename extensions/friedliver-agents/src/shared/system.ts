@@ -248,6 +248,8 @@ export interface SystemSettingsView {
   platform: 'mac' | 'win' | 'other';
   enabled: boolean;
   fullAutoAllowed: boolean;
+  /** friedliver.system.handsFree: one Allow, then what is said is done without a card at each step (HANDS_FREE_CONFIRM). */
+  handsFree?: boolean;
   /** friedliver.system.appControl: how much the system_ui_* tools do before they ask (appControlMode.ts). */
   appControl: UiMode;
   /** friedliver.system.whileIWork: in the background (default), or pause when the person uses the computer. */

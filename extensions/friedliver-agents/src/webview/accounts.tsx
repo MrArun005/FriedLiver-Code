@@ -145,6 +145,13 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
             : 'Not available here: FriedLiver can act on macOS and Windows only.'}
       </p>
       <div class="acct-block">
+        <div class="acct-top">
+          <h3>Hands-free: say it, it is done</h3>
+          <Switch label="Hands-free: say it, it is done" on={on && !!s.handsFree} disabled={!on} onChange={(value) => send({ type: 'setSystem', key: 'handsFree', value })} />
+        </div>
+        <p class="hint">One Allow, here or by saying “Hey Jarvis, allow always”: then what you ask is done without an Allow at each step. Paying, deleting or overwriting, apps that hold secrets, steps you never asked for and reading the clipboard still ask.</p>
+      </div>
+      <div class="acct-block">
         <h3>Actions agents may ask for</h3>
         {SYSTEM_TOOLS.map((tool) => (
           <div key={tool} class="acct-key">

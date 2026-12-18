@@ -159,7 +159,7 @@ export class AccountsPage implements vscode.Disposable {
     const settings = systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key));
     const off = new Set(unsupportedOn(platform));
     const tools = Object.fromEntries(Object.entries(settings.tools).map(([t, on]) => [t, on && !off.has(t as SystemTool)])) as Record<SystemTool, boolean>;
-    return { supported: platform !== 'other', platform, enabled: settings.enabled, fullAutoAllowed: settings.fullAutoAllowed, appControl: settings.appControl, whileIWork: settings.whileIWork, secondCheck: settings.secondCheck, tools, doitOnlyListedSites: settings.doitOnlyListedSites, doitSites: settings.doitSites };
+    return { supported: platform !== 'other', platform, enabled: settings.enabled, fullAutoAllowed: settings.fullAutoAllowed, handsFree: settings.handsFree, appControl: settings.appControl, whileIWork: settings.whileIWork, secondCheck: settings.secondCheck, tools, doitOnlyListedSites: settings.doitOnlyListedSites, doitSites: settings.doitSites };
   }
 
   /** friedliver.system.doitOnlyListedSites in the user's own settings; turning it off (Do it on every site again) asks first. */
@@ -198,8 +198,13 @@ export class AccountsPage implements vscode.Disposable {
   }
 
   /** Writes the user's own settings (never the workspace's); letting Full auto cover these asks first. */
-  private async setSystem(key: 'enabled' | 'fullAutoAllowed' | SystemTool, value: boolean): Promise<void> {
+  private async setSystem(key: 'enabled' | 'fullAutoAllowed' | 'handsFree' | SystemTool, value: boolean): Promise<void> {
     const config = vscode.workspace.getConfiguration('friedliver.system');
+    // Hands-free: its own commands, so turning it on is the same one Allow (HANDS_FREE_CONFIRM) wherever it is asked.
+    if (key === 'handsFree') {
+      await vscode.commands.executeCommand(value ? 'friedliver.system.handsFreeOn' : 'friedliver.system.handsFreeOff');
+      return this.refresh();
+    }
     if (key === 'fullAutoAllowed' && value) {
       const ok = await vscode.window.showWarningMessage(
         'Let Full auto chats act on your computer without asking?',

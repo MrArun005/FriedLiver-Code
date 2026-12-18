@@ -156,6 +156,16 @@ describe('changing the mode by voice', () => {
     expect(matchModeChange('stop showing me')).toEqual({ kind: 'showMeHow', on: false });
   });
 
+  it('knows hands-free: one Allow for everything said', () => {
+    for (const t of ['Allow always.', 'always allow', 'allow everything', 'Turn on hands-free.', 'hands free mode please', 'go hands free', 'Stop asking me.', 'no more asking', "don't ask me every time", 'do not ask me again']) {
+      expect(matchModeChange(t), t).toEqual({ kind: 'handsFree' });
+    }
+    for (const t of ['allow always for the clipboard and then paste it', 'stop asking the server for updates', 'open the hands free settings in Teams', "don't ask me about the database"]) {
+      expect(matchModeChange(t), t).toBeNull();
+    }
+    expect(asksLess({ kind: 'handsFree' }), 'it asks less: a click decides, never the voice').toBe(true);
+  });
+
   it('leaves requests to the agent', () => {
     for (const t of ['Do it.', 'just do it', 'Hey Jarvis, do it', 'Open Notepad.', 'Do it in front of the file list.', 'show me the flights to Delhi', 'make it automatic', 'be careful with the database and run the migration', 'run the tests in the background and tell me when they pass']) {
       expect(matchModeChange(t), t).toBeNull();
