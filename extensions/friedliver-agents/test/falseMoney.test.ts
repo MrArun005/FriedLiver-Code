@@ -30,6 +30,25 @@ describe('not money', () => {
   });
 });
 
+describe('a product title that only mentions a money word', () => {
+  it('is a link to a page, not a payment (CI, a real Amazon search)', () => {
+    for (const label of [
+      'Silkland USB C Monitor Display Cable 3.3FT, 8K@30Hz, 4K@144Hz 5K 60Hz Video | 20Gbps USB C Data Transfer Cable, 240W PD Charging, USB 3.2 Gen 2x2 for iPhone 18',
+      'Amazon Basics 12 Gauge Speaker Wire Copper Cable for Home Theater 100 Feet',
+      'Weller Soldering Station Replacement Tip Set for WE1010 Iron, 5 Pieces',
+    ])
+      expect(controlRisk(label), label).toBe('none');
+  });
+
+  it('still spends when it starts with the money word, says a checkout anywhere, or shows a price', () => {
+    expect(controlRisk('Buy now with 1-Click and get it delivered tomorrow to your home')).toBe('money');
+    expect(controlRisk('I have read the terms and want to place my order now please')).toBe('money');
+    expect(controlRisk('Go ahead and proceed to checkout with the two items in your cart')).toBe('money');
+    expect(controlRisk('USB C Data Transfer Cable 2 metres braided nylon for phones ₹499')).toBe('money');
+    expect(controlRisk('Transfer money')).toBe('money');
+  });
+});
+
 describe('still money: the red hold', () => {
   it('Book on EaseMyTrip with the fare, Place order, Pay, Continue under the total', () => {
     expect(click('Book on EaseMyTrip', 'EaseMyTrip · ₹9,028 · Economy')).toBe('money');

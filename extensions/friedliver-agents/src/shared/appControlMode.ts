@@ -97,6 +97,19 @@ export function controlRisk(name: string): 'money' | 'caution' | 'send' | 'none'
   return risk;
 }
 const RANK = { none: 0, send: 1, caution: 2, money: 3 } as const;
+/**
+ * A product or article title: more than eight words, with no money word among its first three ("Buy now with 1-Click",
+ * "Pay ₹1,499 to …", "Place your order" start with theirs). Its money words name things ("Data Transfer Cable",
+ * "Copper Wire", "Soldering Tip"); pressing it opens a page.
+ */
+function titleOnly(name: string): boolean {
+  const all = name.trim().split(/\s+/);
+  if (all.length <= 8) return false;
+  const head = all.slice(0, 3).join(' ');
+  return !MONEY.test(head) && !OTHER_LANGUAGES.money.test(head) && !SPENDS_ANYWHERE.test(name);
+}
+/** What spends wherever it is said, in a name of any length. */
+const SPENDS_ANYWHERE = /\b(place (your |my |the )?order|pay now|buy now|check ?out|checkout|proceed to (checkout|payment|pay)|confirm (and pay|payment|purchase|order|booking)|complete (payment|purchase|order|booking)|book now|subscribe now|donate now|send money|transfer money)\b/i;
 function ownRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
   // An "Add to Cart" spends nothing (owner, 2026-12-15) unless a money word in any language is on it too.
   if (ADD_TO_CART.test(name) && !MONEY.test(name) && !OTHER_LANGUAGES.money.test(name)) return 'none';
@@ -106,8 +119,11 @@ function ownRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
     if (SAYS_ITSELF.test(name)) return CAUTION.test(rest) || OTHER_LANGUAGES.caution.test(rest) ? 'caution' : 'none';
     name = rest;
   }
-  // English, then Hindi, Spanish, French, German, Portuguese, Japanese, Chinese and Arabic (riskWords.ts).
-  if (MONEY.test(name) || PRICE.test(name) || OTHER_LANGUAGES.money.test(name) || OTHER_PRICE.test(name)) return 'money';
+  // English, then Hindi, Spanish, French, German, Portuguese, Japanese, Chinese and Arabic (riskWords.ts). A long name
+  // that only mentions a money word further in is a title, not a command (CI, a real Amazon search: the product link
+  // "Silkland USB C … 20Gbps USB C Data Transfer Cable, 240W PD Charging …" came up as a payment). A price still counts.
+  const said = MONEY.test(name) || OTHER_LANGUAGES.money.test(name);
+  if ((said && !titleOnly(name)) || PRICE.test(name) || OTHER_PRICE.test(name)) return 'money';
   // Leaving full screen quits nothing (CI: TextEdit's View ▸ "Exit Full Screen" was asked as if it quit the app).
   const plainWords = name.replace(/\bexit (full[ -]?screen|fullscreen)\b/gi, ' ');
   if (CAUTION.test(plainWords) || OTHER_LANGUAGES.caution.test(name)) return 'caution';
