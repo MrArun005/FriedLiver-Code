@@ -6,6 +6,7 @@ import { instantCall, matchInstant, matchModeChange, refused, type Instant, type
 import type { AgentKey, ChatView } from '../shared/model';
 import { DEFAULT_VOICE_TIMING, doneLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
+import { moreAsked, pickTask, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
 
 /** The named agents, for "Hey Pilot, …" (host/workforce.ts). */
 export interface VoiceCrew {
@@ -69,6 +70,11 @@ export interface VoiceRunDeps {
   timing?: VoiceTiming;
   /** Named agents: "Hey Pilot, …" goes to Pilot, "Hey Pilot, stop" stops only Pilot. Without it, one voice chat. */
   crew?: VoiceCrew;
+  /**
+   * friedliver.voice.separateTasks: each new request is a task in a chat of its own, and one about an earlier task goes
+   * back to its chat (shared/dispatch.ts). Without it (or false), every request goes to the one voice chat.
+   */
+  separateTasks?(): boolean;
 }
 
 /** An idle voice chat this recent takes the next request as its next turn; an older one gets a new chat. */
@@ -84,6 +90,10 @@ export class VoiceRun {
   private work: Promise<void> = Promise.resolve();
   private readonly stops = new Set<VoiceStopListener>();
   private disposed = false;
+  /** The tasks voice started (separate tasks), newest last. */
+  private readonly cards: TaskCard[] = [];
+  /** The task each utterance went to: its later clauses go there too. */
+  private readonly taskOf = new Map<string, string>();
 
   constructor(private readonly deps: VoiceRunDeps) {
     this.session = new VoiceSession(deps.timing ?? DEFAULT_VOICE_TIMING);
@@ -157,7 +167,11 @@ export class VoiceRun {
   private finished(chatId: string, began: number): void {
     const chat = this.deps.core.chat(chatId);
     if (!chat || chat.busy || chat.archived || this.stoppedAt >= began) return;
-    this.deps.reply({ type: 'said', agent: chat.label, text: doneLine(this.deps.core.lastReplyOf?.(chatId) ?? '') });
+    const reply = this.deps.core.lastReplyOf?.(chatId) ?? '';
+    // What the agent answered is part of what the task is known by ("the button" it made).
+    const card = this.cards.find((c) => c.chatId === chatId);
+    if (card) card.answered = reply.slice(0, TASK_REPLY_CHARS);
+    this.deps.reply({ type: 'said', agent: chat.label, text: doneLine(reply) });
   }
 
   /** The voice model (deps.model), as the new chat's session choice; nothing when the agent keeps its own. */
@@ -302,10 +316,12 @@ export class VoiceRun {
     if (await this.crewAct(action)) return;
     if (action.kind === 'stop') {
       const id = this.current();
-      if (id) {
-        this.stoppedAt = this.now();
-        core.clearQueue(id);
-        if (core.chat(id)?.busy) await core.cancel(id);
+      // Separate tasks: a plain "stop" stops every task voice started that is working, as it stopped the one chat before.
+      const ids = new Set([...(id ? [id] : []), ...this.cards.filter((c) => core.chat(c.chatId)?.busy).map((c) => c.chatId)]);
+      if (ids.size) this.stoppedAt = this.now();
+      for (const one of ids) {
+        core.clearQueue(one);
+        if (core.chat(one)?.busy) await core.cancel(one);
       }
       for (const l of this.stops) await Promise.resolve(l.voiceStop(id)).catch((err: unknown) => this.deps.error?.(err));
       this.deps.reply({ type: 'stopped' });
@@ -315,6 +331,7 @@ export class VoiceRun {
       this.deps.error?.(err);
       this.deps.reply({ type: 'error', message: err instanceof Error ? err.message : String(err) });
     };
+    if (this.deps.separateTasks?.()) return this.task(action, failed);
     let id = this.current();
     if (!id) {
       const agent = this.deps.agent();
@@ -336,6 +353,48 @@ export class VoiceRun {
     const chatId = id;
     done.then(() => this.finished(chatId, began), failed);
     this.deps.reply({ type: 'sent', text: action.text, into });
+  }
+
+  /**
+   * Separate tasks (shared/dispatch.ts): a later clause of the same utterance goes where its start went; a new
+   * request goes to the task it is about, or starts a task of its own in a new chat. Tasks run at once; only the
+   * desktop lock makes their screen steps take turns.
+   */
+  private async task(action: Extract<VoiceAction, { kind: 'send' }>, failed: (err: unknown) => void): Promise<void> {
+    const { core } = this.deps;
+    const now = this.now();
+    for (let i = this.cards.length - 1; i >= 0; i--) {
+      const chat = core.chat(this.cards[i].chatId);
+      if (!chat || chat.archived) this.cards.splice(i, 1);
+    }
+    const held = action.utterance ? this.taskOf.get(action.utterance) : undefined;
+    const to = held && this.cards.some((c) => c.chatId === held) ? held : pickTask(action.text, this.cards.map((c) => ({ ...c, busy: !!core.chat(c.chatId)?.busy })), now)?.chatId;
+    const remember = (chatId: string) => {
+      if (action.utterance) this.taskOf.set(action.utterance, chatId);
+      for (const k of [...this.taskOf.keys()].slice(0, -16)) this.taskOf.delete(k);
+      this.chatId = chatId;
+      this.lastAt = now;
+    };
+    if (to) {
+      const card = this.cards.find((c) => c.chatId === to)!;
+      card.asked = moreAsked(card.asked, action.text);
+      card.at = now;
+      remember(to);
+      const { into, done } = await core.followUp(to, action.text);
+      done.then(() => this.finished(to, now), failed);
+      this.deps.reply({ type: 'sent', text: action.text, into });
+      return;
+    }
+    const agent = this.deps.agent();
+    const chat = await core.createChat(agent, { title: action.text, messageFollows: true, ...this.modelFor(agent) });
+    await this.deps.started?.(chat.id);
+    this.cards.push({ chatId: chat.id, asked: action.text, at: now });
+    if (this.cards.length > TASK_MAX) this.cards.splice(0, this.cards.length - TASK_MAX);
+    remember(chat.id);
+    this.deps.show(chat.id);
+    // Not awaited: this task runs while the person asks for the next one.
+    core.send(chat.id, action.text).then(() => this.finished(chat.id, now), failed);
+    this.deps.reply({ type: 'started', agent: chat.label, text: action.text });
   }
 
   /** The voice chat, while it is still the one to talk to: running, or used in the last few minutes. */

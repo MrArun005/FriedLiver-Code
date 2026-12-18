@@ -254,6 +254,34 @@ so far, again and again, then a final one when you let go. The editor (`src/shar
   "TextEdit" as "text edit" does not resend it; "um" and punctuation alone are never sent; lines that arrive
   out of order are ignored.
 
+## Separate tasks: the brain in front of the agents
+
+With `friedliver.voice.separateTasks` (on by default), each new spoken request that names no agent is a task of its
+own, in a chat of its own, and the tasks work at once. A later request about one of them goes back to its chat
+(`src/shared/dispatch.ts`, wired in `src/host/voiceRun.ts`):
+
+| You say | Goes to |
+|---|---|
+| "Make a tic-tac-toe game in VS Code" | a new task (chat 1) |
+| "And find me a flight to Delhi" | a new task (chat 2), while the game is still being written |
+| "Open a whiteboard and draw a tree" | a new task (chat 3) |
+| "Change the button colour of the game" | back to chat 1 |
+| "Make it bigger" | the task spoken to last |
+
+- **How it picks, without a model:** the words a request shares with each task: what was asked of it (counted
+  twice) and what its agent answered when it was done (so "the buttons" it made finds the game). Asking words and
+  the apps the work happens in ("open", "change", "Chrome", "VS Code") are not a topic: two things in Chrome are two
+  tasks. On a tie, the task spoken to last. A request that points back ("make it bigger", "do that again") and says
+  little else goes to the task spoken to last, within 10 minutes. Nothing shared: a new task.
+- **Forgetting:** a task not spoken to for 30 minutes and not working is no longer looked for; at most 12 are kept.
+- **The rest of a sentence** goes where its start went: "make a game … with a reset button" is one task.
+- **"Stop"** on its own stops every task voice started that is working. "Hey Pilot, stop" still stops only Pilot.
+- **Screen steps take turns** through the desktop lock (`docs/WORKFORCE.md`): two tasks never type or click at the
+  same moment.
+- **Off:** every request goes into the one voice chat as a follow-up, as before.
+
+Named agents ("Hey Pilot, …") are unchanged: words that name one go to it, before any of this.
+
 ## Stopping other things: the hook for app control
 
 A spoken "stop" also stops an agent acting in other apps (rule 7 of the app-control plan): on `feat/scenario`, where

@@ -620,3 +620,72 @@ describe('the voice link', () => {
 });
 
 
+
+describe('separate tasks: the brain in front of the agents', () => {
+  it("the owner's four requests: three chats at once, and the fourth goes back to the game's", async () => {
+    const { core, calls, chats } = fakeCore();
+    const replies: VoiceOut[] = [];
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: (m) => replies.push(m), now: () => now });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game in VS Code' });
+    now = 10_000;
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'and find me a flight to Delhi' });
+    now = 20_000;
+    await run.take({ type: 'final', utterance: 'u3', seq: 0, text: 'open a whiteboard and draw a tree' });
+    now = 30_000;
+    await run.take({ type: 'final', utterance: 'u4', seq: 0, text: 'change the button colour of the game' });
+    expect(calls.filter((c) => !c.startsWith('show'))).toEqual([
+      'create claude "make a tic-tac-toe game in VS Code"',
+      'send chat-1 make a tic-tac-toe game in VS Code',
+      'create claude "and find me a flight to Delhi"',
+      'send chat-2 and find me a flight to Delhi',
+      'create claude "open a whiteboard and draw a tree"',
+      'send chat-3 open a whiteboard and draw a tree',
+      'followUp chat-1 change the button colour of the game',
+    ]);
+    expect(replies.at(-1)).toEqual({ type: 'sent', text: 'change the button colour of the game', into: 'turn' });
+    // "Make it bigger": the task spoken to last (the game, just now).
+    now = 40_000;
+    await run.take({ type: 'final', utterance: 'u5', seq: 0, text: 'make it bigger' });
+    expect(calls.at(-1)).toBe('followUp chat-1 make it bigger');
+    // "Stop" stops every task that works.
+    chats.get('chat-2')!.busy = true;
+    chats.get('chat-3')!.busy = false;
+    await run.take({ type: 'typed', text: 'stop' });
+    run.dispose();
+    expect(calls.filter((c) => c.startsWith('cancel')).sort()).toEqual(['cancel chat-1', 'cancel chat-2']);
+    expect(replies.at(-1)).toEqual({ type: 'stopped' });
+  });
+
+  it('off: every request goes into the one voice chat, as before', async () => {
+    const { core, calls } = fakeCore();
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => false, show: () => {}, reply: () => {}, now: () => now });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game in VS Code' });
+    now = 10_000;
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'and find me a flight to Delhi' });
+    run.dispose();
+    expect(calls.filter((c) => c.startsWith('create'))).toHaveLength(1);
+    expect(calls.at(-1)).toBe('followUp chat-1 and find me a flight to Delhi');
+  });
+
+  it("what the agent answered joins the task's words once it is done", async () => {
+    const { core, calls, chats } = fakeCore();
+    const c: VoiceCore = { ...core, lastReplyOf: () => 'Made index.html: a board of nine buttons.' };
+    let now = 0;
+    const run = new VoiceRun({ core: c, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: () => {}, now: () => now });
+    let finish!: () => void;
+    c.send = async (id, text) => {
+      calls.push(`send ${id} ${text}`);
+      await new Promise<void>((r) => (finish = r));
+      chats.get(id)!.busy = false;
+    };
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game' });
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    now = 60_000;
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'turn the buttons green' });
+    run.dispose();
+    expect(calls.at(-1)).toBe('followUp chat-1 turn the buttons green');
+  });
+});

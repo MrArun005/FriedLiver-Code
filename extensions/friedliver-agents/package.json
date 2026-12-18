@@ -878,6 +878,12 @@
           "scope": "application",
           "markdownDescription": "The model a spoken request starts on. `fast` (the default) is the agent's quick model when it offers one (docs/VOICE.md lists which), for quick clicks and keys. `default` keeps the agent's own model. Or name a model or a family, as you would after an @ in /discuss. Work a voice chat hands to other chats, such as named agents, keeps those chats' own models. A name the agent does not offer keeps its default. See docs/VOICE.md."
         },
+        "friedliver.voice.separateTasks": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "Each spoken request is a task of its own, in its own chat, and they work at once: \"make a tic-tac-toe game\", then \"find me a flight to Delhi\", then \"open a whiteboard and draw a tree\" are three tasks. A later request about one of them goes back to its chat: \"change the button colour of the game\" goes to the game. \"Make it bigger\" goes to the task you spoke to last. \"Stop\" stops them all. Off: every request goes into one voice chat, as follow-ups. See docs/VOICE.md."
+        },
         "friedliver.agents.claude.command": {
           "scope": "machine",
           "type": "string",
