@@ -161,8 +161,9 @@ vendors' own permission settings as part of your setup.
   started with hands-free on (one Allow, HANDS_FREE_CONFIRM), quotes, `$` and
   brackets alone no longer ask; such a line asks instead when it could hide or
   start other code (command substitution, eval, a call operator, a nested shell,
-  inline interpreter code, building or loading code), deletes files, or changes
-  how the computer starts (registry, scheduled tasks, the startup folder).
+  inline interpreter code, building or loading code), deletes files (all but a
+  temporary file the same line made), or changes how the computer starts
+  (writing the registry, scheduled tasks, the startup folder).
   A chat that only ever used local pages,
   like your dev server, goes on as before; one that saw a remote page stays
   marked for its life. Addresses are classified with ipaddr.js: anything but
