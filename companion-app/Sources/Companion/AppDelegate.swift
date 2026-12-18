@@ -218,6 +218,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var wakeOn: Bool { UserDefaults.standard.bool(forKey: "wakeWord") }
     /// Muted: the wake word stays on but does not listen until unmuted (one click in the menu, or ⌃⌥M).
     private var wakeMuted: Bool { UserDefaults.standard.bool(forKey: "wakeMuted") }
+    /// The name alone wakes it now: turned on (Wake Word › Name Alone) and the name long enough (Wake.bareAllowed).
+    private var wakeBareNow: Bool { UserDefaults.standard.bool(forKey: "wakeBare") && Wake.bareAllowed(wakeName) }
     private var wakeSensitivity: WakeSensitivity { WakeSensitivity(stored: UserDefaults.standard.string(forKey: "wakeSensitivity")) }
     /// The chosen character's name unless the person named it themselves (Wake Word › Name).
     private var wakeName: String { Wake.effectiveName(override: UserDefaults.standard.string(forKey: "wakeName"), character: store.choice.displayName) }
@@ -228,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wake.stop()
         listenForWake()
         guard wakeOn else { return }
-        character?.say(Wake.nameWarning(wakeName) ?? Wake.listeningLine(wakeName), sticky: true)
+        character?.say(Wake.nameWarning(wakeName) ?? Wake.listeningLine(wakeName, bare: wakeBareNow), sticky: true)
     }
 
     private func setUpWake() {
@@ -263,7 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wake.stop()
         listenForWake()
         guard wakeOn else { return }
-        character?.say(wakeMuted ? "Muted: I'm not listening for “\(Wake.phrase(wakeName))”. ⌃⌥M to listen again." : Wake.listeningLine(wakeName), sticky: true)
+        character?.say(wakeMuted ? "Muted: I'm not listening for “\(Wake.phrase(wakeName, bare: wakeBareNow))”. ⌃⌥M to listen again." : Wake.listeningLine(wakeName, bare: wakeBareNow), sticky: true)
     }
 
     private func setWakeSensitivity(_ s: WakeSensitivity) {
@@ -280,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             wake.name = wakeName
             wake.agents = VoiceLinkClient.current()?.agents ?? []
             wake.sensitivity = wakeSensitivity
+            wake.bare = UserDefaults.standard.bool(forKey: "wakeBare")
             wake.start()
         }
         wakeChanged()
@@ -289,7 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         UserDefaults.standard.set(on, forKey: "wakeWord")
         wake.stop()
         listenForWake()
-        character?.say(on ? "\(Wake.listeningLine(wakeName)). Say it, then what you want; heard on this Mac only." : "The wake word is off.", sticky: true)
+        character?.say(on ? "\(Wake.listeningLine(wakeName, bare: wakeBareNow)). Say it, then what you want; heard on this Mac only." : "The wake word is off.", sticky: true)
     }
 
     private func askWakeName() {
@@ -310,13 +313,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func wakeItem() -> NSMenuItem {
-        let phrase = Wake.phrase(wakeName)
+        let phrase = Wake.phrase(wakeName, bare: wakeBareNow)
         let toggle = action(wakeOn ? "Listening for “\(phrase)”" : "Listen for “\(phrase)”", help: wakeOn ? "Click to stop listening" : "Off until you turn it on") { [weak self] in
             guard let self else { return }
             self.setWake(on: !self.wakeOn)
         }
         toggle.state = wakeOn ? .on : .off
-        return submenu("Wake Word", symbol: "waveform", help: wakeOn ? Wake.listeningLine(wakeName) : "Say “\(phrase)” to talk", items: [
+        return submenu("Wake Word", symbol: "waveform", help: wakeOn ? Wake.listeningLine(wakeName, bare: wakeBareNow) : "Say “\(phrase)” to talk", items: [
             toggle,
             { () -> NSMenuItem in
                 let follow = action("Use the Character's Name", help: "Now “\(store.choice.displayName)”") { [weak self] in
@@ -328,6 +331,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return follow
             }(),
             action("Name: \(wakeName)…", help: "Your own name for it: Thor, IronMan…") { [weak self] in self?.askWakeName() },
+            { () -> NSMenuItem in
+                let alone = action("Name Alone: “\(wakeName)” Wakes Me Too", help: "No “Hey” needed, when the name is the first thing you say (names of 4 letters or more)") { [weak self] in
+                    guard let self else { return }
+                    let on = !UserDefaults.standard.bool(forKey: "wakeBare")
+                    UserDefaults.standard.set(on, forKey: "wakeBare")
+                    self.wakeRenamed()
+                    if on, !Wake.bareAllowed(self.wakeName) { self.character?.say("“\(self.wakeName)” is too short to wake me alone; say “Hey \(self.wakeName)”, or pick a name of 4 letters or more.", sticky: true) }
+                }
+                alone.state = UserDefaults.standard.bool(forKey: "wakeBare") ? .on : .off
+                return alone
+            }(),
             submenu("Sensitivity", symbol: "dial.medium", help: wakeSensitivity.title, items: WakeSensitivity.allCases.map { level in
                 let item = action(level.title) { [weak self] in self?.setWakeSensitivity(level) }
                 item.state = level == wakeSensitivity ? .on : .off
@@ -395,7 +409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func wakeChanged() {
         guard !notes.isOn else { return }
         let button = statusItem?.button
-        let shown = WakeIndicator.state(on: wakeOn, muted: wakeMuted, listening: wake.isOn).symbol(phrase: Wake.phrase(wakeName))
+        let shown = WakeIndicator.state(on: wakeOn, muted: wakeMuted, listening: wake.isOn).symbol(phrase: Wake.phrase(wakeName, bare: wakeBareNow))
         button?.image = NSImage(systemSymbolName: shown.name, accessibilityDescription: shown.words)
         button?.toolTip = shown.words
     }
@@ -459,7 +473,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         UserDefaults.standard.set(shared.wake, forKey: "wakeWord")
         wake.stop()
         listenForWake()
-        character?.say(shared.wake ? "\(Wake.listeningLine(wakeName)). Say it, then what you want; heard on this Mac only." : "I'm \(store.choice.displayName) now.", sticky: true)
+        character?.say(shared.wake ? "\(Wake.listeningLine(wakeName, bare: wakeBareNow)). Say it, then what you want; heard on this Mac only." : "I'm \(store.choice.displayName) now.", sticky: true)
         setup.changed()
     }
 

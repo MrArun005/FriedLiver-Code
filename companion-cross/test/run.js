@@ -340,6 +340,23 @@ assert.deepStrictEqual(wk.matchWakeAny('Hey Scout, wait. Hey Pilot, go on', ['Pi
 assert.deepStrictEqual(wk.matchWake('hey Thor stop hey thor open mail', 'Thor'), { rest: 'open mail' }, 'the last time it was said');
 assert.deepStrictEqual(wk.matchWake('Hey Thór, open mail', 'Thor'), { rest: 'open mail' }, 'accents folded');
 for (const miss of ['they thought about it', 'Thor open mail', 'hey there Thor', 'hey thorough job', '']) assert.strictEqual(wk.matchWake(miss, 'Thor'), null, miss);
+// The name alone (Wake Word › Name Alone): the name as the first words heard, never mid-sentence; off by default.
+assert.strictEqual(wk.matchWake('Jarvis, open Notepad', 'Jarvis'), null, 'off: the name alone does not wake it');
+assert.deepStrictEqual(wk.matchWake('Jarvis, open Notepad', 'Jarvis', true), { rest: 'open Notepad', bare: true });
+assert.deepStrictEqual(wk.matchWake('jarvis', 'Jarvis', true), { rest: '', bare: true }, 'the name alone: listen for the request');
+assert.deepStrictEqual(wk.matchWake('Fried Liver open mail', 'FriedLiver', true), { rest: 'open mail', bare: true }, 'the spaced form');
+assert.deepStrictEqual(wk.matchWake('Hey Jarvis, stop', 'Jarvis', true), { rest: 'stop' }, 'the greeting still counts, and is not bare');
+for (const miss of ['I told Jarvis about it', 'ok so Jarvis', 'Jarvisson', 'the Jarvis thing'])
+  assert.strictEqual(wk.matchWake(miss, 'Jarvis', true), null, `mid-sentence: ${miss}`);
+assert.strictEqual(wk.matchWake('Max open mail', 'Max', true), null, 'a name under 4 letters needs the greeting');
+assert.deepStrictEqual(wk.matchWake('hey Max open mail', 'Max', true), { rest: 'open mail' });
+assert.strictEqual(wk.bareAllowed('Thor'), true);
+assert.strictEqual(wk.bareAllowed('Max'), false);
+assert.deepStrictEqual(wk.matchWakeAny('Pilot, work on the tests', ['Jarvis', 'Pilot'], true), { name: 'Pilot', rest: 'work on the tests', bare: true });
+assert.strictEqual(wk.matchWakeAny('Pilot, work on the tests', ['Jarvis', 'Pilot']), null);
+assert.strictEqual(wk.wakePhrase('Jarvis', true), 'Jarvis');
+assert.strictEqual(wk.wakePhrase('Jarvis'), 'Hey Jarvis');
+assert.strictEqual(wk.listeningLine('Jarvis', true), 'Listening for “Jarvis”');
 // The name follows the chosen character; the person's own name for it wins; clearing it follows the character again.
 assert.strictEqual(wk.effectiveName('', 'Thor'), 'Thor');
 assert.strictEqual(wk.effectiveName('', 'Iron Man'), 'Iron Man', 'switching character changes the phrase');
@@ -541,6 +558,12 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
   assert.strictEqual(w.wakePasses('low', 0.7), false);
   assert.strictEqual(w.wakePasses('low', undefined), false, 'an unknown confidence counts only on high');
   assert.strictEqual(w.wakePasses('high', undefined), true);
+  // The name alone must be heard more surely than "hey <name>", at every sensitivity; an unknown confidence never counts.
+  for (const s of w.SENSITIVITIES) assert.ok(w.BARE_THRESHOLDS[s] > w.THRESHOLDS[s], s);
+  assert.strictEqual(w.barePasses('normal', 0.55), false);
+  assert.strictEqual(w.barePasses('normal', 0.6), true);
+  assert.strictEqual(w.barePasses('high', 0.3), false);
+  assert.strictEqual(w.barePasses('high', undefined), false);
   assert.strictEqual(w.indicator({ on: true, muted: true, listening: true }), 'muted');
   assert.strictEqual(w.indicator({ on: true, muted: false, listening: false }), 'paused');
   assert.strictEqual(w.indicator({ on: false, muted: false, listening: true }), 'off');

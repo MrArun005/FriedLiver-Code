@@ -23,14 +23,22 @@ function nameForms(name) {
   return [...new Set([n, spaced, joined, n.replace(/-/g, ' ')].map((f) => f.trim()).filter(Boolean))];
 }
 
-/** What the person says: "Hey Thor". */
-function wakePhrase(name) {
-  return `Hey ${cleanName(name)}`;
+/** What the person says: "Hey Thor", or just "Thor" when the name alone wakes it (Wake Word › Name Alone). */
+function wakePhrase(name, bare = false) {
+  return bare ? cleanName(name) : `Hey ${cleanName(name)}`;
 }
 
 /** What the status shows while it listens. */
-function listeningLine(name) {
-  return `Listening for “${wakePhrase(name)}”`;
+function listeningLine(name, bare = false) {
+  return `Listening for “${wakePhrase(name, bare)}”`;
+}
+
+/**
+ * Whether a name may wake it alone, without "hey": at least 4 letters, so a short word said in passing ("Max",
+ * "Ana") does not wake it. Shorter names still wake with the greeting.
+ */
+function bareAllowed(name) {
+  return (cleanName(name).match(/\p{L}/gu) || []).length >= 4;
 }
 
 const fold = (s) => s.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase();
@@ -40,8 +48,10 @@ const words = (s) => fold(s).split(/[^\p{L}\p{N}']+/u).filter(Boolean);
  * Where "hey <name>" is in what was heard (the last time it was said), and what came after it: the request when it
  * was said in one breath ("Hey Thor, open Notepad" → "open Notepad"). Null when the wake phrase is not there.
  * Matched on words, any case and punctuation; the name may come in its spaced or joined form.
+ * With bare (the name alone wakes it), the name as the first words heard counts too ("Jarvis, open Notepad"), never a
+ * name in the middle of a sentence ("I told Jarvis"); a greeting before it still counts, and wins. { rest }, with bare: true for the name alone.
  */
-function matchWake(text, name) {
+function matchWake(text, name, bare = false) {
   const heard = String(text == null ? '' : text);
   const tokens = [];
   const re = /[\p{L}\p{N}']+/gu;
@@ -54,9 +64,14 @@ function matchWake(text, name) {
       if (f.every((w, k) => tokens[i + 1 + k]?.word === w)) found = { at: i, end: tokens[i + f.length].end };
     }
   }
+  if (!found && bare && bareAllowed(name)) {
+    for (const f of forms) {
+      if (f.every((w, k) => tokens[k]?.word === w)) { found = { at: 0, end: tokens[f.length - 1].end, bare: true }; break; }
+    }
+  }
   if (!found) return null;
   const rest = heard.slice(found.end).replace(/^[\s,.!?;:—–-]+/u, '').trim();
-  return { rest };
+  return found.bare ? { rest, bare: true } : { rest };
 }
 
 /**
@@ -64,16 +79,16 @@ function matchWake(text, name) {
  * was, and what came after it: { name, rest }, or null. The Companion's own name and the editor's named agents
  * (docs/WORKFORCE.md) all wake it; the longest name wins where two start the same ("Max" and "Max Two").
  */
-function matchWakeAny(text, names) {
+function matchWakeAny(text, names, bare = false) {
   let best = null;
   const heard = String(text == null ? '' : text);
   for (const name of [...new Set((names || []).map(cleanName))].sort((a, b) => b.length - a.length)) {
-    const m = matchWake(heard, name);
+    const m = matchWake(heard, name, bare);
     if (!m) continue;
     const at = heard.length - m.rest.length;
-    if (!best || at > best.at) best = { name, rest: m.rest, at };
+    if (!best || at > best.at) best = { name, rest: m.rest, at, bare: !!m.bare };
   }
-  return best && { name: best.name, rest: best.rest };
+  return best && (best.bare ? { name: best.name, rest: best.rest, bare: true } : { name: best.name, rest: best.rest });
 }
 
 /**
@@ -92,4 +107,4 @@ function nameWarning(name) {
   return letters < 3 ? `“${cleanName(name)}” is short for a wake word and may be missed or heard by mistake; set a longer name under Wake Word › Name.` : '';
 }
 
-module.exports = { matchWakeAny, effectiveName, nameWarning, DEFAULT_NAME, GREETINGS, cleanName, nameForms, wakePhrase, listeningLine, matchWake };
+module.exports = { matchWakeAny, effectiveName, nameWarning, DEFAULT_NAME, GREETINGS, cleanName, nameForms, wakePhrase, listeningLine, matchWake, bareAllowed };

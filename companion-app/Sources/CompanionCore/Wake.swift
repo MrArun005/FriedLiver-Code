@@ -47,11 +47,14 @@ public enum Wake {
         return n.filter { $0.isLetter }.count < 3 ? "“\(n)” is short for a wake word and may be missed or heard by mistake; set a longer name under Wake Word › Name." : nil
     }
 
-    /// What the person says: "Hey Thor".
-    public static func phrase(_ name: String?) -> String { "Hey \(cleanName(name))" }
+    /// What the person says: "Hey Thor", or just "Thor" when the name alone wakes it (Wake Word › Name Alone).
+    public static func phrase(_ name: String?, bare: Bool = false) -> String { bare ? cleanName(name) : "Hey \(cleanName(name))" }
 
     /// What the Companion shows while it listens.
-    public static func listeningLine(_ name: String?) -> String { "Listening for “\(phrase(name))”" }
+    public static func listeningLine(_ name: String?, bare: Bool = false) -> String { "Listening for “\(phrase(name, bare: bare))”" }
+
+    /// Whether a name may wake it alone, without "hey": at least 4 letters, so a short word said in passing does not.
+    public static func bareAllowed(_ name: String?) -> Bool { cleanName(name).filter { $0.isLetter }.count >= 4 }
 
     private static func fold(_ s: String) -> String { s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US")) }
 
@@ -83,23 +86,30 @@ public enum Wake {
      own name and the editor's named agents (docs/WORKFORCE.md) all wake it ("Hey Pilot, …"). The longer of two names
      that start alike wins ("Max Two" over "Max"). The same as companion-cross/src/wake.js matchWakeAny.
      */
-    public static func matchAny(_ text: String, names: [String]) -> (name: String, rest: String)? {
+    public static func matchAny(_ text: String, names: [String], bare: Bool = false) -> (name: String, rest: String)? {
         var best: (name: String, rest: String)?
         var seen = Set<String>()
         for name in names.map({ cleanName($0) }) where seen.insert(name).inserted {
-            guard let rest = match(text, name: name) else { continue }
+            guard let rest = match(text, name: name, bare: bare) else { continue }
             if best == nil || rest.count < best!.rest.count { best = (name, rest) }
         }
         return best
     }
 
-    public static func match(_ text: String, name: String?) -> String? {
+    /// With bare (the name alone wakes it), the name as the first words heard counts too ("Jarvis, open Notes"), never
+    /// a name in the middle of a sentence ("I told Jarvis"); the same as companion-cross/src/wake.js matchWake.
+    public static func match(_ text: String, name: String?, bare: Bool = false) -> String? {
         let words = tokens(text)
         let forms = nameForms(name).map { tokens($0).map { $0.word } }.filter { !$0.isEmpty }
         var end: String.Index?
         for i in words.indices where greetings.contains(words[i].word) {
             for form in forms where i + form.count < words.count {
                 if form.enumerated().allSatisfy({ words[i + 1 + $0.offset].word == $0.element }) { end = words[i + form.count].end }
+            }
+        }
+        if end == nil, bare, bareAllowed(name) {
+            for form in forms where form.count <= words.count {
+                if form.enumerated().allSatisfy({ words[$0.offset].word == $0.element }) { end = words[form.count - 1].end; break }
             }
         }
         guard let from = end else { return nil }

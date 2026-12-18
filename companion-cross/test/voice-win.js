@@ -15,6 +15,8 @@ const path = require('path');
 const voice = require('../src/voice.js');
 const voiceWin = require('../src/voice-win.js');
 const vocab = require('../src/vocab.js');
+const wake = require('../src/wake.js');
+const wakeControls = require('../src/wake-controls.js');
 
 if (process.platform !== 'win32') { console.log('voice-win: skipped, Windows only'); process.exit(0); }
 
@@ -94,6 +96,35 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
       const quiet = await voiceWin.wakeFile(path.join(work, 'said-1.wav'), 'Thor');
       console.log(`voice-win: without the wake word: ${JSON.stringify(quiet)}`);
       assert.ok(!quiet.wake, 'no wake word, no wake');
+
+      // Ordinary speech is not forced into the wake phrase: with the wake grammar alone, these came back as
+      // "okay <name>" / "hi <name>" at 0.68–0.85 (a dictation grammar beside it now hears them as themselves).
+      const speak = (text, file) => ps(String.raw`Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$s.Rate = -1
+$s.SetOutputToWaveFile($env:VOICE_WAV)
+$s.Speak($env:VOICE_SAID)
+$s.Dispose()`, { VOICE_WAV: file, VOICE_SAID: text });
+      for (const [i, text] of ['Open the browser and search for the weather', 'Can you send me the report by tomorrow', 'Okay so let us start the meeting now'].entries()) {
+        const f = path.join(work, `ordinary-${i}.wav`);
+        speak(text, f);
+        for (const bare of [false, true]) {
+          const r = await voiceWin.wakeFile(f, 'Jarvis', 150_000, bare);
+          console.log(`voice-win: "${text}" (name alone ${bare ? 'on' : 'off'}): ${JSON.stringify(r)}`);
+          assert.ok(!r.wake, `ordinary speech does not wake it: "${text}" heard as "${r.heard}"`);
+        }
+      }
+
+      // The name alone (Wake Word › Name Alone): "Jarvis, open Notepad" wakes it only when that is on.
+      const named = path.join(work, 'name-alone.wav');
+      speak('Jarvis, open Notepad and type hello', named);
+      const off = await voiceWin.wakeFile(named, 'Jarvis');
+      const on = await voiceWin.wakeFile(named, 'Jarvis', 150_000, true);
+      console.log(`voice-win: name alone off ${JSON.stringify(off)}, on ${JSON.stringify(on)}`);
+      assert.ok(on.wake, `the name alone woke it (${on.error || 'not heard'})`);
+      assert.ok(wake.matchWakeAny(on.heard, ['Jarvis'], true), `what it heard matches the name alone ("${on.heard}")`);
+      assert.ok(wakeControls.barePasses('normal', on.confidence), `heard surely enough (${on.confidence})`);
+      if (off.wake) assert.ok(!wakeControls.wakePasses('normal', off.confidence) || !wake.matchWakeAny(off.heard, ['Jarvis']), `off: the name alone does not wake it (heard "${off.heard}" at ${off.confidence})`);
     }
   }
 

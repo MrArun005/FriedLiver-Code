@@ -40,6 +40,10 @@ first clause and gets "and then save it as notes" as more for the same request.
   tooltip (Windows) says so, and the system shows its own microphone-in-use indicator. Say the name, then what you
   want, as if you had clicked the mic; once that request is sent it listens for its name again. More words while the
   agent works go into that request, as for hold-to-talk. It pauses while you take notes of a call.
+- **Or just the name: "Jarvis, open Notepad".** *Wake Word › Name Alone* (off by default) lets the name wake it
+  without "Hey", when the name is the first thing you say: "I told Jarvis about it" does not wake it. Only for names
+  of 4 letters or more ("Max" still needs "Hey Max"), and it must be heard more surely than "Hey <name>" (Windows:
+  Low 0.8, Normal 0.6, High 0.5, against 0.75 / 0.45 / any). "Hey <name>" keeps working with it on.
 
 The request goes to the FriedLiver window that was in front most recently, to the agent in
 `friedliver.voice.agent` (`auto`: the agent of the chat you used last, else Claude), on the model in
@@ -101,9 +105,16 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
 
 ### The wake word, on the device
 
-- **Windows** (`companion-cross/src/voice-win.js`, `wake.js`): a second System.Speech recognizer whose only grammar
-  is "hey" (or hi, okay) and your name's spellings ("Fried Liver", "FriedLiver"), from a file in the Companion's own
-  folder. A grammar that small is cheap to run, far cheaper than dictation; when it hears the phrase (confidence at
+- **Windows** (`companion-cross/src/voice-win.js`, `wake.js`): a second System.Speech recognizer with two grammars:
+  "hey" (or hi, okay) and your name's spellings ("Fried Liver", "FriedLiver"), from a file in the Companion's own
+  folder, and dictation beside it, so ordinary speech is heard as itself. With the wake grammar alone, a recognizer
+  forces what it hears into the only phrase it knows: "Open the browser and search for the weather" came back as
+  "okay Jarvis" at 0.85, "Can you send me the report by tomorrow" as "hi Jarvis" at 0.68, and a minute of a spoken
+  work update woke it too; with dictation beside it, none of them do. When dictation hears the whole sentence ("Hey
+  Jarvis, open Notepad" in one breath) the phrase in its words counts, with the name's own confidence and where its
+  words end (a quick "hey" written "the", "a" or "they" at the very start counts as the greeting). Cost: processing a
+  minute of speech took about 4 s against under 1 s with the wake grammar alone (about 6% of one core while people
+  talk near it, measured from recordings on one PC), the same in silence. When it hears the phrase (confidence at
   least 0.5) it stops, the request is heard by the dictation recognizer as for hold-to-talk, and it starts again after.
 - **macOS** (`companion-app/Sources/Companion/WakeListener.swift`, `CompanionCore/Wake.swift`): macOS has no public
   keyword-spotting API ("Hey Siri" is not open to apps), so it is the on-device `SFSpeechRecognizer`
@@ -113,7 +124,8 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
   a fresh one. In a quiet room nothing is recognized; while people talk near it, the Neural Engine runs the dictation
   model, roughly what dictation costs (a few percent of one core). That is why it is off unless you turn it on.
 - Matching is on words, any case or accent, the last time the phrase was said: "Hey Thor, open Notes" gives
-  "open Notes"; "they thought" and "hey thorough" do not wake it.
+  "open Notes"; "they thought" and "hey thorough" do not wake it. With *Name Alone*, the name as the first words heard
+  counts too (`matchWake(text, name, bare)`, `Wake.match(_:name:bare:)`), never a name mid-sentence.
 
 ### The wake word's controls: indicator, mute, sensitivity
 
@@ -139,8 +151,8 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
 System.Speech's dictation misheard plain requests badly: CI's demo said "Hey Fox, make me a React counter app" and it
 heard "But we are a tax counter at" (run 49832728382). On Windows the request is now transcribed by
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT), on the PC, CPU only (`companion-cross/src/whisper.js`,
-`vad.js`, `voice-win.js`'s `WhisperListener`). The wake word stays with System.Speech: a grammar of only "hey <name>"
-is cheap to keep listening and it hears it reliably (16 of 16 in the bench below).
+`vad.js`, `voice-win.js`'s `WhisperListener`). The wake word stays with System.Speech: a grammar of "hey <name>" (with
+dictation beside it, against false wakes) is cheap to keep listening and it hears it reliably (16 of 16 in the bench below).
 
 - **The model** (`ggml-base.en-q8_0.bin`, 82 MB, English) is not in the installer. On first use it is downloaded once
   from Hugging Face (`huggingface.co/ggerganov/whisper.cpp`, pinned to commit `5359861c…`, so the bytes behind the
@@ -411,7 +423,8 @@ the token is closed. Anything else is ignored: there is no message that approves
 - **The wake word on CI**: `scripts/wake-check.sh` (Mac) and `test/voice-win.js` (Windows) speak "Hey Thor, open …"
   into a file; "Hey Thor" must be heard with the name chosen there, and the request after it. On Windows the wake
   grammar says where the phrase ends in the audio and the rest is heard by dictation; a sentence without it must not
-  wake it. The owner's scenario (`extensions/friedliver-agents/test/scenario.test.ts`) does this for five sentences
+  wake it, nor do three ordinary sentences that the wake grammar alone took for "okay/hi Jarvis", and "Jarvis, open
+  Notepad" wakes it only with *Name Alone* on. The owner's scenario (`extensions/friedliver-agents/test/scenario.test.ts`) does this for five sentences
   and sends each to FriedLiver.
 - **Meeting notes**:
   - Unit tests check the channel labels and the echo handling, the rolling of requests, that nothing starts

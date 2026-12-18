@@ -721,6 +721,22 @@ final class WakeTests: XCTestCase {
         }
     }
 
+    func testTheNameAloneWakesItOnlyWhenTurnedOnAndOnlyFirst() {
+        XCTAssertNil(Wake.match("Jarvis, open Notes", name: "Jarvis"), "off: the name alone does not wake it")
+        XCTAssertEqual(Wake.match("Jarvis, open Notes", name: "Jarvis", bare: true), "open Notes")
+        XCTAssertEqual(Wake.match("jarvis", name: "Jarvis", bare: true), "")
+        XCTAssertEqual(Wake.match("Fried Liver open mail", name: "FriedLiver", bare: true), "open mail")
+        XCTAssertEqual(Wake.match("Hey Jarvis, stop", name: "Jarvis", bare: true), "stop")
+        for miss in ["I told Jarvis about it", "ok so Jarvis", "Jarvisson", "the Jarvis thing"] {
+            XCTAssertNil(Wake.match(miss, name: "Jarvis", bare: true), miss)
+        }
+        XCTAssertNil(Wake.match("Max open mail", name: "Max", bare: true), "under 4 letters needs the greeting")
+        XCTAssertEqual(Wake.matchAny("Pilot, work on the tests", names: ["Jarvis", "Pilot"], bare: true)?.name, "Pilot")
+        XCTAssertNil(Wake.matchAny("Pilot, work on the tests", names: ["Jarvis", "Pilot"]))
+        XCTAssertEqual(Wake.phrase("Jarvis", bare: true), "Jarvis")
+        XCTAssertEqual(Wake.listeningLine("Jarvis", bare: true), "Listening for “Jarvis”")
+    }
+
     func testTheNameFollowsTheCharacterUnlessTheyNameItThemselves() {
         XCTAssertEqual(Wake.effectiveName(override: nil, character: CharacterChoice.builtIn("thor").displayName), "Thor")
         XCTAssertEqual(Wake.phrase(Wake.effectiveName(override: "", character: CharacterChoice.file("iron-man.png").displayName)), "Hey Iron Man")

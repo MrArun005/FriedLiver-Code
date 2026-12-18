@@ -18,6 +18,8 @@ final class WakeListener {
     var agents: [String] = []
     /// How readily it wakes (Wake Word › Sensitivity): the recognizer's confidence it must reach (WakeGate).
     var sensitivity = WakeSensitivity.default
+    /// The name alone wakes it too, as the first words heard (Wake Word › Name Alone; Wake.match).
+    var bare = false
     /// Heard: what came after the wake word in the same breath ("" when nothing yet), and the named agent it was
     /// said to (nil for the Companion's own name). Listening has stopped.
     var onWake: (String, String?) -> Void = { _, _ in }
@@ -111,12 +113,13 @@ final class WakeListener {
         self.request = request
         startedAt = Date()
         let own = Wake.cleanName(name)
+        let bare = self.bare
         // One gate per request, kept with its task: a request ended for quiet still delivers its final result to it.
         var gate = WakeGate(sensitivity)
         task = recognizer.recognitionTask(with: request) { [weak self] result, _ in
             guard let self, let result else { return }
             let text = result.bestTranscription.formattedString
-            let heard = Wake.matchAny(text, names: names)
+            let heard = Wake.matchAny(text, names: names, bare: bare)
             let rest = heard?.rest
             let confidences = result.bestTranscription.segments.map { $0.confidence }
             self.queue.async {

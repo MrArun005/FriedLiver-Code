@@ -294,9 +294,10 @@ function menuTemplate() {
         { label: 'Off', type: 'radio', checked: voice.voiceShortcut(settings.voiceShortcut) === '', click: () => setVoiceShortcut('off') },
         { label: 'Heard on this PC only; the audio is never kept', enabled: false },
         { type: 'separator' }, { label: 'Wake Word', enabled: false },
-        { label: settings.wakeWord ? wake.listeningLine(wakeNameNow()) : `Listen for “${wake.wakePhrase(wakeNameNow())}”`, type: 'checkbox', checked: !!settings.wakeWord, click: (item) => setWake(item.checked) },
+        { label: settings.wakeWord ? wake.listeningLine(wakeNameNow(), wakeBareNow()) : `Listen for “${wakeSaid()}”`, type: 'checkbox', checked: !!settings.wakeWord, click: (item) => setWake(item.checked) },
         { label: "Use the Character's Name", type: 'checkbox', checked: !String(settings.wakeName || '').trim(), click: (item) => setWakeOverride(item.checked ? '' : wakeNameNow()) },
         { label: `Name: ${wakeNameNow()}…`, click: openWakeName },
+        { label: `Name Alone: “${wakeNameNow()}” Wakes Me Too`, type: 'checkbox', checked: !!settings.wakeBare, click: (item) => setWakeBare(item.checked) },
         ...(settings.wakeWord ? [{ label: settings.wakeMuted ? 'Unmute Wake Word' : 'Mute Wake Word', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
         { label: 'Sensitivity', submenu: wakeControls.SENSITIVITIES.map((s) => ({ label: wakeControls.TITLES[s], type: 'radio', checked: wakeControls.sensitivity(settings.wakeSensitivity) === s, click: () => { settings.wakeSensitivity = s; saveSettings(); } })) },
         { label: 'Its own small recognizer listens while on', enabled: false },
@@ -1029,6 +1030,17 @@ function wakeNameNow() {
   try { character = (stageData().chosen || {}).name || ''; } catch { /* no characters: the default name */ }
   return wake.effectiveName(settings.wakeName, character);
 }
+/** Whether the name alone wakes it now: turned on (Wake Word › Name Alone) and the name long enough (wake.bareAllowed). */
+function wakeBareNow() { return !!settings.wakeBare && wake.bareAllowed(wakeNameNow()); }
+/** What the person says to wake it: "Hey Jarvis", or "Jarvis" when the name alone wakes it. */
+function wakeSaid() { return wake.wakePhrase(wakeNameNow(), wakeBareNow()); }
+/** The name alone wakes it, or only with "hey" again; the grammar is reloaded at once. */
+function setWakeBare(on) {
+  settings.wakeBare = !!on;
+  saveSettings();
+  wakeRename();
+  if (on && !wake.bareAllowed(wakeNameNow())) say(`“${wakeNameNow()}” is too short to wake me alone; say “Hey ${wakeNameNow()}”, or pick a name of 4 letters or more.`, { sticky: true });
+}
 /** An override ('' follows the character again); the grammar is reloaded at once. */
 function setWakeOverride(name) {
   settings.wakeName = String(name || '').trim() ? wake.cleanName(name) : '';
@@ -1042,11 +1054,11 @@ function wakeRename() {
   refreshTray();
   if (!settings.wakeWord) return;
   const warn = wake.nameWarning(wakeNameNow());
-  say(warn || wake.listeningLine(wakeNameNow()), { sticky: true });
+  say(warn || wake.listeningLine(wakeNameNow(), wakeBareNow()), { sticky: true });
 }
 function wakeListen() {
   if (!VOICE.ok || !settings.wakeWord || settings.wakeMuted || voiceNow.utterance || notesNow.id) { listener?.wakeOff(); wakeListening = false; wakeShown(); return; }
-  voiceWin.setWakeName(wakeNames());
+  voiceWin.setWakeName(wakeNames(), !!settings.wakeBare);
   listener = listener || makeListener();
   listener.wakeOn();
   wakeListening = true;
@@ -1062,7 +1074,7 @@ let wakeListening = false;
 /** The tray says whether the wake word listens, always (wake-controls.js). */
 function wakeShown() {
   const state = wakeControls.indicator({ on: !!settings.wakeWord && VOICE.ok, muted: !!settings.wakeMuted, listening: wakeListening });
-  tray?.setToolTip(wakeControls.trayWords(state, wake.wakePhrase(wakeNameNow())));
+  tray?.setToolTip(wakeControls.trayWords(state, wakeSaid()));
 }
 /** One click in the menu, or Ctrl+Alt+M from any app: stop listening at once, or listen again. */
 function toggleWakeMute() {
@@ -1070,7 +1082,7 @@ function toggleWakeMute() {
   saveSettings();
   listener?.wakeOff();
   wakeListen();
-  if (settings.wakeWord) say(settings.wakeMuted ? `Muted: I'm not listening for “${wake.wakePhrase(wakeNameNow())}”. Ctrl+Alt+M to listen again.` : wake.listeningLine(wakeNameNow()), { sticky: true });
+  if (settings.wakeWord) say(settings.wakeMuted ? `Muted: I'm not listening for “${wakeSaid()}”. Ctrl+Alt+M to listen again.` : wake.listeningLine(wakeNameNow(), wakeBareNow()), { sticky: true });
 }
 app.whenReady().then(() => { try { globalShortcut.register(wakeControls.MUTE_SHORTCUT, toggleWakeMute); } catch { /* taken: the menu item still mutes */ } });
 function setWake(on) {
@@ -1079,7 +1091,7 @@ function setWake(on) {
   listener?.wakeOff();
   wakeListen();
   refreshTray();
-  say(on ? `${wake.listeningLine(wakeNameNow())}. Say it, then what you want; heard on this PC only.` : 'The wake word is off.', { sticky: true });
+  say(on ? `${wake.listeningLine(wakeNameNow(), wakeBareNow())}. Say it, then what you want; heard on this PC only.` : 'The wake word is off.', { sticky: true });
 }
 let wakeWin = null;
 function openWakeName() {
@@ -1147,7 +1159,7 @@ async function setupView() {
     platform: process.platform,
     characters: builtIn.map((c) => ({ file: c.file, name: c.name, picture: c.idle })),
     chosen: current ? current.file : null,
-    phrase: wake.wakePhrase(wakeNameNow()),
+    phrase: wakeSaid(),
     wakeWord: !!settings.wakeWord,
     voice: VOICE.ok ? '' : VOICE.why,
     mic: await micNow(),
@@ -1179,7 +1191,7 @@ function adoptShared() {
   listener?.wakeOff();
   wakeListen();
   refreshTray();
-  if (settings.wakeWord) say(VOICE.ok ? `${wake.listeningLine(wakeNameNow())}. Say it, then what you want; heard on this PC only.` : `I'm ${stageData().chosen?.name || 'here'} now.`, { sticky: true });
+  if (settings.wakeWord) say(VOICE.ok ? `${wake.listeningLine(wakeNameNow(), wakeBareNow())}. Say it, then what you want; heard on this PC only.` : `I'm ${stageData().chosen?.name || 'here'} now.`, { sticky: true });
   else if (wasOn) say('The wake word is off.', { sticky: true });
   setupWin?.webContents.send('setup:changed');
 }
@@ -1260,7 +1272,7 @@ function voiceEvent(e) {
         talkUntil = 0;
         voiceStopped();
         hideVoicePanel();
-        say(settings.wakeWord ? `Okay. Say “Hey ${wakeNameNow()}” when you need me.` : 'Okay.');
+        say(settings.wakeWord ? `Okay. Say “${wakeSaid()}” when you need me.` : 'Okay.');
         return;
       }
       // "Take notes", "stop taking notes", "notes so far": the Companion's own, never sent as a request.
@@ -1296,14 +1308,20 @@ function voiceEvent(e) {
       // "Hey <name>": the request is heard as when the mic is clicked (the helper turned the wake word off), once its
       // confidence reaches the chosen sensitivity; below it, the wake word listens again.
       wakeListening = false;
-      if (!id && wakeControls.wakePasses(settings.wakeSensitivity, e.confidence)) {
-        wakeFront = e.front || '';
-        setTimeout(() => { wakeFront = ''; }, 3000);
+      {
         // A named agent's name ("Hey Pilot") sends the request to that agent; the Companion's own name, to the usual one.
-        const heard = wake.matchWakeAny(e.heard, wakeNames());
-        voiceStart('toggle', heard && heard.name !== wakeNameNow() ? heard.name : null);
+        // The name alone ("Jarvis") counts only when turned on, for a long enough name, and at a stricter confidence.
+        const heard = wake.matchWakeAny(e.heard, wakeNames(), !!settings.wakeBare);
+        const passes = heard && (heard.bare
+          ? wakeControls.barePasses(settings.wakeSensitivity, e.confidence)
+          : wakeControls.wakePasses(settings.wakeSensitivity, e.confidence));
+        if (!id && passes) {
+          wakeFront = e.front || '';
+          setTimeout(() => { wakeFront = ''; }, 3000);
+          voiceStart('toggle', heard.name !== wakeNameNow() ? heard.name : null);
+        }
+        else if (!id) setTimeout(wakeListen, 200);
       }
-      else if (!id) setTimeout(wakeListen, 200);
       return;
     case 'released':
       if (!id || voiceNow.mode !== 'hold') return;

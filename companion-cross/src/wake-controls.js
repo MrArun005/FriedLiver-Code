@@ -20,6 +20,16 @@ function wakePasses(stored, confidence) {
   return confidence >= t;
 }
 
+/**
+ * The name alone ("Jarvis", no "hey") is easier to hear by mistake (a TV, a call), so it must be heard more surely:
+ * a higher confidence at each sensitivity, and an unknown confidence never counts.
+ */
+const BARE_THRESHOLDS = { low: 0.8, normal: 0.6, high: 0.5 };
+function barePasses(stored, confidence) {
+  if (typeof confidence !== 'number' || !Number.isFinite(confidence)) return false;
+  return confidence >= BARE_THRESHOLDS[sensitivity(stored)];
+}
+
 /** off / listening / muted / paused (the microphone busy), as the Mac's WakeIndicator. */
 function indicator({ on, muted, listening }) {
   if (!on) return 'off';
@@ -39,4 +49,4 @@ function trayWords(state, phrase) {
 
 const TITLES = { low: 'Low (fewer false wakes)', normal: 'Normal', high: 'High (wakes most readily)' };
 
-module.exports = { THRESHOLDS, SENSITIVITIES, TITLES, MUTE_SHORTCUT, sensitivity, wakePasses, indicator, trayWords };
+module.exports = { THRESHOLDS, BARE_THRESHOLDS, SENSITIVITIES, TITLES, MUTE_SHORTCUT, sensitivity, wakePasses, barePasses, indicator, trayWords };
