@@ -180,7 +180,7 @@ export class Controller {
   /** The Command Center: the named agents at a glance (docs/WORKFORCE.md). */
   private commandPanel?: vscode.WebviewPanel;
   /** The one real screen, mouse and keyboard: every agent's screen steps take turns, in every FriedLiver window (desktopLock.ts, machineLock.ts). */
-  private readonly desktop = new DesktopLock({ machine: new MachineLock() });
+  private readonly desktop = new DesktopLock({ machine: new MachineLock(), spokenTo: () => this.voiceRun?.spokenTo() });
   private workforce!: Workforce;
   /** The Welcome page (COMPONENTS.md v2 §2.38) and the recent folders it was last sent, by index. */
   private welcomePanel?: vscode.WebviewPanel;

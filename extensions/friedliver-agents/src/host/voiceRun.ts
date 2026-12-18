@@ -104,6 +104,11 @@ export class VoiceRun {
     return this.chatId;
   }
 
+  /** The chat the person last spoke a request to, and when: its screen steps go first (desktopLock.ts). */
+  spokenTo(): { chatId: string; at: number } | undefined {
+    return this.chatId ? { chatId: this.chatId, at: this.lastAt } : undefined;
+  }
+
   /** Registers something else "stop" stops (app control); returns how to unregister it. */
   onStop(listener: VoiceStopListener): () => void {
     this.stops.add(listener);

@@ -9,6 +9,8 @@ import type { MachineLock } from './machineLock';
 
 /** A step may hold the screen this long; then it is cut off and the next agent goes. */
 export const MAX_HOLD_MS = 90_000;
+/** The task the person spoke to last goes first in line for the screen this long after they spoke. */
+export const SPOKEN_FIRST_MS = 20_000;
 
 export interface DesktopOwner {
   chatId: string;
@@ -39,7 +41,7 @@ export interface DesktopLockState {
 }
 
 /**
- * The host-wide lock for the real screen. FIFO; held for one step; released when the step ends however it ends
+ * The host-wide lock for the real screen. FIFO, except the task the person just spoke to goes first; held for one step; released when the step ends however it ends
  * (finished, failed, stopped, its chat cancelled), and taken back after `maxHoldMs` whatever the step does.
  */
 export class DesktopLock {
@@ -50,8 +52,12 @@ export class DesktopLock {
   private readonly queue: Waiter[] = [];
   private readonly listeners = new Set<(s: DesktopLockState) => void>();
 
-  /** `machine`: the lock file every FriedLiver window on this computer shares; without it, this window only. */
-  constructor(private readonly opts: { maxHoldMs?: number; now?: () => number; machine?: MachineLock } = {}) {}
+  /**
+   * `machine`: the lock file every FriedLiver window on this computer shares; without it, this window only.
+   * `spokenTo`: the chat the person last spoke a request to and when (voiceRun.ts): its steps go to the front of the
+   * line for SPOKEN_FIRST_MS, so what was just asked for comes on screen first while older work waits a step.
+   */
+  constructor(private readonly opts: { maxHoldMs?: number; now?: () => number; machine?: MachineLock; spokenTo?: () => { chatId: string; at: number } | undefined } = {}) {}
 
   state(): DesktopLockState {
     const h = this.holder;
@@ -92,7 +98,11 @@ export class DesktopLock {
         },
       };
       signal.addEventListener('abort', onAbort, { once: true });
-      this.queue.push(waiter);
+      // What the person just asked for goes first; among such steps, in the order they came. Never ahead of the holder.
+      if (this.spokenFirst(waiter.chatId)) {
+        const at = this.queue.findIndex((w) => !this.spokenFirst(w.chatId));
+        this.queue.splice(at < 0 ? this.queue.length : at, 0, waiter);
+      } else this.queue.push(waiter);
       this.next();
     });
   }
@@ -112,6 +122,11 @@ export class DesktopLock {
 
   private now(): number {
     return (this.opts.now ?? Date.now)();
+  }
+
+  private spokenFirst(chatId: string): boolean {
+    const s = this.opts.spokenTo?.();
+    return !!s && s.chatId === chatId && this.now() - s.at < SPOKEN_FIRST_MS;
   }
 
   private next(): void {
