@@ -148,6 +148,63 @@ const PIPE_TO_SHELL = new RegExp(
  * naming any of these simply asks. `start` counts only as a command, not `npm start`.
  */
 const PS_FETCH_OR_RUN = /(?:^|[^\w-])(?:iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|curl|wget|certutil|bitsadmin|start-process|saps|msiexec|rundll32|mshta|regsvr32|cscript|wscript|iex|invoke-expression|ii|invoke-item|icm|invoke-command|sajb|start-job|start-threadjob|installutil|msbuild)(?:\.exe)?(?![\w-])|(?:^|[;&|\n({]\s*)start(?:\.exe)?(?![\w-])/i;
+/** PS_FETCH_OR_RUN without the programs that only start an app or open a file (PS_STARTS): what hands-free still asks for. */
+const PS_FETCH_OR_CODE = /(?:^|[^\w-])(?:iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|curl|wget|certutil|bitsadmin|msiexec|rundll32|mshta|regsvr32|cscript|wscript|iex|invoke-expression|icm|invoke-command|sajb|start-job|start-threadjob|installutil|msbuild)(?:\.exe)?(?![\w-])/i;
+const PS_STARTS = /(?:^|[^\w-])(?:start-process|saps|ii|invoke-item)(?:\.exe)?(?![\w-])|(?:^|[;&|\n({]\s*)start(?:\.exe)?(?![\w-])/i;
+/** Programs that run whatever they are handed: started by hands-free, they ask (PowerShell's own list, a POSIX shell's, interpreters). */
+const STARTS_CODE = new Set('powershell pwsh cmd wt conhost explorer bash sh wsl node python python3 py pyw perl ruby java javaw deno bun wscript cscript mshta rundll32 regsvr32 msiexec certutil bitsadmin installutil msbuild reg schtasks sc runas'.split(' '));
+/** Files that are programs or scripts, or point at one: opened outside Program Files or Windows, they ask. */
+const RUNNABLE_EXT = /\.(?:exe|com|scr|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|msi|msp|cpl|lnk|url|jar|py|pyw|reg|appref-ms|application|sh)$/i;
+const APP_DIRS = /^(?:[a-z]:\\program files(?: \(x86\))?\\|[a-z]:\\windows\\|\$env:(?:programfiles(?:\(x86\))?|programw6432|windir|systemroot)\\|\$\{env:programfiles(?:\(x86\))?\}\\|\$env:localappdata\\programs\\)/i;
+
+/**
+ * Whether `target` (a token from a PowerShell line, quotes and all) is an app or a document to open, for hands-free: a
+ * plain name that is not a shell or interpreter (chrome, code, notepad), a web address, a program under Program Files
+ * or Windows, or a file that is not a program or script. Anything built at run time ($x, $(...), a backtick) is not.
+ */
+function opensApp(target: string, fresh: ReadonlySet<string>): boolean {
+  const t = target.replace(/^(["'])(.*)\1$/, '$2');
+  if (/^https?:\/\/[^\s"']+$/i.test(t)) return true;
+  if (!t || /[$\x60(){};|&<>*?]/.test(t.replace(/\(x86\)/gi, '').replace(/^\$env:\w+|^\$\{env:\w+\}/i, ''))) return false;
+  const name = t.split(/[\\/]/).pop()!.toLowerCase();
+  if (STARTS_CODE.has(name.replace(/\.(?:exe|cmd|bat|com)$/, ''))) return false;
+  // A plain name: an app on the PATH (chrome, chrome.exe); a program this chat just downloaded or wrote is not one.
+  if (/^[\w.-]+$/.test(t)) return !fresh.has(t) && (!RUNNABLE_EXT.test(t) || /\.exe$/i.test(t));
+  if (t.includes('..')) return false;
+  return APP_DIRS.test(t) || !RUNNABLE_EXT.test(t);
+}
+
+/** A PowerShell line's words: quoted strings (with their escapes) kept whole. */
+const psWords = (seg: string) => seg.match(/"(?:[^"\x60]|\x60.)*"|'[^']*'|[^\s"']+/g) ?? [];
+/** Start-Process switches that take no value. */
+const START_SWITCHES = new Set(['-wait', '-passthru', '-nonewwindow', '-usenewenvironment']);
+
+/**
+ * Whether each Start-Process, start or Invoke-Item in `line`, and each call operator (& code $f), starts only an app or opens
+ * a document (opensApp), not as administrator: for hands-free, "open it in Chrome" without a card. Fails closed.
+ */
+function startsOnlyApps(line: string, fresh: ReadonlySet<string>): boolean {
+  if (/-verb\s+["']?runas\b/i.test(line)) return false;
+  for (const seg of line.split(/;|&&|\|\||\n|\||[{}]/)) {
+    const words = psWords(seg);
+    if (words[0] === '&') {
+      if (!words[1] || !opensApp(words[1], fresh)) return false;
+      continue;
+    }
+    if (words[0]?.startsWith('&') && words[0].length > 1) { if (!opensApp(words[0].slice(1), fresh)) return false; continue; }
+    if (!/^(?:start-process|saps|start|ii|invoke-item)(?:\.exe)?$/i.test(words[0] ?? '')) continue;
+    let target: string | undefined;
+    for (let i = 1; i < words.length; i++) {
+      const w = words[i].toLowerCase();
+      if (/^-(?:filepath|path|literalpath|fi|pa|lp)$/.test(w)) { target = words[i + 1]; break; }
+      if (w.startsWith('-')) { if (!START_SWITCHES.has(w)) i++; continue; }
+      target = words[i];
+      break;
+    }
+    if (!target || !opensApp(target, fresh)) return false;
+  }
+  return true;
+}
 
 /** Variables that make a shell or runtime load code: named anywhere in a line, in any mode, it asks. */
 // Any form counts: NAME=, export, read, -v, $env:, Env:. Bare ENV only in capitals, so `env` the program passes.
@@ -194,9 +251,11 @@ function unclear(line: string, powershell: boolean): string | undefined {
 const AT = String.raw`(?:^|[;|\n{(]|&&|\|\||\$\()\s*(?:sudo\s+)?`;
 /** eval and friends, PowerShell's call operator and dot-sourcing, a nested shell, inline code for an interpreter. */
 const HF_RUNS_CODE = new RegExp(
-  AT + String.raw`(?:eval|exec|source|\.\s|&(?!&)|(?:bash|sh|zsh|dash|fish|cmd|powershell|pwsh|wsl|osascript)(?:\.exe)?(?=[\s;|&)]|$)|(?:python[23]?|py|node|deno|bun|perl|ruby|php)(?:\.exe)?\s+(?:-\w*[ce]\b|--eval\b|-r\b))`,
+  AT + String.raw`(?:eval|exec|source|\.\s|(?:bash|sh|zsh|dash|fish|cmd|powershell|pwsh|wsl|osascript)(?:\.exe)?(?=[\s;|&)]|$)|(?:python[23]?|py|node|deno|bun|perl|ruby|php)(?:\.exe)?\s+(?:-\w*[ce]\b|--eval\b|-r\b))`,
   'i',
 );
+/** PowerShell's call operator, or a POSIX shell's |& (both ask unless startsOnlyApps reads the target as an app). */
+const HF_CALL = new RegExp(AT + '&(?!&)');
 /** A variable run as a program (POSIX shells; PowerShell needs & for that). */
 const HF_VAR_RUN = new RegExp(AT + String.raw`\$\{?\w`);
 /** A quoted or backslashed program, in POSIX shells: 'rm' -rf x, \rm x. (In PowerShell a quoted string there is data.) */
@@ -275,10 +334,12 @@ function shellCode(line: string, powershell: boolean): string {
  * for each meant a card at every step. It asks instead for what could hide or start other code, for deleting, and
  * for lasting changes to the machine; commandGuard's other hard limits stay as they are.
  */
-function handsFreeUnclear(line: string, powershell: boolean): string | undefined {
+function handsFreeUnclear(line: string, powershell: boolean, fresh: ReadonlySet<string>): string | undefined {
   const code = shellCode(line, powershell);
   if (/`|<\(|>\(/.test(code)) return 'the command uses command substitution, which FriedLiver can\'t check';
   if (HF_RUNS_CODE.test(code) || (!powershell && HF_VAR_RUN.test(code))) return 'the command runs code it builds, or another shell';
+  // PowerShell's call operator: & with a literal app (& code $f) starts it; & with anything built ($x, a script block) asks.
+  if (HF_CALL.test(code) && !(powershell && startsOnlyApps(line, fresh))) return 'the command runs code it builds, or another shell';
   if (!powershell && HF_QUOTED_PROGRAM.test(code)) return 'the command\'s program is quoted, which FriedLiver can\'t check';
   if (HF_RISKY_WORDS.test(line) || (HF_REGISTRY.test(line) && HF_WRITES_ITEM.test(code))) return 'the command builds or loads code, or changes how the computer starts';
   if (HF_DELETES_OTHER.test(code) || (HF_DELETES.test(code) && !deletesOnlyTemp(line))) return 'the command deletes files';
@@ -303,13 +364,15 @@ export function commandGuard(line: string, fresh: ReadonlySet<string>, fullAuto 
   if (INSTALL.test(line)) return `${STILL_ASKS}: the command installs or fetches packages`;
   const named = STARTUP_NAME.exec(line) ?? STARTUP_ENV.exec(line);
   if (named) return `${STILL_ASKS}: the command names ${named[0]}, a startup variable that makes programs load other code`;
-  if (powershell && PS_FETCH_OR_RUN.test(line)) return `${STILL_ASKS}: the command downloads or starts other code in PowerShell`;
+  // Hands-free (fullAuto && handsFree): starting an app or opening a document goes (startsOnlyApps); fetching or running code asks.
+  const psRuns = fullAuto && handsFree ? PS_FETCH_OR_CODE.test(line) || (PS_STARTS.test(line) && !startsOnlyApps(line, fresh)) : PS_FETCH_OR_RUN.test(line);
+  if (powershell && psRuns) return `${STILL_ASKS}: the command downloads or starts other code in PowerShell`;
   for (const [, value] of line.matchAll(ASSIGNED)) {
     const hit = valueFiles(value).find((f) => fresh.has(f));
     if (hit) return `${STILL_ASKS}: the command points a variable at ${hit}, a file this chat just downloaded or wrote`;
   }
   if (fullAuto && handsFree) {
-    const why = handsFreeUnclear(line, powershell);
+    const why = handsFreeUnclear(line, powershell, fresh);
     if (why) return `${STILL_ASKS}: ${why}`;
   }
   const why = fullAuto && !handsFree ? unclear(line, powershell) : undefined;

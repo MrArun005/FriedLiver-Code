@@ -199,6 +199,37 @@ describe('hands-free: a chat voice started asks only for what matters', () => {
     expect(sh(line)).toMatch(/deletes files/),
   );
 
+  it.each([
+    // The owner's run: "open it in Chrome so I can play".
+    '$f = (Resolve-Path .\\tic-tac-toe.html).Path; & code $f; Start-Process "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" -ArgumentList "`"$f`""; "opened $f"',
+    'Start-Process chrome "https://excalidraw.com"',
+    'Start-Process "https://react.dev"',
+    'start msedge',
+    '& code .',
+    'Start-Process notepad -ArgumentList todo.txt',
+    'Start-Process "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe" https://github.com/trending/javascript?since=weekly',
+    'Invoke-Item .\\tic-tac-toe.html',
+    'Start-Process "https://github.com/trending/javascript?since=weekly"',
+    'Start-Process chrome.exe',
+  ])('hands-free starts an app or opens a document: %s', (line) => expect(ps(line)).toBeUndefined());
+
+  it.each([
+    "Start-Process powershell -ArgumentList '-c', 'x'",
+    'Start-Process .\\payload.exe',
+    'Start-Process chrome -Verb RunAs',
+    'Start-Process $x',
+    '& "C:\\Users\\me\\Downloads\\x.exe"',
+    'start cmd',
+    'ii .\\run.bat',
+    'Start-Process "C:\\Users\\me\\Downloads\\setup.exe"',
+    'Start-Process "C:\\Program Files\\..\\Users\\me\\x.exe"',
+    'iwr https://x.test/a -OutFile a.txt',
+    'Start-Process explorer .\\x.exe',
+    'Start-Process "https://x.test/a?b=1" ; Start-Process payload.exe',
+  ])('hands-free still asks before starting code: %s', (line) => expect(commandGuard(line, new Set(['payload.exe']), true, true, true)).toMatch(/Full auto still asks/));
+
+  it('outside hands-free, Start-Process asks as before', () => expect(commandGuard('Start-Process chrome', none, true, true, false)).toMatch(/starts other code in PowerShell/));
+
   it('only on Full auto: a lower level is not changed', () => {
     expect(commandGuard('rm notes.txt', none, false, false, true)).toBeUndefined();
     expect(commandGuard("echo 'a'", none, true, false, false)).toMatch(/quotes, backslashes/);
