@@ -157,7 +157,13 @@ vendors' own permission settings as part of your setup.
   last 3 turns, installs or fetches and runs packages (`npx`, `pnpm dlx`,
   `uvx`…), or pipes a download into anything; on Full auto also a line too
   unclear to check (any quote, backslash, `$` or brace, an unquoted glob,
-  command substitution, a download whose file can't be told). A chat that only ever used local pages,
+  command substitution, a download whose file can't be told). In a chat voice
+  started with hands-free on (one Allow, HANDS_FREE_CONFIRM), quotes, `$` and
+  brackets alone no longer ask; such a line asks instead when it could hide or
+  start other code (command substitution, eval, a call operator, a nested shell,
+  inline interpreter code, building or loading code), deletes files, or changes
+  how the computer starts (registry, scheduled tasks, the startup folder).
+  A chat that only ever used local pages,
   like your dev server, goes on as before; one that saw a remote page stays
   marked for its life. Addresses are classified with ipaddr.js: anything but
   global unicast (CGNAT, benchmarking, multicast, NAT64/6to4, ::/96…) is local.

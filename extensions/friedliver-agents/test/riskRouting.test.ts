@@ -381,6 +381,34 @@ describe("Full auto's hard limits on commands", () => {
     await turn;
   });
 
+  it('a chat voice started on hands-free runs an ordinary line Full auto would ask about, and still asks before deleting', async () => {
+    const dir = await gitRepo();
+    const core = makeCore(dir);
+    // The demo agent names no shell tool, so this is read as a POSIX line (Claude's PowerShell lines: fullAutoGuards.test.ts).
+    const line = "ls -la \"$HOME/Desktop\" | grep -i 'todo'";
+    // Full auto alone asks: the line has quotes and $, so it can't be checked.
+    const full = await core.createChat('demo', { approval: 'full' });
+    let turn = core.send(full.id, `native-perm execute ${JSON.stringify({ command: line })}`);
+    await waitFor(() => core.decisions().length === 1);
+    expect(perm(core, full.id)?.detail?.guard).toMatch(/^Full auto still asks: it has quotes/);
+    core.answerPermission(perm(core, full.id)!.requestId, 'reject');
+    await turn;
+
+    const voice = await core.createChat('demo');
+    await core.startHandsFree(voice.id);
+    expect(core.chat(voice.id)!.approval).toBe('full');
+    await core.send(voice.id, `native-perm execute ${JSON.stringify({ command: line })}`);
+    expect(perm(core, voice.id)).toMatchObject({ auto: 'Full auto' });
+    expect(perm(core, voice.id)?.detail?.guard).toBeUndefined();
+
+    turn = core.send(voice.id, `native-perm execute ${JSON.stringify({ command: 'rm notes.txt' })}`);
+    await waitFor(() => core.decisions().length === 1);
+    const last = () => core.chat(voice.id)!.items.filter((i) => i.kind === 'permission').at(-1) as Extract<Item, { kind: 'permission' }>;
+    expect(last()).toMatchObject({ detail: { guard: 'Full auto still asks: the command deletes files' } });
+    core.answerPermission(last().requestId, 'reject');
+    await turn;
+  });
+
   it('a user who turned the limits off gets the rule as before', async () => {
     const dir = await gitRepo();
     const permissions = memoryPermissions();

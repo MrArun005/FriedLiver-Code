@@ -335,6 +335,8 @@ export class AgentCore {
   private readonly chosen = new Map<string, Record<string, string | boolean>>();
   /** Chats where the user confirmed Full auto once. */
   private readonly confirmedFull = new Set<string>();
+  /** Chats voice started with hands-free on (startHandsFree): on Full auto their commands ask less (fullAutoGuards, handsFree). */
+  private readonly handsFreeChats = new Set<string>();
   private readonly queues = new Map<string, Queued[]>();
   /** Chats whose waiting messages are being steered into the running turn, and those whose drain waits for that. */
   private readonly steeringNow = new Set<string>();
@@ -1055,11 +1057,6 @@ export class AgentCore {
     if (level !== 'full') this.saveDefaults(chat.agent, { approval: level });
   }
 
-  /**
-   * Hands-free (friedliver.system.handsFree): a chat voice started runs on Full auto without asking again. The person
-   * agreed to that once, with a click, when they turned hands-free on (extension.ts, HANDS_FREE_CONFIRM); Full
-   * auto's hard limits (fullAutoGuards) still ask. A chat that must stay read-only stays so.
-   */
   /** The agent's words since the person last wrote in the chat ('' when none): what voice says when it is done. */
   lastReplyOf(chatId: string): string {
     const chat = this.chat(chatId);
@@ -1071,9 +1068,17 @@ export class AgentCore {
     return modelCatalog(this.agentDefaults(), this.state.chats)[agent] ?? [];
   }
 
+  /**
+   * Hands-free (friedliver.system.handsFree): a chat voice started runs on Full auto without asking again. The person
+   * agreed to that once, with a click, when they turned hands-free on (extension.ts, HANDS_FREE_CONFIRM). Full auto's
+   * hard limits (fullAutoGuards) still ask, except that a command line is not asked about only for being hard to read:
+   * it asks when it could hide or start other code, or deletes (handsFreeUnclear). A chat that must stay read-only stays so.
+   */
   async startHandsFree(chatId: string): Promise<void> {
     const chat = this.requireChat(chatId);
-    if (chat.approval === 'full' || this.mustStayReadOnly(chatId)) return;
+    if (this.mustStayReadOnly(chatId)) return;
+    this.handsFreeChats.add(chatId);
+    if (chat.approval === 'full') return;
     this.confirmedFull.add(chatId);
     await this.setApproval(chatId, 'full');
   }
@@ -1386,6 +1391,7 @@ export class AgentCore {
     for (const q of this.queues.get(chatId) ?? []) q.done();
     for (const map of [this.queues, this.chosen, this.openTools, this.approvedWrites, this.turnDecision, this.reported, this.appSteps]) map.delete(chatId);
     this.confirmedFull.delete(chatId);
+    this.handsFreeChats.delete(chatId);
     this.drainAfterSteer.delete(chatId);
     this.hub.removeChat(chatId);
     this.dispatch({ t: 'closed', chatId });
@@ -2415,7 +2421,7 @@ export class AgentCore {
     if (signal.aborted) return { outcome: { outcome: 'cancelled' } };
     const always = kind === 'switch_mode' ? [] : this.alwaysFor(files, detail);
     if (always.length) detail.always = always;
-    const guard = detail.command ? this.commandGuard(chatId, detail.command.line) : undefined;
+    const guard = detail.command ? this.commandGuard(chatId, detail.command.line, this.toolName(chatId, req.toolCall)) : undefined;
     if (guard) detail.guard = guard;
     for (const p of proposals) this.noteFile(chatId, p.path, p.before);
     const title = tool.title?.trim() || fallbackTitle(kind, detail);
@@ -2680,8 +2686,10 @@ export class AgentCore {
   /**
    * Why `line` asks even on Full auto or an "Always allow" rule (fullAutoGuards.ts), or undefined.
    * What a curl or wget in it saves joins the chat's trail first, so fetch-then-run in one line asks.
+   * `tool`: the agent's own name for its shell tool, when it has one (Claude's PowerShell tool runs PowerShell even where
+   * agentShell is Git Bash).
    */
-  private commandGuard(chatId: string | undefined, line: string): string | undefined {
+  private commandGuard(chatId: string | undefined, line: string, tool?: string): string | undefined {
     // Destructive git asks every time, in every mode: no setting, level or rule turns that off.
     const git = destructiveGit(line);
     if (git) return `${ASKS_EVERY_TIME}: ${git}`;
@@ -2689,7 +2697,9 @@ export class AgentCore {
     if (files) return `${ASKS_EVERY_TIME}: ${files}`;
     if (!chatId || this.options.fullAutoGuards?.() === false) return undefined;
     for (const f of downloadTargets(line)) this.trail.add(chatId, f);
-    return commandGuard(line, this.trail.names(chatId), this.chat(chatId)?.approval === 'full', /^(?:pwsh|powershell)$/.test(agentShell().kind));
+    const full = this.chat(chatId)?.approval === 'full';
+    const powershell = /^(?:pwsh|powershell)$/.test(agentShell().kind) || /^powershell$/i.test(tool ?? '');
+    return commandGuard(line, this.trail.names(chatId), full, powershell, full && this.handsFreeChats.has(chatId));
   }
 
   /**

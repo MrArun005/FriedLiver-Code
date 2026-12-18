@@ -190,13 +190,70 @@ function unclear(line: string, powershell: boolean): string | undefined {
   return undefined;
 }
 
+/** Where a command starts: the line's start, after ; | && || a newline, an opening bracket, or inside $( ). */
+const AT = String.raw`(?:^|[;|\n{(]|&&|\|\||\$\()\s*(?:sudo\s+)?`;
+/** eval and friends, PowerShell's call operator and dot-sourcing, a nested shell, inline code for an interpreter. */
+const HF_RUNS_CODE = new RegExp(
+  AT + String.raw`(?:eval|exec|source|\.\s|&(?!&)|(?:bash|sh|zsh|dash|fish|cmd|powershell|pwsh|wsl|osascript)(?:\.exe)?(?=[\s;|&)]|$)|(?:python[23]?|py|node|deno|bun|perl|ruby|php)(?:\.exe)?\s+(?:-\w*[ce]\b|--eval\b|-r\b))`,
+  'i',
+);
+/** A variable run as a program (POSIX shells; PowerShell needs & for that). */
+const HF_VAR_RUN = new RegExp(AT + String.raw`\$\{?\w`);
+/** A quoted or backslashed program, in POSIX shells: 'rm' -rf x, \rm x. (In PowerShell a quoted string there is data.) */
+const HF_QUOTED_PROGRAM = new RegExp(AT + String.raw`(?:(?:''|"")\s*[^\s|;&)>]|\\\w)`);
+/** Words that build or load code, or change the machine for good, anywhere in the line, quoted or not. */
+const HF_RISKY_WORDS =
+  /\b(?:scriptblock|invokecommand|executioncontext|add-type|frombase64string|download(?:string|file|data)|webclient|net\.http|reflection\.assembly|assembly\]::load|comobject|set-alias|new-alias|set-executionpolicy|register-scheduledtask|schtasks|crontab|launchctl|systemctl|base64\s+(?:-d|--decode)|xxd\s+-r)\b|\.invoke\s*\(|\bHK(?:LM|CU|CR|U|EY_\w+)\b|registry::|\breg(?:\.exe)?\s+(?:add|delete|import)\b|start menu[\\/]programs[\\/]startup/i;
+/** Deleting: a delete program where a command starts, find -delete, xargs or -exec rm, a .NET Delete(). */
+const HF_DELETES = new RegExp(
+  AT + String.raw`(?:rm|rmdir|rd|del|erase|unlink|shred|remove-item|ri|clear-content|clc)(?:\.exe)?(?=[\s;|&)]|$)|\s-delete\b|(?:xargs|-exec(?:dir)?)\s+(?:-\S+\s+)*(?:rm|del)\b|(?:\.|::)delete\s*\(`,
+  'i',
+);
+
+/**
+ * The parts of `line` a shell runs as code. Quoted text is dropped, in one pass so a quote inside the other kind
+ * counts as text: single-quoted text is literal in both shells; double-quoted text is kept when it holds $( ) or, in a
+ * POSIX shell, a backtick, since those run. In PowerShell a backtick inside double quotes is an escape ("a`nb").
+ */
+function shellCode(line: string, powershell: boolean): string {
+  const quoted = powershell ? /'[^']*'|"(?:[^"`]|`.)*"/g : /'[^']*'|"(?:[^"\\]|\\.)*"/g;
+  return line.replace(quoted, (q) => {
+    if (q.startsWith("'")) return "''";
+    const inner = powershell ? q.replace(/`./g, '') : q;
+    return inner.includes('$(') || (!powershell && inner.includes('`')) ? inner : '""';
+  });
+}
+
+/**
+ * What a hands-free chat (a chat voice started, after the one Allow: HANDS_FREE_CONFIRM) still asks about, in place of
+ * unclear(): ordinary agent lines are full of quotes, $ and brackets (`$d=[Environment]::GetFolderPath('Desktop')`), and asking
+ * for each meant a card at every step. It asks instead for what could hide or start other code, for deleting, and
+ * for lasting changes to the machine; commandGuard's other hard limits stay as they are.
+ */
+function handsFreeUnclear(line: string, powershell: boolean): string | undefined {
+  const code = shellCode(line, powershell);
+  if (/`|<\(|>\(/.test(code)) return 'the command uses command substitution, which FriedLiver can\'t check';
+  if (HF_RUNS_CODE.test(code) || (!powershell && HF_VAR_RUN.test(code))) return 'the command runs code it builds, or another shell';
+  if (!powershell && HF_QUOTED_PROGRAM.test(code)) return 'the command\'s program is quoted, which FriedLiver can\'t check';
+  if (HF_RISKY_WORDS.test(line)) return 'the command builds or loads code, or changes how the computer starts';
+  if (HF_DELETES.test(code)) return 'the command deletes files';
+  if (PIPE_FROM_FETCHER.test(line)) return 'the command pipes a download into another program';
+  for (const part of unquoted(line).split(/[;&|\n]/)) {
+    const words = part.trim().split(/\s+/);
+    if (!/^(?:curl|wget)$/.test(path.basename(words.find((w) => !PREFIX.has(w) && !w.includes('=')) ?? ''))) continue;
+    if (/>/.test(part) || words.some((w) => (/^-[a-zA-Z]*[oO][a-zA-Z]*$/.test(w) ? w.length > 2 : /^-[oO]./.test(w)))) return "FriedLiver can't tell where the command's download goes";
+  }
+  return undefined;
+}
+
 /**
  * Why Full auto must still ask before running `line`, or undefined: it pipes a download into a
  * shell, installs or fetches packages, or runs, copies or moves a file named in `fresh` (this chat's
- * recent downloads and writes); on `fullAuto`, also a line too unclear to check (unclear()).
+ * recent downloads and writes); on `fullAuto`, also a line too unclear to check (unclear()), or on `handsFree` one
+ * that could hide or start other code, or deletes (handsFreeUnclear()).
  * `powershell`: agent command lines run in PowerShell here (agentShell), which reads more as code.
  */
-export function commandGuard(line: string, fresh: ReadonlySet<string>, fullAuto = false, powershell = false): string | undefined {
+export function commandGuard(line: string, fresh: ReadonlySet<string>, fullAuto = false, powershell = false, handsFree = false): string | undefined {
   if (PIPE_TO_SHELL.test(line)) return `${STILL_ASKS}: the command pipes a download into a shell`;
   if (INSTALL.test(line)) return `${STILL_ASKS}: the command installs or fetches packages`;
   const named = STARTUP_NAME.exec(line) ?? STARTUP_ENV.exec(line);
@@ -206,7 +263,11 @@ export function commandGuard(line: string, fresh: ReadonlySet<string>, fullAuto 
     const hit = valueFiles(value).find((f) => fresh.has(f));
     if (hit) return `${STILL_ASKS}: the command points a variable at ${hit}, a file this chat just downloaded or wrote`;
   }
-  const why = fullAuto ? unclear(line, powershell) : undefined;
+  if (fullAuto && handsFree) {
+    const why = handsFreeUnclear(line, powershell);
+    if (why) return `${STILL_ASKS}: ${why}`;
+  }
+  const why = fullAuto && !handsFree ? unclear(line, powershell) : undefined;
   if (why) return `${STILL_ASKS}: ${why}, so FriedLiver can't check what the command runs`;
   if (!fresh.size) return undefined;
   for (const words of simpleCommands(line)) {
