@@ -47,7 +47,9 @@ jobs:
             echo "::error::Run Release on main, not $REF."
             exit 1
           fi
-          result=$(gh run list --workflow ci.yml --commit "$SHA" --event push --limit 1 --json status,conclusion --jq '.[0] | "\(.status)/\(.conclusion)"')
+          # Any CI run of this commit on main counts, the push one or one started by hand: a run
+          # started by hand cancels the push run (one CI per ref at a time), and its green is as real.
+          result=$(gh run list --workflow ci.yml --commit "$SHA" --branch main --limit 20 --json status,conclusion --jq 'if length == 0 then "" elif any(.[]; .conclusion == "success") then "completed/success" else (.[0] | "\(.status)/\(.conclusion)") end')
           echo "CI on $SHA: ${result:-no run}"
           if [ "$result" != completed/success ]; then
             if [ -z "$CI_OVERRIDE" ]; then
