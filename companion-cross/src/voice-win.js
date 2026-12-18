@@ -148,30 +148,93 @@ public static class FlVoice {
       // Everything else people say, so ordinary speech is heard as itself and not forced into the wake phrase: with the
       // wake grammar alone, "open the browser and search for the weather" came back as "okay <name>" at 0.85.
       try { var other = new DictationGrammar(); other.Name = "other"; WakeEngine.LoadGrammar(other); } catch (Exception) { }
-      WakeEngine.SpeechRecognized += delegate(object s, SpeechRecognizedEventArgs e) {
-        if (e.Result.Grammar == null) return;
+      // Once per utterance (SpeechDetected starts one): told, when its wake was reported; guess, when the wake grammar's
+      // early guess already held the name. Said in one breath ("Hey Thor, open Notepad and type hello"), dictation may
+      // take the whole sentence in the end and garble the name ("paperwork all the notepad"), but the wake grammar's
+      // early guess held "hey Thor" (0.58); for ordinary speech its guesses never got past the greeting alone ("okay").
+      bool told = false; string guess = null; float guessSure = 0f;
+      WakeEngine.SpeechDetected += delegate(object s, SpeechDetectedEventArgs e) { told = false; guess = null; };
+      WakeEngine.SpeechHypothesized += delegate(object s, SpeechHypothesizedEventArgs e) {
+        if (told || guess != null || e.Result.Grammar == null || e.Result.Grammar.Name != "wake" || e.Result.Confidence < 0.5f) return;
+        if (NameEnd(e.Result, names) < 0) return;
+        guess = e.Result.Text; guessSure = e.Result.Confidence;
+      };
+      // The utterance ended: the wake grammar's own result, the phrase in dictation's words, or an early guess, timed
+      // by hearing the utterance's audio again with the wake grammar alone (where the name ends: what follows is the request).
+      EventHandler<RecognitionEventArgs> ended = delegate(object s, RecognitionEventArgs e) {
+        if (told || e.Result == null) return;
         long end = 0;
         float sure = e.Result.Confidence;
         string heard = e.Result.Text;
-        if (e.Result.Grammar.Name == "wake") {
+        bool recognized = e is SpeechRecognizedEventArgs && e.Result.Grammar != null;
+        int last; float wordsSure; string said;
+        if (recognized && e.Result.Grammar.Name == "wake") {
           try { end = (long)(e.Result.Audio.AudioPosition + e.Result.Audio.Duration).TotalMilliseconds; } catch (Exception) { }
-        } else {
-          // Said in one breath ("Hey Thor, open Notepad"): dictation heard it all; the wake phrase in its words counts,
-          // with the name's own words' confidence and where they end.
-          int last; float wordsSure; string said;
-          if (!WakeIn(e.Result, names, bare, out last, out wordsSure, out said)) return;
+        } else if (recognized && WakeIn(e.Result, names, bare, out last, out wordsSure, out said)) {
           sure = wordsSure; heard = said;
-          try { var w = e.Result.GetAudioForWordRange(e.Result.Words[0], e.Result.Words[last]); end = (long)(w.AudioPosition + w.Duration).TotalMilliseconds; } catch (Exception) { }
-        }
+          end = WakeEndIn(e.Result.Audio, phrase);
+          if (end <= 0) end = WordsEnd(e.Result, last);
+        } else if (guess != null) {
+          sure = guessSure; heard = guess;
+          end = WakeEndIn(e.Result.Audio, phrase);
+          if (end <= 0) { try { end = (long)(e.Result.Audio.AudioPosition + e.Result.Audio.Duration).TotalMilliseconds; } catch (Exception) { } }
+        } else return;
         if (sure < 0.5f) return;
-        // Where it ended in the microphone's own samples too, when they are being taken (whisper: what follows is the request).
-        string mic = "";
-        if (Capturing && WakeStartTicks > 0) mic = ",\"micMs\":" + Math.Max(0L, end - (MicStartTicks - WakeStartTicks) * 1000 / Stopwatch.Frequency).ToString(CultureInfo.InvariantCulture);
-        Out("{\"wake\":true,\"heard\":" + Str(heard) + ",\"confidence\":" + Num(sure) + ",\"endMs\":" + end.ToString(CultureInfo.InvariantCulture) + mic + ",\"front\":" + Str(Front()) + "}");
+        told = true;
+        TellWake(heard, sure, end);
       };
+      WakeEngine.SpeechRecognized += delegate(object s, SpeechRecognizedEventArgs e) { ended(s, e); };
+      WakeEngine.SpeechRecognitionRejected += delegate(object s, SpeechRecognitionRejectedEventArgs e) { ended(s, e); };
       WakeEngine.RecognizeCompleted += delegate(object s, RecognizeCompletedEventArgs e) { WakeCompleted.Set(); };
       return true;
     } catch (Exception e) { Out("{\"error\":" + Str("The wake word didn't start: " + e.Message) + ",\"code\":\"recognition\"}"); return false; }
+  }
+
+  static void TellWake(string heard, float sure, long end) {
+    // Where it ended in the microphone's own samples too, when they are being taken (whisper: what follows is the request).
+    string mic = "";
+    if (Capturing && WakeStartTicks > 0) mic = ",\"micMs\":" + Math.Max(0L, end - (MicStartTicks - WakeStartTicks) * 1000 / Stopwatch.Frequency).ToString(CultureInfo.InvariantCulture);
+    Out("{\"wake\":true,\"heard\":" + Str(heard) + ",\"confidence\":" + Num(sure) + ",\"endMs\":" + end.ToString(CultureInfo.InvariantCulture) + mic + ",\"front\":" + Str(Front()) + "}");
+  }
+
+  /** Where "hey <name>" ends in an utterance's audio (ms in the whole stream), heard again by the wake grammar alone; 0 when it cannot say. */
+  static long WakeEndIn(RecognizedAudio audio, GrammarBuilder phrase) {
+    if (audio == null) return 0;
+    try {
+      using (var ms = new System.IO.MemoryStream())
+      using (var again = new SpeechRecognitionEngine(Info)) {
+        audio.WriteToWaveStream(ms); ms.Position = 0;
+        again.LoadGrammar(new Grammar(phrase));
+        again.SetInputToWaveStream(ms);
+        var r = again.Recognize();
+        if (r != null && r.Audio != null) return (long)(audio.AudioPosition + r.Audio.AudioPosition + r.Audio.Duration).TotalMilliseconds;
+      }
+    } catch (Exception) { }
+    return 0;
+  }
+
+  /** Where words 0..last end in the audio (ms), or 0 when the recognizer cannot say. */
+  static long WordsEnd(RecognitionResult r, int last) {
+    try { var w = r.GetAudioForWordRange(r.Words[0], r.Words[last]); return (long)(w.AudioPosition + w.Duration).TotalMilliseconds; }
+    catch (Exception) { }
+    try { return (long)(r.Audio.AudioPosition + r.Audio.Duration).TotalMilliseconds; } catch (Exception) { return 0; }
+  }
+
+  /** The index of a name's last word in a wake-grammar result ("hey Thor" → 1), or -1 when it holds no name yet ("hey"). */
+  static int NameEnd(RecognitionResult r, List<string> names) {
+    var words = new List<string>();
+    foreach (RecognizedWordUnit u in r.Words) words.Add(Plain(u.Text));
+    foreach (string name in names) {
+      var parts = new List<string>();
+      foreach (string p in name.Split(' ')) { string q = Plain(p); if (q.Length > 0) parts.Add(q); }
+      if (parts.Count == 0) continue;
+      for (int at = 0; at + parts.Count <= words.Count; at++) {
+        bool all = true;
+        for (int k = 0; k < parts.Count; k++) if (words[at + k] != parts[k]) { all = false; break; }
+        if (all) return at + parts.Count - 1;
+      }
+    }
+    return -1;
   }
 
   static string Plain(string w) {

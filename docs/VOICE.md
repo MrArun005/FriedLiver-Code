@@ -110,9 +110,13 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
   folder, and dictation beside it, so ordinary speech is heard as itself. With the wake grammar alone, a recognizer
   forces what it hears into the only phrase it knows: "Open the browser and search for the weather" came back as
   "okay Jarvis" at 0.85, "Can you send me the report by tomorrow" as "hi Jarvis" at 0.68, and a minute of a spoken
-  work update woke it too; with dictation beside it, none of them do. When dictation hears the whole sentence ("Hey
-  Jarvis, open Notepad" in one breath) the phrase in its words counts, with the name's own confidence and where its
-  words end (a quick "hey" written "the", "a" or "they" at the very start counts as the greeting). Cost: processing a
+  work update woke it too; with dictation beside it, none of them do. Said in one breath ("Hey Thor, open Notepad
+  and type hello"), dictation may take the whole sentence and garble a short name ("paperwork all the notepad"), so the
+  wake grammar's early guess (SpeechHypothesized) counts once it holds the name, "hey Thor" at 0.58, where ordinary
+  speech never got past the greeting alone ("okay"); the phrase in dictation's own words counts too (a quick "hey"
+  written "the", "a" or "they" at the very start counts as the greeting). Where the name ends (what follows is the
+  request) comes from hearing that utterance's audio again with the wake grammar alone, only when a wake is suspected:
+  the same 838 / 1057 / 1017 ms as before for "Hey Thor, …", "Hey Jarvis, …" and "Okay Thor, …". Cost: processing a
   minute of speech took about 4 s against under 1 s with the wake grammar alone (about 6% of one core while people
   talk near it, measured from recordings on one PC), the same in silence. When it hears the phrase (confidence at
   least 0.5) it stops, the request is heard by the dictation recognizer as for hold-to-talk, and it starts again after.
