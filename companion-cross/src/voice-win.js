@@ -136,7 +136,7 @@ public static class FlVoice {
       if (String.IsNullOrEmpty(file) || !System.IO.File.Exists(file)) { Out("{\"error\":\"no wake word is set\",\"code\":\"recognition\"}"); return false; }
       var names = new List<string>();
       // A first line of "*": the name alone wakes it too (the greeting is optional).
-      // A line of "!": Fewer False Wakes (beta): dictation beside the wake grammar, so ordinary speech is heard as itself.
+      // A line of "!": Fewer False Wakes (on by default): dictation beside the wake grammar, so ordinary speech is heard as itself.
       bool bare = false, strict = false;
       foreach (string line in System.IO.File.ReadAllLines(file)) { string n = line.Trim(); if (n == "*") { bare = true; continue; } if (n == "!") { strict = true; continue; } if (n.Length > 0 && n.Length <= 40 && !names.Contains(n)) names.Add(n); }
       if (names.Count == 0) { Out("{\"error\":\"no wake word is set\",\"code\":\"recognition\"}"); return false; }
@@ -197,11 +197,13 @@ public static class FlVoice {
   static readonly bool WakeDebug = Environment.GetEnvironmentVariable("FL_WAKE_DEBUG") == "1";
 
   /**
-   * The least confidence an early guess holding the name needs: CI's runner guessed "hey Thor" at 0.50 where this
-   * PC did at 0.58, and ordinary speech never had a guess with the name in it. The Companion's sensitivity decides
-   * above this (Normal 0.45, Low 0.75: wake-controls.js).
+   * The least confidence an early guess holding the name needs. Real wakes were guessed at 0.57-0.78 on a laptop and
+   * at 0.30 to 0.50 on CI's runner (printed rounded: the 0.30 one was not taken at a floor of 0.3). Ordinary speech
+   * never had a guess with the name in it at any confidence: 7 people reading 20 s each (test/voice-demo.js) and 17
+   * sentences that the wake grammar alone took for "okay/hi Jarvis". The Companion's sensitivity decides above this
+   * (Normal 0.45, Low 0.75: wake-controls.js).
    */
-  const float GuessFloor = 0.3f;
+  const float GuessFloor = 0.2f;
 
   static void TellWake(string heard, float sure, long end) {
     // Where it ended in the microphone's own samples too, when they are being taken (whisper: what follows is the request).

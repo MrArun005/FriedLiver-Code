@@ -115,15 +115,17 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
   is "hey" (or hi, okay) and your name's spellings ("Fried Liver", "FriedLiver"), from a file in the Companion's own
   folder. A grammar that small is cheap to run, far cheaper than dictation; when it hears the phrase (confidence at
   least 0.5) it stops, the request is heard by the dictation recognizer as for hold-to-talk, and it starts again after.
-- **Fewer False Wakes (beta)** (*Wake Word* menu, Windows, off by default). A grammar that small forces what it hears
+- **Fewer False Wakes** (*Wake Word* menu, Windows, on by default). A grammar that small forces what it hears
   into the only phrase it knows: on one PC "Open the browser and search for the weather" came back as "okay Jarvis" at
   0.85, "Can you send me the report by tomorrow" as "hi Jarvis" at 0.68, and a minute of a spoken work update woke it
   too. With this on, dictation runs beside the wake grammar so ordinary speech is heard as itself (none of those woke
   it, nor a name mid-sentence), and a wake said in one breath counts from the wake grammar's early guess once it holds
   the name (SpeechHypothesized), or the phrase in dictation's words; where the name ends comes from hearing that
-  utterance again with the wake grammar alone, the same 838 / 1057 / 1017 ms as without it. Why it is off by default:
-  on CI's runner its early guess for the synthetic "Hey Thor, open Notepad and type hello" came at 0.30 to 0.50 (0.58
-  on the PC above), so a short name said in one breath can be missed. It costs about 4 s to process a minute of speech
+  utterance again with the wake grammar alone, the same 838 / 1057 / 1017 ms as without it. Why it is on by default:
+  real people reading aloud (CMU ARCTIC, `companion-cross/test/voice-demo.js`) woke the wake grammar alone for 4 of 7
+  speakers in 20 s each ("okay/hi/hey Jarvis" at 0.61-0.72), and none with this on; every one of 30 "Hey …" clips
+  (a neural voice and Windows' two) woke it either way. An early guess counts from 0.2: real wakes were guessed at
+  0.57-0.78 here and 0.30-0.50 on CI's runner, and ordinary speech never had a guess holding the name. It costs about 4 s to process a minute of speech
   against under 1 s (about 6% of one core while people talk near it, measured from recordings), the same in silence.
 - **macOS** (`companion-app/Sources/Companion/WakeListener.swift`, `CompanionCore/Wake.swift`): macOS has no public
   keyword-spotting API ("Hey Siri" is not open to apps), so it is the on-device `SFSpeechRecognizer`
@@ -435,6 +437,11 @@ the token is closed. Anything else is ignored: there is no message that approves
   wake it; with *Fewer False Wakes* on, neither do three ordinary sentences that the wake grammar alone took for
   "okay/hi Jarvis"; "Jarvis, open Notepad" wakes it with *Name Alone* on. The owner's scenario (`extensions/friedliver-agents/test/scenario.test.ts`) does this for five sentences
   and sends each to FriedLiver.
+- **Voice test demo** (`node companion-cross/test/voice-demo.js`, Windows): voices from outside the machine through the
+  app's own wake word, endpointing, whisper and command parser, in a page that opens in a new window with every clip
+  playable: 7 real speakers (US, Scottish, Canadian, Indian English) must not wake it and whisper must hear them; the
+  voice bench's Piper clips and Windows' voices must wake it and come out as the right request or command. Downloads
+  are pinned by SHA-256; whisper-cli is found where the app looks or at `COMPANION_WHISPER_BIN`.
 - **Meeting notes**:
   - Unit tests check the channel labels and the echo handling, the rolling of requests, that nothing starts
     before the sheet is agreed to (and that it is asked once only), the file names and contents, the waiting

@@ -98,10 +98,18 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
       assert.ok(voice.heard(heard.text, 'open Notepad and type hello'), `the request after the wake word (got "${heard.text}")`);
       // A sentence without the wake word does not wake it.
       const quiet = await voiceWin.wakeFile(path.join(work, 'said-1.wav'), 'Thor');
+      // The same with Fewer False Wakes, on by default: the wake grammar's early guess or dictation's words, in one breath.
+      process.env.FL_WAKE_DEBUG = '1';
+      const guarded = await voiceWin.wakeFile(wave, 'Thor', 150_000, false, true);
+      delete process.env.FL_WAKE_DEBUG;
+      console.log(`voice-win: wake word, fewer false wakes: ${JSON.stringify({ ...guarded, debug: undefined })}`);
+      if (!guarded.wake) console.log(`voice-win: what it guessed and heard:\n${guarded.debug || '(no trace)'}`);
+      assert.ok(guarded.wake, `with fewer false wakes the wake grammar heard "Hey Thor" (${guarded.error || 'not heard'})`);
+      assert.ok(Math.abs(guarded.endMs - woke.endMs) < 400, `it ends where it does without (${guarded.endMs} against ${woke.endMs} ms)`);
       console.log(`voice-win: without the wake word: ${JSON.stringify(quiet)}`);
       assert.ok(!quiet.wake, 'no wake word, no wake');
 
-      // Fewer False Wakes (beta): ordinary speech is not forced into the wake phrase. With the wake grammar alone these
+      // Fewer False Wakes: ordinary speech is not forced into the wake phrase. With the wake grammar alone these
       // came back as "okay <name>" / "hi <name>" at 0.68–0.85; a dictation grammar beside it hears them as themselves.
       const speak = (text, file) => ps(String.raw`Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
@@ -122,8 +130,8 @@ $s.Dispose()`, { VOICE_WAV: file, VOICE_SAID: text });
       // The name alone (Wake Word › Name Alone): "Jarvis, open Notepad" wakes it only when that is on.
       const named = path.join(work, 'name-alone.wav');
       speak('Jarvis, open Notepad and type hello', named);
-      const off = await voiceWin.wakeFile(named, 'Jarvis', 150_000, false, true); // without the beta guard the grammar hears "okay Jarvis"
-      const on = await voiceWin.wakeFile(named, 'Jarvis', 150_000, true);
+      const off = await voiceWin.wakeFile(named, 'Jarvis', 150_000, false, true); // without the guard the grammar hears "okay Jarvis"
+      const on = await voiceWin.wakeFile(named, 'Jarvis', 150_000, true, true);
       console.log(`voice-win: name alone off ${JSON.stringify(off)}, on ${JSON.stringify(on)}`);
       assert.ok(on.wake, `the name alone woke it (${on.error || 'not heard'})`);
       assert.ok(wake.matchWakeAny(on.heard, ['Jarvis'], true), `what it heard matches the name alone ("${on.heard}")`);
