@@ -11,10 +11,30 @@ import type { OptionChoice } from './session';
  */
 export const FAST_FAMILY: Partial<Record<AgentKey, string[]>> = { claude: ['haiku', 'sonnet'], gemini: ['flash'], antigravity: ['flash'] };
 
-/** The model id to start a voice chat on, or undefined for the agent's own default. */
-export function voiceModel(setting: unknown, agent: AgentKey, models: OptionChoice[]): string | undefined {
+/** Verbs that make or change software: thinking work, for the agent's own model. */
+const BUILDS = /\b(make|making|build|building|create|creating|write|writing|code|coding|program|develop|implement|add|change|fix|fixing|debug|refactor|rewrite|port|migrate|test|review|explain|optimi[sz]e|design)\b/;
+/** What is software: a request to make one of these is a build. */
+const SOFTWARE = /\b(game|games|app|apps|application|website|web ?site|web ?page|webpage|program|script|function|class|component|api|server|backend|frontend|extension|plugin|bot|tool|cli|library|module|bug|bugs|test|tests|code|repo|project|feature|database|schema|query|endpoint|react|python|typescript|javascript|java|html|css|swift|rust)\b/;
+/** Verbs that are never a build on their own: thinking about the code itself. */
+const THINKS = /\b(debug|refactor|implement|optimi[sz]e)\b/;
+
+/**
+ * Hands or brain: whether a spoken request is thinking work (make a game, fix the bug, refactor the API) that should
+ * start on the agent's own model, rather than the quick one that opens, clicks, types, searches and draws.
+ */
+export function needsBrain(text: string): boolean {
+  const t = text.toLowerCase();
+  return THINKS.test(t) || (BUILDS.test(t) && SOFTWARE.test(t));
+}
+
+/**
+ * The model id to start a voice chat on, or undefined for the agent's own default. With `fast` and the request's
+ * words, a request that needs thinking (needsBrain) keeps the agent's own model: the hands are quick, the brain is not.
+ */
+export function voiceModel(setting: unknown, agent: AgentKey, models: OptionChoice[], text?: string): string | undefined {
   const s = typeof setting === 'string' ? setting.trim() : 'fast';
   if (!s || s === 'default') return undefined;
+  if (s === 'fast' && text !== undefined && needsBrain(text)) return undefined;
   if (!models.length) return undefined;
   for (const query of s === 'fast' ? (FAST_FAMILY[agent] ?? []) : [s]) {
     const found = resolveMention(query, { [agent]: models });

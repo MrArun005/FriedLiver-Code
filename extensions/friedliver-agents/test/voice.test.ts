@@ -392,6 +392,15 @@ describe('what voice does in the editor', () => {
     expect(made).toEqual([{ model: 'claude-haiku-4-5' }, undefined]);
   });
 
+  it('passes the request\'s words to the model choice, so a build can start on the bigger model', async () => {
+    const { core } = fakeCore();
+    const asked: (string | undefined)[] = [];
+    const run = new VoiceRun({ core, agent: () => 'claude', model: (_a, text) => (asked.push(text), undefined), show: () => {}, reply: () => {} });
+    await run.take({ type: 'typed', text: 'make a tic-tac-toe game' });
+    run.dispose();
+    expect(asked).toEqual(['make a tic-tac-toe game']);
+  });
+
   it('acts on a stable partial by its own timer, while the person is still talking', async () => {
     const { core, calls } = fakeCore();
     const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {}, timing: { ...DEFAULT_VOICE_TIMING, stableMs: 40 } });

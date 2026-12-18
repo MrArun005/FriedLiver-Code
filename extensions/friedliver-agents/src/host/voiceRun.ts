@@ -56,8 +56,9 @@ export interface VoiceRunDeps {
    * Without it, those words go to the agent.
    */
   mode?(change: ModeChange): Promise<string>;
-  /** The model a new voice chat starts on (friedliver.voice.model, shared/voiceModel.ts), or undefined for the agent's own. */
-  model?(agent: AgentKey): string | undefined;
+  /** The model a new voice chat starts on (friedliver.voice.model, shared/voiceModel.ts), or undefined for the agent's own.
+   * Given the request's words, a request that needs thinking may keep the agent's own model (needsBrain). */
+  model?(agent: AgentKey, text?: string): string | undefined;
   /** A chat voice just made, before its first words go: hands-free starts it on Full auto (extension.ts). */
   started?(chatId: string): Promise<void>;
   /** Shows a chat voice started, so the person sees the work begin. */
@@ -181,8 +182,8 @@ export class VoiceRun {
   }
 
   /** The voice model (deps.model), as the new chat's session choice; nothing when the agent keeps its own. */
-  private modelFor(agent: AgentKey): { choices?: Record<string, string> } {
-    const model = this.deps.model?.(agent);
+  private modelFor(agent: AgentKey, text?: string): { choices?: Record<string, string> } {
+    const model = this.deps.model?.(agent, text);
     return model ? { choices: { model } } : {};
   }
 
@@ -341,7 +342,7 @@ export class VoiceRun {
     let id = this.current();
     if (!id) {
       const agent = this.deps.agent();
-      const chat = await core.createChat(agent, { title: action.text, messageFollows: true, ...this.modelFor(agent) });
+      const chat = await core.createChat(agent, { title: action.text, messageFollows: true, ...this.modelFor(agent, action.text) });
       await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
@@ -412,7 +413,7 @@ export class VoiceRun {
       return;
     }
     const agent = this.deps.agent();
-    const chat = await core.createChat(agent, { title: text, messageFollows: true, ...this.modelFor(agent) });
+    const chat = await core.createChat(agent, { title: text, messageFollows: true, ...this.modelFor(agent, text) });
     await this.deps.started?.(chat.id);
     this.cards.push({ chatId: chat.id, asked: text, at: now });
     if (this.cards.length > TASK_MAX) this.cards.splice(0, this.cards.length - TASK_MAX);

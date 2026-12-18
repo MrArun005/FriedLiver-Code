@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { voiceModel } from '../src/shared/voiceModel';
+import { needsBrain, voiceModel } from '../src/shared/voiceModel';
 
 const claude = [
   { value: 'default', name: 'Default (recommended)' },
@@ -40,5 +40,24 @@ describe('the model a voice chat starts on', () => {
     expect(voiceModel('claude-haiku-3-5', 'claude', claude)).toBe('claude-haiku-3-5');
     // An agent's name is not a model.
     expect(voiceModel('gemini', 'claude', claude)).toBeUndefined();
+  });
+});
+
+describe('hands or brain: the model a spoken task starts on', () => {
+  it('making or fixing software is thinking work, on the agent\'s own model', () => {
+    for (const t of ['make a tic-tac-toe game', 'build me a website for my bakery', 'fix the bug in the login', 'refactor the API client', 'write a Python script that renames my photos', 'explain this code', 'add tests for the parser'])
+      expect(needsBrain(t), t).toBe(true);
+    expect(voiceModel('fast', 'claude', claude, 'make a tic-tac-toe game')).toBeUndefined();
+  });
+
+  it('opening, clicking, searching, drawing and writing a note stay on the quick model', () => {
+    for (const t of ['open a whiteboard and draw a tree', 'find me a flight to Delhi', 'open Notes', 'write an email to Sam', 'play some music', 'search for cheap hotels', 'create a new folder on the desktop', 'add a reminder for 5 pm'])
+      expect(needsBrain(t), t).toBe(false);
+    expect(voiceModel('fast', 'claude', claude, 'find me a flight to Delhi')).toBe('claude-haiku-4-5');
+  });
+
+  it('a model named in the setting is kept whatever the request', () => {
+    expect(voiceModel('opus', 'claude', claude, 'open notes')).toBe('claude-opus-4-5');
+    expect(voiceModel('claude-haiku-3-5', 'claude', claude, 'make a game')).toBe('claude-haiku-3-5');
   });
 });

@@ -2661,7 +2661,7 @@ export class Controller {
       core: this.core,
       agent: () => this.voiceAgent(),
       // The quick model for what you say ("hands"); chats it hands work to keep their own ("brain").
-      model: (agent) => voiceModel(vscode.workspace.getConfiguration('friedliver.voice').get<unknown>('model', 'fast'), agent, this.core.modelsOf(agent)),
+      model: (agent, text) => voiceModel(vscode.workspace.getConfiguration('friedliver.voice').get<unknown>('model', 'fast'), agent, this.core.modelsOf(agent), text),
       started: (chatId) => this.voiceChatStarted(chatId),
       mode: (change) => this.applyVoiceMode(change),
       crew: this.workforce,

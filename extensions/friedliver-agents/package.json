@@ -876,7 +876,7 @@
           "type": "string",
           "default": "fast",
           "scope": "application",
-          "markdownDescription": "The model a spoken request starts on. `fast` (the default) is the agent's quick model when it offers one (docs/VOICE.md lists which), for quick clicks and keys. `default` keeps the agent's own model. Or name a model or a family, as you would after an @ in /discuss. Work a voice chat hands to other chats, such as named agents, keeps those chats' own models. A name the agent does not offer keeps its default. See docs/VOICE.md."
+          "markdownDescription": "The model a spoken request starts on. `fast` (the default) is the agent's quick model when it offers one (docs/VOICE.md lists which), for quick clicks and keys; a request to make or fix software (\"make a game\", \"fix the bug\") still starts on the agent's own model. `default` keeps the agent's own model. Or name a model or a family, as you would after an @ in /discuss. Work a voice chat hands to other chats, such as named agents, keeps those chats' own models. A name the agent does not offer keeps its default. See docs/VOICE.md."
         },
         "friedliver.voice.separateTasks": {
           "type": "boolean",

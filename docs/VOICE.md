@@ -42,7 +42,9 @@ The request goes to the FriedLiver window that was in front most recently, to th
 `friedliver.voice.agent` (`auto`: the agent of the chat you used last, else Claude), on the model in
 `friedliver.voice.model`: `fast` by default, the agent's quick model (Claude: Haiku, else Sonnet; Gemini and Antigravity: Flash;
 Codex keeps its default), so clicks and keys come quickly; `default` keeps the agent's own model, or name one
-(`opus`). Chats a voice chat hands work to, such as named agents, keep their own models. It starts a chat of its
+(`opus`). With `fast`, a request that is thinking work (making or fixing software: "make a tic-tac-toe game",
+"fix the login bug", "refactor the API") starts on the agent's own model instead: quick hands for opening, clicking,
+searching and drawing, the bigger brain for building. Chats a voice chat hands work to, such as named agents, keep their own models. It starts a chat of its
 own, shown in the editor. More speech goes to that chat while it works (into the running turn where the agent takes
 that, else queued; during an app-control step, at that step's redirect), and for five minutes after; after that,
 a new request starts a new chat. The chat starts with your usual approval level for that agent (Ask unless you changed it); voice never
