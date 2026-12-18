@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moreAsked, newTaskAfter, pickTask, splitTasks, stem, taskName, TASK_FORGET_MS, TASK_IT_MS, topicWords, type TaskCard } from '../src/shared/dispatch';
+import { moreAsked, newTaskAfter, pickTask, splitTasks, stem, taskName, tasksLine, TASK_FORGET_MS, TASK_IT_MS, topicWords, type TaskCard } from '../src/shared/dispatch';
 
 const game: TaskCard = { chatId: 'game', asked: 'make a tic-tac-toe game in VS Code', at: 1000 };
 const flight: TaskCard = { chatId: 'flight', asked: 'and find me a flight to Delhi', at: 2000 };
@@ -92,4 +92,12 @@ describe('"do this and do that": one breath, several tasks', () => {
 it('a task is named by its first request\'s first words', () => {
   expect(taskName('and find me a flight to Delhi.')).toBe('find me a flight to Delhi');
   expect(taskName('make a tic-tac-toe game in VS Code')).toBe('make a tic-tac-toe game in VS…');
+});
+
+it('"how\'s it going": the tasks, working ones first, each by its first words', () => {
+  expect(tasksLine([])).toBe('Nothing on the go.');
+  expect(tasksLine([{ asked: 'make a tic-tac-toe game', busy: true }, { asked: 'find me a flight to Delhi', busy: false }])).toBe('One task working: “make a tic-tac-toe game”. Finished: “find me a flight to Delhi”.');
+  expect(tasksLine([{ asked: 'a b', busy: false }, { asked: 'c d', busy: false }])).toBe('All done. 2 finished: “a b” and “c d”.');
+  const six = Array.from({ length: 6 }, (_, i) => ({ asked: `task ${i}`, busy: true }));
+  expect(tasksLine(six)).toBe('6 tasks working: “task 0”, “task 1”, “task 2” and “task 3”, and 2 more.');
 });

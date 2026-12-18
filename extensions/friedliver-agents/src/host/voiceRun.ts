@@ -6,7 +6,8 @@ import { instantCall, matchInstant, matchModeChange, refused, type Instant, type
 import type { AgentKey, ChatView } from '../shared/model';
 import { DEFAULT_VOICE_TIMING, doneLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
-import { moreAsked, newTaskAfter, pickTask, splitTasks, taskName, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
+import { moreAsked, newTaskAfter, pickTask, splitTasks, taskName, tasksLine, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
+import { isStatusQuestion } from '../shared/workforce';
 
 /** The named agents, for "Hey Pilot, …" (host/workforce.ts). */
 export interface VoiceCrew {
@@ -370,6 +371,11 @@ export class VoiceRun {
     for (let i = this.cards.length - 1; i >= 0; i--) {
       const chat = core.chat(this.cards[i].chatId);
       if (!chat || chat.archived) this.cards.splice(i, 1);
+    }
+    // "How's it going?" with no agent named: answered from the tasks, never sent to an agent as work.
+    if (this.cards.length && isStatusQuestion(action.text)) {
+      this.deps.reply({ type: 'said', agent: 'FriedLiver', text: tasksLine(this.cards.map((c) => ({ asked: c.asked, busy: !!core.chat(c.chatId)?.busy }))) });
+      return;
     }
     // "Open Notes and find me a flight to Delhi": two tasks said in one breath, each its own (shared/dispatch.ts).
     const parts = splitTasks(action.text);

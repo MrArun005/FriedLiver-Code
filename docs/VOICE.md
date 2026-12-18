@@ -275,6 +275,8 @@ own, in a chat of its own, and the tasks work at once. A later request about one
   little else goes to the task spoken to last, within 10 minutes. Nothing shared: a new task.
 - **Said aloud:** a request that goes back to an earlier task (not the one just spoken to) is answered "Back to
   “make a tic-tac-toe game in VS…”", the first words of that task, so you know where it went without looking.
+- **"How's it going?"** with no agent named is answered from the tasks, with no model: "One task working: “make a
+  tic-tac-toe game”. Finished: “find me a flight to Delhi”."
 - **Forgetting:** a task not spoken to for 30 minutes and not working is no longer looked for; at most 12 are kept.
 - **The rest of a sentence** goes where its start went: "make a game … with a reset button" is one task.
 - **Two jobs in one breath** are two tasks: "Hey Captain, make a tic-tac-toe game and find me a flight to Delhi". A part

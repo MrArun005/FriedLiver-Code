@@ -681,6 +681,18 @@ describe('separate tasks: the brain in front of the agents', () => {
     expect(replies.filter((r) => r.type === 'started')).toHaveLength(3);
   });
 
+  it('"how\'s it going?" is answered from the tasks, not sent to an agent', async () => {
+    const { core, calls } = fakeCore();
+    const replies: VoiceOut[] = [];
+    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: (m) => replies.push(m), now: () => 0 });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game' });
+    const before = calls.length;
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: "how's it going" });
+    run.dispose();
+    expect(calls.length).toBe(before);
+    expect(replies.at(-1)).toEqual({ type: 'said', agent: 'FriedLiver', text: 'One task working: “make a tic-tac-toe game”.' });
+  });
+
   it('off: every request goes into the one voice chat, as before', async () => {
     const { core, calls } = fakeCore();
     let now = 0;

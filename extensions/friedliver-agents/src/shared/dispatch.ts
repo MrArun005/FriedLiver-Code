@@ -143,3 +143,22 @@ export function splitTasks(text: string): string[] {
   }
   return groups.map((g) => g.trim()).filter(Boolean);
 }
+
+/**
+ * "Hey Captain, how's it going?" with no agent named, while voice has tasks: answered from them, with no model.
+ * The working ones first, then the finished ones, each by its first words; at most four named.
+ */
+export function tasksLine(tasks: readonly { asked: string; busy: boolean }[]): string {
+  if (!tasks.length) return 'Nothing on the go.';
+  const list = (ts: readonly { asked: string }[]) => {
+    const names = ts.slice(0, 4).map((t) => `“${taskName(t.asked)}”`);
+    const more = ts.length > 4 ? `, and ${ts.length - 4} more` : '';
+    return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}${more}` : `${names[0]}${more}`;
+  };
+  const working = tasks.filter((t) => t.busy);
+  const done = tasks.filter((t) => !t.busy);
+  const parts: string[] = [];
+  if (working.length) parts.push(`${working.length === 1 ? 'One task' : `${working.length} tasks`} working: ${list(working)}.`);
+  if (done.length) parts.push(`${working.length ? '' : 'All done. '}${done.length === 1 ? 'Finished' : `${done.length} finished`}: ${list(done)}.`);
+  return parts.join(' ');
+}
