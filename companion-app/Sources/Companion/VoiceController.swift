@@ -41,6 +41,27 @@ final class VoiceController {
     private var heardAny = false
     private var watch: Timer?
     private var hideLater: DispatchWorkItem?
+    /// A conversation (Talk): it listens again, with no name, until this (renewed by every word heard).
+    private var talkUntil = Date.distantPast
+    private var talking: Bool { talkUntil > Date() }
+
+    /// How long it keeps listening after the last words (Wake Word › Keep Listening), 0 for off.
+    static var talkSeconds: Int {
+        Talk.seconds(saved: UserDefaults.standard.object(forKey: "talkSeconds") as? Int, keepListening: keepsListening)
+    }
+
+    private func extendTalk() {
+        let seconds = VoiceController.talkSeconds
+        talkUntil = seconds > 0 ? Date().addingTimeInterval(TimeInterval(seconds)) : .distantPast
+    }
+
+    /// A request went: listen again, without the name, while the conversation lasts (not while it speaks).
+    private func listenOnInTalk() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.talking, !self.isListening, !self.speech.isSpeaking, self.busy() == nil else { return }
+            self.onSpokeReply()
+        }
+    }
 
     var isListening: Bool { utterance != nil }
 
@@ -114,6 +135,7 @@ final class VoiceController {
         heardAny = false
         utterance = ids.make()
         seq = 0
+        extendTalk()
         character?.setListening(true)
         panel.setTranscript("")
         panel.setStatus(talkingTo)
@@ -163,6 +185,15 @@ final class VoiceController {
         guard let id = utterance else { return }
         let text = prefix.isEmpty ? heardText : heardText.isEmpty ? prefix : "\(prefix) \(heardText)"
         // The Companion's own commands are never sent as a request (the editor holds them back while they may be one).
+        // "That's all", "thanks, bye": done talking; the name wakes it again.
+        if final, Talk.ends(text) {
+            link.send(VoiceWire.cancel(utterance: id))
+            talkUntil = .distantPast
+            stopListening()
+            panel.hide()
+            say("Okay. Say my name when you need me.")
+            return
+        }
         if final, let command = NotesCommand(text) {
             link.send(VoiceWire.cancel(utterance: id))
             stopListening()
@@ -174,14 +205,18 @@ final class VoiceController {
         if !text.isEmpty, !final {
             heardAny = true
             lastWords = Date()
+            extendTalk()
         }
         link.send(final ? VoiceWire.ended(utterance: id, seq: seq, text: text, to: to) : VoiceWire.partial(utterance: id, seq: seq, text: text, to: to))
         seq += 1
         if final {
             let wasFollowUp = followUp
             stopListening()
-            if text.isEmpty, wasFollowUp { return panel.hide() }
-            if text.isEmpty { panel.setStatus("I didn't catch that") }
+            if text.isEmpty, wasFollowUp {
+                talkUntil = .distantPast // nothing more: the conversation is over
+                return panel.hide()
+            }
+            if text.isEmpty { panel.setStatus("I didn't catch that") } else { listenOnInTalk() }
             hideSoon()
         }
     }
@@ -198,8 +233,8 @@ final class VoiceController {
     /// Speak Replies (Wake Word menu; on unless turned off): the answer said aloud, never while the mic listens.
     static var speaksReplies: Bool { UserDefaults.standard.object(forKey: "speakReplies") as? Bool ?? true }
     private let speech = AVSpeechSynthesizer()
-    /// Keep Listening (Wake Word menu; on unless turned off): once it has said its answer, it listens a few seconds
-    /// for more without the name, as in a conversation (the owner, 2026-12-18: "always ready to listen, just asking a
+    /// Keep Listening (Wake Word menu; on unless turned off): a conversation (Talk, talkSeconds): after a request goes and
+    /// after each answer is said, it listens for more without the name (the owner, 2026-12-18: "always ready to listen, just asking a
     /// name to start, then it'll keep listening"). Silence ends it quietly and the wake word listens again.
     static var keepsListening: Bool { UserDefaults.standard.object(forKey: "keepListening") as? Bool ?? true }
     /// It finished saying an answer: the app frees the mic from the wake word, then calls listenAfterReply().
@@ -209,20 +244,28 @@ final class VoiceController {
     private lazy var speechDone = SpeechDone { [weak self] in self?.spoke() }
 
     private func spoke() {
-        guard VoiceController.keepsListening, !isListening, !speech.isSpeaking, busy() == nil else { return }
+        guard VoiceController.talkSeconds > 0, !isListening, !speech.isSpeaking, busy() == nil else { return }
         onSpokeReply()
     }
 
-    /// Listens for more after an answer, without the name; a few seconds of silence ends it.
+    /// Listens for more, without the name; the quiet chosen under Keep Listening, or "that's all", ends it.
     func listenAfterReply() {
         guard !isListening else { return }
         start(.toggle)
         followUp = isListening
-        if followUp { panel.setStatus("Listening for more… stay quiet if that's all") }
+        if followUp { panel.setStatus("Listening… say “that's all” when you're done") }
     }
 
     private func speak(_ reply: VoiceReply) {
-        guard VoiceController.speaksReplies, !isListening, let words = VoiceWire.spoken(reply) else { return }
+        guard VoiceController.speaksReplies, let words = VoiceWire.spoken(reply) else { return }
+        if isListening {
+            // Listening for more in a conversation, nothing said yet: the mic pauses for the answer, then listens
+            // again once it is said (spoke). While the person is talking, the answer is only shown: never over them.
+            guard followUp, !heardAny, let id = utterance else { return }
+            listener.cancel()
+            link.send(VoiceWire.cancel(utterance: id))
+            stopListening()
+        }
         speech.delegate = speechDone
         speech.stopSpeaking(at: .word)
         speech.speak(AVSpeechUtterance(string: words))
@@ -284,7 +327,7 @@ final class VoiceController {
             let quiet = Date().timeIntervalSince(self.lastWords)
             let long = Date().timeIntervalSince(self.startedAt) > 120
             // A follow-up waits less for the first word: it was not asked for with the name.
-            if long || (self.mode == .toggle && (self.heardAny ? quiet > 2.5 : quiet > (self.followUp ? 6 : 8))) { self.finish() }
+            if long || (self.mode == .toggle && (self.heardAny ? quiet > 2.5 : quiet > (self.followUp ? max(6, self.talkUntil.timeIntervalSince(self.startedAt)) : 8))) { self.finish() }
         }
     }
 

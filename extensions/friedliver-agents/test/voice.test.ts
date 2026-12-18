@@ -14,6 +14,7 @@ import {
   VoiceSession,
   cleanSpoken,
   doneLine,
+  endsTalk,
   encodeVoice,
   isNoise,
   isStopPhrase,
@@ -249,6 +250,26 @@ describe('stop', () => {
     expect(s.take({ type: 'typed', text: 'cancel' }, 0)).toEqual([{ kind: 'stop' }]);
     expect(s.take({ type: 'typed', text: 'and make it bold' }, 0)).toEqual([{ kind: 'send', text: 'and make it bold', first: true }]);
     expect(s.take({ type: 'typed', text: '  ' }, 0)).toEqual([]);
+  });
+});
+
+describe('"that\'s all": the person is done talking', () => {
+  it('knows the ways of saying it, alone or with thanks around it', () => {
+    for (const t of ["that's all", "That's it.", 'thanks, that is all', "okay thank you, that's all for now", 'bye', 'Goodbye!', 'bye bye', 'stop listening', 'go to sleep', "I'm done", 'we are done', 'nothing else', 'thanks', 'thank you', 'ok thanks'])
+      expect(endsTalk(t), t).toBe(true);
+  });
+
+  it('is not a request that only starts with those words', () => {
+    for (const t of ["that's all the files, delete them", 'thanks, now open Notes', 'stop the listening server', 'say goodbye to Sam in Slack', 'done', 'open notes', 'thank you note for Sam', '', 'stop'])
+      expect(endsTalk(t), t).toBe(false);
+  });
+
+  it('is never sent to an agent, spoken or typed', () => {
+    const s = new VoiceSession();
+    expect(s.take({ type: 'partial', utterance: 'a', seq: 0, text: "thanks, that's all" }, 0)).toEqual([]);
+    expect(s.tick(5000)).toEqual([]);
+    expect(s.take({ type: 'final', utterance: 'a', seq: 1, text: "thanks, that's all" }, 5100)).toEqual([]);
+    expect(s.take({ type: 'typed', text: 'bye' }, 6000)).toEqual([]);
   });
 });
 

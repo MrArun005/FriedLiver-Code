@@ -355,13 +355,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func keepListeningItem() -> NSMenuItem {
-        let on = VoiceController.keepsListening
-        let item = action("Keep Listening After an Answer", help: "A few seconds for more, without saying the name again") { [weak self] in
-            UserDefaults.standard.set(!on, forKey: "keepListening")
-            self?.character?.say(on ? "After an answer I'll wait for the name again." : "After an answer I'll listen a few seconds for more: no name needed.", sticky: true)
+        let now = VoiceController.talkSeconds
+        func label(_ sec: Int) -> String {
+            sec == 0 ? "Off: the name each time" : sec < 60 ? "\(sec) seconds of quiet" : "\(sec / 60) minute\(sec > 60 ? "s" : "") of quiet"
         }
-        item.state = on ? .on : .off
-        return item
+        return submenu("Keep Listening", symbol: "ear", help: now == 0 ? "Off" : "Until \(label(now)), or “that's all”", items: Talk.windows.map { sec in
+            let item = action(label(sec)) { [weak self] in
+                UserDefaults.standard.set(sec, forKey: "talkSeconds")
+                UserDefaults.standard.set(sec > 0, forKey: "keepListening")
+                self?.character?.say(sec > 0 ? "After you talk I'll keep listening until \(label(sec)), or you say “that's all”: no name needed." : "I'll wait for the name each time.", sticky: true)
+            }
+            item.state = sec == now ? .on : .off
+            return item
+        })
     }
 
     /// whisper.cpp for the request (off by default on the Mac): its model is downloaded once, checked by SHA-256.

@@ -304,7 +304,7 @@ function menuTemplate() {
         { label: 'Accurate Speech (whisper.cpp, on this PC)', type: 'checkbox', checked: settings.accurateSpeech !== false, enabled: !!whisper.findBinary(), click: (item) => setAccurateSpeech(item.checked) },
         { label: whisperNow.state === 'ready' ? 'Model ready; the audio is never kept' : whisperNow.state === 'getting' ? 'Getting the model…' : 'Downloaded once, checked by SHA-256', enabled: false },
         { label: 'Speak Replies', type: 'checkbox', checked: settings.speakReplies !== false, click: (item) => { settings.speakReplies = item.checked; saveSettings(); say(item.checked ? "I'll say my answers aloud." : "I'll answer on screen only.", { sticky: true }); } },
-        { label: 'Keep Listening After an Answer', type: 'checkbox', checked: settings.keepListening !== false, click: (item) => { settings.keepListening = item.checked; saveSettings(); say(item.checked ? "After an answer I'll listen a few seconds for more: no name needed." : "After an answer I'll wait for the name again.", { sticky: true }); } }] : []),
+        { label: 'Keep Listening', submenu: voice.TALK_WINDOWS.map((sec) => ({ label: sec ? (sec < 60 ? `${sec} seconds of quiet` : `${sec / 60} minute${sec > 60 ? 's' : ''} of quiet`) : 'Off: the name each time', type: 'radio', checked: voice.talkWindowMs(settings) === sec * 1000, click: () => setTalkSeconds(sec) })) }] : []),
       ...notesSettingsItems(),
       { type: 'separator' },
       { label: 'Check for Updates Automatically', type: 'checkbox', checked: settings.autoUpdate !== false, click: (item) => { settings.autoUpdate = item.checked; saveSettings(); } },
@@ -882,6 +882,24 @@ async function finishCapture(rect) {
 // stops it. The audio is never kept. Not on Linux yet: the mic shows, greyed, and says so.
 const VOICE = voice.support();
 const nextUtterance = voice.utteranceIds();
+/**
+ * A conversation (voice.talkWindowMs): after the name, it listens again as soon as a request is sent and after each
+ * answer is said, with no name and no click, until the person is quiet that long or says "that's all".
+ */
+let talkUntil = 0;
+/** Saying an answer until about then (the voice says when it ends; this is in case it never does). */
+let speakingUntil = 0;
+const talking = () => talkUntil > Date.now();
+function extendTalk() { const ms = voice.talkWindowMs(settings); talkUntil = ms ? Date.now() + ms : 0; }
+function setTalkSeconds(sec) {
+  settings.talkSeconds = sec; settings.keepListening = sec > 0; saveSettings();
+  if (!sec) talkUntil = 0;
+  say(sec ? `After you talk I'll keep listening until ${sec < 60 ? sec + ' seconds' : sec / 60 + ' minute' + (sec > 60 ? 's' : '')} of quiet, or you say “that's all”: no name needed.` : "I'll wait for the name each time.", { sticky: true });
+}
+/** A request went, or an answer was said: listen again, without the name, while the conversation lasts. */
+function listenOnInTalk() {
+  setTimeout(() => { if (talking() && Date.now() > speakingUntil) spokeReply(); }, 600);
+}
 const voiceNow = { utterance: null, seq: 0, mode: 'toggle', to: null, pressedAt: 0, startedAt: 0, lastWords: 0, heardAny: false, words: '', status: '', listening: false, level: 0 };
 let voiceLink = null;
 let listener = null;
@@ -920,9 +938,10 @@ async function voiceStart(mode, to = null, followUp = false) {
   listener = listener || makeListener();
   const now = Date.now();
   Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, followUp, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: '', listening: true, level: 0,
-    status: followUp ? "Listening for more… stay quiet if that's all" : talkingTo() });
+    status: followUp ? "Listening… say “that's all” when you're done" : talkingTo() });
   characterWin?.webContents.send('listening', true);
   showVoicePanel();
+  extendTalk();
   listener.start(mode === 'hold');
   clearInterval(voiceWatch);
   // Hands-free (a click on the mic): done after a pause once something was said, or a long silence; never past two minutes.
@@ -932,7 +951,7 @@ async function voiceStart(mode, to = null, followUp = false) {
     // that quietly closes (a tester saw the menu's "Talk to FriedLiver" do that with no microphone).
     if (!voiceNow.gotAudio && Date.now() - voiceNow.startedAt > NO_AUDIO_MS) { voiceEvent({ kind: 'error', code: 'audio', message: voice.NO_AUDIO }); return; }
     const quiet = Date.now() - voiceNow.lastWords;
-    if (Date.now() - voiceNow.startedAt > 120_000 || (voiceNow.mode === 'toggle' && (voiceNow.heardAny ? quiet > 2500 : quiet > (voiceNow.followUp ? 6000 : 8000)))) voiceFinish();
+    if (Date.now() - voiceNow.startedAt > 120_000 || (voiceNow.mode === 'toggle' && (voiceNow.heardAny ? quiet > 2500 : quiet > (voiceNow.followUp ? Math.max(6000, talkUntil - voiceNow.startedAt) : 8000)))) voiceFinish();
   }, 250);
 }
 // ---------- accurate speech: whisper.cpp on this PC (whisper.js) ----------
@@ -1216,13 +1235,22 @@ function voiceEvent(e) {
     case 'partial':
       if (!id) return;
       voiceNow.words = e.text;
-      if (e.text) { voiceNow.heardAny = true; voiceNow.lastWords = Date.now(); }
+      if (e.text) { voiceNow.heardAny = true; voiceNow.lastWords = Date.now(); extendTalk(); }
       voiceLink?.send(voice.wire.partial(id, voiceNow.seq++, e.text, voiceNow.to));
       voiceUpdate();
       return;
     case 'final': {
       if (!id) return;
       if (e.text) voiceNow.words = e.text;
+      // "That's all", "thanks, bye": done talking. The Companion's own, never sent; the name wakes it again.
+      if (voice.endsTalk(voiceNow.words)) {
+        voiceLink?.send(voice.wire.cancel(id));
+        talkUntil = 0;
+        voiceStopped();
+        hideVoicePanel();
+        say(settings.wakeWord ? `Okay. Say “Hey ${wakeNameNow()}” when you need me.` : 'Okay.');
+        return;
+      }
       // "Take notes", "stop taking notes", "notes so far": the Companion's own, never sent as a request.
       const cmd = notes.notesCommand(voiceNow.words);
       if (cmd) {
@@ -1236,9 +1264,10 @@ function voiceEvent(e) {
       // Heard sound but no words: said, out loud in the bubble and on the panel, which stays up with typing offered.
       const caught = !!String(voiceNow.words || '').trim();
       // A follow-up after an answer that heard nothing: that was all; the panel goes quietly.
-      if (!caught && voiceNow.followUp) { voiceStopped(); hideVoicePanel(); return; }
+      if (!caught && voiceNow.followUp) { talkUntil = 0; voiceStopped(); hideVoicePanel(); return; }
       if (!caught) { voiceNow.status = voice.NOT_CAUGHT; voiceNow.offerTyping = true; say(voice.NOT_CAUGHT, { sticky: true }); }
       voiceStopped();
+      if (caught) listenOnInTalk();
       voiceHideSoon(caught ? undefined : voice.NOT_CAUGHT_MS);
       if (!caught && voicePanel && !voicePanel.isDestroyed()) { voicePanel.show(); voicePanel.focus(); }
       return;
@@ -1299,17 +1328,28 @@ function startEditorForVoice() {
 }
 /** Speak Replies (on unless turned off): the answer said aloud with Windows' own voice, never while the mic listens. */
 function speakReply(r) {
-  if (settings.speakReplies === false || voiceNow.listening) return;
+  if (settings.speakReplies === false) return;
   const words = voice.spokenReply(r);
-  if (words) characterWin?.webContents.send('speak', words);
+  if (!words) return;
+  if (voiceNow.listening) {
+    // Listening for more in a conversation and nothing said yet: the mic pauses for the answer, then listens again
+    // (spokeReply). While the person is talking, the answer is only shown: it never talks over them.
+    if (!voiceNow.followUp || voiceNow.heardAny) return;
+    listener?.cancel();
+    voiceLink?.send(voice.wire.cancel(voiceNow.utterance));
+    voiceStopped();
+  }
+  speakingUntil = Date.now() + Math.min(60_000, 3000 + words.length * 90);
+  characterWin?.webContents.send('speak', words);
 }
-function hush() { characterWin?.webContents.send('speak', ''); }
+function hush() { speakingUntil = 0; characterWin?.webContents.send('speak', ''); }
 /**
- * Keep Listening (on unless turned off; with the wake word on): once an answer has been said in full, it listens a
- * few seconds for more without the name, as in a conversation. Silence ends it quietly and the wake word listens again.
+ * Keep Listening (on unless turned off; with the wake word on): once an answer has been said in full, it listens for
+ * more without the name, as in a conversation, for as long as Keep Listening says. Silence or "that's all" ends it.
  */
 function spokeReply() {
-  if (settings.keepListening === false || !settings.wakeWord || settings.wakeMuted || voiceNow.utterance || notesNow.id) return;
+  speakingUntil = 0;
+  if (!voice.talkWindowMs(settings) || !settings.wakeWord || settings.wakeMuted || voiceNow.utterance || notesNow.id) return;
   listener?.wakeOff();
   wakeListening = false;
   voiceStart('toggle', null, true);

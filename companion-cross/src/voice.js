@@ -214,4 +214,29 @@ const NOT_CAUGHT_MS = 30_000;
 /** Said when listening started but no audio at all came (no microphone, or it gives nothing). */
 const NO_AUDIO = 'No audio came from the microphone';
 
-module.exports = { NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, spokenReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard };
+// ---------- a conversation: after the name, it keeps listening ----------
+// Once woken ("Hey Captain"), it listens for the next request as soon as one is sent, and again after each answer is
+// said, with no name and no click, until the person is quiet this long or says "that's all". As the editor's
+// shared/voice.ts endsTalk, which keeps those words from ever being sent as a request.
+const TALK_WINDOWS = [0, 10, 30, 60, 120];
+const DEFAULT_TALK_SECONDS = 120;
+/** How long it keeps listening after the last words, in ms (0: off). Old "Keep Listening" off is off. */
+function talkWindowMs(settings) {
+  if (settings && settings.keepListening === false) return 0;
+  const s = Number(settings && settings.talkSeconds);
+  return (TALK_WINDOWS.includes(s) ? s : DEFAULT_TALK_SECONDS) * 1000;
+}
+const words = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}' ]+/gu, ' ').split(/\s+/).map((w) => w.replace(/^'+|'+$/g, '')).filter(Boolean);
+const AROUND_END = new Set(['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'hmm', 'hm', 'mm', 'mmm', 'ah', 'eh', 'oh', 'okay', 'ok', 'no', 'nope', 'wait', 'please', 'now', 'hey', 'actually', 'just', 'right', 'oops', 'thanks', 'thank', 'you', 'cheers', 'great', 'perfect', 'cool', 'alright', 'good', 'so', 'for']);
+const ENDS = /^(that'?s|that is|that'?ll be|that will be) (all|it)( for (now|today))?$|^(good ?)?bye( bye)?$|^(stop|quit) listening$|^go to sleep$|^(i'?m|i am|we'?re|we are|all) done$|^nothing (else|more)$/;
+/** "That's all", "thanks, bye", "stop listening" said on its own: done talking. "Thanks" alone ends it too. */
+function endsTalk(text) {
+  // A recognizer may write the apostrophe curly (“That’s all”).
+  const all = words(String(text || '').replace(/[‘’]/g, "'"));
+  if (all.length && all.length <= 3 && all.every((x) => ['thanks', 'thank', 'you', 'okay', 'ok'].includes(x))) return all.includes('thanks') || all.includes('thank');
+  const w = [...all];
+  while (w.length && AROUND_END.has(w[0])) w.shift();
+  while (w.length && AROUND_END.has(w[w.length - 1])) w.pop();
+  return w.length > 0 && w.length <= 6 && ENDS.test(w.join(' '));
+}
+module.exports = { TALK_WINDOWS, DEFAULT_TALK_SECONDS, talkWindowMs, endsTalk,  NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, spokenReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard };

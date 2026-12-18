@@ -218,6 +218,24 @@ export function notesCommand(text: string): 'start' | 'stop' | 'so-far' | null {
   return null;
 }
 
+/** Words around "that's all" that do not change it: "okay, thanks, that's all". */
+const AROUND_END = new Set([...AROUND_STOP, 'thanks', 'thank', 'you', 'cheers', 'great', 'perfect', 'cool', 'alright', 'good', 'so', 'for']);
+const ENDS = /^(that'?s|that is|that'?ll be|that will be) (all|it)( for (now|today))?$|^(good ?)?bye( bye)?$|^(stop|quit) listening$|^go to sleep$|^(i'?m|i am|we'?re|we are|all) done$|^nothing (else|more)$/;
+
+/**
+ * "That's all", "thanks, bye", "stop listening", said on its own: the person is done talking, so the Companion stops
+ * listening and waits for its name again. Never sent as a request. "Thanks" or "thank you" alone ends it too.
+ */
+export function endsTalk(text: string): boolean {
+  // A recognizer may write the apostrophe curly (“That’s all”).
+  const all = words(String(text || '').replace(/[‘’]/g, "'"));
+  if (all.length && all.length <= 3 && all.every((x) => x === 'thanks' || x === 'thank' || x === 'you' || x === 'okay' || x === 'ok')) return all.includes('thanks') || all.includes('thank');
+  const w = [...all];
+  while (w.length && AROUND_END.has(w[0])) w.shift();
+  while (w.length && AROUND_END.has(w[w.length - 1])) w.pop();
+  return w.length > 0 && w.length <= 6 && ENDS.test(w.join(' '));
+}
+
 /**
  * Where the words not yet handled begin. `handled` is the letters of what was handled already; a recognizer
  * may have respelled those words since ("TextEdit" → "text edit"), so they are counted by letters, not words.
@@ -337,7 +355,7 @@ export class Utterance {
       const tail = this.text.slice(start);
       if (!tail || isNoise(tail)) return out;
       // "Take notes" is the Companion's to act on: it is never sent, and while it may still be that, nothing starts.
-      if (notesCommand(tail)) {
+      if (notesCommand(tail) || endsTalk(tail)) {
         if (final) this.handle(this.text.length);
         return out;
       }
@@ -426,7 +444,7 @@ export class VoiceSession {
   takeFor(message: VoiceIn, now: number): VoiceAction[] {
     if (message.type === 'hello' || message.type === 'notes') return [];
     if (message.type === 'typed') {
-      if (!message.text || isNoise(message.text) || notesCommand(message.text)) return [];
+      if (!message.text || isNoise(message.text) || notesCommand(message.text) || endsTalk(message.text)) return [];
       return isStopPhrase(message.text) ? [{ kind: 'stop' }] : [{ kind: 'send', text: message.text, first: true }];
     }
     let u = this.utterances.get(message.utterance);

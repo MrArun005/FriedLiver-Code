@@ -518,6 +518,15 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
   // The helper: WASAPI loopback and the microphone, into recognizers, in memory. It writes no file and runs nothing it is given.
   for (const part of ['AUDCLNT', 'GetDefaultAudioEndpoint', '0x00020000', 'SetInputToAudioStream', 'SetInputToDefaultAudioDevice', 'FeedStream', '"others"', '"you"']) assert.ok(nw.NOTES_PS.includes(part) || (part === 'AUDCLNT' && nw.NOTES_PS.includes('IAudioCaptureClient')), part);
   assert.ok(!/SetOutputToWaveFile|WaveFileWriter|File\.Write|FileStream|Out-File|Set-Content|Invoke-Expression|iex\b|Start-Process/i.test(nw.NOTES_PS), 'no audio written, nothing run');
+
+  // A conversation: "that's all" ends it (never sent), and how long it keeps listening after the last words.
+  for (const t of ["that's all", "That's it.", 'thanks, that is all', "okay thank you, that's all for now", 'bye', 'Goodbye!', 'stop listening', 'go to sleep', "I'm done", 'thank you']) assert.ok(vo.endsTalk(t), t);
+  for (const t of ["that's all the files, delete them", 'thanks, now open Notes', 'stop', 'open notes', 'done', 'say goodbye to Sam', '']) assert.ok(!vo.endsTalk(t), t);
+  assert.strictEqual(vo.talkWindowMs({}), 120_000, 'two minutes unless changed');
+  assert.strictEqual(vo.talkWindowMs({ keepListening: false }), 0, 'Keep Listening off stays off');
+  assert.strictEqual(vo.talkWindowMs({ talkSeconds: 30 }), 30_000);
+  assert.strictEqual(vo.talkWindowMs({ talkSeconds: 0 }), 0);
+  assert.strictEqual(vo.talkWindowMs({ talkSeconds: 99999 }), 120_000, 'only the choices on the menu');
   console.log('companion-cross logic: all checks pass');
 })().catch((err) => { console.error(err); process.exitCode = 1; });
 

@@ -624,6 +624,19 @@ final class NotesTests: XCTestCase {
         XCTAssertNotNil(PendingCall.makeID().range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression))
     }
 
+    func testDoneTalking() {
+        for t in ["that's all", "That’s it.", "thanks, that is all", "okay thank you, that's all for now", "bye", "Goodbye!", "stop listening", "go to sleep", "I’m done", "thank you"] {
+            XCTAssertTrue(Talk.ends(t), t)
+        }
+        for t in ["that's all the files, delete them", "thanks, now open Notes", "stop", "open notes", "done", "say goodbye to Sam", ""] {
+            XCTAssertFalse(Talk.ends(t), t)
+        }
+        XCTAssertEqual(Talk.seconds(saved: nil, keepListening: true), 120)
+        XCTAssertEqual(Talk.seconds(saved: 30, keepListening: true), 30)
+        XCTAssertEqual(Talk.seconds(saved: 30, keepListening: false), 0)
+        XCTAssertEqual(Talk.seconds(saved: 999, keepListening: true), 120)
+    }
+
     func testSayingItAndTheWire() {
         XCTAssertEqual(NotesCommand("take notes"), .start)
         XCTAssertEqual(NotesCommand("Start taking notes."), .start)
