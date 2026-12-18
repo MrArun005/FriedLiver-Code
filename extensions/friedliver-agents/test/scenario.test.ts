@@ -46,6 +46,12 @@ const OUT = process.env.FRIEDLIVER_SCENARIO_DIR ?? path.join(os.tmpdir(), 'scena
  * owns the screen; then the drawing. Otherwise the first scenario.
  */
 const OVERLAP = process.env.FRIEDLIVER_SCENARIO_PART === 'overlap';
+/**
+ * FRIEDLIVER_SCENARIO_HANDSFREE=1: the person turned hands-free on (one Allow, "Hey Jarvis, allow always"; the owner,
+ * 2026-12-18: "only with voice and zero clicks on allow once"). The voice chat runs on Full auto as the editor starts
+ * it, and every card that still shows is counted: none may, but the money stop.
+ */
+const HANDS_FREE = process.env.FRIEDLIVER_SCENARIO_HANDSFREE === '1';
 const REPO = path.resolve(__dirname, '..', '..', '..');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const req = createRequire(__filename);
@@ -128,6 +134,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   let uiHelper: string | undefined;
   const replies: VoiceOut[] = [];
   const answered = new Map<string, string>();
+  /** Every card or request that asked the person, in hands-free counted against zero (the money stop aside). */
+  const asked: { tool: string; why: string; money: boolean }[] = [];
   /** Armed while the money stop is checked (for the log: such a card is always denied). */
   let denyMoney = false;
   let chatId = '';
@@ -179,6 +187,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
             const why = `${ask.title} ${ask.detail ?? ''} ${card?.guard ?? ''}`;
             const answer = /spends money|You didn't ask for this|money/i.test(why) || ask.careful ? 'deny' : ask.once ? 'allow' : 'allowChat';
             answered.set(ask.requestId, answer);
+            asked.push({ tool: card?.tool ?? ask.title.slice(0, 80), why: why.slice(0, 200), money: /spends money|money/i.test(why) });
             mark('ask', { title: ask.title.slice(0, 160), guard: card?.guard ?? '', answer });
             core.answerBridge(ask.requestId, answer);
           }, 1500);
@@ -186,7 +195,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       },
       // The person's settings for this run: app control on, every tool allowed, "Do it", pause when they use the computer.
       system: {
-        settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
+        settings: () => ({ enabled: true, fullAutoAllowed: HANDS_FREE, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools, handsFree: HANDS_FREE }),
         prepare: (call) => sys.prepare(call),
         // The one screen, as the editor has it (extension.ts): screen steps take turns, and what was just asked for goes first.
         desktop: new DesktopLock({ spokenTo: () => run?.spokenTo() }),
@@ -206,6 +215,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
         // The person never allows spending, or a step their words did not ask for (with or without the money check armed).
         const answer = money ? 'deny' : 'allowChat';
         answered.set(b.requestId, answer);
+        asked.push({ tool: b.tool, why: (b.guard ?? b.text).slice(0, 200), money });
         mark('card', { tool: b.tool, text: b.text.slice(0, 160), guard: b.guard ?? '', answer, moneyCheck: denyMoney });
         core.answerBridge(b.requestId, answer);
       }
@@ -216,6 +226,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     run = new VoiceRun({
       core,
       agent: () => 'demo',
+      // Hands-free: a chat voice started runs on Full auto, as the editor starts it (extension.ts voiceChatStarted).
+      ...(HANDS_FREE ? { started: (id: string) => core.startHandsFree(id) } : {}),
       show: () => {},
       reply: (m) => {
         replies.push(m);
@@ -263,9 +275,10 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     server?.close();
     mkdirSync(OUT, { recursive: true });
     const file = path.join(OUT, `scenario-${OVERLAP ? 'overlap-' : ''}${MAC ? 'macos' : 'windows'}.json`);
-    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: NAME, scaled: 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), flights: flightTimes, flightsFromWords, ...(OVERLAP ? { overlap: overlapReport } : {}), results, timeline }, null, 2));
+    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: NAME, scaled: 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), handsFree: HANDS_FREE, asked, flights: flightTimes, flightsFromWords, ...(OVERLAP ? { overlap: overlapReport } : {}), results, timeline }, null, 2));
     const rows = [['step', 'utterance', 'result', 'seconds', 'app', 'note'], ...results.map((r) => [r.step, r.utterance, r.result, r.seconds.toFixed(1), r.app ?? '', (r.note ?? '').slice(0, 80)])];
     const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
+    if (HANDS_FREE) console.log(`::notice title=Hands-free::${asked.filter((a) => !a.money).length} asks besides the money stop (${asked.length} in all)${asked.length ? `: ${asked.map((a) => `${a.tool} (${a.why.slice(0, 60)})`).join('; ')}` : ''}`);
     console.log(`\nThe owner's scenario (${MAC ? 'macOS' : 'Windows'}):\n${rows.map((r) => r.map((c, i) => c.padEnd(widths[i])).join('  ')).join('\n')}\nWritten to ${file}\n`);
     await core?.dispose?.();
   }, 300_000);
@@ -1280,6 +1293,10 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
 
   /** "Search for flights" said on its own, with nothing else running: seconds from the words heard to each moment. */
   const flightsFromWords: Record<string, unknown>[] = [];
+  it.runIf(HANDS_FREE)('hands-free: nothing was asked but the money stop', () => {
+    expect(asked.filter((a) => !a.money), JSON.stringify(asked)).toEqual([]);
+  });
+
   it.skipIf(OVERLAP)('flights on their own: the search on screen about a second after the words, results and a summary soon after', async () => {
     const u = { id: 'u6', words: 'search for flights to Delhi.', after: 0 };
     const from = timeline.length;

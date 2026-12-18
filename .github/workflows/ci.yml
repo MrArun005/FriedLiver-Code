@@ -342,6 +342,29 @@ jobs:
           name: scenario-overlap-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
           path: ${{ runner.temp }}/scenario-overlap
           if-no-files-found: warn
+      # The owner's scenario again with hands-free on (one Allow, "Hey Jarvis, allow always"): the same requests by voice,
+      # and every card that still asks is counted; none may but the money stop. Windows, recorded.
+      - name: The owner's scenario, hands-free
+        if: always() && runner.os == 'Windows' && !inputs.coverage_only
+        timeout-minutes: 60
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_SCENARIO: '1'
+          FRIEDLIVER_SCENARIO_HANDSFREE: '1'
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
+          FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/scenario-handsfree
+          FRIEDLIVER_SCENARIO_RECORD: ${{ vars.FRIEDLIVER_SCENARIO_RECORD || '1' }}
+        run: |
+          npm ci
+          npx vitest run test/scenario.test.ts
+      - name: The owner's scenario, hands-free, recorded
+        if: always() && runner.os == 'Windows' && !inputs.coverage_only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-handsfree-windows
+          path: ${{ runner.temp }}/scenario-handsfree
+          if-no-files-found: warn
       # Real stores in Chrome (test/realStores.test.ts): apple.com, Microsoft's store, amazon.com. Add an accessory to
       # the cart in "Do it" (it spends nothing), see it in the cart, and press Checkout only to see the money stop ask
       # and the person refuse. No sign-in, nothing bought; a CAPTCHA or a block is recorded, never solved.
