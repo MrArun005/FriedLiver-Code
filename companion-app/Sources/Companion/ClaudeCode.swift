@@ -17,6 +17,8 @@ final class ClaudeCodeListener {
 
     var onEvent: (ClaudeEvent) -> Void = { _ in }
     private var timer: Timer?
+    /// The events folder, watched: a card the moment Claude Code drops a file, not at the next second.
+    private var folderWatch: DispatchSourceFileSystemObject?
 
     /// Claude Code's settings as they are; nil when the file is there but cannot be read as settings (then it is left alone).
     private func settings() -> [String: Any]? {
@@ -51,8 +53,33 @@ final class ClaudeCodeListener {
     }
 
     func start() {
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.read() }
+        // Still looked at every second, in case the folder is made or replaced after the watch began.
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            self?.watchFolder()
+            self?.read()
+        }
         timer?.tolerance = 0.2
+        watchFolder()
+    }
+
+    /// A file renamed into the folder (the hook writes <name>.part, then moves it) is a write to the folder.
+    private func watchFolder() {
+        guard folderWatch == nil else { return }
+        let fd = open(ClaudeCodeListener.eventsFolder.path, O_EVTONLY)
+        guard fd >= 0 else { return } // not made yet: the timer tries again
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .delete, .rename], queue: .main)
+        source.setEventHandler { [weak self] in
+            guard let self else { return }
+            if source.data.contains(.delete) || source.data.contains(.rename) {
+                source.cancel() // the folder itself went: watched again once it is back
+                self.folderWatch = nil
+                return
+            }
+            self.read()
+        }
+        source.setCancelHandler { close(fd) }
+        folderWatch = source
+        source.resume()
     }
 
     private func read() {
