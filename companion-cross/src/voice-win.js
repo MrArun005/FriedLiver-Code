@@ -155,6 +155,7 @@ public static class FlVoice {
       bool told = false; string guess = null; float guessSure = 0f;
       WakeEngine.SpeechDetected += delegate(object s, SpeechDetectedEventArgs e) { told = false; guess = null; };
       WakeEngine.SpeechHypothesized += delegate(object s, SpeechHypothesizedEventArgs e) {
+        if (WakeDebug) Console.Error.WriteLine("wake-debug guess " + (e.Result.Grammar == null ? "?" : e.Result.Grammar.Name) + " " + e.Result.Confidence.ToString("0.00", CultureInfo.InvariantCulture) + " " + e.Result.Text);
         if (told || guess != null || e.Result.Grammar == null || e.Result.Grammar.Name != "wake" || e.Result.Confidence < 0.5f) return;
         if (NameEnd(e.Result, names) < 0) return;
         guess = e.Result.Text; guessSure = e.Result.Confidence;
@@ -162,6 +163,7 @@ public static class FlVoice {
       // The utterance ended: the wake grammar's own result, the phrase in dictation's words, or an early guess, timed
       // by hearing the utterance's audio again with the wake grammar alone (where the name ends: what follows is the request).
       EventHandler<RecognitionEventArgs> ended = delegate(object s, RecognitionEventArgs e) {
+        if (WakeDebug && e.Result != null) Console.Error.WriteLine("wake-debug " + (e is SpeechRecognizedEventArgs ? "heard " : "rejected ") + (e.Result.Grammar == null ? "?" : e.Result.Grammar.Name) + " " + e.Result.Confidence.ToString("0.00", CultureInfo.InvariantCulture) + " " + e.Result.Text);
         if (told || e.Result == null) return;
         long end = 0;
         float sure = e.Result.Confidence;
@@ -189,6 +191,9 @@ public static class FlVoice {
       return true;
     } catch (Exception e) { Out("{\"error\":" + Str("The wake word didn't start: " + e.Message) + ",\"code\":\"recognition\"}"); return false; }
   }
+
+  /** FL_WAKE_DEBUG=1 (CI, when a wake check fails): each guess and result of the wake recognizer, on stderr. */
+  static readonly bool WakeDebug = Environment.GetEnvironmentVariable("FL_WAKE_DEBUG") == "1";
 
   static void TellWake(string heard, float sure, long end) {
     // Where it ended in the microphone's own samples too, when they are being taken (whisper: what follows is the request).
@@ -578,7 +583,7 @@ function runHelper(args, onEvent, onExit) {
     for (const l of lines) { const e = voice.parseHelperLine(l.trim()); if (e) onEvent(corrected(e)); }
   });
   child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (d) => { errors = (errors + d).slice(-2000); });
+  child.stderr.on('data', (d) => { errors = (errors + d).slice(process.env.FL_WAKE_DEBUG === '1' ? -16000 : -2000); });
   child.stdin.on('error', () => {});
   child.on('error', (err) => { onEvent({ kind: 'error', code: 'unavailable', message: `The speech helper didn't start: ${err.message}` }); });
   child.on('exit', (code) => onExit && onExit(code, errors));
@@ -662,7 +667,7 @@ function wakeFile(wave, name, timeoutMs = 150_000, bare = false) {
     const child = runHelper(['-Mode', 'wakefile', '-Wave', wave, '-Wake', file], (e) => {
       if (e.kind === 'wake' && !result) result = { wake: true, heard: e.heard, confidence: e.confidence, endMs: e.endMs };
       else if (e.kind === 'error' && !result) result = { wake: false, error: e.message, code: e.code };
-    }, (code, errors) => { clearTimeout(timer); resolve(result || (code === 0 ? { wake: false } : { wake: false, error: `the helper exited with ${code}: ${voice.clean(errors).slice(0, 400)}`, code: 'recognition' })); });
+    }, (code, errors) => { clearTimeout(timer); const debug = process.env.FL_WAKE_DEBUG === '1' ? { debug: errors } : {}; resolve(result ? { ...result, ...debug } : (code === 0 ? { wake: false, ...debug } : { wake: false, error: `the helper exited with ${code}: ${voice.clean(errors).slice(0, 400)}`, code: 'recognition' })); });
     const timer = setTimeout(() => { child.kill(); resolve(result || { wake: false, error: 'timed out', code: 'recognition' }); }, timeoutMs);
   });
 }

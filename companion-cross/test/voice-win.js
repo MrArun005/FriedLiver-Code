@@ -84,6 +84,14 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
       console.log(`::warning title=Wake word check skipped::no speech recognizer on this runner: ${woke.error}`);
     } else {
       console.log(`voice-win: wake word: ${JSON.stringify(woke)}`);
+      if (!woke.wake) {
+        // What the recognizer guessed and heard, to see why (FL_WAKE_DEBUG: the helper says each guess on stderr).
+        process.env.FL_WAKE_DEBUG = '1';
+        const again = await voiceWin.wakeFile(wave, 'Thor');
+        delete process.env.FL_WAKE_DEBUG;
+        console.log(`voice-win: wake word again, with its guesses: ${JSON.stringify({ ...again, debug: undefined })}
+${again.debug || '(no trace)'}`);
+      }
       assert.ok(woke.wake, `the wake grammar heard "Hey Thor" (${woke.error || 'not heard'})`);
       assert.ok(woke.endMs > 0, 'it says where the wake word ends');
       const rest = voiceWin.trimWave(wave, path.join(work, 'wake-rest.wav'), woke.endMs);
