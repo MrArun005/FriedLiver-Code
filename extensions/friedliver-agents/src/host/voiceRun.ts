@@ -6,7 +6,7 @@ import { instantCall, matchInstant, matchModeChange, refused, type Instant, type
 import type { AgentKey, ChatView } from '../shared/model';
 import { DEFAULT_VOICE_TIMING, doneLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
-import { moreAsked, newTaskAfter, pickTask, splitTasks, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
+import { moreAsked, newTaskAfter, pickTask, splitTasks, taskName, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
 
 /** The named agents, for "Hey Pilot, …" (host/workforce.ts). */
 export interface VoiceCrew {
@@ -394,12 +394,15 @@ export class VoiceRun {
     };
     if (to) {
       const card = this.cards.find((c) => c.chatId === to)!;
+      // Back to a task other than the one just spoken to: said, so the person knows where the words went.
+      const back = !follows && to !== this.chatId ? taskName(card.asked) : undefined;
       card.asked = moreAsked(card.asked, text);
       card.at = now;
       remember(to);
       const { into, done } = await core.followUp(to, text);
       done.then(() => this.finished(to, now), failed);
       this.deps.reply({ type: 'sent', text, into });
+      if (back) this.deps.reply({ type: 'said', agent: core.chat(to)?.label ?? 'FriedLiver', text: `Back to “${back}”.` });
       return;
     }
     const agent = this.deps.agent();

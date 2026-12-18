@@ -91,6 +91,13 @@ export function pickTask(text: string, tasks: readonly TaskCard[], now: number):
   return undefined;
 }
 
+/** How a task is named when a request goes back to it: its first request's first words. */
+export function taskName(asked: string): string {
+  const words = asked.trim().replace(/^(?:and|then|also|now)\s+/i, '').split(/\s+/);
+  const name = words.slice(0, 6).join(' ').replace(/[.,;:!?]+$/, '');
+  return words.length > 6 ? `${name}…` : name;
+}
+
 /** What was asked of a task with one more request, the newest kept when it grows long. */
 export function moreAsked(before: string, more: string): string {
   const all = `${before} ${more}`.trim();

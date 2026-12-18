@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moreAsked, newTaskAfter, pickTask, splitTasks, stem, TASK_FORGET_MS, TASK_IT_MS, topicWords, type TaskCard } from '../src/shared/dispatch';
+import { moreAsked, newTaskAfter, pickTask, splitTasks, stem, taskName, TASK_FORGET_MS, TASK_IT_MS, topicWords, type TaskCard } from '../src/shared/dispatch';
 
 const game: TaskCard = { chatId: 'game', asked: 'make a tic-tac-toe game in VS Code', at: 1000 };
 const flight: TaskCard = { chatId: 'flight', asked: 'and find me a flight to Delhi', at: 2000 };
@@ -87,4 +87,9 @@ describe('"do this and do that": one breath, several tasks', () => {
     expect(newTaskAfter('make a game', 'make it blue')).toBe(false);
     expect(newTaskAfter('make a game', 'open Chrome')).toBe(false);
   });
+});
+
+it('a task is named by its first request\'s first words', () => {
+  expect(taskName('and find me a flight to Delhi.')).toBe('find me a flight to Delhi');
+  expect(taskName('make a tic-tac-toe game in VS Code')).toBe('make a tic-tac-toe game in VS…');
 });

@@ -643,11 +643,17 @@ describe('separate tasks: the brain in front of the agents', () => {
       'send chat-3 open a whiteboard and draw a tree',
       'followUp chat-1 change the button colour of the game',
     ]);
-    expect(replies.at(-1)).toEqual({ type: 'sent', text: 'change the button colour of the game', into: 'turn' });
+    expect(replies.slice(-2)).toEqual([
+      { type: 'sent', text: 'change the button colour of the game', into: 'turn' },
+      // Said, so the person knows where the words went.
+      { type: 'said', agent: 'Claude', text: 'Back to “make a tic-tac-toe game in VS…”.' },
+    ]);
     // "Make it bigger": the task spoken to last (the game, just now).
     now = 40_000;
     await run.take({ type: 'final', utterance: 'u5', seq: 0, text: 'make it bigger' });
     expect(calls.at(-1)).toBe('followUp chat-1 make it bigger');
+    // The task just spoken to: nothing to say about where it went.
+    expect(replies.at(-1)).toMatchObject({ type: 'sent', text: 'make it bigger' });
     // "Stop" stops every task that works.
     chats.get('chat-2')!.busy = true;
     chats.get('chat-3')!.busy = false;
