@@ -28,7 +28,7 @@ function app(nodes: Node[], onAct: (e: Exec, nodes: Node[]) => Node[] = (_e, n) 
       let out: object = { ok: true };
       if (e.args[0] === 'describe') out = window.find((n) => n.id === e.args[2]) ?? { error: 'gone' };
       else if (e.args[0] === 'read') out = { title: 'Shopping', nodes: e.args[2] === '-' ? window : window.filter((n) => n.id === e.args[2]) };
-      else if (e.args[0] === 'act' || e.args[0] === 'keys') window = onAct(e, window).map((n) => ({ ...n }));
+      else if (e.args[0] === 'act' || e.args[0] === 'keys' || e.args[0] === 'type') window = onAct(e, window).map((n) => ({ ...n }));
       return { code: 0, stdout: JSON.stringify({ trusted: true, ...out }) + '\n', stderr: '' };
     },
   });
@@ -73,6 +73,42 @@ describe('a press or keys that changed nothing is not reported as done', () => {
     await read(sys);
     const p = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.3', action: 'press' });
     expect(await p.thenRead!.run(signal)).toMatch(/^Not confirmed: Press button “Bold” in Notes, but nothing[\s\S]*Nothing changed\.$/);
+  });
+});
+
+describe('typing into an empty document is read back', () => {
+  const NOTE: Node[] = [
+    { id: '0', role: 'window', name: 'Untitled' },
+    { id: '0.0', role: 'text area', name: 'Text editor', value: '' },
+  ];
+  const typing = (shows: (typed: string) => string) => app(NOTE, (e, nodes) => nodes.map((x) => (x.id === '0.0' ? { ...x, value: shows(e.input ?? '') } : x)));
+  const type = async (sys: SystemControl, text: string) => (await sys.prepare({ tool: 'system_ui_type', app: 'Notes', text })).run(signal);
+  const TIPS = '1. Arrive a little early and get settled.\n2. Introduce yourself.';
+
+  it('holds what was typed (line breaks and spacing aside): typed, no warning', async () => {
+    const { sys } = typing((t) => t.replace(/\n/g, '\r'));
+    await read(sys);
+    const said = await type(sys, TIPS);
+    expect(said).toMatch(/^Typed 64 characters in Notes\./);
+    expect(said).not.toMatch(/not what was typed/);
+  });
+
+  it('holds something else (keys the app took wrong, as a tester saw in Notepad): the agent is told what it holds', async () => {
+    const { sys } = typing(() => '1. Arrive   little aarly ddd eet eettled. . Introduce yourself.');
+    await read(sys);
+    expect(await type(sys, TIPS)).toBe(
+      'Typed 64 characters in Notes. But read back, the text area holds “1. Arrive little aarly ddd eet eettled. . Introduce yourself.”, not what was typed: some keys did not arrive as sent. Fix the text (for example select all and type it again), then read the window to check it before saying it is done.',
+    );
+  });
+
+  it('read back cut short is checked only as far as it goes; a document that held text before is not checked', async () => {
+    const long = 'word '.repeat(100).trim();
+    const cut = typing((t) => `${t.slice(0, 280)}…`);
+    await read(cut.sys);
+    expect(await type(cut.sys, long)).not.toMatch(/not what was typed/);
+    const full = app([{ id: '0', role: 'window', name: 'Notes' }, { id: '0.0', role: 'text area', name: 'Text editor', value: 'old' }], (e, nodes) => nodes.map((x) => (x.id === '0.0' ? { ...x, value: `old${e.input ?? ''}` } : x)));
+    await read(full.sys);
+    expect(await type(full.sys, 'milk')).not.toMatch(/not what was typed/);
   });
 });
 

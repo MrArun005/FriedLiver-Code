@@ -2758,7 +2758,7 @@ export class SystemControl {
    * as done. Changed: ids from the agent's last read are checked before they are used again. Only whether it changed
    * is said, never what the window shows.
    */
-  private async effect(app: RunningApp, said: string, signal: AbortSignal, plainly = `${said} ${READ_AGAIN}`): Promise<string> {
+  private async effect(app: RunningApp, said: string, signal: AbortSignal, plainly = `${said} ${READ_AGAIN}`, check?: (nodes: UiNode[]) => string | undefined): Promise<string> {
     const was = this.seen.get(app.pid);
     let now: { title: string; nodes: UiNode[] };
     try {
@@ -2766,6 +2766,11 @@ export class SystemControl {
       now = { title: plain(v.title ?? '', 200), nodes: tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes)) };
     } catch {
       return `${said} FriedLiver could not read ${app.name}'s window afterwards to check that it worked: read it (system_ui_read) before the next step.`;
+    }
+    const wrong = check?.(now.nodes);
+    if (wrong) {
+      this.stale.add(app.pid);
+      return `${said} ${wrong}`;
     }
     // Nothing to compare with (the agent never read this window, or it has none FriedLiver can read).
     if (!was || !now.nodes.length) return plainly;
@@ -3586,13 +3591,15 @@ export class SystemControl {
           const anyField = hooks.approved === `${steady} where the keyboard focus is`;
           if (!anyField && `${steady} ${there.where}` !== hooks.approved) throw new Error(`What this would type into changed after the user approved it (now: ${there.where}). Nothing was typed. Ask again.`);
         }
+        // Typed into an empty document: afterwards it should hold just what was typed, so a key the app took wrong shows.
+        const blank = this.emptyDocument(app.pid);
         this.noteWritten(app.pid, call.text);
         this.selectedAll.delete(app.pid);
         await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
         this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
         const said = `Typed ${call.text.length} characters in ${app.name}. Take a new screenshot (system_screenshot_window) before the next step.`;
         // Typing that changed nothing in the window went nowhere it can see (no field took it): not reported as done.
-        return this.effect(app, `Typed ${call.text.length} characters in ${app.name}.`, signal, said);
+        return this.effect(app, `Typed ${call.text.length} characters in ${app.name}.`, signal, said, blank ? (nodes) => typedWrong(nodes, call.text) : undefined);
       },
     };
   }
@@ -3710,6 +3717,24 @@ const notConfirmed = (said: string, app: string): string =>
  * Whether a field read back holds what was filled: the same letters and digits, in any case and spacing; a value cut
  * short ("…") by its start; or a field that formats what it is given (a phone number, an amount) by its digits.
  */
+/**
+ * After typing into an empty document: what its text area holds now when that is not what was typed (an app that took
+ * some keys wrong: a tester's Notepad showed "aarly ddd eet" for "early and get"), as a sentence for the agent.
+ * Undefined when it holds it, or when there is no single text area to tell by.
+ */
+export function typedWrong(nodes: UiNode[], typed: string): string | undefined {
+  const areas = nodes.filter((n) => n.role === 'text area' || n.role === 'document');
+  if (areas.length !== 1) return undefined;
+  const now = areas[0].value ?? '';
+  const norm = (x: string) => x.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  const [n, w] = [norm(now), norm(typed)];
+  if (n === w) return undefined;
+  // Read back cut short ("…", or NFKC's three dots): what is there is how it starts.
+  const cut = n.endsWith('...') ? n.slice(0, -3) : undefined;
+  if (cut !== undefined && w.startsWith(cut)) return undefined;
+  return `But read back, the text area holds ${now ? quote(plain(now, 160), 160) : 'nothing'}, not what was typed: some keys did not arrive as sent. Fix the text (for example select all and type it again), then read the window to check it before saying it is done.`;
+}
+
 function holds(now: string, want: string): boolean {
   const norm = (x: string) => x.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
   const [n, w] = [norm(now), norm(want)];
