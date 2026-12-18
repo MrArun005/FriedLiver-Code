@@ -368,7 +368,9 @@ export function commandGuard(line: string, fresh: ReadonlySet<string>, fullAuto 
   const psRuns = fullAuto && handsFree ? PS_FETCH_OR_CODE.test(line) || (PS_STARTS.test(line) && !startsOnlyApps(line, fresh)) : PS_FETCH_OR_RUN.test(line);
   if (powershell && psRuns) return `${STILL_ASKS}: the command downloads or starts other code in PowerShell`;
   for (const [, value] of line.matchAll(ASSIGNED)) {
-    const hit = valueFiles(value).find((f) => fresh.has(f));
+    // Hands-free: a document the chat wrote ($f = "tic-tac-toe.html", then read it) is not a program; a script or one with no
+    // extension still asks.
+    const hit = valueFiles(value).find((f) => fresh.has(f) && !(fullAuto && handsFree && /\.\w+$/.test(f) && !RUNNABLE_EXT.test(f)));
     if (hit) return `${STILL_ASKS}: the command points a variable at ${hit}, a file this chat just downloaded or wrote`;
   }
   if (fullAuto && handsFree) {

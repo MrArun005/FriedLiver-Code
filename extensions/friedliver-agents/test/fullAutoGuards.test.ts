@@ -230,6 +230,14 @@ describe('hands-free: a chat voice started asks only for what matters', () => {
 
   it('outside hands-free, Start-Process asks as before', () => expect(commandGuard('Start-Process chrome', none, true, true, false)).toMatch(/starts other code in PowerShell/));
 
+  it('a variable pointing at a document the chat wrote is fine; at a script it wrote, it still asks', () => {
+    const fresh = new Set(['tic-tac-toe.html', 'build.ps1']);
+    const line = "$f = \"tic-tac-toe.html\"; $html = Get-Content $f -Raw; $js = [regex]::Match($html, '(?s)<script>(.*)</script>').Groups[1].Value; Set-Content \"$env:TEMP\\ttt-check.js\" $js; node --check \"$env:TEMP\\ttt-check.js\" && \"JS syntax OK\"";
+    expect(commandGuard(line, fresh, true, true, true)).toBeUndefined();
+    expect(commandGuard(line, fresh, true, true, false)).toMatch(/Full auto still asks/);
+    expect(commandGuard('$s = "build.ps1"; Get-Content $s', fresh, true, true, true)).toMatch(/points a variable at build\.ps1/);
+  });
+
   it('only on Full auto: a lower level is not changed', () => {
     expect(commandGuard('rm notes.txt', none, false, false, true)).toBeUndefined();
     expect(commandGuard("echo 'a'", none, true, false, false)).toMatch(/quotes, backslashes/);
