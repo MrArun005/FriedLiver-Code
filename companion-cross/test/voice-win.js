@@ -135,7 +135,7 @@ $s.Dispose()`, { VOICE_WAV: file, VOICE_SAID: text });
       const named = path.join(work, 'name-alone.wav');
       speak('Jarvis, open Notepad and type hello', named);
       const off = await voiceWin.wakeFile(named, 'Jarvis', 150_000, false, true); // without the guard the grammar hears "okay Jarvis"
-      const on = await voiceWin.wakeFile(named, 'Jarvis', 150_000, true, true);
+      const on = await voiceWin.wakeFile(named, 'Jarvis', 150_000, true); // Name Alone turns the guard off unless chosen (main.js wakeStrictNow)
       console.log(`voice-win: name alone off ${JSON.stringify(off)}, on ${JSON.stringify(on)}`);
       assert.ok(on.wake, `the name alone woke it (${on.error || 'not heard'})`);
       assert.ok(wake.matchWakeAny(on.heard, ['Jarvis'], true), `what it heard matches the name alone ("${on.heard}")`);

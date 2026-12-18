@@ -299,7 +299,7 @@ function menuTemplate() {
         { label: "Use the Character's Name", type: 'checkbox', checked: !String(settings.wakeName || '').trim(), click: (item) => setWakeOverride(item.checked ? '' : wakeNameNow()) },
         { label: `Name: ${wakeNameNow()}…`, click: openWakeName },
         { label: `Name Alone: “${wakeNameNow()}” Wakes Me Too`, type: 'checkbox', checked: !!settings.wakeBare, click: (item) => setWakeBare(item.checked) },
-        { label: 'Fewer False Wakes', type: 'checkbox', checked: settings.wakeStrict !== false, click: (item) => { settings.wakeStrict = item.checked; saveSettings(); wakeRename(); } },
+        { label: 'Fewer False Wakes', type: 'checkbox', checked: wakeStrictNow(), click: (item) => { settings.wakeStrict = item.checked; saveSettings(); wakeRename(); } },
         ...(settings.wakeWord ? [{ label: settings.wakeMuted ? 'Unmute Wake Word' : 'Mute Wake Word', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
         { label: 'Sensitivity', submenu: wakeControls.SENSITIVITIES.map((s) => ({ label: wakeControls.TITLES[s], type: 'radio', checked: wakeControls.sensitivity(settings.wakeSensitivity) === s, click: () => { settings.wakeSensitivity = s; saveSettings(); } })) },
         { label: 'Its own small recognizer listens while on', enabled: false },
@@ -1052,6 +1052,15 @@ function wakeNameNow() {
   return wake.effectiveName(settings.wakeName, character);
 }
 /** Whether the name alone wakes it now: turned on (Wake Word › Name Alone) and the name long enough (wake.bareAllowed). */
+/**
+ * Fewer False Wakes: on by default, but not with Name Alone unless chosen: on CI's runner "Jarvis, open Notepad" did not
+ * wake it with both (dictation did not give the name first), where it did with the wake grammar alone.
+ */
+function wakeStrictNow() {
+  if (typeof settings.wakeStrict === 'boolean') return settings.wakeStrict;
+  return !settings.wakeBare;
+}
+
 function wakeBareNow() { return !!settings.wakeBare && wake.bareAllowed(wakeNameNow()); }
 /** What the person says to wake it: "Hey Jarvis", or "Jarvis" when the name alone wakes it. */
 function wakeSaid() { return wake.wakePhrase(wakeNameNow(), wakeBareNow()); }
@@ -1079,7 +1088,7 @@ function wakeRename() {
 }
 function wakeListen() {
   if (!VOICE.ok || !settings.wakeWord || settings.wakeMuted || voiceNow.utterance || notesNow.id) { listener?.wakeOff(); wakeListening = false; wakeShown(); return; }
-  voiceWin.setWakeName(wakeNames(), !!settings.wakeBare, settings.wakeStrict !== false);
+  voiceWin.setWakeName(wakeNames(), !!settings.wakeBare, wakeStrictNow());
   listener = listener || makeListener();
   listener.wakeOn();
   wakeListening = true;
