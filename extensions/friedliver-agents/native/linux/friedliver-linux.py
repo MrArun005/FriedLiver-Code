@@ -143,8 +143,55 @@ def process_name(pid):
         return ''
 
 
+def desktop_dirs():
+    home = ENV.get('XDG_DATA_HOME') or os.path.join(os.path.expanduser('~'), '.local', 'share')
+    return [os.path.join(d, 'applications') for d in [home, *(ENV.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share').split(':')] if d]
+
+
+_DESKTOP = None
+
+
+def desktop_names():
+    """Each shown app entry's Name, by its StartupWMClass and by the program its Exec runs (past `env` and its
+    VAR=value words), lower case. The first folder wins, as the desktop's own menus do."""
+    global _DESKTOP
+    if _DESKTOP is not None:
+        return _DESKTOP
+    by_class, by_program = {}, {}
+    for d in desktop_dirs():
+        try:
+            files = sorted(f for f in os.listdir(d) if f.endswith('.desktop'))
+        except OSError:
+            continue
+        for f in files:
+            try:
+                with open(os.path.join(d, f), encoding='utf-8', errors='replace') as fh:
+                    text = fh.read(65536)
+            except OSError:
+                continue
+            entry = text.split('[Desktop Entry]', 1)[-1].split('\n[', 1)[0]
+            keys = dict(re.findall(r'^([A-Za-z]+)=(.*)$', entry, re.M))
+            if keys.get('Type') != 'Application' or keys.get('NoDisplay') == 'true' or keys.get('Hidden') == 'true' or not keys.get('Name'):
+                continue
+            words = [w for w in keys.get('Exec', '').split() if '%' not in w]
+            if words and os.path.basename(words[0]) == 'env':
+                words = words[1:]
+            while words and '=' in words[0] and not words[0].startswith('-'):
+                words = words[1:]
+            if keys.get('StartupWMClass'):
+                by_class.setdefault(keys['StartupWMClass'].lower(), keys['Name'])
+            if words:
+                by_program.setdefault(os.path.basename(words[0]).lower(), keys['Name'])
+    _DESKTOP = (by_class, by_program)
+    return _DESKTOP
+
+
 def app_name(pid, w=None):
-    return (window_class(w) if w else '') or process_name(pid) or f'process {pid}'
+    """The app's name as its menu entry gives it (the name system_open takes), else its window class or process."""
+    cls = window_class(w) if w else ''
+    proc = process_name(pid)
+    by_class, by_program = desktop_names()
+    return by_class.get(cls.lower()) or by_program.get(proc.lower()) or cls or proc or f'process {pid}'
 
 
 def front_window(pid):
@@ -173,6 +220,25 @@ def active_window():
 def focused_pid():
     w = active_window()
     return window_pid(w) if w else None
+
+
+def click_centre(e, w):
+    """A real left click on the middle of a control, only when that point is on it and inside window w."""
+    c = e.get_component_iface()
+    if not c:
+        return False
+    box = c.get_extents(Atspi.CoordType.SCREEN)
+    area = geometry(w)
+    if not area or box.width <= 0 or box.height <= 0:
+        return False
+    cx, cy = box.x + box.width // 2, box.y + box.height // 2
+    if not (area['x'] <= cx < area['x'] + area['width'] and area['y'] <= cy < area['y'] + area['height']):
+        return False
+    if not c.contains(cx, cy, Atspi.CoordType.SCREEN):
+        return False
+    x('xdotool', 'mousemove', '--sync', str(cx), str(cy), 'click', '1', timeout=4)
+    time.sleep(SETTLE_S)
+    return True
 
 
 def bring_to_front(pid, w):
@@ -233,6 +299,9 @@ SHOWN_UNNAMED = {'button', 'text field', 'text area', 'search field', 'checkbox'
                  'combo box', 'tab', 'tabs', 'stepper', 'web page', 'row', 'table', 'list', 'outline', 'toolbar', 'dialog', 'window', 'menu bar'}
 NO_VALUE = {'text', 'heading', 'link', 'button', 'menu item', 'menu', 'image', 'group', 'window'}
 PRESS_NAMES = ('click', 'press', 'activate', 'jump', 'toggle', 'open')
+# Actions that only move focus. Web pages in Qt (Falkon and others) give a button only "SetFocus", and doing it
+# presses nothing, so a press there is a real click on the control's centre instead.
+FOCUS_ONLY = ('setfocus', 'focus', 'grabfocus')
 
 
 def S(name):
@@ -806,10 +875,14 @@ def ui_main():
                         ok = sel.select_child(e.get_index_in_parent())
                 if not ok:
                     act = e.get_action_iface()
-                    if act:
-                        names = [(act.get_action_name(i) or '').lower() for i in range(act.get_n_actions())]
-                        index = next((i for i, n in enumerate(names) if n in PRESS_NAMES), 0 if names else None)
-                        ok = index is not None and act.do_action(index)
+                    names = [(act.get_action_name(i) or '').lower() for i in range(act.get_n_actions())] if act else []
+                    index = next((i for i, n in enumerate(names) if n in PRESS_NAMES), None)
+                    if index is None and names and not all(n in FOCUS_ONLY for n in names):
+                        index = 0
+                    if index is not None:
+                        ok = act.do_action(index)
+                    elif not ENV.get('FL_UI_BACKGROUND') and w:
+                        ok = click_centre(e, w)
             elif how == 'focus':
                 c = e.get_component_iface()
                 ok = bool(c and c.grab_focus())
