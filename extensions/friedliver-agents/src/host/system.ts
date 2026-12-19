@@ -2535,8 +2535,14 @@ export class SystemControl {
         const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string; frame?: unknown }>(['describe', String(app.pid), call.id], new AbortController().signal);
         if (c.secure) throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
-        const role = plain(c.role ?? 'control', 40);
-        const label = plain(c.name ?? '', 120);
+        const same = (a: string, b: string) => a.replace(/…$/, '').slice(0, 100) === b.replace(/…$/, '').slice(0, 100);
+        // The window moved along by itself since the agent read it (CI's Character Map: a tooltip shown at its top put
+        // every id after it one place down, and the id read named the field's label). On Windows the control the agent
+        // read is the one meant: named on the card, and found again beside the id when acting (the helper's Moved).
+        const was = this.known.get(app.pid)?.get(call.id);
+        const movedOn = this.platform === 'win' && !this.stale.has(app.pid) && was && (was.role !== plain(c.role ?? 'control', 40) || !same(was.name, plain(c.name ?? '', 120))) ? was : undefined;
+        const role = plain(movedOn ? movedOn.role : (c.role ?? 'control'), 40);
+        const label = plain(movedOn ? movedOn.name : (c.name ?? ''), 120);
         // A field whose name says password, PIN or one-time code, in English or another language (riskWords.ts), is
         // treated as a password field even when the app does not mark it secure.
         if (call.action === 'set_value' && isSecretName(label)) throw new Error(PASSWORD_FIELD);
@@ -2545,7 +2551,6 @@ export class SystemControl {
         // still name the same control, or nothing is done until the window is read again.
         if (this.stale.has(app.pid)) {
           const old = this.known.get(app.pid)?.get(call.id);
-          const same = (a: string, b: string) => a.replace(/…$/, '').slice(0, 100) === b.replace(/…$/, '').slice(0, 100);
           if (!old || old.role !== role || !same(old.name, label))
             throw new Error(`${app.name}'s window changed after the last step: #${call.id} is now ${thing}${old ? `, not the ${old.role}${old.name ? ` ${quote(old.name)}` : ''} you read` : ''}. Nothing was done. Read the window again (system_ui_read) and use the ids it gives.`);
         }
@@ -2570,7 +2575,7 @@ export class SystemControl {
         const inWindow = typeof c.window === 'string' && /^[0-9a-f]{16}$/.test(c.window) ? [c.window] : [];
         // Windows: the kind and name the card shows go along, so the helper acts on that control even if a tooltip or a
         // new row moved its id in the meantime (and on nothing, if it is gone).
-        const expect = this.platform === 'win' ? [c.role ?? '', c.name ?? ''] : inWindow;
+        const expect = this.platform === 'win' ? (movedOn ? [movedOn.role, movedOn.name] : [c.role ?? '', c.name ?? '']) : inWindow;
         const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, 'set', ...expect], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...expect]);
         // Shown on screen by the FriedLiver pointer while it acts (pointerOverlay.ts), started now while the user is asked.
         // For "Undo last action": the field's value just before it is filled (appUndo.ts says what can be put back). Read

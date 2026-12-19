@@ -565,6 +565,22 @@ describe('SystemControl: inside an app, on Windows', () => {
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.9', action: 'press' })).once).toBe(true);
   });
 
+  it('a tooltip that moved every id along: the control the agent read is named and acted on, not the label in its place', async () => {
+    // CI's Character Map: read with the text field at #0.2; then a tooltip came first and #0.2 became its label.
+    const { sys, ui } = winControl((call, d) =>
+      call === 'Read'
+        ? { title: 'Character Map', nodes: [{ id: '0', role: 'dialog', name: 'Character Map' }, { id: '0.1', role: 'group', name: 'Character Grid' }, { id: '0.2', role: 'text field', name: 'Characters to copy :' }] }
+        : call === 'Describe'
+          ? { role: d.id === '0.2' ? 'text' : 'control', name: 'Characters to copy :' }
+          : { ok: true },
+    );
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'notepad' })).run(signal);
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.2', action: 'focus' });
+    expect(p.text).toBe('Put the cursor in text field “Characters to copy :”');
+    await p.run(signal);
+    expect(ui().find((c) => c.script === PS.uiAct)!.data).toMatchObject({ id: '0.2', action: 'focus', role: 'text field', name: 'Characters to copy :' });
+  });
+
   it('gives text to a field as data on stdin, never in the command line or the script', async () => {
     const nasty = ['$(Remove-Item -Recurse C:\\)', "'; Stop-Computer; '", '`whoami`', '"quoted" @(evil) $env:USERPROFILE', 'line 1\nline 2', 'Ünïcødé 名前 🎵', '-EncodedCommand AAAA'];
     const { sys, ui } = winControl((call) => (call === 'Describe' ? { role: 'text field', name: 'Title' } : { ok: true }));
