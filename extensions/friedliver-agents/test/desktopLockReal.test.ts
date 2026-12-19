@@ -136,7 +136,13 @@ describe.runIf(ON)(`two agents typing at once on a real ${MAC ? 'Mac' : 'Windows
         if (MAC) {
           await call(chatId, { tool: 'system_ui_act', app, id: box.id, action: 'focus' });
           for (const p of parts) await call(chatId, { tool: 'system_ui_type', app, text: p });
-        } else for (const p of parts) await call(chatId, { tool: 'system_ui_plan', app, steps: [{ do: 'focus', id: box.id }, { do: 'type', text: p }] });
+        } else
+          for (const p of parts) {
+            const done = await call(chatId, { tool: 'system_ui_plan', app, steps: [{ do: 'focus', id: box.id }, { do: 'type', text: p }] });
+            // As a model does: the next step takes its id from the window the last one showed (Character Map's tooltip can
+            // come and go between steps, moving every id after it).
+            box = outline(done).find(isBox) ?? box;
+          }
       } catch (e) {
         // Which agent's step failed, on which control, and what the app looked like: the error alone does not say.
         const now = await call(chatId, { tool: 'system_ui_read', app }).catch((x: unknown) => String(x));
