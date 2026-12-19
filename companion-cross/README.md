@@ -87,6 +87,25 @@ own recognizer and never writes the audio. While it listens, the character wears
 folded under them. A one-time sheet first reminds you to tell the others in the call. On Linux the tile is
 greyed: notes aren't available there yet. Details: [docs/VOICE.md](../docs/VOICE.md#meeting-notes).
 
+## Maya, its voice
+
+Answers are said aloud (*Speak Replies*, on unless turned off) in **Maya's** voice: a natural voice made on this PC by
+[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0 weights), in its own process, with nothing sent
+anywhere and no audio file written. Turn on *Wake Word › Answer to “Maya”* and say **“Maya, open Notepad and type
+hello”**: her name alone wakes it (or “Hey Maya”), with *Fewer False Wakes* on. *Voice* switches between Maya and the
+system's own voice; the system's voice also takes over by itself if hers cannot start.
+
+- **Quick to answer.** The model is loaded while your request is still being worked on, and the answer is said
+  sentence by sentence (a long sentence clause by clause), so the first words play while the rest are made. On a
+  Core Ultra 5 225U laptop a warm reply started in about 1 s and was made in about 0.7 of its playing time (measured).
+- **Light when idle.** Her process held about 420 MB while she talked (measured) and is ended after 5 minutes of quiet.
+- **No GPL code.** Words are pronounced from misaki's US dictionaries (Apache-2.0, `src/maya`), their stems and
+  parts, then spelling rules written for this app (`src/maya-rules.js`); eSpeak NG is not used.
+- **What ships.** The installer carries the model (163 MB, half precision) and the voice, pinned to one Hugging Face
+  commit and checked by SHA-256 (`scripts/fetch-maya.js`), the ONNX Runtime for this platform only, and on Windows
+  Microsoft's C++ runtime beside the program (`scripts/copy-vc-runtime.js`). Maya is on Windows and Linux; the Mac
+  Companion uses the Mac's own voices.
+
 ## Prompt any app
 
 Connect an app to the character and you can type prompts into it without hunting for its window:
@@ -180,6 +199,7 @@ only file on disk besides settings is the encrypted vault; it makes no network r
 
 ```sh
 npm install
+node scripts/fetch-maya.js  # Maya's voice into vendor/maya (163 MB, pinned, SHA-256 checked)
 npm start                 # run it
 npm run dist:mac          # dmg + zip   (also dist:win, dist:linux)
 ```
@@ -190,6 +210,7 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 ## Layout
 
 - `src/main.js` — the app: tray, the character window, clipboard, the global shortcut, IPC.
+- `src/maya.js`, `src/maya-g2p.js`, `src/maya-rules.js` — Maya's voice: the model, the pronouncer, the spelling rules (no Electron; tested). `src/maya-worker.js` runs her in her own process; `src/maya-host.js` starts and ends it.
 - `src/character.html` — the see-through, click-through character window that plays the moves.
 - `src/passwords.html` — the vault's window.
 - `src/characters.js` — finding characters and moves on disk (no Electron; tested).

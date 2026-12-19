@@ -1,4 +1,6 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, clipboard, screen, shell, safeStorage, nativeTheme, globalShortcut, desktopCapturer, powerMonitor, net } = require('electron');
+// The packaged app's check of Maya's voice (scripts/check-package.js): only that runs, then it quits.
+if (process.env.COMPANION_MAYA_SELFTEST) return require('./maya-selftest.js').run(process.env.COMPANION_MAYA_SELFTEST);
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -13,6 +15,8 @@ const menuModel = require('./menu-model');
 const voice = require('./voice');
 const voiceWin = require('./voice-win');
 const whisper = require('./whisper');
+const maya = require('./maya.js');
+const { MayaHost } = require('./maya-host.js');
 const wake = require('./wake');
 const wakeControls = require('./wake-controls');
 const { VoiceLink, current: voiceLinkCurrent } = require('./voice-link');
@@ -299,6 +303,7 @@ function menuTemplate() {
         { label: "Use the Character's Name", type: 'checkbox', checked: !String(settings.wakeName || '').trim(), click: (item) => setWakeOverride(item.checked ? '' : wakeNameNow()) },
         { label: `Name: ${wakeNameNow()}…`, click: openWakeName },
         { label: `Name Alone: “${wakeNameNow()}” Wakes Me Too`, type: 'checkbox', checked: !!settings.wakeBare, click: (item) => setWakeBare(item.checked) },
+        { label: 'Answer to “Maya”', type: 'checkbox', checked: wake.cleanName(settings.wakeName || '') === 'Maya', click: (item) => answerToMaya(item.checked) },
         { label: 'Fewer False Wakes', type: 'checkbox', checked: wakeStrictNow(), click: (item) => { settings.wakeStrict = item.checked; saveSettings(); wakeRename(); } },
         ...(settings.wakeWord ? [{ label: settings.wakeMuted ? 'Unmute Wake Word' : 'Mute Wake Word', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
         { label: 'Sensitivity', submenu: wakeControls.SENSITIVITIES.map((s) => ({ label: wakeControls.TITLES[s], type: 'radio', checked: wakeControls.sensitivity(settings.wakeSensitivity) === s, click: () => { settings.wakeSensitivity = s; saveSettings(); } })) },
@@ -306,6 +311,10 @@ function menuTemplate() {
         { type: 'separator' },
         { label: 'Accurate Speech (whisper.cpp, on this PC)', type: 'checkbox', checked: settings.accurateSpeech !== false, enabled: !!whisper.findBinary(), click: (item) => setAccurateSpeech(item.checked) },
         { label: whisperNow.state === 'ready' ? 'Model ready; the audio is never kept' : whisperNow.state === 'getting' ? 'Getting the model…' : 'Downloaded once, checked by SHA-256', enabled: false },
+        { label: 'Voice', enabled: settings.speakReplies !== false, submenu: [
+          { label: mayaDir() ? 'Maya (made on this PC)' : 'Maya (not in this copy)', type: 'radio', enabled: !!mayaDir(), checked: mayaOn(), click: () => setVoice('maya') },
+          { label: process.platform === 'win32' ? "Windows' Voice" : "The System's Voice", type: 'radio', checked: !mayaOn(), click: () => setVoice('system') },
+        ] },
         { label: 'Speak Replies', type: 'checkbox', checked: settings.speakReplies !== false, click: (item) => { settings.speakReplies = item.checked; saveSettings(); say(item.checked ? "I'll say my answers aloud." : "I'll answer on screen only.", { sticky: true }); } },
         { label: 'Keep Listening', submenu: voice.TALK_WINDOWS.map((sec) => ({ label: sec ? (sec < 60 ? `${sec} seconds of quiet` : `${sec / 60} minute${sec > 60 ? 's' : ''} of quiet`) : 'Off: the name each time', type: 'radio', checked: voice.talkWindowMs(settings) === sec * 1000, click: () => setTalkSeconds(sec) })) }] : []),
       ...notesSettingsItems(),
@@ -966,6 +975,7 @@ async function voiceStart(mode, to = null, followUp = false) {
   if (notesNow.id) { say('Taking notes: say "stop taking notes", or click the red dot', { sticky: true }); return; }
   clearTimeout(voiceHide);
   hush(); // you talk: it stops talking
+  if (mayaOn() && settings.speakReplies !== false) mayaHost().warm();
   voiceLink = voiceLink || new VoiceLink(voiceReply);
   // No FriedLiver window listens: start it; what is said meanwhile goes once it listens.
   if (!(await voiceLink.connect()) && !startEditorForVoice()) { say('Install FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
@@ -1410,9 +1420,50 @@ function speakReply(r) {
     voiceStopped();
   }
   speakingUntil = Date.now() + Math.min(60_000, 3000 + words.length * 90);
-  characterWin?.webContents.send('speak', words);
+  if (!mayaOn()) { characterWin?.webContents.send('speak', words); return; }
+  const host = mayaHost();
+  const id = host.say(words, {
+    onPiece: (p) => { speakingUntil = Math.max(speakingUntil, Date.now() + 15_000); characterWin?.webContents.send('maya', { id, samples: p.samples, rate: p.rate, last: p.last }); },
+    // Nothing said yet: the system's voice says it instead; cut off midway, the rest is only shown.
+    onError: (err, pieces) => { console.error('maya', err.message); if (!pieces) characterWin?.webContents.send('speak', words); },
+  });
 }
-function hush() { speakingUntil = 0; characterWin?.webContents.send('speak', ''); }
+function hush() { speakingUntil = 0; mayaNow?.cancel(); characterWin?.webContents.send('speak', ''); }
+/**
+ * Maya, the Companion's own voice (maya.js): on by default where this copy carries her model, made in her own process
+ * (maya-worker.js) so the app's memory stays small; the process ends after a quiet spell.
+ */
+let mayaNow = null;
+let mayaFound;
+function mayaDir() {
+  if (mayaFound === undefined) {
+    const places = [process.env.COMPANION_MAYA_DIR, app.isPackaged ? path.join(process.resourcesPath, 'maya') : null, path.join(__dirname, '..', 'vendor', 'maya')];
+    mayaFound = places.find((p) => p && maya.present(p)) || null;
+  }
+  return mayaFound;
+}
+function mayaOn() { return settings.voice !== 'system' && !!mayaDir() && !mayaNow?.broken; }
+function mayaHost() {
+  if (!mayaNow) {
+    const { utilityProcess } = require('electron');
+    mayaNow = new MayaHost({ fork: () => utilityProcess.fork(path.join(__dirname, 'maya-worker.js'), [`--maya-dir=${mayaDir()}`], { serviceName: 'Companion: Maya voice', stdio: 'ignore' }) });
+  }
+  return mayaNow;
+}
+function setVoice(v) {
+  settings.voice = v; saveSettings();
+  if (mayaNow) { mayaNow.broken = null; if (v === 'system') mayaNow.stop(); }
+  say(v === 'maya' ? "Hi, I'm Maya. I'll say my answers in this voice." : "I'll use the system's voice.", { sticky: true });
+  speakReply({ type: 'said', text: v === 'maya' ? "Hi, I'm Maya." : 'This is the system voice.' });
+  refreshMenu();
+}
+/** "Maya, open Notepad": her name wakes the Companion, alone or after "Hey", with Fewer False Wakes on. */
+function answerToMaya(on) {
+  settings.wakeBare = on ? true : settings.wakeBare;
+  if (on) settings.wakeStrict = true;
+  setWakeOverride(on ? 'Maya' : '');
+  if (on && !settings.wakeWord) setWake(true);
+}
 /**
  * Keep Listening (on unless turned off; with the wake word on): once an answer has been said in full, it listens for
  * more without the name, as in a conversation, for as long as Keep Listening says. Silence or "that's all" ends it.
@@ -2018,6 +2069,8 @@ if (!single) {
     if (NOTES.ok) { notesWin.prepare(path.join(USER_DATA, 'notes')); registerNotesShortcut(); setInterval(() => { retryPendingNotes().catch(() => {}); }, 30_000); setTimeout(() => { retryPendingNotes().catch(() => {}); }, 5000); }
     if (process.env.COMPANION_NOTES_DEMO) setTimeout(() => notesDemo(process.env.COMPANION_NOTES_DEMO), 2500);
     if (process.env.COMPANION_VOICE_DEMO) setTimeout(() => voiceDemo(process.env.COMPANION_VOICE_DEMO), 2500);
+    // COMPANION_SAY: an answer said aloud as Speak Replies says one, without an editor, for a check of the voice.
+    if (process.env.COMPANION_SAY) setTimeout(() => speakReply({ type: 'said', text: process.env.COMPANION_SAY }), 2500);
     shelfChanged();
     startUpdateChecks();
     setInterval(refreshTray, 2000); // the clipboard menu shows what has been copied since
@@ -2031,7 +2084,7 @@ if (!single) {
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));
   });
   app.on('window-all-closed', () => { /* a tray app stays up with no windows */ });
-  app.on('will-quit', () => { globalShortcut.unregisterAll(); ocr.stop().catch(() => {}); listener?.dispose(); notesNow.helper?.stop(); voiceLink?.close(); });
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); ocr.stop().catch(() => {}); listener?.dispose(); notesNow.helper?.stop(); voiceLink?.close(); mayaNow?.stop(); });
 
   // Scratch-only: COMPANION_SHOT=dir makes it bring the character out, photograph it, play a move,
   // photograph that, and quit — so a headless check can see what renders.

@@ -28,6 +28,106 @@ assert.strictEqual(v.entries.length, 2, 'the same site+user updates, not duplica
 assert.strictEqual(v.password(v.entries.find((e) => e.username === 'me@gmail.com').id), 'changed');
 fs.unlinkSync(file);
 
+// ---- Maya: her pronouncer (no GPL code: misaki's dictionaries, then stems, parts and spelling rules) ----
+{
+  const g2p = require('../src/maya-g2p.js');
+  const L = g2p.lexicon();
+  assert.strictEqual(g2p.cardinal(2450), 'two thousand four hundred fifty');
+  assert.strictEqual(g2p.cardinal(441), 'four hundred forty-one');
+  assert.strictEqual(g2p.cardinal(1000000), 'one million');
+  assert.strictEqual(g2p.ordinal(21), 'twenty-first');
+  assert.strictEqual(g2p.ordinal(12), 'twelfth');
+  assert.strictEqual(g2p.year(2026), 'twenty twenty-six');
+  assert.strictEqual(g2p.year(2005), 'two thousand five');
+  assert.strictEqual(g2p.year(1900), 'nineteen hundred');
+  assert.strictEqual(g2p.normalize('Done. 18% of 2,450 is 441.'), 'Done. eighteen percent of two thousand four hundred fifty is four hundred forty-one.');
+  assert.strictEqual(g2p.normalize('It costs $12.50'), 'It costs twelve dollars and fifty cents');
+  assert.strictEqual(g2p.normalize('$1'), 'one dollar');
+  assert.strictEqual(g2p.normalize('Meet at 10:30 a.m. on the 3rd'), 'Meet at ten thirty A M on the third');
+  assert.strictEqual(g2p.normalize('pages 3-5'), 'pages three to five');
+  assert.strictEqual(g2p.normalize('pi is 3.14'), 'pi is three point one four');
+  assert.strictEqual(g2p.normalize('See [the docs](https://x.y/z) or https://a.b'), 'See the docs or a link');
+  assert.strictEqual(g2p.normalize('**Done** `npm test`'), 'Done npm test');
+  // Words from the dictionary, as Kokoro was trained to read them; "the" before a vowel is "ði".
+  assert.strictEqual(g2p.phonemize(L, 'Hello, Maya!'), 'həlˈO, mˈIə!');
+  assert.strictEqual(g2p.phonemize(L, 'the answer'), 'ði ˈænsəɹ');
+  assert.strictEqual(g2p.phonemize(L, 'the tips'), 'ðə tˈɪps');
+  // Stems: "saved" from "save", "opened" from "open"; a flap is written T, as Kokoro v1.0 reads it.
+  assert.strictEqual(g2p.phonemize(L, 'saved'), 'sˈAvd');
+  assert.ok(g2p.phonemize(L, 'Calculator').includes('T'), 'the flap in "calculator" is written T');
+  // Not in the dictionary: an abbreviation is spelt, camelCase is read as its words, two words written as one too.
+  assert.strictEqual(g2p.phonemize(L, 'PDF'), 'pˌidˌiˈɛf');
+  assert.ok(g2p.phonemize(L, 'FriedLiver').startsWith('fɹˈId'), 'FriedLiver is read as "fried" and "liver"');
+  assert.ok(g2p.phonemize(L, 'Kokoro').length > 3, 'a word nobody wrote down still gets a reading');
+  for (const s of ['Done.', '¿Qué? ¡Sí! 😀 — ok', 'C:\\Users\\me\\file.txt', '']) {
+    for (const c of g2p.phonemize(L, s)) assert.ok(c === ' ' || g2p.KOKORO_VOCAB.has(c), `only symbols Kokoro knows (${JSON.stringify(c)} in ${JSON.stringify(s)})`);
+  }
+  // Said in pieces: sentences, a long one by its clauses, each within the model's 510 phonemes.
+  assert.deepStrictEqual(g2p.sentences('Done. Notepad is open.'), ['Done.', 'Notepad is open.']);
+  const long = 'I opened Notepad, wrote the three tips you asked for, checked the spelling twice, and left it unsaved for you.';
+  const parts = g2p.sentences(long);
+  assert.ok(parts.length > 1 && parts.join(' ') === long, 'a long sentence goes clause by clause, every word kept');
+  assert.ok(parts.every((p) => p.length >= 20), 'no clause is left too short to sound natural');
+  const huge = g2p.chunks(L, `${'word '.repeat(400)}end.`);
+  assert.ok(huge.length > 1 && huge.every((c) => c.phonemes.length <= g2p.MAX_PHONEMES), 'nothing longer than the model takes');
+  // The spelling rules, measured: on every 40th plain word of the dictionary, at most a quarter of the sounds wrong
+  // (21.5% when written; the dictionary itself is what most words use).
+  const rules = require('../src/maya-rules.js');
+  const gold = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'maya', 'us_gold.json'), 'utf8'));
+  const strip = (s) => s.replace(/[ˈˌ]/g, '');
+  const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+  let wrong = 0, total = 0;
+  Object.entries(gold).filter(([k, v]) => /^[a-z]{3,}$/.test(k) && typeof v === 'string').filter((_, i) => i % 40 === 0)
+    .forEach(([w, ps]) => { wrong += lev(strip(rules.spell(w)), strip(ps)); total += strip(ps).length; });
+  assert.ok(wrong / total < 0.25, `spelling rules: ${(100 * wrong / total).toFixed(1)}% of sounds wrong`);
+  console.log(`maya pronouncer: ok (spelling rules ${(100 * wrong / total).toFixed(1)}% of sounds off)`);
+}
+
+// ---- Maya: the model's inputs, and the process that holds it ----
+{
+  const m = require('../src/maya.js');
+  assert.deepStrictEqual(m.ids('hˈA.'), [0, 50, 156, 24, 4, 0], 'padded with 0, one id per symbol');
+  assert.deepStrictEqual(m.ids('a❓b'), [0, 43, 44, 0], 'unknown symbols are dropped as the tokenizer drops them');
+  const voice = new Float32Array(510 * 256).map((_, i) => Math.floor(i / 256));
+  assert.strictEqual(m.styleFor(voice, 2)[0], 0, 'the style row is the length without the pads');
+  assert.strictEqual(m.styleFor(voice, 12)[0], 10);
+  assert.strictEqual(m.styleFor(voice, 9999)[0], 509, 'a long piece takes the last row');
+  assert.strictEqual(m.present(fs.mkdtempSync(path.join(os.tmpdir(), 'maya-none-'))), false, 'no model there: not present');
+
+  const { MayaHost } = require('../src/maya-host.js');
+  const { EventEmitter } = require('events');
+  const made = [];
+  const fork = () => { const c = new EventEmitter(); c.sent = []; c.postMessage = (x) => c.sent.push(x); c.kill = () => { c.killed = true; c.emit('exit', 0); }; made.push(c); return c; };
+  const host = new MayaHost({ fork, idleMs: 0 });
+  const heard = [];
+  let done = 0;
+  const id = host.say('Hello.', { onPiece: (p) => heard.push(p), onDone: () => done++ });
+  assert.strictEqual(made.length, 1, 'started on first use');
+  assert.deepStrictEqual(made[0].sent[0], { kind: 'say', id, text: 'Hello.' });
+  made[0].emit('message', { kind: 'piece', id, samples: new Float32Array(3), rate: 24000, last: true });
+  made[0].emit('message', { kind: 'done', id });
+  assert.strictEqual(heard.length, 1);
+  assert.strictEqual(done, 1);
+  // A new reply replaces one still being made: the old one is cancelled, its late pieces dropped.
+  const a = host.say('One.', { onPiece: () => assert.fail('a replaced reply plays nothing') });
+  const b = host.say('Two.', { onPiece: () => {} });
+  assert.deepStrictEqual(made[0].sent.find((x) => x.kind === 'cancel'), { kind: 'cancel', id: a });
+  made[0].emit('message', { kind: 'piece', id: a, samples: new Float32Array(1), rate: 24000, last: true });
+  assert.ok(b > a);
+  // The process dies before a word: the system's voice says it, and says the rest of this run's answers.
+  let fellBack = null;
+  host.say('Three.', { onError: (_e, pieces) => { fellBack = pieces; } });
+  made[0].emit('exit', 1);
+  assert.strictEqual(fellBack, 0);
+  assert.ok(host.broken, 'marked so the next answer does not wait on a voice that cannot start');
+  // Quiet: the process is ended so its memory goes back.
+  const quiet = new MayaHost({ fork, idleMs: 20 });
+  quiet.warm();
+  const child = made.at(-1);
+  assert.deepStrictEqual(child.sent[0], { kind: 'warm' }, 'warmed when a request is on its way');
+  setTimeout(() => { assert.ok(child.killed, 'ended after a quiet spell'); console.log('maya host: ok'); }, 80);
+}
+
 // ---- alive: the shelf, timers, what it says, what is playing, a dragged region ----
 const a = require('../src/alive.js');
 const abs = (n) => path.join(os.tmpdir(), n);

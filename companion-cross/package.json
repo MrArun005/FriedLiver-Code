@@ -19,12 +19,14 @@
     "productName": "FriedLiver Companion",
     "directories": { "output": "dist" },
     "files": ["src/**/*", "!**/*.map"],
-    "mac": { "target": ["dmg", "zip"], "category": "public.app-category.utilities", "icon": "src/icon.png" },
-    "win": { "target": ["nsis", "zip"], "icon": "src/icon.png", "extraResources": [{ "from": "vendor/whisper", "to": "whisper", "filter": ["whisper-cli.exe", "whisper-cli.exe.sha256", "LICENSE.txt", "SOURCE.txt"] }] },
-    "linux": { "target": ["AppImage", "deb"], "category": "Utility", "maintainer": "FriedLiver <MrArun005@users.noreply.github.com>", "icon": "src/icon.png" }
+    "asarUnpack": ["node_modules/onnxruntime-node/bin/napi-v6/**"],
+    "mac": { "files": ["!node_modules/onnxruntime-node/bin/napi-v6/{win32,linux}/**"], "target": ["dmg", "zip"], "category": "public.app-category.utilities", "icon": "src/icon.png" },
+    "win": { "files": ["!node_modules/onnxruntime-node/bin/napi-v6/{darwin,linux}/**", "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**", "!**/DirectML.dll", "!**/dxcompiler.dll"], "target": ["nsis", "zip"], "icon": "src/icon.png", "extraFiles": [{ "from": "vendor/vcrt", "to": ".", "filter": ["*.dll"] }], "extraResources": [{ "from": "vendor/whisper", "to": "whisper", "filter": ["whisper-cli.exe", "whisper-cli.exe.sha256", "LICENSE.txt", "SOURCE.txt"] }, { "from": "vendor/maya", "to": "maya", "filter": ["model_fp16.onnx", "af_heart.bin", "SOURCE.txt"] }] },
+    "linux": { "files": ["!node_modules/onnxruntime-node/bin/napi-v6/{darwin,win32}/**", "!node_modules/onnxruntime-node/bin/napi-v6/linux/arm64/**"], "extraResources": [{ "from": "vendor/maya", "to": "maya", "filter": ["model_fp16.onnx", "af_heart.bin", "SOURCE.txt"] }], "target": ["AppImage", "deb"], "category": "Utility", "maintainer": "FriedLiver <MrArun005@users.noreply.github.com>", "icon": "src/icon.png" }
   },
   "dependencies": {
     "@tesseract.js-data/eng": "1.0.0",
+    "onnxruntime-node": "1.31.1",
     "tesseract.js": "5.1.1"
   },
   "devDependencies": {

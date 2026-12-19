@@ -415,6 +415,7 @@ window.companion.onSay((line) => say(line));
 // Speak Replies: the system's own voices (Windows: its speech voices, on this PC), one answer at a time.
 let speaking = null; // the answer being said: its 'end' is dropped when it is cut off
 window.companion.onSpeak((words) => {
+  mayaStop();
   if (!('speechSynthesis' in window)) return;
   if (speaking) speaking.onend = null;
   speaking = null;
@@ -425,6 +426,41 @@ window.companion.onSpeak((words) => {
   u.onend = () => { if (speaking === u) { speaking = null; window.companion.spoke(); } };
   speaking = u;
   speechSynthesis.speak(u);
+});
+// Maya's voice: each piece plays right after the one before, with no gap; when the last ends, the answer was said
+// in full. A new answer, or words to stop, cut the one playing.
+let mayaAudio = null; // { id, ctx, at, sources }
+function mayaStop() {
+  if (!mayaAudio) return;
+  for (const s of mayaAudio.sources) { s.onended = null; try { s.stop(); } catch { /* not started */ } }
+  mayaAudio = null;
+}
+window.companion.onMaya(({ id, samples, rate, last }) => {
+  if (!mayaAudio || mayaAudio.id !== id) {
+    mayaStop();
+    if (speaking) speaking.onend = null;
+    speaking = null;
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    const ctx = window.mayaCtx || (window.mayaCtx = new AudioContext());
+    mayaAudio = { id, ctx, at: 0, sources: [] };
+  }
+  const { ctx } = mayaAudio;
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  const buf = ctx.createBuffer(1, samples.length, rate);
+  buf.copyToChannel(samples, 0);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.connect(ctx.destination);
+  const at = Math.max(ctx.currentTime + 0.02, mayaAudio.at);
+  src.start(at);
+  mayaAudio.at = at + buf.duration;
+  mayaAudio.sources.push(src);
+  mayaAudio.count = (mayaAudio.count || 0) + 1;
+  const mine = mayaAudio;
+  src.onended = () => {
+    mine.sources = mine.sources.filter((s) => s !== src);
+    if (last && mayaAudio === mine) { mayaAudio = null; console.log(`maya: said in full, ${mine.count} pieces`); window.companion.spoke(); }
+  };
 });
 window.companion.onPower(() => usePower());
 // Word came from Claude Code (its card shows at the top of the screen): out it comes, with a hop.

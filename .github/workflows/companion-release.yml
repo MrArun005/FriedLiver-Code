@@ -151,6 +151,12 @@ jobs:
       - name: Build whisper.cpp (Windows)
         if: runner.os == 'Windows'
         run: scripts/build-whisper.sh
+      # Maya's voice (pinned, SHA-256 checked) and, on Windows, the C++ runtime her runtime needs.
+      - name: Get Maya's voice
+        run: node scripts/fetch-maya.js
+      - name: Copy the C++ runtime (Windows)
+        if: runner.os == 'Windows'
+        run: node scripts/copy-vc-runtime.js
       - name: Build this version
         env:
           VERSION: ${{ inputs.version }}
@@ -160,7 +166,7 @@ jobs:
         run: |
           npm version "$VERSION" --no-git-tag-version --allow-same-version
           npm run "dist:$TARGET"
-          # What is shipped (the unpacked app, the zip and the installer) carries whisper-cli and its checksum.
+          # What is shipped (the unpacked app, the zip and the installer) carries whisper-cli and Maya's voice.
           if [ "$TARGET" = win ]; then node scripts/check-package.js dist; fi
       - name: Add to the release
         env:

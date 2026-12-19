@@ -42,6 +42,10 @@ jobs:
       - run: npm ci
       - name: Check the logic
         run: node test/run.js
+      # Maya's voice (Kokoro-82M, Apache-2.0) from Hugging Face at the commit pinned in src/maya.js, SHA-256 checked;
+      # shipped in the app as resources/maya.
+      - name: Get Maya's voice
+        run: node scripts/fetch-maya.js
       # whisper-cli (whisper.cpp, MIT) from source at a pinned commit, CPU only; shipped in the app as resources/whisper.
       - name: Build whisper.cpp (Windows)
         if: runner.os == 'Windows'
@@ -89,6 +93,10 @@ jobs:
       - name: Check accurate speech (whisper.cpp) on a real desktop (Windows)
         if: runner.os == 'Windows'
         run: node test/whisper-win.js reach-shots
+      # Maya's voice for real: made in its own process inside Electron, as the app runs it, and heard back by whisper.
+      - name: Check Maya's voice (Windows)
+        if: runner.os == 'Windows'
+        run: node test/maya-live.js
       - name: Check Claude's notifications on a real desktop (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -118,12 +126,16 @@ jobs:
           name: companion-win-notes
           path: companion-cross/reach-shots/win32-notes-*.png
           if-no-files-found: warn
+      # Maya's runtime needs Microsoft's C++ runtime, shipped beside the program (local deployment).
+      - name: Copy the C++ runtime (Windows)
+        if: runner.os == 'Windows'
+        run: node scripts/copy-vc-runtime.js
       # No signing certificates in CI: build unsigned. Users open an unsigned app past their OS's first-run prompt.
       - name: Build
         shell: bash
         run: |
           npm run "dist:$TARGET"
-          # What is shipped (the unpacked app, the zip and the installer) carries whisper-cli and its checksum.
+          # What is shipped (the unpacked app, the zip and the installer) carries whisper-cli and Maya's voice.
           if [ "$TARGET" = win ]; then node scripts/check-package.js dist; fi
         env:
           TARGET: ${{ matrix.name }}
