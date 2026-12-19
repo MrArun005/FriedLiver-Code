@@ -142,6 +142,10 @@ jobs:
       - name: Build the macOS helpers
         if: runner.os == 'macOS'
         run: extensions/friedliver-agents/native/build.sh
+      # The Linux app-control helper (Python, X11 + AT-SPI) under the same names, into the Agents extension's bin/.
+      - name: Put in the Linux helpers
+        if: runner.os == 'Linux'
+        run: extensions/friedliver-agents/native/linux/install.sh
       - run: node scripts/prepare.mjs
       # A stable macOS signature: the self-signed certificate (MACOS_SIGN_P12) goes into a throwaway
       # keychain and build.mjs signs with it, so the designated requirement names the certificate rather

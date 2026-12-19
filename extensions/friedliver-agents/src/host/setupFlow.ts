@@ -52,6 +52,7 @@ export class SetupFlow {
     const steps = this.steps ?? stepsFor(this.view.platform, this.view.rows);
     return {
       platform: this.view.platform,
+      ...(this.view.linuxControl ? { linuxControl: true } : {}),
       steps,
       step: this.step,
       choices: { ...this.pending, ...this.choices },

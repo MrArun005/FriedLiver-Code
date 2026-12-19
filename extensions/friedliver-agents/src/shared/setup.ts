@@ -22,6 +22,8 @@ export interface SetupView {
   rows: PermissionRow[];
   /** When the rows were last asked of the OS (ms). */
   at: number;
+  /** Linux with its X11 helper: app control works, with nothing to grant; voice and the guided try do not. */
+  linuxControl?: boolean;
 }
 
 /**

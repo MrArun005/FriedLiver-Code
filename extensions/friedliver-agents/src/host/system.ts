@@ -6,7 +6,7 @@
 // mocked runner (bridgeRequests.ts asks the user before anything here acts).
 import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { chmod, lstat, mkdtemp, readdir, realpath, rm, stat } from 'node:fs/promises';
+import { chmod, lstat, mkdtemp, readFile, readdir, realpath, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { SystemCall } from '../bridge/protocol';
@@ -31,12 +31,58 @@ import { actShow, keysShow, pointed, pointShow, typeShow, type PointerOverlay } 
 import { prepareAnnotate } from './annotate';
 import { SAY_LIMITS, sayRuns } from '../shared/say';
 import { ScreenControl } from './screen';
+import { setLinuxControl } from './controlPlatform';
 import { isSettingsApp, searchKeys, settingsRisk, systemKeys } from '../shared/screenRisk';
 
-export type Platform = 'mac' | 'win';
+/** The systems FriedLiver controls apps on without a helper being found first. */
+export type OsPlatform = 'mac' | 'win';
+export type Platform = OsPlatform | 'linux';
 
-export function systemPlatform(p: NodeJS.Platform = process.platform): Platform | null {
+export function systemPlatform(p: NodeJS.Platform = process.platform): OsPlatform | null {
   return p === 'darwin' ? 'mac' : p === 'win32' ? 'win' : null;
+}
+
+export { controlPlatform } from './controlPlatform';
+
+/**
+ * Linux (X11): app control works only with the Linux helper (native/linux/friedliver-linux.py, installed as
+ * bin/friedliver-ui and bin/friedliver-screen) and an X display. Under Wayland alone, or without the helper, Linux keeps
+ * the NOT_ON_LINUX answer, as before.
+ */
+export function linuxControl(p: NodeJS.Platform, helper: string | undefined, env: NodeJS.ProcessEnv): boolean {
+  return p === 'linux' && !!helper && !!env.DISPLAY;
+}
+
+/** Linux programs, by absolute path only (xdg-utils, glib, xclip, libnotify, ImageMagick). */
+/**
+ * Linux: start an app (gio launch) or open a file or address (xdg-open) through the helper, which cuts the app off from
+ * FriedLiver's output. Run directly, the app inherited the pipe and system_open waited until it quit (a tester's run,
+ * 2026-12-19: Falkon held it, and the step was cut off after 90 seconds).
+ */
+export const linuxLaunch = (helper: string, args: [ 'gio' | 'xdg-open', ...string[]]): Exec => ({ file: helper, args: ['launch', ...args], timeoutMs: 20_000 });
+export const LINUX_BIN = {
+  xdgOpen: '/usr/bin/xdg-open',
+  gio: '/usr/bin/gio',
+  xclip: '/usr/bin/xclip',
+  notify: '/usr/bin/notify-send',
+  import: '/usr/bin/import',
+} as const;
+
+/** The .desktop folders apps are installed in: the XDG data folders' applications, the user's own first. */
+export function linuxAppDirs(home: string, env: NodeJS.ProcessEnv): string[] {
+  const user = env.XDG_DATA_HOME && env.XDG_DATA_HOME.startsWith('/') ? env.XDG_DATA_HOME : path.posix.join(home, '.local', 'share');
+  const system = (env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':').filter((d) => d.startsWith('/'));
+  return [...new Set([user, ...system].map((d) => path.posix.join(d, 'applications')))];
+}
+
+/** A .desktop file's name, or undefined for one that is hidden, not an app, or asks a terminal. */
+export function desktopEntryName(text: string): string | undefined {
+  const main = text.split(/^\[/m).find((part) => part.startsWith('Desktop Entry]'));
+  if (!main) return undefined;
+  const field = (k: string) => new RegExp(`^${k}=(.*)$`, 'm').exec(main)?.[1]?.trim();
+  if (field('Type') !== 'Application' || /^true$/i.test(field('NoDisplay') ?? '') || /^true$/i.test(field('Hidden') ?? '')) return undefined;
+  const name = field('Name');
+  return name ? name.slice(0, 120) : undefined;
 }
 
 export interface Exec {
@@ -245,6 +291,17 @@ public static class FlUi {
     var one = Regex.Replace(s, @"[\r\n\u2028\u2029]+", " ").Trim();
     if (one.Length == 0) return null;
     return one.Length > max ? one.Substring(0, max - 1) + "\u2026" : one;
+  }
+  /// A value is cut at ValueShort and put on one line, unless FriedLiver asks for one control's whole text (ValueMax,
+  /// set before every request): then up to that much, its line breaks kept.
+  const int ValueShort = 300;
+  const int ValueLongest = 20000;
+  public static int ValueMax = ValueShort;
+  static string Lines(string s, int max) {
+    if (s == null) return null;
+    var kept = Regex.Replace(s, @"\r\n?|[\u2028\u2029]", "\n").Trim();
+    if (kept.Length == 0) return null;
+    return kept.Length > max ? kept.Substring(0, max - 1) + "\u2026" : kept;
   }
 
   static IntPtr Handle(AutomationElement e) { try { return new IntPtr(e.Current.NativeWindowHandle); } catch (Exception) { return IntPtr.Zero; } }
@@ -510,9 +567,12 @@ public static class FlUi {
       return s == ToggleState.On ? "on" : s == ToggleState.Off ? "off" : "mixed";
     }
     if (role == "radio button" && e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) return ((SelectionItemPattern)p).Current.IsSelected ? "on" : "off";
-    if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p)) return Short(((ValuePattern)p).Current.Value, 300);
+    // One control read on its own (ValueMax over ValueShort): its whole text, line breaks kept, up to ValueMax.
+    int most = Math.Max(ValueShort, Math.Min(ValueLongest, ValueMax));
+    bool whole = most > ValueShort;
+    if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p)) { var v = ((ValuePattern)p).Current.Value; return whole ? Lines(v, most) : Short(v, ValueShort); }
     if (e.TryGetCurrentPattern(RangeValuePattern.Pattern, out p)) return ((RangeValuePattern)p).Current.Value.ToString(CultureInfo.InvariantCulture);
-    if (role == "text area" && e.TryGetCurrentPattern(TextPattern.Pattern, out p)) return Short(((TextPattern)p).DocumentRange.GetText(400), 300);
+    if (role == "text area" && e.TryGetCurrentPattern(TextPattern.Pattern, out p)) { var t = ((TextPattern)p).DocumentRange.GetText(whole ? most + 1 : ValueShort + 100); return whole ? Lines(t, most) : Short(t, ValueShort); }
     return null;
   }
 
@@ -1559,6 +1619,7 @@ const pinned = (call: string) => `${String.raw`$asked = {
 [FlUi]::Pin = [long]('0' + $d.window)
 [FlUi]::Followed = 0
 [FlUi]::Known = $(if ($d.known) { ',' + [string]$d.known + ',' } else { $null })
+[FlUi]::ValueMax = [int]('0' + $d.valueMax)
 $gone = [FlUi]::Gone([int]$d.pid)
 if ($gone) { $gone } else { & $asked }`}`;
 
@@ -1767,10 +1828,14 @@ export function powershell(script: string, data: unknown = {}, env: NodeJS.Proce
 const MAX_OUTPUT = 1024 * 1024;
 
 /** The environment programs start with: fixed on macOS (nothing from the editor's), the user's own on Windows (PowerShell needs it). */
+const LINUX_ENV = ['DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY'] as const;
+
 function baseEnv(platform: Platform, env: NodeJS.ProcessEnv): Record<string, string> {
   if (platform === 'win') return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string'));
   const keep = (k: string) => (typeof env[k] === 'string' ? { [k]: env[k] as string } : {});
-  return { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', ...keep('HOME'), ...keep('USER'), ...keep('TMPDIR') };
+  // Linux: the X display, its key and the session bus (AT-SPI and notifications are on it).
+  const linux = platform === 'linux' ? LINUX_ENV.reduce((all, k) => ({ ...all, ...keep(k) }), {}) : {};
+  return { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', ...keep('HOME'), ...keep('USER'), ...keep('TMPDIR'), ...linux };
 }
 
 /** Runs one program: no shell, its window hidden, output capped, killed at the timeout or when the call is abandoned. */
@@ -1793,6 +1858,23 @@ export function spawnRunner(platform: Platform, env: NodeJS.ProcessEnv = process
       child.stdin.on('error', () => {});
       child.stdin.end(e.input ?? '');
     });
+}
+
+// ---- Linux programs ----
+
+/** A window's picture by its X id (ImageMagick's import); -silent: no bell. */
+function linuxShot(id: number | string, file: string): Exec {
+  return { file: LINUX_BIN.import, args: ['-silent', '-window', String(id), file], timeoutMs: 20_000 };
+}
+
+/** xclip serves the clipboard from a child it leaves running; -quiet would keep it in front, so it is told to let go of the pipes. */
+/** The helper copies: xclip stays alive to serve the clipboard, so it runs detached there and never holds our pipes. */
+function linuxCopy(helper: string, text: string): Exec {
+  return { file: helper, args: ['copy'], input: text };
+}
+
+function linuxNotify(d: { title: string; body?: string }): Exec {
+  return { file: LINUX_BIN.notify, args: ['--app-name=FriedLiver', '--', d.title, ...(d.body ? [d.body] : [])] };
 }
 
 // ---- What may be opened ----
@@ -2015,12 +2097,25 @@ const plain = (s: string, max: number) => {
  * an id can name (a web page nests further than UI_ID's 24 parts) is left out: it was given the id "0", the window,
  * so pressing it pressed the window, and its card named the window.
  */
-const tidyNodes = (nodes: UiNode[]): UiNode[] => nodes.filter((n) => UI_ID.test(String(n.id))).map(tidyNode);
-const tidyNode = (n: UiNode): UiNode => ({
+const tidyNodes = (nodes: UiNode[], valueMax: number = SYSTEM_LIMITS.uiValueShort): UiNode[] =>
+  nodes.filter((n) => UI_ID.test(String(n.id))).map((n) => tidyNode(n, valueMax));
+/**
+ * A control's whole text (a read inside it): its line breaks written as \n and backslashes doubled, so the outline stays
+ * one line a control and the text reads back as it is. Other control and direction characters become spaces.
+ */
+const wholeText = (s: string, max: number) => {
+  // eslint-disable-next-line no-control-regex
+  const t = String(s).replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').trim();
+  const cut = t.length > max ? `${t.slice(0, max - 1)}…` : t;
+  return cut.replace(/\\/g, '\\\\').replace(/\n/g, '\\n');
+};
+const tidyNode = (n: UiNode, valueMax: number = SYSTEM_LIMITS.uiValueShort): UiNode => ({
   id: UI_ID.test(String(n.id)) ? String(n.id) : '0',
   role: plain(n.role ?? '', 40) || 'control',
   name: plain(n.name ?? '', 160),
-  ...(n.value !== undefined && n.value !== '' ? { value: plain(String(n.value), 300) } : {}),
+  ...(n.value !== undefined && n.value !== ''
+    ? { value: valueMax > SYSTEM_LIMITS.uiValueShort ? wholeText(String(n.value), valueMax) : plain(String(n.value), SYSTEM_LIMITS.uiValueShort) }
+    : {}),
   ...(n.disabled ? { disabled: true } : {}),
   ...(n.focused ? { focused: true } : {}),
   ...(n.more ? { more: true } : {}),
@@ -2033,8 +2128,10 @@ export class SystemControl {
   private readonly env: NodeJS.ProcessEnv;
 
   constructor(private readonly deps: SystemDeps) {
-    this.platform = systemPlatform(deps.platform);
     this.env = deps.env ?? process.env;
+    const os = deps.platform ?? process.platform;
+    this.platform = systemPlatform(os) ?? (linuxControl(os, deps.uiHelper, this.env) ? 'linux' : null);
+    if (this.platform === 'linux' && !deps.platform) setLinuxControl(true);
     this.screenHelper = deps.screenHelper ?? (deps.uiHelper ? `${deps.uiHelper.replace(/[^/]*$/, '')}friedliver-screen` : undefined);
     const run = deps.run ?? spawnRunner(this.platform ?? 'mac', this.env);
     // On Windows, app control's requests go to one PowerShell kept running (psHost.ts) rather than a new one each,
@@ -2074,6 +2171,10 @@ export class SystemControl {
       const w = (await this.running(signal)).windows.find((x) => x.pid === app.pid);
       if (!w) throw new Error(`${app.name} has no window on screen. Bring it to the front with system_focus.`);
       await this.checked({ file: MAC_BIN.screencapture, args: ['-x', '-o', `-l${w.id}`, file], timeoutMs: 20_000 }, signal);
+    } else if (this.platform === 'linux') {
+      const w = (await this.running(signal)).windows.find((x) => x.pid === app.pid);
+      if (!w) throw new Error(`${app.name} has no window on screen. Bring it to the front with system_focus.`);
+      await this.checked(linuxShot(w.id, file), signal);
     } else await this.checked({ ...powershell(PS.screenshot, { pid: app.pid, file }, this.env), timeoutMs: 30_000 }, signal);
     if (!(await exists(file))) throw new Error('No picture of the window was taken. On macOS, FriedLiver needs Screen Recording permission (System Settings → Privacy & Security).');
   }
@@ -2249,7 +2350,7 @@ export class SystemControl {
 
   private spawnWatch(line: (line: string) => void): () => void {
     let e: Exec;
-    if (this.platform === 'mac') {
+    if (this.platform === 'mac' || this.platform === 'linux') {
       if (!this.deps.uiHelper) throw new Error('no helper');
       e = { file: this.deps.uiHelper, args: ['watch', String(process.pid), ...this.ownPids().map(String)] };
     } else e = powershell(PS.uiWatch, { parent: process.pid, own: this.ownPids() }, this.env);
@@ -2387,7 +2488,7 @@ export class SystemControl {
         if ('app' in call) {
           const app = await this.installedApp(call.app);
           const store = storeAppId(app.path);
-          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : store ? powershell(PS.openStoreApp, { id: store }, this.env) : powershell(PS.openPath, { path: app.path }, this.env);
+          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path]) : store ? powershell(PS.openStoreApp, { id: store }, this.env) : powershell(PS.openPath, { path: app.path }, this.env);
           return done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
             await this.checked(exec, signal);
@@ -2397,7 +2498,7 @@ export class SystemControl {
         }
         if ('path' in call) {
           const real = await this.openablePath(call.path);
-          const exec = p === 'mac' ? { file: MAC_BIN.open, args: [real] } : powershell(PS.openPath, { path: real }, this.env);
+          const exec = p === 'mac' ? { file: MAC_BIN.open, args: [real] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['xdg-open', real]) : powershell(PS.openPath, { path: real }, this.env);
           return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked(exec, signal), `Opened ${real}.`));
         }
         const url = new URL(checkBrowserUrl(call.url));
@@ -2408,7 +2509,7 @@ export class SystemControl {
           const browser = await this.installedApp(call.in);
           if (appRisk(browser.name) !== 'browser') throw new Error(`${quote(browser.name)} isn't a web browser. Name one from system_apps, like "Google Chrome", or leave \`in\` out.`);
           if (storeAppId(browser.path)) throw new Error(`${quote(browser.name)} is a Store app, which cannot be handed a page. Leave \`in\` out to use the system browser.`);
-          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', browser.path, href] } : powershell(PS.openUrlIn, { path: browser.path, url: href }, this.env);
+          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', browser.path, href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', browser.path, href]) : powershell(PS.openUrlIn, { path: browser.path, url: href }, this.env);
           return done(`url:${siteOrigin(href)}`, href, `Open ${url.host} in ${browser.name}`, async (signal) => {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
             await this.checked(exec, signal);
@@ -2420,7 +2521,7 @@ export class SystemControl {
         return done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
           if (inside) return this.deps.openInBrowser!(href, signal);
           const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
-          await this.checked(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : powershell(PS.openUrl, { url: href }, this.env), signal);
+          await this.checked(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['xdg-open', href]) : powershell(PS.openUrl, { url: href }, this.env), signal);
           if (!this.openWaitMs()) return `Opened ${href} in the system browser.`;
           return this.openedPage(href, undefined, 'the system browser', before, signal);
         });
@@ -2449,20 +2550,24 @@ export class SystemControl {
         if (p === 'mac') {
           if (!app.path) throw new Error(`FriedLiver can't bring ${quote(name)} to the front.`);
           exec = { file: MAC_BIN.open, args: ['-a', app.path] };
+        } else if (p === 'linux') {
+          // The helper raises the window named, else the app's top one, and says so if it would not come forward.
+          exec = { file: this.deps.uiHelper!, args: ['focus', String(pid), ...('window' in call ? [String(call.window)] : [])] };
         } else {
           exec = powershell(PS.focus, { pid }, this.env);
         }
         return done(`app:${name}`, name, `Focus ${name}`, async (signal) => {
-          await this.checked(exec, signal);
+          if (p === 'linux') await this.ui(exec, signal);
+          else await this.checked(exec, signal);
           // From now on the app's front window is the one worked in: the window named (a Mac window's number), else
           // the one the next read finds in front.
           this.windowsOf.delete(pid);
-          if (p === 'mac' && 'window' in call) this.windowsOf.set(pid, { id: String(call.window), title: '' });
+          if ((p === 'mac' || p === 'linux') && 'window' in call) this.windowsOf.set(pid, { id: String(call.window), title: '' });
           return `${name} is in front.`;
         });
       }
       case 'system_shortcut': {
-        if (p !== 'mac') throw new Error('Apple Shortcuts run on macOS only. (On Windows, Power Automate may come later.)');
+        if (p !== 'mac') throw new Error(p === 'linux' ? 'Apple Shortcuts run on macOS only.' : 'Apple Shortcuts run on macOS only. (On Windows, Power Automate may come later.)');
         const list = await this.checked({ file: MAC_BIN.shortcuts, args: ['list'] }, new AbortController().signal);
         const names = list.stdout.split('\n').map((l) => l.replace(/\r$/, ''));
         if (!names.includes(call.name)) throw new Error(`There is no Shortcut named exactly ${quote(call.name)}.`);
@@ -2474,27 +2579,30 @@ export class SystemControl {
       }
       case 'system_clipboard_read':
         return done('', '', 'Read the clipboard', async (signal) => {
-          const r = await this.checked(p === 'mac' ? { file: MAC_BIN.pbpaste, args: [] } : powershell(PS.clipboardRead, {}, this.env), signal);
-          const text = p === 'mac' ? r.stdout : (JSON.parse(r.stdout || '""') as string);
+          // xclip answers 1 when the clipboard holds no text: that is an empty clipboard, not a failure.
+          const r = p === 'linux' ? await this.run({ file: LINUX_BIN.xclip, args: ['-o', '-selection', 'clipboard'] }, signal) : await this.checked(p === 'mac' ? { file: MAC_BIN.pbpaste, args: [] } : powershell(PS.clipboardRead, {}, this.env), signal);
+          const text = p === 'mac' ? r.stdout : p === 'linux' ? (r.code === 0 ? r.stdout : '') : (JSON.parse(r.stdout || '""') as string);
           return capBytes(text, SYSTEM_LIMITS.clipboard) || '(The clipboard holds no text.)';
         });
       case 'system_clipboard_write': {
-        const exec: Exec = p === 'mac' ? { file: MAC_BIN.pbcopy, args: [], input: call.text } : powershell(PS.clipboardWrite, { text: call.text }, this.env);
+        const exec: Exec = p === 'mac' ? { file: MAC_BIN.pbcopy, args: [], input: call.text } : p === 'linux' ? linuxCopy(this.deps.uiHelper!, call.text) : powershell(PS.clipboardWrite, { text: call.text }, this.env);
         return done('', call.text.length > 2000 ? `${call.text.slice(0, 2000)}…` : call.text, `Copy ${call.text.length} characters to the clipboard`, async (signal) => {
-          await this.checked(exec, signal);
+          if (p === 'linux') await this.ui(exec, signal);
+          else await this.checked(exec, signal);
           return `Copied ${call.text.length} characters to the clipboard.`;
         });
       }
       case 'system_notify': {
         const data = { title: call.title, body: call.body };
         return done('', call.body ? `${call.title} — ${call.body}` : call.title, `Notify ${quote(call.title, 40)}`, async (signal) => {
-          await this.checked(p === 'mac' ? jxa(JXA.notify, data) : powershell(PS.notify, data, this.env), signal);
+          await this.checked(p === 'mac' ? jxa(JXA.notify, data) : p === 'linux' ? linuxNotify(data) : powershell(PS.notify, data, this.env), signal);
           return 'Shown.';
         });
       }
       case 'system_volume': {
         const data = call.action === 'set' ? { action: 'set', level: call.level } : { action: call.action };
         const summary = call.action === 'set' ? `Set the volume to ${call.level}` : call.action === 'get' ? 'Read the volume' : call.action === 'mute' ? 'Mute' : 'Unmute';
+        if (p === 'linux') throw new Error("FriedLiver doesn't set the volume on Linux yet. Do this step another way (pactl or amixer in a terminal, or ask the user).");
         return done('', summary, summary, async (signal) => {
           const r = await this.checked(p === 'mac' ? jxa(JXA.volume, data) : powershell(PS.volume, data, this.env), signal);
           const v = JSON.parse(r.stdout) as { level: number; muted: boolean };
@@ -2508,11 +2616,11 @@ export class SystemControl {
         return done(`app:${w.app}`, what, `Screenshot ${w.app}`, async (signal) => {
           const file = await this.windowShotFile();
           await this.checked(
-            p === 'mac' ? { file: MAC_BIN.screencapture, args: ['-x', '-o', `-l${w.id}`, file], timeoutMs: 20_000 } : { ...powershell(PS.screenshot, { pid: w.pid, file }, this.env), timeoutMs: 30_000 },
+            p === 'mac' ? { file: MAC_BIN.screencapture, args: ['-x', '-o', `-l${w.id}`, file], timeoutMs: 20_000 } : p === 'linux' ? linuxShot(w.id, file) : { ...powershell(PS.screenshot, { pid: w.pid, file }, this.env), timeoutMs: 30_000 },
             signal,
           );
           if (!(await exists(file))) throw new Error('No screenshot was taken. On macOS, FriedLiver needs Screen Recording permission (System Settings → Privacy & Security).');
-          if (p === 'mac') await chmod(file, 0o600);
+          if (p === 'mac' || p === 'linux') await chmod(file, 0o600);
           // A window of the person's, taken for the model: in a private temp folder, deleted once used (the next
           // pointer or typing step in that app), after WINDOW_SHOT_MS at most, and when FriedLiver closes; never logged.
           this.keepShot(file, w.pid);
@@ -2521,6 +2629,7 @@ export class SystemControl {
       }
       case 'system_ui_read': {
         const app = await this.uiApp(call.app);
+        if (call.ocr && p === 'linux') throw new Error("Reading a window's text from its picture (ocr) isn't on Linux yet. Read it without ocr, or take system_screenshot_window and look.");
         if (call.ocr) return this.screen.prepareOcr(app);
         const what = call.from ? `Read inside #${call.from} in ${app.name}` : `Read ${app.name}'s window`;
         const risk = appRisk(app.name);
@@ -2614,7 +2723,7 @@ export class SystemControl {
       }
       case 'system_ui_keys': {
         const app = await this.uiApp(call.app);
-        const search = searchKeys(call.keys);
+        const search = p === 'linux' ? undefined : searchKeys(call.keys);
         if (search) return this.screen.prepareSearchKeys(app, search);
         // The system's own shortcuts (the Windows key as a modifier, Mission Control's keys): to the system, a fixed list.
         const system = systemKeys(call.keys, p === 'mac' || p === 'win' ? p : 'other');
@@ -2622,8 +2731,8 @@ export class SystemControl {
         if (system) return this.screen.prepareSystemKeys(app, system);
         const keys = parseKeys(call.keys);
         if (!keys) throw new Error(`${quote(call.keys)} isn't a key combination FriedLiver sends. Use modifiers (cmd, ctrl, alt, shift) and one key, like "cmd+s" or "return".`);
-        // Windows names them its own way (cmd is Ctrl there).
-        const words = p === 'win' ? winKeysWords(keys) : keysWords(keys);
+        // Windows and Linux name them their own way (cmd is Ctrl there).
+        const words = p === 'mac' ? keysWords(keys) : winKeysWords(keys);
         // Return and Space press what has the keyboard: in a dialog, its question decides (Return on "replace it?" replaces).
         let question = '';
         let button = '';
@@ -2759,7 +2868,7 @@ export class SystemControl {
     const p = this.platform;
     const signal = new AbortController().signal;
     const shown: Promise<unknown>[] = [];
-    if (p) shown.push(this.checked(p === 'mac' ? jxa(JXA.notify, w) : powershell(PS.notify, w, this.env), signal));
+    if (p) shown.push(this.checked(p === 'mac' ? jxa(JXA.notify, w) : p === 'linux' ? linuxNotify(w) : powershell(PS.notify, w, this.env), signal));
     if (p === 'win' && a.pids?.length) shown.push(this.checked(powershell(PS.flash, { pids: a.pids }, this.env), signal));
     if (this.deps.pointer) shown.push(this.deps.pointer.say([{ text: w.pill }], 8));
     await Promise.allSettled(shown);
@@ -2776,14 +2885,16 @@ export class SystemControl {
     // Inside a container ("more inside"): all of it in one read, as deep as an id goes, within the size cap.
     const depth = from ? insideDepth(from) : SYSTEM_LIMITS.uiDepth;
     const args = ['read', String(app.pid), from ?? '-', menus ? '1' : '0', String(depth), String(SYSTEM_LIMITS.uiNodes), ...(settleMs ? [String(settleMs)] : [])];
-    let v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(args, signal);
+    // Read inside one control (not the menu bar): its text whole, so a long report set into it can be checked back.
+    const valueMax = from && !menus ? SYSTEM_LIMITS.uiReadValue : undefined;
+    let v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(this.uiExec(args, undefined, valueMax), signal);
     // A browser behind other windows (working in the background) builds its page's tree only once something asks for
     // it: a first read can show the frame alone (a tester's run: Chrome looked empty to the agent). Asked again, twice.
     for (let again = 0; again < 2 && !from && appRisk(app.name) === 'browser' && (v.nodes?.length ?? 0) < 12; again++) {
       await new Promise((r) => setTimeout(r, this.deps.uiSettleMs === 0 ? 0 : 700));
       v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(args, signal);
     }
-    const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes));
+    const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes), valueMax);
     const title = plain(v.title ?? '', 200);
     // The first window read is the one worked in from now on (unless system_open already chose one).
     if (typeof v.window === 'string' && /^\d{1,20}$/.test(v.window) && v.window !== '0' && nodes.length) {
@@ -3176,7 +3287,7 @@ export class SystemControl {
    * The helper's command line on the Mac. On Windows the same request runs as a fixed PowerShell script
    * (PS.ui*) with the arguments as its data, and keys as SendKeys text made from FriedLiver's own table.
    */
-  private uiExec(args: string[], input?: string): Exec {
+  private uiExec(args: string[], input?: string, valueMax?: number): Exec {
     // In the background: an act does not bring the app forward, and anything that acts puts the person's app, focus
     // and pointer back afterwards. Without the setting (tests, older callers) the helper acts as it always did.
     const acting = ['act', 'keys', 'pointer', 'type'].includes(args[0]);
@@ -3188,13 +3299,15 @@ export class SystemControl {
     // The app's windows seen so far: one not among them is new, and the helper follows it (Duplicate, New).
     const known = pin?.known?.length ? pin.known.join(',') : undefined;
     if (this.platform !== 'win') {
-      const env = background || pinned ? { ...(background ? { FL_UI_RESTORE: '1', ...(args[0] === 'act' ? { FL_UI_BACKGROUND: '1' } : {}) } : {}), ...(pinned ? { FL_UI_WINDOW: pinned, ...(known ? { FL_UI_KNOWN: known } : {}) } : {}) } : undefined;
+      // A read inside one control: its whole text (FL_UI_VALUE_MAX), not the one-line start of it.
+      const long: Record<string, string> = valueMax ? { FL_UI_VALUE_MAX: String(valueMax) } : {};
+      const env = background || pinned || valueMax ? { ...(background ? { FL_UI_RESTORE: '1', ...(args[0] === 'act' ? { FL_UI_BACKGROUND: '1' } : {}) } : {}), ...(pinned ? { FL_UI_WINDOW: pinned, ...(known ? { FL_UI_KNOWN: known } : {}) } : {}), ...long } : undefined;
       const e: Exec = { file: this.deps.uiHelper!, args, ...(input !== undefined ? { input } : {}), ...(env ? { env } : {}), timeoutMs: 20_000 };
       this.execPids.set(e, Number(args[1]));
       return e;
     }
     const [command, pid, a, b, depth, nodes] = args;
-    const flags = { ...(background ? { restore: true, ...(command === 'act' ? { background: true } : {}) } : {}), ...(pinned ? { window: pinned, ...(known ? { known } : {}) } : {}) };
+    const flags = { ...(background ? { restore: true, ...(command === 'act' ? { background: true } : {}) } : {}), ...(pinned ? { window: pinned, ...(known ? { known } : {}) } : {}), ...(valueMax ? { valueMax } : {}) };
     // The same request as a one-off script, or, through uiOps, as an op for the long-lived host.
     const ps = (script: string, data: object): Exec => {
       const all = { pid: Number(pid), ...data, ...flags };
@@ -3259,6 +3372,12 @@ export class SystemControl {
     }
     if (v.error === 'secure') throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
     if (v.error === 'background') throw new Error('The app did not come to the front (is it running?), so no keys were sent. Open or focus it with system_open or system_focus, then try again.');
+    // The Linux helper's own refusals (native/linux/friedliver-linux.py).
+    if (v.error === 'wayland') throw new Error('App control on Linux works in an X11 session only, and this one is Wayland. The user can log in with an "on Xorg" session to use it.');
+    if (v.error === 'nodisplay') throw new Error('FriedLiver has no desktop to work in (DISPLAY is not set).');
+    if (v.error === 'noaccessibility') throw new Error("FriedLiver can't read that app's controls: it gives no accessibility tree (AT-SPI). Work from a screenshot with system_screenshot_window and system_ui_point instead.");
+    if (v.error === 'noclipboard') throw new Error('The clipboard did not take the text (xclip is missing or failed).');
+    if (v.error === 'nowindow' && this.platform === 'linux') throw new Error('The app has no window on screen. Open it with system_open, or bring it to the front with system_focus.');
     if (v.error) throw new Error(`The app did not take it: ${plain(v.error, 200)}`);
     if (r.code !== 0) throw new Error(`FriedLiver's helper for app controls failed${said(r) ? `: ${said(r)}` : '.'}`);
     return v;
@@ -3268,6 +3387,18 @@ export class SystemControl {
   async installedApps(): Promise<{ name: string; path: string }[]> {
     const dirs = this.deps.appDirs ?? this.appDirs();
     const out = new Map<string, { name: string; path: string }>();
+    if (this.platform === 'linux') {
+      for (const dir of dirs) {
+        const entries = await readdir(dir).catch(() => [] as string[]);
+        for (const file of entries.filter((f) => f.endsWith('.desktop')).sort()) {
+          const full = path.join(dir, file);
+          const name = desktopEntryName(await readFile(full, 'utf8').catch(() => ''));
+          if (name && !out.has(name.toLowerCase())) out.set(name.toLowerCase(), { name, path: full });
+          if (out.size >= 2000) break;
+        }
+      }
+      return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
+    }
     for (const dir of dirs) {
       const entries = await readdir(dir, { recursive: this.platform === 'win', withFileTypes: false }).catch(() => [] as string[]);
       for (const rel of entries) {
@@ -3305,6 +3436,7 @@ export class SystemControl {
   }
 
   private appDirs(): string[] {
+    if (this.platform === 'linux') return linuxAppDirs(this.deps.home, this.env);
     if (this.platform === 'mac') {
       return ['/Applications', '/Applications/Utilities', path.join(this.deps.home, 'Applications'), '/System/Applications', '/System/Applications/Utilities'];
     }
@@ -3359,6 +3491,11 @@ export class SystemControl {
       const tips = (Array.isArray(v.tips) ? v.tips : []).filter((t) => Number.isSafeInteger(t?.id) && Number.isSafeInteger(t?.pid)).slice(0, 20);
       this.tipsSeen = { at: Date.now(), tips };
       return { apps: v.apps.slice(0, 500), windows: v.windows.slice(0, 500), tips };
+    }
+    if (this.platform === 'linux') {
+      const v = await this.helperRunning(signal);
+      if (!v) throw new Error("FriedLiver's Linux helper didn't list the windows. Is this an X11 session, with xdotool, xprop and xwininfo installed?");
+      return { apps: v.apps.slice(0, 500), windows: v.windows.slice(0, 500) };
     }
     // Through the long-lived host when there is one (each system_ui_* step asks this first), else a one-off script.
     const e = powershell(PS.running, {}, this.env);
@@ -3799,7 +3936,7 @@ export class SystemControl {
       await this.ui(this.uiExec(['arrange', pid, 'restore']), signal);
       return `Restored ${a.what}.`;
     }
-    if (this.platform !== 'mac') throw new Error("Windows' Undo items don't say what they undo, so FriedLiver doesn't press them.");
+    if (this.platform !== 'mac') throw new Error(this.platform === 'linux' ? "FriedLiver doesn't press an app's Undo on Linux yet: it can't tell what it would undo." : "Windows' Undo items don't say what they undo, so FriedLiver doesn't press them.");
     const top = await this.ui<{ nodes?: UiNode[] }>(['read', pid, '-', '1', '2', String(SYSTEM_LIMITS.uiNodes)], signal);
     const edit = (top.nodes ?? []).find((n) => n.id.startsWith('1.') && /^edit$/i.test(String(n.name).trim()));
     if (!edit) throw new Error(`${a.app.name} shows no Edit menu, so nothing was undone.`);

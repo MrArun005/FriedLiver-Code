@@ -25,7 +25,7 @@ import type { Accounts } from './accounts';
 import { messageOf, type AgentCore } from './core';
 import { plainText } from './notify';
 import { installCommandFor } from './signin';
-import { systemPlatform, systemSettings } from './system';
+import { controlPlatform, systemSettings } from './system';
 import { cleanSites, siteHost } from '../shared/doitSites';
 import { webviewHtml, webviewOptions } from './webviews';
 
@@ -155,7 +155,7 @@ export class AccountsPage implements vscode.Disposable {
   }
 
   private systemView(): SystemSettingsView {
-    const platform = systemPlatform() ?? 'other';
+    const platform = controlPlatform() ?? 'other';
     const settings = systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key));
     const off = new Set(unsupportedOn(platform));
     const tools = Object.fromEntries(Object.entries(settings.tools).map(([t, on]) => [t, on && !off.has(t as SystemTool)])) as Record<SystemTool, boolean>;

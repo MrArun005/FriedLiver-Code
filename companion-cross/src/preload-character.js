@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('companion', {
   onPower: (fn) => ipcRenderer.on('power', () => fn()),
   onMood: (fn) => ipcRenderer.on('mood', (_e, mood) => fn(mood)),
   onSummonQuiet: (fn) => ipcRenderer.on('summon-quiet', () => fn()),
+  onKeepClear: (fn) => ipcRenderer.on('keep-clear', (_e, on) => fn(!!on)),
   onNudge: (fn) => ipcRenderer.on('nudge', () => fn()),
   onHolding: (fn) => ipcRenderer.on('holding', (_e, on) => fn(on)),
   onTimer: (fn) => ipcRenderer.on('timer', (_e, endsAt) => fn(endsAt)),

@@ -173,6 +173,25 @@ function strollTarget(x, max, rand) {
   return x > max / 2 ? 0 : max;
 }
 
+/**
+ * Where an editor's notification shows: the bottom right of its window. VS Code's is 450 px wide, plus its margin;
+ * the editor need not fill the screen, so the zone is at least `share` of the width, measured from the right edge.
+ */
+const TOAST_ZONE = { width: 480, share: 0.4, gap: 16 };
+function toastZone(width, zone = TOAST_ZONE) {
+  const w = Math.min(width, Math.max(zone.width, width * zone.share));
+  return { left: Math.round(width - w), right: width, gap: zone.gap };
+}
+/** Where the pet (left edge `x`, `size` wide) stands clear of `zone`: where it is, or the nearer side, kept on 0..max. */
+function clearOf(x, size, zone, max) {
+  if (!zone || x + size <= zone.left || x >= zone.right) return x;
+  const left = zone.left - size - zone.gap;
+  const right = zone.right + zone.gap;
+  const sides = [left, right].filter((to) => to >= 0 && to <= max);
+  if (!sides.length) return 0;
+  return sides.reduce((best, to) => (Math.abs(to - x) < Math.abs(best - x) ? to : best));
+}
+
 // ---------- the editor's agents: what its feed files say, and what is news ----------
 const FEED_STATUS = new Set(['working', 'needs-you', 'done', 'error']);
 // eslint-disable-next-line no-control-regex
@@ -222,4 +241,4 @@ function stageArea(platform, display) {
   return { x: a.x, y: a.y, width: a.width, height: a.height };
 }
 
-module.exports = { stageArea, Shelf, SHELF_MAX, label, TIMER_PRESETS, remaining, minutesLabel, greeting, batteryLine, mprisPlayers, mprisTrack, trackLine, cropRect, inAny, powerFor, fall, GRAVITY, BOUNCE, strollTarget, readFeeds, feedNews, statusMark };
+module.exports = { stageArea, Shelf, SHELF_MAX, label, TIMER_PRESETS, remaining, minutesLabel, greeting, batteryLine, mprisPlayers, mprisTrack, trackLine, cropRect, inAny, powerFor, fall, GRAVITY, BOUNCE, strollTarget, TOAST_ZONE, toastZone, clearOf, readFeeds, feedNews, statusMark };

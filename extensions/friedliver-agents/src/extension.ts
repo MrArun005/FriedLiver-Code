@@ -31,6 +31,7 @@ import { insideRoots } from './host/paths';
 import { ensureFile, importRules, loadRules, PROJECT_MEMORY, PROJECT_RULES, remember } from './host/sharedRules';
 import { StateFile } from './host/persist';
 import { CompanionFeedFile } from './host/companionFeed';
+import { toastButtons } from './shared/toastButtons';
 import { SetupPage, type SetupHost } from './host/setupPage';
 import { runTryIt } from './host/setupTry';
 import { readSharedSetup, writeSharedSetup } from './host/setupShare';
@@ -332,7 +333,8 @@ export class Controller {
       links: () => (vscode.workspace.getConfiguration('friedliver.links').get('openIn') === 'external' ? 'external' : 'builtin'),
       openInBrowser: (url, signal) => this.browser.call({ tool: 'browser_open', url }, signal),
       // The Mac's helper, built on macOS only (native/build.sh); a Mac build without it says so. Windows uses PowerShell instead.
-      ...(process.platform === 'darwin' && existsSync(path.join(context.extensionPath, 'bin', 'friedliver-ui')) ? { uiHelper: path.join(context.extensionPath, 'bin', 'friedliver-ui') } : {}),
+      // Linux (X11): the same commands from native/linux/friedliver-linux.py, put in bin/ by native/linux/install.sh.
+      ...((process.platform === 'darwin' || process.platform === 'linux') && existsSync(path.join(context.extensionPath, 'bin', 'friedliver-ui')) ? { uiHelper: path.join(context.extensionPath, 'bin', 'friedliver-ui') } : {}),
       appControl: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).appControl,
       whileIWork: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).whileIWork,
       teach: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).showMeHow,
@@ -1943,9 +1945,10 @@ export class Controller {
       return;
     }
     this.toasts.add(id);
-    void vscode.window.showWarningMessage(message, ...buttons.map((b) => b.title)).then((picked) => {
+    const shown = toastButtons(buttons);
+    void vscode.window.showWarningMessage(message, ...shown.map((b) => b.title)).then((picked) => {
       this.toasts.delete(id);
-      const button = buttons.find((b) => b.title === picked);
+      const button = shown.find((b) => b.title === picked);
       if (!button) return;
       if (button.title !== 'Show' && button.title !== 'Manage' && !this.core.decisions().some((d) => d.id === id)) return;
       button.run();
@@ -2010,7 +2013,8 @@ export class Controller {
         Manage: 'manage',
       };
       // Not modal; the detail (bridgeRequests.externalDetail) says exactly what and where, so consent isn't blind.
-      void vscode.window.showWarningMessage(`${plainText(ask.title)}: ${plainText(ask.detail ?? '')}`, ...Object.keys(buttons)).then((picked) => {
+      const titles = toastButtons(Object.keys(buttons).map((title) => ({ title }))).map((b) => b.title);
+      void vscode.window.showWarningMessage(`${plainText(ask.title)}: ${plainText(ask.detail ?? '')}`, ...titles).then((picked) => {
         const answer = picked ? buttons[picked] : undefined;
         if (answer === 'manage') this.managePermissions();
         else if (answer) this.core.answerBridge(ask.requestId, answer);
@@ -2628,6 +2632,7 @@ export class Controller {
       tryIt: async (progress) => {
         const platform = system.platform;
         if (!platform) return { status: 'failed', steps: [], error: 'App control is not supported on this system yet.' };
+        if (platform === 'linux') return { status: 'failed', steps: [], error: "The guided try isn't on Linux yet. App control works: ask an agent to use an app." };
         const result = await runTryIt({ control: system, platform, progress });
         this.systemLog.appendLine(`${new Date().toISOString()} setup try-it: ${result.status}${result.error ? ` (${result.error})` : ''}`);
         return result;

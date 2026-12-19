@@ -14,6 +14,7 @@ import {
   fileConflicts,
   formatDuration,
   waitingItems,
+  waitingElsewhere,
   EMPTY_STATE,
   parseMention,
   shortCommand,
@@ -259,6 +260,7 @@ function App() {
               focusTick={focusTick}
               found={found?.chatId === chat.id ? found : null}
               linked={state.chats.filter((c) => c.origin?.chatId === chat.id && !c.archived)}
+              onSelect={select}
             />
             </main>
             {rail && <ContextRail chat={chat} />}
@@ -716,6 +718,29 @@ function AskingBar({ chat }: { chat: ChatView }) {
         {agentFace(chat.agent).name} is asking · {n} question{n === 1 ? '' : 's'}
       </span>
       <Button size="sm" onClick={show}>
+        Show
+      </Button>
+    </div>
+  );
+}
+
+/** "Another chat is waiting: “Report” wants to … · 2 more" over the composer; Show opens that chat, where its card is. */
+function ElsewhereBar({ chat, onSelect }: { chat: ChatView; onSelect: Select }) {
+  const state = useContext(LiveState);
+  const waiting = waitingElsewhere(state, chat.id);
+  if (!waiting) return null;
+  const from = state.chats.find((c) => c.id === waiting.first.chatId);
+  const more = waiting.count - 1;
+  // A request's title already names its chat (“Report” wants to …); anything else gets the chat's name in front.
+  const what = waiting.first.title.startsWith('“') || !from ? waiting.first.title : `${chatName(from)}: ${waiting.first.title}`;
+  return (
+    <div class="banner elsewhere-bar" role="status">
+      <Dot state="needs-you" still />
+      <span class="banner-text" title={waiting.first.title}>
+        Waiting in another chat: {what}
+        {more > 0 ? ` · ${more} more` : ''}
+      </span>
+      <Button size="sm" onClick={() => onSelect(waiting.first.chatId)}>
         Show
       </Button>
     </div>
@@ -1401,8 +1426,11 @@ function Composer({
   focusTick,
   found,
   linked,
+  onSelect,
 }: {
   linked: ChatView[];
+  /** Open another chat (a decision waiting there). */
+  onSelect: Select;
   chat: ChatView;
   attachments: Attachment[];
   setAttachments(fn: (a: Attachment[]) => Attachment[]): void;
@@ -1721,6 +1749,7 @@ function Composer({
         )}
         <div class="banners" ref={bannersRef}>
           <AskingBar chat={chat} />
+          <ElsewhereBar chat={chat} onSelect={onSelect} />
           {removed && (
             <div class="banner" role="status">
               <span class="banner-text">Removed {removed.a.name}</span>

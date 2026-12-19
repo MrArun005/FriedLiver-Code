@@ -95,6 +95,13 @@ export const SYSTEM_LIMITS = {
   uiBytes: 24 * 1024,
   /** Text set into a field by system_ui_act. */
   uiValue: 10_000,
+  /** A control's value in a whole-window read: one line, this long. */
+  uiValueShort: 300,
+  /**
+   * A control's value when system_ui_read reads inside it (`from`): its whole text, line breaks kept, up to this. Set
+   * text (uiValue) can then be read back whole, within the outline's size cap (uiBytes).
+   */
+  uiReadValue: 8_000,
 };
 
 /** Tools never remembered, and never allowed for a whole chat: each use is asked for (Allow once). */
@@ -256,7 +263,7 @@ export function describeTarget(target: string): string {
 export interface SystemSettingsView {
   /** macOS or Windows; false on Linux, where every tool says it isn't supported. */
   supported: boolean;
-  platform: 'mac' | 'win' | 'other';
+  platform: 'mac' | 'win' | 'linux' | 'other';
   enabled: boolean;
   fullAutoAllowed: boolean;
   /** friedliver.system.handsFree: one Allow, then what is said is done without a card at each step (HANDS_FREE_CONFIRM). */
@@ -275,7 +282,8 @@ export interface SystemSettingsView {
 
 /** Tools that don't exist on a platform: the page shows them off, and they answer "not supported". */
 export function unsupportedOn(platform: SystemSettingsView['platform']): SystemTool[] {
-  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut'] : [...SYSTEM_TOOLS];
+  // Linux (X11, with its helper): no Apple Shortcuts, and the volume is not set from here yet.
+  return platform === 'mac' ? [] : platform === 'win' ? ['system_shortcut'] : platform === 'linux' ? ['system_shortcut', 'system_volume'] : [...SYSTEM_TOOLS];
 }
 
 // ---- Acting inside an app (docs/APP-CONTROL-PLAN.md): system_ui_read, system_ui_act, system_ui_keys ----

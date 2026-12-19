@@ -395,7 +395,7 @@ function systemTools() {
       inputSchema: schema(
         {
           app: { ...NAME, description: 'A running app, as system_apps names it, or a part of the system: Dock, NotificationCenter, ControlCenter, SystemUIServer (macOS); explorer (the taskbar and tray), ShellExperienceHost (notifications) on Windows.' },
-          from: { type: 'string', pattern: UI_ID.source, description: 'A control id from an earlier outline.' },
+          from: { type: 'string', pattern: UI_ID.source, description: `A control id from an earlier outline. Read inside one control, a value comes whole (up to ${SYSTEM_LIMITS.uiReadValue} characters, line breaks as \\n), not cut to its first ${SYSTEM_LIMITS.uiValueShort}: read a text area this way to check text set into it.` },
           menus: { type: 'boolean' },
           ocr: { type: 'boolean', description: 'Read the text from a picture of the window instead (OCR), for an app that draws its own interface (a canvas, a game, a video editor, a remote desktop) and shows little or nothing in the outline. Each line comes with the point to click it with system_ui_point.' },
         },
@@ -527,7 +527,7 @@ export const OMIT_ENV = 'FRIEDLIVER_OMIT_TOOLS';
  * when the user turned them off or there is no system host, the ones turned off one by one, and the
  * index_* tools when the project index is off.
  */
-export function omittedTools(o: { platform: 'mac' | 'win' | 'other'; system?: { enabled: boolean; tools: Record<SystemTool, boolean> }; index: boolean }): string[] {
+export function omittedTools(o: { platform: 'mac' | 'win' | 'linux' | 'other'; system?: { enabled: boolean; tools: Record<SystemTool, boolean> }; index: boolean }): string[] {
   const off = new Set<string>(!o.system?.enabled ? SYSTEM_TOOLS : [...unsupportedOn(o.platform), ...SYSTEM_TOOLS.filter((t) => !o.system!.tools[t])]);
   if (!o.index) for (const t of TOOLS) if (t.name.startsWith('index_')) off.add(t.name);
   return [...off];

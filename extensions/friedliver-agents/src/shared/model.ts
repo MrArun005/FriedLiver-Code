@@ -863,6 +863,17 @@ export function decisions(state: Pick<AppState, 'chats'>): Decision[] {
   return state.chats.flatMap((chat) => waitingItems(chat.items).flatMap((i) => decisionOf(state, chat, i) ?? []));
 }
 
+/**
+ * What waits on the user in chats other than `chatId` (open ones, not archived or merged): the first of them and how
+ * many there are. A card in a background chat was shown only in the editor's notification, which is easy to miss
+ * (a tester's Do it run: a clipboard request waited there unseen); the open chat says so over its composer.
+ */
+export function waitingElsewhere(state: Pick<AppState, 'chats'>, chatId: string | undefined): { first: Decision; count: number } | undefined {
+  const shut = new Set(state.chats.filter((c) => c.archived || c.merged).map((c) => c.id));
+  const others = decisions(state).filter((d) => d.chatId !== chatId && !shut.has(d.chatId));
+  return others.length ? { first: others[0], count: others.length } : undefined;
+}
+
 /** What an item asks of the user, as a decision: its id and a title, waiting or not; undefined for an item that never asks. */
 export function decisionOf(state: Pick<AppState, 'chats'>, chat: ChatView, i: Item): Decision | undefined {
   if (i.kind === 'permission') return { chatId: chat.id, kind: 'permission', id: i.requestId, title: i.title };
