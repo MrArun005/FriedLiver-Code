@@ -114,6 +114,7 @@ describe.runIf(ON)(`two agents typing at once on a real ${MAC ? 'Mac' : 'Windows
     const call = (chatId: string, c: SystemCall) => requests.call(chatId, c, never);
 
     const apps = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(never)) as { installed: string[] };
+    console.log(`Installed, as listed: ${apps.installed.filter((x) => /notepad|character map/i.test(x)).join(', ')}`);
     /** One agent: opens its app, finds its text box, focuses it, then types its sentence in three steps. */
     const agent = async (chatId: string, open: SystemCall, app: string, isBox: (n: Node) => boolean, parts: string[], newDoc?: string) => {
       await call(chatId, open);
@@ -131,10 +132,17 @@ describe.runIf(ON)(`two agents typing at once on a real ${MAC ? 'Mac' : 'Windows
       // its steps the other agent's app is in front, and an app given the front back may put its focus elsewhere (Character
       // Map on its grid). A lone typing step whose field moved is refused, nothing typed (systemPointer.test.ts).
       // (On the Mac each app keeps its own focus, and Script Editor's script is asked for step by step: a plan may not hold it.)
-      if (MAC) {
-        await call(chatId, { tool: 'system_ui_act', app, id: box.id, action: 'focus' });
-        for (const p of parts) await call(chatId, { tool: 'system_ui_type', app, text: p });
-      } else for (const p of parts) await call(chatId, { tool: 'system_ui_plan', app, steps: [{ do: 'focus', id: box.id }, { do: 'type', text: p }] });
+      try {
+        if (MAC) {
+          await call(chatId, { tool: 'system_ui_act', app, id: box.id, action: 'focus' });
+          for (const p of parts) await call(chatId, { tool: 'system_ui_type', app, text: p });
+        } else for (const p of parts) await call(chatId, { tool: 'system_ui_plan', app, steps: [{ do: 'focus', id: box.id }, { do: 'type', text: p }] });
+      } catch (e) {
+        // Which agent's step failed, on which control, and what the app looked like: the error alone does not say.
+        const now = await call(chatId, { tool: 'system_ui_read', app }).catch((x: unknown) => String(x));
+        console.log(`${chatId}: a step on ${JSON.stringify(box)} in ${app} failed: ${String(e)}\nWho held the screen: ${held.join(' → ')}\nThe app now:\n${now.slice(0, 3000)}`);
+        throw e;
+      }
       return { app, isBox };
     };
     const valueOf = async (chatId: string, app: string, isBox: (n: Node) => boolean) => outline(await call(chatId, { tool: 'system_ui_read', app })).find(isBox)?.value ?? '';
