@@ -1178,11 +1178,10 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   const VIDEO = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
   /**
    * Where Big Buck Bunny (Blender Foundation, CC BY 3.0) plays when YouTube asks this computer to sign in ("confirm
-   * you're not a bot", as it does cloud computers): YouTube's own embed, else the film on Wikimedia Commons. Said in
-   * the step's note.
+   * you're not a bot", as it does cloud computers): the film on Wikimedia Commons, in Chrome's own player. Said in the
+   * step's note. (YouTube's embed, opened on its own, only says "Video player configuration error".)
    */
   const VIDEO_ELSEWHERE = [
-    { where: "YouTube's embedded player", url: 'https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ?autoplay=1&mute=1' },
     { where: 'Wikimedia Commons (YouTube asked this runner to sign in)', url: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.480p.vp9.webm' },
   ];
   /** YouTube's "Sign in to confirm you're not a bot" (never answered: a sign-in is the person's). */
@@ -1275,8 +1274,8 @@ $c = New-Object System.Windows.Automation.PropertyCondition($A::ClassNamePropert
     await youTubeWindow();
     const pause = await find(chrome, playerButton(/^pause\b/i), { reads: 20, what: "YouTube's Pause button" });
     if (!pause) {
-      // Its own keyboard shortcut instead.
-      await keys(chrome, 'k');
+      // Its own keyboard shortcut instead: YouTube's K, a plain video's Space.
+      await type(chrome, /youtube/i.test(await title(chrome)) ? 'k' : ' ');
     } else await act(chrome, pause.id);
     await sleep(1500);
     const play = await find(chrome, playerButton(/^play\b/i), { reads: 20, what: "YouTube's Play button, paused" });

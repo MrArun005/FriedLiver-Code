@@ -27,6 +27,8 @@ export interface StepFacts {
    * senders, and to everyone only when they said so.
    */
   replyTo?: { senders: string[]; others: string[]; senderNames?: string[] };
+  /** A Return in a terminal or a command box (appControlMode.ts runsCommand): it runs a command, it sends no message. */
+  command?: boolean;
 }
 
 /** The kinds of action the person has to have asked for, and the words that count as asking. */
@@ -46,6 +48,12 @@ const KINDS = {
     asked: /\b(delete|remove|erase|trash|bin|discard|clean ?up|clear|empty|wipe|get rid of|uninstall)\b/i,
     noun: 'delete anything',
   },
+  run: {
+    step: /./,
+    // Asking for work that is done in a terminal: the tool, the command, or what it makes ("create a React app").
+    asked: /\b(run|runs|running|terminal|command|commands|shell|console|script|npm|npx|yarn|pnpm|pip|git|build|compile|install|start|serve|create|make|scaffold|set ?up|init|test|deploy|react|vite|node|python)\b/i,
+    noun: 'run a command',
+  },
   install: {
     step: /\b(install|update|upgrade|download)\b/i,
     asked: /\b(install|update|upgrade|download|set ?up)\b/i,
@@ -64,7 +72,8 @@ export function stepKinds(step: StepFacts): Kind[] {
   const words = [step.text, ...step.context].join(' ');
   const kinds: Kind[] = [];
   if (step.risk === 'money') kinds.push('money');
-  if (step.risk === 'send' || (step.risk === 'browser' && KINDS.send.step.test(step.text))) kinds.push('send');
+  if (step.risk === 'send' && step.command) kinds.push('run');
+  else if (step.risk === 'send' || (step.risk === 'browser' && KINDS.send.step.test(step.text))) kinds.push('send');
   if (step.risk === 'caution') for (const k of ['delete', 'install', 'permission'] as const) if (KINDS[k].step.test(words)) kinds.push(k);
   return kinds;
 }

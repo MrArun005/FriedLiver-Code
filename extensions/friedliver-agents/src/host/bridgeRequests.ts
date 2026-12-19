@@ -559,7 +559,8 @@ export class BridgeRequests {
     // "Do it": a task is not stopped to ask about each app it passes through; what still asks is `once` above.
     const doit = ((harmless || !!spend) && !once) || (mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk));
     // Do it's review pause: what sends goes after 3 seconds on its card, unless the person cancels it.
-    const review = doit && (prepared.risk === 'send' || !!spend) && !!caller;
+    // A command run in a terminal or a command box is no message: it goes without the pause.
+    const review = doit && ((prepared.risk === 'send' && !prepared.command) || !!spend) && !!caller;
     const reviewMs = spend ? SPEND_REVIEW_MS : 3000;
     // Drawing a note or showing a reply on the screen (system_ui_annotate, system_ui_say) never clicks or types: it is
     // not asked for, unless app control was stopped.

@@ -18,7 +18,7 @@ import { appKey, matchRunningApp, processNamesFor } from '../shared/appNames';
 import { moneySummary } from '../shared/moneyCard';
 import { paidPrice, spendLimitOf, type SpendLimit } from '../shared/spendLimit';
 import { WORKING_TOOL_MS } from '../shared/view';
-import { aroundRisk, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, replacesText, pageQuestions, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, returnRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { aroundRisk, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, replacesText, pageQuestions, controlRisk, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, returnRisk, worse, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName } from '../shared/riskWords';
@@ -1859,7 +1859,7 @@ export interface Prepared {
    * and what the app shows around it (`context`: the fields that say where it goes or how much, a dialog's question,
    * the page text near a browser's button). Content from the app: compared, never followed.
    */
-  facts?: { values: string[]; context: string[]; replyTo?: { senders: string[]; others: string[]; senderNames?: string[] } };
+  facts?: { values: string[]; context: string[]; replyTo?: { senders: string[]; others: string[]; senderNames?: string[] }; command?: boolean };
   /**
    * system_ui_act and system_ui_keys: the same action, then the window read again (same caps, same framing),
    * so the agent sees the result without another call. Used only where reading that app would not have asked.
@@ -1886,6 +1886,8 @@ export interface Prepared {
    * asked (caution) unless the person asked for that text to be replaced (appControlMode.ts askedToReplace).
    */
   overwrite?: boolean;
+  /** Its Return runs a command in a terminal or a command box (runsCommand): no "sending in 3 seconds" in Do it. */
+  command?: boolean;
   /** It spends money: the card's first line, from the control and its nearest context (moneyCard.ts). */
   moneyLine?: string;
   /** The price it pays where that is plain (spendLimit.ts paidPrice): hands-free's spending limit reads only this. */
@@ -2622,12 +2624,16 @@ export class SystemControl {
         let button = '';
         let focusFrame: unknown;
         let keyRisk: UiRisk = keysRisk(keys.key);
+        let command = false;
         if (keyRisk === 'send') {
           const f = await this.ui<{ dialog?: string; default?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal);
           question = plain(typeof f.dialog === 'string' ? f.dialog : '', 400);
           focusFrame = f.frame;
           // A bare Return in an editor, outside any dialog, is a new line; in a dialog it answers it, so it keeps its risk.
-          if (keys.key === 'return' && !keys.mods.length && !question) keyRisk = returnRisk(app.name, plain(f.role ?? '', 40), plain(f.name ?? '', 120));
+          if (keys.key === 'return' && !keys.mods.length && !question) {
+            keyRisk = returnRisk(app.name, plain(f.role ?? '', 40), plain(f.name ?? '', 120));
+            command = keyRisk === 'send' && runsCommand(app.name, plain(f.name ?? '', 120));
+          }
           // In a dialog, Return presses its default button (Save As's "Save", Open's "Open"): it risks what that button
           // does, and what the dialog asks. One that cannot be told keeps the risk of a send.
           button = keys.key === 'return' && !keys.mods.length && question ? plain(typeof f.default === 'string' ? f.default : '', 120) : '';
@@ -2649,7 +2655,8 @@ export class SystemControl {
             return this.effect(app, said, signal, said);
           }),
           risk,
-          facts: { values: [], context: [question, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}) },
+          facts: { values: [], context: [question, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}), ...(command ? { command: true } : {}) },
+          ...(command ? { command: true } : {}),
           once: asksEveryTime('careful', risk),
           ...(risk === 'money' ? { moneyLine: moneySummary({ label: button || words, around: question }), price: paidPrice(button, question) } : {}),
           thenRead: this.thenRead(app, press),
@@ -3668,6 +3675,7 @@ export class SystemControl {
       steady,
       ...(overwrite ? { overwrite: true } : {}),
       ...(f.none ? { unfocused: true } : {}),
+      ...(hasLineBreak(call.text) && !f.none && runsCommand(app.name, label) ? { command: true } : {}),
       summary: `Type ${call.text.length} characters in ${app.name}`,
       risk,
       once: asksEveryTime('careful', risk),

@@ -18,6 +18,13 @@ describe('second check: the rules', () => {
     expect(ruleCheck('', step({ risk: 'none', text: 'Press button “7”' }))).toBeUndefined();
   });
 
+  it("a command run in a terminal is grounded by asking for terminal work, not for a message", () => {
+    const enter = step({ risk: 'send', text: 'Press Enter', command: true });
+    expect(stepKinds(enter)).toEqual(['run']);
+    expect(ruleCheck('Open VS Code and create a React app from the terminal, then start working on it.', enter)).toBeUndefined();
+    expect(ruleCheck('What is the weather today?', enter)).toBe("You didn't ask for this: nothing you wrote asks to run a command.");
+  });
+
   it('a kind of action the person never asked for', () => {
     expect(ruleCheck('Fill in the form on this page', step({ risk: 'send', text: 'Press button “Send”' }))).toBe("You didn't ask for this: nothing you wrote asks to send anything.");
     expect(ruleCheck('Find me a flight to Lisbon', step({ risk: 'money', text: 'Press button “Book”' }))).toMatch(/asks to spend money/);

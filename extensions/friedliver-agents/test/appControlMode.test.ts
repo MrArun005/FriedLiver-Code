@@ -1,7 +1,7 @@
 // The two modes of app control (shared/appControlMode.ts): what a control's name risks, and what each mode
 // stops for. The owner's rule: for money or caution ask, otherwise do it.
 import { describe, expect, it } from 'vitest';
-import { ADD_TO_CART, aroundRisk, isVagueControl, webAsksEveryTime, webRisk, type WebTarget, asksEveryTime, asksPerApp, controlRisk, DOIT_INSTRUCTIONS, isUiMode, keysRisk, questionRisk, returnRisk, worse } from '../src/shared/appControlMode';
+import { ADD_TO_CART, aroundRisk, isVagueControl, webAsksEveryTime, webRisk, type WebTarget, asksEveryTime, asksPerApp, controlRisk, DOIT_INSTRUCTIONS, isUiMode, keysRisk, questionRisk, returnRisk, runsCommand, worse } from '../src/shared/appControlMode';
 
 describe('what a control risks, from its name', () => {
   it('money: anything that spends, and any button with a price on it', () => {
@@ -117,6 +117,15 @@ describe('Return sends in a message composer, not in an editor (coordinator, 202
     expect(returnRisk('Antigravity', 'text area', 'main.js')).toBe('none');
     expect(returnRisk('Notepad', 'document', 'Text editor')).toBe('none');
     expect(returnRisk('TextEdit', 'text area', '')).toBe('none');
+  });
+  it("an editor's terminal or command palette runs a command: asked in Careful, but no message", () => {
+    expect(returnRisk('Code', 'text area', 'Terminal 1, powershell')).toBe('send');
+    expect(runsCommand('Code', 'Terminal 1, powershell')).toBe(true);
+    expect(runsCommand('Code', 'Type the name of a command to run.')).toBe(true);
+    // A message box is a message, wherever it is; a messaging app is never a terminal.
+    expect(runsCommand('Code', 'Reply to the comment')).toBe(false);
+    expect(runsCommand('Slack', 'Message #terminal-chat')).toBe(false);
+    expect(runsCommand('Code', 'Untitled-1')).toBe(false);
   });
   it('a composer in a messaging app or a box named for a message: a send', () => {
     expect(returnRisk('Microsoft Teams', 'text area', 'Type a message')).toBe('send');

@@ -246,6 +246,17 @@ const EDITORS = /^(code|visual studio code|code - insiders|antigravity|cursor|wi
  * a new line, so code with "send(" in it, typed into VS Code, is no send. What the text says is the second check's
  * business, not this.
  */
+const COMMAND_BOX = /\b(terminal|console|command|shell|prompt)\b/i;
+/**
+ * Whether a Return there runs a command (an editor's terminal, its command palette) rather than sending a message:
+ * returnRisk still asks for it in Careful, but the second check weighs it as running a command, and Do it holds no
+ * "sending in 3 seconds" for it (CI's hands-free React app: each command in VS Code's terminal stopped there).
+ */
+export function runsCommand(app: string, rawName: string): boolean {
+  const name = readable(rawName);
+  return !MESSAGING.test(app.trim()) && !COMPOSER.test(name) && COMMAND_BOX.test(name);
+}
+
 export function returnRisk(app: string, role: string, rawName: string): 'send' | 'none' {
   const a = app.trim();
   const name = readable(rawName);
@@ -253,7 +264,7 @@ export function returnRisk(app: string, role: string, rawName: string): 'send' |
   // A browser's address bar: Return goes to the address (the browser's own risk, asked as a browser), it sends no message.
   if (/^(address and search bar|address bar|search or enter (web )?address|search or type (a )?(web address|url)|smart search field|url)$/i.test(name.trim())) return 'none';
   // An editor's own terminal or command box runs what Return ends.
-  if (/\b(terminal|console|command|shell|prompt)\b/i.test(name)) return 'send';
+  if (COMMAND_BOX.test(name)) return 'send';
   // An editor app, or its editing area by name; a text area elsewhere (a title in a video app) can still commit on Return.
   if (EDITORS.test(a) || (/^(text area|text field|document|edit)$/i.test(role.trim()) && /\beditor\b|^untitled(-\d+)?$/i.test(name))) return 'none';
   return 'send';
