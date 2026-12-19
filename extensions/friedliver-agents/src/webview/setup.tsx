@@ -1,17 +1,17 @@
-// Set Up App Control, the first-run setup (host/setupPage.ts, host/setupFlow.ts, shared/firstRun.ts): pick an agent,
-// a character (its name is the wake word), how much agents do before they ask, what they do while you work, the OS
+// Set Up App Control, the first-run setup (host/setupPage.ts, host/setupFlow.ts, shared/firstRun.ts): Maya says who
+// she is, then pick an agent, how much agents do before they ask, what they do while you work, the OS
 // permissions (asked again every two seconds while this shows, so a switch turned on in System Settings ticks here by
 // itself), then a harmless try-it task. The page only names things from fixed lists: the host does the rest.
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { AGENT_TITLES, canContinue, CHARACTERS, MAYA, nextStep, prevStep, TRY_APP, TRY_LINE, wakePhrase, type AgentTile, type FlowMessage, type FlowStep, type FlowView } from '../shared/firstRun';
+import { AGENT_TITLES, canContinue, MAYA, nextStep, prevStep, TRY_APP, TRY_LINE, wakePhrase, type AgentTile, type FlowMessage, type FlowStep, type FlowView } from '../shared/firstRun';
 import { readyToAct, type PermissionRow } from '../shared/setup';
 import { send } from './common';
 import { BrandMark, Button, ChoiceRow, Icon } from './ui';
 
 const post = (m: FlowMessage) => send(m as never);
 
-const STEP_TITLES: Record<FlowStep, string> = { agent: 'Agent', character: 'Character', mode: 'App control', work: 'While you work', permissions: 'Permissions', try: 'Try it' };
+const STEP_TITLES: Record<FlowStep, string> = { agent: 'Agent', mode: 'App control', work: 'While you work', permissions: 'Permissions', try: 'Try it' };
 const STATE_WORDS: Record<PermissionRow['state'], string> = { granted: 'Granted', missing: 'Missing', unknown: 'Could not check', none: 'Nothing to grant' };
 const MARK: Record<PermissionRow['state'], string> = { granted: 'signed-in', none: 'signed-in', missing: 'needs-sign-in', unknown: 'error' };
 const AGENT_WORDS: Record<AgentTile['state'], string> = {
@@ -22,16 +22,6 @@ const AGENT_WORDS: Record<AgentTile['state'], string> = {
   // The page checks every unchecked agent as it opens (host/setupFlow.ts checkAgents).
   unknown: 'Checking…',
 };
-
-/** The character pictures ship beside the stylesheets (media/characters): found from the page's own stylesheet link. */
-function characterUrl(id: string): string {
-  const css = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"]')?.href;
-  try {
-    return new URL(`characters/${id}.svg`, css ?? location.href).toString();
-  } catch {
-    return '';
-  }
-}
 
 function AgentStep({ view }: { view: FlowView }) {
   const chosen = view.choices.agent;
@@ -71,46 +61,6 @@ function AgentStep({ view }: { view: FlowView }) {
           </div>
         </div>
       )}
-    </>
-  );
-}
-
-function CharacterStep({ view }: { view: FlowView }) {
-  const chosen = view.choices.character;
-  const maya = !!view.choices.maya;
-  return (
-    <>
-      <p class="hint">
-        {maya ? 'Maya is your wake word' : 'Its name is your wake word'}: say “{wakePhrase(chosen, maya)}, open {view.platform === 'win' ? 'Notepad' : 'TextEdit'} and type hello”. The Companion takes this
-        character and listens for {maya ? 'her name' : 'its name'}, on this computer only; turn the wake word off or mute it from its menu.
-      </p>
-      <div class="setup-characters" role="listbox" aria-label="Character">
-        {CHARACTERS.map((c) => (
-          <ChoiceRow
-            key={c.id}
-            data-character={c.id}
-            selected={chosen === c.id}
-            label={
-              <span class="setup-character">
-                <img class="setup-character__img" src={characterUrl(c.id)} alt="" />
-                <strong>{c.name}</strong>
-              </span>
-            }
-            desc={maya ? `“${MAYA}”` : `“Hey ${c.name}”`}
-            onPick={() => post({ type: 'choose', choices: { character: c.id } })}
-          />
-        ))}
-      </div>
-      <div class="setup-characters" role="group" aria-label="Name">
-        <ChoiceRow
-          multi
-          data-maya
-          selected={maya}
-          label={<strong>Call her {MAYA}</strong>}
-          desc={`Say “${MAYA}, open ${view.platform === 'win' ? 'Notepad' : 'TextEdit'}”: her name alone wakes the Companion${view.platform === 'win' ? ', and she answers in her own voice, made on this PC' : ''}.`}
-          onPick={() => post({ type: 'choose', choices: { maya: !maya } })}
-        />
-      </div>
     </>
   );
 }
@@ -254,7 +204,7 @@ function TryStep({ view }: { view: FlowView }) {
       <div class="acct-block">
         <h3>And by voice</h3>
         <p class="hint">
-          With the Companion running, say “{wakePhrase(view.choices.character, !!view.choices.maya)}, open {app} and type hello”. It goes to {view.choices.agent ? AGENT_TITLES[view.choices.agent] : 'your agent'}
+          Say “{wakePhrase(view.choices.character, !!view.choices.maya)}, open {app} and type hello”. It goes to {view.choices.agent ? AGENT_TITLES[view.choices.agent] : 'your agent'}
           {view.choices.mode === 'doit' ? '' : ', which asks before it uses the app'}.
         </p>
         <p class="hint" data-voice={t.voiceHeard ? 'heard' : 'waiting'}>
@@ -263,13 +213,13 @@ function TryStep({ view }: { view: FlowView }) {
               <Icon name="check" /> Heard: “{t.voiceHeard}”
             </>
           ) : (
-            'Waiting to hear you… (no Companion? typing in a chat works the same)'
+            'Waiting to hear you… (or type it in a chat: it works the same)'
           )}
         </p>
         {!t.voiceHeard && (
           <div class="setup-actions">
             <Button size="sm" onClick={() => post({ type: 'companion' })}>
-              Get the Companion
+              Get Maya’s voice
             </Button>
           </div>
         )}
@@ -294,7 +244,9 @@ export function FlowPage({ view }: { view: FlowView | null }) {
         {view.platform === 'other' ? (
           <p class="hint">App control and voice are not supported on Linux yet: agents cannot read or use other apps here. Pick the agent you work with.</p>
         ) : (
-          <p class="hint">A few choices, then a quick try. You can come back any time: FriedLiver: Set Up App Control, or the Companion’s menu.</p>
+          <p class="hint">
+            Hi, I’m {MAYA}, your deputy: say “{MAYA}, …” and I get your agents doing it. A few choices, then a quick try. You can come back any time: FriedLiver: Set Up App Control.
+          </p>
         )}
         {view.steps.length > 1 && (
           <ol class="setup-stepper" aria-label="Steps">
@@ -313,7 +265,6 @@ export function FlowPage({ view }: { view: FlowView | null }) {
           <h2 id="setup-step">{STEP_TITLES[view.step]}</h2>
         </div>
         {view.step === 'agent' && <AgentStep view={view} />}
-        {view.step === 'character' && <CharacterStep view={view} />}
         {view.step === 'mode' && <ModeStep view={view} />}
         {view.step === 'work' && <WorkStep view={view} />}
         {view.step === 'permissions' && <PermissionsStep view={view} />}

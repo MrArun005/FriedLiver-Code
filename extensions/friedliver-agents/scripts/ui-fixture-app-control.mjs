@@ -23,7 +23,7 @@ const ROWS = {
 export function setupFixture(now, platform = 'mac', granted = false, more = {}) {
   const p = platform === 'windows' ? 'win' : platform === 'linux' ? 'other' : 'mac';
   const rows = (ROWS[p] ?? []).map((r) => (granted && r.state === 'missing' ? { ...r, state: 'granted' } : r)).map((r) => (r.key === 'uia' ? { ...r, state: 'granted' } : r));
-  const steps = p === 'other' ? ['agent'] : ['agent', 'character', 'mode', 'work', 'permissions', 'try'];
+  const steps = p === 'other' ? ['agent'] : ['agent', 'mode', 'work', 'permissions', 'try'];
   const step = steps.includes(more.step) ? more.step : steps[0];
   const tries = {
     passed: { status: 'passed', app: p === 'win' ? 'Notepad' : 'TextEdit', steps: [{ what: `Opened ${p === 'win' ? 'Notepad' : 'TextEdit'}`, ok: true }, { what: 'Made a new document', ok: true }, { what: 'Filled in “Hello from FriedLiver: app control works.”', ok: true }, { what: `Read it back from ${p === 'win' ? 'Notepad' : 'TextEdit'}`, ok: true }] },
@@ -34,7 +34,7 @@ export function setupFixture(now, platform = 'mac', granted = false, more = {}) 
     platform: p,
     steps,
     step,
-    choices: step === 'agent' ? { agent: 'claude', mode: 'careful', work: 'background' } : { agent: 'claude', character: 'fox', mode: 'careful', work: 'background' },
+    choices: step === 'agent' ? { agent: 'claude', mode: 'careful', work: 'background', character: 'jas', maya: true } : { agent: 'claude', character: 'jas', maya: true, mode: 'careful', work: 'background' },
     agents: [
       { key: 'claude', name: 'Claude', state: 'signed-in', available: true },
       { key: 'codex', name: 'Codex', state: 'needs-sign-in', available: true },

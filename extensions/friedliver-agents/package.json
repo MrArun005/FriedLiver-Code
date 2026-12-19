@@ -404,7 +404,7 @@
       },
       {
         "command": "friedliver.system.handsFreeOn",
-        "title": "Turn On Hands-Free (Hey Jarvis, Do It)",
+        "title": "Turn On Hands-Free (Maya, Do It)",
         "category": "FriedLiver"
       },
       {
@@ -1328,7 +1328,7 @@
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only.** **Hands-free** (\"Hey Jarvis, do it\"): App control works as **Do it**; a step that needs the mouse and keys while you work waits until you pause instead of asking; arranging windows, the volume, notifications, copying text and a picture of the screen go ahead without a card. Money, deleting, apps that hold secrets, overwriting your words, steps you never asked for and the step after you take over still ask, on screen; a spoken \"yes\" never approves. Turn it on with **FriedLiver: Turn On Hands-Free**. Only your user settings count.",
+          "markdownDescription": "**Mac & Windows only.** **Hands-free** (\"Maya, do it\"): App control works as **Do it**; a step that needs the mouse and keys while you work waits until you pause instead of asking; arranging windows, the volume, notifications, copying text and a picture of the screen go ahead without a card. Money, deleting, apps that hold secrets, overwriting your words, steps you never asked for and the step after you take over still ask, on screen; a spoken \"yes\" never approves. Turn it on with **FriedLiver: Turn On Hands-Free**. Only your user settings count.",
           "tags": [
             "friedliver:mac-windows-only"
           ]

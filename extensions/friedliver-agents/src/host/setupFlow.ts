@@ -1,7 +1,7 @@
 // The first-run setup's state on the host (shared/firstRun.ts has the rules): which step it is on, what was chosen,
 // what the OS says, how the try-it went. No vscode here, so the whole flow is tested with the real logic and fake OS
 // answers (test/firstRun.test.ts); host/setupPage.ts puts it in a webview and wires it to the editor.
-import { canContinue, dragHints, firstStep, stepsFor, suggestAgent, type AgentTile, type FlowMessage, type FlowStep, type FlowView, type SetupAgent, type SetupChoices, type TryState } from '../shared/firstRun';
+import { canContinue, DEFAULT_CHARACTER, dragHints, firstStep, stepsFor, suggestAgent, type AgentTile, type FlowMessage, type FlowStep, type FlowView, type SetupAgent, type SetupChoices, type TryState } from '../shared/firstRun';
 import type { SetupView } from '../shared/setup';
 
 export interface FlowDeps {
@@ -134,6 +134,11 @@ export class SetupFlow {
     if (!choices.agent) this.pending.agent = suggestAgent(this.deps.agents());
     if (!choices.mode) this.pending.mode = RECOMMENDED.mode;
     if (!choices.work) this.pending.work = RECOMMENDED.work;
+    // Nobody chose yet: Maya, under the default look. Someone who chose a character before keeps it and its name.
+    if (!choices.character) {
+      this.pending.character = DEFAULT_CHARACTER;
+      if (choices.maya === undefined) this.pending.maya = true;
+    }
     this.step = firstStep(this.steps, choices, finished);
     this.deps.post(this.current());
     void this.checkAgents();

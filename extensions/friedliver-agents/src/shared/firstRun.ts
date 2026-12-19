@@ -6,7 +6,8 @@ import { isUiMode, isWorkMode, type UiMode, type WorkMode } from './appControlMo
 import { readyToAct, type PermissionRow, type SetupPlatform } from './setup';
 
 /** The steps, in order. "permissions" is left out when the OS has already granted all of them. */
-export const FLOW_STEPS = ['agent', 'character', 'mode', 'work', 'permissions', 'try'] as const;
+// No character step (owner, 2026-12-19): Maya is there from the start, under DEFAULT_CHARACTER's look.
+export const FLOW_STEPS = ['agent', 'mode', 'work', 'permissions', 'try'] as const;
 export type FlowStep = (typeof FLOW_STEPS)[number];
 export const isFlowStep = (v: unknown): v is FlowStep => (FLOW_STEPS as readonly unknown[]).includes(v);
 
@@ -39,6 +40,8 @@ export const characterName = (id: CharacterId): string => CHARACTERS.find((c) =>
  * shared file never carries free text.
  */
 export const MAYA = 'Maya';
+/** The look Maya starts with when nobody chose one (the Companion's menu changes it). */
+export const DEFAULT_CHARACTER: CharacterId = 'jas';
 /** What the person says: "Hey Fox", or "Maya" when the setup chose her name (the Companions' wake.js / Wake.swift say the same). */
 export const wakePhrase = (id: CharacterId | undefined, maya = false): string => (maya ? MAYA : `Hey ${id ? characterName(id) : 'FriedLiver'}`);
 
@@ -106,8 +109,6 @@ export function canContinue(step: FlowStep, choices: SetupChoices, rows: Permiss
   switch (step) {
     case 'agent':
       return choices.agent ? { ok: true } : { ok: false, why: 'Pick the agent your voice requests go to.' };
-    case 'character':
-      return choices.character ? { ok: true } : { ok: false, why: 'Pick a character: its name is what you say.' };
     case 'mode':
       return choices.mode ? { ok: true } : { ok: false, why: 'Pick how much agents do before they ask.' };
     case 'work':
@@ -133,7 +134,7 @@ export function prevStep(steps: FlowStep[], step: FlowStep): FlowStep | null {
 /** The step the page opens on: the first one whose choice is not made yet, else the first. */
 export function firstStep(steps: FlowStep[], choices: SetupChoices, finished: boolean): FlowStep {
   if (finished) return steps[0];
-  return steps.find((s) => (s === 'agent' && !choices.agent) || (s === 'character' && !choices.character)) ?? steps[0];
+  return steps.find((s) => s === 'agent' && !choices.agent) ?? steps[0];
 }
 
 /** The agent to suggest: the one already signed in (Claude first), else Claude. */

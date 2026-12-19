@@ -2934,7 +2934,7 @@ async function firstRunChecks({ open, check }) {
   };
   const posted = (p) => p.evaluate(() => window.__posted.filter((m) => m.type !== 'ready'));
   const pages = [
-    ['mac', 'agent', ''], ['mac', 'character', ''], ['mac', 'mode', ''], ['mac', 'work', ''], ['mac', 'permissions', '&drag=1'], ['mac', 'permissions', '&granted=1'],
+    ['mac', 'agent', ''], ['mac', 'mode', ''], ['mac', 'work', ''], ['mac', 'permissions', '&drag=1'], ['mac', 'permissions', '&granted=1'],
     ['mac', 'try', ''], ['mac', 'try', '&try=passed&voice=1'], ['mac', 'try', '&try=failed'],
     ['windows', 'permissions', ''], ['windows', 'try', '&try=passed'], ['linux', 'agent', ''],
   ];
@@ -2955,16 +2955,9 @@ async function firstRunChecks({ open, check }) {
             await p.locator('[data-agent="codex"]').click();
             check((await posted(p)).some((m) => m.type === 'choose' && m.choices?.agent === 'codex'), 'picking an agent sends its name');
             check(text.includes('never signs in for you') || text.includes('is signed in'), 'sign-in is the person’s own');
-          }
-          if (step === 'character') {
-            check((await p.locator('.setup-character__img').count()) === 8, 'eight characters, each with its picture');
-            const loaded = await p.locator('.setup-character__img').evaluateAll((imgs) => imgs.every((i) => i.complete && i.naturalWidth > 0));
-            check(loaded, 'the pictures load from media/characters');
-            check(text.includes('“Hey Fox, open TextEdit and type hello”'), 'the wake phrase is the character’s name');
-            await p.locator('[data-character="owl"]').click();
-            check((await posted(p)).some((m) => m.type === 'choose' && m.choices?.character === 'owl'), 'picking a character sends its id');
+            check(text.includes('Hi, I’m Maya, your deputy') && !/Companion/.test(text), 'Maya says who she is, and the page never names the Companion');
             await p.locator('[data-next]').click();
-            check((await posted(p)).some((m) => m.type === 'go' && m.step === 'mode'), 'Continue goes to the next step');
+            check((await posted(p)).some((m) => m.type === 'go' && m.step === 'mode'), 'Continue goes from the agent to app control: no character to pick');
           }
           if (step === 'mode') check(text.includes('Careful (recommended to start)') && /Money, caution .* still ask every time/.test(text) && text.includes('passwords are never typed'), 'Do it is explained: money, caution and secrets always ask');
           if (step === 'permissions' && platform === 'mac' && extra === '&drag=1') {

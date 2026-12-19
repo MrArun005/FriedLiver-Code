@@ -230,7 +230,7 @@ export const HANDS_FREE_BRIEF = [
 export const HANDS_FREE_CONFIRM = {
   title: 'Turn on hands-free?',
   detail: [
-    'Say what to do ("Hey Jarvis, …") and it is done without asking at each step:',
+    'Say what to do ("Maya, …") and it is done without asking at each step:',
     '• App control works as Do it: apps, web pages, windows, the volume, notifications, copying text and pictures of the screen.',
     '• A step that needs the mouse and keys while you work waits until you pause, then runs.',
     '• Chats you start by voice run on Full auto: they edit files and run commands without asking. Full auto\'s limits still ask before downloads, installs and reaching your local network.',
