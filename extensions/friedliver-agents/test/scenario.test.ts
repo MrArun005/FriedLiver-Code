@@ -47,6 +47,12 @@ const OUT = process.env.FRIEDLIVER_SCENARIO_DIR ?? path.join(os.tmpdir(), 'scena
  */
 const OVERLAP = process.env.FRIEDLIVER_SCENARIO_PART === 'overlap';
 /**
+ * FRIEDLIVER_SCENARIO_PART=maya: the README's demo (the owner, 2026-12-19). Said to Maya, her name alone waking it, one
+ * request after the other: Chrome with four tabs and a YouTube video playing, the screen split four ways, the video
+ * paused, then a React app made from VS Code's terminal and worked on. Recorded; her voice is added afterwards.
+ */
+const MAYA = process.env.FRIEDLIVER_SCENARIO_PART === 'maya';
+/**
  * FRIEDLIVER_SCENARIO_HANDSFREE=1: the person turned hands-free on (one Allow, "Hey Jarvis, allow always"; the owner,
  * 2026-12-18: "only with voice and zero clicks on allow once"). The voice chat runs on Full auto as the editor starts
  * it, and every card that still shows is counted: none may, but the money stop.
@@ -101,7 +107,17 @@ const OVERLAP_SAID = [
   // About 6 s after the flight summary is on screen.
   { id: 'o3', words: 'now do a whiteboard drawing of nature.', after: 6_000 },
 ];
-const SAID = OVERLAP ? OVERLAP_SAID : MAIN_SAID;
+/** The demo's requests, each said once the one before is done. */
+const MAYA_SAID = [
+  { id: 'm1', words: 'open Chrome with four tabs. Play Big Buck Bunny on YouTube, and open React, Wikipedia and GitHub in the others.', after: 0 },
+  { id: 'm2', words: 'split the screen four ways, one window for each tab.', after: 0 },
+  { id: 'm3', words: 'pause the YouTube video.', after: 0 },
+  { id: 'm4', words: 'open VS Code and create a React app from the terminal, then start working on it.', after: 0 },
+];
+const SAID = OVERLAP ? OVERLAP_SAID : MAYA ? MAYA_SAID : MAIN_SAID;
+/** What the person says first: "Maya" alone in the demo, else "Hey <character>". */
+const WAKE_NAME = MAYA ? 'Maya' : NAME;
+const sentenceOf = (words: string) => (MAYA ? `Maya, ${words}` : `Hey ${NAME}, ${words}`);
 
 /** Apps whose first run asked for a sign-in this session: not tried again, the stand-in goes first. */
 const signInApps = new Set<string>();
@@ -280,8 +296,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     await link?.dispose().catch(() => {});
     server?.close();
     mkdirSync(OUT, { recursive: true });
-    const file = path.join(OUT, `scenario-${OVERLAP ? 'overlap-' : ''}${MAC ? 'macos' : 'windows'}.json`);
-    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: NAME, scaled: 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), handsFree: HANDS_FREE, asked, flights: flightTimes, flightsFromWords, ...(OVERLAP ? { overlap: overlapReport } : {}), results, timeline }, null, 2));
+    const file = path.join(OUT, `scenario-${OVERLAP ? 'overlap-' : MAYA ? 'maya-' : ''}${MAC ? 'macos' : 'windows'}.json`);
+    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: WAKE_NAME, recordingStartedAt: rec?.startedAt ?? 0, t0, scaled: 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), handsFree: HANDS_FREE, asked, flights: flightTimes, flightsFromWords, ...(OVERLAP ? { overlap: overlapReport } : {}), results, timeline }, null, 2));
     const rows = [['step', 'utterance', 'result', 'seconds', 'app', 'note'], ...results.map((r) => [r.step, r.utterance, r.result, r.seconds.toFixed(1), r.app ?? '', (r.note ?? '').slice(0, 80)])];
     const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
     if (HANDS_FREE) console.log(`::notice title=Hands-free::${asked.filter((a) => !a.money).length} asks besides the money stop (${asked.length} in all)${asked.length ? `: ${asked.map((a) => `${a.tool} (${a.why.slice(0, 60)})`).join('; ')}` : ''}`);
@@ -376,6 +392,15 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const t = words.toLowerCase();
     const s: Step[] = [];
     const add = (name: string, fn: Step['run']) => s.push({ name, utterance, run: fn });
+    if (MAYA) {
+      if (/four tabs|youtube|bunny/.test(t) && !/pause/.test(t)) add('four tabs in Chrome, a YouTube video playing', fourTabs);
+      if (/split|four ways|quarter/.test(t)) add('the screen split four ways', splitFour);
+      if (/pause|stop the video/.test(t)) add('the YouTube video paused', pauseVideo);
+      if (/react/.test(t)) add('a React app made in the terminal and worked on', reactApp);
+      understood.set(utterance, s.map((x) => x.name));
+      mark('understood', { utterance, words, steps: s.map((x) => x.name) });
+      return s;
+    }
     if (/\btic|\btac|\btoe\b|tick ?tack/.test(t)) add('create a tic-tac-toe game in the editor', OVERLAP ? ticTacToeBeside : ticTacToe);
     if (/\bsplit|side by side/.test(t)) add('split the window', split);
     if (/git ?hub|interview|repos?\b|repositor/.test(t)) add('find GitHub repos with the best interview questions', github);
@@ -1146,12 +1171,220 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   /** Each spoken sentence, when it was fed to the recognizer, and what was heard: the video's sound and subtitles. */
   const clips: VoiceClip[] = [];
 
+  // ---- The README's demo (MAYA) ----
+
+  const VIDEO = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
+  /** The other three tabs: each a different thing (a guide, an article, a repository). */
+  const TABS = [
+    { what: 'React', url: 'https://react.dev/learn', quarter: 'tile_top_right' },
+    { what: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Big_Buck_Bunny', quarter: 'tile_bottom_left' },
+    { what: 'GitHub', url: 'https://github.com/MrArun005/FriedLiver-Code', quarter: 'tile_bottom_right' },
+  ] as const;
+  /** YouTube's own player button, whatever it says now ("Play (k)", "Pause (k)", "Pause keyboard shortcut k"). */
+  const playerButton = (re: RegExp) => (n: OutlineNode) => n.role === 'button' && re.test(n.name.trim());
+
+  /** Chrome's windows on screen now, with where each is (UI Automation, as the person's screen shows them). */
+  function chromeWindows(): { title: string; x: number; y: number; width: number; height: number }[] {
+    const out = execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$A = [System.Windows.Automation.AutomationElement]
+$c = New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty, 'Chrome_WidgetWin_1')
+@($A::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $c) | Where-Object { $_.Current.Name -and -not $_.Current.IsOffscreen } | ForEach-Object { $r = $_.Current.BoundingRectangle; [pscustomobject]@{ title = $_.Current.Name; x = [int]$r.X; y = [int]$r.Y; width = [int]$r.Width; height = [int]$r.Height } }) | ConvertTo-Json -Compress`], { encoding: 'utf8', timeout: 30_000 });
+    const v = JSON.parse(out.trim() || '[]') as unknown;
+    return (Array.isArray(v) ? v : [v]) as { title: string; x: number; y: number; width: number; height: number }[];
+  }
+
+  /** The YouTube window, in front and the one worked in (its id from system_apps). */
+  async function youTubeWindow(): Promise<void> {
+    const w = (await appsNow()).windows.find((x) => x.app === chrome && /youtube|big buck bunny/i.test(x.title));
+    if (w) await tool('system_focus', { window: w.id });
+    else await tool('system_focus', { app: chrome });
+    await sleep(800);
+  }
+
+  async function fourTabs() {
+    await openChrome();
+    await tool('system_window', { app: chrome, action: 'maximize' });
+    // The first tab: the video, in the tab Chrome opened with.
+    await go(VIDEO, false, 4000);
+    let note = '';
+    const t = await title(chrome);
+    if (BLOCKED.test(t) || /not a bot|sign in to confirm/i.test(t)) return { blocked: `YouTube did not play here (${t})` };
+    // Playing: its own Play button pressed if it did not start by itself (Chrome's autoplay rules).
+    let pause = await find(chrome, playerButton(/^pause\b/i), { reads: 20, tries: 2, what: "YouTube's Pause button" });
+    if (!pause) {
+      const play = await find(chrome, playerButton(/^play\b/i), { reads: 20, what: "YouTube's Play button" });
+      if (play) {
+        await act(chrome, play.id);
+        await sleep(2500);
+        pause = await find(chrome, playerButton(/^pause\b/i), { reads: 20, what: "YouTube's Pause button, playing" });
+      }
+    }
+    mark('video', { title: await title(chrome), playing: !!pause });
+    note += pause ? 'Big Buck Bunny is playing. ' : 'The video did not say it was playing. ';
+    for (const tab of TABS) await go(tab.url, true, 2500);
+    // Back on the video's tab, so the person sees it play.
+    await keys(chrome, 'cmd+1');
+    await sleep(1500);
+    expect(pause, 'the video plays').toBeTruthy();
+    return { app: 'Chrome', note: `${note}Tabs: YouTube, ${TABS.map((x) => x.what).join(', ')}.` };
+  }
+
+  /** Four ways: the video's window in the top-left quarter, a window of its own for each other tab in the others. */
+  async function splitFour() {
+    await youTubeWindow();
+    await read(chrome);
+    await tool('system_window', { app: chrome, action: 'tile_top_left' });
+    for (const tab of TABS) {
+      // A new window (Ctrl+N); its address, typed; then its quarter. FriedLiver follows the new window it is worked in.
+      await keys(chrome, 'cmd+n');
+      await sleep(2000);
+      await read(chrome);
+      await go(tab.url, false, 2500);
+      await tool('system_window', { app: chrome, action: tab.quarter });
+    }
+    await sleep(1500);
+    const wins = chromeWindows();
+    const screen = (await sys.windowState(chrome)).screen;
+    const places = wins.map((w) => ({ title: w.title, place: windowPlace({ x: w.x, y: w.y, width: w.width, height: w.height, screen }) }));
+    mark('quarters', { places });
+    const quarters = new Set(places.map((p) => p.place).filter((p) => p.endsWith('quarter')));
+    expect(quarters.size, JSON.stringify(places)).toBe(4);
+    return { app: 'Chrome', note: places.map((p) => `${p.title.replace(/ - Google Chrome$/, '').slice(0, 30)}: ${p.place}`).join('; ') };
+  }
+
+  async function pauseVideo() {
+    await youTubeWindow();
+    const pause = await find(chrome, playerButton(/^pause\b/i), { reads: 20, what: "YouTube's Pause button" });
+    if (!pause) {
+      // Its own keyboard shortcut instead.
+      await keys(chrome, 'k');
+    } else await act(chrome, pause.id);
+    await sleep(1500);
+    const play = await find(chrome, playerButton(/^play\b/i), { reads: 20, what: "YouTube's Play button, paused" });
+    mark('video', { paused: !!play });
+    expect(play, 'the video is paused').toBeTruthy();
+    return { app: 'Chrome', note: 'paused' };
+  }
+
+  const MAYA_APP = `import { useState } from 'react'
+import './App.css'
+
+const done = [
+  'Opened Chrome with four tabs',
+  'Played Big Buck Bunny on YouTube',
+  'Split the screen four ways',
+  'Paused the video',
+  'Made this React app in the terminal',
+]
+
+export default function App() {
+  const [ticked, setTicked] = useState(done.length)
+  return (
+    <main style={{ fontFamily: 'system-ui, sans-serif', padding: '3rem', lineHeight: 1.5 }}>
+      <h1>Hi, I am Maya</h1>
+      <p>Your deputy in FriedLiver. Asked by voice, done with no clicks:</p>
+      <ul>
+        {done.map((task, i) => (
+          <li key={task} onClick={() => setTicked(i + 1)} style={{ opacity: i < ticked ? 1 : 0.4 }}>
+            ✓ {task}
+          </li>
+        ))}
+      </ul>
+    </main>
+  )
+}
+`;
+
+  async function reactApp() {
+    const installed = (await appsNow()).installed;
+    const code = installed.find((n) => /^visual studio code$/i.test(n)) ?? 'Visual Studio Code';
+    await tool('system_open', { app: code });
+    editor = await running(/^(code|visual studio code|electron)$/i, 90_000);
+    editorUsed = 'Visual Studio Code';
+    await tool('system_focus', { app: editor }).catch(() => undefined);
+    await sleep(3000);
+    await tool('system_window', { app: editor, action: 'maximize' });
+    const palette = async (command: string) => {
+      await keys(editor, 'cmd+shift+p');
+      await sleep(900);
+      await type(editor, command);
+      await sleep(900);
+      await keys(editor, 'return');
+      await sleep(2500);
+    };
+    // The terminal: VS Code's own, from its command palette.
+    await palette('Terminal: Create New Terminal');
+    await sleep(3000);
+    const appDir = path.join(dir, 'maya-app');
+    await type(editor, `cd "${dir}"\n`);
+    await type(editor, 'npx --yes create-vite@6.5.0 maya-app --template react\n');
+    expect(await waitFor(() => existsSync(path.join(appDir, 'package.json')), 180_000), 'the React app was made').toBe(true);
+    await sleep(1500);
+    await type(editor, 'cd maya-app; npm install\n');
+    expect(await waitFor(() => existsSync(path.join(appDir, 'node_modules', 'vite', 'package.json')) && existsSync(path.join(appDir, 'node_modules', 'react-dom', 'package.json')), 300_000), 'its packages were installed').toBe(true);
+    await sleep(8000);
+    // Its main file, opened in this window from the terminal.
+    await type(editor, 'code -r src/App.jsx\n');
+    let opened = await waitFor(async () => /App\.jsx/.test(await title(editor)), 15_000, 1000);
+    if (!opened) {
+      // No `code` command here: VS Code's own Open File, the path typed in its file name box.
+      await keys(editor, 'cmd+o');
+      await sleep(2500);
+      await type(editor, path.join(appDir, 'src', 'App.jsx'));
+      await keys(editor, 'return');
+      opened = await waitFor(async () => /App\.jsx/.test(await title(editor)), 15_000, 1000);
+    }
+    mark('editor', { opened, title: await title(editor) });
+    // The dev server, from the terminal again.
+    await palette('Terminal: Focus Terminal');
+    await type(editor, 'npm run dev\n');
+    const up = await waitFor(async () => (await fetch('http://localhost:5173/').then((r) => r.ok, () => false)), 60_000, 1000);
+    mark('dev-server', { up });
+    expect(up, 'the dev server answers').toBe(true);
+    // Working on it: the app's page rewritten (the agent's own file edit, as a model's Write tool does), seen in VS Code.
+    writeFileSync(path.join(appDir, 'src', 'App.jsx'), MAYA_APP);
+    mark('edited', { file: 'src/App.jsx', bytes: MAYA_APP.length });
+    await sleep(3000);
+    // Side by side: the code on the left, the app in Chrome on the right.
+    await tool('system_window', { app: editor, action: 'tile_left' });
+    await youTubeWindow();
+    await go('http://localhost:5173/', true, 4000);
+    await tool('system_window', { app: chrome, action: 'tile_right' });
+    const shown = await find(chrome, (n) => /hi, i am maya/i.test(n.name), { reads: 12, what: 'the app\'s heading' });
+    mark('react-app', { shown: !!shown, title: await title(chrome) });
+    expect(shown, 'the app shows "Hi, I am Maya"').toBeTruthy();
+    return { app: 'Visual Studio Code + Chrome', note: `made ${appDir} with create-vite, ran it, and rewrote src/App.jsx` };
+  }
+
+  it.runIf(MAYA)('Maya: four tabs, a video, four ways, paused, then a React app, each asked by voice', async () => {
+    await startRecording();
+    mark('recording', { startedAt: rec.startedAt });
+    if (RECORD) rec.still('start');
+    // Room at the start for her to say hello (added afterwards).
+    await sleep(14_000);
+    for (const u of SAID) {
+      const before = turns;
+      mark('speaking', { id: u.id });
+      await speak(u);
+      expect(await waitFor(() => turns > before, 60_000), `${u.id} reached the agent`).toBe(true);
+      chatId = run.voiceChat ?? chatId;
+      expect(await waitFor(() => !core.chat(chatId)?.busy, 20 * 60_000, 1000), `${u.id} was done`).toBe(true);
+      await turnDone;
+      // Room for her answer, said aloud (added afterwards).
+      await sleep(9000);
+    }
+    if (RECORD) rec.still('end');
+    for (const u of SAID) expect(understood.get(u.id)?.length ?? 0, `${u.id} ("${u.words}") was understood as steps`).toBeGreaterThan(0);
+    const failed = results.filter((r) => r.result !== 'passed');
+    expect(failed, JSON.stringify(failed, null, 2)).toEqual([]);
+  }, 45 * 60_000);
+
   /**
    * The person's voice for a sentence, made once (macOS \`say\`, Windows' System.Speech): made before the recording
    * starts, so the video holds the speaking and the work, not the voices being made.
    */
   async function voiceOf(u: (typeof SAID)[number]): Promise<string> {
-    const sentence = `Hey ${NAME}, ${u.words}`;
+    const sentence = sentenceOf(u.words);
     const audio = path.join(dir, `${u.id}.${MAC ? 'aiff' : 'wav'}`);
     if (existsSync(audio)) return audio;
     if (MAC) await runAsync('/usr/bin/say', ['-o', audio, sentence]);
@@ -1207,7 +1440,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
 
   /** Speaks "Hey Thor, <words>", hears it on this computer, and gives the request to FriedLiver as the Companion does. */
   async function speak(u: (typeof SAID)[number]): Promise<{ text: string; how: string }> {
-    const sentence = `Hey ${NAME}, ${u.words}`;
+    const sentence = sentenceOf(u.words);
     const audio = await voiceOf(u);
     const t = Date.now();
     if (MAC) {
@@ -1234,7 +1467,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
       winHelperReady = true;
     }
     clips.push({ id: u.id, file: audio, at: Date.now(), said: sentence, heard: '' });
-    const woke = await voiceWin.wakeFile(audio, NAME);
+    const woke = await voiceWin.wakeFile(audio, WAKE_NAME, 150_000, MAYA, MAYA);
     let text: string;
     let how: string;
     if (woke.wake) {
@@ -1245,7 +1478,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     } else {
       // The wake grammar missed it: the whole sentence through dictation, the wake word found in the words.
       const heard = await voiceWin.transcribeFile(audio);
-      const m = wake.matchWake(String(heard.text ?? ''), NAME);
+      const m = wake.matchWake(String(heard.text ?? ''), WAKE_NAME, MAYA);
       text = m ? m.rest : '';
       how = `dictation of the whole sentence ("${heard.text}"), the wake word ${m ? 'found' : 'NOT found'} in it; the wake grammar said ${JSON.stringify(woke)}`;
     }
@@ -1265,7 +1498,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     return { text, how };
   }
 
-  it.skipIf(OVERLAP)('hears each request and does them all in one run, ending as asked', async () => {
+  it.skipIf(OVERLAP || MAYA)('hears each request and does them all in one run, ending as asked', async () => {
     await startRecording();
     if (RECORD) rec.still('start');
     // 1. "Hey Thor, can you please open Antigravity and create a tic-tac-toe game."
@@ -1305,7 +1538,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     expect(asked.filter((a) => !a.money), JSON.stringify(asked)).toEqual([]);
   });
 
-  it.skipIf(OVERLAP)('flights on their own: the search on screen about a second after the words, results and a summary soon after', async () => {
+  it.skipIf(OVERLAP || MAYA)('flights on their own: the search on screen about a second after the words, results and a summary soon after', async () => {
     const u = { id: 'u6', words: 'search for flights to Delhi.', after: 0 };
     const from = timeline.length;
     await speak(u);

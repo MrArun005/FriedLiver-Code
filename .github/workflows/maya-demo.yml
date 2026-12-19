@@ -1,0 +1,59 @@
+name: Maya demo
+
+# The README's demo, recorded on a clean Windows runner (no one's own browser, editor or files on screen): said to
+# Maya, one request after the other, Chrome with four tabs and a YouTube video playing, the screen split four ways, the
+# video paused, and a React app made from VS Code's terminal and worked on. The agent's thinking is scripted here (no
+# model key on CI); every step in an app is FriedLiver's own app control. Her voice is added to the video afterwards.
+on:
+  workflow_dispatch:
+  # While it is being made: on the branch, when the demo or this workflow changes (dispatch needs it on main first).
+  push:
+    branches: [feat/name-wake]
+    paths:
+      - .github/workflows/maya-demo.yml
+      - extensions/friedliver-agents/test/scenario.test.ts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maya-demo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  record:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: A screen recorder
+        shell: pwsh
+        run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+      - name: The demo, said to Maya
+        timeout-minutes: 60
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_SCENARIO: '1'
+          FRIEDLIVER_SCENARIO_PART: maya
+          FRIEDLIVER_SCENARIO_HANDSFREE: '1'
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
+          FRIEDLIVER_SCENARIO_DIR: ${{ runner.temp }}/maya-demo
+          FRIEDLIVER_SCENARIO_RECORD: '1'
+        run: |
+          npm ci
+          npx vitest run test/scenario.test.ts
+      - name: The recording
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maya-demo-windows
+          path: ${{ runner.temp }}/maya-demo
+          if-no-files-found: warn
