@@ -223,22 +223,52 @@ def focused_pid():
 
 
 def click_centre(e, w):
-    """A real left click on the middle of a control, only when that point is on it and inside window w."""
+    """A real left click on the middle of a control in window w, only when that point is on the control and w is on
+    top there. In the background (FL_UI_BACKGROUND) the person's window and pointer are put back afterwards."""
     c = e.get_component_iface()
     if not c:
         return False
-    box = c.get_extents(Atspi.CoordType.SCREEN)
-    area = geometry(w)
-    if not area or box.width <= 0 or box.height <= 0:
-        return False
-    cx, cy = box.x + box.width // 2, box.y + box.height // 2
-    if not (area['x'] <= cx < area['x'] + area['width'] and area['y'] <= cy < area['y'] + area['height']):
-        return False
-    if not c.contains(cx, cy, Atspi.CoordType.SCREEN):
-        return False
-    x('xdotool', 'mousemove', '--sync', str(cx), str(cy), 'click', '1', timeout=4)
-    time.sleep(SETTLE_S)
-    return True
+    back = ENV.get('FL_UI_BACKGROUND')
+    before = active_window()
+    spot = re.findall(r'(\w+):(\d+)', x('xdotool', 'getmouselocation').stdout) if back else []
+    if before != w:
+        x('xdotool', 'windowactivate', '--sync', str(w), timeout=4)
+        time.sleep(SETTLE_S)
+        if active_window() != w:
+            return False
+    def centre():
+        box = c.get_extents(Atspi.CoordType.SCREEN)
+        area = geometry(w)
+        if not area or box.width <= 0 or box.height <= 0:
+            return None
+        cx, cy = box.x + box.width // 2, box.y + box.height // 2
+        inside = area['x'] <= cx < area['x'] + area['width'] and area['y'] <= cy < area['y'] + area['height']
+        return (cx, cy) if inside else None
+
+    try:
+        at = centre()
+        if at is None:
+            # Off the shown part of the page: focusing the control scrolls it into view (web pages do).
+            act = e.get_action_iface()
+            if act and act.get_n_actions():
+                act.do_action(0)
+            else:
+                c.grab_focus()
+            time.sleep(SETTLE_S)
+            at = centre()
+        if at is None or not c.contains(*at, Atspi.CoordType.SCREEN) or owner_at(*at)[1] != w:
+            return False
+        cx, cy = at
+        x('xdotool', 'mousemove', '--sync', str(cx), str(cy), 'click', '1', timeout=4)
+        time.sleep(SETTLE_S)
+        return True
+    finally:
+        if back:
+            if before and before != w:
+                x('xdotool', 'windowactivate', str(before), timeout=4)
+            where = dict(spot)
+            if where.get('x', '').isdigit() and where.get('y', '').isdigit():
+                x('xdotool', 'mousemove', where['x'], where['y'], timeout=4)
 
 
 def bring_to_front(pid, w):
@@ -881,7 +911,7 @@ def ui_main():
                         index = 0
                     if index is not None:
                         ok = act.do_action(index)
-                    elif not ENV.get('FL_UI_BACKGROUND') and w:
+                    elif w:
                         ok = click_centre(e, w)
             elif how == 'focus':
                 c = e.get_component_iface()
