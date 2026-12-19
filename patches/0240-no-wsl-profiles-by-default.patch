@@ -1,0 +1,15 @@
+diff --git a/src/vs/platform/terminal/common/terminalPlatformConfiguration.ts b/src/vs/platform/terminal/common/terminalPlatformConfiguration.ts
+index cf059ea..0c42b5f 100644
+--- a/src/vs/platform/terminal/common/terminalPlatformConfiguration.ts
++++ b/src/vs/platform/terminal/common/terminalPlatformConfiguration.ts
+@@ -390,7 +390,9 @@ const terminalPlatformConfiguration: IConfigurationNode = {
+ 		[TerminalSettingId.UseWslProfiles]: {
+ 			description: localize('terminal.integrated.useWslProfiles', 'Controls whether or not WSL distros are shown in the terminal dropdown'),
+ 			type: 'boolean',
+-			default: true
++			// FriedLiver: off by default. Looking for WSL distros runs wsl.exe at every start, and on a PC whose WSL needs
++			// an update that opens a console asking to install it, over the first-run setup. Turn it on to list them.
++			default: false
+ 		},
+ 		[TerminalSettingId.InheritEnv]: {
+ 			scope: ConfigurationScope.APPLICATION,
