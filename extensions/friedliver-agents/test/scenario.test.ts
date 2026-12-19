@@ -15,7 +15,7 @@
 //
 // Gated by FRIEDLIVER_SCENARIO (ci.yml's own step): it opens an editor, Chrome and a drawing app, and moves windows.
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
@@ -65,6 +65,14 @@ const HANDS_FREE = process.env.FRIEDLIVER_SCENARIO_HANDSFREE === '1';
  * The editor settings it writes are put back by whoever runs it.
  */
 const LOCAL = process.env.FRIEDLIVER_SCENARIO_LOCAL === '1';
+/**
+ * FRIEDLIVER_SCENARIO_PART=react: the React demo (demo.yml). "Hey Fox, make me a React counter app": VS Code opens a fresh
+ * folder and its terminal scaffolds a Vite React app and installs it; App.jsx becomes a counter; the dev server runs.
+ * "Now test it in Chrome": the page opens and "+" is pressed three times (the page reads "Count: 3"). "Make the button
+ * blue": its CSS is edited in VS Code, Vite's HMR updates Chrome, and the button is blue (screen pixels and the computed
+ * colour). The sentences are spoken by a neural voice (Piper, made by demo.yml) when FRIEDLIVER_SCENARIO_VOICES has them.
+ */
+const REACT = process.env.FRIEDLIVER_SCENARIO_PART === 'react';
 const REPO = path.resolve(__dirname, '..', '..', '..');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const req = createRequire(__filename);
@@ -93,7 +101,7 @@ function runAsync(file: string, args: string[], opts: { env?: NodeJS.ProcessEnv;
  * What it answers to: the chosen Companion character's name (the Companion's default), here the built-in "thunder",
  * set as the person would pick it, with no name of their own: "Hey Thunder".
  */
-const CHARACTER = 'thunder';
+const CHARACTER = REACT ? 'fox' : 'thunder';
 const NAME: string = req(path.join(COMPANION_SRC, 'wake.js')).effectiveName('', req(path.join(COMPANION_SRC, 'characters.js')).displayName(`${CHARACTER}.svg`));
 /**
  * What is said. Each next sentence is spoken as soon as the one before reached FriedLiver, while the work still runs
@@ -121,10 +129,48 @@ const MAYA_SAID = [
   { id: 'm3', words: 'pause the YouTube video.', after: 0 },
   { id: 'm4', words: 'open VS Code and create a React app from the terminal, then start working on it.', after: 0 },
 ];
-const SAID = OVERLAP ? OVERLAP_SAID : MAYA ? MAYA_SAID : MAIN_SAID;
+/** The React demo's sentences, whole ("Hey Fox, ..."), shared with demo.yml's voice step: one "id<TAB>sentence" a line. */
+const REACT_SAID = readFileSync(path.join(__dirname, 'fixtures', 'demoReact.said.txt'), 'utf8')
+  .split(/\r?\n/)
+  .filter((l) => l.trim())
+  .map((l) => {
+    const [id, sentence] = l.split('\t');
+    const words = sentence.replace(/^hey \w+[,.]\s*/i, '');
+    return { id, words: words[0].toLowerCase() + words.slice(1), after: 0 };
+  });
+const SAID = OVERLAP ? OVERLAP_SAID : MAYA ? MAYA_SAID : REACT ? REACT_SAID : MAIN_SAID;
 /** What the person says first: "Maya" alone in the demo, else "Hey <character>". */
 const WAKE_NAME = MAYA ? 'Maya' : NAME;
 const sentenceOf = (words: string) => (MAYA ? `Maya, ${words}` : `Hey ${NAME}, ${words}`);
+/** What the demo types into App.jsx: a counter with a "+" button (one text node, so the page reads "Count: 3"). */
+const DEMO_APP = [
+  "import { useState } from 'react'",
+  "import './App.css'",
+  '',
+  'export default function App() {',
+  '  const [count, setCount] = useState(0)',
+  '  return (',
+  '    <main className="counter-app">',
+  '      <h1>Counter</h1>',
+  '      <p className="count">{`Count: ${count}`}</p>',
+  "      <button className=\"plus\" style={{ fontSize: '48px', padding: '8px 48px' }} onClick={() => setCount(count + 1)}>+</button>",
+  '    </main>',
+  '  )',
+  '}',
+  '',
+].join('\n');
+/** What "make the button blue" adds to App.css. */
+const DEMO_CSS = ['.plus {', '  background: #2563eb;', '  color: #fff;', '  border: none;', '  border-radius: 12px;', '}', ''].join('\n');
+/** The demo's editor, on top of EDITOR_SETTINGS: readable in the video, and its keys reach the editor from the terminal. */
+const DEMO_EDITOR_SETTINGS = {
+  'editor.fontSize': 16,
+  'terminal.integrated.fontSize': 15,
+  'terminal.integrated.enablePersistentSessions': false,
+  'terminal.integrated.commandsToSkipShell': ['workbench.action.files.openFile', 'workbench.action.files.openFolder', 'workbench.action.files.openFileFolder', 'workbench.action.files.save'],
+  'git.openRepositoryInParentFolders': 'never',
+  'npm.autoDetect': 'off',
+  'workbench.editor.enablePreview': false,
+};
 
 /** Apps whose first run asked for a sign-in this session: not tried again, the stand-in goes first. */
 const signInApps = new Set<string>();
@@ -309,8 +355,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     await link?.dispose().catch(() => {});
     server?.close();
     mkdirSync(OUT, { recursive: true });
-    const file = path.join(OUT, `scenario-${OVERLAP ? 'overlap-' : MAYA ? 'maya-' : ''}${MAC ? 'macos' : 'windows'}.json`);
-    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: WAKE_NAME, recordingStartedAt: rec?.startedAt ?? 0, t0, scaled: 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), handsFree: HANDS_FREE, asked, flights: flightTimes, flightsFromWords, ...(OVERLAP ? { overlap: overlapReport } : {}), results, timeline }, null, 2));
+    const file = path.join(OUT, `scenario-${OVERLAP ? 'overlap-' : MAYA ? 'maya-' : REACT ? 'react-' : ''}${MAC ? 'macos' : 'windows'}.json`);
+    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: WAKE_NAME, recordingStartedAt: rec?.startedAt ?? 0, t0, scaled: REACT ? 'each sentence once the work before it was done' : 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), handsFree: HANDS_FREE, asked, flights: flightTimes, flightsFromWords, ...(OVERLAP ? { overlap: overlapReport } : {}), ...(REACT ? { react: reactReport } : {}), results, timeline }, null, 2));
     const rows = [['step', 'utterance', 'result', 'seconds', 'app', 'note'], ...results.map((r) => [r.step, r.utterance, r.result, r.seconds.toFixed(1), r.app ?? '', (r.note ?? '').slice(0, 80)])];
     const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
     if (HANDS_FREE) console.log(`::notice title=Hands-free::${asked.filter((a) => !a.money).length} asks besides the money stop (${asked.length} in all)${asked.length ? `: ${asked.map((a) => `${a.tool} (${a.why.slice(0, 60)})`).join('; ')}` : ''}`);
@@ -331,13 +377,23 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       : [path.join(appData, 'Code', 'User'), path.join(appData, 'Antigravity', 'User')];
     for (const d of editorDirs) {
       mkdirSync(d, { recursive: true });
-      writeFileSync(path.join(d, 'settings.json'), JSON.stringify(EDITOR_SETTINGS, null, 2));
+      writeFileSync(path.join(d, 'settings.json'), JSON.stringify(REACT ? { ...EDITOR_SETTINGS, ...DEMO_EDITOR_SETTINGS } : EDITOR_SETTINGS, null, 2));
+      // The demo's terminal key: to the terminal (opened if need be), never hiding it.
+      if (REACT) writeFileSync(path.join(d, 'keybindings.json'), JSON.stringify([{ key: 'ctrl+`', command: '-workbench.action.terminal.toggleTerminal' }, { key: 'ctrl+`', command: 'workbench.action.terminal.focus' }], null, 2));
     }
     // Chrome already set up: its first-run pages are not the test.
     const chromeProfile = MAC ? path.join(home, 'Library', 'Application Support', 'Google', 'Chrome') : path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data');
     mkdirSync(chromeProfile, { recursive: true });
     writeFileSync(path.join(chromeProfile, 'First Run'), '');
     // The Companion's character, chosen as the person would (the menu writes the same setting), and no name of their own.
+    if (WIN) {
+      // The Windows Companion's own setting (settings.json in its app data folder), as its menu writes it.
+      const companion = path.join(appData, 'FriedLiver Companion');
+      mkdirSync(companion, { recursive: true });
+      const file = path.join(companion, 'settings.json');
+      const old = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>) : {};
+      writeFileSync(file, JSON.stringify({ ...old, character: path.join(REPO, 'companion-cross', 'src', 'characters', `${CHARACTER}.svg`), wakeName: '' }, null, 2));
+    }
     if (MAC) {
       execFileSync('/usr/bin/defaults', ['write', 'dev.friedliver.companion', 'character', CHARACTER]);
       try {
@@ -410,6 +466,18 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       if (/split|four ways|quarter/.test(t)) add('the screen split four ways', splitFour);
       if (/pause|stop the video/.test(t)) add('the YouTube video paused', pauseVideo);
       if (/react app|vs code|terminal/.test(t)) add('a React app made in the terminal and worked on', reactApp);
+      understood.set(utterance, s.map((x) => x.name));
+      mark('understood', { utterance, words, steps: s.map((x) => x.name) });
+      return s;
+    }
+    if (REACT) {
+      if (/re-?act|counter|count\b|\bapp\b/.test(t)) {
+        add('scaffold a React app in VS Code', scaffoldReact);
+        add('write the counter in App.jsx', writeCounter);
+        add('start the dev server', devServer);
+      }
+      if (/\btest|chrome|browser/.test(t)) add('test the counter in Chrome', testInChrome);
+      if (/\bblue|button|colou?r/.test(t)) add('make the button blue', makeBlue);
       understood.set(utterance, s.map((x) => x.name));
       mark('understood', { utterance, words, steps: s.map((x) => x.name) });
       return s;
@@ -1177,6 +1245,218 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     return { changed };
   }
 
+  // ---- The React demo: VS Code's terminal, App.jsx, the dev server, Chrome, the CSS ----
+
+  /** What the demo found: the count read in Chrome, the button's blue on the screen and as computed. */
+  const reactReport: Record<string, unknown> = {};
+  let project = '';
+  let appDir = '';
+  const DEV_URL = 'http://localhost:5173/';
+  const BLUE = [37, 99, 235] as const;
+
+  /** Opens a file in the editor: its own Open (the simple dialog), the path typed in full. */
+  async function openInEditor(file: string): Promise<void> {
+    await tool('system_focus', { app: editor }).catch(() => undefined);
+    await keys(editor, 'cmd+o');
+    await sleep(1200);
+    await keys(editor, 'cmd+a');
+    await type(editor, file);
+    await keys(editor, 'return');
+    const name = path.basename(file).replace(/\./g, '\\.');
+    const opened = await waitFor(async () => new RegExp(name, 'i').test(await title(editor)), 15_000, 700);
+    mark('opened', { file, opened, title: await title(editor) });
+    if (!opened) throw new Error(`${path.basename(file)} did not open in VS Code (title "${await title(editor)}")`);
+  }
+
+  /** Types text in pieces (system_ui_type takes 2,000 characters a call); never the clipboard. */
+  async function typeAll(app: string, text: string): Promise<void> {
+    let chunk = '';
+    for (const line of text.split('\n')) {
+      if (chunk.length + line.length + 1 > 1900) {
+        await type(app, chunk);
+        chunk = '';
+      }
+      chunk += `${line}\n`;
+    }
+    if (chunk) await type(app, chunk.replace(/\n$/, ''));
+  }
+
+  const devUp = async () => {
+    try {
+      return (await fetch(DEV_URL, { signal: AbortSignal.timeout(2000) })).ok;
+    } catch {
+      return false;
+    }
+  };
+
+  /** A fresh folder, VS Code on it, and in its terminal: the Vite React template, then its install. */
+  async function scaffoldReact() {
+    project = path.join(dir, 'react-demo');
+    mkdirSync(project, { recursive: true });
+    appDir = path.join(project, 'counter');
+    const installed = (await appsNow()).installed;
+    await tool('system_open', { app: installed.find((n) => /^visual studio code$/i.test(n)) ?? 'Visual Studio Code' });
+    editor = await running(/^(code|visual studio code|electron)$/i, 90_000);
+    editorUsed = 'Visual Studio Code';
+    await tool('system_focus', { app: editor }).catch(() => undefined);
+    await sleep(1500);
+    await tool('system_window', { app: editor, action: 'maximize' }).catch((err) => mark('maximize', { failed: String(err).slice(0, 160) }));
+    // Open Folder (Ctrl+K Ctrl+O), its simple dialog: the folder's path typed in full; Return until it opens.
+    await keys(editor, 'cmd+k');
+    await keys(editor, 'cmd+o');
+    await sleep(1200);
+    await keys(editor, 'cmd+a');
+    await type(editor, project);
+    let opened = false;
+    for (let i = 0; i < 3 && !opened; i++) {
+      await keys(editor, 'return');
+      opened = await waitFor(async () => /react-demo/i.test(await title(editor)), 8000, 800);
+    }
+    mark('folder-open', { opened, title: await title(editor) });
+    if (!opened) throw new Error(`The folder did not open in VS Code (title "${await title(editor)}")`);
+    await sleep(3000);
+    await tool('system_window', { app: editor, action: 'maximize' }).catch(() => undefined);
+    // Its terminal (Ctrl+`), and the commands typed into it as the person would.
+    await keys(editor, 'ctrl+`');
+    await sleep(4000);
+    // --no-interactive: create-vite's questions (linter, devtools, install now) have no one to answer them in a typed line.
+    await type(editor, 'npm create vite@latest counter -- --template react --no-interactive\n');
+    const made = await waitFor(() => existsSync(path.join(appDir, 'package.json')) && existsSync(path.join(appDir, 'src', 'App.jsx')), 180_000, 1000);
+    mark('scaffolded', { made, appDir });
+    if (!made) throw new Error('npm create vite made no project in the terminal');
+    await sleep(2000);
+    await type(editor, 'cd counter\n');
+    await sleep(1000);
+    await type(editor, 'npm install\n');
+    const installedOk = await waitFor(() => existsSync(path.join(appDir, 'node_modules', '.package-lock.json')) && existsSync(path.join(appDir, 'node_modules', 'vite', 'package.json')), 400_000, 2000);
+    mark('installed', { installedOk });
+    if (!installedOk) throw new Error('npm install did not finish in the terminal');
+    await sleep(2500);
+    return { app: 'Visual Studio Code', note: `${appDir}: scaffolded and installed in VS Code's terminal` };
+  }
+
+  async function writeCounter() {
+    const file = path.join(appDir, 'src', 'App.jsx');
+    await openInEditor(file);
+    await keys(editor, 'cmd+a');
+    await typeAll(editor, DEMO_APP);
+    await keys(editor, 'cmd+s');
+    const norm = () => readFileSync(file, 'utf8').replace(/\r\n/g, '\n').trim();
+    const same = await waitFor(() => norm() === DEMO_APP.trim(), 10_000, 500);
+    mark('app-written', { same, bytes: norm().length });
+    expect(norm(), 'App.jsx is the counter as typed').toBe(DEMO_APP.trim());
+    return { app: 'Visual Studio Code', note: 'App.jsx typed and saved' };
+  }
+
+  async function devServer() {
+    // To the terminal (Ctrl+`: focus, never hide) and the dev server.
+    await keys(editor, 'ctrl+`');
+    await sleep(1000);
+    await type(editor, 'npm run dev\n');
+    const up = await waitFor(devUp, 60_000, 1000);
+    mark('dev-up', { up, url: DEV_URL });
+    if (!up) throw new Error(`The dev server did not answer at ${DEV_URL}`);
+    await sleep(1500);
+    return { app: 'Visual Studio Code', note: `npm run dev: ${DEV_URL} answers` };
+  }
+
+  /** The "+" button, read from the page (ids change when the page does). */
+  const plusButton = () => find(chrome, (n) => n.role === 'button' && n.name.trim() === '+', { reads: 12, tries: 6, what: 'the + button' });
+  const countIs = (k: number) => find(chrome, (n) => new RegExp(`Count: ${k}\\b`).test(`${n.name} ${n.value ?? ''}`), { reads: 12, tries: 4, what: `Count: ${k}` });
+
+  async function testInChrome() {
+    await tool('system_open', { url: DEV_URL, in: CHROME_APP });
+    chrome = await running(MAC ? /^Google Chrome$/ : /^chrome$/i);
+    await sleep(2500);
+    await tool('system_window', { app: chrome, action: 'maximize' }).catch(() => undefined);
+    let plus = await plusButton();
+    if (!plus) throw new Error(`No "+" button on ${DEV_URL} (Chrome: "${await title(chrome)}")`);
+    for (let i = 0; i < 3; i++) {
+      for (let again = 0; ; again++) {
+        try {
+          await act(chrome, plus.id);
+          break;
+        } catch (err) {
+          if (again >= 2 || !/not there any more/.test(String(err))) throw err;
+          plus = (await plusButton()) ?? plus;
+        }
+      }
+      await sleep(700);
+    }
+    const three = await countIs(3);
+    reactReport.count = three ? 3 : null;
+    reactReport.countRead = three?.name ?? '';
+    mark('counted', { read: three?.name ?? '', ok: !!three });
+    expect(three, 'Chrome shows "Count: 3" after three presses of +').toBeDefined();
+    reactReport.blueBefore = bluePixels(rec.still('count-3'));
+    return { app: 'Chrome', note: `pressed + three times; the page reads "${three!.name}"` };
+  }
+
+  /** Pixels of the screen near the button's blue (#2563eb), from a picture of the whole screen. */
+  function bluePixels(file: string): number {
+    const p = file && existsSync(file) ? readPng(readFileSync(file)) : null;
+    if (!p) return -1;
+    let n = 0;
+    for (let o = 0; o < p.rgba.length; o += 4) if (Math.abs(p.rgba[o] - BLUE[0]) + Math.abs(p.rgba[o + 1] - BLUE[1]) + Math.abs(p.rgba[o + 2] - BLUE[2]) < 40) n++;
+    return n;
+  }
+
+  async function makeBlue() {
+    const css = path.join(appDir, 'src', 'App.css');
+    await openInEditor(css);
+    await keys(editor, 'cmd+end');
+    await typeAll(editor, `\n${DEMO_CSS}`);
+    await keys(editor, 'cmd+s');
+    const saved = await waitFor(() => readFileSync(css, 'utf8').includes('#2563eb'), 10_000, 500);
+    mark('css-saved', { saved });
+    expect(saved, 'App.css was saved with the blue').toBe(true);
+    // Chrome in front: Vite's HMR has already swapped the CSS in (no reload, the count stays).
+    await tool('system_focus', { app: chrome });
+    await sleep(3000);
+    const after = bluePixels(rec.still('button-blue'));
+    reactReport.blueAfter = after;
+    const still3 = await countIs(3);
+    reactReport.countAfterHmr = still3?.name ?? '';
+    // The computed colour, from the page the dev server serves (a headless Chrome of its own).
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.goto(DEV_URL);
+      reactReport.computed = await page.getByRole('button', { name: '+', exact: true }).evaluate((b) => getComputedStyle(b).backgroundColor);
+    } finally {
+      await browser.close();
+    }
+    mark('blue', reactReport);
+    expect(reactReport.computed, 'the button\'s computed background').toBe('rgb(37, 99, 235)');
+    expect(after - Number(reactReport.blueBefore), 'the button turned blue on the screen (pixels of #2563eb)').toBeGreaterThan(1500);
+    expect(still3, 'the count stayed at 3 through the hot update').toBeDefined();
+    return { app: 'Visual Studio Code + Chrome', note: `blue on screen (${reactReport.blueBefore} -> ${after} pixels), computed ${reactReport.computed}` };
+  }
+
+  /** Chrome and VS Code quit, whether or not they run (Get-Process fails when one does not). */
+  function quitApps(): void {
+    try {
+      if (WIN) execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process chrome, Code -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2; exit 0'], { stdio: 'ignore', timeout: 60_000 });
+      else for (const app of ['Google Chrome', 'Electron']) execFileSync('/usr/bin/pkill', ['-x', app], { stdio: 'ignore' });
+    } catch {
+      // Nothing was running.
+    }
+  }
+
+  /** Chrome's profile emptied (after the warm-up's forced quit): no "Restore pages?", no tabs from before. */
+  function freshChrome(): string {
+    const profile = MAC ? path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome') : path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data');
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 1000 });
+    } catch (err) {
+      return `not emptied: ${String(err).slice(0, 160)}`;
+    }
+    mkdirSync(profile, { recursive: true });
+    writeFileSync(path.join(profile, 'First Run'), '');
+    return 'a fresh profile';
+  }
+
   // ---- Speech: each sentence spoken into a file and heard by the Companion's recognizer, wake word first ----
 
   const heardAs: { id: string; text: string }[] = [];
@@ -1437,6 +1717,15 @@ export default function App() {
       writeFileSync(audio, readFileSync(said));
       return audio;
     }
+    // A neural voice made ahead (demo.yml: Piper), the sentence as said: used as it is.
+    const made = process.env.FRIEDLIVER_SCENARIO_VOICES ? path.join(process.env.FRIEDLIVER_SCENARIO_VOICES, `${u.id}.wav`) : '';
+    if (made && existsSync(made)) {
+      const wav = path.join(dir, `${u.id}.wav`);
+      copyFileSync(made, wav);
+      mark('voice', { id: u.id, by: 'Piper (made ahead)', file: made });
+      return wav;
+    }
+    if (REACT) console.log(`::warning title=Voice::no Piper voice for ${u.id}; the system's voice says it`);
     if (MAC) await runAsync('/usr/bin/say', ['-o', audio, sentence]);
     else
       await runAsync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -AssemblyName System.Speech
@@ -1488,6 +1777,10 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
       mark('warm-up', { apps: 'Chrome and VS Code started once and quit' });
     } catch (err) {
       mark('warm-up', { apps: `not warmed: ${String(err).slice(0, 200)}` });
+    }
+    if (REACT) {
+      quitApps();
+      mark('warm-up', { chrome: freshChrome() });
     }
   }
 
@@ -1564,7 +1857,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     return { text, how };
   }
 
-  it.skipIf(OVERLAP || MAYA)('hears each request and does them all in one run, ending as asked', async () => {
+  it.skipIf(OVERLAP || MAYA || REACT)('hears each request and does them all in one run, ending as asked', async () => {
     await startRecording();
     if (RECORD) rec.still('start');
     // 1. "Hey Thor, can you please open Antigravity and create a tic-tac-toe game."
@@ -1604,7 +1897,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     expect(asked.filter((a) => !a.money), JSON.stringify(asked)).toEqual([]);
   });
 
-  it.skipIf(OVERLAP || MAYA)('flights on their own: the search on screen about a second after the words, results and a summary soon after', async () => {
+  it.skipIf(OVERLAP || MAYA || REACT)('flights on their own: the search on screen about a second after the words, results and a summary soon after', async () => {
     const u = { id: 'u6', words: 'search for flights to Delhi.', after: 0 };
     const from = timeline.length;
     await speak(u);
@@ -1685,6 +1978,49 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
       expect(results.find((r) => r.step === name)?.result, name).toBe('passed');
     }
   }, 30 * 60_000);
+
+  it.runIf(REACT)('react demo: a counter app made in VS Code, tested in Chrome, its button made blue', async () => {
+    // A clean desktop before the first sentence: no editor or browser windows left from the warm-up.
+    quitApps();
+    await sleep(2000);
+    await startRecording();
+    if (RECORD) rec.still('start');
+    await sleep(2000);
+    // Each sentence once the work before it is done, as the person watches it happen.
+    for (const [i, u] of SAID.entries()) {
+      if (i) {
+        expect(await waitFor(() => !core.chat(chatId)?.busy, 20 * 60_000, 1000), `the work before "${u.words}" ended`).toBe(true);
+        await sleep(2500);
+      }
+      mark('speaking', { id: u.id });
+      try {
+        await speak(u);
+      } catch (err) {
+        // Not heard: the person says it again, a little slower (demo.yml's second take), as anyone would.
+        mark('said-again', { id: u.id, why: String(err).slice(0, 300) });
+        await sleep(1500);
+        await speak({ ...u, id: `${u.id}-again` });
+      }
+      if (!i) {
+        expect(await waitFor(() => !!run.voiceChat && !!core.chat(run.voiceChat)?.busy, 60_000), 'the request started a chat that works').toBe(true);
+        chatId = run.voiceChat!;
+      }
+      expect(await waitFor(() => reached > i, 120_000, 300), `"${u.words}" reached the agent`).toBe(true);
+    }
+    expect(await waitFor(() => !core.chat(chatId)?.busy, 20 * 60_000, 1000), 'the run ended').toBe(true);
+    await turnDone;
+    await sleep(3000);
+    if (RECORD) rec.still('end');
+    console.log(`::notice title=React demo::count ${reactReport.count}; blue pixels ${reactReport.blueBefore} -> ${reactReport.blueAfter}; computed ${reactReport.computed}`);
+    for (const u of SAID) expect(understood.get(u.id)?.length ?? 0, `${u.id} ("${u.words}") was understood as steps`).toBeGreaterThan(0);
+    const failed = results.filter((r) => r.result !== 'passed');
+    expect(failed, JSON.stringify(failed, null, 2)).toEqual([]);
+    for (const name of ['scaffold a React app in VS Code', 'write the counter in App.jsx', 'start the dev server', 'test the counter in Chrome', 'make the button blue']) {
+      expect(results.find((r) => r.step === name)?.result, name).toBe('passed');
+    }
+    expect(reactReport.count).toBe(3);
+    expect(reactReport.computed).toBe('rgb(37, 99, 235)');
+  }, 40 * 60_000);
 
   it('the saved game plays: a headless Chrome clicks the cells and X wins', async (ctx) => {
     if (!gamePath || !existsSync(gamePath)) ctx.skip();

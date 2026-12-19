@@ -29,7 +29,7 @@ function runScripts(text: string): string[] {
 
 describe('GitHub workflows', () => {
   it('exist', () => {
-    expect(workflows.sort()).toEqual(['build.yml', 'ci.yml', 'companion-app.yml', 'companion-cross.yml', 'companion-release.yml', 'index-bench.yml', 'maya-demo.yml', 'release-check.yml', 'release.yml', 'update-prs.yml', 'upstream.yml', 'voice-bench.yml', 'win-update.yml', 'workbench-shots.yml']);
+    expect(workflows.sort()).toEqual(['build.yml', 'ci.yml', 'companion-app.yml', 'companion-cross.yml', 'companion-release.yml', 'demo.yml', 'index-bench.yml', 'maya-demo.yml', 'release-check.yml', 'release.yml', 'update-prs.yml', 'upstream.yml', 'voice-bench.yml', 'win-update.yml', 'workbench-shots.yml']);
   });
 
   for (const file of workflows) {
@@ -105,7 +105,7 @@ describe('GitHub workflows', () => {
   });
 
   it('starts the slow or fan-out workflows only by hand (index bench: also on index changes)', () => {
-    for (const f of ['update-prs.yml', 'workbench-shots.yml', 'release-check.yml']) {
+    for (const f of ['demo.yml', 'update-prs.yml', 'workbench-shots.yml', 'release-check.yml']) {
       expect(triggers(f), f).not.toMatch(/^ {2}(push|pull_request|schedule):/m);
     }
     const bench = triggers('index-bench.yml');
