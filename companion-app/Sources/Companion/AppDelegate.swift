@@ -458,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let fm = FileManager.default
         try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let part = file.appendingPathExtension("\(getpid()).part")
-        guard fm.createFile(atPath: part.path, contents: FirstRun.encode(FirstRun.Shared(character: name, wake: wakeOn, at: at, by: "companion")), attributes: [.posixPermissions: 0o600]),
+        guard fm.createFile(atPath: part.path, contents: FirstRun.encode(FirstRun.Shared(character: name, wake: wakeOn, at: at, by: "companion", name: Wake.cleanName(UserDefaults.standard.string(forKey: "wakeName")))), attributes: [.posixPermissions: 0o600]),
               rename(part.path, file.path) == 0 else { return }
         UserDefaults.standard.set(at, forKey: "sharedSetupAt")
     }
@@ -468,7 +468,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let data = try? Data(contentsOf: AppDelegate.sharedFile),
               let shared = FirstRun.newer(FirstRun.parse(data), than: UserDefaults.standard.double(forKey: "sharedSetupAt")) else { return }
         UserDefaults.standard.set(shared.at, forKey: "sharedSetupAt")
-        UserDefaults.standard.set("", forKey: "wakeName")
+        // Maya: her name wakes it, alone or after "Hey" (as the Windows Companion's setup.adopt); else the character's.
+        UserDefaults.standard.set(shared.name ?? "", forKey: "wakeName")
+        if shared.name != nil { UserDefaults.standard.set(true, forKey: "wakeBare") }
         if let character { character.setCharacter(.builtIn(shared.character)) } else { store.choice = .builtIn(shared.character) }
         UserDefaults.standard.set(shared.wake, forKey: "wakeWord")
         wake.stop()

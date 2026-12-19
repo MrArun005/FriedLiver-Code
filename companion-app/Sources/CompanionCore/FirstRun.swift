@@ -5,8 +5,8 @@ import Foundation
 /// then FriedLiver's own setup picks the agent and app control and tries it. The same rules as companion-cross/src/setup.js.
 ///
 /// The character is shared with FriedLiver through ~/.friedliver/companion/setup.json (the editor's setupShare.ts writes
-/// and reads it too): the newer choice wins. It names a built-in character and whether the wake word listens, nothing
-/// else; it can't approve anything, and the Companion says out loud what it listens for when it changes.
+/// and reads it too): the newer choice wins. It names a built-in character, whether the wake word listens and, when
+/// the setup chose her, Maya's name; nothing else: it can't approve anything, and the Companion says out loud what it listens for when it changes.
 public enum FirstRun {
     /// The shared choice.
     public struct Shared: Equatable {
@@ -15,14 +15,20 @@ public enum FirstRun {
         /// Milliseconds since 1970, as the editor writes it.
         public let at: Double
         public let by: String
+        /// "Maya" when the setup chose her name (said instead of the character's, alone or after "Hey"); else nil.
+        public let name: String?
 
-        public init(character: String, wake: Bool, at: Double, by: String) {
+        public init(character: String, wake: Bool, at: Double, by: String, name: String? = nil) {
             self.character = character
             self.wake = wake
             self.at = at
             self.by = by
+            self.name = name == FirstRun.maya ? FirstRun.maya : nil
         }
     }
+
+    /// The one name the setup offers (firstRun.ts MAYA, companion-cross/src/setup.js MAYA).
+    public static let maya = "Maya"
 
     public static let relativePath = ".friedliver/companion/setup.json"
     public static let editorSetup = "friedliver://friedliver.friedliver-agents/setup"
@@ -37,11 +43,13 @@ public enum FirstRun {
               let at = (object["at"] as? NSNumber)?.doubleValue, at.isFinite else { return nil }
         // A JSON number is also an NSNumber holding a Bool: only a real true or false counts.
         guard let raw = object["wake"] as? NSNumber, CFGetTypeID(raw) == CFBooleanGetTypeID() else { return nil }
-        return Shared(character: character, wake: wake, at: at, by: object["by"] as? String == "companion" ? "companion" : "editor")
+        return Shared(character: character, wake: wake, at: at, by: object["by"] as? String == "companion" ? "companion" : "editor",
+                      name: object["name"] as? String)
     }
 
     public static func encode(_ s: Shared) -> Data {
-        let object: [String: Any] = ["v": 1, "character": s.character, "wake": s.wake, "at": s.at, "by": "companion"]
+        var object: [String: Any] = ["v": 1, "character": s.character, "wake": s.wake, "at": s.at, "by": "companion"]
+        if let name = s.name { object["name"] = name }
         return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
     }
 

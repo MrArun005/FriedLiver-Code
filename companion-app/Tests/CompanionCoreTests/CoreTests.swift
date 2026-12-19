@@ -808,6 +808,15 @@ final class FirstRunTests: XCTestCase {
         XCTAssertEqual(FirstRun.parse(FirstRun.encode(s)), s)
     }
 
+    func testMayasNameComesWithTheSetupAndNoOtherName() {
+        let maya = FirstRun.parse(data(#"{"v":1,"character":"jas","wake":true,"at":5,"by":"editor","name":"Maya"}"#))
+        XCTAssertEqual(maya?.name, "Maya")
+        XCTAssertNil(FirstRun.parse(data(#"{"v":1,"character":"jas","wake":true,"at":5,"name":"Thor"}"#))?.name, "only Maya")
+        XCTAssertNil(FirstRun.parse(data(#"{"v":1,"character":"jas","wake":true,"at":5}"#))?.name)
+        let s = FirstRun.Shared(character: "jas", wake: true, at: 6, by: "companion", name: "Maya")
+        XCTAssertEqual(FirstRun.parse(FirstRun.encode(s)), s, "the Companion keeps her name when it writes the choice back")
+    }
+
     func testOnlyANewerChoiceIsTaken() {
         let s = FirstRun.Shared(character: "fox", wake: true, at: 10, by: "editor")
         XCTAssertEqual(FirstRun.newer(s, than: 9), s)
