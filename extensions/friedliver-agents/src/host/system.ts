@@ -2954,6 +2954,7 @@ export class SystemControl {
 
   /** The window in front of an app now becomes the one worked in (after system_open). Best effort. */
   private async pinFront(app: RunningApp, asked: string, signal: AbortSignal): Promise<void> {
+    const was = this.windowsOf.get(app.pid)?.id;
     this.windowsOf.delete(app.pid);
     this.lastPid.set(appKey(asked), app.pid);
     this.lastPid.set(appKey(app.name), app.pid);
@@ -2962,6 +2963,12 @@ export class SystemControl {
       if (typeof v.window === 'string' && /^\d{1,20}$/.test(v.window) && v.window !== '0') this.windowsOf.set(app.pid, { id: v.window, title: plain(v.title ?? '', 80), known: [...new Set([...windowIds(v.windows), v.window])] });
     } catch {
       // The next read finds it.
+    }
+    // Another window of the same app now (Notepad opens each in one process): what was read of the last one is not
+    // this one's, so this one counts as not read yet (a new Notepad after setup's Try it was taken for that document).
+    if (this.windowsOf.get(app.pid)?.id !== was) {
+      this.seen.delete(app.pid);
+      this.selectedAll.delete(app.pid);
     }
   }
 

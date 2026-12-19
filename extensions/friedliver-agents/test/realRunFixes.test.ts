@@ -50,7 +50,7 @@ describe('which running app a name means (appNames.ts)', () => {
 });
 
 /** Windows with programs mocked: PowerShell answers by its script. */
-function winControl(answer: (script: string, data: Record<string, unknown>, n: number) => string, over: { openWaitMs?: number; appDirs?: string[] } = {}) {
+function winControl(answer: (script: string, data: Record<string, unknown>, n: number) => string, over: { openWaitMs?: number; appDirs?: string[]; decode?: boolean } = {}) {
   const runs: { script: string; data: Record<string, unknown> }[] = [];
   const sys = new SystemControl({
     platform: 'win32',
@@ -61,8 +61,9 @@ function winControl(answer: (script: string, data: Record<string, unknown>, n: n
     env: { SystemRoot: 'C:\\Windows' },
     ...(over.openWaitMs !== undefined ? { openWaitMs: over.openWaitMs } : {}),
     run: async (e: Exec): Promise<ExecResult> => {
-      const script = Buffer.from(e.args[4], 'base64').toString('utf16le');
       const lines = (e.input ?? '').split('\n');
+      // A long script comes as the loader with the script itself on stdin's first line: with decode, that script.
+      const script = over.decode && lines.length > 1 ? Buffer.from(lines[0], 'base64').toString('utf8') : Buffer.from(e.args[4], 'base64').toString('utf16le');
       let data: Record<string, unknown> = {};
       try {
         data = JSON.parse(Buffer.from(lines.at(-1) ?? '', 'base64').toString('utf8')) as Record<string, unknown>;
@@ -75,6 +76,46 @@ function winControl(answer: (script: string, data: Record<string, unknown>, n: n
   });
   return { sys, runs };
 }
+
+describe('a new window of an app already open (Notepad keeps all its windows in one process)', () => {
+  it("is not taken for the last one read: typing into it is read back, and fixing it after select all asks nothing", async () => {
+    const { mkdtemp, writeFile } = await import('node:fs/promises');
+    const dir = await mkdtemp(`${os.tmpdir()}/fl-apps-`);
+    await writeFile(`${dir}/Notepad.lnk`, '');
+    // Setup's Try it left its note open (window 11); the agent's system_open makes a new, empty one (window 12).
+    let win = '11';
+    const doc: Record<string, string> = { '11': 'Hello from FriedLiver: app control works.', '12': '' };
+    const { sys } = winControl(
+      (script, data) => {
+        if (script.includes('Invoke-Item')) {
+          win = '12';
+          return '';
+        }
+        if (script.includes('[FlUi]::PtType')) {
+          // The app takes some keys wrong.
+          doc[win] = String(data.text).replace('early', 'aarly');
+          return '{"trusted":true,"ok":true}';
+        }
+        if (script.includes('[FlUi]::PtFocused')) return '{"trusted":true,"role":"text area","name":"Text editor","secure":false}';
+        if (script.includes('[FlUi]::Keys')) return '{"trusted":true,"ok":true}';
+        if (script.includes('[FlUi]::Read(')) {
+          const title = win === '11' ? 'Hello from FriedLiver - Notepad' : 'Untitled - Notepad';
+          return JSON.stringify({ trusted: true, title, window: win, windows: ['11', '12'], nodes: [{ id: '0', role: 'window', name: title }, { id: '0.0', role: 'text area', name: 'Text editor', value: doc[win] }] });
+        }
+        if (script.includes('$r = @(Get-Process')) return JSON.stringify([{ id: 30, name: 'Notepad', title: win === '11' ? 'Hello from FriedLiver - Notepad' : 'Untitled - Notepad' }]);
+        if (script.includes('ApplicationFrameWindow')) return 'null';
+        return '{"trusted":true}';
+      },
+      { openWaitMs: 5000, appDirs: [dir], decode: true },
+    );
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'Notepad' })).run(signal);
+    expect(await (await sys.prepare({ tool: 'system_open', app: 'Notepad' })).run(signal)).toMatch(/^Opened Notepad: its window is up/);
+    const tips = 'Arrive a little early.';
+    expect(await (await sys.prepare({ tool: 'system_ui_type', app: 'Notepad', text: tips })).run(signal)).toMatch(/the text area holds “Arrive a little aarly\.”, not what was typed/);
+    await (await sys.prepare({ tool: 'system_ui_keys', app: 'Notepad', keys: 'ctrl+a' })).run(signal);
+    expect((await sys.prepare({ tool: 'system_ui_type', app: 'Notepad', text: tips })).overwrite).toBeUndefined();
+  });
+});
 
 describe('app names that stick, and system_open that waits (Windows)', () => {
   it('"Calculator" opened, then named so: it is win32calc; no "isn\'t running"', async () => {
