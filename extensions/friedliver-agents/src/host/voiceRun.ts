@@ -180,6 +180,14 @@ export class VoiceRun {
     const card = this.cards.find((c) => c.chatId === chatId);
     if (card) card.answered = reply.slice(0, TASK_REPLY_CHARS);
     this.deps.reply({ type: 'said', agent: chat.label, text: doneLine(reply) });
+    // Then, once nothing voice started still runs (a queued follow-up may start at once), the Companion is told: its
+    // session shortcut starts anew instead of stopping (Companion voice.runningAfter, VoiceSession.running).
+    setTimeout(() => {
+      if (this.disposed || this.stoppedAt >= began) return;
+      const ids = new Set([...(this.chatId ? [this.chatId] : []), ...this.cards.map((c) => c.chatId)]);
+      if ([...ids].some((id) => this.deps.core.chat(id)?.busy)) return;
+      this.deps.reply({ type: 'done' });
+    }, 0);
   }
 
   /** The voice model (deps.model), as the new chat's session choice; nothing when the agent keeps its own. */

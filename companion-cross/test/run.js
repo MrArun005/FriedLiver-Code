@@ -415,6 +415,51 @@ assert.deepStrictEqual(vo.parseHelperLine('{"error":"x","code":"rm -rf"}').code,
 for (const bad of ['', 'junk', '{}', '{"level":"loud"}', '[]']) assert.strictEqual(vo.parseHelperLine(bad), null, bad);
 assert.strictEqual(vo.heard('Open text edit and type hello.', 'open TextEdit and type hello'), true);
 assert.strictEqual(vo.heard('close the window', 'open TextEdit and type hello'), false);
+// One session by voice or typing (Skydive parity): the session shortcut starts, sends, or stops a running request;
+// switching keeps what was not sent; "done" and "stop" on the wire.
+assert.deepStrictEqual(wireLine(vo.wire.stop()), { v: 1, type: 'stop' });
+assert.deepStrictEqual(vo.parseReply('{"v":1,"type":"done"}'), { type: 'done' });
+assert.strictEqual(vo.sayReply({ type: 'done' }), 'Done');
+assert.strictEqual(vo.sessionAction({ listening: false, running: false }), 'start');
+assert.strictEqual(vo.sessionAction({ listening: true, running: true }), 'finish', 'while it listens: that is all, send it');
+assert.strictEqual(vo.sessionAction({ listening: false, running: true }), 'stop', 'pressed again during a run: stop it');
+let runningNow = false;
+for (const [reply, want] of [[{ type: 'ready' }, false], [{ type: 'started' }, true], [{ type: 'sent' }, true], [{ type: 'ready' }, true], [{ type: 'done' }, false], [{ type: 'sent' }, true], [{ type: 'stopped' }, false], [{ type: 'started' }, true], [{ type: 'error' }, false], [null, false]]) {
+  runningNow = vo.runningAfter(runningNow, reply);
+  assert.strictEqual(runningNow, want, JSON.stringify(reply));
+}
+assert.strictEqual(vo.draftAfter('open TextEdit and type hello, and then save it', ['open TextEdit and type hello']), 'and then save it', 'what the editor took is not kept again');
+assert.strictEqual(vo.draftAfter('Open text edit and type hello and save', ['open TextEdit', 'and type hello']), 'and save', 'respelt words line up by their letters');
+assert.strictEqual(vo.draftAfter('open notes', []), 'open notes', 'nothing sent: all of it');
+assert.strictEqual(vo.draftAfter('open notes', ['close the window']), '', 'not lined up: nothing, never twice');
+assert.strictEqual(vo.draftAfter('open notes', ['open notes']), '', 'all sent');
+assert.strictEqual(vo.withDraft('write to Sam', 'and say thanks'), 'write to Sam and say thanks');
+assert.strictEqual(vo.withDraft('', 'say thanks'), 'say thanks');
+assert.strictEqual(vo.withDraft('write\u0007 to Sam', ''), 'write to Sam');
+assert.notStrictEqual(vo.SESSION_SHORTCUT, vo.SWITCH_SHORTCUT);
+for (const k of [vo.SESSION_SHORTCUT, vo.SWITCH_SHORTCUT]) assert.ok(!vo.SHORTCUTS.includes(k), `${k} is not a hold-to-talk choice`);
+
+// ---- Send Feedback: names only, the person reads it first, GitHub's own form ----
+const fb = require('../src/feedback.js');
+const rec = new fb.Recent();
+rec.add('voice: listening', true, Date.UTC(2026, 11, 16, 9, 0, 0));
+rec.add('voice: open my bank and type hunter2', true, 1);
+rec.add('notes: started', false, Date.UTC(2026, 11, 16, 9, 1, 0));
+assert.deepStrictEqual(rec.items.map((i) => i.name), ['voice: listening', 'notes: started'], 'only fixed names, never words that were said');
+for (let i = 0; i < 40; i++) rec.add('voice: typed', true, i);
+assert.strictEqual(rec.items.length, 15);
+const fbInfo = { product: 'FriedLiver Companion', version: '0.2.0', os: 'Windows_NT 10.0.22631', arch: 'x64', actions: [{ at: Date.UTC(2026, 11, 16, 9, 0, 0), name: 'voice: listening', ok: true }, { at: Date.UTC(2026, 11, 16, 9, 1, 0), name: 'notes: started', ok: false }, { at: 5, name: 'voice: say my password is hunter2 now ok', ok: true }] };
+const rep0 = fb.report(fbInfo);
+assert.strictEqual(rep0.title, 'Feedback: FriedLiver Companion 0.2.0');
+assert.ok(rep0.body.includes('- FriedLiver Companion: 0.2.0') && rep0.body.includes('- System: Windows_NT 10.0.22631 (x64)'), rep0.body);
+assert.ok(rep0.body.indexOf('09:01:00 notes: started (failed)') < rep0.body.indexOf('09:00:00 voice: listening'), 'newest first');
+assert.ok(!/hunter2|password/.test(rep0.body), 'nothing said or typed');
+const issue = fb.issueUrl(fbInfo);
+const iu = new URL(issue.url);
+assert.strictEqual(`${iu.origin}${iu.pathname}`, 'https://github.com/MrArun005/FriedLiver-Code/issues/new');
+assert.strictEqual(iu.searchParams.get('body'), issue.body);
+assert.ok(fb.issueUrl({ ...fbInfo, version: 'v'.repeat(30), actions: Array.from({ length: 15 }, (_, i) => ({ at: i, name: 'capture: started', ok: true })) }).url.length <= fb.URL_MAX);
+
 const vw = require('../src/voice-win.js');
 assert.ok(vw.PS_SCRIPT.includes('System.Speech') && vw.PS_SCRIPT.includes('DictationGrammar'), 'the desktop recognizer, on the PC');
 assert.ok(!/Invoke-Expression|iex\b|\$\(\$/i.test(vw.PS_SCRIPT), 'the helper runs nothing it is given');

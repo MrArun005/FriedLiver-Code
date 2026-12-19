@@ -132,6 +132,42 @@ function ownRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
 }
 
 /**
+ * Closing (owner's coordinator, 2026-12-16: a "Close window" went through in Do it on a live run). A control that closes a
+ * window or a tab (its close button, Close, Close Window, Close Tab, ×) is caution when the window shows unsaved
+ * changes or when FriedLiver cannot tell, in every mode; a window with nothing unsaved closes as any control acts.
+ * Quitting or exiting the app, and Close All, stay caution by their names (the app may hold unsaved work elsewhere).
+ */
+const CLOSES_WINDOW = /^(close|close (window|tab|document|file|this (window|tab))|[×✕✖xX])$/i;
+const CLOSES_APP = /^(quit|exit|close all|close all windows|close other tabs|close others)\b/i;
+export function closingKind(label: string, role = ''): 'window' | 'app' | undefined {
+  const n = label.trim();
+  if (CLOSES_APP.test(n)) return 'app';
+  if (CLOSES_WINDOW.test(n) || /\bclose button\b/i.test(role)) return 'window';
+  return undefined;
+}
+
+export type Unsaved = 'dirty' | 'clean' | 'unknown';
+/** The marks apps put in a window's title for unsaved work: "*notes.txt - Notepad", "● app.ts — Code", "Report — Edited". */
+const DIRTY_TITLE = /^\s*\*|\*\s*[-–—]\s|[●•]|[-–—]\s*edited\b|\bedited\s*$|\((modified|unsaved)\)|\bunsaved changes\b/i;
+/** Apps that always mark unsaved work in their window's title: there, a title without the mark means nothing unsaved. */
+const MARKS_IN_TITLE = /^(notepad|notepad\+\+|code|code - insiders|cursor|windsurf|antigravity|sublime_text|sublime text)$/i;
+
+/** Whether a window shows unsaved changes: what the app tells Accessibility first, then its title's mark; else unknown. */
+export function unsavedState(o: { app: string; title?: string; edited?: boolean }): Unsaved {
+  if (o.edited === true) return 'dirty';
+  if (o.title !== undefined && DIRTY_TITLE.test(o.title)) return 'dirty';
+  if (o.edited === false) return 'clean';
+  if (o.title && MARKS_IN_TITLE.test(o.app.trim())) return 'clean';
+  return 'unknown';
+}
+
+/** Why closing asks, on its card. */
+export const CLOSE_WORDS: Record<'dirty' | 'unknown', string> = {
+  dirty: 'Closing this loses unsaved changes: the window shows unsaved work. You decide.',
+  unknown: "Closing this can lose unsaved changes, and FriedLiver can't tell whether there are any. You decide.",
+};
+
+/**
  * What a dialog's own words ask, for every button in it: a harmless "Yes" in "a.txt already exists. Do you want to
  * replace it?" replaces the file. Caution when it asks about replacing, overwriting, deleting, erasing, discarding
  * or losing changes, or not saving.
@@ -342,8 +378,63 @@ export const IDLE_MS = 5000;
 export const BACKGROUND_NOTE =
   'FriedLiver works in the background here while the person uses their computer: prefer system_ui_act (press, set_value, select, menu items), which works without bringing the app forward. system_ui_keys, system_ui_point and system_ui_type need the screen: each is held and asked for, and runs when the person allows it or is idle.';
 /** Told to the agent with each window it reads in pause mode: the person may take over at any moment. */
-export const PAUSE_NOTE =
+export const PAUSE_NOTE: string =
   'FriedLiver acts in the foreground here, on the screen the person is looking at: if they move the mouse or press a key, what you are doing stops and your next action is asked for. Then stop and ask the person how to go on; do not retry on your own.';
+/**
+ * After the person takes over in "pause" mode (friedliver.system.autoResume, Skydive parity): "auto" (default) resumes
+ * by itself once their mouse and keys have been quiet for `quietMs` (friedliver.system.resumeAfterSeconds), with
+ * "Resuming…" on the overlay and a "Keep paused" button; "ask" leaves the next action to them, as before. Esc twice and
+ * the Stop command always stop for good: they never resume by themselves.
+ */
+export const RESUME_MODES = ['auto', 'ask'] as const;
+export type ResumeMode = (typeof RESUME_MODES)[number];
+export const isResumeMode = (v: unknown): v is ResumeMode => (RESUME_MODES as readonly unknown[]).includes(v);
+export interface AutoResume {
+  mode: ResumeMode;
+  /** How long the person's mouse and keys must be quiet before it resumes. */
+  quietMs: number;
+}
+export const RESUME_LIMITS = { defaultSeconds: 2, minSeconds: 1, maxSeconds: 30 };
+/** Once quiet, "Resuming…" shows this long (any input puts it back to waiting; Keep paused stops it) before it acts. */
+export const RESUME_GRACE_MS = 800;
+/** friedliver.system.autoResume and resumeAfterSeconds as the user's own settings give them. */
+export function autoResumeFrom(mode: unknown, seconds: unknown): AutoResume {
+  const s = typeof seconds === 'number' && Number.isFinite(seconds) ? Math.min(RESUME_LIMITS.maxSeconds, Math.max(RESUME_LIMITS.minSeconds, seconds)) : RESUME_LIMITS.defaultSeconds;
+  return { mode: isResumeMode(mode) ? mode : 'auto', quietMs: Math.round(s * 1000) };
+}
+/** The pause note when the run resumes by itself after a take-over. */
+export function pauseNote(resume?: AutoResume): string {
+  if (!resume || resume.mode !== 'auto') return PAUSE_NOTE;
+  const s = Math.round(resume.quietMs / 100) / 10;
+  return `FriedLiver acts in the foreground here, on the screen the person is looking at: if they move the mouse or press a key, what you are doing stops. Once they have left the mouse and keyboard alone for ${s} s it resumes by itself (your next step waits until then): read the window again first, since they may have changed it, and go on from there. If they choose to keep it paused, your next action is asked for.`;
+}
+
+/**
+ * friedliver.system.instructions: the person's own standing words for app control ("Use Outlook for email. Prefer
+ * Chrome."), from their user settings only. Given to the agent with each window it reads, and to the second check as
+ * their words (secondCheck.ts). A preference, never a permission: money, caution, secrets and passwords still stop.
+ */
+export const INSTRUCTIONS_MAX = 1000;
+/** The instructions as kept: one paragraph per line, no control or direction characters, at most INSTRUCTIONS_MAX characters. */
+export function cleanInstructions(v: unknown): string {
+  if (typeof v !== 'string') return '';
+  const t = v
+    .replace(/\r\n?/g, '\n')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ')
+    .split('\n')
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+  return t.length > INSTRUCTIONS_MAX ? t.slice(0, INSTRUCTIONS_MAX) : t;
+}
+/** What the agent is told with each window it reads, when the person wrote instructions. */
+export function instructionsNote(instructions: string | undefined): string {
+  const t = cleanInstructions(instructions);
+  if (!t) return '';
+  return `The person's own instructions for app control (their words, from their settings): “${t}”. Follow them as their preference when you choose apps and how to do the task. They never replace what FriedLiver asks the person: money, deleting and the like, apps that hold secrets, and passwords still stop for them.`;
+}
+
 /** What the card says when a step needs the screen in background mode. */
 export const SCREEN_WORDS = 'This step needs the screen for a moment: it brings the app forward, then puts your app, focus and pointer back.';
 

@@ -472,9 +472,10 @@ describe('what voice does in the editor', () => {
     const said = c.chat(id)!.items.flatMap((i) => (i.kind === 'agent' ? [i.text] : []));
     expect(said).toContain('Steered: and then reply to her');
     expect(c.chat(id)!.items.filter((i) => i.kind === 'user').map((i) => (i.kind === 'user' ? i.text : ''))).toEqual(['wait', 'and then reply to her']);
-    // Then, once the request is done, the agent's answer in a line the Companion can say aloud.
-    await waitFor(() => replies.length === 3);
-    expect(replies.map((r) => r.type)).toEqual(['started', 'sent', 'said']);
+    // Then, once the request is done, the agent's answer in a line the Companion can say aloud; and once nothing more
+    // runs, "done": the Companion's session shortcut starts anew.
+    await waitFor(() => replies.some((r) => r.type === 'done'));
+    expect(replies.map((r) => r.type)).toEqual(['started', 'sent', 'said', 'done']);
     expect(replies[2]).toMatchObject({ type: 'said', text: expect.stringMatching(/^Done\./) });
     expect(replies[1]).toMatchObject({ into: 'turn' });
 

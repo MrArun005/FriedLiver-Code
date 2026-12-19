@@ -15,7 +15,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
-import { JXA, jxa, SystemControl, winPowerShell } from '../src/host/system';
+import { JXA, jxa, SystemControl, winPowerShell, type SystemDeps } from '../src/host/system';
 import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
 import { controlRisk, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
@@ -322,8 +322,10 @@ function realBridge(sys: SystemControl, request: string) {
 
 describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} desktop`, () => {
   let sys: SystemControl;
-  /** The same, with friedliver.system.whileIWork set (the tasks above run as the helper always has). */
-  let working: (mode: WorkMode) => SystemControl;
+  /** The same, with friedliver.system.whileIWork set (the tasks above run as the helper always has), and any more deps. */
+  let working: (mode: WorkMode, more?: Partial<SystemDeps>) => SystemControl;
+  /** The overlay the tasks show the pointer with (its own checks: systemOverlay.test.ts). */
+  let overlay: PointerOverlay;
   let dir = '';
   let blocked = '';
   /** The Mac helper, for the harness's own look at the person's focus. */
@@ -373,8 +375,9 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
     }
     // The FriedLiver pointer shows each action in the recording, as it would for a person (its own checks: systemOverlay.test.ts).
     const pointer = new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
+    overlay = pointer;
     sys = new SystemControl({ home: os.homedir(), shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), pointer });
-    working = (mode) => new SystemControl({ home: os.homedir(), shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), whileIWork: () => mode });
+    working = (mode, more = {}) => new SystemControl({ home: os.homedir(), shotsBase: dir, ...(uiHelper ? { uiHelper } : {}), whileIWork: () => mode, ...more });
     const apps = JSON.parse(await (await sys.prepare({ tool: 'system_apps' })).run(signal)) as { installed: string[]; running: string[] };
     console.log(`Installed apps here (${apps.installed.length}): ${apps.installed.join(', ')}`);
     console.log(`Running with windows: ${apps.running.join(', ')}`);
@@ -394,10 +397,10 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
   });
 
   /** One task: timed by the wall clock, its steps counted, its result in the table whatever happens. */
-  function task(name: string, app: string, run: (a: Agent) => Promise<void>, close: string[], mode?: WorkMode) {
+  function task(name: string, app: string, run: (a: Agent) => Promise<void>, close: string[], mode?: WorkMode, more?: () => Partial<SystemDeps>) {
     it(name, async (ctx) => {
       if (blocked) ctx.skip();
-      const a = new Agent(mode ? working(mode) : sys, name);
+      const a = new Agent(mode ? working(mode, more?.()) : sys, name);
       const t = performance.now();
       let result = 'passed';
       try {
@@ -692,6 +695,81 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       await expect(a.do({ tool: 'system_ui_type', app: 'TextEdit', text: 'more' })).rejects.toThrow(/Nothing was done/);
       a.control.resume();
     }, ['TextEdit'], 'pause');
+
+    // friedliver.system.autoResume "auto" (Skydive parity): the same take-over, then it resumes by itself.
+    {
+      const prepares: number[] = [];
+      let resumedAt = 0;
+      const QUIET = 2000;
+      task('the person takes over, then it resumes by itself once they are quiet, checking the step again', 'TextEdit', async (a) => {
+        const f = file('resume.txt', '');
+        const person = poster();
+        await a.do({ tool: 'system_open', path: f });
+        const find = () => a.find('TextEdit', (n, title) => title.includes('resume.txt') && n.role === 'text area', { what: 'resume.txt in TextEdit' });
+        const area = await find();
+        // An action first, so FriedLiver is watching the person's input.
+        await a.fill('TextEdit', area, 'start:');
+        await sleep(1500);
+        await takeOverThenResume(a, {
+          app: 'TextEdit',
+          file: f,
+          area: find,
+          personFor: async (ms) => {
+            for (const end = Date.now() + ms; Date.now() < end; await sleep(300)) execFileSync(person, [], { timeout: 10_000 });
+          },
+          quietMs: QUIET,
+          resumedAt: () => resumedAt,
+          prepares,
+          pointer: overlay,
+        });
+      }, ['TextEdit'], 'pause', () => ({ pointer: overlay, autoResume: () => ({ mode: 'auto', quietMs: QUIET }), onResume: () => void (resumedAt = Date.now()) }));
+    }
+
+    // Closing a window: asked when the document has unsaved changes, even in Do it; not when it has none.
+    for (const edit of [true, false]) {
+      task(edit ? 'closing an edited TextEdit document asks, in Do it' : 'closing a clean TextEdit document does not ask', 'TextEdit', async (a) => {
+        // With macOS's default (System Settings: "Ask to keep changes when closing documents" off) TextEdit saves an
+        // edited document by itself and reports nothing unsaved, so closing loses nothing. The person who asked to keep
+        // changes has unsaved ones: that setting, for this task only (TextEdit started afresh to read it).
+        const prior = (() => {
+          try {
+            return execFileSync('/usr/bin/defaults', ['read', '-g', 'NSCloseAlwaysConfirmsChanges'], { encoding: 'utf8' }).trim();
+          } catch {
+            return undefined;
+          }
+        })();
+        if (edit) {
+          execFileSync('/usr/bin/defaults', ['write', '-g', 'NSCloseAlwaysConfirmsChanges', '-bool', 'true']);
+          quit(['TextEdit']);
+        }
+        try {
+          const name = edit ? 'dirty-close.txt' : 'clean-close.txt';
+          const f = file(name, 'kept as it is');
+          await a.do({ tool: 'system_open', path: f });
+          await a.find('TextEdit', (n, title) => title.includes(name) && n.role === 'text area', { what: `${name} in TextEdit` });
+          const pid = () => execFileSync('/usr/bin/pgrep', ['-x', 'TextEdit'], { encoding: 'utf8' }).split('\n')[0].trim();
+          let closeId = '';
+          await closeTask(a, {
+            app: 'TextEdit',
+            file: f,
+            edit,
+            close: async () => {
+              const n = await a.find('TextEdit', (x, title) => title.includes(name) && x.role === 'button' && /^Close window$/.test(x.name), { what: `${name}'s close button` });
+              closeId = n.id;
+              return n;
+            },
+            // What the helper says about the window (AXEdited, its title), for the log.
+            describe: () => a.log(`describe: ${execFileSync(helper, ['describe', pid(), closeId], { encoding: 'utf8' }).trim().split('\n').pop()}`),
+            isOpen: async () => (await a.read('TextEdit').catch(() => ({ title: '' }))).title.includes(name),
+          });
+        } finally {
+          if (edit) {
+            if (prior === undefined) execFileSync('/usr/bin/defaults', ['delete', '-g', 'NSCloseAlwaysConfirmsChanges'], { stdio: 'ignore' });
+            else execFileSync('/usr/bin/defaults', ['write', '-g', 'NSCloseAlwaysConfirmsChanges', '-bool', prior === '1' ? 'true' : 'false']);
+          }
+        }
+      }, ['TextEdit'], 'pause');
+    }
   }
 
   if (WIN) {
@@ -792,6 +870,58 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       await expect(a.do({ tool: 'system_ui_type', app: NOTEPAD, text: 'more' })).rejects.toThrow(/Nothing was done/);
       a.control.resume();
     }, [NOTEPAD], 'pause');
+
+    // friedliver.system.autoResume "auto" (Skydive parity): the same take-over, then it resumes by itself.
+    {
+      const prepares: number[] = [];
+      let resumedAt = 0;
+      // PowerShell takes a second or more to start: a longer quiet time than the default keeps its start-up out of it.
+      const QUIET = 3000;
+      task('the person takes over, then it resumes by itself once they are quiet, checking the step again', 'Notepad', async (a) => {
+        const f = file('resume.txt', '');
+        await a.do({ tool: 'system_open', path: f });
+        const find = () => a.find(NOTEPAD, (n, title) => /resume/i.test(title) && textArea(n), { what: 'resume.txt in Notepad' });
+        const area = await find();
+        // An action first, so FriedLiver is watching the person's input (its watcher takes a few seconds to start).
+        await a.fill(NOTEPAD, area, 'start:');
+        await sleep(6000);
+        await takeOverThenResume(a, {
+          app: NOTEPAD,
+          file: f,
+          area: find,
+          personFor: (ms) =>
+            new Promise<void>((resolve) => {
+              const keys = spawn(winPowerShell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded(personKeysFor(ms))], { stdio: 'ignore', windowsHide: true });
+              keys.on('exit', () => resolve());
+              keys.on('error', () => resolve());
+            }),
+          quietMs: QUIET,
+          resumedAt: () => resumedAt,
+          prepares,
+          pointer: overlay,
+        });
+      }, [NOTEPAD], 'pause', () => ({ pointer: overlay, autoResume: () => ({ mode: 'auto', quietMs: QUIET }), onResume: () => void (resumedAt = Date.now()) }));
+    }
+
+    // Closing a window: asked when the document has unsaved changes ("*" in Notepad's title), even in Do it; not when it has none.
+    for (const edit of [true, false]) {
+      task(edit ? 'closing an edited Notepad document asks, in Do it' : 'closing a clean Notepad document does not ask', 'Notepad', async (a) => {
+        const name = edit ? 'dirty-close' : 'clean-close';
+        const f = file(`${name}.txt`, 'kept as it is');
+        await a.do({ tool: 'system_open', path: f });
+        await a.find(NOTEPAD, (n, title) => title.includes(name) && textArea(n), { what: `${name}.txt in Notepad` });
+        const titles = async () => (JSON.parse(await a.do({ tool: 'system_apps' })) as { windows: { title: string }[] }).windows.map((w) => w.title);
+        await closeTask(a, {
+          app: NOTEPAD,
+          file: f,
+          edit,
+          // The window's own Close button, in its title bar (read with menus).
+          close: () => a.find(NOTEPAD, (x, title) => title.includes(name) && x.role === 'button' && /^Close$/.test(x.name), { menus: true, what: `${name}.txt's Close button` }),
+          describe: () => void titles().then((t) => a.log(`windows: ${JSON.stringify(t.filter((x) => /notepad/i.test(x)))}`)),
+          isOpen: async () => (await titles()).some((t) => t.includes(name)),
+        });
+      }, [NOTEPAD], 'pause');
+    }
 
     task('stop before replacing a file', 'Notepad', async (a) => {
       const keep = file('keep.txt', 'keep me');
@@ -919,6 +1049,175 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
   }
 });
 
+/**
+ * The person takes over, then app control resumes by itself (friedliver.system.autoResume "auto", Skydive parity): the
+ * real input watcher sees the person's own input (a mouse move posted by another program on the Mac, F24 keys on
+ * Windows), the running typing is cut off, the agent's next step goes through the real approvals (BridgeRequests) and
+ * waits, with no card, while the person keeps going; once they are quiet for the set time the overlay says
+ * "Resuming…", the step is prepared again from the window as it is (the helper's real reads), and it runs.
+ */
+async function takeOverThenResume(a: { control: SystemControl; log(line: string): void; do(call: SystemCall): Promise<string> }, o: {
+  app: string;
+  /** The document the app has open: saved at the end, to check what was typed (a window's read value is capped). */
+  file: string;
+  area: () => Promise<OutlineNode>;
+  /** The person uses the mouse or keyboard for about `ms` (input at least every half second), from now. */
+  personFor: (ms: number) => Promise<void>;
+  quietMs: number;
+  resumedAt: () => number;
+  prepares: number[];
+  pointer: PointerOverlay;
+}): Promise<void> {
+  const long = 'x'.repeat(MAC ? 2000 : 1500);
+  const typing = a.do({ tool: 'system_ui_type', app: o.app, text: long });
+  await sleep(MAC ? 900 : 4000);
+  // On the Mac the person's hand comes once some of it is typed (TextEdit sometimes starts typing late, and the move
+  // would cut it before any). On Windows reading Notepad meanwhile takes long enough for the typing to finish.
+  if (MAC) await until(() => o.area().catch(() => undefined), (n) => /x/.test(n?.value ?? ''), 10_000);
+  const waiting = o.pointer.reply((r) => Array.isArray(r.resume) && r.state === 'waiting', 60_000);
+  const resuming = o.pointer.reply((r) => Array.isArray(r.resume) && r.state === 'resuming', 180_000);
+  // The person's hand, for a while: the first of it takes over.
+  const busy = o.personFor(MAC ? 5000 : 7000);
+  await expect(typing).rejects.toThrow(/took over[\s\S]*resumes by itself once the person leaves the mouse and keyboard alone/);
+  expect(a.control.resumesByItself(), 'it will resume by itself').toBe(true);
+  const pill = await waiting;
+  a.log(`the overlay: ${JSON.stringify(pill)}`);
+  expect(pill?.resume, 'the resume pill showed ("Paused · resumes when you stop")').toHaveLength(4);
+  still('resume-waiting');
+  // The agent's next step, through the real approvals: it waits for the person to be quiet, asking nothing.
+  const bridge = resumeBridge(a.control, `Type x's into ${o.app}, then add " resumed".`, o.prepares);
+  let ran = false;
+  const startedAt = Date.now();
+  const next = bridge.call({ tool: 'system_ui_type', app: o.app, text: ' resumed' }).then((t) => ((ran = true), t));
+  let done = false;
+  void busy.then(() => (done = true));
+  while (!done) {
+    expect(ran, 'nothing ran while the person used the computer').toBe(false);
+    expect(bridge.cards(), 'nothing was asked').toHaveLength(0);
+    await sleep(200);
+  }
+  await busy;
+  const lastInput = Date.now();
+  const shown = await resuming;
+  a.log(`the overlay: ${JSON.stringify(shown)}`);
+  expect(shown?.resume, '"Resuming…" showed').toHaveLength(4);
+  still('resume-resuming');
+  const said = await next;
+  a.log(`the step after resuming: ${said.split('\n')[0]}`);
+  const resumedAt = o.resumedAt();
+  a.log(`the person stopped at ${lastInput - startedAt} ms, it resumed at ${resumedAt - startedAt} ms, the step was prepared at ${o.prepares.filter((t) => t >= startedAt).map((t) => t - startedAt).join(', ')} ms`);
+  expect(resumedAt - lastInput, 'resumed only after the quiet time').toBeGreaterThanOrEqual(o.quietMs - 500);
+  expect(said).toMatch(/^Resumed by itself after the person took over: this step was checked again against the window as it is now\./);
+  // Checked again: every prepare of this step (the helper reading the field again, and the check just before acting)
+  // happened after it resumed, none before.
+  const mine = o.prepares.filter((t) => t >= startedAt);
+  expect(mine.length, 'prepared again after resuming, and checked before acting').toBeGreaterThanOrEqual(2);
+  expect(mine.every((t) => t >= resumedAt), 'no prepare before it resumed').toBe(true);
+  expect(bridge.cards(), 'still nothing asked').toHaveLength(0);
+  expect(a.control.paused()).toBeUndefined();
+  // What is in the document: saved (a window's read value is capped at 300 characters), then read from disk.
+  await a.do({ tool: 'system_ui_keys', app: o.app, keys: MAC ? 'cmd+s' : 'ctrl+s' });
+  const v = await until(() => textOf(o.file), (t) => t.includes('resumed'), 15_000);
+  a.log(`the document: ${JSON.stringify(v.slice(0, 12))}…${JSON.stringify(v.slice(-30))} (${v.length} characters)`);
+  // (TextEdit capitalizes the first word of a document by itself: "Start:".)
+  expect(v.toLowerCase(), 'what was filled before is there').toContain('start:');
+  // Typed where the cut-off typing stopped (the caret: the start of the document or its end, depending on the app).
+  expect(v, 'the resumed step typed its text where the typing had stopped').toMatch(/x resumed/);
+  const xs = (v.match(/x/g) ?? []).length;
+  a.log(`typed before the take-over: ${xs} of ${long.length}`);
+  expect(xs, 'some was typed before the take-over').toBeGreaterThan(0);
+  expect(xs, 'the cut-off typing did not finish').toBeLessThan(long.length);
+}
+
+/** The real approvals over a real SystemControl in "pause" with auto-resume, recording when each step is prepared. */
+function resumeBridge(sys: SystemControl, request: string, prepares: number[]) {
+  const chat = { id: 'chat-resume', agent: 'claude' as const, label: 'Claude', title: 'Resume', cwd: os.tmpdir(), createdAt: 0, busy: true, changedFiles: 0, items: [], depth: 0, files: [], lastActivity: 0, turns: 0 };
+  let state: AppState = reduce(reduce(EMPTY_STATE, { t: 'created', chat }), { t: 'items', chatId: chat.id, items: [{ kind: 'user', text: request, images: [] }] });
+  let n = 0;
+  const tools = Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) as Record<SystemTool, boolean>;
+  const host: ToolHost = {
+    get state() {
+      return state;
+    },
+    policy: () => 'ask',
+    dispatch: (action) => void (state = reduce(state, action)),
+    id: (prefix) => `${prefix}-${++n}`,
+    notify: () => {},
+    consultation: () => undefined,
+    consult: async () => '',
+    message: () => {},
+    cancel: async () => {},
+    system: {
+      settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
+      prepare: (call) => {
+        prepares.push(Date.now());
+        return sys.prepare(call);
+      },
+      paused: () => sys.paused(),
+      resume: () => sys.resume(),
+      resumesByItself: () => sys.resumesByItself(),
+      resumed: (signal) => sys.resumed(signal),
+      audit: () => {},
+      done: () => {},
+    },
+  };
+  const requests = new BridgeRequests(host);
+  const cards = () => state.chats[0].items.filter((i): i is BridgeItem => i.kind === 'bridge' && i.state === 'awaiting');
+  return { call: (call: SystemCall) => requests.call(chat.id, call, signal), cards, answer: (id: string, a: 'allow' | 'deny') => requests.answer(id, a) };
+}
+
+/**
+ * A step through the real approvals in Do it: resolves with the card it stopped on (answered "no"), or with what it
+ * said when it went ahead without asking.
+ */
+async function throughDoit(bridge: ReturnType<typeof resumeBridge>, call: SystemCall): Promise<{ card?: BridgeItem; said?: string; error?: string }> {
+  type Done = { said?: string; error?: string };
+  let done = undefined as Done | undefined;
+  const p = bridge.call(call).then((said) => (done = { said }), (err: Error) => (done = { error: err.message }));
+  const card = await until(() => bridge.cards()[0], (c) => !!c || !!done, 60_000);
+  if (card && !done) {
+    bridge.answer(card.requestId, 'deny');
+    await p;
+    return { card, ...(done as Done | undefined) };
+  }
+  await p;
+  return { ...(done as Done | undefined) };
+}
+
+/**
+ * Closing (coordinator, 2026-12-16): a window with unsaved changes is caution in every mode, Do it included; one with
+ * nothing unsaved closes without asking. `close` finds the window's close control in the outline.
+ */
+async function closeTask(a: Agent, o: { app: string; file: string; edit: boolean; close: () => Promise<OutlineNode>; isOpen: () => Promise<boolean>; describe?: () => void }): Promise<void> {
+  const before = textOf(o.file);
+  if (o.edit) {
+    // Typed as a person types (key events), so the app marks the document edited by itself.
+    await a.do({ tool: 'system_ui_type', app: o.app, text: ' edited, not saved' });
+    await sleep(800);
+  }
+  const button = await o.close();
+  a.log(`the close control: #${button.id} ${button.role} "${button.name}"`);
+  o.describe?.();
+  const bridge = resumeBridge(a.control, `Close the ${o.app} window.`, []);
+  const r = await throughDoit(bridge, { tool: 'system_ui_act', app: o.app, id: button.id, action: 'press' });
+  a.log(`closing ${o.edit ? 'the edited' : 'the clean'} document: ${r.card ? `asked: ${r.card.text} — ${r.card.guard}` : `went ahead: ${r.said ?? r.error}`}`);
+  a.log(`on disk: ${JSON.stringify(textOf(o.file))}`);
+  if (o.edit) {
+    expect(r.card, 'an edited document: closing it is asked, in Do it').toBeDefined();
+    expect(r.card!.guard).toMatch(/unsaved changes/);
+    expect(r.error, 'answered no: nothing was pressed').toMatch(/did not allow/);
+    await sleep(1000);
+    expect(await o.isOpen(), 'still open').toBe(true);
+    expect(textOf(o.file), 'nothing saved or lost on disk').toBe(before);
+  } else {
+    expect(r.card?.state === 'awaiting' || (r.card && r.card.guard), 'a clean document closes without asking').toBeFalsy();
+    expect(r.error).toBeUndefined();
+    expect(r.said).toMatch(/^Done: Press/);
+    expect(await until(() => o.isOpen(), (open) => !open, 10_000), 'closed').toBe(false);
+    expect(textOf(o.file), 'the file as it was').toBe(before);
+  }
+}
+
 /** A PowerShell script for -EncodedCommand: no quotes for the command line to bend. */
 const encoded = (script: string) => Buffer.from(script, 'utf16le').toString('base64');
 
@@ -934,6 +1233,9 @@ public static class FlPerson {
   public static void Press() { var i = new I[2]; i[0].Type = 1; i[0].U.Key.Vk = 0x87; i[1].Type = 1; i[1].U.Key.Vk = 0x87; i[1].U.Key.Flags = 2; SendInput(2, i, Marshal.SizeOf(typeof(I))); }
 }'
 [FlPerson]::Press()`;
+
+/** Windows: F24 every 400 ms for about `ms`, from one PowerShell (its start-up time would otherwise leave quiet gaps). */
+const personKeysFor = (ms: number) => PERSON_KEY.replace('[FlPerson]::Press()', `$end = (Get-Date).AddMilliseconds(${Math.round(ms)}); while ((Get-Date) -lt $end) { [FlPerson]::Press(); Start-Sleep -Milliseconds 400 }`);
 
 let posterPath = '';
 /** macOS: a tiny program that moves the mouse a few points as another program would, without FriedLiver's mark. */

@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld('voice', {
   // It arrives without taking the keyboard; a click in the typing field asks for it.
   focus: () => ipcRenderer.send('voice:focus'),
   type: (text) => ipcRenderer.send('voice:type', text),
+  // What is in the typing field (kept when switching to voice), and the field set from voice (Ctrl+Alt+T).
+  draft: (text) => ipcRenderer.send('voice:draft', text),
+  onDraft: (fn) => ipcRenderer.on('voice:set-draft', (_e, d) => fn(d)),
   // ✕ or Esc: stop listening and drop what was not sent. The mic: that's all, send it.
   close: () => ipcRenderer.send('voice:close'),
   finish: () => ipcRenderer.send('voice:finish'),

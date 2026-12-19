@@ -20,6 +20,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { winPowerShell, type Platform } from './system';
 import { userSetting, type InspectedSetting } from './settings';
 import type { SayRun } from '../shared/say';
+import { CARD_SIZES, cleanCardStyle, type CardStyle } from '../shared/cardStyle';
 
 /** FriedLiver's accent: the cursor and the label, unless friedliver.system.pointerColor says otherwise. */
 export const POINTER_ACCENT = '#2457e6';
@@ -54,6 +55,8 @@ export interface PointerSettings {
   /** The label's text colour: white or black, whichever reads at 4.5:1 or better on `color`. */
   ink: string;
   mode: WhileIWork;
+  /** friedliver.system.cardStyle: the answer cards' and notes' look, as the person chose it. */
+  card?: CardStyle;
 }
 
 // ---- Colour ----
@@ -91,7 +94,8 @@ export function labelInk(color: string): string {
  * friedliver.system.showPointer, pointerSpeed, pointerColor and whileIWork, from the user's own settings only: a
  * repository's settings never hide what an agent does on the desktop, or change how it shows.
  */
-export function pointerSettings(inspect: (key: 'showPointer' | 'pointerSpeed' | 'pointerColor' | 'whileIWork') => InspectedSetting<unknown> | undefined): PointerSettings {
+export function pointerSettings(inspect: (key: 'showPointer' | 'pointerSpeed' | 'pointerColor' | 'whileIWork') => InspectedSetting<unknown> | undefined, cardStyle?: InspectedSetting<unknown>): PointerSettings {
+  const card = cleanCardStyle(userSetting(cardStyle).value);
   const speed = userSetting(inspect('pointerSpeed')).value;
   const color = hexColor(userSetting(inspect('pointerColor')).value) ?? POINTER_ACCENT;
   const mode = userSetting(inspect('whileIWork')).value;
@@ -101,6 +105,32 @@ export function pointerSettings(inspect: (key: 'showPointer' | 'pointerSpeed' | 
     color,
     ink: labelInk(color),
     mode: mode === 'pause' ? 'pause' : 'background',
+    ...(Object.keys(card).length ? { card } : {}),
+  };
+}
+
+/** The answer card's background when the person chose none (dark, with white text). */
+export const CARD_BACK = '#17191f';
+
+/**
+ * The look to draw, from the person's style, on a card whose background is `defaultBack` unless they chose one: the
+ * text colour reads at 4.5:1 or better on the background, or is replaced by white or black, whichever reads
+ * (`fixed` says so). Nothing chosen: nothing sent, the overlay's own look.
+ */
+export function resolveCardStyle(card: CardStyle | undefined, defaultBack: string, defaultFore: string): { back?: string; fore?: string; size?: number; fixed?: string } {
+  if (!card || (!card.background && !card.text && !card.size)) return {};
+  const back = card.background ?? defaultBack;
+  let fore = card.text ?? (card.background ? labelInk(back) : defaultFore);
+  let fixed: string | undefined;
+  if (contrast(back, fore) < 4.5) {
+    fixed = labelInk(back);
+    fore = fixed;
+  }
+  return {
+    ...(card.background ? { back } : {}),
+    ...(card.text || card.background || fixed ? { fore } : {}),
+    ...(card.size ? { size: CARD_SIZES[card.size] } : {}),
+    ...(fixed ? { fixed } : {}),
   };
 }
 
@@ -141,12 +171,16 @@ export interface PointerNote {
 }
 
 type Style = { color: string; ink: string; mode: WhileIWork };
+/** The person's card style, resolved (resolveCardStyle): a background, a text colour that reads on it, a size in points. */
+type Look = { back?: string; fore?: string; size?: number };
 export type OverlayMessage =
   | ({ op: 'show'; id: number; moveMs: number; leadMs: number } & Style & PointerShow)
   | { op: 'done'; id: number; holdMs: number }
-  | ({ op: 'note'; id: number; shape: NoteShape; pid: number; app: string; fromRect?: Rect; fromAt?: Point; fromSize?: [number, number]; toRect?: Rect; toAt?: Point; text?: string; seconds: number } & Style)
-  | ({ op: 'say'; id: number; runs: SayRun[]; seconds: number } & Style)
+  | ({ op: 'note'; id: number; shape: NoteShape; pid: number; app: string; fromRect?: Rect; fromAt?: Point; fromSize?: [number, number]; toRect?: Rect; toAt?: Point; text?: string; seconds: number } & Style & Look)
+  | ({ op: 'say'; id: number; runs: SayRun[]; seconds: number } & Style & Look)
   | { op: 'clear' }
+  /** After a take-over that resumes by itself: "Paused · resumes when you stop" (waiting), "Resuming…" (resuming), gone (off); both with Keep paused. */
+  | { op: 'resume'; state: 'waiting' | 'resuming' | 'off'; seconds: number }
   | { op: 'halt' }
   | { op: 'quit' };
 
@@ -228,14 +262,17 @@ export function overlayLine(msg: OverlayMessage): string {
 }
 
 /** The note as the overlay reads it: ends flattened, text cleaned and capped. */
-export function noteMessage(id: number, n: PointerNote, s: Style): OverlayMessage {
+export function noteMessage(id: number, n: PointerNote, s: Style & { card?: CardStyle }): OverlayMessage {
   const end = (a: NoteAnchor | undefined, prefix: 'from' | 'to') => {
     if (!a) return {};
     if ('rect' in a) return { [`${prefix}Rect`]: a.rect };
     return { [`${prefix}At`]: a.at, ...(prefix === 'from' && a.size ? { fromSize: a.size } : {}) };
   };
   const text = clean(n.text, NOTE_TEXT_MAX);
-  return { op: 'note', id, shape: n.shape, pid: n.pid, app: clean(n.app, 40), ...end(n.from, 'from'), ...end(n.to, 'to'), ...(text ? { text } : {}), seconds: Math.max(1, Math.min(600, Math.round(n.seconds))), color: s.color, ink: s.ink, mode: s.mode };
+  // The bubble's look: on the note's colour unless the person chose a background.
+  const { back, fore, size } = resolveCardStyle(s.card, s.color, s.ink);
+  const look = text ? { ...(back ? { back } : {}), ...(fore ? { fore } : {}), ...(size ? { size } : {}) } : {};
+  return { op: 'note', id, shape: n.shape, pid: n.pid, app: clean(n.app, 40), ...end(n.from, 'from'), ...end(n.to, 'to'), ...(text ? { text } : {}), seconds: Math.max(1, Math.min(600, Math.round(n.seconds))), color: s.color, ink: s.ink, mode: s.mode, ...look };
 }
 
 // ---- Windows: a fixed PowerShell and C# script, kept running ----
@@ -323,9 +360,13 @@ public class FlLayer : Form {
 }
 
 public static class FlPointer {
-  class Drawn { public int Id; public string Shape; public RectangleF A; public RectangleF B; public bool HasB; public string Text; public DateTime Until; public Color Color, Ink; }
+  class Drawn { public int Id; public string Shape; public RectangleF A; public RectangleF B; public bool HasB; public string Text; public DateTime Until; public Color Color, Ink, Back; public float Size; public RectangleF Box; }
 
-  static FlLayer pointer, notesWin, stopWin, sayWin;
+  static FlLayer pointer, notesWin, stopWin, sayWin, resumeWin, closeWin;
+  // After a take-over that resumes by itself: "waiting" or "resuming" (the pill above Stop, with Keep paused), else "".
+  static string resumeState = "", resumeDrawn = "";
+  // The note whose × shows (the pointer rests on it), or 0.
+  static int closeFor;
   // A reply card (system_ui_say): which one, and until when.
   static int sayId; static DateTime sayUntil = DateTime.MinValue;
   static readonly ManualResetEvent up = new ManualResetEvent(false);
@@ -352,8 +393,8 @@ public static class FlPointer {
       try { if (FlNative.SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) FlNative.SetProcessDPIAware(); } catch (Exception) { try { FlNative.SetProcessDPIAware(); } catch (Exception) { } }
       var owner = new Form(); var oh = owner.Handle; // never shown: the overlay windows' owner
       pointer = new FlLayer(oh, false); notesWin = new FlLayer(oh, false); stopWin = new FlLayer(oh, true);
-      sayWin = new FlLayer(oh, true);
-      foreach (var w in new FlLayer[] { pointer, notesWin, stopWin, sayWin }) {
+      sayWin = new FlLayer(oh, true); resumeWin = new FlLayer(oh, true); closeWin = new FlLayer(oh, true);
+      foreach (var w in new FlLayer[] { pointer, notesWin, stopWin, sayWin, resumeWin, closeWin }) {
         var h = w.Handle; FlNative.ShowWindow(h, 0);
         // Content protection, like the Companion's windows: left out of screen pictures (WDA_EXCLUDEFROMCAPTURE, else
         // WDA_MONITOR before Windows 10 2004), so system_screen shows what is under the overlay.
@@ -361,6 +402,12 @@ public static class FlPointer {
       }
       stopWin.Clicked = () => { Say("{\"event\":\"stop\"}"); Halt(); };
       sayWin.Clicked = () => { Say("{\"event\":\"dismissed\",\"id\":" + sayId + "}"); sayWin.Off(); sayUntil = DateTime.MinValue; };
+      resumeWin.Clicked = () => { Say("{\"event\":\"keep\"}"); resumeState = ""; };
+      closeWin.Clicked = () => {
+        int id = closeFor; if (id == 0) return;
+        notes.RemoveAll(n => n.Id == id); HideCloser(); PaintNotes();
+        Say("{\"event\":\"cleared\",\"id\":" + id + "}");
+      };
       var tick = new System.Windows.Forms.Timer(); tick.Interval = 15; tick.Tick += (s, e) => Tick(); tick.Start();
       up.Set();
       Application.Run();
@@ -439,12 +486,78 @@ public static class FlPointer {
   }
 
   public static void Halt() {
-    OnUi(() => { showing = false; pointer.Off(); ClearNotes(); stopForced = false; stopUntil = DateTime.MinValue; stopWin.Off(); stopDrawn = ""; sayWin.Off(); sayUntil = DateTime.MinValue; });
+    OnUi(() => { showing = false; pointer.Off(); ClearNotes(); stopForced = false; stopUntil = DateTime.MinValue; stopWin.Off(); stopDrawn = ""; sayWin.Off(); sayUntil = DateTime.MinValue; resumeState = ""; });
   }
 
   public static void Clear() { OnUi(() => ClearNotes()); }
 
-  static void ClearNotes() { notes.Clear(); notesWin.Off(); }
+  static void ClearNotes() { notes.Clear(); notesWin.Off(); HideCloser(); }
+
+  /// After a take-over that resumes by itself: the pill above Stop says so ("waiting", "resuming"), or goes ("off").
+  public static void Resume(string state) {
+    OnUi(() => { resumeState = state == "waiting" || state == "resuming" ? state : ""; if (resumeState.Length > 0) mode = "pause"; });
+  }
+
+  /// A note's ×, while the pointer rests on the note: at its upper-left corner; a click on it clears that note only.
+  static void Hover() {
+    if (notes.Count == 0) { if (closeFor != 0) HideCloser(); return; }
+    var c = Cursor.Position; var p = new PointF(c.X, c.Y);
+    if (closeFor != 0 && closeWin.On && RectangleF.Inflate(closeWin.Bounds0, 2, 2).Contains(p)) return;
+    int hit = 0; RectangleF box = RectangleF.Empty;
+    foreach (var n in notes) if (!n.Box.IsEmpty && RectangleF.Inflate(n.Box, 6, 6).Contains(p) && n.Id > hit) { hit = n.Id; box = n.Box; }
+    if (hit == closeFor) return;
+    if (hit == 0) { HideCloser(); return; }
+    float s = Dpi(new PointF(box.X, box.Y)); int size = (int)Math.Round(22 * s);
+    var screen = Screen.FromPoint(new Point((int)box.X, (int)box.Y)).Bounds;
+    int x = (int)Math.Round(box.X - size / 2f + 4 * s), y = (int)Math.Round(box.Y - size / 2f + 4 * s);
+    x = Math.Max(screen.X + 2, Math.Min(x, screen.Right - size - 2)); y = Math.Max(screen.Y + 2, y);
+    using (var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb)) {
+      using (var g = Graphics.FromImage(bmp)) {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var b = new SolidBrush(Color.FromArgb(242, 23, 25, 31))) g.FillEllipse(b, 1, 1, size - 2, size - 2);
+        using (var edge = new Pen(Color.White, 1.5f * s)) g.DrawEllipse(edge, 1.5f * s, 1.5f * s, size - 3 * s, size - 3 * s);
+        using (var pen = new Pen(Color.White, 2f * s)) {
+          pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; float a = 7 * s, z = size - 7 * s;
+          g.DrawLine(pen, a, a, z, z); g.DrawLine(pen, z, a, a, z);
+        }
+      }
+      closeWin.Put(bmp, x, y, 255);
+    }
+    closeFor = hit;
+    Say("{\"closer\":[" + x + "," + y + "," + size + "," + size + "],\"id\":" + hit + "}");
+  }
+
+  static void HideCloser() { closeFor = 0; closeWin.Off(); }
+
+  /// Above the Stop pill (bottom middle while paused for the person): "Paused · resumes when you stop  Keep paused", then "Resuming…".
+  static void PaintResume() {
+    var area = Screen.PrimaryScreen.WorkingArea;
+    string lead = resumeState == "resuming" ? "Resuming\u2026" : "Paused \u00b7 resumes when you stop", tail = "Keep paused";
+    using (var font = new Font("Segoe UI Semibold", 9f, FontStyle.Regular, GraphicsUnit.Point))
+    using (var probe = new Bitmap(1, 1)) using (var pg = Graphics.FromImage(probe)) {
+      var ls = pg.MeasureString(lead, font); var ts = pg.MeasureString(tail, font);
+      float w = 14 + ls.Width + 10 + ts.Width + 18 + 14, h = Math.Max(30, ls.Height + 12);
+      int x = area.X + (area.Width - (int)w) / 2, y = area.Bottom - (int)h - 24 - 30 - 10;
+      using (var bmp = new Bitmap((int)Math.Ceiling(w) + 8, (int)Math.Ceiling(h) + 8, PixelFormat.Format32bppArgb)) {
+        using (var g = Graphics.FromImage(bmp)) {
+          g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+          var pill = new RectangleF(4, 3, w, h);
+          using (var p = Round(pill, h / 2)) {
+            using (var shadow = new SolidBrush(Color.FromArgb(60, 0, 0, 0))) { g.TranslateTransform(0, 2); g.FillPath(shadow, p); g.TranslateTransform(0, -2); }
+            using (var b = new SolidBrush(Color.FromArgb(242, 23, 25, 31))) g.FillPath(b, p);
+            using (var edge = new Pen(resumeState == "resuming" ? color : Color.FromArgb(48, 255, 255, 255), 1f)) g.DrawPath(edge, p);
+          }
+          float tx = pill.X + 14, ty = pill.Y + (h - ls.Height) / 2;
+          using (var dim = new SolidBrush(Color.FromArgb(235, 255, 255, 255))) g.DrawString(lead, font, dim, tx, ty);
+          var button = new RectangleF(tx + ls.Width + 10, pill.Y + 5, ts.Width + 18, h - 10);
+          using (var bp = Round(button, button.Height / 2)) using (var bb = new SolidBrush(color)) g.FillPath(bb, bp);
+          using (var white = new SolidBrush(Color.White)) g.DrawString(tail, font, white, button.X + 9, ty);
+        }
+        resumeWin.Put(bmp, x - 4, y - 3, 255);
+        Say("{\"resume\":[" + x + "," + y + "," + (int)w + "," + (int)h + "],\"state\":\"" + resumeState + "\"}");
+      }
+    }
+  }
 
   /// One end of a note on screen: a control's frame, or a pixel (and size) of the window's screenshot.
   static bool Anchor(double[] rect, double[] at, double[] size, RectangleF win, out RectangleF r) {
@@ -457,7 +570,7 @@ public static class FlPointer {
     return false;
   }
 
-  public static void Note(int id, string shape, double[] fromRect, double[] fromAt, double[] fromSize, double[] toRect, double[] toAt, int pid, string a, string text, int seconds, string c, string i, string m) {
+  public static void Note(int id, string shape, double[] fromRect, double[] fromAt, double[] fromSize, double[] toRect, double[] toAt, int pid, string a, string text, int seconds, string c, string i, string m, string back, string fore, double size) {
     OnUi(() => {
       var win = WindowOf(pid);
       RectangleF A, B; bool hasA = Anchor(fromRect, fromAt, fromSize, win, out A), hasB = Anchor(toRect, toAt, null, win, out B);
@@ -469,7 +582,9 @@ public static class FlPointer {
       mode = m == "pause" ? "pause" : "background"; app = a ?? "";
       if (mode == "background" && !OnTop(pid, Center(A))) { Say("{\"noted\":" + id + ",\"hidden\":true}"); return; }
       notes.RemoveAll(n => n.Id == id);
-      notes.Add(new Drawn { Id = id, Shape = shape, A = A, B = B, HasB = hasB, Text = text ?? "", Until = DateTime.UtcNow.AddSeconds(Math.Max(1, Math.Min(600, seconds))), Color = Hex(c, color), Ink = Hex(i, ink) });
+      var noteColor = Hex(c, color);
+      // The bubble in the person's card style when they set one (the host keeps its text at 4.5:1 on it).
+      notes.Add(new Drawn { Id = id, Shape = shape, A = A, B = B, HasB = hasB, Text = text ?? "", Until = DateTime.UtcNow.AddSeconds(Math.Max(1, Math.Min(600, seconds))), Color = noteColor, Ink = Hex(fore, Hex(i, ink)), Back = Hex(back, noteColor), Size = size >= 11 && size <= 24 ? (float)size : 13f });
       stopUntil = DateTime.UtcNow.AddSeconds(20);
       PaintNotes();
       Say("{\"noted\":" + id + "}");
@@ -478,16 +593,20 @@ public static class FlPointer {
 
   public static void Run(bool on) { OnUi(() => { stopForced = on; if (!on) stopUntil = DateTime.MinValue; }); }
 
+  static int ticks;
   static void Tick() {
     if (showing) Step();
     int before = notes.Count;
     notes.RemoveAll(n => n.Until <= DateTime.UtcNow);
-    if (notes.Count != before) PaintNotes();
-    bool stop = stopForced || DateTime.UtcNow < stopUntil;
-    string want = !stop ? "" : mode == "pause" ? "pause" : "background:" + app;
+    if (notes.Count != before) { if (closeFor != 0 && !notes.Exists(n => n.Id == closeFor)) HideCloser(); PaintNotes(); }
+    // Where the pointer rests, every 75 ms or so: a note's × shows while it is over the note.
+    if (++ticks % 5 == 0) Hover();
+    if (resumeState != resumeDrawn) { resumeDrawn = resumeState; if (resumeState.Length == 0) resumeWin.Off(); else PaintResume(); }
+    bool stop = stopForced || DateTime.UtcNow < stopUntil || resumeState.Length > 0;
+    string want = !stop ? "" : mode == "pause" || resumeState.Length > 0 ? "pause" : "background:" + app;
     if (want != stopDrawn) { stopDrawn = want; if (want == "") stopWin.Off(); else PaintStop(); }
     if (sayWin.On && DateTime.UtcNow > sayUntil) sayWin.Off();
-    if ((DateTime.UtcNow - last).TotalMilliseconds > idleMs && notes.Count == 0 && !stopForced && !sayWin.On) Environment.Exit(0);
+    if ((DateTime.UtcNow - last).TotalMilliseconds > idleMs && notes.Count == 0 && !stopForced && !sayWin.On && resumeState.Length == 0) Environment.Exit(0);
   }
 
   static float Lerp(float a, float b, double t) { return (float)(a + (b - a) * t); }
@@ -605,6 +724,14 @@ public static class FlPointer {
     return new Bitmap(w, h, PixelFormat.Format32bppArgb);
   }
 
+  static readonly Dictionary<float, Font> noteFonts = new Dictionary<float, Font>();
+  /// A note's font at its size (friedliver.system.cardStyle; 10 pt at the default 13).
+  static Font NoteFont(Drawn n) {
+    float pt = 10f * n.Size / 13f; Font f;
+    if (!noteFonts.TryGetValue(pt, out f)) { f = new Font("Segoe UI", pt, FontStyle.Regular, GraphicsUnit.Point); noteFonts[pt] = f; }
+    return f;
+  }
+
   static void PaintNotes() {
     if (notes.Count == 0) { notesWin.Off(); return; }
     using (var font = new Font("Segoe UI", 10f, FontStyle.Regular, GraphicsUnit.Point))
@@ -612,11 +739,13 @@ public static class FlPointer {
       var bubbles = new Dictionary<int, RectangleF>();
       RectangleF all = RectangleF.Empty;
       foreach (var n in notes) {
+        RectangleF covers;
         RectangleF shape = n.Shape == "circle" ? (n.A.Width > 0 ? RectangleF.Inflate(n.A, 10, 10) : new RectangleF(n.A.X - 26, n.A.Y - 26, 52, 52)) : RectangleF.Inflate(n.A, 4, 4);
         if (n.Shape == "arrow") shape = RectangleF.FromLTRB(Math.Min(n.A.X, Center(n.B).X), Math.Min(n.A.Y, Center(n.B).Y), Math.Max(n.A.X, Center(n.B).X), Math.Max(n.A.Y, Center(n.B).Y));
         var box = RectangleF.Inflate(shape, 18, 18);
+        covers = n.Shape == "text" ? RectangleF.Empty : shape;
         if (n.Text.Length > 0) {
-          var s = pg.MeasureString(n.Text, font, 280);
+          var s = pg.MeasureString(n.Text, NoteFont(n), (int)(280 * n.Size / 13f));
           var b = new RectangleF(Center(shape).X - (s.Width + 24) / 2, shape.Bottom + 10, (float)Math.Ceiling(s.Width) + 24, (float)Math.Ceiling(s.Height) + 16);
           if (n.Shape == "text") b.Y = n.A.Y;
           var screen = Screen.FromPoint(new Point((int)b.X, (int)b.Y)).WorkingArea;
@@ -624,7 +753,10 @@ public static class FlPointer {
           b.X = Math.Max(screen.X + 4, Math.Min(b.X, screen.Right - 4 - b.Width));
           bubbles[n.Id] = b;
           box = RectangleF.Union(box, RectangleF.Inflate(b, 6, 6));
+          covers = covers.IsEmpty ? b : RectangleF.Union(covers, b);
         }
+        // What the note covers on screen: the pointer resting there shows its × (Hover).
+        n.Box = covers.IsEmpty ? RectangleF.Inflate(n.A, 4, 4) : covers;
         all = all.IsEmpty ? box : RectangleF.Union(all, box);
       }
       int x0, y0;
@@ -648,9 +780,9 @@ public static class FlPointer {
             if (bubbles.TryGetValue(n.Id, out bubble)) {
               using (var p = Round(bubble, 10)) {
                 using (var shadow = new SolidBrush(Color.FromArgb(55, 0, 0, 0))) { g.TranslateTransform(0, 2); g.FillPath(shadow, p); g.TranslateTransform(0, -2); }
-                using (var b = new SolidBrush(Color.FromArgb(248, n.Color))) g.FillPath(b, p);
+                using (var b = new SolidBrush(Color.FromArgb(248, n.Back))) g.FillPath(b, p);
               }
-              using (var f = new SolidBrush(n.Ink)) g.DrawString(n.Text, font, f, new RectangleF(bubble.X + 12, bubble.Y + 8, bubble.Width - 20, bubble.Height - 12));
+              using (var f = new SolidBrush(n.Ink)) g.DrawString(n.Text, NoteFont(n), f, new RectangleF(bubble.X + 12, bubble.Y + 8, bubble.Width - 20, bubble.Height - 12));
             }
           }
         }
@@ -661,19 +793,23 @@ public static class FlPointer {
 
   /// A short reply (system_ui_say) in a card by the corner pill (above it, bottom right), clear of what the pointer last
   /// pointed at (else at the top right); it goes after a click on it or "seconds". Styles: 0 text, 1 bold, 2 code, 3 a line break.
-  public static void SayCard(int id, string[] texts, int[] styles, int seconds, string c, string m) {
+  public static void SayCard(int id, string[] texts, int[] styles, int seconds, string c, string m, string back, string fore, double size) {
     OnUi(() => {
       if (texts == null || styles == null || texts.Length != styles.Length || texts.Length == 0) { Say("{\"said\":" + id + ",\"error\":\"empty\"}"); return; }
       mode = m == "pause" ? "pause" : "background";
       var accentC = Hex(c, color);
       var area = Screen.PrimaryScreen.WorkingArea;
       float s = Dpi(new PointF(area.Right - 10, area.Bottom - 10));
-      float maxW = 300 * s, lineH = 20 * s, pad = 14 * s, left = 18 * s;
+      // The person's card style (friedliver.system.cardStyle): background, text (4.5:1, checked by the host), size.
+      var backC = Hex(back, Color.FromArgb(23, 25, 31)); var foreC = Hex(fore, Color.White);
+      bool light = 0.2126 * backC.R / 255.0 + 0.7152 * backC.G / 255.0 + 0.0722 * backC.B / 255.0 > 0.5;
+      float px = size >= 11 && size <= 24 ? (float)size : 13f, k0 = px / 13f;
+      float maxW = 300 * s * k0, lineH = 20 * s * k0, pad = 14 * s, left = 18 * s;
       var fmt = (StringFormat)StringFormat.GenericTypographic.Clone();
       fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
-      using (var plainF = new Font("Segoe UI", 13f * s, FontStyle.Regular, GraphicsUnit.Pixel))
-      using (var boldF = new Font("Segoe UI Semibold", 13f * s, FontStyle.Regular, GraphicsUnit.Pixel))
-      using (var codeF = new Font("Consolas", 12.5f * s, FontStyle.Regular, GraphicsUnit.Pixel))
+      using (var plainF = new Font("Segoe UI", px * s, FontStyle.Regular, GraphicsUnit.Pixel))
+      using (var boldF = new Font("Segoe UI Semibold", px * s, FontStyle.Regular, GraphicsUnit.Pixel))
+      using (var codeF = new Font("Consolas", (px - 0.5f) * s, FontStyle.Regular, GraphicsUnit.Pixel))
       using (var probe = new Bitmap(1, 1)) using (var pg = Graphics.FromImage(probe)) {
         // Words placed on lines, wrapped at maxW.
         var placed = new List<Tuple<string, int, PointF, float>>();
@@ -701,13 +837,13 @@ public static class FlPointer {
             var box = new RectangleF(4, 3, W, H);
             using (var p = Round(box, 10 * s)) {
               using (var shadow = new SolidBrush(Color.FromArgb(60, 0, 0, 0))) { g.TranslateTransform(0, 2); g.FillPath(shadow, p); g.TranslateTransform(0, -2); }
-              using (var b = new SolidBrush(Color.FromArgb(245, 23, 25, 31))) g.FillPath(b, p);
+              using (var b = new SolidBrush(Color.FromArgb(245, backC))) g.FillPath(b, p);
               g.SetClip(p);
               using (var stripe = new SolidBrush(accentC)) g.FillRectangle(stripe, box.X, box.Y, 4 * s, box.Height);
               g.ResetClip();
-              using (var edge = new Pen(Color.FromArgb(48, 255, 255, 255), 1f)) g.DrawPath(edge, p);
+              using (var edge = new Pen(light ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(48, 255, 255, 255), 1f)) g.DrawPath(edge, p);
             }
-            using (var white = new SolidBrush(Color.White)) using (var codeBack = new SolidBrush(Color.FromArgb(40, 255, 255, 255))) {
+            using (var white = new SolidBrush(foreC)) using (var codeBack = new SolidBrush(light ? Color.FromArgb(28, 0, 0, 0) : Color.FromArgb(40, 255, 255, 255))) {
               foreach (var t in placed) {
                 var font = t.Item2 == 1 ? boldF : t.Item2 == 2 ? codeF : plainF;
                 float tx = box.X + left + t.Item3.X, ty = box.Y + pad - 2 * s + t.Item3.Y;
@@ -770,6 +906,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   if ($op -eq 'clear') { [FlPointer]::Clear(); continue }
   if ($op -eq 'halt') { [FlPointer]::Halt(); continue }
   if ($op -eq 'run') { [FlPointer]::Run([bool]$m.on); continue }
+  if ($op -eq 'resume') { [FlPointer]::Resume([string]$m.state); continue }
   if ($op -eq 'show') {
     [FlPointer]::Show([int]$m.id, [string]$m.kind, (FlNums $m.rect), (FlNums $m.at), (FlNums $m.to), [int]$m.pid, [string]$m.app, [string]$m.label, [string]$m.color, [string]$m.ink, [int]$m.moveMs, [int]$m.leadMs, [string]$m.mode, [string]$m.aim, [bool]$m.click)
     continue
@@ -779,11 +916,11 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     foreach ($r in @($m.runs)) {
       if ($r.br) { $texts.Add(''); $styles.Add(3) } else { $texts.Add([string]$r.text); if ($r.code) { $styles.Add(2) } elseif ($r.bold) { $styles.Add(1) } else { $styles.Add(0) } }
     }
-    [FlPointer]::SayCard([int]$m.id, $texts.ToArray(), $styles.ToArray(), [int]$m.seconds, [string]$m.color, [string]$m.mode)
+    [FlPointer]::SayCard([int]$m.id, $texts.ToArray(), $styles.ToArray(), [int]$m.seconds, [string]$m.color, [string]$m.mode, [string]$m.back, [string]$m.fore, [double]$m.size)
     continue
   }
   if ($op -eq 'note') {
-    [FlPointer]::Note([int]$m.id, [string]$m.shape, (FlNums $m.fromRect), (FlNums $m.fromAt), (FlNums $m.fromSize), (FlNums $m.toRect), (FlNums $m.toAt), [int]$m.pid, [string]$m.app, [string]$m.text, [int]$m.seconds, [string]$m.color, [string]$m.ink, [string]$m.mode)
+    [FlPointer]::Note([int]$m.id, [string]$m.shape, (FlNums $m.fromRect), (FlNums $m.fromAt), (FlNums $m.fromSize), (FlNums $m.toRect), (FlNums $m.toAt), [int]$m.pid, [string]$m.app, [string]$m.text, [int]$m.seconds, [string]$m.color, [string]$m.ink, [string]$m.mode, [string]$m.back, [string]$m.fore, [double]$m.size)
   }
 }
 `;
@@ -842,6 +979,7 @@ export class PointerOverlay {
   private readonly timing: typeof POINTER_TIMING;
   private readonly listeners = new Set<(reply: OverlayReply) => void>();
   private readonly stopListeners = new Set<() => void>();
+  private readonly keepListeners = new Set<() => void>();
 
   constructor(private readonly deps: PointerOverlayDeps) {
     this.timing = { ...POINTER_TIMING, ...deps.timing };
@@ -870,6 +1008,28 @@ export class PointerOverlay {
   onStop(listener: () => void): () => void {
     this.stopListeners.add(listener);
     return () => this.stopListeners.delete(listener);
+  }
+
+  /** Called when the person clicks "Keep paused" on the resume pill (after a take-over). Returns how to stop listening. */
+  onKeep(listener: () => void): () => void {
+    this.keepListeners.add(listener);
+    return () => this.keepListeners.delete(listener);
+  }
+
+  /**
+   * After the person took over in "pause" mode and app control resumes by itself (SystemControl): a clickable pill
+   * above the Stop pill, "Paused · resumes when you stop" while their input goes on, then "Resuming…", each with
+   * "Keep paused"; gone when it resumed, was kept paused or was stopped. Never takes the focus.
+   */
+  resumeState(state: 'waiting' | 'resuming' | 'off', quietMs: number): void {
+    const seconds = Math.max(0, Math.round(quietMs / 100) / 10);
+    if (state === 'off') {
+      if (this.child) this.send({ op: 'resume', state, seconds });
+      return;
+    }
+    if (!this.enabled()) return;
+    void this.start();
+    this.send({ op: 'resume', state, seconds });
   }
 
   /** Starts the overlay ahead of an action (while the user is asked), so the first one shows in time. */
@@ -908,6 +1068,7 @@ export class PointerOverlay {
           }
           if (reply.ready === true) resolve(true);
           if (reply.event === 'stop') for (const l of this.stopListeners) l();
+          if (reply.event === 'keep') for (const l of this.keepListeners) l();
           for (const l of [...this.listeners]) l(reply);
         }
       });
@@ -1008,14 +1169,15 @@ export class PointerOverlay {
     }
   }
 
-  /** Draws a note (system_ui_annotate) and says what became of it. */
-  async note(n: PointerNote): Promise<{ drawn: boolean; why?: 'off' | 'hidden' | 'nowindow' | 'nowhere' | 'noanswer' }> {
+  /** Draws a note (system_ui_annotate) and says what became of it. `card`: the style just chosen, when the settings may not have it yet. */
+  async note(n: PointerNote, card?: CardStyle): Promise<{ drawn: boolean; why?: 'off' | 'hidden' | 'nowindow' | 'nowhere' | 'noanswer' }> {
     const s = this.settings();
     if (!s) return { drawn: false, why: 'off' };
     const ready = this.start();
     const id = this.next++;
+    this.lastNote = id;
     const answer = this.reply((r) => r.noted === id, this.timing.readyMs + this.timing.noteMs);
-    this.send(noteMessage(id, n, s));
+    this.send(noteMessage(id, n, { ...s, card: card ?? s.card }));
     if (!(await Promise.race([ready, sleep(this.timing.readyMs).then(() => false)]))) return { drawn: false, why: 'noanswer' };
     const r = await answer;
     if (!r) return { drawn: false, why: 'noanswer' };
@@ -1024,17 +1186,24 @@ export class PointerOverlay {
     return { drawn: !r.error };
   }
 
+  /** The id of the last note sent to the overlay: its × and "cleared" event name it. */
+  get lastNoteId(): number | undefined {
+    return this.lastNote;
+  }
+  private lastNote?: number;
+
   /**
    * Shows a reply card (system_ui_say) by the corner pill, clear of where the pointer last acted; it goes after a click
    * on it or `seconds`. Says where it went (screen coordinates), or why nothing was shown.
    */
-  async say(runs: SayRun[], seconds: number): Promise<{ shown: boolean; card?: Rect; why?: 'off' | 'noanswer' }> {
+  async say(runs: SayRun[], seconds: number, style?: CardStyle): Promise<{ shown: boolean; card?: Rect; why?: 'off' | 'noanswer' }> {
     const s = this.settings();
     if (!s) return { shown: false, why: 'off' };
     const ready = this.start();
     const id = this.next++;
     const answer = this.reply((r) => r.said === id, this.timing.readyMs + this.timing.noteMs);
-    this.send({ op: 'say', id, runs, seconds: Math.max(1, Math.min(600, Math.round(seconds))), color: s.color, ink: s.ink, mode: s.mode });
+    const { back, fore, size } = resolveCardStyle(style ?? s.card, CARD_BACK, '#ffffff');
+    this.send({ op: 'say', id, runs, seconds: Math.max(1, Math.min(600, Math.round(seconds))), color: s.color, ink: s.ink, mode: s.mode, ...(back ? { back } : {}), ...(fore ? { fore } : {}), ...(size ? { size } : {}) });
     if (!(await Promise.race([ready, sleep(this.timing.readyMs).then(() => false)]))) return { shown: false, why: 'noanswer' };
     const r = await answer;
     if (!r || r.error) return { shown: false, why: 'noanswer' };

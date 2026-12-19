@@ -320,7 +320,8 @@ read the clipboard or screenshot a window. What stands in the way:
   form, Return) or any action in a browser is no longer asked for. So text an agent read (a web page, an email,
   the app's own window) can lead it to send something you did not mean to, and you will not be asked first.
   What still stands: anything whose name says it spends money or carries a price, deletes, overwrites, signs
-  out, installs, grants, closes or reverts, and any button (or Return) in a dialog that asks about replacing,
+  out, installs, grants, quits or reverts, closes a window or tab that shows unsaved changes (or where that cannot
+  be told: the Mac's AXEdited, else the title's mark), and any button (or Return) in a dialog that asks about replacing,
   deleting or losing changes, is asked for every time, and no setting, "Always allow", "this chat" or Full auto
   passes it; so are apps that hold secrets or run commands; password fields are never read or filled; the
   agent is told never to type passwords; the 30-a-minute limit and the action log are the same. The
@@ -332,13 +333,28 @@ read the clipboard or screenshot a window. What stands in the way:
 - **While you work** (`friedliver.system.whileIWork`). In the background (the default) agents act through
   Accessibility and UI Automation without taking the screen; a step that needs it (keys, the pointer, typing)
   is held and asked for, runs when you allow it or after 5 seconds without your input, and puts your app, focus
-  and pointer back. In "pause", your own mouse or keys stop what is running at once and the next action is asked
-  for; Esc twice stops it. The Stop command stops it in either mode. The input watcher listens only, while
+  and pointer back. In "pause", your own mouse or keys stop what is running at once; Esc twice stops it. The Stop
+  command stops it in either mode. **Auto-resume** (`friedliver.system.autoResume`, "auto" by default, only in
+  "pause"): after a take-over (never after Esc twice or Stop), once your mouse and keys have been quiet for
+  `friedliver.system.resumeAfterSeconds` (2 s), the overlay shows "Resuming…" with **Keep paused**, and the run goes
+  on by itself. What this trades: a step after a take-over is no longer asked for. What stands: the step that waited
+  is prepared again from the window as it is then (the control read again, its risk worked out again) and checked a
+  second time just before acting, like every step, so a control that changed while you had the screen is caught or
+  asked for; money, caution, secrets, passwords and the second check are the same; Keep paused (a click that takes
+  no focus) or "ask" makes the next action yours to allow, as before. The input watcher listens only, while
   agents act, and logs nothing. "Do it"'s sends wait 3 seconds on their card first. `system_ui_plan` runs
   several ordinary steps on one approval but never a step that spends, cannot be taken back or holds secrets.
+- **Your app-control instructions** (`friedliver.system.instructions`, "Use Outlook for email. Prefer Chrome."):
+  read from your user settings only (a repository's settings never speak for you), at most 1,000 characters, edited
+  with **FriedLiver: Edit App Control Instructions**. They go to the agent with each window it reads, marked as
+  yours and as a preference, and the second check counts them as your own words (so a recipient you named there is
+  not "You didn't ask for this"). They never lift a stop: money, caution, apps that hold secrets and passwords ask
+  whatever they say. What remains: anything you write there grounds the second check in every chat, so a recipient
+  you put there is one a prompt-injected send to it would not be stopped for (it is still a send: Careful asks, and
+  Do it shows its 3-second review).
 - **The second check** (prompt injection). A step that sends, spends, deletes, installs or changes a
-  permission is compared with what you yourself typed or dictated in the chat, never with an app's or a
-  page's text; a kind of action, recipient, site or amount you never mentioned is asked for in every mode
+  permission is compared with what you yourself typed or dictated in the chat (and your app-control instructions),
+  never with an app's or a page's text; a kind of action, recipient, site or amount you never mentioned is asked for in every mode
   ("You didn't ask for this"). On a web page, a vaguely named button takes the risk of the words around it.
   What remains: the rules compare words, so a recipient or amount you did mention in another sense passes, and
   a send to someone you named but on a page you did not mean is still a send you asked for; an optional model
@@ -365,6 +381,21 @@ read the clipboard or screenshot a window. What stands in the way:
   system. Keys and typing go through the system (not only to the app's process) only while the app has the keyboard
   focus, so they reach an Open or Save panel another process draws for it. On Windows the Companion's and overlay's windows are left out of screen pictures
   by content protection; the IDE's main window is not (screen sharing).
+- **The screen's notes and answer cards.** A note (`system_ui_annotate`) can be cleared by the person with the ×
+  that shows at its upper-left while the pointer rests on it: a non-activating overlay window that takes a click
+  without the focus, like the Stop pill. The cards' and notes' look (`friedliver.system.cardStyle`) is changed only
+  when an agent passes a style (the person asked), remembered in your user settings, and its text is always kept at
+  4.5:1 contrast on its background (a colour that would not read is replaced by white or black).
+- **The usage meter and budget** (`friedliver.system.budget`, off until you set a limit). The status bar shows what
+  a chat's app-control (or voice) session used: the agent's own reported tokens and cost where it reports them,
+  steps and minutes always. At a pause threshold the next step waits on "Continue?" on its card (in every mode, even
+  Do it); declining stops the agent there with the task and your draft kept. It is checked between steps only: a
+  step that started is never cut off for it. The agent's reports are its own; a session's tokens are known only at
+  the end of each turn, so steps and minutes are the limit that holds within one long turn.
+- **Send Feedback** (FriedLiver: Send Feedback, and the Companions' Send Feedback…) opens GitHub's new-issue form for
+  this repository with the version, the system and the last app-control actions by tool and target only (an app's
+  name, a site's host, a file's name: no paths, queries, typed text, screenshots or audio). You read it first; nothing
+  is sent unless you submit the form on GitHub.
 - **Retention.** Window screenshots for the model: deleted once used or after 10 minutes at most (above).
   Voice: the dictation helper streams audio to the on-device recognizer and writes none; meeting notes keep
   their transcript text, never the audio. The action log keeps actions and targets, not what was typed.
@@ -574,7 +605,8 @@ checks (`parseCall`, `src/host/bridgeRequests.ts`).
 - **Words only.** Each editor window listens on a local socket (a named pipe with a random name on Windows)
   that `~/.friedliver/companion/voice-<pid>.json` (0600, in a 0700 folder) names, with a 48-hex token. A
   connection whose first line is not `hello` with that token is closed. After it, the only messages are
-  spoken or typed words and "cancel": they start or add to a chat as your own messages would. There is no
+  spoken or typed words, "cancel" and "stop" (the session shortcut pressed again during a run; it only stops, as a
+  spoken "stop" does): they start, add to or stop a chat as your own messages would. There is no
   message that approves, answers a question or changes a chat's approval level; a voice chat starts at your
   usual level for that agent. `friedliver.voice.companion: false` turns the socket off.
 - **Hands-free** (`friedliver.system.handsFree`, off by default, user settings only, turned on through a modal

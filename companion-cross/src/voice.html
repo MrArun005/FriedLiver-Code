@@ -96,13 +96,20 @@ window.voice.state().then((s) => s && draw(s));
 document.getElementById('x').addEventListener('click', () => window.voice.close());
 document.getElementById('badge').addEventListener('click', () => window.voice.finish());
 input.addEventListener('mousedown', () => window.voice.focus());
-input.addEventListener('input', () => { send.disabled = !input.value.trim(); });
+input.addEventListener('input', () => { send.disabled = !input.value.trim(); window.voice.draft(input.value); });
+// Ctrl+Alt+T: what was heard and not sent comes here to type on; going back to voice takes the draft along.
+window.voice.onDraft((d) => {
+  input.value = d && typeof d.text === 'string' ? d.text : '';
+  send.disabled = !input.value.trim();
+  if (d && d.focus) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+});
 document.getElementById('form').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = input.value.trim();
   if (!text) return;
   window.voice.type(text);
   input.value = '';
+  window.voice.draft('');
   send.disabled = true;
 });
 addEventListener('keydown', (e) => { if (e.key === 'Escape') window.voice.close(); });

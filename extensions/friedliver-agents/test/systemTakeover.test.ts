@@ -5,7 +5,11 @@
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
-import type { WorkMode } from '../src/shared/appControlMode';
+import { autoResumeFrom, pauseNote, PAUSE_NOTE, RESUME_GRACE_MS, type AutoResume, type WorkMode } from '../src/shared/appControlMode';
+import type { PointerOverlay } from '../src/host/pointerOverlay';
+import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
+import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
+import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 
 const HELPER = '/app/bin/friedliver-ui';
 const RUNNING = JSON.stringify({ apps: [{ name: 'Notes', pid: 501, path: '/Applications/Notes.app' }], windows: [] });
@@ -22,12 +26,13 @@ function psData(e: Exec): Record<string, unknown> {
  * A SystemControl whose helper answers `reply`, may be held (an action that has not finished), and whose input
  * watcher is a function the test calls with "input" or "esc".
  */
-function control(over: { platform?: NodeJS.Platform; mode?: WorkMode; reply?: (e: Exec) => object; hold?: (e: Exec) => boolean } = {}) {
+function control(over: { platform?: NodeJS.Platform; mode?: WorkMode; reply?: (e: Exec) => object; hold?: (e: Exec) => boolean; resume?: AutoResume; pointer?: PointerOverlay } = {}) {
   const runs: Exec[] = [];
   let feed: ((line: string) => void) | undefined;
   let watchers = 0;
   let stopped = 0;
   const halts: string[] = [];
+  const resumes: string[] = [];
   const win = over.platform === 'win32';
   const sys = new SystemControl({
     platform: over.platform ?? 'darwin',
@@ -38,6 +43,9 @@ function control(over: { platform?: NodeJS.Platform; mode?: WorkMode; reply?: (e
     env: { SystemRoot: 'C:\\Windows' },
     uiHelper: HELPER,
     ...(over.mode ? { whileIWork: () => over.mode! } : {}),
+    ...(over.resume ? { autoResume: () => over.resume! } : {}),
+    ...(over.pointer ? { pointer: over.pointer } : {}),
+    onResume: (m) => resumes.push(m),
     onHalt: (m) => halts.push(m),
     watchInput: (line) => {
       watchers++;
@@ -57,7 +65,7 @@ function control(over: { platform?: NodeJS.Platform; mode?: WorkMode; reply?: (e
       });
     },
   });
-  return { sys, runs, halts, input: (line: string) => feed?.(line), watchers: () => watchers, stopped: () => stopped };
+  return { sys, runs, halts, resumes, input: (line: string) => feed?.(line), watchers: () => watchers, stopped: () => stopped };
 }
 
 const act = { tool: 'system_ui_act', app: 'Notes', id: '0.1', action: 'press' } as const;
@@ -211,4 +219,242 @@ describe('Stop, in every mode', () => {
       expect(c.halts).toEqual(['Stopped by the person (the Stop button).']);
     });
   }
+});
+
+// ---- Auto-resume after a take-over (friedliver.system.autoResume; Skydive parity) ----
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** A stand-in for the overlay: records the resume pill's states and lets the test click Keep paused. */
+function fakePointer() {
+  const states: string[] = [];
+  let keep: (() => void) | undefined;
+  const pointer = {
+    resumeState: (state: string) => void states.push(state),
+    onKeep: (l: () => void) => ((keep = l), () => (keep = undefined)),
+    onStop: () => () => {},
+    warm: () => {},
+    around: <T>(_show: unknown, run: () => Promise<T>) => run(),
+    halt: () => {},
+    clear: () => {},
+    enabled: () => true,
+    pid: undefined,
+  } as unknown as PointerOverlay;
+  return { pointer, states, keep: () => keep?.() };
+}
+
+const QUIET = 150;
+
+describe('pause with auto-resume: the run goes on by itself once the person is quiet', () => {
+  it('the setting: "auto" unless the user says "ask", quiet time between 1 and 30 seconds, 2 by default', () => {
+    expect(autoResumeFrom(undefined, undefined)).toEqual({ mode: 'auto', quietMs: 2000 });
+    expect(autoResumeFrom('ask', 5)).toEqual({ mode: 'ask', quietMs: 5000 });
+    expect(autoResumeFrom('sometimes', 0.1)).toEqual({ mode: 'auto', quietMs: 1000 });
+    expect(autoResumeFrom('auto', 600)).toEqual({ mode: 'auto', quietMs: 30_000 });
+    expect(autoResumeFrom('auto', 'soon')).toEqual({ mode: 'auto', quietMs: 2000 });
+    // What the agent is told in "pause": that it resumes, and to read the window again first.
+    expect(pauseNote({ mode: 'auto', quietMs: 2000 })).toMatch(/resumes by itself[\s\S]*read the window again first/);
+    expect(pauseNote({ mode: 'ask', quietMs: 2000 })).toBe(PAUSE_NOTE);
+    expect(pauseNote(undefined)).toBe(PAUSE_NOTE);
+  });
+
+  it('a cut-off step says it resumes by itself; after the quiet time and "Resuming…" it does, and the next action runs', async () => {
+    const p = fakePointer();
+    // Only the first action is held (cut off by the person); the one after resuming finishes.
+    let held = false;
+    const c = control({ mode: 'pause', hold: (e) => typing(e) && !held && (held = true), resume: { mode: 'auto', quietMs: QUIET }, pointer: p.pointer });
+    const running = (await c.sys.prepare(act)).run(signal);
+    await wait(0);
+    c.input('input');
+    await expect(running).rejects.toThrow(/took over .* cut off part way; nothing more was done\. It resumes by itself once the person leaves the mouse and keyboard alone for 0\.2 s .*read the window again first/);
+    expect(c.sys.resumesByItself()).toBe(true);
+    expect(p.states).toEqual(['waiting']);
+    // An action straight at the host while it waits is refused, saying it will resume.
+    await expect((await c.sys.prepare(act)).run(signal)).rejects.toThrow(/Nothing was done\. It resumes by itself/);
+    const t0 = Date.now();
+    expect(await c.sys.resumed(signal)).toBe(true);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(RESUME_GRACE_MS - 50);
+    expect(p.states).toEqual(['waiting', 'resuming', 'off']);
+    expect(c.sys.paused()).toBeUndefined();
+    expect(c.resumes).toEqual([expect.stringMatching(/^Resumed/)]);
+    await expect((await c.sys.prepare(act)).run(signal)).resolves.toMatch(/^Done:/);
+  });
+
+  it('while the person keeps using the mouse or keys it keeps waiting; "Resuming…" goes back to waiting on new input', async () => {
+    const p = fakePointer();
+    const c = control({ mode: 'pause', resume: { mode: 'auto', quietMs: QUIET }, pointer: p.pointer });
+    await (await c.sys.prepare(act)).run(signal);
+    c.input('input');
+    let resumed = false;
+    const waiting = c.sys.resumed(signal).then((v) => (resumed = v));
+    for (let i = 0; i < 6; i++) {
+      await wait(QUIET / 2);
+      c.input('input');
+    }
+    expect(resumed).toBe(false);
+    // Into "Resuming…", then their hand again: back to waiting, and it still has not resumed.
+    await wait(QUIET + 150);
+    expect(p.states.at(-1)).toBe('resuming');
+    c.input('input');
+    await wait(120);
+    expect(p.states.at(-1)).toBe('waiting');
+    expect(resumed).toBe(false);
+    expect(c.sys.paused()).toMatch(/took over/);
+    await waiting;
+    expect(resumed).toBe(true);
+  });
+
+  it('Keep paused: it stops waiting, says so, and the next action is the person\'s to allow', async () => {
+    const p = fakePointer();
+    const c = control({ mode: 'pause', resume: { mode: 'auto', quietMs: 10_000 }, pointer: p.pointer });
+    await (await c.sys.prepare(act)).run(signal);
+    c.input('input');
+    const waiting = c.sys.resumed(signal);
+    p.keep();
+    expect(await waiting).toBe(false);
+    expect(c.sys.resumesByItself()).toBe(false);
+    expect(c.sys.paused()).toMatch(/chose to keep it paused/);
+    expect(p.states).toEqual(['waiting', 'off']);
+    await expect((await c.sys.prepare(act)).run(signal)).rejects.toThrow(/keep it paused\. Nothing was done\. Ask the person before you continue/);
+    expect(await c.sys.resumed(signal)).toBe(false);
+  });
+
+  it('Esc twice and the Stop command stop for good: never resumed by themselves', async () => {
+    for (const how of ['esc', 'stop'] as const) {
+      const p = fakePointer();
+      const c = control({ mode: 'pause', resume: { mode: 'auto', quietMs: QUIET }, pointer: p.pointer });
+      await (await c.sys.prepare(act)).run(signal);
+      // Taken over first (one Esc is a take-over, like any key): it would resume, until the stop.
+      c.input(how === 'esc' ? 'esc' : 'input');
+      expect(c.sys.resumesByItself()).toBe(true);
+      const waiting = c.sys.resumed(signal);
+      if (how === 'esc') c.input('esc');
+      else c.sys.stop('Stopped by the person (the Stop command).');
+      expect(await waiting, how).toBe(false);
+      await wait(QUIET + RESUME_GRACE_MS + 200);
+      expect(c.sys.paused(), how).toMatch(/Stopped by the person/);
+      expect(c.sys.resumesByItself()).toBe(false);
+      expect(c.resumes).toEqual([]);
+    }
+  });
+
+  it('"ask", background, or no setting: nothing resumes by itself (as before)', async () => {
+    for (const over of [{ mode: 'pause' as const, resume: { mode: 'ask' as const, quietMs: QUIET } }, { mode: 'pause' as const }]) {
+      const c = control(over);
+      await (await c.sys.prepare(act)).run(signal);
+      c.input('input');
+      expect(c.sys.resumesByItself()).toBe(false);
+      await wait(QUIET + RESUME_GRACE_MS + 200);
+      expect(c.sys.paused()).toMatch(/took over/);
+      expect(await c.sys.resumed(signal)).toBe(false);
+    }
+  });
+
+  it('an agent that gives up waiting is let go', async () => {
+    const c = control({ mode: 'pause', resume: { mode: 'auto', quietMs: 10_000 } });
+    await (await c.sys.prepare(act)).run(signal);
+    c.input('input');
+    const give = new AbortController();
+    const waiting = c.sys.resumed(give.signal);
+    give.abort();
+    expect(await waiting).toBe(false);
+    expect(c.sys.resumesByItself()).toBe(true);
+  });
+});
+
+/** The real approvals over the mocked host, in "pause" with auto-resume, for one chat in Do it. */
+function bridgeOver(sys: SystemControl, request = 'Press Save in Notes.') {
+  const chat = { id: 'chat-1', agent: 'claude' as const, label: 'Claude', title: 'Task', cwd: os.tmpdir(), createdAt: 0, busy: true, changedFiles: 0, items: [], depth: 0, files: [], lastActivity: 0, turns: 0 };
+  let state: AppState = reduce(reduce(EMPTY_STATE, { t: 'created', chat }), { t: 'items', chatId: chat.id, items: [{ kind: 'user', text: request, images: [] }] });
+  let n = 0;
+  const prepared: number[] = [];
+  const tools = Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, true])) as Record<SystemTool, boolean>;
+  const host: ToolHost = {
+    get state() {
+      return state;
+    },
+    policy: () => 'ask',
+    dispatch: (action) => void (state = reduce(state, action)),
+    id: (prefix) => `${prefix}-${++n}`,
+    notify: () => {},
+    consultation: () => undefined,
+    consult: async () => '',
+    message: () => {},
+    cancel: async () => {},
+    system: {
+      settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', autoResume: { mode: 'auto', quietMs: QUIET }, secondCheck: 'rules', tools }),
+      prepare: (call) => (prepared.push(Date.now()), sys.prepare(call)),
+      paused: () => sys.paused(),
+      resume: () => sys.resume(),
+      resumesByItself: () => sys.resumesByItself(),
+      resumed: (s) => sys.resumed(s),
+      audit: () => {},
+      done: () => {},
+    },
+  };
+  const requests = new BridgeRequests(host);
+  const cards = () => state.chats[0].items.filter((i): i is BridgeItem => i.kind === 'bridge');
+  return { requests, chat, cards, prepared };
+}
+
+describe('auto-resume through the approvals', () => {
+  it('the next step waits for the person to be quiet with no card, is prepared again after resuming, and says so', async () => {
+    const label = 'Save';
+    const c = control({ mode: 'pause', resume: { mode: 'auto', quietMs: QUIET }, reply: (e) => (e.args[0] === 'describe' ? { role: 'button', name: label } : { ok: true, role: 'button', name: label }) });
+    const b = bridgeOver(c.sys);
+    await b.requests.call(b.chat.id, act, signal);
+    c.input('input');
+    const t0 = Date.now();
+    let resumedAt = 0;
+    void c.sys.resumed(signal).then(() => (resumedAt = Date.now()));
+    const said = await b.requests.call(b.chat.id, act, signal);
+    expect(said).toMatch(/^Resumed by itself after the person took over: this step was checked again against the window as it is now\. Done:/);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(QUIET);
+    expect(b.cards().filter((i) => i.state === 'awaiting')).toEqual([]);
+    // Prepared twice for that step (fresh, then just before acting), both after it resumed.
+    const after = b.prepared.filter((t) => t >= t0);
+    expect(after.length).toBe(2);
+    expect(after.every((t) => t >= resumedAt)).toBe(true);
+  });
+
+  it('a control that changed while the person had the screen is caught by that check: the step refuses, nothing is pressed', async () => {
+    let label = 'Save';
+    const c = control({ mode: 'pause', resume: { mode: 'auto', quietMs: QUIET }, reply: (e) => (e.args[0] === 'describe' ? { role: 'button', name: label } : { ok: true, role: 'button', name: label }) });
+    const b = bridgeOver(c.sys);
+    await b.requests.call(b.chat.id, act, signal);
+    c.input('input');
+    // The person changed the window while they had it: the control the agent meant is something else now.
+    label = 'Delete All';
+    const pressed = c.runs.filter((e) => e.args[0] === 'act').length;
+    let settled = false;
+    const next = b.requests.call(b.chat.id, act, signal).finally(() => (settled = true));
+    next.catch(() => {});
+    // After resuming it is prepared from the window as it is now: "Delete All" is caution, so it goes to the person,
+    // who says no here.
+    for (let i = 0; i < 100 && !settled && !b.cards().some((x) => x.state === 'awaiting'); i++) await wait(20);
+    const card = b.cards().find((x) => x.state === 'awaiting');
+    expect(card?.text).toMatch(/Delete All/);
+    b.requests.answer(card!.requestId, 'deny');
+    await expect(next).rejects.toThrow(/did not allow/);
+    // Never pressed on its own.
+    expect(c.runs.filter((e) => e.args[0] === 'act').length).toBe(pressed);
+  });
+
+  it('kept paused: the waiting step becomes a card the person answers', async () => {
+    const p = fakePointer();
+    const c = control({ mode: 'pause', resume: { mode: 'auto', quietMs: 10_000 }, pointer: p.pointer });
+    const b = bridgeOver(c.sys);
+    await b.requests.call(b.chat.id, act, signal);
+    c.input('input');
+    const next = b.requests.call(b.chat.id, act, signal);
+    await wait(50);
+    expect(b.cards().filter((i) => i.state === 'awaiting')).toEqual([]);
+    p.keep();
+    await wait(50);
+    const card = b.cards().find((i) => i.state === 'awaiting');
+    expect(card?.guard).toMatch(/keep it paused\. Allow to let the agent go on/);
+    b.requests.answer(card!.requestId, 'allow');
+    await expect(next).resolves.toMatch(/^Done:/);
+    expect(c.sys.paused()).toBeUndefined();
+  });
 });

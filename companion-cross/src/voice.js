@@ -7,6 +7,7 @@
 // (docs/VOICE.md).
 
 const MAX_TEXT = 4000;
+const letters = (s) => String(s).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, '');
 const MAX_LINE = 16 * 1024;
 
 /** No control characters, one line, cut to MAX_TEXT. */
@@ -27,6 +28,8 @@ const wire = {
   final: (utterance, seq, text, to, front) => line({ type: 'final', utterance, seq, text: clean(text), ...(to ? { to: clean(to).slice(0, 30) } : {}), ...(frontApp(front) ? { front } : {}) }),
   cancel: (utterance) => line({ type: 'cancel', utterance }),
   typed: (text) => line({ type: 'typed', text: clean(text) }),
+  /** The session shortcut pressed again while the request runs: stop it, as a spoken "stop" does. */
+  stop: () => line({ type: 'stop' }),
   /** A call's transcript (text only), for the editor's agent to make notes of. */
   notes: (id, partial, started, ended, segments) => line({ type: 'notes', id, partial: !!partial, started, ended, segments: segments.map((g) => ({ who: g.who, at: g.at, text: clean(g.text) })) }),
 };
@@ -47,6 +50,7 @@ function parseReply(text) {
     case 'started': return { type: 'started', agent: s('agent'), text: s('text') };
     case 'sent': return ['turn', 'queue', 'next'].includes(o.into) ? { type: 'sent', text: s('text'), into: o.into } : null;
     case 'stopped': return { type: 'stopped' };
+    case 'done': return { type: 'done' };
     case 'said': return { type: 'said', agent: s('agent').slice(0, 30), text: s('text').slice(0, 300) };
     case 'error': return { type: 'error', message: s('message').slice(0, 300) };
     case 'notes-working': return id ? { type: 'notes-working', id, agent: s('agent') } : null;
@@ -66,6 +70,7 @@ function sayReply(r) {
     case 'started': return `${r.agent || 'The agent'} is on it: ${cut(r.text, 60)}`;
     case 'sent': return r.into === 'turn' ? 'Added to the running request' : r.into === 'queue' ? 'Comes right after this step' : 'Sent';
     case 'stopped': return 'Stopped';
+    case 'done': return 'Done';
     case 'said': return r.text;
     case 'error': return r.message || 'FriedLiver could not take that';
     default: return '';
@@ -130,6 +135,56 @@ function voiceShortcut(saved) {
   return SHORTCUTS.includes(saved) ? saved : DEFAULT_SHORTCUT;
 }
 
+// ---- One session, by voice or by typing (Skydive parity) ----
+
+/**
+ * The session shortcut (Ctrl+Alt+F): opens the panel and starts listening; pressed again while it listens, that's all
+ * (send it); pressed again while the request runs, stop it (as Skydive's same shortcut does). The switch shortcut
+ * (Ctrl+Alt+T) goes between listening and typing in the same panel, keeping what was not sent yet.
+ */
+const SESSION_SHORTCUT = 'Control+Alt+F';
+const SWITCH_SHORTCUT = 'Control+Alt+T';
+
+/** What the session shortcut does now. */
+function sessionAction({ listening, running }) {
+  if (listening) return 'finish';
+  if (running) return 'stop';
+  return 'start';
+}
+
+/** Whether a request runs, after this reply from the editor: started or sent until stopped, done or an error. */
+function runningAfter(running, reply) {
+  if (!reply) return running;
+  if (reply.type === 'started' || reply.type === 'sent') return true;
+  if (reply.type === 'stopped' || reply.type === 'done' || reply.type === 'error') return false;
+  return running;
+}
+
+/**
+ * What of the words heard is not sent yet: the editor already took `sent` (its started/sent replies, in order) from
+ * the start of the utterance. When they do not line up, nothing (never the same words twice).
+ */
+function draftAfter(heard, sent) {
+  const text = clean(heard);
+  const want = (sent || []).map(letters).join('');
+  if (!want) return text;
+  let got = '';
+  for (let i = 0; i < text.length; i++) {
+    got += letters(text[i]);
+    if (got.length < want.length) continue;
+    if (!got.startsWith(want)) return '';
+    return text.slice(i + 1).replace(/^[\s,;:.!?]+/, '').trim();
+  }
+  return '';
+}
+
+/** The words to send for an utterance that began with a typed draft: the draft, then what was heard. */
+function withDraft(draft, heard) {
+  const d = clean(draft);
+  const h = clean(heard);
+  return d && h ? `${d} ${h}` : d || h;
+}
+
 /** What the panel shows of a long transcript: its end, from a word boundary. */
 function tail(text, max = 160) {
   const flat = clean(text);
@@ -184,7 +239,6 @@ function parseNotesLine(text) {
   return null;
 }
 
-const letters = (s) => String(s).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, '');
 /** CI's check of the recognizer: at least `share` of the expected words show in what it heard ("TextEdit" matches "text edit"). */
 function heard(transcript, expecting, share = 0.75) {
   const got = letters(transcript);
@@ -239,4 +293,4 @@ function endsTalk(text) {
   while (w.length && AROUND_END.has(w[w.length - 1])) w.pop();
   return w.length > 0 && w.length <= 6 && ENDS.test(w.join(' '));
 }
-module.exports = { TALK_WINDOWS, DEFAULT_TALK_SECONDS, talkWindowMs, endsTalk,  NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, spokenReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard };
+module.exports = { TALK_WINDOWS, DEFAULT_TALK_SECONDS, talkWindowMs, endsTalk, NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, spokenReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard, SESSION_SHORTCUT, SWITCH_SHORTCUT, sessionAction, runningAfter, draftAfter, withDraft };

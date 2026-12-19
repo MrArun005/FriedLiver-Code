@@ -416,6 +416,16 @@
         "command": "friedliver.system.handsFreeSpendLimit",
         "title": "Set Hands-Free Spending Limit…",
         "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.system.editInstructions",
+        "title": "Edit App Control Instructions",
+        "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.sendFeedback",
+        "title": "Send Feedback",
+        "category": "FriedLiver"
       }
     ],
     "menus": {
@@ -1404,6 +1414,117 @@
           "tags": [
             "friedliver:mac-windows-only"
           ]
+        },
+        "friedliver.system.autoResume": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "ask"
+          ],
+          "enumDescriptions": [
+            "Resume automatically: once you leave the mouse and keyboard alone for a moment (friedliver.system.resumeAfterSeconds), the agent goes on by itself, reading the window again first. The screen shows “Resuming…” with Keep paused.",
+            "Ask: after you take over, the agent's next action is asked for."
+          ],
+          "default": "auto",
+          "scope": "machine",
+          "markdownDescription": "In **Pause when I use it** (`#friedliver.system.whileIWork#`): what happens after your mouse or keys pause an agent. Esc twice and the Stop command always stop for good. Only your user settings count."
+        },
+        "friedliver.system.resumeAfterSeconds": {
+          "type": "number",
+          "default": 2,
+          "minimum": 1,
+          "maximum": 30,
+          "scope": "machine",
+          "markdownDescription": "With `#friedliver.system.autoResume#` on **auto**: how many seconds your mouse and keys must be quiet before the agent resumes by itself. Only your user settings count."
+        },
+        "friedliver.system.instructions": {
+          "type": "string",
+          "default": "",
+          "maxLength": 1000,
+          "scope": "machine",
+          "editPresentation": "multilineText",
+          "markdownDescription": "Your own instructions for agents using your apps, in your words (e.g. `Use Outlook for email. Prefer Chrome.`). Given to the agent with each window it reads, and the second check counts them as your words. A preference, never a permission: money, deleting, apps with secrets and passwords still ask. **FriedLiver: Edit App Control Instructions** edits them. Only your user settings count."
+        },
+        "friedliver.system.cardStyle": {
+          "type": "object",
+          "default": {},
+          "scope": "machine",
+          "properties": {
+            "background": {
+              "type": "string",
+              "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
+              "description": "The cards' and notes' background, like #ffd60a."
+            },
+            "text": {
+              "type": "string",
+              "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
+              "description": "The text colour; replaced by white or black when it would not read at 4.5:1 on the background."
+            },
+            "size": {
+              "type": "string",
+              "enum": [
+                "small",
+                "normal",
+                "large",
+                "x-large"
+              ],
+              "description": "The text size."
+            }
+          },
+          "additionalProperties": false,
+          "markdownDescription": "The look of the answer cards (`system_ui_say`) and the notes' text (`system_ui_annotate`). Set here, or by asking the agent (\"make the answers bigger\", \"yellow background\"): it remembers what you asked for here. Text always reads at 4.5:1 or better on its background. Only your user settings count."
+        },
+        "friedliver.system.budget": {
+          "type": "object",
+          "default": {},
+          "scope": "machine",
+          "properties": {
+            "tokens": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Tokens (as the agent reports them) an app-control or voice session may use. 0 or unset: no limit."
+            },
+            "cost": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Cost (as the agent reports it, in its currency) a session may use. 0 or unset: no limit."
+            },
+            "steps": {
+              "type": "number",
+              "minimum": 0,
+              "description": "App-control steps a session may take. 0 or unset: no limit."
+            },
+            "minutes": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Minutes a session may run. 0 or unset: no limit."
+            },
+            "pauseAt": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "default": [
+                50,
+                100
+              ],
+              "description": "Percentages of the limit at which the next step waits on “Continue?”."
+            },
+            "noticeAt": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "default": [
+                25,
+                75,
+                90
+              ],
+              "description": "Percentages at which a brief notice in the chat says how much is used."
+            }
+          },
+          "additionalProperties": false,
+          "markdownDescription": "A limit for each app-control or voice session (a chat's app control; a new session starts after 10 minutes without a step). The status bar shows what it used (tokens and cost where the agent reports them, else steps and minutes). At `pauseAt` the next step waits on **Continue?** (never in the middle of a step); the task and your draft are kept either way. Only your user settings count."
         },
         "friedliver.system.secondCheck": {
           "type": "string",

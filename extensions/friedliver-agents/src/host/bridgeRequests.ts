@@ -10,13 +10,14 @@ import { browserRisk } from '../shared/risk';
 import { moneySummary } from '../shared/moneyCard';
 import { withinSpend, type Spent, type SpendLimit } from '../shared/spendLimit';
 import { type ModelCheck, type SecondCheck, secondCheck, windowCheck } from '../shared/secondCheck';
-import { askedToReplace, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, PAUSE_NOTE, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { askedToReplace, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, type Prepared } from './system';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
 import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
+import { meterLine, NO_BUDGET, reportedFor, share, UsageMeter, type Budget } from '../shared/usageMeter';
 import { needsDesktop, screenWaitText, type DesktopLock } from './desktopLock';
 
 /** A control on the browser page as browser.ts reads it: what webRisk weighs, its site and how the card names it. */
@@ -96,8 +97,29 @@ export interface SystemHost {
   paused?(): string | undefined;
   /** The person allowed the next action after a stop. */
   resume?(): void;
+  /** After the person took over in "pause": whether app control resumes by itself once they are quiet (friedliver.system.autoResume). */
+  resumesByItself?(): boolean;
+  /** Waits for that: true once it resumed, false when it will not (kept paused, stopped, or the agent gave up). */
+  resumed?(signal: AbortSignal): Promise<boolean>;
   /** `appControl` absent is careful. */
-  settings(): { enabled: boolean; fullAutoAllowed: boolean; doitOnlyListedSites?: boolean; doitSites?: string[]; appControl?: UiMode; whileIWork?: WorkMode; secondCheck?: SecondCheck; tools: Record<SystemTool, boolean>; handsFree?: boolean; spend?: SpendLimit };
+  settings(): {
+    enabled: boolean;
+    fullAutoAllowed: boolean;
+    doitOnlyListedSites?: boolean;
+    doitSites?: string[];
+    appControl?: UiMode;
+    whileIWork?: WorkMode;
+    secondCheck?: SecondCheck;
+    /** friedliver.system.autoResume / resumeAfterSeconds (what the agent is told in "pause"). */
+    autoResume?: AutoResume;
+    /** friedliver.system.instructions: the person's own standing words for app control ("Use Outlook for email"). */
+    instructions?: string;
+    /** friedliver.system.budget: the person's limit for an app-control or voice session (usageMeter.ts). */
+    budget?: Budget;
+    tools: Record<SystemTool, boolean>;
+    handsFree?: boolean;
+    spend?: SpendLimit;
+  };
   /** What hands-free paid within the spending limit, for the per-day amount (spendLimit.ts); without it nothing pays unasked. */
   spent?: { list(): Spent[]; add(spent: Spent): void };
   /** The optional small model for the second check ("rules+model"); absent when no model is configured. */
@@ -113,7 +135,13 @@ export interface SystemHost {
   done(summary: string): void;
   /** Every attempt, for the action history (actionHistory.ts): never the text it filled or typed. */
   record?(e: SystemRecord): void;
+  /** The usage meter of a chat's app-control session ("12k tokens · 14 steps · 3 min (45% of your limit)"), for the status bar. */
+  meter?(chatId: string, line: string, percent: number | undefined): void;
 }
+
+/** What the agent is told when the person did not continue past their budget. */
+export const BUDGET_STOPPED =
+  "The person paused app control at their budget (friedliver.system.budget) and did not continue. Stop here: tell them in the chat what is done and what is left. The task and their draft are kept; they can continue later.";
 
 /** One system_* attempt for the action history: who, where, what (the host's summary), how risky, who allowed it. */
 export interface SystemRecord {
@@ -155,6 +183,8 @@ export class BridgeRequests {
   private readonly systemRate = new RateLimit();
   /** Reads are counted on their own (SYSTEM_LIMITS.readsPerMinute). */
   private readonly readRate = new RateLimit(SYSTEM_LIMITS.readsPerMinute);
+  /** What each chat's app-control session used, against the person's budget (usageMeter.ts). */
+  private readonly meter = new UsageMeter();
   /**
    * What "Allow for this chat" allowed for the rest of this window: `<chatId>`, `<chatId> browser`, or for an
    * external MCP session `<callerId> browser <origin>`, so a new session or another site asks again.
@@ -510,9 +540,22 @@ export class BridgeRequests {
     };
     const settings = on();
     if (call.tool === 'system_ui_read') {
-      if (!this.readRate.take(id)) throw new Error(`Too many window reads: at most ${SYSTEM_LIMITS.readsPerMinute} a minute. Wait a moment before the next.`);
+      // Reading a part of a window (from a control in it) counts a quarter: exploring one deep page is not 120 windows.
+      if (!this.readRate.take(id, 'from' in call && call.from ? SYSTEM_LIMITS.partReadWeight : 1)) throw new Error(`Too many window reads: at most ${SYSTEM_LIMITS.readsPerMinute} a minute (a part of a window counts a quarter). Wait a moment before the next.`);
     } else if (!this.systemRate.take(id)) throw new Error(`Too many system actions: at most ${SYSTEM_LIMITS.perMinute} a minute. Wait a moment before the next.`);
+    // The person took over in "pause" and it resumes by itself: the step waits for them to be quiet (no card), then is
+    // prepared from scratch below (the window may have changed) and checked again before acting, as every step is.
+    let resumedNow = false;
+    if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.resumesByItself?.() && sys.resumed) resumedNow = await sys.resumed(signal);
+    if (signal.aborted) throw new Error('The agent stopped waiting.');
     const prepared = await sys.prepare(call);
+    // The usage meter, before the step: a brief notice at a lower threshold; at a pause threshold this step waits on the
+    // person's "Continue?" on its card. Between steps only: a step that started is never cut off for the budget.
+    const meterKey = caller?.id ?? id;
+    const budget = isUiTool(call.tool) ? this.meter.before(meterKey, reportedFor(caller ? this.chat(caller.id) : undefined), settings.budget ?? NO_BUDGET, Date.now()) : undefined;
+    if (budget) sys.meter?.(meterKey, budget.line, budget.percent);
+    if (budget?.notice && caller) this.host.dispatch({ t: 'items', chatId: caller.id, items: [{ kind: 'notice', text: budget.notice, tone: 'info' }], at: Date.now() });
+    const budgetPause = budget?.pause;
     // Inside apps, the user's mode (appControlMode.ts) decides what a risk stops for; a call without a risk keeps its own `once`.
     // A chat on Full auto works in apps as Do it (the owner, 2026-12-18: "approve every second time even after Full Auto
     // is selected" is not Full auto). What asks in every mode still asks: money, caution, secrets, the second check.
@@ -531,9 +574,9 @@ export class BridgeRequests {
     // in this chat (never an app's): what they never asked for is asked, in every mode, saying so.
     // Moving the person's windows while they work (system_window in the background) is theirs to ask for, in their words.
     const unasked = isUiTool(call.tool) && prepared.facts
-      ? await secondCheck(settings.secondCheck ?? 'rules', this.personsWords(caller), { risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }, sys.secondCheckModel, signal)
+      ? await secondCheck(settings.secondCheck ?? 'rules', this.personsWords(caller, settings.instructions), { risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }, sys.secondCheckModel, signal)
       : call.tool === 'system_window' && work === 'background'
-        ? windowCheck(this.personsWords(caller))
+        ? windowCheck(this.personsWords(caller, settings.instructions))
         : undefined;
     // Do it on a web page (option B) goes ahead for a vaguely named button; with "Only on sites I allow" only on those
     // sites (doitSites.ts), asking anywhere else and wherever the site cannot be told. Money, caution and secrets are `once` anyway.
@@ -550,7 +593,7 @@ export class BridgeRequests {
       ? withinSpend(prepared.price, settings.spend, sys.spent.list(), Date.now())
       : undefined;
     const spend = spendCheck && 'ok' in spendCheck ? spendCheck.ok : undefined;
-    const once = !!unasked || !!overwrite || !!offSite || !!halted || (!harmless && !spend && (screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once)));
+    const once = !!budgetPause || !!unasked || !!overwrite || !!offSite || !!halted || (!harmless && !spend && (screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once)));
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;
     const remembered = grant ? this.host.permissions?.system?.(call.tool, prepared.target) : undefined;
@@ -564,14 +607,16 @@ export class BridgeRequests {
     const reviewMs = spend ? SPEND_REVIEW_MS : 3000;
     // Drawing a note or showing a reply on the screen (system_ui_annotate, system_ui_say) never clicks or types: it is
     // not asked for, unless app control was stopped.
-    const drawsOnly = (call.tool === 'system_ui_annotate' || call.tool === 'system_ui_say') && !halted;
+    const drawsOnly = (call.tool === 'system_ui_annotate' || call.tool === 'system_ui_say') && !halted && !budgetPause;
     const auto = drawsOnly || (!once && !review && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit));
     // For the history: what it was, and who let it go (the person on its card unless something standing covered it).
     const final = cannotUndo(prepared.risk, prepared.text);
     Object.assign(info, { summary: prepared.summary, risk: prepared.risk ?? 'none', target: prepared.target, final, by: (doit || review ? 'doit' : auto ? 'auto' : 'you') satisfies ApprovedBy });
     // Why it stops, in the owner's words, on the card.
     const riskWords = unasked ?? overwrite ?? offSite ?? (once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined);
-    const why = halted
+    const why = budgetPause
+      ? budgetPause.text
+      : halted
       ? `${halted} Allow to let the agent go on.`
       : screen
         ? `${SCREEN_WORDS}${riskWords ? ` ${riskWords}` : ''}`
@@ -605,7 +650,9 @@ export class BridgeRequests {
       };
       const decided = this.approve(caller, item, auto, signal, grant, false, allowKey);
       if (review) setTimeout(() => this.answer(item.requestId, 'allow'), reviewMs).unref?.();
-      settled(await decided);
+      const answer = await decided;
+      if (budgetPause && answer !== 'allowed') throw new Error(BUDGET_STOPPED);
+      settled(answer);
       // Counted once it is let go, not once it worked: the day's amount never comes out lower than what was paid.
       if (spend) sys.spent?.add({ at: Date.now(), ...spend });
       // "When I'm idle": the step waits for the person to leave mouse and keys alone, then is checked again below.
@@ -617,8 +664,11 @@ export class BridgeRequests {
     } else if (!auto) {
       this.room(id);
       const title = `Claude Code wants to ${SYSTEM_VERBS[call.tool]}${call.tool === 'system_open' || call.tool === 'system_focus' || call.tool === 'system_shortcut' ? ` ${clean(shown, 60)}` : ''}`;
-      settled(await this.waitFor(id, allowKey, title, clean(prepared.text || prepared.summary, 300), signal, grant ? { grant, agent: EXTERNAL_AGENT } : undefined, prepared.risk === 'money', once));
+      const answer = await this.waitFor(id, allowKey, title, clean(budgetPause ? `${budgetPause.text} ${prepared.text || prepared.summary}` : prepared.text || prepared.summary, 300), signal, grant ? { grant, agent: EXTERNAL_AGENT } : undefined, prepared.risk === 'money', once);
+      if (budgetPause && answer !== 'allowed') throw new Error(BUDGET_STOPPED);
+      settled(answer);
     }
+    if (budgetPause) this.meter.continued(meterKey, budgetPause.at);
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     on();
     // Hands-free: a step that needs mouse and keys waits, without a card, until the person leaves them alone.
@@ -654,7 +704,7 @@ export class BridgeRequests {
           signal,
           (held, letGo) => {
             this.host.screenWait?.(chatId, undefined);
-            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected, waited || idled, answered, auto && !waited && !idled, letGo);
+            return this.systemRun(id, caller, call, held, settings, mode, work, prepared, redirected, waited || idled, answered, auto && !waited && !idled, letGo, resumedNow);
           },
           (holder) => {
             waited = true;
@@ -665,12 +715,13 @@ export class BridgeRequests {
         this.host.screenWait?.(chatId, undefined);
       }
     }
-    return this.systemRun(id, caller, call, signal, settings, mode, work, prepared, redirected, idled, answered, auto && !idled);
+    return this.systemRun(id, caller, call, signal, settings, mode, work, prepared, redirected, idled, answered, auto && !idled, undefined, resumedNow);
   }
 
   /** The approved step itself: checked again against what was approved, then run. */
-  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, work: WorkMode | undefined, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false, screenFree?: () => void): Promise<{ text: string; summary: string }> {
+  private async systemRun(id: string, caller: ChatView | undefined, call: SystemCall, signal: AbortSignal, settings: ReturnType<SystemHost['settings']>, mode: UiMode, work: WorkMode | undefined, prepared: Prepared, redirected: () => boolean, waited = false, answered = false, unseen = false, screenFree?: () => void, resumedNow = false): Promise<{ text: string; summary: string }> {
     const sys = this.host.system!;
+    const meterKey = caller?.id ?? id;
     if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped.');
     // The file, app or window may have changed while the user decided (or while the step waited for the screen): act only on what they saw.
     // A step outside apps (opening a link or an app, listing, a notification) that went ahead at once (no card, no
@@ -689,23 +740,39 @@ export class BridgeRequests {
     // Only the wording that depends on the front app may differ after a wait; the step checks the field once in front.
     const approved = loose && now.text !== prepared.text ? { approved: prepared.text } : {};
     let text = covered ? await now.thenRead!.run(signal, screenFree) : await now.run(signal, { redirected, ...approved });
+    if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);
+    if (isUiTool(call.tool)) {
+      this.meter.step(meterKey, Date.now());
+      const after = this.meter.used(meterKey, reportedFor(caller ? this.chat(caller.id) : undefined), Date.now());
+      if (after) {
+        const b = settings.budget ?? NO_BUDGET;
+        sys.meter?.(meterKey, meterLine(after, b), share(after, b)?.percent);
+      }
+    }
     // FriedLiver's own notes for the agent (Do it's rules, working in the background), before the window's untrusted words.
-    const notes = call.tool === 'system_ui_read' ? [mode === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? PAUSE_NOTE : ''].filter(Boolean) : [];
+    const notes = call.tool === 'system_ui_read' ? [mode === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions)].filter(Boolean) : [];
     if (notes.length) return { text: `${notes.join('\n\n')}\n\n(Those are FriedLiver's, from the user's settings. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     return { text, summary: now.summary };
   }
 
-  /** Everything the person typed (or said) in this chat, newest last: the second check's ground truth. Never an app's text. */
-  private personsWords(caller: ChatView | undefined): string {
-    if (!caller) return '';
+  /**
+   * Everything the person typed (or said) in this chat, newest last, and their own standing instructions for app
+   * control (friedliver.system.instructions, from their user settings): the second check's ground truth. Never an
+   * app's text. The instructions only ground what the person meant (a recipient, an app); they never lift a stop.
+   */
+  private personsWords(caller: ChatView | undefined, instructions?: string): string {
+    const own = instructions?.trim() ? [instructions.trim()] : [];
+    if (!caller) return own.join('\n');
     const items = this.chat(caller.id)?.items ?? caller.items;
-    return items
-      .filter((i): i is Extract<typeof i, { kind: 'user' }> => i.kind === 'user')
-      .slice(-20)
-      .map((i) => i.text)
-      .join('\n');
+    return [
+      ...own,
+      ...items
+        .filter((i): i is Extract<typeof i, { kind: 'user' }> => i.kind === 'user')
+        .slice(-20)
+        .map((i) => i.text),
+    ].join('\n');
   }
 
   /** The person's new instruction, for the agent, after a step (or instead of one). */
@@ -785,6 +852,7 @@ export class BridgeRequests {
     for (const key of [...this.allowedChats]) if (key.startsWith(`${chatId} `)) this.allowedChats.delete(key);
     this.systemRate.forget(chatId);
     this.readRate.forget(chatId);
+    this.meter.forget(chatId);
     this.waits.delete(chatId);
   }
 
