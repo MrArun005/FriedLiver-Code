@@ -88,6 +88,23 @@ describe('installed apps on Linux (.desktop files)', () => {
 });
 
 describe('Linux tools through the helper', () => {
+  it('opens an app, a file and a page through the helper, cut off from its output (no wait until the app quits)', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'fl-desktop-'));
+    await mkdir(path.join(dir, 'applications'));
+    const entry = path.join(dir, 'applications', 'falkon.desktop');
+    await writeFile(entry, '[Desktop Entry]\nType=Application\nName=Falkon\nCategories=Network;WebBrowser;\n');
+    const runs: Exec[] = [];
+    const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':99' }, uiHelper: UI, home: dir, shotsBase: os.tmpdir(), appDirs: [path.join(dir, 'applications')], openWaitMs: 0, run: async (e) => (runs.push(e), { code: 0, stdout: '{"trusted": true, "ok": true}\n', stderr: '' }) });
+    await (await sys.prepare({ tool: 'system_open', app: 'Falkon' })).run(signal);
+    await (await sys.prepare({ tool: 'system_open', url: 'https://example.com/' })).run(signal);
+    const launches = runs.filter((e) => e.args[0] === 'launch');
+    expect(launches.map((e) => [e.file, ...e.args])).toEqual([
+      [UI, 'launch', 'gio', 'launch', entry],
+      [UI, 'launch', 'xdg-open', 'https://example.com/'],
+    ]);
+    expect(runs.some((e) => /\/(gio|xdg-open)$/.test(e.file))).toBe(false);
+  });
+
   it('lists running apps and windows with the screen helper', async () => {
     const { sys, runs } = control();
     const text = await (await sys.prepare({ tool: 'system_apps' })).run(signal);

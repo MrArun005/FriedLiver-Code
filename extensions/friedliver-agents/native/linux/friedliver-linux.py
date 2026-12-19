@@ -621,9 +621,40 @@ def copy_text():
     finish({'trusted': True, 'ok': True})
 
 
+# The programs `launch` may start (system_open): an app by its .desktop file, or a file or address with its default app.
+LAUNCHERS = {'gio': '/usr/bin/gio', 'xdg-open': '/usr/bin/xdg-open'}
+LAUNCH_WAIT_S = float(ENV.get('FL_LINUX_LAUNCH_WAIT_S', '5'))
+
+
+def launch():
+    """Starts an app with gio or xdg-open, cut off from this helper's output: the app (gio's child) must not hold
+    FriedLiver's pipe open, or the request waits until the app quits. gio itself ends at once; its failure is said."""
+    if len(ARGS) < 3 or ARGS[1] not in LAUNCHERS:
+        usage()
+    import tempfile  # noqa: PLC0415
+
+    # gio's errors go to a file, not a pipe: the app it starts inherits whatever gio has, and a pipe would stay open.
+    with tempfile.TemporaryFile() as err:
+        try:
+            proc = subprocess.Popen([LAUNCHERS[ARGS[1]], *ARGS[2:]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=err, start_new_session=True, close_fds=True)
+        except OSError:
+            fail('the app could not be started')
+        try:
+            code = proc.wait(timeout=LAUNCH_WAIT_S)
+        except subprocess.TimeoutExpired:
+            finish({'trusted': True, 'ok': True})
+        if code != 0:
+            err.seek(0)
+            fail(clean(err.read().decode('utf8', 'replace'), 200) or 'the app could not be started')
+    finish({'trusted': True, 'ok': True})
+
+
 def ui_main():
     if ARGS[:1] == ['copy']:
         copy_text()
+    if ARGS[:1] == ['launch']:
+        launch()
     if len(ARGS) < 2:
         usage()
     cmd = ARGS[0]

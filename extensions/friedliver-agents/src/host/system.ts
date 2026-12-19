@@ -54,6 +54,12 @@ export function linuxControl(p: NodeJS.Platform, helper: string | undefined, env
 }
 
 /** Linux programs, by absolute path only (xdg-utils, glib, xclip, libnotify, ImageMagick). */
+/**
+ * Linux: start an app (gio launch) or open a file or address (xdg-open) through the helper, which cuts the app off from
+ * FriedLiver's output. Run directly, the app inherited the pipe and system_open waited until it quit (a tester's run,
+ * 2026-12-19: Falkon held it, and the step was cut off after 90 seconds).
+ */
+export const linuxLaunch = (helper: string, args: [ 'gio' | 'xdg-open', ...string[]]): Exec => ({ file: helper, args: ['launch', ...args], timeoutMs: 20_000 });
 export const LINUX_BIN = {
   xdgOpen: '/usr/bin/xdg-open',
   gio: '/usr/bin/gio',
@@ -2368,7 +2374,7 @@ export class SystemControl {
       case 'system_open': {
         if ('app' in call) {
           const app = await this.installedApp(call.app);
-          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : p === 'linux' ? { file: LINUX_BIN.gio, args: ['launch', app.path] } : powershell(PS.openPath, { path: app.path }, this.env);
+          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path]) : powershell(PS.openPath, { path: app.path }, this.env);
           return done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
             await this.checked(exec, signal);
@@ -2378,7 +2384,7 @@ export class SystemControl {
         }
         if ('path' in call) {
           const real = await this.openablePath(call.path);
-          const exec = p === 'mac' ? { file: MAC_BIN.open, args: [real] } : p === 'linux' ? { file: LINUX_BIN.xdgOpen, args: [real] } : powershell(PS.openPath, { path: real }, this.env);
+          const exec = p === 'mac' ? { file: MAC_BIN.open, args: [real] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['xdg-open', real]) : powershell(PS.openPath, { path: real }, this.env);
           return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked(exec, signal), `Opened ${real}.`));
         }
         const url = new URL(checkBrowserUrl(call.url));
@@ -2388,7 +2394,7 @@ export class SystemControl {
           // A browser the person has, named: the page opens in it directly (a new tab, or its first window).
           const browser = await this.installedApp(call.in);
           if (appRisk(browser.name) !== 'browser') throw new Error(`${quote(browser.name)} isn't a web browser. Name one from system_apps, like "Google Chrome", or leave \`in\` out.`);
-          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', browser.path, href] } : p === 'linux' ? { file: LINUX_BIN.gio, args: ['launch', browser.path, href] } : powershell(PS.openUrlIn, { path: browser.path, url: href }, this.env);
+          const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', browser.path, href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', browser.path, href]) : powershell(PS.openUrlIn, { path: browser.path, url: href }, this.env);
           return done(`url:${siteOrigin(href)}`, href, `Open ${url.host} in ${browser.name}`, async (signal) => {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
             await this.checked(exec, signal);
@@ -2400,7 +2406,7 @@ export class SystemControl {
         return done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
           if (inside) return this.deps.openInBrowser!(href, signal);
           const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
-          await this.checked(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : p === 'linux' ? { file: LINUX_BIN.xdgOpen, args: [href] } : powershell(PS.openUrl, { url: href }, this.env), signal);
+          await this.checked(p === 'mac' ? { file: MAC_BIN.open, args: [href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['xdg-open', href]) : powershell(PS.openUrl, { url: href }, this.env), signal);
           if (!this.openWaitMs()) return `Opened ${href} in the system browser.`;
           return this.openedPage(href, undefined, 'the system browser', before, signal);
         });
