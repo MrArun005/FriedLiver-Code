@@ -8,6 +8,40 @@ paying, sending or deleting for good, and never reads or types your passwords.
 > "Hey Fox, open VS Code and make a tic-tac-toe game" … "find me a flight to Delhi" … "draw a nature
 > scene on a whiteboard"
 
+## See it work
+
+[![Maya doing four requests said by voice on a clean Windows PC: Chrome with four tabs and a film playing, the screen split four ways, the film paused, and a React app made in VS Code's terminal](docs/media/maya-demo.gif)](docs/media/maya-demo.mp4)
+
+**▶ [Watch the whole demo with sound (4 min)](docs/media/maya-demo.mp4).** Said to Maya, one request after another,
+with no clicks and nothing to allow:
+
+1. *"Maya, open Chrome with four tabs. Play Big Buck Bunny on YouTube, and open React, Wikipedia and GitHub in the
+   others."*
+2. *"Maya, split the screen four ways, one window for each tab."*
+3. *"Maya, pause the YouTube video."*
+4. *"Maya, open VS Code and create a React app from the terminal, then start working on it."*
+
+<details>
+<summary>How this video was made</summary>
+
+- Recorded start to finish on a clean GitHub-hosted Windows runner by
+  [`maya-demo.yml`](https://github.com/MrArun005/FriedLiver-Code/blob/feat/name-wake/.github/workflows/maya-demo.yml), so no one's own browser, editor or files are on screen.
+  Waits of more than 14 seconds are shortened, and the video says so where it does.
+- Every click, key and window move is FriedLiver's own app control (UI Automation), through the same checks as on
+  your PC. It ran hands-free: nothing was asked.
+- "Maya" is heard by Windows' speech recognizer and each request by whisper.cpp, both on the machine. The runner has
+  no AI model key, so there the agent's choices are scripted from what the tools show it; on your PC they come from
+  Claude, Codex or Gemini.
+- Maya's voice is made on the PC by Kokoro-82M (Apache-2.0), the voice the Windows Companion is getting, and was
+  added to the recording afterwards. Your requests show as captions.
+- YouTube asks cloud computers to sign in, and FriedLiver never signs in for you, so on the runner the film played
+  from Wikimedia Commons instead. *Big Buck Bunny* © Blender Foundation,
+  [CC BY 3.0](https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_4K.webm).
+- Maya (her name as the wake word, and her own voice on Windows) is new and comes with the next release; the current
+  release answers to "Hey &lt;character&gt;".
+
+</details>
+
 ![FriedLiver: say its name, it does the work](docs/brand/social-preview.png)
 
 ## Try it in 2 minutes
