@@ -428,9 +428,9 @@ function systemTools() {
       name: 'system_window',
       title: "Arrange an app's window",
       description:
-        "Moves or sizes a running app's front window on its screen, without touching anything inside it: `tile_left` or `tile_right` (half the screen's usable area: no menu bar, Dock or taskbar), " +
+        "Moves or sizes a running app's front window on its screen, without touching anything inside it: `tile_left` or `tile_right` (half the screen's usable area: no menu bar, Dock or taskbar), `tile_top_left`, `tile_top_right`, `tile_bottom_left` or `tile_bottom_right` (a quarter of it), " +
         '`maximize` (all of that area), `full_screen` (macOS full screen; on Windows the whole monitor), `restore` (out of full screen or minimized), `minimize`. ' +
-        'Use it when the person asks to split, tile, maximize or full-screen windows: "split the window and open Chrome" is `tile_left` on the app they work in and `tile_right` on Chrome. ' +
+        'Use it when the person asks to split, tile, maximize or full-screen windows: "split the window and open Chrome" is `tile_left` on the app they work in and `tile_right` on Chrome; "split the screen four ways" is a quarter each. On Windows it moves the window of the app you last read or worked in (one of Chrome\'s several windows); on the Mac, its front window. ' +
         "FriedLiver's own windows are refused; while the person is using the computer (in the background) it is asked for unless their own words asked to arrange windows. macOS and Windows." +
         ASKS,
       inputSchema: schema({ app: NAME, action: { type: 'string', enum: [...WINDOW_ACTIONS] } }, ['app', 'action']),

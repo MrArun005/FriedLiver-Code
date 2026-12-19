@@ -286,11 +286,16 @@ export const UI_TOOLS = ['system_ui_read', 'system_ui_act', 'system_ui_keys', 's
  * system_window: an app's front window on its screen's usable area (the Mac's visible frame, Windows' work area),
  * by the window system's own attributes, never by keys. Moves and sizes only: nothing in the app is pressed.
  */
-export const WINDOW_ACTIONS = ['tile_left', 'tile_right', 'full_screen', 'maximize', 'restore', 'minimize'] as const;
+// The quarters split one screen four ways (owner, 2026-12-19: "one screen but 4 split screen").
+export const WINDOW_ACTIONS = ['tile_left', 'tile_right', 'tile_top_left', 'tile_top_right', 'tile_bottom_left', 'tile_bottom_right', 'full_screen', 'maximize', 'restore', 'minimize'] as const;
 export type WindowAction = (typeof WINDOW_ACTIONS)[number];
 export const WINDOW_WORDS: Record<WindowAction, string> = {
   tile_left: 'Tile {app}\'s window to the left half of the screen',
   tile_right: 'Tile {app}\'s window to the right half of the screen',
+  tile_top_left: 'Tile {app}\'s window to the top-left quarter of the screen',
+  tile_top_right: 'Tile {app}\'s window to the top-right quarter of the screen',
+  tile_bottom_left: 'Tile {app}\'s window to the bottom-left quarter of the screen',
+  tile_bottom_right: 'Tile {app}\'s window to the bottom-right quarter of the screen',
   full_screen: 'Make {app}\'s window full screen',
   maximize: 'Maximize {app}\'s window to fill the screen',
   restore: 'Restore {app}\'s window (out of full screen or the Dock/taskbar)',

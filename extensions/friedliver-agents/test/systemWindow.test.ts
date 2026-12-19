@@ -76,6 +76,11 @@ describe('system_window arguments and lists', () => {
     expect(windowPlace(at(0, 25, 960, 1050))).toBe('the left half');
     expect(windowPlace(at(960, 25, 960, 1050))).toBe('the right half');
     expect(windowPlace(at(0, 25, 1920, 1050))).toBe('the whole screen');
+    // A quarter each: one screen split four ways.
+    expect(windowPlace(at(0, 25, 960, 525))).toBe('the top-left quarter');
+    expect(windowPlace(at(960, 25, 960, 525))).toBe('the top-right quarter');
+    expect(windowPlace(at(0, 550, 960, 525))).toBe('the bottom-left quarter');
+    expect(windowPlace(at(960, 550, 960, 525))).toBe('the bottom-right quarter');
     expect(windowPlace(at(0, 0, 1920, 1080, { fullScreen: true }))).toBe('full screen');
     expect(windowPlace(at(200, 200, 800, 600))).toBe('');
     expect(windowWords('Chrome', at(960, 25, 960, 1050))).toBe("Chrome's window is now 960 × 1050 at (960, 25), the right half; the screen's usable area is 1920 × 1050.");
@@ -406,6 +411,7 @@ $f.Controls.AddRange(@($pad, $out))
     };
     expect(windowPlace(await arrange('tile_left'))).toBe('the left half');
     expect(windowPlace(await arrange('tile_right'))).toBe('the right half');
+    for (const q of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) expect(windowPlace(await arrange('tile_' + q.replace('-', '_')))).toBe('the ' + q + ' quarter');
     expect((await arrange('maximize')).maximized).toBe(true);
     const full = await arrange('full_screen');
     expect(full.fullScreen).toBe(true);

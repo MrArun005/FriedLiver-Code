@@ -1494,11 +1494,19 @@ public static class FlWin {
     return "{\"ok\":true," + Rect(v) + ",\"screen\":{" + Rect(m.Work) + "},\"monitor\":{" + Rect(m.Monitor) + "},\"maximized\":" + (zoomed ? "true" : "false") + ",\"minimized\":" + (iconic ? "true" : "false") + ",\"fullScreen\":" + (full ? "true" : "false") + "}";
   }
 
-  public static string Arrange(int pid, string action) {
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  public static string Arrange(int pid, string action, string window) {
     try {
       Aware();
       IntPtr h = IntPtr.Zero;
-      try { using (var p = Process.GetProcessById(pid)) h = p.MainWindowHandle; } catch (Exception) { }
+      // The window the agent works in, when it is still this app's (an app with several windows: Chrome's), else its main one.
+      long pinned;
+      if (!string.IsNullOrEmpty(window) && long.TryParse(window, out pinned) && pinned != 0) {
+        var given = new IntPtr(pinned);
+        uint owner;
+        if (IsWindow(given) && GetWindowThreadProcessId(given, out owner) != 0 && owner == (uint)pid) h = given;
+      }
+      if (h == IntPtr.Zero) { try { using (var p = Process.GetProcessById(pid)) h = p.MainWindowHandle; } catch (Exception) { } }
       if (h == IntPtr.Zero || !IsWindow(h)) return "{\"error\":\"nowindow\"}";
       if (action == "frame") return State(h);
       // Out of minimized or maximized first, without taking the front: tiling a maximized window does nothing otherwise.
@@ -1506,9 +1514,14 @@ public static class FlWin {
       var m = Monitor(h);
       R w = m.Work;
       int half = (w.Right - w.Left) / 2;
+      int mid = w.Top + (w.Bottom - w.Top) / 2;
       switch (action) {
         case "tile_left": { R t = w; t.Right = w.Left + half; Place(h, t); break; }
         case "tile_right": { R t = w; t.Left = w.Left + half; Place(h, t); break; }
+        case "tile_top_left": { R t = w; t.Right = w.Left + half; t.Bottom = mid; Place(h, t); break; }
+        case "tile_top_right": { R t = w; t.Left = w.Left + half; t.Bottom = mid; Place(h, t); break; }
+        case "tile_bottom_left": { R t = w; t.Right = w.Left + half; t.Top = mid; Place(h, t); break; }
+        case "tile_bottom_right": { R t = w; t.Left = w.Left + half; t.Top = mid; Place(h, t); break; }
         case "maximize": ShowWindow(h, 3); break;
         case "full_screen": Place(h, m.Monitor); break;
         case "minimize": ShowWindow(h, 7); break;
@@ -1678,7 +1691,7 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
   uiFocused: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiFocused}`,
   uiType: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiType}`,
   /** system_window: tile, full screen, maximize, restore, minimize, or (for checks) where the window is. A one-off script. */
-  uiArrange: `${PS_WINDOW_TYPE}${String.raw`[Console]::Out.WriteLine([FlWin]::Arrange([int]$d.pid, [string]$d.action))`}`,
+  uiArrange: `${PS_WINDOW_TYPE}${String.raw`[Console]::Out.WriteLine([FlWin]::Arrange([int]$d.pid, [string]$d.action, [string]$d.window))`}`,
 };
 
 /** SendKeys' names for the keys system_ui_keys sends (KEY_NAMES); a character SendKeys reads as a command goes in braces. */
@@ -3157,7 +3170,8 @@ export class SystemControl {
     const acting = ['act', 'keys', 'pointer', 'type'].includes(args[0]);
     const background = acting && this.workMode() === 'background';
     // The window this app is worked in, by its number (Mac) or handle (Windows): every request but arranging names it.
-    const pin = args[0] !== 'arrange' ? this.windowsOf.get(Number(args[1])) : undefined;
+    // Arranging on Windows names it too: the window the agent works in, of an app with several (Chrome's four).
+    const pin = args[0] !== 'arrange' || this.platform === 'win' ? this.windowsOf.get(Number(args[1])) : undefined;
     const pinned = pin?.id;
     // The app's windows seen so far: one not among them is new, and the helper follows it (Duplicate, New).
     const known = pin?.known?.length ? pin.known.join(',') : undefined;
@@ -3929,7 +3943,7 @@ export function windowWords(app: string, r: WindowState): string {
 }
 
 /** Which part of its screen a window fills, within a few points (apps round sizes): left half, right half, all, or none of those. */
-export function windowPlace(r: WindowState, slack = 24): 'the left half' | 'the right half' | 'the whole screen' | 'full screen' | '' {
+export function windowPlace(r: WindowState, slack = 24): 'the left half' | 'the right half' | 'the top-left quarter' | 'the top-right quarter' | 'the bottom-left quarter' | 'the bottom-right quarter' | 'the whole screen' | 'full screen' | '' {
   if (r.fullScreen) return 'full screen';
   const s = r.screen;
   const near = (a: number, b: number) => Math.abs(a - b) <= slack;
@@ -3937,6 +3951,11 @@ export function windowPlace(r: WindowState, slack = 24): 'the left half' | 'the 
   if (tall && near(r.x, s.x) && near(r.width, s.width)) return 'the whole screen';
   if (tall && near(r.x, s.x) && near(r.width, s.width / 2)) return 'the left half';
   if (tall && near(r.x + r.width, s.x + s.width) && near(r.width, s.width / 2)) return 'the right half';
+  if (near(r.width, s.width / 2) && near(r.height, s.height / 2)) {
+    const left = near(r.x, s.x) ? true : near(r.x + r.width, s.x + s.width) ? false : undefined;
+    const top = near(r.y, s.y) ? true : near(r.y + r.height, s.y + s.height) ? false : undefined;
+    if (left !== undefined && top !== undefined) return `the ${top ? 'top' : 'bottom'}-${left ? 'left' : 'right'} quarter`;
+  }
   return '';
 }
 

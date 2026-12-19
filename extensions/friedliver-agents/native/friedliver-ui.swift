@@ -23,7 +23,7 @@
 //       path (a b unused): a drawn stroke, mouse down at the first point of standard input's "path"
 //       ([[x, y], …], pixels like x and y), dragged through each, up at the last; every point must be inside the
 //       window with this app on top there.
-//   friedliver-ui arrange <pid> tile_left|tile_right|full_screen|maximize|restore|minimize|frame
+//   friedliver-ui arrange <pid> tile_left|tile_right|tile_top_left|tile_top_right|tile_bottom_left|tile_bottom_right|full_screen|maximize|restore|minimize|frame
 //       system_window: the app's main window on its screen's visible frame (no menu bar or Dock), through
 //       AXPosition, AXSize, AXFullScreen and AXMinimized only; "frame" moves nothing. Answers the window's frame
 //       and the visible frame in screen points (top-left origin), with fullScreen and minimized.
@@ -1206,7 +1206,7 @@ case "pointer":
 case "arrange":
     guard arguments.count == 4 else { usage() }
     let op = arguments[3]
-    guard ["tile_left", "tile_right", "full_screen", "maximize", "restore", "minimize", "frame"].contains(op) else { usage() }
+    guard ["tile_left", "tile_right", "tile_top_left", "tile_top_right", "tile_bottom_left", "tile_bottom_right", "full_screen", "maximize", "restore", "minimize", "frame"].contains(op) else { usage() }
     AXUIElementSetMessagingTimeout(app, 3)
     let all: [AXUIElement] = attribute(app, kAXWindowsAttribute as String) ?? []
     // The main window, else the focused one, else the first standard window (a minimized one has no main).
@@ -1272,6 +1272,12 @@ case "arrange":
     case "tile_right":
         let half = (visible.width / 2).rounded(.down)
         place(CGRect(x: visible.maxX - half, y: visible.minY, width: half, height: visible.height))
+    case "tile_top_left", "tile_top_right", "tile_bottom_left", "tile_bottom_right":
+        // A quarter of the visible frame (flipped: y grows downwards, minY is the top).
+        let w = (visible.width / 2).rounded(.down), h = (visible.height / 2).rounded(.down)
+        let x = op.hasSuffix("left") ? visible.minX : visible.maxX - w
+        let y = op.hasPrefix("tile_top") ? visible.minY : visible.maxY - h
+        place(CGRect(x: x, y: y, width: w, height: h))
     case "maximize": place(visible)
     case "full_screen": set("AXFullScreen", true); waitFor("AXFullScreen", true, 4); usleep(700_000)
     case "minimize":
