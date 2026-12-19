@@ -1382,6 +1382,9 @@ export default function App() {
   }
 
   it.runIf(MAYA)('Maya: four tabs, a video, four ways, paused, then a React app, each asked by voice', async () => {
+    // A person's desktop, not the runner's console with its job log: every window minimized before the recording starts.
+    if (WIN) execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', '(New-Object -ComObject Shell.Application).MinimizeAll()'], { stdio: 'ignore', timeout: 30_000 });
+    await sleep(1500);
     await startRecording();
     mark('recording', { startedAt: rec.startedAt });
     if (RECORD) rec.still('start');
