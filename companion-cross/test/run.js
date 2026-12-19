@@ -982,3 +982,33 @@ require('./whisper-logic.js').catch((err) => { console.error(err); process.exitC
   assert.strictEqual(quiet.starting, false);
   console.log('starting FriedLiver for voice: ok');
 })().catch((err) => { console.error(err); process.exit(1); });
+
+// Maya at the top (island.js): the orb's place, what it shows, and when work counts as running.
+{
+  const island = require('../src/island.js');
+  const at = island.place({ x: -1920, y: 0, width: 1920, height: 1040 });
+  assert.deepStrictEqual(at, { x: -1920 + (1920 - island.WIDTH) / 2, y: island.TOP, width: island.WIDTH, height: island.HEIGHT }, 'top centre of the work area, a screen left of the main one too');
+  const base = { voiceOk: true, wakeOn: true, muted: false, hearing: false, level: 0, speaking: false, working: false, name: 'Maya', bare: true };
+  assert.deepStrictEqual(island.view(base), { mode: 'ready', label: 'Say “Maya”', level: 0, mic: 'listen', micLabel: 'Talk now', busy: false, stop: false });
+  assert.strictEqual(island.view({ ...base, bare: false }).label, 'Say “Hey Maya”');
+  const hearing = island.view({ ...base, hearing: true, speaking: true, working: true, level: 3 });
+  assert.strictEqual(hearing.mode, 'hearing', 'listening to you wins over talking and working');
+  assert.strictEqual(hearing.mic, 'send', 'while she listens, the mic sends what was said');
+  assert.strictEqual(hearing.level, 1, 'the level stays within 0..1');
+  assert.ok(hearing.busy && hearing.stop);
+  assert.strictEqual(island.view({ ...base, speaking: true, working: true }).mode, 'speaking');
+  assert.deepStrictEqual([island.view({ ...base, working: true }).mode, island.view({ ...base, working: true }).stop], ['working', true]);
+  assert.deepStrictEqual([island.view({ ...base, muted: true }).mode, island.view({ ...base, muted: true }).busy], ['muted', false]);
+  assert.strictEqual(island.view({ ...base, wakeOn: false }).label, 'Click to talk');
+  assert.deepStrictEqual([island.view({ ...base, voiceOk: false }).mode, island.view({ ...base, voiceOk: false }).mic], ['off', 'none']);
+  // Work: a request started or added runs; an answer, a stop or an error ends it; anything else leaves it.
+  assert.strictEqual(island.workingAfter(0, { type: 'started' }, 50), 50);
+  assert.strictEqual(island.workingAfter(50, { type: 'sent', into: 'turn' }, 60), 60);
+  assert.strictEqual(island.workingAfter(60, { type: 'ready' }, 70), 60);
+  for (const type of ['said', 'stopped', 'error']) assert.strictEqual(island.workingAfter(60, { type }, 70), 0, type);
+  assert.strictEqual(island.workingAfter(60, null, 70), 60);
+  assert.strictEqual(island.stillWorking(1000, 1000 + island.WORK_MS - 1), true);
+  assert.strictEqual(island.stillWorking(1000, 1000 + island.WORK_MS), false, 'no word of its end: not running for ever');
+  assert.strictEqual(island.stillWorking(0, 5), false);
+  console.log('Maya at the top: ok');
+}

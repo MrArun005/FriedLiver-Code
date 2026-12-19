@@ -24,6 +24,7 @@ const notes = require('./notes');
 const ownCommands = require('./own-commands');
 const notesWin = require('./notes-win');
 const setup = require('./setup');
+const island = require('./island');
 const updates = require('./updates');
 const { execFile, execFileSync, spawn } = require('child_process');
 
@@ -303,6 +304,7 @@ function menuTemplate() {
         { label: "Use the Character's Name", type: 'checkbox', checked: !String(settings.wakeName || '').trim(), click: (item) => setWakeOverride(item.checked ? '' : wakeNameNow()) },
         { label: `Name: ${wakeNameNow()}…`, click: openWakeName },
         { label: `Name Alone: “${wakeNameNow()}” Wakes Me Too`, type: 'checkbox', checked: !!settings.wakeBare, click: (item) => setWakeBare(item.checked) },
+        { label: 'Maya at the Top of the Screen', type: 'checkbox', checked: islandOn(), click: (item) => setIsland(item.checked) },
         { label: 'Answer to “Maya”', type: 'checkbox', checked: wake.cleanName(settings.wakeName || '') === 'Maya', click: (item) => answerToMaya(item.checked) },
         { label: 'Fewer False Wakes', type: 'checkbox', checked: wakeStrictNow(), click: (item) => { settings.wakeStrict = item.checked; saveSettings(); wakeRename(); } },
         ...(settings.wakeWord ? [{ label: settings.wakeMuted ? 'Unmute Wake Word' : 'Mute Wake Word', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
@@ -1477,6 +1479,7 @@ function spokeReply() {
 }
 function voiceReply(r) {
   if (notesReply(r)) return;
+  workingSince = island.workingAfter(workingSince, r, Date.now());
   speakReply(r);
   const line = voice.sayReply(r);
   if (r.type === 'ready' && voiceNow.listening) return; // it already says where it talks to
@@ -1554,6 +1557,75 @@ function voiceDemo(words) {
     voiceUpdate();
   }, 300 * (i + 1)));
 }
+
+// ---------- Maya at the top (island.js): the orange orb at the top centre, with Listen and Stop ----------
+let islandWin = null;
+let islandLast = '';
+let islandTick = null;
+/** When the work voice started began, by the editor's replies (island.workingAfter); 0 when none runs. */
+let workingSince = 0;
+const islandOn = () => settings.mayaTop !== false;
+function islandState() {
+  return island.view({ voiceOk: VOICE.ok, wakeOn: !!settings.wakeWord, muted: !!settings.wakeMuted, hearing: !!voiceNow.listening, level: voiceNow.level,
+    speaking: Date.now() < speakingUntil, working: island.stillWorking(workingSince, Date.now()), name: wakeNameNow(), bare: wakeBareNow() });
+}
+function islandUpdate() {
+  if (!islandWin || islandWin.isDestroyed()) return;
+  const s = islandState();
+  const key = JSON.stringify(s);
+  if (key === islandLast) return;
+  islandLast = key;
+  islandWin.webContents.send('island:state', s);
+}
+function placeIsland() { if (islandWin && !islandWin.isDestroyed()) islandWin.setBounds(island.place(screen.getPrimaryDisplay().workArea)); }
+function showIsland() {
+  if (!islandOn()) return hideIsland();
+  if (islandWin && !islandWin.isDestroyed()) { placeIsland(); if (!islandWin.isVisible()) islandWin.showInactive(); return; }
+  islandWin = new BrowserWindow({
+    ...island.place(screen.getPrimaryDisplay().workArea),
+    frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    // Never takes the keyboard: a click on Stop or Listen leaves the app you (or an agent) type into in front.
+    skipTaskbar: true, focusable: false, alwaysOnTop: true, show: false, title: 'Maya',
+    webPreferences: { preload: path.join(__dirname, 'preload-island.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  harden(islandWin);
+  islandWin.setAlwaysOnTop(true, 'screen-saver');
+  islandWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  // Clicks go through to the app below, except over the orb or the open pill (island:hover).
+  islandWin.setIgnoreMouseEvents(true, { forward: true });
+  islandWin.loadFile(path.join(__dirname, 'island.html'));
+  islandWin.once('ready-to-show', () => { islandLast = ''; islandUpdate(); islandWin.showInactive(); });
+  islandWin.on('closed', () => { islandWin = null; });
+  clearInterval(islandTick);
+  // Listening's level and the end of an answer change by themselves: looked at often, sent only when they changed.
+  islandTick = setInterval(islandUpdate, 150);
+}
+function hideIsland() { clearInterval(islandTick); islandTick = null; if (islandWin && !islandWin.isDestroyed()) islandWin.close(); islandWin = null; }
+function setIsland(on) { settings.mayaTop = !!on; saveSettings(); if (on) showIsland(); else hideIsland(); refreshTray(); }
+/** Listen: talk now without her name; while she listens, send what was said. Muted, it listens again first. */
+function islandListen() {
+  if (voiceNow.utterance) { voiceFinish(); return; }
+  if (settings.wakeWord && settings.wakeMuted) toggleWakeMute();
+  voiceStart('toggle');
+}
+/**
+ * Stop: she stops talking and listening at once, and every task voice started stops (the editor's own "stop", as
+ * saying it does). Nothing is approved or undone by it; FriedLiver not open, there is nothing of its to stop.
+ */
+async function islandStop() {
+  hush();
+  if (voiceNow.utterance) voiceClose();
+  talkUntil = 0;
+  workingSince = 0;
+  islandUpdate();
+  voiceLink = voiceLink || new VoiceLink(voiceReply);
+  if (await voiceLink.connect()) voiceLink.send(voice.wire.typed('stop'));
+}
+const fromIsland = (e) => islandWin && !islandWin.isDestroyed() && e.sender === islandWin.webContents;
+ipcMain.handle('island:state', (e) => (fromIsland(e) ? islandState() : null));
+ipcMain.on('island:listen', (e) => { if (fromIsland(e)) islandListen(); });
+ipcMain.on('island:stop', (e) => { if (fromIsland(e)) islandStop().catch((err) => logError('island stop', err)); });
+ipcMain.on('island:hover', (e, on) => { if (fromIsland(e)) islandWin.setIgnoreMouseEvents(!on, { forward: true }); });
 
 // ---------- take notes of a call: both sides, heard on this PC, notes made by FriedLiver's agent ----------
 // The microphone is "You", what the PC plays (the rest of the call, through Windows' loopback) is "Others". Both
@@ -2066,6 +2138,10 @@ if (!single) {
     if (VOICE.ok) voiceWin.prepare(path.join(USER_DATA, 'voice'));
     registerVoiceShortcut();
     if (VOICE.ok) setTimeout(wakeListen, 1500);
+    setTimeout(showIsland, 1200);
+    screen.on('display-metrics-changed', placeIsland);
+    screen.on('display-added', placeIsland);
+    screen.on('display-removed', placeIsland);
     if (NOTES.ok) { notesWin.prepare(path.join(USER_DATA, 'notes')); registerNotesShortcut(); setInterval(() => { retryPendingNotes().catch(() => {}); }, 30_000); setTimeout(() => { retryPendingNotes().catch(() => {}); }, 5000); }
     if (process.env.COMPANION_NOTES_DEMO) setTimeout(() => notesDemo(process.env.COMPANION_NOTES_DEMO), 2500);
     if (process.env.COMPANION_VOICE_DEMO) setTimeout(() => voiceDemo(process.env.COMPANION_VOICE_DEMO), 2500);
