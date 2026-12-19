@@ -91,7 +91,7 @@ greyed: notes aren't available there yet. Details: [docs/VOICE.md](../docs/VOICE
 
 Answers are said aloud (*Speak Replies*, on unless turned off) in **Maya's** voice: a natural voice made on this PC by
 [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0 weights), in its own process, with nothing sent
-anywhere and no audio file written. Turn on *Wake Word › Answer to “Maya”* and say **“Maya, open Notepad and type
+anywhere and no audio file written. Choose *Call her Maya* in FriedLiver's setup (or *Wake Word › Answer to “Maya”* here) and say **“Maya, open Notepad and type
 hello”**: her name alone wakes it (or “Hey Maya”), with *Fewer False Wakes* on. *Voice* switches between Maya and the
 system's own voice; the system's voice also takes over by itself if hers cannot start.
 

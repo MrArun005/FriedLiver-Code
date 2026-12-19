@@ -19,6 +19,7 @@ import {
   DRAG_HINT_MS,
   dragHints,
   FLOW_STEPS,
+  parseChoices,
   parseFlowMessage,
   parseSharedSetup,
   sharedSetupText,
@@ -72,6 +73,13 @@ describe('the steps', () => {
   it('the wake phrase is the character’s name', () => {
     expect(wakePhrase('fox')).toBe('Hey Fox');
     expect(wakePhrase(undefined)).toBe('Hey FriedLiver');
+  });
+
+  it('called Maya, her name alone is what the person says', () => {
+    expect(wakePhrase('fox', true)).toBe('Maya');
+    expect(parseChoices({ maya: true })).toEqual({ maya: true });
+    expect(parseChoices({ maya: false, character: 'fox' })).toEqual({ maya: false, character: 'fox' });
+    expect(parseChoices({ maya: 'yes' })).toEqual({});
   });
 });
 
@@ -143,6 +151,13 @@ describe('the character shared with the Companion', () => {
     expect(parseSharedSetup('{"v":2,"character":"fox","wake":true,"at":1}')).toBeNull();
     expect(parseSharedSetup('{"v":1,"character":"fox","wake":"yes","at":1}')).toBeNull();
     expect(parseSharedSetup('not json')).toBeNull();
+  });
+
+  it('the file carries Maya’s name, and no other', () => {
+    const text = sharedSetupText({ character: 'jas', wake: true, at: 7, by: 'editor', name: 'Maya' });
+    expect(parseSharedSetup(text)).toEqual({ v: 1, character: 'jas', wake: true, at: 7, by: 'editor', name: 'Maya' });
+    expect(parseSharedSetup('{"v":1,"character":"jas","wake":true,"at":7,"name":"Rm -rf"}')).toEqual({ v: 1, character: 'jas', wake: true, at: 7, by: 'editor' });
+    expect(JSON.parse(sharedSetupText({ character: 'jas', wake: true, at: 7, by: 'editor' }))).not.toHaveProperty('name');
   });
 
   it('written whole, readable only by you', async () => {

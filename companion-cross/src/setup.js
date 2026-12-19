@@ -16,12 +16,15 @@ const BUILT_IN = ['bolt', 'fox', 'jas', 'owl', 'panda', 'skip', 'smash', 'thunde
 
 const sharedPath = (home = os.homedir()) => path.join(home, '.friedliver', 'companion', 'setup.json');
 
-/** The shared file, checked: a built-in character, a boolean, a time; anything else is null. */
+/** The one name the setup offers to say instead of the character's (the editor's firstRun.ts MAYA). */
+const MAYA = 'Maya';
+
+/** The shared file, checked: a built-in character, a boolean, a time, and Maya's name or nothing; anything else is null. */
 function parseShared(text) {
   try {
     const v = JSON.parse(text);
     if (!v || v.v !== 1 || !BUILT_IN.includes(v.character) || typeof v.wake !== 'boolean' || typeof v.at !== 'number' || !Number.isFinite(v.at)) return null;
-    return { v: 1, character: v.character, wake: v.wake, at: v.at, by: v.by === 'companion' ? 'companion' : 'editor' };
+    return { v: 1, character: v.character, wake: v.wake, at: v.at, by: v.by === 'companion' ? 'companion' : 'editor', ...(v.name === MAYA ? { name: MAYA } : {}) };
   } catch {
     return null;
   }
@@ -42,7 +45,7 @@ function writeShared(choice, file = sharedPath()) {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const part = `${file}.${process.pid}.part`;
-    fs.writeFileSync(part, JSON.stringify({ v: 1, character: choice.character, wake: !!choice.wake, at: choice.at, by: 'companion' }), { mode: 0o600 });
+    fs.writeFileSync(part, JSON.stringify({ v: 1, character: choice.character, wake: !!choice.wake, at: choice.at, by: 'companion', ...(choice.name === MAYA ? { name: MAYA } : {}) }), { mode: 0o600 });
     fs.renameSync(part, file);
     return true;
   } catch {
@@ -52,11 +55,13 @@ function writeShared(choice, file = sharedPath()) {
 
 /**
  * What a newer shared choice changes in the Companion's settings: the character (its built-in file), the wake word on
- * or off, and the wake word's name following the character again. Null when there is nothing new.
+ * or off, and the wake word's name: Maya's (alone wakes it, with Fewer False Wakes on), or the character's again.
+ * Null when there is nothing new.
  */
 function adopt(settings, shared) {
   if (!shared || shared.at <= (Number(settings.sharedSetupAt) || 0)) return null;
-  return { character: `${shared.character}.svg`, wakeWord: shared.wake, wakeName: '', sharedSetupAt: shared.at };
+  const maya = shared.name === MAYA ? { wakeName: MAYA, wakeBare: true, wakeStrict: true } : { wakeName: '' };
+  return { character: `${shared.character}.svg`, wakeWord: shared.wake, ...maya, sharedSetupAt: shared.at };
 }
 
 /** The built-in id of a chosen character file ("fox.svg" → "fox"), or null for one of your own. */
@@ -90,4 +95,4 @@ function micState(values) {
 const MIC_PANE = 'ms-settings:privacy-microphone';
 const EDITOR_SETUP = 'friedliver://friedliver.friedliver-agents/setup';
 
-module.exports = { BUILT_IN, sharedPath, parseShared, readShared, writeShared, adopt, builtInId, shouldShow, MIC_KEYS, regValue, micState, MIC_PANE, EDITOR_SETUP };
+module.exports = { BUILT_IN, MAYA, sharedPath, parseShared, readShared, writeShared, adopt, builtInId, shouldShow, MIC_KEYS, regValue, micState, MIC_PANE, EDITOR_SETUP };

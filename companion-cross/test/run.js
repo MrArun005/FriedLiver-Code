@@ -710,6 +710,11 @@ console.log('wake controls: ok');
   assert.strictEqual(s.adopt({ sharedSetupAt: 5 }, { character: 'owl', wake: true, at: 5 }), null);
   assert.strictEqual(s.adopt({}, null), null);
   assert.strictEqual(s.adopt({}, { character: 'fox', wake: false, at: 1 }).wakeWord, false);
+  // "Call her Maya" in FriedLiver's setup: her name alone wakes it, with Fewer False Wakes; any other name is dropped.
+  assert.deepStrictEqual(s.parseShared('{"v":1,"character":"jas","wake":true,"at":9,"name":"Maya"}'), { v: 1, character: 'jas', wake: true, at: 9, by: 'editor', name: 'Maya' });
+  assert.strictEqual(s.parseShared('{"v":1,"character":"jas","wake":true,"at":9,"name":"Evil"}').name, undefined);
+  assert.deepStrictEqual(s.adopt({}, { character: 'jas', wake: true, at: 9, name: 'Maya' }), { character: 'jas.svg', wakeWord: true, wakeName: 'Maya', wakeBare: true, wakeStrict: true, sharedSetupAt: 9 });
+  assert.strictEqual(s.adopt({ wakeName: 'Maya' }, { character: 'jas', wake: true, at: 9 }).wakeName, '', 'not chosen any more: the character\'s name again');
 
   // Written whole, 0600 in a 0700 folder, read back the same; a file of one's own is never shared.
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'companion-setup-'));

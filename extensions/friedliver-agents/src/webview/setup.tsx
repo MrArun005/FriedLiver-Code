@@ -4,7 +4,7 @@
 // itself), then a harmless try-it task. The page only names things from fixed lists: the host does the rest.
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { AGENT_TITLES, canContinue, CHARACTERS, nextStep, prevStep, TRY_APP, TRY_LINE, wakePhrase, type AgentTile, type FlowMessage, type FlowStep, type FlowView } from '../shared/firstRun';
+import { AGENT_TITLES, canContinue, CHARACTERS, MAYA, nextStep, prevStep, TRY_APP, TRY_LINE, wakePhrase, type AgentTile, type FlowMessage, type FlowStep, type FlowView } from '../shared/firstRun';
 import { readyToAct, type PermissionRow } from '../shared/setup';
 import { send } from './common';
 import { BrandMark, Button, ChoiceRow, Icon } from './ui';
@@ -77,11 +77,12 @@ function AgentStep({ view }: { view: FlowView }) {
 
 function CharacterStep({ view }: { view: FlowView }) {
   const chosen = view.choices.character;
+  const maya = !!view.choices.maya;
   return (
     <>
       <p class="hint">
-        Its name is your wake word: say “{wakePhrase(chosen)}, open {view.platform === 'win' ? 'Notepad' : 'TextEdit'} and type hello”. The Companion takes this character and
-        listens for its name, on this computer only; turn the wake word off or mute it from its menu.
+        {maya ? 'Maya is your wake word' : 'Its name is your wake word'}: say “{wakePhrase(chosen, maya)}, open {view.platform === 'win' ? 'Notepad' : 'TextEdit'} and type hello”. The Companion takes this
+        character and listens for {maya ? 'her name' : 'its name'}, on this computer only; turn the wake word off or mute it from its menu.
       </p>
       <div class="setup-characters" role="listbox" aria-label="Character">
         {CHARACTERS.map((c) => (
@@ -95,10 +96,20 @@ function CharacterStep({ view }: { view: FlowView }) {
                 <strong>{c.name}</strong>
               </span>
             }
-            desc={`“Hey ${c.name}”`}
+            desc={maya ? `“${MAYA}”` : `“Hey ${c.name}”`}
             onPick={() => post({ type: 'choose', choices: { character: c.id } })}
           />
         ))}
+      </div>
+      <div class="setup-characters" role="group" aria-label="Name">
+        <ChoiceRow
+          multi
+          data-maya
+          selected={maya}
+          label={<strong>Call her {MAYA}</strong>}
+          desc={`Say “${MAYA}, open ${view.platform === 'win' ? 'Notepad' : 'TextEdit'}”: her name alone wakes the Companion${view.platform === 'win' ? ', and she answers in her own voice, made on this PC' : ''}.`}
+          onPick={() => post({ type: 'choose', choices: { maya: !maya } })}
+        />
       </div>
     </>
   );
@@ -243,7 +254,7 @@ function TryStep({ view }: { view: FlowView }) {
       <div class="acct-block">
         <h3>And by voice</h3>
         <p class="hint">
-          With the Companion running, say “{wakePhrase(view.choices.character)}, open {app} and type hello”. It goes to {view.choices.agent ? AGENT_TITLES[view.choices.agent] : 'your agent'}
+          With the Companion running, say “{wakePhrase(view.choices.character, !!view.choices.maya)}, open {app} and type hello”. It goes to {view.choices.agent ? AGENT_TITLES[view.choices.agent] : 'your agent'}
           {view.choices.mode === 'doit' ? '' : ', which asks before it uses the app'}.
         </p>
         <p class="hint" data-voice={t.voiceHeard ? 'heard' : 'waiting'}>

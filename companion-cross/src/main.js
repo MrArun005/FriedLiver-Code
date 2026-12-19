@@ -1211,7 +1211,7 @@ function shareChoice() {
   const id = setup.builtInId(settings.character || (stageData().chosen || {}).file);
   if (!id) return;
   const at = Date.now();
-  if (setup.writeShared({ character: id, wake: !!settings.wakeWord, at })) { settings.sharedSetupAt = at; saveSettings(); }
+  if (setup.writeShared({ character: id, wake: !!settings.wakeWord, at, name: wake.cleanName(settings.wakeName || '') })) { settings.sharedSetupAt = at; saveSettings(); }
 }
 /** At start, before the character shows: the shared choice, taken without a word. */
 function adoptSharedQuietly() {

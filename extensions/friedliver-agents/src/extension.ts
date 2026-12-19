@@ -34,7 +34,7 @@ import { CompanionFeedFile } from './host/companionFeed';
 import { SetupPage, type SetupHost } from './host/setupPage';
 import { runTryIt } from './host/setupTry';
 import { readSharedSetup, writeSharedSetup } from './host/setupShare';
-import { AGENT_TITLES, parseChoices, SETUP_AGENTS, SETUP_TOOLS } from './shared/firstRun';
+import { AGENT_TITLES, MAYA, parseChoices, SETUP_AGENTS, SETUP_TOOLS } from './shared/firstRun';
 import { draftFrom, pendingTask } from './shared/welcome';
 import { ActionHistory } from './host/actionHistory';
 import { HistoryPage } from './host/historyPage';
@@ -2589,7 +2589,7 @@ export class Controller {
       const shared = await readSharedSetup();
       const mode = sys().inspect<unknown>('appControl')?.globalValue;
       const work = sys().inspect<unknown>('whileIWork')?.globalValue;
-      return { choices: parseChoices({ agent, character: shared?.character, mode: this.uiToolsOn() ? mode : undefined, work }) };
+      return { choices: parseChoices({ agent, character: shared?.character, maya: shared ? shared.name === MAYA : undefined, mode: this.uiToolsOn() ? mode : undefined, work }) };
     };
     return {
       agents: () =>
@@ -2604,9 +2604,13 @@ export class Controller {
       load,
       apply: async (c) => {
         if (c.agent) await vscode.workspace.getConfiguration('friedliver.voice').update('agent', c.agent, vscode.ConfigurationTarget.Global);
-        if (c.character) {
-          // The Companion takes the character from here (and turns its wake word on), and says what it listens for.
-          await writeSharedSetup({ character: c.character, wake: true, at: Date.now(), by: 'editor' }).catch((err) => this.log.warn(`Setup: couldn't share the character with the Companion: ${messageOf(err)}`));
+        const before = c.character && c.maya !== undefined ? null : await readSharedSetup();
+        const character = c.character ?? before?.character;
+        if (character && (c.character || c.maya !== undefined)) {
+          // The Companion takes the character (and Maya's name, if chosen) from here, turns its wake word on, and says
+          // what it listens for.
+          const maya = c.maya ?? before?.name === MAYA;
+          await writeSharedSetup({ character, wake: true, at: Date.now(), by: 'editor', ...(maya ? { name: MAYA } : {}) }).catch((err) => this.log.warn(`Setup: couldn't share the character with the Companion: ${messageOf(err)}`));
         }
         if (c.mode) {
           await this.accountsPage.setAppControl(c.mode);

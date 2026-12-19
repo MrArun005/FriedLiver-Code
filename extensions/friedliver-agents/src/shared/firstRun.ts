@@ -33,12 +33,20 @@ export const CHARACTERS = [
 export type CharacterId = (typeof CHARACTERS)[number]['id'];
 export const isCharacterId = (v: unknown): v is CharacterId => CHARACTERS.some((c) => c.id === v);
 export const characterName = (id: CharacterId): string => CHARACTERS.find((c) => c.id === id)?.name ?? 'FriedLiver';
-/** What the person says: "Hey Fox" (the Companions' wake.js / Wake.swift say the same). */
-export const wakePhrase = (id: CharacterId | undefined): string => `Hey ${id ? characterName(id) : 'FriedLiver'}`;
+/**
+ * Maya: the name to say instead of the character's ("Maya, open Notepad"), alone or after "Hey". The Companion on
+ * Windows and Linux also answers in Maya's voice (companion-cross/src/maya.js). The only name the setup offers, so the
+ * shared file never carries free text.
+ */
+export const MAYA = 'Maya';
+/** What the person says: "Hey Fox", or "Maya" when the setup chose her name (the Companions' wake.js / Wake.swift say the same). */
+export const wakePhrase = (id: CharacterId | undefined, maya = false): string => (maya ? MAYA : `Hey ${id ? characterName(id) : 'FriedLiver'}`);
 
 export interface SetupChoices {
   agent?: SetupAgent;
   character?: CharacterId;
+  /** Say "Maya" instead of the character's name (MAYA). */
+  maya?: boolean;
   /** friedliver.system.appControl: Careful is recommended first. */
   mode?: UiMode;
   /** friedliver.system.whileIWork. */
@@ -182,6 +190,7 @@ export function parseChoices(raw: unknown): SetupChoices {
   return {
     ...(isSetupAgent(c.agent) ? { agent: c.agent } : {}),
     ...(isCharacterId(c.character) ? { character: c.character } : {}),
+    ...(typeof c.maya === 'boolean' ? { maya: c.maya } : {}),
     ...(isUiMode(c.mode) ? { mode: c.mode } : {}),
     ...(isWorkMode(c.work) ? { work: c.work } : {}),
   };
@@ -229,16 +238,19 @@ export interface SharedSetup {
   wake: boolean;
   at: number;
   by: 'editor' | 'companion';
+  /** The name said instead of the character's: only MAYA, else left out. */
+  name?: typeof MAYA;
 }
 
 export function parseSharedSetup(text: string): SharedSetup | null {
   try {
     const v = JSON.parse(text) as Record<string, unknown>;
     if (v?.v !== 1 || !isCharacterId(v.character) || typeof v.wake !== 'boolean' || typeof v.at !== 'number' || !Number.isFinite(v.at)) return null;
-    return { v: 1, character: v.character, wake: v.wake, at: v.at, by: v.by === 'companion' ? 'companion' : 'editor' };
+    return { v: 1, character: v.character, wake: v.wake, at: v.at, by: v.by === 'companion' ? 'companion' : 'editor', ...(v.name === MAYA ? { name: MAYA } : {}) };
   } catch {
     return null;
   }
 }
 
-export const sharedSetupText = (s: Omit<SharedSetup, 'v'>): string => JSON.stringify({ v: 1, character: s.character, wake: s.wake, at: s.at, by: s.by });
+export const sharedSetupText = (s: Omit<SharedSetup, 'v'>): string =>
+  JSON.stringify({ v: 1, character: s.character, wake: s.wake, at: s.at, by: s.by, ...(s.name === MAYA ? { name: MAYA } : {}) });
