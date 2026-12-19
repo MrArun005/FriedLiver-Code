@@ -79,6 +79,14 @@ func text(_ value: Any?, max: Int) -> String? {
     return one.count > max ? String(one.prefix(max - 1)) + "…" : one
 }
 
+/// A control's whole text, its line breaks kept (one control read on its own, FL_UI_VALUE_MAX): cut at `max`.
+func lines(_ value: Any?, max: Int) -> String? {
+    guard let string = value as? String else { return nil }
+    let kept = string.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    if kept.isEmpty { return nil }
+    return kept.count > max ? String(kept.prefix(max - 1)) + "…" : kept
+}
+
 func isSecure(_ element: AXUIElement) -> Bool {
     let role: String = attribute(element, kAXRoleAttribute as String) ?? ""
     let subrole: String = attribute(element, kAXSubroleAttribute as String) ?? ""
@@ -206,7 +214,8 @@ func valueOf(_ f: Facts, role: String) -> String? {
         if let number = f.value as? NSNumber { return number.intValue != 0 ? "on" : "off" }
         return nil
     default:
-        if let string = text(f.value, max: 300) { return string }
+        if valueMax > valueShort, let string = lines(f.value, max: valueMax) { return string }
+        if let string = text(f.value, max: valueShort) { return string }
         if let number = f.value as? NSNumber { return number.stringValue }
         return nil
     }
@@ -277,6 +286,11 @@ var pinnedWindow: AXUIElement? = nil
 /// The app's windows FriedLiver has seen (FL_UI_KNOWN, their numbers): one not among them is new (Duplicate, New),
 /// and when it is the app's focused window it is followed instead of the pinned one. Nil: none followed.
 let knownWindows: Set<Int>? = ProcessInfo.processInfo.environment["FL_UI_KNOWN"].map { Set($0.split(separator: ",").compactMap { Int($0) }) }
+/// A value is cut at valueShort and put on one line, unless FriedLiver asks for one control's whole text
+/// (FL_UI_VALUE_MAX, set when it reads inside a control): then up to that much, its line breaks kept.
+let valueShort = 300
+let valueLongest = 20_000
+let valueMax: Int = ProcessInfo.processInfo.environment["FL_UI_VALUE_MAX"].flatMap { Int($0) }.map { min(valueLongest, max(valueShort, $0)) } ?? valueShort
 var followedNumber: Int? = nil
 /// The window worked in now: the pinned one, or a new one taken in its place when the pinned one went away.
 var pinnedNow: Int? = pinnedNumber

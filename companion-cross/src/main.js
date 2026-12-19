@@ -148,6 +148,8 @@ function createCharacterWindow() {
   characterWin.setIgnoreMouseEvents(true, { forward: true }); // clicks pass through, but for the patches the page reports (see watchPointer)
   characterWin.loadFile(path.join(__dirname, 'character.html'));
   characterWin.once('ready-to-show', () => characterWin.show());
+  // A reloaded page starts out of the know: tell it again if an agent is waiting.
+  characterWin.webContents.on('did-finish-load', () => { if (keepingClear) characterWin?.webContents.send('keep-clear', true); });
   // Follow a screen that changes size or resolution.
   screen.on('display-metrics-changed', fitToScreen);
   screen.on('display-added', fitToScreen);
@@ -185,7 +187,8 @@ let powersCode = '';
 try { powersCode = fs.readFileSync(path.join(__dirname, 'powers.js'), 'utf8'); } catch { /* it rests without them */ }
 // The page cannot load modules: the tested throw and stroll are handed to it as their own source.
 powersCode += `\n;window.COMPANION_FALL = (() => { const GRAVITY = ${alive.GRAVITY}, BOUNCE = ${alive.BOUNCE}; return ${alive.fall.toString()}; })();`
-  + `\nwindow.COMPANION_STROLL = (x, max) => (${alive.strollTarget.toString()})(x, max, Math.random);`;
+  + `\nwindow.COMPANION_STROLL = (x, max) => (${alive.strollTarget.toString()})(x, max, Math.random);`
+  + `\nwindow.COMPANION_CLEAR = (() => { const TOAST_ZONE = ${JSON.stringify(alive.TOAST_ZONE)}; const toastZone = ${alive.toastZone.toString()}; const clearOf = ${alive.clearOf.toString()}; return (x, size, width, max) => clearOf(x, size, toastZone(width), max); })();`;
 const STROLL_AFTER = process.env.COMPANION_STROLL_MS ? process.env.COMPANION_STROLL_MS.split(',').map(Number) : null;
 function usePower() { characterWin?.webContents.send('power'); }
 
@@ -524,6 +527,7 @@ function watchIdle() {
 const FEED_DIR = path.join(os.homedir(), '.friedliver', 'companion');
 let agents = [];
 let agentsSeen = false;
+let keepingClear = false; // told the pet to keep out of the notification's corner
 function runs(pid) { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } }
 function readAgents() {
   let texts = [];
@@ -545,6 +549,9 @@ function readAgents() {
     }
   }
   if (news.length) refreshTray();
+  // While one waits, its card is in the editor's notification at the bottom right: the pet stays out of that corner.
+  const waiting = now.some((c) => c.status === 'needs-you');
+  if (waiting !== keepingClear) { keepingClear = waiting; characterWin?.webContents.send('keep-clear', waiting); }
 }
 function watchAgents() { readAgents(); setInterval(readAgents, 1500); }
 function agentsLabel() {

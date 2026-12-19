@@ -105,6 +105,18 @@ assert.strictEqual(a.strollTarget(500, 1000, () => 0.5), 1000, 'never a shuffle 
 assert.strictEqual(a.strollTarget(900, 1000, () => 0.9), 0);
 assert.strictEqual(a.strollTarget(5, 0, Math.random), 0);
 
+// Out of the way of the editor's notification while an agent waits.
+const zone = a.toastZone(1600);
+assert.deepStrictEqual(zone, { left: 960, right: 1600, gap: a.TOAST_ZONE.gap }, 'a wide screen: a share of it');
+assert.strictEqual(a.toastZone(800).left, 800 - a.TOAST_ZONE.width, 'a narrow one: at least the notification');
+assert.strictEqual(a.toastZone(300).left, 0, 'never past the edge');
+assert.strictEqual(a.clearOf(100, 150, zone, 1450), 100, 'already clear: it stays');
+assert.strictEqual(a.clearOf(1188, 150, zone, 1450), 960 - 150 - zone.gap, 'in the way: to the left of it');
+assert.strictEqual(a.clearOf(900, 150, zone, 1450), 960 - 150 - zone.gap, 'half in: just clear');
+assert.strictEqual(a.clearOf(500, 150, { left: 400, right: 700, gap: 10 }, 1000), 710, 'the nearer side wins');
+assert.strictEqual(a.clearOf(50, 150, { left: 0, right: 1000, gap: 10 }, 900), 0, 'no room: the far left');
+assert.strictEqual(a.clearOf(1188, 150, null, 1450), 1188, 'no zone: nothing to clear');
+
 const feedText = (pid, chats) => JSON.stringify({ version: 1, pid, updatedAt: 1, chats });
 const live = (pid) => pid === 7;
 const chatsA = a.readFeeds([feedText(7, [{ id: 'a', title: 'Fix login', agent: 'Claude', status: 'working' }]), feedText(8, [{ id: 'z', title: 'Gone', agent: 'Codex', status: 'working' }]), 'not json', '{"version":2}'], live);

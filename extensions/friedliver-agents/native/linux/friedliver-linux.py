@@ -286,6 +286,26 @@ def clean(s, limit):
     return s[: limit - 1] + '…' if len(s) > limit else s
 
 
+# A value is cut at VALUE_SHORT and put on one line, unless FriedLiver asks for one control's whole text
+# (FL_UI_VALUE_MAX, set when it reads inside a control): then up to that much, its line breaks kept.
+VALUE_SHORT = 300
+VALUE_LONGEST = 20000
+
+
+def value_max():
+    try:
+        n = int(ENV.get('FL_UI_VALUE_MAX', ''))
+    except ValueError:
+        return VALUE_SHORT
+    return max(VALUE_SHORT, min(VALUE_LONGEST, n))
+
+
+def lines(s, limit):
+    s = re.sub(r'\r\n?', '\n', s or '')
+    s = re.sub(r'[\x00-\x08\x0b-\x1f\x7f]', ' ', s).strip()
+    return s[: limit - 1] + '…' if len(s) > limit else s
+
+
 def name_of(e, role):
     try:
         n = clean(e.get_name(), 160)
@@ -314,7 +334,8 @@ def value_of(e, role):
         return 'on' if has(e, 'CHECKED') or has(e, 'PRESSED') else 'off'
     t = text_of(e)
     if t:
-        return clean(t, 300)
+        most = value_max()
+        return lines(t, most) if most > VALUE_SHORT else clean(t, VALUE_SHORT)
     try:
         v = e.get_value_iface()
         if v:

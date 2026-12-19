@@ -286,6 +286,17 @@ public static class FlUi {
     if (one.Length == 0) return null;
     return one.Length > max ? one.Substring(0, max - 1) + "\u2026" : one;
   }
+  /// A value is cut at ValueShort and put on one line, unless FriedLiver asks for one control's whole text (ValueMax,
+  /// set before every request): then up to that much, its line breaks kept.
+  const int ValueShort = 300;
+  const int ValueLongest = 20000;
+  public static int ValueMax = ValueShort;
+  static string Lines(string s, int max) {
+    if (s == null) return null;
+    var kept = Regex.Replace(s, @"\r\n?|[\u2028\u2029]", "\n").Trim();
+    if (kept.Length == 0) return null;
+    return kept.Length > max ? kept.Substring(0, max - 1) + "\u2026" : kept;
+  }
 
   static IntPtr Handle(AutomationElement e) { try { return new IntPtr(e.Current.NativeWindowHandle); } catch (Exception) { return IntPtr.Zero; } }
 
@@ -550,9 +561,12 @@ public static class FlUi {
       return s == ToggleState.On ? "on" : s == ToggleState.Off ? "off" : "mixed";
     }
     if (role == "radio button" && e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) return ((SelectionItemPattern)p).Current.IsSelected ? "on" : "off";
-    if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p)) return Short(((ValuePattern)p).Current.Value, 300);
+    // One control read on its own (ValueMax over ValueShort): its whole text, line breaks kept, up to ValueMax.
+    int most = Math.Max(ValueShort, Math.Min(ValueLongest, ValueMax));
+    bool whole = most > ValueShort;
+    if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p)) { var v = ((ValuePattern)p).Current.Value; return whole ? Lines(v, most) : Short(v, ValueShort); }
     if (e.TryGetCurrentPattern(RangeValuePattern.Pattern, out p)) return ((RangeValuePattern)p).Current.Value.ToString(CultureInfo.InvariantCulture);
-    if (role == "text area" && e.TryGetCurrentPattern(TextPattern.Pattern, out p)) return Short(((TextPattern)p).DocumentRange.GetText(400), 300);
+    if (role == "text area" && e.TryGetCurrentPattern(TextPattern.Pattern, out p)) { var t = ((TextPattern)p).DocumentRange.GetText(whole ? most + 1 : ValueShort + 100); return whole ? Lines(t, most) : Short(t, ValueShort); }
     return null;
   }
 
@@ -1528,6 +1542,7 @@ const pinned = (call: string) => `${String.raw`$asked = {
 [FlUi]::Pin = [long]('0' + $d.window)
 [FlUi]::Followed = 0
 [FlUi]::Known = $(if ($d.known) { ',' + [string]$d.known + ',' } else { $null })
+[FlUi]::ValueMax = [int]('0' + $d.valueMax)
 $gone = [FlUi]::Gone([int]$d.pid)
 if ($gone) { $gone } else { & $asked }`}`;
 
@@ -1963,12 +1978,25 @@ const plain = (s: string, max: number) => {
  * an id can name (a web page nests further than UI_ID's 24 parts) is left out: it was given the id "0", the window,
  * so pressing it pressed the window, and its card named the window.
  */
-const tidyNodes = (nodes: UiNode[]): UiNode[] => nodes.filter((n) => UI_ID.test(String(n.id))).map(tidyNode);
-const tidyNode = (n: UiNode): UiNode => ({
+const tidyNodes = (nodes: UiNode[], valueMax: number = SYSTEM_LIMITS.uiValueShort): UiNode[] =>
+  nodes.filter((n) => UI_ID.test(String(n.id))).map((n) => tidyNode(n, valueMax));
+/**
+ * A control's whole text (a read inside it): its line breaks written as \n and backslashes doubled, so the outline stays
+ * one line a control and the text reads back as it is. Other control and direction characters become spaces.
+ */
+const wholeText = (s: string, max: number) => {
+  // eslint-disable-next-line no-control-regex
+  const t = String(s).replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').trim();
+  const cut = t.length > max ? `${t.slice(0, max - 1)}…` : t;
+  return cut.replace(/\\/g, '\\\\').replace(/\n/g, '\\n');
+};
+const tidyNode = (n: UiNode, valueMax: number = SYSTEM_LIMITS.uiValueShort): UiNode => ({
   id: UI_ID.test(String(n.id)) ? String(n.id) : '0',
   role: plain(n.role ?? '', 40) || 'control',
   name: plain(n.name ?? '', 160),
-  ...(n.value !== undefined && n.value !== '' ? { value: plain(String(n.value), 300) } : {}),
+  ...(n.value !== undefined && n.value !== ''
+    ? { value: valueMax > SYSTEM_LIMITS.uiValueShort ? wholeText(String(n.value), valueMax) : plain(String(n.value), SYSTEM_LIMITS.uiValueShort) }
+    : {}),
   ...(n.disabled ? { disabled: true } : {}),
   ...(n.focused ? { focused: true } : {}),
   ...(n.more ? { more: true } : {}),
@@ -2723,14 +2751,16 @@ export class SystemControl {
     // Inside a container ("more inside"): all of it in one read, as deep as an id goes, within the size cap.
     const depth = from ? insideDepth(from) : SYSTEM_LIMITS.uiDepth;
     const args = ['read', String(app.pid), from ?? '-', menus ? '1' : '0', String(depth), String(SYSTEM_LIMITS.uiNodes), ...(settleMs ? [String(settleMs)] : [])];
-    let v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(args, signal);
+    // Read inside one control (not the menu bar): its text whole, so a long report set into it can be checked back.
+    const valueMax = from && !menus ? SYSTEM_LIMITS.uiReadValue : undefined;
+    let v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(this.uiExec(args, undefined, valueMax), signal);
     // A browser behind other windows (working in the background) builds its page's tree only once something asks for
     // it: a first read can show the frame alone (a tester's run: Chrome looked empty to the agent). Asked again, twice.
     for (let again = 0; again < 2 && !from && appRisk(app.name) === 'browser' && (v.nodes?.length ?? 0) < 12; again++) {
       await new Promise((r) => setTimeout(r, this.deps.uiSettleMs === 0 ? 0 : 700));
       v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(args, signal);
     }
-    const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes));
+    const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes), valueMax);
     const title = plain(v.title ?? '', 200);
     // The first window read is the one worked in from now on (unless system_open already chose one).
     if (typeof v.window === 'string' && /^\d{1,20}$/.test(v.window) && v.window !== '0' && nodes.length) {
@@ -3104,7 +3134,7 @@ export class SystemControl {
    * The helper's command line on the Mac. On Windows the same request runs as a fixed PowerShell script
    * (PS.ui*) with the arguments as its data, and keys as SendKeys text made from FriedLiver's own table.
    */
-  private uiExec(args: string[], input?: string): Exec {
+  private uiExec(args: string[], input?: string, valueMax?: number): Exec {
     // In the background: an act does not bring the app forward, and anything that acts puts the person's app, focus
     // and pointer back afterwards. Without the setting (tests, older callers) the helper acts as it always did.
     const acting = ['act', 'keys', 'pointer', 'type'].includes(args[0]);
@@ -3115,13 +3145,15 @@ export class SystemControl {
     // The app's windows seen so far: one not among them is new, and the helper follows it (Duplicate, New).
     const known = pin?.known?.length ? pin.known.join(',') : undefined;
     if (this.platform !== 'win') {
-      const env = background || pinned ? { ...(background ? { FL_UI_RESTORE: '1', ...(args[0] === 'act' ? { FL_UI_BACKGROUND: '1' } : {}) } : {}), ...(pinned ? { FL_UI_WINDOW: pinned, ...(known ? { FL_UI_KNOWN: known } : {}) } : {}) } : undefined;
+      // A read inside one control: its whole text (FL_UI_VALUE_MAX), not the one-line start of it.
+      const long: Record<string, string> = valueMax ? { FL_UI_VALUE_MAX: String(valueMax) } : {};
+      const env = background || pinned || valueMax ? { ...(background ? { FL_UI_RESTORE: '1', ...(args[0] === 'act' ? { FL_UI_BACKGROUND: '1' } : {}) } : {}), ...(pinned ? { FL_UI_WINDOW: pinned, ...(known ? { FL_UI_KNOWN: known } : {}) } : {}), ...long } : undefined;
       const e: Exec = { file: this.deps.uiHelper!, args, ...(input !== undefined ? { input } : {}), ...(env ? { env } : {}), timeoutMs: 20_000 };
       this.execPids.set(e, Number(args[1]));
       return e;
     }
     const [command, pid, a, b, depth, nodes] = args;
-    const flags = { ...(background ? { restore: true, ...(command === 'act' ? { background: true } : {}) } : {}), ...(pinned ? { window: pinned, ...(known ? { known } : {}) } : {}) };
+    const flags = { ...(background ? { restore: true, ...(command === 'act' ? { background: true } : {}) } : {}), ...(pinned ? { window: pinned, ...(known ? { known } : {}) } : {}), ...(valueMax ? { valueMax } : {}) };
     // The same request as a one-off script, or, through uiOps, as an op for the long-lived host.
     const ps = (script: string, data: object): Exec => {
       const all = { pid: Number(pid), ...data, ...flags };

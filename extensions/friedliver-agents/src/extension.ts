@@ -31,6 +31,7 @@ import { insideRoots } from './host/paths';
 import { ensureFile, importRules, loadRules, PROJECT_MEMORY, PROJECT_RULES, remember } from './host/sharedRules';
 import { StateFile } from './host/persist';
 import { CompanionFeedFile } from './host/companionFeed';
+import { toastButtons } from './shared/toastButtons';
 import { SetupPage, type SetupHost } from './host/setupPage';
 import { runTryIt } from './host/setupTry';
 import { readSharedSetup, writeSharedSetup } from './host/setupShare';
@@ -1944,9 +1945,10 @@ export class Controller {
       return;
     }
     this.toasts.add(id);
-    void vscode.window.showWarningMessage(message, ...buttons.map((b) => b.title)).then((picked) => {
+    const shown = toastButtons(buttons);
+    void vscode.window.showWarningMessage(message, ...shown.map((b) => b.title)).then((picked) => {
       this.toasts.delete(id);
-      const button = buttons.find((b) => b.title === picked);
+      const button = shown.find((b) => b.title === picked);
       if (!button) return;
       if (button.title !== 'Show' && button.title !== 'Manage' && !this.core.decisions().some((d) => d.id === id)) return;
       button.run();
@@ -2011,7 +2013,8 @@ export class Controller {
         Manage: 'manage',
       };
       // Not modal; the detail (bridgeRequests.externalDetail) says exactly what and where, so consent isn't blind.
-      void vscode.window.showWarningMessage(`${plainText(ask.title)}: ${plainText(ask.detail ?? '')}`, ...Object.keys(buttons)).then((picked) => {
+      const titles = toastButtons(Object.keys(buttons).map((title) => ({ title }))).map((b) => b.title);
+      void vscode.window.showWarningMessage(`${plainText(ask.title)}: ${plainText(ask.detail ?? '')}`, ...titles).then((picked) => {
         const answer = picked ? buttons[picked] : undefined;
         if (answer === 'manage') this.managePermissions();
         else if (answer) this.core.answerBridge(ask.requestId, answer);

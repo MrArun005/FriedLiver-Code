@@ -95,6 +95,13 @@ export const SYSTEM_LIMITS = {
   uiBytes: 24 * 1024,
   /** Text set into a field by system_ui_act. */
   uiValue: 10_000,
+  /** A control's value in a whole-window read: one line, this long. */
+  uiValueShort: 300,
+  /**
+   * A control's value when system_ui_read reads inside it (`from`): its whole text, line breaks kept, up to this. Set
+   * text (uiValue) can then be read back whole, within the outline's size cap (uiBytes).
+   */
+  uiReadValue: 8_000,
 };
 
 /** Tools never remembered, and never allowed for a whole chat: each use is asked for (Allow once). */

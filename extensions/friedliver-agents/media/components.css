@@ -2208,7 +2208,7 @@ summary.fl-discuss__row:hover {
 .fl-discuss__more-text {
   min-width: 0;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -4673,4 +4673,17 @@ button.fl-block__item:hover {
   .fl-namemark[data-working]::after {
     animation: none;
   }
+}
+/* Another chat waits on you: three lines at most, so what it wants shows in a narrow side bar; Show opens that chat. */
+.elsewhere-bar {
+  flex-wrap: nowrap;
+}
+.elsewhere-bar .banner-text {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-weight: 600;
 }

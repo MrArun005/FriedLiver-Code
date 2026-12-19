@@ -434,6 +434,7 @@ window.companion.onNudge(() => { stopWalk(); if (!placed && !moving) { placed = 
 window.companion.onMood((m) => setMood(m));
 // An agent waits: it comes out, without making a show of it.
 window.companion.onSummonQuiet(() => { if (!placed && !moving) { placed = true; placePet(); } });
+window.companion.onKeepClear((on) => { keepClear = on; stepAside(); });
 window.companion.onShelf((items) => drawShelf(items));
 window.companion.onTimer((endsAt) => { timerEndsAt = endsAt; showTimer(); });
 // Talking to FriedLiver: out it comes, stands still, and wears the ring while it listens.
@@ -633,9 +634,25 @@ function stopWalk() {
   if (chosen) setPet(chosen.idle);
   placePet();
 }
+// While an agent waits, the editor's notification is at the bottom right: the pet keeps out of that corner.
+let keepClear = false;
+function clearSpot(x) { return keepClear && window.COMPANION_CLEAR ? window.COMPANION_CLEAR(x, SIZE, screenBox.width, screenBox.width - SIZE) : x; }
+function stepAside() {
+  if (!keepClear || !chosen || !placed || moving || flying || press) return;
+  const to = clearSpot(petX);
+  if (to === petX) return;
+  stopWalk();
+  if (reduced.matches) { petX = to; placePet(); return; }
+  walkTo(to, true);
+}
 function stroll() {
   const max = screenBox.width - SIZE;
-  const to = window.COMPANION_STROLL(petX, max);
+  walkTo(clearSpot(window.COMPANION_STROLL(petX, max)), false);
+}
+// A walk along the floor to `to`. A stroll stops when anything else happens; one made to clear the way (`aside`)
+// goes on through a bubble, since the bubble is the reason for it.
+function walkTo(to, aside) {
+  if (to === petX) { rest(); return; }
   const dir = to > petX ? 1 : -1;
   walking = true;
   pet.classList.add('walk');
@@ -649,7 +666,7 @@ function stroll() {
     const there = dir > 0 ? petX >= to : petX <= to;
     if (there) petX = to;
     placePet();
-    if (there || !idleEnoughToKeepWalking()) { stopWalk(); rest(); return; }
+    if (there || !(aside ? placed && !moving && !press && !flying : idleEnoughToKeepWalking())) { stopWalk(); rest(); return; }
     walkRaf = requestAnimationFrame(step);
   })(last);
 }
