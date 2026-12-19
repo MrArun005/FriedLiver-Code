@@ -453,6 +453,8 @@ more while it starts. It is more than twice the size of the FriedLiver
 Electron app, as expected for a full VS Code workbench. Further cuts are in
 [memory-plan.md](memory-plan.md), items 3 to 10.
 
+`node scripts/startup-bench.mjs --a <app> --b <app> --out bench` compares two builds' startup (window, workbench, restored, extensions), CPU time, memory, idle CPU and install size, launches alternating (standalone; the CI `perf` job uses `scripts/perf-bench.mjs`).
+
 ## Extensions from Open VSX
 
 Installed with the fork's CLI into a throwaway profile:
