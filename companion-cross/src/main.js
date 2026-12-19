@@ -1455,7 +1455,7 @@ function setVoice(v) {
   if (mayaNow) { mayaNow.broken = null; if (v === 'system') mayaNow.stop(); }
   say(v === 'maya' ? "Hi, I'm Maya. I'll say my answers in this voice." : "I'll use the system's voice.", { sticky: true });
   speakReply({ type: 'said', text: v === 'maya' ? "Hi, I'm Maya." : 'This is the system voice.' });
-  refreshMenu();
+  refreshTray();
 }
 /** "Maya, open Notepad": her name wakes the Companion, alone or after "Hey", with Fewer False Wakes on. */
 function answerToMaya(on) {

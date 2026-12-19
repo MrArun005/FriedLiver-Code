@@ -91,16 +91,14 @@ class Maya {
     const opts = { executionProviders: ['cpu'], graphOptimizationLevel: 'basic', enableCpuMemArena: false };
     // At most 6 threads: on that laptop all 14 (efficiency cores too) made a reply in 0.83 of its playing time, 6 in 0.68.
     opts.intraOpNumThreads = this.threads > 0 ? this.threads : Math.min(6, os.cpus().length);
-    let session;
-    try {
-      session = await ort.InferenceSession.create(f.model, opts);
-    } finally {
-      if (checks) {
-        const [m, v] = await checks.catch(() => ['', '']);
-        if (m !== FILES.model.sha256 || v !== FILES.voice.sha256) { session?.release?.().catch(() => {}); this.voice = null; throw new Error("Maya's voice files do not match their checksums; reinstall the Companion."); }
-        this.checked = true;
-      }
+    // A file that does not match its checksum is the error to report, even when loading it failed too.
+    const { session, failed } = await ort.InferenceSession.create(f.model, opts).then((s) => ({ session: s }), (e) => ({ failed: e }));
+    if (checks) {
+      const [m, v] = await checks.catch(() => ['', '']);
+      if (m !== FILES.model.sha256 || v !== FILES.voice.sha256) { session?.release?.().catch(() => {}); this.voice = null; throw new Error("Maya's voice files do not match their checksums; reinstall the Companion."); }
+      this.checked = true;
     }
+    if (failed) throw failed;
     this.session = session;
     this.lexicon = this.lexicon || g2p.lexicon();
     // The first run after loading is the slowest (about half again as long, measured): it is spent here, on one word,

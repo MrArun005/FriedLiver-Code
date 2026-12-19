@@ -11,7 +11,6 @@ const rules = require('./maya-rules.js');
 const PRIMARY = 'ˈ', SECONDARY = 'ˌ';
 const VOWELS = new Set('AIOQWYaiuæɑɒɔəɛɜɪʊʌᵻ');
 const CONSONANTS = new Set('bdfhjklmnpstvwzðŋɡɹɾʃʒʤʧθ');
-const DIPHTHONGS = new Set('AIOQWYʤʧ');
 const US_TAUS = new Set('AIOWYiuæɑəɛɪɹʊʌ');
 const PUNCTS = ';:,.!?—…"“”';
 /** Every symbol Kokoro v1.0's tokenizer keeps (its tokenizer.json): anything else would be dropped by it anyway. */
@@ -114,7 +113,7 @@ function normalize(text) {
   t = t.replace(/\d[\d,]*(?:\.\d+)?/g, (m) => (/^\d{1,3}(,\d{3})+(\.\d+)?$|^\d+(\.\d+)?$/.test(m) ? ` ${numberWords(m)} ` : ` ${m.split(',').map(numberWords).join(', ')} `));
   t = t.replace(/\s&\s/g, ' and ').replace(/\s\+\s/g, ' plus ').replace(/\s=\s/g, ' equals ').replace(/@/g, ' at ');
   t = t.replace(/(\p{L})\/(?=\p{L})/gu, '$1 or ').replace(/[\\/]+/g, ' ');
-  t = t.replace(/[\[\]{}<>^]/g, ' ').replace(/\(/g, ', ').replace(/\)/g, ', ');
+  t = t.replace(/[[\]{}<>^]/g, ' ').replace(/\(/g, ', ').replace(/\)/g, ', ');
   t = t.replace(/\s*\n\s*\n\s*/g, '. ').replace(/\s+/g, ' ').replace(/\s+([,.!?;:])/g, '$1').replace(/([,;:])(?:\s*[,;:])+/g, '$1');
   return t.trim();
 }
