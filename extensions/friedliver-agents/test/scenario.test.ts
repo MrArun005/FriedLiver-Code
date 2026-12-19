@@ -396,7 +396,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       if (/four tabs|youtube|bunny/.test(t) && !/pause/.test(t)) add('four tabs in Chrome, a YouTube video playing', fourTabs);
       if (/split|four ways|quarter/.test(t)) add('the screen split four ways', splitFour);
       if (/pause|stop the video/.test(t)) add('the YouTube video paused', pauseVideo);
-      if (/react/.test(t)) add('a React app made in the terminal and worked on', reactApp);
+      if (/react app|vs code|terminal/.test(t)) add('a React app made in the terminal and worked on', reactApp);
       understood.set(utterance, s.map((x) => x.name));
       mark('understood', { utterance, words, steps: s.map((x) => x.name) });
       return s;
@@ -1176,6 +1176,17 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   // ---- The README's demo (MAYA) ----
 
   const VIDEO = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
+  /**
+   * Where Big Buck Bunny (Blender Foundation, CC BY 3.0) plays when YouTube asks this computer to sign in ("confirm
+   * you're not a bot", as it does cloud computers): YouTube's own embed, else the film on Wikimedia Commons. Said in
+   * the step's note.
+   */
+  const VIDEO_ELSEWHERE = [
+    { where: "YouTube's embedded player", url: 'https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ?autoplay=1&mute=1' },
+    { where: 'Wikimedia Commons (YouTube asked this runner to sign in)', url: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.480p.vp9.webm' },
+  ];
+  /** YouTube's "Sign in to confirm you're not a bot" (never answered: a sign-in is the person's). */
+  const botCheck = async () => /not a bot|sign in to confirm/i.test((await read(chrome)).text);
   /** The other three tabs: each a different thing (a guide, an article, a repository). */
   const TABS = [
     { what: 'React', url: 'https://react.dev/learn', quarter: 'tile_top_right' },
@@ -1197,7 +1208,7 @@ $c = New-Object System.Windows.Automation.PropertyCondition($A::ClassNamePropert
 
   /** The YouTube window, in front and the one worked in (its id from system_apps). */
   async function youTubeWindow(): Promise<void> {
-    const w = (await appsNow()).windows.find((x) => x.app === chrome && /youtube|big buck bunny/i.test(x.title));
+    const w = (await appsNow()).windows.find((x) => x.app === chrome && /youtube|bunny/i.test(x.title));
     if (w) await tool('system_focus', { window: w.id });
     else await tool('system_focus', { app: chrome });
     await sleep(800);
@@ -1209,8 +1220,14 @@ $c = New-Object System.Windows.Automation.PropertyCondition($A::ClassNamePropert
     // The first tab: the video, in the tab Chrome opened with.
     await go(VIDEO, false, 4000);
     let note = '';
-    const t = await title(chrome);
-    if (BLOCKED.test(t) || /not a bot|sign in to confirm/i.test(t)) return { blocked: `YouTube did not play here (${t})` };
+    let where = 'YouTube';
+    for (const other of VIDEO_ELSEWHERE) {
+      if (!(await botCheck())) break;
+      mark('video-elsewhere', { from: where, to: other.where });
+      where = other.where;
+      await go(other.url, false, 5000);
+    }
+    note += `Played on ${where}. `;
     // Playing: its own Play button pressed if it did not start by itself (Chrome's autoplay rules).
     let pause = await find(chrome, playerButton(/^pause\b/i), { reads: 20, tries: 2, what: "YouTube's Pause button" });
     if (!pause) {

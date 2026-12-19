@@ -37,6 +37,13 @@ jobs:
       - name: A screen recorder
         shell: pwsh
         run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+      # VS Code, as a person has it (not every runner image carries it): installed with its Start menu entry.
+      - name: VS Code
+        shell: pwsh
+        run: |
+          $code = @("$env:ProgramFiles\Microsoft VS Code\Code.exe", "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe") | Where-Object { Test-Path $_ }
+          if (-not $code) { choco install vscode -y --no-progress }
+          Get-StartApps | Where-Object { $_.Name -match "Visual Studio Code" } | Format-Table -AutoSize
       # The Companion's accurate speech (whisper.cpp, built as its own CI builds it): it hears each request after "Maya".
       - name: Build whisper.cpp
         working-directory: companion-cross
