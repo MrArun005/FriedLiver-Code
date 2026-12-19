@@ -85,3 +85,14 @@ export function pendingTask(v: unknown, now: number, isAgent: (a: unknown) => bo
   if (!isAgent(t.agent) || typeof t.prompt !== 'string' || !t.prompt.trim() || typeof t.at !== 'number' || now - t.at > 10 * 60_000 || now < t.at) return undefined;
   return { agent: t.agent as string, prompt: t.prompt };
 }
+
+/** A folder under the home folder as "~\…", so the Welcome page's Recent list shows no user name. Windows paths
+ *  compare without case: a folder's fsPath starts "c:" where the home folder starts "C:". */
+export function homePath(p: string, home: string, win: boolean): string {
+  if (!home) return p;
+  const sep = win ? '\\' : '/';
+  const h = home.endsWith(sep) ? home.slice(0, -1) : home;
+  const [a, b] = win ? [p.toLowerCase(), h.toLowerCase()] : [p, h];
+  if (a === b) return '~';
+  return a.startsWith(b + sep) ? `~${p.slice(h.length)}` : p;
+}

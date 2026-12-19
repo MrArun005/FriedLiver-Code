@@ -1,6 +1,6 @@
 // The Welcome page's sentence and lists (COMPONENTS.md v2 §2.38): one source with the board.
 import { describe, expect, it } from 'vitest';
-import { connectStatus, welcomeSummary } from '../src/shared/welcome';
+import { connectStatus, homePath, welcomeSummary } from '../src/shared/welcome';
 import type { ChatView } from '../src/shared/model';
 
 const NOW = new Date(2026, 9, 20, 15, 0).getTime();
@@ -35,5 +35,20 @@ describe('connectStatus (first run, V17)', () => {
     expect(connectStatus('not-installed').connected).toBe(false);
     expect(connectStatus('error').words).toBe('Problem signing in');
     expect(connectStatus(undefined)).toEqual({ words: 'Not checked yet', connected: false });
+  });
+});
+
+describe('homePath', () => {
+  it('shortens a Windows folder whose drive letter differs in case', () => {
+    expect(homePath('c:\\Users\\pat\\code\\app', 'C:\\Users\\pat', true)).toBe('~\\code\\app');
+    expect(homePath('C:\\Users\\pat', 'C:\\Users\\pat', true)).toBe('~');
+  });
+  it('leaves a folder that only starts with the same letters', () => {
+    expect(homePath('c:\\Users\\patricia\\x', 'C:\\Users\\pat', true)).toBe('c:\\Users\\patricia\\x');
+    expect(homePath('d:\\work', 'C:\\Users\\pat', true)).toBe('d:\\work');
+  });
+  it('keeps case on Mac and Linux', () => {
+    expect(homePath('/home/pat/app', '/home/pat', false)).toBe('~/app');
+    expect(homePath('/Home/pat/app', '/home/pat', false)).toBe('/Home/pat/app');
   });
 });

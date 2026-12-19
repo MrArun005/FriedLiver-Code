@@ -35,7 +35,7 @@ import { SetupPage, type SetupHost } from './host/setupPage';
 import { runTryIt } from './host/setupTry';
 import { readSharedSetup, writeSharedSetup } from './host/setupShare';
 import { AGENT_TITLES, MAYA, parseChoices, SETUP_AGENTS, SETUP_TOOLS } from './shared/firstRun';
-import { draftFrom, pendingTask } from './shared/welcome';
+import { draftFrom, homePath, pendingTask } from './shared/welcome';
 import { ActionHistory } from './host/actionHistory';
 import { HistoryPage } from './host/historyPage';
 import { HANDS_FREE_CONFIRM, isUiTool } from './shared/system';
@@ -1660,7 +1660,7 @@ export class Controller {
       type: 'recent',
       items: this.recent.map((u) => ({
         name: path.basename(u.fsPath) || u.fsPath,
-        path: u.scheme === 'file' ? (u.fsPath.startsWith(home) ? `~${u.fsPath.slice(home.length)}` : u.fsPath) : u.toString(),
+        path: u.scheme === 'file' ? homePath(u.fsPath, home, process.platform === 'win32') : u.toString(),
         ...(u.toString() === current ? { current: true } : {}),
       })),
     });
