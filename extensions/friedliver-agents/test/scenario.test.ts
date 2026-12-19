@@ -1182,7 +1182,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
    * step's note. (YouTube's embed, opened on its own, only says "Video player configuration error".)
    */
   const VIDEO_ELSEWHERE = [
-    { where: 'Wikimedia Commons (YouTube asked this runner to sign in)', url: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.480p.vp9.webm' },
+    { where: 'Wikimedia Commons', url: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.480p.vp9.webm' },
   ];
   /** YouTube's "Sign in to confirm you're not a bot" (never answered: a sign-in is the person's). */
   const botCheck = async () => /not a bot|sign in to confirm/i.test((await read(chrome)).text);
@@ -1221,26 +1221,30 @@ $c = New-Object System.Windows.Automation.PropertyCondition($A::ClassNamePropert
     await openChrome();
     await tool('system_window', { app: chrome, action: 'maximize' });
     // The first tab: the video, in the tab Chrome opened with.
-    await go(VIDEO, false, 4000);
+    await go(VIDEO, false, 6000);
     let note = '';
-    let where = 'YouTube';
-    for (const other of VIDEO_ELSEWHERE) {
-      if (!(await botCheck())) break;
-      mark('video-elsewhere', { from: where, to: other.where });
-      where = other.where;
-      await go(other.url, false, 5000);
-    }
-    note += `Played on ${where}. `;
+    // YouTube's sign-in check is never answered (a sign-in is the person's); a page that does not play is not waited out.
+    let why = (await botCheck()) ? 'asked this cloud computer to sign in' : '';
     // Playing: its own Play button pressed if it did not start by itself (Chrome's autoplay rules).
-    let on = await playing("the video's Pause button or its tab playing sound");
-    if (!on) {
+    let on = !why && (await playing("the video's Pause button or its tab playing sound"));
+    if (!on && !why) {
       const play = await find(chrome, playerButton(/^play\b/i), { reads: 20, what: "the video's Play button" });
       if (play) {
         await act(chrome, play.id);
         await sleep(2500);
         on = await playing('the video playing, after Play');
       }
+      if (!on) why = 'did not play here';
     }
+    let where = 'YouTube';
+    if (!on) {
+      const other = VIDEO_ELSEWHERE[0];
+      mark('video-elsewhere', { from: where, to: other.where, why });
+      where = other.where;
+      await go(other.url, false, 5000);
+      on = await playing('the film playing on Wikimedia Commons');
+    }
+    note += `Played on ${where}. `;
     mark('video', { title: await title(chrome), playing: on });
     // Seen on the screen either way (the recording); the outline may hide a player's controls.
     note += on ? 'Big Buck Bunny is playing. ' : 'Big Buck Bunny was started; its player did not say so in its outline. ';
