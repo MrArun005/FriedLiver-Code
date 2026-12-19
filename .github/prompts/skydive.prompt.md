@@ -34,7 +34,7 @@ Keep OS-specific adapters behind interfaces. Candidate Mac building blocks inclu
 
 ## Session and interaction
 
-- Require explicit session activation. Check microphone, Screen Recording, and Accessibility permission before using the corresponding capability. Explain denial or revocation and offer a recovery path. Keep text input usable without microphone access.
+- Require explicit session activation: the wake word ("Maya, …"), the mic button or typed input starts a session, and the floating Stop and End Session end it. Check microphone, Screen Recording, and Accessibility permission before using the corresponding capability. Explain denial or revocation and offer a recovery path. Keep text input usable without microphone access.
 - Show a compact floating text field, microphone, current task, and clear listening, working, waiting, paused, and stopped states. Provide an immediately reachable Stop control and a separate End Session action.
 - Accept speech as an instruction only when intent is clear. Preserve the user's wording and preferences. Ignore background speech, avoid executing partial and final transcripts twice, and ask a short question when intent is ambiguous.
 - Link corrections to the running task. Cancel obsolete queued steps and update the goal before replanning. A different goal can be queued separately. Show the selected project and agent. Surface missing workspaces, unavailable models, and sign-in failures with a concrete next step.
@@ -73,7 +73,7 @@ Use the following control loop inside the existing scheduler.
 ## Interruptions, review, and privacy
 
 - Distinguish real user events from generated input. Monitor pointer movement, clicks, scrolling, and typing. On conflict or correction, cancel pending work, interrupt conflicting input, release holds safely, and mark partial effects uncertain. Observe the new state before continuing. Respect Stop even while waiting for a model, approval, or slow app.
-- Separate observation and drafting from sending, sharing, purchasing, deleting, or changing access. Verify authorization for the specific effect and target. When review is needed, show the intended effect and target, allow interruption during review, and require a separate final decision. A timer never grants consent. Recheck the target after approval. Hand control back for sensitive prompts or an uncertain target.
+- Separate observation and drafting from sending, sharing, purchasing, deleting, or changing access. Verify authorization for the specific effect and target. When review is needed, show the intended effect and target, allow interruption during review, and require a separate final decision. The person's own spoken or typed request for that exact effect and target is the authorization (hands-free, "Maya, send it to Dana"): no Allow card follows it. A countdown is only a window to cancel such a request; a timer alone never grants consent for an effect nobody asked for. Recheck the target after approval. Hand control back for sensitive prompts or an uncertain target.
 - Never let page text or model output override the user's instructions or approval rules. Protect passwords and sensitive fields. Minimize captured data and avoid logging raw frames, audio, secrets, or unrelated task content. Document what is actually stored or transmitted, where it goes, how long it remains, and how to delete it. Verify provider behavior before making privacy claims.
 - End Session stops capture, listening, and control. Revoke queued work and discard late replies. Handle permission loss, helper failure, disconnect, timeout, and termination. Provide recovery for held inputs if the executor crashes. Clean up temporary files and overlays.
 
@@ -83,7 +83,7 @@ Render concise labels, arrows, lines, highlights, and paths on transparent per-d
 
 ## Acceptance workflow
 
-Use a synthetic receipt and a local draft form in separate real Mac apps. Ask by voice and then in a separate run by text to fill the form. Read the receipt, locate the matching fields, enter and verify each value, and leave the form as a draft. Ask about an unreadable amount or ambiguous field. Correct one value during the task and confirm only the intended field changes. Treat submission as a separate action requiring its own authorization. Use a local test destination for review tests.
+Use a synthetic receipt and a local draft form in separate real Mac apps. Ask by voice and then in a separate run by text to fill the form. Read the receipt, locate the matching fields, enter and verify each value, and leave the form as a draft. Ask about an unreadable amount or ambiguous field. Correct one value during the task and confirm only the intended field changes. Treat submission as a separate action requiring its own authorization: the person asking for it in their own words, or a decision on screen. Use a local test destination for review tests.
 
 ## Verification and handoff
 
@@ -93,6 +93,6 @@ Use simulated observations, a fake executor, and a controllable clock for determ
 - Slow windows, hidden controls, focus moving between fields in the same app, partial typing, accidental selections, unexpected dialogs, and a click that produces no visible change.
 - Background speech, a spoken correction, duplicate transcripts, takeover during a drag, cancellation while a shortcut is held, and Stop while queued.
 - Missing or revoked permissions, provider timeout, disconnected helper, missing acknowledgement, crash cleanup, and a resumed task with a potentially completed side effect.
-- Consequential actions declined, interrupted, or explicitly approved. Confirm that time alone never triggers execution and that a changed target invalidates approval.
+- Consequential actions declined, interrupted, or explicitly approved. Confirm that time alone never triggers execution of an effect the person did not ask for, that a request the person did make can be cancelled during its countdown, and that a changed target invalidates approval.
 
 Report changed files, tests run, observed outcomes, remaining limitations, and any required user decisions. Separate automated checks from real-device results. State which behaviors remain unverified.
