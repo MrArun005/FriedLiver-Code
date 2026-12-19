@@ -1,0 +1,4 @@
+The four requests of the Maya demo (test/scenario.test.ts, FRIEDLIVER_SCENARIO_PART=maya), as a person would say them:
+"Maya, ..." in Kokoro-82M v1.0's am_michael voice (Apache-2.0, hexgrad/Kokoro-82M), 16 kHz mono. The Windows
+runner's own System.Speech voice says "Maya" so that its recognizer hears "Lie to", so these stand in for it. Muted in
+the README's video, where the words show as captions.

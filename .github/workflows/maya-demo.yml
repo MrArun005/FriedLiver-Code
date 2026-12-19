@@ -12,6 +12,7 @@ on:
     paths:
       - .github/workflows/maya-demo.yml
       - extensions/friedliver-agents/test/scenario.test.ts
+      - extensions/friedliver-agents/test/fixtures/maya-demo/**
 
 permissions:
   contents: read
@@ -36,6 +37,11 @@ jobs:
       - name: A screen recorder
         shell: pwsh
         run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+      # The Companion's accurate speech (whisper.cpp, built as its own CI builds it): it hears each request after "Maya".
+      - name: Build whisper.cpp
+        working-directory: companion-cross
+        shell: bash
+        run: scripts/build-whisper.sh
       - name: The demo, said to Maya
         timeout-minutes: 60
         working-directory: extensions/friedliver-agents

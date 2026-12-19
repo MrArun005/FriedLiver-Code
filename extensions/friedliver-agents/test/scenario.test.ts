@@ -1168,6 +1168,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   const heardAs: { id: string; text: string }[] = [];
   let winHelperReady = false;
+  /** whisper-cli and its model, when the Companion's accurate speech is built here (the demo's workflow builds it). */
+  let whisperModel: { bin: string; model: string } | undefined;
   /** Each spoken sentence, when it was fed to the recognizer, and what was heard: the video's sound and subtitles. */
   const clips: VoiceClip[] = [];
 
@@ -1387,6 +1389,11 @@ export default function App() {
     const sentence = sentenceOf(u.words);
     const audio = path.join(dir, `${u.id}.${MAC ? 'aiff' : 'wav'}`);
     if (existsSync(audio)) return audio;
+    const said = path.join(__dirname, 'fixtures', 'maya-demo', `${u.id}.wav`);
+    if (MAYA && WIN && existsSync(said)) {
+      writeFileSync(audio, readFileSync(said));
+      return audio;
+    }
     if (MAC) await runAsync('/usr/bin/say', ['-o', audio, sentence]);
     else
       await runAsync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -AssemblyName System.Speech
@@ -1406,6 +1413,15 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
   async function warmUp(): Promise<void> {
     mark('warm-up', { wallpaper: LOCAL ? 'left as it is (a laptop of its own)' : setWallpaper() });
     for (const u of SAID) await voiceOf(u);
+    if (MAYA && WIN) {
+      const whisper = req(path.join(REPO, 'companion-cross', 'src', 'whisper.js'));
+      const bin = whisper.findBinary() as string | null;
+      if (bin) {
+        const model = (await whisper.download(path.join(dir, 'whisper'))) as string;
+        whisperModel = { bin, model };
+      }
+      mark('warm-up', { whisper: whisperModel ?? 'not built here: Windows dictation instead' });
+    }
     if (WIN && !winHelperReady) {
       req(path.join(REPO, 'companion-cross', 'src', 'voice-win.js')).prepare(path.join(dir, 'voice-helper'));
       winHelperReady = true;
@@ -1472,9 +1488,16 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     let how: string;
     if (woke.wake) {
       const rest = voiceWin.trimWave(audio, path.join(dir, `${u.id}-request.wav`), woke.endMs);
-      const heard = await voiceWin.transcribeFile(rest);
-      text = String(heard.text ?? '');
-      how = `wake grammar (heard "${woke.heard}", ${woke.confidence}), then the request from ${woke.endMs} ms`;
+      if (whisperModel) {
+        const vad = req(path.join(REPO, 'companion-cross', 'src', 'vad.js'));
+        const heard = await voiceWin.replay(vad.readWav(readFileSync(rest)), { bin: whisperModel.bin, model: whisperModel.model, names: [WAKE_NAME] });
+        text = String(heard.text ?? '');
+        how = `wake grammar (heard "${woke.heard}", ${woke.confidence}), then the request by whisper (accurate speech) from ${woke.endMs} ms`;
+      } else {
+        const heard = await voiceWin.transcribeFile(rest);
+        text = String(heard.text ?? '');
+        how = `wake grammar (heard "${woke.heard}", ${woke.confidence}), then the request from ${woke.endMs} ms`;
+      }
     } else {
       // The wake grammar missed it: the whole sentence through dictation, the wake word found in the words.
       const heard = await voiceWin.transcribeFile(audio);
