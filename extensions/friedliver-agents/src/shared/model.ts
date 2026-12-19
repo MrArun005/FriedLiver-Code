@@ -1015,6 +1015,43 @@ export function chatStatus(chat: ChatView): ChatStatus {
   return chat.turns > 0 || chat.items.some(givenToAgent) ? 'done' : 'idle';
 }
 
+/**
+ * Where a task stands, finer than chatStatus (docs: .github/prompts/skydive.prompt.md, "keep queued, active, paused,
+ * waiting, completed, failed and cancelled tasks distinct"): what the Companion's orb and the task cards say.
+ */
+export type TaskState = 'queued' | 'working' | 'paused' | 'waiting' | 'done' | 'failed' | 'stopped';
+
+/** The notice a turn the person stopped ends with (core.ts stopNotice). */
+export const STOPPED_TEXT = 'Stopped.';
+
+export interface TaskContext {
+  /** App control is halted (SystemControl.paused()): the person took over, stopped it, or kept it paused. */
+  halted?: string;
+  /** The chat that last held the screen (DesktopLock.lastHolder): the one a halt pauses. */
+  screenChat?: string;
+}
+
+/** A used chat's task state; none for a chat nothing was asked of yet. */
+export function taskState(chat: ChatView, ctx: TaskContext = {}): TaskState | undefined {
+  switch (chatStatus(chat)) {
+    case 'idle':
+      return undefined;
+    case 'needs-you':
+      return 'waiting';
+    case 'error':
+      return 'failed';
+    case 'working':
+      // Its next screen step waits for another agent to let go of the screen: in line, not working.
+      if (chat.screenWait) return 'queued';
+      if (ctx.halted && ctx.screenChat === chat.id) return 'paused';
+      return 'working';
+    default: {
+      const last = chat.items.at(-1);
+      return last?.kind === 'notice' && last.text === STOPPED_TEXT ? 'stopped' : 'done';
+    }
+  }
+}
+
 export type BoardColumn = 'needs-you' | 'working' | 'done';
 
 /** A failed task waits on the user too (sign in, install, retry). */
@@ -1058,6 +1095,7 @@ export function stateLine(chat: ChatView): StateLine {
   }
   if (!chat.busy && chat.session?.starting) return { text: `Starting ${agentFace(chat.agent).name}…` };
   const status = chatStatus(chat);
+  if (status === 'working' && chat.screenWait) return { text: `Queued · ${chat.screenWait}` };
   if (status === 'working') {
     const plan = chat.items.findLast((i) => i.kind === 'plan');
     if (plan?.kind === 'plan' && plan.entries.length) {
@@ -1070,6 +1108,10 @@ export function stateLine(chat: ChatView): StateLine {
   if (status === 'error') {
     const last = chat.items.at(-1);
     return { text: last?.kind === 'notice' ? last.text : 'Something went wrong' };
+  }
+  if (status === 'done' && taskState(chat) === 'stopped') {
+    const queued = chat.queue?.length ?? 0;
+    return { text: queued ? `Stopped · ${queued} message${queued === 1 ? '' : 's'} waiting` : 'Stopped' };
   }
   if (status === 'done') {
     const files = chat.changedFiles;

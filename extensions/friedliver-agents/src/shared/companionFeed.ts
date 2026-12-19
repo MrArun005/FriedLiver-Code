@@ -1,6 +1,6 @@
 // What the separate Companion app (companion-app/, companion-cross/) is told about your chats: which are
 // working, which wait for you and on what, which are done. It only ever reads this; nothing comes back.
-import { chatStatus, decisions, type AppState, type ChatStatus } from './model';
+import { chatStatus, decisions, taskState, type AppState, type ChatStatus, type TaskContext, type TaskState } from './model';
 
 export interface CompanionChat {
   id: string;
@@ -8,6 +8,8 @@ export interface CompanionChat {
   /** The agent's name as the chat's tab shows it. */
   agent: string;
   status: Exclude<ChatStatus, 'idle'>;
+  /** Finer than status (queued, paused, stopped too): a Companion that does not know it reads status. */
+  state: TaskState;
   /** What it waits on you for, when it does: one short line. */
   ask?: string;
 }
@@ -31,7 +33,7 @@ function line(text: string): string {
 }
 
 /** The feed for a state: chats that have been used, newest last, without their contents. */
-export function companionFeed(state: Pick<AppState, 'chats'>, now: number, pid: number): CompanionFeed {
+export function companionFeed(state: Pick<AppState, 'chats'>, now: number, pid: number, ctx: TaskContext = {}): CompanionFeed {
   const asks = new Map<string, string>();
   for (const d of decisions(state)) if (!asks.has(d.chatId)) asks.set(d.chatId, line(d.title));
   const chats: CompanionChat[] = [];
@@ -39,7 +41,8 @@ export function companionFeed(state: Pick<AppState, 'chats'>, now: number, pid: 
     const status = chatStatus(chat);
     if (chat.readOnly || status === 'idle') continue;
     const ask = status === 'needs-you' ? asks.get(chat.id) : undefined;
-    chats.push({ id: chat.id, title: line(chat.title) || chat.label, agent: chat.label, status, ...(ask ? { ask } : {}) });
+    const task = taskState(chat, ctx) ?? 'done';
+    chats.push({ id: chat.id, title: line(chat.title) || chat.label, agent: chat.label, status, state: task, ...(ask ? { ask } : {}) });
   }
   return { version: 1, pid, updatedAt: now, chats: chats.slice(-COMPANION_FEED_MAX_CHATS) };
 }

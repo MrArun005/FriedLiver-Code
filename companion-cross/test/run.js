@@ -220,7 +220,7 @@ assert.strictEqual(a.clearOf(1188, 150, null, 1450), 1188, 'no zone: nothing to 
 const feedText = (pid, chats) => JSON.stringify({ version: 1, pid, updatedAt: 1, chats });
 const live = (pid) => pid === 7;
 const chatsA = a.readFeeds([feedText(7, [{ id: 'a', title: 'Fix login', agent: 'Claude', status: 'working' }]), feedText(8, [{ id: 'z', title: 'Gone', agent: 'Codex', status: 'working' }]), 'not json', '{"version":2}'], live);
-assert.deepStrictEqual(chatsA, [{ id: '7:a', title: 'Fix login', agent: 'Claude', status: 'working', ask: '' }], 'only a live editor window, only a feed it understands');
+assert.deepStrictEqual(chatsA, [{ id: '7:a', title: 'Fix login', agent: 'Claude', status: 'working', state: 'working', ask: '' }], 'only a live editor window, only a feed it understands');
 assert.deepStrictEqual(a.readFeeds([feedText(7, [{ id: 'a', status: 'approved' }, { id: 5, status: 'done' }, null])], live), [], 'a chat it cannot make sense of is left out');
 const chatsB = a.readFeeds([feedText(7, [{ id: 'a', title: 'Fix login', agent: 'Claude', status: 'needs-you', ask: 'Run npm test\n\u0007' }])], live);
 assert.deepStrictEqual(a.feedNews(chatsA, chatsB), [{ kind: 'needs-you', text: 'Claude needs you: Run npm test' }]);
@@ -230,6 +230,11 @@ assert.deepStrictEqual(a.feedNews(chatsB, chatsC), [{ kind: 'done', text: 'Claud
 assert.deepStrictEqual(a.feedNews([], chatsC), [], 'a chat already done when the Companion starts is not news');
 assert.deepStrictEqual(a.feedNews([], chatsB).length, 1, 'one already waiting is');
 assert.strictEqual(a.statusMark('needs-you'), '● Needs you');
+assert.strictEqual(a.statusMark('working', 'paused'), 'Ⅱ Paused', 'by its state when the feed gives one');
+assert.deepStrictEqual(chatsA.map((c) => c.state), ['working'], 'an older editor: the state is said by the status');
+const chatsD = a.readFeeds([feedText(7, [{ id: 'a', title: 'Fix login', agent: 'Claude', status: 'done', state: 'stopped' }, { id: 'b', status: 'working', state: 'made-up' }])], live);
+assert.deepStrictEqual(chatsD.map((c) => c.state), ['stopped', 'working'], 'a state it does not know is said by the status');
+assert.deepStrictEqual(a.feedNews(chatsB, chatsD.slice(0, 1)), [], 'a task the person stopped is not announced as finished');
 
 // ---- reaching into other apps: connections, shortcuts, the window list ----
 const r = require('../src/reach.js');
@@ -1046,7 +1051,7 @@ require('./whisper-logic.js').catch((err) => { console.error(err); process.exitC
   const at = island.place({ x: -1920, y: 0, width: 1920, height: 1040 });
   assert.deepStrictEqual(at, { x: -1920 + (1920 - island.WIDTH) / 2, y: island.TOP, width: island.WIDTH, height: island.HEIGHT }, 'top centre of the work area, a screen left of the main one too');
   const base = { voiceOk: true, wakeOn: true, muted: false, hearing: false, level: 0, speaking: false, working: false, name: 'Maya', bare: true };
-  assert.deepStrictEqual(island.view(base), { mode: 'ready', label: 'Say “Maya”', level: 0, mic: 'listen', micLabel: 'Talk now', busy: false, stop: false });
+  assert.deepStrictEqual(island.view(base), { mode: 'ready', label: 'Say “Maya”', level: 0, mic: 'listen', micLabel: 'Talk now', busy: false, stop: false, end: true, open: false });
   assert.strictEqual(island.view({ ...base, bare: false }).label, 'Say “Hey Maya”');
   const hearing = island.view({ ...base, hearing: true, speaking: true, working: true, level: 3 });
   assert.strictEqual(hearing.mode, 'hearing', 'listening to you wins over talking and working');
@@ -1058,6 +1063,21 @@ require('./whisper-logic.js').catch((err) => { console.error(err); process.exitC
   assert.deepStrictEqual([island.view({ ...base, muted: true }).mode, island.view({ ...base, muted: true }).busy], ['muted', false]);
   assert.strictEqual(island.view({ ...base, wakeOn: false }).label, 'Click to talk');
   assert.deepStrictEqual([island.view({ ...base, voiceOk: false }).mode, island.view({ ...base, voiceOk: false }).mic], ['off', 'none']);
+  // The editor's tasks: one that needs you wins over paused, paused over working; queued counts as running.
+  const task = (state, over = {}) => ({ id: state, agent: 'Claude', title: `Task ${state}`, ask: '', status: 'working', state, ...over });
+  const waiting = island.view({ ...base, tasks: [task('working'), task('paused'), task('waiting', { ask: 'Run npm test' })] });
+  assert.deepStrictEqual([waiting.mode, waiting.label, waiting.busy, waiting.open], ['waiting', 'Claude needs you: Run npm test', true, true]);
+  assert.strictEqual(island.view({ ...base, hearing: true, tasks: [task('waiting')] }).mode, 'hearing', 'listening to you still wins');
+  const paused = island.view({ ...base, tasks: [task('working'), task('paused')] });
+  assert.deepStrictEqual([paused.mode, paused.label, paused.stop], ['paused', 'Paused · you took over', true]);
+  assert.strictEqual(island.view({ ...base, tasks: [task('working'), task('queued'), task('done'), task('stopped')] }).label, '2 tasks working · 1 queued');
+  assert.strictEqual(island.view({ ...base, tasks: [task('queued')] }).label, 'Working on it · 1 queued');
+  assert.strictEqual(island.view({ ...base, tasks: [task('done'), task('stopped'), task('failed')] }).mode, 'ready', 'finished tasks leave her ready');
+  // End session: while a session runs (busy, or listening for her name); not when muted and idle.
+  assert.strictEqual(island.view({ ...base, muted: true }).end, false);
+  assert.strictEqual(island.view({ ...base, muted: true, tasks: [task('working')] }).end, true);
+  assert.strictEqual(island.view({ ...base, wakeOn: false }).end, false);
+  assert.deepStrictEqual(island.tasksNow(null), { waiting: undefined, paused: 0, working: 0, queued: 0 });
   // Work: a request started or added runs; an answer, a stop or an error ends it; anything else leaves it.
   assert.strictEqual(island.workingAfter(0, { type: 'started' }, 50), 50);
   assert.strictEqual(island.workingAfter(50, { type: 'sent', into: 'turn' }, 60), 60);

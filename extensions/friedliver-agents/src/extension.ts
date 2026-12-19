@@ -351,10 +351,12 @@ export class Controller {
       autoResume: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).autoResume,
       onHalt: (message) => {
         pointer.halt();
+        this.companionFeed?.schedule();
         this.systemLog.appendLine(`${new Date().toISOString()} app control halted: ${message}`);
         void vscode.window.setStatusBarMessage(`$(debug-stop) ${message}`, 8000);
       },
       onResume: (message) => {
+        this.companionFeed?.schedule();
         this.systemLog.appendLine(`${new Date().toISOString()} app control: ${message}`);
         void vscode.window.setStatusBarMessage(`$(debug-continue) ${message}`, 6000);
       },
@@ -427,7 +429,10 @@ export class Controller {
         record: (e) => void this.actionHistory.add(e),
         paused: () => system.paused(),
         idle: (signal) => system.idle(signal),
-        resume: () => system.resume(),
+        resume: () => {
+          system.resume();
+          this.companionFeed?.schedule();
+        },
         resumesByItself: () => system.resumesByItself(),
         resumed: (signal) => system.resumed(signal),
         meter: (chatId, line, percent) => this.showMeter(chatId, line, percent),
@@ -602,6 +607,9 @@ export class Controller {
       () => this.core.snapshot,
       () => vscode.workspace.getConfiguration('friedliver.companion').get<boolean>('share', true),
       (line) => this.log.warn(line),
+      undefined,
+      undefined,
+      () => ({ halted: this.systemControl?.paused(), screenChat: this.desktop.lastHolder() }),
     );
     this.companionFeed.schedule();
     perfMark('start:workforce+companion');

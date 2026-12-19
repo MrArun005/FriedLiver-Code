@@ -200,17 +200,33 @@ public struct AgentChat: Equatable {
     /// "working", "needs-you", "done" or "error".
     public let status: String
     public let ask: String
+    /// Finer than status (the editor's taskState): queued, working, paused, waiting, done, failed or stopped. From an
+    /// editor that does not write it, or one it does not know, it is said by the status.
+    public let state: String
 
-    public init(id: String, title: String, agent: String, status: String, ask: String = "") {
+    public static let states: Set<String> = ["queued", "working", "paused", "waiting", "done", "failed", "stopped"]
+
+    public init(id: String, title: String, agent: String, status: String, ask: String = "", state: String? = nil) {
         self.id = id
         self.title = title
         self.agent = agent
         self.status = status
         self.ask = ask
+        if let state, AgentChat.states.contains(state) {
+            self.state = state
+        } else {
+            self.state = ["working": "working", "needs-you": "waiting", "done": "done", "error": "failed"][status] ?? "done"
+        }
     }
 
     /// A line for a menu.
     public var mark: String {
+        switch state {
+        case "queued": return "… Queued"
+        case "paused": return "Ⅱ Paused"
+        case "stopped": return "■ Stopped"
+        default: break
+        }
         switch status {
         case "needs-you": return "● Needs you"
         case "working": return "◌ Working"
@@ -247,7 +263,7 @@ public enum AgentFeed {
             for case let chat as [String: Any] in list.prefix(30) {
                 guard let id = chat["id"] as? String, let status = chat["status"] as? String, statuses.contains(status) else { continue }
                 let title = flat(chat["title"], max: 60), agent = flat(chat["agent"], max: 30)
-                chats.append(AgentChat(id: "\(pid):\(id)", title: title.isEmpty ? "A chat" : title, agent: agent.isEmpty ? "An agent" : agent, status: status, ask: flat(chat["ask"], max: 90)))
+                chats.append(AgentChat(id: "\(pid):\(id)", title: title.isEmpty ? "A chat" : title, agent: agent.isEmpty ? "An agent" : agent, status: status, ask: flat(chat["ask"], max: 90), state: chat["state"] as? String))
             }
         }
         return chats
@@ -260,6 +276,8 @@ public enum AgentFeed {
         for chat in after {
             let old = was[chat.id]
             if let old, old.status == chat.status, old.ask == chat.ask { continue }
+            // Stopped by the person: they know; finishing is not news.
+            if chat.state == "stopped" { continue }
             switch chat.status {
             case "needs-you": news.append(News(kind: "needs-you", text: "\(chat.agent) needs you: \(chat.ask.isEmpty ? chat.title : chat.ask)"))
             case "done" where old != nil && old?.status != "done": news.append(News(kind: "done", text: "\(chat.agent) finished: \(chat.title)"))

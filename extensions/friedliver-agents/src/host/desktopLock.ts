@@ -51,6 +51,12 @@ export class DesktopLock {
   private elsewhere?: string;
   private readonly queue: Waiter[] = [];
   private readonly listeners = new Set<(s: DesktopLockState) => void>();
+  private lastChat?: string;
+
+  /** The chat that held the screen last, or holds it now: the one a take-over or a stop pauses (model.ts taskState). */
+  lastHolder(): string | undefined {
+    return this.lastChat;
+  }
 
   /**
    * `machine`: the lock file every FriedLiver window on this computer shares; without it, this window only.
@@ -191,6 +197,7 @@ export class DesktopLock {
     }, max);
     timer.unref?.();
     this.holder = { chatId: w.chatId, name: w.name, since: this.now(), lease, timer };
+    this.lastChat = w.chatId;
     w.grant(lease);
     this.tellWaiting();
   }

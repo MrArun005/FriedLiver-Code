@@ -66,6 +66,7 @@ import {
   lineStats,
   parseMention,
   reduce,
+  STOPPED_TEXT,
   titleFrom,
   topicTitle,
   type Action,
@@ -2886,7 +2887,7 @@ export function modelProblem(text: string): { model: string; outdated: boolean }
 function stopNotice(reason: acp.StopReason, agent: string): Item {
   switch (reason) {
     case 'cancelled':
-      return { kind: 'notice', tone: 'info', text: 'Stopped.' };
+      return { kind: 'notice', tone: 'info', text: STOPPED_TEXT };
     case 'max_tokens':
       return { kind: 'notice', tone: 'info', text: `${agent} reached its output limit. Send "continue" to go on.`, actions: [{ label: 'Try again', do: 'retry' }] };
     case 'max_turn_requests':

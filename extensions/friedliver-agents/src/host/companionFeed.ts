@@ -4,7 +4,7 @@
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { AppState } from '../shared/model';
+import type { AppState, TaskContext } from '../shared/model';
 import { companionFeed, sameFeed, type CompanionFeed } from '../shared/companionFeed';
 
 /** One file to each editor window, so two windows do not write over each other. */
@@ -24,6 +24,8 @@ export class CompanionFeedFile {
     private readonly log?: (line: string) => void,
     readonly file = companionFeedPath(),
     private readonly delayMs = 300,
+    /** Whether app control is halted and which chat it holds: for paused tasks. */
+    private readonly context: () => TaskContext = () => ({}),
   ) {}
 
   /** Something changed: write the feed soon, if it says something new. */
@@ -39,7 +41,7 @@ export class CompanionFeedFile {
     this.writing = this.writing.then(async () => {
       if (this.stopped) return;
       if (!this.enabled()) return this.remove();
-      const feed = companionFeed(this.read(), Date.now(), process.pid);
+      const feed = companionFeed(this.read(), Date.now(), process.pid, this.context());
       if (sameFeed(this.written, feed)) return;
       try {
         await mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });

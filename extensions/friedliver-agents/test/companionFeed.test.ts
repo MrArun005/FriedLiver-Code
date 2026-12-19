@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CompanionFeedFile, companionFeedPath } from '../src/host/companionFeed';
 import { COMPANION_FEED_MAX_CHATS, companionFeed, sameFeed } from '../src/shared/companionFeed';
-import type { AppState, ChatView, Item } from '../src/shared/model';
+import { STOPPED_TEXT, stateLine, taskState, type AppState, type ChatView, type Item } from '../src/shared/model';
 
 function chat(id: string, over: Partial<ChatView> = {}): ChatView {
   return { id, agent: 'claude', label: 'Claude', title: `Task ${id}`, cwd: '/w', createdAt: 1, busy: false, changedFiles: 0, items: [], turns: 1, ...over } as ChatView;
@@ -17,14 +17,14 @@ describe('the Companion feed', () => {
     const feed = companionFeed(state, 5, 42);
     expect(feed).toMatchObject({ version: 1, pid: 42, updatedAt: 5 });
     expect(feed.chats).toEqual([
-      { id: 'a', title: 'Task a', agent: 'Claude', status: 'working' },
-      { id: 'c', title: 'Task c', agent: 'Claude', status: 'done' },
+      { id: 'a', title: 'Task a', agent: 'Claude', status: 'working', state: 'working' },
+      { id: 'c', title: 'Task c', agent: 'Claude', status: 'done', state: 'done' },
     ]);
   });
 
   it('says what a waiting chat waits on, in one line', () => {
     const feed = companionFeed({ chats: [chat('a', { busy: true, items: [command] }), chat('b', { busy: true })] }, 1, 1);
-    expect(feed.chats[0]).toEqual({ id: 'a', title: 'Task a', agent: 'Claude', status: 'needs-you', ask: 'Run npm test' });
+    expect(feed.chats[0]).toEqual({ id: 'a', title: 'Task a', agent: 'Claude', status: 'needs-you', state: 'waiting', ask: 'Run npm test' });
     expect(feed.chats[1].ask).toBeUndefined();
   });
 
@@ -49,7 +49,40 @@ describe('the Companion feed', () => {
     expect(sameFeed(companionFeed(state, 1, 1), companionFeed({ chats: [chat('a')] }, 1, 1))).toBe(false);
     expect(sameFeed(undefined, companionFeed(state, 1, 1))).toBe(false);
   });
-});
+
+  it('keeps queued, paused, stopped and failed tasks apart from working and done ones', () => {
+    const stopped: Item = { kind: 'notice', tone: 'info', text: STOPPED_TEXT };
+    const failed: Item = { kind: 'notice', tone: 'error', text: 'Claude could not start' };
+    const state = {
+      chats: [
+        chat('queued', { busy: true, screenWait: 'Waiting for the screen (Codex is using it)' }),
+        chat('paused', { busy: true }),
+        chat('working', { busy: true }),
+        chat('stopped', { items: [stopped] }),
+        chat('failed', { items: [failed] }),
+        chat('done'),
+      ],
+    };
+    const states = (ctx = {}) => companionFeed(state, 1, 1, ctx).chats.map((c) => [c.id, c.state, c.status]);
+    expect(states({ halted: 'Stopped by the person (Esc twice).', screenChat: 'paused' })).toEqual([
+      ['queued', 'queued', 'working'],
+      ['paused', 'paused', 'working'],
+      ['working', 'working', 'working'],
+      ['stopped', 'stopped', 'done'],
+      ['failed', 'failed', 'error'],
+      ['done', 'done', 'done'],
+    ]);
+    // Nothing halted: the chat that held the screen works on.
+    expect(states({ screenChat: 'paused' })[1]).toEqual(['paused', 'working', 'working']);
+  });
+
+  it('a task card says it is queued or stopped', () => {
+    expect(stateLine(chat('q', { busy: true, screenWait: 'Waiting for the screen (Codex is using it)' })).text).toBe('Queued · Waiting for the screen (Codex is using it)');
+    const stopped: Item = { kind: 'notice', tone: 'info', text: STOPPED_TEXT };
+    expect(stateLine(chat('s', { items: [stopped] })).text).toBe('Stopped');
+    expect(stateLine(chat('s', { items: [stopped], queue: [{ id: 'm', text: 'next' } as never, { id: 'n', text: 'more' } as never] })).text).toBe('Stopped · 2 messages waiting');
+    expect(taskState(chat('n', { turns: 0 }))).toBeUndefined();
+  });});
 
 describe('the Companion feed file', () => {
   it('is written for you alone, rewritten only when something changed, removed when sharing is off or the editor closes', async () => {

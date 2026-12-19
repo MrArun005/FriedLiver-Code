@@ -194,6 +194,9 @@ function clearOf(x, size, zone, max) {
 
 // ---------- the editor's agents: what its feed files say, and what is news ----------
 const FEED_STATUS = new Set(['working', 'needs-you', 'done', 'error']);
+// Finer than status, from an editor that writes it (model.ts taskState); from an older one, said by its status.
+const FEED_STATE = new Set(['queued', 'working', 'paused', 'waiting', 'done', 'failed', 'stopped']);
+const STATE_OF = { working: 'working', 'needs-you': 'waiting', done: 'done', error: 'failed' };
 // eslint-disable-next-line no-control-regex
 const flat = (text, max) => label(String(text || '').replace(/[\u0000-\u001f\u007f]+/g, ' '), max);
 
@@ -206,7 +209,7 @@ function readFeeds(texts, alive) {
     if (!feed || feed.version !== 1 || !Number.isInteger(feed.pid) || !Array.isArray(feed.chats) || !alive(feed.pid)) continue;
     for (const c of feed.chats.slice(0, 30)) {
       if (!c || typeof c.id !== 'string' || !FEED_STATUS.has(c.status)) continue;
-      chats.push({ id: `${feed.pid}:${c.id}`, title: flat(c.title, 60) || 'A chat', agent: flat(c.agent, 30) || 'An agent', status: c.status, ask: c.ask ? flat(c.ask, 90) : '' });
+      chats.push({ id: `${feed.pid}:${c.id}`, title: flat(c.title, 60) || 'A chat', agent: flat(c.agent, 30) || 'An agent', status: c.status, state: FEED_STATE.has(c.state) ? c.state : STATE_OF[c.status], ask: c.ask ? flat(c.ask, 90) : '' });
     }
   }
   return chats;
@@ -219,6 +222,8 @@ function feedNews(before, after) {
   for (const c of after) {
     const old = was.get(c.id);
     if (old && old.status === c.status && old.ask === c.ask) continue;
+    // Stopped by the person: they know; finishing is not news.
+    if (c.state === 'stopped') continue;
     if (c.status === 'needs-you') news.push({ kind: 'needs-you', text: `${c.agent} needs you: ${c.ask || c.title}` });
     else if (c.status === 'done' && old && old.status !== 'done') news.push({ kind: 'done', text: `${c.agent} finished: ${c.title}` });
     else if (c.status === 'error' && old) news.push({ kind: 'error', text: `${c.agent} hit a problem: ${c.title}` });
@@ -226,9 +231,9 @@ function feedNews(before, after) {
   return news;
 }
 
-/** A mark for a menu line. */
-function statusMark(status) {
-  return { 'needs-you': '● Needs you', working: '◌ Working', done: '✓ Done', error: '! Problem' }[status] || status;
+/** A mark for a menu line: by the task's state when the feed gives it, else by its status. */
+function statusMark(status, state) {
+  return ({ queued: '… Queued', paused: 'Ⅱ Paused', stopped: '■ Stopped' })[state] || { 'needs-you': '● Needs you', working: '◌ Working', done: '✓ Done', error: '! Problem' }[status] || status;
 }
 
 /**

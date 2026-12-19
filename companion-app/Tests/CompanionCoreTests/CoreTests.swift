@@ -319,6 +319,21 @@ final class PowersAndAgentsTests: XCTestCase {
         XCTAssertEqual(AgentFeed.news(before: [], after: waiting).count, 1, "one already waiting is")
         XCTAssertEqual(waiting[0].mark, "● Needs you")
     }
+
+    func testTaskStatesComeFromTheFeedOrFromTheStatus() {
+        let live = { (pid: Int) in pid == 7 }
+        let chats = AgentFeed.read(texts: [feed(7, [
+            "{\"id\":\"a\",\"title\":\"Fix login\",\"agent\":\"Claude\",\"status\":\"working\",\"state\":\"paused\"}",
+            "{\"id\":\"b\",\"title\":\"Docs\",\"agent\":\"Codex\",\"status\":\"error\"}",
+            "{\"id\":\"c\",\"title\":\"Build\",\"agent\":\"Claude\",\"status\":\"working\",\"state\":\"made-up\"}",
+            "{\"id\":\"d\",\"title\":\"Deploy\",\"agent\":\"Claude\",\"status\":\"done\",\"state\":\"stopped\"}",
+        ].joined(separator: ","))], alive: live)
+        XCTAssertEqual(chats.map(\.state), ["paused", "failed", "working", "stopped"], "the feed's state; else one said by the status")
+        XCTAssertEqual(chats[0].mark, "Ⅱ Paused")
+        XCTAssertEqual(chats[3].mark, "■ Stopped")
+        let before = [AgentChat(id: "7:d", title: "Deploy", agent: "Claude", status: "working")]
+        XCTAssertEqual(AgentFeed.news(before: before, after: [chats[3]]), [], "a task the person stopped is not announced as finished")
+    }
 }
 
 final class ReachTests: XCTestCase {

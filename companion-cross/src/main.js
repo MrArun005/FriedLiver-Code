@@ -600,7 +600,7 @@ function agentItems() {
   if (!agents.length) return [{ label: 'No chats running in FriedLiver', enabled: false }, { label: 'Open FriedLiver', click: openEditor }];
   const order = { 'needs-you': 0, error: 1, working: 2, done: 3 };
   const items = [...agents].sort((a, b) => order[a.status] - order[b.status]).slice(0, 15).map((c) => ({
-    label: `${alive.statusMark(c.status)}  ·  ${c.agent}: ${alive.label(c.ask || c.title, 44)}`, click: openEditor,
+    label: `${alive.statusMark(c.status, c.state)}  ·  ${c.agent}: ${alive.label(c.ask || c.title, 44)}`, click: openEditor,
   }));
   return [...items, { type: 'separator' }, { label: 'Open FriedLiver', click: openEditor }];
 }
@@ -1654,7 +1654,7 @@ let workingSince = 0;
 const islandOn = () => settings.mayaTop !== false;
 function islandState() {
   return island.view({ voiceOk: VOICE.ok, wakeOn: !!settings.wakeWord, muted: !!settings.wakeMuted, hearing: !!voiceNow.listening, level: voiceNow.level,
-    speaking: Date.now() < speakingUntil, working: island.stillWorking(workingSince, Date.now()), name: wakeNameNow(), bare: wakeBareNow() });
+    speaking: Date.now() < speakingUntil, working: island.stillWorking(workingSince, Date.now()), name: wakeNameNow(), bare: wakeBareNow(), tasks: agents });
 }
 function islandUpdate() {
   if (!islandWin || islandWin.isDestroyed()) return;
@@ -1708,10 +1708,22 @@ async function islandStop() {
   voiceLink = voiceLink || new VoiceLink(voiceReply);
   if (await voiceLink.connect()) voiceLink.send(voice.wire.typed('stop'));
 }
+/**
+ * End session: Stop, and she no longer listens for her name (muted) until you click her or unmute her. Late replies
+ * from the editor are still said in the chat, never acted on here.
+ */
+async function islandEnd() {
+  await islandStop();
+  if (settings.wakeWord && !settings.wakeMuted) toggleWakeMute();
+  islandUpdate();
+}
 const fromIsland = (e) => islandWin && !islandWin.isDestroyed() && e.sender === islandWin.webContents;
 ipcMain.handle('island:state', (e) => (fromIsland(e) ? islandState() : null));
 ipcMain.on('island:listen', (e) => { if (fromIsland(e)) islandListen(); });
 ipcMain.on('island:stop', (e) => { if (fromIsland(e)) islandStop().catch((err) => logError('island stop', err)); });
+ipcMain.on('island:end', (e) => { if (fromIsland(e)) islandEnd().catch((err) => logError('island end', err)); });
+// A task that needs you: its line brings the editor forward, where it is answered (the Companion approves nothing).
+ipcMain.on('island:open', (e) => { if (fromIsland(e)) openEditor(); });
 ipcMain.on('island:hover', (e, on) => { if (fromIsland(e)) islandWin.setIgnoreMouseEvents(!on, { forward: true }); });
 
 // ---------- take notes of a call: both sides, heard on this PC, notes made by FriedLiver's agent ----------

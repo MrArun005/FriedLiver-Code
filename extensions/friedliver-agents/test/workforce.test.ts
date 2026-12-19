@@ -46,6 +46,8 @@ describe('the desktop lock', () => {
     expect(most).toBe(1);
     expect(log).toEqual(['Pilot in', 'Pilot out', 'Forge in', 'Forge out', 'Scout in', 'Scout out']);
     expect(lock.state()).toEqual({ waiting: [] });
+    // The last to hold it is remembered after it let go: a stop or a take-over pauses that task.
+    expect(lock.lastHolder()).toBe('Scout');
   });
 
   it('the task the person just spoke to goes first in line, never ahead of the holder, and only for a while', async () => {
