@@ -2767,7 +2767,7 @@ export class SystemControl {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
             await this.checked(exec, signal);
             if (!this.openWaitMs()) return `Opened ${app.name}${named}.`;
-            return this.openedApp(call.app, app.name, before, signal);
+            return this.openedApp(call.app, app.name, before, signal, named);
           });
         }
         if ('path' in call) {
@@ -3647,7 +3647,8 @@ export class SystemControl {
    * After system_open started an app: waits (OPEN_WAIT_MS at most) for its window, preferring a process that was not
    * running before, and remembers which app the name means. Says honestly when the window is not up yet.
    */
-  private async openedApp(asked: string, name: string, before: { apps: RunningApp[] } | undefined, signal: AbortSignal): Promise<string> {
+  /** `named`: " (the app named …)" when the person said it otherwise, so the agent knows which app it got. */
+  private async openedApp(asked: string, name: string, before: { apps: RunningApp[] } | undefined, signal: AbortSignal, named = ''): Promise<string> {
     const old = new Set((before?.apps ?? []).map((a) => a.pid));
     const end = Date.now() + this.openWaitMs();
     for (;;) {
@@ -3671,7 +3672,7 @@ export class SystemControl {
           // The window it opened (in front now) is the one later steps act in, never another window of the app.
           await this.pinFront(found, asked, signal);
           const shownAs = appKey(found.name) !== appKey(asked) ? ` It runs as ${quote(found.name)}; system_ui_* calls may name it ${quote(asked)} or ${quote(found.name)}.` : '';
-          return `Opened ${name}: its window is up${window?.title ? ` (${quote(plain(window.title, 80))})` : ''}.${shownAs}`;
+          return `Opened ${name}${named}: its window is up${window?.title ? ` (${quote(plain(window.title, 80))})` : ''}.${shownAs}`;
         }
       }
       if (Date.now() >= end) break;

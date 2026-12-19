@@ -193,7 +193,8 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
       }
       quit(['notepad', 'notepad++']);
       const said = await run({ tool: 'system_open', app: 'notepad plus plus' });
-      expect(said).toBe(`Opened ${npp} (the app named “notepad plus plus”).`);
+      // Its window's title follows when one is up (the open waits for it).
+      expect(said.startsWith(`Opened ${npp} (the app named “notepad plus plus”)`), said).toBe(true);
       expect((await until(() => processes('notepad++'), (x) => x.length > 0, 20_000)).length).toBeGreaterThan(0);
       expect(processes('notepad')).toEqual([]);
       // And brought forward by its name as a person says it (its process is "notepad++").
@@ -316,7 +317,8 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
       const p = await sys.prepare({ tool: 'system_open', app: 'textedit' });
       expect(p.text).toBe('TextEdit');
       quit(['TextEdit']);
-      expect(await run({ tool: 'system_open', app: 'text edit' })).toBe('Opened TextEdit (the app named “text edit”).');
+      const said = await run({ tool: 'system_open', app: 'text edit' });
+      expect(said.startsWith('Opened TextEdit (the app named “text edit”)'), said).toBe(true);
       expect(await until(() => windowed().some((w) => w.name === 'TextEdit'), (x) => x, 20_000)).toBe(true);
       quit(['TextEdit']);
     }, 120_000);

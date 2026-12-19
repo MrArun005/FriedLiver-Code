@@ -163,7 +163,7 @@ public enum VoiceWire {
         case .error: return say(reply)
         case .notes(_, let partial, _): return partial ? nil : "Notes ready."
         case .notesError: return say(reply)
-        case .ready, .sent, .notesWorking: return nil
+        case .ready, .sent, .notesWorking, .done: return nil
         }
     }
 }
