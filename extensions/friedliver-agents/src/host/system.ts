@@ -770,6 +770,18 @@ public static class FlUi {
     } catch (Exception) { return false; }
   }
 
+  /// The control is in a dialog (Save As, Open, a message box), not in an ordinary window.
+  static bool InDialog(AutomationElement e) {
+    try {
+      var root = AutomationElement.RootElement;
+      for (var up = e; up != null && !Automation.Compare(up, root); up = Walker.GetParent(up)) {
+        if (IsDialog(up)) return true;
+        if (up.Current.ControlType == ControlType.Window) return false;
+      }
+    } catch (Exception) { }
+    return false;
+  }
+
   /// What the dialog holding this control says ("first.txt already exists. Do you want to replace it?"), from its
   /// text; "" in an ordinary window. The host weighs it with the button's own name.
   static string Question(AutomationElement e) {
@@ -1332,7 +1344,7 @@ const PS_UI_POINTER_CS = String.raw`
       var e = FocusIn(pid);
       if (e == null) return Answer("none", true);
       if (Secure(e)) return Answer("secure", true);
-      return Answer("role", RoleOf(e), "name", NameOf(e), "secure", false, "frame", FrameOf(e));
+      return Answer("role", RoleOf(e), "name", NameOf(e), "secure", false, "frame", FrameOf(e), "dialog", InDialog(e));
     } catch (Exception x) { return Failed(x); }
   }
 
@@ -3570,7 +3582,7 @@ export class SystemControl {
     const app = await this.uiApp(call.app);
     const pid = String(app.pid);
     const focused = async (signal: AbortSignal) => {
-      const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; frame?: unknown }>(this.uiExec(['focused', pid]), app.name, call, signal);
+      const f = await this.pointer<{ role?: string; name?: string; secure?: boolean; none?: boolean; frame?: unknown; dialog?: boolean }>(this.uiExec(['focused', pid]), app.name, call, signal);
       if (f.secure) throw new Error(PASSWORD_FIELD);
       const role = plain(f.role ?? '', 40);
       const label = plain(f.name ?? '', 120);
@@ -3585,7 +3597,10 @@ export class SystemControl {
     // A newline is the Return key: it sends in a chat and submits a form, but in an editor it is a new line.
     const risk = worse(appRisk(app.name), hasLineBreak(call.text) ? returnRisk(app.name, f.none ? '' : role, label) : 'none');
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.
-    const overwrite = this.selectedAll.has(app.pid) && !this.emptyDocument(app.pid) && !this.ownDocument(app.pid);
+    // Select all in a one-line field of a dialog (Save As's file name) selects only that field: typing replaces a name,
+    // not the document behind it, so it is not asked about as replacing text (a hands-free save stopped there).
+    const oneLine = !f.none && f.dialog === true && (role === 'text field' || role === 'combo box');
+    const overwrite = this.selectedAll.has(app.pid) && !oneLine && !this.emptyDocument(app.pid) && !this.ownDocument(app.pid);
     return {
       tool: call.tool,
       target: `app:${app.name}`,

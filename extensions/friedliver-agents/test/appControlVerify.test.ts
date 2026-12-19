@@ -12,7 +12,7 @@ const RUNNING = JSON.stringify({ apps: [{ name: 'Notes', pid: 501, path: '/Appli
 
 type Node = { id: string; role: string; name: string; value?: string };
 /** A Notes window the mocked app changes as it is acted on: `onAct` is the app's reaction. */
-function app(nodes: Node[], onAct: (e: Exec, nodes: Node[]) => Node[] = (_e, n) => n) {
+function app(nodes: Node[], onAct: (e: Exec, nodes: Node[]) => Node[] = (_e, n) => n, focus?: object) {
   let window = nodes;
   const runs: Exec[] = [];
   const sys = new SystemControl({
@@ -27,6 +27,7 @@ function app(nodes: Node[], onAct: (e: Exec, nodes: Node[]) => Node[] = (_e, n) 
       if (e.file !== HELPER) return { code: 0, stdout: e.args.some((a) => a === JXA.running) ? RUNNING : RUNNING, stderr: '' };
       let out: object = { ok: true };
       if (e.args[0] === 'describe') out = window.find((n) => n.id === e.args[2]) ?? { error: 'gone' };
+      else if (e.args[0] === 'focused' && focus) out = focus;
       else if (e.args[0] === 'read') out = { title: 'Shopping', nodes: e.args[2] === '-' ? window : window.filter((n) => n.id === e.args[2]) };
       else if (e.args[0] === 'act' || e.args[0] === 'keys' || e.args[0] === 'type') window = onAct(e, window).map((n) => ({ ...n }));
       return { code: 0, stdout: JSON.stringify({ trusted: true, ...out }) + '\n', stderr: '' };
@@ -121,6 +122,19 @@ describe('typing into an empty document is read back', () => {
     await read(theirs.sys);
     await keys(theirs.sys);
     expect((await theirs.sys.prepare({ tool: 'system_ui_type', app: 'Notes', text: TIPS })).overwrite).toBe(true);
+  });
+
+  it("select all in a dialog's one-line field (Save As's file name) replaces only that name: not asked about; the same field outside a dialog is", async () => {
+    const keys = async (sys: SystemControl) => (await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+a' })).run(signal);
+    const doc: Node[] = [{ id: '0', role: 'window', name: 'Notes' }, { id: '0.0', role: 'text area', name: 'Text editor', value: 'their notes' }];
+    const save = app(doc, undefined, { role: 'text field', name: 'File name:', secure: false, dialog: true });
+    await read(save.sys);
+    await keys(save.sys);
+    expect((await save.sys.prepare({ tool: 'system_ui_type', app: 'Notes', text: 'C:/work/tips.txt' })).overwrite).toBeUndefined();
+    const field = app(doc, undefined, { role: 'text field', name: 'Editor', secure: false, dialog: false });
+    await read(field.sys);
+    await keys(field.sys);
+    expect((await field.sys.prepare({ tool: 'system_ui_type', app: 'Notes', text: 'C:/work/tips.txt' })).overwrite).toBe(true);
   });
 
   it('read back cut short is checked only as far as it goes; a document that held text before is not checked', async () => {
