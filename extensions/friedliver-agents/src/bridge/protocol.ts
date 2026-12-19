@@ -52,7 +52,7 @@ export type BridgeCall =
 /** The OS actions (shared/system.ts): exactly one target for open and focus. */
 export type SystemCall =
   | { tool: 'system_open'; app: string }
-  | { tool: 'system_open'; path: string }
+  | { tool: 'system_open'; path: string; in?: string }
   | { tool: 'system_open'; url: string; in?: string }
   | { tool: 'system_apps' | 'system_clipboard_read' | 'system_screen' }
   | { tool: 'system_focus'; app: string }
@@ -195,9 +195,10 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       return { tool };
     case 'system_open': {
       const key = oneOf(a, ['app', 'path', 'url']);
-      if (a.in !== undefined && key !== 'url') return null;
+      // `in`: a link in a browser the person has, or a file in exactly the app the person named.
+      if (a.in !== undefined && (key === 'app' || !name(a.in))) return null;
       if (key === 'app') return name(a.app) ? { tool, app: a.app } : null;
-      if (key === 'path') return name(a.path) ? { tool, path: a.path } : null;
+      if (key === 'path') return name(a.path) ? { tool, path: a.path, ...(a.in !== undefined ? { in: a.in as string } : {}) } : null;
       if (key === 'url') {
         // In a browser the person has, by name (the direct route: one launch straight to the page, no tab, no typing).
         if (a.in !== undefined && !name(a.in)) return null;

@@ -33,6 +33,10 @@ import { SAY_LIMITS, sayRuns } from '../shared/say';
 import { ScreenControl } from './screen';
 import { setLinuxControl } from './controlPlatform';
 import { isSettingsApp, searchKeys, settingsRisk, systemKeys } from '../shared/screenRisk';
+import { askedFile, isSaveNameField, matchApp, nameScore, notInstalledAnswer, savedInstead, savedNote, severalAnswer } from '../shared/appMatch';
+
+/** What the Windows helper says after filling a Save dialog's file name (FlUi.SaveName). */
+type SaveAnswer = { save?: boolean; typeBefore?: unknown; type?: unknown; changed?: boolean; quoted?: boolean; folder?: unknown };
 
 /** The systems FriedLiver controls apps on without a helper being found first. */
 export type OsPlatform = 'mac' | 'win';
@@ -985,6 +989,9 @@ public static class FlUi {
         for (int i = 0; ; i++) {
           try { e.SetFocus(); break; } catch (InvalidOperationException) { if (i >= 4) throw; System.Threading.Thread.Sleep(100); }
         }
+      } else if (action == "savename") {
+        // Exactly the file name asked for (docs/SYSTEM-CONTROL.md): in a Save dialog, its "Save as type" first.
+        return SaveName(e, value ?? "", background);
       } else if (action == "set") {
         // A Win32 text box first through its own messages: Value's WM_SETTEXT changes what it shows but not always
         // what its dialog acts on (Save As kept the old file name, and offered to replace that file).
@@ -998,6 +1005,121 @@ public static class FlUi {
       }
       return Answer("ok", true);
     } catch (Exception x) { return Failed(x); }
+  }
+
+  /// The file name typed into a Save dialog's "File name", saved exactly as asked: Notepad (and others) add ".txt" to
+  /// "game.cpp" while "Save as type" is "Text documents (*.txt)". So "Save as type" is set first to "All files (*.*)"
+  /// (or to a type that lists the extension); where there is no such type, the name goes in quotes, which tells the
+  /// dialog to add nothing. Then the name. Outside a Save dialog this is an ordinary fill. The answer names the type
+  /// and the dialog's folder (its address bar), for the host's check on disk after the save.
+  static string SaveName(AutomationElement field, string value, bool background) {
+    // "File name:" is a combo box with an edit inside: the edit, whose own messages the dialog acts on (a combo box's
+    // Value changes what it shows, and the dialog can save under the old name).
+    try {
+      if (field.Current.ControlType == ControlType.ComboBox) {
+        var edit = field.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+        if (edit != null) field = edit;
+      }
+    } catch (Exception) { }
+    AutomationElement dialog = null;
+    var up = TreeWalker.RawViewWalker.GetParent(field);
+    while (up != null && !Automation.Compare(up, AutomationElement.RootElement)) {
+      if (up.Current.ControlType == ControlType.Window) { dialog = up; break; }
+      up = TreeWalker.RawViewWalker.GetParent(up);
+    }
+    AutomationElement types = null;
+    // A Save dialog, not an Open one (which has "File name" and a type too): its title or its own button says Save.
+    bool saving = false;
+    if (dialog != null) {
+      if ((dialog.Current.Name ?? "").IndexOf("save", StringComparison.OrdinalIgnoreCase) >= 0) saving = true;
+      else {
+        var ok = dialog.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "1"));
+        if (ok != null && (ok.Current.Name ?? "").Trim().StartsWith("Save", StringComparison.OrdinalIgnoreCase)) saving = true;
+      }
+    }
+    if (dialog != null && saving) {
+      types = dialog.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "FileTypeControlHost"));
+      if (types == null) {
+        foreach (AutomationElement c in dialog.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox))) {
+          var n = c.Current.Name ?? "";
+          if (n.StartsWith("Save as type", StringComparison.OrdinalIgnoreCase) || n.StartsWith("Save as", StringComparison.OrdinalIgnoreCase) && n.IndexOf("type", StringComparison.OrdinalIgnoreCase) >= 0) { types = c; break; }
+        }
+      }
+    }
+    object p;
+    if (types == null) {
+      if (!ReplaceText(field, value, background)) {
+        if (!field.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) return Answer("error", "that control does not take this action");
+        ((ValuePattern)p).SetValue(value);
+      }
+      return Answer("ok", true, "save", false);
+    }
+    string bare = value.Trim().Trim('"');
+    int cut = Math.Max(bare.LastIndexOf('\\'), bare.LastIndexOf('/'));
+    string name = bare.Substring(cut + 1);
+    int dot = name.LastIndexOf('.');
+    string ext = dot > 0 ? name.Substring(dot + 1).ToLowerInvariant() : "";
+    string before = TypeNow(types);
+    string now = before;
+    bool changed = false;
+    var options = new List<string>();
+    if (ext.Length > 0 && !TypeKeeps(before, ext)) {
+      try { if (types.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p)) { ((ExpandCollapsePattern)p).Expand(); System.Threading.Thread.Sleep(150); } } catch (Exception) { }
+      AutomationElement pick = null;
+      AutomationElement listed = null;
+      foreach (AutomationElement item in types.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem))) {
+        var n = item.Current.Name ?? "";
+        options.Add(n);
+        if (pick == null && (n.IndexOf("*.*", StringComparison.Ordinal) >= 0 || n.Trim().StartsWith("All files", StringComparison.OrdinalIgnoreCase))) pick = item;
+        if (listed == null && n.ToLowerInvariant().IndexOf("*." + ext, StringComparison.Ordinal) >= 0) listed = item;
+      }
+      if (pick == null) pick = listed;
+      if (pick != null) {
+        try {
+          if (pick.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) ((SelectionItemPattern)p).Select();
+          else if (pick.TryGetCurrentPattern(InvokePattern.Pattern, out p)) ((InvokePattern)p).Invoke();
+        } catch (Exception) { }
+      }
+      try { if (types.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out p) && ((ExpandCollapsePattern)p).Current.ExpandCollapseState != ExpandCollapseState.Collapsed) ((ExpandCollapsePattern)p).Collapse(); } catch (Exception) { }
+      System.Threading.Thread.Sleep(150);
+      now = TypeNow(types);
+      changed = now != before && TypeKeeps(now, ext);
+    }
+    // The name in quotes too, which the dialog saves as it is: a type chosen through UI Automation shows in the box,
+    // but a Win32 combo box does not always tell its dialog (no selection-change message), which then adds ".txt".
+    bool quoted = ext.Length > 0 && !TypeKeeps(before, ext);
+    string typed = quoted ? "\"" + bare + "\"" : value;
+    if (!ReplaceText(field, typed, background)) {
+      if (!field.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) return Answer("error", "that control does not take this action");
+      if (!background) { try { field.SetFocus(); } catch (Exception) { } }
+      ((ValuePattern)p).SetValue(typed);
+    }
+    string folder = "";
+    foreach (AutomationElement bar in dialog.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ToolBar))) {
+      var n = bar.Current.Name ?? "";
+      if (n.StartsWith("Address: ", StringComparison.Ordinal)) { folder = n.Substring(9); break; }
+    }
+    return Answer("ok", true, "save", true, "typeBefore", before, "type", now, "changed", changed, "quoted", quoted, "folder", folder, "options", options);
+  }
+
+  static string TypeNow(AutomationElement types) {
+    object p;
+    try {
+      if (types.TryGetCurrentPattern(SelectionPattern.Pattern, out p)) {
+        var sel = ((SelectionPattern)p).Current.GetSelection();
+        if (sel.Length > 0) return sel[0].Current.Name ?? "";
+      }
+      if (types.TryGetCurrentPattern(ValuePattern.Pattern, out p)) return ((ValuePattern)p).Current.Value ?? "";
+    } catch (Exception) { }
+    return "";
+  }
+
+  /// As typeKeeps in appMatch.ts: "All files (*.*)", or a type that lists *.ext.
+  static bool TypeKeeps(string type, string ext) {
+    var t = (type ?? "").ToLowerInvariant();
+    if (t.IndexOf("*.*", StringComparison.Ordinal) >= 0 || t.Trim().StartsWith("all files", StringComparison.Ordinal)) return true;
+    foreach (Match m in Regex.Matches(t, @"\*\.([a-z0-9_+-]+)")) if (m.Groups[1].Value == ext) return true;
+    return false;
   }
 
   /// A Win32 edit's text, replaced through the control's own messages as a paste would (select all, replace the
@@ -1718,6 +1840,8 @@ Start-Process -FilePath 'explorer.exe' -ArgumentList @(('shell:AppsFolder\' + $i
   /** An http(s) URL, checked before: the default browser. */
   openUrl: String.raw`Start-Process -FilePath ([string]$d.url)`,
   openUrlIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string]$d.url)`,
+  /** A file in exactly the app named (its Start Menu shortcut), the file quoted as one argument (a path holds no "). */
+  openFileIn: String.raw`Start-Process -FilePath ([string]$d.path) -ArgumentList @([string][char]34 + [string]$d.file + [string][char]34)`,
   focus: String.raw`Add-Type -AssemblyName Microsoft.VisualBasic
 [Microsoft.VisualBasic.Interaction]::AppActivate([int]$d.pid)`,
   clipboardRead: String.raw`$t = Get-Clipboard -Raw
@@ -1880,6 +2004,11 @@ function linuxNotify(d: { title: string; body?: string }): Exec {
 // ---- What may be opened ----
 
 /** Documents, images and media: what an agent may open as a file. Programs, scripts, shortcuts, web pages and macro formats never. */
+/** What the agent is told when Windows asked which app should open a file instead of opening it. */
+const OPEN_WITH_ASKED = (file: string) =>
+  `Windows did not open ${file}: it is asking which app should open it (its "Select an app to open this file" dialog, the app "OpenWith", is open). ` +
+  'Nothing has opened the file. Ask the person which app to use (or let them answer the dialog), then open it with system_open `path` and `in` set to that app, for example "Notepad".';
+
 export const OPEN_EXTENSIONS = new Set(
   (
     'pdf txt md markdown rtf docx xlsx pptx odt ods odp key numbers pages csv tsv json log epub ' +
@@ -2489,17 +2618,35 @@ export class SystemControl {
           const app = await this.installedApp(call.app);
           const store = storeAppId(app.path);
           const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path]) : store ? powershell(PS.openStoreApp, { id: store }, this.env) : powershell(PS.openPath, { path: app.path }, this.env);
+          const named = app.name.toLowerCase() === call.app.trim().toLowerCase() ? '' : ` (the app named ${quote(call.app)})`;
           return done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
             await this.checked(exec, signal);
-            if (!this.openWaitMs()) return `Opened ${app.name}.`;
+            if (!this.openWaitMs()) return `Opened ${app.name}${named}.`;
             return this.openedApp(call.app, app.name, before, signal);
           });
         }
         if ('path' in call) {
           const real = await this.openablePath(call.path);
-          const exec = p === 'mac' ? { file: MAC_BIN.open, args: [real] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['xdg-open', real]) : powershell(PS.openPath, { path: real }, this.env);
-          return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked(exec, signal), `Opened ${real}.`));
+          if (call.in !== undefined) {
+            // In exactly the app the person named, given the file directly: never the default handler (which may be
+            // another app, or Windows asking "Select an app to open this file").
+            const app = await this.installedApp(call.in);
+            if (isDangerousApp(app.name)) throw new Error(`FriedLiver doesn't open files in ${quote(app.name)}: it runs commands, changes settings or holds secrets. Ask the person to open it there themselves.`);
+            if (storeAppId(app.path)) throw new Error(`${quote(app.name)} is a Store app, which cannot be handed a file. Open the app with system_open (app ${quote(app.name)}) and open the file from inside it.`);
+            const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path, real] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path, real]) : powershell(PS.openFileIn, { path: app.path, file: real }, this.env);
+            return done(`file:${real}`, `${real} in ${app.name}`, `Open ${fileName(real)} in ${app.name}`, async (signal) => (await this.checked(exec, signal), `Opened ${real} in ${app.name}.`));
+          }
+          if (p === 'mac') return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked({ file: MAC_BIN.open, args: [real] }, signal), `Opened ${real}.`));
+          if (p === 'linux') return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked(linuxLaunch(this.deps.uiHelper!, ['xdg-open', real]), signal), `Opened ${real}.`));
+          // Windows may ask which app should open it ("Select an app to open this .txt file", OpenWith.exe) instead of
+          // opening it. The call returns at once (an open that waited held the screen while the app came up, and another
+          // agent's next step lost the front); the agent's next step in an app that isn't running is told (uiApp).
+          return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => {
+            await this.checked(powershell(PS.openPath, { path: real }, this.env), signal);
+            this.opened = { file: real, at: Date.now() };
+            return `Opened ${real}.`;
+          });
         }
         const url = new URL(checkBrowserUrl(call.url));
         if (url.username || url.password) throw new Error('Links with a user name or password in them are not opened.');
@@ -2541,8 +2688,9 @@ export class SystemControl {
           pid = w.pid;
           app = running.apps.find((a) => a.pid === w.pid) ?? { name: w.app, pid: w.pid };
         } else {
-          app = await this.findApp(call.app);
-          if (!app) throw new Error(`${quote(call.app)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
+          // The app the name means here (findApp), else the one the person's words name loosely (appMatch.ts), with an
+          // answer that says what is installed when it isn't running.
+          app = (await this.findApp(call.app)) ?? (await this.runningApp(call.app, running.apps));
           pid = app.pid;
         }
         const name = app.name;
@@ -2685,22 +2833,46 @@ export class SystemControl {
         // Windows: the kind and name the card shows go along, so the helper acts on that control even if a tooltip or a
         // new row moved its id in the meantime (and on nothing, if it is gone).
         const expect = this.platform === 'win' ? (movedOn ? [movedOn.role, movedOn.name] : [c.role ?? '', c.name ?? '']) : inWindow;
-        const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, 'set', ...expect], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...expect]);
+        // A file name with an extension in a Save dialog: saved as exactly that name (docs/SYSTEM-CONTROL.md, "Exactly
+        // the file the person asked for"). On Windows the helper sets "Save as type" first; on the Mac "Hide extension" is
+        // turned off first.
+        const saving = call.action === 'set_value' && isSaveNameField(role, label) ? askedFile(call.value) : undefined;
+        const fill = saving && p === 'win' ? 'savename' : 'set';
+        const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, fill, ...expect], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...expect]);
         // Shown on screen by the FriedLiver pointer while it acts (pointerOverlay.ts), started now while the user is asked.
         // For "Undo last action": the field's value just before it is filled (appUndo.ts says what can be put back). Read
         // while the pointer shows where it acts, and always finished before the action itself.
         let reading: Promise<string | undefined> = Promise.resolve(undefined);
-        const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), async (s) => (await reading, this.ui(exec, s)));
+        let answer: SaveAnswer = {};
+        let saveNote = '';
+        const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), async (s) => {
+          await reading;
+          if (saving && p === 'mac') saveNote = await this.showExtension(app, s);
+          answer = await this.ui<SaveAnswer>(exec, s);
+        });
         const act = async (signal: AbortSignal) => {
           this.selectedAll.delete(app.pid);
           if (call.action === 'set_value') this.noteWritten(app.pid, call.value);
           reading = call.action === 'set_value' ? this.valueBefore(app, call.id, signal) : Promise.resolve(undefined);
+          const at = Date.now();
           await this.guarded(signal, shown);
           const before = await reading;
           this.noteUndo(app, call.action === 'set_value' ? { kind: 'value', id: call.id, before, after: call.value, what: thing } : { kind: 'menu', menu: call.action === 'press' ? fileMenuUndo(app.name, label) : undefined, what: thing });
-          // A filled field is read back: it must hold what was filled, or the step failed.
-          if (call.action === 'set_value') return `${await this.readBack(app, call.id, thing, call.value, signal)}: ${text} in ${app.name}.`;
-          return `Done: ${text} in ${app.name}.`;
+          if (saving && (p === 'mac' || answer.save)) {
+            this.saves.set(app.pid, { asked: saving.name, ext: saving.ext, dir: saving.dir, folder: typeof answer.folder === 'string' ? answer.folder : undefined, at, checks: 0 });
+            if (answer.changed) saveNote = `"Save as type" was ${quote(plain(String(answer.typeBefore ?? ''), 80))}, which would add its own extension: FriedLiver set it to ${quote(plain(String(answer.type ?? ''), 80))}${answer.quoted ? ' and put the name in quotes' : ''} so the file is saved as exactly ${quote(saving.name)}.`;
+            else if (answer.quoted) saveNote = `No "Save as type" keeps .${saving.ext}, so FriedLiver put the name in quotes: the dialog saves it as exactly ${quote(saving.name)}.`;
+          } else if (call.action === 'press') {
+            saveNote = await this.checkSaved(app, signal);
+          }
+          const note = saveNote ? ` ${saveNote}` : '';
+          // A filled field is read back: it must hold what was filled (a Save dialog's name in the quotes the helper put
+          // round it, when it did), or the step failed.
+          if (call.action === 'set_value') {
+            const filled = answer.quoted ? `"${call.value.trim().replace(/^"+|"+$/g, '')}"` : call.value;
+            return `${await this.readBack(app, call.id, thing, filled, signal)}: ${text} in ${app.name}.${note}`;
+          }
+          return `Done: ${text} in ${app.name}.${note}`;
         };
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
         const risk = worse(worse(appRisk(app.name), pageRisk), call.action === 'focus' ? 'none' : worse(worse(controlRisk(label), dialogRisk(label, question)), settingsRisk(app.name, `${label} ${question} ${this.seen.get(app.pid)?.title ?? ''}`)));
@@ -2760,7 +2932,8 @@ export class SystemControl {
           // Select all: typing next replaces the whole text (an overwrite, asked unless the person said so).
           if (isSelectAll(keys)) this.selectedAll.add(app.pid);
           else this.selectedAll.delete(app.pid);
-          return `Pressed ${words} in ${app.name}.`;
+          const note = await this.checkSaved(app, signal);
+          return `Pressed ${words} in ${app.name}.${note ? ` ${note}` : ''}`;
         };
         const risk = worse(appRisk(app.name), worse(keyRisk, questionRisk(question)));
         return {
@@ -3143,11 +3316,122 @@ export class SystemControl {
     }
   }
 
+  /** File names typed into an app's Save dialog (by pid), checked on disk after the next press or keys there. */
+  private readonly saves = new Map<number, { asked: string; ext: string; dir?: string; folder?: string; at: number; checks: number }>();
+
+  /**
+   * The Mac's save panel: "Hide extension" on would show "test.py" while the file gets another extension, so it is
+   * turned off before the name goes in. Returns what was done, for the agent.
+   */
+  private async showExtension(app: RunningApp, signal: AbortSignal): Promise<string> {
+    try {
+      const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal);
+      const hide = (v.nodes ?? []).find((n) => n.role === 'checkbox' && /^hide extension$/i.test(n.name.trim()) && n.value === 'on' && !n.disabled);
+      if (!hide) return '';
+      await this.ui(['act', String(app.pid), hide.id, 'press'], signal);
+      return '"Hide extension" was on in the save panel: FriedLiver turned it off, so the name shows its real extension.';
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * After a press or keys in an app whose Save dialog was given a file name: the file on disk, by exactly that name,
+   * or the name the app really saved it under. On the Mac, a "Use .py / Use .txt" question about the extension is
+   * answered with the extension the person gave (never another).
+   */
+  private async checkSaved(app: RunningApp, signal: AbortSignal): Promise<string> {
+    const want = this.saves.get(app.pid);
+    if (!want || Date.now() - want.at > 10 * 60_000) {
+      this.saves.delete(app.pid);
+      return '';
+    }
+    want.checks++;
+    let kept = '';
+    const folders = (): string[] => {
+      const home = this.deps.home;
+      const known: Record<string, string> = { documents: 'Documents', desktop: 'Desktop', downloads: 'Downloads', 'this pc': '', home: '' };
+      const list: string[] = [];
+      for (const d of [want.dir, want.folder]) {
+        if (!d) continue;
+        if (path.isAbsolute(d)) list.push(d);
+        else {
+          const last = d.split(/[\\/>]/).pop()!.trim().toLowerCase();
+          if (Object.hasOwn(known, last) && known[last]) list.push(path.join(home, known[last]));
+        }
+      }
+      if (!list.length) list.push(path.join(home, 'Documents'), path.join(home, 'Desktop'));
+      return [...new Set(list)];
+    };
+    const look = async (): Promise<{ folder: string; real: string } | undefined> => {
+      if (this.platform === 'mac' && this.deps.uiHelper) {
+        const docs = (await this.ui<{ documents?: unknown }>(['document', String(app.pid)], signal).catch(() => ({ documents: [] }))).documents;
+        for (const d of Array.isArray(docs) ? docs.filter((x): x is string => typeof x === 'string') : []) {
+          const base = path.basename(d);
+          if (base === want.asked || base.toLowerCase().startsWith(`${want.asked.toLowerCase()}.`)) return { folder: path.dirname(d), real: base };
+        }
+      }
+      for (const folder of folders()) {
+        const entries = await readdir(folder).catch(() => [] as string[]);
+        if (entries.includes(want.asked)) {
+          const st = await stat(path.join(folder, want.asked)).catch(() => undefined);
+          if (st && st.mtimeMs >= want.at - 2000) return { folder, real: want.asked };
+        }
+        const near = entries.filter((e) => e.toLowerCase().startsWith(want.asked.toLowerCase().replace(/\.[^.]+$/, '')));
+        const timed = await Promise.all(near.map(async (name) => ({ name, mtimeMs: (await stat(path.join(folder, name)).catch(() => undefined))?.mtimeMs ?? 0 })));
+        const other = savedInstead(want.asked, timed, want.at - 2000);
+        if (other) return { folder, real: other };
+      }
+      return undefined;
+    };
+    for (let i = 0; i < 24 && !signal.aborted; i++) {
+      const found = await look();
+      if (found) {
+        this.saves.delete(app.pid);
+        return [kept, savedNote(want.asked, found.folder, found.real)].filter(Boolean).join(' ');
+      }
+      // The Mac asks when a name's extension is not the type's own ("Use .py" / "Use .txt"): the person's, always.
+      if (this.platform === 'mac' && !kept && i >= 1) {
+        try {
+          const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal);
+          const use = (v.nodes ?? []).find((n) => n.role === 'button' && n.name.trim().toLowerCase() === `use .${want.ext}` && !n.disabled);
+          if (use) {
+            await this.ui(['act', String(app.pid), use.id, 'press'], signal);
+            kept = `${app.name} asked which extension to use: FriedLiver pressed ${quote(use.name)}, the extension the person gave.`;
+          }
+        } catch {
+          // Read again next time round.
+        }
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (want.checks >= 3 || kept) {
+      this.saves.delete(app.pid);
+      return [kept, savedNote(want.asked, folders().join(' or '), undefined)].filter(Boolean).join(' ');
+    }
+    return '';
+  }
+
+  /** The file last opened by its default app on Windows, for telling the agent when Windows asked instead (uiApp). */
+  private opened: { file: string; at: number } | undefined;
+
   /** A running app by name, for the system_ui_* tools (FriedLiver itself is not one of them). */
   private async uiApp(name: string): Promise<RunningApp> {
     if (this.platform === 'mac' && !this.deps.uiHelper) throw new Error("This build of FriedLiver has no helper for using other apps' controls.");
-    const app = await this.findApp(name);
-    if (!app) throw new Error(`${quote(name)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
+    // The app the name means here (findApp), else the name as the person said it ("notepad plus plus" is Notepad++).
+    const loose = async () => {
+      const m = matchApp(name, (await this.running(new AbortController().signal)).apps);
+      return m.kind === 'one' ? m.app : undefined;
+    };
+    const app = (await this.findApp(name)) ?? (await loose());
+    if (!app) {
+      // A file opened by its default app a moment ago, and Windows asking which app should open it instead.
+      if (this.platform === 'win' && this.opened && Date.now() - this.opened.at < 120_000) {
+        const apps = (await this.running(new AbortController().signal).catch(() => undefined))?.apps ?? [];
+        if (apps.some((a) => /^openwith$/i.test(a.name)) || (await this.screen.shellApp('OpenWith', new AbortController().signal))) throw new Error(OPEN_WITH_ASKED(this.opened.file));
+      }
+      throw new Error(`${quote(name)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
+    }
     if (/^friedliver\b/i.test(app.name) || app.pid === process.pid || app.pid === process.ppid) throw new Error('FriedLiver does not act on its own windows this way.');
     return app;
   }
@@ -3178,7 +3462,7 @@ export class SystemControl {
         const freshWindows = now.windows.filter((w) => !old.has(w.pid));
         // A new process first; one that was already running (the app had a window open) after a moment.
         const settled = Date.now() > end - this.openWaitMs() + 1500;
-        let found = matchRunningApp(asked, fresh, freshWindows) ?? matchRunningApp(name, fresh, freshWindows) ?? (settled ? (matchRunningApp(asked, now.apps, now.windows) ?? matchRunningApp(name, now.apps, now.windows)) : undefined);
+        let found = runningMatch(asked, fresh, freshWindows) ?? runningMatch(name, fresh, freshWindows) ?? (settled ? (runningMatch(asked, now.apps, now.windows) ?? runningMatch(name, now.apps, now.windows)) : undefined);
         if (found && /^applicationframehost$/i.test(found.name)) found = undefined;
         // A Store app (Calculator on Windows 10 and 11): its window is ApplicationFrameHost's frame around it.
         if (!found && this.platform === 'win') found = await this.hostedApp([...processNamesFor(asked), ...processNamesFor(name)]);
@@ -3243,7 +3527,7 @@ export class SystemControl {
     const want = appKey(name);
     const running = await this.running(signal);
     // Two of the app running (two Notepads): the one this name last meant here, opened or read.
-    const exacts = running.apps.filter((a) => appKey(a.name) === want);
+    const exacts = running.apps.filter((a) => appKey(a.name) === want && !otherApp(name, a.name));
     const exact = exacts.find((a) => a.pid === this.lastPid.get(want)) ?? exacts[0];
     if (exact) return exact;
     // The name system_open used: the same process while it runs, else that app by its process name.
@@ -3254,7 +3538,7 @@ export class SystemControl {
     }
     const shell = await this.screen.shellApp(name, signal);
     if (shell) return shell;
-    const fuzzy = matchRunningApp(name, running.apps, running.windows);
+    const fuzzy = runningMatch(name, running.apps, running.windows);
     // A Store app's frame (ApplicationFrameHost titled "Calculator") is not the app: the app inside it is.
     if (fuzzy && !/^applicationframehost$/i.test(fuzzy.name)) return fuzzy;
     return this.hostedApp(processNamesFor(name));
@@ -3452,13 +3736,41 @@ export class SystemControl {
     return [e.SystemRoot, e.ProgramFiles, e['ProgramFiles(x86)'], e.ProgramData, path.join(this.deps.home, 'AppData')].filter((d): d is string => !!d);
   }
 
+  /**
+   * Exactly the installed app the person named, matched loosely ("notepad plus plus", "npp" → Notepad++; appMatch.ts),
+   * never another app in its place: when it isn't installed the answer says so, lists what is installed of the same
+   * kind, and tells the agent to ask the person.
+   */
   private async installedApp(name: string): Promise<{ name: string; path: string }> {
-    const all = await this.installedApps();
+    const installed = await this.installedApps();
     // The exact name, any case; else the one a short name plainly means ("Chrome" → "Google Chrome"), never a guess.
     const known = processNamesFor(name);
-    const app = all.find((a) => a.name.toLowerCase() === name.toLowerCase()) ?? all.find((a) => appKey(a.name) === appKey(name)) ?? known.map((k) => all.find((a) => appKey(a.name) === k)).find(Boolean);
-    if (!app) throw new Error(`No installed app is named ${quote(name)}. Use system_apps to see the installed apps.`);
-    return app;
+    const exact = installed.find((a) => a.name.toLowerCase() === name.toLowerCase());
+    if (exact) return exact;
+    // Else the name as the person said it (appMatch.ts: "npp" is Notepad++, and "Notepad++" never Notepad), else a name
+    // a display name runs as (appNames.ts), else an answer that says what is installed.
+    const m = matchApp(name, installed);
+    if (m.kind === 'one') return m.app;
+    if (m.kind === 'several') throw new Error(severalAnswer(name, m.apps.map((a) => a.name)));
+    const app = known.map((k) => installed.find((a) => appKey(a.name) === k && !otherApp(name, a.name))).find(Boolean);
+    if (app) return app;
+    // Running, though not where FriedLiver finds installed apps: it can be brought forward.
+    const running = await this.running(new AbortController().signal).catch(() => undefined);
+    const live = running ? matchApp(name, running.apps) : undefined;
+    if (live?.kind === 'one') throw new Error(`${quote(live.app.name)} is running, but FriedLiver does not find it among the installed apps to open. Bring it to the front with system_focus (app ${quote(live.app.name)}).`);
+    throw new Error(notInstalledAnswer(name, installed.map((a) => a.name)));
+  }
+
+  /** A running app by the name the person used (appMatch.ts); a message for the agent when it isn't one. */
+  private async runningApp(name: string, apps: RunningApp[]): Promise<RunningApp> {
+    const m = matchApp(name, apps);
+    if (m.kind === 'one') return m.app;
+    if (m.kind === 'several') throw new Error(severalAnswer(name, m.apps.map((a) => a.name)));
+    const installed = await this.installedApps();
+    const there = matchApp(name, installed);
+    if (there.kind === 'one') throw new Error(`${quote(there.app.name)} isn't running. Start it with system_open (app ${quote(there.app.name)}).`);
+    if (there.kind === 'several') throw new Error(severalAnswer(name, there.apps.map((a) => a.name)));
+    throw new Error(notInstalledAnswer(name, installed.map((a) => a.name), true));
   }
 
   /** The last list of running apps and windows, and when it was read (runningBefore). */
@@ -4057,6 +4369,22 @@ const checkWords = (c: PlanCheck): string =>
   [c.role ?? (c.id || c.name ? 'control' : ''), c.id ? `#${c.id}` : '', c.name ? `“${c.name}”` : '', c.value !== undefined ? `holding “${c.value}”` : '', c.title ? `a title with “${c.title}”` : ''].filter(Boolean).join(' ');
 
 /** What an app itself risks: one that holds secrets or runs commands, a browser (any site), or neither. */
+/**
+ * Not the app named, though appKey's letters-only compare (or matchRunningApp's "holds the other whole") takes it for
+ * it: one name is the other with more to it ("Notepad" and "Notepad++" or "notepad plus plus", "Paint" and "Paint 3D").
+ * A word more is a different app (appMatch.ts).
+ */
+function otherApp(asked: string, name: string): boolean {
+  if (nameScore(asked, name) > 0) return false;
+  const [a, n] = [appKey(asked), appKey(name)];
+  return a.startsWith(n) || n.startsWith(a);
+}
+
+/** matchRunningApp among the running apps that are not another app than the one named (otherApp). */
+function runningMatch<A extends { name: string; pid: number }>(asked: string, apps: A[], windows: { pid: number; title: string }[] = []): A | undefined {
+  return matchRunningApp(asked, apps.filter((a) => !otherApp(asked, a.name)), windows);
+}
+
 const appRisk = (name: string): UiRisk => (isDangerousApp(name) && !isSettingsApp(name) ? 'secrets' : isBrowserApp(name) ? 'browser' : 'none');
 
 const PASSWORD_FIELD = 'That is a password field. FriedLiver does not click into, read or fill those: the user types it.';

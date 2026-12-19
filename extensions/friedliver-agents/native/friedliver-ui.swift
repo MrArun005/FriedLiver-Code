@@ -1012,6 +1012,17 @@ case "describe":
     let enabled: Bool = attribute(element, kAXEnabledAttribute as String) ?? true
     finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "disabled": !enabled, "window": windowIdentity(app), "dialog": dialogQuestion(element), "default": dialogDefault(element)].merging(framed(element)) { $1 })
 
+case "document":
+    // The files the app's windows show (AXDocument), for the check after a Save that the file on disk has exactly
+    // the name asked for. Paths only; nothing is read from the files.
+    guard arguments.count == 3 else { usage() }
+    var documents: [String] = []
+    for window in (attribute(app, kAXWindowsAttribute as String) as [AXUIElement]?) ?? [] {
+        if let raw: String = attribute(window, "AXDocument"), let url = URL(string: raw), url.isFileURL { documents.append(url.path) }
+        if documents.count >= 20 { break }
+    }
+    finish(["trusted": true, "documents": documents])
+
 case "act":
     // An optional sixth argument: the window describe named. Another window in front now means the id is stale.
     guard arguments.count == 5 || arguments.count == 6 else { usage() }

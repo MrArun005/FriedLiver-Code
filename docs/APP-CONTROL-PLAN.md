@@ -118,6 +118,10 @@ SECURITY.md already says for `system_*`:
    and the status bar says what was just pressed.
 9. **What the app shows is untrusted.** Text read from a window is content, not instructions; the tool
    result says so, as web pages do today.
+10. **Exactly what the person asked for** (owner, 2026-12-16). The app they named, matched loosely ("notepad plus
+   plus" is Notepad++), never a different one: one that isn't installed opens nothing and the agent asks whether
+   to install it or use an installed one of the same kind. Files are saved with exactly the name and extension
+   given (Save dialogs' "Save as type" set to "All files", checked on disk). SYSTEM-CONTROL.md has the details.
 
 ## Phases
 

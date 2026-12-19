@@ -22,6 +22,8 @@ export const SHELL_APPS: Readonly<Record<'mac' | 'win', Record<string, string>>>
     searchhost: 'SearchHost',
     searchapp: 'SearchApp',
     shellhost: 'ShellHost',
+    // "Select an app to open this file": Windows' own question, a process of its own.
+    openwith: 'OpenWith',
   },
 };
 export const shellKey = (name: string): string => name.replace(/\.(app|exe)$/i, '').replace(/\s+/g, '').toLowerCase();

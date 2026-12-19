@@ -390,6 +390,25 @@ jobs:
           name: real-stores-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
           path: ${{ runner.temp }}/real-stores
           if-no-files-found: warn
+      # Exactly the app and the file the person asked for (test/exactApp.test.ts, docs/SYSTEM-CONTROL.md): on Windows
+      # Notepad++ is installed and "open notepad plus plus" opens it (never Notepad); an app that isn't installed gets the
+      # answer that asks the person and nothing opens; Notepad saves "game.cpp" and "test.py" as exactly those files.
+      # On macOS the same with TextEdit and "test.py". Last: a newly installed editor can make Windows ask how to open
+      # .txt files, which the steps above would meet.
+      - name: Notepad++ for the exact-app checks (Windows)
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: choco install notepadplusplus -y --no-progress
+      - name: Exactly the app and the file asked for
+        if: always() && runner.os != 'Linux'
+        timeout-minutes: 30
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_EXACT_APP: '1'
+        run: |
+          npm ci
+          npx vitest run test/exactApp.test.ts
       # The composer mic's Swift helper compiles (build.yml builds and bundles it).
       - name: Compile the dictation helper
         if: runner.os == 'macOS' && !inputs.coverage_only
