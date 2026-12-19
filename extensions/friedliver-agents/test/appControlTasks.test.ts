@@ -21,6 +21,7 @@ import { controlRisk, type UiRisk, type WorkMode } from '../src/shared/appContro
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { parseOutline, type OutlineNode } from '../src/shared/outline';
+import { installed } from './release/installed';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -333,16 +334,23 @@ describe.runIf(ON)(`app-control tasks on a real ${MAC ? 'Mac' : 'Windows'} deskt
     dir = realpathSync(mkdtempSync(path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), 'fl-tasks-')));
     let uiHelper: string | undefined;
     if (MAC) {
-      const bin = mkdtempSync(path.join(os.tmpdir(), 'fl-ui-bin-'));
-      execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'ignore', timeout: 600_000 });
+      // The installed app's own helpers when the suite runs inside it (test/release/run.mjs), else built from source.
+      const bin = installed?.bin ?? mkdtempSync(path.join(os.tmpdir(), 'fl-ui-bin-'));
+      if (!installed) execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'ignore', timeout: 600_000 });
       uiHelper = path.join(bin, 'friedliver-ui');
-      helper = uiHelper;
-      // Whether macOS lets this process use Accessibility (the harness asks, not the agent).
-      const trusted = !execFileSync(uiHelper, ['read', String(process.pid), '-', '0', '1', '1'], { encoding: 'utf8' }).includes('"trusted":false');
-      if (!trusted) {
-        blocked = 'macOS has not granted Accessibility to this process: the app-control tasks were NOT run.';
-        console.warn(`::warning::${blocked}`);
-        if (process.env.FRIEDLIVER_REQUIRE_AX) throw new Error(`${blocked} (FRIEDLIVER_REQUIRE_AX is set: CI's runner grants it, so this is a regression.)`);
+      if (installed && !existsSync(uiHelper)) {
+        // As the installed app takes it (extension.ts): without its helper the system_ui_* tools say so, task by task.
+        console.log(`::error title=No app-control helper in the installed app::${uiHelper} is missing (${installed.what})`);
+        uiHelper = undefined;
+      } else {
+        helper = uiHelper;
+        // Whether macOS lets this process use Accessibility (the harness asks, not the agent).
+        const trusted = !execFileSync(uiHelper, ['read', String(process.pid), '-', '0', '1', '1'], { encoding: 'utf8' }).includes('"trusted":false');
+        if (!trusted) {
+          blocked = 'macOS has not granted Accessibility to this process: the app-control tasks were NOT run.';
+          console.warn(`::warning::${blocked}`);
+          if (process.env.FRIEDLIVER_REQUIRE_AX) throw new Error(`${blocked} (FRIEDLIVER_REQUIRE_AX is set: CI's runner grants it, so this is a regression.)`);
+        }
       }
     }
     if (MAC && uiHelper && !blocked) {

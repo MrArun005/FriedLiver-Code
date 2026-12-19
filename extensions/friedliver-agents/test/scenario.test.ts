@@ -32,6 +32,7 @@ import { VoiceRun } from '../src/host/voiceRun';
 import type { BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import type { VoiceOut } from '../src/shared/voice';
+import { installed as installedApp } from './release/installed';
 import { muxVoice, setWallpaper, TitleWatch, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
@@ -67,6 +68,12 @@ const LOCAL = process.env.FRIEDLIVER_SCENARIO_LOCAL === '1';
 const REPO = path.resolve(__dirname, '..', '..', '..');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const req = createRequire(__filename);
+/**
+ * The Companion: its source by default; release-check.yml points these at the installed one (the Mac's Companion.app,
+ * and the Windows Companion's own scripts, unpacked from its app.asar).
+ */
+const COMPANION_SRC = process.env.FRIEDLIVER_COMPANION_SRC ?? path.join(REPO, 'companion-cross', 'src');
+const COMPANION_APP = process.env.FRIEDLIVER_COMPANION_APP ?? path.join(REPO, 'companion-app', 'dist', 'Companion.app');
 
 /** A program run without blocking the event loop: the editor's voice link and the planner live in this process. */
 function runAsync(file: string, args: string[], opts: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<void> {
@@ -87,7 +94,7 @@ function runAsync(file: string, args: string[], opts: { env?: NodeJS.ProcessEnv;
  * set as the person would pick it, with no name of their own: "Hey Thunder".
  */
 const CHARACTER = 'thunder';
-const NAME: string = req(path.join(REPO, 'companion-cross', 'src', 'wake.js')).effectiveName('', req(path.join(REPO, 'companion-cross', 'src', 'characters.js')).displayName(`${CHARACTER}.svg`));
+const NAME: string = req(path.join(COMPANION_SRC, 'wake.js')).effectiveName('', req(path.join(COMPANION_SRC, 'characters.js')).displayName(`${CHARACTER}.svg`));
 /**
  * What is said. Each next sentence is spoken as soon as the one before reached FriedLiver, while the work still runs
  * (the owner: no idle waiting; the gaps of 2 minutes and 1 minute he described are not waited out).
@@ -172,9 +179,15 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     process.env.TMPDIR = process.env.TEMP = process.env.TMP = dir;
     rec = new Recorder(OUT);
     if (MAC) {
-      const bin = mkdtempSync(path.join(os.tmpdir(), 'fl-ui-bin-'));
-      execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'ignore', timeout: 900_000 });
+      // The installed app's own helpers when the suite runs inside it (test/release/run.mjs), else built from source.
+      const bin = installedApp?.bin ?? mkdtempSync(path.join(os.tmpdir(), 'fl-ui-bin-'));
+      if (!installedApp) execFileSync(path.join(__dirname, '..', 'native', 'build.sh'), [path.join(bin, 'friedliver-dictate')], { stdio: 'ignore', timeout: 900_000 });
       uiHelper = path.join(bin, 'friedliver-ui');
+      if (installedApp && !existsSync(uiHelper)) {
+        // As the installed app takes it (extension.ts): without its helper the system_ui_* tools say so, step by step.
+        console.log(`::error title=No app-control helper in the installed app::${uiHelper} is missing (${installedApp.what})`);
+        uiHelper = undefined;
+      }
     }
     setUpApps();
     // The FriedLiver pointer shows each action in the recording, as it would for a person.
@@ -1453,7 +1466,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
       mark('warm-up', { whisper: whisperModel ?? 'not built here: Windows dictation instead' });
     }
     if (WIN && !winHelperReady) {
-      req(path.join(REPO, 'companion-cross', 'src', 'voice-win.js')).prepare(path.join(dir, 'voice-helper'));
+      req(path.join(COMPANION_SRC, 'voice-win.js')).prepare(path.join(dir, 'voice-helper'));
       winHelperReady = true;
     }
     const quiet = { stdio: 'ignore' as const, timeout: 60_000 };
@@ -1491,7 +1504,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     const t = Date.now();
     if (MAC) {
       const out = path.join(dir, `${u.id}.json`);
-      const app = path.join(REPO, 'companion-app', 'dist', 'Companion.app');
+      const app = COMPANION_APP;
       // The moment the spoken file goes to the recognizer: where the video's sound puts it.
       clips.push({ id: u.id, file: audio, at: Date.now(), said: sentence, heard: '' });
       // No name given: the Companion answers to its chosen character's name, as it does for the person.
@@ -1505,8 +1518,8 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     }
     // Windows: the Companion's helper hears the wake word with its own grammar, then the request after it with dictation
     // and its command grammar, and the Companion's voice link takes it to FriedLiver.
-    const voiceWin = req(path.join(REPO, 'companion-cross', 'src', 'voice-win.js'));
-    const wake = req(path.join(REPO, 'companion-cross', 'src', 'wake.js'));
+    const voiceWin = req(path.join(COMPANION_SRC, 'voice-win.js'));
+    const wake = req(path.join(COMPANION_SRC, 'wake.js'));
     // As the Companion does at start: the helper's script, the Start menu's app names for its grammar.
     if (!winHelperReady) {
       voiceWin.prepare(path.join(dir, 'voice-helper'));
@@ -1539,8 +1552,8 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     if (!text) throw new Error(`Windows did not hear "Hey ${NAME}" and a request (${how})`);
     heardAs.push({ id: u.id, text });
     clips.at(-1)!.heard = woke.wake ? `${woke.heard} ${text}` : text;
-    const { VoiceLink: CompanionLink } = req(path.join(REPO, 'companion-cross', 'src', 'voice-link.js'));
-    const voice = req(path.join(REPO, 'companion-cross', 'src', 'voice.js'));
+    const { VoiceLink: CompanionLink } = req(path.join(COMPANION_SRC, 'voice-link.js'));
+    const voice = req(path.join(COMPANION_SRC, 'voice.js'));
     const got: { type: string; into?: string }[] = [];
     const client = new CompanionLink((r: { type: string; into?: string }) => got.push(r));
     expect(await client.connect(), 'the Companion found FriedLiver\'s voice link').toBe(true);

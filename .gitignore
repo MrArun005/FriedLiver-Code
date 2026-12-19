@@ -13,3 +13,6 @@ extensions/friedliver-agents/bin/
 # The static UI site (extensions/friedliver-agents/scripts/web-export.mjs, deployed by vercel.json)
 extensions/friedliver-agents/web-dist/
 .vercel/
+
+# Real-desktop suites bundled to run inside an installed app (test/release/run.mjs)
+extensions/friedliver-agents/test/.release-*.cjs
