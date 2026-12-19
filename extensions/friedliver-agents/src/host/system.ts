@@ -3656,7 +3656,10 @@ export class SystemControl {
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.
     // Select all in a one-line field of a dialog (Save As's file name) selects only that field: typing replaces a name,
     // not the document behind it, so it is not asked about as replacing text (a hands-free save stopped there).
-    const oneLine = !f.none && f.dialog === true && (role === 'text field' || role === 'combo box');
+    // A file dialog's own path box counts too when the helper did not see the dialog around it (CI: VS Code's Save As,
+    // `Folder path - Save As`): it holds a path, never the document.
+    const fileBox = /\b(save as|open( file)?|file name|folder path|address)\b/i.test(label);
+    const oneLine = !f.none && (f.dialog === true || fileBox) && (role === 'text field' || role === 'combo box');
     const overwrite = this.selectedAll.has(app.pid) && !oneLine && !this.emptyDocument(app.pid) && !this.ownDocument(app.pid);
     return {
       tool: call.tool,

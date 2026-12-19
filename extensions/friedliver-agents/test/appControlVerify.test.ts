@@ -131,6 +131,11 @@ describe('typing into an empty document is read back', () => {
     await read(save.sys);
     await keys(save.sys);
     expect((await save.sys.prepare({ tool: 'system_ui_type', app: 'Notes', text: 'C:/work/tips.txt' })).overwrite).toBeUndefined();
+    // A Save As dialog's folder path box, the dialog itself unseen (CI's VS Code): a path, not the document.
+    const folder = app(doc, undefined, { role: 'text field', name: 'Folder path - Save As', secure: false, dialog: false });
+    await read(folder.sys);
+    await keys(folder.sys);
+    expect((await folder.sys.prepare({ tool: 'system_ui_type', app: 'Notes', text: 'C:/work/tips.txt' })).overwrite).toBeUndefined();
     const field = app(doc, undefined, { role: 'text field', name: 'Editor', secure: false, dialog: false });
     await read(field.sys);
     await keys(field.sys);
