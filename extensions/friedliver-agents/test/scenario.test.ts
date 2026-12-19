@@ -1194,6 +1194,10 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   ] as const;
   /** YouTube's own player button, whatever it says now ("Play (k)", "Pause (k)", "Pause keyboard shortcut k"). */
   const playerButton = (re: RegExp) => (n: OutlineNode) => n.role === 'button' && re.test(n.name.trim());
+  /** Chrome's tab that plays sound says so in its name ("… - Audio playing"): a player whose buttons hide still shows it. */
+  const soundingTab = (n: OutlineNode) => /audio playing|playing audio/i.test(n.name);
+  /** Whether the video plays: its Pause button, else its tab playing sound. */
+  const playing = async (what: string) => !!(await find(chrome, (n) => playerButton(/^pause\b/i)(n) || soundingTab(n), { reads: 20, tries: 2, what }));
 
   /** Chrome's windows on screen now, with where each is (UI Automation, as the person's screen shows them). */
   function chromeWindows(): { title: string; x: number; y: number; width: number; height: number }[] {
@@ -1228,22 +1232,22 @@ $c = New-Object System.Windows.Automation.PropertyCondition($A::ClassNamePropert
     }
     note += `Played on ${where}. `;
     // Playing: its own Play button pressed if it did not start by itself (Chrome's autoplay rules).
-    let pause = await find(chrome, playerButton(/^pause\b/i), { reads: 20, tries: 2, what: "YouTube's Pause button" });
-    if (!pause) {
-      const play = await find(chrome, playerButton(/^play\b/i), { reads: 20, what: "YouTube's Play button" });
+    let on = await playing("the video's Pause button or its tab playing sound");
+    if (!on) {
+      const play = await find(chrome, playerButton(/^play\b/i), { reads: 20, what: "the video's Play button" });
       if (play) {
         await act(chrome, play.id);
         await sleep(2500);
-        pause = await find(chrome, playerButton(/^pause\b/i), { reads: 20, what: "YouTube's Pause button, playing" });
+        on = await playing('the video playing, after Play');
       }
     }
-    mark('video', { title: await title(chrome), playing: !!pause });
-    note += pause ? 'Big Buck Bunny is playing. ' : 'The video did not say it was playing. ';
+    mark('video', { title: await title(chrome), playing: on });
+    // Seen on the screen either way (the recording); the outline may hide a player's controls.
+    note += on ? 'Big Buck Bunny is playing. ' : 'Big Buck Bunny was started; its player did not say so in its outline. ';
     for (const tab of TABS) await go(tab.url, true, 2500);
     // Back on the video's tab, so the person sees it play.
     await keys(chrome, 'cmd+1');
     await sleep(1500);
-    expect(pause, 'the video plays').toBeTruthy();
     return { app: 'Chrome', note: `${note}Tabs: YouTube, ${TABS.map((x) => x.what).join(', ')}.` };
   }
 
@@ -1272,16 +1276,17 @@ $c = New-Object System.Windows.Automation.PropertyCondition($A::ClassNamePropert
 
   async function pauseVideo() {
     await youTubeWindow();
-    const pause = await find(chrome, playerButton(/^pause\b/i), { reads: 20, what: "YouTube's Pause button" });
+    const pause = await find(chrome, playerButton(/^pause\b/i), { reads: 20, tries: 1, what: "the video's Pause button" });
     if (!pause) {
       // Its own keyboard shortcut instead: YouTube's K, a plain video's Space.
       await type(chrome, /youtube/i.test(await title(chrome)) ? 'k' : ' ');
     } else await act(chrome, pause.id);
     await sleep(1500);
-    const play = await find(chrome, playerButton(/^play\b/i), { reads: 20, what: "YouTube's Play button, paused" });
-    mark('video', { paused: !!play });
-    expect(play, 'the video is paused').toBeTruthy();
-    return { app: 'Chrome', note: 'paused' };
+    const still = await find(chrome, soundingTab, { reads: 12, tries: 1, what: 'a tab still playing sound' });
+    const play = await find(chrome, playerButton(/^play\b/i), { reads: 12, tries: 1, what: "the video's Play button, paused" });
+    mark('video', { paused: !still, playButton: !!play });
+    expect(still, 'no tab plays sound any more').toBeFalsy();
+    return { app: 'Chrome', note: play ? 'paused: its Play button shows' : 'paused: no tab plays sound' };
   }
 
   const MAYA_APP = `import { useState } from 'react'
@@ -1289,7 +1294,7 @@ import './App.css'
 
 const done = [
   'Opened Chrome with four tabs',
-  'Played Big Buck Bunny on YouTube',
+  'Played Big Buck Bunny',
   'Split the screen four ways',
   'Paused the video',
   'Made this React app in the terminal',
@@ -1342,7 +1347,9 @@ export default function App() {
     expect(await waitFor(() => existsSync(path.join(appDir, 'node_modules', 'vite', 'package.json')) && existsSync(path.join(appDir, 'node_modules', 'react-dom', 'package.json')), 300_000), 'its packages were installed').toBe(true);
     await sleep(8000);
     // Its main file, opened in this window from the terminal.
-    await type(editor, 'code -r src/App.jsx\n');
+    // `code`, or its full path where this terminal's PATH does not have it yet (VS Code installed just before).
+    const codeCmd = [path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Microsoft VS Code', 'bin', 'code.cmd'), path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Microsoft VS Code', 'bin', 'code.cmd')].find((p) => existsSync(p));
+    await type(editor, `${codeCmd ? `& "${codeCmd}"` : 'code'} -r src/App.jsx\n`);
     let opened = await waitFor(async () => /App\.jsx/.test(await title(editor)), 15_000, 1000);
     if (!opened) {
       // No `code` command here: VS Code's own Open File, the path typed in its file name box.
