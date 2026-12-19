@@ -1336,6 +1336,18 @@ const PS_UI_POINTER_CS = String.raw`
     } catch (Exception x) { return Failed(x); }
   }
 
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+  /// Until the window's thread has handled what was sent so far (a nothing message, twice: the second comes back only
+  /// after the key before it was taken). An app that is slow to take keys otherwise reads a character as the one after
+  /// it: a demo's Notepad showed "aarly ddd eet" for "early and get". At most half a second each, and never stuck on a
+  /// window that hangs.
+  static void Caught(IntPtr h) {
+    if (h == IntPtr.Zero) return;
+    IntPtr r;
+    SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0x0002, 500, out r);
+    SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0x0002, 500, out r);
+  }
+
   static bool TypeOne(char ch) {
     var i = new PtInput[2];
     i[0].Type = 1; i[1].Type = 1;
@@ -1359,10 +1371,12 @@ const PS_UI_POINTER_CS = String.raw`
       // Checked again in front: the focus may be in a password field now.
       var now = FocusIn(pid);
       if (now != null && Secure(now)) return Answer("error", "secure");
+      var taker = Handle(window);
       for (int i = 0; i < text.Length; i++) {
         // Never into another app: checked before the first key and every 20 after.
         if (i % 20 == 0 && !Ours(pid)) return i == 0 ? Answer("error", "background") : Answer("error", "its window lost the front after " + i.ToString(CultureInfo.InvariantCulture) + " characters, so typing stopped");
         if (!TypeOne(text[i])) return Answer("error", "the key events could not be made");
+        Caught(taker);
         System.Threading.Thread.Sleep(3);
       }
       return Answer("ok", true);
@@ -3451,7 +3465,7 @@ export class SystemControl {
     const risk = shown.reduce<UiRisk>((r, p) => worse(r, p?.risk ?? 'none'), appRisk(app.name));
     // A step that fills over a document's words, or select all and then typing: the plan overwrites.
     const selectAt = call.steps.findIndex((s) => s.do === 'keys' && isSelectAll(parseKeys(s.keys)));
-    const overwrite = shown.some((p) => p?.overwrite) || (selectAt >= 0 && call.steps.slice(selectAt + 1).some((s) => s.do === 'type') && !this.emptyDocument(app.pid));
+    const overwrite = shown.some((p) => p?.overwrite) || (selectAt >= 0 && call.steps.slice(selectAt + 1).some((s) => s.do === 'type') && !this.emptyDocument(app.pid) && !this.ownDocument(app.pid));
     const line = (step: PlanStep, i: number, steady: boolean) => {
       const p = shown[i];
       const words = p ? (steady ? (p.steady ?? p.text) : p.text) : `${step.do} #${'id' in step ? step.id : ''} (not there yet: named and checked when it is reached)`;
@@ -3571,7 +3585,7 @@ export class SystemControl {
     // A newline is the Return key: it sends in a chat and submits a form, but in an editor it is a new line.
     const risk = worse(appRisk(app.name), hasLineBreak(call.text) ? returnRisk(app.name, f.none ? '' : role, label) : 'none');
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.
-    const overwrite = this.selectedAll.has(app.pid) && !this.emptyDocument(app.pid);
+    const overwrite = this.selectedAll.has(app.pid) && !this.emptyDocument(app.pid) && !this.ownDocument(app.pid);
     return {
       tool: call.tool,
       target: `app:${app.name}`,
@@ -3591,15 +3605,25 @@ export class SystemControl {
           const anyField = hooks.approved === `${steady} where the keyboard focus is`;
           if (!anyField && `${steady} ${there.where}` !== hooks.approved) throw new Error(`What this would type into changed after the user approved it (now: ${there.where}). Nothing was typed. Ask again.`);
         }
-        // Typed into an empty document: afterwards it should hold just what was typed, so a key the app took wrong shows.
+        // Typed into an empty document (read empty, or never read and holding no more than this afterwards): afterwards
+        // it should hold just what was typed, so a key the app took wrong shows; and it is the agent's own document.
         const blank = this.emptyDocument(app.pid);
+        const unread = !this.seen.has(app.pid);
+        // Typing over all of its own document again (select all first): checked the same way.
+        const redo = this.selectedAll.has(app.pid) && this.ownDocument(app.pid);
+        const pinned = this.windowsOf.get(app.pid)?.id ?? '';
+        const own = (nodes: UiNode[]) => {
+          if (!blank && !onlyTyped(nodes, call.text)) return undefined;
+          this.ownDocs.set(app.pid, pinned);
+          return typedWrong(nodes, call.text);
+        };
         this.noteWritten(app.pid, call.text);
         this.selectedAll.delete(app.pid);
         await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
         this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
         const said = `Typed ${call.text.length} characters in ${app.name}. Take a new screenshot (system_screenshot_window) before the next step.`;
         // Typing that changed nothing in the window went nowhere it can see (no field took it): not reported as done.
-        return this.effect(app, `Typed ${call.text.length} characters in ${app.name}.`, signal, said, blank ? (nodes) => typedWrong(nodes, call.text) : undefined);
+        return this.effect(app, `Typed ${call.text.length} characters in ${app.name}.`, signal, said, blank || unread || redo ? own : undefined);
       },
     };
   }
@@ -3614,6 +3638,16 @@ export class SystemControl {
 
   /** Apps whose last key was select all (cmd+a / ctrl+a): what is typed next replaces the whole text. */
   private readonly selectedAll = new Set<number>();
+
+  /**
+   * The documents the agent began typing into while they were empty (by app, the window it was worked in): what they
+   * hold came from this chat, so typing over it after select all (to fix what an app took wrong) loses none of the
+   * person's work and is not asked about as replacing text.
+   */
+  private readonly ownDocs = new Map<number, string>();
+  private ownDocument(pid: number): boolean {
+    return this.ownDocs.has(pid) && this.ownDocs.get(pid) === (this.windowsOf.get(pid)?.id ?? '');
+  }
 
   /** The window last read shows a text area, and every one there is empty: typing over it loses nothing. */
   private emptyDocument(pid: number): boolean {
@@ -3722,6 +3756,15 @@ const notConfirmed = (said: string, app: string): string =>
  * some keys wrong: a tester's Notepad showed "aarly ddd eet" for "early and get"), as a sentence for the agent.
  * Undefined when it holds it, or when there is no single text area to tell by.
  */
+/** The window's one text area holds no more than `typed` (spacing aside): nothing was in it before the typing. */
+function onlyTyped(nodes: UiNode[], typed: string): boolean {
+  const areas = nodes.filter((n) => n.role === 'text area' || n.role === 'document');
+  const norm = (x: string) => x.normalize('NFKC').replace(/\s+/g, '');
+  const now = norm(areas[0]?.value ?? '');
+  // A read cut short ("…") may stand for more than it shows: not known to be only this typing.
+  return areas.length === 1 && !now.endsWith('...') && now.length <= norm(typed).length;
+}
+
 export function typedWrong(nodes: UiNode[], typed: string): string | undefined {
   const areas = nodes.filter((n) => n.role === 'text area' || n.role === 'document');
   if (areas.length !== 1) return undefined;

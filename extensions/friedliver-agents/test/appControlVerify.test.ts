@@ -101,6 +101,28 @@ describe('typing into an empty document is read back', () => {
     );
   });
 
+  it('a document never read and holding only the typing afterwards is checked too', async () => {
+    const good = typing((t) => t);
+    expect(await type(good.sys, TIPS)).not.toMatch(/not what was typed/);
+    const bad = typing(() => '1. Arrive   little aarly');
+    expect(await type(bad.sys, TIPS)).toMatch(/the text area holds “1\. Arrive little aarly”, not what was typed/);
+  });
+
+  it('the agent typing over all of its own new document again (to fix it) is not asked about as replacing text; the person\'s is', async () => {
+    const keys = async (sys: SystemControl) => (await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'cmd+a' })).run(signal);
+    const mine = typing(() => '1. Arrive   little aarly');
+    await read(mine.sys);
+    await type(mine.sys, TIPS);
+    await read(mine.sys);
+    await keys(mine.sys);
+    const again = await mine.sys.prepare({ tool: 'system_ui_type', app: 'Notes', text: TIPS });
+    expect(again.overwrite).toBeUndefined();
+    const theirs = app([{ id: '0', role: 'window', name: 'Notes' }, { id: '0.0', role: 'text area', name: 'Text editor', value: 'their notes' }]);
+    await read(theirs.sys);
+    await keys(theirs.sys);
+    expect((await theirs.sys.prepare({ tool: 'system_ui_type', app: 'Notes', text: TIPS })).overwrite).toBe(true);
+  });
+
   it('read back cut short is checked only as far as it goes; a document that held text before is not checked', async () => {
     const long = 'word '.repeat(100).trim();
     const cut = typing((t) => `${t.slice(0, 280)}…`);
