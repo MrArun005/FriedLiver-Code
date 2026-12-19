@@ -107,6 +107,9 @@ export const READ_ONLY_PROMPT_META = { friedliver: { readOnly: true } };
 const LEVEL_LOCKED = 'This chat stays read only while it is in a discussion (or is a read-only chat), so its level and mode can’t change until that ends.';
 
 /** Each vendor's key goes only to that vendor's agent process. Antigravity has none: agy signs in with Google itself. */
+/** A custom agent's command that names FriedLiver's own OpenAI-compatible agent (openAiAgentScript). */
+export const OPENAI_AGENT_COMMAND = 'friedliver:openai';
+
 export const KEY_ENV: Partial<Record<VendorAgentId, string>> = {
   claude: 'ANTHROPIC_API_KEY',
   codex: 'OPENAI_API_KEY',
@@ -190,6 +193,11 @@ export interface CoreOptions {
    * Antigravity command must speak ACP itself, like the other agents' (the tests' demo agent).
    */
   agyAdapterScript?: string;
+  /**
+   * The OpenAI-compatible agent (dist/openai-agent.js): a custom agent whose command is `friedliver:openai` runs it
+   * with the editor's runtime, its endpoint, model and key in that agent's variables (FRIEDLIVER_OPENAI_*).
+   */
+  openAiAgentScript?: string;
   agentCommand(id: VendorAgentId): { command: string; args: string[] };
   apiKey(id: VendorAgentId): string | undefined;
   /** Other credentials FriedLiver keeps for the agent (Gemini's Vertex AI settings), as its environment. */
@@ -566,6 +574,9 @@ export class AgentCore {
     if (!isBuiltinAgent(id)) {
       const c = this.options.customAgent?.(id);
       if (!c) throw new Error(`${agentFace(id).name} is no longer in friedliver.agents.custom, so it can't start.`);
+      if (c.command === OPENAI_AGENT_COMMAND && this.options.openAiAgentScript) {
+        return { id, label: c.name, command: process.execPath, args: [this.options.openAiAgentScript, ...c.args], env: { ...c.env, ELECTRON_RUN_AS_NODE: '1' }, installCommand: '', loginHint: c.signIn ?? '' };
+      }
       return { id, label: c.name, command: c.command, args: c.args, env: c.env, installCommand: c.install ?? '', loginHint: c.signIn ?? '' };
     }
     const base = DEFAULT_AGENTS[id];

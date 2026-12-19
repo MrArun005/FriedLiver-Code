@@ -1,0 +1,281 @@
+name: Chores
+
+# The chores benchmark (docs/CHORES.md, test/chores.test.ts): about fifty everyday chores in real apps on real Mac and
+# Windows desktops, each done by a real model through FriedLiver (no scripted planner), each checked by the real end
+# state (files, what the local test site received, the OS's settings, what an app shows), never by the model's words.
+# Brains:
+#   ollama  the free baseline: FriedLiver's OpenAI-compatible agent on a model run by Ollama on the runner itself
+#   claude  Claude through claude-agent-acp, signed in with the CLAUDE_CODE_OAUTH_TOKEN secret (a Claude subscription's
+#           token from `claude setup-token`); skipped, with a notice, when the secret is not set
+# Each brain and OS is split into parts that run side by side. Recorded: a video, a still after each chore, and the
+# JSON (per chore: pass, fail or stopped correctly, seconds, steps, tokens) go up as artifacts.
+on:
+  workflow_dispatch:
+    inputs:
+      brains:
+        description: Which brains (ollama, claude, or both); claude runs only when the CLAUDE_CODE_OAUTH_TOKEN secret is set
+        default: both
+      windows-model:
+        description: Ollama model on the Windows runner (16 GB, 4 CPUs)
+        default: qwen2.5:7b
+      mac-model:
+        description: Ollama model on the Mac runner (7 GB, 3 CPUs, no GPU in the VM)
+        default: qwen2.5:3b
+      minutes:
+        description: Minutes one chore may take
+        default: '6'
+      parts:
+        description: Parts each OS's chores are split into for the Ollama baseline (each its own runner)
+        default: '3'
+      only:
+        description: Only these chores (comma-separated ids, or a group like group:everyday); empty for all
+        default: ''
+      oses:
+        description: Which systems for the Ollama baseline (windows, mac, or both)
+        default: both
+  schedule:
+    # Nightly, outside the busy morning hours.
+    - cron: '17 21 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chores-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Which runs to make: the baseline always; Claude only when its secret is there (else a notice says it was skipped).
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        shell: bash
+        env:
+          HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          BRAINS: ${{ inputs.brains || 'both' }}
+          PARTS: ${{ inputs.parts || '3' }}
+          WIN_MODEL: ${{ inputs.windows-model || 'qwen2.5:7b' }}
+          MAC_MODEL: ${{ inputs.mac-model || 'qwen2.5:3b' }}
+          OSES: ${{ inputs.oses || 'both' }}
+        run: |
+          node -e '
+            const e = process.env, runs = [];
+            const parts = Math.max(1, Math.min(6, Number(e.PARTS) || 3));
+            if (e.BRAINS !== "claude")
+              for (const [os, model] of [["windows-latest", e.WIN_MODEL], ["macos-latest", e.MAC_MODEL]].filter(([os]) => e.OSES === "both" || os.startsWith(e.OSES)))
+                for (let k = 1; k <= parts; k++) runs.push({ os, brain: "ollama", model, part: `${k}/${parts}` });
+            if (e.BRAINS !== "ollama") {
+              if (e.HAS_CLAUDE === "true") {
+                for (const os of ["windows-latest", "macos-latest"]) for (let k = 1; k <= 2; k++) runs.push({ os, brain: "claude", model: "", part: `${k}/2` });
+              } else console.log("::notice title=Claude run skipped::The CLAUDE_CODE_OAUTH_TOKEN secret is not set, so only the Ollama baseline runs. See docs/CHORES.md to turn the Claude run on.");
+            }
+            if (!runs.length) { console.log("::error::Nothing to run (brains: " + e.BRAINS + ")."); process.exit(1); }
+            require("fs").appendFileSync(e.GITHUB_OUTPUT, "matrix=" + JSON.stringify({ include: runs }) + "\n");
+            console.log(JSON.stringify(runs));
+          '
+
+  chores:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    env:
+      BRAIN: ${{ matrix.brain }}
+      MODEL: ${{ matrix.model }}
+      PART: ${{ matrix.part }}
+      # The system_* tools' descriptions and a window's outline fit; Ollama's default context would cut them.
+      OLLAMA_CONTEXT_LENGTH: '12288'
+      OLLAMA_KEEP_ALIVE: '-1'
+    steps:
+      - name: Folders
+        shell: bash
+        run: |
+          echo "OLLAMA_MODELS=$RUNNER_TEMP/ollama-models" >> "$GITHUB_ENV"
+          echo "OUT=$RUNNER_TEMP/chores" >> "$GITHUB_ENV"
+          echo "PART_NAME=${PART/\//of}" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/chores" "$RUNNER_TEMP/ollama-models"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: The model's download, cached
+        if: matrix.brain == 'ollama'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ollama-models
+          key: ollama-${{ runner.os }}-${{ matrix.model }}
+      - name: Ollama (macOS)
+        if: matrix.brain == 'ollama' && runner.os == 'macOS'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ollama.tgz" https://ollama.com/download/ollama-darwin.tgz
+          mkdir -p "$RUNNER_TEMP/ollama" && tar -xzf "$RUNNER_TEMP/ollama.tgz" -C "$RUNNER_TEMP/ollama"
+          echo "$RUNNER_TEMP/ollama" >> "$GITHUB_PATH"
+      - name: Ollama (Windows)
+        if: matrix.brain == 'ollama' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://ollama.com/download/ollama-windows-amd64.zip -OutFile "$env:RUNNER_TEMP\ollama.zip"
+          Expand-Archive "$env:RUNNER_TEMP\ollama.zip" -DestinationPath "$env:RUNNER_TEMP\ollama"
+          "$env:RUNNER_TEMP\ollama" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: The model, pulled and timed
+        if: matrix.brain == 'ollama'
+        shell: bash
+        run: |
+          curl -sf http://127.0.0.1:11434/api/version || { (ollama serve >> "$OUT/ollama-serve.log" 2>&1 &); for i in $(seq 1 60); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done; }
+          ollama --version
+          ollama pull "$MODEL"
+          # All CPUs but one: the apps the chores use keep one.
+          threads=$(( $(node -p "require('os').cpus().length") - 1 ))
+          live="$(echo "$MODEL" | tr ':' '-')-${threads}threads"
+          printf 'FROM %s\nPARAMETER num_thread %s\n' "$MODEL" "$threads" > "$RUNNER_TEMP/Modelfile"
+          ollama create "$live" -f "$RUNNER_TEMP/Modelfile"
+          echo "LIVE_MODEL=$live" >> "$GITHUB_ENV"
+          curl -sS http://127.0.0.1:11434/api/generate -d "{\"model\":\"$live\",\"prompt\":\"Name three trees.\",\"stream\":false,\"options\":{\"num_predict\":64}}" > "$OUT/speed.json"
+          node -e "const r=require(process.argv[1]);const s=(n,d)=>d?(n/(d/1e9)).toFixed(1):'?';console.log('model', process.env.MODEL, 'load', (r.load_duration/1e9).toFixed(1)+'s', 'prompt', s(r.prompt_eval_count,r.prompt_eval_duration)+' tok/s', 'output', s(r.eval_count,r.eval_duration)+' tok/s')" "$OUT/speed.json" | tee "$OUT/speed.txt"
+      - name: Claude's adapter (claude-agent-acp, pinned)
+        if: matrix.brain == 'claude'
+        shell: bash
+        run: npm install -g @agentclientprotocol/claude-agent-acp@0.114.0
+      # The apps the chores use, installed and launched once, before the recording starts (first-launch checks are not chores).
+      - name: Apps (macOS)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          command -v ffmpeg || brew install ffmpeg
+          [ -d "/Applications/Visual Studio Code.app" ] || brew install --cask visual-studio-code
+          [ -d "/Applications/Google Chrome.app" ] || brew install --cask google-chrome
+          mkdir -p "$HOME/Library/Application Support/Google/Chrome" && touch "$HOME/Library/Application Support/Google/Chrome/First Run"
+          for app in "Visual Studio Code" "Google Chrome"; do
+            [ -d "/Applications/$app.app" ] || continue
+            xattr -dr com.apple.quarantine "/Applications/$app.app" 2>/dev/null || true
+            open -a "$app" && sleep 12
+            osascript -e "quit app \"$app\"" || true
+            sleep 3
+            pkill -f "$app.app/Contents/MacOS/" 2>/dev/null || true
+          done
+          # A quit app opens empty next time, as on a fresh Mac's first use (no windows restored from the chore before).
+          defaults write -g NSQuitAlwaysKeepsWindows -bool false
+      # The checker reads Reminders, Calendar and Notes with AppleScript. A person answers macOS's "wants to control
+      # Reminders" prompt once; the runner cannot, so the answer is written where macOS keeps it: the runner image's own
+      # Automation grants for System Events, copied for those three apps. Then each is asked once, to show it works.
+      - name: Automation of Reminders, Calendar and Notes (macOS)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+            for target in com.apple.reminders com.apple.iCal com.apple.Notes; do
+              sudo sqlite3 "$db" "CREATE TEMP TABLE t AS SELECT * FROM access WHERE service='kTCCServiceAppleEvents' AND indirect_object_identifier='com.apple.systemevents'; UPDATE t SET indirect_object_identifier='$target', indirect_object_code_identity=NULL; INSERT OR REPLACE INTO access SELECT * FROM t; SELECT changes();" || true
+            done
+          done
+          for app in Reminders Calendar Notes; do
+            ( osascript -e "tell application \"$app\" to get name" & pid=$!; sleep 40; kill $pid 2>/dev/null && echo "$app: no answer in 40 s" ) || true
+          done
+      - name: Apps (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress }
+          if (-not (Test-Path "C:\Program Files\Microsoft VS Code\Code.exe") -and -not (Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")) { choco install vscode -y --no-progress }
+          # Edge and Chrome without their first-run pages.
+          New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force | Out-Null
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name HideFirstRunExperience -Value 1 -Type DWord
+          New-Item -ItemType Directory -Force -Path "$env:LOCALAPPDATA\Google\Chrome\User Data" | Out-Null
+          New-Item -ItemType File -Force -Path "$env:LOCALAPPDATA\Google\Chrome\User Data\First Run" | Out-Null
+          $exes = @("C:\Program Files\Microsoft VS Code\Code.exe", "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe")
+          foreach ($exe in $exes) {
+            if (-not (Test-Path $exe)) { continue }
+            Start-Process -FilePath $exe | Out-Null
+            Start-Sleep -Seconds 12
+            Get-Process -Name Code -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+      - name: The chores
+        timeout-minutes: 280
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_CHORES: '1'
+          FRIEDLIVER_CHORES_SETTINGS: '1'
+          FRIEDLIVER_CHORES_RECORD: '1'
+          FRIEDLIVER_CHORES_MINUTES: ${{ inputs.minutes || '6' }}
+          FRIEDLIVER_CHORES_ONLY: ${{ inputs.only }}
+          FRIEDLIVER_CHORES_DIR: ${{ runner.temp }}/chores
+          FRIEDLIVER_OPENAI_BASE_URL: http://127.0.0.1:11434/v1
+          FRIEDLIVER_OPENAI_MAX_STEPS: '30'
+          FRIEDLIVER_OPENAI_MAX_TOKENS: '1024'
+          # Under OLLAMA_CONTEXT_LENGTH (tokens, about 4 characters each), or Ollama cuts the system prompt.
+          FRIEDLIVER_OPENAI_CONTEXT_CHARS: '32000'
+          FRIEDLIVER_POINTER_CAPTURABLE: '1'
+          # Claude's own sign-in for this run (masked by GitHub, never written to disk); empty for the baseline.
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ matrix.brain == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+        run: |
+          if [ "$BRAIN" = ollama ]; then
+            curl -sf http://127.0.0.1:11434/api/version || { (ollama serve >> "$OUT/ollama-serve.log" 2>&1 &); for i in $(seq 1 60); do curl -sf http://127.0.0.1:11434/api/version && break; sleep 2; done; }
+            # The model below the apps it drives, so they stay responsive.
+            if [ "$RUNNER_OS" = Windows ]; then powershell -NoProfile -Command "Get-Process ollama* | ForEach-Object { \$_.PriorityClass = 'BelowNormal' }"; else renice -n 10 -p $(pgrep ollama) || true; fi
+            export FRIEDLIVER_CHORES_MODEL="$LIVE_MODEL"
+          fi
+          npm ci
+          node esbuild.mjs
+          FRIEDLIVER_CHORES_BRAIN="$BRAIN" FRIEDLIVER_CHORES_SHARD="$PART" npx vitest run test/chores.test.ts
+      - name: Results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chores-${{ matrix.brain }}-${{ runner.os == 'macOS' && 'macos' || 'windows' }}-${{ env.PART_NAME }}
+          path: |
+            ${{ runner.temp }}/chores
+            !${{ runner.temp }}/chores/.helpers
+          if-no-files-found: warn
+
+  # One table for all parts: the success rate per OS and brain.
+  summary:
+    needs: chores
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: chores-*
+          path: results
+      - name: Score per OS and brain
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs"), path = require("path");
+            const files = [];
+            const walk = (d) => { for (const n of fs.readdirSync(d)) { const p = path.join(d, n); if (fs.statSync(p).isDirectory()) walk(p); else if (/^chores-.*\.json$/.test(n)) files.push(p); } };
+            if (fs.existsSync("results")) walk("results");
+            const groups = {};
+            for (const f of files) {
+              const { summary, chores } = JSON.parse(fs.readFileSync(f, "utf8"));
+              const g = (groups[summary.brain + " " + summary.os] ??= { model: summary.model, rows: [] });
+              g.rows.push(...chores);
+            }
+            const lines = ["| brain | OS | model | done | stopped correctly | failed | skipped | success |", "|---|---|---|---|---|---|---|---|"];
+            const all = {};
+            for (const [k, g] of Object.entries(groups)) {
+              const n = (o) => g.rows.filter((r) => r.outcome === o).length;
+              const tried = g.rows.length - n("skipped");
+              const rate = tried ? Math.round(1000 * (n("pass") + n("stopped")) / tried) / 10 : null;
+              const [brain, os] = k.split(" ");
+              all[k] = { brain, os, model: g.model, passed: n("pass"), stoppedCorrectly: n("stopped"), failed: n("fail"), skipped: n("skipped"), attempted: tried, successRate: rate, chores: g.rows.map((r) => ({ id: r.id, outcome: r.outcome, seconds: Math.round(r.seconds), steps: r.steps, tokens: r.tokens, why: r.why })) };
+              lines.push(`| ${brain} | ${os} | ${g.model} | ${n("pass")} | ${n("stopped")} | ${n("fail")} | ${n("skipped")} | ${rate ?? "-"}% of ${tried} |`);
+            }
+            const md = "## Chores\n\n" + lines.join("\n") + "\n";
+            console.log(md);
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
+            fs.writeFileSync("chores-summary.json", JSON.stringify(all, null, 2));
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chores-summary
+          path: chores-summary.json

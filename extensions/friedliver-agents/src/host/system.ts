@@ -2192,7 +2192,7 @@ const POINTER_ACCENT_FOR_NOTES = '#2457e6';
 /** What teach mode turns on: showing, not doing. */
 const TEACH_TOOLS: ReadonlySet<SystemTool> = new Set(['system_ui_read', 'system_ui_annotate', 'system_ui_say']);
 /** What teach mode refuses: everything that clicks, types or presses keys in an app. */
-const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window']);
+export const TEACH_REFUSES: ReadonlySet<SystemTool> = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_point', 'system_ui_type', 'system_ui_plan', 'system_window']);
 export const TEACH_REFUSAL =
   "Teach mode: show, don't do. The person turned on “Show me how”: show each step with system_ui_annotate (`step`, a short `text` like “Click Layers”, and `wait` so they can do it), one step at a time; they click and type themselves.";
 
@@ -2268,6 +2268,15 @@ const tidyNode = (n: UiNode, valueMax: number = SYSTEM_LIMITS.uiValueShort): UiN
   ...(n.more ? { more: true } : {}),
 });
 const quote = (s: string, max = 80) => `“${s.length > max ? `${s.slice(0, max - 1)}…` : s}”`;
+
+/**
+ * "isn't running", with the names that are: a model that opened "Google Chrome" then asks for it by that name, while
+ * Windows lists the process as "chrome", sees which name to use instead of starting it again.
+ */
+function notRunning(name: string, apps: readonly RunningApp[]): string {
+  const names = [...new Set(apps.map((a) => a.name))].slice(0, 25);
+  return `${quote(name)} isn't running.${names.length ? ` Running now: ${names.join(', ')}.` : ''} Use one of those names, or system_open to start it.`;
+}
 
 export class SystemControl {
   readonly platform: Platform | null;
@@ -3612,11 +3621,12 @@ export class SystemControl {
     const app = (await this.findApp(name)) ?? (await loose());
     if (!app) {
       // A file opened by its default app a moment ago, and Windows asking which app should open it instead.
+      const apps = (await this.running(new AbortController().signal).catch(() => undefined))?.apps ?? [];
       if (this.platform === 'win' && this.opened && Date.now() - this.opened.at < 120_000) {
-        const apps = (await this.running(new AbortController().signal).catch(() => undefined))?.apps ?? [];
         if (apps.some((a) => /^openwith$/i.test(a.name)) || (await this.screen.shellApp('OpenWith', new AbortController().signal))) throw new Error(OPEN_WITH_ASKED(this.opened.file));
       }
-      throw new Error(`${quote(name)} isn't running. Use system_apps to see the running apps, or system_open to start it.`);
+      // With the names that do run: a model that opened "Google Chrome" sees that Windows lists it as "chrome".
+      throw new Error(notRunning(name, apps));
     }
     if (/^friedliver\b/i.test(app.name) || app.pid === process.pid || app.pid === process.ppid) throw new Error('FriedLiver does not act on its own windows this way.');
     return app;

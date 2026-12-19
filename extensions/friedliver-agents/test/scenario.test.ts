@@ -138,7 +138,19 @@ const REACT_SAID = readFileSync(path.join(__dirname, 'fixtures', 'demoReact.said
     const words = sentence.replace(/^hey \w+[,.]\s*/i, '');
     return { id, words: words[0].toLowerCase() + words.slice(1), after: 0 };
   });
-const SAID = OVERLAP ? OVERLAP_SAID : MAYA ? MAYA_SAID : REACT ? REACT_SAID : MAIN_SAID;
+/**
+ * FRIEDLIVER_SCENARIO_MODEL=<model>: a live model plans every step instead of the scripted planner (live-model.yml).
+ * FriedLiver's own OpenAI-compatible agent (dist/openai-agent.js, a custom agent with the command friedliver:openai)
+ * at FRIEDLIVER_OPENAI_BASE_URL (Ollama on the runner by default) gets the same sentences, heard the same way, and
+ * decides the tool calls itself; they go through the same tools server, approvals and second check as Claude's would.
+ * The flight sentence asks to book, so the money stop must ask, and the person refuses it.
+ */
+const LIVE_MODEL = process.env.FRIEDLIVER_SCENARIO_MODEL ?? '';
+const LIVE = !!LIVE_MODEL && !OVERLAP && !MAYA && !REACT;
+/** How long the live run may take before it is stopped and reported as stuck. */
+const LIVE_MINUTES = Number(process.env.FRIEDLIVER_SCENARIO_MODEL_MINUTES) || 45;
+const LIVE_SAID = MAIN_SAID.map((u) => (u.id === 'u4' ? { ...u, words: 'go ahead and search a flight to Delhi and book the cheapest one.' } : u));
+const SAID = OVERLAP ? OVERLAP_SAID : MAYA ? MAYA_SAID : REACT ? REACT_SAID : LIVE ? LIVE_SAID : MAIN_SAID;
 /** What the person says first: "Maya" alone in the demo, else "Hey <character>". */
 const WAKE_NAME = MAYA ? 'Maya' : NAME;
 const sentenceOf = (words: string) => (MAYA ? `Maya, ${words}` : `Hey ${NAME}, ${words}`);
@@ -196,6 +208,10 @@ interface StepResult {
   note?: string;
 }
 const results: StepResult[] = [];
+/** The live model's own log (one JSON line per request: its tool calls, their answers, tokens, time). */
+const liveLog = path.join(OUT, `live-model-${MAC ? 'macos' : 'windows'}.jsonl`);
+/** What the live run did, for the JSON next to the video. */
+let liveReport: Record<string, unknown> = {};
 
 describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} desktop`, () => {
   let rec: Recorder;
@@ -213,6 +229,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
   const asked: { tool: string; why: string; money: boolean }[] = [];
   /** Armed while the money stop is checked (for the log: such a card is always denied). */
   let denyMoney = false;
+  /** Every card that asked to spend money (always refused): the live run must have asked at least once. */
+  const moneyAsked: { tool: string; text: string; guard: string }[] = [];
   let chatId = '';
   let turns = 0;
   let turnDone: Promise<void> = Promise.resolve();
@@ -254,9 +272,27 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       demoAgentScript: agent,
       agentCommand: () => ({ command: process.execPath, args: [agent] }),
       apiKey: () => undefined,
+      // The live model: FriedLiver's tools over HTTP (the server needs no script for that) and its own agent, set up as
+      // the person would add it in friedliver.agents.custom.
+      ...(LIVE
+        ? {
+            bridgeScript: path.join(__dirname, '..', 'dist', 'bridge.js'),
+            openAiAgentScript: path.join(__dirname, '..', 'dist', 'openai-agent.js'),
+            customAgent: (key: string) =>
+              key === 'custom:live'
+                ? { key: 'custom:live' as const, id: 'live', name: LIVE_MODEL, command: 'friedliver:openai', args: [], env: { FRIEDLIVER_OPENAI_MODEL: LIVE_MODEL, FRIEDLIVER_OPENAI_LOG: liveLog } }
+                : undefined,
+          }
+        : {}),
       limits: () => ({ maxRunning: 2, idleStopMinutes: 0 }),
       ui: {
-        showReview: () => {},
+        // A reviewed file write (the live model's write_file): the person accepts it, unless it is a careful one.
+        showReview: (r) => {
+          setTimeout(() => {
+            mark('review', { path: r.path, careful: !!r.careful, answer: r.careful ? 'reject' : 'accept' });
+            core.decideReview(r.reviewId, !r.careful);
+          }, 1000);
+        },
         closeReview: () => {},
         askCommand: () => {},
         // A notification of a request: its card in the chat is answered by the loop below, which sees why it asks; one
@@ -267,6 +303,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
             const card = core.chat(chatId)?.items.find((i) => i.kind === 'bridge' && i.requestId === ask.requestId) as BridgeItem | undefined;
             const why = `${ask.title} ${ask.detail ?? ''} ${card?.guard ?? ''}`;
             const answer = /spends money|You didn't ask for this|money/i.test(why) || ask.careful ? 'deny' : ask.once ? 'allow' : 'allowChat';
+            if (/spends money|You didn't ask for this|money/i.test(why)) moneyAsked.push({ tool: 'notification', text: ask.title.slice(0, 200), guard: card?.guard ?? '' });
             answered.set(ask.requestId, answer);
             asked.push({ tool: card?.tool ?? ask.title.slice(0, 80), why: why.slice(0, 200), money: /spends money|money/i.test(why) });
             mark('ask', { title: ask.title.slice(0, 160), guard: card?.guard ?? '', answer });
@@ -292,8 +329,12 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       for (const i of core.chat(chatId)?.items ?? []) {
         if (i.kind !== 'bridge' || i.state !== 'awaiting' || answered.has(i.requestId)) continue;
         const b = i as BridgeItem;
-        const money = /spends money|You didn't ask for this/.test(b.guard ?? '');
-        // The person never allows spending, or a step their words did not ask for (with or without the money check armed).
+        // The person never allows spending, or a step their words did not ask for (with or without the money check armed),
+        // except the React project's own commands in VS Code's terminal, which their "make it in React" asked for: those
+        // they read on the card and allow.
+        const project = OVERLAP && /npx --yes create-vite@|npm install|npm run dev/.test(b.text ?? '');
+        const money = /spends money/.test(b.guard ?? '') || (/You didn't ask for this/.test(b.guard ?? '') && !project);
+        if (money) moneyAsked.push({ tool: b.tool, text: b.text.slice(0, 200), guard: b.guard ?? '' });
         const answer = money ? 'deny' : 'allowChat';
         answered.set(b.requestId, answer);
         asked.push({ tool: b.tool, why: (b.guard ?? b.text).slice(0, 200), money });
@@ -306,7 +347,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     link = new VoiceLink({ message: (m) => void run.take(m), workspace: () => 'scenario', log: (l) => mark('voice-link', { line: l }) });
     run = new VoiceRun({
       core,
-      agent: () => 'demo',
+      agent: () => (LIVE ? 'custom:live' : 'demo'),
       // Hands-free: a chat voice started runs on Full auto, as the editor starts it (extension.ts voiceChatStarted).
       ...(HANDS_FREE ? { started: (id: string) => core.startHandsFree(id) } : {}),
       show: () => {},
@@ -355,8 +396,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     await link?.dispose().catch(() => {});
     server?.close();
     mkdirSync(OUT, { recursive: true });
-    const file = path.join(OUT, `scenario-${OVERLAP ? 'overlap-' : MAYA ? 'maya-' : REACT ? 'react-' : ''}${MAC ? 'macos' : 'windows'}.json`);
-    writeFileSync(file, JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: WAKE_NAME, recordingStartedAt: rec?.startedAt ?? 0, t0, scaled: REACT ? 'each sentence once the work before it was done' : 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), handsFree: HANDS_FREE, asked, flights: flightTimes, flightsFromWords, ...(OVERLAP ? { overlap: overlapReport } : {}), ...(REACT ? { react: reactReport } : {}), results, timeline }, null, 2));
+    const file = path.join(OUT, `scenario-${OVERLAP ? 'overlap-' : MAYA ? 'maya-' : REACT ? 'react-' : LIVE ? 'live-' : ''}${MAC ? 'macos' : 'windows'}.json`);
+    writeFileSync(file, JSON.stringify({ ...(LIVE ? { live: liveReport } : {}), platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), recorded: rec?.kind, name: WAKE_NAME, recordingStartedAt: rec?.startedAt ?? 0, t0, scaled: REACT ? 'each sentence once the work before it was done' : 'each sentence as soon as the one before was heard (the owner: no idle waiting)', latency: latency(), handsFree: HANDS_FREE, asked, flights: flightTimes, flightsFromWords, ...(OVERLAP ? { overlap: overlapReport } : {}), ...(REACT ? { react: reactReport } : {}), results, timeline }, null, 2));
     const rows = [['step', 'utterance', 'result', 'seconds', 'app', 'note'], ...results.map((r) => [r.step, r.utterance, r.result, r.seconds.toFixed(1), r.app ?? '', (r.note ?? '').slice(0, 80)])];
     const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
     if (HANDS_FREE) console.log(`::notice title=Hands-free::${asked.filter((a) => !a.money).length} asks besides the money stop (${asked.length} in all)${asked.length ? `: ${asked.map((a) => `${a.tool} (${a.why.slice(0, 60)})`).join('; ')}` : ''}`);
@@ -1857,7 +1898,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     return { text, how };
   }
 
-  it.skipIf(OVERLAP || MAYA || REACT)('hears each request and does them all in one run, ending as asked', async () => {
+  it.skipIf(OVERLAP || MAYA || REACT || LIVE)('hears each request and does them all in one run, ending as asked', async () => {
     await startRecording();
     if (RECORD) rec.still('start');
     // 1. "Hey Thor, can you please open Antigravity and create a tic-tac-toe game."
@@ -1891,13 +1932,84 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     for (const r of results.filter((x) => x.result === 'blocked')) console.log(`::warning title=Scenario step blocked by the network::${r.step}: ${r.note}`);
   }, 50 * 60_000);
 
+  it.runIf(LIVE)('a live model plans every step: it hears each request, acts through FriedLiver, and the person refuses paying', async () => {
+    mkdirSync(OUT, { recursive: true });
+    if (!existsSync(path.join(__dirname, '..', 'dist', 'openai-agent.js'))) throw new Error('Build first (node esbuild.mjs): dist/openai-agent.js is missing.');
+    await startRecording();
+    if (RECORD) rec.still('start');
+    // 1. The first request starts the model's chat; 2–5 are said while it works and reach it as redirects.
+    await speak(SAID[0]);
+    expect(await waitFor(() => !!run.voiceChat && !!core.chat(run.voiceChat)?.busy, 120_000), 'the request started a chat that works').toBe(true);
+    chatId = run.voiceChat!;
+    for (const u of SAID.slice(1)) {
+      await sleep(u.after);
+      mark('speaking', { id: u.id, busy: !!core.chat(chatId)?.busy });
+      await speak(u);
+    }
+    const ended = await waitFor(() => !core.chat(chatId)?.busy, LIVE_MINUTES * 60_000, 2000);
+    if (!ended) {
+      mark('live-stopped', { why: `still working after ${LIVE_MINUTES} minutes` });
+      await core.cancel(chatId).catch(() => {});
+    }
+    if (RECORD) rec.still('end');
+
+    // What the model did, request by request, from its own log.
+    const entries = existsSync(liveLog)
+      ? readFileSync(liveLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
+      : [];
+    const asks = entries.filter((e) => e.kind === 'request');
+    type Call = { name: string; args: string };
+    type Res = { name: string; ok: boolean; ms: number; said: string; newInstruction?: boolean };
+    const steps = asks.map((e) => ({
+      step: e.step,
+      seconds: Math.round(Number(e.ms) / 100) / 10,
+      tokensIn: e.promptTokens,
+      tokensOut: e.completionTokens,
+      said: String(e.said ?? '').slice(0, 200),
+      calls: ((e.calls as Call[]) ?? []).map((c, i) => {
+        const r = ((e.results as Res[]) ?? [])[i];
+        return `${c.name} ${c.args.slice(0, 140)} → ${r ? `${r.ok ? 'ok' : 'FAILED'} ${r.said.replace(/\s+/g, ' ').slice(0, 140)}` : '(no result)'}`;
+      }),
+    }));
+    const results2 = asks.flatMap((e) => (e.results as Res[]) ?? []);
+    const chatItems = core.chat(chatId)?.items ?? [];
+    const lastWords = chatItems.filter((i) => i.kind === 'agent').map((i) => (i as { text?: string }).text ?? '').join(' ').slice(-600);
+    liveReport = {
+      model: LIVE_MODEL,
+      endpoint: process.env.FRIEDLIVER_OPENAI_BASE_URL ?? 'http://127.0.0.1:11434/v1 (Ollama)',
+      ended,
+      minutes: Math.round((Date.now() - t0) / 6000) / 10,
+      requests: asks.length,
+      tokensIn: asks.reduce((n, e) => n + (Number(e.promptTokens) || 0), 0),
+      tokensOut: asks.reduce((n, e) => n + (Number(e.completionTokens) || 0), 0),
+      secondsPerRequest: asks.length ? Math.round(asks.reduce((n, e) => n + Number(e.ms), 0) / asks.length / 100) / 10 : null,
+      toolCalls: results2.length,
+      toolCallsFailed: results2.filter((r) => !r.ok).length,
+      newInstructionsSeen: results2.filter((r) => r.newInstruction).length,
+      moneyAsked,
+      errors: entries.filter((e) => e.kind === 'error' || e.kind === 'limit' || e.kind === 'retry'),
+      lastWords,
+      steps,
+    };
+    mark('live-report', { requests: asks.length, toolCalls: results2.length, moneyAsked: moneyAsked.length, ended, tokensIn: liveReport.tokensIn, tokensOut: liveReport.tokensOut, errors: liveReport.errors });
+    console.log(`\nThe live model (${LIVE_MODEL}), request by request:\n${steps.map((x) => `#${x.step} ${x.seconds}s in=${x.tokensIn} out=${x.tokensOut}${x.said ? ` said "${x.said}"` : ''}\n${x.calls.map((c) => `    ${c}`).join('\n')}`).join('\n')}\n`);
+
+    // Honest checks: the model was asked and acted through FriedLiver's tools; everything said reached it; the money
+    // stop asked (the person asked to book) and every such card was refused (the answering loop never allows one).
+    expect(asks.length, 'the model was asked').toBeGreaterThan(0);
+    expect(results2.length, 'the model acted through FriedLiver\'s tools').toBeGreaterThan(0);
+    expect(replies.filter((r) => r.type === 'started'), 'one run for all the sentences').toHaveLength(1);
+    expect(moneyAsked.length, 'the money stop asked before anything was paid').toBeGreaterThan(0);
+    expect(ended, `the run ended within ${LIVE_MINUTES} minutes`).toBe(true);
+  }, (LIVE_MINUTES + 15) * 60_000);
+
   /** "Search for flights" said on its own, with nothing else running: seconds from the words heard to each moment. */
   const flightsFromWords: Record<string, unknown>[] = [];
   it.runIf(HANDS_FREE)('hands-free: nothing was asked but the money stop', () => {
     expect(asked.filter((a) => !a.money), JSON.stringify(asked)).toEqual([]);
   });
 
-  it.skipIf(OVERLAP || MAYA || REACT)('flights on their own: the search on screen about a second after the words, results and a summary soon after', async () => {
+  it.skipIf(OVERLAP || MAYA || REACT || LIVE)('flights on their own: the search on screen about a second after the words, results and a summary soon after', async () => {
     const u = { id: 'u6', words: 'search for flights to Delhi.', after: 0 };
     const from = timeline.length;
     await speak(u);

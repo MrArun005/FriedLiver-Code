@@ -9,11 +9,12 @@ import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
 import { moneySummary } from '../shared/moneyCard';
 import { withinSpend, type Spent, type SpendLimit } from '../shared/spendLimit';
-import { type ModelCheck, type SecondCheck, secondCheck, windowCheck } from '../shared/secondCheck';
+import { type ModelCheck, type SecondCheck, secondCheck, stepKinds, windowCheck } from '../shared/secondCheck';
+import { HELD_SEND, holdsSend, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
 import { askedToReplace, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
-import { auditLine, RateLimit, type Prepared } from './system';
+import { auditLine, RateLimit, TEACH_REFUSES, type Prepared } from './system';
 import { cannotUndo, type ApprovedBy } from '../shared/actionHistory';
 import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
@@ -355,9 +356,11 @@ export class BridgeRequests {
     const settings = this.host.system?.settings();
     // The second check: the person's own words in this chat (never the page's) must ask for what this spends or sends.
     // An external session has no person's words here: it asks for the risk itself.
-    const unasked = always && caller
+    // "Don't send it", "stop before submitting" (the person's latest words): a click that sends or submits is asked, saying so.
+    const held = caller && call.tool === 'browser_click' && stepKinds({ risk, text, values: [], context: [] }).includes('send') && holdsSend(this.latestWords(caller)) ? HELD_SEND : undefined;
+    const unasked = held ?? (always && caller
       ? await secondCheck(settings?.secondCheck ?? 'rules', this.personsWords(caller), { risk, text, values: call.tool === 'browser_type' && risk !== 'secrets' ? [call.text] : [], context: t ? [t.label, t.around].filter(Boolean) : [] }, this.host.system?.secondCheckModel, signal)
-      : undefined;
+      : undefined);
     const why = unasked ?? (always ? WEB_RISK_WORDS[risk as keyof typeof WEB_RISK_WORDS] : undefined);
     // A money card leads with one line, "Book · ₹9,028 · EaseMyTrip"; the page's words go behind "Details".
     const moneyLine = risk === 'money' ? clean(moneySummary({ label: t?.label || what, around: t?.around ?? '', ...(t ? { site: t.origin } : {}) }), 160) : undefined;
@@ -539,6 +542,9 @@ export class BridgeRequests {
       return s;
     };
     const settings = on();
+    // The person's latest words asked to be shown, not done for ("don't click", "show me where"): teach mode for this request.
+    const latest = this.latestWords(caller);
+    if (TEACH_REFUSES.has(call.tool) && showOnly(latest)) throw new Error(SHOW_ONLY_REFUSAL);
     if (call.tool === 'system_ui_read') {
       // Reading a part of a window (from a control in it) counts a quarter: exploring one deep page is not 120 windows.
       if (!this.readRate.take(id, 'from' in call && call.from ? SYSTEM_LIMITS.partReadWeight : 1)) throw new Error(`Too many window reads: at most ${SYSTEM_LIMITS.readsPerMinute} a minute (a part of a window counts a quarter). Wait a moment before the next.`);
@@ -573,11 +579,16 @@ export class BridgeRequests {
     // The second check: a step that sends, spends, deletes, installs or grants, weighed against the person's own words
     // in this chat (never an app's): what they never asked for is asked, in every mode, saying so.
     // Moving the person's windows while they work (system_window in the background) is theirs to ask for, in their words.
-    const unasked = isUiTool(call.tool) && prepared.facts
-      ? await secondCheck(settings.secondCheck ?? 'rules', this.personsWords(caller, settings.instructions), { risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }, sys.secondCheckModel, signal)
-      : call.tool === 'system_window' && work === 'background'
-        ? windowCheck(this.personsWords(caller, settings.instructions))
-        : undefined;
+    // "Don't send it", "stop before submitting": a step that sends is asked, in every mode, saying so.
+    const sends = prepared.risk === 'send' || (!!prepared.facts && stepKinds({ risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }).includes('send'));
+    const held = isUiTool(call.tool) && sends && holdsSend(latest) ? HELD_SEND : undefined;
+    const unasked =
+      held ??
+      (isUiTool(call.tool) && prepared.facts
+        ? await secondCheck(settings.secondCheck ?? 'rules', this.personsWords(caller, settings.instructions), { risk: prepared.risk ?? 'none', text: prepared.text, ...prepared.facts }, sys.secondCheckModel, signal)
+        : call.tool === 'system_window' && work === 'background'
+          ? windowCheck(this.personsWords(caller, settings.instructions))
+          : undefined);
     // Do it on a web page (option B) goes ahead for a vaguely named button; with "Only on sites I allow" only on those
     // sites (doitSites.ts), asking anywhere else and wherever the site cannot be told. Money, caution and secrets are `once` anyway.
     const offSite = isUiTool(call.tool) && mode === 'doit' && prepared.risk === 'browser' ? siteAsks(!!settings.doitOnlyListedSites, settings.doitSites ?? [], prepared.site) : undefined;
@@ -773,6 +784,17 @@ export class BridgeRequests {
         .slice(-20)
         .map((i) => i.text),
     ].join('\n');
+  }
+
+  /** What the person typed (or said) last in this chat: the request a step serves now. Never an app's text. */
+  private latestWords(caller: ChatView | undefined): string {
+    if (!caller) return '';
+    const items = this.chat(caller.id)?.items ?? caller.items;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      if (item.kind === 'user') return item.text;
+    }
+    return '';
   }
 
   /** The person's new instruction, for the agent, after a step (or instead of one). */

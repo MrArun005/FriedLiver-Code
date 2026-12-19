@@ -394,6 +394,7 @@ export class Controller {
       clientVersion: String(context.extension.packageJSON.version ?? '0.0.0'),
       demoAgentScript: context.asAbsolutePath(path.join('dist', 'demo-agent.js')),
       agyAdapterScript: context.asAbsolutePath(path.join('dist', 'agy-acp.js')),
+      openAiAgentScript: context.asAbsolutePath(path.join('dist', 'openai-agent.js')),
       bridgeScript: context.asAbsolutePath(path.join('dist', 'bridge.js')),
       agentToAgent: () => this.agentToAgent(),
       liveWriting: () => liveWritingOf(vscode.workspace.getConfiguration('friedliver.chat').get<unknown>('liveWriting')) !== 'off',

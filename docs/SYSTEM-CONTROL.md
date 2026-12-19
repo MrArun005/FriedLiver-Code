@@ -351,6 +351,25 @@ running turn at once; while an app step runs it waits for that step's redirect i
 that can't take a message mid-turn, **Send now** / **Stop and send now** on the queued card still work (Stop and send
 now stops the turn, then sends the message with what the agent was doing in front).
 
+### Reading the request: everyday phrasings
+
+With the `system_ui_*` tools, the agent gets a few general habits in FriedLiver's server instructions
+(`src/shared/habits.ts`), so it honours how people actually ask, in any app:
+
+- **"Don't send it", "stop before submitting", "then wait", "leave it open"**: it does everything up to that point and
+  stops; it never presses send or submit. The host holds to it too: while your latest message says so, a step that
+  sends or submits (in an app or a FriedLiver browser click) is asked for in every mode, Do it included, with
+  "You said not to send or submit yet".
+- **"Circle it, don't click it", "show me where", "don't click anything", "teach me step by step"**: teach mode for
+  that request, even with "Show me how" off: `system_ui_annotate` with `step` and `wait`. While your latest message
+  says so, the host refuses `system_ui_act`, `_keys`, `_point`, `_type`, `_plan` and `system_window` before anyone is
+  asked; reading, drawing and on-screen replies go on. A newer message that asks it to act lifts this.
+- **"Ask before each one"**: one approval per item, no `system_ui_plan` batching.
+- **"No, the other one"** and other short corrections mid-task redirect the last target (see Redirect above).
+- **"Check off each change as you finish it"**: a short checklist on screen with `system_ui_say`.
+- **"Read me…", "tell me…"**: the answer on screen with `system_ui_say`, and in the chat.
+- The app and the item are named exactly as you said them, and the app you named wins over a similar one.
+
 ### While you work (`friedliver.system.whileIWork`)
 
 The owner, 2026-12-15: "I might be doing other work and ask you to do it in the background."
