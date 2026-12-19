@@ -971,6 +971,13 @@ def ui_main():
             half = area['width'] // 2
             left = area['x'] if op == 'tile_left' else area['x'] + half
             x('wmctrl', '-i', '-r', wid, '-e', f'0,{left},{area["y"]},{half},{area["height"]}')
+        elif op in QUARTERS:
+            x(*unmax)
+            half_w, half_h = area['width'] // 2, area['height'] // 2
+            right, bottom = QUARTERS[op]
+            left = area['x'] + (half_w if right else 0)
+            top = area['y'] + (half_h if bottom else 0)
+            x('wmctrl', '-i', '-r', wid, '-e', f'0,{left},{top},{half_w},{half_h}')
         elif op == 'restore':
             x(*unmax)
             x('xdotool', 'windowactivate', str(w))
@@ -980,6 +987,10 @@ def ui_main():
         finish(state())
 
     usage()
+
+
+# The four quarters (system_window's tile_top_left and the rest): whether each is on the right, and at the bottom.
+QUARTERS = {'tile_top_left': (False, False), 'tile_top_right': (True, False), 'tile_bottom_left': (False, True), 'tile_bottom_right': (True, True)}
 
 
 def watch():
