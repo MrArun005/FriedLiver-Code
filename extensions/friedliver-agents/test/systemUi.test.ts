@@ -558,7 +558,9 @@ describe('SystemControl: inside an app, on Windows', () => {
     expect(p).toMatchObject({ target: 'app:notepad', text: 'Press button “Save”', once: false });
     expect(ui()[0]).toMatchObject({ command: PS_LOADER, script: PS.uiDescribe, data: { pid: 601, id: '0.2' } });
     expect(await p.run(signal)).toMatch(/^Done: Press button “Save” in notepad/);
-    expect(ui()[1]).toMatchObject({ command: PS_LOADER, script: PS.uiAct, data: { pid: 601, id: '0.2', action: 'press' } });
+    // With the kind and name the card showed: the helper acts on that control, even if a tooltip moved its id (CI's
+    // Character Map: a tooltip at the top put a label where the text field had been).
+    expect(ui()[1]).toMatchObject({ command: PS_LOADER, script: PS.uiAct, data: { pid: 601, id: '0.2', action: 'press', role: 'button', name: 'Save' } });
     expect(ui()[1].data).not.toHaveProperty('value');
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.9', action: 'press' })).once).toBe(true);
   });
@@ -571,7 +573,7 @@ describe('SystemControl: inside an app, on Windows', () => {
       await (await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.2', action: 'set_value', value })).run(signal);
       // The last act (the field is read back after it).
       const act = ui().filter((c) => c.script === PS.uiAct).at(-1)!;
-      expect(act.data).toEqual({ pid: 601, id: '0.2', action: 'set', value });
+      expect(act.data).toEqual({ pid: 601, id: '0.2', action: 'set', value, role: 'text field', name: 'Title' });
       expect(act.e.input).toMatch(/^[A-Za-z0-9+/]+=*\n[A-Za-z0-9+/]+=*$/);
       expect(act.e.args.join(' ')).not.toContain(value);
       expect(act.command).toBe(PS_LOADER);
@@ -666,7 +668,7 @@ describe('SystemControl: inside an app, on Windows', () => {
     const p = await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.2', action: 'press' });
     expect(await p.thenRead!.run(signal)).toMatch(/^Done: Press button “Save” in notepad\. notepad's window now[\s\S]*#0 window "Untitled - Notepad"/);
     expect(ui().slice(-2).map((r) => [r.script, r.data])).toEqual([
-      [PS.uiAct, { pid: 601, id: '0.2', action: 'press' }],
+      [PS.uiAct, { pid: 601, id: '0.2', action: 'press', role: 'button', name: 'Save' }],
       [PS.uiRead, { pid: 601, from: '-', menus: false, depth: SYSTEM_LIMITS.uiDepth, nodes: SYSTEM_LIMITS.uiNodes, settle: 1500 }],
     ]);
   });

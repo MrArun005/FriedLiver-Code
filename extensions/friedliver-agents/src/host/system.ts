@@ -857,10 +857,42 @@ public static class FlUi {
   // ---- act ----
   /// In the background (FriedLiver's friedliver.system.whileIWork), the app is not brought forward and no control
   /// is focused: UI Automation's patterns and an edit's own messages work without the screen.
-  public static string Act(int pid, string id, string action, string value, bool background) {
+  /// Whether a control is still the one the card named: its kind, and its name as far as the card showed it.
+  static bool Same(AutomationElement e, string role, string name) {
+    try {
+      if (RoleOf(e) != role) return false;
+      var now = NameOf(e) ?? "";
+      var want = (name ?? "").TrimEnd('\u2026');
+      int n = Math.Min(100, want.Length);
+      return now.Length >= n && string.CompareOrdinal(now, 0, want, 0, n) == 0 && (want.Length > 0 || now.Length == 0);
+    } catch (Exception) { return false; }
+  }
+
+  /// The control the card named, when the window moved it along since (a tooltip shown at the top shifts every id after
+  /// it by one): the one control beside it of that kind and name, or null when there is none or more than one.
+  static AutomationElement Moved(AutomationElement e, string role, string name) {
+    try {
+      var parent = Walker.GetParent(e);
+      if (parent == null) return null;
+      AutomationElement found = null;
+      foreach (var k in Kids(parent, 400)) {
+        if (!Same(k, role, name)) continue;
+        if (found != null) return null;
+        found = k;
+      }
+      return found;
+    } catch (Exception) { return null; }
+  }
+
+  public static string Act(int pid, string id, string action, string value, bool background, string role, string name) {
     try {
       var e = Resolve(pid, id);
       if (e == null) return Answer("error", "gone");
+      // The control the person saw on the card, not whatever took its place: found again beside it, or nothing is done.
+      if (!string.IsNullOrEmpty(role) && !Same(e, role, name)) {
+        e = Moved(e, role, name);
+        if (e == null) return Answer("error", "gone");
+      }
       if (Secure(e)) return Answer("error", "secure");
       // An open pop-up (a menu) is on screen already: bringing the window forward would close it.
       if (!background && id.StartsWith("0")) {
@@ -1540,7 +1572,7 @@ const UI_CALLS = {
   running: PS_RUNNING,
   uiRead: pinned(String.raw`[FlUi]::Read([int]$d.pid, [string]$d.from, [bool]$d.menus, [int]$d.depth, [int]$d.nodes, [int]$d.settle)`),
   uiDescribe: pinned(String.raw`[FlUi]::Describe([int]$d.pid, [string]$d.id)`),
-  uiAct: pinned(psHeld(String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value, [bool]$d.background)`)),
+  uiAct: pinned(psHeld(String.raw`[FlUi]::Act([int]$d.pid, [string]$d.id, [string]$d.action, [string]$d.value, [bool]$d.background, [string]$d.role, [string]$d.name)`)),
   uiKeys: pinned(psHeld(String.raw`[FlUi]::Keys([int]$d.pid, [string]$d.send)`)),
   uiWindow: pinned(String.raw`[FlUi]::PtWindow([int]$d.pid)`),
   uiPoint: pinned(String.raw`[FlUi]::PtPoint([int]$d.pid, [int]$d.x, [int]$d.y)`),
@@ -2521,7 +2553,10 @@ export class SystemControl {
         const text = call.action === 'set_value' ? `${verb} ${thing} with ${quote(call.value, 400)}${asks}` : `${verb} ${thing}${asks}${onPage}`;
         // The Mac helper names the window the id was read in; acting checks it is still the one in front.
         const inWindow = typeof c.window === 'string' && /^[0-9a-f]{16}$/.test(c.window) ? [c.window] : [];
-        const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, 'set', ...inWindow], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...inWindow]);
+        // Windows: the kind and name the card shows go along, so the helper acts on that control even if a tooltip or a
+        // new row moved its id in the meantime (and on nothing, if it is gone).
+        const expect = this.platform === 'win' ? [c.role ?? '', c.name ?? ''] : inWindow;
+        const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, 'set', ...expect], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...expect]);
         // Shown on screen by the FriedLiver pointer while it acts (pointerOverlay.ts), started now while the user is asked.
         // For "Undo last action": the field's value just before it is filled (appUndo.ts says what can be put back). Read
         // while the pointer shows where it acts, and always finished before the action itself.
@@ -3149,7 +3184,8 @@ export class SystemControl {
       case 'describe':
         return ps(PS.uiDescribe, { id: a });
       case 'act':
-        return ps(PS.uiAct, { id: a, action: b, ...(input !== undefined ? { value: input } : {}) });
+        // The control's kind and name as the card showed them (system_ui_act): the helper acts on that control only.
+        return ps(PS.uiAct, { id: a, action: b, ...(input !== undefined ? { value: input } : {}), ...(depth !== undefined ? { role: depth, name: nodes ?? '' } : {}) });
       case 'keys': {
         const send = winSendKeys({ mods: a === '-' ? [] : (a.split(',') as KeyCombo['mods']), key: b });
         if (!send) throw new Error(`${quote(b)} isn't a key FriedLiver sends on Windows.`);
