@@ -10,11 +10,6 @@
   h1 { margin: 0 0 4px; font-size: 18px; font-weight: 650; }
   h2 { margin: 16px 0 6px; font-size: 13px; font-weight: 650; }
   p { margin: 0 0 8px; color: var(--dim); }
-  #chars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-  #chars button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: inherit; font: inherit; cursor: pointer; }
-  #chars button[aria-current="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
-  #chars img { width: 56px; height: 56px; object-fit: contain; }
-  #chars small { color: var(--dim); }
   .row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); margin-top: 6px; }
   .row .grow { flex: 1; }
   .state[data-state="granted"] { color: var(--ok); }
@@ -27,11 +22,10 @@
 </style>
 <main>
   <h1>Set up your Companion</h1>
-  <p>Pick a character. Its name is your wake word: say “<span class="phrase">Hey FriedLiver</span>, open <span class="app">Notepad</span> and type hello”.</p>
-  <div id="chars" role="group" aria-label="Character"></div>
+  <p>I’m Maya. Say “<span class="phrase">Hey Maya</span>, open <span class="app">Notepad</span> and type hello”.</p>
 
   <h2>Wake word</h2>
-  <label class="row" id="wake-row"><input type="checkbox" id="wake"> <span class="grow">Listen for “<span class="phrase">Hey FriedLiver</span>”<br><small id="wake-note">Heard on this computer only; the audio is never kept. Mute it any time with Ctrl+Alt+M.</small></span></label>
+  <label class="row" id="wake-row"><input type="checkbox" id="wake"> <span class="grow">Listen for “<span class="phrase">Hey Maya</span>”<br><small id="wake-note">Heard on this computer only; the audio is never kept. Mute it any time with Ctrl+Alt+M.</small></span></label>
 
   <section id="mic-section" hidden>
     <h2>Microphone</h2>
@@ -58,26 +52,6 @@
     view = v;
     for (const el of document.querySelectorAll('.phrase')) el.textContent = v.phrase;
     for (const el of document.querySelectorAll('.app')) el.textContent = v.platform === 'darwin' ? 'TextEdit' : 'Notepad';
-    const box = $('chars');
-    if (box.childElementCount !== v.characters.length) {
-      box.textContent = '';
-      for (const c of v.characters) {
-        const b = document.createElement('button');
-        b.dataset.file = c.file;
-        b.setAttribute('aria-label', c.name);
-        const img = document.createElement('img');
-        img.alt = '';
-        if (c.picture) img.src = c.picture;
-        const name = document.createElement('strong');
-        name.textContent = c.name;
-        const hey = document.createElement('small');
-        hey.textContent = `“Hey ${c.name}”`;
-        b.append(img, name, hey);
-        b.onclick = () => window.setup.choose(c.file);
-        box.append(b);
-      }
-    }
-    for (const b of box.children) b.setAttribute('aria-current', String(b.dataset.file === v.chosen));
     $('wake').checked = v.wakeWord;
     $('wake').disabled = !!v.voice;
     if (v.voice) $('wake-note').textContent = v.voice;

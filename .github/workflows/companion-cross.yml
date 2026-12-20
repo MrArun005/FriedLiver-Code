@@ -1,7 +1,7 @@
 name: Companion (cross-platform)
 
 # The cross-platform Companion (companion-cross/): an Electron tray app that loads the same moves as the
-# Mac-native companion-app and brings the character to Windows and Linux. The Mac has its own native app,
+# Mac-native companion-app and brings Maya and her helper to Windows and Linux. The Mac has its own native app,
 # so this builds Windows and Linux only. Built on each push that touches it, and on demand.
 on:
   push:
@@ -56,8 +56,9 @@ jobs:
         if: runner.os == 'Linux'
         run: scripts/build-whisper.sh
       # The first launch on a real desktop, before the checks below start the app: its setup window shows by itself and
-      # is used through UI Automation (Owl, the microphone row against reg.exe, Done), a character chosen in FriedLiver's
-      # setup is taken by itself, and once finished it does not show again. Pictures are kept.
+      # is used through UI Automation ("Hey Maya" and no character to pick, the microphone row against reg.exe, Done),
+      # the helper's look chosen in FriedLiver's setup is taken by itself without naming her, and once finished it does
+      # not show again. Pictures are kept.
       - name: Check the first launch's setup on a real desktop (Windows)
         if: runner.os == 'Windows'
         run: node test/setup-win.js reach-shots

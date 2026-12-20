@@ -1,25 +1,28 @@
-// The Companion's first launch (docs/SYSTEM-CONTROL.md, "First-run setup"): pick a character, whose name is the wake
-// word, turn the wake word on, see the microphone's privacy switch (Windows), then go on in FriedLiver's own setup for
-// the agent, app control and the try-it task. No Electron here: test/run.js checks it, and test/setup-win.js drives the
-// real window on Windows.
+// The Companion's first launch (docs/SYSTEM-CONTROL.md, "First-run setup"): the wake word ("Hey Maya") on or off, the
+// microphone's privacy switch (Windows), then FriedLiver's own setup for the agent, app control and the try-it task.
+// No Electron here: test/run.js checks it, and test/setup-win.js drives the real window on Windows.
 //
-// The character is shared with FriedLiver through ~/.friedliver/companion/setup.json (the editor's
-// src/host/setupShare.ts and shared/firstRun.ts write and read the same file): the newer one wins. It names a built-in
-// character and whether the wake word listens, nothing else; it can't approve anything, and the Companion says out loud
-// what it listens for when it changes.
+// Shared with FriedLiver through ~/.friedliver/companion/setup.json (the editor's src/host/setupShare.ts and
+// shared/firstRun.ts write and read the same file): the newer one wins. It holds whether the wake word listens and the
+// helper's look (a built-in character: the small helper with the capture, copy and read tools), nothing else; it can't
+// approve anything. The look never names the Companion: she is Maya, always.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-/** The characters that come with the Companion (src/characters, companion-app/Resources/characters). */
+/** The helper's built-in looks (src/characters, companion-app/Resources/characters). */
 const BUILT_IN = ['bolt', 'fox', 'jas', 'owl', 'panda', 'skip', 'smash', 'thunder'];
 
 const sharedPath = (home = os.homedir()) => path.join(home, '.friedliver', 'companion', 'setup.json');
 
-/** The one name the setup offers to say instead of the character's (the editor's firstRun.ts MAYA). */
+/**
+ * Her name (the editor's firstRun.ts MAYA), always written into the file: a Companion from before she was the only one
+ * takes "Maya" from there as its wake word. Read back it changes nothing (her name alone always wakes her); any other
+ * name is dropped.
+ */
 const MAYA = 'Maya';
 
-/** The shared file, checked: a built-in character, a boolean, a time, and Maya's name or nothing; anything else is null. */
+/** The shared file, checked: a built-in look, a boolean, a time, and Maya's name or nothing; anything else is null. */
 function parseShared(text) {
   try {
     const v = JSON.parse(text);
@@ -45,7 +48,7 @@ function writeShared(choice, file = sharedPath()) {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const part = `${file}.${process.pid}.part`;
-    fs.writeFileSync(part, JSON.stringify({ v: 1, character: choice.character, wake: !!choice.wake, at: choice.at, by: 'companion', ...(choice.name === MAYA ? { name: MAYA } : {}) }), { mode: 0o600 });
+    fs.writeFileSync(part, JSON.stringify({ v: 1, character: choice.character, wake: !!choice.wake, at: choice.at, by: 'companion', name: MAYA }), { mode: 0o600 });
     fs.renameSync(part, file);
     return true;
   } catch {
@@ -54,17 +57,16 @@ function writeShared(choice, file = sharedPath()) {
 }
 
 /**
- * What a newer shared choice changes in the Companion's settings: the character (its built-in file), the wake word on
- * or off, and the wake word's name: Maya's (alone wakes it, with Fewer False Wakes on), or the character's again.
- * Null when there is nothing new.
+ * What a newer shared choice changes in the Companion's settings: the helper's look (its built-in file) and the wake
+ * word on or off. Never the name it answers to, nor how: "Hey Maya" and "Maya" alone, always. Null when there is
+ * nothing new.
  */
 function adopt(settings, shared) {
   if (!shared || shared.at <= (Number(settings.sharedSetupAt) || 0)) return null;
-  const maya = shared.name === MAYA ? { wakeName: MAYA, wakeBare: true, wakeStrict: true } : { wakeName: '' };
-  return { character: `${shared.character}.svg`, wakeWord: shared.wake, ...maya, sharedSetupAt: shared.at };
+  return { character: `${shared.character}.svg`, wakeWord: shared.wake, sharedSetupAt: shared.at };
 }
 
-/** The built-in id of a chosen character file ("fox.svg" → "fox"), or null for one of your own. */
+/** The built-in id of the helper's look ("fox.svg" → "fox"), or null for a picture of your own. */
 function builtInId(file) {
   const name = String(file || '').toLowerCase();
   const id = name.endsWith('.svg') ? name.slice(0, -4) : '';

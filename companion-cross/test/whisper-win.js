@@ -2,7 +2,7 @@
 //   1. The model is downloaded as on first use (pinned URL, progress, SHA-256 checked) into a fresh user-data folder.
 //   2. Sentences Windows speaks into files are heard through the app's endpointing and whisper: 3 in 4 of the words, the
 //      app's name spelled right, and the words within 1.5 s of the end of the speech (the target; median of the runs).
-//   3. "Hey Thor, …": the wake word's own recognizer (System.Speech, as before) finds where it ends; whisper hears the rest.
+//   3. "Hey Maya, …": the wake word's own recognizer (System.Speech, as before) finds where it ends; whisper hears the rest.
 //   4. Live, through the helper the app keeps running: the microphone's samples come (or it says why not: a runner has no
 //      microphone until the virtual cable is installed); with the cable, the sentence is played and the request comes
 //      back from the wake word on. No audio file is written anywhere by any of it.
@@ -57,7 +57,7 @@ const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) 
     speak(wave, said);
     const pcm = vad.readWav(fs.readFileSync(wave));
     assert.ok(pcm && pcm.length > 16000, 'Windows spoke it into a file');
-    const r = await voiceWin.replay(pcm, { bin, model, names: ['Thor'] });
+    const r = await voiceWin.replay(pcm, { bin, model, names: ['Maya'] });
     const fixed = voiceWin.corrected({ kind: 'final', text: r.text });
     console.log(`whisper-win: said "${said}", whisper heard "${r.text}"${fixed.heard ? ` → "${fixed.text}"` : ''}; ${r.latencyMs} ms after the speech (whisper ${r.whisperMs} ms${r.early ? ', early final' : ''})`);
     assert.ok(voice.heard(fixed.text, said), `heard what was said (got "${fixed.text}")`);
@@ -65,26 +65,26 @@ const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) 
     latencies.push(r.latencyMs);
   }
   // Once more each, warm, as in the app after its first request.
-  for (let i = 0; i < SENTENCES.length; i++) latencies.push((await voiceWin.replay(vad.readWav(fs.readFileSync(path.join(work, `said-${i}.wav`))), { bin, model, names: ['Thor'] })).latencyMs);
+  for (let i = 0; i < SENTENCES.length; i++) latencies.push((await voiceWin.replay(vad.readWav(fs.readFileSync(path.join(work, `said-${i}.wav`))), { bin, model, names: ['Maya'] })).latencyMs);
   console.log(`whisper-win: end of speech to words, median ${median(latencies)} ms, all ${JSON.stringify(latencies)}`);
   assert.ok(median(latencies) < 1500, `the words within 1.5 s of the end of the speech (median ${median(latencies)} ms)`);
 
-  // ---- 3. "Hey Thor, …": the wake word by System.Speech, the request by whisper ----
+  // ---- 3. "Hey Maya, …": the wake word by System.Speech, the request by whisper ----
   const wakeWave = path.join(work, 'wake.wav');
-  speak(wakeWave, 'Hey Thor, open Notepad and type hello');
-  const woke = await voiceWin.wakeFile(wakeWave, 'Thor');
+  speak(wakeWave, 'Hey Maya, open Notepad and type hello');
+  const woke = await voiceWin.wakeFile(wakeWave, 'Maya');
   if (woke.code === 'unavailable') console.log(`::warning title=Wake word check skipped::no speech recognizer on this runner: ${woke.error}`);
   else {
-    assert.ok(woke.wake, `the wake grammar heard "Hey Thor" (${woke.error || 'not heard'})`);
+    assert.ok(woke.wake, `the wake grammar heard "Hey Maya" (${woke.error || 'not heard'})`);
     const pcm = vad.readWav(fs.readFileSync(wakeWave)).subarray(woke.endMs * 32);
-    const r = await voiceWin.replay(pcm, { bin, model, names: ['Thor'] });
+    const r = await voiceWin.replay(pcm, { bin, model, names: ['Maya'] });
     console.log(`whisper-win: after the wake word whisper heard "${r.text}" (${r.latencyMs} ms)`);
     assert.ok(voice.heard(r.text, 'open Notepad and type hello'), `the request after the wake word (got "${r.text}")`);
   }
 
   // ---- 4. live, through the helper the app runs ----
   const events = [];
-  const listener = new voiceWin.WhisperListener((e) => events.push(e), { bin, model, names: () => ['Thor'] });
+  const listener = new voiceWin.WhisperListener((e) => events.push(e), { bin, model, names: () => ['Maya'] });
   listener.wakeOn();
   for (let i = 0; i < 120 && !events.some((e) => e.kind === 'error') && !listener.capturing; i++) await sleep(250);
   const micError = events.find((e) => e.kind === 'error');

@@ -71,16 +71,16 @@ module.exports = (async () => {
   assert.deepStrictEqual(whisper.hearingOptions('better'), { hearing: 'better', modelId: 'base.en-q8_0', beam: 5, timeoutMs: 60_000 });
   assert.deepStrictEqual(whisper.hearingOptions('best'), { hearing: 'best', modelId: 'small.en-q5_1', beam: 5, timeoutMs: 60_000 });
   // The arguments per choice: only -bs and -bo change; Fast's are exactly the ones used before Hearing existed.
-  const argsFor = (v) => { const o = whisper.hearingOptions(v); return whisper.args({ model: whisper.modelPath('M', o.modelId), bytes: 32000 * 3, threads: 4, promptText: 'Hey Fox.', beam: o.beam }); };
-  const before = ['-m', whisper.modelPath('M', 'base.en-q8_0'), '-f', '-', '-otxt', '-of', '-', '-np', '-nt', '-l', 'en', '-t', '4', '-bs', '1', '-bo', '1', '-nf', '-sns', '-ac', '512', '--prompt', 'Hey Fox.'];
+  const argsFor = (v) => { const o = whisper.hearingOptions(v); return whisper.args({ model: whisper.modelPath('M', o.modelId), bytes: 32000 * 3, threads: 4, promptText: 'Hey Maya.', beam: o.beam }); };
+  const before = ['-m', whisper.modelPath('M', 'base.en-q8_0'), '-f', '-', '-otxt', '-of', '-', '-np', '-nt', '-l', 'en', '-t', '4', '-bs', '1', '-bo', '1', '-nf', '-sns', '-ac', '512', '--prompt', 'Hey Maya.'];
   assert.deepStrictEqual(argsFor('fast'), before);
-  assert.deepStrictEqual(whisper.args({ model: whisper.modelPath('M', 'base.en-q8_0'), bytes: 32000 * 3, threads: 4, promptText: 'Hey Fox.' }), before, 'no beam given: one guess');
+  assert.deepStrictEqual(whisper.args({ model: whisper.modelPath('M', 'base.en-q8_0'), bytes: 32000 * 3, threads: 4, promptText: 'Hey Maya.' }), before, 'no beam given: one guess');
   assert.deepStrictEqual(argsFor('better'), before.map((x, i) => (i === 14 || i === 16 ? '5' : x)));
   assert.deepStrictEqual(argsFor('best'), [...before.slice(0, 1), whisper.modelPath('M', 'small.en-q5_1'), ...before.slice(2)].map((x, i) => (i === 14 || i === 16 ? '5' : x)));
   for (const [beam, want] of [[0, '1'], [-3, '1'], ['x', '1'], [2.7, '2'], [99, '8']]) assert.strictEqual(whisper.args({ model: 'm', bytes: 0, threads: 1, beam })[14], want, `beam ${beam}: whisper.cpp allows up to 8 decoders`);
 
   // ---- the arguments: audio on stdin, text on stdout, nothing on disk ----
-  const a = whisper.args({ model: 'm.bin', bytes: 32000 * 3, threads: 4, promptText: 'Hey Fox.' });
+  const a = whisper.args({ model: 'm.bin', bytes: 32000 * 3, threads: 4, promptText: 'Hey Maya.' });
   assert.deepStrictEqual(a.slice(0, 7), ['-m', 'm.bin', '-f', '-', '-otxt', '-of', '-']);
   assert.ok(a.includes('-np') && a.includes('-nt'));
   assert.ok(!a.some((x) => /^-o(?:vtt|srt|csv|j|jf|lrc|wts)$/.test(x)), 'no output files');
@@ -96,8 +96,8 @@ module.exports = (async () => {
   assert.strictEqual(whisper.wordErrorRate('Make me a React counter app.', 'make me a react counter app'), 0);
   assert.strictEqual(whisper.wordErrorRate('make me a react counter app', 'but we are a tax counter at'), 5 / 6);
   assert.strictEqual(whisper.wordErrorRate('make the button blue', 'make the button'), 1 / 4);
-  assert.ok(whisper.prompt(['Fox'], ['Notepad', 'x; rm -rf']).includes('Hey Fox.'));
-  assert.ok(!whisper.prompt(['Fox'], ['x; rm -rf']).includes('rm'), 'only plain app names in the prompt');
+  assert.ok(whisper.prompt(['Maya'], ['Notepad', 'x; rm -rf']).includes('Hey Maya.'));
+  assert.ok(!whisper.prompt(['Maya'], ['x; rm -rf']).includes('rm'), 'only plain app names in the prompt');
 
   // ---- the prompt: hints, then the conversation, then the name, the last two always within what whisper keeps ----
   {
@@ -107,7 +107,7 @@ module.exports = (async () => {
     assert.strictEqual(whisper.prompt([], []), 'Open VS Code, Chrome, Notepad. Scroll down. Next tab. Pause the music. Next song. Set a timer for 5 minutes. React, Vite, npm.', 'nothing else known: the hints alone');
     assert.ok(whisper.prompt(['Maya', 'Pilot', 'Scout', 'Fourth']).endsWith('Hey Maya. Hey Pilot. Hey Scout.'), 'three names at most');
     assert.ok(!whisper.prompt(['May"a; x'], []).includes('Hey'), 'only plain names');
-    assert.ok(whisper.prompt(['Fox'], [], ['open\nnotepad\u0007 now']).includes('open notepad now. Hey Fox.'), 'one line of plain text, closed as a sentence');
+    assert.ok(whisper.prompt(['Maya'], [], ['open\nnotepad\u0007 now']).includes('open notepad now. Hey Maya.'), 'one line of plain text, closed as a sentence');
     // Long everything: short as a whole, and the name and the newest words always in the last 223 bytes.
     const many = Array.from({ length: 40 }, (_, i) => `Application ${i}`);
     const long = `${'very '.repeat(80)}long reply ending with which file?`;
@@ -174,6 +174,12 @@ module.exports = (async () => {
   assert.strictEqual(voiceWin.stripWake('A Fox. Make me a React counter app.', ['Fox']), 'Make me a React counter app.');
   assert.strictEqual(voiceWin.stripWake('Hey Fox, now test it in Chrome.', ['Fox']), 'now test it in Chrome.');
   assert.strictEqual(voiceWin.stripWake('Fox. Make the button blue.', ['Fox']), 'Make the button blue.');
+  // Her name said again at once: every repeat at the start taken off; her name later on stays.
+  assert.strictEqual(voiceWin.stripWake('Maya. Maya, open Notes.', ['Maya']), 'open Notes.');
+  assert.strictEqual(voiceWin.stripWake('Maya, hey Maya, open Notes.', ['Maya']), 'open Notes.');
+  assert.strictEqual(voiceWin.stripWake('Maya Maya', ['Maya']), '');
+  assert.strictEqual(voiceWin.stripWake('Maya, tell Maya hello.', ['Maya']), 'tell Maya hello.');
+  assert.strictEqual(voiceWin.stripWake('I told Maya about it.', ['Maya']), 'I told Maya about it.');
   assert.strictEqual(voiceWin.stripWake('Open Firefox.', ['Fox']), 'Open Firefox.');
   assert.strictEqual(voiceWin.stripWake('open Fox app', ['Fox']), 'open Fox app', 'the name later on stays');
   assert.strictEqual(voiceWin.stripWake('Fried Liver, open Notepad.', ['FriedLiver']), 'open Notepad.');

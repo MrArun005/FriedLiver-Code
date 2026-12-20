@@ -4,8 +4,8 @@
 //      http://festvox.org/cmu_arctic/): half a minute each must not wake it, with and without Fewer False Wakes, and
 //      whisper must hear their sentences (word error rate against what they read).
 //   2. A neural voice from the internet (Piper en_US-ljspeech-high, public domain: the voice bench's clips, downloaded
-//      from its last green run with gh): "Hey Fox. <request>" wakes it and whisper hears the request.
-//   3. Windows' own voices: "Hey Jarvis, <command>": the timer, the music and the shelf come out as the commands the
+//      from its last green run with gh): "Hey Maya. <request>" wakes it and whisper hears the request.
+//   3. Windows' own voices: "Hey Maya, <command>": the timer, the music and the shelf come out as the commands the
 //      Companion does itself, other requests go to the agent; and a person talking, then calling it.
 // whisper-cli: where the app looks (vendor/whisper after scripts/build-whisper.sh) or COMPANION_WHISPER_BIN, e.g. the
 // one in the released app's resources/whisper. Without it the whisper columns say "not checked".
@@ -44,7 +44,7 @@ const SPEAKERS = [
 ];
 const LINES = ['a0001', 'a0002', 'a0003', 'a0004', 'a0005', 'a0006'];
 const PINS = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'voice-demo.pins.json'), 'utf8'));
-const NAME = 'Jarvis';
+const NAME = 'Maya';
 // The ARCTIC prompts (etc/txt.done.data), the same for every speaker.
 const READ = {
   a0001: 'Author of the danger trail, Philip Steels, etc.',
@@ -55,12 +55,12 @@ const READ = {
   a0006: "God bless 'em, I hope I'll go on seeing them forever.",
 };
 const COMMANDS = [
-  { said: 'Hey Jarvis, set a timer for five minutes.', want: { kind: 'timer', minutes: 5 } },
-  { said: 'Hey Jarvis, pause the music.', want: { kind: 'media', action: 'pause' } },
-  { said: 'Hey Jarvis, next song.', want: { kind: 'media', action: 'next' } },
-  { said: 'Hey Jarvis, cancel the timer.', want: { kind: 'cancel-timer' } },
-  { said: 'Hey Jarvis, clear the shelf.', want: { kind: 'clear-shelf' } },
-  { said: 'Hey Jarvis, open Notepad and type hello.', want: { agent: 'open Notepad and type hello' } },
+  { said: 'Hey Maya, set a timer for five minutes.', want: { kind: 'timer', minutes: 5 } },
+  { said: 'Hey Maya, pause the music.', want: { kind: 'media', action: 'pause' } },
+  { said: 'Hey Maya, next song.', want: { kind: 'media', action: 'next' } },
+  { said: 'Hey Maya, cancel the timer.', want: { kind: 'cancel-timer' } },
+  { said: 'Hey Maya, clear the shelf.', want: { kind: 'clear-shelf' } },
+  { said: 'Hey Maya, open Notepad and type hello.', want: { agent: 'open Notepad and type hello' } },
 ];
 
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
@@ -193,12 +193,12 @@ const what = (cmd) => !cmd ? 'nothing' : cmd.kind === 'timer' ? `timer, ${cmd.mi
       const id = f.replace(/\.wav$/, '');
       const sentence = said[id.replace(/-again$/, '')];
       if (!sentence) continue;
-      const want = sentence.replace(/^Hey Fox\.\s*/, '');
+      const want = sentence.replace(/^Hey Maya\.\s*/, '');
       const pcm = vad.readWav(fs.readFileSync(path.join(clips.dir, f)));
       const file = keep(`piper-${id}.wav`, pcm);
-      const r = await wakeAt(file, ['Fox'], false);
-      const st = await wakeAt(file, ['Fox'], true);
-      const h = r.took ? await afterWake(file, r.endMs, ['Fox'], w) : null;
+      const r = await wakeAt(file, [NAME], false);
+      const st = await wakeAt(file, [NAME], true);
+      const h = r.took ? await afterWake(file, r.endMs, [NAME], w) : null;
       const e = h ? wer(want, h.text) : null;
       piper.rows.push({ id, said: sentence, strictWoke: st.took, audio: path.basename(file), woke: r.took, confidence: r.confidence, heard: h ? h.text : '', wer: e, latencyMs: h && h.latencyMs, does: h ? what(ownCommands.ownCommand(h.text)) : '', pass: r.took && (h ? e <= 0.25 : true) });
       log(`piper ${id}: ${r.took ? 'woke' : 'MISSED'}${h ? `, heard "${h.text}"` : ''}`);
@@ -212,7 +212,7 @@ const what = (cmd) => !cmd ? 'nothing' : cmd.kind === 'timer' ? `timer, ${cmd.mi
   const cases = [];
   for (const v of voices) for (const c of COMMANDS) cases.push({ voice: v, said: c.said, want: c.want, pcm: speak(v, c.said) });
   if (voices.length) {
-    const call = { said: 'Hey Jarvis, set a timer for ten minutes.', want: { kind: 'timer', minutes: 10 } };
+    const call = { said: 'Hey Maya, set a timer for ten minutes.', want: { kind: 'timer', minutes: 10 } };
     for (const sp of ['ksp', 'slt']) {
       const talk = vad.readWav(fs.readFileSync(path.join(cache, `${sp}_a0004.wav`)));
       cases.push({ voice: `${sp} talks, then ${voices[0]} calls`, said: `${READ.a0004} … ${call.said}`, want: call.want, pcm: Buffer.concat([silence(0.4), talk, silence(0.8), speak(voices[0], call.said), silence(0.6)]) });
@@ -408,7 +408,7 @@ code { font-family: var(--mono); font-size: 13px; background: var(--panel); bord
   </section>
 
   <section id="piper">
-    <h2>A neural voice from the internet <small>“Hey Fox”, then the request</small></h2>
+    <h2>A neural voice from the internet <small>“Hey Maya”, then the request</small></h2>
     <p>${esc(piper.source)}. Each line is said twice, the second time slower.</p>
     ${piper.skipped ? `<div class="skip">Skipped: ${esc(piper.skipped)}.</div>` : `<table>
       <thead><tr><th></th><th>Said</th><th>Woke</th><th>Strict woke</th><th>Heard after the wake word</th><th>Missed</th><th>It would</th><th>Words after</th><th>Result</th></tr></thead>

@@ -1,7 +1,7 @@
-// Word error rate and latency of the request after "Hey Fox": Windows' recognizer (System.Speech, as the app used it
+// Word error rate and latency of the request after "Hey Maya": Windows' recognizer (System.Speech, as the app used it
 // before whisper) against whisper.cpp models, on speech recorded by a neural voice (Piper; voice-bench.yml makes it
 // from test/fixtures/voice-bench.said.txt, the demo's lines first). Each clip is heard as the app hears it: the wake
-// word's own recognizer finds where "Hey Fox" ends (Windows), and what follows is transcribed. For whisper the clip is
+// word's own recognizer finds where "Hey Maya" ends (Windows), and what follows is transcribed. For whisper the clip is
 // fed through the app's endpointing (vad.js) in 50 ms pieces; latency is from the end of the speech to the words (the
 // 300 ms pause waited, plus whisper's time). Windows' recognizer only finished a request after 2.5 s of quiet.
 //   node test/voice-bench.js <voices dir> <said.txt> <models dir> [models, comma-separated] [--mac <json dir>]
@@ -16,8 +16,8 @@ const voiceWin = require('../src/voice-win.js');
 const [voices, saidFile, modelsDir, modelList = Object.keys(whisper.MODELS).join(',')] = process.argv.slice(2);
 const macAt = process.argv.indexOf('--mac');
 const macDir = macAt > 0 ? process.argv[macAt + 1] : null;
-const NAME = 'Fox';
-const request = (s) => s.replace(/^\s*hey\s+fox[.,!]?\s*/i, '');
+const NAME = 'Maya';
+const request = (s) => s.replace(/^\s*hey\s+maya[.,!]?\s*/i, '');
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : NaN; };
 const p90 = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.ceil(s.length * 0.9) - 1)] : NaN; };
 const pct = (x) => `${(x * 100).toFixed(1)}%`;
@@ -30,7 +30,7 @@ const pct = (x) => `${(x * 100).toFixed(1)}%`;
   const rows = [];
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-bench-'));
 
-  // Where "Hey Fox" ends, by the app's wake word recognizer (Windows); elsewhere the whole clip is used.
+  // Where "Hey Maya" ends, by the app's wake word recognizer (Windows); elsewhere the whole clip is used.
   const cuts = {};
   const win = process.platform === 'win32';
   if (win) voiceWin.prepare(path.join(work, 'helper'));

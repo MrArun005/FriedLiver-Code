@@ -143,7 +143,8 @@ public static class FlVoice {
       WakeEngine = new SpeechRecognitionEngine(Info);
       var phrase = new GrammarBuilder(); phrase.Culture = Info.Culture;
       phrase.Append(new Choices("hey", "hi", "okay"), bare ? 0 : 1, 1);
-      phrase.Append(new Choices(names.ToArray()));
+      // The name said once or twice ("Maya, Maya, open Notes" wakes it once; the request is after the last).
+      phrase.Append(new Choices(names.ToArray()), 1, 2);
       var g = new Grammar(phrase); g.Name = "wake";
       WakeEngine.LoadGrammar(g);
       // Everything else people say, so ordinary speech is heard as itself and not forced into the wake phrase: with the
@@ -737,16 +738,29 @@ const unfinished = require('./unfinished');
 // "Hey" as whisper may write it when it hears the end of it: "A Fox", "Pay Fox", "A-Fox" (a short word, then the name).
 const GREETING = /^(?:okay|\p{L}{1,3})[\s,.!?-]+/iu;
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** What came after the wake word, when whisper heard the end of it too ("…Fox. Make the button blue." → "Make the button blue."). */
+/** The name at the very start of text, with what follows it up to the next word, as a pattern; one per name form. */
+const nameHeads = (names) => names.flatMap((x) => wake.nameForms(x)).map((n) => new RegExp(`^${escapeRe(n).replace(/\s+/g, '\\s*')}(?![\\p{L}\\p{N}])[\\s,.!?]*`, 'iu'));
+/** The name said again at once ("Maya, Maya, open Notes", "Maya, hey Maya, …"): every repeat at the start taken off. */
+function dropRepeats(text, heads) {
+  for (let t = text; ;) {
+    const g = t.replace(/^(?:hey|hi|hay|okay|ok)[\s,.!?-]+/iu, '');
+    const re = heads.find((h) => h.test(g));
+    if (!re) return t;
+    t = g.replace(re, '');
+  }
+}
+/**
+ * What came after the wake word, when whisper heard the end of it too ("…Fox. Make the button blue." → "Make the
+ * button blue."), the name said again right after it taken off too ("Maya. Maya, open Notes." → "open Notes.").
+ */
 function stripWake(text, names) {
   const t = String(text || '').trim();
   const m = wake.matchWakeAny(t, names);
   if (m && t.length - m.rest.length <= 40) return m.rest;
+  const heads = nameHeads(names);
   for (const head of [t, t.replace(GREETING, '')]) {
-    for (const n of names.flatMap((x) => wake.nameForms(x))) {
-      const re = new RegExp(`^${escapeRe(n).replace(/\s+/g, '\\s*')}(?![\\p{L}\\p{N}])[\\s,.!?]*`, 'iu');
-      if (re.test(head)) return head.replace(re, '');
-    }
+    const re = heads.find((h) => h.test(head));
+    if (re) return dropRepeats(head.replace(re, ''), heads);
   }
   return t;
 }

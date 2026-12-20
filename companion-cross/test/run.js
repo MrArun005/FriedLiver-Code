@@ -520,16 +520,23 @@ assert.strictEqual(wk.matchWakeAny('Pilot, work on the tests', ['Jarvis', 'Pilot
 assert.strictEqual(wk.wakePhrase('Jarvis', true), 'Jarvis');
 assert.strictEqual(wk.wakePhrase('Jarvis'), 'Hey Jarvis');
 assert.strictEqual(wk.listeningLine('Jarvis', true), 'Listening for “Jarvis”');
-// The name follows the chosen character; the person's own name for it wins; clearing it follows the character again.
-assert.strictEqual(wk.effectiveName('', 'Thor'), 'Thor');
-assert.strictEqual(wk.effectiveName('', 'Iron Man'), 'Iron Man', 'switching character changes the phrase');
-assert.strictEqual(wk.wakePhrase(wk.effectiveName('', 'Panda')), 'Hey Panda');
-assert.strictEqual(wk.effectiveName('Jarvis', 'Thor'), 'Jarvis', 'the override wins');
-assert.strictEqual(wk.effectiveName('  ', 'Thor'), 'Thor', 'a cleared override follows the character');
-assert.strictEqual(wk.effectiveName('', ''), 'FriedLiver');
-assert.strictEqual(wk.effectiveName('', 'Spider-Man!'), 'Spider-Man', 'odd characters cleaned');
-assert.match(wk.nameWarning('Jo'), /short for a wake word/);
-assert.strictEqual(wk.nameWarning('Thor'), '');
+// She answers to Maya only: "Hey Maya", or "Maya" alone with Name Alone (4 letters: allowed); the helper's look is not a name.
+assert.strictEqual(wk.MAYA, 'Maya');
+assert.strictEqual(wk.wakePhrase(wk.MAYA), 'Hey Maya');
+assert.strictEqual(wk.wakePhrase(wk.MAYA, true), 'Maya');
+assert.strictEqual(wk.bareAllowed(wk.MAYA), true);
+assert.deepStrictEqual(wk.matchWake('Hey Maya, open Notepad', wk.MAYA), { rest: 'open Notepad' });
+assert.deepStrictEqual(wk.matchWakeAny('hey maya open notepad', [wk.MAYA, 'Pilot']), { name: 'Maya', rest: 'open notepad' }, 'her name next to the named agents');
+assert.strictEqual(wk.matchWake('Hey Thunder, open Notepad', wk.MAYA), null, "a helper's look does not wake her");
+assert.strictEqual(wk.effectiveName, undefined, 'no name of its own: no override, no character name');
+// The owner (2026-12-20): "Hey Maya", just "Maya", and "Maya, Maya" all wake her; only as the first thing said.
+for (const [said, rest] of [['Hey Maya open Notes', 'open Notes'], ['Maya open Notes', 'open Notes'], ['Maya, Maya, open Notes', 'open Notes'], ['maya maya', ''], ['Maya', ''], ['Hey Maya, hey Maya, open mail', 'open mail'], ['Maya, hey Maya, open mail', 'open mail'], ['hey maya maya maya open Notes', 'open Notes']]) {
+  const m = wk.matchWakeAny(said, [wk.MAYA, 'Pilot'], true);
+  assert.ok(m && m.name === 'Maya', `${said}: wakes her`);
+  assert.strictEqual(m.rest, rest, `${said}: the request is what follows the last Maya`);
+}
+for (const miss of ['I told Maya about it', 'ask Maya later', 'Mayan ruins', 'hey mayan', '']) assert.strictEqual(wk.matchWakeAny(miss, [wk.MAYA], true), null, `no wake: ${miss}`);
+assert.deepStrictEqual(wk.matchWakeAny('Hey Pilot, Maya is here', [wk.MAYA, 'Pilot'], true), { name: 'Pilot', rest: 'Maya is here' }, 'a named agent first: its request keeps her name');
 assert.deepStrictEqual(vo.parseHelperLine('{"wake":true,"heard":"hey Thor","confidence":0.83,"endMs":1240}'), { kind: 'wake', heard: 'hey Thor', confidence: 0.83, endMs: 1240 });
 assert.deepStrictEqual(vo.parseHelperLine('{"wake":true,"endMs":-4}'), { kind: 'wake', heard: '', endMs: 0 });
 assert.deepStrictEqual(vo.parseHelperLine('{"waking":true}'), { kind: 'waking', on: true });
@@ -805,38 +812,38 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
 }
 console.log('wake controls: ok');
 
-// ---- the first launch: the character shared with FriedLiver's setup (setup.js) ----
+// ---- the first launch: the wake word and the helper's look shared with FriedLiver's setup (setup.js) ----
 {
   const s = require('../src/setup.js');
-  // The built-in characters are the files in src/characters (and the Mac's, and the editor's list).
+  // The helper's built-in looks are the files in src/characters (and the Mac's, and the editor's list).
   const shipped = fs.readdirSync(path.join(__dirname, '../src/characters')).filter((f) => f.endsWith('.svg') && !f.endsWith('-run.svg')).map((f) => f.slice(0, -4)).sort();
   assert.deepStrictEqual([...s.BUILT_IN].sort(), shipped);
   const editorList = fs.readFileSync(path.join(__dirname, '../../extensions/friedliver-agents/src/shared/firstRun.ts'), 'utf8');
   for (const id of s.BUILT_IN) assert.ok(editorList.includes(`{ id: '${id}',`), `the editor's setup lists ${id}`);
 
-  // The file FriedLiver writes (setupShare.ts): a built-in character and the wake word, nothing else.
+  // The file FriedLiver writes (setupShare.ts): the helper's look (built in) and the wake word, nothing else.
   assert.deepStrictEqual(s.parseShared('{"v":1,"character":"owl","wake":true,"at":5,"by":"editor"}'), { v: 1, character: 'owl', wake: true, at: 5, by: 'editor' });
   assert.strictEqual(s.parseShared('{"v":1,"character":"..\\\\evil","wake":true,"at":5}'), null, 'only a built-in character');
   assert.strictEqual(s.parseShared('{"v":1,"character":"owl","wake":1,"at":5}'), null);
   assert.strictEqual(s.parseShared('{"v":1,"character":"owl","wake":true}'), null);
   assert.strictEqual(s.parseShared('garbage'), null);
 
-  // Newer wins; the same or older is not taken again; the wake word's name follows the character again.
-  assert.deepStrictEqual(s.adopt({ sharedSetupAt: 4 }, { character: 'owl', wake: true, at: 5 }), { character: 'owl.svg', wakeWord: true, wakeName: '', sharedSetupAt: 5 });
+  // Newer wins; the same or older is not taken again; the look never changes the name she answers to.
+  assert.deepStrictEqual(s.adopt({ sharedSetupAt: 4 }, { character: 'owl', wake: true, at: 5 }), { character: 'owl.svg', wakeWord: true, sharedSetupAt: 5 });
   assert.strictEqual(s.adopt({ sharedSetupAt: 5 }, { character: 'owl', wake: true, at: 5 }), null);
   assert.strictEqual(s.adopt({}, null), null);
   assert.strictEqual(s.adopt({}, { character: 'fox', wake: false, at: 1 }).wakeWord, false);
-  // "Call her Maya" in FriedLiver's setup: her name alone wakes it, with Fewer False Wakes; any other name is dropped.
+  // Maya's name in the file is kept (read by a Companion from before); any other name is dropped; it changes nothing.
   assert.deepStrictEqual(s.parseShared('{"v":1,"character":"jas","wake":true,"at":9,"name":"Maya"}'), { v: 1, character: 'jas', wake: true, at: 9, by: 'editor', name: 'Maya' });
   assert.strictEqual(s.parseShared('{"v":1,"character":"jas","wake":true,"at":9,"name":"Evil"}').name, undefined);
-  assert.deepStrictEqual(s.adopt({}, { character: 'jas', wake: true, at: 9, name: 'Maya' }), { character: 'jas.svg', wakeWord: true, wakeName: 'Maya', wakeBare: true, wakeStrict: true, sharedSetupAt: 9 });
-  assert.strictEqual(s.adopt({ wakeName: 'Maya' }, { character: 'jas', wake: true, at: 9 }).wakeName, '', 'not chosen any more: the character\'s name again');
+  assert.deepStrictEqual(s.adopt({}, { character: 'jas', wake: true, at: 9, name: 'Maya' }), { character: 'jas.svg', wakeWord: true, sharedSetupAt: 9 });
+  assert.ok(!('wakeName' in s.adopt({ wakeName: 'Jarvis' }, { character: 'thunder', wake: true, at: 9 })), 'an old file with only a character: the look, never a name');
 
   // Written whole, 0600 in a 0700 folder, read back the same; a file of one's own is never shared.
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'companion-setup-'));
   const file = s.sharedPath(home);
   assert.strictEqual(s.writeShared({ character: 'thunder', wake: true, at: 9 }, file), true);
-  assert.deepStrictEqual(s.readShared(file), { v: 1, character: 'thunder', wake: true, at: 9, by: 'companion' });
+  assert.deepStrictEqual(s.readShared(file), { v: 1, character: 'thunder', wake: true, at: 9, by: 'companion', name: 'Maya' }, 'her name always written, for a Companion from before');
   assert.deepStrictEqual(fs.readdirSync(path.dirname(file)), ['setup.json'], 'no .part file left');
   if (process.platform !== 'win32') {
     assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
@@ -877,6 +884,14 @@ console.log('first-launch setup: ok');
   assert.ok(/click: \(\) => \{ chooseCharacter\(c\.file\); shareChoice\(\); \}/.test(main), 'a character chosen in the tray is shared with FriedLiver too');
   assert.ok(/alive\.stageArea\(process\.platform, screen\.getPrimaryDisplay\(\)\)/.test(main), 'the character window is placed by stageArea');
   assert.ok(/fs\.watch\(path\.dirname\(setup\.sharedPath\(\)\)/.test(main), 'a change to setup.json is taken at once');
+  // Maya only: her name is the wake word; the character is the helper, off unless shown, its look only a look.
+  assert.ok(/function wakeNameNow\(\) \{ return wake\.MAYA; \}/.test(main), 'the wake word is Maya, always');
+  for (const gone of ["Use the Character's Name", 'Only Maya (Hide the Character)', 'Answer to “Maya”', 'openWakeName', 'setup:choose', 'settings.wakeName', 'Name Alone: ', 'settings.wakeBare']) assert.ok(!main.includes(gone), `no ${gone}`);
+  assert.ok(main.includes('function wakeBareNow() { return wake.bareAllowed(wakeNameNow()); }'), 'her name alone always wakes her');
+  assert.ok(main.includes("{ label: 'Show the Helper (capture, copy, read)', type: 'checkbox', checked: !orbOnly(), enabled: islandOn(), click: (item) => setOrbOnly(!item.checked) }"), 'one item shows the helper');
+  assert.ok(main.includes("const orbOnly = () => islandOn() && settings.orbOnly !== false;"), 'the helper is hidden unless shown (an install that showed the character still shows it)');
+  const setupPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'setup.html'), 'utf8');
+  assert.ok(!/id="chars"|setup\.choose/.test(setupPage), 'the setup does not ask for a character');
   const vo = require('../src/voice.js');
   const win = vo.micMessage("The microphone didn't start: Cannot find the requested data item, such as a data key or value.", 'win32');
   assert.strictEqual(win.text, 'No microphone found — check Windows Settings → Privacy → Microphone, or plug one in. Click here to open those settings.');

@@ -158,7 +158,7 @@ function createCharacterWindow() {
   characterWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   characterWin.setIgnoreMouseEvents(true, { forward: true }); // clicks pass through, but for the patches the page reports (see watchPointer)
   characterWin.loadFile(path.join(__dirname, 'character.html'));
-  // Only Maya at the top (orbOnly): the character is kept, out of sight, and never shown.
+  // The helper hidden (orbOnly, the default): it is kept, out of sight, and never shown.
   characterWin.once('ready-to-show', () => { if (!orbOnly()) characterWin.show(); });
   // A reloaded page starts out of the know: tell it again if an agent is waiting.
   characterWin.webContents.on('did-finish-load', () => { if (keepingClear) characterWin?.webContents.send('keep-clear', true); });
@@ -204,11 +204,10 @@ powersCode += `\n;window.COMPANION_FALL = (() => { const GRAVITY = ${alive.GRAVI
 const STROLL_AFTER = process.env.COMPANION_STROLL_MS ? process.env.COMPANION_STROLL_MS.split(',').map(Number) : null;
 function usePower() { characterWin?.webContents.send('power'); }
 
+// The helper's look: only how it looks. Its name is never the wake word; the Companion answers to Maya.
 function chooseCharacter(file) {
   settings.character = file;
   saveSettings();
-  // The wake word follows the character unless the person named it themselves.
-  if (!String(settings.wakeName || '').trim()) setTimeout(wakeRename, 0);
   characterWin?.webContents.send('character', stageData().chosen);
   refreshTray();
 }
@@ -263,8 +262,9 @@ function menuTemplate() {
   } else playingItems.push({ label: process.platform === 'linux' ? 'Nothing is playing' : 'Shown on Linux for now', enabled: false });
 
   // In the order of a busy day: what talks to your agents first, then what it keeps for you, then itself.
-  const sets = characterItems.length > 1 ? characterItems.flatMap((set) => [{ type: 'separator' }, { label: set.label, enabled: false }, ...set.submenu])
-    : characterItems.length ? [{ type: 'separator' }, ...characterItems[0].submenu] : [{ type: 'separator' }, { label: 'No characters found', enabled: false }];
+  // The helper's looks: how it looks, never a name to say (the wake word is always "Hey Maya").
+  const sets = characterItems.length > 1 ? characterItems.flatMap((set) => [{ type: 'separator' }, { label: `Look: ${set.label}`, enabled: false }, ...set.submenu])
+    : characterItems.length ? [{ type: 'separator' }, { label: 'Look', enabled: false }, ...characterItems[0].submenu] : [{ type: 'separator' }, { label: 'No looks found', enabled: false }];
   return [
     { label: VOICE.ok ? 'Talk to FriedLiver' : `Talk to FriedLiver — ${VOICE.why}`, glyph: 'mic', enabled: VOICE.ok, click: () => voiceToggle() },
     ...(VOICE.ok ? [{ label: `Start or Stop a Session  (${prettyAccel(voice.SESSION_SHORTCUT)})`, glyph: 'mic', click: () => voiceSession() }, { label: WAKE ? `Switch Voice ⇄ Typing  (${prettyAccel(voice.SWITCH_SHORTCUT)})` : 'Switch Voice ⇄ Typing', glyph: 'send', click: () => voiceSwitch() }] : []),
@@ -288,7 +288,10 @@ function menuTemplate() {
     { label: timer ? `Timer  ${alive.remaining(timer.endsAt - Date.now())}` : 'Timer', glyph: 'timer', submenu: timerItems },
     { label: 'Now Playing', glyph: 'music', submenu: playingItems },
     { type: 'separator' },
-    { label: 'Character', glyph: 'face', submenu: [
+    // The helper: a small character for the tools (capture, copy, the shelf, reading aloud); how it looks is the list.
+    { label: 'Helper', glyph: 'face', submenu: [
+      { label: 'Show the Helper (capture, copy, read)', type: 'checkbox', checked: !orbOnly(), enabled: islandOn(), click: (item) => setOrbOnly(!item.checked) },
+      { type: 'separator' },
       { label: 'Do Its Move', click: () => characterWin?.webContents.send('do-move') },
       { label: 'Use Its Power', click: usePower },
       ...shows.map(([name, title]) => ({ label: title, click: () => playShow(name) })),
@@ -312,16 +315,11 @@ function menuTemplate() {
         { type: 'separator' }, { label: 'Wake Word', enabled: false },
         // Linux: no wake word yet (voice.wakeSupport); the menu says so and how to talk instead.
         ...(WAKE ? [
-        { label: settings.wakeWord ? wake.listeningLine(wakeNameNow(), wakeBareNow()) : `Listen for “${wakeSaid()}”`, type: 'checkbox', checked: !!settings.wakeWord, click: (item) => setWake(item.checked) },
-        { label: "Use the Character's Name", type: 'checkbox', checked: !String(settings.wakeName || '').trim(), click: (item) => setWakeOverride(item.checked ? '' : wakeNameNow()) },
-        { label: `Name: ${wakeNameNow()}…`, click: openWakeName },
-        { label: `Name Alone: “${wakeNameNow()}” Wakes Me Too`, type: 'checkbox', checked: !!settings.wakeBare, click: (item) => setWakeBare(item.checked) },
+        { label: settings.wakeWord ? wake.listeningLine(wakeNameNow()) : `Listen for “${wakeSaid()}”`, type: 'checkbox', checked: !!settings.wakeWord, click: (item) => setWake(item.checked) },
         ] : voiceLinux.wakeMenuLines(talkShortcutLabel()).map((label) => ({ label, enabled: false }))),
         { label: 'Maya at the Top of the Screen', type: 'checkbox', checked: islandOn(), click: (item) => setIsland(item.checked) },
       { label: 'Put Maya Back at the Top', enabled: islandOn() && !!settings.islandPos, click: islandToTop },
-      { label: 'Only Maya (Hide the Character)', type: 'checkbox', checked: orbOnly(), enabled: islandOn(), click: (item) => setOrbOnly(item.checked) },
         ...(WAKE ? [
-        { label: 'Answer to “Maya”', type: 'checkbox', checked: wake.cleanName(settings.wakeName || '') === 'Maya', click: (item) => answerToMaya(item.checked) },
         { label: 'Fewer False Wakes', type: 'checkbox', checked: wakeStrictNow(), click: (item) => { settings.wakeStrict = item.checked; saveSettings(); wakeRename(); } },
         ...(settings.wakeWord ? [{ label: settings.wakeMuted ? 'Unmute Wake Word' : 'Mute Wake Word', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
         { label: 'Sensitivity', submenu: wakeControls.SENSITIVITIES.map((s) => ({ label: wakeControls.TITLES[s], type: 'radio', checked: wakeControls.sensitivity(settings.wakeSensitivity) === s, click: () => { settings.wakeSensitivity = s; saveSettings(); } })) },
@@ -448,7 +446,7 @@ function watchPointer() {
 
 // ---------- what it says, and when it reacts ----------
 function say(text, opts = {}) {
-  // Only Maya at the top: what the character would say shows a moment in the orb's chip instead.
+  // The helper hidden: what it would say shows a moment in the orb's chip instead.
   if (orbOnly()) { islandNote = { text: String(text || '').slice(0, 160), until: Date.now() + (opts.sticky ? 9000 : 5000) }; islandUpdate(); return; }
   characterWin?.webContents.send('say', { text, sticky: !!opts.sticky, hop: !!opts.hop, action: opts.action || '' });
 }
@@ -1236,54 +1234,42 @@ function setHearing(value) {
 const NO_AUDIO_MS = 4000;
 function voiceToggle() { if (voiceNow.utterance) voiceFinish(); else voiceStart('toggle'); }
 
-// The wake word: "Hey <name>" (Settings › Wake Word, off until turned on; any name, FriedLiver by default). Its own
-// small recognizer (voice-win.js) listens while it is on and the microphone is free; once it hears the phrase, the
-// request is heard as for hold-to-talk, and afterwards it listens again. The tray says it listens; Windows shows its
-// microphone-in-use icon too.
-/** The name it answers to now: the person's override, else the chosen character's name (wake.js effectiveName). */
-function wakeNameNow() {
-  let character = '';
-  try { character = (stageData().chosen || {}).name || ''; } catch { /* no characters: the default name */ }
-  return wake.effectiveName(settings.wakeName, character);
-}
+// The wake word: "Hey Maya" (Settings › Wake Word, off until turned on). Its own small recognizer (voice-win.js)
+// listens while it is on and the microphone is free; once it hears the phrase, the request is heard as for
+// hold-to-talk, and afterwards it listens again. The tray says it listens; Windows shows its microphone-in-use icon too.
 /**
- * Fewer False Wakes: on by default, but not with Name Alone unless chosen: on CI's runner "Jarvis, open Notepad" did not
- * wake it with both (dictation did not give the name first), where it did with the wake grammar alone.
+ * The name it answers to: Maya, always. Not the helper's look, and not a name of the person's own: a wakeName kept by
+ * an older version is left in the settings and not read.
+ */
+function wakeNameNow() { return wake.MAYA; }
+/**
+ * Fewer False Wakes: off unless chosen, as her name alone wakes her: on CI's runner "Jarvis, open Notepad" did not wake
+ * it with both (dictation did not give the name first), where it did with the wake grammar alone.
  */
 function wakeStrictNow() {
   if (typeof settings.wakeStrict === 'boolean') return settings.wakeStrict;
-  return !settings.wakeBare;
+  return false;
 }
 
-/** Whether the name alone wakes it now: turned on (Wake Word › Name Alone) and the name long enough (wake.bareAllowed). */
-function wakeBareNow() { return !!settings.wakeBare && wake.bareAllowed(wakeNameNow()); }
-/** What the person says to wake it: "Hey Jarvis", or "Jarvis" when the name alone wakes it. */
-function wakeSaid() { return wake.wakePhrase(wakeNameNow(), wakeBareNow()); }
-/** The name alone wakes it, or only with "hey" again; the grammar is reloaded at once. */
-function setWakeBare(on) {
-  settings.wakeBare = !!on;
-  saveSettings();
-  wakeRename();
-  if (on && !wake.bareAllowed(wakeNameNow())) say(`“${wakeNameNow()}” is too short to wake me alone; say “Hey ${wakeNameNow()}”, or pick a name of 4 letters or more.`, { sticky: true });
-}
-/** An override ('' follows the character again); the grammar is reloaded at once. */
-function setWakeOverride(name) {
-  settings.wakeName = String(name || '').trim() ? wake.cleanName(name) : '';
-  saveSettings();
-  wakeRename();
-}
-/** The name changed (an override, or another character): the wake grammar and the listening line follow at once. */
+/**
+ * Her name alone wakes her, always ("Maya, open Notepad", "Maya, Maya"), as well as "Hey Maya": only as the first
+ * thing said ("I told Maya" does not), and at the stricter confidence of wakeControls.barePasses. The Name Alone
+ * switch of before is gone; a wakeBare kept by an older version is not read.
+ */
+function wakeBareNow() { return wake.bareAllowed(wakeNameNow()); }
+/** What the screen says to say: "Hey Maya" (her name alone works too). */
+function wakeSaid() { return wake.wakePhrase(wakeNameNow()); }
+/** How she is woken changed (Fewer False Wakes): the wake grammar and the listening line follow at once. */
 function wakeRename() {
   listener?.wakeOff();
   wakeListen();
   refreshTray();
   if (!wakeWordOn()) return;
-  const warn = wake.nameWarning(wakeNameNow());
-  say(warn || wake.listeningLine(wakeNameNow(), wakeBareNow()), { sticky: true });
+  say(wake.listeningLine(wakeNameNow()), { sticky: true });
 }
 function wakeListen() {
   if (!VOICE.ok || !wakeWordOn() || settings.wakeMuted || voiceNow.utterance || notesNow.id) { listener?.wakeOff(); wakeListening = false; wakeShown(); return; }
-  voiceWin.setWakeName(wakeNames(), !!settings.wakeBare, wakeStrictNow());
+  voiceWin.setWakeName(wakeNames(), wakeBareNow(), wakeStrictNow());
   listener = listener || makeListener();
   listener.wakeOn();
   wakeListening = true;
@@ -1308,7 +1294,7 @@ function toggleWakeMute() {
   saveSettings();
   listener?.wakeOff();
   wakeListen();
-  if (wakeWordOn()) say(settings.wakeMuted ? `Muted: I'm not listening for “${wakeSaid()}”. Ctrl+Alt+M to listen again.` : wake.listeningLine(wakeNameNow(), wakeBareNow()), { sticky: true });
+  if (wakeWordOn()) say(settings.wakeMuted ? `Muted: I'm not listening for “${wakeSaid()}”. Ctrl+Alt+M to listen again.` : wake.listeningLine(wakeNameNow()), { sticky: true });
 }
 app.whenReady().then(() => { try { globalShortcut.register(wakeControls.MUTE_SHORTCUT, toggleWakeMute); } catch { /* taken: the menu item still mutes */ } });
 function setWake(on) {
@@ -1318,36 +1304,13 @@ function setWake(on) {
   listener?.wakeOff();
   wakeListen();
   refreshTray();
-  say(on ? `${wake.listeningLine(wakeNameNow(), wakeBareNow())}. Say it, then what you want; heard on this PC only.` : 'The wake word is off.', { sticky: true });
+  say(on ? `${wake.listeningLine(wakeNameNow())}. Say it, then what you want; heard on this PC only.` : 'The wake word is off.', { sticky: true });
 }
-let wakeWin = null;
-function openWakeName() {
-  if (wakeWin) { wakeWin.show(); wakeWin.focus(); return; }
-  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  wakeWin = new BrowserWindow({
-    width: 420, height: 200, x: Math.round(area.x + area.width / 2 - 210), y: Math.round(area.y + area.height * 0.28),
-    frame: false, transparent: true, hasShadow: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, show: false,
-    title: 'Wake Word',
-    webPreferences: { preload: path.join(__dirname, 'preload-wake.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
-  });
-  wakeWin.setMenuBarVisibility(false);
-  harden(wakeWin);
-  wakeWin.loadFile(path.join(__dirname, 'wake.html'));
-  wakeWin.once('ready-to-show', () => { wakeWin.show(); wakeWin.focus(); });
-  wakeWin.on('closed', () => { wakeWin = null; });
-}
-const fromWake = (e) => wakeWin && e.sender === wakeWin.webContents;
-ipcMain.handle('wake:name', (e) => (fromWake(e) ? String(settings.wakeName || '') : ''));
-ipcMain.on('wake:save', (e, name) => {
-  if (!fromWake(e)) return;
-  wakeWin.close();
-  setWakeOverride(typeof name === 'string' ? name : '');
-});
-ipcMain.on('wake:close', (e) => { if (fromWake(e)) wakeWin.close(); });
-// ---------- the first launch: a character (its name is the wake word), the wake word, the microphone ----------
+// ---------- the first launch: the wake word ("Hey Maya"), the microphone ----------
 // Shown on launch until finished once (settings.setupDone); Settings › Set Up Companion… opens it again. Then FriedLiver's
-// own setup (friedliver://…/setup) picks the agent and app control and tries it. The character is shared with FriedLiver
-// through ~/.friedliver/companion/setup.json (setup.js): the newer choice wins, from either side.
+// own setup (friedliver://…/setup) picks the agent and app control and tries it. The wake word on or off and the
+// helper's look are shared with FriedLiver through ~/.friedliver/companion/setup.json (setup.js): the newer choice wins,
+// from either side.
 let setupWin = null;
 let setupA11y = false;
 function openSetup() {
@@ -1378,37 +1341,34 @@ function micNow() {
   const one = (key) => new Promise((resolve) => execFile('reg.exe', ['query', key, '/v', 'Value'], { windowsHide: true, timeout: 5000 }, (err, out) => resolve(err ? null : setup.regValue(out))));
   return Promise.all(setup.MIC_KEYS.map(one)).then((vals) => setup.micState(vals));
 }
+/** Not chosen yet: the setup's wake word row starts ticked, and Done turns it on (setup:done). */
+const wakeUnchosen = () => WAKE && settings.wakeWord === undefined;
 async function setupView() {
-  const roots = settings.charactersFolder ? [settings.charactersFolder] : [];
-  const builtIn = chars.characters(BUILTIN_DIR, roots).filter((c) => c.builtIn);
-  const current = stageData().chosen;
   return {
     platform: process.platform,
-    characters: builtIn.map((c) => ({ file: c.file, name: c.name, picture: c.idle })),
-    chosen: current ? current.file : null,
     phrase: wakeSaid(),
-    wakeWord: wakeWordOn(),
+    wakeWord: wakeWordOn() || wakeUnchosen(),
     // What the setup's wake word row says when it cannot be turned on (it is greyed then).
     voice: VOICE.ok ? (WAKE ? '' : voiceLinux.WAKE_WHY) : VOICE.why,
     mic: await micNow(),
     done: !!settings.setupDone,
   };
 }
-/** The Companion's own choice, written for FriedLiver's setup to show (and remembered as already adopted). */
+/** The Companion's own choice (the wake word, the helper's look), written for FriedLiver's setup to show (and remembered as already adopted). */
 function shareChoice() {
   const id = setup.builtInId(settings.character || (stageData().chosen || {}).file);
   if (!id) return;
   const at = Date.now();
-  if (setup.writeShared({ character: id, wake: !!settings.wakeWord, at, name: wake.cleanName(settings.wakeName || '') })) { settings.sharedSetupAt = at; saveSettings(); }
+  if (setup.writeShared({ character: id, wake: !!settings.wakeWord, at })) { settings.sharedSetupAt = at; saveSettings(); }
 }
-/** At start, before the character shows: the shared choice, taken without a word. */
+/** At start, before the helper can show: the shared choice, taken without a word. */
 function adoptSharedQuietly() {
   const patch = setup.adopt(settings, setup.readShared());
   if (!patch) return;
   Object.assign(settings, patch);
   saveSettings();
 }
-/** FriedLiver's setup chose a character: take it, and the wake word with it, and say what it listens for now. */
+/** FriedLiver's setup changed the wake word (or the helper's look): take it, and say what she listens for now. */
 function adoptShared() {
   const patch = setup.adopt(settings, setup.readShared());
   if (!patch) return;
@@ -1419,24 +1379,12 @@ function adoptShared() {
   listener?.wakeOff();
   wakeListen();
   refreshTray();
-  if (wakeWordOn()) say(VOICE.ok ? `${wake.listeningLine(wakeNameNow(), wakeBareNow())}. Say it, then what you want; heard on this PC only.` : `I'm ${stageData().chosen?.name || 'here'} now.`, { sticky: true });
+  if (wakeWordOn() && VOICE.ok) say(`${wake.listeningLine(wakeNameNow())}. Say it, then what you want; heard on this PC only.`, { sticky: true });
   else if (wasOn) say('The wake word is off.', { sticky: true });
   setupWin?.webContents.send('setup:changed');
 }
 const fromSetup = (e) => setupWin && e.sender === setupWin.webContents;
 ipcMain.handle('setup:view', (e) => (fromSetup(e) ? setupView() : null));
-ipcMain.on('setup:choose', (e, file) => {
-  if (!fromSetup(e) || typeof file !== 'string') return;
-  const roots = settings.charactersFolder ? [settings.charactersFolder] : [];
-  if (!chars.characters(BUILTIN_DIR, roots).some((c) => c.builtIn && c.file === file)) return;
-  // The setup's promise: the character's name is the wake word.
-  settings.wakeName = '';
-  chooseCharacter(file);
-  // Picking a character here is picking what to say: the wake word comes on, unless the person turned it off before.
-  if (WAKE && settings.wakeWord === undefined) setWake(true);
-  shareChoice();
-  setupWin?.webContents.send('setup:changed');
-});
 ipcMain.on('setup:wake', (e, on) => {
   if (!fromSetup(e)) return;
   setWake(!!on);
@@ -1450,6 +1398,8 @@ ipcMain.on('setup:editor', (e) => {
 });
 ipcMain.on('setup:done', (e) => {
   if (!fromSetup(e)) return;
+  // The wake word row was shown ticked and left so: Done turns it on (the person turned it off before: it stays off).
+  if (wakeUnchosen()) { setWake(true); shareChoice(); }
   settings.setupDone = true;
   saveSettings();
   setupWin.close();
@@ -1564,8 +1514,8 @@ function voiceEvent(e) {
       wakeListening = false;
       {
         // A named agent's name ("Hey Pilot") sends the request to that agent; the Companion's own name, to the usual one.
-        // The name alone ("Jarvis") counts only when turned on, for a long enough name, and at a stricter confidence.
-        const heard = wake.matchWakeAny(e.heard, wakeNames(), !!settings.wakeBare);
+        // Her name alone ("Maya, …", "Maya, Maya") counts as the first thing said, at a stricter confidence (barePasses).
+        const heard = wake.matchWakeAny(e.heard, wakeNames(), wakeBareNow());
         const passes = heard && (heard.bare
           ? wakeControls.barePasses(settings.wakeSensitivity, e.confidence)
           : wakeControls.wakePasses(settings.wakeSensitivity, e.confidence));
@@ -1660,13 +1610,6 @@ function setVoice(v) {
   say(v === 'maya' ? "Hi, I'm Maya. I'll say my answers in this voice." : "I'll use the system's voice.", { sticky: true });
   speakReply({ type: 'said', text: v === 'maya' ? "Hi, I'm Maya." : 'This is the system voice.' });
   refreshTray();
-}
-/** "Maya, open Notepad": her name wakes the Companion, alone or after "Hey", with Fewer False Wakes on. */
-function answerToMaya(on) {
-  settings.wakeBare = on ? true : settings.wakeBare;
-  if (on) settings.wakeStrict = true;
-  setWakeOverride(on ? 'Maya' : '');
-  if (on && !settings.wakeWord) setWake(true);
 }
 /**
  * Keep Listening (on unless turned off; with the wake word on): once an answer has been said in full, it listens for
@@ -1795,7 +1738,7 @@ function placeVoicePanel() {
   voiceTail = Math.round(head.x - x);
 }
 function showVoicePanel() {
-  // Only Maya at the top: the orb listens and shows the words; no panel over the character.
+  // The helper hidden: the orb listens and shows the words; no panel over the helper.
   if (orbOnly()) return;
   if (voicePanel && !voicePanel.isDestroyed()) { placeVoicePanel(); voiceUpdate(); if (!voicePanel.isVisible()) voicePanel.showInactive(); return; }
   voicePanel = new BrowserWindow({
@@ -1844,7 +1787,12 @@ let islandTick = null;
 /** When the work voice started began, by the editor's replies (island.workingAfter); 0 when none runs. */
 let workingSince = 0;
 const islandOn = () => settings.mayaTop !== false;
-/** Only Maya at the top (on unless turned off): with the orb on, the character and the voice panel never show. */
+/**
+ * Only the orb, the helper hidden: on unless Helper › Show the Helper (capture, copy, read) is ticked, which stores
+ * orbOnly: false (the setting's name from when the switch said "Only Maya", so an install that showed the character
+ * still shows the helper). With the orb on and the helper hidden, the helper and the voice panel never show; with
+ * the orb off the helper shows, so something of the Companion is always on the screen.
+ */
 const orbOnly = () => islandOn() && settings.orbOnly !== false;
 /** What the character would have said, shown a moment in the orb's chip while only the orb shows. */
 let islandNote = null;
@@ -1855,7 +1803,7 @@ function setOrbOnly(on) {
 }
 function islandState() {
   const v = island.view({ voiceOk: VOICE.ok, wakeOn: wakeWordOn(), muted: !!settings.wakeMuted, hearing: !!voiceNow.listening, level: voiceNow.level,
-    speaking: Date.now() < speakingUntil, working: island.stillWorking(workingSince, Date.now()), name: wakeNameNow(), bare: wakeBareNow(), tasks: agents });
+    speaking: Date.now() < speakingUntil, working: island.stillWorking(workingSince, Date.now()), name: wakeNameNow(), bare: false, tasks: agents }); // it says "Hey Maya"; her name alone wakes her too
   // The words as they are heard, and a passing note: shown in the chip, the only place there is with only the orb.
   const note = islandNote && Date.now() < islandNote.until ? islandNote.text : '';
   return { ...v, words: voiceNow.listening ? voice.clean(voiceNow.words || '').slice(-90) : '', note };

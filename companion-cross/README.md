@@ -5,12 +5,15 @@ Mac-native `companion-app/`, so the characters arrive and leave the same way. Th
 app (`companion-app/`, Swift/AppKit) — this is how the characters reach the other two platforms. It also runs
 on a Mac for development (`npm start`).
 
-A little character peeks from the bottom of your screen. Click it and it comes out whole; click again and it
-tucks back. Drag it anywhere. Right-click it (or use the tray icon) for the menu.
+The Companion is **Maya**: the orb at the top of the screen, and the voice you talk to (“Hey Maya”). Beside her
+there is the **helper**, a small character whose job is the tools: capture, copy, the shelf, reading aloud. It is off
+until you turn it on (*Helper › Show the Helper (capture, copy, read)*); its look is only a look, never a name you
+say. Shown, it peeks from the bottom of your screen. Click it and it comes out whole; click again and it tucks
+back. Drag it anywhere. Right-click it (or use the tray icon) for the menu.
 
 ## The menu
 
-Rest the pointer on the character and a bar of buttons shows over its head — the blue mic (Talk to FriedLiver), Clipboard, Shelf, Capture,
+Rest the pointer on the helper and a bar of buttons shows over its head — the blue mic (Talk to FriedLiver), Clipboard, Shelf, Capture,
 Timer, Now Playing, Character, its move, its power, Prompt an App, Agents, tuck away — each opening its list.
 The three dots at the end, or a right-click, open the whole menu, drawn beside the character. (While it
 holds a notification up there is no bar: the notification has the place to itself.) The menu: each thing has its coloured mark, a switch
@@ -28,8 +31,9 @@ puts it away. The tray icon has the same things, in the same order, as the syste
 - **Passwords** — see below.
 - **Timer** — 1, 5, 15, 25, 45 or 60 minutes. The time left shows over its head; when it is up it comes out and says so.
 - **Now Playing** — the song, with play/pause, next and previous. Linux only for now (the desktop's MPRIS interface).
-- **Character** — *Do Its Move*, *Use Its Power*, the *Reactions* and *Wander About* switches, then the
-  characters: the eight that come with it, then your own, a set to each folder.
+- **Helper** — *Show the Helper (capture, copy, read)* (off at first; an install that showed the character keeps
+  it), *Do Its Move*, *Use Its Power*, the *Reactions* and *Wander About* switches, then its **look**: the eight
+  that come with it, then your own, a set to each folder. A look never changes what you say: always “Hey Maya”.
 - **Settings** — *Open at Login*, *Choose Characters Folder…*, and on Windows the *Hold to Talk* shortcut.
 - **Quit Companion**.
 
@@ -93,8 +97,8 @@ greyed: notes aren't available there yet. Details: [docs/VOICE.md](../docs/VOICE
 
 Answers are said aloud (*Speak Replies*, on unless turned off) in **Maya's** voice: a natural voice made on this PC by
 [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0 weights), in its own process, with nothing sent
-anywhere and no audio file written. Choose *Call her Maya* in FriedLiver's setup (or *Wake Word › Answer to “Maya”* here) and say **“Maya, open Notepad and type
-hello”**: her name alone wakes it (or “Hey Maya”), with *Fewer False Wakes* on. *Voice* switches between Maya and the
+anywhere and no audio file written. She is the only name it answers to: say **“Hey Maya, open Notepad and type
+hello”**. Her name alone, as the first thing you say, wakes it too: **“Maya, …”**, and **“Maya, Maya, …”** once. *Voice* switches between Maya and the
 system's own voice; the system's voice also takes over by itself if hers cannot start.
 
 - **Quick to answer.** The model is loaded while your request is still being worked on, and the answer is said
@@ -184,9 +188,9 @@ character can then suggest and copy the matching one.
 
 Nothing is ever read out of a browser or a password manager. The app only holds what you type into it.
 
-## Characters and moves
+## The helper's looks and moves
 
-Characters and their moves come from the folder you pick (**Choose Characters Folder…**), the folders right
+The helper's looks and their moves come from the folder you pick (**Choose Characters Folder…**), the folders right
 inside it (a set to each), and the eight bundled with the app. A picture is a character; `thor-run.svg`
 beside `thor.svg` is Thor's run-in picture. A moves file (`moves.js`, `moves-*.js`) is run — in the character
 window only, which shows your pictures and draws, with no network and no access to the app or the file system.

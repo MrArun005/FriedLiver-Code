@@ -69,9 +69,9 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
     assert.ok(heard.text.split(/\s+/).some((w) => w.replace(/[^\p{L}\p{N}]/gu, '') === app), `the app's name came back as ${app} (got "${heard.text}")`);
   }
 
-  // ---- 1b. the wake word with a name of the person's choosing: "Hey Thor", then the request ----
+  // ---- 1b. the wake word: "Hey Maya", then the request ----
   {
-    const said = 'Hey Thor, open Notepad and type hello';
+    const said = 'Hey Maya, open Notepad and type hello';
     const wave = path.join(work, 'wake.wav');
     ps(String.raw`Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
@@ -81,14 +81,14 @@ $s.Speak($env:VOICE_SAID)
 $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
     // FL_WAKE_DEBUG: the helper says each guess on stderr, printed below when it missed (this first, cold run included).
     process.env.FL_WAKE_DEBUG = '1';
-    const woke = await voiceWin.wakeFile(wave, 'Thor');
+    const woke = await voiceWin.wakeFile(wave, 'Maya');
     delete process.env.FL_WAKE_DEBUG;
     if (woke.code === 'unavailable') {
       console.log(`::warning title=Wake word check skipped::no speech recognizer on this runner: ${woke.error}`);
     } else {
       console.log(`voice-win: wake word: ${JSON.stringify({ ...woke, debug: undefined })}`);
       if (!woke.wake) console.log(`voice-win: what it guessed and heard:\n${woke.debug || '(no trace)'}`);
-      assert.ok(woke.wake, `the wake grammar heard "Hey Thor" (${woke.error || 'not heard'})`);
+      assert.ok(woke.wake, `the wake grammar heard "Hey Maya" (${woke.error || 'not heard'})`);
       assert.ok(woke.endMs > 0, 'it says where the wake word ends');
       const rest = voiceWin.trimWave(wave, path.join(work, 'wake-rest.wav'), woke.endMs);
       assert.ok(rest, 'the audio after the wake word');
@@ -97,10 +97,10 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
       assert.ok(!heard.error, heard.error);
       assert.ok(voice.heard(heard.text, 'open Notepad and type hello'), `the request after the wake word (got "${heard.text}")`);
       // A sentence without the wake word does not wake it.
-      const quiet = await voiceWin.wakeFile(path.join(work, 'said-1.wav'), 'Thor');
+      const quiet = await voiceWin.wakeFile(path.join(work, 'said-1.wav'), 'Maya');
       // The same with Fewer False Wakes, on by default: the wake grammar's early guess or dictation's words, in one breath.
       process.env.FL_WAKE_DEBUG = '1';
-      const guarded = await voiceWin.wakeFile(wave, 'Thor', 150_000, false, true);
+      const guarded = await voiceWin.wakeFile(wave, 'Maya', 150_000, false, true);
       delete process.env.FL_WAKE_DEBUG;
       console.log(`voice-win: wake word, fewer false wakes: ${JSON.stringify({ ...guarded, debug: undefined })}`);
       const guardedRest = guarded.wake && voiceWin.trimWave(wave, path.join(work, 'wake-rest-guarded.wav'), guarded.endMs);
@@ -108,7 +108,7 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
       console.log(`voice-win: after it the recognizer heard "${guardedHeard.text}"`);
       const guardedOk = guarded.wake && voice.heard(guardedHeard.text, 'open Notepad and type hello');
       if (!guardedOk) console.log(`voice-win: what it guessed and heard:\n${guarded.debug || '(no trace)'}`);
-      assert.ok(guarded.wake, `with fewer false wakes the wake grammar heard "Hey Thor" (${guarded.error || 'not heard'})`);
+      assert.ok(guarded.wake, `with fewer false wakes the wake grammar heard "Hey Maya" (${guarded.error || 'not heard'})`);
       assert.ok(guardedOk, `with fewer false wakes, the request after the wake word (cut at ${guarded.endMs} ms, ${woke.endMs} without; got "${guardedHeard.text}")`);
       console.log(`voice-win: without the wake word: ${JSON.stringify(quiet)}`);
       assert.ok(!quiet.wake, 'no wake word, no wake');
@@ -125,22 +125,22 @@ $s.Dispose()`, { VOICE_WAV: file, VOICE_SAID: text });
         const f = path.join(work, `ordinary-${i}.wav`);
         speak(text, f);
         for (const bare of [false, true]) {
-          const r = await voiceWin.wakeFile(f, 'Jarvis', 150_000, bare, true);
+          const r = await voiceWin.wakeFile(f, 'Maya', 150_000, bare, true);
           console.log(`voice-win: "${text}" (name alone ${bare ? 'on' : 'off'}): ${JSON.stringify(r)}`);
           assert.ok(!r.wake, `ordinary speech does not wake it: "${text}" heard as "${r.heard}"`);
         }
       }
 
-      // The name alone (Wake Word › Name Alone): "Jarvis, open Notepad" wakes it only when that is on.
+      // The name alone (Wake Word › Name Alone): "Maya, open Notepad" wakes it only when that is on.
       const named = path.join(work, 'name-alone.wav');
-      speak('Jarvis, open Notepad and type hello', named);
-      const off = await voiceWin.wakeFile(named, 'Jarvis', 150_000, false, true); // without the guard the grammar hears "okay Jarvis"
-      const on = await voiceWin.wakeFile(named, 'Jarvis', 150_000, true); // Name Alone turns the guard off unless chosen (main.js wakeStrictNow)
+      speak('Maya, open Notepad and type hello', named);
+      const off = await voiceWin.wakeFile(named, 'Maya', 150_000, false, true); // without the guard the grammar hears "okay Maya"
+      const on = await voiceWin.wakeFile(named, 'Maya', 150_000, true); // Name Alone turns the guard off unless chosen (main.js wakeStrictNow)
       console.log(`voice-win: name alone off ${JSON.stringify(off)}, on ${JSON.stringify(on)}`);
       assert.ok(on.wake, `the name alone woke it (${on.error || 'not heard'})`);
-      assert.ok(wake.matchWakeAny(on.heard, ['Jarvis'], true), `what it heard matches the name alone ("${on.heard}")`);
+      assert.ok(wake.matchWakeAny(on.heard, ['Maya'], true), `what it heard matches the name alone ("${on.heard}")`);
       assert.ok(wakeControls.barePasses('normal', on.confidence), `heard surely enough (${on.confidence})`);
-      if (off.wake) assert.ok(!wakeControls.wakePasses('normal', off.confidence) || !wake.matchWakeAny(off.heard, ['Jarvis']), `off: the name alone does not wake it (heard "${off.heard}" at ${off.confidence})`);
+      if (off.wake) assert.ok(!wakeControls.wakePasses('normal', off.confidence) || !wake.matchWakeAny(off.heard, ['Maya']), `off: the name alone does not wake it (heard "${off.heard}" at ${off.confidence})`);
     }
   }
 
