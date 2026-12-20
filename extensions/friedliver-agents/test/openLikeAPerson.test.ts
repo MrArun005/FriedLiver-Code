@@ -108,19 +108,17 @@ describe('opening an app as a person does', () => {
     expect(c.opened().map((r) => r.args[0])).toEqual(['-a']);
   });
 
-  it('running: its icon in the Dock is pressed; already in front, nothing is clicked', async () => {
-    const c = control({ notesRunning: true, byHand: true });
-    expect(await open(c)).toBe('Notes: Opened from its icon in the Dock, as a person would.');
-    const pressed = c.runs.find((r) => r.file === UI && r.args[0] === 'act');
-    expect(pressed?.args.slice(0, 4)).toEqual(['act', '650', '0.1', 'press']);
-    // The Dock is never pinned as a window to work in: the press is not refused as "window gone".
-    expect(pressed?.env?.FL_UI_WINDOW).toBeUndefined();
-    expect(c.runs.some((r) => r.file === SCREEN && r.args[0] === 'hotkey')).toBe(false);
-    expect(c.opened()).toEqual([]);
-    const front = control({ notesRunning: true, notesFront: true, byHand: true });
-    expect(await open(front)).toBe('Notes: It was already in front: nothing to click.');
-    expect(front.ui().filter((x) => x !== 'focused')).toEqual([]);
-    expect(front.opened()).toEqual([]);
+  it('running, in front or not: its icon in the Dock is pressed', async () => {
+    for (const notesFront of [false, true]) {
+      const c = control({ notesRunning: true, notesFront, byHand: true });
+      expect(await open(c)).toBe('Notes: Opened from its icon in the Dock, as a person would.');
+      const pressed = c.runs.find((r) => r.file === UI && r.args[0] === 'act');
+      expect(pressed?.args.slice(0, 4)).toEqual(['act', '650', '0.1', 'press']);
+      // The Dock is never pinned as a window to work in: the press is not refused as "window gone".
+      expect(pressed?.env?.FL_UI_WINDOW).toBeUndefined();
+      expect(c.runs.some((r) => r.file === SCREEN && r.args[0] === 'hotkey')).toBe(false);
+      expect(c.opened()).toEqual([]);
+    }
   });
 
   it('running but not in the Dock: Spotlight, as for one that is not running', async () => {

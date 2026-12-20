@@ -386,8 +386,8 @@ stays sharp, in the same private file. The answer says how a point in it maps ba
 ### Opening an app as a person does (`friedliver.system.openLikeAPerson`, on by default, the Mac)
 
 On a Mac, `system_open` with an app goes the way you would, where you can see it, step by step with the FriedLiver
-pointer: if the app is running but behind another, its icon in the Dock is pressed; if it is already in front, nothing
-is clicked; if it is not running, ⌘Space, its name typed into Spotlight, and Return once Spotlight lists the app by
+pointer: if the app is running, its icon in the Dock is pressed (which leaves an app already in front where it is);
+if it is not running, ⌘Space, its name typed into Spotlight, and Return once Spotlight lists the app by
 exactly that name (else search is closed with Escape). FriedLiver then waits for its window as before. Each step is one
 of the ordinary tools, shown and checked as they are; the open itself was the one approval. If that way does not work,
 the app is opened directly and the agent is told why ("Opened directly: …"). A Stop or a take-over ends it, and the

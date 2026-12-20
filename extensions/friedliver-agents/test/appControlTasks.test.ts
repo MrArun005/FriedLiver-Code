@@ -647,8 +647,8 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
   }
 
   // ---- Opening an app as a person does (friedliver.system.openLikeAPerson), the Mac ----
-  // Not running: ⌘Space, its name, Return once Spotlight lists it. Running but behind another app: its Dock icon. In
-  // front already: nothing to click. The visible way must be the one taken: a fall back to opening it directly fails.
+  // Not running: ⌘Space, its name, Return once Spotlight lists it. Running: its Dock icon. The visible way must be the
+  // one taken: a fall back to opening it directly fails.
   // Not on Windows (system.ts byHand): there Start left Search in front and broke every step after it (run 50579872061).
   if (MAC) {
     task('open an app as a person does: Spotlight, then the Dock', 'TextEdit', async (a) => {
@@ -658,10 +658,7 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       expect(first).not.toMatch(/Opened directly/);
       expect(first).toMatch(/Opened TextEdit.*with Spotlight/);
       await a.find(editor, (n) => n.role === 'window' || /text area|text field/.test(n.role), { what: `${editor}'s window` });
-      const front = await a.do({ tool: 'system_open', app: 'TextEdit' });
-      a.log(front);
-      expect(front).toMatch(/already in front: nothing to click/);
-      // Another app in front (the harness, not an agent step): now TextEdit is reached from its icon in the Dock.
+      // Another app in front (the harness, not an agent step): TextEdit is reached from its icon in the Dock.
       execFileSync('/usr/bin/open', ['-a', 'Finder']);
       await sleep(1500);
       const again = await a.do({ tool: 'system_open', app: 'TextEdit' });
