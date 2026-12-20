@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
 import { PS, PS_LOADER, SystemControl, type Exec, type ExecResult, type Prepared } from '../src/host/system';
-import { askedToReplace, isSelectAll, OVERWRITE_WORDS, replacesText } from '../src/shared/appControlMode';
+import { askedToReplace, askedToWrite, isSelectAll, OVERWRITE_WORDS, replacesText } from '../src/shared/appControlMode';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import { parseKeys, SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 
@@ -54,7 +54,7 @@ describe('the window app control works in (Windows)', () => {
     expect(after.map((c) => c.call)).toEqual(expect.arrayContaining(['Describe', 'Act', 'Keys']));
     for (const c of after) expect(c.data, c.call).toMatchObject({ window: '2002' });
     // On Windows the handle is set in FlUi before each call, and a window that is gone answers so (no other window instead).
-    for (const op of ['uiRead', 'uiDescribe', 'uiAct', 'uiKeys', 'uiWindow', 'uiPoint', 'uiPointer', 'uiFocused', 'uiType'] as const) {
+    for (const op of ['uiRead', 'uiDescribe', 'uiAct', 'uiKeys', 'uiWindow', 'uiPoint', 'uiPointer', 'uiFocused', 'uiType', 'uiRetype'] as const) {
       expect(PS[op], op).toMatch(/\[FlUi\]::Pin = \[long\]\('0' \+ \$d\.window\)/);
       expect(PS[op], op).toMatch(/\$gone = \[FlUi\]::Gone\(\[int\]\$d\.pid\)/);
     }
@@ -149,7 +149,46 @@ describe('typing or filling over a document\'s words asks', () => {
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.0', action: 'set_value', value: 'call mom' })).overwrite).toBeUndefined();
   });
 
-  function bridge(words: string, prepared: Prepared) {
+  it('what the document holds now counts, not an earlier read: a new, empty tab after Ctrl+N is no overwrite', async () => {
+    // Read with a document that holds words, then Ctrl+N: the window shows a new, empty tab, its text area the same id.
+    let value = 'Shopping list\nmilk\neggs';
+    const { sys } = twoNotepads((call, d) =>
+      call === 'Read'
+        ? { title: 'Untitled - Notepad', window: '2002', nodes: [{ id: '0', role: 'window', name: 'x' }, { id: '0.0', role: 'text area', name: 'Text Editor', value }] }
+        : call === 'Describe'
+          ? { role: 'text area', name: 'Text Editor' }
+          : call === 'PtFocused'
+            ? { role: 'text area', name: 'Text Editor' }
+            : call === 'Keys' && d.send === '^n'
+              ? ((value = ''), { ok: true })
+              : { ok: true },
+    );
+    await (await sys.prepare({ tool: 'system_ui_read', app: 'notepad' })).run(signal);
+    await (await sys.prepare({ tool: 'system_ui_keys', app: 'notepad', keys: 'ctrl+n' })).run(signal);
+    expect((await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.0', action: 'set_value', value: 'Hello from Maya' })).overwrite).toBeUndefined();
+    await (await sys.prepare({ tool: 'system_ui_keys', app: 'notepad', keys: 'ctrl+a' })).run(signal);
+    expect((await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'Hello from Maya' })).overwrite).toBeUndefined();
+    expect((await sys.prepare({ tool: 'system_ui_plan', app: 'notepad', steps: [{ do: 'keys', keys: 'ctrl+a' }, { do: 'type', text: 'Hello from Maya' }] })).overwrite).toBeUndefined();
+    // Words in it again: it is an overwrite again, and says what it writes.
+    value = 'Shopping list';
+    expect(await sys.prepare({ tool: 'system_ui_act', app: 'notepad', id: '0.0', action: 'set_value', value: 'Hello from Maya' })).toMatchObject({ overwrite: true, writes: ['Hello from Maya'] });
+    expect(await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'Hello from Maya' })).toMatchObject({ overwrite: true, writes: ['Hello from Maya'] });
+  });
+
+  it('askedToWrite: a verb that writes, and the very text in the person\'s words', () => {
+    expect(askedToWrite('Maya, open Notepad and type Hello from Maya', ['Hello from Maya.'])).toBe(true);
+    expect(askedToWrite('write "call mom" in my note', ['Call mom\n'])).toBe(true);
+    // Text the agent made up is not in their words.
+    expect(askedToWrite('Open Notepad and write a poem about the sea', ['The sea is wide and blue'])).toBe(false);
+    // Their words without a request to write anything.
+    expect(askedToWrite('Hello from Maya', ['Hello from Maya'])).toBe(false);
+    // Part of a word is not the word ("may" in "Maya").
+    expect(askedToWrite('type Hello from Maya', ['Hello from May'])).toBe(false);
+    expect(askedToWrite('type Hello', [])).toBe(false);
+    expect(askedToWrite('type Hello', [''])).toBe(false);
+  });
+
+  function bridge(words: string, prepared: Prepared, extra: { handsFree?: boolean; handsFreeOverwrite?: boolean } = {}) {
     const chat = { id: 'chat-1', agent: 'claude' as const, label: 'Claude', title: 'Task', cwd: os.tmpdir(), createdAt: 0, busy: true, changedFiles: 0, items: [], depth: 0, files: [], lastActivity: 0, turns: 0, approval: 'full' as const };
     let state: AppState = reduce(reduce(EMPTY_STATE, { t: 'created', chat }), { t: 'items', chatId: chat.id, items: [{ kind: 'user', text: words, images: [] }] });
     let n = 0;
@@ -166,7 +205,7 @@ describe('typing or filling over a document\'s words asks', () => {
       consult: async () => '',
       message: () => {},
       cancel: async () => {},
-      system: { settings: () => ({ enabled: true, fullAutoAllowed: true, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }), prepare: async () => prepared, audit: () => {}, done: () => {} },
+      system: { settings: () => ({ enabled: true, fullAutoAllowed: true, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools, ...extra }), prepare: async () => prepared, audit: () => {}, done: () => {} },
     };
     const requests = new BridgeRequests(host);
     const cards = () => state.chats[0].items.filter((i): i is BridgeItem => i.kind === 'bridge' && i.state === 'awaiting' && !i.auto);
@@ -186,6 +225,36 @@ describe('typing or filling over a document\'s words asks', () => {
     const asked = bridge('Replace the text in Notepad with "call mom"', fill);
     await expect(asked.requests.call(asked.chatId, call, signal)).resolves.toMatch(/Done/);
     expect(asked.cards()).toHaveLength(0);
+  });
+
+  /** Waits for a card or the step's answer, whichever comes first. */
+  async function cardOrDone(b: ReturnType<typeof bridge>, step: Promise<string>): Promise<'card' | 'done'> {
+    let done = false;
+    void step.then(() => (done = true), () => (done = true));
+    for (let i = 0; i < 100 && !done && !b.cards().length; i++) await new Promise((r) => setTimeout(r, 10));
+    return b.cards().length ? 'card' : 'done';
+  }
+
+  it('hands-free with handsFreeOverwrite: an overwrite with the text the person asked for goes without the card; anything else still asks', async () => {
+    const asked = { ...fill, writes: ['call mom'] };
+    const on = bridge('Write "call mom" in Notepad', asked, { handsFree: true, handsFreeOverwrite: true });
+    const step = on.requests.call(on.chatId, call, signal);
+    expect(await cardOrDone(on, step)).toBe('done');
+    await expect(step).resolves.toMatch(/Done/);
+    // The setting off (hands-free alone): the card, as before.
+    const off = bridge('Write "call mom" in Notepad', asked, { handsFree: true });
+    expect(await cardOrDone(off, off.requests.call(off.chatId, call, signal))).toBe('card');
+    expect(off.cards()[0]).toMatchObject({ once: true, guard: OVERWRITE_WORDS });
+    // Text the person did not say: the card.
+    const made = bridge('Write a note to my mom in Notepad', asked, { handsFree: true, handsFreeOverwrite: true });
+    expect(await cardOrDone(made, made.requests.call(made.chatId, call, signal))).toBe('card');
+    // Without hands-free the setting does nothing.
+    const careful = bridge('Write "call mom" in Notepad', asked, { handsFreeOverwrite: true });
+    expect(await cardOrDone(careful, careful.requests.call(careful.chatId, call, signal))).toBe('card');
+    // Deleting still asks with the setting on: only the overwrite card is skipped.
+    const del: Prepared = { ...asked, risk: 'caution', overwrite: undefined };
+    const caution = bridge('Write "call mom" in Notepad', del, { handsFree: true, handsFreeOverwrite: true });
+    expect(await cardOrDone(caution, caution.requests.call(caution.chatId, call, signal))).toBe('card');
   });
 });
 

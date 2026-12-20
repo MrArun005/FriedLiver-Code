@@ -1,0 +1,171 @@
+// Typing read back on Windows (src/shared/typedCheck.ts and SystemControl's typedBack): a live test ended with "Hello
+// from ya" in Windows 11 Notepad for a request to type "Hello from Maya". The helper reads the focused field before
+// and after typing; this checks what FriedLiver makes of those reads, and what it does next. PowerShell is mocked:
+// nothing here touches the desktop.
+import os from 'node:os';
+import { describe, expect, it } from 'vitest';
+import { PS, PS_LOADER, SystemControl, systemSettings, type Exec, type ExecResult } from '../src/host/system';
+import { checkTyped, flatLines, holdsTyped, missingFrom } from '../src/shared/typedCheck';
+
+const signal = new AbortController().signal;
+
+describe('checkTyped: what a field read before and after typing says', () => {
+  it('holds the text where it was typed: at the end, in the middle, over a selection', () => {
+    expect(checkTyped('', 'Hello from Maya', 'Hello from Maya')).toEqual({ kind: 'ok' });
+    expect(checkTyped('Shopping list\n', 'Shopping list\nmilk', 'milk')).toEqual({ kind: 'ok' });
+    expect(checkTyped('Dear , thanks', 'Dear Ana, thanks', 'Ana')).toEqual({ kind: 'ok' });
+    // Typed over a selected word ("old" selected, "new" typed).
+    expect(checkTyped('the old way', 'the new way', 'new')).toEqual({ kind: 'ok' });
+    // Typed into runs of the same letter: any place it fits counts.
+    expect(checkTyped('aaaa', 'aaaaa', 'a')).toEqual({ kind: 'ok' });
+    expect(checkTyped('abab', 'ababab', 'ab')).toEqual({ kind: 'ok' });
+  });
+
+  it('what an app changes by itself is not a key gone wrong: a capital, curly quotes, a completion after the text', () => {
+    expect(checkTyped('', 'Hello there', 'hello there')).toEqual({ kind: 'ok' });
+    expect(checkTyped('', 'say \u201chi\u201d \u2013 it\u2019s fine', 'say "hi" - it\'s fine')).toEqual({ kind: 'ok' });
+    // An address bar completes inline after what was typed; an editor closes a bracket.
+    expect(checkTyped('', 'google.com', 'goo')).toEqual({ kind: 'ok' });
+    expect(checkTyped('call', 'call()', '(')).toEqual({ kind: 'ok' });
+    // A letter lost is still a letter lost, in any case.
+    expect(checkTyped('', 'hello from ya', 'Hello from Maya')).toMatchObject({ kind: 'wrong', missing: 'Ma' });
+  });
+
+  it('counts line breaks one way: an Edit box holds CRLF, a rich edit CR, the typed text LF', () => {
+    expect(flatLines('a\r\nb\rc\nd')).toBe('a\nb\nc\nd');
+    expect(checkTyped('first\r\n', 'first\r\nmilk\r\neggs', 'milk\neggs')).toEqual({ kind: 'ok' });
+    // A rich edit's text ends in its last paragraph's mark: typed on the empty last line.
+    expect(checkTyped('first\r\r', 'first\rmilk\reggs\r', 'milk\neggs')).toEqual({ kind: 'ok' });
+  });
+
+  it('the live test: "Ma" did not arrive, and in an empty field the fix is clear', () => {
+    expect(checkTyped('', 'Hello from ya', 'Hello from Maya')).toEqual({ kind: 'wrong', landed: 'Hello from ya', missing: 'Ma', fixed: 'Hello from Maya' });
+    // Typed at the end of a document: only that part landed wrong, and the rest is kept.
+    expect(checkTyped('Notes:\n', 'Notes:\nHello from ya', 'Hello from Maya')).toEqual({ kind: 'wrong', landed: 'Hello from ya', missing: 'Ma', fixed: 'Notes:\nHello from Maya' });
+  });
+
+  it('keys taken as another character: what landed, no "missing", the fix still clear', () => {
+    expect(checkTyped('', 'Arrive a little aarly.', 'Arrive a little early.')).toEqual({ kind: 'wrong', landed: 'Arrive a little aarly.', fixed: 'Arrive a little early.' });
+    // Nothing arrived at all.
+    expect(checkTyped('abc', 'abc', 'xyz')).toEqual({ kind: 'wrong', landed: '', missing: 'xyz' });
+  });
+
+  it('no fix where the place it landed is not clear, or a selection was typed over', () => {
+    // Nothing landed in "aa": before, between or after the two letters are all possible, and each gives other text.
+    const nowhere = checkTyped('aa', 'aa', 'b');
+    expect(nowhere).toMatchObject({ kind: 'wrong', landed: '', missing: 'b' });
+    expect(nowhere).not.toHaveProperty('fixed');
+    // A selection ("old") went, and something else came: what the field should hold is not known for sure.
+    const over = checkTyped('the old way', 'the nw way', 'new');
+    expect(over).toMatchObject({ kind: 'wrong', missing: 'e' });
+    expect(over).not.toHaveProperty('fixed');
+  });
+
+  it('cannot tell without both reads (a field with no value or text, or a Mac helper that sends none)', () => {
+    expect(checkTyped(undefined, 'x', 'x')).toEqual({ kind: 'unknown' });
+    expect(checkTyped('x', null, 'x')).toEqual({ kind: 'unknown' });
+  });
+
+  it('the pieces', () => {
+    expect(holdsTyped('', 'abc', 'abc')).toBe(true);
+    expect(holdsTyped('abc', 'abc', '')).toBe(true);
+    expect(holdsTyped('abc', 'ab', 'x')).toBe(false);
+    expect(missingFrom('Hello from Maya', 'Hello from ya')).toBe('Ma');
+    expect(missingFrom('abc', 'abc')).toBeUndefined();
+    expect(missingFrom('abc', 'abd')).toBeUndefined();
+  });
+});
+
+/** A Run's script and data, decoded: the fixed loader on the command line, script and data on stdin. */
+function decodePs(e: Exec): { script: string; data: Record<string, unknown> } {
+  const command = Buffer.from(e.args[e.args.indexOf('-EncodedCommand') + 1], 'base64').toString('utf16le');
+  if (command !== PS_LOADER) return { script: command, data: JSON.parse(Buffer.from(e.input!, 'base64').toString('utf8')) as Record<string, unknown> };
+  const [script, data] = e.input!.split('\n');
+  return { script: Buffer.from(script, 'base64').toString('utf8'), data: JSON.parse(Buffer.from(data, 'base64').toString('utf8')) as Record<string, unknown> };
+}
+
+/** Notepad on Windows, its helper answered by `reply` (the window read shows `doc()` in its text area). */
+function notepad(reply: Record<string, (data: Record<string, unknown>) => object>, doc: () => string) {
+  const calls: { call: string; data: Record<string, unknown> }[] = [];
+  const sys = new SystemControl({
+    platform: 'win32',
+    home: 'C:\\Users\\me',
+    shotsBase: os.tmpdir(),
+    appDirs: [],
+    uiSettleMs: 0,
+    env: { SystemRoot: 'C:\\Windows' },
+    run: async (e): Promise<ExecResult> => {
+      const { script, data } = decodePs(e);
+      if (script.includes('Get-Process') && !script.includes('[FlUi]::')) return { code: 0, stdout: JSON.stringify([{ id: 801, name: 'notepad', title: 'Untitled - Notepad' }]), stderr: '' };
+      const call = /\[FlUi\]::(\w+)\(/.exec(script)![1];
+      calls.push({ call, data });
+      const answer =
+        reply[call]?.(data) ??
+        (call === 'Read' ? { title: 'Untitled - Notepad', nodes: [{ id: '0', role: 'window', name: 'Untitled - Notepad' }, { id: '0.0', role: 'text area', name: 'Text editor', value: doc() }] } : call === 'PtFocused' ? { role: 'text area', name: 'Text editor', secure: false } : { ok: true });
+      return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...answer })}\r\n`, stderr: '' };
+    },
+  });
+  return { sys, calls };
+}
+
+describe('typing on Windows is read back', () => {
+  it('through the text box\'s own messages: read back, it holds the text', async () => {
+    let doc = '';
+    const { sys, calls } = notepad({ PtType: (d) => ((doc = String(d.text)), { ok: true, via: 'message', before: '', after: doc, settable: false }) }, () => doc);
+    const said = await (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'Hello from Maya' })).run(signal);
+    expect(said).toMatch(/^Typed 15 characters in notepad, and read back: the field holds them\./);
+    expect(calls.map((c) => c.call)).not.toContain('PtRetype');
+  });
+
+  it('as keys, with keys lost in a field whose value can be set: put right once, then read back', async () => {
+    let doc = '';
+    const { sys, calls } = notepad(
+      {
+        PtType: () => ((doc = 'Hello from ya'), { ok: true, via: 'keys', before: '', after: doc, settable: true }),
+        PtRetype: (d) => ((doc = String(d.value)), { ok: true, after: doc }),
+      },
+      () => doc,
+    );
+    const said = await (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'Hello from Maya' })).run(signal);
+    expect(calls.find((c) => c.call === 'PtRetype')?.data).toMatchObject({ pid: 801, expected: 'Hello from ya', value: 'Hello from Maya' });
+    expect(said).toMatch(/^Typed 15 characters in notepad; read back, “Ma” had not arrived, so FriedLiver set the field to what was typed and read it back: it holds it now\./);
+    expect(doc).toBe('Hello from Maya');
+    // The script that puts it right is a fixed one, its text only data.
+    expect(PS.uiRetype).toContain('[FlUi]::PtRetype([int]$d.pid, [string]$d.expected, [string]$d.value)');
+  });
+
+  it('as keys, in a document with no value to set: never "Typed", it says what landed and what did not arrive', async () => {
+    const { sys, calls } = notepad({ PtType: () => ({ ok: true, via: 'keys', before: '', after: 'Hello from ya', settable: false }) }, () => 'Hello from ya');
+    const said = await (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'Hello from Maya' })).run(signal);
+    expect(said).toBe('Typed 15 characters in notepad, but read back the field shows “Hello from ya” where “Hello from Maya” was typed (“Ma” did not arrive): some keys did not arrive as sent. Read the window to see what it holds, then fix only what is wrong before saying it is done.');
+    expect(calls.map((c) => c.call)).not.toContain('PtRetype');
+  });
+
+  it('a fix the field refuses (it changed since): said, not retried', async () => {
+    const { sys, calls } = notepad(
+      {
+        PtType: () => ({ ok: true, via: 'keys', before: '', after: 'Hello from ya', settable: true }),
+        PtRetype: () => ({ error: 'the field changed since it was read' }),
+      },
+      () => 'Hello from ya',
+    );
+    const said = await (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'Hello from Maya' })).run(signal);
+    expect(said).toMatch(/but read back the field shows “Hello from ya” where “Hello from Maya” was typed \(“Ma” did not arrive\)/);
+    expect(calls.filter((c) => c.call === 'PtRetype')).toHaveLength(1);
+  });
+
+  it('a field that could not be read is not checked this way (as before)', async () => {
+    const { sys } = notepad({ PtType: () => ({ ok: true, via: 'keys', before: null, after: null, settable: false }) }, () => 'Hello from Maya');
+    expect(await (await sys.prepare({ tool: 'system_ui_type', app: 'notepad', text: 'Hello from Maya' })).run(signal)).toMatch(/^Typed 15 characters in notepad\. Take a new screenshot/);
+  });
+});
+
+describe('friedliver.system.handsFreeOverwrite', () => {
+  it('the user\'s own value only, and only with hands-free on', () => {
+    const settings = (values: Record<string, unknown>, where: 'globalValue' | 'workspaceValue' = 'globalValue') => systemSettings((k) => (k in values ? { [where]: values[k] } : undefined));
+    expect(settings({ handsFree: true, handsFreeOverwrite: true }).handsFreeOverwrite).toBe(true);
+    expect(settings({ handsFree: false, handsFreeOverwrite: true }).handsFreeOverwrite).toBe(false);
+    expect(settings({ handsFree: true }).handsFreeOverwrite).toBe(false);
+    expect(settings({ handsFree: true, handsFreeOverwrite: true }, 'workspaceValue').handsFreeOverwrite).toBe(false);
+  });
+});

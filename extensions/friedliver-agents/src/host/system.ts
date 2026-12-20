@@ -16,6 +16,7 @@ import { siteOrigin } from '../shared/permissions';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
+import { checkTyped } from '../shared/typedCheck';
 import { appKey, matchRunningApp, processNamesFor } from '../shared/appNames';
 import { moneySummary } from '../shared/moneyCard';
 import { paidPrice, spendLimitOf, type SpendLimit } from '../shared/spendLimit';
@@ -1629,6 +1630,125 @@ const PS_UI_POINTER_CS = String.raw`
     return SendInput(2, i, Marshal.SizeOf(typeof(PtInput))) == 2;
   }
 
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")] static extern IntPtr SendTextTimeout(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint ms, out IntPtr result);
+
+  /// The window that has the keyboard now: the foreground thread's own focus (a Win32 child, such as Notepad's text).
+  static IntPtr KeyFocus() {
+    var fg = GetForegroundWindow();
+    if (fg == IntPtr.Zero) return IntPtr.Zero;
+    uint owner;
+    var gui = new PtGui(); gui.Size = Marshal.SizeOf(typeof(PtGui));
+    if (!GetGUIThreadInfo(GetWindowThreadProcessId(fg, out owner), ref gui)) return IntPtr.Zero;
+    return gui.Focus;
+  }
+
+  /// A Win32 text box that takes text through its own messages: 1 an Edit (WinForms' TextBox is one), 2 a rich edit
+  /// (Notepad's text on Windows 11, WordPad); 0 anything else, or a box that is read-only or hides what is typed.
+  static int EditKind(IntPtr h) {
+    if (h == IntPtr.Zero) return 0;
+    var cls = new StringBuilder(128);
+    GetClassName(h, cls, cls.Capacity);
+    var name = cls.ToString();
+    int kind = name == "Edit" || name.StartsWith("WindowsForms10.EDIT.", StringComparison.OrdinalIgnoreCase) ? 1
+      : name.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase) || name.StartsWith("WindowsForms10.RichEdit", StringComparison.OrdinalIgnoreCase) ? 2 : 0;
+    int style = GetWindowLong(h, -16);
+    if ((style & 0x800) != 0 || (style & 0x20) != 0) return 0; // ES_READONLY, ES_PASSWORD
+    return kind;
+  }
+
+  /// Typed text read back only up to this many characters: a longer field is not compared.
+  const int TypedMost = 20000;
+
+  /// What the focused field holds, to tell what typing changed in it: its UI Automation value, else its text
+  /// (TextPattern, as a read gets Notepad's); null when it has neither or holds more than TypedMost characters.
+  /// settable: its value can be set (the one way a field typed as keys is put right afterwards).
+  static string FieldText(AutomationElement e, out bool settable) {
+    settable = false;
+    if (e == null) return null;
+    try {
+      object p;
+      if (e.TryGetCurrentPattern(ValuePattern.Pattern, out p)) {
+        var vp = (ValuePattern)p;
+        var v = vp.Current.Value ?? "";
+        settable = !vp.Current.IsReadOnly;
+        return v.Length > TypedMost ? null : v;
+      }
+      if (e.TryGetCurrentPattern(TextPattern.Pattern, out p)) {
+        var t = ((TextPattern)p).DocumentRange.GetText(TypedMost + 1) ?? "";
+        return t.Length > TypedMost ? null : t;
+      }
+    } catch (Exception) { }
+    return null;
+  }
+
+  /// The field read again until it holds still (the same twice, 100 ms apart, and changed from before), at most 1.5 s:
+  /// an app can take a moment to show the last keys.
+  static string SettledText(AutomationElement e, string before) {
+    bool s;
+    string last = FieldText(e, out s);
+    for (int i = 0; i < 15; i++) {
+      System.Threading.Thread.Sleep(100);
+      string now = FieldText(e, out s);
+      if (now == last && now != before) return now;
+      last = now;
+    }
+    return last;
+  }
+
+  /// The text in pieces of a word or so (a piece ends after a space or a line break, or at 12 characters, never
+  /// between the two halves of a surrogate pair): each goes in as one edit, so stopping between them is possible.
+  static List<string> Pieces(string text) {
+    var list = new List<string>();
+    var b = new StringBuilder();
+    foreach (char ch in text) {
+      b.Append(ch);
+      if ((ch == ' ' || ch == (char)10 || b.Length >= 12) && !char.IsHighSurrogate(ch)) { list.Add(b.ToString()); b.Length = 0; }
+    }
+    if (b.Length > 0) list.Add(b.ToString());
+    return list;
+  }
+
+  /// Typing into a Win32 text box through its own messages: each piece replaces the selection at the caret
+  /// (EM_REPLACESEL, undoable), as keys would, but nothing can be lost or read as another character on the way, as
+  /// key events can be (demo runs in Notepad showed "rrrst aay tt work" for "first day at work"). Paced like typing,
+  /// so the person sees it written and a take-over or Stop cuts it off between pieces. A line break is the box's own: "\r\n" in an
+  /// Edit, "\r" in a rich edit (what Return puts there). Stops if the app loses the front or the box the keyboard.
+  static string Insert(int pid, IntPtr box, int kind, string text) {
+    int done = 0;
+    foreach (var piece in Pieces(text)) {
+      string at = done.ToString(CultureInfo.InvariantCulture);
+      if (!Ours(pid)) return done == 0 ? "background" : "its window lost the front after " + at + " characters, so typing stopped";
+      if (KeyFocus() != box) return done == 0 ? "notext" : "the keyboard left the text box after " + at + " characters, so typing stopped";
+      string s = piece.Replace("\n", kind == 1 ? "\r\n" : "\r");
+      IntPtr r;
+      // SMTO_ABORTIFHUNG, at most 5 s: never stuck on an app that hangs.
+      if (SendTextTimeout(box, 0xC2, new IntPtr(1), s, 0x0002, 5000, out r) == IntPtr.Zero) return "the app did not take the text after " + at + " characters";
+      done += piece.Length;
+      System.Threading.Thread.Sleep(6 * piece.Length);
+    }
+    return null;
+  }
+
+  /// Typing as key events (a field that is no Win32 text box: a browser's, a XAML app's, a terminal's), one character
+  /// at a time, each waited for by the window's thread and by the thread of the window that has the keyboard.
+  static string Keyed(int pid, IntPtr taker, string text) {
+    uint owner;
+    uint takerThread = GetWindowThreadProcessId(taker, out owner);
+    for (int i = 0; i < text.Length; i++) {
+      // Never into another app: checked before the first key and every 20 after.
+      if (i % 20 == 0 && !Ours(pid)) return i == 0 ? "background" : "its window lost the front after " + i.ToString(CultureInfo.InvariantCulture) + " characters, so typing stopped";
+      if (!TypeOne(text[i])) return "the key events could not be made";
+      Caught(taker);
+      var box = KeyFocus();
+      if (box != IntPtr.Zero && box != taker && GetWindowThreadProcessId(box, out owner) != takerThread) Caught(box);
+      System.Threading.Thread.Sleep(3);
+    }
+    return null;
+  }
+
+  /// Types into what has the keyboard in the app: through a Win32 text box's own messages when it is one (Insert), else
+  /// as key events (Keyed). The answer has what the field held before and after (when it can be read), for FriedLiver
+  /// to check the text arrived (typedCheck.ts), and "via": "message" or "keys".
   public static string PtType(int pid, string text) {
     try {
       Aware();
@@ -1643,15 +1763,40 @@ const PS_UI_POINTER_CS = String.raw`
       // Checked again in front: the focus may be in a password field now.
       var now = FocusIn(pid);
       if (now != null && Secure(now)) return Answer("error", "secure");
+      bool settable;
+      string had = FieldText(now, out settable);
       var taker = Handle(window);
-      for (int i = 0; i < text.Length; i++) {
-        // Never into another app: checked before the first key and every 20 after.
-        if (i % 20 == 0 && !Ours(pid)) return i == 0 ? Answer("error", "background") : Answer("error", "its window lost the front after " + i.ToString(CultureInfo.InvariantCulture) + " characters, so typing stopped");
-        if (!TypeOne(text[i])) return Answer("error", "the key events could not be made");
-        Caught(taker);
-        System.Threading.Thread.Sleep(3);
-      }
-      return Answer("ok", true);
+      var box = KeyFocus();
+      int kind = EditKind(box);
+      // A line break in a one-line box is the Return key (it may answer a dialog): that is typed as keys, as before.
+      if (kind != 0 && text.IndexOf((char)10) >= 0 && (GetWindowLong(box, -16) & 0x4) == 0) kind = 0; // ES_MULTILINE
+      string error = kind != 0 ? Insert(pid, box, kind, text) : Keyed(pid, taker, text);
+      if (error != null) return Answer("error", error);
+      string has = had == null ? null : SettledText(now, had);
+      return Answer("ok", true, "via", kind != 0 ? "message" : "keys", "before", had, "after", has, "settable", settable);
+    } catch (Exception x) { return Failed(x); }
+  }
+
+  /// Puts a field typed as keys right, when some keys did not arrive (FriedLiver worked out what it should hold,
+  /// typedCheck.ts): only a field with a value that can be set, only while it still holds exactly what was read
+  /// after the typing (expected), and only text without line breaks. Answers what it holds afterwards.
+  public static string PtRetype(int pid, string expected, string value) {
+    try {
+      Aware();
+      if (string.IsNullOrEmpty(value) || value.IndexOf((char)10) >= 0 || value.IndexOf((char)13) >= 0) return Answer("error", "not text FriedLiver types");
+      var window = Window(pid);
+      if (window == null) return Answer("error", "nowindow");
+      if (!Front(Handle(window))) return Answer("error", "background");
+      System.Threading.Thread.Sleep(150);
+      var e = FocusIn(pid);
+      if (e == null) return Answer("error", "notext");
+      if (Secure(e)) return Answer("error", "secure");
+      object p;
+      if (!e.TryGetCurrentPattern(ValuePattern.Pattern, out p) || ((ValuePattern)p).Current.IsReadOnly) return Answer("error", "that control does not take this action");
+      var vp = (ValuePattern)p;
+      if ((vp.Current.Value ?? "") != (expected ?? "")) return Answer("error", "the field changed since it was read");
+      vp.SetValue(value);
+      return Answer("ok", true, "after", SettledText(e, expected));
     } catch (Exception x) { return Failed(x); }
   }`;
 
@@ -1823,6 +1968,8 @@ const UI_CALLS = {
   uiRelease: String.raw`[FlUi]::PtRelease([string]$d.keys, [bool]$d.mouse)`,
   uiFocused: pinned(String.raw`[FlUi]::PtFocused([int]$d.pid)`),
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
+  /** After typing as keys that read back wrong: the field's value put right, while it still holds what was read. */
+  uiRetype: pinned(psHeld(String.raw`[FlUi]::PtRetype([int]$d.pid, [string]$d.expected, [string]$d.value)`)),
   /** Looked for again and again while system_open waits for a Store app's window: in the host, no new PowerShell each time. */
   hosted: PS_HOSTED,
 } as const;
@@ -1923,6 +2070,7 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
   uiPointer: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPointer}`,
   uiFocused: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiFocused}`,
   uiType: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiType}`,
+  uiRetype: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiRetype}`,
   uiRelease: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiRelease}`,
   /** system_window: tile, full screen, maximize, restore, minimize, or (for checks) where the window is. A one-off script. */
   uiArrange: `${PS_WINDOW_TYPE}${String.raw`[Console]::Out.WriteLine([FlWin]::Arrange([int]$d.pid, [string]$d.action, [string]$d.window))`}`,
@@ -2146,6 +2294,8 @@ export interface Prepared {
    * asked (caution) unless the person asked for that text to be replaced (appControlMode.ts askedToReplace).
    */
   overwrite?: boolean;
+  /** With `overwrite`: the text it writes over the document's (handsFreeOverwrite weighs it against the person's words). */
+  writes?: string[];
   /** Its Return runs a command in a terminal or a command box (runsCommand): no "sending in 3 seconds" in Do it. */
   command?: boolean;
   /** It spends money: the card's first line, from the control and its nearest context (moneyCard.ts). */
@@ -3102,7 +3252,9 @@ export class SystemControl {
         const replyTo = this.replyTo(app.pid);
         const facts = { values: call.action === 'set_value' ? [call.value] : [], context: [label, question, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(replyTo ? { replyTo } : {}) };
         // Filling a document's text area that holds words replaces them (an unsaved list lost): asked unless the person said so.
-        const overwrite = call.action === 'set_value' && /^(text area|document)$/.test(role) && replacesText(role, this.known.get(app.pid)?.get(call.id)?.value ?? (await this.valueNow(app, call.id)), call.value);
+        // What it holds now, read afresh: the last read can be of another document (a read taken before Ctrl+N opened a new,
+        // empty tab still holds the old tab's words), and an empty document has nothing to lose.
+        const overwrite = call.action === 'set_value' && /^(text area|document)$/.test(role) && replacesText(role, (await this.valueNow(app, call.id)) ?? this.known.get(app.pid)?.get(call.id)?.value, call.value);
         // The status bar and the audit log name the action and its target, never what was filled (its length only).
         const summary = call.action === 'set_value' ? `${verb} ${thing} with ${call.value.length} characters${asks} in ${app.name}` : `${text} in ${app.name}`;
         return {
@@ -3111,7 +3263,7 @@ export class SystemControl {
           risk,
           facts,
           once: asksEveryTime('careful', risk),
-          ...(overwrite ? { overwrite: true } : {}),
+          ...(overwrite ? { overwrite: true, writes: [call.value] } : {}),
           ...(risk === 'money' ? { moneyLine: moneySummary({ label, around: page || question, site: this.sites.get(app.name.toLowerCase()) }), price: paidPrice(label, page || question) } : {}),
           ...(closeWhy && risk === 'caution' && dialogRisk(label, question) === 'none' ? { why: closeWhy } : {}),
           thenRead: this.thenRead(app, act),
@@ -3960,7 +4112,7 @@ export class SystemControl {
   private uiExec(args: string[], input?: string, valueMax?: number): Exec {
     // In the background: an act does not bring the app forward, and anything that acts puts the person's app, focus
     // and pointer back afterwards. Without the setting (tests, older callers) the helper acts as it always did.
-    const acting = ['act', 'keys', 'pointer', 'type'].includes(args[0]);
+    const acting = ['act', 'keys', 'pointer', 'type', 'retype'].includes(args[0]);
     const background = acting && this.workMode() === 'background';
     // The window this app is worked in, by its number (Mac) or handle (Windows): every request but arranging names it.
     // Arranging on Windows names it too: the window the agent works in, of an app with several (Chrome's four).
@@ -4013,6 +4165,11 @@ export class SystemControl {
         return ps(PS.uiArrange, { action: a });
       case 'type':
         return ps(PS.uiType, { text: input ?? '' });
+      // A field typed as keys put right: what it should hold (`value`), only while it holds what was read (`expected`).
+      case 'retype': {
+        const fix = JSON.parse(input ?? '{}') as { expected?: unknown; value?: unknown };
+        return ps(PS.uiRetype, { expected: String(fix.expected ?? ''), value: String(fix.value ?? '') });
+      }
       case 'release':
         return ps(PS.uiRelease, { keys: a === '-' ? '' : a, mouse: b === '1' });
       default:
@@ -4403,7 +4560,7 @@ export class SystemControl {
     const risk = shown.reduce<UiRisk>((r, p) => worse(r, p?.risk ?? 'none'), appRisk(app.name));
     // A step that fills over a document's words, or select all and then typing: the plan overwrites.
     const selectAt = call.steps.findIndex((s) => s.do === 'keys' && isSelectAll(parseKeys(s.keys)));
-    const overwrite = shown.some((p) => p?.overwrite) || (selectAt >= 0 && call.steps.slice(selectAt + 1).some((s) => s.do === 'type') && !this.emptyDocument(app.pid) && !this.ownDocument(app.pid));
+    const overwrite = shown.some((p) => p?.overwrite) || (selectAt >= 0 && call.steps.slice(selectAt + 1).some((s) => s.do === 'type') && !this.ownDocument(app.pid) && !(await this.emptyNow(app)));
     const line = (step: PlanStep, i: number, steady: boolean) => {
       if (step.do === 'wait') return `${i + 1}. ${waitWords(step)}`;
       const p = shown[i];
@@ -4458,7 +4615,7 @@ export class SystemControl {
       steady,
       summary: `Run ${call.steps.length} steps in ${app.name}`,
       risk,
-      ...(overwrite ? { overwrite: true } : {}),
+      ...(overwrite ? { overwrite: true, writes: call.steps.flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : [])) } : {}),
       once: asksEveryTime('careful', risk),
       ...(call.steps.some((s) => s.do === 'keys' || s.do === 'type') ? { screen: true } : {}),
       // Every step's own facts, and what each fills or types.
@@ -4582,13 +4739,14 @@ export class SystemControl {
     // `Folder path - Save As`): it holds a path, never the document.
     const fileBox = /\b(save as|open( file)?|file name|folder path|address)\b/i.test(label);
     const oneLine = !f.none && (f.dialog === true || fileBox) && (role === 'text field' || role === 'combo box');
-    const overwrite = this.selectedAll.has(app.pid) && !oneLine && !this.emptyDocument(app.pid) && !this.ownDocument(app.pid);
+    // Whether it holds words is read afresh (emptyNow): the last read can be of a document since closed or left.
+    const overwrite = this.selectedAll.has(app.pid) && !oneLine && !this.ownDocument(app.pid) && !(await this.emptyNow(app));
     return {
       tool: call.tool,
       target: `app:${app.name}`,
       text,
       steady,
-      ...(overwrite ? { overwrite: true } : {}),
+      ...(overwrite ? { overwrite: true, writes: [call.text] } : {}),
       ...(f.none ? { unfocused: true } : {}),
       ...(hasLineBreak(call.text) && !f.none && runsCommand(app.name, label) ? { command: true } : {}),
       summary: `Type ${call.text.length} characters in ${app.name}`,
@@ -4617,13 +4775,47 @@ export class SystemControl {
         };
         this.noteWritten(app.pid, call.text);
         this.selectedAll.delete(app.pid);
-        await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
+        const typed = await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
         this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
-        const said = `Typed ${call.text.length} characters in ${app.name}. Take a new screenshot (system_screenshot_window) before the next step.`;
+        // Windows: the field was read before and after, so what arrived is known (typedCheck.ts); keys that went missing
+        // in a field whose value can be set are put right once, and anything still wrong is said, never "Typed".
+        const back = await this.typedBack(app, call, typed, signal);
+        if (back.wrong) return back.wrong;
+        const did = `Typed ${call.text.length} characters in ${app.name}${back.note}.`;
+        const said = `${did} Take a new screenshot (system_screenshot_window) before the next step.`;
         // Typing that changed nothing in the window went nowhere it can see (no field took it): not reported as done.
-        return this.effect(app, `Typed ${call.text.length} characters in ${app.name}.`, signal, said, blank || unread || redo ? own : undefined);
+        return this.effect(app, did, signal, said, blank || unread || redo ? own : undefined);
       },
     };
+  }
+
+  /**
+   * What typing left in the field, from the helper's reads of it before and after (Windows; the Mac helper sends
+   * none, and nothing changes there). `note` adds to "Typed N characters" when it was checked; `wrong` is the whole
+   * answer when the field does not hold the text. Keys that did not arrive in a field whose value can be set are put
+   * right once (the helper sets the value it should have, only while it still holds what was read), then read again.
+   */
+  private async typedBack(app: RunningApp, call: Extract<PointerCall, { tool: 'system_ui_type' }>, reply: TypedReply, signal: AbortSignal): Promise<{ note: string; wrong?: string }> {
+    let check = checkTyped(reply.before, reply.after, call.text);
+    if (check.kind === 'unknown') return { note: '' };
+    if (check.kind === 'ok') return { note: ', and read back: the field holds them' };
+    const first = check;
+    // Only typing as keys can lose a key; a text box's own messages insert the text whole.
+    const fixed = check.fixed;
+    if (fixed !== undefined && reply.via === 'keys' && reply.settable === true && !hasLineBreak(fixed)) {
+      try {
+        const again = await this.guarded(signal, (s) => this.pointer<TypedReply>(this.uiExec(['retype', String(app.pid)], JSON.stringify({ expected: reply.after, value: fixed })), app.name, call, s));
+        check = checkTyped(reply.before, again.after, call.text);
+      } catch (err) {
+        // Stopped or taken over: that is the answer. Otherwise the field is left as it is and said so below.
+        if (signal.aborted || this.halted) throw err;
+      }
+      if (check.kind === 'ok') return { note: `; read back, ${first.missing ? `${quote(first.missing, 80)} had not arrived` : 'some keys had arrived wrong'}, so FriedLiver set the field to what was typed and read it back: it holds it now` };
+    }
+    const landed = first.landed ? quote(plain(first.landed, 160), 160) : 'nothing';
+    const lost = first.missing ? ` (${quote(first.missing, 80)} did not arrive)` : '';
+    this.expireObservations('the window changed after the last step', app.pid);
+    return { note: '', wrong: `Typed ${call.text.length} characters in ${app.name}, but read back the field shows ${landed} where ${quote(plain(call.text, 160), 160)} was typed${lost}: some keys did not arrive as sent. Read the window to see what it holds, then fix only what is wrong before saying it is done.` };
   }
 
   // ---- Undo last action (shared/appUndo.ts) ----
@@ -4649,15 +4841,27 @@ export class SystemControl {
 
   /** The window last read shows a text area, and every one there is empty: typing over it loses nothing. */
   private emptyDocument(pid: number): boolean {
-    const areas = (this.seen.get(pid)?.nodes ?? []).filter((n) => n.role === 'text area' || n.role === 'document');
-    return areas.length > 0 && areas.every((n) => !(n.value ?? '').trim());
+    return allEmpty(this.seen.get(pid)?.nodes ?? []);
+  }
+
+  /**
+   * The same, from a read of the window now: after the agent's last read the window may show another document (a new
+   * tab, a new window). Falls back to the last read when the window cannot be read.
+   */
+  private async emptyNow(app: RunningApp): Promise<boolean> {
+    try {
+      const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], new AbortController().signal);
+      return allEmpty(tidyNodes(v.nodes ?? []));
+    } catch {
+      return this.emptyDocument(app.pid);
+    }
   }
 
   /** A control's value now (one read of it), or undefined when it cannot be read. */
   private async valueNow(app: RunningApp, id: string): Promise<string | undefined> {
     try {
       const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), id, '0', '0', '1'], new AbortController().signal);
-      const n = v.nodes?.[0];
+      const n = v.nodes?.find((x) => x?.id === id) ?? v.nodes?.[0];
       return n ? (n.value ?? '') : undefined;
     } catch {
       return undefined;
@@ -4748,6 +4952,12 @@ export interface Observation {
 
 /** The same window: its title and every control as read (role, name, value, state). */
 const sameWindow = (a: { title: string; nodes: UiNode[] }, b: { title: string; nodes: UiNode[] }): boolean => a.title === b.title && JSON.stringify(a.nodes) === JSON.stringify(b.nodes);
+
+/** A window's outline shows a text area, and every one there is empty. */
+function allEmpty(nodes: UiNode[]): boolean {
+  const areas = nodes.filter((n) => n.role === 'text area' || n.role === 'document');
+  return areas.length > 0 && areas.every((n) => !(n.value ?? '').trim());
+}
 
 /** A step whose effect could not be seen: never "Done". */
 const notConfirmed = (said: string, app: string): string =>
@@ -4947,6 +5157,14 @@ interface PointUnder {
   area?: boolean;
   secure?: boolean;
 }
+/** system_ui_type's answer on Windows: the focused field read before and after (absent where it cannot be), and how it was typed. */
+interface TypedReply extends PointerReply {
+  via?: 'message' | 'keys';
+  before?: string | null;
+  after?: string | null;
+  /** Its value can be set: a field typed as keys can be put right (uiRetype). */
+  settable?: boolean;
+}
 interface PointerReply {
   trusted?: boolean;
   error?: string;
@@ -5044,13 +5262,18 @@ export function auditLine(e: { at: number; agent: string; chat: string; call: Sy
  * friedliver.system.* from the user's own settings only (a repository's settings never turn these on):
  * on by default, Full auto never covering them unless the user says so, every tool on unless turned off.
  */
-export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools' | 'showPointer' | 'showMeHow' | 'doitSites' | 'doitOnlyListedSites' | 'handsFree' | 'handsFreeSpend' | 'autoResume' | 'resumeAfterSeconds' | 'instructions' | 'budget') => InspectedSetting<unknown> | undefined): {
+export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'appControl' | 'whileIWork' | 'secondCheck' | 'tools' | 'showPointer' | 'showMeHow' | 'doitSites' | 'doitOnlyListedSites' | 'handsFree' | 'handsFreeSpend' | 'handsFreeOverwrite' | 'autoResume' | 'resumeAfterSeconds' | 'instructions' | 'budget') => InspectedSetting<unknown> | undefined): {
   /**
    * friedliver.system.handsFree ("Hey Jarvis, do it"): app control is Do it, a step that needs mouse and keys in the
    * background waits for the person to pause instead of asking, and a few more harmless tools go ahead
    * (HANDS_FREE_HARMLESS). Money, caution, secrets, overwriting, the second check and a take-over still ask.
    */
   handsFree: boolean;
+  /**
+   * friedliver.system.handsFreeOverwrite: with hands-free on, typing or filling over a document's text goes without the
+   * overwrite card when what is written is the text the person's own words asked for (appControlMode.ts askedToWrite).
+   */
+  handsFreeOverwrite: boolean;
   /** friedliver.system.handsFreeSpend: what hands-free may pay without the hold (spendLimit.ts); only with hands-free on. */
   spend?: SpendLimit;
   enabled: boolean;
@@ -5088,8 +5311,11 @@ export function systemSettings(inspect: (key: 'enabled' | 'fullAutoAllowed' | 'a
   const handsFree = inspect('handsFree')?.globalValue === true;
   // The user's own value only, and only with hands-free on: a workspace can never let anything pay.
   const spend = handsFree ? spendLimitOf(inspect('handsFreeSpend')?.globalValue) : undefined;
+  // The user's own value only, and only with hands-free on: a workspace never lets text be written over unasked.
+  const handsFreeOverwrite = handsFree && inspect('handsFreeOverwrite')?.globalValue === true;
   return {
     handsFree,
+    handsFreeOverwrite,
     ...(spend ? { spend } : {}),
     enabled: enabled !== false,
     // On unless the user's own settings turn it off: choosing Full auto on a chat is the click that allows it.

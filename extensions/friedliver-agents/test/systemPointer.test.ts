@@ -500,7 +500,7 @@ describe('SystemControl: the pointer on Windows', () => {
   });
 
   it('the templates are FlUi with the pointer methods added, behind the loader, and fit on a command line', () => {
-    for (const name of ['uiWindow', 'uiPoint', 'uiPointer', 'uiFocused', 'uiType'] as const) {
+    for (const name of ['uiWindow', 'uiPoint', 'uiPointer', 'uiFocused', 'uiType', 'uiRetype'] as const) {
       const script = PS[name];
       expect(script, name).toContain('public static string PtPointer(');
       // The whole FlUi class: the pointer methods use its names for roles and its way into the foreground.
@@ -663,7 +663,8 @@ $f.Add_Shown({
     expect(await pointer('click', at('name'))).toMatchObject({ ok: true });
     expect(await call(PS.uiFocused, {})).toMatchObject({ role: 'text field', name: 'Name', secure: false });
     const text = `typed here "q" $(x) 名前`;
-    expect(await call(PS.uiType, { text })).toEqual({ trusted: true, ok: true });
+    // The text box is read before and after the typing (empty, then the text).
+    expect(await call(PS.uiType, { text })).toMatchObject({ trusted: true, ok: true, before: '', after: text });
     let value = '';
     for (let i = 0; i < 20 && value !== text; i++, await sleep(250)) value = (await read()).find((n) => n.role === 'text field' && n.name === 'Name')?.value ?? '';
     expect(value).toBe(text);

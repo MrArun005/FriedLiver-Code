@@ -102,7 +102,7 @@ describe('the long-lived PowerShell host', () => {
   });
 
   it('the host script knows only the fixed app-control calls, each the same call as its one-off script', () => {
-    for (const op of ['uiRead', 'uiDescribe', 'uiAct', 'uiKeys', 'uiWindow', 'uiPoint', 'uiPointer', 'uiFocused', 'uiType'] as const) {
+    for (const op of ['uiRead', 'uiDescribe', 'uiAct', 'uiKeys', 'uiWindow', 'uiPoint', 'uiPointer', 'uiFocused', 'uiType', 'uiRetype'] as const) {
       expect(PS_UI_HOST).toContain(`'${op}' = {`);
       const call = PS[op].slice(PS[op].lastIndexOf("'@") + 2).trim();
       expect(PS_UI_HOST).toContain(call);

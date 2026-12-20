@@ -30,7 +30,7 @@ Windows control".
 | `system_ui_act` | One action on one control from that outline: `press`, `set_value` (replaces a field's text), `select`, `focus` | The same | The control's Invoke, Toggle, SelectionItem, ExpandCollapse or Value pattern, or `SetFocus` |
 | `system_ui_keys` | One key combination to that app (`cmd+s`, `return`, `escape`): modifiers and one key from a fixed list | A key event posted to that app's process | `SendInput` key events (marked as FriedLiver's), after the app's window is brought to the front; nothing is sent if it does not come to the front. `cmd` is Ctrl |
 | `system_ui_point` | The pointer at a pixel of the app's front window as its screenshot shows it: click, double click, right click, move, drag, scroll, and `path`, a drawn stroke (up to 200 points, smoothed: mouse down, through each, up) | Real mouse events (CGEvent), after the app is brought to the front | `SendInput` mouse events, after the app's window is brought to the front (nothing is sent if it does not come) |
-| `system_ui_type` | Text typed as keys into what has the keyboard focus in that app (up to 2,000 characters) | Key events with the text, posted to that app's process | `SendInput` Unicode key events, only while that app's window is in front |
+| `system_ui_type` | Text typed as keys into what has the keyboard focus in that app (up to 2,000 characters) | Key events with the text, posted to that app's process | Only while that app's window is in front: into a Win32 text box (Notepad's text, a dialog's box) through the box's own messages, a word or so at a time (`EM_REPLACESEL`); anywhere else `SendInput` Unicode key events. The field is read before and after, and the text checked (see "Typing on Windows") |
 | `system_ui_annotate` | Draws on screen over an app's window to explain: a circle, an arrow, a highlight or a short note; never clicks or types. With `step` and `wait`, a lesson step that waits for the person to do it (see "Show me how") | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
 | `system_window` | An app's front window on its screen: `tile_left`, `tile_right` (half the usable area), `maximize`, `full_screen`, `restore`, `minimize` | `AXPosition`, `AXSize`, `AXFullScreen`, `AXMinimized` on the window, through `bin/friedliver-ui`, on the screen's visible frame (no menu bar or Dock); never keys | `SetWindowPos` / `ShowWindow` on the process's main window, on the monitor's work area (no taskbar), the visible frame measured by DWM; `full_screen` covers the whole monitor (Windows has no full-screen mode for any window) |
 | `system_ui_say` | A short reply on screen (280 characters, bold, code, line breaks) in a card by the corner pill; never clicks or types | `bin/friedliver-pointer` | The pointer's PowerShell overlay |
@@ -110,6 +110,30 @@ agent takes a screenshot of the window (`system_screenshot_window`), decides whe
   per-monitor DPI aware, so the pixels are the monitor's real pixels at any scaling. The thing under a point is
   named through UI Automation; a scroll is in wheel notches (Windows scrolls about three lines a notch).
   Typing stops if another app takes the front while it types.
+
+- **Typing on Windows** (`PtType` in `src/host/system.ts`, the check in `src/shared/typedCheck.ts`). Key events are
+  not a reliable way to put text into every app: each character goes as a `VK_PACKET` key event, which the app's
+  thread turns back into a character when it gets to it, and nothing confirmed that it did. A live test on Windows 11
+  ended with "Hello from ya" in Notepad for a request to type "Hello from Maya"; earlier demos showed characters
+  taken as the one after them ("rrrst aay tt work"). So:
+  - When the keyboard is in a **Win32 text box** (class `Edit`, a rich edit such as Windows 11 Notepad's
+    `RichEditD2DPT`, WordPad's, or a WinForms text box), the text goes in through the box's own message
+    (`EM_REPLACESEL`, which the app can undo), at the caret and over any selection, as typing would: a word or so at a
+    time (at most 12 characters), paced like typing (6 ms a character), so the person sees it written and Stop or a take-over cuts it off
+    between pieces. It stops if the app loses the front or the box loses the keyboard. A line break is the box's own
+    (Return in a multi-line box); a one-line box with a line break in the text is typed as keys, so Return still
+    answers its dialog. Read-only and password boxes are never written this way.
+  - **Anywhere else** (a browser, a XAML app, a terminal) it is typed as key events as before, each one waited for by
+    the window's thread and by the thread of the window that has the keyboard.
+  - Either way the focused field is **read before and after** (its UI Automation value, else its text, up to 20,000
+    characters), held still for up to 1.5 s, and FriedLiver checks the field now holds the text where it was typed
+    (`checkTyped`: the text before, with the typed text at one place, over any selection; case, curly quotes and long
+    dashes aside, and with whatever the app adds right after it, such as an address bar's completion or a closing
+    bracket). When it does, the answer says so. When keys went missing in a field whose value can be set, and where
+    they belong is clear, FriedLiver sets the field to what it should hold (only while it still holds what was read)
+    and reads it again. Otherwise the answer is not "Typed": it says what the field shows and which characters did
+    not arrive, and the agent reads the window and fixes only that. A field that cannot be read is not checked this
+    way (the window is still read afterwards, as for every step).
 
 - **A drawn stroke (`path`).** `points` is a list of `[x, y]` pixels of the same screenshot (2 to 200); FriedLiver
   smooths it (a Catmull-Rom curve with a point every few pixels) and the helper presses the button at the first,
@@ -265,6 +289,17 @@ Off Hands-Free**. On:
 - **Still asked, on screen, every time:** money, caution (deleting, overwriting, installing, signing out), apps that
   hold secrets or run commands, reading the clipboard, typing over a document's words, the second check ("You didn't
   ask for this"), and the next step after you took over. Passwords are never typed. Nothing said approves anything.
+- **Typing over a document's words** is that only when the document holds words now: select all and then typing, or
+  filling a text area, judged from a read of the window at that moment, never from an earlier read (one taken before
+  Ctrl+N opened a new, empty tab still holds the old tab's words). Typing at the caret, and a fill that keeps what the
+  document holds and adds to it, are not overwriting.
+- **Overwriting what you asked for** (`friedliver.system.handsFreeOverwrite`, off by default; only your own settings
+  count, and only with hands-free on). On, typing or filling over a document's words goes without that card when
+  what is written is the text your own words in the chat asked for, word for word (case, punctuation and line
+  breaks aside), and they ask for something to be written: "type Hello from Maya" writing "Hello from Maya."
+  (`askedToWrite`, `src/shared/appControlMode.ts`). Text the agent wrote itself (a summary, a poem) is not in your
+  words, so it still asks. Nothing else changes: money, deleting, passwords, signing out and the second check ask as
+  before.
 - **Spending limit** (`friedliver.system.handsFreeSpend`, off by default). Set with **FriedLiver: Set Hands-Free
   Spending Limit…**: a currency, the most one purchase may be, the most for a day, then a modal click. Only your own
   settings count; voice and workspaces cannot set or raise it. With it, a purchase goes without the press-and-hold

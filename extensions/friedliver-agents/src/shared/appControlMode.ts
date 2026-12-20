@@ -325,6 +325,26 @@ export function replacesText(role: string, now: string | undefined, value: strin
 export const isSelectAll = (k: { mods: string[]; key: string } | undefined): boolean => !!k && k.key === 'a' && (k.mods.includes('cmd') || k.mods.includes('ctrl')) && !k.mods.includes('alt');
 export const OVERWRITE_WORDS = 'This replaces text already in the document, which may not be saved anywhere: you decide.';
 
+/** Words that ask for text to be written somewhere ("type …", "write …", "put … in"). */
+const WRITE_ASKED = /\b(type|typing|write|writing|put|enter|fill|paste|insert|add|replace|change|set|dictate|jot|note down)\b/i;
+/** Letters and digits only, lower case, one space between words: how the person said it and how it was written compare. */
+const wordsOnly = (t: string): string => t.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/**
+ * friedliver.system.handsFreeOverwrite: whether the person's own words clearly asked for exactly what is written over
+ * the document: they ask for something to be written, and every text written is there in their words, word for word
+ * (case, punctuation and line breaks aside: "type Hello from Maya" for "Hello from Maya."). Text the agent made up
+ * itself (a poem, a summary) is not in their words, so it is not.
+ */
+export function askedToWrite(personsWords: string, written: readonly string[]): boolean {
+  const said = readings(personsWords);
+  if (!written.length || !said.some((w) => WRITE_ASKED.test(w))) return false;
+  const heard = said.map((w) => ` ${wordsOnly(w)} `);
+  return written.every((text) => {
+    const w = wordsOnly(text);
+    return w !== '' && heard.some((h) => h.includes(` ${w} `));
+  });
+}
+
 const ORDER: UiRisk[] = ['none', 'browser', 'send', 'secrets', 'caution', 'money'];
 /** The worse of two risks: an action in a browser on a "Pay" button is money. */
 export const worse = (a: UiRisk, b: UiRisk): UiRisk => (ORDER.indexOf(a) >= ORDER.indexOf(b) ? a : b);

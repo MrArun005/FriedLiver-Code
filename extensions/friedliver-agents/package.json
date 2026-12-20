@@ -1343,6 +1343,15 @@
             "friedliver:mac-windows-only"
           ]
         },
+        "friedliver.system.handsFreeOverwrite": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "**Mac & Windows only.** With **Hands-free** on: typing or filling over text a document already holds goes without asking when what is written is the text you asked for in your own words (\"type Hello from Maya\" writes \"Hello from Maya\"). The text it replaces is lost unless it was saved. Text the agent wrote itself still asks, and so do money, deleting, passwords, signing out and anything you never asked for. Off: every overwrite asks. Only your user settings count.",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
+        },
         "friedliver.system.handsFreeSpend": {
           "type": [
             "object",

@@ -11,7 +11,7 @@ import { moneySummary } from '../shared/moneyCard';
 import { withinSpend, type Spent, type SpendLimit } from '../shared/spendLimit';
 import { type ModelCheck, type SecondCheck, secondCheck, stepKinds, windowCheck } from '../shared/secondCheck';
 import { HELD_SEND, holdsSend, SHOW_ONLY_REFUSAL, showOnly } from '../shared/habits';
-import { askedToReplace, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { askedToReplace, askedToWrite, asksEveryTime, asksPerApp, OVERWRITE_WORDS, webAsksEveryTime, webRisk, WEB_RISK_WORDS, type WebTarget, BACKGROUND_NOTE, DOIT_INSTRUCTIONS, instructionsNote, pauseNote, RISK_WORDS, SCREEN_TOOLS, SCREEN_WORDS, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { alwaysAllowable, describeTarget, doitHarmless, handsFreeHarmless, SYSTEM_LIMITS, SYSTEM_VERBS, type SystemTool, isUiTool } from '../shared/system';
 import type { Permissions } from './permissions';
 import { auditLine, RateLimit, TEACH_REFUSES, type Prepared } from './system';
@@ -122,6 +122,8 @@ export interface SystemHost {
     budget?: Budget;
     tools: Record<SystemTool, boolean>;
     handsFree?: boolean;
+    /** friedliver.system.handsFreeOverwrite (only ever true with hands-free on). */
+    handsFreeOverwrite?: boolean;
     spend?: SpendLimit;
   };
   /** What hands-free paid within the spending limit, for the per-day amount (spendLimit.ts); without it nothing pays unasked. */
@@ -611,8 +613,12 @@ export class BridgeRequests {
     // sites (doitSites.ts), asking anywhere else and wherever the site cannot be told. Money, caution and secrets are `once` anyway.
     const offSite = isUiTool(call.tool) && mode === 'doit' && prepared.risk === 'browser' ? siteAsks(!!settings.doitOnlyListedSites, settings.doitSites ?? [], prepared.site) : undefined;
     // Typing or filling over a document's words (select all then type, a fill of a text area that holds text): asked,
-    // in every mode, unless the person asked for that text to be replaced.
-    const overwrite = !!prepared.overwrite && !askedToReplace(this.personsWords(caller)) ? OVERWRITE_WORDS : undefined;
+    // in every mode, unless the person asked for that text to be replaced. Hands-free with handsFreeOverwrite on: not
+    // asked either when what is written is the text the person's own words asked for (askedToWrite). Only this card:
+    // money, deleting, secrets and the second check ask as before.
+    const words = this.personsWords(caller);
+    const writeAsked = !!settings.handsFree && !!settings.handsFreeOverwrite && askedToWrite(words, prepared.writes ?? []);
+    const overwrite = !!prepared.overwrite && !askedToReplace(words) && !writeAsked ? OVERWRITE_WORDS : undefined;
     // "Do it": opening an app, listing apps, bringing one forward and a window's screenshot are harmless steps of a task:
     // no card (an app that holds secrets or runs commands still asks). Only money, caution, secrets and sending ask.
     const harmless = ((settings.appControl ?? 'careful') === 'doit' || chatFullAuto) && (doitHarmless(call.tool, prepared.target) || (!!settings.handsFree && handsFreeHarmless(call.tool, prepared.target))) && !['money', 'caution', 'secrets', 'send'].includes(prepared.risk ?? 'none');
