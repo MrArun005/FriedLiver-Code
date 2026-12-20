@@ -1134,7 +1134,7 @@ require('./voice-linux.js').catch((err) => { console.error(err); process.exitCod
   const at = island.place({ x: -1920, y: 0, width: 1920, height: 1040 });
   assert.deepStrictEqual(at, { x: -1920 + (1920 - island.WIDTH) / 2, y: island.TOP, width: island.WIDTH, height: island.HEIGHT }, 'top centre of the work area, a screen left of the main one too');
   const base = { voiceOk: true, wakeOn: true, muted: false, hearing: false, level: 0, speaking: false, working: false, name: 'Maya', bare: true };
-  assert.deepStrictEqual(island.view(base), { mode: 'ready', label: 'Say “Maya”', level: 0, mic: 'listen', micLabel: 'Talk now', busy: false, stop: false, end: true, open: false });
+  assert.deepStrictEqual(island.view(base), { mode: 'ready', label: 'Say “Maya”', level: 0, mic: 'listen', micLabel: 'Talk now', busy: false, stop: false, end: true, open: false, act: '' });
   assert.strictEqual(island.view({ ...base, bare: false }).label, 'Say “Hey Maya”');
   const hearing = island.view({ ...base, hearing: true, speaking: true, working: true, level: 3 });
   assert.strictEqual(hearing.mode, 'hearing', 'listening to you wins over talking and working');
@@ -1173,5 +1173,63 @@ require('./voice-linux.js').catch((err) => { console.error(err); process.exitCod
   assert.strictEqual(island.stillWorking(1000, 1000 + island.WORK_MS - 1), true);
   assert.strictEqual(island.stillWorking(1000, 1000 + island.WORK_MS), false, 'no word of its end: not running for ever');
   assert.strictEqual(island.stillWorking(0, 5), false);
+  // #107: a task that needs you or is paused says what a click does; any task there makes the chip go to the editor.
+  assert.strictEqual(waiting.act, 'Answer');
+  assert.deepStrictEqual([paused.open, paused.act], [true, 'Resume'], 'paused work: resumed deliberately, in the editor');
+  const bg = island.view({ ...base, tasks: [task('working')] });
+  assert.deepStrictEqual([bg.mode, bg.open, bg.act], ['working', true, ''], 'a task running in the background is a click away');
+  assert.strictEqual(island.view({ ...base, working: true }).open, false, 'voice work the editor has not listed yet: nothing to open');
+  assert.strictEqual(island.view(base).open, false);
+  // Done: shown while idle, never over a busy state.
+  assert.deepStrictEqual([island.view({ ...base, ack: 'Done' }).mode, island.view({ ...base, ack: 'Done' }).label, island.view({ ...base, ack: 'Done' }).busy], ['done', 'Done', false]);
+  assert.strictEqual(island.view({ ...base, ack: 'Done', speaking: true }).mode, 'speaking');
+  assert.strictEqual(island.view({ ...base, ack: 'Done', muted: true }).mode, 'done');
+  // The acknowledgement: after a request that ran and was answered, or whose turn is done; a new one, a stop or an error drop it.
+  assert.deepStrictEqual(island.ackAfter(null, 50, { type: 'said', text: 'Done. The PDF is open.' }, 90), { text: 'Done', at: 90, shown: 0 });
+  assert.strictEqual(island.ackAfter(null, 0, { type: 'said', text: 'Pilot is listening.' }, 90), null, 'an answer with nothing running: no "Done"');
+  assert.deepStrictEqual(island.ackAfter(null, 0, { type: 'done' }, 90), { text: 'Done', at: 90, shown: 0 });
+  const a = { text: 'Done', at: 90, shown: 0 };
+  assert.strictEqual(island.ackAfter(a, 0, { type: 'done' }, 95), a, 'said, then done: one acknowledgement');
+  for (const type of ['started', 'sent', 'stopped', 'error']) assert.strictEqual(island.ackAfter(a, 50, { type }, 95), null, type);
+  assert.strictEqual(island.ackAfter(a, 50, { type: 'ready' }, 95), a);
+  assert.strictEqual(island.ackAfter(a, 50, null, 95), a);
+  // Shown from the moment she is idle (after saying the answer), for ACK_MS; dropped when busy again or never idle.
+  assert.deepStrictEqual(island.ackNow(a, true, 1000), { ack: a, text: '' }, 'still saying it: later');
+  const shown = island.ackNow(a, false, 1000);
+  assert.deepStrictEqual(shown, { ack: { ...a, shown: 1000 }, text: 'Done' });
+  assert.strictEqual(island.ackNow(shown.ack, false, 1000 + island.ACK_MS - 1).text, 'Done');
+  assert.deepStrictEqual(island.ackNow(shown.ack, false, 1000 + island.ACK_MS), { ack: null, text: '' }, 'then idle again');
+  assert.deepStrictEqual(island.ackNow(shown.ack, true, 1100), { ack: null, text: '' }, 'busy again: gone');
+  assert.deepStrictEqual(island.ackNow(a, true, 90 + island.ACK_WAIT_MS + 1), { ack: null, text: '' });
+  assert.deepStrictEqual(island.ackNow(null, false, 5), { ack: null, text: '' });
+  assert.ok(island.ACK_MS >= 1500 && island.ACK_MS <= 4000, 'brief');
+  // Near a screen's edges: the orb, the box and the chip stay on it; across a second screen too.
+  const area = { x: 0, y: 0, width: 1920, height: 1040 };
+  const slack = (island.WIDTH - island.BOX) / 2;
+  assert.deepStrictEqual(island.clampTo({ x: 800, y: 300 }, area), { x: 800, y: 300 });
+  assert.deepStrictEqual(island.clampTo({ x: -500, y: -50 }, area), { x: -slack, y: 0 }, 'the box reaches the left edge; the orb never goes above the top');
+  assert.deepStrictEqual(island.clampTo({ x: 5000, y: 5000 }, area), { x: 1920 - island.WIDTH + slack, y: 1040 - island.HEIGHT }, 'near the bottom: room for the box and the chip');
+  assert.deepStrictEqual(island.clampTo({ x: -1700.4, y: 10.6 }, { x: -1920, y: 40, width: 1920, height: 1040 }), { x: -1700, y: 40 }, 'a screen left of the main one, with its taskbar on top');
+  // Where it was kept must still count as on a screen next time (main.js islandBounds: its middle on one).
+  const kept = island.clampTo({ x: -500, y: -50 }, area);
+  assert.ok(kept.x + island.WIDTH / 2 >= area.x && kept.y >= area.y);
+  // The window holds the orb (6 + 26), the gap and the box (6 + 34), and the chip under it (6 + 19): 97 px.
+  assert.ok(island.HEIGHT >= 6 + 26 + 6 + 34 + 6 + 19, 'the chip fits under the open box');
+  // main.js: the page is told whether a send was taken; the drag keeps it on screen; Linux is cut to shape; Ctrl+Alt+T
+  // with only the orb opens its box.
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  assert.ok(mainJs.includes("ipcMain.handle('island:send', async (e, text) => {"), 'a send is answered: taken or not');
+  assert.ok(/try \{ ok = await voiceType\(text\); \} catch/.test(mainJs));
+  assert.ok(/if \(!\(await voiceLink\.connect\(\)\) && !startEditorForVoice\(\)\) \{[^}]*return false; \}/.test(mainJs), 'voiceType says when it could not send');
+  assert.ok(mainJs.includes('const at = island.clampTo(want, area);'), 'a drag stays on a screen');
+  assert.ok(mainJs.includes("if (process.platform === 'linux') islandWin.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);"), 'Linux: cut to shape, not deaf to the mouse');
+  assert.ok(mainJs.includes("ipcMain.on('island:shape', (e, rects) => {"));
+  assert.ok(mainJs.includes('islandWin.setIgnoreMouseEvents(!(islandTyping || islandHover), { forward: true });'), 'the box closing under the pointer keeps it clickable');
+  assert.ok(mainJs.includes("islandWin.webContents.send('island:type', draft);"), 'voice to typing, with only the orb: its box');
+  assert.ok(mainJs.includes('islandAck = island.ackAfter(islandAck, workingSince, r, Date.now());\r\n  workingSince = island.workingAfter(') || mainJs.includes('islandAck = island.ackAfter(islandAck, workingSince, r, Date.now());\n  workingSince = island.workingAfter('), 'the acknowledgement sees whether work ran before the reply ends it');
+  const preload = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload-island.js'), 'utf8');
+  assert.ok(preload.includes("send: (text) => ipcRenderer.invoke('island:send', String(text || ''))"));
   console.log('Maya at the top: ok');
+  // The page itself (island.html): hover, focus, Escape, drafts, waiting requests, duplicate sends.
+  require('./island-renderer.js');
 }

@@ -601,6 +601,8 @@ function readAgents() {
     } else if (settings.reactions !== false || item.kind === 'error') {
       say(item.text, { hop: item.kind === 'done', action: 'editor' });
     }
+    // The orb acknowledges a task that finished ("Claude finished: …") a moment once she is idle.
+    if (item.kind === 'done') islandAck = { text: item.text, at: Date.now(), shown: 0 };
   }
   if (news.length) refreshTray();
   // While one waits, its card is in the editor's notification at the bottom right: the pet stays out of that corner.
@@ -1628,6 +1630,7 @@ function voiceReply(r) {
   if (notesReply(r)) return;
   // The request as the editor took it, and her answers: whisper's prompt for the next words (whisper.conversation).
   if ((r.type === 'started' || r.type === 'sent' || r.type === 'said') && r.text) saidLately = whisper.remember(saidLately, r.text);
+  islandAck = island.ackAfter(islandAck, workingSince, r, Date.now());
   workingSince = island.workingAfter(workingSince, r, Date.now());
   // An answer that asks something ("Which file?"): the next words heard without the name are its answer.
   if (voice.spokenReply(r)) lastReplyAsked = r.type === 'said' && followUpCheck.asks(r.text);
@@ -1671,6 +1674,13 @@ function voiceSwitch() {
     listener?.cancel();
     voiceLink?.send(voice.wire.cancel(voiceNow.utterance));
     voiceStopped();
+    // The helper hidden (no panel): the orb's type box takes the keyboard, with the draft in it; it keeps the draft.
+    if (orbOnly() && islandWin && !islandWin.isDestroyed()) {
+      voiceNow.words = '';
+      recent.add('switch: typing');
+      islandWin.webContents.send('island:type', draft);
+      return;
+    }
     voiceNow.draft = draft;
     voiceNow.words = '';
     voiceNow.status = WAKE ? 'Typing — Ctrl+Alt+T to talk again' : 'Typing — the menu’s Switch Voice ⇄ Typing talks again';
@@ -1705,12 +1715,12 @@ async function sendFeedback() {
   });
   if (response === 0) await shell.openExternal(url);
 }
-/** Typed into the panel: the same request gets it, as spoken words would. */
+/** Typed into the panel: the same request gets it, as spoken words would. True once sent (or held while FriedLiver starts). */
 async function voiceType(text) {
   const t = voice.clean(text);
-  if (!t) return;
+  if (!t) return false;
   voiceLink = voiceLink || new VoiceLink(voiceReply);
-  if (!(await voiceLink.connect()) && !startEditorForVoice()) { voiceNow.status = 'Install FriedLiver first'; voiceUpdate(); return; }
+  if (!(await voiceLink.connect()) && !startEditorForVoice()) { voiceNow.status = 'Install FriedLiver first'; voiceUpdate(); return false; }
   voiceLink.send(voice.wire.typed(t));
   voiceNow.draft = '';
   recent.add('voice: typed');
@@ -1718,6 +1728,7 @@ async function voiceType(text) {
   voiceNow.status = 'Sending…';
   voiceUpdate();
   voiceHideSoon(20_000);
+  return true;
 }
 function voiceHideSoon(ms = 8000) {
   clearTimeout(voiceHide);
@@ -1801,9 +1812,15 @@ function setOrbOnly(on) {
   if (orbOnly()) { characterWin?.hide(); hideVoicePanel(); } else characterWin?.showInactive();
   islandUpdate(); refreshTray();
 }
+/** "Done" after a request ran, shown a moment once she is idle again (island.ackAfter, island.ackNow). */
+let islandAck = null;
 function islandState() {
-  const v = island.view({ voiceOk: VOICE.ok, wakeOn: wakeWordOn(), muted: !!settings.wakeMuted, hearing: !!voiceNow.listening, level: voiceNow.level,
-    speaking: Date.now() < speakingUntil, working: island.stillWorking(workingSince, Date.now()), name: wakeNameNow(), bare: false, tasks: agents }); // it says "Hey Maya"; her name alone wakes her too
+  const now = Date.now();
+  const input = { voiceOk: VOICE.ok, wakeOn: wakeWordOn(), muted: !!settings.wakeMuted, hearing: !!voiceNow.listening, level: voiceNow.level,
+    speaking: now < speakingUntil, working: island.stillWorking(workingSince, now), name: wakeNameNow(), bare: false, tasks: agents }; // it says "Hey Maya"; her name alone wakes her too
+  const ack = island.ackNow(islandAck, island.view(input).busy, now);
+  islandAck = ack.ack;
+  const v = island.view({ ...input, ack: ack.text });
   // The words as they are heard, and a passing note: shown in the chip, the only place there is with only the orb.
   const note = islandNote && Date.now() < islandNote.until ? islandNote.text : '';
   return { ...v, words: voiceNow.listening ? voice.clean(voiceNow.words || '').slice(-90) : '', note };
@@ -1837,11 +1854,14 @@ function showIsland() {
   harden(islandWin);
   islandWin.setAlwaysOnTop(true, 'screen-saver');
   islandWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  // Clicks go through to the app below, except over the orb or the open pill (island:hover).
-  islandWin.setIgnoreMouseEvents(true, { forward: true });
+  // Clicks go through to the app below, except over the orb or the open pill (island:hover). Linux: a window that
+  // ignores the mouse hears nothing there (see the pointer above), so it is cut to the parts the page reports
+  // (island:shape) and takes their clicks; until the page says, to a pixel.
+  if (process.platform === 'linux') islandWin.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);
+  else islandWin.setIgnoreMouseEvents(true, { forward: true });
   islandWin.loadFile(path.join(__dirname, 'island.html'));
   islandWin.once('ready-to-show', () => { islandLast = ''; islandUpdate(); islandWin.showInactive(); });
-  islandWin.on('closed', () => { islandWin = null; });
+  islandWin.on('closed', () => { islandWin = null; islandTyping = false; islandHover = false; islandDragFrom = null; });
   clearInterval(islandTick);
   // Listening's level and the end of an answer change by themselves: looked at often, sent only when they changed.
   islandTick = setInterval(islandUpdate, 150);
@@ -1867,6 +1887,7 @@ async function islandStop() {
   if (voiceNow.utterance) voiceClose();
   talkUntil = 0;
   workingSince = 0;
+  islandAck = null;
   islandUpdate();
   voiceLink = voiceLink || new VoiceLink(voiceReply);
   // The editor's own stop: every task voice started stops, and anything queued behind it is dropped.
@@ -1889,11 +1910,15 @@ ipcMain.on('island:end', (e) => { if (fromIsland(e)) islandEnd().catch((err) => 
 // A task that needs you: its line brings the editor forward, where it is answered (the Companion approves nothing).
 ipcMain.on('island:open', (e) => { if (fromIsland(e)) openEditor(); });
 // Dragging the orb: the page sends how far the pointer moved from where the drag began; let go, the spot is kept.
+// Kept on the screen it is dragged over, with room under the orb for the type box and the chip (island.clampTo).
 let islandDragFrom = null;
 ipcMain.on('island:drag', (e, dx, dy) => {
   if (!fromIsland(e) || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
   islandDragFrom = islandDragFrom || islandWin.getBounds();
-  islandWin.setPosition(Math.round(islandDragFrom.x + dx), Math.round(islandDragFrom.y + dy));
+  const want = { x: islandDragFrom.x + dx, y: islandDragFrom.y + dy };
+  const area = screen.getDisplayNearestPoint({ x: Math.round(want.x + island.WIDTH / 2), y: Math.round(want.y + 20) }).workArea;
+  const at = island.clampTo(want, area);
+  islandWin.setPosition(at.x, at.y);
 });
 ipcMain.on('island:dragEnd', (e) => {
   if (!fromIsland(e) || !islandDragFrom) return;
@@ -1902,25 +1927,51 @@ ipcMain.on('island:dragEnd', (e) => {
   settings.islandPos = { x: b.x, y: b.y };
   saveSettings();
 });
-ipcMain.on('island:hover', (e, on) => { if (fromIsland(e) && !islandTyping) islandWin.setIgnoreMouseEvents(!on, { forward: true }); });
+/** The pointer is on the orb, the box or the chip (the page's island:hover). */
+let islandHover = false;
+ipcMain.on('island:hover', (e, on) => {
+  if (!fromIsland(e)) return;
+  islandHover = !!on;
+  if (!islandTyping && process.platform !== 'linux') islandWin.setIgnoreMouseEvents(!islandHover, { forward: true });
+});
 /**
- * The type box after a stop: only while it is open does the orb's window take the keyboard (and every click in it);
- * closed, the window goes back to never taking focus, and clicks go through again.
+ * The type box: only while it is in use does the orb's window take the keyboard (and every click in it); closed, the
+ * window goes back to never taking focus, and clicks go through again, except where the pointer still is on it.
  */
 let islandTyping = false;
 ipcMain.on('island:typing', (e, on) => {
   if (!fromIsland(e)) return;
   islandTyping = !!on;
   islandWin.setFocusable(islandTyping);
-  islandWin.setIgnoreMouseEvents(!islandTyping, { forward: true });
+  if (process.platform !== 'linux') islandWin.setIgnoreMouseEvents(!(islandTyping || islandHover), { forward: true });
   if (islandTyping) { islandWin.focus(); islandWin.webContents.focus(); }
 });
-// What was typed there goes to FriedLiver as a request, the way the voice panel's typing field sends it.
-ipcMain.on('island:send', (e, text) => {
-  if (!fromIsland(e) || typeof text !== 'string' || !voice.clean(text)) return;
+// Linux: the window is cut to the orb, and to the box and the chip while they show (island.html shapeNow).
+ipcMain.on('island:shape', (e, rects) => {
+  if (!fromIsland(e) || process.platform !== 'linux' || !Array.isArray(rects)) return;
+  const b = islandWin.getBounds();
+  const parts = rects.slice(0, 4).filter((r) => r && [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.width > 0 && r.height > 0).map((r) => {
+    const x = Math.max(0, Math.floor(r.x)), y = Math.max(0, Math.floor(r.y));
+    return { x, y, width: Math.max(1, Math.min(b.width - x, Math.ceil(r.width))), height: Math.max(1, Math.min(b.height - y, Math.ceil(r.height))) };
+  });
+  islandWin.setShape(parts.length ? parts : [{ x: 0, y: 0, width: 1, height: 1 }]);
+});
+// What was typed there goes to FriedLiver as a request, the way the voice panel's typing field sends it: true once it
+// is sent (the page then clears the draft), false when it could not be (the draft stays, and the chip says why).
+ipcMain.handle('island:send', async (e, text) => {
+  if (!fromIsland(e) || typeof text !== 'string' || !voice.clean(text)) return false;
+  const before = workingSince;
   workingSince = Date.now();
-  voiceType(text).catch((err) => logError('island send', err));
+  islandAck = null;
   islandUpdate();
+  let ok = false;
+  try { ok = await voiceType(text); } catch (err) { logError('island send', err); }
+  if (!ok) {
+    workingSince = before;
+    islandNote = { text: 'Not sent: install FriedLiver, or open it, and try again', until: Date.now() + 9000 };
+    islandUpdate();
+  }
+  return ok;
 });
 
 // ---------- take notes of a call: both sides, heard on this PC, notes made by FriedLiver's agent ----------

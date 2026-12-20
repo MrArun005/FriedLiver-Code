@@ -2,18 +2,35 @@
 // It shows what Maya is doing (waiting for her name, listening, talking, working, a task that needs you or is paused,
 // muted) and has three buttons: Listen (talk now, no name needed; again to send), Stop (she stops talking, stops
 // listening, and every task voice started stops, as saying "stop" does) and End session (Stop, and she no longer
-// listens for her name until you click her). Resting, it is only the orb; it opens to a pill under the pointer or
-// while she is busy. Its see-through edges let clicks through to the app below (setIgnoreMouseEvents in main.js).
+// listens for her name until you click her). Resting, it is only the orb; a type box opens under it on hover or
+// keyboard focus, and a chip says what she is doing when there is something to say (island.html). Its see-through
+// edges let clicks through to the app below (setIgnoreMouseEvents in main.js; on Linux, setShape).
 
-/** The window: wide enough for the type box beside the orb, tall enough for the status chip under it. */
+/**
+ * The window: wide enough for the type box under the orb, tall enough for the status chip under the box (a task
+ * that needs you stays in sight while you type). See-through but for those, it lets clicks through (main.js).
+ */
 const WIDTH = 300;
-const HEIGHT = 84;
+const HEIGHT = 106;
+/** The type box's width (island.html #box): the window may go past a screen's side by its see-through margin. */
+const BOX = 244;
 /** From the top of the work area: clear of the screen's edge, over the title bars rather than inside them. */
 const TOP = 4;
 
 /** Where the window goes: centred at the top of the work area (the screen less the taskbar). */
 function place(area) {
   return { x: Math.round(area.x + (area.width - WIDTH) / 2), y: Math.round(area.y + TOP), width: WIDTH, height: HEIGHT };
+}
+
+/**
+ * Where a dragged window may be on a screen's work area: the orb, the type box and the chip all on it (the box and
+ * the chip open under the orb, so near the bottom it stops a window's height short), its top never above the area's.
+ */
+function clampTo(at, area) {
+  const slack = (WIDTH - BOX) / 2;
+  const x = Math.min(Math.max(at.x, area.x - slack), area.x + area.width - WIDTH + slack);
+  const y = Math.min(Math.max(at.y, area.y), area.y + area.height - HEIGHT);
+  return { x: Math.round(x), y: Math.round(y) };
 }
 
 /** A task voice started counts as running for this long at most, when no word of its end ever came. */
@@ -31,6 +48,34 @@ function workingAfter(since, reply, now) {
 }
 const stillWorking = (since, now) => !!since && now - since < WORK_MS;
 
+/** How long "Done" shows once she is idle again, and how long it may wait for that (she says the answer first). */
+const ACK_MS = 2500;
+const ACK_WAIT_MS = 60_000;
+
+/**
+ * The acknowledgement after a reply from the editor, given `since` (workingAfter's value before this reply): a request
+ * that ran and was answered, or whose turn is done, is acknowledged; a new request, words added to one, a stop or an
+ * error drop it. { text, at, shown } or null.
+ */
+function ackAfter(ack, since, reply, now) {
+  if (!reply || typeof reply.type !== 'string') return ack;
+  if (['started', 'sent', 'stopped', 'error'].includes(reply.type)) return null;
+  if ((reply.type === 'said' && since) || reply.type === 'done') return ack || { text: 'Done', at: now, shown: 0 };
+  return ack;
+}
+
+/**
+ * The acknowledgement to show now, and what to keep: shown for ACK_MS from the moment she is idle again (not while
+ * she is still busy, saying the answer), dropped if busy again after it showed or never idle within ACK_WAIT_MS.
+ */
+function ackNow(ack, busy, now) {
+  if (!ack) return { ack: null, text: '' };
+  if (ack.shown) return !busy && now - ack.shown < ACK_MS ? { ack, text: ack.text } : { ack: null, text: '' };
+  if (now - ack.at > ACK_WAIT_MS) return { ack: null, text: '' };
+  if (busy) return { ack, text: '' };
+  return { ack: { ...ack, shown: now }, text: ack.text };
+}
+
 /** The editor's tasks (alive.readFeeds) in a few numbers, and the first that needs you or is paused. */
 function tasksNow(tasks) {
   const list = Array.isArray(tasks) ? tasks : [];
@@ -43,7 +88,9 @@ function tasksNow(tasks) {
 /**
  * What the orb shows, from what the Companion knows. The busiest state wins: listening to you, then talking, then a
  * task that needs you, then a paused one, then working, then muted, then waiting for her name.
- * In: { voiceOk, wakeOn, muted, hearing, level, speaking, working, name, bare, tasks }.
+ * In: { voiceOk, wakeOn, muted, hearing, level, speaking, working, name, bare, tasks, ack }; ack: the acknowledgement
+ * to show while idle ("Done", ackNow). Out also: open, the chip brings the editor forward (a task is there to go to);
+ * act, the word on the chip for what that click is for, when a task needs you or is paused.
  */
 function view(s) {
   const name = String(s.name || 'Maya');
@@ -54,19 +101,23 @@ function view(s) {
   const busy = !!(s.hearing || s.speaking || s.working || t.waiting || t.paused || running);
   // A session runs while she is busy or listens for her name; End session ends it (main.js islandEnd).
   const end = busy || !!(s.wakeOn && !s.muted);
-  const base = { level: 0, mic: 'listen', micLabel: 'Talk now', busy, stop: busy, end, open: false };
+  // A task in the editor (working, queued, paused, or one that needs you): the chip takes you to it.
+  const there = !!(t.waiting || t.paused || running);
+  const base = { level: 0, mic: 'listen', micLabel: 'Talk now', busy, stop: busy, end, open: false, act: '' };
   if (!s.voiceOk) return { ...base, mode: 'off', label: 'Voice is not on this PC', mic: 'none', micLabel: '', busy: false, stop: !!(s.working || running), end: false };
   if (s.hearing) return { ...base, mode: 'hearing', label: 'Listening…', level, mic: 'send', micLabel: 'Send what I said', stop: true };
   if (s.speaking) return { ...base, mode: 'speaking', label: `${name} is talking`, stop: true };
-  if (t.waiting) return { ...base, mode: 'waiting', label: `${t.waiting.agent} needs you: ${t.waiting.ask || t.waiting.title}`, open: true };
-  if (t.paused) return { ...base, mode: 'paused', label: 'Paused · you took over', stop: true };
+  if (t.waiting) return { ...base, mode: 'waiting', label: `${t.waiting.agent} needs you: ${t.waiting.ask || t.waiting.title}`, open: true, act: 'Answer' };
+  // Paused work goes on when you allow its next step in the editor (or by itself once you leave mouse and keys alone).
+  if (t.paused) return { ...base, mode: 'paused', label: 'Paused · you took over', stop: true, open: true, act: 'Resume' };
   if (s.working || running) {
     const what = running > 1 ? `${running} tasks working` : t.doing || 'Working on it';
-    return { ...base, mode: 'working', label: t.queued ? `${what} · ${t.queued} queued` : what, stop: true };
+    return { ...base, mode: 'working', label: t.queued ? `${what} · ${t.queued} queued` : what, stop: true, open: there };
   }
+  if (s.ack) return { ...base, mode: 'done', label: String(s.ack) };
   if (s.wakeOn && s.muted) return { ...base, mode: 'muted', label: 'Muted', micLabel: 'Listen again and talk now' };
   if (s.wakeOn) return { ...base, mode: 'ready', label: `Say ${said}` };
   return { ...base, mode: 'ready', label: 'Click to talk' };
 }
 
-module.exports = { WIDTH, HEIGHT, TOP, WORK_MS, place, workingAfter, stillWorking, tasksNow, view };
+module.exports = { WIDTH, HEIGHT, BOX, TOP, WORK_MS, ACK_MS, ACK_WAIT_MS, place, clampTo, workingAfter, stillWorking, ackAfter, ackNow, tasksNow, view };

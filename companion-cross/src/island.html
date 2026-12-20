@@ -4,9 +4,10 @@
 <title>Maya</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
-  /* Maya at the top (island.js): a compact voice control at the top centre. Play starts her; while she listens or works the
-     orb is a stop square; after a stop a type box slides out beside it; the × at its top left ends it at once. A chip
-     under the orb says what she is doing. Everything outside these lets clicks through to the app below. */
+  /* Maya at the top (island.js): a compact voice control at the top centre. Resting, it is only the waveform. Click it
+     and she listens; hover it or give it the keyboard and a type box opens under it; while she listens or works the orb
+     is a stop square; the × at its top left ends it at once. A chip under it says what she is doing, and only when
+     there is something to say. Everything outside these lets clicks through to the app below. */
   :root {
     color-scheme: dark;
     --glass: rgba(24, 25, 29, .78); --glass-hi: rgba(255, 255, 255, .14); --edge: rgba(255, 255, 255, .10);
@@ -32,22 +33,25 @@
   #orb:hover { background: #303339; }
   #orb:active { transform: scale(.94); }
 
-  /* The voice mark gives way to the available action on hover or keyboard focus. */
+  /* The voice mark gives way to the available action on hover or keyboard focus. While she hears you, each bar
+     follows the microphone's level (--level, 0..1) on top of its own pulse. */
   .bars { display: flex; gap: 2.5px; align-items: center; }
   .bars i { width: 2px; height: 5px; border-radius: 2px; background: currentColor; }
-  .bars i:nth-child(2) { height: 10px; --delay: -.28s; }
-  .bars i:nth-child(3) { height: 14px; --delay: -.12s; }
-  .bars i:nth-child(4) { height: 9px; --delay: -.36s; }
+  .bars i:nth-child(2) { height: 10px; --delay: -.28s; --w: .85; }
+  .bars i:nth-child(3) { height: 14px; --delay: -.12s; --w: 1; }
+  .bars i:nth-child(4) { height: 9px; --delay: -.36s; --w: .8; }
   .bars i:last-child { --delay: -.18s; }
-  .listen .bars { color: #89efcf; transform: scale(var(--s, 1)); }
+  .listen .bars { color: #89efcf; }
   .listen .bars i { animation: voice .68s ease-in-out infinite; animation-delay: var(--delay, 0s); }
+  .hearing .bars i { scale: 1 calc(.4 + .6 * var(--level, 0) * var(--w, .7)); transition: scale .1s linear; }
+  .done .bars { color: #89efcf; }
   @keyframes voice { 50% { transform: scaleY(.45); } }
   #play, #sq { display: none; }
   #play { width: 16px; height: 16px; }
   #sq { width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
-  #orb:is(:hover, :focus-visible) .bars, .busy:not(.listen) .bars, .dim .bars { display: none; }
-  body:not(.busy) #orb:is(:hover, :focus-visible) #play, .dim #play { display: block; }
-  .busy:not(.listen) #sq, .listen #orb:is(:hover, :focus-visible) #sq { display: block; }
+  #orb:is(:hover, :focus-visible) .bars, .stops:not(.listen) .bars, .dim .bars { display: none; }
+  body:not(.stops) #orb:is(:hover, :focus-visible) #play, .dim #play { display: block; }
+  .stops:not(.listen) #sq, .stops.listen #orb:is(:hover, :focus-visible) #sq { display: block; }
   .dim #play { opacity: .65; }
 
   /* A short travelling line leaves the stop target clear. */
@@ -61,41 +65,55 @@
   .waiting #orb { color: #ffca75; border-color: currentColor; }
   .paused #sq { background: transparent; border: 1.5px solid #c4c6ca; }
 
-  /* The × at the top left: red under the pointer. */
+  /* The × at the top left: on hover, keyboard focus, typing or a running session; red under the pointer. */
   #x { position: absolute; top: -4px; left: -4px; width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--edge); padding: 0;
     display: grid; place-items: center; background: rgba(40, 41, 46, .92); color: #e4e4e7; cursor: pointer; opacity: 0; z-index: 2;
     box-shadow: 0 1px 5px rgba(0, 0, 0, .4); transition: opacity .15s, background .15s, color .15s; }
-  .over #x, .busy #x, .typing #x { opacity: 1; }
+  .xshow #x, #x:focus-visible { opacity: 1; }
   #x:hover { background: var(--red); border-color: var(--red); color: #fff; }
 
-  /* Bridge the gap so moving from the voice button into the field keeps it open. */
+  /* The type box under the orb: it fades in (180 ms); its ::before bridges the gap, so moving from the voice button
+     into the field keeps it open. Hidden, it takes no clicks and no keyboard. */
   #box {
-    position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
-    display: none; align-items: center; gap: 4px; width: 244px; height: 34px; padding: 4px 5px 4px 9px;
+    position: absolute; top: calc(100% + 6px); left: 50%; transform: translate(-50%, -4px);
+    display: flex; align-items: center; gap: 4px; width: 244px; height: 34px; padding: 4px 5px 4px 9px;
     background: #1c1e23; border-radius: 17px; box-shadow: inset 0 0 0 1px #ffffff30, 0 2px 6px #0003;
+    visibility: hidden; opacity: 0; pointer-events: none;
+    transition: opacity .18s ease-out, transform .18s ease-out, visibility 0s linear .18s;
   }
   #box::before { content: ""; position: absolute; inset: -6px 0 100%; }
-  .over:not(.busy) #box, .typing #box, #cap:focus-within:not(.busy) #box { display: flex; }
+  .boxed #box { visibility: visible; opacity: 1; transform: translateX(-50%); pointer-events: auto; transition-delay: 0s; }
   .typing #box { box-shadow: inset 0 0 0 1px #89efcf99, 0 2px 6px #0003; }
   #ask { flex: 1; min-width: 0; padding: 0 5px; height: 100%; border: 0; background: transparent;
     color: #fff; caret-color: #89efcf; font: inherit; font-size: 12px; outline: none; }
   #ask::placeholder { color: #bec2ca; }
   #send { display: grid; width: 24px; height: 24px; flex: none; border: 0; border-radius: 50%;
     background: #89efcf; color: #132c24; place-items: center; cursor: pointer; padding: 0; }
-  #ask:placeholder-shown + #send { background: #383b42; color: #b1b5bd; }
+  #ask:placeholder-shown + #send, .sending #send { background: #383b42; color: #b1b5bd; }
+  .sending #send { cursor: progress; }
 
-  /* The chip under it: a dot in the state's colour and what she is doing. */
+  /* The chip under it (under the box while the box is open): a dot in the state's colour, what she is doing, and
+     what a click does when it does something. */
   #chip { display: flex; align-items: center; gap: 5px; max-width: 280px; padding: 3px 9px; border-radius: 999px; font-size: 11px;
     background: var(--glass); box-shadow: inset 0 1px 0 var(--glass-hi), 0 0 0 1px var(--edge), var(--shadow); backdrop-filter: blur(22px) saturate(160%);
     opacity: 0; transform: translateY(-4px); transition: opacity .2s, transform .2s; pointer-events: none; }
   #chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #cap:focus-within:not(.busy) + #chip { display: none; }
   .chip #chip { opacity: 1; transform: none; }
-  .busy #chip { pointer-events: auto; }
-  .opens #chip { cursor: pointer; }
+  .boxed #chip { transform: translateY(36px); }
+  .boxed.chip #chip { transform: translateY(40px); }
+  .chip.opens #chip { pointer-events: auto; cursor: pointer; }
+  /* No fill of its own: on the glass over a white desktop, amber keeps 4.5:1 only on the glass itself. */
+  #act { display: none; flex: none; margin-left: 1px; padding: 1px 6px; border-radius: 999px; font-weight: 600;
+    color: #89efcf; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent); }
+  .waiting #act { color: #ffca75; }
+  .acts #act { display: block; }
   #dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--dot, #8b8d93); }
+  #say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   :focus-visible { outline: 2px solid var(--blue-hi); outline-offset: 2px; }
-  @media (prefers-reduced-motion: reduce) { #cap, #orb, #chip, #x, #box { transition: none; } .work #progress::before, .bars i { animation: none !important; } }
+  @media (prefers-reduced-motion: reduce) {
+    #cap, #orb, #chip, #x, #box, .bars i { transition: none !important; }
+    .work #progress::before, .bars i { animation: none !important; }
+  }
 </style>
 <div id="ui">
   <div id="cap">
@@ -117,53 +135,215 @@
       <svg width="7" height="7" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
     </button>
   </div>
-  <div id="chip" aria-live="polite"><i id="dot"></i><span id="label">Maya</span></div>
+  <div id="chip"><i id="dot"></i><span id="label">Maya</span><b id="act"></b></div>
+  <div id="say" role="status" aria-live="polite"></div>
 </div>
 <script>
-  const $ = (id) => document.getElementById(id);
-  // The state's dot: listening blue, talking light blue, working white, needs you amber, paused grey, off red.
-  const DOT = { hearing: '#3b82f6', speaking: '#60a5fa', working: '#f4f4f5', waiting: '#f59e0b', paused: '#a1a1aa', muted: '#71717a', off: '#e5484d', ready: '#8b8d93' };
-  let state = null, over = false, typing = false;
-  function idleLine(s) { return s.mode === 'ready' ? 'ready' : s.mode === 'muted' ? 'muted' : s.label; }
-  function render() {
-    if (!state) return;
-    const m = typing ? 'ready' : state.mode;
+/* island-logic */
+// What the page decides, with no page in it: what shows for her state and the control's own (look), and what a
+// hover, a key, a click or a reply does (the rest). Each of those takes the control's state and gives back the new
+// one and what to do (fx). test/run.js loads this block from this file and checks it.
+const IslandLogic = (() => {
+  const BUSY = ['hearing', 'speaking', 'working', 'waiting', 'paused'];
+  /** The pointer may be off the control this long (crossing the gap to the box) before the box closes. */
+  const LEAVE_MS = 180;
+  /** A second Escape within this stops her, as × does. */
+  const ESC_MS = 600;
+  // The state's dot: listening blue, talking light blue, working white, needs you amber, paused grey, done mint, off red.
+  const DOT = { hearing: '#3b82f6', speaking: '#60a5fa', working: '#f4f4f5', waiting: '#f59e0b', paused: '#a1a1aa', done: '#89efcf', muted: '#71717a', off: '#e5484d', ready: '#8b8d93' };
+  const isBusy = (mode) => BUSY.includes(mode);
+  const fresh = () => ({ over: false, focus: false, typing: false, dismissed: false, draft: '', sending: false, escAt: 0 });
+
+  /** What the page shows: s is main.js islandState() (null before the first), ui the control's own state. */
+  function look(s, ui) {
+    const m = s ? s.mode : 'ready';
     const listen = m === 'hearing' || m === 'speaking';
     const work = m === 'working' || m === 'waiting' || m === 'paused';
     const busy = listen || work;
-    // With only the orb on screen, its chip is where she says things: the words as you speak, and short notes.
-    const note = !busy && !typing ? state.note : '';
-    const cls = [listen ? 'listen' : '', work ? (m === 'working' ? 'work' : m) : '', busy ? 'busy' : '', typing ? 'typing' : '', over ? 'over' : '',
-      (busy || (!typing && !over)) ? 'chip' : '', state.open ? 'opens' : '', m === 'muted' || m === 'off' ? 'dim' : ''];
-    document.body.className = cls.filter(Boolean).join(' ');
-    $('label').textContent = m === 'hearing' && state.words ? `“${state.words}”` : note || idleLine(state);
-    $('chip').style.setProperty('--dot', typing ? '#8b8d93' : DOT[m] || '#8b8d93');
-    $('orb').style.setProperty('--s', String(1 + 0.1 * (state.level || 0)));
-    $('orb').ariaLabel = busy ? 'Stop Maya' : typing ? 'Talk instead' : state.micLabel || 'Start Maya';
+    // Hover, keyboard focus or typing open the box; Escape keeps it shut until the pointer leaves. Not while she
+    // hears you: the chip has your words then.
+    const box = !!s && m !== 'hearing' && !ui.dismissed && (ui.typing || ui.over || ui.focus);
+    // The orb stops her while she is busy; with the box in use it talks instead.
+    const stops = busy && !ui.typing;
+    const note = s && !busy ? String(s.note || '') : '';
+    let text = '';
+    if (m === 'hearing') text = s.words ? `“${s.words}”` : s.label;
+    else if (busy) text = s.label;
+    else if (note) text = note;
+    else if (m === 'done' || m === 'off') text = s.label;
+    else if (m === 'muted') text = 'muted';
+    // Idle and nothing to say: no chip.
+    const act = text && s && s.act ? s.act : '';
+    const opens = !!(text && s && s.open);
+    const cls = [listen ? 'listen' : '', m === 'hearing' ? 'hearing' : '', work ? (m === 'working' ? 'work' : m) : '', m === 'done' ? 'done' : '',
+      busy ? 'busy' : '', stops ? 'stops' : '', ui.typing ? 'typing' : '', ui.over ? 'over' : '', box ? 'boxed' : '',
+      ui.over || ui.focus || ui.typing || busy ? 'xshow' : '', text ? 'chip' : '', opens ? 'opens' : '', act ? 'acts' : '',
+      ui.sending ? 'sending' : '', m === 'muted' || m === 'off' ? 'dim' : ''].filter(Boolean);
+    return {
+      cls, text, act, opens, box, stops, busy,
+      dot: DOT[m] || DOT.ready,
+      level: s ? Math.max(0, Math.min(1, Number(s.level) || 0)) : 0,
+      orbLabel: stops ? 'Stop Maya' : ui.typing ? 'Talk instead' : (s && s.micLabel) || 'Start Maya',
+      chipLabel: opens ? `${text}. ${act || 'Open'} in FriedLiver` : text,
+      // Mid-task, what is typed goes to the running request (the editor adds it, or queues it after this step).
+      placeholder: m === 'paused' ? 'Say how to go on…' : m === 'working' || m === 'waiting' || m === 'speaking' ? 'Add to it or correct it…' : 'Ask Maya…',
+      sendLabel: ui.sending ? 'Sending…' : 'Send',
+      // For a screen reader: what she is doing, not every word as it is heard.
+      live: m === 'hearing' ? s.label : text,
+    };
   }
-  function setTyping(on) {
-    if (typing === on) return;
-    typing = on;
-    window.island.typing(on);
-    if (on) requestAnimationFrame(() => { if (typing) $('ask').focus(); });
-    else $('ask').blur();
+
+  /** The pointer came onto the orb, the box or the chip (on), or left them (off: the box closes LEAVE_MS later, left). */
+  function hover(ui, on) {
+    return on ? { ui: { ...ui, over: true }, fx: ['hover:on'] } : { ui, fx: ['hover:off', { do: 'leave', after: LEAVE_MS }] };
+  }
+  /** LEAVE_MS after the pointer left and did not come back: closed, and an Escape's "keep it shut" ends. */
+  function left(ui) { return { ui: { ...ui, over: false, dismissed: false }, fx: [] }; }
+  /** The keyboard came into the control (on) or left it. (Escape moves it to the orb: the box stays shut.) */
+  function focus(ui, on) { return { ui: { ...ui, focus: on }, fx: [] }; }
+  /** The field was clicked or took the keyboard: typing, which gives the window the keyboard (main.js island:typing). */
+  function type(ui) {
+    if (ui.typing) return { ui: { ...ui, dismissed: false }, fx: [] };
+    return { ui: { ...ui, typing: true, dismissed: false, escAt: 0 }, fx: ['typing:on', 'focus:ask'] };
+  }
+  /** A key in the window. Escape closes the box (the draft stays); Escape again within ESC_MS stops her, as ×. */
+  function key(ui, k, composing, now) {
+    // An input method's own Escape (cancelling a composition) is not ours.
+    if (k !== 'Escape' || composing) return { ui, fx: [] };
+    if (ui.escAt && now - ui.escAt <= ESC_MS) return close(ui);
+    if (ui.typing || ui.over || ui.focus) {
+      // The keyboard stays here (on the orb) for ESC_MS, so a second Escape can arrive, then goes back (release).
+      return { ui: { ...ui, typing: false, dismissed: true, escAt: now }, fx: ui.typing ? ['focus:orb', { do: 'release', after: ESC_MS }] : [] };
+    }
+    return { ui, fx: [] };
+  }
+  /** ESC_MS after an Escape: the window gives the keyboard back, unless typing began again. */
+  function release(ui) { return ui.typing ? { ui, fx: [] } : { ui: { ...ui, escAt: 0 }, fx: ['typing:off'] }; }
+  /** ×, or Escape twice: she stops at once, and the draft is dismissed with the box. */
+  function close(ui) {
+    return { ui: { ...ui, typing: false, dismissed: true, draft: '', escAt: 0 }, fx: ['stop', 'clear', 'typing:off'] };
+  }
+  /** What is in the field, as it is typed. */
+  function input(ui, value) { return { ui: { ...ui, draft: String(value || '') }, fx: [] }; }
+  /** Enter or the send button: once, and not while an input method is composing. */
+  function submit(ui, value, composing) {
+    const text = String(value || '').trim();
+    if (composing || ui.sending || !text) return { ui, fx: [] };
+    return { ui: { ...ui, sending: true, draft: String(value) }, fx: [{ do: 'send', text }] };
+  }
+  /** Main's answer to a send: taken (the draft goes, the box closes), or not (it stays, to try again). */
+  function sent(ui, ok) {
+    if (!ok) return { ui: { ...ui, sending: false }, fx: ui.typing ? ['focus:ask'] : [] };
+    return { ui: { ...ui, sending: false, typing: false, draft: '' }, fx: ['clear', 'typing:off', 'blur'] };
+  }
+  /** The orb clicked (not dragged): busy, it stops her and leaves the box; else she listens (from the box: talk instead). */
+  function orb(ui, s) {
+    if (!s) return { ui, fx: [] };
+    if (look(s, ui).stops) return { ui: { ...ui, typing: true, dismissed: false, escAt: 0 }, fx: ['stop', ...(ui.typing ? [] : ['typing:on']), 'focus:ask'] };
+    return { ui: { ...ui, typing: false }, fx: [...(ui.typing ? ['typing:off'] : []), 'listen'] };
+  }
+  /**
+   * A new state from main.js. She began hearing you (the wake word, a shortcut) while the box was in use: it closes
+   * and the draft waits in it. Anything else (a task that needs you, an answer) leaves the box as it is.
+   */
+  function state(ui, before, s) {
+    if (ui.typing && s && s.mode === 'hearing' && (!before || before.mode !== 'hearing')) return { ui: { ...ui, typing: false }, fx: ['typing:off'] };
+    return { ui, fx: [] };
+  }
+  /** The window lost the keyboard (another app was clicked) or the see-through part was clicked: closed, draft kept. */
+  function away(ui) { return ui.typing ? { ui: { ...ui, typing: false, focus: false }, fx: ['typing:off'] } : { ui: { ...ui, focus: false }, fx: [] }; }
+  /** The chip clicked: a task's line brings the editor forward. */
+  function chip(ui, s) { return { ui, fx: look(s, ui).opens ? ['open'] : [] }; }
+  /** Switched from voice to typing (Ctrl+Alt+T): the box opens with what was heard after what was typed. */
+  function typeWith(ui, heard) {
+    const h = String(heard || '').trim(), d = ui.draft.trim();
+    const draft = h ? (d ? `${d} ${h}` : h) : ui.draft;
+    return { ui: { ...ui, typing: true, dismissed: false, escAt: 0, draft }, fx: ['fill', ...(ui.typing ? [] : ['typing:on']), 'focus:ask'] };
+  }
+
+  return { BUSY, LEAVE_MS, ESC_MS, DOT, isBusy, fresh, look, hover, left, focus, type, key, release, close, input, submit, sent, orb, state, away, chip, typeWith };
+})();
+/* /island-logic */
+
+  const $ = (id) => document.getElementById(id);
+  const L = IslandLogic;
+  let s = null, ui = L.fresh();
+  const timers = {};
+  function render() {
+    const v = L.look(s, ui);
+    document.body.className = v.cls.join(' ');
+    $('label').textContent = s ? v.text : 'Maya';
+    $('act').textContent = v.act;
+    $('chip').style.setProperty('--dot', v.dot);
+    $('chip').setAttribute('aria-hidden', v.text ? 'false' : 'true');
+    $('chip').tabIndex = v.opens ? 0 : -1;
+    if (v.opens) { $('chip').setAttribute('role', 'button'); $('chip').setAttribute('aria-label', v.chipLabel); }
+    else { $('chip').removeAttribute('role'); $('chip').removeAttribute('aria-label'); }
+    $('orb').style.setProperty('--level', String(v.level));
+    $('orb').ariaLabel = v.orbLabel;
+    $('ask').placeholder = v.placeholder;
+    $('ask').readOnly = ui.sending;
+    $('send').ariaLabel = v.sendLabel;
+    if ($('say').textContent !== v.live) $('say').textContent = v.live;
+    shapeSoon();
+  }
+  // What the logic said to do.
+  function run(r) {
+    ui = r.ui;
+    for (const f of r.fx) {
+      if (f === 'typing:on') window.island.typing(true);
+      else if (f === 'typing:off') window.island.typing(false);
+      else if (f === 'hover:on') window.island.hover(true);
+      else if (f === 'hover:off') window.island.hover(false);
+      else if (f === 'focus:ask') requestAnimationFrame(() => { if (ui.typing) $('ask').focus(); });
+      else if (f === 'focus:orb') $('orb').focus({ preventScroll: true });
+      else if (f === 'blur') document.activeElement?.blur();
+      else if (f === 'clear') $('ask').value = '';
+      else if (f === 'fill') $('ask').value = ui.draft;
+      else if (f === 'stop') window.island.stop();
+      else if (f === 'listen') window.island.listen();
+      else if (f === 'open') window.island.open();
+      else if (f.do === 'leave') { clearTimeout(timers.leave); timers.leave = setTimeout(() => run(L.left(ui)), f.after); }
+      else if (f.do === 'release') { clearTimeout(timers.release); timers.release = setTimeout(() => run(L.release(ui)), f.after); }
+      else if (f.do === 'send') {
+        Promise.resolve(window.island.send(f.text)).then((ok) => run(L.sent(ui, ok === true)), () => run(L.sent(ui, false)));
+      }
+    }
     render();
   }
-  const isBusy = (mode) => ['hearing', 'speaking', 'working', 'waiting', 'paused'].includes(mode);
-  window.island.onState((s) => {
-    const started = isBusy(s.mode) && !isBusy(state?.mode);
-    state = s;
-    if (typing && started) setTyping(false);
-    else render();
-  });
-  $('ask').addEventListener('pointerdown', () => setTyping(true));
-  $('ask').addEventListener('focus', () => setTyping(true));
-  window.island.state().then((s) => { if (s && !state) { state = s; render(); } });
+
+  window.island.onState((next) => { const before = s; s = next; run(L.state(ui, before, next)); });
+  window.island.state().then((first) => { if (first && !s) { s = first; render(); } });
+  window.island.onType((heard) => run(L.typeWith(ui, heard)));
+
   // Over the orb, the box or the chip: their clicks are their own; anywhere else in this window they go through.
   for (const id of ['cap', 'chip']) {
-    $(id).addEventListener('mouseenter', () => { over = true; window.island.hover(true); render(); });
-    $(id).addEventListener('mouseleave', () => { if (drag) return; over = false; window.island.hover(false); render(); });
+    $(id).addEventListener('mouseenter', () => { clearTimeout(timers.leave); run(L.hover(ui, true)); });
+    $(id).addEventListener('mouseleave', (e) => {
+      if (drag) return;
+      // From the orb into the box (or back): still on the control.
+      if (e.relatedTarget && ($('cap').contains(e.relatedTarget) || $('chip').contains(e.relatedTarget))) return;
+      run(L.hover(ui, false));
+    });
   }
+  $('cap').addEventListener('focusin', () => run(L.focus(ui, true)));
+  $('cap').addEventListener('focusout', (e) => { if (!$('cap').contains(e.relatedTarget)) run(L.focus(ui, false)); });
+  $('ask').addEventListener('pointerdown', () => run(L.type(ui)));
+  $('ask').addEventListener('focus', () => run(L.type(ui)));
+  $('ask').addEventListener('input', () => run(L.input(ui, $('ask').value)));
+  // An input method composing (Japanese, Chinese, Korean…): its Enter and Escape are its own.
+  let composing = false;
+  $('ask').addEventListener('compositionstart', () => { composing = true; });
+  $('ask').addEventListener('compositionend', () => { composing = false; });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const r = L.key(ui, e.key, composing || e.isComposing || e.keyCode === 229, Date.now());
+    if (r.fx.length || r.ui !== ui) { e.preventDefault(); run(r); }
+  });
+  window.addEventListener('blur', () => run(L.away(ui)));
+  // A click on the see-through part while typing: as a click elsewhere, the box closes (the draft stays).
+  document.addEventListener('pointerdown', (e) => { if (e.target === document.body || e.target === $('ui') || e.target === document.documentElement) run(L.away(ui)); });
+
   // Drag the orb to move Maya anywhere; a press that does not move is a click.
   let drag = null, dragged = false;
   $('orb').addEventListener('pointerdown', (e) => {
@@ -186,25 +366,25 @@
   };
   $('orb').addEventListener('pointerup', endDrag);
   $('orb').addEventListener('pointercancel', endDrag);
-  // Play starts her; the stop square stops her and leaves the type box; from the box, the orb talks again.
   $('orb').addEventListener('click', (e) => {
     if (dragged) { dragged = false; e.preventDefault(); return; }
-    if (!state) return;
-    const busy = !typing && isBusy(state.mode);
-    if (busy) { window.island.stop(); setTyping(true); }
-    else { if (typing) setTyping(false); window.island.listen(); }
+    run(L.orb(ui, s));
   });
-  $('box').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const text = $('ask').value.trim();
-    if (!text) return;
-    window.island.send(text);
-    $('ask').value = '';
-    setTyping(false);
-  });
-  $('ask').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) { $('ask').value = ''; setTyping(false); } });
-  // ×: stops her at once, ends the conversation (nothing listens again by itself), and closes the box.
-  $('x').addEventListener('click', () => { window.island.stop(); if (typing) setTyping(false); });
-  $('chip').addEventListener('click', () => { if (state && state.open) window.island.open(); });
+  $('box').addEventListener('submit', (e) => { e.preventDefault(); run(L.submit(ui, $('ask').value, composing)); });
+  $('x').addEventListener('click', () => run(L.close(ui)));
+  $('chip').addEventListener('click', () => run(L.chip(ui, s)));
+  $('chip').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); run(L.chip(ui, s)); } });
+
+  // Linux: a window that ignores the mouse hears nothing there, so main.js cuts the window to these parts instead.
+  let shapeLast = '';
+  function shapeSoon() { cancelAnimationFrame(timers.shape); timers.shape = requestAnimationFrame(shapeNow); }
+  function shapeNow() {
+    const v = L.look(s, ui);
+    const r = (el, pad, up = 0) => { const b = el.getBoundingClientRect(); return { x: Math.floor(b.left - pad), y: Math.floor(b.top - pad - up), width: Math.ceil(b.width + 2 * pad), height: Math.ceil(b.height + 2 * pad + up) }; };
+    const rects = [r($('orbwrap'), 6), ...(v.box ? [r($('box'), 2, 6)] : []), ...(v.text ? [r($('chip'), 2)] : [])];
+    const key = JSON.stringify(rects);
+    if (key !== shapeLast) { shapeLast = key; window.island.shape(rects); }
+  }
+  document.addEventListener('transitionend', shapeSoon);
 </script>
 </html>
