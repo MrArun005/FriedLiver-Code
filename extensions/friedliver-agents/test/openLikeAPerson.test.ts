@@ -53,7 +53,8 @@ function control(o: Over) {
       if (e.file === UI) {
         switch (e.args[0]) {
           case 'read':
-            if (e.args[1] === '650') return ok({ title: '', nodes: o.dock ?? [{ id: '0', role: 'list', name: 'Dock' }, { id: '0.0', role: 'dock item', name: 'Finder' }, { id: '0.1', role: 'dock item', name: 'Notes' }] });
+            // The Dock answers with a window number, as the real one does (CI 50576551067).
+            if (e.args[1] === '650') return ok({ title: '', window: '5', nodes: o.dock ?? [{ id: '0', role: 'list', name: 'Dock' }, { id: '0.0', role: 'dock item', name: 'Finder' }, { id: '0.1', role: 'dock item', name: 'Notes' }] });
             if (e.args[1] === '660') return ok({ title: 'Spotlight', nodes: [{ id: '0', role: 'search field', name: 'Spotlight Search' }, ...(o.hits ?? ['Notes']).map((name, i) => ({ id: `0.${i + 1}`, role: 'row', name }))] });
             return ok({ title: '', nodes: [] });
           case 'describe':
@@ -111,6 +112,8 @@ describe('opening an app as a person does', () => {
     expect(await open(c)).toBe('Notes: Opened from its icon in the Dock, as a person would.');
     const pressed = c.runs.find((r) => r.file === UI && r.args[0] === 'act');
     expect(pressed?.args.slice(0, 4)).toEqual(['act', '650', '0.1', 'press']);
+    // The Dock is never pinned as a window to work in: the press is not refused as "window gone".
+    expect(pressed?.env?.FL_UI_WINDOW).toBeUndefined();
     expect(c.runs.some((r) => r.file === SCREEN && r.args[0] === 'hotkey')).toBe(false);
     expect(c.opened()).toEqual([]);
     const front = control({ notesRunning: true, notesFront: true, byHand: true });

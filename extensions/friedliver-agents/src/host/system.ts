@@ -36,7 +36,7 @@ import { prepareAnnotate } from './annotate';
 import { SAY_LIMITS, sayRuns } from '../shared/say';
 import { ScreenControl } from './screen';
 import { setLinuxControl } from './controlPlatform';
-import { isSettingsApp, searchKeys, settingsRisk, systemKeys } from '../shared/screenRisk';
+import { isSettingsApp, searchKeys, settingsRisk, shellKey, SHELL_APPS, systemKeys } from '../shared/screenRisk';
 import { askedFile, isSaveNameField, matchApp, nameScore, notInstalledAnswer, savedInstead, savedNote, severalAnswer } from '../shared/appMatch';
 
 /** What the Windows helper says after filling a Save dialog's file name (FlUi.SaveName). */
@@ -3336,8 +3336,10 @@ export class SystemControl {
     }
     const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes), valueMax);
     const title = plain(v.title ?? '', 200);
-    // The first window read is the one worked in from now on (unless system_open already chose one).
-    if (typeof v.window === 'string' && /^\d{1,20}$/.test(v.window) && v.window !== '0' && nodes.length) {
+    // The first window read is the one worked in from now on (unless system_open already chose one). Not for the shell's
+    // own parts (the Dock, Spotlight, Start): they have no window of their own to come back to, so a pin there refused the
+    // next press as "window gone" (CI 50576551067: the Dock's icon, after reading the Dock).
+    if (typeof v.window === 'string' && /^\d{1,20}$/.test(v.window) && v.window !== '0' && nodes.length && !this.shellPart(app.name)) {
       const pin = this.windowsOf.get(app.pid);
       // The pinned window, or a new one the app opened since the last look (Duplicate, New: the helper followed it).
       const followed = !!pin && pin.id !== v.window && !!pin.known && !pin.known.includes(v.window);
@@ -3752,6 +3754,14 @@ export class SystemControl {
   /** How long system_open waits for what it opened (ms): 10 s, or none when the caller runs programs itself (tests) unless it says. */
   private openWaitMs(): number {
     return this.deps.openWaitMs ?? (this.deps.run ? 0 : OPEN_WAIT_MS);
+  }
+
+  /** The shell's own processes with no window to pin (the Dock, Spotlight, Start, search); explorer is File Explorer's windows too. */
+  private shellPart(name: string): boolean {
+    const key = shellKey(name);
+    if (this.platform === 'mac') return key in SHELL_APPS.mac;
+    if (this.platform === 'win') return key in SHELL_APPS.win && key !== 'explorer';
+    return false;
   }
 
   /** Whether an app is opened the way a person does (friedliver.system.openLikeAPerson): Mac and Windows, not in the background. */
