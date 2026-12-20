@@ -156,7 +156,7 @@ final class CharacterWindowController {
     /// It came out for the first time since the app started.
     var cameOut: () -> Void = {}
     private var greeted = false
-    /// Only Maya (Hide the Character), on unless turned off: the character never shows, nor its bubble, bar, shelf, moves
+    /// The helper hidden (on unless Show the Helper is ticked): the character never shows, nor its bubble, bar, shelf, moves
     /// or powers; what it would say goes to `sayInstead` (the orb's chip), and what is placed over it goes over `standIn`
     /// (the orb). Everything else it keeps (its choice, its place), for when it is shown again.
     var hidden = false {
@@ -497,7 +497,7 @@ final class CharacterWindowController {
 
     /// Thirty times a second: a stroll moves on, a dance sways; once a second's worth of nothing has added up, a stroll starts.
     private func live() {
-        life?.invalidate() // shown again after Only Maya: one clock, not two
+        life?.invalidate() // shown again after being hidden: one clock, not two
         life = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
         life?.tolerance = 0.01
     }

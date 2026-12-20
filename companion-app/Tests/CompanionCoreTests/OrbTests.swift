@@ -168,11 +168,10 @@ final class OrbTests: XCTestCase {
         XCTAssertFalse(Orb.onlyMaya(saved: old.object(forKey: "onlyMaya") as? Bool))
     }
 
-    func testTheWakeWordFollowsMayaWhileOnlySheShows() {
-        XCTAssertEqual(Orb.followName(onlyMaya: true, character: "Thunder"), "Maya")
-        XCTAssertEqual(Orb.followName(onlyMaya: false, character: "Thunder"), "Thunder")
-        XCTAssertEqual(Wake.effectiveName(override: "", character: Orb.followName(onlyMaya: true, character: "Owl")), "Maya")
-        XCTAssertEqual(Wake.effectiveName(override: "Thor", character: Orb.followName(onlyMaya: true, character: "Owl")), "Thor", "a name of the person's own wins")
+    func testTheOrbSaysHeyMaya() {
+        // The app gives the orb bare: false (AppDelegate.orbInput): it says "Hey Maya"; her name alone wakes her too.
+        XCTAssertEqual(FirstRun.maya, "Maya")
+        XCTAssertEqual(Wake.phrase(FirstRun.maya), "Hey Maya")
     }
 
     func testAfterAStopNothingListensAgainForThirtySeconds() {

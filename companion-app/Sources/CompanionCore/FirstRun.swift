@@ -1,12 +1,13 @@
 import Foundation
 
-/// The Companion's first launch (docs/SYSTEM-CONTROL.md, "First-run setup"): pick a character, whose name is the wake
-/// word, turn the wake word on, and allow the microphone and speech recognition, each with its live state and a button;
-/// then FriedLiver's own setup picks the agent and app control and tries it. The same rules as companion-cross/src/setup.js.
+/// The Companion's first launch (docs/SYSTEM-CONTROL.md, "First-run setup"): the wake word ("Hey Maya") on or off, and
+/// the microphone and speech recognition, each with its live state and a button; then FriedLiver's own setup picks the
+/// agent and app control and tries it. The same rules as companion-cross/src/setup.js.
 ///
-/// The character is shared with FriedLiver through ~/.friedliver/companion/setup.json (the editor's setupShare.ts writes
-/// and reads it too): the newer choice wins. It names a built-in character, whether the wake word listens and, when
-/// the setup chose her, Maya's name; nothing else: it can't approve anything, and the Companion says out loud what it listens for when it changes.
+/// Shared with FriedLiver through ~/.friedliver/companion/setup.json (the editor's setupShare.ts writes and reads it
+/// too): the newer choice wins. It holds the helper's look (a built-in character: the small helper with the tools),
+/// whether the wake word listens, and Maya's name (for a Companion from before she was the only one); nothing else: it
+/// can't approve anything. The look never names her: she is Maya, always.
 public enum FirstRun {
     /// The shared choice.
     public struct Shared: Equatable {
@@ -15,7 +16,8 @@ public enum FirstRun {
         /// Milliseconds since 1970, as the editor writes it.
         public let at: Double
         public let by: String
-        /// "Maya" when the setup chose her name (said instead of the character's, alone or after "Hey"); else nil.
+        /// "Maya", as every writer now writes it (a Companion from before takes it as its wake word); else nil. It
+        /// changes nothing here: she is always Maya, and her name alone always wakes her.
         public let name: String?
 
         public init(character: String, wake: Bool, at: Double, by: String, name: String? = nil) {
@@ -27,13 +29,13 @@ public enum FirstRun {
         }
     }
 
-    /// The one name the setup offers (firstRun.ts MAYA, companion-cross/src/setup.js MAYA).
+    /// Her name, the only one the Companion answers to (firstRun.ts MAYA, companion-cross/src/wake.js MAYA).
     public static let maya = "Maya"
 
     public static let relativePath = ".friedliver/companion/setup.json"
     public static let editorSetup = "friedliver://friedliver.friedliver-agents/setup"
 
-    /// The file, checked: a built-in character, a boolean, a time; anything else is nil.
+    /// The file, checked: a built-in look, a boolean, a time; anything else is nil.
     public static func parse(_ data: Data) -> Shared? {
         guard data.count <= 4096,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

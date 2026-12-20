@@ -1,22 +1,24 @@
 #!/bin/bash
-# CI's check of the wake word on a real Mac: macOS speaks "Hey Thor, …" into a file (`say`), and the built app's own
-# recognizer must hear it on the Mac alone, find "hey <name>" with the name chosen here (Thor, not the default), and
-# the request after it.
+# CI's check of the wake word on a real Mac: macOS speaks "Hey Maya, …" into a file (`say`), and the built app's own
+# recognizer must hear it on the Mac alone, find "hey Maya" (her name; the default), and the request after it.
 #   scripts/wake-check.sh [dist/Companion.app] [name] [out.json] [--send]
+# WAKE_ALONE=1: her name alone, no "Hey" ("Maya, …"), as the Companion takes it (the name as the first thing said).
 # With --send the request also goes to the FriedLiver window listening for voice (the scenario test's).
 # WAKE_AGENTS=Pilot,Forge WAKE_SAY=Forge: the editor's named agents wake it too; "Hey Forge, …" must be heard as Forge's.
 # Skipped, with the reason as a warning, where the runner has no on-device model or cannot allow speech recognition.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app="${1:-dist/Companion.app}"
-name="${2-Thor}"
+name="${2-Maya}"
 work="$(mktemp -d)"
 out="${3:-$work/wake.json}"
 request="open TextEdit and type hello"
 audio="${WAKE_AUDIO:-}"
 if [ -z "$audio" ]; then
   audio="$work/said.aiff"
-  say -o "$audio" "Hey ${WAKE_SAY:-$name}, $request"
+  greeting="Hey "
+  if [ "${WAKE_ALONE:-}" = 1 ]; then greeting=""; fi
+  say -o "$audio" "${greeting}${WAKE_SAY:-$name}, $request"
 fi
 test -s "$audio"
 expect="${WAKE_EXPECT:-$request}"
@@ -30,7 +32,7 @@ defaults write com.apple.assistant.support "Dictation Enabled" -bool true || tru
 defaults write com.apple.HIToolbox AppleDictationAutoEnable -int 1 || true
 
 rm -f "$out"
-# An empty name: the Companion's own (the chosen character's, unless the person set one).
+# An empty name: the Companion's own (Maya).
 named=()
 if [ -n "$name" ]; then named=(--name "$name"); fi
 if [ -n "${WAKE_AGENTS:-}" ]; then named+=(--agents "$WAKE_AGENTS"); fi

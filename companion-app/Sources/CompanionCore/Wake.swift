@@ -1,8 +1,9 @@
 import Foundation
 
-/// The wake word: "Hey <name>" starts listening as the voice shortcut does, with a name the person chooses ("Hey
-/// FriedLiver" by default; "Hey Thor", "Hey IronMan": any name of one to three words). Off until turned on under
-/// Character › Wake Word. Heard on this Mac only. The same rules as companion-cross/src/wake.js on Windows.
+/// The wake word: "Hey Maya", or her name alone as the first thing said ("Maya, open Notes"; "Maya, Maya" too), starts
+/// listening as the voice shortcut does. She is the only name the Companion answers to (FirstRun.maya); the helper's
+/// look is never a name. The editor's named agents ("Hey Pilot", docs/WORKFORCE.md) wake it too. Off until turned on
+/// under Wake Word. Heard on this Mac only. The same rules as companion-cross/src/wake.js on Windows.
 public enum Wake {
     public static let defaultName = "FriedLiver"
     /// The greetings that count, as a recognizer may write a quick "hey".
@@ -34,20 +35,7 @@ public enum Wake {
         return out
     }
 
-    /// The name it answers to: the person's own name for it (an override) when set, else the chosen character's name,
-    /// else FriedLiver. Clearing the override follows the character again.
-    public static func effectiveName(override: String?, character: String?) -> String {
-        let own = (override ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return own.isEmpty ? cleanName(character) : cleanName(own)
-    }
-
-    /// A name too short to be told apart reliably (under 3 letters): what to say, or nil.
-    public static func nameWarning(_ name: String?) -> String? {
-        let n = cleanName(name)
-        return n.filter { $0.isLetter }.count < 3 ? "“\(n)” is short for a wake word and may be missed or heard by mistake; set a longer name under Wake Word › Name." : nil
-    }
-
-    /// What the person says: "Hey Thor", or just "Thor" when the name alone wakes it (Wake Word › Name Alone).
+    /// What the person says: "Hey Maya", or just "Maya" (her name alone wakes her too).
     public static func phrase(_ name: String?, bare: Bool = false) -> String { bare ? cleanName(name) : "Hey \(cleanName(name))" }
 
     /// What the Companion shows while it listens.
@@ -96,23 +84,38 @@ public enum Wake {
         return best
     }
 
-    /// With bare (the name alone wakes it), the name as the first words heard counts too ("Jarvis, open Notes"), never
-    /// a name in the middle of a sentence ("I told Jarvis"); the same as companion-cross/src/wake.js matchWake.
+    /// With bare (the name alone wakes it), the name as the first words heard counts too ("Maya, open Notes"), never
+    /// a name in the middle of a sentence ("I told Maya"). The name said again at once ("Maya, Maya, open Notes", "Hey
+    /// Maya, hey Maya"), with or without a greeting, wakes it once: the request is what follows the last of them, ""
+    /// for the name alone. The same as companion-cross/src/wake.js matchWake.
     public static func match(_ text: String, name: String?, bare: Bool = false) -> String? {
         let words = tokens(text)
         let forms = nameForms(name).map { tokens($0).map { $0.word } }.filter { !$0.isEmpty }
-        var end: String.Index?
+        /// The name's words from word `at`, or 0 when they are not there.
+        func nameAt(_ at: Int) -> Int {
+            for form in forms where at >= 0 && at + form.count <= words.count {
+                if form.enumerated().allSatisfy({ words[at + $0.offset].word == $0.element }) { return form.count }
+            }
+            return 0
+        }
+        var next: Int?
         for i in words.indices where greetings.contains(words[i].word) {
-            for form in forms where i + form.count < words.count {
-                if form.enumerated().allSatisfy({ words[i + 1 + $0.offset].word == $0.element }) { end = words[i + form.count].end }
-            }
+            let n = nameAt(i + 1)
+            if n > 0 { next = i + 1 + n }
         }
-        if end == nil, bare, bareAllowed(name) {
-            for form in forms where form.count <= words.count {
-                if form.enumerated().allSatisfy({ words[$0.offset].word == $0.element }) { end = words[form.count - 1].end; break }
-            }
+        if next == nil, bare, bareAllowed(name) {
+            let n = nameAt(0)
+            if n > 0 { next = n }
         }
-        guard let from = end else { return nil }
+        guard var after = next else { return nil }
+        // The name again, at once (a greeting before it or not): taken with the first.
+        while true {
+            let greeted = after < words.count && greetings.contains(words[after].word) ? 1 : 0
+            let n = nameAt(after + greeted)
+            if n == 0 { break }
+            after += greeted + n
+        }
+        let from = words[after - 1].end
         let rest = String(text[from...])
         let trimmed = rest.drop { $0 == " " || $0 == "," || $0 == "." || $0 == "!" || $0 == "?" || $0 == ";" || $0 == ":" || $0 == "—" || $0 == "–" || $0 == "-" }
         return String(trimmed).trimmingCharacters(in: .whitespacesAndNewlines)

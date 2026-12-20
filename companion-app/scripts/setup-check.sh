@@ -1,8 +1,9 @@
 #!/bin/bash
 # The Companion's first launch on a real Mac (companion-app.yml): with no settings, its setup window (Set Up Maya) shows
-# by itself, with Only Maya on (no character to pick, Maya's name the wake word); used through Accessibility as a
-# person's clicks would (Only Maya off, Owl, Only Maya on again, then Done) where macOS lets this runner do that; a
-# choice FriedLiver's setup writes (Panda) must be taken by the running Companion by itself. Started again after Done,
+# by itself, says "Hey Maya" and offers no character to pick, with the helper hidden; used through Accessibility as a
+# person's clicks would (Show the Helper on, then off again, then Done) where macOS lets this runner do that: the
+# helper never changes the wake word. The helper's look FriedLiver's setup writes (Panda) must be taken by the running
+# Companion by itself, and must not name her. Started again after Done,
 # the setup shows only while something talking needs is missing, and says what; with no way to call her (the wake word
 # off and no talk shortcut), it must show. Pictures go to shots/.
 #   scripts/setup-check.sh dist/Companion.app
@@ -26,38 +27,34 @@ screencapture -x shots/macos-setup-first-launch.png || echo "::warning::no pictu
 shows='Set Up Maya|" 5[56][0-9]x7[0-9][0-9] layer 0'
 echo "$windows" | grep -Eq "$shows" || fail "the setup window did not show on the first launch"
 
-only="Only Maya (Hide the Character)"
+helper="Show the Helper (capture, copy, read)"
 controls=$(swift scripts/setup-ax.swift "$pid" list)
 echo "$controls"
 if echo "$controls" | head -1 | grep -q '^trusted'; then
   for want in Done "Open FriedLiver's setup"; do
     echo "$controls" | grep -qF "AXButton $want" || fail "the setup window has no $want button"
   done
-  echo "$controls" | grep -qF "AXCheckBox $only" || fail "no $only checkbox"
+  echo "$controls" | grep -qF "AXCheckBox $helper" || fail "no $helper checkbox"
   for row in Microphone "Speech Recognition" "Accurate Speech"; do
     echo "$controls" | grep -qF "$row" || fail "no $row row"
   done
-  echo "$controls" | grep -q 'Hey Maya' || fail "the wake word is not Maya's name while only she shows"
-  if echo "$controls" | grep -q 'AXButton Owl'; then fail "a character to pick while Only Maya is on"; fi
-  # Only Maya off: the characters come back to pick from.
-  swift scripts/setup-ax.swift "$pid" press "$only"
-  sleep 2
-  [ "$(defaults read "$domain" onlyMaya 2>/dev/null)" = 0 ] || fail "unticking Only Maya did not turn it off"
-  controls=$(swift scripts/setup-ax.swift "$pid" list)
-  for want in Bolt Owl Panda; do
-    echo "$controls" | grep -q "AXButton $want" || fail "with Only Maya off the setup window has no $want button"
+  echo "$controls" | grep -q 'Hey Maya' || fail "the wake word is not Maya's name"
+  for look in Bolt Owl Panda Thunder; do
+    if echo "$controls" | grep -q "AXButton $look"; then fail "a character to pick ($look): the setup asks for none"; fi
   done
-  swift scripts/setup-ax.swift "$pid" press Owl
+  # Show the Helper: the helper comes out; the wake word stays hers, and there is still no character to pick.
+  swift scripts/setup-ax.swift "$pid" press "$helper"
   sleep 2
-  [ "$(defaults read "$domain" character 2>/dev/null)" = owl ] || fail "picking Owl did not choose Owl"
-  grep -q '"character":"owl"' "$shared" || fail "the choice was not shared for FriedLiver"
-  swift scripts/setup-ax.swift "$pid" list | grep -q 'Hey Owl' || fail "the wake phrase did not follow the character"
-  screencapture -x shots/macos-setup-owl.png || true
-  # Only Maya on again: her name is the wake word again.
-  swift scripts/setup-ax.swift "$pid" press "$only"
+  [ "$(defaults read "$domain" onlyMaya 2>/dev/null)" = 0 ] || fail "ticking Show the Helper did not show it"
+  controls=$(swift scripts/setup-ax.swift "$pid" list)
+  echo "$controls" | grep -q 'Hey Maya' || fail "showing the helper changed the wake word"
+  if echo "$controls" | grep -q 'AXButton Owl'; then fail "showing the helper offered a character to pick"; fi
+  screencapture -x shots/macos-setup-helper-shown.png || true
+  # And hidden again.
+  swift scripts/setup-ax.swift "$pid" press "$helper"
   sleep 2
-  [ "$(defaults read "$domain" onlyMaya 2>/dev/null)" = 1 ] || fail "ticking Only Maya did not turn it on"
-  swift scripts/setup-ax.swift "$pid" list | grep -q 'Hey Maya' || fail "the wake phrase did not go back to Maya"
+  [ "$(defaults read "$domain" onlyMaya 2>/dev/null)" = 1 ] || fail "unticking Show the Helper did not hide it"
+  swift scripts/setup-ax.swift "$pid" list | grep -q 'Hey Maya' || fail "the wake phrase is not Maya's"
   swift scripts/setup-ax.swift "$pid" press Done
   sleep 2
   [ "$(defaults read "$domain" setupDone 2>/dev/null)" = 1 ] || fail "Done did not finish the setup"
@@ -66,10 +63,12 @@ else
   defaults write "$domain" setupDone -bool true
 fi
 
-# FriedLiver's setup picks Panda (wake word off, so nothing starts listening on the runner): taken by itself.
+# FriedLiver's setup writes the helper's look, Panda (wake word off, so nothing starts listening on the runner): taken
+# by itself, and it does not name her.
 printf '{"v":1,"character":"panda","wake":false,"at":%s,"by":"editor"}' "$(( $(date +%s) * 1000 + 1000 ))" > "$shared"
 sleep 5
-[ "$(defaults read "$domain" character 2>/dev/null)" = panda ] || fail "the character chosen in FriedLiver was not taken"
+[ "$(defaults read "$domain" character 2>/dev/null)" = panda ] || fail "the helper's look chosen in FriedLiver was not taken"
+if defaults read "$domain" wakeName >/dev/null 2>&1; then fail "the look gave her a name of its own"; fi
 screencapture -x shots/macos-setup-panda-from-friedliver.png || true
 kill "$pid"
 sleep 2

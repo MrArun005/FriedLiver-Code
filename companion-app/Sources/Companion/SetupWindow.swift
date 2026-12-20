@@ -3,21 +3,19 @@ import AVFoundation
 import CompanionCore
 import Speech
 
-/// Setting up Maya (CompanionCore/FirstRun.swift): Only Maya (the orb at the top, no character; on unless turned off),
-/// a character only when that is off (its name is then the wake word), the wake word (Maya's name while only she
-/// shows), and what talking needs: the microphone and speech recognition, each with its live state (asked again every
-/// second while the window shows, so a switch turned on in System Settings ticks here by itself) and a button (ask
-/// macOS the first time, the exact pane once refused), and Accurate Speech with its download. Then FriedLiver's own
-/// setup, for the agent, app control and a try. It opens by itself on the first launch and whenever something talking
-/// needs is missing (FirstRun.shouldOpen); the menu bar's first item, Set Up Maya…, opens it any time.
+/// Setting up Maya (CompanionCore/FirstRun.swift): the wake word ("Hey Maya": she is the only name it answers to), the
+/// helper shown or not (the small character with the capture, copy and read tools; off unless turned on; its look is
+/// never a name), and what talking needs: the microphone and speech recognition, each with its live state (asked
+/// again every second while the window shows, so a switch turned on in System Settings ticks here by itself) and a
+/// button (ask macOS the first time, the exact pane once refused), and Accurate Speech with its download. Then
+/// FriedLiver's own setup, for the agent, app control and a try. It opens by itself on the first launch and whenever
+/// something talking needs is missing (FirstRun.shouldOpen); the menu bar's first item, Set Up Maya…, opens it any time.
 final class SetupWindowController: NSObject, NSWindowDelegate {
-    /// The built-in characters as tiles (the chosen one marked).
-    var tiles: () -> [PickerTile] = { [] }
-    var phrase: () -> String = { "Hey FriedLiver" }
+    var phrase: () -> String = { "Hey Maya" }
     var wakeOn: () -> Bool = { false }
     var setWake: (Bool) -> Void = { _ in }
     var done: () -> Void = {}
-    /// Only Maya (Hide the Character), and turning it on or off.
+    /// The helper hidden (stored as "onlyMaya", its name from when the switch said Only Maya), and changing that.
     var onlyMaya: () -> Bool = { true }
     var setOnlyMaya: (Bool) -> Void = { _ in }
     /// What talking needs that is missing now (FirstRun.missing).
@@ -30,13 +28,14 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 
     private var window: NSWindow?
     private var timer: Timer?
-    private let pickerHolder = NSStackView()
     private let intro = NSTextField(wrappingLabelWithString: "")
     private let wakeBox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let micRow = AccessRow(name: "Microphone", why: "To hear what you say. Optional: typing works without it.")
     private let speechRow = AccessRow(name: "Speech Recognition", why: "Turns what you say into text, on this Mac only.")
     private let accurateRow = AccessRow(name: "Accurate Speech", why: "whisper.cpp on this Mac hears requests better. Downloads an 82 MB model once.")
-    private let onlyBox = NSButton(checkboxWithTitle: "Only Maya (Hide the Character)", target: nil, action: nil)
+    private let helperBox = NSButton(checkboxWithTitle: SetupWindowController.showHelper, target: nil, action: nil)
+    /// The one switch for the helper, the same words as the menu bar's.
+    static let showHelper = "Show the Helper (capture, copy, read)"
     /// What is still missing, in orange; hidden when nothing is.
     private let needs = NSTextField(wrappingLabelWithString: "")
 
@@ -80,7 +79,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refreshAccess() }
     }
 
-    /// Something changed elsewhere (a character chosen in FriedLiver's setup): redraw if showing.
+    /// Something changed elsewhere (the wake word turned on in FriedLiver's setup): redraw if showing.
     func changed() {
         if isShown { refresh() }
     }
@@ -96,16 +95,15 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         intro.textColor = .secondaryLabelColor
         intro.preferredMaxLayoutWidth = 500
 
-        pickerHolder.orientation = .vertical
         needs.textColor = .systemOrange
         needs.font = .systemFont(ofSize: 12, weight: .medium)
         needs.preferredMaxLayoutWidth = 500
-        onlyBox.target = self
-        onlyBox.action = #selector(onlyToggled)
-        let onlyNote = NSTextField(wrappingLabelWithString: "Maya is the button at the top of the screen: click it to talk, the square to stop; hover it to type. What the character would say shows under her. Off: a character on your desktop, its name the wake word.")
-        onlyNote.textColor = .secondaryLabelColor
-        onlyNote.font = .systemFont(ofSize: 11)
-        onlyNote.preferredMaxLayoutWidth = 500
+        helperBox.target = self
+        helperBox.action = #selector(helperToggled)
+        let helperNote = NSTextField(wrappingLabelWithString: "A small character on your desktop for the tools: capture, copy, the shelf, reading aloud. Its look is only a look: you always say “Hey Maya”.")
+        helperNote.textColor = .secondaryLabelColor
+        helperNote.font = .systemFont(ofSize: 11)
+        helperNote.preferredMaxLayoutWidth = 500
 
         wakeBox.target = self
         wakeBox.action = #selector(wakeToggled)
@@ -139,12 +137,11 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         buttons.orientation = .horizontal
         buttons.distribution = .gravityAreas
 
-        let stack = NSStackView(views: [title, intro, needs, onlyBox, onlyNote, pickerHolder, heading("Wake word"), wakeBox, wakeNote, heading("What talking needs"), micRow, speechRow, accurateRow, automation, heading("Then, in FriedLiver"), then, buttons])
+        let stack = NSStackView(views: [title, intro, needs, heading("Wake word"), wakeBox, wakeNote, heading("What talking needs"), micRow, speechRow, accurateRow, automation, heading("The helper"), helperBox, helperNote, heading("Then, in FriedLiver"), then, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 18, left: 22, bottom: 18, right: 22)
-        stack.setCustomSpacing(14, after: pickerHolder)
         stack.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
         content.addSubview(stack)
@@ -167,15 +164,8 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 
     private func refresh() {
         let phrase = self.phrase()
-        let only = onlyMaya()
-        intro.stringValue = only
-            ? "Maya is the button at the top of your screen. Click it and talk, or turn on the wake word and say “\(phrase), open TextEdit and type hello”."
-            : "Pick a character. Its name is your wake word: say “\(phrase), open TextEdit and type hello”."
-        onlyBox.state = only ? .on : .off
-        // Only Maya: no character to pick; her name is the wake word.
-        pickerHolder.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if !only { pickerHolder.addArrangedSubview(CharacterPicker(tiles())) }
-        pickerHolder.isHidden = only
+        intro.stringValue = "Maya is the button at the top of your screen. Click it and talk, or turn on the wake word and say “\(phrase), open TextEdit and type hello”."
+        helperBox.state = onlyMaya() ? .off : .on
         wakeBox.title = "Listen for “\(phrase)”"
         wakeBox.state = wakeOn() ? .on : .off
         refreshAccess()
@@ -205,8 +195,8 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         refreshAccess()
     }
 
-    @objc private func onlyToggled() {
-        setOnlyMaya(onlyBox.state == .on)
+    @objc private func helperToggled() {
+        setOnlyMaya(helperBox.state != .on)
         refresh()
     }
 

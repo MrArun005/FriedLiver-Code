@@ -3,8 +3,8 @@ import Foundation
 
 /// `--wake-check <audio> [--name <name>] [--agents <a,b>] --out <json> [--expect <words>] [--send]`: CI's check of the
 /// wake word. `--agents`: the editor's named agents, whose names wake it too; `to` says which one was heard. The
-/// file is recognized on this Mac only (VoiceListener.transcribe, as `--voice-check`), "hey <name>" must be in it,
-/// and what follows is the request. With `--send` that request goes to the FriedLiver window listening for voice,
+/// file is recognized on this Mac only (VoiceListener.transcribe, as `--voice-check`), "hey <name>" (or the name alone
+/// as the first thing said, as the Companion takes it) must be in it, and what follows is the request. With `--send` that request goes to the FriedLiver window listening for voice,
 /// over the same link the Companion uses (VoiceLinkClient), as a finished utterance; the editor's answer is kept.
 /// {"status":"ok","transcript":…,"wake":true|false,"request":…,"heard":true|false,"reply":…} · skipped · failed
 enum WakeCheckRun {
@@ -18,12 +18,8 @@ enum WakeCheckRun {
             exit(2)
         }
         let out = value("--out")
-        // The name given, else what the Companion answers to: Maya while only she shows (Only Maya), else the chosen
-        // character's name, unless the person named it.
-        let defaults = UserDefaults.standard
-        let follow = Orb.followName(onlyMaya: Orb.onlyMaya(saved: defaults.object(forKey: "onlyMaya") as? Bool), character: CharacterChoice(saved: defaults.string(forKey: "character")).displayName)
-        let name = value("--name").map { Wake.cleanName($0) }
-            ?? Wake.effectiveName(override: defaults.string(forKey: "wakeName"), character: follow)
+        // The name given, else what the Companion answers to: Maya, always (never the helper's look).
+        let name = value("--name").map { Wake.cleanName($0) } ?? FirstRun.maya
         let agents = (value("--agents") ?? "").split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let expect = value("--expect") ?? ""
         let send = args.contains("--send")
@@ -45,7 +41,7 @@ enum WakeCheckRun {
             DispatchQueue.main.async {
                 switch result {
                 case .heard(let text):
-                    let heard = Wake.matchAny(text, names: [name] + agents)
+                    let heard = Wake.matchAny(text, names: [name] + agents, bare: true)
                     let request = heard?.rest
                     let to = heard.flatMap { $0.name == name ? nil : $0.name }
                     var base: [String: Any] = ["status": "ok", "transcript": text, "wake": request != nil, "request": request ?? "",

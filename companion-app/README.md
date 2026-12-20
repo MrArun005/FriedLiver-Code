@@ -1,7 +1,12 @@
 # Companion
 
-A separate Mac app (macOS 13 or later), not part of the editor: a character that lives at the bottom of
-your screen and carries a menu.
+A separate Mac app (macOS 13 or later), not part of the editor. The Companion is **Maya**: the button at the top of
+the screen and the voice you talk to. Say **“Hey Maya, …”**, or just **“Maya, …”** as the first thing you say (“Maya,
+Maya, …” wakes her once too); “I told Maya” in the middle of a sentence does not. She is the only name it answers to.
+
+Beside her there is the **helper**: a small character that lives at the bottom of your screen and carries the tools
+(capture, copy, the shelf, reading aloud). It is hidden until you tick **Show the Helper (capture, copy, read)** in
+the menu bar or in Set Up Maya; its look is only a look, never a name you say. Shown:
 
 - **Untouched**, it peeks up from the bottom edge of the screen, in front of the Dock if the Dock is there.
 - **Click or drag it** and it comes out whole and stays where you drop it, anywhere on any display.
@@ -17,7 +22,8 @@ your screen and carries a menu.
     the Screen* reads the text in it and copies that. Both land in the clipboard history.
   - **Timer**: 1, 5, 15, 25, 45 or 60 minutes. When it is up the character comes out and says so.
   - **Now playing**: the song in Spotify or Music, with play/pause, next and previous.
-  - **Character**: pictures to choose from: the eight that come with it, then your own, a set to each folder.
+  - **Look**: how the helper looks: the eight that come with it, then your own, a set to each folder. The look never
+    changes what you say: always “Hey Maya”.
   - **Do its move**: shown when the character has a move (see below).
   - **Use its power**: see below.
   - **Agents**: FriedLiver's chats: which work, which wait for you, which are done.

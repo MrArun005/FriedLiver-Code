@@ -420,7 +420,7 @@ final class VoiceController {
     /// Whether words heard in a follow-up (no name) go to the editor: FollowUp.judge, with what the Mac's listener gives
     /// of them. No confidence: VoiceListener reads only Speech's words, and whisper.cpp's text output carries none.
     private func followUpVerdict(_ text: String, named: Bool) -> FollowUp.Verdict {
-        FollowUp.judge(text, confidence: nil, named: named, names: wakeNames(), bare: UserDefaults.standard.bool(forKey: "wakeBare"), asked: asked)
+        FollowUp.judge(text, confidence: nil, named: named, names: wakeNames(), bare: true, asked: asked)
     }
 
     /// Words heard after an answer without the name that do not read as a request to her (FollowUp.judge): talk in the

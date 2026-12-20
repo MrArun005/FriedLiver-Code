@@ -754,14 +754,30 @@ final class WakeTests: XCTestCase {
         XCTAssertEqual(Wake.listeningLine("Jarvis", bare: true), "Listening for “Jarvis”")
     }
 
-    func testTheNameFollowsTheCharacterUnlessTheyNameItThemselves() {
-        XCTAssertEqual(Wake.effectiveName(override: nil, character: CharacterChoice.builtIn("thor").displayName), "Thor")
-        XCTAssertEqual(Wake.phrase(Wake.effectiveName(override: "", character: CharacterChoice.file("iron-man.png").displayName)), "Hey Iron Man")
-        XCTAssertEqual(Wake.effectiveName(override: "Jarvis", character: "Thor"), "Jarvis")
-        XCTAssertEqual(Wake.effectiveName(override: "  ", character: "Thor"), "Thor")
-        XCTAssertEqual(Wake.effectiveName(override: nil, character: nil), "FriedLiver")
-        XCTAssertNotNil(Wake.nameWarning("Jo"))
-        XCTAssertNil(Wake.nameWarning("Thor"))
+    /// The owner (2026-12-20): "Hey Maya", just "Maya", and "Maya, Maya" all wake her, as the first thing said; the
+    /// helper's look is never a name. The app always passes bare: true for her (AppDelegate.wakeBareNow).
+    func testHeyMayaJustMayaAndMayaMayaWakeHer() {
+        let cases: [(String, String)] = [
+            ("Hey Maya open Notes", "open Notes"), ("Maya open Notes", "open Notes"), ("Maya, Maya, open Notes", "open Notes"),
+            ("maya maya", ""), ("Maya", ""), ("Hey Maya, hey Maya, open mail", "open mail"), ("Maya, hey Maya, open mail", "open mail"),
+            ("hey maya maya maya open Notes", "open Notes"),
+        ]
+        for (said, rest) in cases {
+            let m = Wake.matchAny(said, names: [FirstRun.maya, "Pilot"], bare: true)
+            XCTAssertEqual(m?.name, "Maya", said)
+            XCTAssertEqual(m?.rest, rest, said)
+        }
+        for miss in ["I told Maya about it", "ask Maya later", "Mayan ruins", "hey mayan", ""] {
+            XCTAssertNil(Wake.matchAny(miss, names: [FirstRun.maya], bare: true), miss)
+        }
+        XCTAssertNil(Wake.match("Hey Thunder, open Notes", name: FirstRun.maya, bare: true), "a helper's look does not wake her")
+        XCTAssertEqual(Wake.matchAny("Hey Pilot, Maya is here", names: [FirstRun.maya, "Pilot"], bare: true)?.rest, "Maya is here", "a named agent first: its request keeps her name")
+        // Whisper's words after the wake: every repeat of her name at the start taken off, her name later on kept.
+        XCTAssertEqual(WhisperModel.afterWake("Maya. Maya, open Notes.", names: ["Maya"]), "open Notes.")
+        XCTAssertEqual(WhisperModel.afterWake("Maya, hey Maya, open Notes.", names: ["Maya"]), "open Notes.")
+        XCTAssertEqual(WhisperModel.afterWake("Maya Maya", names: ["Maya"]), "")
+        XCTAssertEqual(WhisperModel.afterWake("Maya, tell Maya hello.", names: ["Maya"]), "tell Maya hello.")
+        XCTAssertEqual(WhisperModel.afterWake("I told Maya about it.", names: ["Maya"]), "I told Maya about it.")
     }
 }
 

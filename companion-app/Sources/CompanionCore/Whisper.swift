@@ -56,16 +56,29 @@ public enum WhisperModel {
         return kept.joined(separator: " ")
     }
 
-    /// What came after "Hey <name>" when whisper heard the end of it too.
+    /// What came after "Hey <name>" when whisper heard the end of it too, the name said again right after it taken off
+    /// too ("Maya. Maya, open Notes." → "open Notes."); the same as companion-cross/src/voice-win.js stripWake.
     public static func afterWake(_ text: String, names: [String]) -> String {
         if let m = Wake.matchAny(text, names: names), text.count - m.rest.count <= 40 { return m.rest }
         // "Hey" as whisper may write it: "A Fox", "Pay Fox", "A-Fox" (a short word, then the name).
         let shorter = text.replacingOccurrences(of: #"^(?i)(?:okay|\p{L}{1,3})[\s,.!?-]+"#, with: "", options: .regularExpression)
-        for var head in [text, shorter] {
-            for name in names {
-                let pattern = "^(?i)" + NSRegularExpression.escapedPattern(for: name).replacingOccurrences(of: " ", with: "\\s*") + "(?![\\p{L}\\p{N}])[\\s,.!?]*"
-                if let r = head.range(of: pattern, options: .regularExpression) { head.removeSubrange(r); return head }
+        let patterns = names.map { "^(?i)" + NSRegularExpression.escapedPattern(for: $0).replacingOccurrences(of: " ", with: "\\s*") + "(?![\\p{L}\\p{N}])[\\s,.!?]*" }
+        /// The name at the start of head taken off, once; nil when it is not there.
+        func dropName(_ head: String) -> String? {
+            for pattern in patterns {
+                if let r = head.range(of: pattern, options: .regularExpression) {
+                    var rest = head
+                    rest.removeSubrange(r)
+                    return rest
+                }
             }
+            return nil
+        }
+        for head in [text, shorter] {
+            guard var rest = dropName(head) else { continue }
+            // Every repeat at the start ("Maya, hey Maya, …"), a greeting before it or not.
+            while let again = dropName(rest.replacingOccurrences(of: #"^(?i)(?:hey|hi|hay|okay|ok)[\s,.!?-]+"#, with: "", options: .regularExpression)) { rest = again }
+            return rest
         }
         return text
     }

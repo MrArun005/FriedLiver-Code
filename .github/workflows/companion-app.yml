@@ -35,10 +35,11 @@ jobs:
         run: ../companion-cross/scripts/build-whisper.sh
       - name: Build the app
         run: scripts/bundle.sh
-      # The first launch (no settings): its setup window (Set Up Maya, Only Maya on) shows by itself, is used through
-      # Accessibility as a person's clicks would (Only Maya off, Owl, Only Maya on, then Done) where the runner allows
-      # it, a character chosen in FriedLiver's setup is taken by itself, and once finished it shows again only while
-      # something talking needs is missing. Pictures go up with the desktop check's.
+      # The first launch (no settings): its setup window (Set Up Maya: "Hey Maya", no character to pick, the helper
+      # hidden) shows by itself, is used through Accessibility as a person's clicks would (Show the Helper on and off,
+      # then Done) where the runner allows it, the helper's look chosen in FriedLiver's setup is taken by itself without
+      # naming her, and once finished it shows again only while something talking needs is missing. Pictures go up
+      # with the desktop check's.
       - name: The first launch's setup
         run: scripts/setup-check.sh dist/Companion.app
       # Apart from the setup, it has no window to assert on; what can be checked here is that it starts and is still running.
@@ -77,15 +78,20 @@ jobs:
       # (on-device only). Skipped, with the reason as a warning, where the runner has no on-device model.
       - name: Voice is recognized on the Mac itself
         run: scripts/voice-check.sh
-      # The wake word with a name chosen here ("Hey Thor"): heard on the Mac itself, and the request after it.
+      # The wake word ("Hey Maya", her name: the Companion's own): heard on the Mac itself, and the request after it.
       - name: The wake word is heard on the Mac itself
-        run: scripts/wake-check.sh dist/Companion.app Thor
-      # The editor's named agents (docs/WORKFORCE.md) wake it too: "Hey Forge, …" while it is called Thor goes to Forge.
+        run: scripts/wake-check.sh dist/Companion.app Maya
+      # Her name alone, as the first thing said ("Maya, open TextEdit…"), wakes her too.
+      - name: Her name alone wakes her on the Mac itself
+        env:
+          WAKE_ALONE: '1'
+        run: scripts/wake-check.sh dist/Companion.app Maya
+      # The editor's named agents (docs/WORKFORCE.md) wake it too: "Hey Forge, …" goes to Forge, not to Maya.
       - name: A named agent's name wakes it on the Mac itself
         env:
           WAKE_AGENTS: Pilot,Forge
           WAKE_SAY: Forge
-        run: scripts/wake-check.sh dist/Companion.app Thor
+        run: scripts/wake-check.sh dist/Companion.app Maya
       # The listening state (the ring on the character, the words arriving over its head), shown without a
       # microphone or an editor, and a picture of it kept.
       - name: The listening state shows

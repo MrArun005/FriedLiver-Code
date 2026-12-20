@@ -219,11 +219,10 @@ public enum Orb {
         ![microphone, speech].contains { $0 == .denied || $0 == .restricted }
     }
 
-    /// Only Maya (Hide the Character): on unless the person turned it off, so an install from before it existed has it on too.
+    /// The helper hidden, only the orb ("onlyMaya", stored as when the switch said Only Maya): on unless the person ticked
+    /// Show the Helper (capture, copy, read), or turned Only Maya off before; an install from before it existed has it on
+    /// too. It never changes the wake word: that is Maya, always.
     public static func onlyMaya(saved: Bool?) -> Bool { saved ?? true }
-
-    /// The name the wake word follows when the person has not named it: Maya while only she shows, else the character's.
-    public static func followName(onlyMaya: Bool, character: String) -> String { onlyMaya ? FirstRun.maya : character }
 
     /// Stopped from the orb this recently: nothing listens again by itself (Keep Listening waits).
     public static func quiet(stoppedAt: Date?, now: Date) -> Bool {

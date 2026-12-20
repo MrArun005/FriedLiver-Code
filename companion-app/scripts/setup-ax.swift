@@ -49,7 +49,7 @@ if args[2] == "list" {
     for (role, t, _) in found { print("\(role) \(t)") }
 } else if args[2] == "press", args.count >= 4 {
     let want = args[3]
-    // A character tile is titled with its name (and ", chosen" in its label once picked); Only Maya is a checkbox.
+    // A button is found by its title; Show the Helper (capture, copy, read) is a checkbox.
     guard let hit = found.first(where: { ($0.0 == kAXButtonRole as String || $0.0 == kAXCheckBoxRole as String) && $0.1 == want }) else { print("no button \(want)"); exit(0) }
     print(AXUIElementPerformAction(hit.2, kAXPressAction as CFString) == .success ? "pressed \(want)" : "could not press \(want)")
 }
