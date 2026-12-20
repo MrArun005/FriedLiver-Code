@@ -229,7 +229,9 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
   (`matchWake(text, name, bare)`, `Wake.match(_:name:bare:)`, always with bare for her), never a name mid-sentence;
   the name said again at once ("Maya, Maya", "Maya, hey Maya") is taken with the first, and whisper's words after the
   wake lose every repeat at the start too (`stripWake`, `WhisperModel.afterWake`). Windows' wake grammar takes the
-  name once or twice ("hey" optional when the name alone counts).
+  name once ("hey" optional when the name alone counts): allowed twice, it took a request's first words for the
+  second name ("Hey Maya, open Notepad…" heard as "hey Maya Maya", cut after "Notepad"), so a repeat is taken off
+  the words after the wake instead.
 
 ### The wake word's controls: indicator, mute, sensitivity
 

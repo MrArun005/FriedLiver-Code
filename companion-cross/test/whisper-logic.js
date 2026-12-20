@@ -178,6 +178,10 @@ module.exports = (async () => {
   assert.strictEqual(voiceWin.stripWake('Maya. Maya, open Notes.', ['Maya']), 'open Notes.');
   assert.strictEqual(voiceWin.stripWake('Maya, hey Maya, open Notes.', ['Maya']), 'open Notes.');
   assert.strictEqual(voiceWin.stripWake('Maya Maya', ['Maya']), '');
+  // CI's sentence, and what whisper hears after a wake cut at the first name when the name was said twice.
+  for (const said of ['Hey Maya open Notepad and type hello', 'Hey Maya, open Notepad and type hello', 'Maya open Notepad and type hello', 'Maya, open Notepad and type hello', 'Maya Maya open Notepad and type hello', 'Maya, Maya, open Notepad and type hello', 'Hey, Maya. Maya, open Notepad and type hello', 'A Maya. Open Notepad and type hello']) {
+    assert.match(voiceWin.stripWake(said, ['Maya']), /^open Notepad and type hello$/i, `${said}: the request after the last name`);
+  }
   assert.strictEqual(voiceWin.stripWake('Maya, tell Maya hello.', ['Maya']), 'tell Maya hello.');
   assert.strictEqual(voiceWin.stripWake('I told Maya about it.', ['Maya']), 'I told Maya about it.');
   assert.strictEqual(voiceWin.stripWake('Open Firefox.', ['Fox']), 'Open Firefox.');

@@ -544,6 +544,16 @@ assert.deepStrictEqual(vo.parseHelperLine('{"wakeDone":true}'), { kind: 'wake-do
 // The helper's wake word: its own small grammar ("hey" then the name's forms, from a file), on the PC, never dictation.
 assert.ok(vw.PS_SCRIPT.includes('LoadWake') && vw.PS_SCRIPT.includes('new Choices("hey", "hi", "okay")') && vw.PS_SCRIPT.includes('"wake-on"') && vw.PS_SCRIPT.includes('"wakefile"'), 'a wake grammar');
 assert.ok(!/SetOutputToWaveFile|File\.Write|Out-File|Set-Content/.test(vw.PS_SCRIPT), 'no audio written');
+// The wake grammar takes the name once: with a repeat allowed, CI's recognizer heard "Hey Maya, open Notepad and type
+// hello" as "hey Maya Maya" and cut it after "Notepad", so the request came back as "And type hello".
+assert.ok(vw.PS_SCRIPT.includes('phrase.Append(new Choices(names.ToArray()));'), 'the wake grammar: the name once');
+assert.ok(!/Choices\(names\.ToArray\(\)\)\s*,/.test(vw.PS_SCRIPT), 'the wake grammar never repeats the name (a repeat takes the request\'s words)');
+// The words after the wake, the shapes CI says: the request is everything after the last name.
+for (const [said, rest] of [['Hey Maya open Notepad and type hello', 'open Notepad and type hello'], ['Hey Maya, open Notepad and type hello', 'open Notepad and type hello'], ['Maya open Notepad and type hello', 'open Notepad and type hello'], ['Maya Maya open Notepad and type hello', 'open Notepad and type hello'], ['Maya, Maya, open Notepad and type hello', 'open Notepad and type hello'], ['hey Maya Maya', '']]) {
+  const m = wk.matchWakeAny(said, [wk.MAYA], true);
+  assert.ok(m && m.name === 'Maya', `${said}: wakes her`);
+  assert.strictEqual(m.rest, rest, `${said}: the request after the last name`);
+}
 {
   // A WAV cut where the wake word ends: the same header, the samples after it.
   const rate = 16000;

@@ -143,8 +143,11 @@ public static class FlVoice {
       WakeEngine = new SpeechRecognitionEngine(Info);
       var phrase = new GrammarBuilder(); phrase.Culture = Info.Culture;
       phrase.Append(new Choices("hey", "hi", "okay"), bare ? 0 : 1, 1);
-      // The name said once or twice ("Maya, Maya, open Notes" wakes it once; the request is after the last).
-      phrase.Append(new Choices(names.ToArray()), 1, 2);
+      // The name once, never "once or twice": a grammar fits whatever follows to its own words, and with a second name
+      // allowed it took the request's first words for it (CI: "Hey Maya, open Notepad and type hello" came back as
+      // "hey Maya Maya" ending at 2035 ms, leaving "And type hello"; "hey Thor" had ended at 868 ms). The name said
+      // again ("Maya, Maya, open Notes") is taken off the words after the wake instead (stripWake, wake.matchWake).
+      phrase.Append(new Choices(names.ToArray()));
       var g = new Grammar(phrase); g.Name = "wake";
       WakeEngine.LoadGrammar(g);
       // Everything else people say, so ordinary speech is heard as itself and not forced into the wake phrase: with the

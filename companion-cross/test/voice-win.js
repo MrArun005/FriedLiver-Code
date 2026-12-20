@@ -90,6 +90,8 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
       if (!woke.wake) console.log(`voice-win: what it guessed and heard:\n${woke.debug || '(no trace)'}`);
       assert.ok(woke.wake, `the wake grammar heard "Hey Maya" (${woke.error || 'not heard'})`);
       assert.ok(woke.endMs > 0, 'it says where the wake word ends');
+      // Said once, heard once: a second name in what the wake grammar heard is the request's first words taken for it.
+      assert.ok(!/maya\W+maya/i.test(woke.heard), `the wake grammar heard the name once (got "${woke.heard}")`);
       const rest = voiceWin.trimWave(wave, path.join(work, 'wake-rest.wav'), woke.endMs);
       assert.ok(rest, 'the audio after the wake word');
       const heard = await voiceWin.transcribeFile(rest);
