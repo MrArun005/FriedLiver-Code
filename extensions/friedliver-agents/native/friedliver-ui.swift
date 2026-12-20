@@ -662,7 +662,8 @@ let modifierCodes: [(String, CGEventFlags, CGKeyCode)] = [("cmd", .maskCommand, 
 
 /// Presses the modifier keys down (in order) or lets them go (in reverse), marked as FriedLiver's.
 func holdKeys(_ keys: [(String, CGEventFlags, CGKeyCode)], down: Bool) {
-    for (_, flag, code) in down ? keys : keys.reversed() {
+    let order: [(String, CGEventFlags, CGKeyCode)] = down ? keys : Array(keys.reversed())
+    for (_, flag, code) in order {
         if down { heldFlags.insert(flag) } else { heldFlags.remove(flag) }
         if let e = CGEvent(keyboardEventSource: mouseSource, virtualKey: code, keyDown: down) {
             e.flags = heldFlags
