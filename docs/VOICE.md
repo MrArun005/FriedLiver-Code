@@ -387,6 +387,50 @@ them in `extension.ts` `applyVoiceMode`, to your user settings), with no agent t
 "Do it" alone, or "just do it", is not a mode change: it is how a request ends ("Hey Jarvis, do it"). Anything longer
 ("do it in front of the file list", "run the tests in the background") is a request for the agent.
 
+## Voice to action, timed on CI
+
+`extensions/friedliver-agents/test/voiceLatency.test.ts` times how long a request takes to turn into action, on CI's
+real Mac and Windows desktops (the `Voice to action, timed` step in `.github/workflows/ci.yml`, gated like the other
+real-desktop checks by `FRIEDLIVER_SYSTEM_SMOKE`; it opens, types into and quits TextEdit or Notepad, so it is meant for
+CI, not a developer's computer). There are no numbers here yet: they come from CI.
+
+What is said, as the Companion sends it (a `final` with `front` set to `TextEdit` on a Mac, `notepad`, its process
+name, on Windows), over
+the real voice link: the Companion's side (`companion-cross/src/voice-link.js`) writes the line to FriedLiver's
+`VoiceLink` on the local socket or pipe, and `VoiceRun`, `AgentCore`, the approvals (`BridgeRequests`, "Do it", in
+front) and `SystemControl` (with the FriedLiver pointer) act in the app:
+
+- each instant command above, 10 times in a voice chat of its own after one warm-up that is not counted (the warm-up
+  makes the chat): "scroll down", "next tab", "zoom in", "press escape", "type hello", and "open TextEdit" / "open
+  Notepad" with the app quit before each run;
+- a short task for the agent, "Open TextEdit and type hello." / "Open Notepad and type hello." (not an instant
+  command), 3 times in a new voice chat and 3 times as the next turn in that chat, the app quit before each. The agent
+  is the scripted one the owner's scenario uses (`test/fixtures/scenarioAgent.mjs` and a planner in the test): there
+  is no model on CI, so no thinking time is in these numbers; what is in them is the editor's path to an agent and
+  back.
+
+Every time is in milliseconds from the moment the `final` reached the editor (`VoiceLink`'s message callback, in the
+test) to:
+
+| Column | The moment | Where it is taken (in the test, around the host's own calls) |
+|---|---|---|
+| handed | the first `system_*` call handed to app control | `AgentCore.bridgeCall` entered |
+| dispatched | that call's action started, after its approval and the check again | its `Prepared.run` called |
+| acted | that action finished: the app acted, as far as the call can tell | its `Prepared.run` resolved |
+
+The host is not changed for this. Each row gives p50 and p95 by the nearest-rank method over the runs that worked
+(with 10 runs p50 is the 5th fastest and p95 the slowest), how many runs worked, and how many showed a card (the
+test allows a card as soon as it shows, so its wait is in that run's times). The JSON also keeps every run: the time
+over the link itself, the time to the editor's spoken answer, and why a run failed. Where the numbers appear:
+
+- the step's log: one line a run, then the table;
+- the job summary of the CI run (`Voice to action (macOS)`, `Voice to action (Windows)`);
+- the artifacts `voice-latency-macos` and `voice-latency-windows` (`voice-latency-<os>.json`).
+
+The table, the percentiles and the JSON's shape are in `test/latencyKit.ts`, checked on every run by
+`test/latencyKit.test.ts` (which also checks that each instant command said is one, with the call it is timed for,
+and that the agent's task is not).
+
 ## How the editor decides when to start
 
 The Companion streams each utterance (one press of the mic) as the recognizer revises it: the whole transcript

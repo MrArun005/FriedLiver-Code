@@ -201,6 +201,33 @@ jobs:
           FRIEDLIVER_SYSTEM_SMOKE: '1'
           FRIEDLIVER_REQUIRE_AX: ${{ runner.os == 'macOS' && '1' || '' }}
         run: npx vitest run test/desktopLockReal.test.ts
+      # Voice to action, timed (test/voiceLatency.test.ts, docs/VOICE.md): each instant command ("scroll down", "next
+      # tab", "zoom in", "press escape", "type hello", "open TextEdit" / "open Notepad") said 10 times over the real voice
+      # link, and a short task for the scripted agent 3 times in a new voice chat and 3 as the next turn; ms from the
+      # final reaching the editor to the first system call handed to app control, started and finished, p50 and p95.
+      # The table goes to the log and the job summary, the JSON up as voice-latency-<os>.
+      - name: Voice to action, timed
+        if: always() && runner.os != 'Linux' && !inputs.coverage_only
+        timeout-minutes: 15
+        working-directory: extensions/friedliver-agents
+        shell: bash
+        env:
+          FRIEDLIVER_SYSTEM_SMOKE: '1'
+          FRIEDLIVER_REQUIRE_AX: ${{ runner.os == 'macOS' && '1' || '' }}
+          FRIEDLIVER_VOICE_LATENCY_DIR: ${{ runner.temp }}/voice-latency
+          FRIEDLIVER_VOICE_LATENCY_RUNS: '10'
+          FRIEDLIVER_VOICE_LATENCY_AGENT_RUNS: '3'
+        run: |
+          # Its own install only when no step before it made one.
+          [ -d node_modules ] || npm ci
+          npx vitest run test/voiceLatency.test.ts
+      - name: Voice to action, timed (results)
+        if: always() && runner.os != 'Linux' && !inputs.coverage_only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voice-latency-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/voice-latency
+          if-no-files-found: warn
       # Before the scenario's apps are installed: a newly installed editor makes Windows ask "How do you want to open"
       # .txt files (an OpenWith dialog), which the suite's tasks would then meet instead of Notepad.
       # The coverage suite (docs/ACTION-COVERAGE.md): what a person does on a computer, one task an action group, on the
