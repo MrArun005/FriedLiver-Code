@@ -1,11 +1,12 @@
 name: Release
 
-# One button: Actions > Release > Run workflow (on main). Takes main's head commit,
-# refuses unless CI passed on it, picks the next version (v1.142.0-N+1, see
-# scripts/release.mjs), writes notes from the pull requests merged since the last
-# release, then build.yml builds every OS and publishes the release (which creates
-# the tag on that commit). Last, a Mac downloads the published DMG and zip and checks
-# their SHA-256 and signature. docs/RELEASING.md.
+# One button: Actions > Release > Run workflow (on main). Takes main's head commit and the platforms to release
+# (any of windows, linux, mac: each is released on its own as soon as its own CI is green), refuses unless CI's jobs
+# for those platforms passed on it (scripts/platforms.mjs), picks the next version (v1.142.0-N+1, see
+# scripts/release.mjs), writes notes that say which platforms it holds and list the pull requests merged since the
+# last release that had them, then build.yml builds those platforms and publishes the release (which creates the tag
+# on that commit; "latest" only when it has every platform). Last, with the Mac in it, a Mac downloads the published
+# DMG and zip and checks their SHA-256 and signature. docs/RELEASING.md.
 on:
   workflow_dispatch:
     inputs:
@@ -14,6 +15,11 @@ on:
         type: string
         required: false
         default: ''
+      platforms:
+        description: 'Platforms to build and release, comma separated: any of windows, linux, mac. A platform left out stays on its last release and comes in a later one.'
+        type: string
+        required: true
+        default: 'windows,linux,mac'
 
 permissions:
   contents: read
@@ -34,29 +40,16 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       notes: ${{ steps.version.outputs.notes }}
+      platforms: ${{ steps.gate.outputs.platforms }}
+      mac: ${{ steps.gate.outputs.mac }}
     steps:
-      - name: Main only, and only when CI passed on it
+      - name: Main only
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
-          SHA: ${{ github.sha }}
-          CI_OVERRIDE: ${{ inputs.ci_override }}
         run: |
           if [ "$REF" != refs/heads/main ]; then
             echo "::error::Run Release on main, not $REF."
             exit 1
-          fi
-          # Any CI run of this commit on main counts, the push one or one started by hand: a run
-          # started by hand cancels the push run (one CI per ref at a time), and its green is as real.
-          result=$(gh run list --workflow ci.yml --commit "$SHA" --branch main --limit 20 --json status,conclusion --jq 'if length == 0 then "" elif any(.[]; .conclusion == "success") then "completed/success" else (.[0] | "\(.status)/\(.conclusion)") end')
-          echo "CI on $SHA: ${result:-no run}"
-          if [ "$result" != completed/success ]; then
-            if [ -z "$CI_OVERRIDE" ]; then
-              echo "::error::CI on main ($SHA) is ${result:-missing}, not green. Wait for it or fix main, then run Release again."
-              exit 1
-            fi
-            echo "::warning::CI on main ($SHA) is ${result:-missing}; releasing anyway on the owner's word: $CI_OVERRIDE"
           fi
       # All history and tags: the version comes from the tags, the notes from the commits since the last one.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,9 +59,23 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+      # The platforms checked (windows, linux, mac; at least one), then a CI run of this commit on main whose jobs for
+      # them all passed: the platform's own test job (Windows also extensions-windows) and extensions. Other platforms'
+      # jobs may still be running or have failed. Not green: it stops unless the owner gave a reason (ci_override),
+      # which then heads the notes.
+      - name: Only when CI passed on it for these platforms
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          PLATFORMS: ${{ inputs.platforms }}
+          CI_OVERRIDE: ${{ inputs.ci_override }}
+        run: node scripts/platforms.mjs gate
       - id: version
         env:
           GH_TOKEN: ${{ github.token }}
+          PLATFORMS: ${{ steps.gate.outputs.platforms }}
           CI_OVERRIDE: ${{ inputs.ci_override }}
         run: node scripts/release.mjs
 
@@ -83,11 +90,14 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
       sha: ${{ github.sha }}
       notes: ${{ needs.prepare.outputs.notes }}
+      platforms: ${{ needs.prepare.outputs.platforms }}
 
   # What a user gets: the published DMG and zip match SHA256SUMS.txt, and the app in each
   # is signed with FriedLiver's certificate (not ad hoc, not a cdhash) and verifies strictly.
+  # Only when the release has the Mac.
   verify:
     needs: [prepare, build]
+    if: needs.prepare.outputs.mac == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     permissions:

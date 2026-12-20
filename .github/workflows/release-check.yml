@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'FriedLiver release to test (v1.142.0-20); empty: the latest'
+        description: 'FriedLiver release to test (v1.142.0-20); empty: the newest with the runner''s installer'
         required: false
         default: ''
         type: string
@@ -72,7 +72,12 @@ jobs:
           COMPANION: ${{ inputs.companion }}
         run: |
           set -euo pipefail
-          if [ -z "$TAG" ]; then TAG=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name); fi
+          # Empty: the newest release with this runner's installer (a release may hold only some platforms, and only
+          # one with all of them is GitHub's "latest").
+          if [ -z "$TAG" ]; then
+            if [ "$RUNNER_OS" = macOS ]; then re='^FriedLiver-darwin-arm64-.+\\.dmg$'; else re='^FriedLiverUserSetup-x64-.+\\.exe$'; fi
+            TAG=$(gh api "repos/$GH_REPO/releases?per_page=50" --jq "[.[] | select(.draft == false and .prerelease == false and (.tag_name | test(\"^v[0-9]\")) and any(.assets[]; .name | test(\"$re\")))][0].tag_name // empty")
+          fi
           if [ -z "$COMPANION" ]; then COMPANION=$(gh api "repos/$GH_REPO/releases?per_page=50" --jq '[.[] | select(.draft == false and (.tag_name | startswith("companion-v")))][0].tag_name'); fi
           case "$TAG" in v*) ;; *) echo "::error::not an editor release: $TAG"; exit 1 ;; esac
           case "$COMPANION" in companion-v*) ;; *) echo "::error::not a Companion release: $COMPANION"; exit 1 ;; esac

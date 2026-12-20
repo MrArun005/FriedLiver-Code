@@ -6,13 +6,19 @@ name: Build FriedLiver
 # a release (workflow_call), a manual run or a pushed tag. A pushed tag vX.Y.Z or
 # vX.Y.Z-N (the upstream version, then FriedLiver's own build number) builds the
 # same way and then publishes a GitHub release.
-# The Release workflow (release.yml) calls this one with a version, a main commit
-# and notes: it builds that commit and publishes the release, creating the tag.
+# The Release workflow (release.yml) calls this one with a version, a main commit,
+# notes and the platforms: it builds that commit for those platforms and publishes the
+# release with their files only, creating the tag. A pushed tag or a manual run builds
+# every platform unless `platforms` says otherwise (scripts/platforms.mjs).
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
+      platforms:
+        description: 'Platforms to build, comma separated: any of windows, linux, mac'
+        required: false
+        default: 'windows,linux,mac'
       perf_bench:
         description: 'Speed bench (scripts/perf-bench.mjs), no build: "quick" = the installed release, it with this ref''s Agents extension, and upstream VS Code; empty = build as usual'
         required: false
@@ -47,6 +53,11 @@ on:
         description: Release notes (Markdown)
         type: string
         required: true
+      platforms:
+        description: Platforms to build and publish, comma separated (any of windows, linux, mac)
+        type: string
+        required: false
+        default: 'windows,linux,mac'
 
 # Read-only everywhere; only the release job below can write, and only releases.
 permissions:
@@ -59,17 +70,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Which platforms this run builds: the build matrix (runner, target, artifact per platform, kept in
+  # scripts/platforms.mjs), the downloads probe's runners, and a flag per platform for the jobs after the build.
+  # A job, not an `if:` per matrix entry: a job's `if:` can't see `matrix`, and steps skipped one by one would still
+  # take a runner and leave a "success" for a platform that was never built.
+  plan:
+    if: ${{ !inputs.perf_bench }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      platforms: ${{ steps.plan.outputs.platforms }}
+      include: ${{ steps.plan.outputs.include }}
+      probe: ${{ steps.plan.outputs.probe }}
+      all: ${{ steps.plan.outputs.all }}
+      windows: ${{ steps.plan.outputs.windows }}
+      mac: ${{ steps.plan.outputs.mac }}
+      linux: ${{ steps.plan.outputs.linux }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - id: plan
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: node scripts/platforms.mjs plan
+
   build:
+    needs: plan
     if: ${{ !inputs.perf_bench }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: windows-latest, target: win32-x64, artifact: friedliver-fork-windows-x64 }
-          - { os: macos-latest, target: darwin-arm64, artifact: friedliver-fork-macos-arm64 }
-          # 24.04, not ubuntu-latest: on 26.04 (dpkg 1.23) upstream's bundled dpkg-shlibdeps.pl dies in the .deb step
-          # ("Can't use an undefined value as a HASH reference at Dpkg/Shlibs/SymbolFile.pm"). Lift when upstream's copy works there.
-          - { os: ubuntu-24.04, target: linux-x64, artifact: friedliver-fork-linux-x64 }
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 300
     env:
@@ -246,12 +282,14 @@ jobs:
   # What patch 0300's downloads rely on (pause, cancel, user gestures, the quarantine mark and Mark of
   # the Web), in upstream's own Electron version (its .npmrc target at the pinned tag). Its own job: the
   # Electron package comes from npm outside a lockfile, so this job gets no secrets and makes no artifacts.
+  # On the Mac and Windows, for those of them this run builds.
   downloads-probe:
-    if: ${{ !inputs.perf_bench }}
+    needs: plan
+    if: ${{ !inputs.perf_bench && needs.plan.outputs.probe != '[]' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.plan.outputs.probe) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -276,8 +314,8 @@ jobs:
   # every workbench surface in three themes at 1440x900, and the approved composer checked
   # against its computed-style baseline (scripts/workbench-shots.mjs, artifact workbench-shots).
   shots:
-    needs: build
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.perf_bench }}
+    needs: [plan, build]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.perf_bench && needs.plan.outputs.mac == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -444,8 +482,8 @@ jobs:
   # opened, everywhere); a .txt then opens without that question. Then with "associate with files" ticked, app
   # control's answer when Windows asks, and "open it in Notepad" (test/exactApp.test.ts).
   windows-install:
-    needs: build
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.version }}
+    needs: [plan, build]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.version && needs.plan.outputs.windows == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -494,8 +532,12 @@ jobs:
           npx vitest run test/exactApp.test.ts -t 'Select an app'
           if ($LASTEXITCODE -ne 0) { throw 'the app-control check failed' }
 
+  # Only the platforms this run built (every one of them must have built): their files, and SHA256SUMS.txt over just
+  # those. Marked "latest" only when it has every platform: apps before the partial releases ask GitHub for the latest
+  # release alone, and one without their platform's installer would offer them an update they can't install. Newer
+  # apps pick the newest release that has their own platform's files (updateCheck.ts, pickRelease).
   release:
-    needs: build
+    needs: [plan, build]
     if: inputs.version || github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -509,11 +551,26 @@ jobs:
           merge-multiple: true
       - name: Checksums
         working-directory: release
+        env:
+          PLATFORMS: ${{ needs.plan.outputs.platforms }}
         run: |
           sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          # The app's installer refuses an update whose DMG isn't listed here.
-          grep -Eq '  FriedLiver-darwin-arm64-.+\.dmg$' SHA256SUMS.txt || { echo "::error::no macOS arm64 DMG in the release"; exit 1; }
+          # Each platform's installer and portable app (the names in scripts/platforms.mjs); the apps' updaters refuse
+          # a file that isn't listed here.
+          IFS=',' read -ra platforms <<< "$PLATFORMS"
+          [ "${#platforms[@]}" -gt 0 ] || { echo "::error::no platforms"; exit 1; }
+          for p in "${platforms[@]}"; do
+            case "$p" in
+              windows) want=('FriedLiverUserSetup-x64-.+\.exe' 'friedliver-fork-windows-x64\.zip') ;;
+              mac) want=('FriedLiver-darwin-arm64-.+\.dmg' 'friedliver-fork-macos-arm64\.zip') ;;
+              linux) want=('friedliver_.+_amd64\.deb' 'friedliver-fork-linux-x64\.tar\.gz') ;;
+              *) echo "::error::unknown platform $p"; exit 1 ;;
+            esac
+            for re in "${want[@]}"; do
+              grep -Eq "  $re\$" SHA256SUMS.txt || { echo "::error::no $re in the release ($p)"; exit 1; }
+            done
+          done
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -521,7 +578,12 @@ jobs:
           TAG: ${{ inputs.version || github.ref_name }}
           SHA: ${{ inputs.sha }}
           NOTES: ${{ inputs.notes }}
+          LATEST: ${{ needs.plan.outputs.all }}
         run: |
+          if [[ "$LATEST" != true && "$LATEST" != false ]]; then
+            echo "::error::not a yes or no: $LATEST"
+            exit 1
+          fi
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]; then
             echo "::error::Release tags look like v1.142.0 or v1.142.0-2, not $TAG"
             exit 1
@@ -536,7 +598,7 @@ jobs:
             # release.yml: the release creates the tag on that commit, so a failed build leaves no tag behind.
             # (A tag made with the workflow token starts no other workflow, so this doesn't build twice.)
             printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
-            gh release create "$TAG" release/* --target "$SHA" --title "FriedLiver ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"
+            gh release create "$TAG" release/* --target "$SHA" --title "FriedLiver ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" --latest="$LATEST"
           else
-            gh release create "$TAG" release/* --verify-tag --title "FriedLiver ${TAG#v}" --generate-notes
+            gh release create "$TAG" release/* --verify-tag --title "FriedLiver ${TAG#v}" --generate-notes --latest="$LATEST"
           fi

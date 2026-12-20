@@ -3,7 +3,8 @@ name: CI
 # Lint and the theme tests, then the agents extension's tests and both extensions
 # as VSIX files for stock VS Code and editors built on it. A pull request runs the
 # fast set (Linux only); a push to main and a manual run add macOS and Windows (the agents
-# extension's tests on Windows too), and release.yml requires that full run green on main's head.
+# extension's tests on Windows too), and release.yml requires the jobs of that run for the platforms it releases
+# green on main's head (scripts/platforms.mjs).
 on:
   push:
     branches: [main]
@@ -446,8 +447,9 @@ jobs:
         if: always() && runner.os == 'macOS' && !inputs.coverage_only
         run: extensions/friedliver-agents/native/ui-check.sh
 
+  # Not after `test`: one OS's failure there would skip it, and release.yml needs it green to release the other
+  # platforms on their own (scripts/platforms.mjs).
   extensions:
-    needs: test
     if: '!inputs.coverage_only'
     runs-on: ubuntu-latest
     steps:

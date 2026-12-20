@@ -42,17 +42,26 @@ release job gets a token that can write (`contents: write`).
    pinned upstream version, then FriedLiver's own build number one higher than
    the last tag, e.g. `1.142.0-15`) and writes the notes. (By hand still works:
    `git tag v1.142.0-15 && git push origin v1.142.0-15`.)
-2. It calls `build.yml`, which builds all three OSes with `FRIEDLIVER_VERSION` set from the tag
-   (stamped into `product.json` as `friedliverVersion`), then the release job
-   writes `SHA256SUMS.txt` over every asset (it fails if the macOS arm64 DMG is
-   missing) and publishes the GitHub release, creating the tag. Then a Mac
-   downloads the published DMG and zip and checks them against
-   `SHA256SUMS.txt` and the signing certificate.
+2. It calls `build.yml`, which builds the release's platforms (all three unless
+   the release names fewer: [RELEASING.md](RELEASING.md#one-platform-at-a-time))
+   with `FRIEDLIVER_VERSION` set from the tag (stamped into `product.json` as
+   `friedliverVersion`), then the release job writes `SHA256SUMS.txt` over every
+   asset (it fails if a chosen platform's installer or portable app is missing)
+   and publishes the GitHub release, creating the tag; it is GitHub's "latest"
+   only when it has every platform. Then, with the Mac in it, a Mac downloads the
+   published DMG and zip and checks them against `SHA256SUMS.txt` and the
+   signing certificate.
 3. Running apps see it: the Agents extension asks
-   `api.github.com/repos/MrArun005/FriedLiver-Code/releases/latest` 30 s after
-   start and every 4 h. When the release is newer than `friedliverVersion`, a
+   `api.github.com/repos/MrArun005/FriedLiver-Code/releases?per_page=30` 30 s
+   after start and every 4 h and takes the newest release (by version; no drafts,
+   pre-releases or Companion releases) that has this machine's own files: the
+   installer or portable app for macOS arm64 and Windows, the `.deb` or `.tar.gz`
+   for Linux (`pickRelease` in `updateCheck.ts`). With none it stays put. When
+   that release is newer than `friedliverVersion`, a
    bottom-right toast says "FriedLiver X.Y.Z is available" with **Install**,
-   **Release notes** and **Later** (each version once per launch).
+   **Release notes** and **Later** (each version once per launch). (Apps from
+   before this change, 1.142.0-26 and earlier, ask for `releases/latest`, which
+   is why only a release with every platform is marked latest.)
    - **Install** on macOS arm64 downloads `FriedLiver-darwin-arm64-*.dmg`
      (https, only from this repo's release downloads and GitHub's asset hosts,
      every redirect checked), checks its size and its SHA-256 against

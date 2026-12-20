@@ -4,9 +4,11 @@
 //   node scripts/release.mjs            # writes version, previous and notes to $GITHUB_OUTPUT (or prints them)
 //
 // Version: v<upstream.json tag>-N, N one more than the newest tag for that upstream
-// version (v1.142.0-7 -> v1.142.0-8; a new upstream starts at -1). Notes: the titles
-// of pull requests merged into main since the previous release tag, grouped by their
-// conventional-commit type; without any, the first-parent commit subjects.
+// version (v1.142.0-7 -> v1.142.0-8; a new upstream starts at -1), whichever platforms
+// that release had. Notes: which platforms this release holds (PLATFORMS, default all;
+// scripts/platforms.mjs), then the titles of pull requests merged into main since the
+// previous release that had all of those platforms, grouped by their conventional-commit
+// type; without any, the first-parent commit subjects.
 
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -14,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT_DIR, fail, upstream } from './lib.mjs';
+import { ALL, hasPlatform, parsePlatforms, platformsLine } from './platforms.mjs';
 
 const TAG = /^v(\d+)\.(\d+)\.(\d+)(?:-(\d+))?$/;
 
@@ -40,6 +43,15 @@ export function latestTag(tags) {
 	return releases.length ? releases.sort(compareTags).at(-1) : null;
 }
 
+/**
+ * The release the notes start from: the newest published one (no draft or pre-release) that has every platform of
+ * this release, so people on each of them read all that changed since their last update (Windows at -28 after a Mac
+ * and Linux -27 lists -27's changes too). `releases`: { tag, draft, prerelease, assets: [names] }. Null when none has.
+ */
+export function previousRelease(releases, platforms) {
+	return latestTag(releases.filter((r) => !r.draft && !r.prerelease && parseTag(r.tag) && platforms.every((p) => hasPlatform(r.assets, p))).map((r) => r.tag));
+}
+
 /** The tag after the newest one for `upstreamTag` (e.g. 1.142.0). */
 export function nextVersion(tags, upstreamTag) {
 	if (!/^\d+\.\d+\.\d+$/.test(upstreamTag)) {
@@ -59,8 +71,8 @@ const GROUPS = [
 ];
 const CONVENTIONAL = /^(\w+)(?:\(([^)]*)\))?!?:\s*(.+)$/;
 
-/** One line per title: "- **scope:** text (#12)", grouped by type ("Other" for the rest). */
-export function releaseNotes({ version, previous, repo, items }) {
+/** Which platforms it holds, then one line per title: "- **scope:** text (#12)", grouped by type ("Other" for the rest). */
+export function releaseNotes({ version, previous, repo, items, platforms = ALL }) {
 	const groups = new Map([...GROUPS.map(([name]) => [name, []]), ['Other', []]]);
 	for (const { title, number } of items) {
 		const m = CONVENTIONAL.exec(title.trim());
@@ -68,7 +80,7 @@ export function releaseNotes({ version, previous, repo, items }) {
 		const text = m && group !== 'Other' ? `${m[2] ? `**${m[2]}:** ` : ''}${m[3]}` : title.trim();
 		groups.get(group).push(`- ${text}${number ? ` (#${number})` : ''}`);
 	}
-	const out = [`## What's in ${version.replace(/^v/, '')}`, ''];
+	const out = [`## What's in ${version.replace(/^v/, '')}`, '', platformsLine(platforms), ''];
 	for (const [name, lines] of groups) {
 		if (lines.length) {
 			out.push(`### ${name}`, '', ...lines, '');
@@ -100,9 +112,18 @@ function sh(cmd, args) {
 
 function main() {
 	const repo = process.env.GITHUB_REPOSITORY || 'MrArun005/FriedLiver-Code';
+	let platforms;
+	try {
+		platforms = parsePlatforms(process.env.PLATFORMS || ALL.join(','));
+	} catch (err) {
+		fail(err.message);
+	}
 	const tags = sh('git', ['tag', '--list', 'v*']).split('\n').filter(Boolean);
 	const version = nextVersion(tags, upstream().tag);
-	const previous = latestTag(tags);
+	const releases = sh('gh', ['api', '--paginate', `repos/${repo}/releases?per_page=100`, '--jq', '.[] | {tag: .tag_name, draft, prerelease, assets: [.assets[].name]}'])
+		.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+	// No release had all of them yet: from the newest tag.
+	const previous = previousRelease(releases, platforms) ?? latestTag(tags);
 	const range = previous ? `${previous}..HEAD` : 'HEAD';
 	const commits = sh('git', ['rev-list', range]).split('\n').filter(Boolean);
 	if (!commits.length) {
@@ -115,13 +136,13 @@ function main() {
 		items = sh('git', ['log', '--first-parent', '--format=%s', range]).split('\n').filter(Boolean).reverse().map(title => ({ title }));
 	}
 	const override = (process.env.CI_OVERRIDE || '').trim();
-	const notes = (override ? `> **Released without green CI** on main, on the owner's word: ${override}\n\n` : '') + releaseNotes({ version, previous, repo, items });
+	const notes = (override ? `> **Released without green CI** on main, on the owner's word: ${override}\n\n` : '') + releaseNotes({ version, previous, repo, items, platforms });
 	if (!process.env.GITHUB_OUTPUT) {
-		process.stdout.write(`version=${version}\nprevious=${previous}\n\n${notes}`);
+		process.stdout.write(`version=${version}\nprevious=${previous}\nplatforms=${platforms.join(',')}\n\n${notes}`);
 		return;
 	}
 	const eof = `EOF_${crypto.randomBytes(8).toString('hex')}`;
-	fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\nprevious=${previous || ''}\nnotes<<${eof}\n${notes}${eof}\n`);
+	fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\nprevious=${previous || ''}\nplatforms=${platforms.join(',')}\nnotes<<${eof}\n${notes}${eof}\n`);
 	if (process.env.GITHUB_STEP_SUMMARY) {
 		fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `# ${version}\n\n${notes}`);
 	}

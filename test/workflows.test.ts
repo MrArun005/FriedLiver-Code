@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { PLATFORMS, requiredCiJobs } from '../scripts/platforms.mjs';
 
 const dir = path.resolve(__dirname, '..', '.github', 'workflows');
 const workflows = fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
@@ -138,22 +139,102 @@ describe('GitHub workflows', () => {
     expect(step).toContain(': Success\\.');
   });
 
-  it('releases only from main after CI passed, then checks the published Mac app', () => {
+  it('releases only from main after CI passed for the chosen platforms, then checks the published Mac app', () => {
     const release = read('release.yml');
     expect(release).toMatch(/^on:\n {2}workflow_dispatch:\n {4}inputs:\n {6}ci_override:\n/m);
+    expect(release).toMatch(/\n {6}platforms:\n(?: {8}.*\n)*? {8}type: string\n {8}required: true\n {8}default: 'windows,linux,mac'\n/);
     expect(release).toContain('refs/heads/main');
-    expect(release).toContain('completed/success');
-    // Not green: it stops unless the owner gave a reason, which then heads the notes.
-    const guard = release.slice(release.indexOf('Main only, and only when CI passed'), release.indexOf('uses: actions/checkout@'));
-    expect(guard).toMatch(/if \[ -z "\$CI_OVERRIDE" \]; then\n\s+echo "::error::CI on main[^\n]*\n\s+exit 1/);
-    expect(release).toMatch(/CI_OVERRIDE: \$\{\{ inputs\.ci_override \}\}\n\s+run: node scripts\/release\.mjs/);
+    // The gate (scripts/platforms.mjs, tested in release.test.ts): the chosen platforms' CI jobs on this commit; not
+    // green, it stops unless the owner gave a reason, which then heads the notes.
+    const gate = release.slice(release.indexOf('- name: Only when CI passed on it for these platforms'), release.indexOf('- id: version'));
+    expect(gate).toContain('id: gate');
+    expect(gate).toContain('SHA: ${{ github.sha }}');
+    expect(gate).toContain('PLATFORMS: ${{ inputs.platforms }}');
+    expect(gate).toContain('CI_OVERRIDE: ${{ inputs.ci_override }}');
+    expect(gate).toMatch(/run: node scripts\/platforms\.mjs gate\n/);
+    // The gate runs before the version and notes, which take the platforms it checked.
+    expect(release.indexOf('- name: Main only')).toBeLessThan(release.indexOf('id: gate'));
+    expect(release).toMatch(/PLATFORMS: \$\{\{ steps\.gate\.outputs\.platforms \}\}\n\s+CI_OVERRIDE: \$\{\{ inputs\.ci_override \}\}\n\s+run: node scripts\/release\.mjs/);
     expect(release).toContain('uses: ./.github/workflows/build.yml');
+    expect(release).toContain('platforms: ${{ needs.prepare.outputs.platforms }}');
     const verify = release.slice(release.indexOf('\n  verify:'));
+    expect(verify).toContain("if: needs.prepare.outputs.mac == 'true'");
     expect(verify).toContain('runs-on: macos-latest');
     expect(verify).toContain('shasum -a 256 -c');
     expect(verify).toContain('codesign --verify --deep --strict');
     expect(verify).toContain('codesign -d -r-');
     expect(verify).toContain('CERT_ROOT: b96aa277e482e0496e8a4c1cda1b881748597643');
+  });
+
+  /** One job's text: from `  <name>:` to the next job. */
+  const job = (text: string, name: string) => {
+    const start = text.indexOf(`\n  ${name}:\n`);
+    expect(start, name).toBeGreaterThan(0);
+    const rest = text.slice(start + 1);
+    const end = rest.slice(1).search(/\n {2}[\w-]+:\n/);
+    return end < 0 ? rest : rest.slice(0, end + 1);
+  };
+
+  it('builds and publishes only the chosen platforms, all of them unless told otherwise', () => {
+    const build = read('build.yml');
+    for (const trigger of ['workflow_dispatch', 'workflow_call']) {
+      const block = triggers('build.yml').slice(triggers('build.yml').indexOf(`  ${trigger}:`));
+      expect(block, trigger).toMatch(/\n {6}platforms:\n(?: {8}.*\n)*? {8}default: 'windows,linux,mac'\n/);
+    }
+    const plan = job(build, 'plan');
+    expect(plan).toContain('PLATFORMS: ${{ inputs.platforms }}');
+    expect(plan).toContain('run: node scripts/platforms.mjs plan');
+    expect(plan).not.toMatch(/secrets\./);
+    // The matrix comes from the plan (scripts/platforms.mjs), never a fixed list here.
+    const b = job(build, 'build');
+    expect(b).toContain('needs: plan');
+    expect(b).toMatch(/matrix:\n\s+include: \$\{\{ fromJSON\(needs\.plan\.outputs\.include\) \}\}\n/);
+    expect(build).not.toMatch(/- \{ os: /);
+    const probe = job(build, 'downloads-probe');
+    expect(probe).toContain("needs.plan.outputs.probe != '[]'");
+    expect(probe).toContain('os: ${{ fromJSON(needs.plan.outputs.probe) }}');
+    expect(job(build, 'shots')).toContain("needs.plan.outputs.mac == 'true'");
+    expect(job(build, 'windows-install')).toContain("needs.plan.outputs.windows == 'true'");
+    // Publishes what was built, checks each chosen platform's files are there, and is "latest" only with all of them.
+    const release = job(build, 'release');
+    expect(release).toContain('needs: [plan, build]');
+    expect(release).toContain('PLATFORMS: ${{ needs.plan.outputs.platforms }}');
+    expect(release).toContain('LATEST: ${{ needs.plan.outputs.all }}');
+    expect(release).not.toContain('no macOS arm64 DMG in the release');
+    const creates = [...release.matchAll(/gh release create .*$/gm)].map((m) => m[0]);
+    expect(creates).toHaveLength(2);
+    for (const c of creates) expect(c).toMatch(/ --latest="\$LATEST"$/);
+  });
+
+  it("checks each platform's files under the names scripts/platforms.mjs gives them", () => {
+    const release = job(read('build.yml'), 'release');
+    for (const [p, { assets, build }] of Object.entries(PLATFORMS)) {
+      const line = new RegExp(`^\\s+${p}\\) want=\\((.*)\\) ;;$`, 'm').exec(release);
+      expect(line, p).not.toBeNull();
+      expect(line![1], p).toBe(assets.map((re: RegExp) => `'${re.source.replace(/^\^|\$$/g, '')}'`).join(' '));
+      // The portable app is the build's artifact name.
+      expect(line![1], p).toContain(build.artifact.replace(/\./g, '\\.'));
+    }
+  });
+
+  it("has the CI jobs the release gate asks for, and the shared job doesn't wait for every OS", () => {
+    const ci = read('ci.yml');
+    expect(ci).toContain(`fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]')`);
+    for (const name of requiredCiJobs(Object.keys(PLATFORMS))) {
+      const m = /^test \((.+)\)$/.exec(name);
+      if (m) expect(ci, name).toContain(`"${m[1]}"`);
+      else job(ci, name);
+    }
+    // One OS's failure would skip it, and then no platform could be released from that run.
+    expect(job(ci, 'extensions')).not.toMatch(/^\s+needs:/m);
+    expect(job(ci, 'extensions-windows')).not.toMatch(/^\s+needs:/m);
+  });
+
+  it('checks the newest release with the runner\'s installer when no tag is given', () => {
+    const check = read('release-check.yml');
+    expect(check).not.toContain('releases/latest');
+    expect(check).toContain("re='^FriedLiver-darwin-arm64-.+\\\\.dmg$'");
+    expect(check).toContain("re='^FriedLiverUserSetup-x64-.+\\\\.exe$'");
   });
 
   it('checks a published release as people install it, then runs the real-desktop suites inside the installed app', () => {

@@ -12,22 +12,78 @@
    green. A conflicting branch
    is fixed on the branch, before merging, not during a release.
 2. **Actions → Release → Run workflow** on `main`
-   ([`release.yml`](../.github/workflows/release.yml)). It refuses unless CI passed
-   on main's head, picks the next version (`v1.142.0-14` → `v1.142.0-15`; a new
-   upstream version starts at `-1`), writes the notes from the titles of the pull
-   requests merged since the last tag (grouped by `feat`/`fix`/`perf`/… prefix),
-   builds every OS with [`build.yml`](../.github/workflows/build.yml), publishes the
-   release (which creates the tag on that commit; a failed build leaves no tag) and
-   then, on a Mac, downloads the DMG and zip and checks them against
+   ([`release.yml`](../.github/workflows/release.yml)), with **platforms** (default
+   `windows,linux,mac`; see below). It refuses unless CI passed on main's head for
+   those platforms, picks the next version (`v1.142.0-14` → `v1.142.0-15`; a new
+   upstream version starts at `-1`), writes the notes (which platforms the release
+   holds, then the titles of the pull requests merged since the last release that
+   had them, grouped by `feat`/`fix`/`perf`/… prefix), builds those platforms with
+   [`build.yml`](../.github/workflows/build.yml), publishes the release (which
+   creates the tag on that commit; a failed build leaves no tag) and then, when the
+   Mac is in it, on a Mac downloads the DMG and zip and checks them against
    `SHA256SUMS.txt`, `codesign --verify --deep --strict` and the signing
    certificate's root hash. Any mismatch fails the run.
 3. **LINKS.md** (outside the repo, `~/code/FriedLiver-Code-design/LINKS.md`):
-   `node scripts/update-links.mjs` reads the latest release with `gh` and adds its
-   row to the Releases table (moving "live, latest" to it). `--file <path>` for
-   another copy; a tag argument for a given release.
+   `node scripts/update-links.mjs` reads GitHub's latest release with `gh` and adds
+   its row to the Releases table (moving "live, latest" to it). `--file <path>` for
+   another copy; a tag argument for a given release (give it for a release of only
+   some platforms, which is never GitHub's latest).
 
 Preview the version and notes locally: `node scripts/release.mjs` (prints them;
-needs `gh`).
+needs `gh`; `PLATFORMS=mac,linux` for a partial release).
+
+## One platform at a time
+
+Windows, Linux and the Mac are released on their own: whichever is ready goes out,
+the others follow in a later release. Run **Release** with **platforms** set to the
+ones that are ready, e.g. `mac,linux` now and `windows` later. Each run gets the
+next normal version (Mac and Linux as `-27`, Windows later as `-28`).
+
+- **CI gate** ([`scripts/platforms.mjs`](../scripts/platforms.mjs) `gate`): a CI
+  run of the commit on `main` whose jobs for the chosen platforms all concluded
+  "success"; the other platforms' jobs may still be running or have failed.
+
+  | Platform | CI jobs that must be green |
+  |---|---|
+  | Windows | `test (windows-latest)`, `extensions-windows`, `extensions` |
+  | Linux | `test (ubuntu-latest)`, `extensions` |
+  | Mac | `test (macos-latest)`, `extensions` |
+
+  `extensions` (the Agents extension's typecheck, tests and VSIX, on Linux) is
+  needed by every platform, so it no longer waits for every OS's `test`.
+  A skipped job is not green. `ci_override` still releases without green CI, on the
+  owner's word, at the top of the notes.
+- **Build** ([`build.yml`](../.github/workflows/build.yml)): its `plan` job turns
+  `platforms` into the build matrix; only those platforms are built, and only their
+  per-OS checks run (the downloads probe on the Mac and Windows, the workbench
+  shots on the Mac, the Windows install check on Windows, release.yml's Mac
+  verify). Every chosen platform must build, or nothing is published.
+- **Release**: only the chosen platforms' installers and portable apps, and a
+  `SHA256SUMS.txt` over just those. The notes start with **This release: Mac and
+  Linux.** Windows comes in a later release. They list everything since the last
+  release that had all of the chosen platforms, so Windows at `-28` after a Mac and
+  Linux `-27` also lists `-27`'s changes.
+- **"Latest"**: a release is marked GitHub's *latest* only when it has every
+  platform. Apps from before this change (`-26` and earlier) ask GitHub for the latest
+  release only; a release without their platform's installer would offer them an
+  update they can't install, so a partial release is never their latest and they
+  stay on what they have until a release with every platform. Apps from this
+  change on read the newest 30 releases and take the newest one with their own
+  platform's files ([`updateCheck.ts`](../extensions/friedliver-agents/src/host/updateCheck.ts)
+  `pickRelease`); with none they stay put and say they're up to date. So after a
+  partial release:
+  - people on the released platforms get the update (apps from this change on;
+    older apps only once a release has every platform, or by downloading it);
+  - people on the other platforms see nothing new and keep their version;
+  - the Releases page shows the partial release on top; its notes say which
+    platforms it has, and each platform's newest files are in the newest release
+    that lists them. `release-check.yml` without a tag tests the newest release
+    with its runner's installer.
+
+  To bring every app onto the new update check, the first release after this
+  change is best a full one (`windows,linux,mac`).
+- A pushed tag (`git push origin v1.142.0-N`) and a manual **Build FriedLiver** run
+  build every platform unless their **platforms** input says otherwise.
 
 Limits: pull requests from forks are not updated. The workflow token may not
 write `.github/workflows/`, so when `main` changes a workflow, branches get the
