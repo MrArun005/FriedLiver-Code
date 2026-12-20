@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { agentFace, EMPTY_STATE, EXPIRED, isStoredAgentKey, MAX_USAGE_LOG, type TurnUsage, type AppState, type ChatLink, type ChatView, type Item } from '../shared/model';
+import { agentFace, EMPTY_STATE, EXPIRED, isStoredAgentKey, MAX_CHECKPOINTS, MAX_USAGE_LOG, type Checkpoint, type TurnUsage, type AppState, type ChatLink, type ChatView, type Item } from '../shared/model';
 import type { ChatSession, SessionOption } from '../shared/session';
 import { savedDiscussion } from '../shared/discuss';
 
@@ -163,6 +163,13 @@ export function settleRestored(state: AppState): AppState {
 }
 
 type Obj = Record<string, unknown>;
+
+/** A chat's verified progress read back: well-formed steps only, the newest MAX_CHECKPOINTS. */
+function savedProgress(v: unknown): Checkpoint[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const kept = v.filter((c): c is Checkpoint => isObj(c) && typeof c.done === 'string' && typeof c.evidence === 'string' && typeof c.at === 'number').map((c) => ({ done: c.done.slice(0, 300), evidence: c.evidence.slice(0, 300), at: c.at }));
+  return kept.length ? kept.slice(-MAX_CHECKPOINTS) : undefined;
+}
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const ID = /^[\w.:-]{1,128}$/;
 const str = (v: unknown): v is string => typeof v === 'string';
@@ -207,6 +214,7 @@ export function parseSaved(raw: unknown): SavedState | null {
       starred: c.starred === true || undefined,
       session: savedSession(c.session),
       usageLog: savedUsageLog(c.usageLog),
+      progress: savedProgress(c.progress),
       // Full auto is never restored: a reopened chat asks again.
       approval: c.approval === 'edits' ? 'edits' : undefined,
     });

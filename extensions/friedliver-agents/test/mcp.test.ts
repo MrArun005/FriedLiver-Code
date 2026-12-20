@@ -31,7 +31,7 @@ describe('the FriedLiver tools server (MCP)', () => {
   it('lists the tools with schemas that match what the editor accepts', () => {
     const listed = handle(request(5, 'tools/list'));
     expect(listed && 'reply' in listed && (listed.reply as { result: { tools: unknown } }).result.tools).toBe(TOOLS);
-    expect(TOOLS.map((t) => t.name)).toEqual(['list_agents', 'list_chats', 'ask_agent', 'send_to_chat', 'read_chat', 'remember', 'index_search', 'index_symbols', 'index_read', 'index_outline', 'index_related', 'index_diff', 'index_changes', 'browser_open', 'browser_snapshot', 'browser_click', 'browser_type', 'browser_screenshot', 'browser_console', 'browser_back', 'browser_reload', ...SYSTEM_TOOLS]);
+    expect(TOOLS.map((t) => t.name)).toEqual(['list_agents', 'list_chats', 'ask_agent', 'send_to_chat', 'read_chat', 'remember', 'task_checkpoint', 'index_search', 'index_symbols', 'index_read', 'index_outline', 'index_related', 'index_diff', 'index_changes', 'browser_open', 'browser_snapshot', 'browser_click', 'browser_type', 'browser_screenshot', 'browser_console', 'browser_back', 'browser_reload', ...SYSTEM_TOOLS]);
     const ask = TOOLS[2].inputSchema as unknown as { properties: Record<string, { pattern?: string; maxLength?: number }>; required: string[] };
     // The built-in agents but Demo, and custom ones by their key.
     const agent = new RegExp(ask.properties.agent.pattern!);
@@ -109,9 +109,13 @@ describe('tools/list carries only what a session can use', () => {
     expect(omittedTools({ platform: 'mac', system: { enabled: true, tools: allOn }, index: true })).toEqual([]);
     // Windows has no Shortcuts.
     expect(omittedTools({ platform: 'win', system: { enabled: true, tools: allOn }, index: true })).toEqual(['system_shortcut']);
-    expect(omittedTools({ platform: 'other', system: { enabled: true, tools: allOn }, index: true }).sort()).toEqual([...SYSTEM_TOOLS].sort());
-    expect(omittedTools({ platform: 'mac', system: { enabled: false, tools: allOn }, index: true }).sort()).toEqual([...SYSTEM_TOOLS].sort());
-    expect(omittedTools({ platform: 'mac', index: true }).sort()).toEqual([...SYSTEM_TOOLS].sort());
+    // No tool that works in an app: no checkpoints of that work either.
+    const noApps = [...SYSTEM_TOOLS, 'task_checkpoint'].sort();
+    expect(omittedTools({ platform: 'other', system: { enabled: true, tools: allOn }, index: true }).sort()).toEqual(noApps);
+    expect(omittedTools({ platform: 'mac', system: { enabled: false, tools: allOn }, index: true }).sort()).toEqual(noApps);
+    expect(omittedTools({ platform: 'mac', index: true }).sort()).toEqual(noApps);
+    const uiOff = Object.fromEntries(SYSTEM_TOOLS.map((t) => [t, !t.startsWith('system_ui_')])) as Record<SystemTool, boolean>;
+    expect(omittedTools({ platform: 'mac', system: { enabled: true, tools: uiOff }, index: true })).toContain('task_checkpoint');
     expect(omittedTools({ platform: 'mac', system: { enabled: true, tools: { ...allOn, system_volume: false } as Record<SystemTool, boolean> }, index: true })).toEqual(['system_volume']);
     const noIndex = omittedTools({ platform: 'mac', system: { enabled: true, tools: allOn }, index: false });
     expect(noIndex.length).toBe(7);

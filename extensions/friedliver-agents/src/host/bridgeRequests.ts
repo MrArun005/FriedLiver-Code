@@ -4,7 +4,7 @@ import type { IndexCall } from './projectIndex';
 import { browserNeedsApproval, checkBrowserUrl } from './browserRules';
 import { describeForApproval, LARGE_DOWNLOAD_BYTES, type DownloadInfo } from './browserDownloads';
 import { isLocalName, isLocalTarget, STILL_ASKS, type Lookup } from './fullAutoGuards';
-import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, MAX_LINK_DEPTH, type Action, type AgentKey, type AppState, type BridgeItem, type ChatView } from '../shared/model';
+import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, MAX_LINK_DEPTH, progressNote, type Action, type AgentKey, type AppState, type BridgeItem, type ChatView } from '../shared/model';
 import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
 import { moneySummary } from '../shared/moneyCard';
@@ -40,6 +40,9 @@ const DEFAULT_READ = 10;
 export const MAX_WAITING_PER_CHAT = 3;
 /** How long a purchase within hands-free's spending limit shows on its card before it goes (cancel stops it). */
 export const SPEND_REVIEW_MS = 5000;
+/** Said after a step in an app that was stopped or taken over while it acted: it may have partly happened. */
+export const CUT_OFF_WORDS =
+  'It was cut off part way, so it may or may not have taken effect: read the window before trying it again, and never repeat it blindly.';
 /** Shown on the chat's card while a hands-free step waits for the person to leave mouse and keys alone. */
 export const HANDS_FREE_IDLE_WORDS = 'Waiting for you to pause: this step needs the mouse and keys for a moment.';
 
@@ -164,7 +167,7 @@ export interface SystemRecord {
 
 type Always = { grant: Grant; agent: string };
 
-type ChatCall = Exclude<BridgeCall, BrowserCall | IndexCall | SystemCall | { tool: 'list_agents' | 'list_chats' | 'remember' }>;
+type ChatCall = Exclude<BridgeCall, BrowserCall | IndexCall | SystemCall | { tool: 'list_agents' | 'list_chats' | 'remember' | 'task_checkpoint' }>;
 
 type Answer = 'allowed' | 'denied' | 'timeout';
 
@@ -215,6 +218,7 @@ export class BridgeRequests {
     if (isIndexCall(call)) return this.host.index ? this.host.index(call, chatId) : 'No project index in this editor. Search the files another way.';
     if (isBrowserCall(call)) return this.browser(caller, call, signal);
     if (call.tool === 'remember') return this.memory(caller, call.fact, signal);
+    if (call.tool === 'task_checkpoint') return this.checkpoint(caller, call);
 
     this.check(caller, call);
     this.room(chatId);
@@ -257,6 +261,20 @@ export class BridgeRequests {
       case 'read_chat':
         return renderChat(this.chat(call.chatId)!, call.last ?? DEFAULT_READ);
     }
+  }
+
+  /**
+   * task_checkpoint: a verified step kept with the chat (model.ts progressNote gives it back with every window read).
+   * It changes nothing outside FriedLiver, so it never asks.
+   */
+  private checkpoint(caller: ChatView, call: Extract<BridgeCall, { tool: 'task_checkpoint' }>): string {
+    if ('clear' in call) {
+      this.host.dispatch({ t: 'progress', chatId: caller.id, clear: true });
+      return "Cleared this task's recorded progress.";
+    }
+    this.host.dispatch({ t: 'progress', chatId: caller.id, add: { done: call.done, evidence: call.evidence, at: Date.now() } });
+    const n = this.chat(caller.id)?.progress?.length ?? 1;
+    return `Recorded (${n} verified step${n === 1 ? '' : 's'} in this task).`;
   }
 
   /** remember: waits for the user like the other chat tools, then appends to .friedliver/memory.md. */
@@ -750,7 +768,14 @@ export class BridgeRequests {
     const covered = !!now.thenRead && this.readCovered(id, settings, mode, now.target, now.thenRead.risk);
     // Only the wording that depends on the front app may differ after a wait; the step checks the field once in front.
     const approved = loose && now.text !== prepared.text ? { approved: prepared.text } : {};
-    let text = covered ? await now.thenRead!.run(signal, screenFree) : await now.run(signal, { redirected, ...approved });
+    let text: string;
+    try {
+      text = covered ? await now.thenRead!.run(signal, screenFree) : await now.run(signal, { redirected, ...approved });
+    } catch (err) {
+      // Stopped or taken over while it acted: part of it may have happened. Never repeated blindly (skydive).
+      if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
+      throw err;
+    }
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);
@@ -763,7 +788,8 @@ export class BridgeRequests {
       }
     }
     // FriedLiver's own notes for the agent (Do it's rules, working in the background), before the window's untrusted words.
-    const notes = call.tool === 'system_ui_read' ? [mode === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions)].filter(Boolean) : [];
+    const progress = call.tool === 'system_ui_read' && caller ? progressNote(this.chat(caller.id)?.progress) : '';
+    const notes = call.tool === 'system_ui_read' ? [mode === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions), progress].filter(Boolean) : [];
     if (notes.length) return { text: `${notes.join('\n\n')}\n\n(Those are FriedLiver's, from the user's settings. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     return { text, summary: now.summary };
   }

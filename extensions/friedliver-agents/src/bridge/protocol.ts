@@ -30,6 +30,8 @@ export const BRIDGE_LIMITS = {
   url: 2048,
   /** Characters in an index_* query, name or path. */
   query: 512,
+  /** Characters in a task_checkpoint's `done` or `evidence`: one compact line each. */
+  checkpoint: 300,
 };
 
 /** What an agent asks for through the FriedLiver tools. */
@@ -40,6 +42,9 @@ export type BridgeCall =
   | { tool: 'send_to_chat'; chatId: string; message: string }
   | { tool: 'read_chat'; chatId: string; last?: number }
   | { tool: 'remember'; fact: string }
+  /** Verified progress of the chat's task (model.ts Checkpoint), or `clear` for a new goal. Kept here; never asks. */
+  | { tool: 'task_checkpoint'; done: string; evidence: string }
+  | { tool: 'task_checkpoint'; clear: true }
   | { tool: 'browser_open'; url: string }
   | { tool: 'browser_click'; selector?: string; text?: string }
   | { tool: 'browser_type'; selector: string; text: string }
@@ -148,6 +153,11 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     }
     case 'remember':
       return text(a.fact) ? { tool, fact: a.fact } : null;
+    case 'task_checkpoint': {
+      if (a.clear !== undefined) return a.clear === true && a.done === undefined && a.evidence === undefined ? { tool, clear: true } : null;
+      const line = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= BRIDGE_LIMITS.checkpoint && PLAIN.test(v);
+      return line(a.done) && line(a.evidence) ? { tool, done: a.done.trim(), evidence: a.evidence.trim() } : null;
+    }
     case 'browser_open':
       return short(a.url) ? { tool, url: a.url } : null;
     case 'browser_click':

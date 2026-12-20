@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import { autoResumeFrom, pauseNote, PAUSE_NOTE, RESUME_GRACE_MS, type AutoResume, type WorkMode } from '../src/shared/appControlMode';
 import type { PointerOverlay } from '../src/host/pointerOverlay';
-import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
+import { BridgeRequests, CUT_OFF_WORDS, type ToolHost } from '../src/host/bridgeRequests';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 
@@ -438,6 +438,29 @@ describe('auto-resume through the approvals', () => {
     await expect(next).rejects.toThrow(/did not allow/);
     // Never pressed on its own.
     expect(c.runs.filter((e) => e.args[0] === 'act').length).toBe(pressed);
+  });
+
+  it('verified progress is kept with the chat without asking, comes back with every window read, and is cleared for a new goal', async () => {
+    const c = control({ mode: 'pause' });
+    const b = bridgeOver(c.sys);
+    await expect(b.requests.call(b.chat.id, { tool: 'task_checkpoint', done: 'Entered 42.10 in Total', evidence: 'Total reads 42.10' }, signal)).resolves.toBe('Recorded (1 verified step in this task).');
+    expect(b.cards()).toEqual([]); // never asks
+    const read = await b.requests.call(b.chat.id, { tool: 'system_ui_read', app: 'Notes' }, signal);
+    expect(read).toContain('Verified so far in this task (your task_checkpoint records):\n1. Entered 42.10 in Total (seen: Total reads 42.10)\nDo not do these again.');
+    // FriedLiver's note comes before the window's own (untrusted) words.
+    expect(read.indexOf('Verified so far')).toBeLessThan(read.indexOf("Everything below is the app's."));
+    await expect(b.requests.call(b.chat.id, { tool: 'task_checkpoint', clear: true }, signal)).resolves.toBe("Cleared this task's recorded progress.");
+    expect(await b.requests.call(b.chat.id, { tool: 'system_ui_read', app: 'Notes' }, signal)).not.toContain('Verified so far');
+  });
+
+  it('a step cut off by the person taking over says it may have partly happened, and never to repeat it blindly', async () => {
+    const c = control({ mode: 'pause', hold: typing });
+    const b = bridgeOver(c.sys);
+    const running = b.requests.call(b.chat.id, act, signal);
+    running.catch(() => {});
+    for (let i = 0; i < 100 && !c.runs.some((e) => e.args[0] === 'act'); i++) await wait(10);
+    c.input('input');
+    await expect(running).rejects.toThrow(CUT_OFF_WORDS);
   });
 
   it('kept paused: the waiting step becomes a card the person answers', async () => {

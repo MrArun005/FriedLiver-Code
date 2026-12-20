@@ -351,6 +351,24 @@ running turn at once; while an app step runs it waits for that step's redirect i
 that can't take a message mid-turn, **Send now** / **Stop and send now** on the queued card still work (Stop and send
 now stops the turn, then sends the message with what the agent was doing in front).
 
+### Verified progress and task states (`task_checkpoint`)
+
+After a step the agent saw take effect (it read the window again and the change is there), it records it with
+`task_checkpoint`: what is done and what showed it, one short line each ("Entered 42.10 in Total" / "Total reads
+42.10"). FriedLiver keeps the newest 30 with the chat, in the chat's saved state on this computer (nowhere else), and
+puts them in front of every `system_ui_read` answer as its own note, so after a reset context, a take-over or a
+reopened window the agent goes on from there instead of doing the step again. `clear: true` forgets them for a new
+goal; deleting the chat deletes them. The tool never asks and is offered only with a `system_ui_*` tool. A step in an
+app that the person stopped or took over while it acted fails with "it may or may not have taken effect: read the
+window before trying it again, and never repeat it blindly".
+
+Each task is in one of seven states, kept apart (`model.ts` `taskState`): **queued** (its next screen step waits for
+another agent to let go of the screen), **working**, **paused** (the person took over or stopped app control while
+this task held the screen), **waiting** (it needs the person), **done**, **failed**, and **stopped** (the person
+stopped the turn). The task cards say Queued and Stopped; the Companion's feed carries the state, and its orb at the
+top of the screen shows a task that needs you (click its line to go to the editor), a paused one, and how many run
+and wait in line. The orb's **End session** stops everything and stops listening for Maya's name until she is clicked.
+
 ### Reading the request: everyday phrasings
 
 With the `system_ui_*` tools, the agent gets a few general habits in FriedLiver's server instructions

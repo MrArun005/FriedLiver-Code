@@ -387,6 +387,28 @@ export interface ChatView {
   role?: RoleKey;
   /** A step of this chat waits for the screen another agent is using: what the chat shows meanwhile. */
   screenWait?: string;
+  /**
+   * Verified progress the agent recorded (task_checkpoint): what is done and what showed it, oldest first, at most
+   * MAX_CHECKPOINTS. Kept with the chat, so a reset context or a reopened window does not do the work again.
+   */
+  progress?: Checkpoint[];
+}
+
+/** One step of a task the agent saw take effect (skydive: "compact checkpoints of verified progress"). */
+export interface Checkpoint {
+  done: string;
+  /** What showed it: the field's value read back, the dialog that closed. */
+  evidence: string;
+  at: number;
+}
+
+export const MAX_CHECKPOINTS = 30;
+
+/** What the agent is told of a chat's verified progress, or '' when there is none. */
+export function progressNote(progress: readonly Checkpoint[] | undefined): string {
+  if (!progress?.length) return '';
+  const lines = progress.map((c, i) => `${i + 1}. ${c.done} (seen: ${c.evidence})`);
+  return `Verified so far in this task (your task_checkpoint records):\n${lines.join('\n')}\nDo not do these again. Before any step you are not sure took effect, read the window first.`;
 }
 
 /** One turn's tokens as the agent reported them: its prompt response's usage, and the context and cost from its last usage_update. */
@@ -482,6 +504,8 @@ export type Action =
   | { t: 'session'; chatId: string; session: ChatSession | undefined }
   | { t: 'approval'; chatId: string; level: ApprovalLevel }
   | { t: 'screenWait'; chatId: string; text?: string }
+  /** A verified step added to the chat's progress, or (clear) its progress forgotten for a new goal. */
+  | { t: 'progress'; chatId: string; add?: Checkpoint; clear?: true }
   | { t: 'queue'; chatId: string; queue: QueuedMessage[] }
   /** Adds to a chat's token totals. */
   | { t: 'tokens'; chatId: string; add: Partial<TokenTally> }
@@ -647,6 +671,11 @@ export function reduce(state: AppState, action: Action): AppState {
       return editChat(state, action.chatId, (c) => ({ ...c, queue: action.queue.length ? action.queue : undefined }));
     case 'screenWait':
       return editChat(state, action.chatId, (c) => (c.screenWait === action.text ? c : { ...c, screenWait: action.text }));
+    case 'progress':
+      return editChat(state, action.chatId, (c) => {
+        if (action.clear) return c.progress ? { ...c, progress: undefined } : c;
+        return action.add ? { ...c, progress: [...(c.progress ?? []), action.add].slice(-MAX_CHECKPOINTS) } : c;
+      });
     case 'restore':
       return action.state;
   }

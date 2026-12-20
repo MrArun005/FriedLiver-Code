@@ -162,6 +162,23 @@ export const TOOLS = [
       required: ['fact'],
     },
   },
+  {
+    name: 'task_checkpoint',
+    title: 'Record verified progress',
+    description:
+      'Records one step of this task that you saw take effect (you read the window again and the change is there), with what showed it: ' +
+      '"Entered 42.10 in Total" / "Total reads 42.10". FriedLiver keeps the list with this chat and gives it back with every window you read, ' +
+      'so after a reset or a take-over you go on from there instead of doing the step again. Record only verified steps, never plans. ' +
+      'Pass clear: true when the person gives a new, different goal. It is kept on this computer and never asks.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        done: { type: 'string', minLength: 1, maxLength: BRIDGE_LIMITS.checkpoint, description: 'What is done, in a few words.' },
+        evidence: { type: 'string', minLength: 1, maxLength: BRIDGE_LIMITS.checkpoint, description: 'What you saw that shows it.' },
+        clear: { type: 'boolean', description: 'Forget this task\'s recorded progress (a new goal). Alone, without done or evidence.' },
+      },
+    },
+  },
   ...indexTools(),
   ...browserTools(),
   ...systemTools(),
@@ -547,6 +564,8 @@ export const OMIT_ENV = 'FRIEDLIVER_OMIT_TOOLS';
  */
 export function omittedTools(o: { platform: 'mac' | 'win' | 'linux' | 'other'; system?: { enabled: boolean; tools: Record<SystemTool, boolean> }; index: boolean }): string[] {
   const off = new Set<string>(!o.system?.enabled ? SYSTEM_TOOLS : [...unsupportedOn(o.platform), ...SYSTEM_TOOLS.filter((t) => !o.system!.tools[t])]);
+  // Checkpoints are for work in apps: with no tool that works in one, there is nothing for them to keep.
+  if (!SYSTEM_TOOLS.some((t) => t.startsWith('system_ui_') && !off.has(t))) off.add('task_checkpoint');
   if (!o.index) for (const t of TOOLS) if (t.name.startsWith('index_')) off.add(t.name);
   return [...off];
 }
