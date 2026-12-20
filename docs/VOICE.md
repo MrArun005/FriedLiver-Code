@@ -516,7 +516,10 @@ on-device recognizer), so whisper.cpp does it (`companion-cross/src/wake-linux.j
   the same endpointing as a request (`vad.js`). Each stretch of speech, ended by **500 ms** of quiet (longer than a
   request's 300 ms, so a short pause inside a sentence does not start a new stretch where "Maya" would count as said
   first), is transcribed **alone** by whisper (the model in use, one greedy guess, `-ojf` for each token's
-  probability, the names as the prompt: "Maya."), and matched as on Windows and the Mac (`wake.matchWakeAny`).
+  probability, the wake phrase as the prompt: "Hey Maya.", as a request's prompt ends), and matched as on Windows and
+  the Mac (`wake.matchWakeAny`). The bare name as the prompt ("Maya.") was tried first: on the voice bench's Piper clips
+  whisper base.en wrote "Hey Meyer, open notes", "Myr. Scroll down" and "I told Meyer"; with "Hey Maya." it wrote her
+  name in those (run on Windows with the same whisper-cli version, each stretch as `WakeSpotter` cuts it).
   "Hey Maya open Notes", "Maya open Notes" and "Maya, Maya" wake her; "I told Maya about it" and "Mayan ruins" do not.
 - **What happens then.** The same `wake` event Windows' helper sends, and main.js does the same with it (the
   Sensitivity, then listening as for a click). With words after the name, the request is heard from the start of
@@ -536,7 +539,7 @@ on-device recognizer), so whisper.cpp does it (`companion-cross/src/wake-linux.j
   kept or sent*), the tray's tooltip, the first-run setup's row and the line said when it is turned on say so.
   Muted or off, the microphone is closed.
 - **False wakes.** Her name must come first, or after "hey" (as on Windows); the Sensitivity's thresholds apply to
-  whisper's probabilities; after a wake nothing else wakes her for 2 s. Not known: how often whisper, told "Maya."
+  whisper's probabilities; after a wake nothing else wakes her for 2 s. Not known: how often whisper, told "Hey Maya."
   as its prompt, writes her name for something that was not it (television, a call), and how its probabilities
   compare with Windows' recognizer's confidence. Nothing here has been tried with real voices or a real microphone.
 - **Checked:** `companion-cross/test/wake-linux.js` (with stand-ins for whisper and the microphone: which stretches are
@@ -544,7 +547,12 @@ on-device recognizer), so whisper.cpp does it (`companion-cross/src/wake-linux.j
   handed on through `LinuxMic` and `WhisperListener`, the menu and main.js's wiring), and the voice bench's Linux job
   (`.github/workflows/voice-bench.yml`, `companion-cross/test/wake-linux-bench.js`): clips spoken by Piper that should
   wake her and that should not, through the same path with whisper-cli for real, and 8 s of silence that must run no
-  whisper. It has not run yet: it runs when that workflow next runs on GitHub.
+  whisper. Its first run on GitHub woke her for none of the four lines that should: whisper heard "Meyer" and the like
+  with "Maya." as its prompt (above). Not solved: Piper's "Maya." alone (the bench's w4) is heard as "Fire" by
+  whisper tiny.en, base.en and small.en alike, with any prompt tried, so that line fails; and Piper speaks each line a
+  little differently on each run, so the lines that pass are near the Normal sensitivity's thresholds on some takes
+  (on five takes run on Windows: "Hey Maya. Open Notes." passed 3, "Maya, Maya, scroll down." 4, "Maya, open the
+  terminal." 5; none of the four lines that should not wake her did). On a miss the bench prints what whisper wrote.
 
 ## Instant commands
 

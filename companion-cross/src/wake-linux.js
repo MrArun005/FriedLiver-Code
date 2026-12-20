@@ -32,10 +32,15 @@ const threads = (cpus = require('os').cpus().length) => Math.max(1, Math.min(4, 
 const fold = (s) => String(s).normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase();
 const WORD = /[\p{L}\p{N}']+/gu;
 
-/** The words whisper is told came before: just the names ("Maya."), so it spells hers as written. */
+/**
+ * The words whisper is told came before: the wake phrase for each name ("Hey Maya."), as a request's prompt ends
+ * (whisper.prompt), so it spells hers as written. Not the bare name: on CI's spoken clips (Piper's ljspeech voice) whisper
+ * base.en heard "Hey Meyer, open notes", "Myr. Scroll down" and "I told Meyer" with "Maya." before them, and "Hey Maya",
+ * "Maya, Maya, scroll down" and "I told Maya" with "Hey Maya." (whisper-cli v1.9.6, each stretch as WakeSpotter cuts it).
+ */
 function wakePrompt(names) {
   const kept = [...new Set((names || []).map(wake.cleanName))].filter((n) => /^[\p{L}\p{N} .'-]{1,24}$/u.test(n)).slice(0, 3);
-  return kept.length ? `${kept.join(', ')}.` : '';
+  return kept.map((n) => `Hey ${n}.`).join(' ');
 }
 
 /**

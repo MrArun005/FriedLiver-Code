@@ -5,7 +5,8 @@
 // listening as main.js does, and the request is what WhisperListener sends. Checked: "wake" lines wake her and hand on
 // a request, "name" lines wake her, "no" lines do not; 8 s of silence runs whisper not at all. Reported: what whisper
 // heard, its confidence, the request, and each whisper run's time (its threads x its time is an upper bound on the
-// CPU it took, not a measurement of it).
+// CPU it took, not a measurement of it). On a miss: each whisper run's prompt, what it made of the sound, and the start of
+// whisper-cli's stdout and stderr.
 //   node test/wake-linux-bench.js <wake clips dir> <said.txt> <models dir>
 const fs = require('fs');
 const os = require('os');
@@ -27,12 +28,22 @@ const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.lengt
 async function hear(pcm, { bin, model }) {
   const events = [];
   const runs = [];
+  const seen = []; // each whisper run: { promptText, bytes, text, error, stdout, stderr }, for a miss to say why
   let feed = null;
   let l = null;
   const transcribe = async (p, promptText) => {
-    const r = await whisper.transcribe(p, { bin, model, promptText, full: true, threads: wakeLinux.threads(), timeoutMs: 30_000 });
-    runs.push(r.ms);
-    return r;
+    const run = { promptText, bytes: p.length, text: null, error: null, stdout: '', stderr: '' };
+    seen.push(run);
+    const onRaw = ({ stdout, stderr }) => { run.stdout = stdout; run.stderr = stderr; };
+    try {
+      const r = await whisper.transcribe(p, { bin, model, promptText, full: true, threads: wakeLinux.threads(), timeoutMs: 30_000, onRaw });
+      runs.push(r.ms);
+      run.text = r.text;
+      return r;
+    } catch (err) {
+      run.error = err.message;
+      throw err;
+    }
   };
   l = new voiceWin.WhisperListener((e) => {
     events.push(e);
@@ -63,7 +74,25 @@ async function hear(pcm, { bin, model }) {
   l.dispose();
   const woke = events.find((e) => e.kind === 'wake');
   const fin = events.find((e) => e.kind === 'final');
-  return { woke, final: fin ? fin.text : null, runs };
+  return { woke, final: fin ? fin.text : null, runs, seen };
+}
+
+/**
+ * On a miss, each whisper run as it was: the prompt, how much sound, what fullResult made of it, and the first 300
+ * characters of whisper-cli's stdout (from its "transcription", where the JSON's words are: what comes before it is the
+ * system and model info) and of its stderr.
+ */
+function why(seen) {
+  if (!seen.length) return ['    whisper was not run'];
+  const out = [];
+  seen.forEach((s, i) => {
+    const at = s.stdout.indexOf('"transcription"');
+    const stdout = (at > 0 ? s.stdout.slice(at) : s.stdout).slice(0, 300);
+    out.push(`    run ${i + 1}: prompt ${JSON.stringify(s.promptText)}, ${Math.round(s.bytes / 32)} ms of sound; heard ${s.error ? `nothing (${s.error})` : JSON.stringify(s.text)}`);
+    out.push(`      stdout: ${JSON.stringify(stdout)}`);
+    out.push(`      stderr: ${JSON.stringify(s.stderr.slice(0, 300))}`);
+  });
+  return out;
 }
 
 (async () => {
@@ -91,6 +120,7 @@ async function hear(pcm, { bin, model }) {
     const conf = r.woke && typeof r.woke.confidence === 'number' ? r.woke.confidence.toFixed(2) : '—';
     rows.push(`| ${clip} | ${said} | ${want} | ${r.woke ? `“${r.woke.heard}”` : '—'} | ${conf} | ${passed ? 'yes' : 'no'} | ${r.final != null ? `“${r.final}”` : '—'} | ${r.runs.join(', ') || '—'} | ${ok ? 'ok' : '**wrong**'} |`);
     console.log(`${clip} (${want}): "${said}" -> wake ${passed ? `"${r.woke.heard}" at ${conf}` : r.woke ? `below Normal ("${r.woke.heard}" at ${conf})` : 'no'}; request ${JSON.stringify(r.final)}; whisper ${r.runs.join('/') || '-'} ms; ${ok ? 'ok' : 'WRONG'}`);
+    if (!ok) console.log(why(r.seen).join('\n'));
   }
   // Silence (with the faint hiss of a quiet room): whisper is never run.
   const hiss = Buffer.alloc(8000 * 32);

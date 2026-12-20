@@ -10,6 +10,7 @@ const wl = require('../src/wake-linux.js');
 const vl = require('../src/voice-linux.js');
 const voiceWin = require('../src/voice-win.js');
 const whisper = require('../src/whisper.js');
+const wake = require('../src/wake.js');
 
 /** `ms` of a 440 Hz tone (loud: amplitude `amp`) or a faint hiss, 16 kHz mono 16-bit. */
 function sound(ms, loud, amp = 8000) {
@@ -53,8 +54,8 @@ async function spot(parts, texts, opts = {}) {
 
 module.exports = (async () => {
   // ---- the prompt: only the names ----
-  assert.strictEqual(wl.wakePrompt(['Maya']), 'Maya.');
-  assert.strictEqual(wl.wakePrompt(['Maya', 'Pilot', 'Maya']), 'Maya, Pilot.');
+  assert.strictEqual(wl.wakePrompt(['Maya']), 'Hey Maya.', 'the wake phrase, as a request\'s prompt ends');
+  assert.strictEqual(wl.wakePrompt(['Maya', 'Pilot', 'Maya']), 'Hey Maya. Hey Pilot.');
   assert.strictEqual(wl.wakePrompt([]), '');
   assert.strictEqual(wl.threads(16), 4, 'at most 4 threads');
   assert.strictEqual(wl.threads(4), 2, 'half the cores');
@@ -91,12 +92,59 @@ module.exports = (async () => {
     assert.ok(full.includes('-of') && full[full.indexOf('-of') + 1] === '-', 'to stdout, never a file');
   }
 
+  // ---- whisper's JSON as whisper-cli v1.9.6 writes it ----
+  // examples/cli/cli.cpp output_json (line 625 on): one object (710), "systeminfo" (711), "model", "params" (the model's
+  // path, its quotes and backslashes escaped and nothing else: escape_double_quotes_and_backslashes, 522-547), "result",
+  // then "transcription" (739): each segment (748) has "timestamps", "offsets", "text" (750) and, with -ojf, "tokens"
+  // (753): each token (786) "text" (787), "timestamps" and "offsets" only when whisper.cpp timed it (790), "id" (792),
+  // "p" (793), "t_dtw" (794). Tab indents, one value a line. Every token is written, whisper's own too: the segment
+  // printer skips ids from whisper_token_eot on (399), this writer does not. The segment below is a real run's, token for
+  // token (whisper-cli v1.9.6, base.en q8_0, -ojf with this file's other arguments, the voice bench's "Hey Maya. Open
+  // Notes." clip as WakeSpotter cut it, prompt "Hey Maya."), "<|endoftext|>" (50256) and its odd first timestamp included.
+  {
+    const T = (n) => '\t'.repeat(n);
+    const times = (n, from, to, fromMs, toMs) => [`${T(n)}"timestamps": {`, `${T(n + 1)}"from": "${from}",`, `${T(n + 1)}"to": "${to}"`, `${T(n)}},`,
+      `${T(n)}"offsets": {`, `${T(n + 1)}"from": ${fromMs},`, `${T(n + 1)}"to": ${toMs}`, `${T(n)}},`];
+    const tok = ([text, id, p, at], last) => [`${T(4)}{`, `${T(5)}"text": "${text}",`, ...(at ? times(5, at[0], at[0], at[1], at[1]) : []),
+      `${T(5)}"id": ${id},`, `${T(5)}"p": ${p},`, `${T(5)}"t_dtw": -1`, `${T(4)}}${last ? '' : ','}`];
+    const json = (text, tokens) => ['{',
+      `${T(1)}"systeminfo": "WHISPER : COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | REPACK = 1 | ",`,
+      `${T(1)}"model": {`, `${T(2)}"type": "base",`, `${T(2)}"multilingual": false,`, `${T(2)}"vocab": 51864,`,
+      `${T(2)}"audio": {`, `${T(3)}"ctx": 1500,`, `${T(3)}"state": 512,`, `${T(3)}"head": 8,`, `${T(3)}"layer": 6`, `${T(2)}},`,
+      `${T(2)}"text": {`, `${T(3)}"ctx": 448,`, `${T(3)}"state": 512,`, `${T(3)}"head": 8,`, `${T(3)}"layer": 6`, `${T(2)}},`,
+      `${T(2)}"mels": 80,`, `${T(2)}"ftype": 7`, `${T(1)}},`,
+      `${T(1)}"params": {`, `${T(2)}"model": "C:\\\\models\\\\ggml-base.en-q8_0.bin",`, `${T(2)}"language": "en",`, `${T(2)}"translate": false`, `${T(1)}},`,
+      `${T(1)}"result": {`, `${T(2)}"language": "en"`, `${T(1)}},`,
+      `${T(1)}"transcription": [`, `${T(2)}{`, ...times(3, '00:-16:-47,-260', '00:00:02,580', -1007260, 2580),
+      `${T(3)}"text": "${text}",`, `${T(3)}"tokens": [`, ...tokens.flatMap((t, i) => tok(t, i === tokens.length - 1)),
+      `${T(3)}]`, `${T(2)}}`, `${T(1)}]`, '}', ''].join('\n');
+    const end = ['<|endoftext|>', 50256, 0.98851, ['00:00:02,580', 2580]];
+    const out = json(' Hey Maya. Open notes.', [[' Hey', 14690, 0.776504], [' Maya', 26041, 0.707222], ['.', 13, 0.623975],
+      [' Open', 4946, 0.944389], [' notes', 4710, 0.598316], ['.', 13, 0.919617], end]);
+    assert.strictEqual(JSON.parse(out).params.model, 'C:\\models\\ggml-base.en-q8_0.bin', 'the sample is the JSON whisper-cli writes');
+    const r = whisper.fullResult(out);
+    assert.strictEqual(r.text, 'Hey Maya. Open notes.', 'the words only: "<|endoftext|>" is whisper\'s own mark, not said');
+    assert.deepStrictEqual(r.words.map((w) => [w.word, w.p]), [['Hey', 0.776504], ['Maya', 0.707222], ['Open', 0.944389], ['notes', 0.598316]], 'no "endoftext" word');
+    assert.deepStrictEqual(whisper.fullResult(out.replace(/\n/g, '\r\n')), r, 'the same with Windows\' line ends (its stdout in text mode)');
+    // What the spotter makes of it: her name first, the request after it, how sure whisper was of "Hey Maya".
+    const m = wake.matchWakeAny(r.text, ['Maya'], true);
+    assert.deepStrictEqual([m.name, m.rest], ['Maya', 'Open notes.']);
+    assert.strictEqual(wl.wakeConfidence(r.words, r.text, m.rest, ['Maya']), (0.776504 + 0.707222) / 2);
+    // The name alone: nothing after it. Before, "<|endoftext|>" was kept and taken for words said after her name.
+    const alone = whisper.fullResult(json(' Maya.', [[' Maya', 26041, 0.707222], ['.', 13, 0.623975], end]));
+    assert.deepStrictEqual([alone.text, alone.words], ['Maya.', [{ word: 'Maya', p: 0.707222 }]]);
+    assert.deepStrictEqual(wake.matchWakeAny(alone.text, ['Maya'], true), { name: 'Maya', rest: '', bare: true });
+    // Whisper's other marks, as whisper.cpp names the tokens it adds itself (src/whisper.cpp whisper_model_load).
+    const marks = whisper.fullResult(json(' Maya.', [['[_BEG_]', 50363, 0.5], [' Maya', 26041, 0.9], ['.', 13, 0.9], ['[_TT_42]', 50405, 0.5], end]));
+    assert.deepStrictEqual([marks.text, marks.words.map((w) => w.word)], ['Maya.', ['Maya']]);
+  }
+
   // ---- what wakes her, and where the request starts ----
   {
     // "Hey Maya open Notes": one stretch (900 ms), then quiet. Transcribed once, with the names as the prompt.
     const r = await spot([[500, false], [900, true], [800, false]], ['Hey Maya, open Notes.']);
     assert.strictEqual(r.calls(), 1);
-    assert.strictEqual(r.heard[0].promptText, 'Maya.');
+    assert.strictEqual(r.heard[0].promptText, 'Hey Maya.');
     assert.strictEqual(r.woke.length, 1, 'woken');
     const e = r.woke[0];
     assert.deepStrictEqual([e.kind, e.heard], ['wake', 'Hey Maya, open Notes.']);
@@ -126,7 +174,7 @@ module.exports = (async () => {
     // A named agent's name wakes her too (main.js sends the request to it).
     const r = await spot([[400, false], [700, true], [800, false]], ['Hey Pilot, run the tests.'], { names: () => ['Maya', 'Pilot'] });
     assert.deepStrictEqual(r.woke.map((e) => e.heard), ['Hey Pilot, run the tests.']);
-    assert.strictEqual(r.heard[0].promptText, 'Maya, Pilot.');
+    assert.strictEqual(r.heard[0].promptText, 'Hey Maya. Hey Pilot.');
   }
 
   // ---- cost: what is never transcribed ----

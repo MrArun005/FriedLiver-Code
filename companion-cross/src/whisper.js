@@ -287,12 +287,18 @@ function cleanText(raw) {
 
 /** The marks cleanText takes out ("[BLANK_AUDIO]", "(music)", "*laughs*"). */
 const NON_SPEECH = /\[[^\]]*\]|\([^)]*\)|\*[^*]*\*/g;
+/** A token that is one of whisper's own marks, not words: "<|endoftext|>" (from the model's vocabulary), "[_TT_42]". */
+const SPECIAL_TOKEN = /^(?:\[_[^\]]*\]|<\|[^|]*\|>)$/;
 /**
  * whisper-cli's -ojf output (args full): { text (as cleanText makes it), words: [{ word, p }] } with each word's least
  * sure token's probability (0-1), in the order said; null when it is not that JSON. Its tokens hold whisper's own marks
- * too ("[_BEG_]", "[_TT_42]": cli.cpp writes every token, special or not): those are left out, and so are the words of
- * non-speech marks, as cleanText leaves them out of the text. Words are runs of letters, digits and apostrophes, as
- * wake.js matches them.
+ * too: v1.9.6's cli.cpp output_json writes every token of a segment, special or not (its printer skips ids from
+ * whisper_token_eot on; the JSON writer does not), as the model's vocabulary spells it. Those read from the model file
+ * keep their own spelling: base.en's end of text (id 50256) is "<|endoftext|>", the last token of the segment in each
+ * run on the voice bench's clips (it was taken for a word, "endoftext", and left in the text); the ones whisper.cpp
+ * adds itself are "[_BEG_]", "[_TT_42]" (src/whisper.cpp whisper_model_load). Both kinds are left out, and so are the
+ * words of non-speech marks, as cleanText leaves them out of the text. Words are runs of letters, digits and
+ * apostrophes, as wake.js matches them.
  */
 function fullResult(raw) {
   let j;
@@ -305,7 +311,7 @@ function fullResult(raw) {
     if (!tokens) { const t = seg && typeof seg.text === 'string' ? seg.text : ''; said += t; for (let i = 0; i < t.length; i++) probs.push(NaN); continue; }
     for (const tk of tokens) {
       const t = tk && typeof tk.text === 'string' ? tk.text : '';
-      if (!t || /^\[_[^\]]*\]$/.test(t)) continue;
+      if (!t || SPECIAL_TOKEN.test(t)) continue;
       const p = tk && typeof tk.p === 'number' && Number.isFinite(tk.p) ? Math.max(0, Math.min(1, tk.p)) : NaN;
       said += t;
       for (let i = 0; i < t.length; i++) probs.push(p);
@@ -343,8 +349,10 @@ function wordErrorRate(said, heard) {
  * Transcribes 16 kHz mono 16-bit PCM (a Buffer). Resolves { text, ms } or rejects. `spawnImpl` is for tests.
  * beam and timeoutMs: from the Hearing choice (hearingOptions); one greedy guess and 30 s unless given.
  * full: { text, ms, words } with each word's probability (fullResult); output that is not that JSON rejects.
+ * onRaw({ code, stdout, stderr }): what whisper-cli wrote, once it exits (as kept here: stderr's last 2000 characters),
+ * for a bench to show why it heard what it did. Nothing else uses it.
  */
-function transcribe(pcm, { bin, model, promptText = '', timeoutMs = 30_000, spawnImpl = spawn, threads, beam = 1, full = false } = {}) {
+function transcribe(pcm, { bin, model, promptText = '', timeoutMs = 30_000, spawnImpl = spawn, threads, beam = 1, full = false, onRaw = null } = {}) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const child = spawnImpl(bin, args({ model, bytes: pcm.length, promptText, threads, beam, full }), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, cwd: os.tmpdir() });
@@ -359,6 +367,7 @@ function transcribe(pcm, { bin, model, promptText = '', timeoutMs = 30_000, spaw
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
     child.on('exit', (code) => {
       clearTimeout(timer);
+      if (onRaw) { try { onRaw({ code, stdout: out, stderr: err }); } catch { /* the caller's own */ } }
       if (code === 0 && full) {
         const r = fullResult(out);
         if (r) resolve({ ...r, ms: Date.now() - started });
