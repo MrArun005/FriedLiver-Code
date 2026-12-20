@@ -646,21 +646,30 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
     }, MAC ? ['TextEdit', 'Safari'] : [NOTEPAD_EXE, 'msedge']);
   }
 
-  // ---- Opening an app as a person does (friedliver.system.openLikeAPerson), both systems ----
-  // Not running: search (⌘Space or the Windows key), its name, Return. Running: its Dock icon or taskbar button. The
-  // visible way must be the one taken here: a fall back to opening it directly fails the task.
-  task('open an app as a person does: search, then the Dock or taskbar', MAC ? 'TextEdit' : 'Notepad', async (a) => {
-    quit([editor]);
-    const first = await a.do({ tool: 'system_open', app: MAC ? 'TextEdit' : 'Notepad' });
-    a.log(first);
-    expect(first).not.toMatch(/Opened directly/);
-    expect(first).toMatch(MAC ? /Opened TextEdit.*with Spotlight/ : /Opened Notepad.*from Start/);
-    await a.find(editor, (n) => n.role === 'window' || /text area|text field/.test(n.role), { what: `${editor}'s window` });
-    const again = await a.do({ tool: 'system_open', app: MAC ? 'TextEdit' : 'Notepad' });
-    a.log(again);
-    expect(again).not.toMatch(/Opened directly/);
-    expect(again).toMatch(MAC ? /from its icon in the Dock/ : /from its button on the taskbar/);
-  }, MAC ? ['TextEdit'] : [NOTEPAD_EXE], 'pause', () => ({ openLikeAPerson: () => true }));
+  // ---- Opening an app as a person does (friedliver.system.openLikeAPerson), the Mac ----
+  // Not running: ⌘Space, its name, Return once Spotlight lists it. Running but behind another app: its Dock icon. In
+  // front already: nothing to click. The visible way must be the one taken: a fall back to opening it directly fails.
+  // Not on Windows (system.ts byHand): there Start left Search in front and broke every step after it (run 50579872061).
+  if (MAC) {
+    task('open an app as a person does: Spotlight, then the Dock', 'TextEdit', async (a) => {
+      quit([editor]);
+      const first = await a.do({ tool: 'system_open', app: 'TextEdit' });
+      a.log(first);
+      expect(first).not.toMatch(/Opened directly/);
+      expect(first).toMatch(/Opened TextEdit.*with Spotlight/);
+      await a.find(editor, (n) => n.role === 'window' || /text area|text field/.test(n.role), { what: `${editor}'s window` });
+      const front = await a.do({ tool: 'system_open', app: 'TextEdit' });
+      a.log(front);
+      expect(front).toMatch(/already in front: nothing to click/);
+      // Another app in front (the harness, not an agent step): now TextEdit is reached from its icon in the Dock.
+      execFileSync('/usr/bin/open', ['-a', 'Finder']);
+      await sleep(1500);
+      const again = await a.do({ tool: 'system_open', app: 'TextEdit' });
+      a.log(again);
+      expect(again).not.toMatch(/Opened directly/);
+      expect(again).toMatch(/from its icon in the Dock/);
+    }, ['TextEdit'], 'pause', () => ({ openLikeAPerson: () => true }));
+  }
 
   if (MAC) {
     // ---- macOS ----

@@ -3764,9 +3764,13 @@ export class SystemControl {
     return false;
   }
 
-  /** Whether an app is opened the way a person does (friedliver.system.openLikeAPerson): Mac and Windows, not in the background. */
+  /**
+   * Whether an app is opened the way a person does (friedliver.system.openLikeAPerson): on the Mac, not in the
+   * background. Not on Windows yet: on CI's runner Start found Notepad and Enter was pressed, but no window came up in
+   * time and Search stayed in front, so every desktop step after it failed (run 50579872061). Windows opens directly.
+   */
   private byHand(): boolean {
-    if (this.platform !== 'mac' && this.platform !== 'win') return false;
+    if (this.platform !== 'mac') return false;
     if (this.workMode() === 'background') return false;
     try {
       return this.deps.openLikeAPerson?.() === true;

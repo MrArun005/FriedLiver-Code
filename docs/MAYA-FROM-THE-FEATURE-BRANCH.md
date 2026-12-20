@@ -31,8 +31,8 @@ question when a request is unclear, verified-progress checkpoints, and opening a
 
 1. Command Palette (**Ctrl+Shift+P**) › **Turn On Hands-Free (Maya, Do It)**: the one click that allows it.
 2. Keep **`friedliver.voice.companion`** on (it is by default): it lets the Companion's words reach this window.
-3. Until CI passes it on Windows, set **`friedliver.system.openLikeAPerson`** to **false**. Opening apps through Start
-   did not yet pass on CI's Windows runners, and one run left the Start menu open.
+3. Opening apps the visible way (Dock or Spotlight) is on the Mac only; on Windows apps are opened directly, so
+   `friedliver.system.openLikeAPerson` needs no change there.
 
 ## 4. Talk to her
 
