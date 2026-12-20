@@ -32,6 +32,30 @@ Where FriedLiver looks for her (only these places, from what each installer does
 | Mac | `/Applications/Companion.app` or `~/Applications/Companion.app`, whose Info.plist carries `dev.friedliver.companion` | `Companion-macos.zip` holds `Companion.app` (`companion-app/scripts/bundle.sh`). Anywhere else, Open Maya asks macOS for that id (`open -b`). |
 | Linux | `/opt/FriedLiver Companion/friedliver-companion`, or `/usr/bin/friedliver-companion` | The .deb. An .AppImage can be anywhere and is not found: start it yourself. |
 
+## Maya at the top on Windows and Linux
+
+`companion-cross/src/island.html` (its decisions in the page's `island-logic` block, checked by
+`companion-cross/test/island-renderer.js`), states in `src/island.js`, the window in `src/main.js`.
+
+- **Idle** it is only the five bars: no "ready" line. The **×** shows on hover, keyboard focus, while you type and
+  while she is busy. Under the pointer (or with the keyboard on it) the **type box** fades in under the bars (180 ms,
+  none with reduced motion) and stays open while the pointer crosses the gap. The line under it shows only when there
+  is something to say: muted, voice off, a note, what she hears or does, and **Done** for 2.5 s once a request that
+  ran is answered or finished (`island.ackAfter`, `island.ackNow`).
+- **Click** the bars to talk; **drag** them to move her (kept on the screen, with room under her for the box and the
+  line); **type** and press **Return**. A send is sent once: the box waits for FriedLiver to take it, keeps the draft
+  if it could not, and clears it once it did. **Escape** closes the box even with the pointer on it and keeps the
+  draft; **Escape twice** (within 0.6 s) stops her, as **×** does, and drops the draft. An input method's own Return
+  and Escape (while it composes) are left to it. Clicking another app, or her starting to hear you, closes the box and
+  keeps the draft. With the helper hidden, **Ctrl+Alt+T** (Windows) while she listens moves what she heard into the
+  box.
+- **While she works**, the box takes corrections and follow-ups (*Add to it or correct it…*): the editor adds them to
+  the running request or queues them after the step, as typed words always went. A task that needs you shows on the
+  line, under the box if you are typing, with **Answer**; a paused task with **Resume**; a click (or Enter on the line)
+  brings FriedLiver forward, where it is answered or resumed. The Companion approves nothing.
+- On **Linux** the window cannot hear the pointer while it lets clicks through, so it is cut to the orb, the box and
+  the line instead (`setShape`). Not yet tried on a real Linux desktop.
+
 ## Maya on the Mac
 
 - **Maya is the voice button at the top** of the screen (`companion-app/Sources/Companion/OrbPanel.swift`, its states
