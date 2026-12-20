@@ -79,6 +79,7 @@ export type SystemCall =
   | { tool: 'system_window'; app: string; action: WindowAction }
   | PointerCall
   | ScreenPointerCall
+  | PointerHereCall
   /** Drawn on the FriedLiver pointer's overlay to explain: never a click or a key (shared/annotate.ts). */
   | AnnotateCall
   | SayCall;
@@ -270,6 +271,8 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       // path (screenRisk.ts); a Windows-key combination not on that list (Win+R, Win+V) is not taken.
       return name(a.app) && typeof a.keys === 'string' && a.keys.length <= 40 && (parseKeys(a.keys) || searchKeys(a.keys) || isWinShortcut(a.keys)) ? { tool, app: a.app, keys: a.keys } : null;
     case 'system_ui_point':
+      // `at: 'pointer'` (where the person's own pointer is) is FriedLiver's, for a spoken "click": never an agent's.
+      if (a.at !== undefined) return null;
       // The whole screen (`screen: true`): `app` is the app expected under the point; another there is refused.
       if (a.screen !== undefined) return a.screen === true && name(a.app) ? parseScreenPointer(a.app, a) : null;
       return name(a.app) ? parsePointer(tool, a.app, a) : null;
@@ -333,6 +336,24 @@ export type ScreenPointerCall =
   | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: Exclude<PointerAction, 'drag' | 'scroll' | 'path'>; x: number; y: number }
   | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: 'drag'; x: number; y: number; toDisplay: number; toX: number; toY: number }
   | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: 'scroll'; x: number; y: number; dx: number; dy: number };
+
+/** The clicks that may be done where the person's pointer is: never a move, a drag, a scroll, a stroke or held keys. */
+export const POINTER_HERE_ACTIONS = ['click', 'double_click', 'right_click'] as const;
+export type PointerHereAction = (typeof POINTER_HERE_ACTIONS)[number];
+
+/**
+ * A click where the person's own pointer is now, in whichever app is under it: a spoken "click", "double click" or
+ * "right click" (shared/instant.ts). FriedLiver's own, never an agent's: parseCall refuses `at`, and the MCP tool does
+ * not offer it, because an agent cannot see where the person's pointer is. The host reads the pointer once, names
+ * what is under it as a `screen: true` point is named (host/screen.ts), and asks as for any click in that app.
+ */
+export type PointerHereCall = { tool: 'system_ui_point'; at: 'pointer'; action: PointerHereAction };
+
+/** The call itself when it is exactly a click at the pointer (no point, app, display or held keys with it), else null. */
+export function pointerHere(v: unknown): PointerHereCall | null {
+  if (!isObj(v) || v.tool !== 'system_ui_point' || v.at !== 'pointer' || !(POINTER_HERE_ACTIONS as readonly unknown[]).includes(v.action)) return null;
+  return only(v, ['tool', 'at', 'action']) ? { tool: 'system_ui_point', at: 'pointer', action: v.action as PointerHereAction } : null;
+}
 
 /** Modifier keys held down for one pointer action (shift+click, alt+drag) and let go after it, in reverse order. */
 export const HELD_KEYS = ['cmd', 'ctrl', 'alt', 'shift'] as const;

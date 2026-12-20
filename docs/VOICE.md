@@ -330,6 +330,8 @@ it on a Mac):
 | "open github.com", "go to example.com/path" | `system_open` that page (https) |
 | "again", "do that again" | the last instant command |
 | "a little more", "more" | the last scroll or zoom, again (a scroll a little: arrow keys) |
+| "click", "left click" (… "here") | `system_ui_point` `at: 'pointer'`, `click`, where your pointer is |
+| "double click" / "right click" (… "here") | the same, `double_click` / `right_click` |
 
 - **Press**: Enter (Return), Escape, Tab, Space, Backspace, Delete, the arrows, Page Up, Page Down, Home, End and
   F1 to F12, alone or after Control, Command, Shift or Alt (Option); a letter or digit only with Control, Command or
@@ -346,8 +348,6 @@ it on a Mac):
   `.io`, `.dev`, `.co.uk` and others, but not `.md`, `.py` and others that are mostly file names); a full stop
   at the end is dropped. It opens wherever `system_open` opens a link: FriedLiver's browser, or the system browser
   when `friedliver.links.openIn` is `external`.
-- **Click**, "double click", "right click" at the pointer are not instant commands: `system_ui_point` needs a point
-  in a window's screenshot, so they go to the agent.
 
 "Stop" stays the stop above. Anything else ("open the settings in VS Code", "scroll down to the comments and summarize
 them") goes to the agent as before; so does a command that cannot be done that way (no app in front, the app is not
@@ -358,6 +358,17 @@ running apps on a Mac uses) when it starts listening, before its panel shows, an
 again at the first words heard; never the Companion itself, and only a name the editor takes (letters, digits, dot,
 underscore, space or hyphen, at most 60). Pressing keys or typing into an app that runs commands or holds secrets (a terminal, a
 password manager) is asked for every time, as it is for an agent, and a password field is never typed into.
+
+**Clicks where the pointer is.** "Click", "double click" and "right click" need no app in front: the app under your
+pointer decides. FriedLiver reads the pointer once, when you speak (`friedliver-screen here` on the Mac, `GetCursorPos`
+in PowerShell on Windows), names what is under it as a `system_ui_point` with `screen: true` is named, and asks as for
+any click in that app: an app that holds secrets or runs commands (a terminal, a password manager) is asked for every
+time, even in Do it; a button named Pay is money. Moving your hand to the approval card does not move the click: it
+goes where the pointer was when you spoke, and the helper checks that the same thing is still there before it clicks.
+Never clicked: FriedLiver's own windows and the Companion, the system's security prompts, a password field, a point
+no app can be named at; then nothing happens and the reason is said. A click that cannot be done is never handed to
+the agent (it cannot see your pointer). "Click the button", "click on Save", "right click the file" name a thing, so
+they go to the agent. Not on Linux yet. Agents cannot ask for a click at the pointer (`docs/SYSTEM-CONTROL.md`).
 
 ### Changing the mode by voice
 
@@ -596,6 +607,8 @@ the token is closed. Anything else is ignored: there is no message that approves
   wake-word stripping, the helper's new lines). The bench above is `voice-bench.yml`.
 - **Instant commands**: `extensions/friedliver-agents/test/instant.test.ts` (the grammar, the calls, "again" and
   "more", zoom, press, type and pages, the platforms' keys, falling back to the agent, not after a refusal, off
-  without the system tools).
+  without the system tools, the clicks and the words that are not one); the click at the pointer itself
+  (`test/pointerHere.test.ts`: the call, the pointer read once, the refusals, its approvals) with the helper mocked.
+  A real click at the pointer is checked only by CI's desktop tests.
 - **Not checked by a person yet**: a real microphone, hold-to-talk with real keys, the whole loop against a
   real agent, and how the Windows desktop recognizer copes with real voices and accents.

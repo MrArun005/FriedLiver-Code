@@ -8,7 +8,7 @@ import { rmSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { ScreenPointerCall } from '../bridge/protocol';
+import type { PointerHereCall, ScreenPointerCall } from '../bridge/protocol';
 import { asksEveryTime, controlRisk, worse, type UiRisk } from '../shared/appControlMode';
 import { dropRisk, isOsPrompt, isSettingsApp, maskSecrets, ocrOutline, ocrRefusal, ocrRisk, ocrWordsAt, settingsRisk, SHELL_APPS, shellKey, type OcrLine, type SearchKeys, type SystemKeys } from '../shared/screenRisk';
 import { isBrowserApp, isDangerousApp } from '../shared/system';
@@ -73,6 +73,9 @@ interface ScreenUnder {
   area?: boolean;
   secure?: boolean;
 }
+
+/** What is under a screen point once named, when FriedLiver may act there. */
+type Named = Required<Pick<ScreenUnder, 'pid' | 'app' | 'role' | 'name'>> & { area: boolean };
 
 const PASSWORD = 'That is a password field. FriedLiver does not click into, read or fill those: the user types it.';
 
@@ -212,7 +215,7 @@ export class ScreenControl {
   }
 
   /** What is under a point, or why FriedLiver will not act there. */
-  private async named(display: number, x: number, y: number, ours: number[], signal: AbortSignal): Promise<Required<Pick<ScreenUnder, 'pid' | 'app' | 'role' | 'name'>> & { area: boolean }> {
+  private async named(display: number, x: number, y: number, ours: number[], signal: AbortSignal): Promise<Named> {
     const v = await this.under(display, x, y, ours, signal);
     if (v.error === 'outside') throw new Error(`That point is not on display ${display}. x and y are pixels of that display's system_screen PNG at its full size, from its top-left corner; take a new system_screen.`);
     if (v.error === 'ours' || (v.pid !== undefined && ours.includes(v.pid)) || isOurs(v.app ?? '')) throw new Error('That is one of FriedLiver’s own windows: FriedLiver does not act on itself.');
@@ -229,20 +232,68 @@ export class ScreenControl {
     const at = await this.named(call.display, call.x, call.y, ours, ask);
     // The agent says which app it means to point at: a point that lands in another (a window moved, a menu closed) is refused.
     if (shellKey(at.app) !== shellKey(call.app)) throw new Error(`That point is in ${quote(at.app)}, not ${quote(call.app)}, so nothing was asked. Take a new system_screen; give the app that is under the point as \`app\`.`);
+    return this.pointAt(call, at, ours, ask);
+  }
+
+  // ---- system_ui_point with at: 'pointer' (a spoken "click": FriedLiver's own, never an agent's) ----
+
+  /** Where the pointer was read for each such call: the same spot when it is prepared again just before acting. */
+  private readonly spots = new WeakMap<PointerHereCall, { display: number; x: number; y: number }>();
+
+  /** Where the person's pointer is now: a display, and a pixel of its system_screen PNG. */
+  private async pointerSpot(signal: AbortSignal): Promise<{ display: number; x: number; y: number }> {
+    if (this.d.platform === 'linux') throw new Error('Clicking where the pointer is is not on Linux yet, so nothing was clicked.');
+    let v: { display?: unknown; x?: unknown; y?: unknown; error?: string };
+    if (this.d.platform !== 'win') v = await this.answer<typeof v>(this.exec(['here']), signal);
+    else {
+      const r = await this.d.run(this.d.ps(PS_SCREEN.here, {}), signal);
+      v = JSON.parse(r.stdout.trim().split('\n').pop() || '{}') as typeof v;
+      if (r.code !== 0 && !v.error) v.error = plain(r.stderr, 200) || 'the pointer could not be read';
+    }
+    const n = (k: unknown, max: number): k is number => Number.isInteger(k) && (k as number) >= 0 && (k as number) < max;
+    if (v.error === 'outside') throw new Error('The pointer is on no display FriedLiver can name, so nothing was clicked.');
+    if (v.error || !n(v.display, 16) || !n(v.x, 32_768) || !n(v.y, 32_768)) throw new Error(`Where the pointer is could not be read${v.error ? ` (${plain(v.error, 100)})` : ''}, so nothing was clicked.`);
+    return { display: v.display, x: v.x, y: v.y };
+  }
+
+  /**
+   * A click where the person's pointer is, in whichever app is under it. The pointer is read once, the first time
+   * the call is prepared (when the person spoke): their hand moving to an approval card afterwards does not move the
+   * click. What is there is named as for a `screen: true` point, with the same refusals (FriedLiver's own windows,
+   * the system's security prompts, password fields, a point no app owns), and its risk is that app's and that
+   * control's, so an app that holds secrets is asked for every time. The helper checks it again just before acting.
+   */
+  async preparePointer(call: PointerHereCall): Promise<Prepared> {
+    const ask = new AbortController().signal;
+    const ours = await this.ours(ask);
+    let spot = this.spots.get(call);
+    if (!spot) {
+      spot = await this.pointerSpot(ask);
+      this.spots.set(call, spot);
+    }
+    const at = await this.named(spot.display, spot.x, spot.y, ours, ask);
+    // The Companion on the Mac is a bundle named "Companion" (companion-app/Info.plist), which `isOurs` may not see.
+    if (/^companion$/i.test(at.app.trim())) throw new Error('That is one of FriedLiver’s own windows: FriedLiver does not act on itself.');
+    return this.pointAt({ tool: 'system_ui_point', app: at.app, screen: true, ...spot, action: call.action }, at, ours, ask, true);
+  }
+
+  /** A named screen point (`at`): the card's words, the risk, and the helper's act with what was approved checked again. */
+  private async pointAt(call: ScreenPointerCall, at: Named, ours: number[], ask: AbortSignal, pointer = false): Promise<Prepared> {
     const thing = (u: { role: string; name: string; area: boolean }) => (u.area ? 'an unnamed area' : u.name ? `${u.role} ${quote(u.name)}` : `an unnamed ${u.role}`);
     const where = (d: number, x: number, y: number) => `(${x}, ${y}) on display ${d}`;
     let end: typeof at | undefined;
     let text: string;
     let extra: [number, number, number] = [call.display, 0, 0];
+    const here = pointer ? ' under the pointer' : '';
     switch (call.action) {
       case 'click':
-        text = `Click ${thing(at)} in ${at.app} at ${where(call.display, call.x, call.y)}`;
+        text = `Click ${thing(at)} in ${at.app}${here} at ${where(call.display, call.x, call.y)}`;
         break;
       case 'double_click':
-        text = `Double-click ${thing(at)} in ${at.app} at ${where(call.display, call.x, call.y)}`;
+        text = `Double-click ${thing(at)} in ${at.app}${here} at ${where(call.display, call.x, call.y)}`;
         break;
       case 'right_click':
-        text = `Right-click ${thing(at)} in ${at.app} at ${where(call.display, call.x, call.y)}`;
+        text = `Right-click ${thing(at)} in ${at.app}${here} at ${where(call.display, call.x, call.y)}`;
         break;
       case 'move':
         text = `Move the pointer to ${thing(at)} in ${at.app} at ${where(call.display, call.x, call.y)}`;
@@ -283,6 +334,8 @@ export class ScreenControl {
         }
       });
       this.usedShots();
+      // Said back to the person who spoke (voiceRun.ts): no advice meant for an agent.
+      if (pointer) return `Done: ${text}.`;
       return `Done: ${text}. Take a new system_screen before the next step: what is on screen has likely changed.`;
     };
     return { tool: 'system_ui_point', target: `app:${at.app}`, text, summary: text, risk, ...(why ? { why } : {}), once: asksEveryTime('careful', risk), ...(end ? { facts: { values: [], context: [at.name, end.name].filter(Boolean) } } : {}), run };
@@ -556,6 +609,12 @@ public static class FlScreen {
     all.Sort((a, b) => a.Primary != b.Primary ? (a.Primary ? -1 : 1) : a.Bounds.X.CompareTo(b.Bounds.X));
     return all;
   }
+  /// Where the pointer is, in physical pixels of the desktop (as Displays counts them); null when it cannot be read.
+  public static int[] Cursor() {
+    Aware();
+    Pt c;
+    return GetCursorPos(out c) ? new int[] { c.X, c.Y } : null;
+  }
   public static int Dpi(Screen s) {
     try { Pt p; p.X = s.Bounds.X + 1; p.Y = s.Bounds.Y + 1; uint x, y; if (GetDpiForMonitor(MonitorFromPoint(p, 2), 0, out x, out y) == 0) return (int)x; } catch (Exception) { }
     return 96;
@@ -765,6 +824,16 @@ $s = $all[$n]; $x = [int]$d.x; $y = [int]$d.y
 if ($x -lt 0 -or $y -lt 0 -or $x -ge $s.Bounds.Width -or $y -ge $s.Bounds.Height) { ConvertTo-Json -Compress -InputObject @{ error = 'outside' }; return }
 $h = [FlScreen]::Under($s.Bounds.X + $x, $s.Bounds.Y + $y); $h['display'] = $n
 ConvertTo-Json -Compress -InputObject $h`}`,
+  /** Where the pointer is: the display it is on and its pixel there, as `point` takes them. Nothing is moved or pressed. */
+  here: `${PS_SCREEN_TYPE}${String.raw`$all = [FlScreen]::Displays(); $c = [FlScreen]::Cursor()
+if ($null -eq $c) { ConvertTo-Json -Compress -InputObject @{ error = 'the pointer could not be read' }; return }
+for ($n = 0; $n -lt $all.Count; $n++) {
+  $b = $all[$n].Bounds
+  if ($c[0] -ge $b.X -and $c[1] -ge $b.Y -and $c[0] -lt ($b.X + $b.Width) -and $c[1] -lt ($b.Y + $b.Height)) {
+    ConvertTo-Json -Compress -InputObject @{ display = $n; x = [int]($c[0] - $b.X); y = [int]($c[1] - $b.Y) }; return
+  }
+}
+ConvertTo-Json -Compress -InputObject @{ error = 'outside' }`}`,
   pointer: `${PS_SCREEN_TYPE}${String.raw`function Answer($h) { ConvertTo-Json -Compress -InputObject $h }
 $all = [FlScreen]::Displays()
 function At($n, $x, $y) { if ($n -lt 0 -or $n -ge $all.Count) { return $null }; $s = $all[$n]; if ($x -lt 0 -or $y -lt 0 -or $x -ge $s.Bounds.Width -or $y -ge $s.Bounds.Height) { return $null }; return @(($s.Bounds.X + $x), ($s.Bounds.Y + $y)) }

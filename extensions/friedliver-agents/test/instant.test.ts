@@ -1,7 +1,7 @@
 // Instant voice commands (shared/instant.ts): matched before the agent, run as one system_* call through the same
 // approvals, falling back to the agent when they cannot be done that way.
 import { describe, expect, it } from 'vitest';
-import { parseCall, type SystemCall } from '../src/bridge/protocol';
+import { parseCall, pointerHere, type SystemCall } from '../src/bridge/protocol';
 import { VoiceRun, type VoiceCore } from '../src/host/voiceRun';
 import { asksLess, instantCall, matchInstant, matchModeChange, refused, type ModeChange } from '../src/shared/instant';
 import { parseKeys } from '../src/shared/system';
@@ -41,6 +41,36 @@ describe('the instant grammar', () => {
     for (const k of ['pagedown', 'pageup', 'up', 'down', 'ctrl+tab', 'ctrl+shift+tab']) expect(parseKeys(k), k).toBeDefined();
     expect(refused('The user did not allow this. Carry on without it.')).toBe(true);
     expect(refused('"chrome" isn\'t running.')).toBe(false);
+  });
+
+  it('"click", "left click", "double click" and "right click" are clicks where the pointer is', () => {
+    expect(matchInstant('Click.')).toEqual({ kind: 'click', action: 'click' });
+    expect(matchInstant('left click')).toEqual({ kind: 'click', action: 'click' });
+    expect(matchInstant('Double-click.')).toEqual({ kind: 'click', action: 'double_click' });
+    expect(matchInstant('double click here')).toEqual({ kind: 'click', action: 'double_click' });
+    expect(matchInstant('Right click please')).toEqual({ kind: 'click', action: 'right_click' });
+    expect(matchInstant('okay, right-click')).toEqual({ kind: 'click', action: 'right_click' });
+    expect(matchInstant('click here')).toEqual({ kind: 'click', action: 'click' });
+  });
+
+  it('a click that names a thing, or more than a click, is the agent\'s', () => {
+    for (const t of ['Click the button.', 'click on save', 'click it', 'click that', 'click there', 'click send and then close', 'right click the file', 'double click the folder', 'triple click', 'click twice', 'clicks', 'click and drag', 'middle click']) {
+      expect(matchInstant(t), t).toBeNull();
+    }
+  });
+
+  it('a click needs no app in front: the pointer decides; "again" repeats it', () => {
+    expect(instantCall({ kind: 'click', action: 'click' }, undefined)?.call).toEqual({ tool: 'system_ui_point', at: 'pointer', action: 'click' });
+    expect(instantCall({ kind: 'click', action: 'double_click' }, 'chrome')?.call).toEqual({ tool: 'system_ui_point', at: 'pointer', action: 'double_click' });
+    expect(instantCall({ kind: 'click', action: 'right_click' }, undefined)?.call).toEqual({ tool: 'system_ui_point', at: 'pointer', action: 'right_click' });
+    // What it makes is exactly the call the host takes (protocol.ts pointerHere), and never one an agent could send.
+    for (const action of ['click', 'double_click', 'right_click'] as const) {
+      const call = instantCall({ kind: 'click', action }, undefined)!.call;
+      expect(pointerHere(call)).toEqual(call);
+      expect(parseCall(call.tool, { ...call, tool: undefined })).toBeNull();
+    }
+    expect(instantCall({ kind: 'again' }, undefined, { kind: 'click', action: 'right_click' })?.call).toEqual({ tool: 'system_ui_point', at: 'pointer', action: 'right_click' });
+    expect(instantCall({ kind: 'more', little: false }, undefined, { kind: 'click', action: 'click' })).toBeUndefined();
   });
 
   it('reads the app in front from the Companion, checked', () => {
@@ -336,6 +366,30 @@ describe('instant commands in the editor', () => {
       'chat-1 {"tool":"system_ui_keys","app":"WindowsTerminal","keys":"return"}',
     ]);
     expect(replies.filter((r) => r.type === 'error')).toHaveLength(2);
+  });
+
+  it('a spoken click goes to the pointer with no app in front; one that cannot be done is said, never handed to the agent', async () => {
+    const { core, calls } = fakeCore(async (c) => {
+      if (c.tool === 'system_ui_point' && 'at' in c && c.action === 'right_click') throw new Error('That is one of FriedLiver’s own windows: FriedLiver does not act on itself.');
+      return 'Done: Click button “Save” in notepad under the pointer at (30, 40) on display 0.';
+    });
+    const replies: VoiceOut[] = [];
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m) });
+    await run.take({ type: 'partial', utterance: 'u1', seq: 0, text: 'click' });
+    await run.take({ type: 'final', utterance: 'u1', seq: 1, text: 'Click.' });
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'Right click.' });
+    await run.take({ type: 'final', utterance: 'u3', seq: 0, text: 'Click the blue button.' });
+    await run.idle();
+    run.dispose();
+    expect(calls).toEqual([
+      'create "Click."',
+      'chat-1 {"tool":"system_ui_point","at":"pointer","action":"click"}',
+      'chat-1 {"tool":"system_ui_point","at":"pointer","action":"right_click"}',
+      // Not the failed right click: only words that name a thing go to the agent.
+      'followUp chat-1 Click the blue button.',
+    ]);
+    expect(replies).toContainEqual({ type: 'said', agent: 'FriedLiver', text: 'Done: Click button “Save” in notepad under the pointer at (30, 40) on display 0.' });
+    expect(replies).toContainEqual({ type: 'error', message: 'That is one of FriedLiver’s own windows: FriedLiver does not act on itself.' });
   });
 
   it('is off without the system tools, and for a named agent', async () => {

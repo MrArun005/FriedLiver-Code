@@ -224,7 +224,9 @@ export class VoiceRun {
       this.deps.reply({ type: 'said', agent: 'FriedLiver', text: done.slice(0, 300) });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      if (refused(message)) {
+      // A click at the pointer that could not be done (nothing FriedLiver may click is under it, FriedLiver's own
+      // window, a password field) is said as it is: an agent cannot see the pointer, so it would only guess.
+      if (refused(message) || plan.did.kind === 'click') {
         this.deps.reply({ type: 'error', message });
         return;
       }

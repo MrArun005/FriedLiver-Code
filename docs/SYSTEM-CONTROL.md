@@ -168,6 +168,20 @@ Start, dragging a file from one app into another) and in apps that draw themselv
 - **Risk**: the app's own (secrets, browser), the words of what is pressed, security settings (caution), and for a
   drag into another app what the drop does there: caution when the target says it attaches, uploads or sends, or is
   a browser or mail app that names nothing at that point (the second check cannot see what a file is).
+- **A click where the person's pointer is** (`system_ui_point` with `at: 'pointer'` and `click`, `double_click` or
+  `right_click`, nothing else): a spoken "click", "double click" or "right click" ([VOICE.md](VOICE.md), instant
+  commands). It is FriedLiver's own call, never an agent's: `parseCall` refuses `at` in any form, the MCP tool does
+  not offer it, and the host checks the call's shape again (`pointerHere` in `src/bridge/protocol.ts`), because an
+  agent cannot see where the person's pointer is and would be clicking a spot nobody chose. The host reads the
+  pointer once, the first time the call is prepared (`friedliver-screen here` on the Mac: a new `CGEvent`'s location;
+  on Windows `GetCursorPos` in PowerShell, with the same DPI awareness as every screen point, `FlScreen.Aware`), as a
+  display and a pixel of its `system_screen` PNG, and keeps that spot for the check again just before acting, so a
+  hand moved to the approval card does not move the click. From there it is a `screen: true` point
+  (`ScreenControl.preparePointer` in `src/host/screen.ts`): what is there is named the same way, with the same
+  refusals (and the Mac Companion, whose bundle is named `Companion`), and the same risk, so the card names the app
+  under the pointer, an app that holds secrets is asked for every time in every mode, and the helper checks the same
+  app and control before it clicks. Nothing is clicked when no app can be named there. Not on Linux yet (refused,
+  saying so).
 - **The shell as apps**: `system_ui_read`/`act` take `Dock`, `NotificationCenter`, `ControlCenter`,
   `SystemUIServer`, `Spotlight` on the Mac (the menu bar extras read as `menu extra`, the Dock's items as
   `dock item`), and `explorer` (the taskbar, the tray), `ShellExperienceHost`, `StartMenuExperienceHost`,
@@ -939,6 +953,8 @@ on Windows `WindowFromPoint` on the cursor returns the app, never the overlay); 
 on its Stop pill; a reply card that keeps clear of the control just pointed at, goes on a click and leaves the front app
 in front; and, in teach mode, a refused click, then a lesson step (cursor at the control, circle and numbered note) that
 goes on when the test, as the person, types into TextEdit (Mac) or clicks Character Map's Select (Windows). The screenshots are kept as the `app-control-pointer-*`
-artifacts. Still to try by hand on each OS: opening apps,
+artifacts. A click at the person's pointer (`test/pointerHere.test.ts`) is checked with the helper and PowerShell
+mocked only: `friedliver-screen here` and the Windows `here` script have not run on a real desktop yet. Still to try
+by hand on each OS: opening apps,
 files and links, focus, notifications, volume, Shortcuts and window
 screenshots, with the permissions above.

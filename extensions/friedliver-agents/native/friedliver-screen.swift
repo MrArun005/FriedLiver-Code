@@ -13,6 +13,8 @@
 //       click|double_click|right_click|move, drag (to <a> <b> on <to display>: from one app to another), scroll
 //       (<a> <b>: dx dy lines). Standard input: {"pid","role","name","endPid","endRole","endName"} as point named
 //       them; if anything differs now, nothing happens.
+//   friedliver-screen here                                       where the pointer is: its display, and x, y in
+//       pixels of that display's PNG (as point takes them); nothing is moved or pressed
 //   friedliver-screen hotkey spotlight|mission_control|app_windows|space_left|space_right
 //       cmd+space, ctrl+up, ctrl+down, ctrl+left, ctrl+right, to the system (nothing else)
 //   friedliver-screen ocr <pid> <png of its front window>         text lines read from that screenshot, in its
@@ -414,6 +416,19 @@ case "point":
     let (d, at) = hit
     let (said, _) = look(at, parsePids(arguments[5]))
     finish(said.merging(["trusted": true, "display": d.index]) { $1 })
+
+case "here":
+    // Where the person's pointer is, as the display it is on and a pixel of that display's PNG: what `point` and
+    // `pointer` take. Nothing is moved or pressed; what is there is named by `point`, as for any screen point.
+    guard arguments.count == 2 else { usage() }
+    guard AXIsProcessTrusted() else { finish(["trusted": false]) }
+    // A new event's location is the pointer's, in global points with a top-left origin, as CGDisplayBounds counts.
+    guard let at = CGEvent(source: nil)?.location else { finish(["trusted": true, "error": "the pointer could not be read"]) }
+    let all = displays()
+    guard let d = all.first(where: { $0.frame.contains(at) }) else { finish(["trusted": true, "error": "outside"]) }
+    let x = min(d.pixelWidth - 1, max(0, Int(((at.x - d.frame.minX) * d.scale).rounded(.down))))
+    let y = min(d.pixelHeight - 1, max(0, Int(((at.y - d.frame.minY) * d.scale).rounded(.down))))
+    finish(["trusted": true, "display": d.index, "x": x, "y": y])
 
 case "pointer":
     guard arguments.count == 10, let index = Int(arguments[3]), let x = Int(arguments[4]), let y = Int(arguments[5]),

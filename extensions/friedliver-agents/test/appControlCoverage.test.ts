@@ -584,6 +584,20 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     return card.text;
   }, MAC ? ['TextEdit'] : ['notepad']);
 
+  task('screen', 'a spoken "click" names the app under the pointer (card only: nothing is clicked)', async (a) => {
+    if (!displays.length) displays = parseDisplays(await a.do({ tool: 'system_screen' }));
+    await a.do({ tool: 'system_open', path: file('pointer.txt', 'under the pointer') });
+    await sleep(2500);
+    const proc = MAC ? { pid: macPid('com.apple.TextEdit'), name: 'TextEdit' } : { name: 'notepad' };
+    const box = locate(proc, MAC ? 'under the pointer' : '~pointer', '');
+    if (!box) throw new Error('the oracle found no window text');
+    // The person's pointer, put there as a move would; then the card a spoken "click" would show.
+    await a.do({ tool: 'system_ui_point', app: MAC ? 'TextEdit' : 'Notepad', screen: true, action: 'move', ...pixel(box) });
+    const card = await a.card({ tool: 'system_ui_point', at: 'pointer', action: 'click' });
+    if (!new RegExp(`^Click .* in ${MAC ? 'TextEdit' : 'notepad'} under the pointer at `, 'i').test(card.text)) throw new Error(`named ${card.text}`);
+    return card.text;
+  }, MAC ? ['TextEdit'] : ['notepad']);
+
   // ---- Dock / taskbar, menu bar extras / tray ----
 
   if (MAC) {

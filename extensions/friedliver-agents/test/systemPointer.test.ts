@@ -8,6 +8,7 @@ import { parseCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
 import { SystemControl, systemSettings, auditArgs, type Exec, type ExecResult } from '../src/host/system';
 import { powershell, PS, PS_LOADER, spawnRunner, winPowerShell } from '../src/host/system';
+import { ScreenControl } from '../src/host/screen';
 import { alwaysAllowable, isUiTool, POINTER_LIMITS, SYSTEM_TOOLS, unsupportedOn, UI_TOOLS } from '../src/shared/system';
 
 const signal = new AbortController().signal;
@@ -701,5 +702,39 @@ $f.Add_Shown({
     expect(await call(PS.uiPointer, { action: 'drag', x: pad.x, y: pad.y, a: win.width * 2, b: pad.y, expected: null })).toMatchObject({ error: 'outside' });
     expect(await call(PS.uiType, { text: 'a\tb' })).toMatchObject({ error: expect.stringMatching(/not text/) });
     expect(await call(PS.uiPointer, { action: 'tap', x: 1, y: 1, a: 0, b: 0, expected: null })).toMatchObject({ error: expect.stringMatching(/not an action/) });
+  }, 300_000);
+
+  it('a spoken "click" where the pointer is: read with GetCursorPos, named, and clicked through screen.ts', async () => {
+    // The pointer put on the button the way the form counts its own rectangles (both in the same, unaware, process
+    // coordinates); `here` reads it back per-monitor aware, as the click will be made.
+    const go = rects.go;
+    const moved = await spawnRunner('win')({ ...powershell(String.raw`Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point([int]$d.x, [int]$d.y)
+ConvertTo-Json -Compress -InputObject @{ ok = $true }`, { x: go.x + Math.floor(go.w / 2), y: go.y + Math.floor(go.h / 2) }), timeoutMs: 120_000 }, signal);
+    expect(moved.code, moved.stderr).toBe(0);
+    const seen = (await read()).map((n) => n.name).find((n) => /^clicks \d+$/.test(n));
+    const before = seen ? Number(seen.slice(7)) : 0;
+    const screen = new ScreenControl({
+      platform: 'win',
+      run: spawnRunner('win'),
+      ps: (script, data, timeoutMs) => ({ ...powershell(script, data), timeoutMs: timeoutMs ?? 120_000 }),
+      jxa: () => {
+        throw new Error('not on Windows');
+      },
+      running: async () => ({ apps: [] }),
+      windowPicture: async () => {
+        throw new Error('not used');
+      },
+      guarded: (s, run) => run(s),
+    });
+    const p = await screen.preparePointer({ tool: 'system_ui_point', at: 'pointer', action: 'click' });
+    console.log('click at the pointer', p.text, p.risk);
+    expect(p.text).toMatch(/^Click button “Count” in powershell under the pointer at \(\d+, \d+\) on display \d+$/);
+    // The form runs in PowerShell, an app that runs commands: asked every time, whatever the mode.
+    expect(p.risk).toBe('secrets');
+    expect(await p.run(signal)).toMatch(/^Done: Click button “Count”/);
+    let after = '';
+    for (let i = 0; i < 20 && after !== `clicks ${before + 1}`; i++, await sleep(250)) after = (await read()).map((n) => n.name).find((n) => /^clicks \d+$/.test(n)) ?? '';
+    expect(after).toBe(`clicks ${before + 1}`);
   }, 300_000);
 });

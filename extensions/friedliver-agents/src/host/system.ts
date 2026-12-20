@@ -11,7 +11,7 @@ import { cropPng } from './png';
 import { parseOutline } from '../shared/outline';
 import os from 'node:os';
 import path from 'node:path';
-import type { SystemCall } from '../bridge/protocol';
+import { pointerHere, type SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
 import type { HeldKey, PointerCall } from '../bridge/protocol';
@@ -3326,6 +3326,12 @@ export class SystemControl {
         };
       }
       case 'system_ui_point':
+        // Where the person's pointer is (a spoken "click"): never from an agent (parseCall refuses it), checked again
+        // here because FriedLiver makes it itself. Prepared as a screen point at the pointer (screen.ts).
+        if ('at' in call) {
+          if (!pointerHere(call)) throw new Error('A click at the pointer takes only click, double_click or right_click, and nothing else.');
+          return this.screen.preparePointer(call);
+        }
         return 'screen' in call ? this.screen.preparePoint(call) : this.preparePoint(call);
       case 'system_screen':
         return this.screen.prepareShot();

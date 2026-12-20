@@ -1,11 +1,13 @@
 // Instant voice commands: a few short things said after the wake word that need no model at all, matched before
 // anything goes to an agent: "scroll down", "scroll up a little", "next tab", "previous tab", "zoom in", "press
-// escape", "press control t", "type hello", "open Notepad", "open github.com", "again", "a little more". Each becomes
-// one system_* call, run through the same approvals as an agent's (host/voiceRun.ts → AgentCore.bridgeCall), in the
-// app that was in front when the person spoke (the Companion says which). Anything else, or a command that cannot be
-// done (no app in front, the app isn't installed, a key combination system_ui_keys refuses), goes to the agent as
-// before. ("Stop" is voice.ts's own and stops the agent.)
-import type { SystemCall } from '../bridge/protocol';
+// escape", "press control t", "type hello", "open Notepad", "open github.com", "again", "a little more", "click". Each
+// becomes one system_* call, run through the same approvals as an agent's (host/voiceRun.ts → AgentCore.bridgeCall), in
+// the app that was in front when the person spoke (the Companion says which). Anything else, or a command that cannot
+// be done (no app in front, the app isn't installed, a key combination system_ui_keys refuses), goes to the agent as
+// before. "Click", "double click" and "right click" act where the person's pointer is, in whichever app is under it
+// (system_ui_point at: 'pointer', host/screen.ts); one that cannot be done is said, never handed to an agent, which
+// cannot see the pointer. ("Stop" is voice.ts's own and stops the agent.)
+import type { PointerHereAction, SystemCall } from '../bridge/protocol';
 import { parseKeys } from './system';
 
 /** The modifiers "press …" takes, as system_ui_keys names them (cmd is Ctrl on Windows there). */
@@ -22,7 +24,9 @@ export type Instant =
   /** A web address said as one ("open github.com"): always https unless http:// was said. */
   | { kind: 'site'; url: string }
   | { kind: 'again' }
-  | { kind: 'more'; little: boolean };
+  | { kind: 'more'; little: boolean }
+  /** Where the person's pointer is: the app under it decides, not the app in front. */
+  | { kind: 'click'; action: PointerHereAction };
 
 const words = (text: string): string =>
   text
@@ -153,6 +157,9 @@ export function matchInstant(text: string): Instant | null {
   const press = matchPress(said);
   if (press) return press;
   if (/^(?:again|do (?:it|that) again|one more time|same again|repeat(?: that)?)$/.test(said)) return { kind: 'again' };
+  // "Click", "left click", "double click", "right click", with "here" at most: "click the button" names a thing, for the agent.
+  m = /^(?:(left|double|right) )?click(?: here)?$/.exec(said);
+  if (m) return { kind: 'click', action: m[1] === 'double' ? 'double_click' : m[1] === 'right' ? 'right_click' : 'click' };
   m = /^(?:(a little|a bit|a little bit|a lot|much|some) )?more$/.exec(said);
   if (m) return { kind: 'more', little: !!m[1] && /little|bit/.test(m[1]) };
   m = /^(?:open|launch|start) ([\p{L}\p{N}' ]{2,30})$/u.exec(said);
@@ -165,9 +172,10 @@ export function matchInstant(text: string): Instant | null {
 }
 
 /**
- * The system_* call for a command in the app in front (`front`: its process name on Windows, its name on the Mac).
- * `last` is the previous instant command, for "again" and "a little more". `mac`: the editor runs on a Mac, where
- * zooming is Cmd and the Delete key is the one that deletes backwards. Undefined when it cannot be done here.
+ * The system_* call for a command in the app in front (`front`: its process name on Windows, its name on the Mac), or for
+ * a click, where the pointer is. `last` is the previous instant command, for "again" and "a little more". `mac`: the
+ * editor runs on a Mac, where zooming is Cmd and the Delete key is the one that deletes backwards. Undefined when it
+ * cannot be done here.
  */
 export function instantCall(cmd: Instant, front: string | undefined, last?: Instant, mac = false): { call: SystemCall; did: Instant } | undefined {
   if (cmd.kind === 'again') return last && last.kind !== 'again' && last.kind !== 'more' ? instantCall(last, front, undefined, mac) : undefined;
@@ -178,6 +186,8 @@ export function instantCall(cmd: Instant, front: string | undefined, last?: Inst
   }
   if (cmd.kind === 'open') return { call: { tool: 'system_open', app: cmd.app }, did: cmd };
   if (cmd.kind === 'site') return { call: { tool: 'system_open', url: cmd.url }, did: cmd };
+  // No `front`: the pointer decides the app; the host refuses when it cannot name one there (screen.ts preparePointer).
+  if (cmd.kind === 'click') return { call: { tool: 'system_ui_point', at: 'pointer', action: cmd.action }, did: cmd };
   if (!front) return undefined;
   if (cmd.kind === 'scroll') return { call: { tool: 'system_ui_keys', app: front, keys: cmd.little ? cmd.dir : cmd.dir === 'down' ? 'pagedown' : 'pageup' }, did: cmd };
   if (cmd.kind === 'tab') return { call: { tool: 'system_ui_keys', app: front, keys: cmd.dir === 'next' ? 'ctrl+tab' : 'ctrl+shift+tab' }, did: cmd };
