@@ -383,6 +383,19 @@ pixels of its whole screenshot) and `zoom` (2 by default, up to 4) gives that pa
 stays sharp, in the same private file. The answer says how a point in it maps back to the window's screenshot for
 `system_ui_point`; the longer side is kept within 2400 pixels (`png.ts` `cropPng`).
 
+### Held keys and waiting
+
+`system_ui_point` takes `hold`: modifier keys (shift, ctrl, alt, cmd; on Windows cmd is Ctrl) held for that one
+click, drag, scroll or stroke, as in shift-click to select a range or option-drag to copy. The helper presses them
+just before the action and lets them go just after it, in reverse order, inside its own run, so no key is ever left
+down for a later step or a model's next turn. If such a step fails or is stopped part way (the helper ended between
+a key's down and up), FriedLiver asks the helper to `release`: every modifier key and mouse button that is down then
+is let go, and nothing that is up is touched. The card says what is held ("Click … holding Shift"). Not on Linux yet.
+
+`system_ui_plan` takes a `wait` step: `ms` (100 to 10 000) alone waits that long; with `expect` it waits until the
+window shows it (a title, a control, a value) and stops the plan, saying what the window shows, when it does not
+come in time. Stop ends a wait at once.
+
 ### Reading the request: everyday phrasings
 
 With the `system_ui_*` tools, the agent gets a few general habits in FriedLiver's server instructions

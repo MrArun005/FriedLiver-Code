@@ -340,7 +340,11 @@ export type PlanStep =
   | { do: 'press' | 'select' | 'focus'; id: string; expect?: PlanCheck }
   | { do: 'set_value'; id: string; value: string; expect?: PlanCheck }
   | { do: 'keys'; keys: string; expect?: PlanCheck }
-  | { do: 'type'; text: string; expect?: PlanCheck };
+  | { do: 'type'; text: string; expect?: PlanCheck }
+  /** A bounded wait: until `expect` holds (a window, a field, a value), or `ms` with nothing to wait for. */
+  | { do: 'wait'; ms: number; expect?: PlanCheck };
+/** A plan's wait step lasts at most this long. */
+export const PLAN_WAIT_MAX_MS = 10_000;
 export const isUiTool = (tool: SystemTool): boolean => (UI_TOOLS as readonly SystemTool[]).includes(tool);
 
 /**

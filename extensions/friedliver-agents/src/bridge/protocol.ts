@@ -7,7 +7,7 @@ import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
 import type { IndexCall } from '../host/projectIndex';
 import { isAgentKey, type AgentKey } from '../shared/model';
-import { SYSTEM_LIMITS, parseKeys, PLAN_MAX, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
+import { SYSTEM_LIMITS, parseKeys, PLAN_MAX, PLAN_WAIT_MAX_MS, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
 import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction, WINDOW_ACTIONS, type WindowAction } from '../shared/system';
 import { parseAnnotate, type AnnotateCall } from '../shared/annotate';
 import { parseSay, type SayCall } from '../shared/say';
@@ -317,11 +317,11 @@ export function encodeRequest(id: number, token: string, tool: BridgeCall['tool'
  * keys there. `to` for a drag; `dx`/`dy` lines for a scroll (positive is right and down).
  */
 export type PointerCall =
-  | { tool: 'system_ui_point'; app: string; action: Exclude<PointerAction, 'drag' | 'scroll' | 'path'>; x: number; y: number }
+  | { tool: 'system_ui_point'; app: string; action: Exclude<PointerAction, 'drag' | 'scroll' | 'path'>; x: number; y: number; hold?: HeldKey[] }
   /** A drawn stroke: down at the first point, through each (smoothed), up at the last; `x`, `y` are the first. */
-  | { tool: 'system_ui_point'; app: string; action: 'path'; x: number; y: number; points: [number, number][] }
-  | { tool: 'system_ui_point'; app: string; action: 'drag'; x: number; y: number; toX: number; toY: number }
-  | { tool: 'system_ui_point'; app: string; action: 'scroll'; x: number; y: number; dx: number; dy: number }
+  | { tool: 'system_ui_point'; app: string; action: 'path'; x: number; y: number; points: [number, number][]; hold?: HeldKey[] }
+  | { tool: 'system_ui_point'; app: string; action: 'drag'; x: number; y: number; toX: number; toY: number; hold?: HeldKey[] }
+  | { tool: 'system_ui_point'; app: string; action: 'scroll'; x: number; y: number; dx: number; dy: number; hold?: HeldKey[] }
   | { tool: 'system_ui_type'; app: string; text: string };
 
 /**
@@ -332,6 +332,15 @@ export type ScreenPointerCall =
   | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: Exclude<PointerAction, 'drag' | 'scroll' | 'path'>; x: number; y: number }
   | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: 'drag'; x: number; y: number; toDisplay: number; toX: number; toY: number }
   | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: 'scroll'; x: number; y: number; dx: number; dy: number };
+
+/** Modifier keys held down for one pointer action (shift+click, alt+drag) and let go after it, in reverse order. */
+export const HELD_KEYS = ['cmd', 'ctrl', 'alt', 'shift'] as const;
+export type HeldKey = (typeof HELD_KEYS)[number];
+/** Absent: undefined; one to four different modifiers: them; anything else: null. */
+function heldKeys(v: unknown): HeldKey[] | null | undefined {
+  if (v === undefined) return undefined;
+  return Array.isArray(v) && v.length >= 1 && v.length <= 4 && new Set(v).size === v.length && v.every((k) => (HELD_KEYS as readonly unknown[]).includes(k)) ? (v as HeldKey[]) : null;
+}
 
 const displayIndex = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 16;
 
@@ -378,6 +387,7 @@ function planStep(raw: unknown): PlanStep | null {
   if (s.do === 'press' || s.do === 'select' || s.do === 'focus') return only(s, ['do', 'id', 'expect']) && uiId(s.id) ? withCheck({ do: s.do as 'press' | 'select' | 'focus', id: s.id }) : null;
   if (s.do === 'set_value') return only(s, ['do', 'id', 'value', 'expect']) && uiId(s.id) && fieldText(s.value, SYSTEM_LIMITS.uiValue) ? withCheck({ do: 'set_value' as const, id: s.id, value: s.value }) : null;
   if (s.do === 'keys') return only(s, ['do', 'keys', 'expect']) && typeof s.keys === 'string' && s.keys.length <= 40 && parseKeys(s.keys) ? withCheck({ do: 'keys' as const, keys: s.keys }) : null;
+  if (s.do === 'wait') return only(s, ['do', 'ms', 'expect']) && Number.isInteger(s.ms) && (s.ms as number) >= 100 && (s.ms as number) <= PLAN_WAIT_MAX_MS ? withCheck({ do: 'wait' as const, ms: s.ms as number }) : null;
   if (s.do === 'type') return only(s, ['do', 'text', 'expect']) && typeof s.text === 'string' && s.text.length >= 1 && fieldText(s.text, POINTER_LIMITS.text) ? withCheck({ do: 'type' as const, text: s.text }) : null;
   return null;
 }
@@ -393,23 +403,27 @@ function parsePointer(tool: 'system_ui_point' | 'system_ui_type', app: string, a
     return ok && only(a, ['app', 'text']) ? { tool, app, text: a.text as string } : null;
   }
   const action = a.action;
+  const hold = heldKeys(a.hold);
+  // Held for something the pointer does: moving it alone presses nothing.
+  if (hold === null || (hold && action === 'move')) return null;
+  const held = hold ? { hold } : {};
   if (action === 'path') {
-    if (!only(a, ['app', 'action', 'points', 'x', 'y']) || !Array.isArray(a.points) || a.points.length < 2 || a.points.length > POINTER_LIMITS.pathPoints) return null;
+    if (!only(a, ['app', 'action', 'points', 'x', 'y', 'hold']) || !Array.isArray(a.points) || a.points.length < 2 || a.points.length > POINTER_LIMITS.pathPoints) return null;
     const points = a.points.map((p: unknown) => (Array.isArray(p) && p.length === 2 && coord(p[0]) && coord(p[1]) ? ([p[0], p[1]] as [number, number]) : null));
     if (!points.every((p): p is [number, number] => p !== null)) return null;
     // x and y, when given, are the first point (as every other action names where it starts).
     if ((a.x !== undefined && a.x !== points[0][0]) || (a.y !== undefined && a.y !== points[0][1])) return null;
-    return { tool, app, action, x: points[0][0], y: points[0][1], points };
+    return { tool, app, action, x: points[0][0], y: points[0][1], points, ...held };
   }
   if (!(POINTER_ACTIONS as readonly unknown[]).includes(action) || !coord(a.x) || !coord(a.y)) return null;
   const { x, y } = a as { x: number; y: number };
   if (action === 'drag') {
-    return coord(a.to_x) && coord(a.to_y) && only(a, ['app', 'action', 'x', 'y', 'to_x', 'to_y']) ? { tool, app, action, x, y, toX: a.to_x, toY: a.to_y } : null;
+    return coord(a.to_x) && coord(a.to_y) && only(a, ['app', 'action', 'x', 'y', 'to_x', 'to_y', 'hold']) ? { tool, app, action, x, y, toX: a.to_x, toY: a.to_y, ...held } : null;
   }
   if (action === 'scroll') {
     const dx = a.dx ?? 0;
     const dy = a.dy ?? 0;
-    return lines(dx) && lines(dy) && (dx !== 0 || dy !== 0) && only(a, ['app', 'action', 'x', 'y', 'dx', 'dy']) ? { tool, app, action, x, y, dx, dy } : null;
+    return lines(dx) && lines(dy) && (dx !== 0 || dy !== 0) && only(a, ['app', 'action', 'x', 'y', 'dx', 'dy', 'hold']) ? { tool, app, action, x, y, dx, dy, ...held } : null;
   }
-  return only(a, ['app', 'action', 'x', 'y']) ? { tool, app, action: action as Exclude<PointerAction, 'drag' | 'scroll' | 'path'>, x, y } : null;
+  return only(a, ['app', 'action', 'x', 'y', 'hold']) ? { tool, app, action: action as Exclude<PointerAction, 'drag' | 'scroll' | 'path'>, x, y, ...held } : null;
 }

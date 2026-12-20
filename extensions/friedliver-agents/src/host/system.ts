@@ -13,7 +13,7 @@ import path from 'node:path';
 import type { SystemCall } from '../bridge/protocol';
 import { siteOrigin } from '../shared/permissions';
 import { SYSTEM_LIMITS, SYSTEM_TOOLS, smoothPath, WINDOW_WORDS, type PlanCheck, type PlanStep, type SystemTool, DEFAULT_OFF, insideDepth, isBrowserApp, isDangerousApp, isUiTool, KEY_NAMES, type KeyCombo, keysWords, parseKeys, UI_ID, uiOutline, type UiNode, winKeysWords } from '../shared/system';
-import type { PointerCall } from '../bridge/protocol';
+import type { HeldKey, PointerCall } from '../bridge/protocol';
 import { hasLineBreak } from '../shared/readText';
 import { appKey, matchRunningApp, processNamesFor } from '../shared/appNames';
 import { moneySummary } from '../shared/moneyCard';
@@ -1491,10 +1491,45 @@ const PS_UI_POINTER_CS = String.raw`
     return SendMouse(MLeftUp, 0, 0, 0) && ok;
   }
 
-  public static string PtPointer(int pid, string action, int x, int y, int a, int b, bool expect, int expWindow, string expRole, string expName, string path) {
+  /// Modifier keys held for one pointer action ("shift,ctrl"): Windows' keys, each once; null for a name it does not send.
+  static List<ushort> HeldKeys(string hold) {
+    var vks = new List<ushort>();
+    foreach (var m in (hold ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) {
+      // cmd is Ctrl on Windows, as system_ui_keys has it.
+      ushort vk = m == "shift" ? (ushort)0x10 : (m == "ctrl" || m == "cmd") ? (ushort)0x11 : m == "alt" ? (ushort)0x12 : (ushort)0;
+      if (vk == 0) return null;
+      if (!vks.Contains(vk)) vks.Add(vk);
+    }
+    return vks;
+  }
+  /// Down in order, or up in reverse order. Marked as FriedLiver's, like every key it sends.
+  static bool PressHeld(List<ushort> vks, bool up) {
+    var all = new List<PtInput>();
+    if (up) for (int k = vks.Count - 1; k >= 0; k--) all.Add(KeyInput(vks[k], true));
+    else foreach (var vk in vks) all.Add(KeyInput(vk, false));
+    if (all.Count == 0) return true;
+    var arr = all.ToArray();
+    return SendInput((uint)arr.Length, arr, Marshal.SizeOf(typeof(PtInput))) == arr.Length;
+  }
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  /// After a pointer step was stopped part way: lets go of Shift, Ctrl, Alt and the mouse buttons that are down now.
+  public static string PtRelease() {
+    try {
+      var down = new List<ushort>();
+      foreach (ushort vk in new ushort[] { 0x10, 0x11, 0x12 }) if ((GetAsyncKeyState(vk) & 0x8000) != 0) down.Add(vk);
+      PressHeld(down, true);
+      if ((GetAsyncKeyState(0x01) & 0x8000) != 0) SendMouse(MLeftUp, 0, 0, 0);
+      if ((GetAsyncKeyState(0x02) & 0x8000) != 0) SendMouse(MRightUp, 0, 0, 0);
+      return Answer("ok", true);
+    } catch (Exception x2) { return Failed(x2); }
+  }
+
+  public static string PtPointer(int pid, string action, int x, int y, int a, int b, bool expect, int expWindow, string expRole, string expName, string path, string hold) {
     try {
       Aware();
       if (Array.IndexOf(new string[] { "click", "double_click", "right_click", "move", "drag", "scroll", "path" }, action) < 0) return Answer("error", "not an action FriedLiver takes");
+      var held = HeldKeys(hold);
+      if (held == null) return Answer("error", "not a modifier FriedLiver sends");
       var stroke = action == "path" ? Stroke(path) : null;
       if (action == "path" && (stroke == null || stroke.Count < 2)) return Answer("error", "not a stroke FriedLiver draws");
       PtRect r;
@@ -1532,7 +1567,11 @@ const PS_UI_POINTER_CS = String.raw`
         }
       }
       if (!Ours(pid)) return Answer("error", "background");
-      bool ok = onScreen != null ? Draw(onScreen) : Mouse(action, sx, sy, ex, ey, a, b);
+      bool ok;
+      // The keys held go down just before the action and up just after it, in reverse order, whatever happens.
+      if (!PressHeld(held, false)) { PressHeld(held, true); return Answer("error", "the keys could not be held"); }
+      try { ok = onScreen != null ? Draw(onScreen) : Mouse(action, sx, sy, ex, ey, a, b); }
+      finally { PressHeld(held, true); }
       System.Threading.Thread.Sleep(60);
       return ok ? Sized(pid, h, r, "ok", true) : Answer("error", "the mouse event could not be made");
     } catch (Exception x2) { return Failed(x2); }
@@ -1776,7 +1815,9 @@ const UI_CALLS = {
   uiKeys: pinned(psHeld(String.raw`[FlUi]::Keys([int]$d.pid, [string]$d.send)`)),
   uiWindow: pinned(String.raw`[FlUi]::PtWindow([int]$d.pid)`),
   uiPoint: pinned(String.raw`[FlUi]::PtPoint([int]$d.pid, [int]$d.x, [int]$d.y)`),
-  uiPointer: pinned(psHeld(String.raw`[FlUi]::PtPointer([int]$d.pid, [string]$d.action, [int]$d.x, [int]$d.y, [int]$d.a, [int]$d.b, ($null -ne $d.expected), [int]$d.expected.window, [string]$d.expected.role, [string]$d.expected.name, [string]$(if ($d.expected -and $d.expected.path) { @($d.expected.path | ForEach-Object { '' + $_[0] + ',' + $_[1] }) -join ';' } else { '' }))`)),
+  uiPointer: pinned(psHeld(String.raw`[FlUi]::PtPointer([int]$d.pid, [string]$d.action, [int]$d.x, [int]$d.y, [int]$d.a, [int]$d.b, ($null -ne $d.expected), [int]$d.expected.window, [string]$d.expected.role, [string]$d.expected.name, [string]$(if ($d.expected -and $d.expected.path) { @($d.expected.path | ForEach-Object { '' + $_[0] + ',' + $_[1] }) -join ';' } else { '' }), [string]$(if ($d.expected -and $d.expected.hold) { @($d.expected.hold) -join ',' } else { '' }))`)),
+  /** After a pointer step stopped part way: lets go of the modifier keys and mouse buttons that are down. */
+  uiRelease: String.raw`[FlUi]::PtRelease()`,
   uiFocused: pinned(String.raw`[FlUi]::PtFocused([int]$d.pid)`),
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
   /** Looked for again and again while system_open waits for a Store app's window: in the host, no new PowerShell each time. */
@@ -1879,6 +1920,7 @@ if ($p.MainWindowHandle -eq 0) { throw 'That process has no window.' }
   uiPointer: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiPointer}`,
   uiFocused: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiFocused}`,
   uiType: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiType}`,
+  uiRelease: `${PS_UI_POINTER_TYPE}${UI_CALLS.uiRelease}`,
   /** system_window: tile, full screen, maximize, restore, minimize, or (for checks) where the window is. A one-off script. */
   uiArrange: `${PS_WINDOW_TYPE}${String.raw`[Console]::Out.WriteLine([FlWin]::Arrange([int]$d.pid, [string]$d.action, [string]$d.window))`}`,
 };
@@ -3876,6 +3918,8 @@ export class SystemControl {
         return ps(PS.uiArrange, { action: a });
       case 'type':
         return ps(PS.uiType, { text: input ?? '' });
+      case 'release':
+        return ps(PS.uiRelease, {});
       default:
         throw new Error(`Not an app-control request: ${command}`);
     }
@@ -4185,8 +4229,13 @@ export class SystemControl {
         break;
       }
     }
+    // Modifier keys held for this one action (shift+click, alt+drag): down just before it, let go just after, in
+    // reverse order, by the helper in the same run. Never left down for a later step (skydive: held inputs).
+    const hold = 'hold' in call && call.hold?.length ? call.hold : undefined;
+    if (hold && this.platform === 'linux') throw new Error('Holding keys with the pointer is not on Linux yet: click without them, or use system_ui_keys.');
+    if (hold) text += ` holding ${hold.map((k) => HELD_WORDS[k][this.platform === 'mac' ? 0 : 1]).join('+')}`;
     // What the user approved, for the helper to compare with what is there once the app is in front.
-    const expected = JSON.stringify({ window: at.window, role: typeof at.role === 'string' ? at.role : '', name: typeof at.name === 'string' ? at.name : '', ...(stroke.length ? { path: stroke } : {}) });
+    const expected = JSON.stringify({ window: at.window, role: typeof at.role === 'string' ? at.role : '', name: typeof at.name === 'string' ? at.name : '', ...(stroke.length ? { path: stroke } : {}), ...(hold ? { hold } : {}) });
     const exec = this.uiExec(['pointer', pid, call.action, String(call.x), String(call.y), ...extra], expected);
     // Moving the pointer presses nothing; anything else on a control named Send, Delete or Pay does what it says (a
     // drag, at either end). In a browser, an unnamed or vaguely named spot is the browser's risk only: the owner's
@@ -4208,7 +4257,13 @@ export class SystemControl {
       run: async (signal) => {
         // Words read from a picture are checked again from a new picture just before acting.
         if (said) await this.screen.recheck(app, call.x, call.y, said, signal);
-        const done = await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
+        const done = await this.guarded(signal, shown)
+          // Cut off or failed while keys were held (a helper stopped part way lets go of nothing): let go of them now.
+          .catch(async (err: unknown) => {
+            if (hold) await this.releaseHeld(app.pid);
+            throw err;
+          })
+          .finally(() => this.usedShots(app.pid));
         // The id system_screenshot_window takes: the CGWindowID on the Mac, the process id on Windows ("shot").
         const id = [done.shot, at.shot, done.window, at.window].find((n) => Number.isSafeInteger(n));
         return `Done: ${text} in ${app.name}. Take a new screenshot (system_screenshot_window${Number.isSafeInteger(id) ? `, window ${id}` : ''}) before the next step: what is on screen has likely changed.`;
@@ -4221,7 +4276,7 @@ export class SystemControl {
   private async preparePlan(call: Extract<SystemCall, { tool: 'system_ui_plan' }>): Promise<Prepared> {
     const app = await this.uiApp(call.app);
     const mode = this.deps.appControl?.() ?? 'careful';
-    const asCall = (s: PlanStep): SystemCall =>
+    const asCall = (s: Exclude<PlanStep, { do: 'wait' }>): SystemCall =>
       s.do === 'keys'
         ? { tool: 'system_ui_keys', app: call.app, keys: s.keys }
         : s.do === 'type'
@@ -4233,6 +4288,11 @@ export class SystemControl {
     const shown: (Prepared | undefined)[] = [];
     for (const [i, step] of call.steps.entries()) {
       let p: Prepared | undefined;
+      // A wait touches nothing: nothing to prepare or approve.
+      if (step.do === 'wait') {
+        shown.push(undefined);
+        continue;
+      }
       try {
         p = await this.prepare(asCall(step));
       } catch (err) {
@@ -4246,6 +4306,7 @@ export class SystemControl {
     const selectAt = call.steps.findIndex((s) => s.do === 'keys' && isSelectAll(parseKeys(s.keys)));
     const overwrite = shown.some((p) => p?.overwrite) || (selectAt >= 0 && call.steps.slice(selectAt + 1).some((s) => s.do === 'type') && !this.emptyDocument(app.pid) && !this.ownDocument(app.pid));
     const line = (step: PlanStep, i: number, steady: boolean) => {
+      if (step.do === 'wait') return `${i + 1}. ${waitWords(step)}`;
       const p = shown[i];
       const words = p ? (steady ? (p.steady ?? p.text) : p.text) : `${step.do} #${'id' in step ? step.id : ''} (not there yet: named and checked when it is reached)`;
       return `${i + 1}. ${words}${step.expect ? `, then check ${checkWords(step.expect)}` : ''}`;
@@ -4258,6 +4319,11 @@ export class SystemControl {
         const stop = (why: string) => `Stopped at step ${i + 1} of ${call.steps.length}${i ? ` (steps 1–${i} were done)` : ''}: ${why}`;
         // A new instruction from the person: the steps not started are dropped, and the agent plans again.
         if (hooks?.redirected?.()) return `${stop(`the person sent a new instruction, so steps ${i + 1}–${call.steps.length} were not run.`)}\n\n${await this.windowNow(app, signal)}`;
+        if (step.do === 'wait') {
+          const missed = await this.waitStep(app, step, signal);
+          if (missed) return `${stop(`waited ${step.ms / 1000} s, but ${missed}`)}\n\n${await this.windowNow(app, signal)}`;
+          continue;
+        }
         let p: Prepared;
         try {
           p = await this.prepare(asCall(step));
@@ -4306,33 +4372,69 @@ export class SystemControl {
     };
   }
 
+  /**
+   * A plan's wait (skydive: "wait for the expected window, menu, field, or dialog with a bounded deadline"): with
+   * `expect`, until the window shows it or `ms` runs out ('' once it does, else what is wrong); without, `ms`. Stopped
+   * at once by `signal`.
+   */
+  private async waitStep(app: RunningApp, step: Extract<PlanStep, { do: 'wait' }>, signal: AbortSignal): Promise<string> {
+    const deadline = Date.now() + step.ms;
+    const pause = (ms: number) =>
+      new Promise<void>((resolve, reject) => {
+        if (signal.aborted) return reject(signal.reason instanceof Error ? signal.reason : new Error('Stopped.'));
+        const t = setTimeout(() => (signal.removeEventListener('abort', off), resolve()), Math.max(0, ms));
+        const off = () => (clearTimeout(t), reject(signal.reason instanceof Error ? signal.reason : new Error('Stopped.')));
+        signal.addEventListener('abort', off, { once: true });
+      });
+    if (!step.expect) {
+      await pause(step.ms);
+      return '';
+    }
+    let last = '';
+    while (Date.now() < deadline) {
+      last = await this.checkOnce(app, step.expect, signal);
+      if (!last) return '';
+      await pause(Math.min(250, deadline - Date.now()));
+    }
+    return last || (await this.checkOnce(app, step.expect, signal));
+  }
+
+  /**
+   * Lets go of every modifier key and mouse button FriedLiver's events could have left down (the helper was stopped
+   * between its key down and key up). Only those that are down are let go. Best effort: a failure here is logged.
+   */
+  async releaseHeld(pid: number): Promise<void> {
+    try {
+      await this.ui<{ ok?: boolean }>(this.uiExec(['release', String(pid)]), new AbortController().signal);
+    } catch {
+      // Nothing more to do here: the step's own error goes to the agent, and a key still down shows to the person.
+    }
+  }
+
   /** What a plan's check found wrong, or '' when the window shows what it should. */
   private async check(app: RunningApp, want: PlanCheck, signal: AbortSignal): Promise<string> {
-    const args = ['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)];
     // A moment for the window to catch up, a few times: a check is of where the window settles.
     let last = '';
     for (let tries = 0; tries < 4; tries++) {
       if (tries) await new Promise((r) => setTimeout(r, 300));
-      const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(args, signal);
-      const nodes = tidyNodes(v.nodes ?? []);
-      const title = plain(v.title ?? '', 200);
-      if (want.title !== undefined && !title.includes(want.title)) {
-        last = `the window's title is “${title}”, not one with “${want.title}”.`;
-        continue;
-      }
-      if (want.id === undefined && want.role === undefined && want.name === undefined) return '';
-      const hit = nodes.find((n) => (want.id === undefined || n.id === want.id) && (want.role === undefined || n.role === want.role) && (want.name === undefined || n.name === want.name));
-      if (!hit) {
-        last = `the window shows no ${checkWords({ ...want, value: undefined, title: undefined })}.`;
-        continue;
-      }
-      if (want.value !== undefined && (hit.value ?? '') !== plain(want.value, 300)) {
-        last = `#${hit.id} holds “${hit.value ?? ''}”, not “${want.value}”.`;
-        continue;
-      }
-      return '';
+      last = await this.checkOnce(app, want, signal);
+      if (!last) return '';
     }
     return last;
+  }
+
+  /** One look at the window for a check: '' when it shows what it should, else what is wrong. */
+  private async checkOnce(app: RunningApp, want: PlanCheck, signal: AbortSignal): Promise<string> {
+    const args = ['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)];
+    const v = await this.ui<{ title?: string; nodes?: UiNode[] }>(args, signal);
+    const nodes = tidyNodes(v.nodes ?? []);
+    const title = plain(v.title ?? '', 200);
+    if (want.title !== undefined && !title.includes(want.title)) return `the window's title is “${title}”, not one with “${want.title}”.`;
+    if (want.id === undefined && want.role === undefined && want.name === undefined) return '';
+    const hit = nodes.find((n) => (want.id === undefined || n.id === want.id) && (want.role === undefined || n.role === want.role) && (want.name === undefined || n.name === want.name));
+    if (!hit) return `the window shows no ${checkWords({ ...want, value: undefined, title: undefined })}.`;
+    if (want.value !== undefined && (hit.value ?? '') !== plain(want.value, 300)) return `#${hit.id} holds “${hit.value ?? ''}”, not “${want.value}”.`;
+    return '';
   }
 
   /** The window as it is now, framed as content, for a plan's result (empty if it cannot be read). */
@@ -4624,6 +4726,12 @@ const STOPS: ReadonlySet<UiRisk> = new Set(['money', 'caution', 'secrets']);
 /** A plan check in words: “button “Save” = “x””, “a title with “Untitled””. */
 const checkWords = (c: PlanCheck): string =>
   [c.role ?? (c.id || c.name ? 'control' : ''), c.id ? `#${c.id}` : '', c.name ? `“${c.name}”` : '', c.value !== undefined ? `holding “${c.value}”` : '', c.title ? `a title with “${c.title}”` : ''].filter(Boolean).join(' ');
+
+/** A held modifier's name on the card: the Mac's, then Windows' (where cmd is Ctrl, as system_ui_keys has it). */
+const HELD_WORDS: Record<HeldKey, [string, string]> = { cmd: ['⌘', 'Ctrl'], ctrl: ['Control', 'Ctrl'], alt: ['Option', 'Alt'], shift: ['Shift', 'Shift'] };
+
+/** A plan's wait step, on its card: "Wait up to 5 s for a title with “Saved”", or "Wait 2 s". */
+const waitWords = (s: { ms: number; expect?: PlanCheck }): string => (s.expect ? `Wait up to ${s.ms / 1000} s for ${checkWords(s.expect)}` : `Wait ${s.ms / 1000} s`);
 
 /** What an app itself risks: one that holds secrets or runs commands, a browser (any site), or neither. */
 /**

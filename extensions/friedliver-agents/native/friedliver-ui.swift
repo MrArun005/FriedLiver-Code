@@ -655,10 +655,28 @@ func marked(_ event: CGEvent) -> CGEvent {
     return event
 }
 
+/// Modifier keys FriedLiver holds down for one pointer action (shift+click, option+drag): its mouse events carry them.
+var heldFlags: CGEventFlags = []
+/// The modifier keys' own key codes, in the order they go down (and up in reverse).
+let modifierCodes: [(String, CGEventFlags, CGKeyCode)] = [("cmd", .maskCommand, 55), ("shift", .maskShift, 56), ("alt", .maskAlternate, 58), ("ctrl", .maskControl, 59)]
+
+/// Presses the modifier keys down (in order) or lets them go (in reverse), marked as FriedLiver's.
+func holdKeys(_ keys: [(String, CGEventFlags, CGKeyCode)], down: Bool) {
+    for (_, flag, code) in down ? keys : keys.reversed() {
+        if down { heldFlags.insert(flag) } else { heldFlags.remove(flag) }
+        if let e = CGEvent(keyboardEventSource: mouseSource, virtualKey: code, keyDown: down) {
+            e.flags = heldFlags
+            marked(e).post(tap: .cghidEventTap)
+        }
+        usleep(10_000)
+    }
+}
+
 @discardableResult
 func mouse(_ type: CGEventType, _ at: CGPoint, _ button: CGMouseButton = .left, clicks: Int64 = 1) -> Bool {
     guard let event = CGEvent(mouseEventSource: mouseSource, mouseType: type, mouseCursorPosition: at, mouseButton: button) else { return false }
     event.setIntegerValueField(.mouseEventClickState, value: clicks)
+    if !heldFlags.isEmpty { event.flags = heldFlags }
     marked(event).post(tap: .cghidEventTap)
     return true
 }
@@ -677,6 +695,7 @@ func scroll(_ at: CGPoint, dx: Int, dy: Int) -> Bool {
         let wheelX: Int32 = step < abs(dx) ? (dx > 0 ? -1 : 1) : 0
         guard let event = CGEvent(scrollWheelEvent2Source: mouseSource, units: .line, wheelCount: 2, wheel1: wheelY, wheel2: wheelX, wheel3: 0) else { return false }
         event.location = at
+        if !heldFlags.isEmpty { event.flags = heldFlags }
         marked(event).post(tap: .cghidEventTap)
         usleep(12_000)
     }
@@ -1213,6 +1232,16 @@ case "pointer":
             finish(["trusted": true, "error": "covered", "by": NSRunningApplication(processIdentifier: owner)?.localizedName ?? ""])
         }
     }
+    // Modifier keys held for this action only (shift+click, option+drag): checked before anything is pressed, down
+    // just before it, and let go just after it in reverse order, before this helper answers.
+    var hold: [(String, CGEventFlags, CGKeyCode)] = []
+    if let names = expected?["hold"] as? [String] {
+        for name in names {
+            guard let key = modifierCodes.first(where: { $0.0 == name }), !hold.contains(where: { $0.0 == name }) else { finish(["trusted": true, "error": "not a modifier FriedLiver sends"]) }
+            hold.append(key)
+        }
+    }
+    holdKeys(hold, down: true)
     var posted = mouse(.mouseMoved, start)
     usleep(60_000)
     switch action {
@@ -1253,8 +1282,21 @@ case "pointer":
         break
     }
     usleep(60_000)
+    holdKeys(hold, down: false)
     if !posted { finish(["trusted": true, "error": "the mouse event could not be made"]) }
     finish(size.merging(["trusted": true, "ok": true]) { $1 })
+
+case "release":
+    // After a pointer step that was stopped part way (this helper ended between a key's down and its up): every
+    // modifier key and mouse button that is down now is let go. Nothing that is up is touched.
+    let state = CGEventSourceStateID.hidSystemState
+    let down = modifierCodes.filter { CGEventSource.flagsState(state).contains($0.1) }
+    heldFlags = CGEventSource.flagsState(state).intersection([.maskCommand, .maskShift, .maskAlternate, .maskControl])
+    holdKeys(down, down: false)
+    let at = CGEvent(source: nil)?.location ?? .zero
+    if CGEventSource.buttonState(state, button: .left) { mouse(.leftMouseUp, at) }
+    if CGEventSource.buttonState(state, button: .right) { mouse(.rightMouseUp, at, .right) }
+    finish(["trusted": true, "ok": true])
 
 case "arrange":
     guard arguments.count == 4 else { usage() }

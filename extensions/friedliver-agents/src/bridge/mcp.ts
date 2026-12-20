@@ -6,7 +6,7 @@
 // With the MCP SDK, zod and ajv in it, each one held about 10 MB more than the
 // runtime itself; written out here, it holds next to nothing.
 import { AGENT_KEYS } from '../shared/model';
-import { PLAN_MAX, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
+import { PLAN_MAX, PLAN_WAIT_MAX_MS, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { SAY_LIMITS } from '../shared/say';
 import { CARD_SIZE_NAMES } from '../shared/cardStyle';
@@ -15,7 +15,7 @@ import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
-import { BRIDGE_LIMITS, parseCall, type BridgeCall } from './protocol';
+import { BRIDGE_LIMITS, HELD_KEYS, parseCall, type BridgeCall } from './protocol';
 
 /** The look of the answer cards and the notes' text, when the person asks for another (shared/cardStyle.ts). */
 const STYLE_WORDS =
@@ -723,6 +723,14 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
           dy: { ...LINES, description: 'For "scroll" only: lines (wheel notches on Windows), positive scrolls down.' },
           dx: { ...LINES, description: 'For "scroll" only: lines (wheel notches on Windows), positive scrolls right.' },
           points: { type: 'array', minItems: 2, maxItems: POINTER_LIMITS.pathPoints, items: { type: 'array', items: PIXEL, minItems: 2, maxItems: 2 }, description: 'For "path" only (required there): the stroke\'s points, [x, y] pixels of the screenshot.' },
+          hold: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 4,
+            uniqueItems: true,
+            items: { type: 'string', enum: [...HELD_KEYS] },
+            description: 'Modifier keys held down for this one action and let go right after it (shift-click to select a range, cmd- or ctrl-click to add to a selection, option- or alt-drag to copy). Not for move, not with screen: true. On Windows cmd is Ctrl. macOS and Windows.',
+          },
         },
         ['app', 'x', 'y', 'action'],
       ),
@@ -740,7 +748,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
       name: 'system_ui_plan',
       title: 'Run several steps in an app',
       description:
-        `Runs up to ${PLAN_MAX} steps in one app back to back, approved once: each \`press\`, \`select\`, \`focus\` or \`set_value\` on a control id from system_ui_read, \`keys\` (as system_ui_keys) or \`type\` (as system_ui_type), each with an optional \`expect\` checked in the window afterwards (a control by id, role or name, its value, or words in the title). ` +
+        `Runs up to ${PLAN_MAX} steps in one app back to back, approved once: each \`press\`, \`select\`, \`focus\` or \`set_value\` on a control id from system_ui_read, \`keys\` (as system_ui_keys), \`type\` (as system_ui_type) or \`wait\` (\`ms\`, at most ${PLAN_WAIT_MAX_MS / 1000} s: with \`expect\`, until the window shows it, for a slow window, menu or dialog; it fails when that does not come), each with an optional \`expect\` checked in the window afterwards (a control by id, role or name, its value, or words in the title). ` +
         'It stops at the first check that fails, and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that step on its own. Ids for controls that appear only after an earlier step (a dialog) are named and checked when reached. Returns what was done and the window as it is now. macOS and Windows.' +
         ASKS,
       inputSchema: schema(
@@ -753,7 +761,8 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
             items: {
               type: 'object',
               properties: {
-                do: { type: 'string', enum: ['press', 'select', 'focus', 'set_value', 'keys', 'type'] },
+                do: { type: 'string', enum: ['press', 'select', 'focus', 'set_value', 'keys', 'type', 'wait'] },
+                ms: { type: 'integer', minimum: 100, maximum: PLAN_WAIT_MAX_MS, description: 'For "wait": how long at most (with expect: until it holds).' },
                 id: { type: 'string', pattern: UI_ID.source },
                 value: { type: 'string', maxLength: SYSTEM_LIMITS.uiValue },
                 keys: { type: 'string', maxLength: 40 },
