@@ -1,7 +1,7 @@
 // Instant voice commands (shared/instant.ts): matched before the agent, run as one system_* call through the same
 // approvals, falling back to the agent when they cannot be done that way.
 import { describe, expect, it } from 'vitest';
-import type { SystemCall } from '../src/bridge/protocol';
+import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { VoiceRun, type VoiceCore } from '../src/host/voiceRun';
 import { asksLess, instantCall, matchInstant, matchModeChange, refused, type ModeChange } from '../src/shared/instant';
 import { parseKeys } from '../src/shared/system';
@@ -47,6 +47,175 @@ describe('the instant grammar', () => {
     const line = (o: object) => JSON.stringify({ v: 1, ...o });
     expect(parseVoiceMessage(line({ type: 'final', utterance: 'u1', seq: 0, text: 'scroll down', front: 'chrome' }))).toMatchObject({ front: 'chrome' });
     expect(parseVoiceMessage(line({ type: 'final', utterance: 'u1', seq: 0, text: 'scroll down', front: 'a;b"c' }))).not.toHaveProperty('front');
+  });
+});
+
+/** The call as the bridge would take it from an agent: an instant command never sends one an agent could not. */
+const bridgeTakes = (call: SystemCall): boolean => {
+  const { tool, ...args } = call;
+  return parseCall(tool, args) !== null;
+};
+
+describe('zoom', () => {
+  it('knows zoom in, out and reset', () => {
+    expect(matchInstant('Zoom in.')).toEqual({ kind: 'zoom', dir: 'in' });
+    expect(matchInstant('zoom out a little please')).toEqual({ kind: 'zoom', dir: 'out' });
+    expect(matchInstant('Reset zoom.')).toEqual({ kind: 'zoom', dir: 'reset' });
+    expect(matchInstant('reset the zoom')).toEqual({ kind: 'zoom', dir: 'reset' });
+    for (const t of ['zoom in on the chart', 'Zoom out of the map and find Paris.', 'zoom', 'reset everything']) expect(matchInstant(t), t).toBeNull();
+  });
+
+  it('is Ctrl on Windows and Linux, Cmd on the Mac', () => {
+    const keys = (dir: 'in' | 'out' | 'reset', mac: boolean) => (instantCall({ kind: 'zoom', dir }, 'chrome', undefined, mac)?.call as { keys: string }).keys;
+    expect([keys('in', false), keys('out', false), keys('reset', false)]).toEqual(['ctrl+=', 'ctrl+-', 'ctrl+0']);
+    expect([keys('in', true), keys('out', true), keys('reset', true)]).toEqual(['cmd+=', 'cmd+-', 'cmd+0']);
+    for (const k of ['ctrl+=', 'ctrl+-', 'ctrl+0', 'cmd+=', 'cmd+-', 'cmd+0']) expect(parseKeys(k), k).toBeDefined();
+    expect(instantCall({ kind: 'zoom', dir: 'in' }, undefined), 'no app in front: the agent').toBeUndefined();
+  });
+
+  it('"more" zooms once more the same way; "again" repeats a reset too', () => {
+    const zoomIn = { kind: 'zoom', dir: 'in' } as const;
+    expect(instantCall({ kind: 'more', little: false }, 'msedge', zoomIn)?.call).toEqual({ tool: 'system_ui_keys', app: 'msedge', keys: 'ctrl+=' });
+    expect(instantCall({ kind: 'more', little: false }, 'msedge', { kind: 'zoom', dir: 'reset' })).toBeUndefined();
+    expect(instantCall({ kind: 'again' }, 'msedge', { kind: 'zoom', dir: 'reset' }, true)?.call).toEqual({ tool: 'system_ui_keys', app: 'msedge', keys: 'cmd+0' });
+  });
+});
+
+describe('press', () => {
+  it('knows the listed keys, alone or with modifiers', () => {
+    expect(matchInstant('Press enter.')).toEqual({ kind: 'press', mods: [], key: 'return' });
+    expect(matchInstant('press return')).toEqual({ kind: 'press', mods: [], key: 'return' });
+    expect(matchInstant('Press Escape.')).toEqual({ kind: 'press', mods: [], key: 'escape' });
+    expect(matchInstant('hit the escape key')).toEqual({ kind: 'press', mods: [], key: 'escape' });
+    expect(matchInstant('press tab')).toEqual({ kind: 'press', mods: [], key: 'tab' });
+    expect(matchInstant('press space')).toEqual({ kind: 'press', mods: [], key: 'space' });
+    expect(matchInstant('press backspace')).toEqual({ kind: 'press', mods: [], key: 'backspace' });
+    expect(matchInstant('press delete')).toEqual({ kind: 'press', mods: [], key: 'delete' });
+    expect(matchInstant('press the down arrow')).toEqual({ kind: 'press', mods: [], key: 'down' });
+    expect(matchInstant('press left')).toEqual({ kind: 'press', mods: [], key: 'left' });
+    expect(matchInstant('press page down')).toEqual({ kind: 'press', mods: [], key: 'pagedown' });
+    expect(matchInstant('press home')).toEqual({ kind: 'press', mods: [], key: 'home' });
+    expect(matchInstant('press end')).toEqual({ kind: 'press', mods: [], key: 'end' });
+    expect(matchInstant('Press F5.')).toEqual({ kind: 'press', mods: [], key: 'f5' });
+    expect(matchInstant('press f12')).toEqual({ kind: 'press', mods: [], key: 'f12' });
+    expect(matchInstant('Press control T.')).toEqual({ kind: 'press', mods: ['ctrl'], key: 't' });
+    expect(matchInstant('press Ctrl+Shift+T')).toEqual({ kind: 'press', mods: ['ctrl', 'shift'], key: 't' });
+    expect(matchInstant('press command t')).toEqual({ kind: 'press', mods: ['cmd'], key: 't' });
+    expect(matchInstant('okay press shift tab please')).toEqual({ kind: 'press', mods: ['shift'], key: 'tab' });
+  });
+
+  it('leaves anything outside the list to the agent', () => {
+    for (const t of ['Press the button.', 'press the send button', 'press it', 'press submit', 'press enter twice', 'press enter and then type hello', 'press a', 'press shift a', 'press control', 'press f13', 'press windows', 'press print screen', 'press']) {
+      expect(matchInstant(t), t).toBeNull();
+    }
+  });
+
+  it('becomes one system_ui_keys call, with Delete per platform', () => {
+    const keys = (said: string, mac = false) => (instantCall(matchInstant(said)!, 'notepad', undefined, mac)?.call as { keys: string } | undefined)?.keys;
+    expect(keys('press enter')).toBe('return');
+    expect(keys('press escape')).toBe('escape');
+    expect(keys('press page up')).toBe('pageup');
+    expect(keys('press f1')).toBe('f1');
+    expect(keys('press control t')).toBe('ctrl+t');
+    expect(keys('press control shift t')).toBe('ctrl+shift+t');
+    expect(keys('press command t'), 'cmd is Ctrl on Windows, as system_ui_keys has it').toBe('cmd+t');
+    // Backspace is system_ui_keys' "delete" everywhere; the Delete key is Windows' forward delete, the Mac's backspace.
+    expect(keys('press backspace')).toBe('delete');
+    expect(keys('press backspace', true)).toBe('delete');
+    expect(keys('press delete')).toBe('forwarddelete');
+    expect(keys('press delete', true)).toBe('delete');
+    for (const said of ['press enter', 'press escape', 'press tab', 'press space', 'press backspace', 'press delete', 'press up', 'press down', 'press left', 'press right', 'press page up', 'press page down', 'press home', 'press end', 'press f1', 'press f12', 'press control t', 'press control shift t', 'press alt left']) {
+      const plan = instantCall(matchInstant(said)!, 'notepad');
+      expect(plan && bridgeTakes(plan.call), said).toBe(true);
+    }
+  });
+
+  it('a combination system_ui_keys refuses (quit, close, switch away) goes to the agent', () => {
+    for (const said of ['press alt f4', 'press control w', 'press command q', 'press alt tab', 'press control alt delete', 'press control escape']) {
+      const cmd = matchInstant(said);
+      expect(cmd, said).not.toBeNull();
+      expect(instantCall(cmd!, 'notepad'), said).toBeUndefined();
+      expect(instantCall(cmd!, 'notepad', undefined, true), said).toBeUndefined();
+    }
+    expect(instantCall({ kind: 'press', mods: [], key: 'return' }, undefined), 'no app in front: the agent').toBeUndefined();
+  });
+});
+
+describe('type', () => {
+  it('types short plain text as said, case and punctuation kept', () => {
+    expect(matchInstant('Type hello world.')).toEqual({ kind: 'type', text: 'hello world' });
+    expect(matchInstant("type Thanks, I'll be there at 5!")).toEqual({ kind: 'type', text: "Thanks, I'll be there at 5!" });
+    expect(matchInstant('Okay, type see you soon')).toEqual({ kind: 'type', text: 'see you soon' });
+    expect(matchInstant('type yes')).toEqual({ kind: 'type', text: 'yes' });
+    expect(matchInstant('type wait...')).toEqual({ kind: 'type', text: 'wait...' });
+    expect(matchInstant('type ok?')).toEqual({ kind: 'type', text: 'ok?' });
+    expect(matchInstant(`type ${'x'.repeat(80)}`)).toEqual({ kind: 'type', text: 'x'.repeat(80) });
+  });
+
+  it('quoted text is always literal, even when it reads like a task', () => {
+    expect(matchInstant('Type "a summary of this page".')).toEqual({ kind: 'type', text: 'a summary of this page' });
+    expect(matchInstant('type “my address”')).toEqual({ kind: 'type', text: 'my address' });
+    expect(matchInstant("type 'the end'")).toEqual({ kind: 'type', text: 'the end' });
+  });
+
+  it('text that reads like a task, or is long, goes to the agent', () => {
+    for (const t of [
+      'Type a summary of this page.',
+      'type the date',
+      'type my email address',
+      'type it in the search box',
+      'type hello in the search box',
+      'type out a reply to Sam',
+      'type up the notes',
+      'type something nice',
+      'type notes about the meeting',
+      'type a reply for me',
+      'type check the project',
+      'Type hello and press enter.',
+      'type hello and then send it to Sam',
+      'type hi, then send it',
+      `type ${'x'.repeat(81)}`,
+      `type "${'x'.repeat(81)}"`,
+      'type',
+      'type ""',
+      'TypeScript is great',
+    ]) {
+      expect(matchInstant(t), t).toBeNull();
+    }
+  });
+
+  it('becomes one system_ui_type call in the app in front', () => {
+    const plan = instantCall({ kind: 'type', text: 'Hello, world' }, 'notepad');
+    expect(plan?.call).toEqual({ tool: 'system_ui_type', app: 'notepad', text: 'Hello, world' });
+    expect(bridgeTakes(plan!.call)).toBe(true);
+    expect(instantCall({ kind: 'type', text: 'hello' }, undefined), 'no app in front: the agent').toBeUndefined();
+  });
+});
+
+describe('open a website', () => {
+  it('a bare domain with a real top-level domain is an https page', () => {
+    expect(matchInstant('Open github.com')).toEqual({ kind: 'site', url: 'https://github.com/' });
+    expect(matchInstant('open amazon.com.')).toEqual({ kind: 'site', url: 'https://amazon.com/' });
+    expect(matchInstant('Open example.com/path')).toEqual({ kind: 'site', url: 'https://example.com/path' });
+    expect(matchInstant('open www.bbc.co.uk please')).toEqual({ kind: 'site', url: 'https://www.bbc.co.uk/' });
+    expect(matchInstant('go to GitHub.com')).toEqual({ kind: 'site', url: 'https://github.com/' });
+    expect(matchInstant('visit wikipedia dot org')).toEqual({ kind: 'site', url: 'https://wikipedia.org/' });
+    expect(matchInstant('open http://example.com')).toEqual({ kind: 'site', url: 'http://example.com/' });
+  });
+
+  it('apps and requests are as before', () => {
+    expect(matchInstant('Open Notepad.')).toEqual({ kind: 'open', app: 'Notepad' });
+    expect(matchInstant('open the settings')).toBeNull();
+    for (const t of ['open readme.md', 'open main.py', 'open notes.zip', 'open github.com and star the repo', 'open user:pass@example.com', 'open .com', 'open github.']) {
+      expect(matchInstant(t)?.kind, t).not.toBe('site');
+    }
+  });
+
+  it('becomes one system_open call with the url, no app in front needed', () => {
+    const plan = instantCall({ kind: 'site', url: 'https://github.com/' }, undefined);
+    expect(plan?.call).toEqual({ tool: 'system_open', url: 'https://github.com/' });
+    expect(bridgeTakes(plan!.call)).toBe(true);
+    expect(instantCall({ kind: 'again' }, undefined, { kind: 'site', url: 'https://github.com/' })?.call).toEqual({ tool: 'system_open', url: 'https://github.com/' });
   });
 });
 
@@ -125,6 +294,48 @@ describe('instant commands in the editor', () => {
       'followUp chat-1 Scroll down.',
     ]);
     expect(replies).toContainEqual({ type: 'error', message: 'The user did not allow this. Carry on without it, or ask the user about it in your reply.' });
+  });
+
+  it('zooms, presses, types and opens pages the same way, by the editor\'s platform', async () => {
+    const { core, calls } = fakeCore(async (c) => (c.tool === 'system_ui_type' ? 'Typed.' : 'Done.'));
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {}, platform: 'darwin' });
+    await run.take({ type: 'partial', utterance: 'u1', seq: 0, text: 'zoom in' });
+    await run.take({ type: 'final', utterance: 'u1', seq: 1, text: 'Zoom in.', front: 'Safari' });
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'More.', front: 'Safari' });
+    await run.take({ type: 'final', utterance: 'u3', seq: 0, text: 'Press delete.', front: 'TextEdit' });
+    await run.take({ type: 'final', utterance: 'u4', seq: 0, text: 'Type "Hello there".', front: 'TextEdit' });
+    await run.take({ type: 'final', utterance: 'u5', seq: 0, text: 'Open github.com.' });
+    // Refused by system_ui_keys: the agent's, with the same words.
+    await run.take({ type: 'final', utterance: 'u6', seq: 0, text: 'Press command Q.', front: 'TextEdit' });
+    await run.idle();
+    run.dispose();
+    expect(calls).toEqual([
+      'create "Zoom in."',
+      'chat-1 {"tool":"system_ui_keys","app":"Safari","keys":"cmd+="}',
+      'chat-1 {"tool":"system_ui_keys","app":"Safari","keys":"cmd+="}',
+      'chat-1 {"tool":"system_ui_keys","app":"TextEdit","keys":"delete"}',
+      'chat-1 {"tool":"system_ui_type","app":"TextEdit","text":"Hello there"}',
+      'chat-1 {"tool":"system_open","url":"https://github.com/"}',
+      'followUp chat-1 Press command Q.',
+    ]);
+  });
+
+  it('typing the person declines on its card (a terminal, a secret) is not handed to the agent', async () => {
+    const { core, calls } = fakeCore(async () => {
+      throw new Error('The user did not allow this. Carry on without it, or ask the user about it in your reply.');
+    });
+    const replies: VoiceOut[] = [];
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), platform: 'win32' });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'Type rm -rf build', front: 'WindowsTerminal' });
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'Press enter.', front: 'WindowsTerminal' });
+    await run.idle();
+    run.dispose();
+    expect(calls).toEqual([
+      'create "Type rm -rf build"',
+      'chat-1 {"tool":"system_ui_type","app":"WindowsTerminal","text":"rm -rf build"}',
+      'chat-1 {"tool":"system_ui_keys","app":"WindowsTerminal","keys":"return"}',
+    ]);
+    expect(replies.filter((r) => r.type === 'error')).toHaveLength(2);
   });
 
   it('is off without the system tools, and for a named agent', async () => {

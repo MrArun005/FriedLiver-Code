@@ -1,15 +1,26 @@
 // Instant voice commands: a few short things said after the wake word that need no model at all, matched before
-// anything goes to an agent: "scroll down", "scroll up a little", "next tab", "previous tab", "open Notepad", "again",
-// "a little more". Each becomes one system_* call, run through the same approvals as an agent's (host/voiceRun.ts →
-// AgentCore.bridgeCall), in the app that was in front when the person spoke (the Companion says which). Anything else,
-// or a command that cannot be done (no app in front, the app isn't installed), goes to the agent as before.
-// ("Stop" is voice.ts's own and stops the agent.)
+// anything goes to an agent: "scroll down", "scroll up a little", "next tab", "previous tab", "zoom in", "press
+// escape", "press control t", "type hello", "open Notepad", "open github.com", "again", "a little more". Each becomes
+// one system_* call, run through the same approvals as an agent's (host/voiceRun.ts → AgentCore.bridgeCall), in the
+// app that was in front when the person spoke (the Companion says which). Anything else, or a command that cannot be
+// done (no app in front, the app isn't installed, a key combination system_ui_keys refuses), goes to the agent as
+// before. ("Stop" is voice.ts's own and stops the agent.)
 import type { SystemCall } from '../bridge/protocol';
+import { parseKeys } from './system';
+
+/** The modifiers "press …" takes, as system_ui_keys names them (cmd is Ctrl on Windows there). */
+export type PressMod = 'cmd' | 'ctrl' | 'alt' | 'shift';
 
 export type Instant =
   | { kind: 'scroll'; dir: 'up' | 'down'; little: boolean }
   | { kind: 'tab'; dir: 'next' | 'previous' }
+  | { kind: 'zoom'; dir: 'in' | 'out' | 'reset' }
+  /** `key`: a name from PRESS_KEYS' values, or one letter or digit (only with a modifier other than shift). */
+  | { kind: 'press'; mods: PressMod[]; key: string }
+  | { kind: 'type'; text: string }
   | { kind: 'open'; app: string }
+  /** A web address said as one ("open github.com"): always https unless http:// was said. */
+  | { kind: 'site'; url: string }
   | { kind: 'again' }
   | { kind: 'more'; little: boolean };
 
@@ -27,14 +38,120 @@ const POLITE = /^(?:(?:ok(?:ay)?|now|please|and|then|just|can you|could you)\s+)
 /** "open the settings", "open it", "open a new file": requests for the agent, not an app's name. */
 const NOT_APPS = new Set(['the', 'a', 'an', 'my', 'it', 'this', 'that', 'these', 'those', 'new', 'file', 'files', 'folder', 'tab', 'window', 'settings', 'up', 'some', 'all', 'and']);
 
+/** POLITE's lead, on the words as said (case and punctuation kept): "Okay, type …", "Please open github.com". */
+const LEAD = /^(?:(?:ok(?:ay)?|now|please|and|then|just|can you|could you)\b[\s,]*)+/i;
+/** POLITE's tail, on the words as said, with the full stop speech recognition ends a sentence with. */
+const TAIL = /(?:[\s,]+(?:please|now|thanks|thank you))*[\s.!?,]*$/i;
+
+/** The most characters "type …" types without a model: anything longer is the agent's. */
+export const TYPE_MAX = 80;
+/**
+ * Unquoted text that starts with one of these reads as a task ("type a summary of this page", "type my address", "type
+ * check the project").
+ */
+const TYPE_TASK_START = new Set(['check', 'checking', 'a', 'an', 'the', 'some', 'any', 'my', 'your', 'our', 'their', 'his', 'her', 'its', 'this', 'that', 'these', 'those', 'it', 'them', 'me', 'something', 'anything', 'everything', 'what', 'whatever', 'how', 'why', 'out', 'up', 'down', 'in', 'into', 'back', 'all']);
+/**
+ * …or says where, about what or for whom ("hello in the search box", "notes about the meeting", "a reply for me"), or
+ * goes on to another step ("hello and press enter", "hi, then send it").
+ */
+const TYPE_TASK_INSIDE = /\b(?:(?:in|into|on|onto|inside|of|about|from) (?:the|this|that|these|those|my|your|our|their|his|her|its|it|a|an)\b|for me\b|and then\b|(?:and|then) (?:press|hit|send|submit|click|save|close|open|type|go)\b)/i;
+// Control characters and direction overrides: never typed (protocol.ts parsePointer refuses them for system_ui_type).
+// eslint-disable-next-line no-control-regex
+const UNTYPABLE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+
+/**
+ * "type <text>": the text, or undefined when it is the agent's. Quoted text ("type 'a summary'") is always typed as
+ * said; unquoted text is typed unless it reads like a task: it starts with a word in TYPE_TASK_START, or has a phrase
+ * TYPE_TASK_INSIDE finds. Either way at most TYPE_MAX characters, one line. One full stop at the end of unquoted text
+ * is dropped (speech recognition adds it); other punctuation is kept.
+ */
+function matchType(raw: string): string | undefined {
+  const m = /^type\s+(.+)$/is.exec(raw.trim().replace(LEAD, ''));
+  if (!m) return undefined;
+  const body = m[1].trim();
+  // Only quotes and stops ('type ""'): nothing to type.
+  if (/^[\s"“”'‘’.!?]*$/.test(body)) return undefined;
+  const quoted = /^["“'‘](.+)["”'’][.!?]?$/s.exec(body);
+  let text: string;
+  if (quoted) text = quoted[1].trim();
+  else {
+    text = body.replace(/(?<!\.)\.$/, '').trim();
+    const first = text.toLowerCase().replace(/[^\p{L}\p{N}' ].*$/u, '').split(' ')[0];
+    if (TYPE_TASK_START.has(first) || TYPE_TASK_INSIDE.test(text)) return undefined;
+  }
+  return text && text.length <= TYPE_MAX && !UNTYPABLE.test(text) ? text : undefined;
+}
+
+/**
+ * Top-level domains "open <site>" takes, a fixed list of common ones. Some that are also common file name endings are
+ * left out (.md, .py, .sh, .rs, .pl, .ps, .zip, .mov), so "open readme.md" is not taken for a website.
+ */
+const SITE_TLDS = new Set(['com', 'org', 'net', 'edu', 'gov', 'mil', 'int', 'io', 'dev', 'app', 'ai', 'co', 'me', 'info', 'biz', 'xyz', 'tech', 'site', 'online', 'store', 'shop', 'blog', 'news', 'page', 'cloud', 'design', 'gg', 'tv', 'fm', 'ly',
+  'us', 'uk', 'ca', 'au', 'nz', 'ie', 'de', 'fr', 'es', 'it', 'nl', 'be', 'ch', 'at', 'se', 'no', 'fi', 'dk', 'pt', 'cz', 'gr', 'ru', 'ua', 'tr', 'il', 'in', 'jp', 'cn', 'kr', 'tw', 'hk', 'sg', 'my', 'id', 'th', 'vn', 'ph', 'br', 'mx', 'ar', 'cl', 'za', 'eu', 'ae', 'sa', 'pk', 'ng', 'ke', 'eg']);
+/** A host and an optional path, said as one word: "github.com", "www.example.co.uk/path", "https://example.com". */
+const SITE = /^(?:(https?):\/\/)?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,24}))(\/[\w\-.~/%?=&#+]*)?$/i;
+
+/** "open github.com", "go to example.com/path", "visit amazon dot com": the https URL, or undefined. */
+function matchSite(raw: string): string | undefined {
+  const m = /^(?:open|go to|visit)\s+(.+)$/is.exec(raw.trim().replace(LEAD, ''));
+  if (!m) return undefined;
+  const where = m[1].replace(TAIL, '').replace(/\s+dot\s+/gi, '.');
+  const s = SITE.exec(where);
+  if (!s || !SITE_TLDS.has(s[3].toLowerCase())) return undefined;
+  try {
+    const url = new URL(`${(s[1] ?? 'https').toLowerCase()}://${s[2].toLowerCase()}${s[4] ?? ''}`);
+    return url.username || url.password ? undefined : url.href;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The keys "press …" names, said → system_ui_keys' name ('backspace' and 'delete' are resolved per platform). */
+const PRESS_KEYS: Readonly<Record<string, string>> = {
+  enter: 'return', return: 'return', escape: 'escape', esc: 'escape', tab: 'tab', space: 'space', spacebar: 'space', 'space bar': 'space',
+  backspace: 'backspace', 'back space': 'backspace', delete: 'delete', del: 'delete',
+  up: 'up', down: 'down', left: 'left', right: 'right', 'up arrow': 'up', 'down arrow': 'down', 'left arrow': 'left', 'right arrow': 'right',
+  'arrow up': 'up', 'arrow down': 'down', 'arrow left': 'left', 'arrow right': 'right',
+  'page up': 'pageup', pageup: 'pageup', 'page down': 'pagedown', pagedown: 'pagedown', home: 'home', end: 'end',
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`f${i + 1}`, `f${i + 1}`])),
+};
+const PRESS_MODS: Readonly<Record<string, PressMod>> = { control: 'ctrl', ctrl: 'ctrl', command: 'cmd', cmd: 'cmd', shift: 'shift', alt: 'alt', option: 'alt' };
+
+/** "press escape", "hit enter", "press control shift t": the keys, or null for anything else ("press the button"). */
+function matchPress(said: string): Instant | null {
+  const m = /^(?:press|hit) (?:the )?(.+?)(?: key)?$/.exec(said);
+  if (!m) return null;
+  const parts = m[1].split(' ');
+  const mods: PressMod[] = [];
+  while (parts.length > 1 && Object.hasOwn(PRESS_MODS, parts[0])) {
+    const mod = PRESS_MODS[parts.shift()!];
+    if (!mods.includes(mod)) mods.push(mod);
+  }
+  const named = parts.join(' ');
+  if (Object.hasOwn(PRESS_KEYS, named)) return { kind: 'press', mods, key: PRESS_KEYS[named] };
+  // One letter or digit only in a combination ("control t"): bare, it is text, and typing is "type …".
+  if (/^[a-z0-9]$/.test(named) && mods.some((x) => x !== 'shift')) return { kind: 'press', mods, key: named };
+  return null;
+}
+
 /** The command these words are, or null for anything else. */
 export function matchInstant(text: string): Instant | null {
+  // On the words as said: what is typed keeps its case and punctuation, and a web address its dots.
+  const typed = matchType(text);
+  if (typed !== undefined) return { kind: 'type', text: typed };
+  const url = matchSite(text);
+  if (url) return { kind: 'site', url };
   const said = (POLITE.exec(words(text))?.[1] ?? '').trim();
   if (!said || said.split(' ').length > 6) return null;
   let m = /^(?:scroll|page|go) (down|up)(?: (?:a (?:little|bit)|a little bit|slightly))?$/.exec(said);
   if (m) return { kind: 'scroll', dir: m[1] as 'up' | 'down', little: / (?:little|bit)$|slightly$/.test(said) };
   m = /^(?:go to |switch to )?(?:the )?(next|previous|prev|last) tab$/.exec(said);
   if (m) return { kind: 'tab', dir: m[1] === 'next' ? 'next' : 'previous' };
+  m = /^zoom (in|out)(?: (?:a (?:little|bit)|a little bit|more))?$/.exec(said);
+  if (m) return { kind: 'zoom', dir: m[1] as 'in' | 'out' };
+  if (/^(?:reset (?:the )?zoom|zoom reset|reset zoom level)$/.test(said)) return { kind: 'zoom', dir: 'reset' };
+  const press = matchPress(said);
+  if (press) return press;
   if (/^(?:again|do (?:it|that) again|one more time|same again|repeat(?: that)?)$/.test(said)) return { kind: 'again' };
   m = /^(?:(a little|a bit|a little bit|a lot|much|some) )?more$/.exec(said);
   if (m) return { kind: 'more', little: !!m[1] && /little|bit/.test(m[1]) };
@@ -49,15 +166,28 @@ export function matchInstant(text: string): Instant | null {
 
 /**
  * The system_* call for a command in the app in front (`front`: its process name on Windows, its name on the Mac).
- * `last` is the previous instant command, for "again" and "a little more". Undefined when it cannot be done here.
+ * `last` is the previous instant command, for "again" and "a little more". `mac`: the editor runs on a Mac, where
+ * zooming is Cmd and the Delete key is the one that deletes backwards. Undefined when it cannot be done here.
  */
-export function instantCall(cmd: Instant, front: string | undefined, last?: Instant): { call: SystemCall; did: Instant } | undefined {
-  if (cmd.kind === 'again') return last && last.kind !== 'again' && last.kind !== 'more' ? instantCall(last, front) : undefined;
-  if (cmd.kind === 'more') return last?.kind === 'scroll' ? instantCall({ ...last, little: cmd.little }, front) : undefined;
+export function instantCall(cmd: Instant, front: string | undefined, last?: Instant, mac = false): { call: SystemCall; did: Instant } | undefined {
+  if (cmd.kind === 'again') return last && last.kind !== 'again' && last.kind !== 'more' ? instantCall(last, front, undefined, mac) : undefined;
+  if (cmd.kind === 'more') {
+    if (last?.kind === 'scroll') return instantCall({ ...last, little: cmd.little }, front, undefined, mac);
+    // "Zoom in", "more": one more step the same way.
+    return last?.kind === 'zoom' && last.dir !== 'reset' ? instantCall(last, front, undefined, mac) : undefined;
+  }
   if (cmd.kind === 'open') return { call: { tool: 'system_open', app: cmd.app }, did: cmd };
+  if (cmd.kind === 'site') return { call: { tool: 'system_open', url: cmd.url }, did: cmd };
   if (!front) return undefined;
   if (cmd.kind === 'scroll') return { call: { tool: 'system_ui_keys', app: front, keys: cmd.little ? cmd.dir : cmd.dir === 'down' ? 'pagedown' : 'pageup' }, did: cmd };
-  return { call: { tool: 'system_ui_keys', app: front, keys: cmd.dir === 'next' ? 'ctrl+tab' : 'ctrl+shift+tab' }, did: cmd };
+  if (cmd.kind === 'tab') return { call: { tool: 'system_ui_keys', app: front, keys: cmd.dir === 'next' ? 'ctrl+tab' : 'ctrl+shift+tab' }, did: cmd };
+  if (cmd.kind === 'zoom') return { call: { tool: 'system_ui_keys', app: front, keys: `${mac ? 'cmd' : 'ctrl'}+${cmd.dir === 'in' ? '=' : cmd.dir === 'out' ? '-' : '0'}` }, did: cmd };
+  if (cmd.kind === 'type') return { call: { tool: 'system_ui_type', app: front, text: cmd.text }, did: cmd };
+  // system_ui_keys' "delete" is Backspace (the Mac's Delete key), "forwarddelete" is Windows' Delete.
+  const key = cmd.key === 'backspace' ? 'delete' : cmd.key === 'delete' ? (mac ? 'delete' : 'forwarddelete') : cmd.key;
+  const keys = [...cmd.mods, key].join('+');
+  // One system_ui_keys refuses (quit, close, switch away, a bare letter): the agent's, which is told why.
+  return parseKeys(keys) ? { call: { tool: 'system_ui_keys', app: front, keys }, did: cmd } : undefined;
 }
 
 /**

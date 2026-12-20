@@ -259,15 +259,39 @@ was in front when you spoke (the Companion sends its process name as `front`):
 |---|---|
 | "scroll down" / "scroll up" (… "a little") | `system_ui_keys` Page Down / Page Up (↓ / ↑) |
 | "next tab" / "previous tab" | `system_ui_keys` Ctrl+Tab / Ctrl+Shift+Tab |
+| "zoom in" / "zoom out" / "reset zoom" | `system_ui_keys` Ctrl+= / Ctrl+- / Ctrl+0 (Cmd on a Mac) |
+| "press escape", "press control shift t" (a key from the list below, with or without modifiers) | `system_ui_keys` that combination |
+| "type hello world" (short text, see below) | `system_ui_type` that text where the keyboard focus is |
 | "open Notepad" (an app's name, up to three words) | `system_open` that app |
+| "open github.com", "go to example.com/path" | `system_open` that page (https) |
 | "again", "do that again" | the last instant command |
-| "a little more", "more" | the last scroll, again (a little: arrow keys) |
+| "a little more", "more" | the last scroll or zoom, again (a scroll a little: arrow keys) |
+
+- **Press**: Enter (Return), Escape, Tab, Space, Backspace, Delete, the arrows, Page Up, Page Down, Home, End and
+  F1 to F12, alone or after Control, Command, Shift or Alt (Option); a letter or digit only with Control, Command or
+  Alt ("press control t"). "Press the button", "press submit" or any key not on the list go to the agent, and so does a
+  combination `system_ui_keys` refuses (Alt+F4, Ctrl+W, Cmd+Q, Alt+Tab and the rest in `shared/system.ts`
+  `parseKeys`). On Windows Command is Ctrl, as `system_ui_keys` has it; "Delete" is the Delete key there and the
+  Mac's Delete (backspace) on a Mac.
+- **Type**: at most 80 characters on one line. Text in quotes is typed as said. Text without quotes is typed unless it
+  reads like a task: it starts with a word like "a", "the", "my", "this", "it", "out", "up" or "check", or has a phrase
+  like "in the", "into my", "of this", "about the" or "for me", or goes on to another step ("and then", "and press",
+  "then send") ("type a summary of this page", "type hello in the search box", "type hello and press enter" go to
+  the agent). One full stop at the end, which speech recognition adds, is not typed.
+- **Open a page**: one word with a dot (or "dot" said) and a top-level domain from a fixed list (`.com`, `.org`,
+  `.io`, `.dev`, `.co.uk` and others, but not `.md`, `.py` and others that are mostly file names); a full stop
+  at the end is dropped. It opens wherever `system_open` opens a link: FriedLiver's browser, or the system browser
+  when `friedliver.links.openIn` is `external`.
+- **Click**, "double click", "right click" at the pointer are not instant commands: `system_ui_point` needs a point
+  in a window's screenshot, so they go to the agent.
 
 "Stop" stays the stop above. Anything else ("open the settings in VS Code", "scroll down to the comments and summarize
 them") goes to the agent as before; so does a command that cannot be done that way (no app in front, the app is not
 installed), with the same words. A command you decline on its card is not handed to the agent instead. A partial that
 is an instant command waits for its final, so the agent is not started on "scroll down" meanwhile. The Mac Companion
-does not send `front` yet, so there scrolling and tabs go to the agent; "open <app>" is instant on both.
+does not send `front` yet, so there scrolling, tabs, zoom, press and type go to the agent; "open <app>" and "open
+<site>" are instant on both. Pressing keys or typing into an app that runs commands or holds secrets (a terminal, a
+password manager) is asked for every time, as it is for an agent, and a password field is never typed into.
 
 ### Changing the mode by voice
 
@@ -503,6 +527,7 @@ the token is closed. Anything else is ignored: there is no message that approves
   (download and checksum refusal, arguments, endpointing, early final and its drop, wake-word stripping, the helper's
   new lines). The bench above is `voice-bench.yml`.
 - **Instant commands**: `extensions/friedliver-agents/test/instant.test.ts` (the grammar, the calls, "again" and
-  "more", falling back to the agent, not after a refusal, off without the system tools).
+  "more", zoom, press, type and pages, the platforms' keys, falling back to the agent, not after a refusal, off
+  without the system tools).
 - **Not checked by a person yet**: a real microphone, hold-to-talk with real keys, the whole loop against a
   real agent, and how the Windows desktop recognizer copes with real voices and accents.

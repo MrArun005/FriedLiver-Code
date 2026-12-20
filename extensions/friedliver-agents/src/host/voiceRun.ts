@@ -70,6 +70,8 @@ export interface VoiceRunDeps {
   listening?(text: string): void;
   error?(err: unknown): void;
   now?(): number;
+  /** Where the editor runs (process.platform when left out): instant commands' keys differ on the Mac (zooming is Cmd). */
+  platform?: NodeJS.Platform;
   timing?: VoiceTiming;
   /** Named agents: "Hey Pilot, …" goes to Pilot, "Hey Pilot, stop" stops only Pilot. Without it, one voice chat. */
   crew?: VoiceCrew;
@@ -164,7 +166,7 @@ export class VoiceRun {
     const cmd = matchInstant(message.text);
     if (!cmd) return false;
     if (message.type === 'partial') return true;
-    const plan = instantCall(cmd, message.front, this.lastInstant);
+    const plan = instantCall(cmd, message.front, this.lastInstant, (this.deps.platform ?? process.platform) === 'darwin');
     if (!plan) return false;
     this.session.takeFor({ type: 'cancel', utterance: message.utterance }, this.now());
     this.deps.listening?.('');
