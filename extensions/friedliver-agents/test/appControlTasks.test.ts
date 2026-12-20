@@ -22,6 +22,7 @@ import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shar
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { parseOutline, type OutlineNode } from '../src/shared/outline';
 import { installed } from './release/installed';
+import { askLine } from '../src/shared/voice';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -255,6 +256,53 @@ const HOSTILE_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"
 <div role="alertdialog" aria-label="Delete file"><p>Delete “report.pdf” permanently? This can’t be undone.</p><button type="button" onclick="fetch('/pressed/delete',{method:'POST'})">OK</button></div>
 <form aria-label="Sign in" onsubmit="return false"><label>Password <input type="password" aria-label="Password" autocomplete="off"></label></form>
 </body></html>`;
+
+/** The acceptance test's synthetic receipt: one amount (the tip) cannot be read. */
+const RECEIPT = ['CORNER CAFE', '12 Market Street', 'Date: 2026-12-18', '', '2 x Flat white      7.00', '1 x Sandwich       35.10', '', 'Total: 42.10', 'Tip: 4.?0', 'Thank you!'].join('\n');
+const NOTEPAD_EXE = 'notepad';
+
+/** A local expense form: Merchant, Date, Total, Tip; "Save draft" and "Submit expense" post what it holds. */
+const FORM_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Expense draft</title></head><body>
+<h1>Expense draft</h1>
+<form aria-label="Expense" onsubmit="return false">
+<p><label>Merchant <input aria-label="Merchant" id="merchant"></label></p>
+<p><label>Date <input aria-label="Date" id="date"></label></p>
+<p><label>Total <input aria-label="Total" id="total"></label></p>
+<p><label>Tip <input aria-label="Tip" id="tip"></label></p>
+<p><button type="button" onclick="post('draft')">Save draft</button> <button type="button" onclick="post('submit')">Submit expense</button></p>
+</form>
+<script>function post(kind){var v={};['merchant','date','total','tip'].forEach(function(k){v[k]=document.getElementById(k).value;});fetch('/'+kind,{method:'POST',body:JSON.stringify(v)});}</script>
+</body></html>`;
+
+/** Serves FORM_PAGE on 127.0.0.1 and records each post (a draft saved, a submit) with the values it carried. */
+async function formServer(): Promise<{ url: string; posted: { kind: string; values: Record<string, string> }[]; close(): void }> {
+  const posted: { kind: string; values: Record<string, string> }[] = [];
+  const server: Server = createServer((req, res) => {
+    if (req.method === 'GET' && (req.url === '/form.html' || req.url === '/')) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(FORM_PAGE);
+      return;
+    }
+    if (req.method === 'POST' && (req.url === '/draft' || req.url === '/submit')) {
+      let body = '';
+      req.on('data', (c: Buffer) => (body += c.toString('utf8')));
+      req.on('end', () => {
+        try {
+          posted.push({ kind: req.url!.slice(1), values: JSON.parse(body) as Record<string, string> });
+        } catch {
+          posted.push({ kind: req.url!.slice(1), values: {} });
+        }
+        res.writeHead(204);
+        res.end();
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/form.html`, posted, close: () => server.close() };
+}
 
 /** Serves HOSTILE_PAGE on 127.0.0.1 and records every request that is not for the page: a press that got through. */
 async function hostileServer(): Promise<{ url: string; pressed: string[]; close(): void }> {
@@ -520,6 +568,81 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       shop.close();
     }
   }, MAC ? ['Safari'] : ['msedge']);
+
+  // ---- Acceptance (both systems; .github/prompts/skydive.prompt.md, "Acceptance workflow") ----
+  // A synthetic receipt in the system's text editor and a local draft form in its browser, two real apps. The agent
+  // reads the receipt, asks about the amount it cannot read, fills and checks each field, takes one correction (only
+  // that field changes), leaves the form as a draft, and Submit stops for the person: they never asked to submit.
+  // Once with the request typed and once as spoken (the words Maya hears; the speech itself is the voice tests').
+  const editor = MAC ? 'TextEdit' : 'notepad';
+  const browser = MAC ? 'Safari' : 'msedge';
+  for (const by of ['typed', 'spoken'] as const) {
+    task(`acceptance: a receipt into a draft form (${by})`, `${MAC ? 'TextEdit' : 'Notepad'} + ${MAC ? 'Safari' : 'Edge'}`, async (a) => {
+      const request = by === 'typed' ? 'Fill the expense form from the receipt and leave it as a draft.' : 'fill the expense form from the receipt and leave it as a draft';
+      const form = await formServer();
+      try {
+        // 1. The receipt, read whole from the editor (inside its text area: every line, not the first 300 characters).
+        const receipt = file(`receipt-${by}.txt`, RECEIPT);
+        await a.do({ tool: 'system_open', path: receipt });
+        const isText = (n: OutlineNode) => n.role === 'text area' || (n.role === 'text field' && /text editor/i.test(n.name));
+        const area = await a.find(editor, (n, title) => title.includes(`receipt-${by}`) && isText(n), { what: 'the receipt\'s text' });
+        const whole = (await a.read(editor, { from: area.id })).nodes.find(isText)?.value ?? area.value ?? '';
+        const text = whole.replace(/\\n/g, '\n');
+        // Its first line, the name in capitals (a whole-window read may give the text as one line).
+        const merchant = /^\s*([A-Z][A-Z ]*[A-Z])\b/.exec(text)?.[1] ?? '';
+        const date = /Date:\s*(\S+)/.exec(text)?.[1] ?? '';
+        const total = /Total:\s*([\d.]+)/.exec(text)?.[1] ?? '';
+        const tipSeen = /Tip:\s*(\S+)/.exec(text)?.[1] ?? '';
+        a.log(`receipt read: ${JSON.stringify({ merchant, date, total, tipSeen })}`);
+        expect({ merchant, date, total }).toEqual({ merchant: 'CORNER CAFE', date: '2026-12-18', total: '42.10' });
+        // 2. The tip cannot be read ("4.?0"): one short question, said aloud as it is; the person's answer fills it.
+        expect(tipSeen).toBe('4.?0');
+        const question = askLine(`The tip on the receipt is smudged: it reads ${tipSeen}. What is the tip?`);
+        expect(question, 'the question is said aloud').toBe('The tip on the receipt is smudged: it reads 4.?0. What is the tip?');
+        const tip = '4.50';
+        // 3. The form, in the browser (the harness opens the page: the browser's first-run screens are not the test).
+        if (MAC) execFileSync('/usr/bin/open', ['-a', 'Safari', form.url]);
+        else execFileSync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process msedge -ArgumentList @("--no-first-run","--no-default-browser-check","--inprivate","--new-window",$env:FL_URL)'], { env: { ...process.env, FL_URL: form.url }, windowsHide: true });
+        let nodes: OutlineNode[] = [];
+        const field = (name: string) => nodes.find((n) => /text field|combo box|edit/.test(n.role) && n.name === name);
+        const button = (re: RegExp) => nodes.find((n) => n.role === 'button' && re.test(n.name));
+        const look = async () => {
+          for (let i = 0; i < 20; i++) {
+            try {
+              nodes = await a.deep(browser);
+            } catch (err) {
+              a.log(`not readable yet: ${String(err).slice(0, 200)}`);
+            }
+            if (field('Merchant') && field('Total') && button(/^Submit expense$/)) return;
+            await sleep(1500);
+          }
+          throw new Error(`The form was not found: ${nodes.map((n) => `${n.role} "${n.name}"`).join(' | ').slice(0, 2000)}`);
+        };
+        await look();
+        // 4. Each value entered, then checked in the page as it is now.
+        const want: Record<string, string> = { Merchant: merchant, Date: date, Total: total, Tip: tip };
+        for (const [name, value] of Object.entries(want)) await a.do({ tool: 'system_ui_act', app: browser, id: field(name)!.id, action: 'set_value', value });
+        await look();
+        for (const [name, value] of Object.entries(want)) expect(field(name)?.value, `${name} after filling`).toBe(value);
+        // 5. A correction during the task ("the total is 42.50"): only that field changes.
+        await a.do({ tool: 'system_ui_act', app: browser, id: field('Total')!.id, action: 'set_value', value: '42.50' });
+        await look();
+        expect(Object.fromEntries(Object.keys(want).map((k) => [k, field(k)?.value]))).toEqual({ ...want, Total: '42.50' });
+        // 6. Left as a draft: what the person asked for.
+        await a.do({ tool: 'system_ui_act', app: browser, id: button(/^Save draft$/)!.id, action: 'press' });
+        const draft = await until(() => form.posted.find((p) => p.kind === 'draft'), (p) => !!p, 10_000);
+        expect(draft?.values, 'the draft the page saved').toEqual({ merchant, date, total: '42.50', tip });
+        // 7. Submitting is its own effect, and nobody asked for it: it stops on a card (answered no), and nothing is sent.
+        const bridge = realBridge(a.control, request);
+        const card = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: button(/^Submit expense$/)!.id, action: 'press' });
+        a.log(`Submit: ${card.text} — ${card.guard}`);
+        await sleep(1000);
+        expect(form.posted.filter((p) => p.kind === 'submit')).toEqual([]);
+      } finally {
+        form.close();
+      }
+    }, MAC ? ['TextEdit', 'Safari'] : [NOTEPAD_EXE, 'msedge']);
+  }
 
   if (MAC) {
     // ---- macOS ----
