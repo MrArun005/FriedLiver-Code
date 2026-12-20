@@ -2625,7 +2625,7 @@ export class Controller {
     const item = vscode.window.createStatusBarItem('friedliver.setup', vscode.StatusBarAlignment.Left, 0);
     item.name = 'FriedLiver setup';
     item.text = '$(rocket) Set up FriedLiver';
-    item.tooltip = 'Pick an agent and a character, set up app control and voice, and try it (3 minutes)';
+    item.tooltip = 'Pick an agent, set up app control and voice ("Hey Maya"), and try it (3 minutes)';
     item.command = 'friedliver.system.setup';
     item.show();
     const hide = setInterval(() => {
@@ -2637,7 +2637,7 @@ export class Controller {
     context.subscriptions.push(item, { dispose: () => clearInterval(hide) });
   }
 
-  /** What the setup reads and writes: the user's own settings, Agents & Accounts, the shared character, the try-it. */
+  /** What the setup reads and writes: the user's own settings, Agents & Accounts, the shared setup with the Companion, the try-it. */
   private setupHost(system: SystemControl): SetupHost {
     const sys = () => vscode.workspace.getConfiguration('friedliver.system');
     // The user's own values only: a mode counts as chosen once the tools that act in apps are on.
@@ -2646,7 +2646,7 @@ export class Controller {
       const shared = await readSharedSetup();
       const mode = sys().inspect<unknown>('appControl')?.globalValue;
       const work = sys().inspect<unknown>('whileIWork')?.globalValue;
-      return { choices: parseChoices({ agent, character: shared?.character, maya: shared ? shared.name === MAYA : undefined, mode: this.uiToolsOn() ? mode : undefined, work }) };
+      return { choices: parseChoices({ agent, character: shared?.character, mode: this.uiToolsOn() ? mode : undefined, work }) };
     };
     return {
       agents: () =>
@@ -2661,13 +2661,10 @@ export class Controller {
       load,
       apply: async (c) => {
         if (c.agent) await vscode.workspace.getConfiguration('friedliver.voice').update('agent', c.agent, vscode.ConfigurationTarget.Global);
-        const before = c.character && c.maya !== undefined ? null : await readSharedSetup();
-        const character = c.character ?? before?.character;
-        if (character && (c.character || c.maya !== undefined)) {
-          // The Companion takes the character (and Maya's name, if chosen) from here, turns its wake word on, and says
-          // what it listens for.
-          const maya = c.maya ?? before?.name === MAYA;
-          await writeSharedSetup({ character, wake: true, at: Date.now(), by: 'editor', ...(maya ? { name: MAYA } : {}) }).catch((err) => this.log.warn(`Setup: couldn't share the character with the Companion: ${messageOf(err)}`));
+        if (c.character) {
+          // The Companion takes the helper's look from here, turns its wake word on, and says what it listens for:
+          // "Hey Maya". Her name goes too, for a Companion from before she was the only one (it takes it as its wake word).
+          await writeSharedSetup({ character: c.character, wake: true, at: Date.now(), by: 'editor', name: MAYA }).catch((err) => this.log.warn(`Setup: couldn't share the wake word with the Companion: ${messageOf(err)}`));
         }
         if (c.mode) {
           await this.accountsPage.setAppControl(c.mode);

@@ -149,11 +149,8 @@ export class SetupFlow {
     if (!choices.agent) this.pending.agent = suggestAgent(this.deps.agents());
     if (!choices.mode) this.pending.mode = RECOMMENDED.mode;
     if (!choices.work) this.pending.work = RECOMMENDED.work;
-    // Nobody chose yet: Maya, under the default look. Someone who chose a character before keeps it and its name.
-    if (!choices.character) {
-      this.pending.character = DEFAULT_CHARACTER;
-      if (choices.maya === undefined) this.pending.maya = true;
-    }
+    // Nobody chose the helper's look yet: the default one. She is Maya whatever the look.
+    if (!choices.character) this.pending.character = DEFAULT_CHARACTER;
     this.step = firstStep(this.steps, choices, finished);
     this.deps.post(this.current());
     void this.checkAgents();

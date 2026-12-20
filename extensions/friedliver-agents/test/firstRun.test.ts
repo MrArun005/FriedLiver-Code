@@ -20,6 +20,7 @@ import {
   DRAG_HINT_MS,
   dragHints,
   FLOW_STEPS,
+  MAYA,
   parseChoices,
   parseFlowMessage,
   parseSharedSetup,
@@ -70,16 +71,12 @@ describe('the steps', () => {
     expect(suggestAgent([tile('antigravity', 'signed-in', false), tile('gemini', 'unknown')])).toBe('claude');
   });
 
-  it('the wake phrase is the character’s name', () => {
-    expect(wakePhrase('fox')).toBe('Hey Fox');
-    expect(wakePhrase(undefined)).toBe('Hey FriedLiver');
-  });
-
-  it('called Maya, her name alone is what the person says', () => {
-    expect(wakePhrase('fox', true)).toBe('Maya');
-    expect(parseChoices({ maya: true })).toEqual({ maya: true });
-    expect(parseChoices({ maya: false, character: 'fox' })).toEqual({ maya: false, character: 'fox' });
-    expect(parseChoices({ maya: 'yes' })).toEqual({});
+  it('the wake phrase is Maya’s, whatever the helper looks like', () => {
+    expect(wakePhrase()).toBe('Hey Maya');
+    expect(wakePhrase()).toBe(`Hey ${MAYA}`);
+    // The helper's look is a choice of its own; there is no other name to choose.
+    expect(parseChoices({ character: 'fox' })).toEqual({ character: 'fox' });
+    expect(parseChoices({ maya: true, character: 'fox' })).toEqual({ character: 'fox' });
   });
 });
 
@@ -238,18 +235,18 @@ describe('the flow', () => {
     const h = harness();
     await h.flow.handle({ type: 'ready' });
     expect(h.last().step).toBe('agent');
-    expect(h.last().choices).toEqual({ agent: 'codex', mode: 'careful', work: 'background', character: DEFAULT_CHARACTER, maya: true });
+    expect(h.last().choices).toEqual({ agent: 'codex', mode: 'careful', work: 'background', character: DEFAULT_CHARACTER });
     expect(h.calls.filter((c) => c.startsWith('apply'))).toEqual([]);
     await h.flow.handle({ type: 'go', step: 'mode' });
-    expect(h.saved).toEqual({ agent: 'codex', mode: 'careful', work: 'background', character: DEFAULT_CHARACTER, maya: true });
+    expect(h.saved).toEqual({ agent: 'codex', mode: 'careful', work: 'background', character: DEFAULT_CHARACTER });
     expect(h.last().step).toBe('mode');
   });
 
-  it('someone who chose a character before keeps it, and its name, not Maya', async () => {
+  it('someone who chose a look before keeps it; she is Maya whatever it is', async () => {
     const h = harness({ saved: { agent: 'claude', character: 'fox' } });
     await h.flow.handle({ type: 'ready' });
     expect(h.last().choices.character).toBe('fox');
-    expect(h.last().choices.maya).toBeUndefined();
+    expect(h.last().choices).not.toHaveProperty('maya');
   });
 
   it('checks the agents nobody checked yet as it opens, and suggests the one found signed in', async () => {
@@ -273,7 +270,7 @@ describe('the flow', () => {
     await h.flow.handle({ type: 'ready' });
     await h.flow.handle({ type: 'go', step: 'mode' });
     expect(h.drawn.find((d) => d.step === 'mode')?.saved).toEqual({});
-    expect(h.saved).toEqual({ agent: 'codex', mode: 'careful', work: 'background', character: DEFAULT_CHARACTER, maya: true });
+    expect(h.saved).toEqual({ agent: 'codex', mode: 'careful', work: 'background', character: DEFAULT_CHARACTER });
     expect(h.last().step).toBe('mode');
   });
 

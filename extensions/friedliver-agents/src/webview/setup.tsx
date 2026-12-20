@@ -206,7 +206,7 @@ function TryStep({ view }: { view: FlowView }) {
       <div class="acct-block">
         <h3>And by voice</h3>
         <p class="hint">
-          Say “{wakePhrase(view.choices.character, !!view.choices.maya)}, open {app} and type hello”. It goes to {view.choices.agent ? AGENT_TITLES[view.choices.agent] : 'your agent'}
+          Say “{wakePhrase()}, open {app} and type hello”. It goes to {view.choices.agent ? AGENT_TITLES[view.choices.agent] : 'your agent'}
           {view.choices.mode === 'doit' ? '' : ', which asks before it uses the app'}.
         </p>
         <p class="hint" data-voice={t.voiceHeard ? 'heard' : 'waiting'}>

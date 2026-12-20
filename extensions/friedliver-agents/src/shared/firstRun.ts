@@ -1,7 +1,7 @@
-// First-run setup (docs/SYSTEM-CONTROL.md, "First-run setup"): from install to a working "Hey <character>" in a few
-// minutes. The steps, what each needs before Continue, the characters (whose name is the wake word), the choices
-// the page sends, and the file the editor and the Companion share the character through. Pure: the host, the page,
-// the Companions' tests and this extension's tests agree on it.
+// First-run setup (docs/SYSTEM-CONTROL.md, "First-run setup"): from install to a working "Hey Maya" in a few minutes.
+// The steps, what each needs before Continue, the helper's looks (never a name: she is Maya), the choices the page
+// sends, and the file the editor and the Companion share the wake word and the look through. Pure: the host, the
+// page, the Companions' tests and this extension's tests agree on it.
 import { isUiMode, isWorkMode, type UiMode, type WorkMode } from './appControlMode';
 import type { MayaState } from './maya';
 import { readyToAct, type PermissionRow, type SetupPlatform } from './setup';
@@ -19,8 +19,9 @@ export const isSetupAgent = (v: unknown): v is SetupAgent => (SETUP_AGENTS as re
 export const AGENT_TITLES: Record<SetupAgent, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity' };
 
 /**
- * The characters that come with the Companion (companion-app/Resources/characters, companion-cross/src/characters,
- * and Cast.names in CompanionCore): the id is the file name, the name is what you say after "Hey".
+ * The helper's looks that come with the Companion (companion-app/Resources/characters, companion-cross/src/characters,
+ * and Cast.names in CompanionCore): the id is the file name, the name is the look's title. Never what you say: the
+ * Companion answers to Maya only.
  */
 export const CHARACTERS = [
   { id: 'bolt', name: 'Bolt' },
@@ -34,23 +35,21 @@ export const CHARACTERS = [
 ] as const;
 export type CharacterId = (typeof CHARACTERS)[number]['id'];
 export const isCharacterId = (v: unknown): v is CharacterId => CHARACTERS.some((c) => c.id === v);
-export const characterName = (id: CharacterId): string => CHARACTERS.find((c) => c.id === id)?.name ?? 'FriedLiver';
 /**
- * Maya: the name to say instead of the character's ("Maya, open Notepad"), alone or after "Hey". The Companion on
- * Windows and Linux also answers in Maya's voice (companion-cross/src/maya.js). The only name the setup offers, so the
- * shared file never carries free text.
+ * Maya: the only name the Companion answers to: "Hey Maya", or her name alone as the first thing said ("Maya, open
+ * Notepad", "Maya, Maya" too). The Companion on Windows and Linux also answers in Maya's voice
+ * (companion-cross/src/maya.js). The only name the shared file carries, so it never carries free text.
  */
 export const MAYA = 'Maya';
-/** The look Maya starts with when nobody chose one (the Companion's menu changes it). */
+/** The helper's look when nobody chose one (the Companion's menu changes it); it shows only when turned on there. */
 export const DEFAULT_CHARACTER: CharacterId = 'jas';
-/** What the person says: "Hey Fox", or "Maya" when the setup chose her name (the Companions' wake.js / Wake.swift say the same). */
-export const wakePhrase = (id: CharacterId | undefined, maya = false): string => (maya ? MAYA : `Hey ${id ? characterName(id) : 'FriedLiver'}`);
+/** What the person says: "Hey Maya" (her name alone works too; the Companions' wake.js / Wake.swift say the same). */
+export const wakePhrase = (): string => `Hey ${MAYA}`;
 
 export interface SetupChoices {
   agent?: SetupAgent;
+  /** The helper's look (never a name). */
   character?: CharacterId;
-  /** Say "Maya" instead of the character's name (MAYA). */
-  maya?: boolean;
   /** friedliver.system.appControl: Careful is recommended first. */
   mode?: UiMode;
   /** friedliver.system.whileIWork. */
@@ -200,7 +199,6 @@ export function parseChoices(raw: unknown): SetupChoices {
   return {
     ...(isSetupAgent(c.agent) ? { agent: c.agent } : {}),
     ...(isCharacterId(c.character) ? { character: c.character } : {}),
-    ...(typeof c.maya === 'boolean' ? { maya: c.maya } : {}),
     ...(isUiMode(c.mode) ? { mode: c.mode } : {}),
     ...(isWorkMode(c.work) ? { work: c.work } : {}),
   };
@@ -236,12 +234,13 @@ export function parseFlowMessage(raw: unknown): FlowMessage | null {
   }
 }
 
-// ---- The file the editor and the Companion share the character through ----
+// ---- The file the editor and the Companion share the wake word and the helper's look through ----
 
 /**
- * ~/.friedliver/companion/setup.json (0600, in the 0700 folder the voice link uses): the character chosen in either
- * setup and whether the wake word should listen. The newer `at` wins. It names a built-in character only and turns
- * the wake word on or off; it can't approve anything, and the Companion says out loud what it now listens for.
+ * ~/.friedliver/companion/setup.json (0600, in the 0700 folder the voice link uses): the helper's look chosen in either
+ * setup and whether the wake word should listen. The newer `at` wins. It names a built-in look only and turns the
+ * wake word on or off; it can't approve anything, and the Companion says out loud what it now listens for. The look
+ * never names her: a Companion answers to Maya whatever it is.
  */
 export interface SharedSetup {
   v: 1;
@@ -249,7 +248,7 @@ export interface SharedSetup {
   wake: boolean;
   at: number;
   by: 'editor' | 'companion';
-  /** The name said instead of the character's: only MAYA, else left out. */
+  /** Her name, MAYA, which the editor always writes: a Companion from before she was the only one takes it as its wake word. Only MAYA, else left out. */
   name?: typeof MAYA;
 }
 
