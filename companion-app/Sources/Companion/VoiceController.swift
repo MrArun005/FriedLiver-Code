@@ -49,13 +49,34 @@ final class VoiceController {
     private var heardAny = false
     private var watch: Timer?
     private var hideLater: DispatchWorkItem?
-    /// A conversation (Talk): it listens again, with no name, until this (renewed by every word heard).
+    /// A conversation (Talk): it listens again, with no name, until this (renewed by every word sent).
     private var talkUntil = Date.distantPast
     private var talking: Bool { talkUntil > Date() }
+    /// The app in front when the person spoke, by the name macOS shows for it (never the Companion itself): sent with
+    /// the final words as `front`, so the editor runs its instant commands ("scroll down", "next tab", "zoom in") there.
+    private var front: String?
+    /// Whether this utterance's words go to the editor. A follow-up's (no name) only once they read as a request to her
+    /// (FollowUp.judge); until then even its partials are held, since the editor acts on a partial that holds still.
+    private var accepted = true
+    /// The last answer said was a question ("Which file?"): the next words heard without the name are its answer.
+    private var lastReplyAsked = false
+    /// This follow-up comes right after such a question.
+    private var asked = false
+    /// Listening again after dropped words (followUpDropped): the conversation's window is not started again.
+    private var keepWindow = false
 
     /// How long it keeps listening after the last words (Wake Word › Keep Listening), 0 for off.
     static var talkSeconds: Int {
         Talk.seconds(saved: UserDefaults.standard.object(forKey: "talkSeconds") as? Int, keepListening: keepsListening)
+    }
+
+    /// The app in front now, or nil when it is the Companion itself or its name is not one the editor takes
+    /// (VoiceWire.frontApp). The voice panel never takes the front (VoicePanel: a non-activating panel).
+    private static func appInFront() -> String? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != NSRunningApplication.current.processIdentifier
+        else { return nil }
+        return VoiceWire.frontApp(app.localizedName)
     }
 
     private func extendTalk() {
@@ -75,7 +96,7 @@ final class VoiceController {
 
     init() {
         listener.onPartial = { [weak self] text in self?.heard(text, final: false) }
-        listener.onFinal = { [weak self] text in self?.heard(text, final: true) }
+        listener.onFinal = { [weak self] text, named in self?.heard(text, final: true, named: named) }
         listener.onLevel = { [weak self] level in
             self?.panel.setLevel(level)
             self?.character?.setVoiceLevel(level)
@@ -128,6 +149,8 @@ final class VoiceController {
     }
 
     func start(_ mode: Mode) {
+        // Taken first, before anything of the Companion's shows.
+        let inFront = VoiceController.appInFront()
         hideLater?.cancel()
         speech.stopSpeaking(at: .immediate) // you talk: it stops talking
         prefix = ""
@@ -144,9 +167,12 @@ final class VoiceController {
         startedAt = Date()
         lastWords = Date()
         heardAny = false
+        front = inFront
+        accepted = true
+        asked = false
         utterance = ids.make()
         seq = 0
-        extendTalk()
+        if !keepWindow { extendTalk() }
         character?.setListening(true)
         panel.setTranscript("")
         panel.setStatus(talkingTo)
@@ -192,7 +218,8 @@ final class VoiceController {
 
     // MARK: - Words
 
-    private func heard(_ heardText: String, final: Bool) {
+    /// `named`: whisper took the name off the front of these final words (VoiceListener.onFinal).
+    private func heard(_ heardText: String, final: Bool, named: Bool = false) {
         guard let id = utterance else { return }
         let text = prefix.isEmpty ? heardText : heardText.isEmpty ? prefix : "\(prefix) \(heardText)"
         // The Companion's own commands are never sent as a request (the editor holds them back while they may be one).
@@ -215,11 +242,24 @@ final class VoiceController {
         words = text
         panel.setTranscript(text)
         if !text.isEmpty, !final {
+            // A follow-up listens long before anyone speaks: the app in front is taken again at its first words.
+            if !heardAny, followUp { front = VoiceController.appInFront() }
             heardAny = true
             lastWords = Date()
-            extendTalk()
         }
-        link.send(final ? VoiceWire.ended(utterance: id, seq: seq, text: text, to: to) : VoiceWire.partial(utterance: id, seq: seq, text: text, to: to))
+        // After an answer, without the name: held here until the words read as a request to her (FollowUp.judge); only
+        // then do they go and keep the conversation on. Words that never do are dropped (followUpDropped).
+        if !accepted, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let verdict = followUpVerdict(text, named: named)
+            if !verdict.send, final { return followUpDropped(verdict.why, heard: text) }
+            accepted = verdict.send
+            if accepted, final { extendTalk() } // its partials were held, so they did not keep the conversation on
+        }
+        if !final {
+            guard accepted else { return } // held: not sent, and it does not keep the conversation on
+            if !text.isEmpty { extendTalk() }
+        }
+        link.send(final ? VoiceWire.ended(utterance: id, seq: seq, text: text, to: to, front: front) : VoiceWire.partial(utterance: id, seq: seq, text: text, to: to))
         seq += 1
         if final {
             let wasFollowUp = followUp
@@ -304,7 +344,8 @@ final class VoiceController {
     private let speech = AVSpeechSynthesizer()
     /// Keep Listening (Wake Word menu; on unless turned off): a conversation (Talk, talkSeconds): after a request goes and
     /// after each answer is said, it listens for more without the name (the owner, 2026-12-18: "always ready to listen, just asking a
-    /// name to start, then it'll keep listening"). Silence ends it quietly and the wake word listens again.
+    /// name to start, then it'll keep listening"). Silence ends it quietly and the wake word listens again. What is heard
+    /// there goes only when it reads as a request to her (FollowUp.judge, heard).
     static var keepsListening: Bool { UserDefaults.standard.object(forKey: "keepListening") as? Bool ?? true }
     /// It finished saying an answer: the app frees the mic from the wake word, then calls listenAfterReply().
     var onSpokeReply: () -> Void = {}
@@ -322,7 +363,46 @@ final class VoiceController {
         guard !isListening else { return }
         start(.toggle)
         followUp = isListening
+        // Without the name: its words go once they read as a request (FollowUp.judge); after a question, as the answer.
+        accepted = !followUp
+        asked = followUp && lastReplyAsked
         if followUp { panel.setStatus("Listening… say “that's all” when you're done") }
+    }
+
+    /// Whether words heard in a follow-up (no name) go to the editor: FollowUp.judge, with what the Mac's listener gives
+    /// of them. No confidence: VoiceListener reads only Speech's words, and whisper.cpp's text output carries none.
+    private func followUpVerdict(_ text: String, named: Bool) -> FollowUp.Verdict {
+        FollowUp.judge(text, confidence: nil, named: named, names: wakeNames(), bare: UserDefaults.standard.bool(forKey: "wakeBare"), asked: asked)
+    }
+
+    /// Words heard after an answer without the name that do not read as a request to her (FollowUp.judge): talk in the
+    /// room. Nothing of it reached the editor (its partials were held). It listens on for the rest of the window it
+    /// already had, not longer: dropped words never extend it, so a talking room cannot keep the microphone open; when
+    /// that time is up, it ends quietly as a follow-up that hears nothing does. While it speaks it does not listen again
+    /// here: the end of the answer (spoke) does.
+    private func followUpDropped(_ why: String, heard: String) {
+        if let id = utterance { link.send(VoiceWire.cancel(utterance: id)) }
+        recent("voice: not a request, dropped (\(why))")
+        stopListening()
+        guard talking else {
+            talkUntil = .distantPast
+            return panel.hide()
+        }
+        let shown = ClipboardHistory.label(for: heard, max: 40)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self else { return }
+            guard self.talking, !self.isListening, !self.speech.isSpeaking, VoiceController.talkSeconds > 0, self.busy() == nil else {
+                if !self.isListening { self.panel.hide() }
+                return
+            }
+            // As after an answer: the app frees the mic from the wake word, then listenAfterReply, with the same window.
+            self.keepWindow = true
+            self.onSpokeReply()
+            self.keepWindow = false
+            guard self.isListening else { return self.panel.hide() }
+            // The panel says what was not sent and that it still listens, so a dropped follow-up is never a silent mystery.
+            if self.followUp, !self.heardAny { self.panel.setStatus("Not sent: “\(shown)” didn't sound like a request. Still listening…") }
+        }
     }
 
     private func speak(_ reply: VoiceReply) {
@@ -341,6 +421,10 @@ final class VoiceController {
     }
 
     private func replied(_ reply: VoiceReply) {
+        // An answer that asks something ("Which file?"): the next words heard without the name are its answer.
+        if VoiceWire.spoken(reply) != nil {
+            if case .said(_, let text) = reply { lastReplyAsked = FollowUp.asks(text) } else { lastReplyAsked = false }
+        }
         speak(reply)
         running = VoiceSession.running(running, after: reply)
         switch reply {

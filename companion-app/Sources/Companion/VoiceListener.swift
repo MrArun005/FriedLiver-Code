@@ -28,8 +28,9 @@ final class VoiceListener {
 
     /// The whole transcript so far (each replaces the last).
     var onPartial: (String) -> Void = { _ in }
-    /// The finished transcript; listening is over.
-    var onFinal: (String) -> Void = { _ in }
+    /// The finished transcript; listening is over. `named`: whisper heard the name before these words and took it off
+    /// (WhisperRunner.transcribe); Speech's words keep the name as heard, so for them it is false.
+    var onFinal: (_ text: String, _ named: Bool) -> Void = { _, _ in }
     /// The input's loudness, 0…1, for the bars.
     var onLevel: (Float) -> Void = { _ in }
     var onProblem: (Problem) -> Void = { _ in }
@@ -183,9 +184,11 @@ final class VoiceListener {
         samples.resetBytes(in: 0..<samples.count)
         samples = Data()
         samplesLock.unlock()
-        guard let whisper, audio.count > WhisperModel.rate / 2 else { return onFinal(words) }
+        guard let whisper, audio.count > WhisperModel.rate / 2 else { return onFinal(words, false) }
         // whisper's words when it has them; Speech's when it failed.
-        whisper.transcribe(audio, names: names) { [weak self] text in self?.onFinal(text.map { $0.isEmpty ? words : $0 } ?? words) }
+        whisper.transcribe(audio, names: names) { [weak self] text, named in
+            if let text, !text.isEmpty { self?.onFinal(text, named) } else { self?.onFinal(words, false) }
+        }
     }
 
     private func stopAudio() {

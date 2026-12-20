@@ -30,11 +30,11 @@ first clause and gets "and then save it as notes" as more for the same request.
   with no name and no click. As soon as a request is sent it listens for the next one, while the agent works; when
   an answer is said it pauses the mic for it, then listens again. It ends after the quiet you choose under *Keep
   Listening* (next to Speak Replies: 10 s, 30 s, 1 or 2 minutes of quiet; *Off* asks for the name each time). Unless
-  you change it, that is 30 seconds on Windows (it was 2 minutes) and still 2 minutes on a Mac. It also
+  you change it, that is 30 seconds, on Windows and on a Mac (it was 2 minutes). It also
   ends when you say **"that's all"**, "thanks, bye", "stop listening", "I'm done" or just "thanks": those words are
   never sent to an agent. Then the wake word listens for the name again. While you are talking it never speaks over
   you: the answer only shows. Each listening still ends after two minutes at most.
-- **Only what is said to it goes (Windows).** Without the name, the mic also hears the room, so the words it
+- **Only what is said to it goes.** Without the name, the mic also hears the room, so the words it
   hears in a conversation must sound like a request before anything is sent: something to do ("make it blue", "and
   now open Chrome", "scroll down", "undo"), a stop ("stop", "cancel that", "never mind"), a question ("what time is
   it?", "can you make it bigger"), or a word on what was just done ("that didn't work", "it's still red"). Bits of
@@ -44,8 +44,9 @@ first clause and gets "and then save it as notes" as more for the same request.
   that time is already up, the conversation ends as it does after quiet). When
   the answer it just said was a question, whatever you say next is taken as your answer. Say the name ("Hey Maya,
   the blue one") and it always goes, whatever it sounds like. With Windows' own recognizer, words it was very unsure
-  of (below 30%) are dropped too; the more accurate speech (whisper) gives no such number. The rules are in
-  `companion-cross/src/followUp.js`. The Mac does not check this yet.
+  of (below 30%) are dropped too; the more accurate speech (whisper) gives no such number, and neither does the Mac's
+  listener as it is used (it reads only the words). The rules are in `companion-cross/src/followUp.js` on Windows and,
+  the same rules with the same words, in `companion-app/Sources/CompanionCore/FollowUp.swift` on a Mac.
 - **One session, by voice or typing.** **⌃⌥T** (Ctrl+Alt+T on Windows; also *Switch Voice ⇄ Typing* in the menu)
   switches the Companion between listening and its typing field in the same session: from listening, what was heard
   and not yet sent goes into the field to edit (never words the editor already took), and the keyboard goes to it;
@@ -253,7 +254,8 @@ the app (`scripts/bundle.sh`).
 A few short things said after the wake word need no model at all. The editor matches them first
 (`extensions/friedliver-agents/src/shared/instant.ts`, before `voice.ts`'s endpointing), and runs each as **one**
 `system_*` call through the same approvals as an agent's (`AgentCore.bridgeCall`, in the voice chat), in the app that
-was in front when you spoke (the Companion sends its process name as `front`):
+was in front when you spoke (the Companion sends it as `front`: its process name on Windows, the name macOS shows for
+it on a Mac):
 
 | Said | Call |
 |---|---|
@@ -289,8 +291,10 @@ was in front when you spoke (the Companion sends its process name as `front`):
 them") goes to the agent as before; so does a command that cannot be done that way (no app in front, the app is not
 installed), with the same words. A command you decline on its card is not handed to the agent instead. A partial that
 is an instant command waits for its final, so the agent is not started on "scroll down" meanwhile. The Mac Companion
-does not send `front` yet, so there scrolling, tabs, zoom, press and type go to the agent; "open <app>" and "open
-<site>" are instant on both. Pressing keys or typing into an app that runs commands or holds secrets (a terminal, a
+takes the app in front (`NSWorkspace.frontmostApplication`, its `localizedName`, the name the editor's own list of
+running apps on a Mac uses) when it starts listening, before its panel shows, and, in a conversation without the name,
+again at the first words heard; never the Companion itself, and only a name the editor takes (letters, digits, dot,
+underscore, space or hyphen, at most 60). Pressing keys or typing into an app that runs commands or holds secrets (a terminal, a
 password manager) is asked for every time, as it is for an agent, and a password field is never typed into.
 
 ### Changing the mode by voice
@@ -457,7 +461,8 @@ Each editor window listens on `~/.friedliver/companion/voice-<pid>.sock` (Window
 
 `focusedAt` moves when the window comes to the front; the Companion talks to the live window with the latest.
 Lines are JSON, one object each, with `"v": 1`. Companion to editor: `hello` (`token`, `client`), then
-`partial` / `final` (`utterance`, `seq`, `text`: the whole utterance so far), `cancel` (`utterance`), `typed`
+`partial` / `final` (`utterance`, `seq`, `text`: the whole utterance so far; `to`, a named agent the wake word heard;
+on a `final`, `front`, the app in front when the person spoke), `cancel` (`utterance`), `typed`
 (`text`), `stop` (the session shortcut during a run; handled as a spoken "stop"). Editor to Companion: `ready`
 (`workspace`), `started` (`agent`, `text`), `sent` (`text`, `into`: `turn`, `queue` or `next`), `stopped`, `done`
 (the voice chat's turn ended and nothing runs: the session shortcut starts anew), `error` (`message`). Notes: the Companion sends `notes` (`id`, `partial`,

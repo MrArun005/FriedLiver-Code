@@ -646,10 +646,12 @@ final class NotesTests: XCTestCase {
         for t in ["that's all the files, delete them", "thanks, now open Notes", "stop", "open notes", "done", "say goodbye to Sam", ""] {
             XCTAssertFalse(Talk.ends(t), t)
         }
-        XCTAssertEqual(Talk.seconds(saved: nil, keepListening: true), 120)
-        XCTAssertEqual(Talk.seconds(saved: 30, keepListening: true), 30)
-        XCTAssertEqual(Talk.seconds(saved: 30, keepListening: false), 0)
-        XCTAssertEqual(Talk.seconds(saved: 999, keepListening: true), 120)
+        XCTAssertEqual(Talk.seconds(saved: nil, keepListening: true), 30, "30 seconds unless changed")
+        XCTAssertEqual(Talk.seconds(saved: 120, keepListening: true), 120, "two minutes when chosen")
+        XCTAssertEqual(Talk.seconds(saved: 10, keepListening: true), 10)
+        XCTAssertEqual(Talk.seconds(saved: 30, keepListening: false), 0, "Keep Listening off stays off")
+        XCTAssertEqual(Talk.seconds(saved: 0, keepListening: true), 0)
+        XCTAssertEqual(Talk.seconds(saved: 999, keepListening: true), 30, "only the choices on the menu")
     }
 
     func testSayingItAndTheWire() {

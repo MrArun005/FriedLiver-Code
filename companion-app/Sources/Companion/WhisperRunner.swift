@@ -79,9 +79,10 @@ final class WhisperRunner: NSObject, URLSessionDownloadDelegate {
         done(error.localizedDescription)
     }
 
-    /// 16 kHz mono 16-bit samples to words; `done` on the main thread with nil when whisper failed.
-    func transcribe(_ pcm: Data, names: [String], done: @escaping (String?) -> Void) {
-        guard isReady, let bin = binary else { return done(nil) }
+    /// 16 kHz mono 16-bit samples to words; `done` on the main thread with nil when whisper failed, and `named` true when
+    /// the words came after the name, taken off the front (WhisperModel.afterWake): said to her by name (FollowUp.judge).
+    func transcribe(_ pcm: Data, names: [String], done: @escaping (_ text: String?, _ named: Bool) -> Void) {
+        guard isReady, let bin = binary else { return done(nil, false) }
         DispatchQueue.global(qos: .userInitiated).async {
             let p = Process()
             p.executableURL = bin
@@ -92,17 +93,24 @@ final class WhisperRunner: NSObject, URLSessionDownloadDelegate {
             p.standardOutput = output
             p.standardError = FileHandle.nullDevice
             var text: String?
+            var named = false
             do {
                 try p.run()
                 input.fileHandleForWriting.write(WhisperModel.wav(pcm))
                 try? input.fileHandleForWriting.close()
                 let out = output.fileHandleForReading.readDataToEndOfFile()
                 p.waitUntilExit()
-                if p.terminationStatus == 0 { text = WhisperModel.afterWake(WhisperModel.clean(String(decoding: out, as: UTF8.self)), names: names) }
+                if p.terminationStatus == 0 {
+                    let heard = WhisperModel.clean(String(decoding: out, as: UTF8.self))
+                    let rest = WhisperModel.afterWake(heard, names: names)
+                    text = rest
+                    named = rest != heard // afterWake gives the text back as it was when no name was there
+                }
             } catch {
                 text = nil
             }
-            DispatchQueue.main.async { done(text) }
+            let heardText = text, heardNamed = named
+            DispatchQueue.main.async { done(heardText, heardNamed) }
         }
     }
 }

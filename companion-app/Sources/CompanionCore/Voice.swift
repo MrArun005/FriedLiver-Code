@@ -87,7 +87,20 @@ public enum VoiceWire {
     public static func hello(token: String) -> String { line(["type": "hello", "token": token, "client": "companion-mac"]) }
     /// `to`: the named agent the wake word heard ("Hey Pilot"), when it was not the Companion's own name.
     public static func partial(utterance: String, seq: Int, text: String, to: String? = nil) -> String { line(spoken("partial", utterance, seq, text, to)) }
-    public static func ended(utterance: String, seq: Int, text: String, to: String? = nil) -> String { line(spoken("final", utterance, seq, text, to)) }
+    /// `front`: the app that was in front when the person spoke, by the name macOS shows for it (its localizedName, as the
+    /// editor's own list of running apps on a Mac has it), for the editor's instant commands ("scroll down" there). Only on
+    /// the final, as the Windows Companion sends it; left out when the name is not one the editor takes (frontApp).
+    public static func ended(utterance: String, seq: Int, text: String, to: String? = nil, front: String? = nil) -> String {
+        var o = spoken("final", utterance, seq, text, to)
+        if let app = frontApp(front) { o["front"] = app }
+        return line(o)
+    }
+    /// An app's name as the editor takes it for `front` (its shared/voice.ts parser: letters, digits, dot, underscore,
+    /// space or hyphen, 1–60 characters), or nil: anything else is left out, as the Windows Companion's voice.js does.
+    public static func frontApp(_ name: String?) -> String? {
+        guard let name, name.range(of: "^[\\p{L}\\p{N}._ -]{1,60}\\z", options: .regularExpression) != nil else { return nil }
+        return name
+    }
     private static func spoken(_ type: String, _ utterance: String, _ seq: Int, _ text: String, _ to: String?) -> [String: Any] {
         var o: [String: Any] = ["type": type, "utterance": utterance, "seq": seq, "text": clean(text)]
         if let to, !to.isEmpty { o["to"] = String(clean(to).prefix(30)) }
@@ -249,7 +262,9 @@ public enum VoiceCheck {
 public enum Talk {
     /// The choices on the menu, in seconds of quiet; 0 is off (the name each time).
     public static let windows = [0, 10, 30, 60, 120]
-    public static let defaultSeconds = 120
+    /// 30 s unless changed (it was 120), as the Windows Companion: a follow-up waits this long for the first words
+    /// (VoiceController.watchSilence), and each answer said aloud opens it again (VoiceController.spoke).
+    public static let defaultSeconds = 30
 
     /// Seconds it keeps listening after the last words. The old Keep Listening switch turned off stays off.
     public static func seconds(saved: Int?, keepListening: Bool) -> Int {
