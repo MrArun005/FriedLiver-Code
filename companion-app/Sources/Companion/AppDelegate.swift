@@ -249,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, self.wakeFollowsCharacter else { return }
             DispatchQueue.main.async { self.wakeRenamed() }
         }
-        wake.onWake = { [weak self] heard, to in self?.voice.startFromWake(heard, to: to) }
+        wake.onWake = { [weak self] heard, to, voiceAt in self?.voice.startFromWake(heard, to: to, voiceAt: voiceAt) }
         wake.onProblem = { [weak self] problem in
             UserDefaults.standard.set(false, forKey: "wakeWord")
             self?.character?.say(problem.line, sticky: true)

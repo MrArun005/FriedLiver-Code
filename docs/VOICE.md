@@ -188,7 +188,8 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
   (`requiresOnDeviceRecognition`) in rolling short requests, with the name as a contextual string. To keep the
   battery cost down it recognizes only while someone is speaking: the microphone's loudness is summed per buffer
   (cheap), a request starts with a second of audio from before the voice and ends after 2.5 s of quiet or 12 s, then
-  a fresh one. In a quiet room nothing is recognized; while people talk near it, the Neural Engine runs the dictation
+  a fresh one; once it has heard the name with words after it, it ends as a request does
+  ([When the Mac stops listening](#when-the-mac-stops-listening)). In a quiet room nothing is recognized; while people talk near it, the Neural Engine runs the dictation
   model, roughly what dictation costs (a few percent of one core). That is why it is off unless you turn it on.
 - Matching is on words, any case or accent, the last time the phrase was said: "Hey Thor, open Notes" gives
   "open Notes"; "they thought" and "hey thorough" do not wake it. With *Name Alone*, the name as the first words heard
@@ -373,6 +374,17 @@ words" (how it ended before) waited longer than you did, and with Accurate Speec
 - If the sound never reads as speech (a very quiet voice, a room louder than the threshold), it ends as before: 2.5 s
   after the last new words (3 s for an unfinished thought). Before any words: 8 s, or a follow-up's window. Never past
   two minutes. Holding the shortcut, letting go sends, as before.
+- **By the wake word** ("Hey Maya, open Notes"; `WakeListener.swift`). How the name is found is unchanged: High takes
+  the first result that holds it, Normal two in a row, Low only the final result with 0.75 confidence, and the name
+  alone (*Name Alone*) as before. What changed is when that recognition ends once a result holds the name **with words
+  after it**: the same endpointer runs on its sound, and it ends after 1.5 s of quiet (3 s for an unfinished thought)
+  instead of 2.5 s; with no words after the name yet, it is still 2.5 s, or 12 s at most. That matters most for Low,
+  which wakes only on that final result. The words heard with the name go first in the request, and the quiet after
+  them counts from the wake word's last loud sound: said in one breath and then quiet, the request goes once that quiet
+  reaches 1.5 s (3 s if unfinished). Before, the listener that takes over waited 8 s for words of its own before sending
+  them. Talk on and it listens as above. With Accurate Speech, whisper hears only what that listener hears: the wake
+  word's own audio is not kept, so the words said with the name are Apple's. If neither the sound nor Apple heard any
+  speech after the name, whisper is not run on the quiet.
 
 Not yet measured on a Mac with a real microphone: the numbers are Windows' (CI's bench, above), and the Mac's
 microphone levels against the RMS 300 threshold are unverified.

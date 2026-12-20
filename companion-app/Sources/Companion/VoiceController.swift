@@ -47,6 +47,8 @@ final class VoiceController {
     private var startedAt = Date.distantPast
     private var lastWords = Date.distantPast
     private var heardAny = false
+    /// Words came with the wake word (prefix): when it last heard a voice (startFromWake), until this listener hears words.
+    private var wakeVoiceAt: Date?
     private var watch: Timer?
     private var hideLater: DispatchWorkItem?
     /// A conversation (Talk): it listens again, with no name, until this (renewed by every word sent).
@@ -140,13 +142,16 @@ final class VoiceController {
         finish()
     }
 
-    /// "Hey <name>" was heard (WakeListener): listen as a click on the mic does, the words after it first.
-    func startFromWake(_ heard: String, to: String? = nil) {
+    /// "Hey <name>" was heard (WakeListener): listen as a click on the mic does, the words after it first. `voiceAt`: when
+    /// the wake word last heard a voice; with words after the name, the quiet since then counts, so "Hey Maya, open Notes"
+    /// said in one breath goes once that quiet is long enough (watchSilence), not after the 8 s that waits for a first word.
+    func startFromWake(_ heard: String, to: String? = nil, voiceAt: Date? = nil) {
         guard !isListening else { return }
         start(.toggle)
         self.to = isListening ? to : nil
         prefix = isListening ? heard : ""
         if !prefix.isEmpty { panel.setTranscript(prefix) }
+        wakeVoiceAt = isListening && !prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? voiceAt : nil
     }
 
     func start(_ mode: Mode) {
@@ -155,6 +160,7 @@ final class VoiceController {
         hideLater?.cancel()
         speech.stopSpeaking(at: .immediate) // you talk: it stops talking
         prefix = ""
+        wakeVoiceAt = nil
         to = nil
         followUp = false
         if let why = busy() { return say(why) }
@@ -487,15 +493,17 @@ final class VoiceController {
     /// an unfinished thought ("Hi, please open…": Incomplete), so a pause to think does not split one request in two.
     /// Recognized words lag the voice, so the time since the last new words would wait longer than the person did; it
     /// still ends a request whose sound never read as speech (a quiet voice, a loud room), as before. Before any words, a
-    /// long silence ends it; never past two minutes. Holding the shortcut, letting go sends.
+    /// long silence ends it; never past two minutes. Holding the shortcut, letting go sends. Words said with the wake word
+    /// count as heard: until this listener hears speech of its own, the quiet runs from the wake word's last voice.
     private func watchSilence() {
         watch?.invalidate()
         watch = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             guard let self, self.isListening else { return }
             let quiet = Date().timeIntervalSince(self.lastWords)
             let long = Date().timeIntervalSince(self.startedAt) > 120
-            let wait = Double(Endpointer.endMs(after: self.words)) / 1000
-            let spoken = self.heardAny && ((self.listener.quietSeconds ?? 0) >= wait || quiet > max(2.5, wait))
+            let said = self.words.isEmpty ? self.prefix : self.words
+            let soundQuiet: Double? = self.listener.quietSeconds ?? (self.heardAny ? nil : self.wakeVoiceAt.map { Date().timeIntervalSince($0) })
+            let spoken = (self.heardAny || self.wakeVoiceAt != nil) && Endpointer.requestOver(after: said, soundQuiet: soundQuiet, fallbackQuiet: quiet)
             // A follow-up waits less for the first word: it was not asked for with the name.
             let silent = !self.heardAny && quiet > (self.followUp ? max(6, self.talkUntil.timeIntervalSince(self.startedAt)) : 8)
             if long || (self.mode == .toggle && (spoken || silent)) { self.finish() }

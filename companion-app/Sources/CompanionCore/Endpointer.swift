@@ -127,4 +127,23 @@ public struct Endpointer {
     public static func endMs(after text: String) -> Int {
         Incomplete.isUnfinished(text) ? unfinishedEndMs : finishedEndMs
     }
+
+    /// Whether a hands-free request is over once words were heard (VoiceController): `soundQuiet`, the seconds of quiet
+    /// after the voice by the sound (an endpointer's quietMs; nil when the sound never read as speech), reached the wait
+    /// for these words (endMs(after:)); or `fallbackQuiet`, the older measure (the time since the last new words, or since
+    /// the last loud buffer), passed 2.5 s, or that wait when it is longer.
+    public static func requestOver(after words: String, soundQuiet: Double?, fallbackQuiet: Double) -> Bool {
+        let wait = Double(endMs(after: words)) / 1000
+        return (soundQuiet ?? 0) >= wait || fallbackQuiet > max(2.5, wait)
+    }
+
+    /// The wake word's rolling recognition request (WakeListener): while no result holds the name with words after it,
+    /// over after 2.5 s without a loud buffer (`loudQuiet`), as it always was, so listening for the name is unchanged;
+    /// once one does ("Hey Maya, open Notes"), over as that request's words are (requestOver), since the wake is then
+    /// waiting only for the person to finish (Low sensitivity takes the final result). Never past 12 s.
+    public static func wakeRequestOver(afterName: String?, soundQuiet: Double?, loudQuiet: Double, elapsed: Double) -> Bool {
+        if elapsed > 12 { return true }
+        guard let words = afterName, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return loudQuiet > 2.5 }
+        return requestOver(after: words, soundQuiet: soundQuiet, fallbackQuiet: loudQuiet)
+    }
 }

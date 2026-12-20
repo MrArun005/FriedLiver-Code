@@ -117,6 +117,39 @@ final class EndpointerTests: XCTestCase {
         XCTAssertEqual(evs.map(\.kind), [.start, .pause, .end])
     }
 
+    // MARK: - When a hands-free request is over
+
+    func testARequestIsOverByTheSoundFirst() {
+        // Finished words: 1.5 s of quiet by the sound, though the last new words came only 1 s ago (they lag the voice).
+        XCTAssertFalse(Endpointer.requestOver(after: "open Notes", soundQuiet: 1.4, fallbackQuiet: 1.0))
+        XCTAssertTrue(Endpointer.requestOver(after: "open Notes", soundQuiet: 1.5, fallbackQuiet: 1.0))
+        // An unfinished thought: 3 s, by either measure.
+        XCTAssertFalse(Endpointer.requestOver(after: "Hi please open", soundQuiet: 2.9, fallbackQuiet: 2.9))
+        XCTAssertTrue(Endpointer.requestOver(after: "Hi please open", soundQuiet: 3.0, fallbackQuiet: 1.0))
+        XCTAssertTrue(Endpointer.requestOver(after: "Hi please open", soundQuiet: nil, fallbackQuiet: 3.1))
+        // The sound never read as speech: the time since the last new words, as before (2.5 s).
+        XCTAssertFalse(Endpointer.requestOver(after: "open Notes", soundQuiet: nil, fallbackQuiet: 2.4))
+        XCTAssertTrue(Endpointer.requestOver(after: "open Notes", soundQuiet: nil, fallbackQuiet: 2.6))
+        // Someone still talking (0 s of quiet by the sound) while the words stalled under 2.5 s: not over.
+        XCTAssertFalse(Endpointer.requestOver(after: "open Notes", soundQuiet: 0, fallbackQuiet: 2.0))
+    }
+
+    func testTheWakeWordsRequestBeforeAndAfterTheName() {
+        // No result holds the name yet (or only the name): 2.5 s without a loud buffer, as always; 12 s at most.
+        for after in [nil, "", " "] as [String?] {
+            XCTAssertFalse(Endpointer.wakeRequestOver(afterName: after, soundQuiet: 2.0, loudQuiet: 2.4, elapsed: 5))
+            XCTAssertTrue(Endpointer.wakeRequestOver(afterName: after, soundQuiet: nil, loudQuiet: 2.6, elapsed: 5))
+        }
+        XCTAssertTrue(Endpointer.wakeRequestOver(afterName: nil, soundQuiet: 0, loudQuiet: 0, elapsed: 12.1))
+        // "Hey Maya, open Notes": over 1.5 s after the voice, not 2.5 s.
+        XCTAssertTrue(Endpointer.wakeRequestOver(afterName: "open Notes", soundQuiet: 1.5, loudQuiet: 1.5, elapsed: 4))
+        XCTAssertFalse(Endpointer.wakeRequestOver(afterName: "open Notes", soundQuiet: 1.2, loudQuiet: 1.2, elapsed: 4))
+        // "Hey Maya, please open the…": the person is thinking; 3 s.
+        XCTAssertFalse(Endpointer.wakeRequestOver(afterName: "please open the", soundQuiet: 2.6, loudQuiet: 2.6, elapsed: 4))
+        XCTAssertTrue(Endpointer.wakeRequestOver(afterName: "please open the", soundQuiet: 3.0, loudQuiet: 3.0, elapsed: 5))
+        XCTAssertTrue(Endpointer.wakeRequestOver(afterName: "please open the", soundQuiet: 0, loudQuiet: 0, elapsed: 12.1))
+    }
+
     // MARK: - Incomplete: whether the words so far are a thought still going
 
     func testUnfinishedThoughts() {

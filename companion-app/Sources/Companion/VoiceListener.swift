@@ -263,6 +263,7 @@ final class VoiceListener {
         samplesLock.lock()
         let audio = speechAudio()
         let gen = speechGen
+        let heardSpeech = endpointer.started
         samples.resetBytes(in: 0..<samples.count)
         samples = Data()
         samplesLock.unlock()
@@ -270,7 +271,8 @@ final class VoiceListener {
         if whisper != nil, let checked, checked.gen == gen, VoiceListener.wordCount(words) <= checked.latestWords {
             return onFinal(checked.text, checked.named)
         }
-        guard let whisper, audio.count > WhisperModel.rate / 2 else { return onFinal(words, false) }
+        // Nothing to transcribe when neither the sound nor Speech heard any speech (all said with the wake word, then quiet).
+        guard let whisper, audio.count > WhisperModel.rate / 2, heardSpeech || !words.isEmpty else { return onFinal(words, false) }
         // whisper's words when it has them; Speech's when it failed.
         whisper.transcribe(audio, names: names) { [weak self] text, named in
             if let text, !text.isEmpty { self?.onFinal(text, named) } else { self?.onFinal(words, false) }
