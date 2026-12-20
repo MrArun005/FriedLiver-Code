@@ -65,13 +65,25 @@
   #send { width: 24px; height: 24px; flex: none; border: 0; border-radius: 50%; background: #f4f4f5; color: #18181b; display: grid; place-items: center; cursor: pointer; padding: 0; }
 
   /* The chip under it: a dot in the state's colour and what she is doing. */
-  #chip { display: flex; align-items: center; gap: 5px; max-width: 280px; padding: 3px 9px; border-radius: 999px; font-size: 11px;
+  #chip { position: relative; display: flex; align-items: center; gap: 5px; max-width: 340px; padding: 5px 10px; border-radius: 999px; font-size: 11px;
     background: var(--glass); box-shadow: inset 0 1px 0 var(--glass-hi), 0 0 0 1px var(--edge), var(--shadow); backdrop-filter: blur(22px) saturate(160%);
     opacity: 0; transform: translateY(-4px); transition: opacity .2s, transform .2s; pointer-events: none; }
   #chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chip #chip { opacity: 1; transform: none; pointer-events: auto; }
   .opens #chip { cursor: pointer; }
   #dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--dot, #8b8d93); }
+  #phase { display: none; }
+  /* While listening, give the words room and keep the action obvious without requiring hover. */
+  .listen #chip { display: grid; grid-template-columns: 8px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 8px; row-gap: 5px;
+    width: 340px; max-width: calc(100vw - 24px); padding: 11px 46px 12px 14px; border-radius: 16px; font-size: 13px; }
+  .listen #dot { width: 8px; height: 8px; margin-top: 3px; grid-column: 1; grid-row: 1; box-shadow: 0 0 9px rgba(59, 130, 246, .65); }
+  .listen #phase { display: block; grid-column: 2; grid-row: 1; color: var(--blue-hi); font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+  .listen #label { grid-column: 2; grid-row: 2; white-space: normal; overflow: hidden; text-overflow: clip; line-height: 1.4; overflow-wrap: anywhere; color: var(--text); }
+  #cancel { display: none; position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border: 1px solid var(--edge); border-radius: 50%; padding: 0;
+    place-items: center; background: rgba(255,255,255,.08); color: var(--text); cursor: pointer; }
+  #cancel:hover { background: var(--red); border-color: var(--red); color: #fff; }
+  .listen #cancel { display: grid; }
+  .listen #x { display: none; }
   :focus-visible { outline: 2px solid var(--blue-hi); outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) { #cap, #orb, #ring, #chip, #x { transition: none; } .listen #ring, .work #ring, .bars i, .typing #box { animation: none !important; } }
 </style>
@@ -96,7 +108,11 @@
       <svg width="7" height="7" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
     </button>
   </div>
-  <div id="chip" aria-live="polite"><i id="dot"></i><span id="label">Maya</span></div>
+  <div id="chip" aria-live="polite"><i id="dot"></i><strong id="phase"></strong><span id="label">Maya</span>
+    <button id="cancel" aria-label="Cancel listening" title="Cancel listening">
+      <svg width="12" height="12" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+  </div>
 </div>
 <script>
   const $ = (id) => document.getElementById(id);
@@ -117,7 +133,8 @@
     const cls = [listen ? 'listen' : '', work && m === 'working' ? 'work' : '', busy ? 'busy' : '', typing ? 'typing' : '', over ? 'over' : '',
       (busy || over || typing || note) ? 'chip' : '', state.open ? 'opens' : '', m === 'muted' || m === 'off' ? 'dim' : ''];
     document.body.className = cls.filter(Boolean).join(' ');
-    $('label').textContent = typing ? 'Stopped · Type or restart' : m === 'hearing' && state.words ? `“${state.words}”` : note || idleLine(state);
+    $('phase').textContent = m === 'hearing' ? 'Listening · live transcript' : '';
+    $('label').textContent = typing ? 'Stopped · Type or restart' : m === 'hearing' ? (state.words || 'Say what to do…') : note || idleLine(state);
     $('chip').style.setProperty('--dot', typing ? '#8b8d93' : DOT[m] || '#8b8d93');
     $('orb').style.setProperty('--s', String(1 + 0.1 * (state.level || 0)));
     $('orb').ariaLabel = busy ? 'Stop Maya' : typing ? 'Talk instead' : state.micLabel || 'Start Maya';
@@ -175,6 +192,7 @@
   $('ask').addEventListener('keydown', (e) => { if (e.key === 'Escape') setTyping(false); });
   // ×: stops her at once, ends the conversation (nothing listens again by itself), and closes the box.
   $('x').addEventListener('click', () => { window.island.stop(); if (typing) setTyping(false); });
+  $('cancel').addEventListener('click', (e) => { e.stopPropagation(); window.island.stop(); });
   $('chip').addEventListener('click', () => { if (state && state.open) window.island.open(); });
 </script>
 </html>
