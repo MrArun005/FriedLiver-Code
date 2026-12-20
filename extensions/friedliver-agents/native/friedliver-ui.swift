@@ -1393,10 +1393,12 @@ case "arrange":
 
 case "focused":
     guard arguments.count == 3 else { usage() }
-    guard let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String) else { finish(["trusted": true, "none": true]) }
-    if isSecure(element) { finish(["trusted": true, "secure": true]) }
+    // Every Mac app keeps its own focused element, in front or not: `front` says whether this one is the app in front.
+    let front = focusedPid() == pid
+    guard let element: AXUIElement = attribute(app, kAXFocusedUIElementAttribute as String) else { finish(["trusted": true, "none": true, "front": front]) }
+    if isSecure(element) { finish(["trusted": true, "secure": true, "front": front]) }
     let role = roleWord(element)
-    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false].merging(framed(element)) { $1 })
+    finish(["trusted": true, "role": role, "name": nameOf(element, role: role), "secure": false, "front": front].merging(framed(element)) { $1 })
 
 case "watch":
     // Listen only: nothing is changed or held back. Lines are flushed at once; a burst of movement is one line.

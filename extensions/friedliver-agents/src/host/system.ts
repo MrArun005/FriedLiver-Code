@@ -3795,8 +3795,9 @@ export class SystemControl {
       const running = runningMatch(name, now.apps, now.windows);
       if (running) {
         // Already in front, with the keyboard: nothing to click (on Windows, its taskbar button would minimise it).
-        const focus = await this.ui<{ none?: boolean; secure?: boolean }>(this.uiExec(['focused', String(running.pid)]), signal).catch(() => ({ none: true }));
-        if (!focus.none) return { how: 'It was already in front: nothing to click.' };
+        // On the Mac every app keeps a focused element of its own, in front or not: the helper says which is in front.
+        const focus = await this.ui<{ none?: boolean; front?: boolean }>(this.uiExec(['focused', String(running.pid)]), signal).catch(() => ({ front: false }));
+        if (focus.front === true) return { how: 'It was already in front: nothing to click.' };
         const bar = mac ? 'Dock' : 'explorer';
         const { nodes } = parseOutline(await step({ tool: 'system_ui_read', app: bar }));
         const item = nodes.find((n) => barItemFor(n, name, mac));

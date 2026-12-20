@@ -61,7 +61,8 @@ function control(o: Over) {
             return ok({ role: 'dock item', name: 'Notes' });
           case 'focused':
             // The person's app has the keyboard, not Notes, unless the test says Notes is in front.
-            return ok(e.args[1] === '702' ? (o.notesFront ? { role: 'text area', name: '' } : { none: true }) : { role: 'search field', name: 'Spotlight Search' });
+            // Notes keeps a focused field of its own in the background too (as Mac apps do): only `front` says it is in front.
+            return ok(e.args[1] === '702' ? { role: 'text area', name: '', front: !!o.notesFront } : { role: 'search field', name: 'Spotlight Search', front: true });
           case 'type':
             if (o.stopWhileTyping) sys.stop('Stopped by the person (Esc twice).');
             return o.failType ? ok({ error: 'nowindow' }) : ok({ ok: true });
