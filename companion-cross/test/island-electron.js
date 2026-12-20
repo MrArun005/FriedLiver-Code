@@ -1,0 +1,55 @@
+// Run with electron test/island-electron.js. Exercise the real renderer and preload without starting voice or the editor.
+const { app, BrowserWindow, ipcMain } = require('electron');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+async function check() {
+  const ready = { mode: 'ready', label: 'Say “Maya”' };
+  ipcMain.handle('island:state', () => ready);
+  const sent = [];
+  ipcMain.on('island:send', (_, text) => sent.push(text));
+  const win = new BrowserWindow({
+    width: 300, height: 84, frame: false, show: false,
+    webPreferences: { preload: path.join(__dirname, '../src/preload-island.js'), sandbox: true, contextIsolation: true },
+  });
+  const page = win.webContents;
+  await win.loadFile(path.join(__dirname, '../src/island.html'));
+  const run = script => page.executeJavaScript(script);
+  const visible = id => run(`document.getElementById('${id}').offsetWidth > 0`);
+  const update = async state => {
+    page.send('island:state', state);
+    await run('Promise.resolve()');
+  };
+  const hover = () => run("document.getElementById('cap').dispatchEvent(new MouseEvent('mouseenter'))");
+
+  await hover();
+  await run("ask.focus(); ask.value = 'discard'; ask.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
+  assert.equal(await visible('box'), false, 'Escape collapses the field even while hovered');
+  await hover();
+  assert.equal(await run('ask.value'), '');
+  await run("ask.focus(); ask.value = 'discard'; x.click()");
+  await hover();
+  assert.equal(await run('ask.value'), '', 'closing discards the draft');
+
+  await update({ mode: 'working', label: 'Working' });
+  await run("orb.click(); ask.value = 'keep this draft'");
+  await update({ mode: 'working', label: 'Still working' });
+  assert.equal(await visible('box'), true, 'late progress does not close the follow-up');
+  await update({ mode: 'waiting', label: 'Confirm request', open: true });
+  assert.equal(await visible('box'), false);
+  assert.equal(await run("document.body.classList.contains('chip') && label.textContent"), 'Confirm request');
+  await update(ready);
+  await hover();
+  assert.equal(await run('ask.value'), 'keep this draft');
+  await run('ask.focus(); box.requestSubmit(); box.requestSubmit()');
+  assert.deepEqual(sent, ['keep this draft'], 'send only once');
+  win.destroy();
+}
+
+app.whenReady().then(check).then(() => {
+  console.log('Maya renderer checks passed');
+  app.quit();
+}).catch(error => {
+  console.error(error);
+  app.exit(1);
+});

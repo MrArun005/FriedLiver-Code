@@ -21,17 +21,27 @@ const S = (mode, over = {}) => ({ mode, label: { ready: 'Say “Hey Maya”', he
 const ready = S('ready');
 const ui0 = L.fresh();
 
-// ---- 1. Idle: only the waveform; the box on hover or keyboard focus; × on hover, focus or a session ----
+// ---- 1. Idle: only the waveform; the box on hover or the keyboard on the orb; × on hover, focus or a session ----
 {
   const v = L.look(ready, ui0);
   assert.strictEqual(v.text, '', 'idle and nothing to say: no chip (the old "ready" chip is gone)');
   assert.ok(!v.cls.includes('chip') && !v.cls.includes('boxed') && !v.cls.includes('xshow'), 'idle: the waveform alone');
   assert.strictEqual(v.orbLabel, 'Talk now');
+  assert.strictEqual(v.orbTitle, 'Say “Hey Maya”', 'ready: the tooltip on the orb says how to start her');
+  assert.strictEqual(L.look(ready, L.type(ui0).ui).orbTitle, '', 'not while typing');
+  assert.strictEqual(L.look(S('working'), ui0).orbTitle, '', 'nor while she is busy');
+  assert.strictEqual(L.look(null, ui0).orbTitle, '');
+  assert.ok(page.includes("$('orb').title = v.orbTitle;"));
   const hovered = L.hover(ui0, true);
   assert.deepStrictEqual(fx(hovered), ['hover:on'], 'its clicks are its own');
   assert.ok(L.look(ready, hovered.ui).box && L.look(ready, hovered.ui).cls.includes('xshow'), 'hover: the box and the ×');
   const focused = L.focus(ui0, true).ui;
   assert.ok(L.look(ready, focused).box && L.look(ready, focused).cls.includes('xshow'), 'keyboard focus: the box and the ×');
+  assert.strictEqual(L.look(S('working'), focused).box, false, 'the keyboard on the orb while she is busy: no box (Stop opens it)');
+  // Only the keyboard on the orb as a keyboard user sees it (Tab, not a click that focuses it) opens the box.
+  assert.ok(page.includes("$('orb').addEventListener('focus', () => run(L.focus(ui, $('orb').matches(':focus-visible'))));"));
+  assert.ok(page.includes("$('orb').addEventListener('blur', () => run(L.focus(ui, false)));"));
+  assert.ok(!page.includes("focusin"), 'the keyboard elsewhere in the control does not open it by itself');
   assert.ok(L.look(S('working'), ui0).cls.includes('xshow'), 'a running session: the ×');
   // Leaving: clicks go through at once; the box stays LEAVE_MS (crossing the gap), then closes.
   const leaving = L.hover(hovered.ui, false);
@@ -46,13 +56,15 @@ const ui0 = L.fresh();
   assert.strictEqual(L.look(S('ready', { note: 'Got it' }), ui0).text, 'Got it');
   assert.strictEqual(L.look(null, ui0).box, false);
 }
-// The reveal: 180 ms, within 150–200; with reduced motion, none (the CSS).
-assert.ok(/#box \{[^}]*transition: opacity \.18s ease-out, transform \.18s ease-out, visibility 0s linear \.18s;/.test(page), 'the box fades in in 180 ms');
-assert.ok(/\.boxed #box \{[^}]*visibility: visible;[^}]*pointer-events: auto;[^}]*transition-delay: 0s;/.test(page), 'shown at once, hidden after its fade');
-assert.ok(/#box \{[^}]*visibility: hidden;[^}]*pointer-events: none;/.test(page), 'hidden, it takes no clicks and no keyboard');
+// The reveal: 180 ms, within 150–200; collapsed at once; with reduced motion, none (the CSS).
+assert.ok(/\.boxed #box \{ display: flex; animation: reveal \.18s ease-out; \}/.test(page), 'the box fades in in 180 ms');
+assert.ok(/@keyframes reveal \{ from \{ opacity: 0; transform: translate\(-50%, -4px\); \} \}/.test(page), 'from clear, a little above');
+assert.ok(/#box \{[^}]*display: none;/.test(page), 'hidden, it is not laid out: no clicks, no keyboard, and it collapses at once');
+assert.ok(!/#box \{[^}]*transition/.test(page), 'no fade out: Escape, × and a send collapse it at once');
 assert.ok(/#box::before \{ content: ""; position: absolute; inset: -6px 0 100%; \}/.test(page), 'the gap under the orb is bridged');
 const reduced = page.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n {2}\}/);
 assert.ok(reduced && /#box/.test(reduced[1]) && /#chip/.test(reduced[1]) && /\.bars i/.test(reduced[1]) && /transition: none/.test(reduced[1]) && /animation: none/.test(reduced[1]), 'reduced motion: no fade, no slide, no pulse');
+assert.ok(reduced && /#box, [^{]*\{ animation: none !important; \}/.test(reduced[1]), 'reduced motion: the box shows at once');
 
 // ---- 2. Voice and typing: click to listen, hover or focus to type, Enter to send, Escape, drafts ----
 {
@@ -66,13 +78,16 @@ assert.ok(reduced && /#box/.test(reduced[1]) && /#chip/.test(reduced[1]) && /\.b
   // The drag itself is the page's: a press that moved is not a click.
   assert.ok(/if \(dragged\) \{ dragged = false; e\.preventDefault\(\); return; \}\r?\n\s*run\(L\.orb\(ui, s\)\);/.test(page), 'a drag never starts her');
 
-  // Escape: the box closes even with the pointer on it, the draft stays; Escape again within ESC_MS stops her.
+  // Escape: the box collapses even with the pointer on it and the draft is discarded; Escape again within ESC_MS stops her.
   let ui = L.input(L.hover(typing.ui, true).ui, 'open the rep').ui;
   const esc = L.key(ui, 'Escape', false, 1000);
-  assert.deepStrictEqual(fx(esc), ['focus:orb', 'release'], 'the keyboard waits on the orb for a second Escape');
+  assert.deepStrictEqual(fx(esc), ['clear', 'focus:orb', 'release'], 'the draft goes; the keyboard waits on the orb for a second Escape');
   assert.strictEqual(esc.ui.typing, false);
   assert.strictEqual(L.look(ready, esc.ui).box, false, 'closed, though the pointer is still over it');
-  assert.strictEqual(esc.ui.draft, 'open the rep', 'the draft stays');
+  assert.strictEqual(esc.ui.draft, '', 'the draft is discarded');
+  const hovering = L.key(L.hover(ui0, true).ui, 'Escape', false, 1000);
+  assert.deepStrictEqual(fx(hovering), ['clear'], 'opened by hover only: Escape collapses it too (the window has no keyboard to give back)');
+  assert.strictEqual(L.look(ready, hovering.ui).box, false);
   assert.deepStrictEqual(fx(L.release(esc.ui)), ['typing:off'], 'then the keyboard goes back');
   assert.deepStrictEqual(fx(L.release(L.type(esc.ui).ui)), [], 'unless typing began again');
   assert.strictEqual(L.look(ready, L.focus(esc.ui, true).ui).box, false, 'the orb taking the keyboard does not reopen it');
@@ -85,10 +100,19 @@ assert.ok(reduced && /#box/.test(reduced[1]) && /#chip/.test(reduced[1]) && /\.b
   assert.deepStrictEqual(fx(L.key(ui, 'Escape', true, 1000)), []);
   assert.strictEqual(L.key(ui, 'Escape', true, 1000).ui.typing, true);
   assert.deepStrictEqual(fx(L.key(ui, 'Enter', false, 1000)), [], 'only Escape is a key of its own');
-  // Back on it after leaving: open again, the draft in it.
+  // A fresh move on the orb, coming back onto it, or leaving and coming back: open again, empty.
+  const moved = L.move(esc.ui);
+  assert.ok(L.look(ready, moved.ui).box, 'a fresh move on the orb opens it again');
+  assert.deepStrictEqual(fx(moved), [], 'the pointer never left: the window already takes its clicks');
+  assert.deepStrictEqual(fx(L.move(L.left(esc.ui).ui)), ['hover:on'], 'a move after it was let go: its clicks are its own again');
+  assert.deepStrictEqual(L.move(moved.ui), { ui: moved.ui, fx: [] }, 'moves while it is open change nothing');
+  assert.ok(L.look(ready, L.hover(esc.ui, true).ui).box, 'coming back onto the orb or the box');
+  assert.strictEqual(L.look(ready, L.hover(esc.ui, true, false).ui).box, false, 'onto the chip: it stays collapsed');
   const back = L.hover(L.left(esc.ui).ui, true).ui;
   assert.ok(L.look(ready, back).box);
-  assert.strictEqual(back.draft, 'open the rep');
+  assert.strictEqual(back.draft, '');
+  assert.ok(page.includes("$('orb').addEventListener('mousemove', () => { if (drag) return; const r = L.move(ui); if (r.ui !== ui) run(r); });"));
+  assert.ok(page.includes("run(L.hover(ui, true, id === 'cap'))"), 'the chip does not reopen it');
 
   // Enter: sent once; not while composing; nothing for nothing.
   ui = L.input(typing.ui, ' open the repo ').ui;
@@ -102,6 +126,8 @@ assert.ok(reduced && /#box/.test(reduced[1]) && /#chip/.test(reduced[1]) && /\.b
   const done = L.sent(send.ui, true);
   assert.deepStrictEqual(fx(done), ['clear', 'typing:off', 'blur'], 'taken: the draft goes, the box closes');
   assert.strictEqual(done.ui.draft, '');
+  assert.strictEqual(L.look(ready, { ...done.ui, over: true }).box, false, 'collapsed even with the pointer on it');
+  assert.ok(L.look(ready, L.move(done.ui).ui).box, 'until a fresh move on the orb');
   const failed = L.sent(send.ui, false);
   assert.deepStrictEqual(fx(failed), ['focus:ask'], 'not taken: the draft stays, to try again');
   assert.strictEqual(failed.ui.draft, ' open the repo ');
@@ -125,7 +151,8 @@ assert.ok(reduced && /#box/.test(reduced[1]) && /#chip/.test(reduced[1]) && /\.b
   const x = L.close(ui);
   assert.deepStrictEqual(fx(x), ['stop', 'clear', 'typing:off']);
   assert.strictEqual(x.ui.draft, '');
-  assert.strictEqual(L.look(ready, { ...x.ui, over: true }).box, false, '× with the pointer on it: shut until it leaves');
+  assert.strictEqual(L.look(ready, { ...x.ui, over: true }).box, false, '× with the pointer on it: shut until the pointer comes back or moves on the orb');
+  assert.ok(L.look(ready, L.move({ ...x.ui, over: true }).ui).box);
   // The switch shortcut (voice to typing): what was heard goes after what was typed.
   const sw = L.typeWith(L.input(ui0, 'open').ui, 'the PDF');
   assert.strictEqual(sw.ui.draft, 'open the PDF');
@@ -136,20 +163,36 @@ assert.ok(reduced && /#box/.test(reduced[1]) && /#chip/.test(reduced[1]) && /\.b
 
 // ---- 3. Status: Stop, then a task that needs you, while a draft is open; live words; done ----
 {
-  // Stop from the orb leaves the box; a task asking for you then shows under it, and a click goes to it.
+  // Stop from the orb leaves the box; a task asking for you then takes its place in the chip, and a click goes to it.
   const stopped = L.orb(L.hover(ui0, true).ui, S('working'));
   assert.deepStrictEqual(fx(stopped), ['stop', 'typing:on', 'focus:ask'], 'Stop: she stops, the box is ready');
   let ui = L.input(stopped.ui, 'actually use the').ui;
+  // The stopped task still reporting: late progress of the same mode leaves the follow-up open.
+  assert.deepStrictEqual(fx(L.state(ui, S('working'), S('working', { label: 'Still working' }))), [], 'late progress does not close the follow-up');
+  assert.ok(L.look(S('working', { label: 'Still working' }), ui).box);
+  // A new request that needs you: the box collapses and the request shows in the chip; the draft waits in it.
   const asking = S('waiting', { open: true, act: 'Answer' });
-  assert.deepStrictEqual(fx(L.state(ui, ready, asking)), [], 'a task that needs you does not close the draft');
-  const v = L.look(asking, ui);
-  assert.ok(v.box && v.cls.includes('chip') && v.cls.includes('boxed'), 'the box and the request both show (the chip under the box)');
+  const interrupted = L.state(ui, S('working'), asking);
+  assert.deepStrictEqual(fx(interrupted), ['typing:off'], 'a task that needs you takes priority over the draft');
+  assert.strictEqual(interrupted.ui.draft, 'actually use the', 'the draft waits in it');
+  assert.strictEqual(L.look(asking, { ...interrupted.ui, over: true }).box, false, 'collapsed, though the pointer is on it');
+  const v = L.look(asking, interrupted.ui);
+  assert.ok(!v.box && v.cls.includes('chip') && !v.cls.includes('boxed'), 'the request shows in the chip, where the box was');
+  // Another question while one waits is new too; the same question again is not.
+  const typingAgain = L.type(interrupted.ui).ui;
+  assert.deepStrictEqual(fx(L.state(typingAgain, asking, S('waiting', { label: 'Claude needs you: Delete dist?', open: true }))), ['typing:off'], 'a new question closes it');
+  assert.deepStrictEqual(fx(L.state(typingAgain, asking, { ...asking })), [], 'the same question again does not');
+  assert.deepStrictEqual(fx(L.state(typingAgain, S('working'), S('speaking'))), ['typing:off'], 'she starts talking: another mode');
+  assert.deepStrictEqual(fx(L.state(typingAgain, asking, ready)), [], 'back to ready: nothing new began');
+  // Back on it later: open again, the draft still there.
+  assert.ok(L.look(ready, L.hover(interrupted.ui, true).ui).box && L.hover(interrupted.ui, true).ui.draft === 'actually use the');
   assert.strictEqual(v.text, 'Claude needs you: Run npm test');
   assert.ok(v.cls.includes('waiting') && v.cls.includes('acts'), 'amber, with what a click does');
   assert.strictEqual(v.act, 'Answer');
   assert.strictEqual(v.chipLabel, 'Claude needs you: Run npm test. Answer in FriedLiver');
-  assert.deepStrictEqual(fx(L.chip(ui, asking)), ['open'], 'a click on it brings the editor forward');
-  assert.strictEqual(v.stops, false, 'the orb talks instead while the box is in use');
+  assert.deepStrictEqual(fx(L.chip(interrupted.ui, asking)), ['open'], 'a click on it brings the editor forward');
+  assert.strictEqual(v.stops, true, 'the box collapsed: the orb stops her again');
+  assert.strictEqual(L.look(asking, typingAgain).stops, false, 'the orb talks instead while the box is in use');
   assert.strictEqual(v.live, 'Claude needs you: Run npm test', 'a screen reader is told');
   assert.deepStrictEqual(fx(L.chip(ui, ready)), [], 'nothing to go to: the chip does nothing');
   // Busy and not typing: the orb stops her; a hover opens the box for a follow-up.

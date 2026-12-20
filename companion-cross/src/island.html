@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
   /* Maya at the top (island.js): a compact voice control at the top centre. Resting, it is only the waveform. Click it
-     and she listens; hover it or give it the keyboard and a type box opens under it; while she listens or works the orb
+     and she listens; hover it or Tab to it and a type box opens under it; while she listens or works the orb
      is a stop square; the × at its top left ends it at once. A chip under it says what she is doing, and only when
      there is something to say. Everything outside these lets clicks through to the app below. */
   :root {
@@ -72,17 +72,17 @@
   .xshow #x, #x:focus-visible { opacity: 1; }
   #x:hover { background: var(--red); border-color: var(--red); color: #fff; }
 
-  /* The type box under the orb: it fades in (180 ms); its ::before bridges the gap, so moving from the voice button
-     into the field keeps it open. Hidden, it takes no clicks and no keyboard. */
+  /* The type box under the orb: it fades in (180 ms) and collapses at once (Escape, ×, a send, a request that needs
+     you); its ::before bridges the gap, so moving from the voice button into the field keeps it open. Hidden, it is
+     not laid out: it takes no clicks and no keyboard. */
   #box {
-    position: absolute; top: calc(100% + 6px); left: 50%; transform: translate(-50%, -4px);
-    display: flex; align-items: center; gap: 4px; width: 244px; height: 34px; padding: 4px 5px 4px 9px;
+    position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+    display: none; align-items: center; gap: 4px; width: 244px; height: 34px; padding: 4px 5px 4px 9px;
     background: #1c1e23; border-radius: 17px; box-shadow: inset 0 0 0 1px #ffffff30, 0 2px 6px #0003;
-    visibility: hidden; opacity: 0; pointer-events: none;
-    transition: opacity .18s ease-out, transform .18s ease-out, visibility 0s linear .18s;
   }
   #box::before { content: ""; position: absolute; inset: -6px 0 100%; }
-  .boxed #box { visibility: visible; opacity: 1; transform: translateX(-50%); pointer-events: auto; transition-delay: 0s; }
+  .boxed #box { display: flex; animation: reveal .18s ease-out; }
+  @keyframes reveal { from { opacity: 0; transform: translate(-50%, -4px); } }
   .typing #box { box-shadow: inset 0 0 0 1px #89efcf99, 0 2px 6px #0003; }
   #ask { flex: 1; min-width: 0; padding: 0 5px; height: 100%; border: 0; background: transparent;
     color: #fff; caret-color: #89efcf; font: inherit; font-size: 12px; outline: none; }
@@ -112,7 +112,7 @@
   :focus-visible { outline: 2px solid var(--blue-hi); outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) {
     #cap, #orb, #chip, #x, #box, .bars i { transition: none !important; }
-    .work #progress::before, .bars i { animation: none !important; }
+    #box, .work #progress::before, .bars i { animation: none !important; }
   }
 </style>
 <div id="ui">
@@ -160,9 +160,10 @@ const IslandLogic = (() => {
     const listen = m === 'hearing' || m === 'speaking';
     const work = m === 'working' || m === 'waiting' || m === 'paused';
     const busy = listen || work;
-    // Hover, keyboard focus or typing open the box; Escape keeps it shut until the pointer leaves. Not while she
-    // hears you: the chip has your words then.
-    const box = !!s && m !== 'hearing' && !ui.dismissed && (ui.typing || ui.over || ui.focus);
+    // Hover, typing, or the keyboard on the orb (Tab, not a click; not while she is busy) open the box. Escape, ×, a
+    // send she took or a new request that needs you collapse it until the pointer comes back or moves on the orb. Not
+    // while she hears you: the chip has your words then.
+    const box = !!s && m !== 'hearing' && !ui.dismissed && (ui.typing || ui.over || (ui.focus && !busy));
     // The orb stops her while she is busy; with the box in use it talks instead.
     const stops = busy && !ui.typing;
     const note = s && !busy ? String(s.note || '') : '';
@@ -184,6 +185,8 @@ const IslandLogic = (() => {
       dot: DOT[m] || DOT.ready,
       level: s ? Math.max(0, Math.min(1, Number(s.level) || 0)) : 0,
       orbLabel: stops ? 'Stop Maya' : ui.typing ? 'Talk instead' : (s && s.micLabel) || 'Start Maya',
+      // Ready, the orb's tooltip says how to start her (her name, or a click).
+      orbTitle: s && m === 'ready' && !ui.typing ? String(s.label || '') : '',
       chipLabel: opens ? `${text}. ${act || 'Open'} in FriedLiver` : text,
       // Mid-task, what is typed goes to the running request (the editor adds it, or queues it after this step).
       placeholder: m === 'paused' ? 'Say how to go on…' : m === 'working' || m === 'waiting' || m === 'speaking' ? 'Add to it or correct it…' : 'Ask Maya…',
@@ -193,27 +196,37 @@ const IslandLogic = (() => {
     };
   }
 
-  /** The pointer came onto the orb, the box or the chip (on), or left them (off: the box closes LEAVE_MS later, left). */
-  function hover(ui, on) {
-    return on ? { ui: { ...ui, over: true }, fx: ['hover:on'] } : { ui, fx: ['hover:off', { do: 'leave', after: LEAVE_MS }] };
+  /**
+   * The pointer came onto the orb, the box or the chip (on), or left them (off: the box closes LEAVE_MS later, left).
+   * Coming onto the orb or the box (reopen) opens a box that was collapsed; onto the chip it does not, so a request
+   * that needs you stays where it is, under the pointer.
+   */
+  function hover(ui, on, reopen = true) {
+    return on ? { ui: { ...ui, over: true, dismissed: reopen ? false : ui.dismissed }, fx: ['hover:on'] } : { ui, fx: ['hover:off', { do: 'leave', after: LEAVE_MS }] };
+  }
+  /** The pointer moved on the orb: after Escape, × or a send it may still be there; a fresh move opens the box again. */
+  function move(ui) {
+    if (ui.over && !ui.dismissed) return { ui, fx: [] };
+    return { ui: { ...ui, over: true, dismissed: false }, fx: ui.over ? [] : ['hover:on'] };
   }
   /** LEAVE_MS after the pointer left and did not come back: closed, and an Escape's "keep it shut" ends. */
   function left(ui) { return { ui: { ...ui, over: false, dismissed: false }, fx: [] }; }
-  /** The keyboard came into the control (on) or left it. (Escape moves it to the orb: the box stays shut.) */
-  function focus(ui, on) { return { ui: { ...ui, focus: on }, fx: [] }; }
+  /** The orb has the keyboard as a keyboard user sees it (:focus-visible, on), or lost it. (Escape moves it there: the box stays shut.) */
+  function focus(ui, on) { return { ui: { ...ui, focus: !!on }, fx: [] }; }
   /** The field was clicked or took the keyboard: typing, which gives the window the keyboard (main.js island:typing). */
   function type(ui) {
     if (ui.typing) return { ui: { ...ui, dismissed: false }, fx: [] };
     return { ui: { ...ui, typing: true, dismissed: false, escAt: 0 }, fx: ['typing:on', 'focus:ask'] };
   }
-  /** A key in the window. Escape closes the box (the draft stays); Escape again within ESC_MS stops her, as ×. */
+  /** A key in the window. Escape collapses the box and discards the draft; Escape again within ESC_MS stops her, as ×. */
   function key(ui, k, composing, now) {
     // An input method's own Escape (cancelling a composition) is not ours.
     if (k !== 'Escape' || composing) return { ui, fx: [] };
     if (ui.escAt && now - ui.escAt <= ESC_MS) return close(ui);
-    if (ui.typing || ui.over || ui.focus) {
+    // Already collapsed: nothing to do.
+    if (ui.typing || ((ui.over || ui.focus) && !ui.dismissed)) {
       // The keyboard stays here (on the orb) for ESC_MS, so a second Escape can arrive, then goes back (release).
-      return { ui: { ...ui, typing: false, dismissed: true, escAt: now }, fx: ui.typing ? ['focus:orb', { do: 'release', after: ESC_MS }] : [] };
+      return { ui: { ...ui, typing: false, dismissed: true, draft: '', escAt: now }, fx: ['clear', ...(ui.typing ? ['focus:orb', { do: 'release', after: ESC_MS }] : [])] };
     }
     return { ui, fx: [] };
   }
@@ -231,10 +244,10 @@ const IslandLogic = (() => {
     if (composing || ui.sending || !text) return { ui, fx: [] };
     return { ui: { ...ui, sending: true, draft: String(value) }, fx: [{ do: 'send', text }] };
   }
-  /** Main's answer to a send: taken (the draft goes, the box closes), or not (it stays, to try again). */
+  /** Main's answer to a send: taken (the draft goes, the box collapses even under the pointer), or not (it stays, to try again). */
   function sent(ui, ok) {
     if (!ok) return { ui: { ...ui, sending: false }, fx: ui.typing ? ['focus:ask'] : [] };
-    return { ui: { ...ui, sending: false, typing: false, draft: '' }, fx: ['clear', 'typing:off', 'blur'] };
+    return { ui: { ...ui, sending: false, typing: false, dismissed: true, draft: '' }, fx: ['clear', 'typing:off', 'blur'] };
   }
   /** The orb clicked (not dragged): busy, it stops her and leaves the box; else she listens (from the box: talk instead). */
   function orb(ui, s) {
@@ -243,11 +256,14 @@ const IslandLogic = (() => {
     return { ui: { ...ui, typing: false }, fx: [...(ui.typing ? ['typing:off'] : []), 'listen'] };
   }
   /**
-   * A new state from main.js. She began hearing you (the wake word, a shortcut) while the box was in use: it closes
-   * and the draft waits in it. Anything else (a task that needs you, an answer) leaves the box as it is.
+   * A new state from main.js while the box is in use. Something new began (she hears you, talks, works, pauses, or a
+   * request needs you: another mode, or a waiting request with another question): the box collapses, so a request
+   * shows in the chip, and the draft waits in it for later. Late progress of the same mode (the old task still
+   * reporting after Stop opened a follow-up) leaves the box as it is.
    */
   function state(ui, before, s) {
-    if (ui.typing && s && s.mode === 'hearing' && (!before || before.mode !== 'hearing')) return { ui: { ...ui, typing: false }, fx: ['typing:off'] };
+    const started = !!s && isBusy(s.mode) && (!before || s.mode !== before.mode || (s.mode === 'waiting' && s.label !== before.label));
+    if (ui.typing && started) return { ui: { ...ui, typing: false, dismissed: true }, fx: ['typing:off'] };
     return { ui, fx: [] };
   }
   /** The window lost the keyboard (another app was clicked) or the see-through part was clicked: closed, draft kept. */
@@ -261,7 +277,7 @@ const IslandLogic = (() => {
     return { ui: { ...ui, typing: true, dismissed: false, escAt: 0, draft }, fx: ['fill', ...(ui.typing ? [] : ['typing:on']), 'focus:ask'] };
   }
 
-  return { BUSY, LEAVE_MS, ESC_MS, DOT, isBusy, fresh, look, hover, left, focus, type, key, release, close, input, submit, sent, orb, state, away, chip, typeWith };
+  return { BUSY, LEAVE_MS, ESC_MS, DOT, isBusy, fresh, look, hover, move, left, focus, type, key, release, close, input, submit, sent, orb, state, away, chip, typeWith };
 })();
 /* /island-logic */
 
@@ -281,6 +297,7 @@ const IslandLogic = (() => {
     else { $('chip').removeAttribute('role'); $('chip').removeAttribute('aria-label'); }
     $('orb').style.setProperty('--level', String(v.level));
     $('orb').ariaLabel = v.orbLabel;
+    $('orb').title = v.orbTitle;
     $('ask').placeholder = v.placeholder;
     $('ask').readOnly = ui.sending;
     $('send').ariaLabel = v.sendLabel;
@@ -318,7 +335,7 @@ const IslandLogic = (() => {
 
   // Over the orb, the box or the chip: their clicks are their own; anywhere else in this window they go through.
   for (const id of ['cap', 'chip']) {
-    $(id).addEventListener('mouseenter', () => { clearTimeout(timers.leave); run(L.hover(ui, true)); });
+    $(id).addEventListener('mouseenter', () => { clearTimeout(timers.leave); run(L.hover(ui, true, id === 'cap')); });
     $(id).addEventListener('mouseleave', (e) => {
       if (drag) return;
       // From the orb into the box (or back): still on the control.
@@ -326,8 +343,11 @@ const IslandLogic = (() => {
       run(L.hover(ui, false));
     });
   }
-  $('cap').addEventListener('focusin', () => run(L.focus(ui, true)));
-  $('cap').addEventListener('focusout', (e) => { if (!$('cap').contains(e.relatedTarget)) run(L.focus(ui, false)); });
+  // After Escape, × or a send the pointer can still be on the orb: a fresh move there opens the box again.
+  $('orb').addEventListener('mousemove', () => { if (drag) return; const r = L.move(ui); if (r.ui !== ui) run(r); });
+  // Only the keyboard on the orb (Tab) opens the box; a click that focuses it does not.
+  $('orb').addEventListener('focus', () => run(L.focus(ui, $('orb').matches(':focus-visible'))));
+  $('orb').addEventListener('blur', () => run(L.focus(ui, false)));
   $('ask').addEventListener('pointerdown', () => run(L.type(ui)));
   $('ask').addEventListener('focus', () => run(L.type(ui)));
   $('ask').addEventListener('input', () => run(L.input(ui, $('ask').value)));
@@ -386,5 +406,6 @@ const IslandLogic = (() => {
     if (key !== shapeLast) { shapeLast = key; window.island.shape(rects); }
   }
   document.addEventListener('transitionend', shapeSoon);
+  document.addEventListener('animationend', shapeSoon);
 </script>
 </html>
