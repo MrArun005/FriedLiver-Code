@@ -140,6 +140,92 @@ export function downscalePng(bytes: Buffer, max: number): Buffer | null {
   return encodeRgba(tw, th, out);
 }
 
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** A zoomed crop is at most this many pixels on its longer side. */
+export const MAX_ZOOMED_SIDE = 2400;
+
+/**
+ * A part of the image (`rect`, in its pixels; cut to the image), each pixel made `zoom` × `zoom` (nearest: text stays
+ * sharp), as a new 8-bit RGBA PNG: a closer look at small labels. `zoom` is lowered so the longer side stays within
+ * MAX_ZOOMED_SIDE. Null when the image can't be read here (see pngLimits) or the part is outside it.
+ */
+export function cropPng(bytes: Buffer, rect: Rect, zoom: number): { png: Buffer; rect: Rect; zoom: number } | null {
+  const limits = pngLimits(bytes);
+  if (!limits) return null;
+  const { width: w, height: h, depth, color, stride } = limits;
+  const x0 = Math.max(0, Math.floor(rect.x));
+  const y0 = Math.max(0, Math.floor(rect.y));
+  const x1 = Math.min(w, Math.floor(rect.x + rect.width));
+  const y1 = Math.min(h, Math.floor(rect.y + rect.height));
+  if (x1 <= x0 || y1 <= y0) return null;
+  const cw = x1 - x0;
+  const ch = y1 - y0;
+  const z = Math.max(1, Math.min(Math.floor(zoom), Math.floor(MAX_ZOOMED_SIDE / Math.max(cw, ch))));
+  const parts = chunks(bytes);
+  if (!parts || (color === 3 && !parts.palette)) return null;
+  let raw: Buffer;
+  try {
+    raw = inflateSync(Buffer.concat(parts.idat), { maxOutputLength: limits.decoded });
+  } catch {
+    return null;
+  }
+  if (raw.length < limits.decoded) return null;
+  const bpp = Math.max(1, (CHANNELS[color] * depth) >> 3);
+  const maxSample = (1 << depth) - 1;
+  const outStride = cw * z * 4 + 1;
+  const out = Buffer.alloc(outStride * ch * z);
+  let prev = Buffer.alloc(stride);
+  let row = Buffer.alloc(stride);
+  const rgba = [0, 0, 0, 255];
+  for (let y = 0; y < y1; y++) {
+    const start = y * (stride + 1);
+    raw.copy(row, 0, start + 1, start + 1 + stride);
+    if (!unfilter(raw[start], row, prev, bpp)) return null;
+    if (y >= y0) {
+      const first = (y - y0) * z * outStride;
+      for (let x = x0; x < x1; x++) {
+        pixel(row, x, color, depth, maxSample, parts.palette, parts.alphas, rgba);
+        for (let dx = 0; dx < z; dx++) {
+          const p = first + 1 + ((x - x0) * z + dx) * 4;
+          out[p] = rgba[0];
+          out[p + 1] = rgba[1];
+          out[p + 2] = rgba[2];
+          out[p + 3] = rgba[3];
+        }
+      }
+      // The same row again for the zoom's height (each line keeps its filter byte 0).
+      for (let dy = 1; dy < z; dy++) out.copy(out, first + dy * outStride, first, first + outStride);
+    }
+    [prev, row] = [row, prev];
+  }
+  return { png: encodeRgba(cw * z, ch * z, out), rect: { x: x0, y: y0, width: cw, height: ch }, zoom: z };
+}
+
+/** The chunks a decoder needs, or null when one is cut short. */
+function chunks(bytes: Buffer): { palette?: Buffer; alphas?: Buffer; idat: Buffer[] } | null {
+  let palette: Buffer | undefined;
+  let alphas: Buffer | undefined;
+  const idat: Buffer[] = [];
+  for (let at = 8; at + 12 <= bytes.length; ) {
+    const len = bytes.readUInt32BE(at);
+    const type = bytes.toString('latin1', at + 4, at + 8);
+    const data = bytes.subarray(at + 8, at + 8 + len);
+    if (data.length !== len) return null;
+    if (type === 'PLTE') palette = data;
+    else if (type === 'tRNS') alphas = data;
+    else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    at += 12 + len;
+  }
+  return { palette, alphas, idat };
+}
+
 /** Undoes one row's filter in place; false for a filter type PNG doesn't have. */
 function unfilter(filter: number, row: Buffer, prev: Buffer, bpp: number): boolean {
   const n = row.length;

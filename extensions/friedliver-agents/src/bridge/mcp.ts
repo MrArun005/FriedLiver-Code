@@ -402,8 +402,23 @@ function systemTools() {
     {
       name: 'system_screenshot_window',
       title: 'Screenshot a window',
-      description: 'Saves a PNG of one window (an id from system_apps) to a private file and returns its path; read that file to see it. Asked for every time.' + ASKS,
-      inputSchema: schema({ window: WINDOW }, ['window']),
+      description:
+        'Saves a PNG of one window (an id from system_apps) to a private file and returns its path; read that file to see it. ' +
+        'When a label or an icon is too small to make out, ask for a closer look: `crop` a part of it (pixels of the whole screenshot) and `zoom` (2 by default, up to 4) enlarges it; the answer says how its points map back. Asked for every time.' +
+        ASKS,
+      inputSchema: schema(
+        {
+          window: WINDOW,
+          crop: {
+            type: 'object',
+            properties: { x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 }, width: { type: 'integer', minimum: 1 }, height: { type: 'integer', minimum: 1 } },
+            required: ['x', 'y', 'width', 'height'],
+            description: 'A part of the window, in pixels of its whole screenshot.',
+          },
+          zoom: { type: 'integer', minimum: 1, maximum: 4, description: 'With crop: each pixel shown this many times larger.' },
+        },
+        ['window'],
+      ),
       annotations: { readOnlyHint: true },
     },
     {
@@ -439,7 +454,13 @@ function systemTools() {
         'Does one thing to one control from the latest system_ui_read of that app: `press` (a button, a link, a checkbox, a menu item), `set_value` (replaces the text of a field with `value`), `select` (a row, a tab, a menu item) or `focus`. The user sees the control\'s own name and is asked; controls that send, delete or pay are asked for every time. Read the window again after acting: ids change when the window does. macOS and Windows.' +
         ASKS,
       inputSchema: schema(
-        { app: NAME, id: { type: 'string', pattern: UI_ID.source, description: 'The control\'s id from system_ui_read.' }, action: { type: 'string', enum: [...UI_ACTIONS] }, value: { type: 'string', maxLength: SYSTEM_LIMITS.uiValue, description: 'For "set_value" only.' } },
+        {
+          app: NAME,
+          id: { type: 'string', pattern: UI_ID.source, description: 'The control\'s id from system_ui_read.' },
+          action: { type: 'string', enum: [...UI_ACTIONS] },
+          value: { type: 'string', maxLength: SYSTEM_LIMITS.uiValue, description: 'For "set_value" only.' },
+          observation: { type: 'string', pattern: '^o\\d{1,9}$', description: 'The read the id is from ("o12": system_ui_read names it in its first line, "observation o12"). With it, nothing is done if that read is out of date: the window changed, the person clicked or typed, or app control was stopped since.' },
+        },
         ['app', 'id', 'action'],
       ),
     },

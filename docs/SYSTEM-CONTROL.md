@@ -369,6 +369,20 @@ stopped the turn). The task cards say Queued and Stopped; the Companion's feed c
 top of the screen shows a task that needs you (click its line to go to the editor), a paused one, and how many run
 and wait in line. The orb's **End session** stops everything and stops listening for Maya's name until she is clicked.
 
+### Observations and a closer look
+
+Each whole read of a window is an observation with its own id, named in the read's first line ("What Notes's
+window shows (observation o12)"). It expires when the window changes after a step, when the person clicks or types
+in an app (watched in "pause", where FriedLiver works in front of them), and when app control is stopped or taken
+over. After that its ids are checked against the window before any action, and a `system_ui_act` that passes
+`observation: "o12"` is refused with the reason ("out of date: the person used the mouse or keyboard since"), so
+nothing acts on a stale read. A read that is not the latest of that window is refused the same way.
+
+When a label or an icon is too small to make out, `system_screenshot_window` with `crop` (a part of the window, in
+pixels of its whole screenshot) and `zoom` (2 by default, up to 4) gives that part enlarged, pixel for pixel so text
+stays sharp, in the same private file. The answer says how a point in it maps back to the window's screenshot for
+`system_ui_point`; the longer side is kept within 2400 pixels (`png.ts` `cropPng`).
+
 ### Reading the request: everyday phrasings
 
 With the `system_ui_*` tools, the agent gets a few general habits in FriedLiver's server instructions

@@ -67,11 +67,13 @@ export type SystemCall =
   | { tool: 'system_notify'; title: string; body: string }
   | { tool: 'system_volume'; action: 'get' | 'mute' | 'unmute' }
   | { tool: 'system_volume'; action: 'set'; level: number }
-  | { tool: 'system_screenshot_window'; window: number }
+  /** `crop`: a closer look at a part of the window (pixels of its whole screenshot), each pixel `zoom` × `zoom` (1–4, 2 by default). */
+  | { tool: 'system_screenshot_window'; window: number; crop?: { x: number; y: number; width: number; height: number }; zoom?: number }
   /** Inside an app (docs/APP-CONTROL-PLAN.md): its front window's controls, one action on one, or a key combination. */
   | { tool: 'system_ui_read'; app: string; from?: string; menus?: boolean; ocr?: boolean }
-  | { tool: 'system_ui_act'; app: string; id: string; action: 'press' | 'select' | 'focus' }
-  | { tool: 'system_ui_act'; app: string; id: string; action: 'set_value'; value: string }
+  /** `observation`: the read (system.ts observationLine) the id is from; refused when that read is out of date. */
+  | { tool: 'system_ui_act'; app: string; id: string; action: 'press' | 'select' | 'focus'; observation?: string }
+  | { tool: 'system_ui_act'; app: string; id: string; action: 'set_value'; value: string; observation?: string }
   | { tool: 'system_ui_keys'; app: string; keys: string }
   | { tool: 'system_ui_plan'; app: string; steps: PlanStep[] }
   | { tool: 'system_window'; app: string; action: WindowAction }
@@ -107,6 +109,8 @@ export interface BridgeRequest {
 export type BridgeResponse = { id: number; ok: true; text: string } | { id: number; ok: false; error: string };
 
 const TOKEN = /^[0-9a-f]{64}$/;
+/** An observation id (system.ts observationLine): "o" and a number. */
+export const OBSERVATION = /^o\d{1,9}$/;
 const CHAT_ID = /^[\w.:-]{1,128}$/;
 
 type Obj = Record<string, unknown>;
@@ -233,23 +237,33 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     case 'system_volume':
       if (a.action === 'set') return Number.isInteger(a.level) && (a.level as number) >= 0 && (a.level as number) <= 100 ? { tool, action: 'set', level: a.level as number } : null;
       return (a.action === 'get' || a.action === 'mute' || a.action === 'unmute') && a.level === undefined ? { tool, action: a.action } : null;
-    case 'system_screenshot_window':
-      return windowId(a.window) ? { tool, window: a.window } : null;
+    case 'system_screenshot_window': {
+      if (!windowId(a.window)) return null;
+      if (a.zoom !== undefined && (a.crop === undefined || !int(a.zoom, 1, 4))) return null;
+      if (a.crop === undefined) return { tool, window: a.window };
+      const c = a.crop;
+      const px = (v: unknown, min: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= 20_000;
+      if (!isObj(c) || !only(c, ['x', 'y', 'width', 'height']) || !px(c.x, 0) || !px(c.y, 0) || !px(c.width, 1) || !px(c.height, 1)) return null;
+      return { tool, window: a.window, crop: { x: c.x as number, y: c.y as number, width: c.width as number, height: c.height as number }, ...(a.zoom !== undefined ? { zoom: a.zoom as number } : {}) };
+    }
     case 'system_ui_read':
       if (!name(a.app) || (a.from !== undefined && !uiId(a.from)) || (a.menus !== undefined && typeof a.menus !== 'boolean') || (a.ocr !== undefined && typeof a.ocr !== 'boolean')) return null;
       // OCR reads the whole window's picture: not inside one control, not the menus.
       if (a.ocr && (a.from !== undefined || a.menus)) return null;
       return { tool, app: a.app, ...(a.from !== undefined ? { from: a.from } : {}), ...(a.menus ? { menus: true } : {}), ...(a.ocr ? { ocr: true } : {}) };
-    case 'system_ui_act':
+    case 'system_ui_act': {
       if (!name(a.app) || !uiId(a.id)) return null;
+      if (a.observation !== undefined && !(typeof a.observation === 'string' && OBSERVATION.test(a.observation))) return null;
+      const seen = a.observation !== undefined ? { observation: a.observation as string } : {};
       if (a.action === 'set_value') {
         // Text for a field: newlines and tabs are text; other control characters and direction overrides are not.
         // eslint-disable-next-line no-control-regex
         return typeof a.value === 'string' && a.value.length <= SYSTEM_LIMITS.uiValue && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(a.value)
-          ? { tool, app: a.app, id: a.id, action: 'set_value', value: a.value }
+          ? { tool, app: a.app, id: a.id, action: 'set_value', value: a.value, ...seen }
           : null;
       }
-      return (a.action === 'press' || a.action === 'select' || a.action === 'focus') && a.value === undefined ? { tool, app: a.app, id: a.id, action: a.action } : null;
+      return (a.action === 'press' || a.action === 'select' || a.action === 'focus') && a.value === undefined ? { tool, app: a.app, id: a.id, action: a.action, ...seen } : null;
+    }
     case 'system_ui_keys':
       // The search shortcuts (cmd+space, the Windows key, Win+S) and the Windows key's own shortcuts are their own small
       // path (screenRisk.ts); a Windows-key combination not on that list (Win+R, Win+V) is not taken.
