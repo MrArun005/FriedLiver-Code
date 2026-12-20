@@ -37,21 +37,26 @@ Where FriedLiver looks for her (only these places, from what each installer does
 `companion-cross/src/island.html` (its decisions in the page's `island-logic` block, checked by
 `companion-cross/test/island-renderer.js`), states in `src/island.js`, the window in `src/main.js`.
 
-- **Idle** it is only the five bars: no "ready" line. The **×** shows on hover, keyboard focus, while you type and
-  while she is busy. Under the pointer (or with the keyboard on it) the **type box** fades in under the bars (180 ms,
-  none with reduced motion) and stays open while the pointer crosses the gap. The line under it shows only when there
+- **Idle** it is only the five bars: no "ready" line; their tooltip says how to start her. The **×** shows on hover,
+  keyboard focus, while you type and while she is busy. Under the pointer (or with **Tab** on the bars, while she is
+  not busy; a click that focuses them does not) the **type box** fades in under the bars (180 ms, none with reduced
+  motion) and stays open while the pointer crosses the gap. The line under it shows only when there
   is something to say: muted, voice off, a note, what she hears or does, and **Done** for 2.5 s once a request that
   ran is answered or finished (`island.ackAfter`, `island.ackNow`).
 - **Click** the bars to talk; **drag** them to move her (kept on the screen, with room under her for the box and the
   line); **type** and press **Return**. A send is sent once: the box waits for FriedLiver to take it, keeps the draft
-  if it could not, and clears it once it did. **Escape** closes the box even with the pointer on it and keeps the
-  draft; **Escape twice** (within 0.6 s) stops her, as **×** does, and drops the draft. An input method's own Return
-  and Escape (while it composes) are left to it. Clicking another app, or her starting to hear you, closes the box and
-  keeps the draft. With the helper hidden, **Ctrl+Alt+T** (Windows) while she listens moves what she heard into the
+  if it could not, and once it did clears it and collapses. **Escape** collapses the box even with the pointer on it
+  and **discards the draft**; **Escape twice** (within 0.6 s) stops her, as **×** does. **×** stops her and discards
+  the draft too. After any of these a fresh move of the pointer on the bars (or coming back onto them) opens the box
+  again, empty. An input method's own Return and Escape (while it composes) are left to it. Clicking another app, or
+  something new beginning while you type (she hears you, talks or works, or a request needs you), closes the box and
+  keeps the draft for when it opens again. With the helper hidden, **Ctrl+Alt+T** (Windows) while she listens moves what she heard into the
   box.
 - **While she works**, the box takes corrections and follow-ups (*Add to it or correct it…*): the editor adds them to
-  the running request or queues them after the step, as typed words always went. A task that needs you shows on the
-  line, under the box if you are typing, with **Answer**; a paused task with **Resume**; a click (or Enter on the line)
+  the running request or queues them after the step, as typed words always went. Stop on the bars opens the box for a
+  follow-up, and the stopped task's late progress leaves it open. A new request that needs you (or another question
+  while one waits) takes priority: the box collapses and the request shows on the line, with **Answer**; your draft
+  waits in the box; a paused task with **Resume**; a click (or Enter on the line)
   brings FriedLiver forward, where it is answered or resumed. The Companion approves nothing.
 - On **Linux** the window cannot hear the pointer while it lets clicks through, so it is cut to the orb, the box and
   the line instead (`setShape`). Not yet tried on a real Linux desktop.
