@@ -507,6 +507,7 @@ describe('voice: the session shortcut\'s stop, and "done" when the run ends', ()
 
   it('the run: started, then done once the turn ended and nothing runs; the shortcut\'s stop stops it', async () => {
     const { VoiceRun } = await import('../src/host/voiceRun');
+    const { DEFAULT_VOICE_TIMING } = await import('../src/shared/voice');
     let busy = false;
     let finish: () => void = () => {};
     const calls: string[] = [];
@@ -527,7 +528,8 @@ describe('voice: the session shortcut\'s stop, and "done" when the run ends', ()
     };
     const replies: { type: string }[] = [];
     const stops: string[] = [];
-    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => void replies.push(m) });
+    // No wait after a final (VoiceSession joins a request said with a pause): this test is about the stop and done.
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => void replies.push(m), timing: { ...DEFAULT_VOICE_TIMING, unfinishedMs: 0, continueMs: 0 } });
     run.onStop({ voiceStop: (id) => void stops.push(String(id)) });
     await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'open TextEdit and type hello' });
     expect(replies.map((r) => r.type)).toEqual(['started']);

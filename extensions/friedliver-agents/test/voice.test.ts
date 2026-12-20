@@ -1,24 +1,29 @@
 // Voice from the Companion: the messages it sends, when spoken words start a request, follow it up or stop it,
 // the editor's side of the link (a real socket), and a whole spoken request run against the Demo agent.
 import { readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VoiceLink, voiceAddress, voiceLinkPath, type VoiceLinkFile } from '../src/host/voiceLink';
 import { ANSWER_WAIT_MS, VOICE_CONTINUE_MS, VoiceRun, type VoiceCore } from '../src/host/voiceRun';
 import {
   DEFAULT_VOICE_TIMING,
+  HOLD_MAX_MS,
   MAX_VOICE_LINE,
   MAX_VOICE_TEXT,
+  UNFINISHED_WORDS,
   Utterance,
   VoiceSession,
   cleanSpoken,
+  continuesThought,
   askLine,
   doneLine,
   endsTalk,
   encodeVoice,
   isNoise,
   isStopPhrase,
+  isUnfinished,
   letters,
   parseVoiceMessage,
   tailStart,
@@ -118,26 +123,44 @@ function speak(u: Utterance, steps: [number, string, 'partial' | 'final' | 'tick
 }
 
 describe('when spoken words start a request', () => {
-  it('starts once the first clause has been stable for half a second, not before', () => {
+  // Before: a partial holding still for half a second was sent, so a one-second pause in "Hi, please open… YouTube…"
+  // sent "Hi please open" on its own. Now words holding still in a pause wait for the utterance's final.
+  it('does not start on words holding still in a pause, however long; the final starts it', () => {
     const u = new Utterance();
     const got = speak(u, [
       [0, 'open', 'partial'],
       [300, 'open TextEdit', 'partial'],
       [700, 'open TextEdit and type', 'partial'],
       [1000, 'open TextEdit and type hello', 'partial'],
-      [1400, '', 'tick'], // 0.4 s after the last change: not yet
       [1500, '', 'tick'],
+      [4000, '', 'tick'],
     ]);
-    expect(got).toEqual([[1500, { kind: 'send', text: 'open TextEdit and type hello', first: true }]]);
+    expect(got).toEqual([]);
+    expect(u.final(99, 'open TextEdit and type hello', 4200)).toEqual([{ kind: 'send', text: 'open TextEdit and type hello', first: true }]);
     expect(u.nextDeadline()).toBeUndefined(); // nothing left to wait for
   });
 
-  it('says when the next check is due', () => {
+  it('says when the next check is due: only for a "stop" holding still', () => {
     const u = new Utterance();
     u.partial(0, 'open TextEdit', 500);
-    expect(u.nextDeadline()).toBe(500 + DEFAULT_VOICE_TIMING.stableMs);
+    expect(u.nextDeadline()).toBeUndefined();
     u.partial(1, 'stop', 900);
     expect(u.nextDeadline()).toBe(900 + DEFAULT_VOICE_TIMING.stopStableMs);
+    u.partial(2, 'Open TextEdit. Stop', 1000);
+    expect(u.nextDeadline()).toBe(1000 + DEFAULT_VOICE_TIMING.stopStableMs);
+  });
+
+  it('does not send a sentence that stops mid-thought, even when the speaker went on', () => {
+    const u = new Utterance();
+    const got = speak(u, [
+      [0, 'Hi, please open.', 'partial'],
+      [400, 'Hi, please open. YouTube.', 'partial'],
+      [900, 'Hi, please open. YouTube. Sidemen channel.', 'partial'],
+      [3000, '', 'tick'],
+    ]);
+    // "Hi, please open. YouTube." is a finished sentence moved past: it goes, with all before it.
+    expect(got).toEqual([[900, { kind: 'send', text: 'Hi, please open. YouTube.', first: true }]]);
+    expect(u.final(99, 'Hi, please open. YouTube. Sidemen channel, the most popular video.', 1500)).toEqual([{ kind: 'send', text: 'Sidemen channel, the most popular video.', first: false }]);
   });
 
   it('does not start on a lone word, however long the pause, until the utterance ends', () => {
@@ -158,29 +181,29 @@ describe('when spoken words start a request', () => {
   it('sends later speech as follow-ups to the same request, never again what was sent', () => {
     const u = new Utterance();
     const got = speak(u, [
-      [0, 'open TextEdit and type hello', 'partial'],
+      [0, 'Open TextEdit and type hello.', 'partial'],
       [1300, '', 'tick'],
-      // The recognizer respells what was sent while more comes.
-      [1500, 'Open text edit and type hello and then', 'partial'],
-      [1900, 'Open text edit and type hello and then reply to her', 'partial'],
+      // The speaker went on: the finished sentence goes. Then the recognizer respells what was sent while more comes.
+      [1500, 'Open TextEdit and type hello. And then', 'partial'],
+      [1900, 'Open text edit and type hello. And then reply to her', 'partial'],
       [3200, '', 'tick'],
-      [3500, 'Open text edit and type hello and then reply to her', 'final'],
+      [3500, 'Open text edit and type hello. And then reply to her.', 'final'],
     ]);
     expect(got).toEqual([
-      [1300, { kind: 'send', text: 'open TextEdit and type hello', first: true }],
-      [3200, { kind: 'send', text: 'and then reply to her', first: false }],
+      [1500, { kind: 'send', text: 'Open TextEdit and type hello.', first: true }],
+      [3500, { kind: 'send', text: 'And then reply to her.', first: false }],
     ]);
   });
 
   it('sends what is left when the utterance ends, and nothing empty or repeated', () => {
     const u = new Utterance();
     const got = speak(u, [
-      [0, 'open notes', 'partial'],
+      [0, 'Open notes.', 'partial'],
       [1300, '', 'tick'],
-      [1400, 'open notes um', 'partial'],
-      [1500, 'open notes, um.', 'final'],
+      [1400, 'Open notes. Um', 'partial'],
+      [1500, 'Open notes. Um.', 'final'],
     ]);
-    expect(got).toEqual([[1300, { kind: 'send', text: 'open notes', first: true }]]);
+    expect(got).toEqual([[1400, { kind: 'send', text: 'Open notes.', first: true }]]);
     expect(u.final(99, 'open notes and add milk', 2000)).toEqual([]); // ended: later lines change nothing
     expect(u.partial(100, 'open notes and add milk', 2000)).toEqual([]);
   });
@@ -189,7 +212,8 @@ describe('when spoken words start a request', () => {
     const u = new Utterance();
     expect(u.partial(5, 'open notes', 0)).toEqual([]);
     expect(u.partial(3, 'something older', 100)).toEqual([]);
-    expect(u.tick(1300)).toEqual([{ kind: 'send', text: 'open notes', first: true }]);
+    expect(u.final(4, 'older still', 200)).toEqual([]);
+    expect(u.final(6, 'open notes', 1300)).toEqual([{ kind: 'send', text: 'open notes', first: true }]);
   });
 
   it('drops what was not sent when the utterance is cancelled', () => {
@@ -205,16 +229,21 @@ describe('stop', () => {
   it('stops on a lone "stop" once it holds for half a second', () => {
     const u = new Utterance();
     const got = speak(u, [
-      [0, 'open TextEdit and type hello', 'partial'],
+      [0, 'Open TextEdit and type hello.', 'partial'],
       [1300, '', 'tick'],
-      [2000, 'open TextEdit and type hello stop', 'partial'],
+      [2000, 'Open TextEdit and type hello. Stop', 'partial'],
       [2300, '', 'tick'],
       [2550, '', 'tick'],
     ]);
     expect(got.map(([at, a]) => [at, a.kind])).toEqual([
-      [1300, 'send'],
+      [2000, 'send'],
       [2550, 'stop'],
     ]);
+  });
+
+  it('stops on "stop" alone at once at the final, and half a second into a pause', () => {
+    expect(speak(new Utterance(), [[0, 'Stop.', 'final']])).toEqual([[0, { kind: 'stop' }]]);
+    expect(speak(new Utterance(), [[0, 'stop', 'partial'], [400, '', 'tick'], [500, '', 'tick']])).toEqual([[500, { kind: 'stop' }]]);
   });
 
   it('waits when "stop" turns out to begin a request', () => {
@@ -223,8 +252,9 @@ describe('stop', () => {
       [0, 'stop', 'partial'],
       [300, 'stop the dev server', 'partial'],
       [1600, '', 'tick'],
+      [1800, 'stop the dev server', 'final'],
     ]);
-    expect(got).toEqual([[1600, { kind: 'send', text: 'stop the dev server', first: true }]]);
+    expect(got).toEqual([[1800, { kind: 'send', text: 'stop the dev server', first: true }]]);
   });
 
   it('drops an unsent request the speaker took back ("…, no, stop")', () => {
@@ -235,12 +265,11 @@ describe('stop', () => {
   it('starts a new request after a stop, not a follow-up to the stopped one', () => {
     const u = new Utterance();
     const got = speak(u, [
-      [0, 'open Safari', 'partial'],
-      [1300, '', 'tick'],
-      [1500, 'open Safari. Stop. Open Notes instead', 'final'],
+      [0, 'Open Safari. And', 'partial'],
+      [1500, 'Open Safari. Stop. Open Notes instead', 'final'],
     ]);
     expect(got).toEqual([
-      [1300, { kind: 'send', text: 'open Safari', first: true }],
+      [0, { kind: 'send', text: 'Open Safari.', first: true }],
       [1500, { kind: 'stop' }],
       [1500, { kind: 'send', text: 'Open Notes instead', first: true }],
     ]);
@@ -274,29 +303,182 @@ describe('"that\'s all": the person is done talking', () => {
   });
 });
 
+/** No wait after a final: for tests about where words go, not about joining a request said with a pause. */
+const AT_ONCE = { ...DEFAULT_VOICE_TIMING, unfinishedMs: 0, continueMs: 0 };
+
 describe('a voice session', () => {
-  it('keeps utterances apart and says what is still being spoken', () => {
+  it('keeps utterances apart and says what is still being spoken, and a request waiting for more', () => {
     const s = new VoiceSession();
     s.take({ type: 'partial', utterance: 'a', seq: 0, text: 'open notes' }, 0);
     expect(s.listening).toBe('open notes');
-    expect(s.nextDeadline()).toBe(500);
-    expect(s.tick(500)).toEqual([{ kind: 'send', text: 'open notes', first: true }]);
-    expect(s.listening).toBe('open notes'); // until the next line says otherwise
-    s.take({ type: 'final', utterance: 'a', seq: 1, text: 'open notes' }, 1300);
+    expect(s.nextDeadline()).toBeUndefined();
+    expect(s.tick(5000)).toEqual([]);
+    // The final: it waits a moment in case the next words go on with it, and shows meanwhile.
+    expect(s.take({ type: 'final', utterance: 'a', seq: 1, text: 'open notes' }, 5000)).toEqual([]);
+    expect(s.listening).toBe('open notes');
+    expect(s.nextDeadline()).toBe(5000 + DEFAULT_VOICE_TIMING.continueMs);
+    expect(s.tick(6499)).toEqual([]);
+    expect(s.tick(6500)).toEqual([{ kind: 'send', text: 'open notes', first: true }]);
     expect(s.listening).toBe('');
-    expect(s.take({ type: 'final', utterance: 'b', seq: 0, text: 'and add milk' }, 2000)).toEqual([{ kind: 'send', text: 'and add milk', first: true }]);
-    expect(s.take({ type: 'cancel', utterance: 'nope' }, 2000)).toEqual([]);
+    expect(s.nextDeadline()).toBeUndefined();
+    expect(s.take({ type: 'final', utterance: 'b', seq: 0, text: 'Add milk.' }, 8000)).toEqual([]);
+    expect(s.tick(9500)).toEqual([{ kind: 'send', text: 'Add milk.', first: true }]);
+    expect(s.take({ type: 'cancel', utterance: 'nope' }, 9500)).toEqual([]);
   });
 
   it('takes new words under a finished utterance\'s id as a new request; the same words again are not sent twice', () => {
     // CI's wake check named each utterance by the second ("wake-<seconds>"): two requests can share an id. The second
     // was taken for a late copy of the first and dropped without a reply, so the person's follow-up never arrived.
-    const s = new VoiceSession();
+    const s = new VoiceSession(AT_ONCE);
     expect(s.take({ type: 'final', utterance: 'wake-1', seq: 0, text: 'open VS Code and make a game' }, 0)).toEqual([{ kind: 'send', text: 'open VS Code and make a game', first: true }]);
     expect(s.take({ type: 'final', utterance: 'wake-1', seq: 0, text: 'open VS Code and make a game' }, 100)).toEqual([]);
     expect(s.take({ type: 'final', utterance: 'wake-1', seq: 0, text: 'split the window' }, 200)).toEqual([{ kind: 'send', text: 'split the window', first: true }]);
     // A stop said after it is still a stop.
     expect(s.take({ type: 'final', utterance: 'wake-1', seq: 0, text: 'stop' }, 300)).toEqual([{ kind: 'stop' }]);
+  });
+});
+
+describe('an unfinished thought', () => {
+  it('is the same list of words the Companions read', () => {
+    // companion-cross/src/unfinished.js reads exactly these (compared below); its test/run.js pins the same string.
+    expect(UNFINISHED_WORDS.join(' ')).toBe(
+      'a an the to of for on in at with by from into onto about and or but so then my your his her their our its this that these those some any is are was were be can could would will should please open search find play show type go get watch like um uh er hmm hi hey okay ok most more very just also',
+    );
+    const cross = createRequire(import.meta.url)('../../../companion-cross/src/unfinished.js') as { UNFINISHED_WORDS: string[]; isUnfinished(t: string): boolean; continuesThought(t: string): boolean };
+    expect(cross.UNFINISHED_WORDS).toEqual(UNFINISHED_WORDS);
+    for (const t of SAMPLES) {
+      expect(cross.isUnfinished(t), t).toBe(isUnfinished(t));
+      expect(cross.continuesThought(t), t).toBe(continuesThought(t));
+    }
+  });
+
+  it('stops mid-thought: nothing, one word without its full stop, or a last word more must follow', () => {
+    for (const t of ['', '  ', '...', 'YouTube', 'Hi, please open', 'Hi please open.', 'Hi, please open…', 'find the', 'Search for', 'go to the', 'open YouTube and', 'Play the most', 'Okay.', 'hmm', 'show me (the', 'I want to watch “the']) {
+      expect(isUnfinished(t), t).toBe(true);
+    }
+    for (const t of ['YouTube.', 'Open YouTube', 'Open YouTube.', 'the Sidemen channel', 'most popular video', 'Stop!', 'Which one?', 'open notes;', 'Open the file']) {
+      expect(isUnfinished(t), t).toBe(false);
+    }
+  });
+
+  it('goes on from what came before when it starts with a lowercase word from the list', () => {
+    for (const t of ['and then play it', 'then the most popular', 'the Sidemen channel', 'most popular video', 'on YouTube', 'with subtitles']) expect(continuesThought(t), t).toBe(true);
+    for (const t of ['And then play it', 'The Sidemen channel', 'Sidemen channel', 'youtube', 'stop', '', 'scroll down']) expect(continuesThought(t), t).toBe(false);
+  });
+});
+
+const SAMPLES = ['', 'YouTube', 'YouTube.', 'Hi, please open', 'Hi please open.', 'Open YouTube.', 'and then', 'The most', 'most popular video', 'open notes;', 'find “the', 'Okay.'];
+
+describe('a request said with pauses: one request', () => {
+  const final = (utterance: string, text: string, extra: object = {}): VoiceIn => ({ type: 'final', utterance, seq: 99, text, ...extra });
+  const partial = (utterance: string, seq: number, text: string): VoiceIn => ({ type: 'partial', utterance, seq, text });
+
+  it('"Hi please open" … "YouTube Sidemen channel most popular video": joined, sent once', () => {
+    const s = new VoiceSession();
+    expect(s.take(final('u1', 'Hi please open'), 0)).toEqual([]);
+    expect(s.listening).toBe('Hi please open');
+    expect(s.nextDeadline()).toBe(DEFAULT_VOICE_TIMING.unfinishedMs);
+    // The next words come 1.5 s later, in an utterance of their own.
+    expect(s.take(partial('u2', 0, 'YouTube Sidemen'), 1500)).toEqual([]);
+    expect(s.listening).toBe('Hi please open YouTube Sidemen');
+    expect(s.take(final('u2', 'YouTube Sidemen channel most popular video'), 2500)).toEqual([]);
+    // Joined and weighed again: finished, so only the short wait for words that go on from it.
+    expect(s.listening).toBe('Hi please open YouTube Sidemen channel most popular video');
+    expect(s.tick(2500 + DEFAULT_VOICE_TIMING.continueMs - 1)).toEqual([]);
+    expect(s.tick(2500 + DEFAULT_VOICE_TIMING.continueMs)).toEqual([{ kind: 'send', text: 'Hi please open YouTube Sidemen channel most popular video', first: true }]);
+    expect(s.listening).toBe('');
+  });
+
+  it('joins a recognizer\'s full stop away and weighs the whole again; an unfinished whole waits again', () => {
+    const s = new VoiceSession();
+    s.take(final('u1', 'Hi, please open.'), 0);
+    expect(s.take(final('u2', 'YouTube and'), 2000)).toEqual([]);
+    expect(s.listening).toBe('Hi, please open YouTube and');
+    expect(s.nextDeadline()).toBe(2000 + DEFAULT_VOICE_TIMING.unfinishedMs);
+    s.take(final('u3', 'the Sidemen channel.'), 3000);
+    expect(s.tick(3000 + DEFAULT_VOICE_TIMING.continueMs)).toEqual([{ kind: 'send', text: 'Hi, please open YouTube and the Sidemen channel.', first: true }]);
+  });
+
+  it('sends an unfinished request alone once nothing more comes in 2.5 s', () => {
+    const s = new VoiceSession();
+    expect(s.take(final('u1', 'open the'), 0)).toEqual([]);
+    expect(s.tick(2499)).toEqual([]);
+    expect(s.tick(2500)).toEqual([{ kind: 'send', text: 'open the', first: true }]);
+  });
+
+  it('joins words that go on from a finished request in 1.5 s; other words send it at once and wait their turn', () => {
+    const s = new VoiceSession();
+    s.take(final('u1', 'Open the Sidemen channel.'), 0);
+    expect(s.take(final('u2', 'and play the most popular video.'), 1200)).toEqual([]);
+    expect(s.tick(1200 + DEFAULT_VOICE_TIMING.continueMs)).toEqual([{ kind: 'send', text: 'Open the Sidemen channel. and play the most popular video.', first: true }]);
+
+    s.take(final('u3', 'Open Notepad.'), 10_000);
+    // A new request of its own: what was held goes now, before it.
+    expect(s.take(partial('u4', 0, 'Make a game'), 10_400)).toEqual([{ kind: 'send', text: 'Open Notepad.', first: true }]);
+    expect(s.listening).toBe('Make a game');
+    expect(s.take(final('u4', 'Make a game.'), 11_000)).toEqual([]);
+    expect(s.tick(12_500)).toEqual([{ kind: 'send', text: 'Make a game.', first: true }]);
+  });
+
+  it('waits for the rest while it is still being said, past the 2.5 s', () => {
+    const s = new VoiceSession();
+    s.take(final('u1', 'Hi, please open'), 0);
+    s.take(partial('u2', 0, 'YouTube'), 2000);
+    expect(s.tick(2600)).toEqual([]);
+    s.take(partial('u2', 1, 'YouTube, the Sidemen channel'), 5000);
+    expect(s.tick(8000)).toEqual([]);
+    expect(s.take(final('u2', 'YouTube, the Sidemen channel, the most popular video.'), 9000)).toEqual([]);
+    expect(s.tick(10_500)).toEqual([{ kind: 'send', text: 'Hi, please open YouTube, the Sidemen channel, the most popular video.', first: true }]);
+    // However long the rest takes, not forever.
+    s.take(final('u3', 'find the'), 20_000);
+    s.take(partial('u4', 0, 'best'), 21_000);
+    expect(s.tick(20_000 + HOLD_MAX_MS)).toEqual([{ kind: 'send', text: 'find the', first: true }]);
+  });
+
+  it('a stop drops what is held: spoken, typed, or the shortcut; nothing of it is sent later', () => {
+    for (const stop of [final('u2', 'Stop.'), { type: 'typed', text: 'cancel' } as VoiceIn, { type: 'stop' } as VoiceIn]) {
+      const s = new VoiceSession();
+      s.take(final('u1', 'delete the'), 0);
+      expect(s.take(stop, 1000)).toEqual([{ kind: 'stop' }]);
+      expect(s.tick(60_000)).toEqual([]);
+      expect(s.listening).toBe('');
+    }
+    // "stop" said as a partial: the held request waits for it, then is dropped.
+    const s = new VoiceSession();
+    s.take(final('u1', 'Delete the build folder.'), 0);
+    expect(s.take(partial('u2', 0, 'stop'), 500)).toEqual([]);
+    expect(s.tick(1000)).toEqual([{ kind: 'stop' }]);
+    expect(s.tick(5000)).toEqual([]);
+  });
+
+  it('typed words send what is held first; words dropped by the Companion send it as it is', () => {
+    const s = new VoiceSession();
+    s.take(final('u1', 'Open Notes.'), 0);
+    expect(s.take({ type: 'typed', text: 'and make it bold' }, 100)).toEqual([
+      { kind: 'send', text: 'Open Notes.', first: true },
+      { kind: 'send', text: 'and make it bold', first: true },
+    ]);
+    s.take(final('u2', 'please open'), 1000);
+    s.take(partial('u3', 0, 'that no one'), 1500);
+    expect(s.take({ type: 'cancel', utterance: 'u3' }, 1800)).toEqual([{ kind: 'send', text: 'please open', first: true }]);
+  });
+
+  it('keeps the first utterance\'s named agent and task for the joined request and what follows it', () => {
+    const s = new VoiceSession();
+    expect(s.takeFor(final('u1', 'Hey Pilot, work on the', { to: 'Pilot' }), 0)).toEqual([]);
+    expect(s.takeFor(partial('u2', 0, 'API tests'), 500)).toEqual([]);
+    // A finished sentence of the joined words, moved past while the second utterance goes on: it goes, as the first's.
+    expect(s.takeFor(partial('u2', 1, 'API tests. And then'), 600)).toEqual([{ kind: 'send', text: 'Hey Pilot, work on the API tests.', first: true, utterance: 'u1', to: 'Pilot' }]);
+    expect(s.takeFor(final('u2', 'API tests. And then run them.'), 900)).toEqual([]);
+    // The rest goes where the first went (its named agent, its task), as a follow-up.
+    expect(s.tickFor(900 + DEFAULT_VOICE_TIMING.continueMs)).toEqual([{ kind: 'send', text: 'And then run them.', first: false, utterance: 'u1' }]);
+  });
+
+  it('a reused utterance id does not lose what is held', () => {
+    const s = new VoiceSession();
+    s.take(final('wake-1', 'Open VS Code and make a game.'), 0);
+    expect(s.take(final('wake-1', 'Split the window.'), 200)).toEqual([{ kind: 'send', text: 'Open VS Code and make a game.', first: true }]);
+    expect(s.tick(1700)).toEqual([{ kind: 'send', text: 'Split the window.', first: true }]);
   });
 });
 
@@ -336,7 +518,7 @@ describe('what voice does in the editor', () => {
     const replies: VoiceOut[] = [];
     const stopped: (string | undefined)[] = [];
     let now = 0;
-    const run = new VoiceRun({ core, agent: () => 'claude', show: (id) => calls.push(`show ${id}`), reply: (m) => replies.push(m), now: () => now });
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: (id) => calls.push(`show ${id}`), reply: (m) => replies.push(m), now: () => now });
     run.onStop({ voiceStop: (id) => void stopped.push(id) });
     await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'open TextEdit and type hello' });
     now = 1000;
@@ -492,10 +674,15 @@ describe('what voice does in the editor', () => {
     expect(asked).toEqual(['make a tic-tac-toe game']);
   });
 
-  it('acts on a stable partial by its own timer, while the person is still talking', async () => {
+  // Before: a partial holding still was sent by this timer while the person was still talking. Now the timer sends a
+  // request whose final waited for more words that did not come.
+  it('sends a request that waited for more words by its own timer; a partial alone never starts one', async () => {
     const { core, calls } = fakeCore();
-    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {}, timing: { ...DEFAULT_VOICE_TIMING, stableMs: 40 } });
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {}, timing: { ...DEFAULT_VOICE_TIMING, continueMs: 40 } });
     await run.take({ type: 'partial', utterance: 'u1', seq: 0, text: 'open TextEdit and type hello' });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(calls).toEqual([]);
+    await run.take({ type: 'final', utterance: 'u1', seq: 1, text: 'open TextEdit and type hello' });
     expect(calls).toEqual([]);
     await waitFor(() => calls.length === 2, 2000);
     expect(calls).toEqual(['create claude "open TextEdit and type hello"', 'send chat-1 open TextEdit and type hello']);
@@ -532,7 +719,7 @@ describe('what voice does in the editor', () => {
     const dir = await gitRepo();
     const c = makeCore(dir);
     const replies: VoiceOut[] = [];
-    const run = new VoiceRun({ core: c, agent: () => 'demo', show: () => {}, reply: (m) => replies.push(m) });
+    const run = new VoiceRun({ core: c, timing: AT_ONCE, agent: () => 'demo', show: () => {}, reply: (m) => replies.push(m) });
     // "wait" keeps the Demo agent's turn open until it is steered or stopped.
     await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'wait' });
     const id = run.voiceChat!;
@@ -555,6 +742,74 @@ describe('what voice does in the editor', () => {
     await run.take({ type: 'final', utterance: 'u4', seq: 0, text: 'okay stop' });
     await waitFor(() => !c.chat(id)!.busy);
     expect(replies.at(-1)).toEqual({ type: 'stopped' });
+    run.dispose();
+  });
+});
+
+describe('a request said with pauses, in the editor (a fake clock)', () => {
+  afterEach(() => void vi.useRealTimers());
+
+  function setUp(extra: Partial<ConstructorParameters<typeof VoiceRun>[0]> = {}) {
+    vi.useFakeTimers();
+    const { core, calls } = fakeCore();
+    const shown: string[] = [];
+    const replies: VoiceOut[] = [];
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), listening: (t) => void shown.push(t), ...extra });
+    return { core, calls, shown, replies, run };
+  }
+  const final = (utterance: string, text: string, front?: string): VoiceIn => ({ type: 'final', utterance, seq: 0, text, ...(front ? { front } : {}) });
+
+  it("the owner's four pieces are one chat and one request, shown while they wait", async () => {
+    const { calls, shown, run } = setUp();
+    await run.take(final('u1', 'Hi, please open'));
+    expect(shown.at(-1)).toBe('Hi, please open');
+    await vi.advanceTimersByTimeAsync(1500);
+    await run.take(final('u2', 'YouTube'));
+    await vi.advanceTimersByTimeAsync(1000);
+    await run.take(final('u3', 'the Sidemen channel,'));
+    await vi.advanceTimersByTimeAsync(1000);
+    await run.take(final('u4', 'most popular video.'));
+    expect(calls).toEqual([]);
+    expect(shown.at(-1)).toBe('Hi, please open YouTube the Sidemen channel most popular video.');
+    await vi.advanceTimersByTimeAsync(DEFAULT_VOICE_TIMING.continueMs + 10);
+    await run.idle();
+    expect(calls).toEqual(['create claude "Hi, please open YouTube the Sidemen channel most popular video."', 'send chat-1 Hi, please open YouTube the Sidemen channel most popular video.']);
+    expect(shown.at(-1)).toBe('');
+    run.dispose();
+  });
+
+  it('sends what was held alone when nothing more comes; a stop drops it', async () => {
+    const { calls, replies, run } = setUp();
+    await run.take(final('u1', 'open the'));
+    await vi.advanceTimersByTimeAsync(DEFAULT_VOICE_TIMING.unfinishedMs - 100);
+    expect(calls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    await run.idle();
+    expect(calls).toEqual(['create claude "open the"', 'send chat-1 open the']);
+
+    await run.take(final('u2', 'Delete the build folder.'));
+    await run.take({ type: 'stop' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await run.idle();
+    expect(calls.filter((c) => c.includes('Delete'))).toEqual([]);
+    expect(replies.at(-1)).toEqual({ type: 'stopped' });
+    run.dispose();
+  });
+
+  it('an instant command does not cut into a held request: its words are the request\'s, or go after it', async () => {
+    const { core, calls, run } = setUp();
+    core.bridgeCall = async (id, call) => (calls.push(`${id} ${JSON.stringify(call)}`), 'Done.');
+    // "Hi, please" … "open YouTube": one request, not an instant "open YouTube".
+    await run.take(final('u1', 'Hi, please'));
+    await run.take(final('u2', 'open YouTube.'));
+    await vi.advanceTimersByTimeAsync(DEFAULT_VOICE_TIMING.continueMs + 10);
+    await run.idle();
+    expect(calls).toEqual(['create claude "Hi, please open YouTube."', 'send chat-1 Hi, please open YouTube.']);
+    // A finished request held, then "Scroll down.": the request goes first, then the command, at once.
+    await run.take(final('u3', 'Make the button blue.'));
+    await run.take(final('u4', 'Scroll down.', 'chrome'));
+    await run.idle();
+    expect(calls.slice(2)).toEqual(['followUp chat-1 Make the button blue.', 'chat-1 {"tool":"system_ui_keys","app":"chrome","keys":"pagedown"}']);
     run.dispose();
   });
 });
@@ -647,7 +902,6 @@ describe('the voice link', () => {
     links.push(link);
     await link.start(true);
     // companion-cross/src/voice-link.js and voice.js, as the Windows app runs them (CommonJS, no Electron).
-    const { createRequire } = await import('node:module');
     const req = createRequire(import.meta.url);
     const cross = req('../../../companion-cross/src/voice-link.js') as { VoiceLink: new (onReply: (r: unknown) => void, dir: string) => { connect(): Promise<boolean>; send(t: string): void; close(): void; workspace: string | null } };
     const wire = (req('../../../companion-cross/src/voice.js') as { wire: Record<string, (...a: unknown[]) => string> }).wire;
@@ -727,7 +981,7 @@ describe('separate tasks: the brain in front of the agents', () => {
     const { core, calls, chats } = fakeCore();
     const replies: VoiceOut[] = [];
     let now = 0;
-    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: (m) => replies.push(m), now: () => now });
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: (m) => replies.push(m), now: () => now });
     await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game in VS Code' });
     now = 10_000;
     await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'and find me a flight to Delhi' });
@@ -767,7 +1021,7 @@ describe('separate tasks: the brain in front of the agents', () => {
   it('"Hey Captain, make a game and find me a flight": two tasks from one breath; its next words go to the last', async () => {
     const { core, calls } = fakeCore();
     const replies: VoiceOut[] = [];
-    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: (m) => replies.push(m), now: () => 0 });
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: (m) => replies.push(m), now: () => 0 });
     await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game and find me a flight to Delhi' });
     await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'open Chrome and search for hotels too' });
     run.dispose();
@@ -786,7 +1040,7 @@ describe('separate tasks: the brain in front of the agents', () => {
     const { core, calls } = fakeCore();
     core.send = async (id, text) => void calls.push(`send ${id} ${text}`);
     core.lastReplyOf = (id) => (id === 'chat-2' ? 'The receipt says 42.10 or 4.21. Which is the total?' : 'Opened the flight search.');
-    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: () => {}, now: () => 0 });
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: () => {}, now: () => 0 });
     await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'find me a flight to Delhi' });
     await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'fill the expense form from the receipt' });
     await new Promise((r) => setTimeout(r, 0));
@@ -799,7 +1053,7 @@ describe('separate tasks: the brain in front of the agents', () => {
   it('"how\'s it going?" is answered from the tasks, not sent to an agent', async () => {
     const { core, calls } = fakeCore();
     const replies: VoiceOut[] = [];
-    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: (m) => replies.push(m), now: () => 0 });
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: (m) => replies.push(m), now: () => 0 });
     await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game' });
     const before = calls.length;
     await run.take({ type: 'final', utterance: 'u2', seq: 0, text: "how's it going" });
@@ -811,7 +1065,7 @@ describe('separate tasks: the brain in front of the agents', () => {
   it('off: every request goes into the one voice chat, as before', async () => {
     const { core, calls } = fakeCore();
     let now = 0;
-    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => false, show: () => {}, reply: () => {}, now: () => now });
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', separateTasks: () => false, show: () => {}, reply: () => {}, now: () => now });
     await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'make a tic-tac-toe game in VS Code' });
     now = 10_000;
     await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'and find me a flight to Delhi' });
@@ -824,7 +1078,7 @@ describe('separate tasks: the brain in front of the agents', () => {
     const { core, calls, chats } = fakeCore();
     const c: VoiceCore = { ...core, lastReplyOf: () => 'Made index.html: a board of nine buttons.' };
     let now = 0;
-    const run = new VoiceRun({ core: c, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: () => {}, now: () => now });
+    const run = new VoiceRun({ core: c, timing: AT_ONCE, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: () => {}, now: () => now });
     let finish!: () => void;
     c.send = async (id, text) => {
       calls.push(`send ${id} ${text}`);

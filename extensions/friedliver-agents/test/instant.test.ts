@@ -5,7 +5,10 @@ import { parseCall, pointerHere, type SystemCall } from '../src/bridge/protocol'
 import { VoiceRun, type VoiceCore } from '../src/host/voiceRun';
 import { asksLess, instantCall, matchInstant, matchModeChange, refused, type ModeChange } from '../src/shared/instant';
 import { parseKeys } from '../src/shared/system';
-import { parseVoiceMessage, type VoiceOut } from '../src/shared/voice';
+import { DEFAULT_VOICE_TIMING, parseVoiceMessage, type VoiceOut } from '../src/shared/voice';
+
+/** No wait after a final (VoiceSession joins a request said with a pause): these tests are about what runs instantly and what goes to the agent. */
+const AT_ONCE = { ...DEFAULT_VOICE_TIMING, unfinishedMs: 0, continueMs: 0 };
 
 describe('the instant grammar', () => {
   it('knows the short commands, said plainly or politely', () => {
@@ -282,7 +285,7 @@ describe('instant commands in the editor', () => {
   it('runs them with no agent turn, repeats them, and sends everything else to the agent', async () => {
     const { core, calls } = fakeCore(async (c) => (c.tool === 'system_ui_keys' ? `Pressed ${c.keys} in ${c.app}.` : 'Opened.'));
     const replies: VoiceOut[] = [];
-    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m) });
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m) });
     await run.take({ type: 'partial', utterance: 'u1', seq: 0, text: 'scroll down' });
     await run.take({ type: 'final', utterance: 'u1', seq: 1, text: 'Scroll down.', front: 'chrome' });
     await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'A little more.', front: 'chrome' });
@@ -307,7 +310,7 @@ describe('instant commands in the editor', () => {
       throw new Error('The user did not allow this. Carry on without it, or ask the user about it in your reply.');
     });
     const replies: VoiceOut[] = [];
-    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m) });
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m) });
     await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'Open Fox Paint.' });
     await run.idle();
     await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'Next tab.', front: 'chrome' });
@@ -328,7 +331,7 @@ describe('instant commands in the editor', () => {
 
   it('zooms, presses, types and opens pages the same way, by the editor\'s platform', async () => {
     const { core, calls } = fakeCore(async (c) => (c.tool === 'system_ui_type' ? 'Typed.' : 'Done.'));
-    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {}, platform: 'darwin' });
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: () => {}, platform: 'darwin' });
     await run.take({ type: 'partial', utterance: 'u1', seq: 0, text: 'zoom in' });
     await run.take({ type: 'final', utterance: 'u1', seq: 1, text: 'Zoom in.', front: 'Safari' });
     await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'More.', front: 'Safari' });
@@ -355,7 +358,7 @@ describe('instant commands in the editor', () => {
       throw new Error('The user did not allow this. Carry on without it, or ask the user about it in your reply.');
     });
     const replies: VoiceOut[] = [];
-    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), platform: 'win32' });
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), platform: 'win32' });
     await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'Type rm -rf build', front: 'WindowsTerminal' });
     await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'Press enter.', front: 'WindowsTerminal' });
     await run.idle();
@@ -374,7 +377,7 @@ describe('instant commands in the editor', () => {
       return 'Done: Click button “Save” in notepad under the pointer at (30, 40) on display 0.';
     });
     const replies: VoiceOut[] = [];
-    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m) });
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m) });
     await run.take({ type: 'partial', utterance: 'u1', seq: 0, text: 'click' });
     await run.take({ type: 'final', utterance: 'u1', seq: 1, text: 'Click.' });
     await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'Right click.' });
@@ -395,7 +398,7 @@ describe('instant commands in the editor', () => {
   it('is off without the system tools, and for a named agent', async () => {
     const { core, calls } = fakeCore(async () => 'x');
     const plain = { ...core, bridgeCall: undefined };
-    const run = new VoiceRun({ core: plain, agent: () => 'claude', show: () => {}, reply: () => {} });
+    const run = new VoiceRun({ core: plain, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: () => {} });
     await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'Scroll down.', front: 'chrome' });
     await run.idle();
     run.dispose();
@@ -448,7 +451,7 @@ describe('changing the mode by voice', () => {
     const { core, calls } = fakeCore(async () => 'x');
     const replies: VoiceOut[] = [];
     const changes: ModeChange[] = [];
-    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), mode: async (c) => (changes.push(c), 'Working in front.') });
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), mode: async (c) => (changes.push(c), 'Working in front.') });
     await run.take({ type: 'partial', utterance: 'u1', seq: 0, text: 'do it in front' });
     await run.take({ type: 'final', utterance: 'u1', seq: 1, text: 'Do it in front.' });
     await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'Do it in front of the file list.' });

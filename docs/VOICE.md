@@ -240,8 +240,10 @@ is cheap to keep listening and it hears it reliably (16 of 16 in the bench below
   that follows the room). At the first **300 ms** of quiet after speech the words so far are transcribed at once.
   If you go on talking, that transcript is dropped and the whole is done again at the next pause; if you don't and
   whisper says the sentence is finished (it ends it with its mark), that is the final right away (*early final*),
-  instead of after the 2.5 s of quiet that ended a hands-free request before. A thought left hanging ("make me a")
-  waits for 1.5 s of quiet. Holding the shortcut, it is transcribed when you let go.
+  instead of after the 2.5 s of quiet that ended a hands-free request before. A finished thought without the mark
+  waits for 1.5 s of quiet. A thought left hanging ("make me a", "Hi, please open.": it ends on a word more must
+  follow, see [A pause in the middle of a request](#a-pause-in-the-middle-of-a-request)) is never an early final,
+  even with the mark, and waits for **3 s** of quiet. Holding the shortcut, it is transcribed when you let go.
 - **Hint words.** whisper is told what was "said just before" (`--prompt`, `whisper.prompt`), in this order: the
   Companion's own commands and a few names ("Open VS Code, Chrome, Notepad. Scroll down. Next tab. Pause the music.
   Next song. Set a timer for 5 minutes. React, Vite, npm."), then up to 12 installed apps (the Start menu's, the
@@ -406,7 +408,8 @@ events the panel, the orb, `followUp.js` and the editor link take). Only the mic
   listens.
 - **When it ends:** the same rule as on Windows (`vad.js`: energy against a noise floor that follows the room,
   speech after 3 loud 20 ms frames over an RMS of 300; the words so far transcribed after 300 ms of quiet and sent
-  then if whisper ends them with its mark (. ? or !); otherwise sent after 1.5 s of quiet; at most two minutes).
+  then if whisper ends them with its mark (. ? or !) and they do not end on a word more must follow; otherwise sent
+  after 1.5 s of quiet, or 3 s when they do; at most two minutes).
 - **The shortcut** (Settings › Hold to Talk, Ctrl+Alt+Space unless changed) starts listening hands-free, as a click
   on Maya does: Electron hears a shortcut's press but not its release, and on Windows it is the speech helper that
   watches the key. So "hold, talk, let go" works because you stop talking; pressing it again sends what was heard.
@@ -552,8 +555,11 @@ and that the agent's task is not).
 The Companion streams each utterance (one press of the mic) as the recognizer revises it: the whole transcript
 so far, again and again, then a final one when you let go. The editor (`src/shared/voice.ts`) acts on it:
 
-- **Start** once the first clause is stable: unchanged for **0.5 s** with at least two words, or a finished
-  sentence the speaker has moved past (the Mac's recognizer punctuates), or the end of the utterance.
+- **Start** at the end of the utterance (its `final`), or earlier only with a finished sentence (. ? !, at least
+  two words, not ending on a word more must follow) the speaker has moved past: "Open Notes. And then…" sends
+  "Open Notes." while you go on. Words that hold still in a pause are not sent any more (they were, after 0.5 s: a
+  one-second pause in "Hi, please open… YouTube…" sent "Hi please open" on its own). The request then waits a
+  moment for more (below).
 - **Follow up**: words after that go to the same request as more input. Where the agent takes messages during a
   turn (Claude's adapter does) they go into the running turn at once; otherwise they wait right after it.
 - **Stop** on a stop phrase said on its own, once it has held for half a second (so "stop the server" is not
@@ -569,6 +575,36 @@ so far, again and again, then a final one when you let go. The editor (`src/shar
   are not questions. What you say next, for up to 10 minutes, goes to that task as its answer (unless it is a new job of its own, like "open mail"), even with
   separate tasks on and even past the usual five minutes (`voiceRun.ts` `ANSWER_WAIT_MS`); "stop" drops it. A
   question is never for permission: that stays on screen or in your own words.
+
+### A pause in the middle of a request
+
+You can pause while you say a request, to think or to remember a name: "Hi, please open… YouTube… the Sidemen
+channel… the most popular video" is **one** request, in one chat, not four. Before, each pause could end what was
+heard, and each piece went on its own (and, with separate tasks on, each into a chat of its own).
+
+- **An unfinished thought.** Words that end on one more must follow ("a", "the", "to", "for", "and",
+  "please", "open", "search", "play", "most", "um"…; the whole list is `UNFINISHED_WORDS` in
+  `src/shared/voice.ts`, the same in `companion-cross/src/unfinished.js`), or a single word with no
+  full stop ("YouTube"), are an unfinished thought. Ending in . ? ! is otherwise finished.
+- **The Companion on Windows and Linux** does not end the utterance at a short pause after an unfinished thought: it
+  waits for **3 s** of quiet instead of 1.5 s (`voice-win.js` `WhisperListener`). It also ends a request by the
+  quiet in the sound, not 2.5 s after the last words it showed (whisper shows words only at pauses, so that could end a
+  request while you were still talking); a stretch of 12 s with no pause at all still ends it.
+- **The editor** holds a request whose utterance ended unfinished for up to **2.5 s**, waiting for the next
+  utterance's words; any other request for **1.5 s**, in case the next words go on from it (they start with a
+  lowercase "and", "then", "the", "most", "with"… from the same list). Words that come are joined with it into
+  one request and the whole is weighed again; while the next utterance is still being said the request waits for it
+  (at most 15 s). Other words, or the time up, send it as it was said. "Stop" (said, typed or the shortcut) drops
+  what is held. While it waits, the editor's "Listening…" line shows it. Instant commands do not cut in: words that
+  go on from a held request are part of it, and any other command goes right after it (`voiceRun.ts` `instantly`).
+  So every request now waits up to 1.5 s at its end before it starts (instant commands do not).
+- **Keep listening** (Windows, Linux): words heard without the name less than 5 s after an unfinished request are
+  sent even when, alone, they would read as background talk ("YouTube Sidemen channel"): `followUp.js` `judge`
+  with `continues`.
+
+Not measured on real speech: how often a recognizer ends a cut-off thought with one of these words (whisper may write
+"Hi, please open YouTube." and then "The Sidemen channel." with a capital, which is not joined), and whether the
+waits are long enough for how people pause.
 
 ## Separate tasks: the brain in front of the agents
 
@@ -708,7 +744,8 @@ the token is closed. Anything else is ignored: there is no message that approves
 
 ## What is checked
 
-- The endpointing, the stop phrases, the messages and the link with a real socket and token:
+- The endpointing, the stop phrases, a request said with pauses joined into one (a fake clock), the messages and the
+  link with a real socket and token:
   `extensions/friedliver-agents/test/voice.test.ts`, which also runs a whole spoken request against the Demo
   agent (start, a follow-up steered into the running turn, "okay stop").
 - The Companions' halves of the protocol: `companion-app/Tests` (Swift) and `companion-cross/test/run.js`.

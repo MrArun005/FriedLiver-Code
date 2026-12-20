@@ -1,10 +1,11 @@
-// What spoken (and typed) words from the Companion do in the editor: the first stable clause starts an agent's
-// request in a chat of its own, later words go into that running request as follow-ups, and "stop" stops it.
+// What spoken (and typed) words from the Companion do in the editor: a request said (at its final, joined across a
+// pause the Companion cut: VoiceSession) starts an agent's work in a chat of its own, later words go into that running
+// request as follow-ups, and "stop" stops it.
 // The words come checked from voiceLink.ts; when to act on them is decided in shared/voice.ts.
 import type { SystemCall } from '../bridge/protocol';
 import { instantCall, matchInstant, matchModeChange, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
-import { DEFAULT_VOICE_TIMING, doneLine, askLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
+import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
 import { moreAsked, newTaskAfter, pickTask, splitTasks, taskName, tasksLine, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
 import { isStatusQuestion } from '../shared/workforce';
@@ -66,7 +67,10 @@ export interface VoiceRunDeps {
   show(chatId: string): void;
   /** What happened, for the Companion's bubble. */
   reply(message: VoiceOut): void;
-  /** The words still being spoken, for the editor's "Listening…" line ('' when none). */
+  /**
+   * The words heard and not sent yet, for the editor's "Listening…" line ('' when none): the words still being spoken,
+   * after a request held for the rest of it (VoiceSession), so a request that waits is seen waiting.
+   */
   listening?(text: string): void;
   error?(err: unknown): void;
   now?(): number;
@@ -129,7 +133,8 @@ export class VoiceRun {
     if (this.disposed) return this.work;
     if (this.instantly(message)) return this.work;
     const actions = this.session.takeFor(message, this.now());
-    if (actions.length && 'utterance' in message) {
+    // Its own words did something (sent, held, joined or stopped), not only a held request that went before it.
+    if (this.session.tookWords && 'utterance' in message) {
       this.acted.add(message.utterance);
       for (const k of [...this.acted].slice(0, -16)) this.acted.delete(k);
     }
@@ -148,10 +153,19 @@ export class VoiceRun {
    */
   private instantly(message: VoiceIn): boolean {
     if ((message.type !== 'partial' && message.type !== 'final') || message.to || this.acted.has(message.utterance)) return false;
+    // A request waiting for the rest of it (VoiceSession): words that go on with it are its, never a command of their
+    // own ("Hi, please" … "open YouTube"); anything else goes after it.
+    const held = this.session.holding;
+    if (held && held.utterance !== message.utterance && (held.unfinished || held.next === message.utterance || continuesThought(message.text))) return false;
+    const first = () => {
+      if (!held) return;
+      void this.run(this.session.release());
+    };
     // A change of mode: the editor's own, never the agent's.
     const change = this.deps.mode ? matchModeChange(message.text) : null;
     if (change) {
       if (message.type === 'partial') return true;
+      first();
       this.session.takeFor({ type: 'cancel', utterance: message.utterance }, this.now());
       this.deps.listening?.('');
       this.work = this.work
@@ -168,6 +182,7 @@ export class VoiceRun {
     if (message.type === 'partial') return true;
     const plan = instantCall(cmd, message.front, this.lastInstant, (this.deps.platform ?? process.platform) === 'darwin');
     if (!plan) return false;
+    first();
     this.session.takeFor({ type: 'cancel', utterance: message.utterance }, this.now());
     this.deps.listening?.('');
     this.work = this.work.then(() => this.instant(plan, message.text, message.utterance)).catch((err: unknown) => this.deps.error?.(err));

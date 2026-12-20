@@ -19,8 +19,10 @@
 // Nothing on this channel can approve anything: it can only say what a person said, or stop.
 //
 // The endpointing below is pure (time comes in as an argument), so it is tested without a clock: a
-// request starts once its first clause is stable (unchanged for `stableMs`, or a finished sentence the
-// speaker has moved past), and later speech in the same utterance goes to the same run as follow-ups.
+// request starts at the utterance's final, or earlier only with a finished sentence the speaker has moved past;
+// later speech in the same utterance goes to the same run as follow-ups. A final that stops mid-thought ("Hi, please
+// open") waits a little for the next utterance's words and goes joined with them (VoiceSession), so a pause in the
+// middle of a request does not split it.
 
 export const VOICE_PROTOCOL = 1;
 /** Characters one transcript may carry; longer ones are cut. */
@@ -290,26 +292,69 @@ export function tailStart(text: string, handled: string): number {
   return at;
 }
 
-/** A finished sentence (or clause cut by `;`) inside `tail` the speaker has moved past: its end, or -1. */
-function lastSentenceEnd(tail: string): number {
-  let end = -1;
-  for (const m of tail.matchAll(/[.!?;…]+(?=\s+\S)/g)) end = m.index + m[0].length;
-  return end;
+/** A clause and the marks that close it ("open Notes, ", "stop."): where a stop said among other words is found. */
+const CLAUSE = /[^.!?;,…]+[.!?;,…]*/g;
+
+/** The ends of the sentences (. ! ?) inside `tail` the speaker has moved past, in order. */
+function sentenceEnds(tail: string): number[] {
+  return [...tail.matchAll(/[.!?]+(?=\s+\S)/g)].map((m) => m.index + m[0].length);
+}
+
+/**
+ * Words a thought does not end on: after them more must come ("Hi, please open…", "find the…", "search for"). A
+ * Companion that decides this too uses exactly the same list (companion-cross/src/unfinished.js; test/voice.test.ts compares).
+ */
+export const UNFINISHED_WORDS: readonly string[] = (
+  'a an the to of for on in at with by from into onto about and or but so then my your his her their our its this that ' +
+  'these those some any is are was were be can could would will should please open search find play show type go get ' +
+  'watch like um uh er hmm hi hey okay ok most more very just also'
+).split(' ');
+const UNFINISHED = new Set(UNFINISHED_WORDS);
+
+/** The words of `text` as said (anything with a letter or digit), lowercased, without the marks around each. */
+function bareWords(text: string): string[] {
+  return String(text ?? '')
+    .split(/\s+/)
+    .filter((w) => /[\p{L}\p{N}]/u.test(w))
+    .map((w) => w.toLowerCase().replace(/[‘’]/g, "'").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''));
+}
+
+/**
+ * Whether these words stop mid-thought, so more is coming after a pause: nothing; one word without a closing . ? !
+ * ("YouTube"); or a last word from UNFINISHED_WORDS ("Hi, please open", "Open the.", "most"). Ending in . ? ! is
+ * finished otherwise ("Open YouTube.").
+ */
+export function isUnfinished(text: string): boolean {
+  const all = bareWords(text);
+  if (!all.length) return true;
+  if (all.length === 1 && !/[.?!]["'”’)\]]*$/.test(String(text).trim())) return true;
+  return UNFINISHED.has(all[all.length - 1]);
+}
+
+/** Whether these words start by going on from what came before: a lowercase "and", "then", "the", "most"… (UNFINISHED_WORDS). */
+export function continuesThought(text: string): boolean {
+  const first = String(text ?? '').trim().split(/\s+/)[0] ?? '';
+  return /^\p{Ll}/u.test(first) && UNFINISHED.has(bareWords(first)[0] ?? '');
 }
 
 // ---- One utterance ----
 
 export interface VoiceTiming {
-  /** A partial unchanged this long is stable enough to act on. */
-  stableMs: number;
   /** A lone "stop" unchanged this long stops (shorter: stopping should be quick). */
   stopStableMs: number;
-  /** A stable partial needs this many words before it starts anything ("open" alone could be the start of anything). */
+  /** A sentence sent before the final needs this many words ("Open." alone could be the start of anything). */
   minWords: number;
+  /** A final that stops mid-thought (isUnfinished) waits this long for the next utterance's words, then goes alone. */
+  unfinishedMs: number;
+  /** Any other final waits this long in case the next utterance goes on from it ("…and then", "the most popular"). */
+  continueMs: number;
 }
 
-// The owner (2026-12-15): "no delay between voice and doing": a clause holding still for half a second is enough.
-export const DEFAULT_VOICE_TIMING: VoiceTiming = { stableMs: 500, stopStableMs: 500, minWords: 2 };
+// A request goes at its final, not while the person may still be talking (a pause of a second split one request into
+// four). Stopping stays quick: a "stop" holding still for half a second stops.
+export const DEFAULT_VOICE_TIMING: VoiceTiming = { stopStableMs: 500, minWords: 2, unfinishedMs: 2500, continueMs: 1500 };
+/** However the next utterance goes on, a held request goes after this long (its words then go as a follow-up). */
+export const HOLD_MAX_MS = 15_000;
 
 /** `utterance`: the press of the mic it came from (none for typed words); `to`: the named agent its wake word heard. */
 /** A stop's `before`: the unsent words dropped with it ("Hey Pilot, stop" → "Hey Pilot"), so a named agent's stop is that agent's. */
@@ -367,12 +412,13 @@ export class Utterance {
     this.ended = true;
   }
 
-  /** When `tick` could next have something to do, or undefined when only new words can change anything. */
+  /** When `tick` could next have something to do (a "stop" holding still), or undefined when only new words can change anything. */
   nextDeadline(): number | undefined {
     if (this.ended) return undefined;
     const tail = this.text.slice(tailStart(this.text, this.handled));
     if (!tail || isNoise(tail)) return undefined;
-    return this.changedAt + (isStopPhrase(tail) ? this.timing.stopStableMs : this.timing.stableMs);
+    const last = [...tail.matchAll(CLAUSE)].at(-1)?.[0] ?? '';
+    return isStopPhrase(tail) || isStopPhrase(last) ? this.changedAt + this.timing.stopStableMs : undefined;
   }
 
   /** The words not yet handled, for showing. */
@@ -399,7 +445,7 @@ export class Utterance {
         this.stopped(out);
         continue;
       }
-      const clauses = [...tail.matchAll(/[^.!?;,…]+[.!?;,…]*/g)];
+      const clauses = [...tail.matchAll(CLAUSE)];
       const stopAt = clauses.findIndex((c, i) => isStopPhrase(c[0]) && (i < clauses.length - 1 || stable(this.timing.stopStableMs)));
       if (stopAt >= 0) {
         // What came before the stop is dropped with it: the person changed their mind.
@@ -413,14 +459,13 @@ export class Utterance {
         this.send(tail, this.text.length, out);
         return out;
       }
-      // A sentence the speaker has moved past is stable enough: it goes now, the rest keeps coming.
-      const sentence = lastSentenceEnd(tail);
-      if (sentence > 0 && words(tail.slice(0, sentence)).length >= this.timing.minWords) {
+      // While the person may still be talking, only a finished sentence they have moved past goes ("Open Notes. And…");
+      // one that stops mid-thought ("Hi, please open. YouTube…") and words holding still in a pause wait for the final.
+      const sentence = sentenceEnds(tail)
+        .reverse()
+        .find((end) => words(tail.slice(0, end)).length >= this.timing.minWords && !isUnfinished(tail.slice(0, end)));
+      if (sentence !== undefined) {
         this.send(tail.slice(0, sentence), start + sentence, out);
-        continue;
-      }
-      if (stable(this.timing.stableMs) && words(tail).length >= this.timing.minWords) {
-        this.send(tail, this.text.length, out);
         continue;
       }
       return out;
@@ -457,12 +502,58 @@ export class Utterance {
 
 // ---- A session: the utterances of one Companion connection, and what it typed ----
 
+type Send = Extract<VoiceAction, { kind: 'send' }>;
+
+/** A request whose utterance ended, waiting for the next utterance's words in case they go on with it. */
+interface Held {
+  /** The request, tagged with the utterance it began in. */
+  action: Send;
+  /** That utterance (an id can be used again: the object is the one). */
+  from: Utterance;
+  /** It stops mid-thought (isUnfinished): any words that come next go on with it. */
+  unfinished: boolean;
+  at: number;
+  /** When it goes alone if nothing goes on with it. */
+  until: number;
+  /** The next utterance, once its words were taken as going on from this: joined with it at its end. */
+  next?: string;
+}
+
+/**
+ * The utterances of one Companion connection. A request is sent at its utterance's final, but not at once: the
+ * Companion may have ended the utterance at a pause in the middle of it ("Hi, please open… YouTube… the most popular
+ * video" came as four). A final that stops mid-thought waits `unfinishedMs` for the next utterance's words, any other
+ * `continueMs` for words that go on from it (a lowercase "and", "then", "the", "most"…); words that come are joined
+ * with it into one request, and the whole is weighed again. Other words, or the time up, send it as it is; a stop drops
+ * it. While it waits it is part of the "Listening…" line.
+ */
 export class VoiceSession {
   private readonly utterances = new Map<string, Utterance>();
-  /** The latest utterance's words not yet handled, for a "Listening…" line. */
-  listening = '';
+  /** The latest utterance's words not yet handled. */
+  private pendingWords = '';
+  private held: Held | undefined;
+  /** An utterance joined onto an earlier one: its later words go where that one's went (a named agent, a task). */
+  private readonly joined = new Map<string, string>();
 
   constructor(private readonly timing: VoiceTiming = DEFAULT_VOICE_TIMING) {}
+
+  /** The words heard and not sent yet, for a "Listening…" line: a held request and the latest utterance's new words. */
+  get listening(): string {
+    return [this.held?.action.text, this.pendingWords].filter(Boolean).join(' ');
+  }
+
+  /** The request waiting for more words, if one is (an instant command must not cut in ahead of it: VoiceRun). */
+  get holding(): { utterance?: string; unfinished: boolean; next?: string } | undefined {
+    const h = this.held;
+    return h && { utterance: h.action.utterance, unfinished: h.unfinished, next: h.next };
+  }
+
+  /** Sends what is held now (something else was said after it). */
+  release(): VoiceAction[] {
+    const h = this.held;
+    this.held = undefined;
+    return h ? [h.action] : [];
+  }
 
   /** A message from the Companion (already parsed): what to do now. `hello` is the link's business, not this. */
   take(message: VoiceIn, now: number): VoiceAction[] {
@@ -473,13 +564,24 @@ export class VoiceSession {
     return this.tickFor(now).map(untag);
   }
 
+  /** Whether the last message's own words did something: sent, held, joined or stopped (not only a held request going). */
+  tookWords = false;
+
   /** As `take`, each action tagged with its utterance and the named agent its wake word heard (named agents). */
   takeFor(message: VoiceIn, now: number): VoiceAction[] {
+    this.tookWords = false;
     if (message.type === 'hello' || message.type === 'notes') return [];
-    if (message.type === 'stop') return [{ kind: 'stop' }];
+    if (message.type === 'stop') {
+      this.held = undefined;
+      return [{ kind: 'stop' }];
+    }
     if (message.type === 'typed') {
       if (!message.text || isNoise(message.text) || notesCommand(message.text) || endsTalk(message.text)) return [];
-      return isStopPhrase(message.text) ? [{ kind: 'stop' }] : [{ kind: 'send', text: message.text, first: true }];
+      if (isStopPhrase(message.text)) {
+        this.held = undefined;
+        return [{ kind: 'stop' }];
+      }
+      return [...this.release(), { kind: 'send', text: message.text, first: true }];
     }
     let u = this.utterances.get(message.utterance);
     // A finished utterance's id again, with other words: a new request whose id was reused (CI's wake check named its
@@ -495,19 +597,77 @@ export class VoiceSession {
       // Only the last few are kept: a late line for an old one starts nothing.
       for (const key of [...this.utterances.keys()].slice(0, -8)) this.utterances.delete(key);
     }
-    let out: VoiceAction[] = [];
-    if (message.type === 'cancel') u.cancel();
-    else {
-      if (message.to) this.to.set(message.utterance, message.to);
-      out = message.type === 'partial' ? u.partial(message.seq, message.text, now) : u.final(message.seq, message.text, now);
+    if (message.type === 'cancel') {
+      u.cancel();
+      this.pendingWords = '';
+      // The words that were going on with a held request were dropped: it goes as it is.
+      return this.held?.next === message.utterance ? this.release() : [];
     }
-    this.listening = u.ended ? '' : u.pending;
-    return this.tag(message.utterance, out);
+    if (message.to) this.to.set(message.utterance, message.to);
+    const out = message.type === 'partial' ? u.partial(message.seq, message.text, now) : u.final(message.seq, message.text, now);
+    this.tookWords = out.length > 0;
+    this.pendingWords = u.ended ? '' : u.pending;
+    return this.gate(message, u, this.tag(message.utterance, out), now);
+  }
+
+  /** What an utterance's message does to a held request, and which of its own requests wait (see the class). */
+  private gate(message: Extract<VoiceIn, { type: 'partial' | 'final' }>, u: Utterance, out: VoiceAction[], now: number): VoiceAction[] {
+    const res: VoiceAction[] = [];
+    const h = this.held;
+    // The first words of the next utterance: they go on from the held request, or it goes now. A "stop" drops it.
+    if (h && h.from !== u && !h.next && !isNoise(message.text) && !isStopPhrase(message.text) && !out.some((a) => a.kind === 'stop')) {
+      if (h.unfinished || continuesThought(message.text)) {
+        h.next = message.utterance;
+        // However long the rest takes to say (the Companion sends it when it ends), within reason.
+        h.until = h.at + HOLD_MAX_MS;
+      } else res.push(...this.release());
+    }
+    let first = this.joined.get(message.utterance);
+    for (const a of out) {
+      if (a.kind === 'stop') {
+        this.held = undefined;
+        res.push(first ? { ...a, utterance: first } : a);
+        continue;
+      }
+      let send: Send = a;
+      const held = this.held;
+      if (held?.next === message.utterance) {
+        // "Hi, please open." and "YouTube, the Sidemen channel": one request.
+        const before = held.unfinished ? held.action.text.replace(/[.…]+$/, '') : held.action.text;
+        send = { ...held.action, text: `${before} ${a.text}` };
+        first = held.action.utterance ?? message.utterance;
+        this.joined.set(message.utterance, first);
+        for (const k of [...this.joined.keys()].slice(0, -16)) this.joined.delete(k);
+        this.held = undefined;
+      } else if (first) send = { ...a, utterance: first };
+      // The utterance's last words: the request waits a moment for words that go on with it.
+      if (message.type === 'final' && u.ended) {
+        const unfinished = isUnfinished(send.text);
+        const ms = unfinished ? this.timing.unfinishedMs : this.timing.continueMs;
+        if (ms > 0) {
+          res.push(...this.release());
+          this.held = { action: send, from: u, unfinished, at: now, until: now + ms };
+          continue;
+        }
+      }
+      res.push(send);
+    }
+    // The utterance that was to go on with the held request ended with no words for it ("that's all"): it goes as it is.
+    if (this.held?.next === message.utterance && u.ended) res.push(...this.release());
+    return res;
   }
 
   tickFor(now: number): VoiceAction[] {
     const out: VoiceAction[] = [];
-    for (const [id, u] of this.utterances) out.push(...this.tag(id, u.tick(now)));
+    for (const [id, u] of this.utterances) {
+      for (const a of this.tag(id, u.tick(now))) {
+        if (a.kind === 'stop') this.held = undefined;
+        const first = this.joined.get(id);
+        out.push(first ? { ...a, utterance: first } : a);
+      }
+    }
+    // Nothing went on with the held request in time: it goes as it was said.
+    if (this.held && now >= this.held.until) out.push(...this.release());
     return out;
   }
 
@@ -522,7 +682,7 @@ export class VoiceSession {
   }
 
   nextDeadline(): number | undefined {
-    const all = [...this.utterances.values()].map((u) => u.nextDeadline()).filter((d): d is number => d !== undefined);
+    const all = [...[...this.utterances.values()].map((u) => u.nextDeadline()), this.held?.until].filter((d): d is number => d !== undefined);
     return all.length ? Math.min(...all) : undefined;
   }
 }

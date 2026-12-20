@@ -16,7 +16,7 @@ import { VoiceRun } from '../src/host/voiceRun';
 import { Workforce } from '../src/host/workforce';
 import { EMPTY_STATE, reduce, type AppState, type ChatView } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
-import type { VoiceOut } from '../src/shared/voice';
+import { DEFAULT_VOICE_TIMING, type VoiceOut } from '../src/shared/voice';
 import { cleanCrewName, crewView, isStatusQuestion, roleAllows, routeWords, statusLine, toolGroup, type CrewMember } from '../src/shared/workforce';
 import { disposeCores, gitRepo, makeCore, waitFor } from './helpers';
 
@@ -404,7 +404,8 @@ describe('talking to named agents by voice', () => {
     const wf = new Workforce({ core, load: () => saved, save: (m) => void (saved = m), folders: () => [shop], defaultAgent: () => 'demo' });
     const replies: VoiceOut[] = [];
     const stops: (string | undefined)[] = [];
-    const run = new VoiceRun({ core, agent: () => 'demo', show: () => {}, reply: (m) => replies.push(m), crew: wf });
+    // No wait after a final (VoiceSession joins a request said with a pause): these tests are about where words go.
+    const run = new VoiceRun({ core, agent: () => 'demo', show: () => {}, reply: (m) => replies.push(m), crew: wf, timing: { ...DEFAULT_VOICE_TIMING, unfinishedMs: 0, continueMs: 0 } });
     run.onStop({ voiceStop: (id) => void stops.push(id) });
     return { core, wf, run, replies, stops, shop, saved: () => saved };
   }
@@ -443,14 +444,19 @@ describe('talking to named agents by voice', () => {
 
   it('the name, a pause, then the request: the request goes to that agent; and the wake word’s name routes too', async () => {
     const { core, wf, run, replies } = setup();
-    // "Hey Scout", then a pause long enough for the clause to count (the endpointing's 0.5 s).
+    // "Hey Scout", then a pause. Before, the name holding still for half a second was sent on its own ("Scout is
+    // listening."); now nothing is sent while the person may still be talking.
     await run.take({ type: 'partial', utterance: 'u1', seq: 0, text: 'Hey Scout' });
-    await waitFor(() => replies.length > 0, 3000);
+    await new Promise((r) => setTimeout(r, 700));
     await run.idle();
-    expect(replies.at(-1)).toEqual({ type: 'said', agent: 'Scout', text: 'Scout is listening.' });
-    // The rest of the same utterance, as the Companion revises it.
+    expect(replies).toEqual([]);
+    // The rest of the same utterance, as the Companion revises it: the request goes to Scout at the final.
     await run.take({ type: 'final', utterance: 'u1', seq: 1, text: 'Hey Scout, compare PDF libraries' });
     expect(core.sent.at(-1)).toEqual({ chatId: wf.find('Scout')!.chatId, text: 'compare PDF libraries' });
+    // The name alone as a whole utterance: Scout says it listens.
+    await run.take({ type: 'final', utterance: 'u3', seq: 0, text: 'Hey Scout' });
+    await run.idle();
+    expect(replies.at(-1)).toEqual({ type: 'said', agent: 'Scout', text: 'Scout is listening.' });
     await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'review the diff', to: 'Warden' });
     expect(core.sent.at(-1)).toEqual({ chatId: wf.find('Warden')!.chatId, text: 'review the diff' });
   });
