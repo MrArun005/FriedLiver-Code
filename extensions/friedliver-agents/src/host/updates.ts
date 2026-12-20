@@ -32,7 +32,8 @@ const RECHECK_EVERY_MS = 4 * 60 * 60 * 1000;
 /**
  * FriedLiver has no update service, so this is it. In the FriedLiver app only (not when
  * this extension runs in VS Code or another editor): 30 s after start and every 4 h, ask
- * GitHub for the latest release; when it's newer than this build, a toast offers
+ * GitHub for the newest release with this platform's files (a release may hold only some
+ * platforms: pickRelease); when it's newer than this build, a toast offers
  * Install / Release notes / Later. Each version is offered once per launch. Install
  * downloads and verifies the DMG on Apple silicon, or the per-user setup on Windows, then
  * restarts into it; elsewhere (Linux, the portable zip) it opens the release page. `friedliver.update.mode: off` (or `update.mode: none`) turns it off.

@@ -25,7 +25,9 @@ import {
   releasePageFrom,
   resolveRealApp,
   parseRelease,
+  hasPlatformFiles,
   pickInstaller,
+  pickRelease,
   sumFor,
   windowsInstallFor,
   windowsInstallScript,
@@ -211,10 +213,10 @@ describe('verified download', () => {
 
 describe('the check', () => {
   it('offers a newer release once per session, with an anonymous request to the releases API', async () => {
-    const { calls, fetchFn } = respond(release('v1.143.0'));
+    const { calls, fetchFn } = respond([release('v1.143.0')]);
     const told: Release[] = [];
     const offered = new Set<string>();
-    const deps = { current: '1.142.0', fetch: fetchFn, offered, notify: (r: Release) => told.push(r) };
+    const deps = { current: '1.142.0', fetch: fetchFn, offered, notify: (r: Release) => told.push(r), platform: 'darwin', arch: 'arm64' };
     expect(await checkForUpdate(deps)).toBe('newer');
     expect(told.map((r) => r.version)).toEqual(['1.143.0']);
     expect(calls[0].url).toBe(RELEASES_API);
@@ -224,14 +226,14 @@ describe('the check', () => {
     expect(await checkForUpdate(deps)).toBe('already-told');
     expect(told).toHaveLength(1);
     // A newer one still gets through; a new session (new set) asks again.
-    expect(await checkForUpdate({ ...deps, fetch: respond(release('v1.144.0')).fetchFn })).toBe('newer');
+    expect(await checkForUpdate({ ...deps, fetch: respond([release('v1.144.0')]).fetchFn })).toBe('newer');
     expect(await checkForUpdate({ ...deps, offered: new Set() })).toBe('newer');
   });
 
   it('stays quiet when this build is current or newer', async () => {
     for (const current of ['1.143.0', '1.143.0-1']) {
       const told: Release[] = [];
-      expect(await checkForUpdate({ current, fetch: respond(release('v1.143.0')).fetchFn, offered: new Set(), notify: (r) => told.push(r) })).toBe('up-to-date');
+      expect(await checkForUpdate({ current, fetch: respond([release('v1.143.0')]).fetchFn, offered: new Set(), notify: (r) => told.push(r), platform: 'win32', arch: 'x64' })).toBe('up-to-date');
       expect(told).toEqual([]);
     }
   });
@@ -244,6 +246,8 @@ describe('the check', () => {
       respond({ message: 'rate limited' }, { status: 403 }).fetchFn,
       respond('not json').fetchFn,
       respond('x', { headers: { 'content-length': String(5 * 1024 * 1024) } }).fetchFn,
+      // One release, as releases/latest answers: not the list this asks for.
+      respond(release('v1.143.0')).fetchFn,
     ];
     for (const fetchFn of failing) {
       const told: Release[] = [];
@@ -252,6 +256,88 @@ describe('the check', () => {
       expect(told).toEqual([]);
       expect(logged[0]).toMatch(/^Update check failed/);
     }
+  });
+});
+
+// Each platform is released on its own (docs/RELEASING.md): a release may hold only some platforms' files, and only
+// one with all of them is GitHub's "latest". Each machine takes the newest release with its own files, or stays put.
+describe('which release a machine takes', () => {
+  const files = {
+    mac: ['FriedLiver-darwin-arm64-1.142.0.dmg', 'friedliver-fork-macos-arm64.zip'],
+    windows: ['FriedLiverUserSetup-x64-1.142.0.exe', 'friedliver-fork-windows-x64.zip'],
+    linux: ['friedliver_1.142.0-1797768573_amd64.deb', 'friedliver-fork-linux-x64.tar.gz'],
+  };
+  const made = (tag: string, platforms: (keyof typeof files)[], over: Record<string, unknown> = {}) =>
+    release(tag, { assets: [...platforms.flatMap((p) => files[p]), SUMS_ASSET].map((n) => asset(tag, n)), ...over });
+  const MAC = ['darwin', 'arm64'] as const;
+  const WIN = ['win32', 'x64'] as const;
+  const LINUX = ['linux', 'x64'] as const;
+  const picked = (list: unknown, [platform, arch]: readonly [string, string]) => pickRelease(list, platform, arch)?.version ?? null;
+
+  // As the API lists them: newest first, the Companion's releases among them.
+  const full = made('v1.142.0-26', ['windows', 'mac', 'linux']);
+  const macLinux = made('v1.142.0-27', ['mac', 'linux']);
+  const windowsLater = made('v1.142.0-28', ['windows']);
+  const companion = { tag_name: 'companion-v1.0.0', html_url: `${RELEASES_PAGE}/tag/companion-v1.0.0`, draft: false, prerelease: false, assets: [asset('companion-v1.0.0', 'Companion-macos.zip'), asset('companion-v1.0.0', 'friedliver-companion_1.0.0_amd64.deb')] };
+
+  it('a Mac and Linux release reaches Mac and Linux; Windows stays on the last release with its files', () => {
+    const list = [macLinux, companion, full];
+    expect(picked(list, MAC)).toBe('1.142.0-27');
+    expect(picked(list, LINUX)).toBe('1.142.0-27');
+    expect(picked(list, WIN)).toBe('1.142.0-26');
+  });
+
+  it('Windows released later reaches Windows only', () => {
+    const list = [windowsLater, macLinux, companion, full];
+    expect(picked(list, WIN)).toBe('1.142.0-28');
+    expect(picked(list, MAC)).toBe('1.142.0-27');
+    expect(picked(list, LINUX)).toBe('1.142.0-27');
+  });
+
+  it('goes by version, not by the list order (-10 is newer than -9)', () => {
+    expect(picked([made('v1.142.0-9', ['mac']), made('v1.142.0-10', ['mac']), made('v1.141.0-30', ['mac'])], MAC)).toBe('1.142.0-10');
+  });
+
+  it('leaves out drafts, pre-releases, the Companion and files from elsewhere', () => {
+    const offsite = made('v1.142.0-31', ['mac'], { assets: files.mac.map((n) => ({ name: n, size: 10, browser_download_url: `https://evil.example/${n}` })) });
+    const list = [made('v1.142.0-30', ['mac'], { draft: true }), made('v1.142.0-29', ['mac'], { prerelease: true }), offsite, companion, full];
+    expect(picked(list, MAC)).toBe('1.142.0-26');
+    expect(picked([companion], LINUX)).toBeNull();
+  });
+
+  it('stays put when no release has this machine’s files, or the answer is not a list', () => {
+    expect(picked([macLinux], WIN)).toBeNull();
+    expect(picked([full], ['darwin', 'x64'])).toBeNull();
+    expect(picked([full], ['freebsd', 'x64'])).toBeNull();
+    expect(picked(full, MAC)).toBeNull();
+    expect(picked(null, MAC)).toBeNull();
+  });
+
+  it('knows each platform’s files: installer or portable app', () => {
+    const only = (names: string[]) => parseRelease(release('v1.142.0-40', { assets: names.map((n) => asset('v1.142.0-40', n)) }))!;
+    expect(hasPlatformFiles(only([files.mac[0]]), ...MAC)).toBe(true);
+    expect(hasPlatformFiles(only([files.mac[1]]), ...MAC)).toBe(true);
+    expect(hasPlatformFiles(only([files.windows[0]]), ...WIN)).toBe(true);
+    expect(hasPlatformFiles(only([files.windows[1]]), ...WIN)).toBe(true);
+    expect(hasPlatformFiles(only([files.linux[0]]), ...LINUX)).toBe(true);
+    expect(hasPlatformFiles(only([files.linux[1]]), ...LINUX)).toBe(true);
+    expect(hasPlatformFiles(only([files.linux[0]]), 'linux', 'arm64')).toBe(false);
+    expect(hasPlatformFiles(only([SUMS_ASSET, ...files.mac]), ...WIN)).toBe(false);
+    expect(hasPlatformFiles(only(['friedliver-companion_1.0.0_amd64.deb']), ...LINUX)).toBe(false);
+  });
+
+  it('the check offers this machine’s newest release, and is up to date when there is none for it', async () => {
+    const list = [windowsLater, macLinux, full];
+    for (const [platform, arch, want] of [[...MAC, '1.142.0-27'], [...WIN, '1.142.0-28'], [...LINUX, '1.142.0-27']] as const) {
+      const told: Release[] = [];
+      expect(await checkForUpdate({ current: '1.142.0-26', fetch: respond(list).fetchFn, offered: new Set(), notify: (r) => told.push(r), platform, arch })).toBe('newer');
+      expect(told.map((r) => r.version)).toEqual([want]);
+    }
+    const told: Release[] = [];
+    const logged: string[] = [];
+    expect(await checkForUpdate({ current: '1.142.0-26', fetch: respond([macLinux]).fetchFn, offered: new Set(), notify: (r) => told.push(r), log: (l) => logged.push(l), ...{ platform: WIN[0], arch: WIN[1] } })).toBe('up-to-date');
+    expect(told).toEqual([]);
+    expect(logged).toEqual(['Update check: current 1.142.0-26, no release for win32-x64: up-to-date']);
   });
 });
 

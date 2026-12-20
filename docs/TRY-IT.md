@@ -7,8 +7,9 @@ anything marked "Report" is worth sending back, with a screenshot if you can.
 
 ## 1. Install (2 minutes)
 
-1. Download the installer for your system from the latest release on the
-   repository's **Releases** page: `FriedLiver-darwin-arm64-<version>.dmg`,
+1. Download the installer for your system from the newest release that has it on
+   the repository's **Releases** page (a release may hold only some systems; its
+   notes say which): `FriedLiver-darwin-arm64-<version>.dmg`,
    `FriedLiverUserSetup-x64-<version>.exe` or `friedliver_<version>_amd64.deb`.
 2. Install it. Windows: **More info → Run anyway** (the build isn't signed
    by Microsoft). macOS: open it once, then **System Settings → Privacy & Security →

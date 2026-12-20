@@ -46,7 +46,8 @@ with no clicks and nothing to allow:
 
 ## Try it in 2 minutes
 
-Download from **[Releases](https://github.com/MrArun005/FriedLiver-Code/releases)**:
+Download from **[Releases](https://github.com/MrArun005/FriedLiver-Code/releases)** (the newest release that has
+your system's file: a release may hold only some systems, and its notes say which):
 
 | | FriedLiver (editor + app control) | Companion (voice + character) |
 |---|---|---|

@@ -8,12 +8,19 @@ import { once } from 'node:events';
 import path from 'node:path';
 
 const REPO = 'MrArun005/FriedLiver-Code';
-export const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`;
+/**
+ * The newest releases, not GitHub's "latest": a release may hold only some platforms (each is released on its own,
+ * docs/RELEASING.md), so the check picks the newest one with this machine's own files (pickRelease). The Companion's
+ * companion-v… releases are in this list too; their tags aren't versions, so they never count.
+ */
+export const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
 export const RELEASES_PAGE = `https://github.com/${REPO}/releases`;
 /** Written by the release job in .github/workflows/build.yml. */
 export const SUMS_ASSET = 'SHA256SUMS.txt';
 const TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
+/** 30 releases with their notes and assets: about 0.5 MB in December 2026. */
+const MAX_LIST_BYTES = 4 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 
 /** Release versions: the upstream VS Code version, then optionally FriedLiver's own build number: 1.142.0 or v1.142.0-2. */
@@ -88,6 +95,37 @@ export function pickInstaller(release: Release, platform: string, arch: string):
     return release.assets.find((a) => a.name.startsWith(`FriedLiverUserSetup-${arch}-`) && a.name.endsWith('.exe') && !/[\\/]/.test(a.name)) ?? null;
   }
   return null;
+}
+
+/**
+ * Whether a release has this machine's own files (the names scripts/platforms.mjs and the release job use): the
+ * installer pickInstaller finds or the portable zip on macOS and Windows, the .deb or the portable tar.gz on Linux.
+ * A release without them is not for this machine, however new.
+ */
+export function hasPlatformFiles(release: Release, platform: string, arch: string): boolean {
+  if (pickInstaller(release, platform, arch)) return true;
+  const names = release.assets.map((a) => a.name);
+  if (platform === 'darwin') return names.includes(`friedliver-fork-macos-${arch}.zip`);
+  if (platform === 'win32') return names.includes(`friedliver-fork-windows-${arch}.zip`);
+  if (platform === 'linux') {
+    const deb = arch === 'x64' ? 'amd64' : arch;
+    return names.includes(`friedliver-fork-linux-${arch}.tar.gz`) || names.some((n) => n.startsWith('friedliver_') && n.endsWith(`_${deb}.deb`));
+  }
+  return false;
+}
+
+/**
+ * The newest published release (by version) with this machine's own files, from the releases API's list; null when
+ * none has them (the check then stays put). Drafts, pre-releases and tags that aren't versions are left out (parseRelease).
+ */
+export function pickRelease(list: unknown, platform: string, arch: string): Release | null {
+  if (!Array.isArray(list)) return null;
+  let best: Release | null = null;
+  for (const item of list) {
+    const r = parseRelease(item);
+    if (r && hasPlatformFiles(r, platform, arch) && (!best || (compareVersions(r.version, best.version) ?? 0) > 0)) best = r;
+  }
+  return best;
 }
 
 /** /X/FriedLiver.app from vscode.env.appRoot (/X/FriedLiver.app/Contents/Resources/app), else null. */
@@ -170,23 +208,29 @@ export async function downloadVerified(
   }
 }
 
-export async function fetchLatestRelease(fetchFn: typeof fetch): Promise<Release | null> {
+/** The newest release for this platform and arch (pickRelease), or null when none has its files. Throws when GitHub's answer isn't a list. */
+export async function fetchLatestRelease(fetchFn: typeof fetch, platform: string = process.platform, arch: string = process.arch): Promise<Release | null> {
   const res = await fetchFn(RELEASES_API, {
     headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'FriedLiver-update-check', 'X-GitHub-Api-Version': '2022-11-28' },
     redirect: 'error',
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-  if (Number(res.headers.get('content-length') ?? 0) > MAX_RESPONSE_BYTES) throw new Error('Response too large');
+  if (Number(res.headers.get('content-length') ?? 0) > MAX_LIST_BYTES) throw new Error('Response too large');
   const text = await res.text();
-  if (text.length > MAX_RESPONSE_BYTES) throw new Error('Response too large');
-  return parseRelease(JSON.parse(text));
+  if (text.length > MAX_LIST_BYTES) throw new Error('Response too large');
+  const list: unknown = JSON.parse(text);
+  if (!Array.isArray(list)) throw new Error('GitHub answered something other than a list of releases');
+  return pickRelease(list, platform, arch);
 }
 
 export interface CheckDeps {
   /** This build's version (product.json's friedliverVersion, else the editor's). */
   current: string;
   fetch: typeof fetch;
+  /** process.platform and process.arch unless given (tests). */
+  platform?: string;
+  arch?: string;
   /** Versions already offered this session; each is offered once per launch, whatever the answer. */
   offered: Set<string>;
   notify(release: Release): void;
@@ -199,7 +243,7 @@ export type CheckResult = 'newer' | 'up-to-date' | 'already-told' | 'failed';
 export async function checkForUpdate(deps: CheckDeps): Promise<CheckResult> {
   let release: Release | null;
   try {
-    release = await fetchLatestRelease(deps.fetch);
+    release = await fetchLatestRelease(deps.fetch, deps.platform, deps.arch);
   } catch (err) {
     // fetch's own "fetch failed" says why only in its cause (ENOTFOUND, a timeout…).
     const cause = err instanceof Error && err.cause instanceof Error ? ` (${(err.cause as Error & { code?: string }).code ?? err.cause.message})` : '';
@@ -207,8 +251,9 @@ export async function checkForUpdate(deps: CheckDeps): Promise<CheckResult> {
     return 'failed';
   }
   if (!release) {
-    deps.log?.('Update check: no usable release');
-    return 'failed';
+    // No recent release has this machine's files: nothing to offer, this build stays.
+    deps.log?.(`Update check: current ${deps.current}, no release for ${deps.platform ?? process.platform}-${deps.arch ?? process.arch}: up-to-date`);
+    return 'up-to-date';
   }
   const order = compareVersions(release.version, deps.current);
   const decision: CheckResult = order === null || order <= 0 ? 'up-to-date' : deps.offered.has(release.version) ? 'already-told' : 'newer';
