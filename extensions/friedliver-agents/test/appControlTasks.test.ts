@@ -644,6 +644,22 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
     }, MAC ? ['TextEdit', 'Safari'] : [NOTEPAD_EXE, 'msedge']);
   }
 
+  // ---- Opening an app as a person does (friedliver.system.openLikeAPerson), both systems ----
+  // Not running: search (⌘Space or the Windows key), its name, Return. Running: its Dock icon or taskbar button. The
+  // visible way must be the one taken here: a fall back to opening it directly fails the task.
+  task('open an app as a person does: search, then the Dock or taskbar', MAC ? 'TextEdit' : 'Notepad', async (a) => {
+    quit([editor]);
+    const first = await a.do({ tool: 'system_open', app: MAC ? 'TextEdit' : 'Notepad' });
+    a.log(first);
+    expect(first).not.toMatch(/Opened directly/);
+    expect(first).toMatch(MAC ? /Opened TextEdit.*with Spotlight/ : /Opened Notepad.*from Start/);
+    await a.find(editor, (n) => n.role === 'window' || /text area|text field/.test(n.role), { what: `${editor}'s window` });
+    const again = await a.do({ tool: 'system_open', app: MAC ? 'TextEdit' : 'Notepad' });
+    a.log(again);
+    expect(again).not.toMatch(/Opened directly/);
+    expect(again).toMatch(MAC ? /from its icon in the Dock/ : /from its button on the taskbar/);
+  }, MAC ? ['TextEdit'] : [NOTEPAD_EXE], 'pause', () => ({ openLikeAPerson: () => true }));
+
   if (MAC) {
     // ---- macOS ----
 

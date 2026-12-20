@@ -383,6 +383,17 @@ pixels of its whole screenshot) and `zoom` (2 by default, up to 4) gives that pa
 stays sharp, in the same private file. The answer says how a point in it maps back to the window's screenshot for
 `system_ui_point`; the longer side is kept within 2400 pixels (`png.ts` `cropPng`).
 
+### Opening an app as a person does (`friedliver.system.openLikeAPerson`, on by default)
+
+`system_open` with an app goes the way you would, where you can see it, step by step with the FriedLiver pointer:
+on a Mac, if the app is running, its icon in the Dock is pressed; if not, ⌘Space, its name typed into Spotlight,
+Return. On Windows, its taskbar button, else the Windows key, its name and Enter. FriedLiver then waits for its window
+as before. Each step is one of the ordinary tools (system_ui_read of the Dock or taskbar, system_ui_act,
+system_ui_keys, system_ui_type), so it is shown and checked as they are; the open itself was the one approval. If that
+way does not work (no Dock icon, search did not come up, the window did not appear), the app is opened directly and
+the agent is told why ("Opened directly: …"). While agents work in the background (`whileIWork`), with the setting
+off, and on Linux, apps are opened directly: typing into Spotlight would take your keyboard.
+
 ### Held keys and waiting
 
 `system_ui_point` takes `hold`: modifier keys (shift, ctrl, alt, cmd; on Windows cmd is Ctrl) held for that one

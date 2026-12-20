@@ -347,6 +347,8 @@ export class Controller {
       appControl: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).appControl,
       whileIWork: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).whileIWork,
       teach: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).showMeHow,
+      // Apps opened as a person opens them (the Dock or taskbar, else Spotlight or Start), where they can see it.
+      openLikeAPerson: () => vscode.workspace.getConfiguration('friedliver.system').get<boolean>('openLikeAPerson', true) !== false,
       // After the person takes over in "pause": resume by itself once they are quiet, or wait for them (Skydive parity).
       autoResume: () => systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).autoResume,
       onHalt: (message) => {

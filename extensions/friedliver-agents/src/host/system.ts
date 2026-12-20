@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { chmod, lstat, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { cropPng } from './png';
+import { parseOutline } from '../shared/outline';
 import os from 'node:os';
 import path from 'node:path';
 import type { SystemCall } from '../bridge/protocol';
@@ -2164,6 +2165,11 @@ export interface RunHooks {
 }
 
 export interface SystemDeps {
+  /**
+   * friedliver.system.openLikeAPerson: system_open of an app goes the way a person's does (the Dock or taskbar, else
+   * Spotlight or Start), on the Mac and Windows, unless agents work in the background. Without it, opened directly.
+   */
+  openLikeAPerson?(): boolean;
   home: string;
   /** The private folder screenshots go in (the extension's global storage). */
   shotsBase: string;
@@ -2811,9 +2817,16 @@ export class SystemControl {
           const named = app.name.toLowerCase() === call.app.trim().toLowerCase() ? '' : ` (the app named ${quote(call.app)})`;
           return done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
+            // As a person opens it, where they can see it; when that does not work, directly, saying why.
+            const byHand = this.byHand() ? await this.openByHand(app.name, signal) : undefined;
+            if (byHand && 'how' in byHand && this.openWaitMs()) {
+              const said = await this.openedApp(call.app, app.name, before, signal, named);
+              if (!/is still starting/.test(said)) return `${said} (Opened ${byHand.how}, as a person would.)`;
+            } else if (byHand && 'how' in byHand) return `Opened ${app.name}${named} ${byHand.how}.`;
             await this.checked(exec, signal);
-            if (!this.openWaitMs()) return `Opened ${app.name}${named}.`;
-            return this.openedApp(call.app, app.name, before, signal, named);
+            const why = byHand ? ` (Opened directly: ${'why' in byHand ? byHand.why : `${byHand.how} did not bring it up`}.)` : '';
+            if (!this.openWaitMs()) return `Opened ${app.name}${named}.${why}`;
+            return `${await this.openedApp(call.app, app.name, before, signal, named)}${why}`;
           });
         }
         if ('path' in call) {
@@ -3735,6 +3748,53 @@ export class SystemControl {
   /** How long system_open waits for what it opened (ms): 10 s, or none when the caller runs programs itself (tests) unless it says. */
   private openWaitMs(): number {
     return this.deps.openWaitMs ?? (this.deps.run ? 0 : OPEN_WAIT_MS);
+  }
+
+  /** Whether an app is opened the way a person does (friedliver.system.openLikeAPerson): Mac and Windows, not in the background. */
+  private byHand(): boolean {
+    if (this.platform !== 'mac' && this.platform !== 'win') return false;
+    if (this.workMode() === 'background') return false;
+    try {
+      return this.deps.openLikeAPerson?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Opens an app as a person would, where they can see it, through FriedLiver's own steps (each shown by its pointer
+   * and checked as any step is): running, its Dock icon or taskbar button is pressed; else search, ⌘Space or the
+   * Windows key, its name typed, Return. `how` when that was done (the caller still waits for its window), `why` when
+   * it could not be: then the caller opens it directly. Nothing here asks: the open itself was approved.
+   */
+  private async openByHand(name: string, signal: AbortSignal): Promise<{ how: string } | { why: string }> {
+    const mac = this.platform === 'mac';
+    const step = async (call: SystemCall) => (await this.prepare(call)).run(signal);
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, this.deps.uiSettleMs === 0 ? 0 : ms));
+    try {
+      const now = await this.running(signal);
+      if (runningMatch(name, now.apps, now.windows)) {
+        const bar = mac ? 'Dock' : 'explorer';
+        const { nodes } = parseOutline(await step({ tool: 'system_ui_read', app: bar }));
+        const item = nodes.find((n) => barItemFor(n, name, mac));
+        if (item) {
+          await step({ tool: 'system_ui_act', app: bar, id: item.id, action: 'press' });
+          return { how: mac ? 'from its icon in the Dock' : 'from its button on the taskbar' };
+        }
+      }
+      const opened = await step({ tool: 'system_ui_keys', app: mac ? 'Finder' : 'explorer', keys: mac ? 'cmd+space' : 'win' });
+      // Start and search are drawn by different shell processes from one Windows to the next: the one in front is named.
+      const host = mac ? 'Spotlight' : (/app "([^"]+)"/.exec(opened)?.[1] ?? 'SearchHost');
+      await pause(400);
+      await step({ tool: 'system_ui_type', app: host, text: name });
+      // A moment for search to list it first.
+      await pause(900);
+      await step({ tool: 'system_ui_keys', app: host, keys: 'return' });
+      return { how: mac ? 'with Spotlight (⌘Space, its name, Return)' : 'from Start (the Windows key, its name, Enter)' };
+    } catch (err) {
+      if (signal.aborted) throw err;
+      return { why: `${mac ? 'the Dock or Spotlight' : 'the taskbar or Start'} did not work here (${plain(err instanceof Error ? err.message : String(err), 160)})` };
+    }
   }
 
   /**
@@ -4726,6 +4786,17 @@ const STOPS: ReadonlySet<UiRisk> = new Set(['money', 'caution', 'secrets']);
 /** A plan check in words: “button “Save” = “x””, “a title with “Untitled””. */
 const checkWords = (c: PlanCheck): string =>
   [c.role ?? (c.id || c.name ? 'control' : ''), c.id ? `#${c.id}` : '', c.name ? `“${c.name}”` : '', c.value !== undefined ? `holding “${c.value}”` : '', c.title ? `a title with “${c.title}”` : ''].filter(Boolean).join(' ');
+
+/**
+ * An app's icon in the Dock or its button on the taskbar, as the outline names it: "Notes" (Mac), "Notepad" or
+ * "Notepad - 1 running window" (Windows). Exact names only, so "Notepad" never takes "Notepad++".
+ */
+export function barItemFor(n: { role: string; name: string }, app: string, mac: boolean): boolean {
+  const name = n.name.trim().toLowerCase();
+  const want = app.trim().toLowerCase().replace(/\.app$/, '');
+  if (mac ? !/dock item|button/.test(n.role) : !/button|list item|menu item/.test(n.role)) return false;
+  return name === want || (!mac && (name.startsWith(`${want} - `) || name.startsWith(`${want} – `)));
+}
 
 /** A held modifier's name on the card: the Mac's, then Windows' (where cmd is Ctrl, as system_ui_keys has it). */
 const HELD_WORDS: Record<HeldKey, [string, string]> = { cmd: ['⌘', 'Ctrl'], ctrl: ['Control', 'Ctrl'], alt: ['Option', 'Alt'], shift: ['Shift', 'Shift'] };
