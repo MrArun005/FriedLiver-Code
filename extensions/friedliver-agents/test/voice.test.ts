@@ -5,7 +5,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { VoiceLink, voiceAddress, voiceLinkPath, type VoiceLinkFile } from '../src/host/voiceLink';
-import { VOICE_CONTINUE_MS, VoiceRun, type VoiceCore } from '../src/host/voiceRun';
+import { ANSWER_WAIT_MS, VOICE_CONTINUE_MS, VoiceRun, type VoiceCore } from '../src/host/voiceRun';
 import {
   DEFAULT_VOICE_TIMING,
   MAX_VOICE_LINE,
@@ -13,6 +13,7 @@ import {
   Utterance,
   VoiceSession,
   cleanSpoken,
+  askLine,
   doneLine,
   endsTalk,
   encodeVoice,
@@ -368,6 +369,61 @@ describe('what voice does in the editor', () => {
     expect(long.endsWith('…')).toBe(true);
   });
 
+  it('a question about the task is said as it is, after its first sentence, with no "Done."; an offer is not one', () => {
+    expect(askLine('I found two Danas in Contacts. Which one: Dana Lee or Dana Park?')).toBe('I found two Danas in Contacts. Which one: Dana Lee or Dana Park?');
+    expect(askLine('Is the total **42.10** or 4.21?')).toBe('Is the total 42.10 or 4.21?');
+    expect(askLine('The receipt is blurry. I read 42.10 on it. Should that go in Total？')).toBe('The receipt is blurry. Should that go in Total?');
+    for (const none of ['Saved the file to `notes.md`. Anything else?', 'Done. Want me to open it too?', 'Would you like a copy?', 'Opened Spotify.', '', '```\nwhat?\n```', 'Shall I send it now?']) {
+      expect(askLine(none), none).toBeUndefined();
+    }
+    expect(askLine(`Which ${'very '.repeat(60)}long one?`)!.length).toBeLessThanOrEqual(200);
+  });
+
+  it('the answer to a question goes back to the task that asked, even after the usual few minutes; then as before', async () => {
+    const { core, calls, chats } = fakeCore();
+    const replies: VoiceOut[] = [];
+    let reply = 'I found two Danas in Contacts. Which one: Dana Lee or Dana Park?';
+    core.lastReplyOf = () => reply;
+    core.send = async (id, text) => void calls.push(`send ${id} ${text}`);
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), now: () => now });
+    await run.take({ type: 'typed', text: 'email Dana the receipt' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(replies.find((r) => r.type === 'said')).toEqual({ type: 'said', agent: 'Claude', text: 'I found two Danas in Contacts. Which one: Dana Lee or Dana Park?' });
+    // Ten minutes later, past VOICE_CONTINUE_MS: still the answer to that question.
+    now += VOICE_CONTINUE_MS * 2;
+    reply = 'Sent the receipt to Dana Park.';
+    await run.take({ type: 'typed', text: 'Dana Park' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls.filter((c) => /^(create|send|followUp)/.test(c))).toEqual(['create claude "email Dana the receipt"', 'send chat-1 email Dana the receipt', 'followUp chat-1 Dana Park']);
+    expect(replies.at(-2)).toEqual({ type: 'said', agent: 'Claude', text: 'Done. Sent the receipt to Dana Park.' });
+    // Answered: a later request, after the usual few minutes, starts a new chat again.
+    now += VOICE_CONTINUE_MS * 2;
+    chats.get('chat-1')!.busy = false;
+    await run.take({ type: 'typed', text: 'open mail' });
+    expect(calls.at(-2)).toBe('create claude "open mail"');
+    run.dispose();
+  });
+
+  it('a question waits ANSWER_WAIT_MS at most, and "stop" drops it', async () => {
+    const { core, calls } = fakeCore();
+    core.lastReplyOf = () => 'Which Dana?';
+    core.send = async (id, text) => void calls.push(`send ${id} ${text}`);
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {}, now: () => now });
+    await run.take({ type: 'typed', text: 'email Dana' });
+    await new Promise((r) => setTimeout(r, 0));
+    now += ANSWER_WAIT_MS;
+    await run.take({ type: 'typed', text: 'open notes' });
+    expect(calls.at(-2)).toBe('create claude "open notes"');
+    await new Promise((r) => setTimeout(r, 0));
+    await run.take({ type: 'typed', text: 'stop' });
+    now += VOICE_CONTINUE_MS * 2;
+    await run.take({ type: 'typed', text: 'open mail' });
+    expect(calls.at(-2)).toBe('create claude "open mail"');
+    run.dispose();
+  });
+
   it('says when the request is done, with the first sentence of the answer; not when stopped or still busy', async () => {
     const { core, chats } = fakeCore();
     const replies: VoiceOut[] = [];
@@ -710,6 +766,20 @@ describe('separate tasks: the brain in front of the agents', () => {
       'send chat-3 open Chrome and search for hotels too',
     ]);
     expect(replies.filter((r) => r.type === 'started')).toHaveLength(3);
+  });
+
+  it('separate tasks: the answer to one task\'s question goes to it, whatever words it shares with another', async () => {
+    const { core, calls } = fakeCore();
+    core.send = async (id, text) => void calls.push(`send ${id} ${text}`);
+    core.lastReplyOf = (id) => (id === 'chat-2' ? 'The receipt says 42.10 or 4.21. Which is the total?' : 'Opened the flight search.');
+    const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: () => {}, now: () => 0 });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'find me a flight to Delhi' });
+    await run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'fill the expense form from the receipt' });
+    await new Promise((r) => setTimeout(r, 0));
+    // "the flight one costs 42.10" shares "flight" with the first task: it still answers the second's question.
+    await run.take({ type: 'final', utterance: 'u3', seq: 0, text: 'the flight one costs 42.10' });
+    expect(calls.at(-1)).toBe('followUp chat-2 the flight one costs 42.10');
+    run.dispose();
   });
 
   it('"how\'s it going?" is answered from the tasks, not sent to an agent', async () => {

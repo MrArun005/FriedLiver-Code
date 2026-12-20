@@ -231,13 +231,17 @@ export const HANDS_FREE_HARMLESS: ReadonlySet<SystemTool> = new Set(['system_win
 /** The one click that turns hands-free on (extension.ts): what it lets through, and what still asks. */
 /**
  * Sent to the agent before a hands-free chat's first request (core.startHandsFree). The owner's run, 2026-12-19: asked by
- * voice to draw in Excalidraw, the agent listed three ways and asked which; nobody was there to answer.
+ * voice to draw in Excalidraw, the agent listed three ways and asked which; nobody was there to answer. So the agent
+ * never asks how: it chooses. It may ask one short question about what (the skydive spec: "ask a short question when
+ * intent is ambiguous"): a message that ends with a question is said aloud as it is (voice.ts questionIn) and the
+ * person's next words go to this chat (voiceRun.ts). Never a question for consent: that is on screen or in their words.
  */
 export const HANDS_FREE_BRIEF = [
-  'FriedLiver: this request was spoken and the person is hands-free. They will not click, type or answer a question until you finish.',
+  'FriedLiver: this request was spoken and the person is hands-free. They will not click or type until you finish.',
   'Do not offer options or ask which way: choose the most reliable way you have and carry the task through to the end.',
   'For apps on this computer, Chrome included, use FriedLiver\'s system_* tools (system_open, system_ui_read, system_ui_act, system_ui_point, system_ui_keys, system_ui_type, system_window).',
-  'Ask only when the task cannot be done at all, and say why. Your last message is read aloud: keep it to a sentence or two.',
+  'Only when what they want is unclear and a guess could do the wrong thing (two people with that name, an amount you cannot read, a field that could be either), stop before acting on it and end with one short question, under 20 words, that they can answer in a few words: it is read aloud and their spoken answer comes back here. Do everything that is clear first. Never ask for permission: that is never yours to ask by voice.',
+  'Ask nothing else; if the task cannot be done at all, say why. Your last message is read aloud: keep it to a sentence or two.',
 ].join(' ');
 
 export const HANDS_FREE_CONFIRM = {

@@ -82,11 +82,8 @@ export function cleanSpoken(text: string): string {
   return text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_VOICE_TEXT);
 }
 
-/**
- * What is said when a voice request is done: "Done." and the first sentence of the agent's answer, without its
- * Markdown, code or links, at most about 160 characters; just "Done." when the answer is code or nothing.
- */
-export function doneLine(reply: string): string {
+/** A reply as words to say: no code, links, list marks or emphasis. */
+function spokenProse(reply: string): string {
   const prose = reply
     .replace(/```[\s\S]*?(```|$)/g, ' ')
     .replace(/`[^`]*`/g, ' ')
@@ -94,7 +91,35 @@ export function doneLine(reply: string): string {
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/^\s{0,3}(#{1,6}|[-*+>]|\d+\.)\s+/gm, '')
     .replace(/[*_~|]+/g, '');
-  const flat = cleanSpoken(prose);
+  return cleanSpoken(prose);
+}
+
+/** A closing offer, not a question about the task: "Anything else?", "Want me to open it too?". */
+const OFFER = /^(is there )?anything else\b|^(do you |would you )?(want|like|need) me to\b|^would you like\b|^shall i\b|^should i (also|go ahead)\b|^(can|may) i help\b|^need anything\b|^how else\b/i;
+
+const cutAt = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).replace(/\s+\S*$/, '')}…` : text);
+
+/**
+ * When a reply ends by asking the person something about the task (hands-free, an agent asks one short question when
+ * the request is unclear: HANDS_FREE_BRIEF), what to say aloud: its first sentence, then the question, without
+ * "Done." (nothing is done yet). Undefined when it asks nothing, or only offers more ("Anything else?").
+ */
+export function askLine(reply: string): string | undefined {
+  const flat = spokenProse(reply).replace(/？/g, '?');
+  // Sentences end at a stop followed by a space, so "42.10" stays whole.
+  const sentences = flat.split(/(?<=[.!?]["”’)]?)\s+/).map((s) => s.trim()).filter(Boolean);
+  const last = sentences.at(-1);
+  if (!last || !/\?["”’)]*$/.test(last) || !/[a-z]/i.test(last) || OFFER.test(last)) return undefined;
+  const question = cutAt(last, 200);
+  return sentences.length > 1 ? `${cutAt(sentences[0], 160)} ${question}` : question;
+}
+
+/**
+ * What is said when a voice request is done: "Done." and the first sentence of the agent's answer, without its
+ * Markdown, code or links, at most about 160 characters; just "Done." when the answer is code or nothing.
+ */
+export function doneLine(reply: string): string {
+  const flat = spokenProse(reply);
   if (!/[a-z]/i.test(flat)) return 'Done.';
   const first = /^.+?[.!?](?=\s|$)/.exec(flat)?.[0] ?? flat;
   const cut = first.length > 160 ? `${first.slice(0, 159).replace(/\s+\S*$/, '')}…` : first;

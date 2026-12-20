@@ -4,7 +4,7 @@
 import type { SystemCall } from '../bridge/protocol';
 import { instantCall, matchInstant, matchModeChange, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
-import { DEFAULT_VOICE_TIMING, doneLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
+import { DEFAULT_VOICE_TIMING, doneLine, askLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
 import { moreAsked, newTaskAfter, pickTask, splitTasks, taskName, tasksLine, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
 import { isStatusQuestion } from '../shared/workforce';
@@ -82,6 +82,8 @@ export interface VoiceRunDeps {
 
 /** An idle voice chat this recent takes the next request as its next turn; an older one gets a new chat. */
 export const VOICE_CONTINUE_MS = 5 * 60_000;
+/** A task that asked the person a question waits this long for the answer: what they say next goes to it. */
+export const ANSWER_WAIT_MS = 30 * 60_000;
 
 export class VoiceRun {
   private readonly session: VoiceSession;
@@ -97,6 +99,8 @@ export class VoiceRun {
   private readonly cards: TaskCard[] = [];
   /** The task each utterance went to: its later clauses go there too. */
   private readonly taskOf = new Map<string, string>();
+  /** The task whose agent asked the person a question (its last reply ends with one), and when: the answer goes there. */
+  private asking: { chatId: string; at: number } | undefined;
 
   constructor(private readonly deps: VoiceRunDeps) {
     this.session = new VoiceSession(deps.timing ?? DEFAULT_VOICE_TIMING);
@@ -179,7 +183,11 @@ export class VoiceRun {
     // What the agent answered is part of what the task is known by ("the button" it made).
     const card = this.cards.find((c) => c.chatId === chatId);
     if (card) card.answered = reply.slice(0, TASK_REPLY_CHARS);
-    this.deps.reply({ type: 'said', agent: chat.label, text: doneLine(reply) });
+    // A question for the person (the request was unclear): said as it is, and their next words answer it.
+    const question = askLine(reply);
+    if (question) this.asking = { chatId, at: this.now() };
+    else if (this.asking?.chatId === chatId) this.asking = undefined;
+    this.deps.reply({ type: 'said', agent: chat.label, text: question ?? doneLine(reply) });
     // Then, once nothing voice started still runs (a queued follow-up may start at once), the Companion is told: its
     // session shortcut starts anew instead of stopping (Companion voice.runningAfter, VoiceSession.running).
     setTimeout(() => {
@@ -335,6 +343,7 @@ export class VoiceRun {
       // Separate tasks: a plain "stop" stops every task voice started that is working, as it stopped the one chat before.
       const ids = new Set([...(id ? [id] : []), ...this.cards.filter((c) => core.chat(c.chatId)?.busy).map((c) => c.chatId)]);
       if (ids.size) this.stoppedAt = this.now();
+      this.asking = undefined;
       for (const one of ids) {
         core.clearQueue(one);
         if (core.chat(one)?.busy) await core.cancel(one);
@@ -401,7 +410,10 @@ export class VoiceRun {
   private async oneTask(text: string, utterance: string | undefined, follows: string | undefined, failed: (err: unknown) => void): Promise<void> {
     const { core } = this.deps;
     const now = this.now();
-    const to = follows ?? pickTask(text, this.cards.map((c) => ({ ...c, busy: !!core.chat(c.chatId)?.busy })), now)?.chatId;
+    // The answer to a task's question goes to that task, whatever its words share with another's.
+    const answering = !follows ? this.answering() : undefined;
+    const to = follows ?? answering ?? pickTask(text, this.cards.map((c) => ({ ...c, busy: !!core.chat(c.chatId)?.busy })), now)?.chatId;
+    if (answering) this.asking = undefined;
     const remember = (chatId: string) => {
       if (utterance) this.taskOf.set(utterance, chatId);
       for (const k of [...this.taskOf.keys()].slice(0, -16)) this.taskOf.delete(k);
@@ -433,12 +445,20 @@ export class VoiceRun {
     this.deps.reply({ type: 'started', agent: chat.label, text });
   }
 
-  /** The voice chat, while it is still the one to talk to: running, or used in the last few minutes. */
+  /** The voice chat, while it is still the one to talk to: running, used in the last few minutes, or waiting for an answer. */
   private current(): string | undefined {
     const id = this.chatId;
     const chat = id ? this.deps.core.chat(id) : undefined;
     if (!id || !chat || chat.archived) return (this.chatId = undefined);
-    if (chat.busy || this.now() - this.lastAt < VOICE_CONTINUE_MS) return id;
+    if (chat.busy || this.now() - this.lastAt < VOICE_CONTINUE_MS || this.answering() === id) return id;
     return (this.chatId = undefined);
+  }
+
+  /** The task waiting for the person's answer to its question, while it still may (ANSWER_WAIT_MS, not closed). */
+  private answering(): string | undefined {
+    const a = this.asking;
+    const chat = a ? this.deps.core.chat(a.chatId) : undefined;
+    if (!a || !chat || chat.archived || this.now() - a.at >= ANSWER_WAIT_MS) return (this.asking = undefined);
+    return a.chatId;
   }
 }
