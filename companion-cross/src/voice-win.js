@@ -771,6 +771,7 @@ class WhisperListener {
     this.active = false;
     this.gen = 0; // bumps when the speech goes on: older transcripts are dropped
     this.best = null; // { gen, text }
+    this.namedText = null; // the last words whisper heard after the name (namedMark)
     this.front = '';
   }
 
@@ -815,16 +816,21 @@ class WhisperListener {
     const text = await this.words();
     if (text == null || !this.active || gen !== this.gen) return;
     this.best = { gen, text };
-    this.onEvent(corrected({ kind: 'partial', text }));
+    this.onEvent(corrected({ kind: 'partial', text, ...this.namedMark(text) }));
     if (!this.hold && finished(text)) this.done(text);
   }
+
+  /** { named: true } when these words came after the name, taken off the front (stripWake): said to her by name. */
+  namedMark(text) { return this.namedText != null && text === this.namedText ? { named: true } : {}; }
 
   async words() {
     const audio = this.ep.audio();
     if (!audio.length) return '';
     try {
       const r = await this.transcribeImpl(Buffer.from(audio), { bin: this.bin, model: this.model, promptText: whisper.prompt(this.names(), this.apps()) });
-      return stripWake(r.text, this.names());
+      const said = stripWake(r.text, this.names());
+      if (said !== String(r.text || '').trim()) this.namedText = said;
+      return said;
     } catch (err) {
       if (!this.active) return null;
       this.onFailure(err);
@@ -836,7 +842,7 @@ class WhisperListener {
 
   done(text) {
     this.end();
-    this.onEvent(corrected({ kind: 'final', text, ...(this.front ? { front: this.front } : {}) }));
+    this.onEvent(corrected({ kind: 'final', text, ...(this.front ? { front: this.front } : {}), ...this.namedMark(text) }));
   }
 
   end() {
@@ -852,6 +858,7 @@ class WhisperListener {
     this.active = true;
     this.hold = !!watchSpace;
     this.best = null;
+    this.namedText = null;
     this.ep = new vad.Endpointer({ pauseMs: this.pauseMs, endMs: this.endMs });
     this.helper.send('wake-off');
     if (!this.capturing) this.helper.send('capture-on');

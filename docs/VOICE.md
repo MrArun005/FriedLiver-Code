@@ -29,10 +29,23 @@ first clause and gets "and then save it as notes" as more for the same request.
 - **It keeps listening: a conversation.** With the wake word on, once you have said the name you can keep talking
   with no name and no click. As soon as a request is sent it listens for the next one, while the agent works; when
   an answer is said it pauses the mic for it, then listens again. It ends after the quiet you choose under *Keep
-  Listening* (next to Speak Replies: 10 s, 30 s, 1 or 2 minutes of quiet, 2 minutes unless you change it; *Off*
-  asks for the name each time), or when you say **"that's all"**, "thanks, bye", "stop listening", "I'm done" or just
-  "thanks": those words are never sent to an agent. Then the wake word listens for the name again. While you are
-  talking it never speaks over you: the answer only shows. Each listening still ends after two minutes at most.
+  Listening* (next to Speak Replies: 10 s, 30 s, 1 or 2 minutes of quiet; *Off* asks for the name each time). Unless
+  you change it, that is 30 seconds on Windows (it was 2 minutes) and still 2 minutes on a Mac. It also
+  ends when you say **"that's all"**, "thanks, bye", "stop listening", "I'm done" or just "thanks": those words are
+  never sent to an agent. Then the wake word listens for the name again. While you are talking it never speaks over
+  you: the answer only shows. Each listening still ends after two minutes at most.
+- **Only what is said to it goes (Windows).** Without the name, the mic also hears the room, so the words it
+  hears in a conversation must sound like a request before anything is sent: something to do ("make it blue", "and
+  now open Chrome", "scroll down", "undo"), a stop ("stop", "cancel that", "never mind"), a question ("what time is
+  it?", "can you make it bigger"), or a word on what was just done ("that didn't work", "it's still red"). Bits of
+  other people's talk ("that no one", "atlanta and"), or a lone "yeah" or "okay", are dropped and never reach an
+  agent; the panel says so ("Not sent: … didn't sound like a request. Still listening…") and it keeps listening for
+  the rest of the time it had, without starting that time again, so a talking room cannot keep the mic open (when
+  that time is already up, the conversation ends as it does after quiet). When
+  the answer it just said was a question, whatever you say next is taken as your answer. Say the name ("Hey Maya,
+  the blue one") and it always goes, whatever it sounds like. With Windows' own recognizer, words it was very unsure
+  of (below 30%) are dropped too; the more accurate speech (whisper) gives no such number. The rules are in
+  `companion-cross/src/followUp.js`. The Mac does not check this yet.
 - **One session, by voice or typing.** **⌃⌥T** (Ctrl+Alt+T on Windows; also *Switch Voice ⇄ Typing* in the menu)
   switches the Companion between listening and its typing field in the same session: from listening, what was heard
   and not yet sent goes into the field to edit (never words the editor already took), and the keyboard goes to it;

@@ -273,7 +273,11 @@ const NO_AUDIO = 'No audio came from the microphone';
 // said, with no name and no click, until the person is quiet this long or says "that's all". As the editor's
 // shared/voice.ts endsTalk, which keeps those words from ever being sent as a request.
 const TALK_WINDOWS = [0, 10, 30, 60, 120];
-const DEFAULT_TALK_SECONDS = 120;
+// 30 s unless changed (was 120). A follow-up waits this long for the first words (main.js voiceWatch), so for two
+// minutes after each answer anything said in the room could start a request; each answer said aloud opens it again
+// anyway (main.js spokeReply, with Speak Replies on), so a shorter wait loses no follow-up to a spoken answer. Words
+// heard there are checked too (followUp.js).
+const DEFAULT_TALK_SECONDS = 30;
 /** How long it keeps listening after the last words, in ms (0: off). Old "Keep Listening" off is off. */
 function talkWindowMs(settings) {
   if (settings && settings.keepListening === false) return 0;

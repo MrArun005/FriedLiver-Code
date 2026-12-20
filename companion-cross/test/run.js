@@ -701,11 +701,38 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
   // A conversation: "that's all" ends it (never sent), and how long it keeps listening after the last words.
   for (const t of ["that's all", "That's it.", 'thanks, that is all', "okay thank you, that's all for now", 'bye', 'Goodbye!', 'stop listening', 'go to sleep', "I'm done", 'thank you']) assert.ok(vo.endsTalk(t), t);
   for (const t of ["that's all the files, delete them", 'thanks, now open Notes', 'stop', 'open notes', 'done', 'say goodbye to Sam', '']) assert.ok(!vo.endsTalk(t), t);
-  assert.strictEqual(vo.talkWindowMs({}), 120_000, 'two minutes unless changed');
+  assert.strictEqual(vo.talkWindowMs({}), 30_000, '30 seconds unless changed');
   assert.strictEqual(vo.talkWindowMs({ keepListening: false }), 0, 'Keep Listening off stays off');
-  assert.strictEqual(vo.talkWindowMs({ talkSeconds: 30 }), 30_000);
+  assert.strictEqual(vo.talkWindowMs({ talkSeconds: 120 }), 120_000, 'two minutes when chosen');
   assert.strictEqual(vo.talkWindowMs({ talkSeconds: 0 }), 0);
-  assert.strictEqual(vo.talkWindowMs({ talkSeconds: 99999 }), 120_000, 'only the choices on the menu');
+  assert.strictEqual(vo.talkWindowMs({ talkSeconds: 99999 }), 30_000, 'only the choices on the menu');
+
+  // Heard after an answer without the name (followUp.js): background talk is dropped, a follow-up to her goes.
+  const fu = require('../src/followUp.js');
+  const send = (text, more = {}) => fu.judge({ text, names: ['Maya'], bare: true, ...more });
+  // What a live test on Windows sent to the agent from the room, as Windows' recognizer and as whisper write it.
+  for (const t of ['That no one', 'atlanta and', 'That no one.', 'Atlanta and.', 'the weather is nice today', 'yeah', 'okay', 'no', 'open', 'um uh', '', 'I told him about it'])
+    assert.strictEqual(send(t).send, false, `dropped: ${t} (${send(t).why})`);
+  assert.strictEqual(send('That no one').why, 'not a request');
+  // Follow-ups to her keep working: a request, a connector before it, a stop, a question, a word on what was just done.
+  for (const t of ['and make it blue', 'now open Chrome', 'Now open Chrome.', 'stop', 'Stop.', 'cancel that', 'never mind', 'okay stop', 'undo', 'again', 'a bit more',
+    'next tab', 'scroll down', 'thank you, now open Notes', 'what time is it', 'Is it done?', 'can you make it bigger', 'I want a dark theme', "let's try again",
+    'that didn\u2019t work', "it's still red", 'also add a test'])
+    assert.strictEqual(send(t).send, true, `sent: ${t} (${send(t).why})`);
+  // Said to her by name: never filtered, however it reads (Windows' words keep the name; whisper's listener says it took it off).
+  assert.deepStrictEqual(send('Hey Maya, the blue one'), { send: true, why: 'named' });
+  assert.deepStrictEqual(send('Maya, the blue one'), { send: true, why: 'named' });
+  assert.strictEqual(send('Maya, the blue one', { bare: false }).send, false, 'the name alone counts only with Name Alone on');
+  assert.deepStrictEqual(send('the blue one', { named: true }), { send: true, why: 'named' });
+  // Windows' recognizer unsure of the words: dropped, even when they read as a request; whisper gives no confidence.
+  assert.deepStrictEqual(send('open chrome', { confidence: fu.MIN_CONFIDENCE - 0.01 }), { send: false, why: 'unsure' });
+  assert.strictEqual(send('open chrome', { confidence: fu.MIN_CONFIDENCE }).send, true);
+  assert.strictEqual(send('open chrome', { confidence: undefined }).send, true);
+  // She asked something: the next words are the answer, whatever their shape, but still not when unsure.
+  for (const t of ['the blue one', 'yes', 'Atlanta']) assert.deepStrictEqual(send(t, { asked: true }), { send: true, why: 'answer' }, t);
+  assert.strictEqual(send('um', { asked: true }).send, false, 'only sound is no answer');
+  assert.strictEqual(send('the blue one', { asked: true, confidence: 0.1 }).send, false);
+  assert.ok(fu.asks('Which file should I open?') && fu.asks('The red one or the blue one?\u201d ') && !fu.asks('Done. The PDF is open.') && !fu.asks(''));
 
   // Said to the Companion itself (own-commands.js): done at once, never sent; only when the whole utterance is one.
   const oc = require('../src/own-commands.js');

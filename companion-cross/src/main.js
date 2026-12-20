@@ -22,6 +22,7 @@ const wakeControls = require('./wake-controls');
 const { VoiceLink, current: voiceLinkCurrent } = require('./voice-link');
 const notes = require('./notes');
 const ownCommands = require('./own-commands');
+const followUpCheck = require('./followUp');
 const notesWin = require('./notes-win');
 const setup = require('./setup');
 const island = require('./island');
@@ -966,6 +967,40 @@ function setTalkSeconds(sec) {
 function listenOnInTalk() {
   setTimeout(() => { if (talking() && Date.now() > speakingUntil) spokeReply(); }, 600);
 }
+/** Whether the last thing said back was a question (followUpCheck.asks): then the next words are its answer. */
+let lastReplyAsked = false;
+/** Whether words heard in a follow-up (no name) go to the editor: followUp.js, with what the recognizer said of them. */
+function followUpVerdict(text, e) {
+  return followUpCheck.judge({ text, confidence: e.confidence, named: !!e.named, names: wakeNames(), bare: wakeBareNow(), asked: !!voiceNow.asked });
+}
+/**
+ * Words heard after an answer without the name that do not read as a request to her (followUpCheck.judge): background
+ * talk. Nothing of it reached the editor (its partials were held). The conversation stays open for the rest of the
+ * window it already had, not longer: dropped words never extend it, so a talking room cannot keep the microphone open;
+ * when that time is up, it ends quietly as a follow-up that heard nothing does. While she is talking it does not
+ * listen again here: the answer's end (spokeReply) does.
+ */
+function followUpDropped(why) {
+  const id = voiceNow.utterance;
+  const heard = String(voiceNow.words || '').trim();
+  const shown = heard.length > 40 ? `${heard.slice(0, 39)}…` : heard;
+  if (id) voiceLink?.send(voice.wire.cancel(id));
+  recent.add(`voice: not a request, dropped (${why})`);
+  voiceStopped();
+  if (!talking()) { talkUntil = 0; hideVoicePanel(); return; }
+  setTimeout(() => {
+    if (!talking() || voiceNow.utterance || Date.now() <= speakingUntil || Date.now() - islandStoppedAt < ISLAND_QUIET_MS) { if (!voiceNow.utterance) hideVoicePanel(); return; }
+    if (!voice.talkWindowMs(settings) || !settings.wakeWord || settings.wakeMuted || notesNow.id) { hideVoicePanel(); return; }
+    listener?.wakeOff();
+    wakeListening = false;
+    // The panel says what was not sent and that it still listens, so a dropped follow-up is never a silent mystery.
+    voiceStart('toggle', null, true, '', true).then(() => {
+      if (!voiceNow.utterance || !voiceNow.followUp || voiceNow.heardAny) return;
+      voiceNow.status = `Not sent: “${shown}” didn't sound like a request. Still listening…`;
+      voiceUpdate();
+    });
+  }, 300);
+}
 const voiceNow = { utterance: null, seq: 0, mode: 'toggle', to: null, pressedAt: 0, startedAt: 0, lastWords: 0, heardAny: false, words: '', status: '', listening: false, level: 0, sent: [], prefix: '', draft: '' };
 /** Whether the request runs in the editor (its started/sent until stopped, done or an error): the session shortcut stops it then. */
 let voiceRunning = false;
@@ -994,7 +1029,8 @@ function setVoiceShortcut(accel) { settings.voiceShortcut = accel; saveSettings(
 function voiceState() { return { listening: voiceNow.listening, words: voice.tail(voiceNow.words), status: voiceNow.status, level: voiceNow.level, tail: voiceTail, offerTyping: !!voiceNow.offerTyping }; }
 function voiceUpdate() { if (voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:state', voiceState()); }
 
-async function voiceStart(mode, to = null, followUp = false, prefix = '') {
+/** keepWindow: listening again after dropped words (followUpDropped): the conversation's window is not extended. */
+async function voiceStart(mode, to = null, followUp = false, prefix = '', keepWindow = false) {
   if (!VOICE.ok) { say(VOICE.why, { sticky: true }); return; }
   if (voiceNow.utterance) return;
   if (notesNow.id) { say('Taking notes: say "stop taking notes", or click the red dot', { sticky: true }); return; }
@@ -1006,11 +1042,12 @@ async function voiceStart(mode, to = null, followUp = false, prefix = '') {
   if (!(await voiceLink.connect()) && !startEditorForVoice()) { say('Install FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
   listener = listener || makeListener();
   const now = Date.now();
-  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, followUp, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: voice.clean(prefix), listening: true, level: 0, sent: [], prefix: voice.clean(prefix),
+  // A follow-up's words go to the editor only once they read as a request to her (followUpCheck.judge): `accepted`.
+  Object.assign(voiceNow, { utterance: nextUtterance(), seq: 0, mode, to, followUp, accepted: !followUp, asked: followUp && lastReplyAsked, front: wakeFront, pressedAt: now, startedAt: now, lastWords: now, heardAny: false, gotAudio: false, offerTyping: false, words: voice.clean(prefix), listening: true, level: 0, sent: [], prefix: voice.clean(prefix),
     status: followUp ? "Listening… say “that's all” when you're done" : talkingTo() });
   characterWin?.webContents.send('listening', true);
   showVoicePanel();
-  extendTalk();
+  if (!keepWindow) extendTalk();
   recent.add('voice: listening');
   listener.start(mode === 'hold');
   clearInterval(voiceWatch);
@@ -1326,7 +1363,12 @@ function voiceEvent(e) {
       if (!id) return;
       // A typed draft the person switched from comes first (voiceSwitch).
       voiceNow.words = voice.withDraft(voiceNow.prefix, e.text);
-      if (e.text) { voiceNow.heardAny = true; voiceNow.lastWords = Date.now(); extendTalk(); }
+      if (e.text) { voiceNow.heardAny = true; voiceNow.lastWords = Date.now(); }
+      // After an answer, without the name: held here until the words read as a request to her (the editor acts on a
+      // partial that holds still, so a held one must not reach it); only then do they go and keep the conversation on.
+      if (!voiceNow.accepted && e.text) voiceNow.accepted = followUpVerdict(voiceNow.words, e).send;
+      if (!voiceNow.accepted) { voiceUpdate(); return; }
+      if (e.text) extendTalk();
       voiceLink?.send(voice.wire.partial(id, voiceNow.seq++, voiceNow.words, voiceNow.to));
       voiceUpdate();
       return;
@@ -1360,6 +1402,14 @@ function voiceEvent(e) {
         hideVoicePanel();
         if (cmd === 'start') notesStart(); else if (cmd === 'stop') notesStop(); else notesSoFar();
         return;
+      }
+      // After an answer, without the name, and nothing of it taken yet: words that do not read as a request to her
+      // ("That no one", "atlanta and": the room) are dropped, and it listens on for the rest of the window.
+      if (!voiceNow.accepted && String(voiceNow.words || '').trim()) {
+        const verdict = followUpVerdict(voiceNow.words, e);
+        if (!verdict.send) { followUpDropped(verdict.why); return; }
+        voiceNow.accepted = true;
+        extendTalk();
       }
       voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words, voiceNow.to, e.front || voiceNow.front));
       // Heard sound but no words: said, out loud in the bubble and on the panel, which stays up with typing offered.
@@ -1507,6 +1557,8 @@ function spokeReply() {
 function voiceReply(r) {
   if (notesReply(r)) return;
   workingSince = island.workingAfter(workingSince, r, Date.now());
+  // An answer that asks something ("Which file?"): the next words heard without the name are its answer.
+  if (voice.spokenReply(r)) lastReplyAsked = r.type === 'said' && followUpCheck.asks(r.text);
   speakReply(r);
   voiceRunning = voice.runningAfter(voiceRunning, r);
   // What the editor took of this utterance: switching to typing keeps only the rest (voice.draftAfter).
