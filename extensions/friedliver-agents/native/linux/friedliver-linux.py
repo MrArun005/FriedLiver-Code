@@ -571,16 +571,20 @@ def framed(e, front):
 
 
 def focused_in(front, limit=4000):
-    queue, seen = [front], 0
+    """The control that has the keyboard: the deepest focused one. A web view (Qt WebEngine, Chromium) is itself
+    focused while the field inside its page has the keyboard, so the search goes on below a focused node."""
+    queue, seen, found = [front], 0, None
     while queue and seen < limit:
         n = queue.pop(0)
         seen += 1
         st = states(n)
         if has(n, 'FOCUSED', st):
-            return n
+            found = n
+            queue = kids(n)
+            continue
         if has(n, 'SHOWING', st) or n is front:
             queue.extend(kids(n))
-    return None
+    return found
 
 
 def takes_text(e):
