@@ -437,6 +437,9 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     }
     if (MAC) {
       execFileSync('/usr/bin/defaults', ['write', 'dev.friedliver.companion', 'character', CHARACTER]);
+      // Only Maya (on unless turned off) answers to "Maya" whatever the character: this run picks a character as a
+      // person who turned Only Maya off would, unless it is the Maya run.
+      execFileSync('/usr/bin/defaults', ['write', 'dev.friedliver.companion', 'onlyMaya', '-bool', MAYA ? 'true' : 'false']);
       try {
         execFileSync('/usr/bin/defaults', ['delete', 'dev.friedliver.companion', 'wakeName'], { stdio: 'ignore' });
       } catch {
