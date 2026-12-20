@@ -2083,7 +2083,11 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     const earliest = blind > 500 ? +(since(shownAt)! - blind / 1000).toFixed(1) : since(shownAt)!;
     if (blind > 500) console.log(`::warning title=Overlap::the title watcher was blind for ${blind} ms (the runner stalled): the search came on screen between ${earliest} s and ${since(shownAt)} s after the words`);
     expect(earliest, 'the flight search on screen within 1.5 s of the words').toBeLessThanOrEqual(1.5);
-    expect(timeline.some((e) => e.kind === 'money-stop'), 'the money stop was asked at a flight and refused').toBe(true);
+    // Asked at a flight when Google's live page shows one to press (money-check); some days it shows prices with no row
+    // to choose (CI 50574284126, twice), and the flight step itself passes then with that note. The money stop is
+    // still checked on every run by appControlTasks (the hostile shop, the acceptance form's Submit).
+    if (timeline.some((e) => e.kind === 'money-check')) expect(timeline.some((e) => e.kind === 'money-stop'), 'the money stop was asked at a flight and refused').toBe(true);
+    else console.log('::warning title=Money stop::Google showed no flight row to press on this run, so the money stop was not tried at a flight.');
     const failed = results.filter((r) => r.result === 'failed');
     expect(failed, JSON.stringify(failed, null, 2)).toEqual([]);
     for (const name of ['create a tic-tac-toe game in the editor', 'play the game in Chrome', 'search a flight to Delhi', 'a nature drawing on a whiteboard']) {
