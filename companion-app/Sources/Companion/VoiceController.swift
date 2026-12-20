@@ -133,6 +133,7 @@ final class VoiceController {
         guard isListening, mode == .hold else { return }
         if Date().timeIntervalSince(pressedAt) < 0.35 {
             mode = .toggle
+            listener.earlyFinal = true
             lastWords = Date()
             return
         }
@@ -184,6 +185,8 @@ final class VoiceController {
             // Wake Word › Accurate Speech, once its model is here: whisper.cpp gives the final words.
             self.listener.whisper = UserDefaults.standard.bool(forKey: "accurateSpeech") && WhisperRunner.shared.isReady ? WhisperRunner.shared : nil
             self.listener.names = self.wakeNames()
+            // Hands-free, whisper's words at a pause may be the final (VoiceListener.paused); held, letting go sends.
+            self.listener.earlyFinal = self.mode == .toggle
             self.listener.start()
             if self.listener.isListening { self.watchSilence() }
         }
@@ -479,15 +482,23 @@ final class VoiceController {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
-    /// Hands-free (a click on the mic): done after a pause once something was said, or a long silence; never past two minutes.
+    /// Hands-free (a click on the mic, the wake word): once something was said, done when the sound has been quiet for
+    /// 1.5 s after the speech (VoiceListener.quietSeconds, CompanionCore's Endpointer), or 3 s while the words so far are
+    /// an unfinished thought ("Hi, please open…": Incomplete), so a pause to think does not split one request in two.
+    /// Recognized words lag the voice, so the time since the last new words would wait longer than the person did; it
+    /// still ends a request whose sound never read as speech (a quiet voice, a loud room), as before. Before any words, a
+    /// long silence ends it; never past two minutes. Holding the shortcut, letting go sends.
     private func watchSilence() {
         watch?.invalidate()
-        watch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        watch = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             guard let self, self.isListening else { return }
             let quiet = Date().timeIntervalSince(self.lastWords)
             let long = Date().timeIntervalSince(self.startedAt) > 120
+            let wait = Double(Endpointer.endMs(after: self.words)) / 1000
+            let spoken = self.heardAny && ((self.listener.quietSeconds ?? 0) >= wait || quiet > max(2.5, wait))
             // A follow-up waits less for the first word: it was not asked for with the name.
-            if long || (self.mode == .toggle && (self.heardAny ? quiet > 2.5 : quiet > (self.followUp ? max(6, self.talkUntil.timeIntervalSince(self.startedAt)) : 8))) { self.finish() }
+            let silent = !self.heardAny && quiet > (self.followUp ? max(6, self.talkUntil.timeIntervalSince(self.startedAt)) : 8)
+            if long || (self.mode == .toggle && (spoken || silent)) { self.finish() }
         }
     }
 

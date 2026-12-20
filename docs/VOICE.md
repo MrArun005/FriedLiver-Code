@@ -38,8 +38,10 @@ Where FriedLiver looks for her (only these places, from what each installer does
   be changed or turned off (Mac: *Character › Voice Shortcut*; Windows: *Settings › Hold to Talk*). A quick
   tap instead of a hold keeps it listening hands-free.
 - **Or click the mic**, the first button on the bar over the character (it shows when the pointer rests on
-  it). Click it, or the character, again when you are done; it also stops by itself 2.5 seconds after you stop
-  talking.
+  it). Click it, or the character, again when you are done; it also stops by itself when you stop talking: on a
+  Mac 1.5 seconds after your voice stops, or 3 seconds while what you said is left hanging ("Hi, please open…"),
+  and sooner with Accurate Speech once it hears a finished sentence ([When the Mac stops listening](#when-the-mac-stops-listening));
+  on Windows 2.5 seconds after the last words heard, sooner with whisper (see Accurate speech below).
 - While it listens the character wears a blue ring that moves with your voice, and a panel over its head shows
   the words as they are heard, then what the editor did with them ("Claude is on it: …", "Added to the running
   request", "Stopped").
@@ -343,6 +345,37 @@ model downloads once into `~/Library/Application Support/FriedLiver Companion/wh
 for it is held in memory (16 kHz mono, at most two minutes), handed to whisper-cli on stdin and zeroed after; if
 whisper fails, Apple's words are sent. whisper-cli is built from the pinned source by the same script and signed into
 the app (`scripts/bundle.sh`).
+
+### When the Mac stops listening
+
+Hands-free (a click on the mic or on the character, the wake word, a follow-up), the Mac ends a request by the
+**sound**, not by the recognizer's words: Apple's words arrive later than the voice, so "2.5 s since the last new
+words" (how it ended before) waited longer than you did, and with Accurate Speech whisper's time came on top. Now
+(`CompanionCore/Endpointer.swift`, fed from `VoiceListener.swift`'s microphone tap, decided in
+`VoiceController.swift`'s `watchSilence`):
+
+- The microphone's sound is converted to 16 kHz mono 16-bit, as it already was for whisper, and watched in 20 ms frames
+  with the same rule and numbers as on Windows (`vad.js`): speech after 3 loud frames over an RMS of 300 or 3× a noise
+  floor that follows the room; the speech is kept from 300 ms before it began. Nothing is stored: the endpointer only
+  counts.
+- Once words were heard, the request goes after **1.5 s of quiet** after your voice. While what you said so far is an
+  unfinished thought ("Hi, please open…", "…the channel's most": one word, or a last word such as *the*, *to*,
+  *and*, *please*, *open*, *most*, even after a full stop; `CompanionCore/Incomplete.swift`, a list meant to match the
+  editor's and Windows'), it waits **3 s** of quiet instead, so a pause to think does not send half a request and start
+  another.
+- With Accurate Speech, at each **300 ms** pause the words so far go to whisper at once; if whisper ends them as a
+  finished sentence (. ? or !, not an unfinished thought) and you have not gone on, that is the request then (the early
+  final). If you go on, those words are dropped and the next pause has the whole. When the request ends, whisper's
+  words from the last pause are used without transcribing again if nothing was said after them; otherwise only the
+  speech (with a little before and after) is transcribed, not the quiet. Apple's final is no longer waited for first.
+- Without Accurate Speech, when it ends Speech is told the audio is over (`endAudio`, `finish`) and its final words are
+  sent (at most 2.5 s later; then the last words it gave).
+- If the sound never reads as speech (a very quiet voice, a room louder than the threshold), it ends as before: 2.5 s
+  after the last new words (3 s for an unfinished thought). Before any words: 8 s, or a follow-up's window. Never past
+  two minutes. Holding the shortcut, letting go sends, as before.
+
+Not yet measured on a Mac with a real microphone: the numbers are Windows' (CI's bench, above), and the Mac's
+microphone levels against the RMS 300 threshold are unverified.
 
 ## Voice on Linux
 
