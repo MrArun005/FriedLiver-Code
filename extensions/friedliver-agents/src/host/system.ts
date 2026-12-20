@@ -1513,14 +1513,16 @@ const PS_UI_POINTER_CS = String.raw`
     return SendInput((uint)arr.Length, arr, Marshal.SizeOf(typeof(PtInput))) == arr.Length;
   }
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
-  /// After a pointer step was stopped part way: lets go of Shift, Ctrl, Alt and the mouse buttons that are down now.
-  public static string PtRelease() {
+  /// After a pointer step cut off part way: lets go of the keys it held ("shift,alt") and, after a drag or a stroke,
+  /// the left button, when they are down now. Nothing else: the person's own keys and drags are left as they are.
+  public static string PtRelease(string keys, bool mouse) {
     try {
+      var held = HeldKeys(keys);
+      if (held == null) return Answer("error", "not a modifier FriedLiver sends");
       var down = new List<ushort>();
-      foreach (ushort vk in new ushort[] { 0x10, 0x11, 0x12 }) if ((GetAsyncKeyState(vk) & 0x8000) != 0) down.Add(vk);
+      foreach (ushort vk in held) if ((GetAsyncKeyState(vk) & 0x8000) != 0) down.Add(vk);
       PressHeld(down, true);
-      if ((GetAsyncKeyState(0x01) & 0x8000) != 0) SendMouse(MLeftUp, 0, 0, 0);
-      if ((GetAsyncKeyState(0x02) & 0x8000) != 0) SendMouse(MRightUp, 0, 0, 0);
+      if (mouse && (GetAsyncKeyState(0x01) & 0x8000) != 0) SendMouse(MLeftUp, 0, 0, 0);
       return Answer("ok", true);
     } catch (Exception x2) { return Failed(x2); }
   }
@@ -1818,7 +1820,7 @@ const UI_CALLS = {
   uiPoint: pinned(String.raw`[FlUi]::PtPoint([int]$d.pid, [int]$d.x, [int]$d.y)`),
   uiPointer: pinned(psHeld(String.raw`[FlUi]::PtPointer([int]$d.pid, [string]$d.action, [int]$d.x, [int]$d.y, [int]$d.a, [int]$d.b, ($null -ne $d.expected), [int]$d.expected.window, [string]$d.expected.role, [string]$d.expected.name, [string]$(if ($d.expected -and $d.expected.path) { @($d.expected.path | ForEach-Object { '' + $_[0] + ',' + $_[1] }) -join ';' } else { '' }), [string]$(if ($d.expected -and $d.expected.hold) { @($d.expected.hold) -join ',' } else { '' }))`)),
   /** After a pointer step stopped part way: lets go of the modifier keys and mouse buttons that are down. */
-  uiRelease: String.raw`[FlUi]::PtRelease()`,
+  uiRelease: String.raw`[FlUi]::PtRelease([string]$d.keys, [bool]$d.mouse)`,
   uiFocused: pinned(String.raw`[FlUi]::PtFocused([int]$d.pid)`),
   uiType: pinned(psHeld(String.raw`[FlUi]::PtType([int]$d.pid, [string]$d.text)`)),
   /** Looked for again and again while system_open waits for a Store app's window: in the host, no new PowerShell each time. */
@@ -2821,10 +2823,10 @@ export class SystemControl {
             const byHand = this.byHand() ? await this.openByHand(app.name, signal) : undefined;
             if (byHand && 'how' in byHand && this.openWaitMs()) {
               const said = await this.openedApp(call.app, app.name, before, signal, named);
-              if (!/is still starting/.test(said)) return `${said} (Opened ${byHand.how}, as a person would.)`;
-            } else if (byHand && 'how' in byHand) return `Opened ${app.name}${named} ${byHand.how}.`;
+              if (!/is still starting/.test(said)) return `${said} (${byHand.how})`;
+            } else if (byHand && 'how' in byHand) return `${app.name}${named}: ${byHand.how}`;
             await this.checked(exec, signal);
-            const why = byHand ? ` (Opened directly: ${'why' in byHand ? byHand.why : `${byHand.how} did not bring it up`}.)` : '';
+            const why = byHand ? ` (Opened directly: ${'why' in byHand ? byHand.why : 'the visible way did not bring its window up'}.)` : '';
             if (!this.openWaitMs()) return `Opened ${app.name}${named}.${why}`;
             return `${await this.openedApp(call.app, app.name, before, signal, named)}${why}`;
           });
@@ -3382,6 +3384,8 @@ export class SystemControl {
 
   /** Every read so far is out of date (`why`): its ids are checked again before acting, and naming it is refused. */
   private expireObservations(why: string, pid?: number): void {
+    // An app's window changed: its ids are checked again before acting, whether or not it was ever read whole.
+    if (pid !== undefined) this.stale.add(pid);
     for (const [p, o] of this.observed) {
       if (pid !== undefined && p !== pid) continue;
       o.expired ??= why;
@@ -3771,28 +3775,45 @@ export class SystemControl {
     const mac = this.platform === 'mac';
     const step = async (call: SystemCall) => (await this.prepare(call)).run(signal);
     const pause = (ms: number) => new Promise((r) => setTimeout(r, this.deps.uiSettleMs === 0 ? 0 : ms));
+    let host = '';
     try {
       const now = await this.running(signal);
-      if (runningMatch(name, now.apps, now.windows)) {
+      const running = runningMatch(name, now.apps, now.windows);
+      if (running) {
+        // Already in front, with the keyboard: nothing to click (on Windows, its taskbar button would minimise it).
+        const focus = await this.ui<{ none?: boolean; secure?: boolean }>(this.uiExec(['focused', String(running.pid)]), signal).catch(() => ({ none: true }));
+        if (!focus.none) return { how: 'It was already in front: nothing to click.' };
         const bar = mac ? 'Dock' : 'explorer';
         const { nodes } = parseOutline(await step({ tool: 'system_ui_read', app: bar }));
         const item = nodes.find((n) => barItemFor(n, name, mac));
         if (item) {
           await step({ tool: 'system_ui_act', app: bar, id: item.id, action: 'press' });
-          return { how: mac ? 'from its icon in the Dock' : 'from its button on the taskbar' };
+          return { how: mac ? 'Opened from its icon in the Dock, as a person would.' : 'Opened from its button on the taskbar, as a person would.' };
         }
       }
       const opened = await step({ tool: 'system_ui_keys', app: mac ? 'Finder' : 'explorer', keys: mac ? 'cmd+space' : 'win' });
       // Start and search are drawn by different shell processes from one Windows to the next: the one in front is named.
-      const host = mac ? 'Spotlight' : (/app "([^"]+)"/.exec(opened)?.[1] ?? 'SearchHost');
+      host = mac ? 'Spotlight' : (/app "([^"]+)"/.exec(opened)?.[1] ?? 'SearchHost');
       await pause(400);
       await step({ tool: 'system_ui_type', app: host, text: name });
-      // A moment for search to list it first.
-      await pause(900);
+      // Return opens whatever search lists first: only when the list shows the app by exactly its name. Otherwise a
+      // document, a web suggestion or another app could open, so search is closed and the app is opened directly.
+      let listed = false;
+      for (let i = 0; i < 4 && !listed; i++) {
+        await pause(500);
+        const { nodes } = parseOutline(await step({ tool: 'system_ui_read', app: host }));
+        listed = nodes.some((n) => searchHitFor(n, name));
+      }
+      if (!listed) {
+        await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
+        return { why: `${mac ? 'Spotlight' : 'Start'} did not list ${quote(name)} by that name` };
+      }
       await step({ tool: 'system_ui_keys', app: host, keys: 'return' });
-      return { how: mac ? 'with Spotlight (⌘Space, its name, Return)' : 'from Start (the Windows key, its name, Enter)' };
+      return { how: mac ? 'Opened with Spotlight (⌘Space, its name, Return), as a person would.' : 'Opened from Start (the Windows key, its name, Enter), as a person would.' };
     } catch (err) {
-      if (signal.aborted) throw err;
+      // Stopped, or the person took over: nothing more is done, the app is not opened behind their back.
+      if (signal.aborted || this.halted) throw err;
+      if (host) await step({ tool: 'system_ui_keys', app: host, keys: 'escape' }).catch(() => undefined);
       return { why: `${mac ? 'the Dock or Spotlight' : 'the taskbar or Start'} did not work here (${plain(err instanceof Error ? err.message : String(err), 160)})` };
     }
   }
@@ -3979,7 +4000,7 @@ export class SystemControl {
       case 'type':
         return ps(PS.uiType, { text: input ?? '' });
       case 'release':
-        return ps(PS.uiRelease, {});
+        return ps(PS.uiRelease, { keys: a === '-' ? '' : a, mouse: b === '1' });
       default:
         throw new Error(`Not an app-control request: ${command}`);
     }
@@ -4320,7 +4341,11 @@ export class SystemControl {
         const done = await this.guarded(signal, shown)
           // Cut off or failed while keys were held (a helper stopped part way lets go of nothing): let go of them now.
           .catch(async (err: unknown) => {
-            if (hold) await this.releaseHeld(app.pid);
+            // Only when the helper may have stopped between a key's down and up: stopped, taken over, or killed (no
+            // answer). A refusal (changed, covered, outside, secure) came before any key went down, and a helper that
+            // finished let go itself. Then only what this step held: the person's own keys and drags are theirs.
+            const msg = err instanceof Error ? err.message : String(err);
+            if (hold && (signal.aborted || this.halted || /helper for app controls (did not answer|failed)/.test(msg))) await this.releaseHeld(app.pid, hold, call.action === 'drag' || call.action === 'path');
             throw err;
           })
           .finally(() => this.usedShots(app.pid));
@@ -4438,13 +4463,20 @@ export class SystemControl {
    * at once by `signal`.
    */
   private async waitStep(app: RunningApp, step: Extract<PlanStep, { do: 'wait' }>, signal: AbortSignal): Promise<string> {
+    // A Stop, Esc twice or the person taking over ends the wait, and with it the plan: what comes after is not run
+    // on its own once app control resumes (as a step that was acting would be cut off: guarded).
+    const halt = () => new Error(`${this.halted ?? 'Stopped.'} The plan was waiting; nothing more was done. ${this.resumesByItself() ? this.resumeWords() : 'Ask the person before you continue.'}`);
+    if (this.halted) throw halt();
+    const stopper = this.stopper.signal;
+    const both = AbortSignal.any([signal, stopper]);
+    const reason = () => (stopper.aborted ? halt() : signal.reason instanceof Error ? signal.reason : new Error('Stopped.'));
     const deadline = Date.now() + step.ms;
     const pause = (ms: number) =>
       new Promise<void>((resolve, reject) => {
-        if (signal.aborted) return reject(signal.reason instanceof Error ? signal.reason : new Error('Stopped.'));
-        const t = setTimeout(() => (signal.removeEventListener('abort', off), resolve()), Math.max(0, ms));
-        const off = () => (clearTimeout(t), reject(signal.reason instanceof Error ? signal.reason : new Error('Stopped.')));
-        signal.addEventListener('abort', off, { once: true });
+        if (both.aborted) return reject(reason());
+        const t = setTimeout(() => (both.removeEventListener('abort', off), resolve()), Math.max(0, ms));
+        const off = () => (clearTimeout(t), reject(reason()));
+        both.addEventListener('abort', off, { once: true });
       });
     if (!step.expect) {
       await pause(step.ms);
@@ -4452,20 +4484,24 @@ export class SystemControl {
     }
     let last = '';
     while (Date.now() < deadline) {
-      last = await this.checkOnce(app, step.expect, signal);
+      last = await this.checkOnce(app, step.expect, both).catch((err: unknown) => {
+        throw both.aborted ? reason() : err;
+      });
       if (!last) return '';
       await pause(Math.min(250, deadline - Date.now()));
     }
-    return last || (await this.checkOnce(app, step.expect, signal));
+    if (both.aborted) throw reason();
+    return last || (await this.checkOnce(app, step.expect, both));
   }
 
   /**
-   * Lets go of every modifier key and mouse button FriedLiver's events could have left down (the helper was stopped
-   * between its key down and key up). Only those that are down are let go. Best effort: a failure here is logged.
+   * Lets go of the modifier keys a pointer step held, and the left button after its drag or stroke, when the helper was
+   * stopped between their down and up. Only those, and only if down: the person's own keys and drags are left alone.
+   * Best effort: a failure here leaves the step's own error to the agent.
    */
-  async releaseHeld(pid: number): Promise<void> {
+  async releaseHeld(pid: number, keys: readonly HeldKey[], button: boolean): Promise<void> {
     try {
-      await this.ui<{ ok?: boolean }>(this.uiExec(['release', String(pid)]), new AbortController().signal);
+      await this.ui<{ ok?: boolean }>(this.uiExec(['release', String(pid), keys.join(',') || '-', button ? '1' : '0']), new AbortController().signal);
     } catch {
       // Nothing more to do here: the step's own error goes to the agent, and a key still down shows to the person.
     }
@@ -4794,8 +4830,20 @@ const checkWords = (c: PlanCheck): string =>
 export function barItemFor(n: { role: string; name: string }, app: string, mac: boolean): boolean {
   const name = n.name.trim().toLowerCase();
   const want = app.trim().toLowerCase().replace(/\.app$/, '');
-  if (mac ? !/dock item|button/.test(n.role) : !/button|list item|menu item/.test(n.role)) return false;
+  if (mac ? !/dock item|button/.test(n.role) : !/button|menu item/.test(n.role)) return false;
   return name === want || (!mac && (name.startsWith(`${want} - `) || name.startsWith(`${want} – `)));
+}
+
+/**
+ * The app in a search's list (Spotlight, Start) by exactly its name: "TextEdit", or Start's "Notepad, App". A row for
+ * "TextEdit Help", a file "Notes.txt" or a web suggestion is not it.
+ */
+export function searchHitFor(n: { role: string; name: string; value?: string }, app: string): boolean {
+  const want = app.trim().toLowerCase().replace(/\.app$/, '');
+  return [n.name, n.value ?? ''].some((t) => {
+    const s = t.trim().toLowerCase();
+    return s === want || s === `${want}.app` || s.startsWith(`${want}, app`) || s.startsWith(`${want} app,`);
+  });
 }
 
 /** A held modifier's name on the card: the Mac's, then Windows' (where cmd is Ctrl, as system_ui_keys has it). */

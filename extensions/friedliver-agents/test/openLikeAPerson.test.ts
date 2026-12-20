@@ -1,11 +1,12 @@
 // Opening an app as a person does (friedliver.system.openLikeAPerson): its Dock icon when it runs, else ⌘Space, its
-// name, Return; directly in the background, with the setting off, or when that way fails (saying why). The helpers
-// are mocked here; CI's Mac and Windows desktops run it for real (appControlTasks.test.ts).
+// name, Return once search lists it by exactly that name; directly in the background, with the setting off, or when
+// that way fails (saying why); never after a Stop. The helpers are mocked here (the Mac's); CI's Mac and Windows
+// desktops run it for real (appControlTasks.test.ts).
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { barItemFor, SystemControl, type Exec, type ExecResult } from '../src/host/system';
+import { barItemFor, searchHitFor, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import type { WorkMode } from '../src/shared/appControlMode';
 
 const signal = new AbortController().signal;
@@ -14,7 +15,20 @@ const SCREEN = '/app/bin/friedliver-screen';
 const OPEN = '/usr/bin/open';
 const BUNDLES: Record<string, { pid: number; name: string }> = { 'com.apple.dock': { pid: 650, name: 'Dock' }, 'com.apple.Spotlight': { pid: 660, name: 'Spotlight' } };
 
-function control(o: { notesRunning: boolean; byHand?: boolean; mode?: WorkMode; dock?: object[]; failType?: boolean }) {
+interface Over {
+  notesRunning: boolean;
+  notesFront?: boolean;
+  byHand?: boolean;
+  mode?: WorkMode;
+  dock?: object[];
+  /** What Spotlight lists after the name is typed. */
+  hits?: string[];
+  failType?: boolean;
+  stopWhileTyping?: boolean;
+  openWaitMs?: number;
+}
+
+function control(o: Over) {
   const apps = mkdtempSync(path.join(os.tmpdir(), 'fl-apps-'));
   mkdirSync(path.join(apps, 'Notes.app'));
   const runs: Exec[] = [];
@@ -22,13 +36,14 @@ function control(o: { notesRunning: boolean; byHand?: boolean; mode?: WorkMode; 
     apps: [{ name: 'Finder', pid: 701 }, { name: 'Spotlight', pid: 660 }, { name: 'Dock', pid: 650 }, ...(o.notesRunning ? [{ name: 'Notes', pid: 702 }] : [])],
     windows: o.notesRunning ? [{ id: 91, app: 'Notes', pid: 702, title: 'Notes' }] : [],
   });
-  const sys = new SystemControl({
+  const sys: SystemControl = new SystemControl({
     platform: 'darwin',
     home: '/nonexistent-home',
     shotsBase: os.tmpdir(),
     appDirs: [apps],
     uiHelper: UI,
     uiSettleMs: 0,
+    ...(o.openWaitMs !== undefined ? { openWaitMs: o.openWaitMs } : {}),
     ...(o.byHand !== undefined ? { openLikeAPerson: () => o.byHand! } : {}),
     ...(o.mode ? { whileIWork: () => o.mode! } : {}),
     run: async (e): Promise<ExecResult> => {
@@ -38,12 +53,16 @@ function control(o: { notesRunning: boolean; byHand?: boolean; mode?: WorkMode; 
       if (e.file === UI) {
         switch (e.args[0]) {
           case 'read':
-            return ok(e.args[1] === '650' ? { title: '', nodes: o.dock ?? [{ id: '0', role: 'list', name: 'Dock' }, { id: '0.0', role: 'dock item', name: 'Finder' }, { id: '0.1', role: 'dock item', name: 'Notes' }] } : { title: '', nodes: [] });
+            if (e.args[1] === '650') return ok({ title: '', nodes: o.dock ?? [{ id: '0', role: 'list', name: 'Dock' }, { id: '0.0', role: 'dock item', name: 'Finder' }, { id: '0.1', role: 'dock item', name: 'Notes' }] });
+            if (e.args[1] === '660') return ok({ title: 'Spotlight', nodes: [{ id: '0', role: 'search field', name: 'Spotlight Search' }, ...(o.hits ?? ['Notes']).map((name, i) => ({ id: `0.${i + 1}`, role: 'row', name }))] });
+            return ok({ title: '', nodes: [] });
           case 'describe':
             return ok({ role: 'dock item', name: 'Notes' });
           case 'focused':
-            return ok({ role: 'search field', name: 'Spotlight Search' });
+            // The person's app has the keyboard, not Notes, unless the test says Notes is in front.
+            return ok(e.args[1] === '702' ? (o.notesFront ? { role: 'text area', name: '' } : { none: true }) : { role: 'search field', name: 'Spotlight Search' });
           case 'type':
+            if (o.stopWhileTyping) sys.stop('Stopped by the person (Esc twice).');
             return o.failType ? ok({ error: 'nowindow' }) : ok({ ok: true });
           default:
             return ok({ ok: true });
@@ -58,54 +77,83 @@ function control(o: { notesRunning: boolean; byHand?: boolean; mode?: WorkMode; 
     },
   });
   const ui = () => runs.filter((r) => r.file === UI).map((r) => r.args[0]);
-  return { sys, runs, ui, opened: () => runs.filter((r) => r.file === OPEN) };
+  const keys = () => runs.filter((r) => r.file === UI && r.args[0] === 'keys').map((r) => r.args[3]);
+  return { sys, runs, ui, keys, opened: () => runs.filter((r) => r.file === OPEN) };
 }
 
+const open = async (c: ReturnType<typeof control>) => (await c.sys.prepare({ tool: 'system_open', app: 'Notes' })).run(signal);
+
 describe('opening an app as a person does', () => {
-  it('not running: ⌘Space, its name typed into Spotlight, Return; never opened behind the scenes', async () => {
+  it('not running: ⌘Space, its name typed into Spotlight, Return once Spotlight lists it; never opened behind the scenes', async () => {
     const c = control({ notesRunning: false, byHand: true });
-    const said = await (await c.sys.prepare({ tool: 'system_open', app: 'Notes' })).run(signal);
-    expect(said).toBe('Opened Notes with Spotlight (⌘Space, its name, Return).');
+    expect(await open(c)).toBe('Notes: Opened with Spotlight (⌘Space, its name, Return), as a person would.');
     expect(c.runs.some((r) => r.file === SCREEN && r.args.join(' ') === 'hotkey spotlight')).toBe(true);
     const typed = c.runs.find((r) => r.file === UI && r.args[0] === 'type');
     expect(typed?.args[1], 'typed into Spotlight').toBe('660');
     expect(typed?.input).toBe('Notes');
-    expect(c.runs.some((r) => r.file === UI && r.args[0] === 'keys' && r.args[1] === '660' && r.args[3] === 'return')).toBe(true);
+    // The list was read before Return was pressed.
+    const readAt = c.runs.findIndex((r) => r.file === UI && r.args[0] === 'read' && r.args[1] === '660');
+    const returnAt = c.runs.findIndex((r) => r.file === UI && r.args[0] === 'keys' && r.args[3] === 'return');
+    expect(readAt).toBeGreaterThan(-1);
+    expect(returnAt).toBeGreaterThan(readAt);
     expect(c.opened()).toEqual([]);
   });
 
-  it('running: its icon in the Dock is pressed', async () => {
+  it('Spotlight does not list it by that name: no Return, search is closed with Escape, and it is opened directly', async () => {
+    const c = control({ notesRunning: false, byHand: true, hits: ['Notes.txt', 'Notes Helper', 'Search the web for “Notes”'] });
+    expect(await open(c)).toBe('Opened Notes. (Opened directly: Spotlight did not list “Notes” by that name.)');
+    expect(c.keys()).toEqual(['escape']);
+    expect(c.opened().map((r) => r.args[0])).toEqual(['-a']);
+  });
+
+  it('running: its icon in the Dock is pressed; already in front, nothing is clicked', async () => {
     const c = control({ notesRunning: true, byHand: true });
-    const said = await (await c.sys.prepare({ tool: 'system_open', app: 'Notes' })).run(signal);
-    expect(said).toBe('Opened Notes from its icon in the Dock.');
+    expect(await open(c)).toBe('Notes: Opened from its icon in the Dock, as a person would.');
     const pressed = c.runs.find((r) => r.file === UI && r.args[0] === 'act');
     expect(pressed?.args.slice(0, 4)).toEqual(['act', '650', '0.1', 'press']);
     expect(c.runs.some((r) => r.file === SCREEN && r.args[0] === 'hotkey')).toBe(false);
     expect(c.opened()).toEqual([]);
+    const front = control({ notesRunning: true, notesFront: true, byHand: true });
+    expect(await open(front)).toBe('Notes: It was already in front: nothing to click.');
+    expect(front.ui().filter((x) => x !== 'focused')).toEqual([]);
+    expect(front.opened()).toEqual([]);
   });
 
   it('running but not in the Dock: Spotlight, as for one that is not running', async () => {
     const c = control({ notesRunning: true, byHand: true, dock: [{ id: '0', role: 'list', name: 'Dock' }, { id: '0.0', role: 'dock item', name: 'Finder' }] });
-    expect(await (await c.sys.prepare({ tool: 'system_open', app: 'Notes' })).run(signal)).toBe('Opened Notes with Spotlight (⌘Space, its name, Return).');
+    expect(await open(c)).toBe('Notes: Opened with Spotlight (⌘Space, its name, Return), as a person would.');
   });
 
-  it('when that way fails, it is opened directly, and the agent is told why', async () => {
+  it('when a step fails, search is closed and it is opened directly, saying why', async () => {
     const c = control({ notesRunning: false, byHand: true, failType: true });
-    const said = await (await c.sys.prepare({ tool: 'system_open', app: 'Notes' })).run(signal);
-    expect(said).toMatch(/^Opened Notes\. \(Opened directly: the Dock or Spotlight did not work here \(.+\)\.\)$/);
+    expect(await open(c)).toMatch(/^Opened Notes\. \(Opened directly: the Dock or Spotlight did not work here \(.+\)\.\)$/);
+    expect(c.keys()).toEqual(['escape']);
     expect(c.opened().map((r) => r.args[0])).toEqual(['-a']);
+  });
+
+  it('a Stop or take-over while it goes: nothing more is done, and the app is not opened behind the person\'s back', async () => {
+    const c = control({ notesRunning: false, byHand: true, stopWhileTyping: true });
+    await expect(open(c)).rejects.toThrow(/Stopped by the person/);
+    expect(c.opened()).toEqual([]);
+    expect(c.keys()).not.toContain('return');
+  });
+
+  it('its window not up after the visible way: opened directly, saying so', async () => {
+    const c = control({ notesRunning: false, byHand: true, openWaitMs: 300 });
+    expect(await open(c)).toMatch(/is still starting.*\(Opened directly: the visible way did not bring its window up\.\)$/s);
+    expect(c.opened()).toHaveLength(1);
   });
 
   it('opened directly with the setting off or unset, and while agents work in the background', async () => {
     for (const o of [{ byHand: false }, {}, { byHand: true, mode: 'background' as const }]) {
       const c = control({ notesRunning: false, ...o });
-      expect(await (await c.sys.prepare({ tool: 'system_open', app: 'Notes' })).run(signal), JSON.stringify(o)).toBe('Opened Notes.');
+      expect(await open(c), JSON.stringify(o)).toBe('Opened Notes.');
       expect(c.opened()).toHaveLength(1);
       expect(c.ui()).toEqual([]);
     }
   });
 
-  it('a Dock icon or taskbar button by its exact name, never one that only starts the same', () => {
+  it('a Dock icon, taskbar button or search hit by its exact name, never one that only starts the same', () => {
     expect(barItemFor({ role: 'dock item', name: 'Notes' }, 'Notes', true)).toBe(true);
     expect(barItemFor({ role: 'dock item', name: 'notes' }, 'Notes.app', true)).toBe(true);
     expect(barItemFor({ role: 'dock item', name: 'Notes Pro' }, 'Notes', true)).toBe(false);
@@ -114,5 +162,10 @@ describe('opening an app as a person does', () => {
     expect(barItemFor({ role: 'button', name: 'Notepad' }, 'Notepad', false)).toBe(true);
     expect(barItemFor({ role: 'button', name: 'Notepad++ - 1 running window' }, 'Notepad', false)).toBe(false);
     expect(barItemFor({ role: 'button', name: 'Notes - 2 running windows' }, 'Notes', true)).toBe(false);
+    expect(searchHitFor({ role: 'row', name: 'TextEdit' }, 'TextEdit')).toBe(true);
+    expect(searchHitFor({ role: 'list item', name: 'Notepad, App' }, 'Notepad')).toBe(true);
+    expect(searchHitFor({ role: 'row', name: 'TextEdit Help' }, 'TextEdit')).toBe(false);
+    expect(searchHitFor({ role: 'row', name: 'Notes.txt' }, 'Notes')).toBe(false);
+    expect(searchHitFor({ role: 'row', name: 'Notepad++, App' }, 'Notepad')).toBe(false);
   });
 });

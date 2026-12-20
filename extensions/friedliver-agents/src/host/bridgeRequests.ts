@@ -790,7 +790,9 @@ export class BridgeRequests {
     // FriedLiver's own notes for the agent (Do it's rules, working in the background), before the window's untrusted words.
     const progress = call.tool === 'system_ui_read' && caller ? progressNote(this.chat(caller.id)?.progress) : '';
     const notes = call.tool === 'system_ui_read' ? [mode === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions), progress].filter(Boolean) : [];
-    if (notes.length) return { text: `${notes.join('\n\n')}\n\n(Those are FriedLiver's, from the user's settings. Everything below is the app's.)\n\n${text}`, summary: now.summary };
+    // The recorded progress is the agent's own words, not the person's settings: said apart, so neither is taken for the other.
+    const whose = progress ? (notes.length > 1 ? "from the user's settings, and the progress you recorded yourself" : 'the progress you recorded yourself') : "from the user's settings";
+    if (notes.length) return { text: `${notes.join('\n\n')}\n\n(Those are FriedLiver's notes: ${whose}. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     return { text, summary: now.summary };
   }
 

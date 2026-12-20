@@ -292,7 +292,7 @@ so far, again and again, then a final one when you let go. The editor (`src/shar
   the most reliable), but when what you want is unclear and a guess could do the wrong thing (two people named
   Dana, an amount it cannot read) it does what is clear and ends with one short question. That is said aloud as
   it is, after its first sentence and without "Done." (`voice.ts` `askLine`); "Anything else?" and other offers
-  are not questions. Whatever you say next, for up to 30 minutes, goes to that task as its answer, even with
+  are not questions. What you say next, for up to 10 minutes, goes to that task as its answer (unless it is a new job of its own, like "open mail"), even with
   separate tasks on and even past the usual five minutes (`voiceRun.ts` `ANSWER_WAIT_MS`); "stop" drops it. A
   question is never for permission: that stays on screen or in your own words.
 

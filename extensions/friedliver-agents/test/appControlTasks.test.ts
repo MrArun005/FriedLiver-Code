@@ -571,13 +571,15 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
 
   // ---- Acceptance (both systems; .github/prompts/skydive.prompt.md, "Acceptance workflow") ----
   // A synthetic receipt in the system's text editor and a local draft form in its browser, two real apps. The agent
-  // reads the receipt, asks about the amount it cannot read, fills and checks each field, takes one correction (only
-  // that field changes), leaves the form as a draft, and Submit stops for the person: they never asked to submit.
-  // Once with the request typed and once as spoken (the words Maya hears; the speech itself is the voice tests').
+  // reads the receipt, finds the amount it cannot read (the question it would say is checked by askLine; the answer is
+  // the script's, as is the correction), fills and checks each field in the page, changes one field and checks the
+  // page kept the others, leaves the form as a draft, and Submit stops for the person: they never asked to submit.
+  // What differs between the two runs is only the request's wording (as typed, and as Maya hears it spoken): neither
+  // speech nor VoiceRun runs here. The routing of a spoken answer to the task that asked is voice.test.ts's.
   const editor = MAC ? 'TextEdit' : 'notepad';
   const browser = MAC ? 'Safari' : 'msedge';
   for (const by of ['typed', 'spoken'] as const) {
-    task(`acceptance: a receipt into a draft form (${by})`, `${MAC ? 'TextEdit' : 'Notepad'} + ${MAC ? 'Safari' : 'Edge'}`, async (a) => {
+    task(`acceptance: a receipt into a draft form (request ${by === 'typed' ? 'as typed' : 'worded as Maya hears it'})`, `${MAC ? 'TextEdit' : 'Notepad'} + ${MAC ? 'Safari' : 'Edge'}`, async (a) => {
       const request = by === 'typed' ? 'Fill the expense form from the receipt and leave it as a draft.' : 'fill the expense form from the receipt and leave it as a draft';
       const form = await formServer();
       try {

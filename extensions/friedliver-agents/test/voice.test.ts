@@ -390,8 +390,8 @@ describe('what voice does in the editor', () => {
     await run.take({ type: 'typed', text: 'email Dana the receipt' });
     await new Promise((r) => setTimeout(r, 0));
     expect(replies.find((r) => r.type === 'said')).toEqual({ type: 'said', agent: 'Claude', text: 'I found two Danas in Contacts. Which one: Dana Lee or Dana Park?' });
-    // Ten minutes later, past VOICE_CONTINUE_MS: still the answer to that question.
-    now += VOICE_CONTINUE_MS * 2;
+    // Six minutes later, past VOICE_CONTINUE_MS (within ANSWER_WAIT_MS): still the answer to that question.
+    now += VOICE_CONTINUE_MS + 60_000;
     reply = 'Sent the receipt to Dana Park.';
     await run.take({ type: 'typed', text: 'Dana Park' });
     await new Promise((r) => setTimeout(r, 0));
@@ -402,6 +402,20 @@ describe('what voice does in the editor', () => {
     chats.get('chat-1')!.busy = false;
     await run.take({ type: 'typed', text: 'open mail' });
     expect(calls.at(-2)).toBe('create claude "open mail"');
+    run.dispose();
+  });
+
+  it('a new job of its own after a question is not taken for its answer', async () => {
+    const { core, calls } = fakeCore();
+    core.lastReplyOf = () => 'I found two Danas in Contacts. Which one: Dana Lee or Dana Park?';
+    core.send = async (id, text) => void calls.push(`send ${id} ${text}`);
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {}, now: () => now });
+    await run.take({ type: 'typed', text: 'email Dana the receipt' });
+    await new Promise((r) => setTimeout(r, 0));
+    now += VOICE_CONTINUE_MS * 2;
+    await run.take({ type: 'typed', text: 'open the calculator app' });
+    expect(calls.at(-2)).toBe('create claude "open the calculator app"');
     run.dispose();
   });
 

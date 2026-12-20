@@ -158,7 +158,8 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
     case 'remember':
       return text(a.fact) ? { tool, fact: a.fact } : null;
     case 'task_checkpoint': {
-      if (a.clear !== undefined) return a.clear === true && a.done === undefined && a.evidence === undefined ? { tool, clear: true } : null;
+      // clear: false is the same as no clear.
+      if (a.clear !== undefined && a.clear !== false) return a.clear === true && a.done === undefined && a.evidence === undefined ? { tool, clear: true } : null;
       const line = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= BRIDGE_LIMITS.checkpoint && PLAIN.test(v);
       return line(a.done) && line(a.evidence) ? { tool, done: a.done.trim(), evidence: a.evidence.trim() } : null;
     }

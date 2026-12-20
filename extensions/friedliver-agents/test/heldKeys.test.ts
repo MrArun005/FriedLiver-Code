@@ -26,7 +26,10 @@ function mac(reply: (e: Exec) => object = () => AREA) {
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       if (e.file !== HELPER) return { code: 0, stdout: RUNNING, stderr: '' };
-      return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...reply(e) })}\n`, stderr: '' };
+      const r = reply(e) as object | string;
+      // A helper stopped part way (killed on a timeout or a Stop): no answer, no exit code.
+      if (r === 'killed') return { code: null, stdout: '', stderr: '' };
+      return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...(r as object) })}\n`, stderr: '' };
     },
   });
   return { sys, helper: () => runs.filter((r) => r.file === HELPER) };
@@ -58,13 +61,24 @@ describe('system_ui_point with keys held', () => {
     expect(helper().some((e) => e.args[0] === 'release')).toBe(false);
   });
 
-  it('a held step that fails or is cut off is followed by a release of what is still down', async () => {
-    const { sys, helper } = mac((e) => (e.args[0] === 'pointer' ? { error: 'the mouse event could not be made' } : e.args[0] === 'release' ? { ok: true } : AREA));
+  it('a held step whose helper was cut off (no answer) is followed by a release of only what that step held', async () => {
+    const { sys, helper } = mac((e) => (e.args[0] === 'pointer' ? 'killed' : e.args[0] === 'release' ? { ok: true } : AREA) as object);
     const p = await sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'drag', x: 10, y: 20, toX: 90, toY: 20, hold: ['alt'] });
-    await expect(p.run(signal)).rejects.toThrow();
-    expect(helper().map((e) => e.args.slice(0, 2))).toContainEqual(['release', '601']);
-    // Without held keys, nothing to let go of.
-    const plain = mac((e) => (e.args[0] === 'pointer' ? { error: 'the mouse event could not be made' } : AREA));
+    await expect(p.run(signal)).rejects.toThrow(/did not answer|failed/);
+    // Its key, and the left button after its drag: never every key and button that happens to be down.
+    expect(helper().find((e) => e.args[0] === 'release')?.args).toEqual(['release', '601', 'alt', '1']);
+    const click = mac((e) => (e.args[0] === 'pointer' ? 'killed' : e.args[0] === 'release' ? { ok: true } : AREA) as object);
+    await expect((await click.sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'click', x: 10, y: 20, hold: ['shift', 'cmd'] })).run(signal)).rejects.toThrow();
+    expect(click.helper().find((e) => e.args[0] === 'release')?.args).toEqual(['release', '601', 'shift,cmd', '0']);
+  });
+
+  it('a clean refusal (pressed nothing, or let go itself) is not followed by a release; nor is a step that held nothing', async () => {
+    for (const error of ['changed', 'covered', 'outside', 'the mouse event could not be made']) {
+      const c = mac((e) => (e.args[0] === 'pointer' ? { error } : AREA));
+      await expect((await c.sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'drag', x: 10, y: 20, toX: 90, toY: 20, hold: ['alt'] })).run(signal), error).rejects.toThrow();
+      expect(c.helper().some((e) => e.args[0] === 'release'), error).toBe(false);
+    }
+    const plain = mac((e) => (e.args[0] === 'pointer' ? 'killed' : AREA) as object);
     await expect((await plain.sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'click', x: 10, y: 20 })).run(signal)).rejects.toThrow();
     expect(plain.helper().some((e) => e.args[0] === 'release')).toBe(false);
   });
@@ -72,9 +86,11 @@ describe('system_ui_point with keys held', () => {
   it('Windows: the keys go to the pointer script, and release is its own fixed call', () => {
     expect(PS.uiPointer).toContain("[string]$(if ($d.expected -and $d.expected.hold) { @($d.expected.hold) -join ',' } else { '' })");
     expect(PS.uiPointer).toContain('finally { PressHeld(held, true); }');
-    expect(PS.uiRelease).toContain('[FlUi]::PtRelease()');
-    // Only keys that are down now are let go.
-    expect(PS.uiRelease).toContain('GetAsyncKeyState(vk) & 0x8000');
+    expect(PS.uiRelease).toContain('[FlUi]::PtRelease([string]$d.keys, [bool]$d.mouse)');
+    // Only the step's own keys, and only those that are down now; the button only after a drag or a stroke.
+    expect(PS.uiRelease).toContain('foreach (ushort vk in held) if ((GetAsyncKeyState(vk) & 0x8000) != 0) down.Add(vk);');
+    expect(PS.uiRelease).toContain('if (mouse && (GetAsyncKeyState(0x01) & 0x8000) != 0) SendMouse(MLeftUp, 0, 0, 0);');
+    expect(PS.uiRelease).not.toContain('MRightUp, 0, 0, 0);\n      return Answer');
   });
 });
 
@@ -103,6 +119,19 @@ describe('system_ui_plan: a bounded wait', () => {
     const { sys } = mac((e) => (e.args[0] === 'read' ? window('Saving…') : { ok: true }));
     const p = await sys.prepare(parseCall('system_ui_plan', { app: 'Notes', steps: [{ do: 'wait', ms: 400, expect: { title: 'Saved' } }, { do: 'keys', keys: 'cmd+s' }] }) as never);
     expect(await p.run(signal)).toMatch(/^Stopped at step 1 of 2: waited 0\.4 s, but the window's title is “Saving…”, not one with “Saved”\./);
+  });
+
+  it('app control stopped (Esc twice, the Stop button) during a wait ends the plan: the next step is never run', async () => {
+    const { sys, helper } = mac((e) => (e.args[0] === 'read' ? window('Notes') : { ok: true }));
+    const plan = parseCall('system_ui_plan', { app: 'Notes', steps: [{ do: 'wait', ms: 3000 }, { do: 'keys', keys: 'cmd+s' }] }) as never;
+    const running = (await sys.prepare(plan)).run(signal);
+    setTimeout(() => sys.stop('Stopped by the person (Esc twice).'), 50);
+    const t0 = Date.now();
+    await expect(running).rejects.toThrow(/Stopped by the person \(Esc twice\)\. The plan was waiting; nothing more was done\./);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(helper().some((e) => e.args[0] === 'keys')).toBe(false);
+    // Halted already: a new plan's wait does not start.
+    await expect((await sys.prepare(plan)).run(signal)).rejects.toThrow(/The plan was waiting/);
   });
 
   it('a plain wait waits, and Stop ends it at once', async () => {

@@ -83,7 +83,7 @@ export interface VoiceRunDeps {
 /** An idle voice chat this recent takes the next request as its next turn; an older one gets a new chat. */
 export const VOICE_CONTINUE_MS = 5 * 60_000;
 /** A task that asked the person a question waits this long for the answer: what they say next goes to it. */
-export const ANSWER_WAIT_MS = 30 * 60_000;
+export const ANSWER_WAIT_MS = 10 * 60_000;
 
 export class VoiceRun {
   private readonly session: VoiceSession;
@@ -100,7 +100,7 @@ export class VoiceRun {
   /** The task each utterance went to: its later clauses go there too. */
   private readonly taskOf = new Map<string, string>();
   /** The task whose agent asked the person a question (its last reply ends with one), and when: the answer goes there. */
-  private asking: { chatId: string; at: number } | undefined;
+  private asking: { chatId: string; at: number; question: string } | undefined;
 
   constructor(private readonly deps: VoiceRunDeps) {
     this.session = new VoiceSession(deps.timing ?? DEFAULT_VOICE_TIMING);
@@ -185,7 +185,7 @@ export class VoiceRun {
     if (card) card.answered = reply.slice(0, TASK_REPLY_CHARS);
     // A question for the person (the request was unclear): said as it is, and their next words answer it.
     const question = askLine(reply);
-    if (question) this.asking = { chatId, at: this.now() };
+    if (question) this.asking = { chatId, at: this.now(), question };
     else if (this.asking?.chatId === chatId) this.asking = undefined;
     this.deps.reply({ type: 'said', agent: chat.label, text: question ?? doneLine(reply) });
     // Then, once nothing voice started still runs (a queued follow-up may start at once), the Companion is told: its
@@ -356,6 +356,8 @@ export class VoiceRun {
       this.deps.error?.(err);
       this.deps.reply({ type: 'error', message: err instanceof Error ? err.message : String(err) });
     };
+    // A new job of its own ("open mail" after "Which Dana?") is not the answer: the question no longer holds the words.
+    if (this.asking && newTaskAfter(this.asking.question, action.text)) this.asking = undefined;
     if (this.deps.separateTasks?.()) return this.task(action, failed);
     let id = this.current();
     if (!id) {

@@ -1288,15 +1288,17 @@ case "pointer":
     finish(size.merging(["trusted": true, "ok": true]) { $1 })
 
 case "release":
-    // After a pointer step that was stopped part way (this helper ended between a key's down and its up): every
-    // modifier key and mouse button that is down now is let go. Nothing that is up is touched.
-    let state = CGEventSourceStateID.hidSystemState
-    let down = modifierCodes.filter { CGEventSource.flagsState(state).contains($0.1) }
-    heldFlags = CGEventSource.flagsState(state).intersection([.maskCommand, .maskShift, .maskAlternate, .maskControl])
+    // After a pointer step that was cut off part way (this helper was stopped between a key's down and its up): the
+    // keys that step held ("shift,alt"), and the left button after a drag or a stroke ("1"), are let go if they are
+    // down now. Nothing else: a key or a drag of the person's own is left as it is.
+    let state = CGEventSourceStateID.combinedSessionState
+    let names = arguments.count > 3 ? arguments[3].split(separator: ",").map(String.init) : []
+    let down = modifierCodes.filter { names.contains($0.0) && CGEventSource.flagsState(state).contains($0.1) }
+    heldFlags = down.reduce(CGEventFlags()) { flags, key in flags.union(key.1) }
     holdKeys(down, down: false)
-    let at = CGEvent(source: nil)?.location ?? .zero
-    if CGEventSource.buttonState(state, button: .left) { mouse(.leftMouseUp, at) }
-    if CGEventSource.buttonState(state, button: .right) { mouse(.rightMouseUp, at, .right) }
+    if arguments.count > 4 && arguments[4] == "1" && CGEventSource.buttonState(state, button: .left) {
+        mouse(.leftMouseUp, CGEvent(source: nil)?.location ?? .zero)
+    }
     finish(["trusted": true, "ok": true])
 
 case "arrange":
