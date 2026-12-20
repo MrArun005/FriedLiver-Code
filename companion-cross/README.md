@@ -17,7 +17,7 @@ holds a notification up there is no bar: the notification has the place to itsel
 is a switch, and a list opens in place with a way back. Arrow keys, Enter and Esc work; a click anywhere else
 puts it away. The tray icon has the same things, in the same order, as the system's menu.
 
-- **Talk to FriedLiver** — see below (Windows; greyed on Linux).
+- **Talk to FriedLiver** — see below (Windows; on Linux without the wake word, not yet tried on a real desktop).
 - **Claude Notifications** — the switch below it (see below).
 - **Prompt an App** — see below.
 - **Agents** — FriedLiver's chats: which work, which wait for you, which are done.
@@ -75,8 +75,10 @@ changes the shortcut (Ctrl+Alt+Space, Ctrl+Shift+Space, Alt+Shift+Space) or turn
 (System.Speech) on this PC, from a fixed PowerShell helper, straight from the microphone and in memory: no
 recording is written anywhere. Windows.Media.SpeechRecognition is not used, because its dictation goes through
 Microsoft's online service. Only the words go to FriedLiver, over a local pipe only you can open. A PC without a
-speech language installed says so (Settings › Time & language › Speech). On **Linux** the mic shows greyed out:
-voice isn't available there yet. Details: [docs/VOICE.md](../docs/VOICE.md).
+speech language installed says so (Settings › Time & language › Speech). On **Linux** click Maya at the top or
+press Ctrl+Alt+Space and talk; it is sent when you stop. There whisper.cpp hears it, from Chromium's own microphone
+input (`src/voice-linux.js`), and her name does not wake her yet. Not yet tried on a real Linux desktop.
+Details: [docs/VOICE.md](../docs/VOICE.md#voice-on-linux).
 
 **Take notes of a call** (Windows): click the red tile on the bar (or *Take Notes of a Call* in the menu,
 **Ctrl+Alt+N**, or say "take notes"). The Companion hears both sides on this PC: the microphone ("You") and what
@@ -221,7 +223,7 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 - `src/prompt.html`, `src/preload-prompt.js` — the bar you type the prompt in.
 - `src/claude-hooks.js` — hearing from Claude Code: its settings, what a hook says, which window it is (tested).
 - `src/cards.html`, `src/preload-cards.js` — the notification cards.
-- `src/voice.js` (tested), `src/voice-win.js`, `src/voice-link.js`, `src/voice.html`, `src/preload-voice.js` — talking to FriedLiver: the protocol, the Windows speech helper, the connection to the editor, and the panel.
+- `src/voice.js` (tested), `src/voice-win.js`, `src/voice-link.js`, `src/voice.html`, `src/preload-voice.js` — talking to FriedLiver: the protocol, the Windows speech helper, the connection to the editor, and the panel. `src/voice-linux.js` (tested), `src/mic.html`, `src/preload-mic.js` — the microphone on Linux, through Chromium, for whisper.
 - `src/notes.js` (tested), `src/notes-win.js`, `src/notes.html`, `src/consent.html`, `src/preload-notes.js`, `src/preload-consent.js` — taking notes of a call: the transcript, file and consent logic, the loopback + microphone helper, the badge, and the one-time sheet.
 - `src/powers.js` — the powers' drawing code; the Mac app ships the same file.
 - `src/vault.js` — the encrypted password store (no Electron; tested).

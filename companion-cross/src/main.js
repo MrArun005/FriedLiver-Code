@@ -14,6 +14,7 @@ const claudeHooks = require('./claude-hooks');
 const menuModel = require('./menu-model');
 const voice = require('./voice');
 const voiceWin = require('./voice-win');
+const voiceLinux = require('./voice-linux');
 const whisper = require('./whisper');
 const maya = require('./maya.js');
 const { MayaHost } = require('./maya-host.js');
@@ -266,7 +267,7 @@ function menuTemplate() {
     : characterItems.length ? [{ type: 'separator' }, ...characterItems[0].submenu] : [{ type: 'separator' }, { label: 'No characters found', enabled: false }];
   return [
     { label: VOICE.ok ? 'Talk to FriedLiver' : `Talk to FriedLiver — ${VOICE.why}`, glyph: 'mic', enabled: VOICE.ok, click: () => voiceToggle() },
-    ...(VOICE.ok ? [{ label: `Start or Stop a Session  (${prettyAccel(voice.SESSION_SHORTCUT)})`, glyph: 'mic', click: () => voiceSession() }, { label: `Switch Voice ⇄ Typing  (${prettyAccel(voice.SWITCH_SHORTCUT)})`, glyph: 'send', click: () => voiceSwitch() }] : []),
+    ...(VOICE.ok ? [{ label: `Start or Stop a Session  (${prettyAccel(voice.SESSION_SHORTCUT)})`, glyph: 'mic', click: () => voiceSession() }, { label: WAKE ? `Switch Voice ⇄ Typing  (${prettyAccel(voice.SWITCH_SHORTCUT)})` : 'Switch Voice ⇄ Typing', glyph: 'send', click: () => voiceSwitch() }] : []),
     ...notesMenuItems(),
     { ...claudeCodeItem(), glyph: 'bell' },
     { label: 'Prompt an App', glyph: 'send', submenu: [
@@ -309,18 +310,23 @@ function menuTemplate() {
         { label: 'Off', type: 'radio', checked: voice.voiceShortcut(settings.voiceShortcut) === '', click: () => setVoiceShortcut('off') },
         { label: 'Heard on this PC only; the audio is never kept', enabled: false },
         { type: 'separator' }, { label: 'Wake Word', enabled: false },
+        // Linux: no wake word yet (voice.wakeSupport); the menu says so and how to talk instead.
+        ...(WAKE ? [
         { label: settings.wakeWord ? wake.listeningLine(wakeNameNow(), wakeBareNow()) : `Listen for “${wakeSaid()}”`, type: 'checkbox', checked: !!settings.wakeWord, click: (item) => setWake(item.checked) },
         { label: "Use the Character's Name", type: 'checkbox', checked: !String(settings.wakeName || '').trim(), click: (item) => setWakeOverride(item.checked ? '' : wakeNameNow()) },
         { label: `Name: ${wakeNameNow()}…`, click: openWakeName },
         { label: `Name Alone: “${wakeNameNow()}” Wakes Me Too`, type: 'checkbox', checked: !!settings.wakeBare, click: (item) => setWakeBare(item.checked) },
+        ] : voiceLinux.wakeMenuLines(talkShortcutLabel()).map((label) => ({ label, enabled: false }))),
         { label: 'Maya at the Top of the Screen', type: 'checkbox', checked: islandOn(), click: (item) => setIsland(item.checked) },
       { label: 'Put Maya Back at the Top', enabled: islandOn() && !!settings.islandPos, click: islandToTop },
       { label: 'Only Maya (Hide the Character)', type: 'checkbox', checked: orbOnly(), enabled: islandOn(), click: (item) => setOrbOnly(item.checked) },
+        ...(WAKE ? [
         { label: 'Answer to “Maya”', type: 'checkbox', checked: wake.cleanName(settings.wakeName || '') === 'Maya', click: (item) => answerToMaya(item.checked) },
         { label: 'Fewer False Wakes', type: 'checkbox', checked: wakeStrictNow(), click: (item) => { settings.wakeStrict = item.checked; saveSettings(); wakeRename(); } },
         ...(settings.wakeWord ? [{ label: settings.wakeMuted ? 'Unmute Wake Word' : 'Mute Wake Word', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
         { label: 'Sensitivity', submenu: wakeControls.SENSITIVITIES.map((s) => ({ label: wakeControls.TITLES[s], type: 'radio', checked: wakeControls.sensitivity(settings.wakeSensitivity) === s, click: () => { settings.wakeSensitivity = s; saveSettings(); } })) },
         { label: 'Its own small recognizer listens while on', enabled: false },
+        ] : []),
         { type: 'separator' },
         { label: 'Accurate Speech (whisper.cpp, on this PC)', type: 'checkbox', checked: settings.accurateSpeech !== false, enabled: !!whisper.findBinary(), click: (item) => setAccurateSpeech(item.checked) },
         { label: whisperNow.getting ? 'Getting the model…' : whisperNow.state === 'ready' ? 'Model ready; the audio is never kept' : 'Downloaded once, checked by SHA-256', enabled: false },
@@ -332,7 +338,8 @@ function menuTemplate() {
           { label: process.platform === 'win32' ? "Windows' Voice" : "The System's Voice", type: 'radio', checked: !mayaOn(), click: () => setVoice('system') },
         ] },
         { label: 'Speak Replies', type: 'checkbox', checked: settings.speakReplies !== false, click: (item) => { settings.speakReplies = item.checked; saveSettings(); say(item.checked ? "I'll say my answers aloud." : "I'll answer on screen only.", { sticky: true }); } },
-        { label: 'Keep Listening', submenu: voice.TALK_WINDOWS.map((sec) => ({ label: sec ? (sec < 60 ? `${sec} seconds of quiet` : `${sec / 60} minute${sec > 60 ? 's' : ''} of quiet`) : 'Off: the name each time', type: 'radio', checked: voice.talkWindowMs(settings) === sec * 1000, click: () => setTalkSeconds(sec) })) }] : []),
+        // Listening on after an answer goes with the wake word (spokeReply), so not on Linux yet.
+        ...(WAKE ? [{ label: 'Keep Listening', submenu: voice.TALK_WINDOWS.map((sec) => ({ label: sec ? (sec < 60 ? `${sec} seconds of quiet` : `${sec / 60} minute${sec > 60 ? 's' : ''} of quiet`) : 'Off: the name each time', type: 'radio', checked: voice.talkWindowMs(settings) === sec * 1000, click: () => setTalkSeconds(sec) })) }] : [])] : []),
       ...notesSettingsItems(),
       { type: 'separator' },
       { label: 'Check for Updates Automatically', type: 'checkbox', checked: settings.autoUpdate !== false, click: (item) => { settings.autoUpdate = item.checked; saveSettings(); } },
@@ -949,8 +956,15 @@ async function finishCapture(rect) {
 // Hold the shortcut (Ctrl+Alt+Space unless changed) or click the mic on the bar and say what to do. The words are
 // recognized on this PC (voice-win.js) and stream to the FriedLiver window most recently in front as they come;
 // the editor starts the agent once the first clause is clear and passes the rest to the same request. "Stop"
-// stops it. The audio is never kept. Not on Linux yet: the mic shows, greyed, and says so.
+// stops it. The audio is never kept. On Linux (voice-linux.js) whisper hears the request through Chromium's own
+// microphone; there the wake word is not there yet (WAKE), so a click on the orb or the talk shortcut starts listening.
 const VOICE = voice.support();
+/** Whether her name can wake her here (Windows only, for now). */
+const WAKE = VOICE.ok && voice.wakeSupport();
+/** The wake word is on: turned on, where there is one. On Windows exactly settings.wakeWord. */
+const wakeWordOn = () => WAKE && !!settings.wakeWord;
+/** The talk shortcut as the menu writes it ("Ctrl Alt Space"), or '' when it is off. */
+function talkShortcutLabel() { const a = voice.voiceShortcut(settings.voiceShortcut); return a ? prettyAccel(a) : ''; }
 const nextUtterance = voice.utteranceIds();
 /**
  * A conversation (voice.talkWindowMs): after the name, it listens again as soon as a request is sent and after each
@@ -993,7 +1007,7 @@ function followUpDropped(why) {
   if (!talking()) { talkUntil = 0; hideVoicePanel(); return; }
   setTimeout(() => {
     if (!talking() || voiceNow.utterance || Date.now() <= speakingUntil || Date.now() - islandStoppedAt < ISLAND_QUIET_MS) { if (!voiceNow.utterance) hideVoicePanel(); return; }
-    if (!voice.talkWindowMs(settings) || !settings.wakeWord || settings.wakeMuted || notesNow.id) { hideVoicePanel(); return; }
+    if (!voice.talkWindowMs(settings) || !wakeWordOn() || settings.wakeMuted || notesNow.id) { hideVoicePanel(); return; }
     listener?.wakeOff();
     wakeListening = false;
     // The panel says what was not sent and that it still listens, so a dropped follow-up is never a silent mystery.
@@ -1023,11 +1037,17 @@ function registerVoiceShortcut() {
   if (!accel) return;
   try {
     // Down starts listening; the helper says when Space is let go (Electron hears only the press). Held keys repeat: ignored.
-    if (globalShortcut.register(accel, () => { if (!voiceNow.utterance) voiceStart('hold'); else if (voiceNow.mode === 'toggle') voiceFinish(); })) activeVoiceShortcut = accel;
+    // Linux: no helper to say when the keys are let go, so the press starts listening hands-free (the pause ends it)
+    // and a later press sends it; a held key's repeats are ignored (voiceLinux.pressAction).
+    const onPress = WAKE ? () => { if (!voiceNow.utterance) voiceStart('hold'); else if (voiceNow.mode === 'toggle') voiceFinish(); }
+      : () => { const act = voiceLinux.pressAction(linuxPresses, Date.now(), !!voiceNow.utterance); if (act === 'start') voiceStart('toggle'); else if (act === 'finish') voiceFinish(); };
+    if (globalShortcut.register(accel, onPress)) activeVoiceShortcut = accel;
     else say(`${prettyAccel(accel)} is taken by another app. Pick another under Settings › Hold to Talk.`, { sticky: true });
   } catch { /* an accelerator this Electron cannot register */ }
 }
-function setVoiceShortcut(accel) { settings.voiceShortcut = accel; saveSettings(); registerVoiceShortcut(); refreshTray(); }
+function setVoiceShortcut(accel) { settings.voiceShortcut = accel; saveSettings(); registerVoiceShortcut(); refreshTray(); if (!WAKE) wakeShown(); }
+/** The Linux talk shortcut's last press (voiceLinux.pressAction). */
+const linuxPresses = { last: 0 };
 
 function voiceState() { return { listening: voiceNow.listening, words: voice.tail(voiceNow.words), status: voiceNow.status, level: voiceNow.level, tail: voiceTail, offerTyping: !!voiceNow.offerTyping }; }
 function voiceUpdate() { if (voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:state', voiceState()); }
@@ -1036,6 +1056,8 @@ function voiceUpdate() { if (voicePanel && !voicePanel.isDestroyed()) voicePanel
 async function voiceStart(mode, to = null, followUp = false, prefix = '', keepWindow = false) {
   if (!VOICE.ok) { say(VOICE.why, { sticky: true }); return; }
   if (voiceNow.utterance) return;
+  // Linux: whisper is the only recognizer there, so it must be ready first; what is missing is said.
+  if (!WAKE) { const why = linuxNotReady(); if (why) { whisperPrepare(); say(why, { sticky: true }); return; } }
   if (notesNow.id) { say('Taking notes: say "stop taking notes", or click the red dot', { sticky: true }); return; }
   clearTimeout(voiceHide);
   hush(); // you talk: it stops talking
@@ -1110,7 +1132,7 @@ async function whisperPrepare() {
   }
   const title = whisper.HEARINGS[choice.hearing].title;
   const total = Math.round(whisper.MODELS[want].bytes / 1e6);
-  const meanwhile = () => (whisperNow.state === 'ready' ? 'the model I have hears you meanwhile' : "Windows' recognizer listens meanwhile");
+  const meanwhile = () => (whisperNow.state === 'ready' ? 'the model I have hears you meanwhile' : WAKE ? "Windows' recognizer listens meanwhile" : "voice works once it's here");
   try {
     let shown = -1;
     say(`Getting the speech model for ${want === whisper.DEFAULT_MODEL ? 'accurate voice' : `${title} hearing`} (${total} MB, once); ${meanwhile()}.`, { sticky: true });
@@ -1131,7 +1153,7 @@ async function whisperPrepare() {
     whisperNow.getting = null;
     whisperNow.refused = { id: want, at: Date.now() };
     console.error('whisper model', err);
-    say(`Couldn't get the speech model (${voice.clean(err.message).slice(0, 120)}); ${whisperNow.state === 'ready' ? 'the model I have keeps hearing you' : "Windows' recognizer listens instead"}.`, { sticky: true });
+    say(`Couldn't get the speech model (${voice.clean(err.message).slice(0, 120)}); ${whisperNow.state === 'ready' ? 'the model I have keeps hearing you' : WAKE ? "Windows' recognizer listens instead" : 'voice waits for it; try again later'}.`, { sticky: true });
     refreshTray();
   }
 }
@@ -1143,6 +1165,17 @@ let saidLately = [];
 /** The listener for the next request: whisper when it is ready (and has not failed twice), else Windows' recognizer. */
 function makeListener() {
   whisperPrepare();
+  // Linux: whisper, through Chromium's microphone (voice-linux.js) instead of Windows' helper; voiceStart has checked
+  // that whisper is ready (linuxNotReady).
+  if (!WAKE) {
+    return new voiceWin.WhisperListener(voiceEvent, {
+      bin: whisperNow.bin, model: whisperNow.model, names: () => wakeNames(), apps: () => [],
+      recent: () => whisper.conversation(saidLately),
+      hearing: () => whisper.hearingOptions(settings.hearing),
+      onFailure: (err) => { whisperNow.failed++; console.error('whisper', err); if (whisperNow.failed >= 2) { listener?.dispose(); listener = null; } },
+      helper: (onEvent) => new voiceLinux.LinuxMic(onEvent, linuxMic()),
+    });
+  }
   if (whisperNow.state === 'ready' && whisperNow.failed < 2 && settings.accurateSpeech !== false) {
     return new voiceWin.WhisperListener(voiceEvent, {
       bin: whisperNow.bin, model: whisperNow.model, names: () => wakeNames(),
@@ -1153,6 +1186,16 @@ function makeListener() {
     });
   }
   return new voiceWin.WinListener(voiceEvent);
+}
+/** Linux: '' when whisper can hear a request now, else what to say (voiceLinux.notReady). */
+function linuxNotReady() {
+  return voiceLinux.notReady({ bin: !!whisper.findBinary(), accurate: settings.accurateSpeech !== false, state: whisperNow.state, getting: whisperNow.getting, failed: whisperNow.failed });
+}
+/** Linux: the microphone through Chromium (voiceLinux.chromiumMic), made on first use and kept. */
+let linuxMicNow = null;
+function linuxMic() {
+  if (!linuxMicNow) linuxMicNow = voiceLinux.chromiumMic(require('electron'), __dirname);
+  return linuxMicNow;
 }
 function setAccurateSpeech(on) {
   settings.accurateSpeech = !!on;
@@ -1227,12 +1270,12 @@ function wakeRename() {
   listener?.wakeOff();
   wakeListen();
   refreshTray();
-  if (!settings.wakeWord) return;
+  if (!wakeWordOn()) return;
   const warn = wake.nameWarning(wakeNameNow());
   say(warn || wake.listeningLine(wakeNameNow(), wakeBareNow()), { sticky: true });
 }
 function wakeListen() {
-  if (!VOICE.ok || !settings.wakeWord || settings.wakeMuted || voiceNow.utterance || notesNow.id) { listener?.wakeOff(); wakeListening = false; wakeShown(); return; }
+  if (!VOICE.ok || !wakeWordOn() || settings.wakeMuted || voiceNow.utterance || notesNow.id) { listener?.wakeOff(); wakeListening = false; wakeShown(); return; }
   voiceWin.setWakeName(wakeNames(), !!settings.wakeBare, wakeStrictNow());
   listener = listener || makeListener();
   listener.wakeOn();
@@ -1248,8 +1291,9 @@ function wakeNames() {
 let wakeListening = false;
 /** The tray says whether the wake word listens, always (wake-controls.js). */
 function wakeShown() {
-  const state = wakeControls.indicator({ on: !!settings.wakeWord && VOICE.ok, muted: !!settings.wakeMuted, listening: wakeListening });
-  tray?.setToolTip(wakeControls.trayWords(state, wakeSaid()));
+  const state = wakeControls.indicator({ on: wakeWordOn(), muted: !!settings.wakeMuted, listening: wakeListening });
+  // Linux: says her name doesn't wake her yet, and how to talk instead.
+  tray?.setToolTip(VOICE.ok && !WAKE ? voiceLinux.trayWords(talkShortcutLabel()) : wakeControls.trayWords(state, wakeSaid()));
 }
 /** One click in the menu, or Ctrl+Alt+M from any app: stop listening at once, or listen again. */
 function toggleWakeMute() {
@@ -1257,10 +1301,11 @@ function toggleWakeMute() {
   saveSettings();
   listener?.wakeOff();
   wakeListen();
-  if (settings.wakeWord) say(settings.wakeMuted ? `Muted: I'm not listening for “${wakeSaid()}”. Ctrl+Alt+M to listen again.` : wake.listeningLine(wakeNameNow(), wakeBareNow()), { sticky: true });
+  if (wakeWordOn()) say(settings.wakeMuted ? `Muted: I'm not listening for “${wakeSaid()}”. Ctrl+Alt+M to listen again.` : wake.listeningLine(wakeNameNow(), wakeBareNow()), { sticky: true });
 }
 app.whenReady().then(() => { try { globalShortcut.register(wakeControls.MUTE_SHORTCUT, toggleWakeMute); } catch { /* taken: the menu item still mutes */ } });
 function setWake(on) {
+  if (on && !WAKE) { say(VOICE.ok ? voiceLinux.WAKE_WHY : VOICE.why, { sticky: true }); return; }
   settings.wakeWord = !!on;
   saveSettings();
   listener?.wakeOff();
@@ -1335,8 +1380,9 @@ async function setupView() {
     characters: builtIn.map((c) => ({ file: c.file, name: c.name, picture: c.idle })),
     chosen: current ? current.file : null,
     phrase: wakeSaid(),
-    wakeWord: !!settings.wakeWord,
-    voice: VOICE.ok ? '' : VOICE.why,
+    wakeWord: wakeWordOn(),
+    // What the setup's wake word row says when it cannot be turned on (it is greyed then).
+    voice: VOICE.ok ? (WAKE ? '' : voiceLinux.WAKE_WHY) : VOICE.why,
     mic: await micNow(),
     done: !!settings.setupDone,
   };
@@ -1359,14 +1405,14 @@ function adoptSharedQuietly() {
 function adoptShared() {
   const patch = setup.adopt(settings, setup.readShared());
   if (!patch) return;
-  const wasOn = !!settings.wakeWord;
+  const wasOn = wakeWordOn();
   Object.assign(settings, patch);
   saveSettings();
   characterWin?.webContents.send('character', stageData().chosen);
   listener?.wakeOff();
   wakeListen();
   refreshTray();
-  if (settings.wakeWord) say(VOICE.ok ? `${wake.listeningLine(wakeNameNow(), wakeBareNow())}. Say it, then what you want; heard on this PC only.` : `I'm ${stageData().chosen?.name || 'here'} now.`, { sticky: true });
+  if (wakeWordOn()) say(VOICE.ok ? `${wake.listeningLine(wakeNameNow(), wakeBareNow())}. Say it, then what you want; heard on this PC only.` : `I'm ${stageData().chosen?.name || 'here'} now.`, { sticky: true });
   else if (wasOn) say('The wake word is off.', { sticky: true });
   setupWin?.webContents.send('setup:changed');
 }
@@ -1380,7 +1426,7 @@ ipcMain.on('setup:choose', (e, file) => {
   settings.wakeName = '';
   chooseCharacter(file);
   // Picking a character here is picking what to say: the wake word comes on, unless the person turned it off before.
-  if (VOICE.ok && settings.wakeWord === undefined) setWake(true);
+  if (WAKE && settings.wakeWord === undefined) setWake(true);
   shareChoice();
   setupWin?.webContents.send('setup:changed');
 });
@@ -1453,7 +1499,7 @@ function voiceEvent(e) {
         talkUntil = 0;
         voiceStopped();
         hideVoicePanel();
-        say(settings.wakeWord ? `Okay. Say “${wakeSaid()}” when you need me.` : 'Okay.');
+        say(wakeWordOn() ? `Okay. Say “${wakeSaid()}” when you need me.` : 'Okay.');
         return;
       }
       // "Set a timer for 5 minutes", "pause the music", "next song", "clear the shelf": the Companion's own, done here at
@@ -1621,7 +1667,7 @@ function spokeReply() {
   speakingUntil = 0;
   // Stopped from the orb a moment ago: the conversation is over, so nothing listens again by itself.
   if (Date.now() - islandStoppedAt < ISLAND_QUIET_MS) return;
-  if (!voice.talkWindowMs(settings) || !settings.wakeWord || settings.wakeMuted || voiceNow.utterance || notesNow.id) return;
+  if (!voice.talkWindowMs(settings) || !wakeWordOn() || settings.wakeMuted || voiceNow.utterance || notesNow.id) return;
   listener?.wakeOff();
   wakeListening = false;
   voiceStart('toggle', null, true);
@@ -1675,7 +1721,7 @@ function voiceSwitch() {
     voiceStopped();
     voiceNow.draft = draft;
     voiceNow.words = '';
-    voiceNow.status = 'Typing — Ctrl+Alt+T to talk again';
+    voiceNow.status = WAKE ? 'Typing — Ctrl+Alt+T to talk again' : 'Typing — the menu’s Switch Voice ⇄ Typing talks again';
     recent.add('switch: typing');
     showVoicePanel();
     clearTimeout(voiceHide);
@@ -1799,7 +1845,7 @@ function setOrbOnly(on) {
   islandUpdate(); refreshTray();
 }
 function islandState() {
-  const v = island.view({ voiceOk: VOICE.ok, wakeOn: !!settings.wakeWord, muted: !!settings.wakeMuted, hearing: !!voiceNow.listening, level: voiceNow.level,
+  const v = island.view({ voiceOk: VOICE.ok, wakeOn: wakeWordOn(), muted: !!settings.wakeMuted, hearing: !!voiceNow.listening, level: voiceNow.level,
     speaking: Date.now() < speakingUntil, working: island.stillWorking(workingSince, Date.now()), name: wakeNameNow(), bare: wakeBareNow(), tasks: agents });
   // The words as they are heard, and a passing note: shown in the chip, the only place there is with only the orb.
   const note = islandNote && Date.now() < islandNote.until ? islandNote.text : '';
@@ -1848,7 +1894,7 @@ function setIsland(on) { settings.mayaTop = !!on; saveSettings(); if (on) showIs
 /** Listen: talk now without her name; while she listens, send what was said. Muted, it listens again first. */
 function islandListen() {
   if (voiceNow.utterance) { voiceFinish(); return; }
-  if (settings.wakeWord && settings.wakeMuted) toggleWakeMute();
+  if (wakeWordOn() && settings.wakeMuted) toggleWakeMute();
   voiceStart('toggle');
 }
 /**
@@ -1875,7 +1921,7 @@ async function islandStop() {
  */
 async function islandEnd() {
   await islandStop();
-  if (settings.wakeWord && !settings.wakeMuted) toggleWakeMute();
+  if (wakeWordOn() && !settings.wakeMuted) toggleWakeMute();
   islandUpdate();
 }
 const fromIsland = (e) => islandWin && !islandWin.isDestroyed() && e.sender === islandWin.webContents;
@@ -2434,7 +2480,8 @@ if (!single) {
     registerVoiceShortcut();
     // One session by voice or typing: start it (and pressed again during a run, stop it); switch between the two.
     if (VOICE.ok) {
-      for (const [accel, fn] of [[voice.SESSION_SHORTCUT, voiceSession], [voice.SWITCH_SHORTCUT, voiceSwitch]]) {
+      // Not Ctrl+Alt+T on Linux: Ubuntu's desktop opens a terminal with it; the menu item switches there.
+      for (const [accel, fn] of [[voice.SESSION_SHORTCUT, voiceSession], ...(WAKE ? [[voice.SWITCH_SHORTCUT, voiceSwitch]] : [])]) {
         try { if (!globalShortcut.register(accel, fn)) say(`${prettyAccel(accel)} is taken by another app; the tray menu does the same.`); } catch { /* an accelerator this Electron cannot register */ }
       }
     }
@@ -2461,7 +2508,7 @@ if (!single) {
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));
   });
   app.on('window-all-closed', () => { /* a tray app stays up with no windows */ });
-  app.on('will-quit', () => { globalShortcut.unregisterAll(); ocr.stop().catch(() => {}); listener?.dispose(); notesNow.helper?.stop(); voiceLink?.close(); mayaNow?.stop(); });
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); ocr.stop().catch(() => {}); listener?.dispose(); linuxMicNow?.dispose(); notesNow.helper?.stop(); voiceLink?.close(); mayaNow?.stop(); });
 
   // Scratch-only: COMPANION_SHOT=dir makes it bring the character out, photograph it, play a move,
   // photograph that, and quit — so a headless check can see what renders.

@@ -151,6 +151,10 @@ jobs:
       - name: Build whisper.cpp (Windows)
         if: runner.os == 'Windows'
         run: scripts/build-whisper.sh
+      # And for voice on Linux (src/voice-linux.js).
+      - name: Build whisper.cpp (Linux)
+        if: runner.os == 'Linux'
+        run: scripts/build-whisper.sh
       # Maya's voice (pinned, SHA-256 checked) and, on Windows, the C++ runtime her runtime needs.
       - name: Get Maya's voice
         run: node scripts/fetch-maya.js
@@ -168,6 +172,11 @@ jobs:
           npm run "dist:$TARGET"
           # What is shipped (the unpacked app, the zip and the installer) carries whisper-cli and Maya's voice.
           if [ "$TARGET" = win ]; then node scripts/check-package.js dist; fi
+          if [ "$TARGET" = linux ]; then
+            w=dist/linux-unpacked/resources/whisper
+            test -x "$w/whisper-cli" || { echo "::error::$w/whisper-cli is missing or not executable"; exit 1; }
+            test "$(sha256sum "$w/whisper-cli" | cut -c1-64)" = "$(cut -c1-64 "$w/whisper-cli.sha256")" || { echo "::error::whisper-cli does not match its checksum"; exit 1; }
+          fi
       - name: Add to the release
         env:
           GH_TOKEN: ${{ github.token }}

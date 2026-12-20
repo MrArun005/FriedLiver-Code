@@ -123,9 +123,12 @@ function utteranceIds(prefix = Math.floor(Math.random() * 2 ** 32).toString(36))
 /** Whether voice works here, and why not. */
 function support(platform = process.platform) {
   if (platform === 'win32') return { ok: true };
-  if (platform === 'linux') return { ok: false, why: "Voice isn't available on Linux yet" };
+  // Linux: heard by whisper through Chromium's microphone (voice-linux.js); no wake word there yet (wakeSupport).
+  if (platform === 'linux') return { ok: true };
   return { ok: false, why: 'On a Mac, use the Mac Companion: it has voice built in' };
 }
+/** Whether her name wakes her here: Windows only (its System.Speech helper, voice-win.js). */
+function wakeSupport(platform = process.platform) { return platform === 'win32'; }
 
 const DEFAULT_SHORTCUT = 'Control+Alt+Space';
 const SHORTCUTS = ['Control+Alt+Space', 'Control+Shift+Space', 'Alt+Shift+Space'];
@@ -297,4 +300,4 @@ function endsTalk(text) {
   while (w.length && AROUND_END.has(w[w.length - 1])) w.pop();
   return w.length > 0 && w.length <= 6 && ENDS.test(w.join(' '));
 }
-module.exports = { TALK_WINDOWS, DEFAULT_TALK_SECONDS, talkWindowMs, endsTalk, NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, spokenReply, pickLink, utteranceIds, support, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard, SESSION_SHORTCUT, SWITCH_SHORTCUT, sessionAction, runningAfter, draftAfter, withDraft };
+module.exports = { TALK_WINDOWS, DEFAULT_TALK_SECONDS, talkWindowMs, endsTalk, NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, spokenReply, pickLink, utteranceIds, support, wakeSupport, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard, SESSION_SHORTCUT, SWITCH_SHORTCUT, sessionAction, runningAfter, draftAfter, withDraft };

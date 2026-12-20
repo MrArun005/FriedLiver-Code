@@ -51,6 +51,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: scripts/build-whisper.sh
+      # The same whisper-cli for voice on Linux (src/voice-linux.js), built the same way; shipped as resources/whisper.
+      - name: Build whisper.cpp (Linux)
+        if: runner.os == 'Linux'
+        run: scripts/build-whisper.sh
       # The first launch on a real desktop, before the checks below start the app: its setup window shows by itself and
       # is used through UI Automation (Owl, the microphone row against reg.exe, Done), a character chosen in FriedLiver's
       # setup is taken by itself, and once finished it does not show again. Pictures are kept.
@@ -137,6 +141,14 @@ jobs:
           npm run "dist:$TARGET"
           # What is shipped (the unpacked app, the zip and the installer) carries whisper-cli and Maya's voice.
           if [ "$TARGET" = win ]; then node scripts/check-package.js dist; fi
+          # Linux: the unpacked app (what the AppImage and the .deb are made from) carries whisper-cli, runnable and
+          # matching the checksum beside it.
+          if [ "$TARGET" = linux ]; then
+            w=dist/linux-unpacked/resources/whisper
+            test -x "$w/whisper-cli" || { echo "::error::$w/whisper-cli is missing or not executable"; exit 1; }
+            test "$(sha256sum "$w/whisper-cli" | cut -c1-64)" = "$(cut -c1-64 "$w/whisper-cli.sha256")" || { echo "::error::whisper-cli does not match its checksum"; exit 1; }
+            echo "linux-unpacked: whisper-cli ok"
+          fi
         env:
           TARGET: ${{ matrix.name }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

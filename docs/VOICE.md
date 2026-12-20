@@ -54,7 +54,11 @@ first clause and gets "and then save it as notes" as more for the same request.
 - **The same shortcut starts and stops.** **⌃⌥F** (Ctrl+Alt+F; also *Start a Session* in the menu) opens the panel
   and listens; pressed again while it listens, it sends; pressed again while the request runs, it stops it, as
   saying "stop" does (Skydive's same-shortcut stop).
-- **Linux**: the mic shows greyed out: "Voice isn't available on Linux yet".
+- **Linux**: click Maya at the top (or *Talk to FriedLiver* in the tray menu), or press **Ctrl+Alt+Space**, and say
+  what to do; it is sent when you stop talking (the same 300 ms pause and 1.5 s quiet as on Windows), or press the
+  shortcut again. The name does not wake her on Linux yet, and the menu and the tray's tooltip say so. Heard by
+  whisper.cpp only, so the speech model must be downloaded first (the first click starts that). See
+  [Voice on Linux](#voice-on-linux): **not yet tried on a real Linux desktop or microphone.**
 - **Or say its name: "Hey FriedLiver"** — or any name you give it ("Hey Thor", "Hey IronMan"). Off until you turn
   it on: *Character › Wake Word* on a Mac, *Settings › Wake Word* on Windows, where *Name…* sets the name (one to
   three words). While it is on the Companion says "Listening for “Hey Thor”", the menu-bar icon (Mac) or the tray's
@@ -111,6 +115,8 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
     Settings › Accurate Speech off, System.Speech hears the request too. `Windows.Media.SpeechRecognition` was not
     used: its free-form dictation goes through Microsoft's online speech service. The Web Speech API was not used
     either: in Electron it needs Google's servers and a key.
+  - **Linux**: whisper.cpp only, the same model and program, from Chromium's own microphone input in memory
+    ([Voice on Linux](#voice-on-linux)); no wake word there yet.
 - **App names are heard as written, still on the device.** The recognizer is told which names to expect: the
   installed apps (the Mac's Applications folders; the Start menu's shortcuts on Windows, as `system_apps` lists
   them) and common ones (TextEdit, Notepad, Outlook, Teams, Excel…), with the command words people say
@@ -310,6 +316,44 @@ model downloads once into `~/Library/Application Support/FriedLiver Companion/wh
 for it is held in memory (16 kHz mono, at most two minutes), handed to whisper-cli on stdin and zeroed after; if
 whisper fails, Apple's words are sent. whisper-cli is built from the pinned source by the same script and signed into
 the app (`scripts/bundle.sh`).
+
+## Voice on Linux
+
+Linux has no System.Speech, so on Linux the request is heard by whisper.cpp alone, through the very same listener as
+on Windows (`voice-win.js`'s `WhisperListener`: the endpointing in `vad.js`, the early final, the partial and final
+events the panel, the orb, `followUp.js` and the editor link take). Only the microphone and the start differ
+(`companion-cross/src/voice-linux.js`, `mic.html`, `preload-mic.js`):
+
+- **The microphone is Chromium's own** (`getUserMedia` in a hidden window of the app's own), so nothing else has to be
+  installed: no `arecord`, `parec` or `pw-record`. The window has a session of its own, in memory only, which may use
+  the microphone (audio only) and nothing else; every other window keeps refusing all permissions. The browser's echo
+  cancelling, noise suppression and gain control are off, so whisper and the endpointing get the raw sound, as
+  Windows' `waveIn` gives it. The samples come at the sound device's rate as floats, mixed to one channel by Web
+  Audio, and are turned into 16 kHz mono 16-bit in the app (each output sample the mean of the input samples around
+  it when going down). In memory only, as on Windows: nothing is written, and the microphone is open only while it
+  listens.
+- **When it ends:** the same rule as on Windows (`vad.js`: energy against a noise floor that follows the room,
+  speech after 3 loud 20 ms frames over an RMS of 300; the words so far transcribed after 300 ms of quiet and sent
+  then if whisper ends them with its mark (. ? or !); otherwise sent after 1.5 s of quiet; at most two minutes).
+- **The shortcut** (Settings › Hold to Talk, Ctrl+Alt+Space unless changed) starts listening hands-free, as a click
+  on Maya does: Electron hears a shortcut's press but not its release, and on Windows it is the speech helper that
+  watches the key. So "hold, talk, let go" works because you stop talking; pressing it again sends what was heard.
+  Presses that come less than a second after the last one are taken as the key repeating while held and ignored.
+  Ctrl+Alt+F (start or stop a session) is registered as on Windows; Ctrl+Alt+T is not, since Ubuntu's desktop
+  opens a terminal with it (the menu's *Switch Voice ⇄ Typing* does it).
+- **No wake word yet**, and so no listening on after an answer either (that goes with the wake word; *Keep
+  Listening* is not in the menu on Linux). *Settings › Wake Word* says "Her name doesn't wake her on Linux yet" and
+  how to talk instead; so does the tray's tooltip, and the first-run setup's wake word row.
+- **whisper-cli** for Linux is built by the same script from the same pinned source in `companion-cross.yml` and
+  `companion-release.yml` and shipped as `resources/whisper/whisper-cli` with its checksum, which the app checks
+  before running it; CI checks the built app carries it, executable and matching. Until the model is downloaded
+  (on first use, pinned and SHA-256 checked as on Windows), or with Accurate Speech off, voice says what is missing
+  instead of listening.
+- **Not known yet:** whether the hidden window gets the microphone on real desktops (PulseAudio, PipeWire, a Flatpak
+  or Snap sandbox, Wayland), whether the global shortcut works under Wayland, whether a held key repeats the press,
+  how whisper hears a real Linux microphone, and whether the whisper-cli built on CI's Ubuntu runner runs on older
+  distributions (which system library versions it needs is unverified). None of this has been tried on a real Linux desktop;
+  only the logic is checked (`companion-cross/test/voice-linux.js`).
 
 ## Instant commands
 
@@ -654,5 +698,11 @@ the token is closed. Anything else is ignored: there is no message that approves
   without the system tools, the clicks and the words that are not one); the click at the pointer itself
   (`test/pointerHere.test.ts`: the call, the pointer read once, the refusals, its approvals) with the helper mocked.
   A real click at the pointer is checked only by CI's desktop tests.
+- **Voice on Linux** (`test/voice-linux.js`, with stand-ins for Electron, whisper and the microphone): the samples'
+  conversion to 16 kHz (length, loudness, chunk by chunk as the page sends them), the end of speech on made-up sound
+  through the same listener, no microphone said as "No microphone found", the hidden window's permissions (its own
+  window, audio only) and messages, the shortcut's repeats, what the menu and the tray say, and which listener each
+  platform gets. No capture runs on CI's Ubuntu runner: there is no existing pattern here for a virtual sound source
+  on Linux to copy.
 - **Not checked by a person yet**: a real microphone, hold-to-talk with real keys, the whole loop against a
   real agent, and how the Windows desktop recognizer copes with real voices and accents.

@@ -403,7 +403,8 @@ const ids = [nextId(), nextId(), vo.utteranceIds()()];
 assert.notStrictEqual(ids[0], ids[1]);
 for (const id of ids) assert.match(id, /^[A-Za-z0-9_-]{1,40}$/);
 assert.deepStrictEqual(vo.support('win32'), { ok: true });
-assert.deepStrictEqual(vo.support('linux'), { ok: false, why: "Voice isn't available on Linux yet" });
+assert.deepStrictEqual(vo.support('linux'), { ok: true }, 'voice on Linux: whisper through Chromium (test/voice-linux.js)');
+assert.deepStrictEqual([vo.wakeSupport('win32'), vo.wakeSupport('linux'), vo.wakeSupport('darwin')], [true, false, false], 'the wake word: Windows only');
 assert.strictEqual(vo.voiceShortcut(undefined), 'Control+Alt+Space', 'hold Ctrl+Alt+Space by default');
 assert.strictEqual(vo.voiceShortcut('Alt+Shift+Space'), 'Alt+Shift+Space');
 assert.strictEqual(vo.voiceShortcut('off'), '');
@@ -992,6 +993,8 @@ console.log('first-launch setup: ok');
 
 // whisper.js, vad.js and the whisper listener (test/whisper-logic.js).
 require('./whisper-logic.js').catch((err) => { console.error(err); process.exitCode = 1; });
+// Voice on Linux: Chromium's microphone into the same listener (test/voice-linux.js).
+require('./voice-linux.js').catch((err) => { console.error(err); process.exitCode = 1; });
 
 // ---- whisper-cli: checked against the checksum shipped beside it (whisper.js binaryOk) ----
 {
@@ -1008,6 +1011,8 @@ require('./whisper-logic.js').catch((err) => { console.error(err); process.exitC
   assert.strictEqual(w.binaryOk(bin), false, 'a damaged or swapped program is not run');
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
   assert.ok(pkg.build.win.extraResources[0].filter.includes('whisper-cli.exe.sha256'), 'the checksum ships beside the program');
+  const linuxWhisper = pkg.build.linux.extraResources.find((r) => r.to === 'whisper');
+  assert.deepStrictEqual(linuxWhisper && [linuxWhisper.from, linuxWhisper.filter.includes('whisper-cli'), linuxWhisper.filter.includes('whisper-cli.sha256')], ['vendor/whisper', true, true], 'Linux ships whisper-cli and its checksum too');
   assert.ok(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-whisper.sh'), 'utf8').includes('> "$out/$exe.sha256"'), 'the build writes it');
   console.log('whisper-cli checksum: ok');
 }

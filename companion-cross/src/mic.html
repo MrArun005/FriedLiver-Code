@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Companion microphone</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'">
+<script>
+// Voice on Linux (voice-linux.js): never shown. While the app asks, the default microphone through Chromium's own
+// audio input, its samples handed to the app as numbers, in memory only; nothing is recorded to a file.
+// The browser's echo cancelling, noise suppression and gain control are off: the app's endpointing (vad.js) and its
+// thresholds were set on the raw microphone Windows' helper gives (waveIn), so the same sound reaches it here.
+// The processing node has one input channel (its channel count is explicit in the Web Audio spec), so a stereo
+// microphone is mixed down to one.
+let now = null; // { id, stream, ctx }
+function stop() {
+  const n = now;
+  now = null;
+  if (!n) return;
+  try { n.node && (n.node.onaudioprocess = null); } catch { /* gone */ }
+  for (const t of n.stream ? n.stream.getTracks() : []) { try { t.stop(); } catch { /* gone */ } }
+  if (n.ctx) n.ctx.close().catch(() => {});
+}
+async function start(id) {
+  stop();
+  const n = { id, stream: null, ctx: null, node: null };
+  now = n;
+  try {
+    n.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false });
+    if (now !== n) { for (const t of n.stream.getTracks()) t.stop(); return; }
+    n.ctx = new AudioContext();
+    const source = n.ctx.createMediaStreamSource(n.stream);
+    n.node = n.ctx.createScriptProcessor(4096, 1, 1);
+    // Connected on to the output (a processing node left hanging may not run in Chromium; unverified here), through a
+    // gain of 0, so nothing is played.
+    const mute = n.ctx.createGain();
+    mute.gain.value = 0;
+    n.node.onaudioprocess = (e) => { if (now === n) window.mic.audio(id, Array.from(e.inputBuffer.getChannelData(0)), n.ctx.sampleRate); };
+    source.connect(n.node);
+    n.node.connect(mute);
+    mute.connect(n.ctx.destination);
+    if (n.ctx.state !== 'running') await n.ctx.resume();
+    if (now !== n) return;
+    window.mic.started(id);
+  } catch (err) {
+    if (now === n) stop();
+    window.mic.error(id, `${(err && err.name) || 'Error'}: ${(err && err.message) || err}`);
+  }
+}
+window.mic.onStart(start);
+window.mic.onStop(stop);
+</script>
