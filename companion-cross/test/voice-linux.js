@@ -1,7 +1,7 @@
 // Voice on Linux (src/voice-linux.js), without Electron, whisper or a microphone (required by test/run.js): the
 // samples' conversion to 16 kHz mono 16-bit, the end of speech on made-up sound through the same listener as Windows,
 // the microphone window's permissions and messages with stand-ins for Electron, the talk shortcut's presses, what
-// the menu and the tray say, and which listener main.js makes on each platform.
+// the menu and the tray say, and which listener main.js makes on each platform. The wake word: test/wake-linux.js.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -241,11 +241,16 @@ module.exports = (async () => {
     assert.strictEqual(vl.pressAction(s, t0 + 7100, false), 'start', 'nothing listening: start');
   }
 
-  // ---- what the menu and the tray say on Linux ----
-  assert.deepStrictEqual(vl.wakeMenuLines('Ctrl Alt Space'), ["Her name doesn't wake her on Linux yet", 'To talk: click Maya at the top, or press Ctrl Alt Space and speak', 'She sends it when you stop talking']);
-  assert.strictEqual(vl.wakeMenuLines('')[1], 'To talk: click Maya at the top', 'the shortcut turned off is not offered');
-  assert.strictEqual(vl.trayWords('Ctrl Alt Space'), "Companion · Her name doesn't wake her on Linux yet: click Maya at the top or press Ctrl Alt Space to talk");
-  assert.ok(!vl.trayWords('').includes('press'));
+  // ---- what the menu, the tray and the setup say on Linux: how her name is heard there ----
+  assert.deepStrictEqual(vl.wakeMenuLines(), ['Heard by whisper on this PC, a few seconds at a time', 'Nothing of it is kept or sent']);
+  assert.strictEqual(vl.wakeMenuLines('Getting the speech model; voice works once it\'s here.')[2], 'Getting the speech model; voice works once it\'s here.', 'why it waits');
+  assert.match(vl.WAKE_PRIVACY, /what is said near the computer is turned into text on this PC to hear her name; nothing of it is kept or sent/);
+  assert.strictEqual(vl.trayWords('listening', 'Hey Maya'), 'Companion · Listening for “Hey Maya”, heard by whisper on this PC, nothing kept (Ctrl+Alt+M mutes)');
+  assert.match(vl.trayWords('muted', 'Hey Maya'), /muted: not listening/);
+  assert.strictEqual(vl.trayWords('paused', 'Hey Maya', '', 'Getting the speech model ready; try again in a moment.'), 'Companion · Wake word on, waiting: Getting the speech model ready; try again in a moment.');
+  assert.match(vl.trayWords('paused', 'Hey Maya'), /microphone is busy/);
+  assert.strictEqual(vl.trayWords('off', 'Hey Maya', 'Ctrl Alt Space'), 'Companion · Click Maya at the top or press Ctrl Alt Space to talk, or turn on Settings › Wake Word');
+  assert.ok(!vl.trayWords('off', 'Hey Maya', '').includes('press'), 'the shortcut turned off is not offered');
 
   // ---- when a request can be heard on Linux (whisper is the only recognizer there) ----
   const ready = { bin: true, accurate: true, state: 'ready', getting: null, failed: 0 };
@@ -261,11 +266,11 @@ module.exports = (async () => {
     const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
     assert.ok(/const WAKE = VOICE\.ok && voice\.wakeSupport\(\);/.test(main));
     const make = main.slice(main.indexOf('function makeListener() {'), main.indexOf('function linuxNotReady() {'));
-    assert.ok(/if \(!WAKE\) \{\s+return new voiceWin\.WhisperListener\(voiceEvent, \{[\s\S]*helper: \(onEvent\) => new voiceLinux\.LinuxMic\(onEvent, linuxMic\(\)\),/.test(make), 'Linux: whisper with Chromium\'s microphone');
+    assert.ok(/if \(LINUX_VOICE\) \{\s+return new voiceWin\.WhisperListener\(voiceEvent, \{[\s\S]*helper: \(onEvent\) => new voiceLinux\.LinuxMic\(onEvent, \{ open: linuxMic\(\)\.open, wake: linuxWake\(\) \}\),/.test(make), 'Linux: whisper with Chromium\'s microphone, her name too (test/wake-linux.js)');
     assert.ok(make.includes('  return new voiceWin.WinListener(voiceEvent);\r\n}') || make.includes('  return new voiceWin.WinListener(voiceEvent);\n}'), "Windows: whisper, else its own recognizer, as before");
-    assert.ok(main.includes("WAKE ? () => { if (!voiceNow.utterance) voiceStart('hold'); else if (voiceNow.mode === 'toggle') voiceFinish(); }"), "Windows' hold-to-talk as before");
-    assert.ok(/if \(!WAKE\) \{ const why = linuxNotReady\(\); if \(why\) \{ whisperPrepare\(\); say\(why, \{ sticky: true \}\); return; \} \}/.test(main), 'Linux says what is missing before listening');
-    assert.ok(main.includes('voiceLinux.wakeMenuLines(talkShortcutLabel())'), 'the menu says her name does not wake her there');
+    assert.ok(main.includes("WIN_VOICE ? () => { if (!voiceNow.utterance) voiceStart('hold'); else if (voiceNow.mode === 'toggle') voiceFinish(); }"), "Windows' hold-to-talk as before");
+    assert.ok(/if \(LINUX_VOICE\) \{ const why = linuxNotReady\(\); if \(why\) \{ whisperPrepare\(\); say\(why, \{ sticky: true \}\); return; \} \}/.test(main), 'Linux says what is missing before listening');
+    assert.ok(main.includes('voiceLinux.trayWords(state, wakeSaid(), talkShortcutLabel(), wakeWordOn() ? linuxNotReady() : \'\')'), 'the tray says how her name is heard there');
     assert.ok(!/settings\.wakeWord &&|!settings\.wakeWord \|\|/.test(main), 'the wake word counts only where there is one (wakeWordOn)');
     // The page: the raw microphone (as the endpointing was tuned on), audio only, nothing else.
     const page = fs.readFileSync(path.join(__dirname, '..', 'src', 'mic.html'), 'utf8');

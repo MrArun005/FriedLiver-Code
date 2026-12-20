@@ -1,0 +1,109 @@
+// The wake word on Linux with whisper for real (voice-bench.yml's Linux job): spoken clips (Piper, from
+// test/fixtures/wake-linux.said.txt: id, what should happen, the words) go through the same path as the app's
+// microphone: LinuxMic with the wake word on (wake-linux.js WakeSpotter, whisper-cli with its probabilities), fed in
+// 50 ms pieces at the pace they were said, into WhisperListener; a wake that passes the Normal sensitivity starts
+// listening as main.js does, and the request is what WhisperListener sends. Checked: "wake" lines wake her and hand on
+// a request, "name" lines wake her, "no" lines do not; 8 s of silence runs whisper not at all. Reported: what whisper
+// heard, its confidence, the request, and each whisper run's time (its threads x its time is an upper bound on the
+// CPU it took, not a measurement of it).
+//   node test/wake-linux-bench.js <wake clips dir> <said.txt> <models dir>
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const whisper = require('../src/whisper.js');
+const vad = require('../src/vad.js');
+const vl = require('../src/voice-linux.js');
+const voiceWin = require('../src/voice-win.js');
+const wake = require('../src/wake.js');
+const wakeControls = require('../src/wake-controls.js');
+const wakeLinux = require('../src/wake-linux.js');
+
+const [dir, saidFile, modelsDir] = process.argv.slice(2);
+const NAME = 'Maya';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : NaN; };
+
+/** One clip (16 kHz mono 16-bit) heard as the app hears it, with 2.5 s of quiet after it. */
+async function hear(pcm, { bin, model }) {
+  const events = [];
+  const runs = [];
+  let feed = null;
+  let l = null;
+  const transcribe = async (p, promptText) => {
+    const r = await whisper.transcribe(p, { bin, model, promptText, full: true, threads: wakeLinux.threads(), timeoutMs: 30_000 });
+    runs.push(r.ms);
+    return r;
+  };
+  l = new voiceWin.WhisperListener((e) => {
+    events.push(e);
+    // main.js voiceEvent 'wake': past the chosen sensitivity (Normal), the request is heard at once.
+    if (e.kind === 'wake' && !l.active) {
+      const m = wake.matchWakeAny(e.heard, [NAME], true);
+      e.passes = !!m && (m.bare ? wakeControls.barePasses('normal', e.confidence) : wakeControls.wakePasses('normal', e.confidence));
+      if (e.passes) l.start(false);
+    }
+  }, {
+    bin, model, names: () => [NAME],
+    helper: (onEvent) => new vl.LinuxMic(onEvent, { open: async ({ onAudio }) => { feed = onAudio; return { close() {} }; }, wake: { transcribe, names: () => [NAME] } }),
+  });
+  l.wakeOn();
+  for (let i = 0; i < 50 && !feed; i++) await sleep(10);
+  const all = Buffer.concat([pcm, Buffer.alloc(2500 * 32)]);
+  for (let at = 0; at < all.length; at += 1600) {
+    const piece = all.subarray(at, Math.min(all.length, at + 1600));
+    const f = new Float32Array(piece.length / 2);
+    for (let i = 0; i < f.length; i++) f[i] = piece.readInt16LE(i * 2) / 32768;
+    feed(f, 16000);
+    await sleep(50);
+  }
+  // A request being heard ends itself (its quiet); whisper may still be at work.
+  for (let i = 0; i < 300 && (l.active || l.passing != null); i++) await sleep(50);
+  if (l.active) l.cancel();
+  l.wakeOff();
+  l.dispose();
+  const woke = events.find((e) => e.kind === 'wake');
+  const fin = events.find((e) => e.kind === 'final');
+  return { woke, final: fin ? fin.text : null, runs };
+}
+
+(async () => {
+  const lines = fs.readFileSync(saidFile, 'utf8').split(/\r?\n/).map((l) => l.split('\t')).filter((p) => p.length === 3 && p[0]);
+  const bin = whisper.findBinary();
+  if (!bin) throw new Error('whisper-cli is not built (scripts/build-whisper.sh)');
+  const id = whisper.DEFAULT_MODEL;
+  if (!(await whisper.modelReady(modelsDir, id))) await whisper.download(modelsDir, { id });
+  if (!(await whisper.modelReady(modelsDir, id))) throw new Error(`${id} did not match its checksum`);
+  const model = whisper.modelPath(modelsDir, id);
+  // Once to warm the disk cache, as in the app after its first use.
+  await whisper.transcribe(Buffer.alloc(32000), { bin, model, full: true, threads: wakeLinux.threads() }).catch(() => {});
+
+  const rows = [];
+  const allRuns = [];
+  let wrong = 0;
+  for (const [clip, want, said] of lines) {
+    const file = path.join(dir, `${clip}.wav`);
+    if (!fs.existsSync(file)) { console.log(`${clip}: no clip`); wrong++; continue; }
+    const r = await hear(vad.readWav(fs.readFileSync(file)), { bin, model });
+    allRuns.push(...r.runs);
+    const passed = !!(r.woke && r.woke.passes);
+    const ok = want === 'no' ? !passed : want === 'name' ? passed : passed && !!String(r.final || '').trim();
+    if (!ok) wrong++;
+    const conf = r.woke && typeof r.woke.confidence === 'number' ? r.woke.confidence.toFixed(2) : '—';
+    rows.push(`| ${clip} | ${said} | ${want} | ${r.woke ? `“${r.woke.heard}”` : '—'} | ${conf} | ${passed ? 'yes' : 'no'} | ${r.final != null ? `“${r.final}”` : '—'} | ${r.runs.join(', ') || '—'} | ${ok ? 'ok' : '**wrong**'} |`);
+    console.log(`${clip} (${want}): "${said}" -> wake ${passed ? `"${r.woke.heard}" at ${conf}` : r.woke ? `below Normal ("${r.woke.heard}" at ${conf})` : 'no'}; request ${JSON.stringify(r.final)}; whisper ${r.runs.join('/') || '-'} ms; ${ok ? 'ok' : 'WRONG'}`);
+  }
+  // Silence (with the faint hiss of a quiet room): whisper is never run.
+  const hiss = Buffer.alloc(8000 * 32);
+  for (let i = 0; i < hiss.length / 2; i++) hiss.writeInt16LE((i % 7) - 3, i * 2);
+  const quiet = await hear(hiss, { bin, model });
+  if (quiet.runs.length || quiet.woke) wrong++;
+  rows.push(`| silence | 8 s of a quiet room | no | — | — | ${quiet.woke ? 'yes' : 'no'} | — | ${quiet.runs.length ? quiet.runs.join(', ') : 'not run'} | ${quiet.runs.length || quiet.woke ? '**wrong**' : 'ok'} |`);
+
+  const t = wakeLinux.threads();
+  const table = [`Wake word on Linux (whisper.cpp ${id}, ${t} threads) on ${process.platform} ${os.arch()}, ${os.cpus().length} CPUs (${os.cpus()[0]?.model || '?'})`, '',
+    '| Clip | Said | Should | whisper heard | Confidence | Woke (Normal) | Request sent | whisper runs (ms) | |', '|---|---|---|---|---|---|---|---|---|', ...rows, '',
+    `whisper runs for the wake word: ${allRuns.length}, median ${median(allRuns)} ms each (at most ${t} threads x that long of CPU each: an upper bound, not measured). Wrong: ${wrong}.`].join('\n');
+  console.log(`\n${table}\n`);
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n`);
+  if (wrong) process.exitCode = 1;
+})().catch((err) => { console.error(err); process.exitCode = 1; });

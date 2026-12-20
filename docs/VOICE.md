@@ -135,14 +135,16 @@ Where FriedLiver looks for her (only these places, from what each installer does
   saying "stop" does (Skydive's same-shortcut stop).
 - **Linux**: click Maya at the top (or *Talk to FriedLiver* in the tray menu), or press **Ctrl+Alt+Space**, and say
   what to do; it is sent when you stop talking (the same 300 ms pause and 1.5 s quiet as on Windows), or press the
-  shortcut again. The name does not wake her on Linux yet, and the menu and the tray's tooltip say so. Heard by
-  whisper.cpp only, so the speech model must be downloaded first (the first click starts that). See
-  [Voice on Linux](#voice-on-linux): **not yet tried on a real Linux desktop or microphone.**
+  shortcut again. Or turn on *Settings › Wake Word* and say "Hey Maya": there whisper hears her name too, which
+  means what is said near the computer is turned into text on it while the wake word listens
+  ([The wake word on Linux](#the-wake-word-on-linux)). Heard by whisper.cpp only, so the speech model must be
+  downloaded first (the first click, or turning the wake word on, starts that). See [Voice on Linux](#voice-on-linux):
+  **not yet tried on a real Linux desktop or microphone.**
 - **Or say her name: "Hey Maya"**. Maya is the only name the Companion answers to: no other name, and never the
   helper's look (the *Name…* and *Answer to “Maya”* items are gone; a name set by an older version is not read). Off
-  until you turn it on: *Maya › Wake Word* (or *Helper › Wake Word*) on a Mac, *Settings › Wake Word* on Windows.
-  While it is on the Companion says "Listening for “Hey Maya”", the menu-bar icon (Mac) or the tray's
-  tooltip (Windows) says so, and the system shows its own microphone-in-use indicator. Say the name, then what you
+  until you turn it on: *Maya › Wake Word* (or *Helper › Wake Word*) on a Mac, *Settings › Wake Word* on Windows and
+  Linux. While it is on the Companion says "Listening for “Hey Maya”", the menu-bar icon (Mac) or the tray's
+  tooltip (Windows, Linux) says so, and the system shows its own microphone-in-use indicator (where the desktop has one). Say the name, then what you
   want, as if you had clicked the mic; once that request is sent it listens for its name again. More words while the
   agent works go into that request, as for hold-to-talk. It pauses while you take notes of a call.
 - **Things it does itself (Windows, Linux).** "Set a timer for 5 minutes", "cancel the timer", "pause the music",
@@ -202,7 +204,9 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
     used: its free-form dictation goes through Microsoft's online speech service. The Web Speech API was not used
     either: in Electron it needs Google's servers and a key.
   - **Linux**: whisper.cpp only, the same model and program, from Chromium's own microphone input in memory
-    ([Voice on Linux](#voice-on-linux)); no wake word there yet.
+    ([Voice on Linux](#voice-on-linux)), her name too: with the wake word on (and not muted), what is said near the
+    computer is turned into text on it, a stretch of speech at a time, to hear her name; nothing of it is kept or
+    sent, and a stretch that is not her name is dropped at once ([The wake word on Linux](#the-wake-word-on-linux)).
 - **App names are heard as written, still on the device.** The recognizer is told which names to expect: the
   installed apps (the Mac's Applications folders; the Start menu's shortcuts on Windows, as `system_apps` lists
   them) and common ones (TextEdit, Notepad, Outlook, Teams, Excel…), with the command words people say
@@ -240,6 +244,9 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
   (a neural voice and Windows' two) woke it either way. An early guess counts from 0.2: real wakes were guessed at
   0.57-0.78 here and 0.30-0.50 on CI's runner, and ordinary speech never had a guess holding the name. It costs about 4 s to process a minute of speech
   against under 1 s (about 6% of one core while people talk near it, measured from recordings), the same in silence.
+- **Linux** (`companion-cross/src/wake-linux.js`): Linux has no recognizer of its own to listen for a name, so it is
+  whisper.cpp on each stretch of speech. [The wake word on Linux](#the-wake-word-on-linux) has the details and what is
+  not known yet.
 - **macOS** (`companion-app/Sources/Companion/WakeListener.swift`, `CompanionCore/Wake.swift`): macOS has no public
   keyword-spotting API ("Hey Siri" is not open to apps), so it is the on-device `SFSpeechRecognizer`
   (`requiresOnDeviceRecognition`) in rolling short requests, with the name as a contextual string. To keep the
@@ -263,7 +270,8 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
   `WakeIndicator`): a filled wave while it listens, a crossed-out mic while muted, an empty wave while the microphone is
   busy (a request, notes), the Companion figure when the wake word is off; its tooltip and VoiceOver label say the same
   in words. It follows the listener itself (`WakeListener.onState`), not only the setting. On Windows the tray's tooltip
-  says it (`companion-cross/src/wake-controls.js`).
+  says it (`companion-cross/src/wake-controls.js`); on Linux too, with how her name is heard there and why it waits
+  when the speech model is not here yet (`voice-linux.js` `trayWords`).
 - **One-click mute.** While the wake word is on, *Mute Wake Word* sits at the top level of the menu (no submenu), and
   **⌃⌥M** (Ctrl+Alt+M on Windows) mutes or unmutes it from any app. Muted, the microphone is let go at once and the
   wake word stays on, so unmuting needs no other setting.
@@ -274,6 +282,10 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
     speaking: a request ended for quiet now finishes rather than is cancelled, so that result arrives). `WakeGate`.
   - Windows: the wake grammar's own confidence: Low 0.75, Normal 0.45, High any (the helper already ignores matches
     under 0.5, so High and Normal differ little there). A wake below the threshold is dropped and it listens again.
+  - Linux: the same thresholds, on whisper's own probabilities: the mean of the wake phrase's words ("hey" and the
+    name), each word as sure as its least sure token (`whisper-cli -ojf`'s per-token `p`). Her name alone needs
+    the stricter thresholds as on Windows (Low 0.8, Normal 0.6, High 0.5). Whether those numbers suit whisper's
+    probabilities is **not measured on real voices**: they were set for Windows' recognizer.
 - Swift tests: `WakeControlsTests` (CoreTests.swift, `swift test` on the Companion workflow); Windows: `companion-cross/test/run.js`.
 
 ## Accurate speech on Windows: whisper.cpp
@@ -467,7 +479,7 @@ events the panel, the orb, `followUp.js` and the editor link take). Only the mic
   Windows' `waveIn` gives it. The samples come at the sound device's rate as floats, mixed to one channel by Web
   Audio, and are turned into 16 kHz mono 16-bit in the app (each output sample the mean of the input samples around
   it when going down). In memory only, as on Windows: nothing is written, and the microphone is open only while it
-  listens.
+  listens (for a request, or for her name while the wake word is on and not muted).
 - **When it ends:** the same rule as on Windows (`vad.js`: energy against a noise floor that follows the room,
   speech after 3 loud 20 ms frames over an RMS of 300; the words so far transcribed after 300 ms of quiet and sent
   then if whisper ends them with its mark (. ? or !) and they do not end on a word more must follow; otherwise sent
@@ -478,9 +490,11 @@ events the panel, the orb, `followUp.js` and the editor link take). Only the mic
   Presses that come less than a second after the last one are taken as the key repeating while held and ignored.
   Ctrl+Alt+F (start or stop a session) is registered as on Windows; Ctrl+Alt+T is not, since Ubuntu's desktop
   opens a terminal with it (the menu's *Switch Voice ⇄ Typing* does it).
-- **No wake word yet**, and so no listening on after an answer either (that goes with the wake word; *Keep
-  Listening* is not in the menu on Linux). *Settings › Wake Word* says "Her name doesn't wake her on Linux yet" and
-  how to talk instead; so does the tray's tooltip, and the first-run setup's wake word row.
+- **The wake word** ("Hey Maya", or "Maya" first), off until turned on (*Settings › Wake Word*, or the first-run
+  setup, whose row starts ticked as on Windows): whisper on each stretch of speech, below. With it come *Mute Wake
+  Word* (Ctrl+Alt+M), *Sensitivity* and *Keep Listening* (listening on after an answer, without the name, filtered by
+  `followUp.js` as on Windows). *Fewer False Wakes* is Windows' own (dictation beside its wake grammar) and is not in
+  the Linux menu. Until the speech model is here, the wake word waits and the tray says why.
 - **whisper-cli** for Linux is built by the same script from the same pinned source in `companion-cross.yml` and
   `companion-release.yml` and shipped as `resources/whisper/whisper-cli` with its checksum, which the app checks
   before running it; CI checks the built app carries it, executable and matching. Until the model is downloaded
@@ -491,6 +505,46 @@ events the panel, the orb, `followUp.js` and the editor link take). Only the mic
   how whisper hears a real Linux microphone, and whether the whisper-cli built on CI's Ubuntu runner runs on older
   distributions (which system library versions it needs is unverified). None of this has been tried on a real Linux desktop;
   only the logic is checked (`companion-cross/test/voice-linux.js`).
+
+### The wake word on Linux
+
+Linux has no speech recognizer of its own that can listen for a name (Windows has System.Speech, the Mac its
+on-device recognizer), so whisper.cpp does it (`companion-cross/src/wake-linux.js` `WakeSpotter`, fed by
+`voice-linux.js` `LinuxMic`):
+
+- **What is heard.** While the wake word is on and not muted, the microphone stays open and its sound goes through
+  the same endpointing as a request (`vad.js`). Each stretch of speech, ended by **500 ms** of quiet (longer than a
+  request's 300 ms, so a short pause inside a sentence does not start a new stretch where "Maya" would count as said
+  first), is transcribed **alone** by whisper (the model in use, one greedy guess, `-ojf` for each token's
+  probability, the names as the prompt: "Maya."), and matched as on Windows and the Mac (`wake.matchWakeAny`).
+  "Hey Maya open Notes", "Maya open Notes" and "Maya, Maya" wake her; "I told Maya about it" and "Mayan ruins" do not.
+- **What happens then.** The same `wake` event Windows' helper sends, and main.js does the same with it (the
+  Sensitivity, then listening as for a click). With words after the name, the request is heard from the start of
+  that stretch (`WhisperListener` keeps the last 8 s of sound), so "Maya, open Notes" is not said twice: whisper hears
+  the stretch again and the name is taken off the front (`stripWake`). The name alone: the request is heard from
+  where it ended. Not her name: the sound is dropped at once (zeroed).
+- **What it costs.** No whisper run for a stretch under **250 ms**, at most its first **3 s** (a long stretch is
+  transcribed once, while it goes on, and not again until a pause), **one whisper at a time** (a stretch that ends
+  while one runs is dropped, not queued), whisper on at most half the cores (at most 4), and none while Maya speaks or
+  in the orb's 30 s quiet after a stop (those stretches are not even transcribed). A steady sound that never pauses
+  (a fan) is taken as the room's quiet after 10 s. In a quiet room nothing runs. While people talk near it, each
+  stretch costs one whisper run: on CI's Windows runner base.en q8_0 took a median 549 ms for a request of a few
+  seconds on 4 vCPUs (above), so roughly half a second of a few cores per stretch; **on Linux this is not measured
+  yet** (the voice bench's Linux job prints each run's time; threads x time is an upper bound, not a measurement).
+- **Privacy.** In memory only, as for a request: nothing is written, nothing leaves the computer, and what is not
+  her name is dropped at once. The menu (*Heard by whisper on this PC, a few seconds at a time*, *Nothing of it is
+  kept or sent*), the tray's tooltip, the first-run setup's row and the line said when it is turned on say so.
+  Muted or off, the microphone is closed.
+- **False wakes.** Her name must come first, or after "hey" (as on Windows); the Sensitivity's thresholds apply to
+  whisper's probabilities; after a wake nothing else wakes her for 2 s. Not known: how often whisper, told "Maya."
+  as its prompt, writes her name for something that was not it (television, a call), and how its probabilities
+  compare with Windows' recognizer's confidence. Nothing here has been tried with real voices or a real microphone.
+- **Checked:** `companion-cross/test/wake-linux.js` (with stand-ins for whisper and the microphone: which stretches are
+  transcribed, one at a time, what wakes her and what does not, never while she speaks, the sound dropped, the request
+  handed on through `LinuxMic` and `WhisperListener`, the menu and main.js's wiring), and the voice bench's Linux job
+  (`.github/workflows/voice-bench.yml`, `companion-cross/test/wake-linux-bench.js`): clips spoken by Piper that should
+  wake her and that should not, through the same path with whisper-cli for real, and 8 s of silence that must run no
+  whisper. It has not run yet: it runs when that workflow next runs on GitHub.
 
 ## Instant commands
 
@@ -942,7 +996,8 @@ the token is closed. Anything else is ignored: there is no message that approves
   conversion to 16 kHz (length, loudness, chunk by chunk as the page sends them), the end of speech on made-up sound
   through the same listener, no microphone said as "No microphone found", the hidden window's permissions (its own
   window, audio only) and messages, the shortcut's repeats, what the menu and the tray say, and which listener each
-  platform gets. No capture runs on CI's Ubuntu runner: there is no existing pattern here for a virtual sound source
+  platform gets. Its wake word: `test/wake-linux.js` and the voice bench's Linux job
+  ([The wake word on Linux](#the-wake-word-on-linux)). No capture runs on CI's Ubuntu runner: there is no existing pattern here for a virtual sound source
   on Linux to copy.
 - **Not checked by a person yet**: a real microphone, hold-to-talk with real keys, the whole loop against a
   real agent, and how the Windows desktop recognizer copes with real voices and accents.

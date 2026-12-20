@@ -123,12 +123,12 @@ function utteranceIds(prefix = Math.floor(Math.random() * 2 ** 32).toString(36))
 /** Whether voice works here, and why not. */
 function support(platform = process.platform) {
   if (platform === 'win32') return { ok: true };
-  // Linux: heard by whisper through Chromium's microphone (voice-linux.js); no wake word there yet (wakeSupport).
+  // Linux: heard by whisper through Chromium's microphone (voice-linux.js), her name too (wake-linux.js).
   if (platform === 'linux') return { ok: true };
   return { ok: false, why: 'On a Mac, use the Mac Companion: it has voice built in' };
 }
-/** Whether her name wakes her here: Windows only (its System.Speech helper, voice-win.js). */
-function wakeSupport(platform = process.platform) { return platform === 'win32'; }
+/** Whether her name wakes her here: Windows (its System.Speech helper, voice-win.js) and Linux (whisper, wake-linux.js). */
+function wakeSupport(platform = process.platform) { return platform === 'win32' || platform === 'linux'; }
 
 const DEFAULT_SHORTCUT = 'Control+Alt+Space';
 const SHORTCUTS = ['Control+Alt+Space', 'Control+Shift+Space', 'Alt+Shift+Space'];

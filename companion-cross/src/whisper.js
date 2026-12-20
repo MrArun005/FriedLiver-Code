@@ -258,10 +258,13 @@ function prompt(names = [], apps = [], recent = []) {
 /**
  * The arguments for one transcription. Audio comes on stdin, text goes to stdout; nothing is written to disk.
  * beam: 1 is one greedy guess (Fast); more is beam search with that many (Settings › Hearing, HEARINGS).
+ * full: JSON with each token's probability instead of plain text (-ojf; Linux's wake word, wake-linux.js). whisper-cli
+ * v1.9.6 (examples/cli/cli.cpp) writes it to stdout for "-of -" as it does the text, and then prints nothing else there
+ * (the segment printer is off when the output is stdout).
  */
-function args({ model, bytes, threads = Math.max(1, Math.min(8, os.cpus().length)), promptText = '', beam = 1 }) {
+function args({ model, bytes, threads = Math.max(1, Math.min(8, os.cpus().length)), promptText = '', beam = 1, full = false }) {
   const n = String(Math.max(1, Math.min(8, Math.floor(Number(beam)) || 1)));
-  return ['-m', model, '-f', '-', '-otxt', '-of', '-', '-np', '-nt', '-l', 'en', '-t', String(threads), '-bs', n, '-bo', n, '-nf', '-sns', '-ac', String(audioContext(bytes)), ...(promptText ? ['--prompt', promptText] : [])];
+  return ['-m', model, '-f', '-', full ? '-ojf' : '-otxt', '-of', '-', '-np', '-nt', '-l', 'en', '-t', String(threads), '-bs', n, '-bo', n, '-nf', '-sns', '-ac', String(audioContext(bytes)), ...(promptText ? ['--prompt', promptText] : [])];
 }
 
 /** How one Hearing choice runs whisper: the choice, its model (an id in MODELS), and the beam and timeout for transcribe(). */
@@ -280,6 +283,44 @@ function cleanText(raw) {
     if (t && !(kept.length && kept[kept.length - 1].toLowerCase() === t.toLowerCase())) kept.push(t);
   }
   return kept.join(' ');
+}
+
+/** The marks cleanText takes out ("[BLANK_AUDIO]", "(music)", "*laughs*"). */
+const NON_SPEECH = /\[[^\]]*\]|\([^)]*\)|\*[^*]*\*/g;
+/**
+ * whisper-cli's -ojf output (args full): { text (as cleanText makes it), words: [{ word, p }] } with each word's least
+ * sure token's probability (0-1), in the order said; null when it is not that JSON. Its tokens hold whisper's own marks
+ * too ("[_BEG_]", "[_TT_42]": cli.cpp writes every token, special or not): those are left out, and so are the words of
+ * non-speech marks, as cleanText leaves them out of the text. Words are runs of letters, digits and apostrophes, as
+ * wake.js matches them.
+ */
+function fullResult(raw) {
+  let j;
+  try { j = JSON.parse(String(raw || '')); } catch { return null; }
+  if (!j || !Array.isArray(j.transcription)) return null;
+  let said = '';
+  const probs = []; // each character's token's probability
+  for (const seg of j.transcription) {
+    const tokens = seg && Array.isArray(seg.tokens) ? seg.tokens : null;
+    if (!tokens) { const t = seg && typeof seg.text === 'string' ? seg.text : ''; said += t; for (let i = 0; i < t.length; i++) probs.push(NaN); continue; }
+    for (const tk of tokens) {
+      const t = tk && typeof tk.text === 'string' ? tk.text : '';
+      if (!t || /^\[_[^\]]*\]$/.test(t)) continue;
+      const p = tk && typeof tk.p === 'number' && Number.isFinite(tk.p) ? Math.max(0, Math.min(1, tk.p)) : NaN;
+      said += t;
+      for (let i = 0; i < t.length; i++) probs.push(p);
+    }
+  }
+  const hidden = [];
+  for (const m of said.matchAll(NON_SPEECH)) hidden.push([m.index, m.index + m[0].length]);
+  const words = [];
+  for (const m of said.matchAll(/[\p{L}\p{N}']+/gu)) {
+    if (hidden.some(([a, b]) => m.index >= a && m.index < b)) continue;
+    let p = Infinity;
+    for (let i = m.index; i < m.index + m[0].length; i++) p = Math.min(p, probs[i]);
+    words.push({ word: m[0], p: Number.isFinite(p) ? p : NaN });
+  }
+  return { text: cleanText(said), words };
 }
 
 /** Words for comparing: lower case, letters and digits only. */
@@ -301,22 +342,28 @@ function wordErrorRate(said, heard) {
 /**
  * Transcribes 16 kHz mono 16-bit PCM (a Buffer). Resolves { text, ms } or rejects. `spawnImpl` is for tests.
  * beam and timeoutMs: from the Hearing choice (hearingOptions); one greedy guess and 30 s unless given.
+ * full: { text, ms, words } with each word's probability (fullResult); output that is not that JSON rejects.
  */
-function transcribe(pcm, { bin, model, promptText = '', timeoutMs = 30_000, spawnImpl = spawn, threads, beam = 1 } = {}) {
+function transcribe(pcm, { bin, model, promptText = '', timeoutMs = 30_000, spawnImpl = spawn, threads, beam = 1, full = false } = {}) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
-    const child = spawnImpl(bin, args({ model, bytes: pcm.length, promptText, threads, beam }), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, cwd: os.tmpdir() });
+    const child = spawnImpl(bin, args({ model, bytes: pcm.length, promptText, threads, beam, full }), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, cwd: os.tmpdir() });
     let out = '';
     let err = '';
     const timer = setTimeout(() => { child.kill(); reject(new Error('whisper timed out')); }, timeoutMs);
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (d) => { out = (out + d).slice(-16_000); });
+    // The JSON is kept whole (its start matters); a short request's is a few kB, so 256 kB is a bound, not a size.
+    child.stdout.on('data', (d) => { out = full ? (out.length > 256_000 ? out : out + d) : (out + d).slice(-16_000); });
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
     child.on('exit', (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve({ text: cleanText(out), ms: Date.now() - started });
+      if (code === 0 && full) {
+        const r = fullResult(out);
+        if (r) resolve({ ...r, ms: Date.now() - started });
+        else reject(new Error('whisper did not answer in JSON'));
+      } else if (code === 0) resolve({ text: cleanText(out), ms: Date.now() - started });
       else reject(new Error(`whisper exited with ${code}: ${err.split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300)}`));
     });
     child.stdin.on('error', () => {});
@@ -324,4 +371,4 @@ function transcribe(pcm, { bin, model, promptText = '', timeoutMs = 30_000, spaw
   });
 }
 
-module.exports = { MODELS, MODEL_COMMIT, DEFAULT_MODEL, RATE, HEARINGS, DEFAULT_HEARING, hearing, hearingOptions, modelUrl, modelPath, findBinary, binaryOk, sha256File, modelReady, download, wav, audioContext, PROMPT_KEPT_BYTES, PROMPT_MAX_BYTES, CONVERSATION_BYTES, CONVERSATION_MS, remember, conversation, prompt, args, cleanText, wordErrorRate, transcribe };
+module.exports = { MODELS, MODEL_COMMIT, DEFAULT_MODEL, RATE, HEARINGS, DEFAULT_HEARING, hearing, hearingOptions, modelUrl, modelPath, findBinary, binaryOk, sha256File, modelReady, download, wav, audioContext, PROMPT_KEPT_BYTES, PROMPT_MAX_BYTES, CONVERSATION_BYTES, CONVERSATION_MS, remember, conversation, prompt, args, cleanText, fullResult, wordErrorRate, transcribe };

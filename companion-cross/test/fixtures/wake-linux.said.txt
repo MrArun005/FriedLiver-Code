@@ -1,0 +1,8 @@
+w1	wake	Hey Maya. Open Notes.
+w2	wake	Maya, open the terminal.
+w3	wake	Maya, Maya, scroll down.
+w4	name	Maya.
+n1	no	I told Maya about it yesterday.
+n2	no	Mayan ruins are very old.
+n3	no	Open the browser and search for the weather.
+n4	no	Can you send me the report by tomorrow?

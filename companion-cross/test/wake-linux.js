@@ -1,0 +1,296 @@
+// The wake word on Linux (src/wake-linux.js), without whisper or a microphone (required by test/run.js): which
+// stretches of speech are transcribed (too short, too long, one at a time, never while she speaks), what wakes her
+// ("Hey Maya open Notes", "Maya open Notes", "Maya Maya") and what does not ("I told Maya about it", "Mayan ruins"),
+// how sure whisper was, the sound dropped once heard, the request handed on to the listener through LinuxMic and
+// WhisperListener as main.js wires them, and what main.js does with it on Linux (read from its source).
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const wl = require('../src/wake-linux.js');
+const vl = require('../src/voice-linux.js');
+const voiceWin = require('../src/voice-win.js');
+const whisper = require('../src/whisper.js');
+
+/** `ms` of a 440 Hz tone (loud: amplitude `amp`) or a faint hiss, 16 kHz mono 16-bit. */
+function sound(ms, loud, amp = 8000) {
+  const n = (ms * 16000) / 1000;
+  const b = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) b.writeInt16LE(loud ? Math.round(amp * Math.sin((2 * Math.PI * 440 * i) / 16000)) : (i % 7) - 3, i * 2);
+  return b;
+}
+/** The same as floats at 48 kHz (what Chromium's page sends). */
+function floats(ms, loud, rate = 48000) {
+  const n = Math.round((ms * rate) / 1000);
+  const f = new Float32Array(n);
+  for (let i = 0; i < n; i++) f[i] = loud ? 0.25 * Math.sin((2 * Math.PI * 440 * i) / rate) : ((i % 7) - 3) / 32768;
+  return f;
+}
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const ticks = async (n = 5) => { for (let i = 0; i < n; i++) await tick(); };
+/** whisper's words for a text, each as sure as `p` (whisper.fullResult's shape). */
+const wordsOf = (text, p = 0.9) => (text.match(/[\p{L}\p{N}']+/gu) || []).map((word) => ({ word, p }));
+
+/** A spotter fed `parts` ([ms, loud]) in 50 ms pieces; whisper answers `texts` in turn. */
+async function spot(parts, texts, opts = {}) {
+  const woke = [];
+  const heard = [];
+  let calls = 0;
+  const s = new wl.WakeSpotter({
+    transcribe: async (pcm, promptText) => { heard.push({ pcm, bytes: pcm.length, promptText }); const text = texts[Math.min(calls++, texts.length - 1)]; return { text, words: wordsOf(text) }; },
+    onWake: (e) => woke.push(e),
+    ...opts,
+  });
+  s.start();
+  let at = 0;
+  for (const [ms, loud, amp] of parts) {
+    const b = sound(ms, loud, amp);
+    for (let i = 0; i < b.length; i += 1600) { const piece = b.subarray(i, i + 1600); s.push(piece, at); at += piece.length; }
+    await ticks(2);
+  }
+  await ticks();
+  return { s, woke, heard, calls: () => calls };
+}
+
+module.exports = (async () => {
+  // ---- the prompt: only the names ----
+  assert.strictEqual(wl.wakePrompt(['Maya']), 'Maya.');
+  assert.strictEqual(wl.wakePrompt(['Maya', 'Pilot', 'Maya']), 'Maya, Pilot.');
+  assert.strictEqual(wl.wakePrompt([]), '');
+  assert.strictEqual(wl.threads(16), 4, 'at most 4 threads');
+  assert.strictEqual(wl.threads(4), 2, 'half the cores');
+  assert.strictEqual(wl.threads(1), 1);
+
+  // ---- how sure whisper was of the wake phrase: its words, not the request's ----
+  {
+    const words = [{ word: 'Hey', p: 0.9 }, { word: 'Maya', p: 0.7 }, { word: 'open', p: 0.2 }, { word: 'Notes', p: 0.3 }];
+    assert.strictEqual(wl.wakeConfidence(words, 'Hey Maya, open Notes.', 'open Notes.', ['Maya']).toFixed(2), '0.80');
+    const so = [{ word: 'So', p: 0.1 }, { word: 'hey', p: 0.6 }, { word: 'Maya', p: 0.8 }];
+    assert.strictEqual(wl.wakeConfidence(so, 'So hey Maya.', '', ['Maya']).toFixed(2), '0.70', 'words before the greeting do not count');
+    assert.strictEqual(wl.wakeConfidence([{ word: 'Maya', p: 0.95 }, { word: 'Maya', p: 0.85 }], 'Maya, Maya.', '', ['Maya']).toFixed(2), '0.90');
+    assert.strictEqual(wl.wakeConfidence([{ word: 'Hay', p: 0.9 }], 'Hey Maya.', '', ['Maya']), undefined, 'words that do not line up: unknown');
+    assert.strictEqual(wl.wakeConfidence([{ word: 'Maya', p: NaN }], 'Maya.', '', ['Maya']), undefined, 'no probability: unknown');
+    assert.strictEqual(wl.wakeConfidence(undefined, 'Maya.', '', ['Maya']), undefined);
+  }
+
+  // ---- whisper's JSON (-ojf): the text and each word's least sure token; its own marks left out ----
+  {
+    const json = JSON.stringify({ systeminfo: 'x', transcription: [{ text: ' Hey Maya, open Notes.', tokens: [
+      { text: '[_BEG_]', p: 0.99 }, { text: ' Hey', p: 0.91 }, { text: ' May', p: 0.8 }, { text: 'a', p: 0.6 }, { text: ',', p: 0.2 },
+      { text: ' open', p: 0.95 }, { text: ' Notes', p: 0.9 }, { text: '.', p: 0.97 }, { text: '[_TT_75]', p: 0.5 }] }] });
+    const r = whisper.fullResult(json);
+    assert.strictEqual(r.text, 'Hey Maya, open Notes.');
+    assert.deepStrictEqual(r.words.map((w) => [w.word, w.p]), [['Hey', 0.91], ['Maya', 0.6], ['open', 0.95], ['Notes', 0.9]]);
+    const blank = whisper.fullResult(JSON.stringify({ transcription: [{ tokens: [{ text: ' [BLANK_AUDIO]', p: 0.5 }] }] }));
+    assert.deepStrictEqual([blank.text, blank.words], ['', []], 'non-speech marks are not words');
+    assert.strictEqual(whisper.fullResult('Hey Maya'), null, 'plain text is not that JSON');
+    assert.strictEqual(whisper.fullResult('{"x":1}'), null);
+    // The arguments: -ojf instead of -otxt, the rest as for a request.
+    const plain = whisper.args({ model: 'm', bytes: 32000, threads: 2, promptText: 'Maya.' });
+    const full = whisper.args({ model: 'm', bytes: 32000, threads: 2, promptText: 'Maya.', full: true });
+    assert.deepStrictEqual(full, plain.map((a) => (a === '-otxt' ? '-ojf' : a)));
+    assert.ok(full.includes('-of') && full[full.indexOf('-of') + 1] === '-', 'to stdout, never a file');
+  }
+
+  // ---- what wakes her, and where the request starts ----
+  {
+    // "Hey Maya open Notes": one stretch (900 ms), then quiet. Transcribed once, with the names as the prompt.
+    const r = await spot([[500, false], [900, true], [800, false]], ['Hey Maya, open Notes.']);
+    assert.strictEqual(r.calls(), 1);
+    assert.strictEqual(r.heard[0].promptText, 'Maya.');
+    assert.strictEqual(r.woke.length, 1, 'woken');
+    const e = r.woke[0];
+    assert.deepStrictEqual([e.kind, e.heard], ['wake', 'Hey Maya, open Notes.']);
+    assert.strictEqual(e.confidence.toFixed(2), '0.90');
+    // Words after the name: the request is heard from the start of the stretch (300 ms of pre-roll before the speech),
+    // so it is not said twice.
+    assert.ok(e.micMs >= 140 && e.micMs <= 240, `from the start of the stretch (${e.micMs} ms)`);
+    assert.strictEqual(e.endMs, e.micMs);
+    assert.ok(r.heard[0].pcm.every((x) => x === 0), 'the sound whisper had is dropped (zeroed) once heard');
+  }
+  {
+    const r = await spot([[400, false], [700, true], [800, false]], ['Maya, open Notes.']);
+    assert.deepStrictEqual(r.woke.map((e) => e.heard), ['Maya, open Notes.'], 'her name first wakes her');
+  }
+  {
+    // "Maya, Maya": the name alone (said twice): the request is heard from where the name ended, not from the start.
+    const r = await spot([[400, false], [700, true], [800, false]], ['Maya, Maya.']);
+    assert.strictEqual(r.woke.length, 1);
+    assert.ok(r.woke[0].micMs >= 1250 && r.woke[0].micMs <= 1350, `from the end of the name (${r.woke[0].micMs} ms)`);
+  }
+  for (const text of ['I told Maya about it.', 'Mayan ruins are old.', 'Hey mayan.', '', 'Open Notes.']) {
+    const r = await spot([[400, false], [900, true], [800, false]], [text]);
+    assert.deepStrictEqual([r.calls(), r.woke.length, r.s.stats.notWake], [1, 0, 1], `"${text}" does not wake her`);
+    assert.ok(r.heard[0].pcm.every((x) => x === 0), 'not a wake: its sound is dropped at once');
+  }
+  {
+    // A named agent's name wakes her too (main.js sends the request to it).
+    const r = await spot([[400, false], [700, true], [800, false]], ['Hey Pilot, run the tests.'], { names: () => ['Maya', 'Pilot'] });
+    assert.deepStrictEqual(r.woke.map((e) => e.heard), ['Hey Pilot, run the tests.']);
+    assert.strictEqual(r.heard[0].promptText, 'Maya, Pilot.');
+  }
+
+  // ---- cost: what is never transcribed ----
+  {
+    const r = await spot([[400, false], [120, true], [800, false]], ['Maya.']);
+    assert.deepStrictEqual([r.calls(), r.s.stats.short, r.woke.length], [0, 1, 0], 'a click or a cough (under 250 ms) is not transcribed');
+    const quiet = await spot([[5000, false]], ['Maya.']);
+    assert.deepStrictEqual([quiet.calls(), quiet.s.stats.stretches], [0, 0], 'silence: nothing to transcribe');
+  }
+  {
+    // Talking on and on: only its first 3 s are transcribed, once, while it is still going; nothing more until a pause.
+    const r = await spot([[300, false], [7000, true], [800, false]], ['So I was saying that the build was broken.']);
+    assert.strictEqual(r.calls(), 1, 'one whisper for the whole stretch');
+    assert.ok(r.heard[0].bytes <= wl.MAX_MS * 32, `at most 3 s of sound (${r.heard[0].bytes / 32} ms)`);
+    assert.strictEqual(r.woke.length, 0);
+    const named = await spot([[300, false], [5000, true], [800, false]], ['Maya, open the browser and search for']);
+    assert.strictEqual(named.woke.length, 1, 'a request said in one long breath after her name wakes her at 3 s');
+  }
+  {
+    // One whisper at a time: a stretch that ends while one runs is dropped, not queued.
+    let release;
+    let calls = 0;
+    const woke = [];
+    const s = new wl.WakeSpotter({ transcribe: () => { calls++; return new Promise((res) => { release = () => res({ text: 'Hey Maya.', words: wordsOf('Hey Maya.') }); }); }, onWake: (e) => woke.push(e) });
+    s.start();
+    let at = 0;
+    const feed = (b) => { for (let i = 0; i < b.length; i += 1600) { s.push(b.subarray(i, i + 1600), at); at += 1600; } };
+    feed(Buffer.concat([sound(300, false), sound(600, true), sound(700, false), sound(600, true), sound(700, false)]));
+    await ticks();
+    assert.deepStrictEqual([calls, s.stats.busy], [1, 1], 'the second stretch is dropped while the first is heard');
+    release();
+    await ticks();
+    assert.strictEqual(woke.length, 1);
+    feed(Buffer.concat([sound(600, true), sound(700, false)]));
+    await ticks();
+    assert.strictEqual(s.stats.held, 1, 'nothing wakes her again right after a wake');
+  }
+  {
+    // Never while Maya speaks or in the orb's quiet after a stop (main.js allowed()): not even transcribed.
+    const r = await spot([[400, false], [700, true], [800, false]], ['Hey Maya.'], { allowed: () => false });
+    assert.deepStrictEqual([r.calls(), r.woke.length, r.s.stats.held], [0, 0, 1]);
+    // She starts speaking while whisper hears it: no wake.
+    let ok = true;
+    let releaseText;
+    const woke = [];
+    const s = new wl.WakeSpotter({ transcribe: () => new Promise((res) => { releaseText = () => res({ text: 'Hey Maya.', words: wordsOf('Hey Maya.') }); }), allowed: () => ok, onWake: (e) => woke.push(e) });
+    s.start();
+    const b = Buffer.concat([sound(300, false), sound(700, true), sound(700, false)]);
+    for (let i = 0; i < b.length; i += 1600) s.push(b.subarray(i, i + 1600), i);
+    await ticks();
+    ok = false;
+    releaseText();
+    await ticks();
+    assert.strictEqual(woke.length, 0, 'she began talking meanwhile: not woken');
+    // Stopped (muted, a request started) while whisper hears it: no wake either.
+    const s2 = new wl.WakeSpotter({ transcribe: () => new Promise((res) => { releaseText = () => res({ text: 'Hey Maya.', words: wordsOf('Hey Maya.') }); }), onWake: (e) => woke.push(e) });
+    s2.start();
+    for (let i = 0; i < b.length; i += 1600) s2.push(b.subarray(i, i + 1600), i);
+    await ticks();
+    s2.stop();
+    releaseText();
+    await ticks();
+    assert.strictEqual(woke.length, 0, 'stopped meanwhile: not woken');
+    s2.push(b, 0);
+    assert.strictEqual(s2.ep, null, 'stopped: the sound is not even looked at');
+  }
+  {
+    // whisper failing is said to main.js (it counts it as for a request).
+    const errs = [];
+    const s = new wl.WakeSpotter({ transcribe: async () => { throw new Error('whisper exited with 1'); }, onFailure: (e) => errs.push(e.message) });
+    s.start();
+    const b = Buffer.concat([sound(300, false), sound(700, true), sound(700, false)]);
+    for (let i = 0; i < b.length; i += 1600) s.push(b.subarray(i, i + 1600), i);
+    await ticks();
+    assert.deepStrictEqual(errs, ['whisper exited with 1']);
+  }
+  {
+    // The room's own steady sound (a fan) that never pauses: after 10 s the quiet is measured from it, so it stops
+    // counting as speech, and memory does not grow meanwhile; louder speech over it is heard again.
+    const r = await spot([[300, false], [12_000, true], [2000, true], [600, true, 30000], [800, false]], ['', 'Hey Maya.']);
+    assert.strictEqual(r.calls(), 2, `the fan once, then the voice over it (${r.calls()})`);
+    assert.strictEqual(r.woke.length, 1);
+  }
+
+  // ---- through LinuxMic and WhisperListener, as main.js wires them: the request is handed on ----
+  const wired = async (spotText, listenText) => {
+    const events = [];
+    let feed = null;
+    const listenHeard = [];
+    let mic = null;
+    const l = new voiceWin.WhisperListener((e) => events.push(e), {
+      bin: 'w', model: 'm', names: () => ['Maya'],
+      helper: (onEvent) => (mic = new vl.LinuxMic(onEvent, {
+        open: async ({ onAudio }) => { feed = onAudio; return { close() {} }; },
+        wake: { transcribe: async (pcm) => ({ text: spotText, words: wordsOf(spotText) }), names: () => ['Maya'] },
+      })),
+      transcribeImpl: async (pcm) => { listenHeard.push(pcm.length); return { text: listenText, ms: 5 }; },
+    });
+    l.wakeOn();
+    await ticks();
+    // main.js: a wake that passes starts listening at once (voiceEvent 'wake' → voiceStart → listener.start).
+    const send = async (parts) => { for (const [ms, loud] of parts) { const f = floats(ms, loud); for (let i = 0; i < f.length; i += 4800) { feed(f.subarray(i, i + 4800), 48000); if (events.some((e) => e.kind === 'wake') && !l.active && !events.some((e) => e.kind === 'final')) { await ticks(); l.start(false); } } await ticks(2); } };
+    return { l, events, send, listenHeard, mic: () => mic };
+  };
+  {
+    // "Maya, open Notes" in one breath: woken, and the request is the same words, the name taken off, not said again.
+    const w = await wired('Maya, open Notes.', 'Maya, open Notes.');
+    await w.send([[400, false], [1000, true], [900, false], [1600, false]]);
+    await ticks();
+    const kinds = w.events.map((e) => e.kind);
+    assert.ok(kinds.includes('wake'), 'the wake event, as Windows\' helper sends it');
+    assert.strictEqual(w.mic().spotter.on, false, 'listening for the request turns the wake word off (wake-off)');
+    const fin = w.events.filter((e) => e.kind === 'final');
+    assert.deepStrictEqual(fin.map((e) => [e.text, e.named]), [['open Notes.', true]], 'the request handed on, said to her by name');
+    assert.ok(w.listenHeard[0] >= 1000 * 32, `the listener heard the stretch again from its start (${w.listenHeard[0] / 32} ms)`);
+  }
+  {
+    // "Maya" alone, then the request: heard from where the name ended, so the name's quiet is not the end.
+    const w = await wired('Maya.', 'Open Notes.');
+    await w.send([[400, false], [500, true], [1300, false], [900, true], [900, false]]);
+    await ticks();
+    const fin = w.events.filter((e) => e.kind === 'final');
+    assert.deepStrictEqual(fin.map((e) => e.text), ['Open Notes.']);
+    assert.ok(w.listenHeard[0] < 1500 * 32, `the name's own sound is not in the request (${w.listenHeard[0] / 32} ms)`);
+  }
+  {
+    // Not her name: no wake, and nothing listens for a request.
+    const w = await wired('I told Maya about it.', 'x');
+    await w.send([[400, false], [900, true], [900, false]]);
+    assert.deepStrictEqual([w.events.some((e) => e.kind === 'wake'), w.listenHeard.length, w.mic().spotter.on], [false, 0, true]);
+    // Muted (wakeOff): the microphone is let go, and the spotter stops.
+    w.l.wakeOff();
+    await ticks();
+    assert.deepStrictEqual([w.mic().spotter.on, w.mic().want], [false, false]);
+  }
+  {
+    // Without the wake option (as before), LinuxMic ignores wake-on: nothing transcribes.
+    const m = new vl.LinuxMic(() => {}, { open: async () => ({ close() {} }) });
+    m.send('wake-on');
+    assert.strictEqual(m.spotter, null);
+  }
+
+  // ---- what main.js does on Linux (its source; it needs Electron to run) ----
+  {
+    const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+    assert.ok(main.includes("const WIN_VOICE = VOICE.ok && process.platform === 'win32';"));
+    assert.ok(main.includes("const LINUX_VOICE = VOICE.ok && process.platform === 'linux';"));
+    assert.ok(main.includes('helper: (onEvent) => new voiceLinux.LinuxMic(onEvent, { open: linuxMic().open, wake: linuxWake() }),'), 'Linux: the microphone listens for her name too');
+    const lw = main.slice(main.indexOf('function linuxWake() {'), main.indexOf('/** Linux: the microphone through Chromium'));
+    assert.ok(lw.includes('full: true') && lw.includes('threads: wakeLinux.threads()'), 'whisper with its probabilities, on at most half the cores');
+    assert.ok(/allowed: \(\) => Date\.now\(\) > speakingUntil && Date\.now\(\) - islandStoppedAt >= ISLAND_QUIET_MS && !voiceNow\.utterance && !notesNow\.id,/.test(lw), 'never while she speaks, in the quiet after a stop, or while it listens for a request');
+    const listen = main.slice(main.indexOf('function wakeListen() {'), main.indexOf('/** Every name that wakes it'));
+    assert.ok(listen.includes('if (LINUX_VOICE && linuxNotReady()) { listener?.wakeOff(); wakeListening = false; whisperPrepare(); wakeShown(); return; }'), 'Linux waits for the speech model');
+    assert.ok(listen.includes('if (WIN_VOICE) voiceWin.setWakeName('), "Windows' wake grammar file, Windows only");
+    assert.ok(main.includes('else if (LINUX_VOICE && !voiceNow.utterance) wakeListen();'), 'the model here: her name is listened for at once');
+    // The menu: the wake word, mute, sensitivity and Keep Listening on Linux; Fewer False Wakes is Windows' own.
+    assert.ok(main.includes("...(WIN_VOICE ? [{ label: 'Fewer False Wakes'"));
+    assert.ok(main.includes("...(LINUX_VOICE ? voiceLinux.wakeMenuLines(wakeWordOn() ? linuxNotReady() : '').map((label) => ({ label, enabled: false })) : [{ label: 'Its own small recognizer listens while on', enabled: false }]),"));
+    assert.ok(main.includes("...(WAKE ? [{ label: 'Keep Listening'"), 'Keep Listening wherever the wake word is');
+    assert.ok(!main.includes('WAKE_WHY') && !main.includes("doesn't wake her on Linux"), 'nothing says her name does not wake her on Linux');
+    assert.ok(main.includes('const wakeUnchosen = () => WAKE && settings.wakeWord === undefined;'), 'the setup turns it on as on Windows');
+    assert.ok(main.includes("note: LINUX_VOICE ? voiceLinux.WAKE_PRIVACY : '',"));
+    const setupPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'setup.html'), 'utf8');
+    assert.ok(setupPage.includes('else if (v.note)'), 'the setup shows how her name is heard on Linux');
+  }
+  console.log('wake word on Linux: ok');
+})();

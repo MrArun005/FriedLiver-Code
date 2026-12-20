@@ -404,7 +404,7 @@ assert.notStrictEqual(ids[0], ids[1]);
 for (const id of ids) assert.match(id, /^[A-Za-z0-9_-]{1,40}$/);
 assert.deepStrictEqual(vo.support('win32'), { ok: true });
 assert.deepStrictEqual(vo.support('linux'), { ok: true }, 'voice on Linux: whisper through Chromium (test/voice-linux.js)');
-assert.deepStrictEqual([vo.wakeSupport('win32'), vo.wakeSupport('linux'), vo.wakeSupport('darwin')], [true, false, false], 'the wake word: Windows only');
+assert.deepStrictEqual([vo.wakeSupport('win32'), vo.wakeSupport('linux'), vo.wakeSupport('darwin')], [true, true, false], 'the wake word: Windows (System.Speech) and Linux (whisper, test/wake-linux.js); the Mac has its own app');
 assert.strictEqual(vo.voiceShortcut(undefined), 'Control+Alt+Space', 'hold Ctrl+Alt+Space by default');
 assert.strictEqual(vo.voiceShortcut('Alt+Shift+Space'), 'Alt+Shift+Space');
 assert.strictEqual(vo.voiceShortcut('off'), '');
@@ -1046,6 +1046,8 @@ console.log('first-launch setup: ok');
 require('./whisper-logic.js').catch((err) => { console.error(err); process.exitCode = 1; });
 // Voice on Linux: Chromium's microphone into the same listener (test/voice-linux.js).
 require('./voice-linux.js').catch((err) => { console.error(err); process.exitCode = 1; });
+// The wake word on Linux: whisper on each stretch of speech (test/wake-linux.js).
+require('./wake-linux.js').catch((err) => { console.error(err); process.exitCode = 1; });
 
 // ---- whisper-cli: checked against the checksum shipped beside it (whisper.js binaryOk) ----
 {

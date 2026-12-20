@@ -55,6 +55,8 @@
     $('wake').checked = v.wakeWord;
     $('wake').disabled = !!v.voice;
     if (v.voice) $('wake-note').textContent = v.voice;
+    // Linux: whisper hears her name there, so the row says what that means (main.js setupView).
+    else if (v.note) { const n = $('wake-note'); n.dataset.base = n.dataset.base || n.textContent; n.textContent = `${n.dataset.base} ${v.note}`; }
     $('mic-section').hidden = v.mic === 'none';
     $('mic-state').dataset.state = v.mic;
     $('mic-state').textContent = v.mic === 'granted' ? '✓ On' : v.mic === 'missing' ? 'Off' : 'Could not check';

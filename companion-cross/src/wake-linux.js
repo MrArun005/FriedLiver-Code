@@ -1,0 +1,160 @@
+// The wake word on Linux: "Hey Maya", or "Maya" as the first thing said, heard by whisper.cpp, since Linux has no
+// speech recognizer of its own to listen for a name (Windows uses System.Speech, voice-win.js; the Mac its own,
+// companion-app). While the wake word is on and not muted, the microphone stays open (voice-linux.js LinuxMic) and its
+// sound goes through the same endpointing as a request (vad.js). Each stretch of speech that ends in half a second of
+// quiet, or its first 3 s while it goes on, is transcribed alone by whisper (short audio, so whisper's encoder looks
+// at little: whisper.audioContext) and matched as on Windows and the Mac (wake.matchWakeAny: the name first, or after
+// "hey"; "I told Maya" and "Mayan ruins" do not wake her; a repeated name is taken once). Heard: the same `wake` event
+// Windows' helper sends, with where in the microphone's sound the request starts (micMs), so WhisperListener hears
+// the request from there (its ring of the last 8 s): the whole stretch again when words came after the name ("Maya,
+// open Notes" is not said twice; the name is taken off the front, voice-win.js stripWake), else from where the name
+// ended. Not heard: the sound is dropped at once. In memory only: nothing is written, nothing leaves the computer.
+// Cost guards: stretches under 250 ms are not transcribed, at most the first 3 s of one is, one whisper at a time
+// (a stretch that ends while one runs is dropped), none while Maya speaks or in the orb's quiet after a stop.
+// Pure (whisper and the clock are passed in): test/wake-linux.js checks it; CI's voice bench runs it with whisper.
+const vad = require('./vad');
+const wake = require('./wake');
+
+const BYTES_PER_MS = 32; // 16 kHz mono 16-bit
+/** What the endpointing counts as one stretch of speech: it ends after this much quiet (longer than a request's 300 ms, so a short pause inside a sentence does not start a new one, where "Maya" would count as said first). */
+const PAUSE_MS = 500;
+/** Shorter than this, a stretch cannot hold "Maya" (a cough, a click): not transcribed. A first value, not measured. */
+const MIN_MS = 250;
+/** Only the first this much of a stretch is transcribed: the name comes first, or it does not count. */
+const MAX_MS = 3000;
+/** A stretch with no pause in it this long is the room's own sound (a fan, music): the quiet is measured again from it. */
+const NOISE_MS = 10_000;
+/** After a wake, nothing else wakes her this long (the request is being heard). */
+const HOLD_MS = 2000;
+/** whisper's threads for the wake word: at most half the computer's cores, at most 4, so it never takes them all. */
+const threads = (cpus = require('os').cpus().length) => Math.max(1, Math.min(4, Math.floor(cpus / 2)));
+
+const fold = (s) => String(s).normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase();
+const WORD = /[\p{L}\p{N}']+/gu;
+
+/** The words whisper is told came before: just the names ("Maya."), so it spells hers as written. */
+function wakePrompt(names) {
+  const kept = [...new Set((names || []).map(wake.cleanName))].filter((n) => /^[\p{L}\p{N} .'-]{1,24}$/u.test(n)).slice(0, 3);
+  return kept.length ? `${kept.join(', ')}.` : '';
+}
+
+/**
+ * How sure whisper was of the wake phrase: the mean probability of its words (the greeting and the name, each word's
+ * least sure token: whisper.fullResult), as Windows' helper takes the mean confidence of the name's words. `words`
+ * are whisper's, `text` what it heard, `rest` what came after the name (wake.matchWakeAny). Undefined when whisper's
+ * words do not line up with the text (then only High sensitivity takes "hey Maya", and the name alone never wakes
+ * her: wake-controls.js).
+ */
+function wakeConfidence(words, text, rest, names) {
+  const heard = String(text || '');
+  const before = heard.slice(0, Math.max(0, heard.length - String(rest || '').length)).match(WORD) || [];
+  if (!before.length || !Array.isArray(words) || words.length < before.length) return undefined;
+  for (let i = 0; i < before.length; i++) if (fold(words[i].word) !== fold(before[i])) return undefined;
+  const known = new Set([...wake.GREETINGS, ...(names || []).flatMap((n) => wake.nameForms(n)).flatMap((f) => fold(f).match(WORD) || [])]);
+  const ps = [];
+  for (let i = before.length - 1; i >= 0 && known.has(fold(before[i])); i--) ps.push(words[i].p);
+  if (!ps.length || ps.some((p) => typeof p !== 'number' || !Number.isFinite(p))) return undefined;
+  return ps.reduce((a, b) => a + b, 0) / ps.length;
+}
+
+/**
+ * Listens for the name in the microphone's sound. push(pcm, at) with each piece as it comes (16 kHz mono 16-bit, `at`
+ * its byte offset since the microphone opened); start() / stop(). transcribe(pcm, promptText) resolves whisper's
+ * { text, words } (whisper.transcribe with full). allowed(): false while she must not wake (Maya speaking, the
+ * quiet after a stop). onWake(event) gets { kind: 'wake', heard, confidence, micMs, endMs }; onFailure(err) a
+ * whisper that failed. `stats` counts what happened to each stretch, for the tests and the bench.
+ */
+class WakeSpotter {
+  constructor({ transcribe, names = () => [wake.MAYA], bare = () => true, allowed = () => true, onWake = () => {}, onFailure = () => {}, now = Date.now, pauseMs = PAUSE_MS, minMs = MIN_MS, maxMs = MAX_MS, noiseMs = NOISE_MS, holdMs = HOLD_MS, minRms = 300 } = {}) {
+    Object.assign(this, { transcribe, names, bare, allowed, onWake, onFailure, now, pauseMs, minMs, maxMs, noiseMs, holdMs, minRms });
+    this.on = false;
+    this.ep = null;
+    this.base = 0; // the byte offset of the endpointer's first sample
+    this.seg = null; // { startMs, allowed, judged, quietest }
+    this.floor = null; // the room's quiet, carried from one stretch to the next
+    this.busy = false;
+    this.gen = 0;
+    this.lastWake = -Infinity;
+    this.stats = { stretches: 0, short: 0, busy: 0, held: 0, transcribed: 0, wakes: 0, notWake: 0, failed: 0 };
+  }
+
+  start() { if (this.on) return; this.on = true; this.reset(); }
+  stop() { this.on = false; this.gen++; this.reset(); }
+  /** Forgets the sound so far (the microphone closed, or it starts again). */
+  reset() { if (this.ep) this.ep.clear(); this.ep = null; this.seg = null; }
+
+  push(pcm, at) {
+    if (!this.on || !pcm || !pcm.length) return;
+    if (!this.ep) {
+      this.ep = new vad.Endpointer({ pauseMs: this.pauseMs, endMs: 3_600_000, minRms: this.minRms });
+      if (this.floor != null) this.ep.floor = this.floor;
+      this.base = at;
+    }
+    const ep = this.ep;
+    for (const ev of ep.push(pcm)) {
+      if (ev.type === 'start') this.seg = { startMs: ev.atMs, allowed: !!this.allowed(), judged: false, quietest: Infinity };
+      else if (ev.type === 'pause') {
+        if (this.seg && !this.seg.judged) this.judge(false);
+        this.next(ep.floor);
+        return;
+      }
+    }
+    const seg = this.seg;
+    if (!seg) return;
+    seg.quietest = Math.min(seg.quietest, vad.rms(pcm, 0, Math.floor(pcm.length / 2)));
+    const long = ep.nowMs - seg.startMs;
+    if (!seg.judged && long + 60 >= this.maxMs) this.judge(true);
+    if (seg.judged) {
+      // Judged and still going: its sound is not needed any more.
+      ep.kept = [];
+      ep.keptBytes = 0;
+      if (long >= this.noiseMs) this.next(Math.max(ep.floor, seg.quietest));
+    }
+  }
+
+  /** The stretch is over: the next one starts with a fresh endpointer and the room's quiet as measured. */
+  next(floor) {
+    this.floor = floor;
+    this.reset();
+  }
+
+  /** One stretch, ended (or its first maxMs): transcribed when it may hold the name, else dropped. */
+  judge(long) {
+    const ep = this.ep;
+    const seg = this.seg;
+    seg.judged = true;
+    this.stats.stretches++;
+    // The speech began 3 frames (60 ms) before the endpointer said so (vad.js startFrames).
+    const speechMs = long ? this.maxMs : ep.speechEndMs - seg.startMs + 60;
+    if (speechMs < this.minMs) { this.stats.short++; return; }
+    if (!seg.allowed || !this.allowed() || this.now() - this.lastWake < this.holdMs) { this.stats.held++; return; }
+    if (this.busy) { this.stats.busy++; return; }
+    const all = ep.audio();
+    const startBytes = this.base + ep.samples * 2 - ep.keptBytes;
+    const pcm = Buffer.from(all.subarray(0, Math.min(all.length, this.maxMs * BYTES_PER_MS)));
+    const endBytes = startBytes + pcm.length;
+    const gen = this.gen;
+    const names = this.names();
+    this.busy = true;
+    this.stats.transcribed++;
+    Promise.resolve()
+      .then(() => this.transcribe(pcm, wakePrompt(names)))
+      .then((r) => {
+        if (gen !== this.gen || !this.on) return;
+        const text = String((r && r.text) || '').trim();
+        const m = wake.matchWakeAny(text, names, !!this.bare());
+        if (!m) { this.stats.notWake++; return; }
+        if (!this.allowed()) { this.stats.held++; return; }
+        // Words after the name: the request is heard from the start of the stretch (the name is taken off its front);
+        // the name alone: from where it ended, so the quiet after it is not taken for the end of a request.
+        const cut = Math.floor((m.rest ? startBytes : endBytes) / BYTES_PER_MS);
+        this.lastWake = this.now();
+        this.stats.wakes++;
+        this.onWake({ kind: 'wake', heard: text, confidence: wakeConfidence(r.words, text, m.rest, names), micMs: cut, endMs: cut });
+      })
+      .catch((err) => { if (gen === this.gen) { this.stats.failed++; this.onFailure(err); } })
+      .finally(() => { pcm.fill(0); this.busy = false; });
+  }
+}
+
+module.exports = { BYTES_PER_MS, PAUSE_MS, MIN_MS, MAX_MS, NOISE_MS, HOLD_MS, threads, wakePrompt, wakeConfidence, WakeSpotter };

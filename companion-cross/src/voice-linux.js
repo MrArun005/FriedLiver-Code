@@ -1,20 +1,23 @@
-// Voice on Linux: click the orb (or the menu's Talk to FriedLiver), or press the talk shortcut, say what to do and stop
-// talking. The request is heard by whisper.cpp on this computer, through the same WhisperListener as on Windows
-// (voice-win.js): the same endpointing (vad.js: 300 ms of quiet transcribes the words so far, 1.5 s ends it), the
-// same early final, the same partial/final events main.js passes to the panel, the orb and the editor link (followUp.js
-// only judges listening on after an answer, which goes with the wake word: not on Linux yet). Only the microphone
-// differs: Windows' helper reads it with waveIn; here it is Chromium's own audio input (getUserMedia in a
-// hidden window of the app's own, mic.html), so no other program has to be installed. Its samples come at the audio
+// Voice on Linux: say "Hey Maya" (or "Maya" first) with the wake word on, click the orb (or the menu's Talk to
+// FriedLiver), or press the talk shortcut, say what to do and stop talking. The request is heard by whisper.cpp on this
+// computer, through the same WhisperListener as on Windows (voice-win.js): the same endpointing (vad.js: 300 ms of
+// quiet transcribes the words so far, 1.5 s ends it), the same early final, the same partial/final events main.js
+// passes to the panel, the orb and the editor link (followUp.js judges listening on after an answer, as on Windows).
+// The microphone differs: Windows' helper reads it with waveIn; here it is Chromium's own audio input (getUserMedia in
+// a hidden window of the app's own, mic.html), so no other program has to be installed. Its samples come at the audio
 // device's rate as floats; they are mixed to one channel by Web Audio (the page's node has one input) and turned into
 // 16 kHz mono 16-bit here, the shape whisper-cli and the endpointing take. In memory only: nothing is written.
-// Not here (yet): the wake word (Windows' System.Speech) and hold-to-talk's "let go" (Electron hears a shortcut's
-// press only; Windows' helper watches the key itself). The talk shortcut therefore starts listening and the pause in
-// speech ends it, as a click on the orb does; pressed again, it sends what was heard.
+// The wake word differs too: Windows' System.Speech listens for the name; Linux has no such recognizer, so LinuxMic
+// hands the sound to wake-linux.js, which transcribes each stretch of speech with whisper and sends the same `wake`
+// event when it starts with the name. Not here: hold-to-talk's "let go" (Electron hears a shortcut's press only;
+// Windows' helper watches the key itself). The talk shortcut therefore starts listening and the pause in speech ends
+// it, as a click on the orb does; pressed again, it sends what was heard.
 // The pure parts (conversion, the shortcut's presses, what the menu says, when voice is ready) are checked by
 // test/voice-linux.js (run by test/run.js); the Electron part takes Electron's objects as arguments, so it is checked
 // there too with stand-ins. Not yet tried on a real Linux desktop or microphone.
 const path = require('path');
 const vad = require('./vad');
+const { WakeSpotter } = require('./wake-linux');
 
 const RATE = vad.RATE;
 
@@ -92,24 +95,30 @@ const okRate = (r) => typeof r === 'number' && Number.isFinite(r) && r >= 8000 &
 /**
  * The microphone for WhisperListener (its `helper`), answering the commands it sends Windows' helper: `capture-on`
  * opens the microphone and says {capturing: true} once it is open, then hands over {pcm} (16 kHz mono 16-bit) as it
- * comes; `capture-off` closes it and says {capturing: false}. `wake-off` and `watch-space` mean nothing here (no wake
- * word, no key watching on Linux). A microphone that does not open says {error, code: 'audio'}, which main.js turns
- * into "No microphone found" (voice.micMessage).
+ * comes; `capture-off` closes it and says {capturing: false}. `wake-on` / `wake-off` (wakeOn, wakeOff) listen for
+ * the name in that sound, or stop (wake-linux.js, given as `wake`: its options but onWake); its {kind: 'wake', heard,
+ * confidence, micMs} goes out as Windows' helper's does. `watch-space` means nothing here (no key watching on Linux).
+ * A microphone that does not open says {error, code: 'audio'}, which main.js turns into "No microphone found"
+ * (voice.micMessage).
  * open({ onAudio(floats, rate), onError(message) }) resolves { close() } once audio flows, or rejects with why not.
  */
 class LinuxMic {
-  constructor(onEvent, { open }) {
+  constructor(onEvent, { open, wake = null }) {
     this.onEvent = onEvent;
     this.open = open;
     this.want = false;
     this.gen = 0; // each opening; samples or errors from an older one are dropped
     this.src = null;
     this.resampler = null;
+    this.sent = 0; // bytes handed over since the microphone opened: where each piece is, for the wake word's micMs
+    this.spotter = wake ? new WakeSpotter({ ...wake, onWake: (e) => this.onEvent(e) }) : null;
   }
 
   send(word) {
     if (word === 'capture-on') void this.on(); // it says what went wrong itself (fail)
     else if (word === 'capture-off') this.off();
+    else if (word === 'wake-on') this.wakeOn();
+    else if (word === 'wake-off') this.wakeOff();
   }
 
   async on() {
@@ -129,6 +138,8 @@ class LinuxMic {
     }
     if (gen !== this.gen || !this.want) { try { src.close(); } catch { /* gone */ } return; }
     this.src = src;
+    this.sent = 0;
+    this.spotter?.reset();
     this.onEvent({ kind: 'capturing', on: true, front: '' });
   }
 
@@ -136,7 +147,11 @@ class LinuxMic {
     if (!okRate(rate)) return;
     if (!this.resampler || this.resampler.from !== rate) this.resampler = new Resampler(rate);
     const pcm = this.resampler.push(floats);
-    if (pcm.length) this.onEvent({ kind: 'pcm', pcm });
+    if (!pcm.length) return;
+    const at = this.sent;
+    this.sent += pcm.length;
+    this.onEvent({ kind: 'pcm', pcm });
+    this.spotter?.push(pcm, at);
   }
 
   off() {
@@ -146,6 +161,7 @@ class LinuxMic {
     const src = this.src;
     this.src = null;
     this.resampler = null;
+    this.spotter?.reset();
     if (src) { try { src.close(); } catch { /* gone */ } }
     this.onEvent({ kind: 'capturing', on: false });
   }
@@ -156,13 +172,15 @@ class LinuxMic {
     this.gen++;
     this.src = null;
     this.resampler = null;
+    this.spotter?.stop();
     if (src) { try { src.close(); } catch { /* gone */ } }
     this.onEvent({ kind: 'error', code: 'audio', message: `The microphone didn't start: ${String(message || 'no reason given').slice(0, 200)}` });
   }
 
-  wakeOn() {}
-  wakeOff() {}
-  dispose() { this.off(); }
+  /** Listens for the name in the sound while the microphone is open (WhisperListener opens it: capture-on). */
+  wakeOn() { this.spotter?.start(); }
+  wakeOff() { this.spotter?.stop(); }
+  dispose() { this.spotter?.stop(); this.off(); }
 }
 
 /**
@@ -271,21 +289,30 @@ function pressAction(state, now, listening) {
   return since >= PRESS_GAP_MS ? 'finish' : 'ignore';
 }
 
-/** What the menu says under Wake Word on Linux: her name does not wake her yet, and how to talk instead. */
-function wakeMenuLines(shortcutLabel) {
-  const press = shortcutLabel ? `, or press ${shortcutLabel} and speak` : '';
+// What is said about the wake word on Linux: there it is whisper that listens for her name, so what people say near
+// the computer is turned into text on it, a stretch at a time, while the wake word is on (not when muted or off).
+/** Said when it is turned on, and under the setup's wake word row. */
+const WAKE_PRIVACY = 'On Linux, while it listens, what is said near the computer is turned into text on this PC to hear her name; nothing of it is kept or sent.';
+/** The menu's lines under Wake Word on Linux (where Windows says its own small recognizer listens). */
+function wakeMenuLines(why = '') {
   return [
-    "Her name doesn't wake her on Linux yet",
-    `To talk: click Maya at the top${press}`,
-    'She sends it when you stop talking',
+    'Heard by whisper on this PC, a few seconds at a time',
+    'Nothing of it is kept or sent',
+    ...(why ? [why] : []),
   ];
 }
-/** The tray's tooltip on Linux. */
-function trayWords(shortcutLabel) {
-  return `Companion · Her name doesn't wake her on Linux yet: click Maya at the top${shortcutLabel ? ` or press ${shortcutLabel}` : ''} to talk`;
+/**
+ * The tray's tooltip on Linux: as Windows' (wake-controls.js trayWords), saying how her name is heard while it listens,
+ * why it waits when the speech model is not ready (`why`, notReady), and how to talk when the wake word is off.
+ */
+function trayWords(state, phrase, shortcutLabel = '', why = '') {
+  switch (state) {
+    case 'listening': return `Companion · Listening for “${phrase}”, heard by whisper on this PC, nothing kept (Ctrl+Alt+M mutes)`;
+    case 'muted': return 'Companion · Wake word muted: not listening (Ctrl+Alt+M listens again)';
+    case 'paused': return why ? `Companion · Wake word on, waiting: ${why}` : 'Companion · Wake word on, waiting while the microphone is busy';
+    default: return `Companion · Click Maya at the top${shortcutLabel ? ` or press ${shortcutLabel}` : ''} to talk, or turn on Settings › Wake Word`;
+  }
 }
-/** Said when the wake word is asked for on Linux (the menu, the first-run setup). */
-const WAKE_WHY = "Her name doesn't wake her on Linux yet: click Maya at the top, or use the talk shortcut, to talk.";
 
 /**
  * Whether a request can be heard now on Linux, where whisper is the only recognizer: '' when it can, else what to say.
@@ -301,4 +328,4 @@ function notReady({ bin, accurate, state, getting, failed }) {
   return 'Getting the speech model ready; try again in a moment.';
 }
 
-module.exports = { RATE, toInt16, Resampler, asFloats, okRate, LinuxMic, PARTITION, chromiumMic, PRESS_GAP_MS, pressAction, wakeMenuLines, trayWords, WAKE_WHY, notReady };
+module.exports = { RATE, toInt16, Resampler, asFloats, okRate, LinuxMic, PARTITION, chromiumMic, PRESS_GAP_MS, pressAction, WAKE_PRIVACY, wakeMenuLines, trayWords, notReady };

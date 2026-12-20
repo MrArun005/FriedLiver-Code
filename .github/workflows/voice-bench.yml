@@ -4,10 +4,12 @@ name: Voice bench
 # from a neural voice (Piper, en_US-ljspeech-high: public domain; the demo's lines and a few commands, two takes each):
 # Windows' own recognizer (System.Speech, before) against whisper.cpp models, CPU only, on CI's Windows runner, and the
 # Mac's on-device SFSpeechRecognizer against whisper.cpp on CI's Mac. Tables go to the run's summary
-# (companion-cross/test/voice-bench.js; docs/VOICE.md has the numbers that chose the model).
+# (companion-cross/test/voice-bench.js; docs/VOICE.md has the numbers that chose the model). On CI's Ubuntu runner,
+# the wake word on Linux: clips that should and should not wake her, heard by whisper through the app's own path
+# (companion-cross/test/wake-linux-bench.js, from test/fixtures/wake-linux.said.txt).
 on:
   push:
-    paths: ['.github/workflows/voice-bench.yml', 'companion-cross/src/whisper.js', 'companion-cross/src/vad.js', 'companion-cross/src/voice-win.js', 'companion-app/Sources/CompanionCore/Whisper.swift', 'companion-cross/test/voice-bench.js', 'companion-cross/test/fixtures/voice-bench.said.txt', 'companion-cross/scripts/build-whisper.sh']
+    paths: ['.github/workflows/voice-bench.yml', 'companion-cross/src/whisper.js', 'companion-cross/src/vad.js', 'companion-cross/src/voice-win.js', 'companion-app/Sources/CompanionCore/Whisper.swift', 'companion-cross/test/voice-bench.js', 'companion-cross/test/fixtures/voice-bench.said.txt', 'companion-cross/scripts/build-whisper.sh', 'companion-cross/src/wake-linux.js', 'companion-cross/src/voice-linux.js', 'companion-cross/test/wake-linux-bench.js', 'companion-cross/test/fixtures/wake-linux.said.txt']
   workflow_dispatch:
 
 permissions:
@@ -54,7 +56,24 @@ jobs:
           PY
             done
           done < companion-cross/test/fixtures/voice-bench.said.txt
-          ls -la "$out"
+          # The wake word on Linux: lines that should wake her and lines that should not, one take each, in a folder of
+          # their own (the Mac's check below takes every clip at the top).
+          mkdir -p "$out/wake"
+          while IFS=$'\t' read -r id expect sentence; do
+            [ -n "$id" ] || continue
+            printf '%s\n' "$sentence" | "$RUNNER_TEMP/piper/bin/python" -m piper -m "$voice/v.onnx" -c "$voice/v.onnx.json" --length-scale 1.1 --sentence-silence 0.35 -f "$out/wake/$id.wav"
+            python3 -I - "$out/wake/$id.wav" <<'PY'
+          import sys, wave
+          f = sys.argv[1]
+          with wave.open(f, 'rb') as w:
+              params, frames = w.getparams(), w.readframes(w.getnframes())
+          pad = lambda s: b'\0' * int(params.framerate * s) * params.sampwidth * params.nchannels
+          with wave.open(f, 'wb') as w:
+              w.setparams(params)
+              w.writeframes(pad(0.8) + frames + pad(0.6))
+          PY
+          done < companion-cross/test/fixtures/wake-linux.said.txt
+          ls -la "$out" "$out/wake"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bench-voices
@@ -90,6 +109,31 @@ jobs:
           name: bench-windows
           path: ${{ runner.temp }}/voices/voice-bench-*.json
           if-no-files-found: warn
+
+  linux:
+    needs: voices
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: companion-cross
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bench-voices
+          path: ${{ runner.temp }}/voices
+      - name: Build whisper.cpp
+        run: scripts/build-whisper.sh
+      # Each clip through LinuxMic with the wake word on and WhisperListener, as the app hears its microphone: "wake"
+      # lines must wake her (Normal sensitivity) and hand on the request, "no" lines must not, silence runs no whisper.
+      - name: The wake word on Linux, heard by whisper
+        run: node test/wake-linux-bench.js "$RUNNER_TEMP/voices/wake" test/fixtures/wake-linux.said.txt "$RUNNER_TEMP/models"
 
   mac:
     needs: voices
