@@ -73,6 +73,19 @@ Start-Sleep -Milliseconds 900
 Start-Sleep -Milliseconds 2500`], { stdio: 'inherit' });
       takePicture(path.join(shots, 'win32-menu.png'));
       assert.strictEqual(gone, false, 'still running with its menu open');
+
+      // Maya at the top, under the pointer: the see-through window must hear the pointer (forwarded moves), so the
+      // type box opens under the orb (#107). A picture only: whether the box shows is read from it by a person.
+      // island.js place(): the window's middle is the work area's; the orb is 4 + 6 px down and 26 px tall.
+      execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', String.raw`Add-Type -AssemblyName System.Windows.Forms
+Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, System.UIntPtr e);'
+$a = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(($a.Left + [int]($a.Width / 2) - 1), ($a.Top + 23))
+Start-Sleep -Milliseconds 300
+[W.M]::mouse_event(1, 1, 0, 0, [System.UIntPtr]::Zero)
+Start-Sleep -Milliseconds 1200`], { stdio: 'inherit' });
+      takePicture(path.join(shots, 'win32-island-hover.png'));
+      assert.strictEqual(gone, false, 'still running with the pointer on Maya');
     }
     console.log('cards-live: all checks pass; picture at', picture);
   } finally {
