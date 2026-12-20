@@ -3,6 +3,7 @@
 // the page sends, and the file the editor and the Companion share the character through. Pure: the host, the page,
 // the Companions' tests and this extension's tests agree on it.
 import { isUiMode, isWorkMode, type UiMode, type WorkMode } from './appControlMode';
+import type { MayaState } from './maya';
 import { readyToAct, type PermissionRow, type SetupPlatform } from './setup';
 
 /** The steps, in order. "permissions" is left out when the OS has already granted all of them. */
@@ -92,6 +93,10 @@ export interface FlowView {
   dragHint: string[];
   /** Whether the setup was finished before (opened again from the command or the Companion). */
   finished: boolean;
+  /** Maya, the Companion: running (linked to this window), installed, or not found (host/maya.ts). */
+  maya?: MayaState;
+  /** Hands-free (friedliver.system.handsFree, the user's own value) is on. */
+  handsFree?: boolean;
 }
 
 /** Whether a row still needs the person: missing, or the OS could not say. */
@@ -176,8 +181,10 @@ export type FlowMessage =
   | { type: 'choose'; choices: SetupChoices }
   | { type: 'open'; key: string }
   | { type: 'reveal' }
-  /** Where to download the Companion (the host opens its own fixed page). */
+  /** Open Maya, or where to get her (the host starts only her fixed install, or opens its own fixed page). */
   | { type: 'companion' }
+  /** Turn on hands-free: the host runs its command, whose modal still asks. */
+  | { type: 'handsFree' }
   | { type: 'checkAgent'; agent: SetupAgent }
   | { type: 'signIn'; agent: SetupAgent }
   | { type: 'try' }
@@ -208,6 +215,7 @@ export function parseFlowMessage(raw: unknown): FlowMessage | null {
     case 'recheck':
     case 'reveal':
     case 'companion':
+    case 'handsFree':
     case 'try':
     case 'finish':
     case 'close':

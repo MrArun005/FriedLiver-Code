@@ -403,6 +403,16 @@
         "category": "FriedLiver"
       },
       {
+        "command": "friedliver.maya.open",
+        "title": "Open Maya",
+        "category": "FriedLiver"
+      },
+      {
+        "command": "friedliver.maya.menu",
+        "title": "Maya and Hands-Free…",
+        "category": "FriedLiver"
+      },
+      {
         "command": "friedliver.system.handsFreeOn",
         "title": "Turn On Hands-Free (Maya, Do It)",
         "category": "FriedLiver"
@@ -861,6 +871,12 @@
           "default": true,
           "scope": "application",
           "markdownDescription": "Take spoken requests from the separate Companion app (its mic button, or holding ⌥Space on a Mac / Ctrl+Alt+Space on Windows). The Companion turns speech into text on your computer and never keeps the audio; this window starts the agent once your first words are clear and passes what you say next to the same request. Saying \"stop\" stops it. The words reach this window over a local socket only you can open. See docs/VOICE.md."
+        },
+        "friedliver.maya.statusBar": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "Show **Maya** (the separate Companion app) on the left of the status bar: whether she is running and linked to this window, installed, or not installed, and whether hands-free is on. A click opens her menu: **Open Maya** (or **Get Maya**), turn hands-free on or off, its spending limit, and the setup. See docs/TRY-MAYA.md."
         },
         "friedliver.voice.agent": {
           "type": "string",

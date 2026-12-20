@@ -2,6 +2,7 @@
 // what the OS says, how the try-it went. No vscode here, so the whole flow is tested with the real logic and fake OS
 // answers (test/firstRun.test.ts); host/setupPage.ts puts it in a webview and wires it to the editor.
 import { canContinue, DEFAULT_CHARACTER, dragHints, firstStep, stepsFor, suggestAgent, type AgentTile, type FlowMessage, type FlowStep, type FlowView, type SetupAgent, type SetupChoices, type TryState } from '../shared/firstRun';
+import type { MayaState } from '../shared/maya';
 import type { SetupView } from '../shared/setup';
 
 export interface FlowDeps {
@@ -23,8 +24,14 @@ export interface FlowDeps {
   openPane(key: string): void;
   /** Shows the app in Finder, to drag into a permission list. */
   reveal(): void;
-  /** Opens the Companion's downloads (it ships in its own releases, not FriedLiver's). */
-  getCompanion(): void;
+  /** FriedLiver: Open Maya: starts the installed Companion, or offers its downloads (it ships in its own releases). */
+  openMaya(): void | PromiseLike<unknown>;
+  /** Whether Maya runs (linked to this window), is installed, or is not found; unset where the host can't tell. */
+  maya?(): MayaState;
+  /** Runs FriedLiver: Turn On Hands-Free, whose modal asks; never turns it on by itself. */
+  handsFreeOn(): void | PromiseLike<unknown>;
+  /** Whether hands-free is on (the user's own setting). */
+  handsFree?(): boolean;
   post(view: FlowView): void;
   close(): void;
   now(): number;
@@ -62,6 +69,8 @@ export class SetupFlow {
       try: this.tried,
       dragHint: dragHints(this.view.platform, this.view.rows, this.opened, this.deps.now()),
       finished: this.finished,
+      ...(this.deps.maya ? { maya: this.deps.maya() } : {}),
+      ...(this.deps.handsFree?.() ? { handsFree: true } : {}),
     };
   }
 
@@ -100,7 +109,12 @@ export class SetupFlow {
         this.deps.reveal();
         return;
       case 'companion':
-        this.deps.getCompanion();
+        await this.deps.openMaya();
+        this.deps.post(this.current());
+        return;
+      case 'handsFree':
+        await this.deps.handsFreeOn();
+        this.deps.post(this.current());
         return;
       case 'checkAgent':
         await this.deps.checkAgent(m.agent);

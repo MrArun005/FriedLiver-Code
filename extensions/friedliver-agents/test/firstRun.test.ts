@@ -34,6 +34,7 @@ import {
   type SetupChoices,
   type TryState,
 } from '../src/shared/firstRun';
+import type { MayaState } from '../src/shared/maya';
 import { setupRows, type PermissionRow, type SetupView } from '../src/shared/setup';
 
 const repo = path.join(__dirname, '..', '..', '..');
@@ -104,6 +105,7 @@ describe('the page’s messages', () => {
     expect(parseFlowMessage({ type: 'go', step: 'permissions' })).toEqual({ type: 'go', step: 'permissions' });
     expect(parseFlowMessage({ type: 'go', step: 'done; rm' })).toBeNull();
     expect(parseFlowMessage({ type: 'companion', url: 'https://example.com' })).toEqual({ type: 'companion' });
+    expect(parseFlowMessage({ type: 'handsFree', on: true })).toEqual({ type: 'handsFree' });
     expect(parseFlowMessage({ type: 'signIn', agent: 'codex', method: 'password' })).toEqual({ type: 'signIn', agent: 'codex' });
     expect(parseFlowMessage({ type: 'signIn', agent: 'copilot' })).toBeNull();
     expect(parseFlowMessage({ type: 'reveal', path: '/Applications/Evil.app' })).toEqual({ type: 'reveal' });
@@ -174,7 +176,7 @@ describe('the character shared with the Companion', () => {
 });
 
 /** The flow with fake OS answers and settings that keep what is applied. */
-function harness(opts: { platform?: SetupView['platform']; rows?: PermissionRow[]; saved?: SetupChoices; finished?: boolean; agents?: AgentTile[]; refuse?: SetupChoices; found?: Partial<Record<SetupAgent, AgentTile['state']>> } = {}) {
+function harness(opts: { platform?: SetupView['platform']; rows?: PermissionRow[]; saved?: SetupChoices; finished?: boolean; agents?: AgentTile[]; refuse?: SetupChoices; found?: Partial<Record<SetupAgent, AgentTile['state']>>; maya?: MayaState; handsFree?: boolean } = {}) {
   let now = 1_000_000;
   let rows = opts.rows ?? mac({ ...ALL_MAC, accessibility: 'missing' });
   const saved: SetupChoices = { ...opts.saved };
@@ -206,7 +208,10 @@ function harness(opts: { platform?: SetupView['platform']; rows?: PermissionRow[
       return { status: 'passed', app: 'TextEdit', steps: [{ what: 'Opened TextEdit', ok: true }, { what: 'Read it back', ok: true }] };
     },
     openPane: (k) => void calls.push(`open ${k}`),
-    getCompanion: () => void calls.push('companion'),
+    openMaya: () => void calls.push('companion'),
+    ...(opts.maya ? { maya: () => opts.maya ?? 'missing' } : {}),
+    handsFreeOn: () => void calls.push('handsFree'),
+    handsFree: () => !!opts.handsFree,
     reveal: () => void calls.push('reveal'),
     post: (v) => {
       views.push(v);
@@ -348,6 +353,29 @@ describe('the flow', () => {
     await h.flow.handle({ type: 'ready' });
     expect(h.last().step).toBe('agent');
     expect(h.last().finished).toBe(true);
+  });
+
+  it('says whether Maya runs, is installed or is missing, and whether hands-free is on', async () => {
+    for (const maya of ['running', 'installed', 'missing'] as const) {
+      const h = harness({ maya, handsFree: maya === 'running' });
+      await h.flow.handle({ type: 'ready' });
+      expect(h.last().maya).toBe(maya);
+      expect(!!h.last().handsFree).toBe(maya === 'running');
+    }
+    const unknown = harness();
+    await unknown.flow.handle({ type: 'ready' });
+    expect(unknown.last().maya).toBeUndefined();
+  });
+
+  it('the Maya button runs Open Maya and Turn on hands-free runs its command (whose modal asks), then redraws', async () => {
+    const h = harness({ maya: 'installed' });
+    await h.flow.handle({ type: 'ready' });
+    const drawn = h.views.length;
+    await h.flow.handle({ type: 'companion' });
+    await h.flow.handle({ type: 'handsFree' });
+    expect(h.calls).toEqual(['companion', 'handsFree']);
+    expect(h.views.length).toBe(drawn + 2);
+    expect(h.calls.filter((c) => c.startsWith('apply'))).toEqual([]);
   });
 });
 

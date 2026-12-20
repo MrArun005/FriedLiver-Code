@@ -51,6 +51,8 @@ export interface VoiceLinkDeps {
   now?(): number;
   /** How long a connection has to say hello (HELLO_MS; tests). */
   helloMs?: number;
+  /** How many Companions are linked now (said hello, still open): the editor's sign that Maya runs. */
+  linked?(count: number): void;
 }
 
 export class VoiceLink {
@@ -59,6 +61,8 @@ export class VoiceLink {
   private readonly token = randomBytes(24).toString('hex');
   private server: net.Server | undefined;
   private readonly sockets = new Set<net.Socket>();
+  /** The connections that said hello with the token: Companions linked to this window. */
+  private readonly greeted = new Set<net.Socket>();
   /** The connection that spoke last: answers go there. */
   private last: net.Socket | undefined;
   private focusedAt = 0;
@@ -91,6 +95,11 @@ export class VoiceLink {
     if (unix) await chmod(this.address, 0o600);
     this.focusedAt = focused ? this.now() : 0;
     await this.write();
+  }
+
+  /** How many Companions are linked to this window now. */
+  get companions(): number {
+    return this.greeted.size;
   }
 
   /** This window came to the front: the Companion's words come here now. */
@@ -155,6 +164,7 @@ export class VoiceLink {
       clearTimeout(timer);
       this.sockets.delete(socket);
       if (this.last === socket) this.last = undefined;
+      if (this.greeted.delete(socket)) this.deps.linked?.(this.greeted.size);
     });
     socket.on('data', (chunk: string) => {
       buffer += chunk;
@@ -178,6 +188,8 @@ export class VoiceLink {
           clearTimeout(timer);
           this.deps.log?.(`Voice link: a Companion connected (${this.sockets.size} open).`);
           this.last = socket;
+          this.greeted.add(socket);
+          this.deps.linked?.(this.greeted.size);
           socket.write(encodeVoice({ type: 'ready', workspace: this.deps.workspace() }));
           continue;
         }

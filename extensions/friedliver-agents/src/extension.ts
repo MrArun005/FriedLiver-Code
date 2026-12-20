@@ -43,6 +43,8 @@ import { HANDS_FREE_CONFIRM, isUiTool } from './shared/system';
 import type { ModeChange } from './shared/instant';
 import { NotesRun } from './host/notesRun';
 import { VoiceLink } from './host/voiceLink';
+import { realMayaSystem } from './host/maya';
+import { MayaButton } from './host/mayaButton';
 import { VoiceRun, type VoiceStopListener } from './host/voiceRun';
 import { DesktopLock } from './host/desktopLock';
 import { MachineLock } from './host/machineLock';
@@ -233,6 +235,10 @@ export class Controller {
   /** Voice from the Companion (host/voiceLink.ts, host/voiceRun.ts), while `friedliver.voice.companion` is on. */
   private voiceLink?: VoiceLink;
   private voiceRun?: VoiceRun;
+  /** Fires when a Companion links to this window's voice link or goes: Maya's status-bar item follows. */
+  private readonly mayaLinked = new vscode.EventEmitter<void>();
+  /** Maya in the status bar, and FriedLiver: Open Maya (host/mayaButton.ts). */
+  private mayaButton?: MayaButton;
   /** Started hidden by the Companion (host/startHidden.ts), until the person brings the window forward. */
   private startedHidden = false;
   /** The Live panel: pages and drawings agents write, played back line by line (liveWrite.ts). */
@@ -627,6 +633,9 @@ export class Controller {
       vscode.window.onDidChangeWindowState((w) => w.focused && this.hideFinished({ windowFocused: true, composerVisible: composerOnScreen(this.surfaces) })),
     );
 
+    // Maya (the Companion) in the status bar: running (linked here), installed or not; a click opens her menu.
+    this.mayaButton = new MayaButton(realMayaSystem(), () => (this.voiceLink?.companions ?? 0) > 0, this.mayaLinked.event);
+    context.subscriptions.push(this.mayaButton, this.mayaLinked);
     perfMark('start:voice');
     command('friedliver.newChat', (agent?: unknown) => this.newChat(isAgentKey(agent) ? agent : undefined));
     // The editor title's chat button (every tab, beside Split Editor): the same "New chat with…" picker.
@@ -2675,6 +2684,8 @@ export class Controller {
         this.systemLog.appendLine(`${new Date().toISOString()} setup try-it: ${result.status}${result.error ? ` (${result.error})` : ''}`);
         return result;
       },
+      maya: () => this.mayaButton?.state() ?? 'missing',
+      handsFree: () => sys().inspect<unknown>('handsFree')?.globalValue === true,
       // Finder with FriedLiver selected, to drag into Accessibility or Screen Recording when it isn't listed.
       reveal: () => {
         if (process.platform === 'darwin') execFile('/usr/bin/open', ['-R', appBundle(vscode.env.appRoot)], () => undefined);
@@ -2737,6 +2748,7 @@ export class Controller {
       workspace: () => vscode.workspace.name ?? '',
       agents: () => this.workforce.names(),
       log: (line) => this.log.warn(line),
+      linked: () => this.mayaLinked.fire(),
     });
     this.voiceRun = run;
     this.voiceLink = link;
@@ -2814,6 +2826,7 @@ export class Controller {
     this.voiceRun = undefined;
     this.voiceItem.hide();
     await link?.dispose().catch(() => undefined);
+    this.mayaLinked.fire();
   }
 
   /**

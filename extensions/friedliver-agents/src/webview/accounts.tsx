@@ -244,6 +244,10 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
           <Button variant="link" onClick={() => send({ type: 'systemSetup' })}>
             Check permissions
           </Button>
+          {' · '}
+          <Button variant="link" onClick={() => send({ type: 'maya' })} title="Open or get Maya, the Companion app; turn hands-free on or off">
+            Maya and hands-free…
+          </Button>
         </p>
       </div>
     </section>

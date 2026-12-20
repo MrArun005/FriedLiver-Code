@@ -337,6 +337,9 @@ export class AccountsPage implements vscode.Disposable {
       case 'systemHistory':
         await vscode.commands.executeCommand('friedliver.system.history');
         return;
+      case 'maya':
+        await vscode.commands.executeCommand('friedliver.maya.menu');
+        return;
       case 'check':
         await this.accounts.check(m.agent);
         return;

@@ -5,6 +5,33 @@ Skydive (see [APP-CONTROL-PLAN.md](https://github.com/MrArun005/FriedLiver-Code/
 "The model: Skydive"): "open TextEdit and type hello… and then save it as notes" starts on TextEdit after the
 first clause and gets "and then save it as notes" as more for the same request.
 
+## Setting up Maya from FriedLiver
+
+- **The Maya item** on the left of the status bar says how she is: **Maya** with a filled mic when a Companion is
+  running and linked to this window, **Maya** with an outlined mic when she is installed, **Get Maya** when she is not
+  found, and **· hands-free** after it when hands-free is on. *Linked* means the Companion is connected to this
+  window: it connects when it first passes words on, to the window most recently in front, so one that was started
+  but not talked to yet (or talks to another window) shows as installed. Turn the item off with
+  `friedliver.maya.statusBar`.
+- **Click it** for Maya's menu: **Open Maya** (or **Get Maya**), **Turn On Hands-Free** or **Turn Off Hands-Free**,
+  **Set Hands-Free Spending Limit…** and **Set Up App Control**. The hands-free entries run the same commands as the
+  Command Palette, so turning it on still asks on its confirmation first.
+- **Command Palette:** **FriedLiver: Open Maya** and **FriedLiver: Maya and Hands-Free…** do the same. Agents &
+  Accounts has a **Maya and hands-free…** link beside *Check permissions*.
+- **Open Maya:** when she is linked to this window it only says where she is (her orb at the top of the screen on
+  Windows and Linux, her icon in the menu bar on the Mac); when she is installed it starts her; when she is not
+  found it says what she is and offers **Get Maya**, the Companion's releases page.
+- **The setup's try-it step** shows **Open Maya**, **Get Maya** or **Maya is running ✓**, and **Turn on hands-free**
+  (or **Hands-free is on ✓**). That button asks the editor to run Turn On Hands-Free, whose confirmation still asks.
+
+Where FriedLiver looks for her (only these places, from what each installer does; it starts only these):
+
+| System | Where | From |
+| --- | --- | --- |
+| Windows | `%LOCALAPPDATA%\Programs\friedliver-companion\FriedLiver Companion.exe` | The Setup .exe: a per-user install named after the package, the program after the product (`companion-cross/package.json`). A folder picked with the setup's `/D` switch is not found. |
+| Mac | `/Applications/Companion.app` or `~/Applications/Companion.app`, whose Info.plist carries `dev.friedliver.companion` | `Companion-macos.zip` holds `Companion.app` (`companion-app/scripts/bundle.sh`). Anywhere else, Open Maya asks macOS for that id (`open -b`). |
+| Linux | `/opt/FriedLiver Companion/friedliver-companion`, or `/usr/bin/friedliver-companion` | The .deb. An .AppImage can be anywhere and is not found: start it yourself. |
+
 ## Using it
 
 - **Hold the shortcut and talk; let go to send.** **⌥Space** on a Mac, **Ctrl+Alt+Space** on Windows. Both can

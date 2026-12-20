@@ -473,6 +473,8 @@ export type AccountsMessage =
   /** Opens Set Up App Control, or the app control history. */
   | { type: 'systemSetup' }
   | { type: 'systemHistory' }
+  /** Maya's menu (host/mayaButton.ts): open or get her, hands-free, its spending limit. */
+  | { type: 'maya' }
   /** Writes friedliver.agents.custom (user settings) from the form; `editing` is the id it had. */
   | { type: 'saveAgent'; draft: AgentDraft; editing?: string }
   /** Asks first; the agent's chats stay. */
@@ -492,7 +494,7 @@ const isWhat = (v: unknown): v is CliWhat => v === 'install' || v === 'signIn' |
 export function parseAccountsMessage(raw: unknown, shown: readonly AgentKey[]): AccountsMessage | null {
   if (!isObj(raw) || typeof raw.type !== 'string') return null;
   const m = raw;
-  if (m.type === 'ready' || m.type === 'systemLog' || m.type === 'systemSetup' || m.type === 'systemHistory') return { type: m.type };
+  if (m.type === 'ready' || m.type === 'systemLog' || m.type === 'systemSetup' || m.type === 'systemHistory' || m.type === 'maya') return { type: m.type };
   if (m.type === 'setLinks') return m.mode === 'builtin' || m.mode === 'external' ? { type: 'setLinks', mode: m.mode } : null;
   if (m.type === 'setAppControl') return isUiMode(m.mode) ? { type: 'setAppControl', mode: m.mode } : null;
   if (m.type === 'setDoitOnlyListed') return typeof m.value === 'boolean' ? { type: 'setDoitOnlyListed', value: m.value } : null;

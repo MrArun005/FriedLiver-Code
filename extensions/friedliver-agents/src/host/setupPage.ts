@@ -1,9 +1,9 @@
 import * as vscode from 'vscode';
 import { parseFlowMessage, type FlowView, type SetupChoices } from '../shared/firstRun';
+import type { MayaState } from '../shared/maya';
 import { SETTINGS_PANES, type SetupView } from '../shared/setup';
 import { checkPermissions } from './permissionCheck';
 import { SetupFlow, type FlowDeps } from './setupFlow';
-import { RELEASES_PAGE } from './updateCheck';
 import { webviewHtml, webviewOptions } from './webviews';
 
 export const SETUP_PANEL = 'friedliver.setupPanel';
@@ -20,6 +20,10 @@ export interface SetupHost extends Pick<FlowDeps, 'agents' | 'checkAgent' | 'sig
   load(): Promise<{ choices: SetupChoices }>;
   /** Fires when the agents' sign-in changes, so the tiles follow. */
   onAgentsChanged?: vscode.Event<unknown>;
+  /** Maya, the Companion: running (linked to this window), installed or not found (host/maya.ts). */
+  maya?(): MayaState;
+  /** Whether hands-free is on (the user's own setting). */
+  handsFree?(): boolean;
 }
 
 /**
@@ -98,8 +102,12 @@ export class SetupPage implements vscode.Disposable {
         if (url) void vscode.env.openExternal(vscode.Uri.parse(url, true));
       },
       reveal: () => host?.reveal(),
-      // The Companion has its own releases (companion-v*): the releases page, filtered to them, newest first.
-      getCompanion: () => void vscode.env.openExternal(vscode.Uri.parse(`${RELEASES_PAGE}?q=Companion`, true)),
+      // FriedLiver: Open Maya (host/mayaButton.ts): starts her where her installer put her, or offers her downloads.
+      openMaya: () => vscode.commands.executeCommand('friedliver.maya.open'),
+      ...(host?.maya ? { maya: () => host.maya?.() ?? 'missing' } : {}),
+      // Its modal asks before hands-free is on; the page only asks for the command.
+      handsFreeOn: () => vscode.commands.executeCommand('friedliver.system.handsFreeOn'),
+      handsFree: () => host?.handsFree?.() === true,
       post: (view) => void this.post(view),
       close: () => panel.dispose(),
       now: () => Date.now(),

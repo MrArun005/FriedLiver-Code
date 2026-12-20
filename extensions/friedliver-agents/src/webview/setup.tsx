@@ -5,6 +5,7 @@
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { AGENT_TITLES, canContinue, MAYA, nextStep, prevStep, TRY_APP, TRY_LINE, wakePhrase, type AgentTile, type FlowMessage, type FlowStep, type FlowView } from '../shared/firstRun';
+import { mayaSetupButton } from '../shared/maya';
 import { readyToAct, type PermissionRow } from '../shared/setup';
 import { send } from './common';
 import { BrandMark, Button, ChoiceRow, Icon } from './ui';
@@ -171,6 +172,7 @@ function PermissionsStep({ view }: { view: FlowView }) {
 function TryStep({ view }: { view: FlowView }) {
   const t = view.try;
   const app = view.platform === 'win' ? TRY_APP.win : TRY_APP.mac;
+  const maya = mayaSetupButton(view.maya);
   return (
     <>
       <p class="hint">
@@ -216,13 +218,26 @@ function TryStep({ view }: { view: FlowView }) {
             'Waiting to hear you… (or type it in a chat: it works the same)'
           )}
         </p>
-        {!t.voiceHeard && (
-          <div class="setup-actions">
-            <Button size="sm" onClick={() => post({ type: 'companion' })}>
-              Get Maya’s voice
+        <div class="setup-actions">
+          {!t.voiceHeard && (maya.action ? (
+            <Button size="sm" onClick={() => post({ type: 'companion' })} data-maya={view.maya ?? 'missing'}>
+              {maya.label}
             </Button>
-          </div>
-        )}
+          ) : (
+            <span class="acct-status" data-state="signed-in" data-maya="running">
+              {maya.label}
+            </span>
+          ))}
+          {view.handsFree ? (
+            <span class="acct-status" data-state="signed-in" data-hands-free="on">
+              Hands-free is on ✓
+            </span>
+          ) : (
+            <Button size="sm" onClick={() => post({ type: 'handsFree' })} title="“Maya, do it”: FriedLiver asks you to confirm first" data-hands-free="off">
+              Turn on hands-free
+            </Button>
+          )}
+        </div>
       </div>
     </>
   );

@@ -21,8 +21,21 @@ Download the newest **FriedLiver** release's Windows installer and install it (o
 
 ## 3. Turn on hands-free in FriedLiver
 
-1. Command Palette (**Ctrl+Shift+P**) › **Turn On Hands-Free (Maya, Do It)**: the one click that allows it.
+1. Click **Maya** on the left of the status bar and choose **Turn On Hands-Free**, or Command Palette
+   (**Ctrl+Shift+P**) › **Turn On Hands-Free (Maya, Do It)**. Either way a confirmation asks: that click is what allows it.
 2. Keep **`friedliver.voice.companion`** on (it is by default): it lets the Companion's words reach this window.
+
+## From FriedLiver
+
+- **The Maya button** on the left of the status bar shows whether she is running (linked to this window), installed
+  or not installed, and whether hands-free is on. Click it for her menu: **Open Maya** (or **Get Maya**), hands-free
+  on or off, **Set Hands-Free Spending Limit…** and **Set Up App Control**.
+- **Command Palette › Open Maya** starts her when she is installed (Windows: in `%LOCALAPPDATA%\Programs\friedliver-companion`,
+  where her Setup puts her), says where she is when she is already linked, and offers **Get Maya** (this releases page)
+  when she is not found.
+- **Set Up App Control**'s last step has the same **Open Maya** / **Get Maya** button and **Turn on hands-free**.
+
+More in [VOICE.md](VOICE.md#setting-up-maya-from-friedliver).
 
 ## 4. Talk to her
 
