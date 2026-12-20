@@ -39,9 +39,10 @@ building its PDF report. Branch `feat/workforce`.
   agent called …"). "Hey Jarvis, …" for an unknown name is not taken as one.
 - Words that name no one go to the voice chat as before (`docs/VOICE.md`).
 - **The Companion's wake word**: the editor's link file lists the named agents (`agents`), and the Companion (Mac and
-  Windows) wakes on each of them as well as on its own name; the request then carries `to: "<name>"`. Its own
-  (character's) name still wakes it for the usual chat, and a named agent may have the character's name. The answer to
-  "how's it going" is a reply of its own, `said` (`agent`, `text`), shown over the character.
+  Windows) wakes on each of them as well as on its own name, Maya; the request then carries `to: "<name>"`. "Hey Maya"
+  still wakes it for the usual chat; the helper's look is never a name. A named agent's name of 4 letters or more
+  wakes it alone too, as the first thing said, as hers does. The answer to "how's it going" is a reply of its own,
+  `said` (`agent`, `text`), shown by the Companion.
 
 ## The desktop lock
 

@@ -46,12 +46,14 @@ Where FriedLiver looks for her (only these places, from what each installer does
   sends, Escape clears and closes it. For 30 seconds after a stop she does not start listening again by herself. Drag
   the button anywhere; it stays there until menu bar › **Put Maya Back at the Top**. Clicks outside its shapes go to
   the app below, and it takes the keyboard only while you type in its box.
-- **Only Maya (Hide the Character)**, in the menu bar, is on unless you turn it off, also on a Mac that ran an older
-  Companion: the character never shows, and what it would have said shows on the line under the orb. The wake word
-  then answers to **Maya** (unless you named it yourself), and the menu bar's *Character* submenu is called *Maya*
-  (*Maya › Voice Shortcut*, *Maya › Wake Word*). Turn it off to have the character back, as before.
+- **Show the Helper (capture, copy, read)**, in the menu bar (Windows and Linux: the tray's *Helper* menu), is off
+  unless you tick it: the helper is a small character for the tools (capture, copy, the shelf, reading aloud); hidden,
+  what it would have said shows on the line under the orb. Its look is only a look: the wake word is always **Maya**,
+  whatever the look and whether it shows. With it hidden the menu bar's submenu is called *Maya* (*Maya › Voice
+  Shortcut*, *Maya › Wake Word*); shown, *Helper*. It replaces *Only Maya (Hide the Character)*, kept in the same
+  setting, so a Companion that had Only Maya turned off still shows the helper.
 - **Set Up Maya…** is the menu bar's first item: the microphone and speech recognition with their live state, the wake
-  word with her name, Accurate Speech (with its download), Only Maya, and **Open FriedLiver's setup**. It opens by
+  word with her name, Accurate Speech (with its download), Show the Helper, and **Open FriedLiver's setup**. It opens by
   itself on the first launch and on any launch while the microphone or speech recognition is not allowed, or the wake
   word is off with no talk shortcut; at most once a launch, and never while you are talking to her. It opens centred
   on the screen, lower when that would put it under Maya's button.
@@ -112,9 +114,10 @@ Where FriedLiver looks for her (only these places, from what each installer does
   shortcut again. The name does not wake her on Linux yet, and the menu and the tray's tooltip say so. Heard by
   whisper.cpp only, so the speech model must be downloaded first (the first click starts that). See
   [Voice on Linux](#voice-on-linux): **not yet tried on a real Linux desktop or microphone.**
-- **Or say its name: "Hey FriedLiver"** — or any name you give it ("Hey Thor", "Hey IronMan"). Off until you turn
-  it on: *Character › Wake Word* on a Mac, *Settings › Wake Word* on Windows, where *Name…* sets the name (one to
-  three words). While it is on the Companion says "Listening for “Hey Thor”", the menu-bar icon (Mac) or the tray's
+- **Or say her name: "Hey Maya"**. Maya is the only name the Companion answers to: no other name, and never the
+  helper's look (the *Name…* and *Answer to “Maya”* items are gone; a name set by an older version is not read). Off
+  until you turn it on: *Maya › Wake Word* (or *Helper › Wake Word*) on a Mac, *Settings › Wake Word* on Windows.
+  While it is on the Companion says "Listening for “Hey Maya”", the menu-bar icon (Mac) or the tray's
   tooltip (Windows) says so, and the system shows its own microphone-in-use indicator. Say the name, then what you
   want, as if you had clicked the mic; once that request is sent it listens for its name again. More words while the
   agent works go into that request, as for hold-to-talk. It pauses while you take notes of a call.
@@ -124,10 +127,16 @@ Where FriedLiver looks for her (only these places, from what each installer does
   the command: "add a timer to the React app" or "skip the tests" still go to the agent. The music is Windows' own
   media session (what the volume flyout shows: Play, Pause, Next, Previous, so "pause" never starts music; "Nothing
   is playing" when no player has one), MPRIS on Linux. Timers by voice run 1 minute to 3 hours.
-- **Or just the name: "Jarvis, open Notepad".** *Wake Word › Name Alone* (off by default) lets the name wake it
-  without "Hey", when the name is the first thing you say: "I told Jarvis about it" does not wake it. Only for names
-  of 4 letters or more ("Max" still needs "Hey Max"), and it must be heard more surely than "Hey <name>" (Windows:
-  Low 0.8, Normal 0.6, High 0.5, against 0.75 / 0.45 / any). "Hey <name>" keeps working with it on.
+- **Or just her name: "Maya, open Notepad"**, and "Maya, Maya, open Notepad" too: always on (the *Name Alone* switch
+  is gone; it was off by default). Her name wakes her without "Hey" only as the first thing you say: "I told Maya about
+  it" does not wake her. Said twice or more at the start ("Maya, Maya", "Maya, hey Maya"), it wakes her once and the
+  request is what follows the last "Maya"; "Maya" alone wakes her and she listens for the request. A named agent's
+  name (4 letters or more) wakes it alone in the same way. On Windows the name alone must be heard more surely than
+  "Hey Maya" (Low 0.8, Normal 0.6, High 0.5, against 0.75 / 0.45 / any: `wake-controls.js` BARE_THRESHOLDS); the Mac
+  has one gate for both (`WakeGate`: the words' mean confidence on a final result, or partials in a row by
+  sensitivity), so it does not ask more of the name alone. *Fewer False Wakes* is off unless you choose it, as it was
+  before whenever the name alone was on (on CI's runner a name alone did not wake it with both). "Hey Maya" keeps
+  working.
 
 The request goes to the FriedLiver window that was in front most recently, to the agent in
 `friedliver.voice.agent` (`auto`: the agent of the chat you used last, else Claude), on the model in
@@ -215,9 +224,12 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
   a fresh one; once it has heard the name with words after it, it ends as a request does
   ([When the Mac stops listening](#when-the-mac-stops-listening)). In a quiet room nothing is recognized; while people talk near it, the Neural Engine runs the dictation
   model, roughly what dictation costs (a few percent of one core). That is why it is off unless you turn it on.
-- Matching is on words, any case or accent, the last time the phrase was said: "Hey Thor, open Notes" gives
-  "open Notes"; "they thought" and "hey thorough" do not wake it. With *Name Alone*, the name as the first words heard
-  counts too (`matchWake(text, name, bare)`, `Wake.match(_:name:bare:)`), never a name mid-sentence.
+- Matching is on words, any case or accent, the last time the phrase was said: "Hey Maya, open Notes" gives
+  "open Notes"; "Mayan ruins" and "hey mayan" do not wake it. Her name as the first words heard counts too
+  (`matchWake(text, name, bare)`, `Wake.match(_:name:bare:)`, always with bare for her), never a name mid-sentence;
+  the name said again at once ("Maya, Maya", "Maya, hey Maya") is taken with the first, and whisper's words after the
+  wake lose every repeat at the start too (`stripWake`, `WhisperModel.afterWake`). Windows' wake grammar takes the
+  name once or twice ("hey" optional when the name alone counts).
 
 ### The wake word's controls: indicator, mute, sensitivity
 
@@ -845,11 +857,13 @@ the token is closed. Anything else is ignored: there is no message that approves
   must hear 3 in 4 of the words and the app's name spelled right (the log shows what the recognizer heard
   before correction, from which grammar, and how sure it was); the helper must start, answer and stop; a picture of the listening
   state is kept (`companion-win-voice-listening`). Skipped with the reason where no recognizer is installed.
-- **The wake word on CI**: `scripts/wake-check.sh` (Mac) and `test/voice-win.js` (Windows) speak "Hey Thor, open …"
-  into a file; "Hey Thor" must be heard with the name chosen there, and the request after it. On Windows the wake
-  grammar says where the phrase ends in the audio and the rest is heard by dictation; a sentence without it must not
-  wake it; with *Fewer False Wakes* on, neither do three ordinary sentences that the wake grammar alone took for
-  "okay/hi Jarvis"; "Jarvis, open Notepad" wakes it with *Name Alone* on. The owner's scenario (`extensions/friedliver-agents/test/scenario.test.ts`) does this for five sentences
+- **The wake word on CI**: `scripts/wake-check.sh` (Mac) and `test/voice-win.js` (Windows) speak "Hey Maya, open …"
+  into a file; "Hey Maya" must be heard, and the request after it; the Mac also checks her name alone
+  (`WAKE_ALONE=1`: "Maya, open …"). On Windows the wake grammar says where the phrase ends in the audio and the rest
+  is heard by dictation; a sentence without it must not wake it; with *Fewer False Wakes* on, neither do three ordinary
+  sentences; "Maya, open Notepad" wakes it with the name alone allowed. (Until 2026-12-20 these said "Hey Thor" and
+  "Jarvis"; whether Windows' own synthetic voice saying "Maya" is heard on CI's runner is not yet known: the Maya demo
+  uses recorded audio because that voice's "Maya" was heard as "Lie to", `test/fixtures/maya-demo/SOURCE.txt`.) The owner's scenario (`extensions/friedliver-agents/test/scenario.test.ts`) does this for five sentences
   and sends each to FriedLiver.
 - **Voice test demo** (`node companion-cross/test/voice-demo.js`, Windows): voices from outside the machine through the
   app's own wake word, endpointing, whisper and command parser, in a page that opens in a new window with every clip
@@ -882,7 +896,7 @@ the token is closed. Anything else is ignored: there is no message that approves
 - **Accurate speech on CI's Windows** (`companion-cross.yml`, `test/whisper-win.js`): whisper-cli is built from the
   pinned source; the model is downloaded as on first use (progress to the end, SHA-256 matched, no partial file left);
   four sentences Windows speaks are heard through the endpointing and whisper (3 in 4 of the words, the app's name
-  spelled right) with a median under **1.5 s** from the end of the speech to the words; "Hey Thor, …" is found by the
+  spelled right) with a median under **1.5 s** from the end of the speech to the words; "Hey Maya, …" is found by the
   wake grammar and the rest heard by whisper; the helper's microphone capture answers (on GitHub's runner opening the
   input is refused, the same E_ACCESSDENIED as for notes, so the live part says so and is skipped); no sound file is
   written. The build step checks `resources\whisper\whisper-cli.exe` is in the app. Logic: `test/whisper-logic.js`

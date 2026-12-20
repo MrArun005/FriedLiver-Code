@@ -818,10 +818,12 @@ From install to a working "Hey <character>" in a few minutes, like Skydive's fir
 1. **Agent**: Claude, Codex, Gemini or Antigravity (Mac), each with its sign-in state from Agents & Accounts; the one
    already signed in is suggested. **Sign in…** opens that agent's card in Agents & Accounts, where the person signs in
    themselves: FriedLiver never signs in for them. Saved as `friedliver.voice.agent`.
-2. **Character**: the Companion's eight. Its name is the wake word ("Hey Fox"). Saved to
-   `~/.friedliver/companion/setup.json` (0600, 0700 folder, written whole), which both Companions read every two
-   seconds: they take the character, turn the wake word on, and say what they listen for. The Companions write the
-   same file when the character is picked there, so the page shows it.
+2. **No character step** (owner, 2026-12-19 and 2026-12-20): the Companion is Maya, and "Hey Maya" (or "Maya" alone,
+   as the first thing said) is the wake word whatever the helper looks like. The setup writes
+   `~/.friedliver/companion/setup.json` (0600, 0700 folder, written whole) as the steps are saved: the helper's look
+   (the default one unless chosen before), the wake word on, and her name for a Companion from before she was the
+   only one. Both Companions read it every two seconds: they take the look and the wake word and say what they listen
+   for; they write the same file when the look or the wake word changes there. The look never names her.
 3. **App control**: Careful (recommended first) or Do it (explained: money, caution and apps that hold secrets always
    ask; passwords are never typed; Do it asks again in a modal). Choosing turns on the tools that act in apps
    (`system_ui_*` and `system_window`, not `system_screen`).
@@ -843,7 +845,7 @@ From install to a working "Hey <character>" in a few minutes, like Skydive's fir
 6. **Try it**: a harmless task in the same calls an agent makes (`src/host/setupTry.ts`): open TextEdit (Mac) or
    Notepad (Windows), use the empty document it opens with or make a new one (⌘N / Ctrl+N; never one that has text),
    bring it to the front and fill in "Hello from FriedLiver: app control works." with the FriedLiver pointer showing,
-   then read the window back to see the line. Nothing is saved or closed. Below it: "say 'Hey Fox, open TextEdit and
+   then read the window back to see the line. Nothing is saved or closed. Below it: "say 'Hey Maya, open TextEdit and
    type hello'", ticked when a spoken request reaches the editor from the Companion.
 
 The Mac check is one fixed JXA script through osascript (macOS attributes it to the editor, as it does the

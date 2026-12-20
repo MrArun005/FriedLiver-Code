@@ -412,7 +412,7 @@ The tasks time tool calls only: a real agent's own thinking between calls, which
 
 ## The owner's scenario (2026-12-15)
 
-Spoken, with a wake word: "Hey Thunder, can you please open Antigravity and create a tic-tac-toe game", then, while
+Spoken, with a wake word: "Hey Maya, can you please open Antigravity and create a tic-tac-toe game", then, while
 that runs, "split the window and open Chrome to find GitHub repos with the best interview questions", "open both in
 full window", "go ahead and search a flight to Delhi", "open a whiteboard and do a nature drawing".
 `extensions/friedliver-agents/test/scenario.test.ts`, its own CI step on the Mac and Windows runners, recorded as
@@ -421,8 +421,8 @@ moment the recognizer got them and "You: … / Heard: …" subtitles; stills; `s
 
 - **Real**: each sentence is synthesized (`say`, System.Speech) and heard by the Companion's own on-device recognizer,
   wake word included (Mac: `Companion --wake-check --send`; Windows: the helper's wake grammar, then dictation on the
-  audio after it). The wake word is the chosen character's name ("thunder" → "Hey Thunder"), as the Companion does by
-  default. The words go over the Companion's voice link to `VoiceLink` → `VoiceRun` → `AgentCore`: one chat, one turn;
+  audio after it). The wake word is "Hey Maya", the only name the Companion answers to (until 2026-12-20 this run
+  said the chosen character's name, "Hey Thunder"). The words go over the Companion's voice link to `VoiceLink` → `VoiceRun` → `AgentCore`: one chat, one turn;
   the later sentences wait in the queue and reach the running work as app control's redirect at its next step, which
   extends the plan. Every step is a real tool call through `BridgeRequests` (cards, Do it, the second check, the money
   stop) and `SystemControl`, with the FriedLiver pointer on screen.

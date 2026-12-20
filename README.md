@@ -5,7 +5,7 @@ the app on your screen, works out the steps and does them, using the AI agent yo
 Codex, Gemini, Copilot, OpenCode). It works in the background while you keep working, always asks before
 paying, sending or deleting for good, and never reads or types your passwords.
 
-> "Hey Fox, open VS Code and make a tic-tac-toe game" … "find me a flight to Delhi" … "draw a nature
+> "Hey Maya, open VS Code and make a tic-tac-toe game" … "find me a flight to Delhi" … "draw a nature
 > scene on a whiteboard"
 
 ## See it work

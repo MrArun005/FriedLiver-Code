@@ -25,25 +25,25 @@ On the first start FriedLiver opens **Set Up App Control** beside the Welcome pa
 
 1. **Agent**: pick the one your requests go to. If it isn't signed in, **Sign in…** opens its card in Agents &
    Accounts: you sign in there yourself (step 2 below has the install lines). FriedLiver never signs in for you.
-2. **Character**: its name is your wake word ("Hey Fox").
-3. **App control**: **Careful** to start (asks before each app). **Do it** finishes tasks without asking at each step;
+2. **App control**: **Careful** to start (asks before each app). **Do it** finishes tasks without asking at each step;
    money, deleting and the like, and apps that hold secrets still ask every time.
-4. **While you work**: in the background, or pause when you touch the mouse or keyboard.
-5. **Permissions** (skipped when all are granted). macOS: **Open Settings** on each missing row, turn FriedLiver on;
+3. **While you work**: in the background, or pause when you touch the mouse or keyboard.
+4. **Permissions** (skipped when all are granted). macOS: **Open Settings** on each missing row, turn FriedLiver on;
    the row ticks by itself. If FriedLiver isn't in the list, the page says so after a few seconds: **Show FriedLiver
    in Finder** and drag its icon into the list. Microphone and Speech Recognition are optional (typing works without
    them). Windows asks for nothing; the page checks that UI Automation answers and shows the microphone switch.
-6. **Try it**: FriedLiver opens TextEdit (Mac) or Notepad (Windows), makes a new document and fills in a line with
+5. **Try it**: FriedLiver opens TextEdit (Mac) or Notepad (Windows), makes a new document and fills in a line with
    its pointer showing. Close the window afterwards without saving. Then **Finish**: it doesn't open by itself again.
 
 For voice, install the **Companion**: it has its own releases (**Companion x.y** on the Releases page; the setup's
-Try it step has **Get the Companion**, which opens them). Mac: `Companion-macos.zip`; Windows: the Companion's Setup `.exe`. On its first launch it shows its own setup: the character (the one you picked in FriedLiver
-is already chosen), the wake word, and on the Mac **Allow…** for Microphone and Speech Recognition (macOS asks once).
-Then say "Hey Fox, open TextEdit and type hello": the try-it step ticks "Heard" when the request reaches FriedLiver.
+Try it step has **Get the Companion**, which opens them). Mac: `Companion-macos.zip`; Windows: the Companion's Setup `.exe`. On its first launch it shows its own setup: the wake word ("Hey Maya": she is the only name it
+answers to), and on the Mac **Allow…** for Microphone and Speech Recognition (macOS asks once).
+Then say "Hey Maya, open TextEdit and type hello" (or "Maya, open TextEdit…"): the try-it step ticks "Heard" when the
+request reaches FriedLiver.
 
 Report: a permission that stays "Missing" after you turned it on (and for how long), FriedLiver missing from a list
 even after the drag, the try-it step failing (its message), the Companion not taking the character you picked in
-FriedLiver, or "Hey <name>" not being heard. Screenshots of the setup page help.
+FriedLiver, or "Hey Maya" not being heard. Screenshots of the setup page help.
 
 ## 2. Sign in to one real agent (3 minutes)
 
