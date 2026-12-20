@@ -500,7 +500,8 @@ so far, again and again, then a final one when you let go. The editor (`src/shar
 
 ## Separate tasks: the brain in front of the agents
 
-With `friedliver.voice.separateTasks` (on by default), each new spoken request that names no agent is a task of its
+With `friedliver.voice.separateTasks` on (it is off by default: then everything said goes into one voice chat, as its
+next turn, until it has been quiet for 5 minutes, `VOICE_CONTINUE_MS` in `src/host/voiceRun.ts`), each new spoken request that names no agent is a task of its
 own, in a chat of its own, and the tasks work at once. A later request about one of them goes back to its chat
 (`src/shared/dispatch.ts`, wired in `src/host/voiceRun.ts`):
 

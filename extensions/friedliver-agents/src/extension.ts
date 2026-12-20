@@ -2713,7 +2713,7 @@ export class Controller {
       mode: (change) => this.applyVoiceMode(change),
       crew: this.workforce,
       // The brain: each request a task of its own, a later one about it back to its chat (shared/dispatch.ts).
-      separateTasks: () => vscode.workspace.getConfiguration('friedliver.voice').get<boolean>('separateTasks', true) !== false,
+      separateTasks: () => vscode.workspace.getConfiguration('friedliver.voice').get<boolean>('separateTasks', false) === true,
       // Started hidden: the chat waits in the background until the person brings FriedLiver forward.
       show: (chatId) => this.startedHidden || void this.showChat(chatId),
       reply: (m) => this.voiceLink?.reply(m),
