@@ -209,7 +209,7 @@ function readFeeds(texts, alive) {
     if (!feed || feed.version !== 1 || !Number.isInteger(feed.pid) || !Array.isArray(feed.chats) || !alive(feed.pid)) continue;
     for (const c of feed.chats.slice(0, 30)) {
       if (!c || typeof c.id !== 'string' || !FEED_STATUS.has(c.status)) continue;
-      chats.push({ id: `${feed.pid}:${c.id}`, title: flat(c.title, 60) || 'A chat', agent: flat(c.agent, 30) || 'An agent', status: c.status, state: FEED_STATE.has(c.state) ? c.state : STATE_OF[c.status], ask: c.ask ? flat(c.ask, 90) : '' });
+      chats.push({ id: `${feed.pid}:${c.id}`, title: flat(c.title, 60) || 'A chat', agent: flat(c.agent, 30) || 'An agent', status: c.status, state: FEED_STATE.has(c.state) ? c.state : STATE_OF[c.status], ask: c.ask ? flat(c.ask, 90) : '', ...(c.doing ? { doing: flat(c.doing, 90) } : {}) });
     }
   }
   return chats;

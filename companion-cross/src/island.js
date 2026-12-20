@@ -35,7 +35,9 @@ const stillWorking = (since, now) => !!since && now - since < WORK_MS;
 function tasksNow(tasks) {
   const list = Array.isArray(tasks) ? tasks : [];
   const count = (state) => list.filter((t) => t && t.state === state).length;
-  return { waiting: list.find((t) => t && t.state === 'waiting'), paused: count('paused'), working: count('working'), queued: count('queued') };
+  // A working task's own line (the editor's `doing`: "Looking it up in …", "Back to …"), shown while it is the only one.
+  const doing = list.find((t) => t && t.state === 'working' && t.doing)?.doing || '';
+  return { waiting: list.find((t) => t && t.state === 'waiting'), paused: count('paused'), working: count('working'), queued: count('queued'), doing };
 }
 
 /**
@@ -59,7 +61,7 @@ function view(s) {
   if (t.waiting) return { ...base, mode: 'waiting', label: `${t.waiting.agent} needs you: ${t.waiting.ask || t.waiting.title}`, open: true };
   if (t.paused) return { ...base, mode: 'paused', label: 'Paused · you took over', stop: true };
   if (s.working || running) {
-    const what = running > 1 ? `${running} tasks working` : 'Working on it';
+    const what = running > 1 ? `${running} tasks working` : t.doing || 'Working on it';
     return { ...base, mode: 'working', label: t.queued ? `${what} · ${t.queued} queued` : what, stop: true };
   }
   if (s.wakeOn && s.muted) return { ...base, mode: 'muted', label: 'Muted', micLabel: 'Listen again and talk now' };

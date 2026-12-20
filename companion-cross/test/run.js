@@ -1150,7 +1150,10 @@ require('./voice-linux.js').catch((err) => { console.error(err); process.exitCod
   assert.strictEqual(island.view({ ...base, muted: true }).end, false);
   assert.strictEqual(island.view({ ...base, muted: true, tasks: [task('working')] }).end, true);
   assert.strictEqual(island.view({ ...base, wakeOn: false }).end, false);
-  assert.deepStrictEqual(island.tasksNow(null), { waiting: undefined, paused: 0, working: 0, queued: 0 });
+  assert.deepStrictEqual(island.tasksNow(null), { waiting: undefined, paused: 0, working: 0, queued: 0, doing: '' });
+  // A task working on screen says what it is doing (the editor's doing line); two at once say how many.
+  assert.strictEqual(island.view({ ...base, tasks: [{ ...task('working'), doing: 'Looking it up in docs.github.com…' }] }).label, 'Looking it up in docs.github.com…');
+  assert.strictEqual(island.view({ ...base, tasks: [{ ...task('working'), doing: 'Looking it up…' }, task('working')] }).label, '2 tasks working');
   // Work: a request started or added runs; an answer, a stop or an error ends it; anything else leaves it.
   assert.strictEqual(island.workingAfter(0, { type: 'started' }, 50), 50);
   assert.strictEqual(island.workingAfter(50, { type: 'sent', into: 'turn' }, 60), 60);
