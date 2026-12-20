@@ -864,9 +864,13 @@ the token is closed. Anything else is ignored: there is no message that approves
   (`WAKE_ALONE=1`: "Maya, open …"). On Windows the wake grammar says where the phrase ends in the audio and the rest
   is heard by dictation; a sentence without it must not wake it; with *Fewer False Wakes* on, neither do three ordinary
   sentences; "Maya, open Notepad" wakes it with the name alone allowed. (Until 2026-12-20 these said "Hey Thor" and
-  "Jarvis"; whether Windows' own synthetic voice saying "Maya" is heard on CI's runner is not yet known: the Maya demo
-  uses recorded audio because that voice's "Maya" was heard as "Lie to", `test/fixtures/maya-demo/SOURCE.txt`.) The owner's scenario (`extensions/friedliver-agents/test/scenario.test.ts`) does this for five sentences
-  and sends each to FriedLiver.
+  "Jarvis". Windows' own synthetic voice saying "Maya" is not always heard as Maya: "Lie to"
+  (`test/fixtures/maya-demo/SOURCE.txt`; the Maya demo uses recorded audio), and in CI run 50645968636 "Hey Maya, open
+  both in full window." came back as "Jai Alai to open both in full window" with no wake, while the other three it said
+  woke it. So the Windows checks give the synthesizer the name's sounds (`companion-cross/test/speak-win.js`: an SSML
+  `<phoneme>`, IPA `ˈma͡iə`, else the same in UPS, `S1 M AI AX`); what is checked is still "Maya" in words. Whether
+  Windows hears it every time now, only the runner shows.) The owner's scenario
+  (`extensions/friedliver-agents/test/scenario.test.ts`) does this for five sentences and sends each to FriedLiver.
 - **Voice test demo** (`node companion-cross/test/voice-demo.js`, Windows): voices from outside the machine through the
   app's own wake word, endpointing, whisper and command parser, in a page that opens in a new window with every clip
   playable: 7 real speakers (US, Scottish, Canadian, Indian English) must not wake it and whisper must hear them; the

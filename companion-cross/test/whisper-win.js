@@ -16,6 +16,7 @@ const voice = require('../src/voice.js');
 const voiceWin = require('../src/voice-win.js');
 const whisper = require('../src/whisper.js');
 const vad = require('../src/vad.js');
+const speakWin = require('./speak-win.js');
 
 if (process.platform !== 'win32') { console.log('whisper-win: skipped, Windows only'); process.exit(0); }
 
@@ -25,12 +26,8 @@ const started = Date.now();
 const SENTENCES = [{ said: 'open TextEdit and type hello', app: 'TextEdit' }, { said: 'open Notepad and type hello', app: 'Notepad' }, { said: 'make me a React counter app', app: null }, { said: 'scroll down', app: null }];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ps = (script, env = {}) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { env: { ...process.env, ...env }, encoding: 'utf8' });
-const speak = (wave, said) => ps(String.raw`Add-Type -AssemblyName System.Speech
-$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$s.Rate = -1
-$s.SetOutputToWaveFile($env:VOICE_WAV)
-$s.Speak($env:VOICE_SAID)
-$s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
+/** Windows' voice says it into the file; "Maya" from her name's sounds (speak-win.js: its spelling is misheard). */
+const speak = (wave, said) => { const how = ps(speakWin.SPEAK_PS, speakWin.speakEnv(said, wave)).trim(); if (how) console.log(`${how}: "${said}"`); };
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) / 2)];
 
 (async () => {

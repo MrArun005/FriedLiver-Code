@@ -17,6 +17,7 @@ const voiceWin = require('../src/voice-win.js');
 const vocab = require('../src/vocab.js');
 const wake = require('../src/wake.js');
 const wakeControls = require('../src/wake-controls.js');
+const speakWin = require('./speak-win.js');
 
 if (process.platform !== 'win32') { console.log('voice-win: skipped, Windows only'); process.exit(0); }
 
@@ -28,6 +29,8 @@ const SAID = 'open TextEdit and type hello';
 const SENTENCES = [{ said: SAID, app: 'TextEdit' }, { said: 'open Notepad and type hello', app: 'Notepad' }];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ps = (script, env = {}) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { env: { ...process.env, ...env }, encoding: 'utf8' });
+/** Windows' voice says it into the file; "Maya" from her name's sounds (speak-win.js: its spelling is misheard). */
+const speak = (said, file) => { const how = ps(speakWin.SPEAK_PS, speakWin.speakEnv(said, file)).trim(); if (how) console.log(`${how}: "${said}"`); };
 
 function takePicture(picture) {
   ps(String.raw`Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing
@@ -47,12 +50,7 @@ $bmp.Save($env:COMPANION_SHOT_FILE, [System.Drawing.Imaging.ImageFormat]::Png)`,
   assert.ok(voiceWin.knownApps().includes('TextEdit') && voiceWin.knownApps().includes('Notepad'), 'the vocabulary has the apps the check says');
   for (const [i, { said, app }] of SENTENCES.entries()) {
     const wave = path.join(work, `said-${i}.wav`);
-    ps(String.raw`Add-Type -AssemblyName System.Speech
-$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$s.Rate = -1
-$s.SetOutputToWaveFile($env:VOICE_WAV)
-$s.Speak($env:VOICE_SAID)
-$s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
+    speak(said, wave);
     assert.ok(fs.statSync(wave).size > 10_000, 'Windows spoke the sentence into a file');
     const heard = await voiceWin.transcribeFile(wave);
     if (heard.code === 'unavailable') {
@@ -73,12 +71,7 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
   {
     const said = 'Hey Maya, open Notepad and type hello';
     const wave = path.join(work, 'wake.wav');
-    ps(String.raw`Add-Type -AssemblyName System.Speech
-$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$s.Rate = -1
-$s.SetOutputToWaveFile($env:VOICE_WAV)
-$s.Speak($env:VOICE_SAID)
-$s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
+    speak(said, wave);
     // FL_WAKE_DEBUG: the helper says each guess on stderr, printed below when it missed (this first, cold run included).
     process.env.FL_WAKE_DEBUG = '1';
     const woke = await voiceWin.wakeFile(wave, 'Maya');
@@ -117,12 +110,6 @@ $s.Dispose()`, { VOICE_WAV: wave, VOICE_SAID: said });
 
       // Fewer False Wakes: ordinary speech is not forced into the wake phrase. With the wake grammar alone these
       // came back as "okay <name>" / "hi <name>" at 0.68–0.85; a dictation grammar beside it hears them as themselves.
-      const speak = (text, file) => ps(String.raw`Add-Type -AssemblyName System.Speech
-$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$s.Rate = -1
-$s.SetOutputToWaveFile($env:VOICE_WAV)
-$s.Speak($env:VOICE_SAID)
-$s.Dispose()`, { VOICE_WAV: file, VOICE_SAID: text });
       for (const [i, text] of ['Open the browser and search for the weather', 'Can you send me the report by tomorrow', 'Okay so let us start the meeting now'].entries()) {
         const f = path.join(work, `ordinary-${i}.wav`);
         speak(text, f);

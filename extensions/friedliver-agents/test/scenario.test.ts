@@ -1757,13 +1757,12 @@ export default function App() {
     }
     if (REACT) console.log(`::warning title=Voice::no Piper voice for ${u.id}; the system's voice says it`);
     if (MAC) await runAsync('/usr/bin/say', ['-o', audio, sentence]);
-    else
-      await runAsync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', String.raw`Add-Type -AssemblyName System.Speech
-$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$s.Rate = -1
-$s.SetOutputToWaveFile($env:VOICE_WAV)
-$s.Speak($env:VOICE_SAID)
-$s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence } });
+    else {
+      // Windows' voice saying "Maya" is not always heard as Maya ("Jai Alai" for "Hey Maya", CI run 50645968636): the
+      // synthesizer gets the name's sounds, the rest of the sentence as words (companion-cross/test/speak-win.js).
+      const speakWin = req(path.join(REPO, 'companion-cross', 'test', 'speak-win.js'));
+      await runAsync(winPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', speakWin.SPEAK_PS], { env: { ...process.env, ...speakWin.speakEnv(sentence, audio) } });
+    }
     return audio;
   }
 
