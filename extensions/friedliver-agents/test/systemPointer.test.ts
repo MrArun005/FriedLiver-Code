@@ -712,8 +712,11 @@ $f.Add_Shown({
 [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point([int]$d.x, [int]$d.y)
 ConvertTo-Json -Compress -InputObject @{ ok = $true }`, { x: go.x + Math.floor(go.w / 2), y: go.y + Math.floor(go.h / 2) }), timeoutMs: 120_000 }, signal);
     expect(moved.code, moved.stderr).toBe(0);
-    const seen = (await read()).map((n) => n.name).find((n) => /^clicks \d+$/.test(n));
-    const before = seen ? Number(seen.slice(7)) : 0;
+    // Read as the other tests read it (label: again until it shows): one read can miss the label, and taking that as
+    // "clicks 0" made a correct click look like two.
+    const seen = await label(/^clicks \d+$/);
+    expect(seen, "the Count label").toMatch(/^clicks \d+$/);
+    const before = Number(seen.slice(7));
     const screen = new ScreenControl({
       platform: 'win',
       run: spawnRunner('win'),
