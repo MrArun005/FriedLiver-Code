@@ -6,8 +6,8 @@
 // while she is busy. Its see-through edges let clicks through to the app below (setIgnoreMouseEvents in main.js).
 
 /** The window: wide enough for the type box beside the orb, tall enough for the status chip under it. */
-const WIDTH = 380;
-const HEIGHT = 116;
+const WIDTH = 300;
+const HEIGHT = 84;
 /** From the top of the work area: clear of the screen's edge, over the title bars rather than inside them. */
 const TOP = 4;
 
