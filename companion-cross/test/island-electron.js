@@ -7,7 +7,8 @@ async function check() {
   const ready = { mode: 'ready', label: 'Say “Maya”' };
   ipcMain.handle('island:state', () => ready);
   const sent = [];
-  ipcMain.on('island:send', (_, text) => sent.push(text));
+  // As main.js answers a send (preload's ipcRenderer.invoke): true, it was taken.
+  ipcMain.handle('island:send', (_, text) => { sent.push(text); return true; });
   const win = new BrowserWindow({
     width: 300, height: 84, frame: false, show: false,
     webPreferences: { preload: path.join(__dirname, '../src/preload-island.js'), sandbox: true, contextIsolation: true },
