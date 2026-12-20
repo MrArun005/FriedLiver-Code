@@ -119,8 +119,19 @@ public enum Orb {
     /// Hearing, talking or working (Orb.View.busy).
     public static func isBusy(_ mode: Mode) -> Bool { [.hearing, .speaking, .working, .waiting, .paused].contains(mode) }
 
-    /// The state it shows: while you type to her it looks idle, whatever runs (island.html render).
-    public static func shownMode(_ view: View, typing: Bool) -> Mode { typing ? .ready : view.mode }
+    /// Whether the type box closes, as her state goes from `before` to `now` while you type: a task that newly needs you
+    /// (a waiting request, or a different one: its words changed), she starts hearing you, or a request starts while she
+    /// was idle. The button and the chip then show it; the draft stays in the box for when it opens again. Late progress
+    /// of what runs, an answer said aloud ("Stopped."), and what a stop leaves behind (hearing or talking giving way to the
+    /// work still going) never close it, so the box a stop opens stays (Windows' island.html, the owner's rule).
+    public static func closesTypeBox(before: View, now: View) -> Bool {
+        switch now.mode {
+        case .waiting: return before.mode != .waiting || before.label != now.label
+        case .hearing: return before.mode != .hearing
+        case .working, .paused: return !before.busy
+        case .speaking, .muted, .ready, .off: return false
+        }
+    }
 
     /// The chip under the orb: its words, its dot, and whether it shows.
     public struct Chip: Equatable {
@@ -131,10 +142,11 @@ public enum Orb {
 
     /// With only the orb on screen, the chip is where she says things: the words as you speak them, a short note (what
     /// the character would have said in its bubble), else the state in a word or two ("ready", "muted"). It shows while
-    /// she is busy, and while she is not, unless the pointer is over her or you type (the type box stands there then)
+    /// she is busy, and while she is not unless the pointer is over her; never while you type (the type box stands
+    /// there then). Its words and dot are always her real state, so they are right the moment the box closes
     /// (island.html render, idleLine).
     public static func chip(_ view: View, words: String = "", note: String = "", typing: Bool = false, over: Bool = false) -> Chip {
-        let mode = shownMode(view, typing: typing)
+        let mode = view.mode
         let busy = isBusy(mode)
         let note = !busy && !typing ? note : ""
         let heard = words.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -146,7 +158,7 @@ public enum Orb {
         } else {
             text = mode == .ready ? "ready" : mode == .muted ? "muted" : view.label
         }
-        return Chip(text: text, dot: dot(mode), shown: busy || (!typing && !over))
+        return Chip(text: text, dot: dot(mode), shown: !typing && (busy || !over))
     }
 
     /// What the voice button shows: its five bars, play, the stop square, or the stop square as an outline (paused).
@@ -167,13 +179,17 @@ public enum Orb {
 
     /// Resting, the bars; under the pointer (`onButton`) they give way to what a click does: play when idle, the stop
     /// square while she listens. While she works, the stop square; paused, its outline; muted or off, a faded play.
+    /// While you type, a click talks instead (never a stop), so the bars, and play under the pointer; its colours and
+    /// working line still say what she does: amber while a task needs you, never made to look idle.
     public static func button(_ view: View, typing: Bool = false, onButton: Bool = false) -> Button {
-        let mode = shownMode(view, typing: typing)
+        let mode = view.mode
         let listen = mode == .hearing || mode == .speaking
         let work = mode == .working || mode == .waiting || mode == .paused
         let dim = mode == .muted || mode == .off
         let face: Face
-        if listen {
+        if typing {
+            face = onButton || dim ? .play : .bars
+        } else if listen {
             face = onButton ? .stop : .bars
         } else if work {
             face = mode == .paused ? .hollowStop : .stop
@@ -185,14 +201,35 @@ public enum Orb {
         return Button(face: face, live: listen, progress: mode == .working, amber: mode == .waiting, dim: dim)
     }
 
+    /// What VoiceOver says the button does: stop her while she is busy; from the type box, talk instead; else its own.
+    public static func buttonLabel(_ view: View, typing: Bool) -> String {
+        typing ? "Talk instead" : view.busy ? "Stop Maya" : view.micLabel
+    }
+
     /// The type box under the button: while you type, and under the pointer while she is idle (it takes the chip's place).
     public static func typeBox(_ view: View, typing: Bool, over: Bool) -> Bool {
-        typing || (over && !isBusy(shownMode(view, typing: typing)))
+        typing || (over && !view.busy)
     }
 
     /// The × at the button's top left (it stops her at once): under the pointer, while she is busy, while you type.
     public static func closeShown(_ view: View, typing: Bool, over: Bool) -> Bool {
-        over || typing || isBusy(shownMode(view, typing: typing))
+        over || typing || view.busy
+    }
+
+    /// Escape, the × or a line sent closes the box even under the pointer (Escape and the × throw the draft away). It
+    /// stays shut while the pointer stays over her, until the pointer moves on the button again (`moved`: it is not where
+    /// it was a moment ago) or leaves her; then the pointer opens it as before (island.html: Escape, then a fresh move
+    /// over the voice button). The pointer counts as over her only while it is not shut.
+    public static func stillShut(_ shut: Bool, over: Bool, onButton: Bool, moved: Bool) -> Bool {
+        shut && over && !(onButton && moved)
+    }
+
+    /// The box's words once FriedLiver answered a send, and the box closes: taken (`ok`), they go; not taken, they stay
+    /// for another try. Nil when the words changed since it was sent (more typed, or Escape or the × threw them away):
+    /// the words and the box are left as they are.
+    public static func afterSend(_ draft: String, sent: String, ok: Bool) -> String? {
+        guard draft == sent else { return nil }
+        return ok ? "" : draft
     }
 
     /// Said once under the orb on the first launch with only her showing: short, so it fits the chip.

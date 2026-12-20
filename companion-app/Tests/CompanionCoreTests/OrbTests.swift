@@ -84,7 +84,11 @@ final class OrbTests: XCTestCase {
         let working = Orb.view(Orb.Input(working: true))
         XCTAssertEqual(Orb.chip(working, words: "open Notes"), Orb.Chip(text: "Working on it", dot: 0xF4F4F5, shown: true), "words only while she hears")
         XCTAssertEqual(Orb.chip(idle, note: "Got it", typing: true), Orb.Chip(text: "ready", dot: 0x8B8D93, shown: false), "typing: the box, no chip")
-        XCTAssertEqual(Orb.chip(working, typing: true), Orb.Chip(text: "ready", dot: 0x8B8D93, shown: false), "typing after a stop looks idle")
+        XCTAssertEqual(Orb.chip(working, typing: true), Orb.Chip(text: "Working on it", dot: 0xF4F4F5, shown: false),
+                       "typing after a stop: the box stands there, and the chip keeps her real state for when it closes")
+        let needsYou = Orb.view(Orb.Input(working: true, tasks: [task("waiting", ask: "Allow Bash?")]))
+        XCTAssertEqual(Orb.chip(needsYou, typing: true), Orb.Chip(text: "Claude needs you: Allow Bash?", dot: 0xF59E0B, shown: false),
+                       "a task that needs you is never made to look idle")
         XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(tasks: [task("waiting", ask: "Allow Bash?")]))).text, "Claude needs you: Allow Bash?")
         XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(wakeOn: true, muted: true))), Orb.Chip(text: "muted", dot: 0x71717A, shown: true))
         XCTAssertEqual(Orb.chip(Orb.view(Orb.Input())).text, "ready", "the wake word off: ready too")
@@ -107,8 +111,77 @@ final class OrbTests: XCTestCase {
         XCTAssertEqual(face(Orb.Input(tasks: [task("paused")])).face, .hollowStop)
         XCTAssertEqual(face(Orb.Input(wakeOn: true, muted: true)), B(face: .play, live: false, progress: false, amber: false, dim: true))
         XCTAssertEqual(face(Orb.Input(voiceOk: false)), B(face: .play, live: false, progress: false, amber: false, dim: true))
-        XCTAssertEqual(face(Orb.Input(working: true), typing: true), B(face: .bars, live: false, progress: false, amber: false, dim: false), "typing: it looks idle")
+        XCTAssertEqual(face(Orb.Input(working: true), typing: true), B(face: .bars, live: false, progress: true, amber: false, dim: false),
+                       "typing: a click talks instead (no stop square), and the working line still shows")
         XCTAssertEqual(face(Orb.Input(working: true), typing: true, onButton: true).face, .play, "from the box, a click talks again")
+        XCTAssertEqual(face(Orb.Input(tasks: [task("waiting")]), typing: true), B(face: .bars, live: false, progress: false, amber: true, dim: false),
+                       "typing while a task needs you: still amber, never idle")
+        XCTAssertEqual(face(Orb.Input(wakeOn: true, muted: true), typing: true).face, .play, "muted: the faded play, typing or not")
+    }
+
+    func testTheButtonsLabel() {
+        let idle = Orb.view(Orb.Input()), working = Orb.view(Orb.Input(working: true))
+        XCTAssertEqual(Orb.buttonLabel(idle, typing: false), "Talk now")
+        XCTAssertEqual(Orb.buttonLabel(working, typing: false), "Stop Maya")
+        XCTAssertEqual(Orb.buttonLabel(working, typing: true), "Talk instead", "from the box a click talks, busy or not")
+        XCTAssertEqual(Orb.buttonLabel(idle, typing: true), "Talk instead")
+    }
+
+    /// The owner's rule (Windows' island.html; companion-cross/test/island-electron.js): a new waiting request closes the
+    /// box and shows in the chip, the draft kept; late progress does not close the box a stop opened.
+    func testWhatClosesTheTypeBox() {
+        let ready = Orb.view(Orb.Input(wakeOn: true))
+        let working = Orb.view(Orb.Input(working: true))
+        let stillWorking = Orb.view(Orb.Input(tasks: [task("working"), task("working")]))
+        let confirm = Orb.view(Orb.Input(working: true, tasks: [task("waiting", ask: "Run the tests?")]))
+        let another = Orb.view(Orb.Input(working: true, tasks: [task("waiting", ask: "Allow Bash?")]))
+        let hearing = Orb.view(Orb.Input(hearing: true, working: true))
+        let speaking = Orb.view(Orb.Input(speaking: true))
+        let paused = Orb.view(Orb.Input(tasks: [task("paused")]))
+        func closes(_ before: Orb.View, _ now: Orb.View) -> Bool { Orb.closesTypeBox(before: before, now: now) }
+
+        XCTAssertFalse(closes(working, stillWorking), "late progress of the same work: the box a stop opened stays")
+        XCTAssertFalse(closes(working, working))
+        XCTAssertTrue(closes(working, confirm), "a task that needs you, while she works: closes, the request shows")
+        XCTAssertTrue(closes(ready, confirm))
+        XCTAssertTrue(closes(confirm, another), "a different request (its words changed): closes again")
+        XCTAssertFalse(closes(confirm, confirm), "the same request: the box opened under it stays")
+        XCTAssertTrue(closes(working, hearing), "she starts hearing you")
+        XCTAssertTrue(closes(ready, working), "a request starts")
+        XCTAssertTrue(closes(ready, paused))
+        XCTAssertFalse(closes(hearing, working), "a stop while she heard you: the work going on does not close its box")
+        XCTAssertFalse(closes(speaking, working), "a stop while she talked: the same")
+        XCTAssertFalse(closes(ready, speaking), "an answer said aloud after a stop (“Stopped.”): the box stays")
+        XCTAssertFalse(closes(working, speaking))
+        XCTAssertFalse(closes(working, paused), "you took over in the editor: the box stays")
+        XCTAssertFalse(closes(working, ready), "she is done: nothing to close for")
+        XCTAssertFalse(closes(ready, Orb.view(Orb.Input(wakeOn: true, muted: true))))
+
+        // The box closed by a new request shows it in the chip, in its own words and amber.
+        XCTAssertEqual(Orb.chip(confirm), Orb.Chip(text: "Claude needs you: Run the tests?", dot: 0xF59E0B, shown: true))
+        XCTAssertFalse(Orb.typeBox(confirm, typing: false, over: true), "busy: under the pointer the chip, not the box")
+        XCTAssertTrue(Orb.typeBox(ready, typing: false, over: true), "idle again: the pointer opens the box, with the draft it kept")
+    }
+
+    /// Escape, the × or a line sent shut the box even under the pointer; a fresh move on the button, or leaving, opens it
+    /// to the pointer again (island.html, the owner's rule).
+    func testEscapeKeepsTheBoxShutUntilTheButtonIsMovedOn() {
+        XCTAssertTrue(Orb.stillShut(true, over: true, onButton: true, moved: false), "the pointer at rest on the button: shut")
+        XCTAssertTrue(Orb.stillShut(true, over: true, onButton: false, moved: true), "moving over the × or the gap, not the button: shut")
+        XCTAssertFalse(Orb.stillShut(true, over: true, onButton: true, moved: true), "a fresh move on the button: it opens")
+        XCTAssertFalse(Orb.stillShut(true, over: false, onButton: false, moved: true), "the pointer left: the next time it comes, it opens")
+        XCTAssertFalse(Orb.stillShut(false, over: true, onButton: true, moved: false), "never shut: nothing to keep shut")
+        let idle = Orb.view(Orb.Input(wakeOn: true))
+        let over = !Orb.stillShut(true, over: true, onButton: true, moved: false) // over her only while not shut
+        XCTAssertFalse(Orb.typeBox(idle, typing: false, over: over), "after Escape under the pointer: the box is shut")
+        XCTAssertFalse(Orb.closeShown(idle, typing: false, over: over))
+    }
+
+    func testASentLineLeavesTheBoxOnlyOnceFriedLiverHasIt() {
+        XCTAssertEqual(Orb.afterSend("open Notes", sent: "open Notes", ok: true), "", "written to FriedLiver: the words go")
+        XCTAssertEqual(Orb.afterSend("open Notes", sent: "open Notes", ok: false), "open Notes", "not sent: the draft stays for another try")
+        XCTAssertNil(Orb.afterSend("", sent: "open Notes", ok: false), "Escape or the × threw it away meanwhile: left empty")
+        XCTAssertNil(Orb.afterSend("open Notes and Mail", sent: "open Notes", ok: true), "more typed since: left as it is")
     }
 
     func testTheTypeBoxAndTheClose() {

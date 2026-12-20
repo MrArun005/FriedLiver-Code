@@ -51,6 +51,35 @@ public enum VoiceSession {
         let d = VoiceWire.clean(draft), h = VoiceWire.clean(heard)
         return d.isEmpty ? h : h.isEmpty ? d : "\(d) \(h)"
     }
+
+    /// Said when a typed line did not reach FriedLiver: the words stay where they were typed, for another try.
+    public static let notSent = "Not sent: FriedLiver didn't take it. Open it, then try again."
+}
+
+/// What is said or typed while FriedLiver starts for voice (Companion/VoiceLinkClient.swift startEditor): held in order,
+/// at most `limit`, and sent once it listens. A stop, or FriedLiver not starting, takes all of it to drop: nothing held
+/// then reaches the editor later, and whoever waits on a held line is told it was not sent.
+public struct HeldLines<Item> {
+    public let limit: Int
+    public private(set) var items: [Item] = []
+
+    public init(limit: Int = 1000) {
+        self.limit = limit
+    }
+
+    /// Held, after what is held already; false when it is full (that one is not sent).
+    public mutating func hold(_ item: Item) -> Bool {
+        guard items.count < limit else { return false }
+        items.append(item)
+        return true
+    }
+
+    /// All of it, in order, and nothing is held any more: to send (it listens) or to drop (a stop; it did not start).
+    public mutating func take() -> [Item] {
+        let all = items
+        items = []
+        return all
+    }
 }
 
 /// Send Feedback: a GitHub issue for FriedLiver's repository with the Companion's version, the system, and its last

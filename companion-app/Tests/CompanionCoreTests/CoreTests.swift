@@ -940,6 +940,29 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(VoiceSession.withDraft("", "say thanks"), "say thanks")
     }
 
+    /// What is said or typed while FriedLiver starts (VoiceLinkClient): held in order and sent once it listens; a stop
+    /// takes all of it to drop, so nothing held before the stop reaches the editor after it.
+    func testWhatIsHeldWhileFriedLiverStartsGoesInOrderAndAStopDropsIt() {
+        var held = HeldLines<String>(limit: 3)
+        XCTAssertTrue(held.hold("partial"))
+        XCTAssertTrue(held.hold("ended"))
+        XCTAssertTrue(held.hold("typed"))
+        XCTAssertFalse(held.hold("one too many"), "full: that one is not sent, and its sender is told")
+        XCTAssertEqual(held.items, ["partial", "ended", "typed"])
+        // The orb's stop: all of it is taken, to drop (each typed line told it was not sent).
+        XCTAssertEqual(held.take(), ["partial", "ended", "typed"])
+        XCTAssertEqual(held.items, [], "nothing held is left to send once FriedLiver listens")
+        XCTAssertEqual(held.take(), [], "FriedLiver then listens: nothing from before the stop goes")
+        XCTAssertTrue(held.hold("said after the stop"), "what comes after the stop is held again, as usual")
+        XCTAssertEqual(held.take(), ["said after the stop"])
+        XCTAssertEqual(HeldLines<String>().limit, 1000)
+    }
+
+    func testANotSentLineSaysSo() {
+        XCTAssertTrue(VoiceSession.notSent.hasPrefix("Not sent"))
+        XCTAssertTrue(Feedback.isName("voice: not sent"), "its fixed name for Send Feedback")
+    }
+
     func testTheWireHasStopAndDone() {
         let stop = (try? JSONSerialization.jsonObject(with: Data(VoiceWire.stop().utf8))) as? [String: Any] ?? [:]
         XCTAssertEqual(stop["type"] as? String, "stop")

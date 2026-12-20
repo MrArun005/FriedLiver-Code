@@ -159,7 +159,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.voice.toggle()
         }
         orb.onStop = { [weak self] in self?.voice.stopAll() }
-        orb.onSend = { [weak self] text in self?.voice.type(text) }
+        orb.onSend = { [weak self] text, done in
+            guard let self else { return done(false) }
+            self.voice.type(text, done: done)
+        }
         orb.onOpen = { AgentsWatcher.openEditor() }
         orb.onSetUp = { [weak self] in self?.setup.show() }
         orb.menu = { [weak self] in

@@ -72,8 +72,9 @@ final class VoiceLinkClient {
     private static let editorBundleID = "com.friedliver.app"
     /// How long a started editor has to open its voice link.
     private static let startWait: TimeInterval = 30
-    /// What was said while FriedLiver was starting, sent in order once it listens.
-    private var held: [String] = []
+    /// What was said or typed while FriedLiver was starting, sent in order once it listens; with each line, who waits
+    /// to hear whether it was written (send's `done`).
+    private var held = HeldLines<(line: String, done: ((Bool) -> Void)?)>()
     private var startTimer: Timer?
     /// FriedLiver is starting for voice: lines are held until it listens.
     var isStarting: Bool { startTimer != nil }
@@ -112,19 +113,32 @@ final class VoiceLinkClient {
         guard isStarting else { return }
         startTimer?.invalidate()
         startTimer = nil
-        let lines = held
-        held = []
-        if ok { lines.forEach(send) } // after the hello connect() sent, on the same ordered queue
+        let lines = held.take()
+        if ok { lines.forEach { send($0.line, done: $0.done) } } // after the hello connect() sent, on the same ordered queue
         onStarted(ok)
+        if !ok { lines.forEach { $0.done?(false) } }
     }
 
-    func send(_ line: String) {
+    /// The orb's stop: what was said or typed while FriedLiver starts is dropped, so none of it reaches the editor once it
+    /// listens (a request held there would otherwise start after the stop). Whoever waits on a held line is told it was
+    /// not sent. FriedLiver itself goes on starting.
+    func dropHeld() {
+        held.take().forEach { $0.done?(false) }
+    }
+
+    /// One line to the editor, after those before it. `done`, on the main thread: true once the line is written to the
+    /// editor's socket; false when it could not be (no editor listens, the link broke, too much is held, or what was held
+    /// was dropped: a stop, or FriedLiver did not start). While FriedLiver starts, it is held and told once it is sent.
+    func send(_ line: String, done: ((Bool) -> Void)? = nil) {
         if fd < 0, isStarting, !line.isEmpty {
-            if held.count < 1000 { held.append(line) }
+            if !held.hold((line: line, done: done)) { done?(false) }
             return
         }
         let sock = fd
-        guard sock >= 0, !line.isEmpty else { return }
+        guard sock >= 0, !line.isEmpty else {
+            if let done { DispatchQueue.main.async { done(false) } }
+            return
+        }
         writes.async { [weak self] in
             let bytes = Array(line.utf8)
             let count = bytes.count
@@ -133,11 +147,15 @@ final class VoiceLinkClient {
                 let from = sent
                 let n = bytes.withUnsafeBytes { Darwin.write(sock, $0.baseAddress! + from, count - from) }
                 if n <= 0 {
-                    DispatchQueue.main.async { if self?.fd == sock { self?.close() } }
+                    DispatchQueue.main.async {
+                        if self?.fd == sock { self?.close() }
+                        done?(false)
+                    }
                     return
                 }
                 sent += n
             }
+            if let done { DispatchQueue.main.async { done(true) } }
         }
     }
 

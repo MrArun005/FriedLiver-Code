@@ -128,7 +128,13 @@ final class VoiceController {
             if self.panel.isVisible { self.panel.setStatus(self.talkingTo) }
         }
         panel.onClose = { [weak self] in self?.close() }
-        panel.onType = { [weak self] text in self?.type(text) }
+        panel.onType = { [weak self] text in
+            self?.type(text) { [weak self] ok in
+                // Not sent: the words come back to the field for another try, unless something else was typed there since.
+                guard let self, !ok, self.panel.isVisible, self.panel.draft.isEmpty else { return }
+                self.panel.setDraft(text, focus: false)
+            }
+        }
     }
 
     // MARK: - Starting and stopping
@@ -330,12 +336,14 @@ final class VoiceController {
 
     /// The orb's stop square and ×: she stops talking and listening at once (what was not sent is not sent), every
     /// request voice started stops (the editor's own stop, as the session shortcut sends it), and for Orb.quietSeconds
-    /// nothing listens again by itself. Nothing is approved or undone by it.
+    /// nothing listens again by itself. What was said or typed while FriedLiver starts is dropped, so it never starts a
+    /// request after the stop. Nothing is approved or undone by it.
     func stopAll() {
         stoppedAt = Date()
         recent("orb: stop")
         speech.stopSpeaking(at: .immediate)
         if isListening { close() }
+        link.dropHeld() // after close(): its cancel is held too while FriedLiver starts
         talkUntil = .distantPast
         running = false
         guard link.connect() else { return } // FriedLiver not open: nothing of it runs to stop
@@ -376,14 +384,29 @@ final class VoiceController {
         }
     }
 
-    /// Typed into the panel (or the orb's type box): the same request gets it, as spoken words would.
-    func type(_ text: String) {
-        guard link.connect() || link.startEditor() else { return problem("Install FriedLiver first: I pass what you type to its agents.") }
+    /// Typed into the panel (or the orb's type box): the same request gets it, as spoken words would. `done`: true once
+    /// the line is written to FriedLiver (after it starts, when it was not open); false when it was not, and it says so
+    /// ("Not sent…"), unless a stop dropped it on purpose. Whoever typed it keeps the words until then.
+    func type(_ text: String, done: @escaping (Bool) -> Void = { _ in }) {
+        guard link.connect() || link.startEditor() else {
+            problem("Not sent: install FriedLiver first. I pass what you type to its agents.")
+            return done(false)
+        }
         recent("voice: typed")
-        link.send(VoiceWire.typed(text))
         panel.setTranscript(text)
         panel.setStatus("Sending…")
         hideSoon(after: 20)
+        let at = Date()
+        link.send(VoiceWire.typed(text)) { [weak self] ok in
+            if !ok, let self {
+                self.recent("voice: not sent")
+                // Dropped by a stop since: as asked, nothing to say.
+                if (self.stoppedAt ?? .distantPast) < at {
+                    if self.panel.isVisible { self.panel.setStatus(VoiceSession.notSent) } else { self.say(VoiceSession.notSent) }
+                }
+            }
+            done(ok)
+        }
     }
 
     /// Speak Replies (Wake Word menu; on unless turned off): the answer said aloud, never while the mic listens.

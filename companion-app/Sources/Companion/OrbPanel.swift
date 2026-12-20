@@ -394,8 +394,9 @@ final class OrbController: NSObject, NSTextFieldDelegate {
     var onListen: () -> Void = {}
     /// The stop square and the ×.
     var onStop: () -> Void = {}
-    /// Sent from the type box.
-    var onSend: (String) -> Void = { _ in }
+    /// Sent from the type box; `done(true)` once FriedLiver has the line, `done(false)` when it could not take it (the
+    /// words then stay in the box).
+    var onSend: (String, @escaping (Bool) -> Void) -> Void = { _, done in done(false) }
     /// The chip of a task that needs you: the editor comes forward.
     var onOpen: () -> Void = {}
     /// The orb while voice is off: the setup.
@@ -418,9 +419,16 @@ final class OrbController: NSObject, NSTextFieldDelegate {
     private var shown: (view: Orb.View, chip: Orb.Chip, button: Orb.Button, typing: Bool, over: Bool, onButton: Bool)?
     private var view = Orb.view(Orb.Input())
     private var typing = false
-    /// The pointer over the button, its × or its type box; over the button itself.
+    /// The pointer over the button, its × or its type box (not while the box is shut); over the button itself.
     private var over = false
     private var onButton = false
+    /// Escape, the × or a line sent closed the box: it stays shut while the pointer stays, until it moves on the button
+    /// again or leaves (Orb.stillShut).
+    private var shut = false
+    /// Where the pointer was at the last look, to tell a fresh move from a pointer at rest.
+    private var pointerAt: NSPoint?
+    /// A line typed here is on its way: sent once, and the words stay until FriedLiver has it.
+    private var sending = false
     /// The chip takes clicks only while it leads somewhere: a task that needs you, she is busy, a note with a link.
     private var chipTakes = false
     private var note: (text: String, until: Date, onClick: (() -> Void)?)?
@@ -512,9 +520,10 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         field.frame = NSRect(x: 9 + 5, y: (h - fieldHeight) / 2, width: send.frame.minX - 4 - 5 - (9 + 5), height: fieldHeight)
         sendLooks()
 
+        // ×: she stops at once, and the draft goes with the box (island.html #x).
         close.onClick = { [weak self] in
             self?.onStop()
-            if self?.typing == true { self?.setTyping(false) }
+            self?.dismiss(discard: true)
         }
         close.isHidden = true
         content.addSubview(close)
@@ -606,16 +615,22 @@ final class OrbController: NSObject, NSTextFieldDelegate {
 
     /// Over the button, its × or its type box (with the gap up to the button, so moving into the box keeps it open), the
     /// pointer is over her; their clicks, and the chip's while it leads somewhere, are hers; anywhere else they go
-    /// through to the app below.
+    /// through to the app below. After Escape, the × or a send the box stays shut under a pointer at rest; a fresh move
+    /// on the button, or leaving, opens it to the pointer again (Orb.stillShut).
     private func trackPointer() {
         let at = panel.convertPoint(fromScreen: NSEvent.mouseLocation)
         var hover = [orb.frame]
         if !close.isHidden { hover.append(close.frame) }
         if !box.isHidden { hover.append(NSRect(x: box.frame.minX, y: box.frame.minY, width: box.frame.width, height: orb.frame.minY - box.frame.minY)) }
-        let isOver = hover.contains { $0.insetBy(dx: -1, dy: -1).contains(at) } || dragging
+        let onHer = hover.contains { $0.insetBy(dx: -1, dy: -1).contains(at) } || dragging
         let onIt = orb.frame.insetBy(dx: -1, dy: -1).contains(at) || dragging
+        let moved = pointerAt.map { $0 != at } ?? false
+        pointerAt = at
+        shut = Orb.stillShut(shut, over: onHer, onButton: onIt, moved: moved)
+        let isOver = onHer && !shut
         let onChip = chipTakes && chip.alphaValue > 0.5 && chip.frame.insetBy(dx: -1, dy: -1).contains(at)
-        let take = isOver || onChip || typing || NSEvent.pressedMouseButtons != 0 && !panel.ignoresMouseEvents
+        // Shut, its clicks are still hers (the button under the pointer is still a button).
+        let take = onHer || onChip || typing || NSEvent.pressedMouseButtons != 0 && !panel.ignoresMouseEvents
         if panel.ignoresMouseEvents == take { panel.ignoresMouseEvents = !take }
         if isOver != over || onIt != onButton {
             over = isOver
@@ -626,11 +641,12 @@ final class OrbController: NSObject, NSTextFieldDelegate {
 
     private func refresh() {
         let now = Orb.view(state())
-        // A request that starts (spoken, or this box's) closes the box: the button shows what she does now. Only as it
-        // starts, so the box a stop opens stays while that stop is still ending.
-        let started = now.busy && !view.busy
+        // A task that newly needs you, her hearing you, or a request that starts closes the box: the button and the chip
+        // show it, and the draft waits in the box. Late progress and a stop's own ending leave it, so the box a stop
+        // opens stays (Orb.closesTypeBox).
+        let closes = Orb.closesTypeBox(before: view, now: now)
         view = now
-        if typing, started { return setTyping(false) }
+        if typing, closes { return setTyping(false) }
         if let n = note, n.until < Date() { note = nil }
         let c = Orb.chip(view, words: TranscriptLine.tail(words(), max: 90), note: note?.text ?? "", typing: typing, over: over)
         let b = Orb.button(view, typing: typing, onButton: onButton)
@@ -641,8 +657,8 @@ final class OrbController: NSObject, NSTextFieldDelegate {
     }
 
     private func render(_ c: Orb.Chip, _ b: Orb.Button) {
-        let busy = Orb.isBusy(Orb.shownMode(view, typing: typing))
-        orb.show(b, hot: onButton, level: view.level, label: busy ? "Stop Maya" : typing ? "Talk instead" : view.micLabel)
+        let busy = view.busy
+        orb.show(b, hot: onButton, level: view.level, label: Orb.buttonLabel(view, typing: typing))
         close.isHidden = !Orb.closeShown(view, typing: typing, over: over)
         box.isHidden = !Orb.typeBox(view, typing: typing, over: over)
         box.layer?.borderColor = typing ? NSColor(rgb: OrbButton.mint, alpha: 0.6).cgColor : NSColor(white: 1, alpha: 0x30 / 255).cgColor
@@ -698,6 +714,7 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         typing = on
         panel.typing = on
         if on {
+            shut = false
             panel.ignoresMouseEvents = false
             panel.makeKey()
             panel.makeFirstResponder(field)
@@ -711,20 +728,43 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         refresh()
     }
 
-    /// Escape: the words go and the box closes.
+    /// Escape: the words go and the box closes, even under the pointer (island.html Escape).
     private func cancelTyping() {
-        field.stringValue = ""
-        sendLooks()
-        setTyping(false)
+        dismiss(discard: true)
     }
 
+    /// The box closes and stays shut while the pointer stays over her, until it moves on the button again or leaves
+    /// (Orb.stillShut); `discard`: the words in it go too (Escape, the ×).
+    private func dismiss(discard: Bool) {
+        if discard {
+            field.stringValue = ""
+            sendLooks()
+        }
+        shut = true
+        over = false
+        shown = nil
+        if typing { setTyping(false) } else { refresh() }
+    }
+
+    /// Enter or send: the line goes once; the words stay in the box until FriedLiver has it (VoiceController.type).
     @objc private func typed() {
-        let text = String(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
-        guard !text.isEmpty else { return }
-        onSend(text)
-        field.stringValue = ""
+        let draft = field.stringValue
+        let text = String(draft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
+        guard !text.isEmpty, !sending else { return }
+        sending = true
+        onSend(text) { [weak self] ok in self?.sent(draft, ok: ok) }
+    }
+
+    /// FriedLiver's answer to a send. Taken: the words go and the box closes, shut under the pointer. Not taken: the
+    /// words stay for another try and the box closes, shut, so the chip can say why ("Not sent…"); a fresh move on the
+    /// button opens it again with them. Words changed since (more typed, or the × or Escape threw them away) are left
+    /// as they are, and so is the box.
+    private func sent(_ draft: String, ok: Bool) {
+        sending = false
+        guard let words = Orb.afterSend(field.stringValue, sent: draft, ok: ok) else { return }
+        field.stringValue = words
         sendLooks()
-        setTyping(false)
+        dismiss(discard: false)
     }
 
     /// Send is mint with something to send, grey while the box is empty.

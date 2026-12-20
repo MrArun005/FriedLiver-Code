@@ -64,10 +64,18 @@ Where FriedLiver looks for her (only these places, from what each installer does
   needed) or, while she listens, the stop square. While she works it is the stop square with a short line travelling
   along its bottom; amber when a task needs you; an outlined square while paused; a faded play while muted or with
   voice off. The stop square stops her and every request voice started, and opens the type box. A **×** at its top left
-  stops her at once. Under it, a line with a coloured dot: "ready", "muted", listening and the words as she hears them,
-  working, or a task that needs you (click the line to go to the editor); a note longer than one line wraps to two.
-  Under the pointer while she is idle, the line gives way to a type box, **Ask Maya…**: click into it and type, Return
-  sends, Escape clears and closes it. For 30 seconds after a stop she does not start listening again by herself. Drag
+  stops her at once and throws the draft away. Under it, a line with a coloured dot: "ready", "muted", listening and the
+  words as she hears them, working, or a task that needs you (click the line to go to the editor); a note longer than
+  one line wraps to two. Under the pointer while she is idle, the line gives way to a type box, **Ask Maya…**: click
+  into it and type; Return sends it once, and the words stay in the box until FriedLiver has the line (not sent, they
+  stay for another try and the line says "Not sent…"). **Escape** closes the box even with the pointer on it and throws
+  the draft away; it stays shut while the pointer rests there, and a fresh move over the button (or leaving and coming
+  back) opens it again. While you type the button never looks idle: amber while a task needs you, the working line
+  while she works (a click on it still talks instead). A task that newly needs you (or a different request), her
+  starting to hear you, or a request starting while she was idle closes the box and shows on the line; the draft stays
+  in the box for when it opens again. Late progress of the work, an answer said aloud and what a stop leaves behind do
+  not close the box the stop opened (`Orb.closesTypeBox`). For 30 seconds after a stop she does not start listening
+  again by herself. Drag
   the button anywhere; it stays there until menu bar › **Put Maya Back at the Top**. Clicks outside its shapes go to
   the app below, and it takes the keyboard only while you type in its box.
 - **Show the Helper (capture, copy, read)**, in the menu bar (Windows and Linux: the tray's *Helper* menu), is off
@@ -180,7 +188,9 @@ with a click, never by voice, it starts voice chats on Full auto; what always as
 
 **No FriedLiver window open (Mac).** The Companion starts FriedLiver in the background: hidden, not brought forward,
 not added to recent items. The panel says "Starting FriedLiver…"; what you say or type meanwhile is held, in order,
-and sent once the editor listens (up to 30 seconds; after that it is dropped and the Companion says so). Just before
+and sent once the editor listens (up to 30 seconds; after that it is dropped and the Companion says so). A stop from
+the orb (its stop square or ×) drops what is held, so none of it starts a request once the editor listens; a typed line
+counts as sent only once it is written to the editor (`VoiceLinkClient.send`'s `done`). Just before
 it starts FriedLiver, the Companion writes `~/.friedliver/companion/start-hidden` (`{"at": <ms>}`, mode 0600). The
 window that starts next takes that note once and deletes it: it opens no Setup or Welcome page, and voice chats are
 not brought forward, until you bring the window forward yourself. A note older than 60 seconds, from the future, larger
