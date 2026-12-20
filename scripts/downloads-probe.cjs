@@ -45,8 +45,12 @@ function check(name, ok, detail = '') {
 }
 const note = (name, detail) => say(`info ${name}: ${detail}`);
 let step = 'start';
+// What the window had seen when a step hangs: on Windows step 1 has timed out now and then (no check printed, so
+// whether the click reached the page or no download started was unknown).
+const inputs = [];
+let downloadsStarted = 0;
 setTimeout(() => {
-  console.log(`FAIL timed out at: ${step}`);
+  console.log(`FAIL timed out at: ${step} (input events: ${inputs.join(',') || 'none'}; downloads started: ${downloadsStarted})`);
   app.exit(1);
 }, 120_000).unref();
 
@@ -81,6 +85,7 @@ const server = http.createServer((req, res) => {
 
 function nextDownload(win) {
   return new Promise((resolve) => win.webContents.session.once('will-download', (_e, item) => {
+    downloadsStarted++;
     item.setSavePath(path.join(staging, item.getFilename()));
     item.pause(); // synchronously, as BrowserDownloadsMainService does
     const done = new Promise((r) => item.once('done', (_e2, state) => r(state)));
@@ -115,7 +120,6 @@ async function main() {
   const origin = `http://127.0.0.1:${server.address().port}`;
   app.dock?.hide();
   const win = new BrowserWindow({ width: 400, height: 300, show: false, paintWhenInitiallyHidden: true, webPreferences: { partition: 'fl-dl-probe', sandbox: true, contextIsolation: true } });
-  const inputs = [];
   win.webContents.on('input-event', (_e, input) => inputs.push(input.type));
   await win.loadURL(`${origin}/`);
   note('electron', process.versions.electron);
