@@ -174,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if onlyMaya, !UserDefaults.standard.bool(forKey: "orbIntroduced") {
             UserDefaults.standard.set(true, forKey: "orbIntroduced")
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                self?.orb.note("I'm Maya: click ▶ and talk. Set Up Maya… is in the menu bar.", sticky: true)
+                self?.orb.note(Orb.introNote, sticky: true)
             }
         }
     }
@@ -552,6 +552,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setup.missing = { [weak self] in self?.missingNow() ?? [] }
         setup.accurate = { [weak self] in self?.accurateState() ?? ("Off", nil) }
         setup.accurateAct = { [weak self] in self?.setAccurateSpeech(true) }
+        setup.avoid = { [weak self] in self?.orb.whereItShows }
         adoptShared()
         sharedTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             self?.adoptShared()

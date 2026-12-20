@@ -25,6 +25,8 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     /// Accurate Speech: its state in words, and the button's title when there is something to do (else nil).
     var accurate: () -> (words: String, button: String?) = { ("Off", nil) }
     var accurateAct: () -> Void = {}
+    /// The orb's panel and its screen: the window opens on that screen, clear of the orb (Orb.setupOrigin).
+    var avoid: () -> (frame: NSRect, screen: NSRect)? = { nil }
 
     private var window: NSWindow?
     private var timer: Timer?
@@ -67,7 +69,12 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         opened = true
         refresh()
         NSApp.activate(ignoringOtherApps: true)
-        window?.center()
+        // Centred on the screen, but never under the orb, whose chip would cover its heading.
+        if let w = window {
+            let orb = avoid()
+            let screen = orb?.screen ?? (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            w.setFrameOrigin(Orb.setupOrigin(size: w.frame.size, visible: screen, orb: orb?.frame))
+        }
         window?.makeKeyAndOrderFront(nil)
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refreshAccess() }
@@ -95,7 +102,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         needs.preferredMaxLayoutWidth = 500
         onlyBox.target = self
         onlyBox.action = #selector(onlyToggled)
-        let onlyNote = NSTextField(wrappingLabelWithString: "Maya is the orb at the top of the screen: play to talk, the square to stop. What the character would say shows under her. Off: a character on your desktop, its name the wake word.")
+        let onlyNote = NSTextField(wrappingLabelWithString: "Maya is the button at the top of the screen: click it to talk, the square to stop; hover it to type. What the character would say shows under her. Off: a character on your desktop, its name the wake word.")
         onlyNote.textColor = .secondaryLabelColor
         onlyNote.font = .systemFont(ofSize: 11)
         onlyNote.preferredMaxLayoutWidth = 500
@@ -162,7 +169,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         let phrase = self.phrase()
         let only = onlyMaya()
         intro.stringValue = only
-            ? "Maya is the orb at the top of your screen. Click its play button and talk, or turn on the wake word and say “\(phrase), open TextEdit and type hello”."
+            ? "Maya is the button at the top of your screen. Click it and talk, or turn on the wake word and say “\(phrase), open TextEdit and type hello”."
             : "Pick a character. Its name is your wake word: say “\(phrase), open TextEdit and type hello”."
         onlyBox.state = only ? .on : .off
         // Only Maya: no character to pick; her name is the wake word.

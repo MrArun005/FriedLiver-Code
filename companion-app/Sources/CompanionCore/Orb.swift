@@ -1,12 +1,13 @@
 import CoreGraphics
 import Foundation
 
-/// Maya at the top (Companion/OrbPanel.swift): a small dark glass orb at the top centre of the screen while the Companion
-/// runs. Play starts listening; while she hears or works it is a stop square; the × at its top left stops everything; a
-/// chip under it says what she is doing. The same states, words and dot colours as the Windows Companion's orb
-/// (companion-cross/src/island.js view, island.html DOT). Everything here needs no window, so it is tested without one.
+/// Maya at the top (Companion/OrbPanel.swift): a compact voice button at the top centre of the screen while the
+/// Companion runs. Its bars give way to play under the pointer, which starts listening; while she hears or works it is a
+/// stop square; the × at its top left stops everything; a chip under it says what she is doing, and under the pointer
+/// a type box takes the chip's place. The same states, words and colours as the Windows Companion's (companion-cross/
+/// src/island.js view, island.html). Everything here needs no window, so it is tested without one.
 public enum Orb {
-    /// The panel: wide enough for the type box beside the orb, tall enough for the chip under it (island.js WIDTH, HEIGHT).
+    /// The panel: wide enough for the type box under the button, tall enough for it or the chip (island.js WIDTH, HEIGHT).
     public static let width: CGFloat = 300
     public static let height: CGFloat = 84
     /// From the top of the visible screen, under the menu bar (island.js TOP).
@@ -68,7 +69,7 @@ public enum Orb {
         public let open: Bool
 
         /// Hearing, talking or working: the orb is a stop square, and the × shows.
-        public var busy: Bool { [.hearing, .speaking, .working, .waiting, .paused].contains(mode) }
+        public var busy: Bool { Orb.isBusy(mode) }
     }
 
     /// The busiest state wins (island.js view).
@@ -115,6 +116,12 @@ public enum Orb {
         }
     }
 
+    /// Hearing, talking or working (Orb.View.busy).
+    public static func isBusy(_ mode: Mode) -> Bool { [.hearing, .speaking, .working, .waiting, .paused].contains(mode) }
+
+    /// The state it shows: while you type to her it looks idle, whatever runs (island.html render).
+    public static func shownMode(_ view: View, typing: Bool) -> Mode { typing ? .ready : view.mode }
+
     /// The chip under the orb: its words, its dot, and whether it shows.
     public struct Chip: Equatable {
         public let text: String
@@ -123,22 +130,87 @@ public enum Orb {
     }
 
     /// With only the orb on screen, the chip is where she says things: the words as you speak them, a short note (what
-    /// the character would have said in its bubble), else the state. After a stop, while the type box is open, it says so.
-    /// It shows while she is busy, while the pointer is over her, while typing, or with a note (island.html render).
+    /// the character would have said in its bubble), else the state in a word or two ("ready", "muted"). It shows while
+    /// she is busy, and while she is not, unless the pointer is over her or you type (the type box stands there then)
+    /// (island.html render, idleLine).
     public static func chip(_ view: View, words: String = "", note: String = "", typing: Bool = false, over: Bool = false) -> Chip {
-        let note = !view.busy && !typing ? note : ""
+        let mode = shownMode(view, typing: typing)
+        let busy = isBusy(mode)
+        let note = !busy && !typing ? note : ""
         let heard = words.trimmingCharacters(in: .whitespacesAndNewlines)
         let text: String
-        if typing {
-            text = "Stopped · Type or restart"
-        } else if view.mode == .hearing, !heard.isEmpty {
+        if mode == .hearing, !heard.isEmpty {
             text = "“\(heard)”"
         } else if !note.isEmpty {
             text = note
         } else {
-            text = view.mode == .ready ? "Idle · \(view.label)" : view.label
+            text = mode == .ready ? "ready" : mode == .muted ? "muted" : view.label
         }
-        return Chip(text: text, dot: typing ? dot(.ready) : dot(view.mode), shown: view.busy || over || typing || !note.isEmpty)
+        return Chip(text: text, dot: dot(mode), shown: busy || (!typing && !over))
+    }
+
+    /// What the voice button shows: its five bars, play, the stop square, or the stop square as an outline (paused).
+    public enum Face: Equatable {
+        case bars, play, stop, hollowStop
+    }
+
+    /// The voice button (island.html #orb): its face; `live`, the bars mint and moving with your voice (listening,
+    /// talking); `progress`, the short line travelling along its bottom (working); `amber`, its icon and edge (a task
+    /// needs you); `dim`, a faded play (muted, voice off).
+    public struct Button: Equatable {
+        public let face: Face
+        public let live: Bool
+        public let progress: Bool
+        public let amber: Bool
+        public let dim: Bool
+    }
+
+    /// Resting, the bars; under the pointer (`onButton`) they give way to what a click does: play when idle, the stop
+    /// square while she listens. While she works, the stop square; paused, its outline; muted or off, a faded play.
+    public static func button(_ view: View, typing: Bool = false, onButton: Bool = false) -> Button {
+        let mode = shownMode(view, typing: typing)
+        let listen = mode == .hearing || mode == .speaking
+        let work = mode == .working || mode == .waiting || mode == .paused
+        let dim = mode == .muted || mode == .off
+        let face: Face
+        if listen {
+            face = onButton ? .stop : .bars
+        } else if work {
+            face = mode == .paused ? .hollowStop : .stop
+        } else if dim {
+            face = .play
+        } else {
+            face = onButton ? .play : .bars
+        }
+        return Button(face: face, live: listen, progress: mode == .working, amber: mode == .waiting, dim: dim)
+    }
+
+    /// The type box under the button: while you type, and under the pointer while she is idle (it takes the chip's place).
+    public static func typeBox(_ view: View, typing: Bool, over: Bool) -> Bool {
+        typing || (over && !isBusy(shownMode(view, typing: typing)))
+    }
+
+    /// The × at the button's top left (it stops her at once): under the pointer, while she is busy, while you type.
+    public static func closeShown(_ view: View, typing: Bool, over: Bool) -> Bool {
+        over || typing || isBusy(shownMode(view, typing: typing))
+    }
+
+    /// Said once under the orb on the first launch with only her showing: short, so it fits the chip.
+    public static let introNote = "Click to talk · Set Up Maya… in the menu bar"
+
+    /// Where the setup window opens: centred on the visible screen, unless that puts it over the orb's panel (whose
+    /// chip would then cover its heading); then just below the orb, else just above it, kept on the screen.
+    public static func setupOrigin(size: CGSize, visible: CGRect, orb: CGRect?) -> CGPoint {
+        let gap: CGFloat = 12
+        let centred = CGPoint(x: (visible.midX - size.width / 2).rounded(), y: (visible.midY - size.height / 2).rounded())
+        guard let orb, !orb.isEmpty, CGRect(origin: centred, size: size).intersects(orb.insetBy(dx: -gap, dy: -gap)) else {
+            return Geometry.clamp(centred, size: size, to: visible)
+        }
+        let below = CGPoint(x: centred.x, y: orb.minY - gap - size.height)
+        if below.y >= visible.minY { return Geometry.clamp(below, size: size, to: visible) }
+        let above = CGPoint(x: centred.x, y: orb.maxY + gap)
+        if above.y + size.height <= visible.maxY { return Geometry.clamp(above, size: size, to: visible) }
+        return Geometry.clamp(below, size: size, to: visible)
     }
 
     /// Talking can work unless the microphone or speech recognition was refused or is locked. Not asked yet still can:

@@ -17,10 +17,16 @@ private final class OrbKeyPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { onEscape() }
 }
 
-/// The orb itself: play, or a stop square while she hears or works. A press that moves drags the whole panel; one that
-/// does not is a click. A right click (or Control-click) opens the menu bar's menu.
+/// The voice button (island.html #orb): a small dark rounded rectangle with five voice bars, which give way under the
+/// pointer to what a click does (Orb.button): play, or the stop square. A press that moves drags the whole panel; one
+/// that does not is a click. A right click (or Control-click) opens the menu bar's menu.
 private final class OrbButton: NSView {
-    static let size: CGFloat = 32
+    static let width: CGFloat = 54
+    static let height: CGFloat = 26
+    /// Listening's bars and the working line; a task that needs you; the icons.
+    static let mint: UInt32 = 0x89EFCF
+    static let amber: UInt32 = 0xFFCA75
+    static let ink: UInt32 = 0xF5F7F8
 
     var onClick: () -> Void = {}
     var onDragStart: () -> Void = {}
@@ -28,81 +34,86 @@ private final class OrbButton: NSView {
     var onDragEnd: () -> Void = {}
     var onMenu: (NSEvent) -> Void = { _ in }
 
-    /// Real blur under the orb, masked round.
-    private let glass = NSVisualEffectView()
-    /// The orb's face: the shading and the glyphs, swelling a little with the voice.
+    /// The button's face: its body and the glyphs on it.
     private let faceView = NSView()
     private let body = CALayer()
     private let shade = CAGradientLayer()
+    private let barsLayer = CALayer()
+    private var bars: [CALayer] = []
     private let play = CAShapeLayer()
     private let square = CALayer()
-    private var bars: [CALayer] = []
+    /// The working line's track along the bottom, and the short line that travels along it.
+    private let track = CALayer()
+    private let runner = CALayer()
     private var pressAt: NSPoint?
     private var dragging = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        let size = OrbButton.size
-        glass.frame = bounds
-        glass.autoresizingMask = [.width, .height]
-        glass.material = .hudWindow
-        glass.appearance = NSAppearance(named: .darkAqua)
-        glass.blendingMode = .behindWindow
-        glass.state = .active
-        glass.wantsLayer = true
-        glass.layer?.cornerRadius = size / 2
-        glass.layer?.masksToBounds = true
-        addSubview(glass)
-
+        let w = OrbButton.width, h = OrbButton.height
         faceView.frame = bounds
         faceView.autoresizingMask = [.width, .height]
         faceView.wantsLayer = true
-        addSubview(faceView, positioned: .above, relativeTo: glass)
+        addSubview(faceView)
 
-        body.frame = CGRect(x: 0, y: 0, width: size, height: size)
-        body.cornerRadius = size / 2
-        body.masksToBounds = true
+        body.frame = CGRect(x: 0, y: 0, width: w, height: h)
+        body.cornerRadius = 10
         body.borderWidth = 1
-        body.borderColor = NSColor(white: 1, alpha: 0.10).cgColor
-        // A frosted dark glass, lit from the top (island.html #orb).
-        shade.type = .radial
+        body.borderColor = NSColor(white: 1, alpha: 0x30 / 255).cgColor
+        // A small shadow under it (island.html: 0 1px 2px #0004, 0 3px 7px #0002).
+        body.shadowColor = NSColor.black.cgColor
+        body.shadowOpacity = 0.3
+        body.shadowRadius = 2.5
+        body.shadowOffset = CGSize(width: 0, height: -2)
+        // Lit from the top: #292c31 down to #141518.
         shade.frame = body.bounds
-        shade.colors = [NSColor(rgb: 0x5C5F68, alpha: 0.92).cgColor, NSColor(rgb: 0x1E1F24, alpha: 0.94).cgColor, NSColor(rgb: 0x101114, alpha: 0.96).cgColor]
-        shade.locations = [0, 0.62, 1]
-        shade.startPoint = CGPoint(x: 0.5, y: 0.78)
-        shade.endPoint = CGPoint(x: 1.15, y: -0.1)
+        shade.cornerRadius = 10
+        shade.masksToBounds = true
+        shade.startPoint = CGPoint(x: 0.5, y: 1)
+        shade.endPoint = CGPoint(x: 0.5, y: 0)
+        shade.colors = [NSColor(rgb: 0x292C31).cgColor, NSColor(rgb: 0x141518).cgColor]
         body.addSublayer(shade)
 
-        // The play triangle (a 13-point glyph drawn on a 24-unit grid, as island.html's).
-        let unit: CGFloat = 13 / 24
+        // Five voice bars, 2 points wide, 2.5 apart.
+        let heights: [CGFloat] = [5, 10, 14, 9, 5]
+        barsLayer.frame = CGRect(x: (w - 20) / 2, y: (h - 14) / 2, width: 20, height: 14)
+        for (i, bh) in heights.enumerated() {
+            let bar = CALayer()
+            bar.frame = CGRect(x: CGFloat(i) * 4.5, y: (14 - bh) / 2, width: 2, height: bh)
+            bar.cornerRadius = 1
+            barsLayer.addSublayer(bar)
+            bars.append(bar)
+        }
+        body.addSublayer(barsLayer)
+
+        // Play: a triangle with rounded corners, 16 points (drawn on a 24-unit grid, as island.html's).
+        let unit: CGFloat = 16 / 24
+        let a = CGPoint(x: 6.5 * unit, y: 3.9 * unit), b = CGPoint(x: 20.5 * unit, y: 12 * unit), c = CGPoint(x: 6.5 * unit, y: 20.1 * unit)
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: 8 * unit, y: 5.5 * unit))
-        path.addLine(to: CGPoint(x: 8 * unit, y: 18.5 * unit))
-        path.addLine(to: CGPoint(x: 18.5 * unit, y: 12 * unit))
+        path.move(to: CGPoint(x: a.x, y: 12 * unit))
+        path.addArc(tangent1End: a, tangent2End: b, radius: 1.6 * unit)
+        path.addArc(tangent1End: b, tangent2End: c, radius: 1.6 * unit)
+        path.addArc(tangent1End: c, tangent2End: a, radius: 1.6 * unit)
         path.closeSubpath()
         play.path = path
-        play.frame = CGRect(x: (size - 13) / 2, y: (size - 13) / 2, width: 13, height: 13)
+        play.frame = CGRect(x: (w - 16) / 2, y: (h - 16) / 2, width: 16, height: 16)
         play.fillColor = NSColor(rgb: 0xF4F4F5).cgColor
         body.addSublayer(play)
 
-        square.frame = CGRect(x: (size - 8) / 2, y: (size - 8) / 2, width: 8, height: 8)
-        square.cornerRadius = 2
-        square.backgroundColor = NSColor(rgb: 0xF4F4F5).cgColor
+        square.frame = CGRect(x: (w - 10) / 2, y: (h - 10) / 2, width: 10, height: 10)
+        square.cornerRadius = 2.5
+        square.borderColor = NSColor(rgb: 0xC4C6CA).cgColor
         body.addSublayer(square)
 
-        // Three bars each side of the square while she listens.
-        let heights: [CGFloat] = [5, 9, 6, 6, 9, 5]
-        var x = (size - 25) / 2
-        for (i, h) in heights.enumerated() {
-            if i == 3 { x += 2 + 8 + 2 - 1 } // past the square
-            let bar = CALayer()
-            bar.frame = CGRect(x: x, y: (size - h) / 2, width: 1.5, height: h)
-            bar.cornerRadius = 0.75
-            bar.backgroundColor = NSColor(rgb: 0x93C5FD).cgColor
-            body.addSublayer(bar)
-            bars.append(bar)
-            x += 1.5 + 1
-        }
+        track.frame = CGRect(x: 12, y: 3, width: w - 24, height: 2)
+        track.cornerRadius = 1
+        track.masksToBounds = true
+        track.backgroundColor = NSColor(white: 1, alpha: 0x20 / 255).cgColor
+        runner.frame = CGRect(x: 0, y: 0, width: (w - 24) * 0.4, height: 2)
+        runner.cornerRadius = 1
+        runner.backgroundColor = NSColor(rgb: OrbButton.mint).cgColor
+        track.addSublayer(runner)
+        body.addSublayer(track)
         faceView.layer?.addSublayer(body)
 
         setAccessibilityElement(true)
@@ -115,39 +126,68 @@ private final class OrbButton: NSView {
         fatalError("not used")
     }
 
-    /// Listening: bars and the square; busy otherwise: the square; else play (grey while the type box is open).
-    func show(listen: Bool, busy: Bool, typing: Bool, dim: Bool, level: Double, label: String) {
+    /// Its face (Orb.button); `hot`: under the pointer, a little lighter; `level`: the voice, which swells the bars.
+    func show(_ button: Orb.Button, hot: Bool, level: Double, label: String) {
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let icon = NSColor(rgb: button.amber ? OrbButton.amber : OrbButton.ink)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        play.isHidden = busy
-        play.fillColor = NSColor(rgb: typing ? 0x8B8D93 : 0xF4F4F5).cgColor
-        square.isHidden = !busy
-        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        shade.colors = [NSColor(rgb: hot ? 0x303339 : 0x292C31).cgColor, NSColor(rgb: hot ? 0x303339 : 0x141518).cgColor]
+        body.borderColor = button.amber ? icon.cgColor : NSColor(white: 1, alpha: 0x30 / 255).cgColor
+        barsLayer.isHidden = button.face != .bars
+        play.isHidden = button.face != .play
+        play.opacity = button.dim ? 0.65 : 1
+        let hollow = button.face == .hollowStop
+        square.isHidden = button.face != .stop && !hollow
+        square.backgroundColor = hollow ? NSColor.clear.cgColor : icon.cgColor
+        square.borderWidth = hollow ? 1.5 : 0
+        // Working: the square sits a point higher, clear of the line under it.
+        square.frame.origin.y = (OrbButton.height - 10) / 2 + (button.progress ? 1 : 0)
+        track.isHidden = !button.progress
         for (i, bar) in bars.enumerated() {
-            bar.isHidden = !listen
-            if listen, !still, bar.animation(forKey: "bar") == nil {
+            bar.backgroundColor = NSColor(rgb: button.live ? OrbButton.mint : OrbButton.ink).cgColor
+            if button.live, !still, bar.animation(forKey: "voice") == nil {
                 let beat = CABasicAnimation(keyPath: "transform.scale.y")
                 beat.fromValue = 1
-                beat.toValue = 0.35
-                beat.duration = 0.35
+                beat.toValue = 0.45
+                beat.duration = 0.34
                 beat.autoreverses = true
                 beat.repeatCount = .infinity
                 beat.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                beat.beginTime = CACurrentMediaTime() + [0, 0.12, 0.24, 0.3, 0.18, 0.06][i]
-                bar.add(beat, forKey: "bar")
-            } else if !listen {
-                bar.removeAnimation(forKey: "bar")
+                beat.timeOffset = [0, 0.28, 0.12, 0.36, 0.18][i]
+                bar.add(beat, forKey: "voice")
+            } else if !button.live || still {
+                bar.removeAnimation(forKey: "voice")
             }
         }
+        if button.progress, !still, runner.animation(forKey: "travel") == nil {
+            let travel = CABasicAnimation(keyPath: "position.x")
+            travel.fromValue = runner.frame.width / 2
+            travel.toValue = runner.frame.width / 2 + runner.frame.width * 1.5
+            travel.duration = 1.1
+            travel.autoreverses = true
+            travel.repeatCount = .infinity
+            travel.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            runner.add(travel, forKey: "travel")
+        } else if !button.progress || still {
+            runner.removeAnimation(forKey: "travel")
+        }
         CATransaction.commit()
-        // It swells a little with the voice (island.html --s).
+        // The bars swell a little with the voice (island.html --s).
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.09)
-        let s = still ? 1 : 1 + 0.1 * CGFloat(level)
-        body.transform = CATransform3DMakeScale(s, s, 1)
+        let s = button.live && !still ? 1 + 0.1 * CGFloat(level) : 1
+        barsLayer.transform = CATransform3DMakeScale(s, s, 1)
         CATransaction.commit()
-        faceView.alphaValue = dim ? 0.7 : 1
         setAccessibilityLabel(label)
+    }
+
+    /// Pressed, it gives a little (island.html #orb:active).
+    private func pressed(_ down: Bool) {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12)
+        body.transform = down ? CATransform3DMakeScale(0.94, 0.94, 1) : CATransform3DIdentity
+        CATransaction.commit()
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -160,6 +200,7 @@ private final class OrbButton: NSView {
         if event.modifierFlags.contains(.control) { return onMenu(event) }
         pressAt = NSEvent.mouseLocation
         dragging = false
+        pressed(true)
         onDragStart()
     }
 
@@ -173,6 +214,7 @@ private final class OrbButton: NSView {
     override func mouseUp(with event: NSEvent) {
         guard pressAt != nil else { return }
         defer { pressAt = nil; dragging = false }
+        pressed(false)
         if dragging { onDragEnd() } else { onClick() }
     }
 
@@ -238,14 +280,28 @@ private final class OrbClose: NSView {
     }
 }
 
-/// The chip under the orb: a dot in the state's colour and what she is doing. A click opens what it points to.
+/// The type box's field: a press in it starts typing, the only time the panel takes the keyboard.
+private final class OrbField: NSTextField {
+    var onPress: () -> Void = {}
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        onPress()
+        super.mouseDown(with: event)
+    }
+}
+
+/// The chip under the orb: a dot in the state's colour and what she is doing. A click opens what it points to. Words
+/// wider than it can be (a note) wrap onto a second line rather than being cut off.
 private final class OrbChip: NSVisualEffectView {
     static let height: CGFloat = 19
     static let maxWidth: CGFloat = 280
 
     var onClick: () -> Void = {}
     let dot = NSView()
-    let label = NSTextField(labelWithString: "Maya")
+    let label = NSTextField(wrappingLabelWithString: "Maya")
+    private var lines = 1
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -262,6 +318,7 @@ private final class OrbChip: NSVisualEffectView {
         dot.layer?.cornerRadius = 2.5
         label.font = .systemFont(ofSize: 11, weight: .medium)
         label.textColor = NSColor(rgb: 0xF1F1F3)
+        label.cell?.wraps = false
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
         addSubview(dot)
@@ -275,20 +332,41 @@ private final class OrbChip: NSVisualEffectView {
         fatalError("not used")
     }
 
-    /// Sets its words and dot; returns the width it wants.
-    func apply(_ chip: Orb.Chip) -> CGFloat {
+    /// Sets its words and dot; returns the size it wants: one line, or two at its widest when the words need them.
+    func apply(_ chip: Orb.Chip) -> NSSize {
         label.stringValue = chip.text
         dot.layer?.backgroundColor = NSColor(rgb: chip.dot).cgColor
         setAccessibilityLabel(chip.text)
-        let fit = ceil(label.sizeThatFits(NSSize(width: 1000, height: OrbChip.height)).width)
-        return min(OrbChip.maxWidth, 9 + 5 + 5 + fit + 9)
+        let font = label.font ?? .systemFont(ofSize: 11, weight: .medium)
+        let fit = ceil((chip.text as NSString).size(withAttributes: [.font: font]).width)
+        if 9 + 5 + 5 + fit + 9 <= OrbChip.maxWidth {
+            lines = 1
+            label.maximumNumberOfLines = 1
+            label.cell?.wraps = false
+            label.lineBreakMode = .byTruncatingTail
+            layer?.cornerRadius = OrbChip.height / 2
+            return NSSize(width: 9 + 5 + 5 + fit + 9, height: OrbChip.height)
+        }
+        lines = 2
+        label.maximumNumberOfLines = 2
+        label.cell?.wraps = true
+        label.lineBreakMode = .byWordWrapping
+        label.cell?.truncatesLastVisibleLine = true
+        layer?.cornerRadius = 10
+        return NSSize(width: OrbChip.maxWidth, height: 2 * ceil(NSLayoutManager().defaultLineHeight(for: font)) + 8)
     }
 
     /// Its dot and words, inside its frame as it is now.
     func arrange() {
+        let width = max(0, bounds.width - 19 - 9)
+        if lines == 2 {
+            dot.frame = NSRect(x: 9, y: bounds.height - 4 - 9, width: 5, height: 5)
+            label.frame = NSRect(x: 19, y: 4, width: width, height: bounds.height - 8)
+            return
+        }
         dot.frame = NSRect(x: 9, y: (bounds.height - 5) / 2, width: 5, height: 5)
         let h = ceil(label.sizeThatFits(NSSize(width: 1000, height: bounds.height)).height)
-        label.frame = NSRect(x: 19, y: (bounds.height - h) / 2, width: max(0, bounds.width - 19 - 9), height: h)
+        label.frame = NSRect(x: 19, y: (bounds.height - h) / 2, width: width, height: h)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -299,12 +377,14 @@ private final class OrbChip: NSVisualEffectView {
     override func mouseDown(with event: NSEvent) { onClick() }
 }
 
-/// Maya at the top (CompanionCore/Orb.swift): a small dark glass orb at the top centre of the main screen, on every
-/// Space and over full-screen apps, floating over the windows you work in without ever taking the keyboard from them.
-/// Play starts listening (no name needed); while she hears, talks or works it is a stop square, which stops her and
-/// opens a small type box beside it; the × at its top left stops her at once. The chip under it says what she is doing,
-/// and, with the character hidden (Only Maya), what the character would have said. Drag it anywhere: the spot is kept
-/// until the menu's Put Maya Back at the Top. Outside its shapes, clicks go through to the app below.
+/// Maya at the top (CompanionCore/Orb.swift): a compact voice button at the top centre of the main screen, on every
+/// Space and over full-screen apps, floating over the windows you work in without ever taking the keyboard from them
+/// unless you type to her. Its five bars give way under the pointer to play, which starts listening (no name needed);
+/// while she hears, talks or works it is a stop square, which stops her and opens the type box under it; the × at its
+/// top left stops her at once. The chip under it says what she is doing, and, with the character hidden (Only Maya),
+/// what the character would have said; under the pointer, while she is idle, the type box ("Ask Maya…") takes its
+/// place. Drag it anywhere: the spot is kept until the menu's Put Maya Back at the Top. Outside its shapes, clicks go
+/// through to the app below.
 final class OrbController: NSObject, NSTextFieldDelegate {
     /// What the Companion knows now, asked a few times a second.
     var state: () -> Orb.Input = { Orb.Input() }
@@ -327,27 +407,29 @@ final class OrbController: NSObject, NSTextFieldDelegate {
 
     private let panel: OrbKeyPanel
     private let content = NSView()
-    private let capsule = NSVisualEffectView()
-    private let orb = OrbButton(frame: NSRect(x: 0, y: 0, width: OrbButton.size, height: OrbButton.size))
-    private let ring = CALayer()
-    private let arcs = [CAShapeLayer(), CAShapeLayer()]
+    private let orb = OrbButton(frame: NSRect(x: 0, y: 0, width: OrbButton.width, height: OrbButton.height))
     private let close = OrbClose(frame: NSRect(x: 0, y: 0, width: 15, height: 15))
     private let box = NSView()
-    private let field = NSTextField()
+    private let field = OrbField()
     private let send = NSButton()
     private let chip = OrbChip(frame: NSRect(x: 0, y: 0, width: 60, height: OrbChip.height))
     private var timer: Timer?
     private var ticks = 0
-    private var shown: (view: Orb.View, chip: Orb.Chip, typing: Bool, over: Bool)?
+    private var shown: (view: Orb.View, chip: Orb.Chip, button: Orb.Button, typing: Bool, over: Bool, onButton: Bool)?
     private var view = Orb.view(Orb.Input())
     private var typing = false
+    /// The pointer over the button, its × or its type box; over the button itself.
     private var over = false
+    private var onButton = false
+    /// The chip takes clicks only while it leads somewhere: a task that needs you, she is busy, a note with a link.
+    private var chipTakes = false
     private var note: (text: String, until: Date, onClick: (() -> Void)?)?
     private var dragFrom: NSPoint?
     private var dragging = false
-    private var chipWidth: CGFloat = 60
+    private var chipSize = NSSize(width: 60, height: OrbChip.height)
 
     private static let placedKey = "orbPlaced", xKey = "orbX", yKey = "orbY"
+    private static let boxWidth: CGFloat = 244, boxHeight: CGFloat = 34
 
     override init() {
         panel = OrbKeyPanel(contentRect: NSRect(x: 0, y: 0, width: Orb.width, height: Orb.height), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -363,43 +445,11 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         panel.ignoresMouseEvents = true
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.title = "Maya"
-        panel.onEscape = { [weak self] in self?.setTyping(false) }
+        panel.onEscape = { [weak self] in self?.cancelTyping() }
 
         content.frame = NSRect(x: 0, y: 0, width: Orb.width, height: Orb.height)
         content.wantsLayer = true
         panel.contentView = content
-
-        // The capsule round the orb and the type box after a stop: the same frosted glass.
-        capsule.material = .hudWindow
-        capsule.blendingMode = .behindWindow
-        capsule.state = .active
-        capsule.wantsLayer = true
-        capsule.layer?.cornerRadius = 19
-        capsule.layer?.masksToBounds = true
-        capsule.layer?.borderWidth = 1
-        capsule.layer?.borderColor = NSColor(white: 1, alpha: 0.10).cgColor
-        capsule.isHidden = true
-        content.addSubview(capsule)
-
-        // The ring round the orb: a blue glow while she listens, a turning arc while she works.
-        ring.frame = CGRect(x: 0, y: 0, width: OrbButton.size + 6, height: OrbButton.size + 6)
-        ring.cornerRadius = (OrbButton.size + 6) / 2
-        ring.opacity = 0
-        for (i, arc) in arcs.enumerated() {
-            let from: CGFloat = i == 0 ? 0 : 0.25
-            let colour = i == 0 ? NSColor(rgb: 0xE4E4E7) : NSColor(rgb: 0x93C5FD)
-            arc.frame = ring.bounds
-            arc.path = CGPath(ellipseIn: ring.bounds.insetBy(dx: 0.75, dy: 0.75), transform: nil)
-            arc.fillColor = nil
-            arc.strokeColor = colour.cgColor
-            arc.lineWidth = 1.5
-            arc.lineCap = .round
-            arc.strokeStart = from
-            arc.strokeEnd = from + 0.25
-            arc.isHidden = true
-            ring.addSublayer(arc)
-        }
-        content.layer?.addSublayer(ring)
 
         content.addSubview(orb)
         orb.onClick = { [weak self] in self?.clicked() }
@@ -419,39 +469,48 @@ final class OrbController: NSObject, NSTextFieldDelegate {
             NSMenu.popUpContextMenu(menu, with: event, for: self.orb)
         }
 
-        // The type box, slid out of the orb after a stop.
+        // The type box under the button (island.html #box): under the pointer while she is idle, and while you type.
+        let w = OrbController.boxWidth, h = OrbController.boxHeight
         box.wantsLayer = true
-        box.layer?.backgroundColor = NSColor(rgb: 0x0C0D10, alpha: 0.55).cgColor
-        box.layer?.cornerRadius = 14
+        box.layer?.backgroundColor = NSColor(rgb: 0x1C1E23).cgColor
+        box.layer?.cornerRadius = h / 2
         box.layer?.borderWidth = 1
-        box.layer?.borderColor = NSColor(white: 1, alpha: 0.10).cgColor
+        box.layer?.borderColor = NSColor(white: 1, alpha: 0x30 / 255).cgColor
+        box.layer?.shadowColor = NSColor.black.cgColor
+        box.layer?.shadowOpacity = 0.2
+        box.layer?.shadowRadius = 3
+        box.layer?.shadowOffset = CGSize(width: 0, height: -2)
         box.isHidden = true
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = .systemFont(ofSize: 12)
-        field.textColor = NSColor(rgb: 0xF1F1F3)
-        field.placeholderAttributedString = NSAttributedString(string: "Type a follow-up…", attributes: [.foregroundColor: NSColor(rgb: 0x8B8D93), .font: NSFont.systemFont(ofSize: 12)])
+        field.textColor = .white
+        field.placeholderAttributedString = NSAttributedString(string: "Ask Maya…", attributes: [.foregroundColor: NSColor(rgb: 0xBEC2CA), .font: NSFont.systemFont(ofSize: 12)])
         field.cell?.usesSingleLineMode = true
         field.cell?.wraps = false
         field.cell?.isScrollable = true
         field.delegate = self
         field.target = self
         field.action = #selector(typed)
+        field.onPress = { [weak self] in self?.setTyping(true) }
         field.setAccessibilityLabel("Type to Maya")
         send.image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: "Send")?.withSymbolConfiguration(.init(pointSize: 11, weight: .bold))
         send.isBordered = false
         send.imagePosition = .imageOnly
         send.wantsLayer = true
-        send.layer?.backgroundColor = NSColor(rgb: 0xF4F4F5).cgColor
         send.layer?.cornerRadius = 12
-        send.contentTintColor = NSColor(rgb: 0x18181B)
         send.target = self
         send.action = #selector(typed)
         send.setAccessibilityLabel("Send")
         box.addSubview(field)
         box.addSubview(send)
         content.addSubview(box)
+        box.frame = NSRect(x: 0, y: 0, width: w, height: h)
+        send.frame = NSRect(x: w - 5 - 24, y: (h - 24) / 2, width: 24, height: 24)
+        let fieldHeight = ceil(field.sizeThatFits(NSSize(width: 180, height: h)).height)
+        field.frame = NSRect(x: 9 + 5, y: (h - fieldHeight) / 2, width: send.frame.minX - 4 - 5 - (9 + 5), height: fieldHeight)
+        sendLooks()
 
         close.onClick = { [weak self] in
             self?.onStop()
@@ -536,6 +595,7 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         setTyping(true)
         field.stringValue = draft
         field.currentEditor()?.selectedRange = NSRange(location: (draft as NSString).length, length: 0)
+        sendLooks()
     }
 
     private func tick() {
@@ -544,120 +604,79 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         if ticks % 5 == 0 { refresh() } // about six times a second, as the Windows orb looks
     }
 
-    /// Over the orb, the box or the chip, its clicks are its own; anywhere else they go through to the app below.
+    /// Over the button, its × or its type box (with the gap up to the button, so moving into the box keeps it open), the
+    /// pointer is over her; their clicks, and the chip's while it leads somewhere, are hers; anywhere else they go
+    /// through to the app below.
     private func trackPointer() {
         let at = panel.convertPoint(fromScreen: NSEvent.mouseLocation)
-        var shapes = [typing ? capsule.frame : orb.frame]
-        if !close.isHidden { shapes.append(close.frame) }
-        if chip.alphaValue > 0.5 { shapes.append(chip.frame) }
-        let inside = shapes.contains { $0.insetBy(dx: -1, dy: -1).contains(at) }
-        let take = inside || dragging || typing || NSEvent.pressedMouseButtons != 0 && !panel.ignoresMouseEvents
+        var hover = [orb.frame]
+        if !close.isHidden { hover.append(close.frame) }
+        if !box.isHidden { hover.append(NSRect(x: box.frame.minX, y: box.frame.minY, width: box.frame.width, height: orb.frame.minY - box.frame.minY)) }
+        let isOver = hover.contains { $0.insetBy(dx: -1, dy: -1).contains(at) } || dragging
+        let onIt = orb.frame.insetBy(dx: -1, dy: -1).contains(at) || dragging
+        let onChip = chipTakes && chip.alphaValue > 0.5 && chip.frame.insetBy(dx: -1, dy: -1).contains(at)
+        let take = isOver || onChip || typing || NSEvent.pressedMouseButtons != 0 && !panel.ignoresMouseEvents
         if panel.ignoresMouseEvents == take { panel.ignoresMouseEvents = !take }
-        let isOver = inside || dragging
-        if isOver != over {
+        if isOver != over || onIt != onButton {
             over = isOver
+            onButton = onIt
             refresh()
         }
     }
 
     private func refresh() {
-        view = Orb.view(state())
-        // A request that starts (spoken, or this box's) closes the box: the orb shows what she does now.
-        if view.busy, typing { setTyping(false) }
+        let now = Orb.view(state())
+        // A request that starts (spoken, or this box's) closes the box: the button shows what she does now. Only as it
+        // starts, so the box a stop opens stays while that stop is still ending.
+        let started = now.busy && !view.busy
+        view = now
+        if typing, started { return setTyping(false) }
         if let n = note, n.until < Date() { note = nil }
         let c = Orb.chip(view, words: TranscriptLine.tail(words(), max: 90), note: note?.text ?? "", typing: typing, over: over)
-        if let shown, shown.view == view, shown.chip == c, shown.typing == typing, shown.over == over { return }
-        shown = (view, c, typing, over)
-        render(c)
+        let b = Orb.button(view, typing: typing, onButton: onButton)
+        if let shown, shown.view == view, shown.chip == c, shown.button == b, shown.typing == typing, shown.over == over,
+           shown.onButton == onButton { return }
+        shown = (view, c, b, typing, over, onButton)
+        render(c, b)
     }
 
-    private func render(_ c: Orb.Chip) {
-        let listen = view.mode == .hearing || view.mode == .speaking
-        let busy = view.busy
-        orb.show(listen: listen, busy: busy, typing: typing, dim: view.mode == .muted || view.mode == .off, level: view.level,
-                 label: busy ? "Stop Maya" : typing ? "Talk instead" : view.micLabel)
-        close.isHidden = !(over || busy || typing)
-        chipWidth = chip.apply(c)
+    private func render(_ c: Orb.Chip, _ b: Orb.Button) {
+        let busy = Orb.isBusy(Orb.shownMode(view, typing: typing))
+        orb.show(b, hot: onButton, level: view.level, label: busy ? "Stop Maya" : typing ? "Talk instead" : view.micLabel)
+        close.isHidden = !Orb.closeShown(view, typing: typing, over: over)
+        box.isHidden = !Orb.typeBox(view, typing: typing, over: over)
+        box.layer?.borderColor = typing ? NSColor(rgb: OrbButton.mint, alpha: 0.6).cgColor : NSColor(white: 1, alpha: 0x30 / 255).cgColor
+        chipTakes = busy || view.open || note?.onClick != nil
+        chipSize = chip.apply(c)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.2
-            chip.animator().alphaValue = c.shown ? 1 : 0
+            chip.animator().alphaValue = c.shown && box.isHidden ? 1 : 0
         }
-        ringFor(listen: listen, work: view.mode == .working)
         layout()
     }
 
-    /// The glow while she listens; the turning arc while she works.
-    private func ringFor(listen: Bool, work: Bool) {
-        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        ring.opacity = listen || work ? 1 : 0
-        ring.borderWidth = listen ? 1.5 : 0
-        ring.borderColor = NSColor(rgb: 0x3B82F6).cgColor
-        ring.shadowColor = NSColor(rgb: 0x3B82F6).cgColor
-        ring.shadowOffset = .zero
-        ring.shadowRadius = 5
-        ring.shadowOpacity = listen ? 0.45 : 0
-        arcs.forEach { $0.isHidden = !work }
-        CATransaction.commit()
-        if listen, !still, ring.animation(forKey: "glow") == nil {
-            let glow = CABasicAnimation(keyPath: "shadowOpacity")
-            glow.fromValue = 0.45
-            glow.toValue = 0.8
-            glow.duration = 0.8
-            glow.autoreverses = true
-            glow.repeatCount = .infinity
-            ring.add(glow, forKey: "glow")
-        } else if !listen {
-            ring.removeAnimation(forKey: "glow")
-        }
-        if work, !still, ring.animation(forKey: "spin") == nil {
-            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-            spin.fromValue = 0
-            spin.toValue = -2 * CGFloat.pi
-            spin.duration = 1.1
-            spin.repeatCount = .infinity
-            ring.add(spin, forKey: "spin")
-        } else if !work {
-            ring.removeAnimation(forKey: "spin")
-        }
-    }
-
     private func layout() {
-        let size = OrbButton.size
         let top = Orb.height - 6
-        let capWidth: CGFloat = typing ? 3 + size + 4 + 220 + 4 : size
-        let capHeight: CGFloat = typing ? size + 6 : size
-        let capX = ((Orb.width - capWidth) / 2).rounded()
-        let capY = top - capHeight
-        capsule.isHidden = !typing
-        capsule.frame = NSRect(x: capX, y: capY, width: capWidth, height: capHeight)
-        orb.frame = NSRect(x: typing ? capX + 3 : capX, y: typing ? capY + 3 : capY, width: size, height: size)
-        box.isHidden = !typing
-        box.frame = NSRect(x: orb.frame.maxX + 4, y: capY + (capHeight - 28) / 2, width: 220, height: 28)
-        send.frame = NSRect(x: 220 - 2 - 24, y: 2, width: 24, height: 24)
-        let fieldHeight = ceil(field.sizeThatFits(NSSize(width: 160, height: 28)).height)
-        field.frame = NSRect(x: 10, y: (28 - fieldHeight) / 2, width: 220 - 10 - 4 - 24 - 4, height: fieldHeight)
-        close.frame = NSRect(x: capX - 4, y: top + 4 - 15, width: 15, height: 15)
-        chip.frame = NSRect(x: ((Orb.width - chipWidth) / 2).rounded(), y: capY - 6 - OrbChip.height, width: chipWidth, height: OrbChip.height)
+        orb.frame = NSRect(x: ((Orb.width - OrbButton.width) / 2).rounded(), y: top - OrbButton.height, width: OrbButton.width, height: OrbButton.height)
+        box.setFrameOrigin(NSPoint(x: ((Orb.width - OrbController.boxWidth) / 2).rounded(), y: orb.frame.minY - 6 - OrbController.boxHeight))
+        close.frame = NSRect(x: orb.frame.minX - 4, y: orb.frame.maxY + 4 - 15, width: 15, height: 15)
+        chip.frame = NSRect(x: ((Orb.width - chipSize.width) / 2).rounded(), y: orb.frame.minY - 6 - chipSize.height, width: chipSize.width, height: chipSize.height)
         chip.arrange()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        ring.position = CGPoint(x: orb.frame.midX, y: orb.frame.midY)
-        CATransaction.commit()
     }
 
     // MARK: - Clicks
 
-    /// Play starts her; the stop square stops her and leaves the type box; from the box, the orb talks again.
+    /// From the type box, the button talks again; the stop square stops her and leaves the type box; else play starts her.
     private func clicked() {
-        if view.busy {
+        if typing {
+            setTyping(false)
+            onListen()
+        } else if view.busy {
             onStop()
             setTyping(true)
         } else if view.mode == .off {
             onSetUp()
         } else {
-            if typing { setTyping(false) }
             onListen()
         }
         refresh()
@@ -672,18 +691,17 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         }
     }
 
-    /// Only while the type box is open does the panel take the keyboard (and every click in it); closed, it goes back to
-    /// never taking focus, and clicks outside its shapes go through again.
+    /// Only while you type does the panel take the keyboard (and every click in it); after, it goes back to never taking
+    /// focus, and clicks outside its shapes go through again.
     private func setTyping(_ on: Bool) {
         guard on != typing else { return }
         typing = on
         panel.typing = on
-        field.stringValue = ""
         if on {
             panel.ignoresMouseEvents = false
-            layout()
             panel.makeKey()
             panel.makeFirstResponder(field)
+            (field.currentEditor() as? NSTextView)?.insertionPointColor = NSColor(rgb: OrbButton.mint)
         } else if panel.isKeyWindow {
             // The keyboard goes back to the app you were in: out and in again, the panel is no longer key.
             panel.orderOut(nil)
@@ -693,16 +711,36 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         refresh()
     }
 
+    /// Escape: the words go and the box closes.
+    private func cancelTyping() {
+        field.stringValue = ""
+        sendLooks()
+        setTyping(false)
+    }
+
     @objc private func typed() {
         let text = String(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
         guard !text.isEmpty else { return }
         onSend(text)
+        field.stringValue = ""
+        sendLooks()
         setTyping(false)
+    }
+
+    /// Send is mint with something to send, grey while the box is empty.
+    private func sendLooks() {
+        let empty = field.stringValue.isEmpty
+        send.layer?.backgroundColor = NSColor(rgb: empty ? 0x383B42 : OrbButton.mint).cgColor
+        send.contentTintColor = NSColor(rgb: empty ? 0xB1B5BD : 0x132C24)
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        sendLooks()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         if selector == #selector(NSResponder.cancelOperation(_:)) {
-            setTyping(false)
+            cancelTyping()
             return true
         }
         return false
