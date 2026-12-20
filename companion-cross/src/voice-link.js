@@ -68,11 +68,12 @@ class VoiceLink {
    * No FriedLiver window listens: start it with `open` (friedliver://open), leaving the one-time note that keeps its
    * Setup and Welcome pages and voice chats off screen (the editor's host/startHidden.ts; on Windows its window still
    * shows), and poll until it listens, up to `waitMs`. What is sent meanwhile is held, in order, and sent then.
-   * `done(ok)` says how it went; false drops what was held.
+   * `done(ok)` says how it went; false drops what was held (and each line's deliver() answers false: 'start').
    */
   startEditor(open, done = () => {}, { waitMs = 30_000, everyMs = 300, now = Date.now } = {}) {
     if (this.startTimer) return true;
     this.held = [];
+    this.heldDone = [];
     this.onStarted = done;
     try {
       fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -98,15 +99,52 @@ class VoiceLink {
     clearInterval(this.startTimer);
     this.startTimer = null;
     const lines = this.held || [];
+    const answers = this.heldDone || [];
     this.held = [];
-    if (ok) for (const l of lines) this.send(l); // after the hello connect() wrote, on the same socket
+    this.heldDone = [];
+    // After the hello connect() wrote, on the same socket; each deliver() is answered once its line is written.
+    lines.forEach((l, i) => { const how = !ok ? 'start' : this.write(l) ? 'sent' : 'lost'; if (answers[i]) answers[i](how); });
     this.onStarted(ok);
   }
 
-  send(text) {
-    if (!text) return;
-    if (this.startTimer && !(this.socket && !this.socket.destroyed)) { if (this.held.length < 1000) this.held.push(text); return; }
-    if (this.socket && !this.socket.destroyed) this.socket.write(text);
+  /**
+   * Stop: nothing said or typed before it may still go to the editor once it starts. What is held is dropped; a
+   * start still in progress goes on, and what is sent after this is held as before. How many lines were dropped;
+   * each deliver() of them answers false ('stopped').
+   */
+  dropHeld() {
+    const answers = this.heldDone || [];
+    const n = (this.held || []).length;
+    this.held = [];
+    this.heldDone = [];
+    for (const answer of answers) if (answer) answer('stopped');
+    return n;
+  }
+
+  get open() { return !!(this.socket && !this.socket.destroyed); }
+
+  write(text) {
+    if (!this.open) return false;
+    this.socket.write(text);
+    return true;
+  }
+
+  send(text) { this.deliverHow(text); }
+
+  /**
+   * Send a line and say whether it reached the editor: true once it was written to the editor's socket (at once, or,
+   * held while FriedLiver starts, once it listens), false when nothing listens, the start failed, or Stop dropped it.
+   */
+  deliver(text) { return this.deliverHow(text).then((how) => how === 'sent'); }
+
+  /** As deliver(), saying how it went: 'sent', 'start' (FriedLiver did not start), 'stopped' (Stop dropped it), 'lost'. */
+  deliverHow(text) {
+    if (!text) return Promise.resolve('lost');
+    if (this.startTimer && !this.open) {
+      if (this.held.length >= 1000) return Promise.resolve('lost');
+      return new Promise((resolve) => { this.held.push(text); this.heldDone.push(resolve); });
+    }
+    return Promise.resolve(this.write(text) ? 'sent' : 'lost');
   }
 
   close() { if (this.socket) { this.socket.destroy(); this.socket = null; this.link = null; } }

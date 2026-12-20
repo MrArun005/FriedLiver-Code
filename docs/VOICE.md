@@ -58,6 +58,10 @@ Where FriedLiver looks for her (only these places, from what each installer does
   while one waits) takes priority: the box collapses and the request shows on the line, with **Answer**; your draft
   waits in the box; a paused task with **Resume**; a click (or Enter on the line)
   brings FriedLiver forward, where it is answered or resumed. The Companion approves nothing.
+- **While FriedLiver starts** (none was open), a typed request waits for it: the box says *Sending…* and keeps the
+  draft until FriedLiver has it (written to it once it listens), and keeps it with "Not sent: FriedLiver did not
+  start…" if it does not. **Stop**, **×**, **Escape twice** and the session shortcut drop whatever waits, said or
+  typed, so none of it runs once FriedLiver comes up (`voice-link.js` `dropHeld`, `deliver`).
 - On **Linux** the window cannot hear the pointer while it lets clicks through, so it is cut to the orb, the box and
   the line instead (`setShape`). Not yet tried on a real Linux desktop.
 

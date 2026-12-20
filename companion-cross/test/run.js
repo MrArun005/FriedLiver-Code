@@ -1109,24 +1109,65 @@ require('./wake-linux.js').catch((err) => { console.error(err); process.exitCode
   };
   const link = new VoiceLink(() => {}, dir);
   assert.strictEqual(await link.connect(), false, 'nothing listens yet');
+  // Nothing listens and nothing starts: a typed line is not delivered.
+  assert.strictEqual(await link.deliver('{"type":"typed","text":"x"}\n'), false, 'no FriedLiver: not sent');
+  assert.strictEqual(await link.deliverHow('{"type":"typed","text":"x"}\n'), 'lost');
   const done = new Promise((resolve) => link.startEditor(open, resolve, { everyMs: 20, waitMs: 5000 }));
   assert.ok(link.starting);
   const note = JSON.parse(fs.readFileSync(path.join(dir, START_HIDDEN_FILE), 'utf8'));
   assert.ok(Math.abs(note.at - Date.now()) < 5000, 'the one-time note for the editor, with the time');
   link.send('{"type":"partial","text":"open"}\n');
   link.send('{"type":"final","text":"open notes"}\n');
+  // A typed line while it starts: answered only once it is written to the editor, not when it is held.
+  let typedAnswer = null;
+  const typed = link.deliver('{"type":"typed","text":"and the PDF"}\n').then((ok) => { typedAnswer = { ok, starting: link.starting }; return ok; });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.strictEqual(typedAnswer, null, 'held while FriedLiver starts: not yet answered');
   assert.strictEqual(await done, true);
+  assert.strictEqual(await typed, true, 'FriedLiver listens: the held line went out, then it is answered true');
+  assert.strictEqual(typedAnswer.starting, false, 'answered after the start ended and the held lines were written');
   await new Promise((r) => setTimeout(r, 200));
-  assert.deepStrictEqual(got.map((l) => JSON.parse(l).type), ['hello', 'partial', 'final'], 'the hello first, then what was held, in order');
+  assert.deepStrictEqual(got.map((l) => JSON.parse(l).type), ['hello', 'partial', 'final', 'typed'], 'the hello first, then what was held, in order');
+  assert.strictEqual(await link.deliver('{"type":"typed","text":"more"}\n'), true, 'connected: written at once');
   link.close();
   server.close();
 
-  // Nothing ever listens: it gives up and drops what was held.
+  // Nothing ever listens: it gives up and drops what was held, and a typed line held meanwhile is answered false.
   const quiet = new VoiceLink(() => {}, fs.mkdtempSync(path.join(os.tmpdir(), 'fl-voice-none-')));
   const failed = new Promise((resolve) => quiet.startEditor(() => {}, resolve, { everyMs: 10, waitMs: 60 }));
   quiet.send('{"type":"final","text":"x"}\n');
+  const notStarted = quiet.deliverHow('{"type":"typed","text":"x"}\n');
   assert.strictEqual(await failed, false);
+  assert.strictEqual(await notStarted, 'start', 'it did not start: not sent, and the page keeps the draft');
   assert.strictEqual(quiet.starting, false);
+
+  // Stop while it starts: what was held is dropped (answered false), and once it listens nothing of it is sent.
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-voice-stop-'));
+  const address2 = process.platform === 'win32' ? `\\\\.\\pipe\\friedliver-voice-${process.pid}-${hex}ff` : path.join(dir2, `voice-${process.pid}.sock`);
+  const got2 = [];
+  let server2;
+  let listenNow = () => {};
+  const open2 = () => {
+    // The editor is slow to come up: it listens only when the check says so (after the stop).
+    listenNow = () => {
+      server2 = net.createServer((s) => { s.setEncoding('utf8'); s.on('data', (d) => got2.push(...d.split('\n').filter(Boolean))); });
+      server2.listen(address2, () => fs.writeFileSync(path.join(dir2, `voice-${process.pid}.json`), JSON.stringify({ version: 1, pid: process.pid, address: address2, token: 'b'.repeat(32), focusedAt: 1 })));
+    };
+  };
+  const slow = new VoiceLink(() => {}, dir2);
+  const started2 = new Promise((resolve) => slow.startEditor(open2, resolve, { everyMs: 20, waitMs: 5000 }));
+  slow.send('{"type":"final","text":"delete the build folder"}\n');
+  const typed2 = slow.deliverHow('{"type":"typed","text":"and push"}\n');
+  assert.strictEqual(slow.dropHeld(), 2, 'Stop drops both');
+  assert.strictEqual(await typed2, 'stopped', 'the typed line is answered: not sent');
+  assert.ok(slow.starting, 'the start goes on');
+  listenNow();
+  assert.strictEqual(await started2, true);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepStrictEqual(got2.map((l) => JSON.parse(l).type), ['hello'], 'after Stop, nothing held runs once FriedLiver listens');
+  assert.strictEqual(slow.dropHeld(), 0, 'nothing held: nothing to drop');
+  slow.close();
+  server2.close();
   console.log('starting FriedLiver for voice: ok');
 })().catch((err) => { console.error(err); process.exit(1); });
 
@@ -1221,8 +1262,14 @@ require('./wake-linux.js').catch((err) => { console.error(err); process.exitCode
   // with only the orb opens its box.
   const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
   assert.ok(mainJs.includes("ipcMain.handle('island:send', async (e, text) => {"), 'a send is answered: taken or not');
-  assert.ok(/try \{ ok = await voiceType\(text\); \} catch/.test(mainJs));
-  assert.ok(/if \(!\(await voiceLink\.connect\(\)\) && !startEditorForVoice\(\)\) \{[^}]*return false; \}/.test(mainJs), 'voiceType says when it could not send');
+  assert.ok(/try \{ how = await voiceTypeHow\(text\); \} catch/.test(mainJs));
+  assert.ok(mainJs.includes("return how === 'sent';"), 'the page is told true only once FriedLiver has it');
+  assert.ok(/if \(!\(await voiceLink\.connect\(\)\) && !startEditorForVoice\(\)\) \{[^}]*return 'none'; \}/.test(mainJs), 'voiceType says when it could not send');
+  assert.ok(/const how = await delivered;\r?\n\s*if \(how !== 'sent'\)/.test(mainJs), 'a line held while FriedLiver starts is not taken until it went out');
+  assert.ok(/async function voiceType\(text\) \{ return \(await voiceTypeHow\(text\)\) === 'sent'; \}/.test(mainJs));
+  // Stop: what is held while FriedLiver starts is dropped before anything else, so it never runs after the stop.
+  assert.ok(/async function islandStop\(\) \{\r?\n\s*islandStoppedAt = Date\.now\(\);\r?\n(\s*\/\/.*\r?\n)*\s*voiceLink\?\.dropHeld\(\);/.test(mainJs), 'the orb, ×, Escape twice');
+  assert.ok(/voiceLink\?\.dropHeld\(\);\r?\n\s*voiceLink\?\.send\(voice\.wire\.stop\(\)\);/.test(mainJs), 'the session shortcut');
   assert.ok(mainJs.includes('const at = island.clampTo(want, area);'), 'a drag stays on a screen');
   assert.ok(mainJs.includes("if (process.platform === 'linux') islandWin.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);"), 'Linux: cut to shape, not deaf to the mouse');
   assert.ok(mainJs.includes("ipcMain.on('island:shape', (e, rects) => {"));

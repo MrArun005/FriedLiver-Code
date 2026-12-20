@@ -1688,6 +1688,8 @@ function voiceSession() {
   if (action === 'start') voiceStart('toggle', null, false, voiceNow.draft);
   else if (action === 'finish') voiceFinish();
   else {
+    // Nothing held while FriedLiver starts may run after this stop.
+    voiceLink?.dropHeld();
     voiceLink?.send(voice.wire.stop());
     voiceNow.status = 'Stopping…';
     showVoicePanel();
@@ -1746,20 +1748,40 @@ async function sendFeedback() {
   });
   if (response === 0) await shell.openExternal(url);
 }
-/** Typed into the panel: the same request gets it, as spoken words would. True once sent (or held while FriedLiver starts). */
-async function voiceType(text) {
+/** Typed into the panel: the same request gets it, as spoken words would. True only once FriedLiver has it (voiceTypeHow). */
+async function voiceType(text) { return (await voiceTypeHow(text)) === 'sent'; }
+/** Why something typed was not sent, as the orb's line and the panel say it. */
+const TYPED_NOT_SENT = {
+  none: 'Not sent: install FriedLiver, or open it, and try again',
+  start: 'Not sent: FriedLiver did not start. Open it, and try again',
+  stopped: 'Not sent: you stopped it before FriedLiver started',
+  lost: 'Not sent: FriedLiver closed. Open it, and try again',
+};
+/**
+ * Typed into the panel or the orb's box: 'sent' only once the line was written to FriedLiver (while FriedLiver
+ * starts, once it listens and the held line went out); else why not: 'empty', 'none' (nothing to start), 'start' (it
+ * did not start), 'stopped' (Stop dropped it while FriedLiver started) or 'lost' (the link closed under it).
+ */
+async function voiceTypeHow(text) {
   const t = voice.clean(text);
-  if (!t) return false;
+  if (!t) return 'empty';
   voiceLink = voiceLink || new VoiceLink(voiceReply);
-  if (!(await voiceLink.connect()) && !startEditorForVoice()) { voiceNow.status = 'Install FriedLiver first'; voiceUpdate(); return false; }
-  voiceLink.send(voice.wire.typed(t));
-  voiceNow.draft = '';
+  if (!(await voiceLink.connect()) && !startEditorForVoice()) { voiceNow.status = 'Install FriedLiver first'; voiceUpdate(); return 'none'; }
+  const delivered = voiceLink.deliverHow(voice.wire.typed(t));
   recent.add('voice: typed');
   voiceNow.words = t;
-  voiceNow.status = 'Sending…';
+  voiceNow.status = voiceLink.starting ? 'Starting FriedLiver…' : 'Sending…';
   voiceUpdate();
+  const how = await delivered;
+  if (how !== 'sent') {
+    recent.add(`voice: typed, not sent (${how})`);
+    voiceNow.status = TYPED_NOT_SENT[how] || TYPED_NOT_SENT.lost;
+    voiceUpdate();
+    return how;
+  }
+  voiceNow.draft = '';
   voiceHideSoon(20_000);
-  return true;
+  return 'sent';
 }
 function voiceHideSoon(ms = 8000) {
   clearTimeout(voiceHide);
@@ -1914,6 +1936,9 @@ let islandStoppedAt = 0;
 const ISLAND_QUIET_MS = 30_000;
 async function islandStop() {
   islandStoppedAt = Date.now();
+  // While FriedLiver starts, what was said or typed waits for it: dropped now, so nothing runs after this stop (the
+  // editor's own stop below goes only where something already arrived).
+  voiceLink?.dropHeld();
   hush();
   if (voiceNow.utterance) voiceClose();
   talkUntil = 0;
@@ -1987,22 +2012,23 @@ ipcMain.on('island:shape', (e, rects) => {
   });
   islandWin.setShape(parts.length ? parts : [{ x: 0, y: 0, width: 1, height: 1 }]);
 });
-// What was typed there goes to FriedLiver as a request, the way the voice panel's typing field sends it: true once it
-// is sent (the page then clears the draft), false when it could not be (the draft stays, and the chip says why).
+// What was typed there goes to FriedLiver as a request, the way the voice panel's typing field sends it: true once
+// FriedLiver has it (the page then clears the draft; while FriedLiver starts, that is once it listens), false when it
+// could not be (it did not start, or Stop came first: the draft stays, and the chip says why).
 ipcMain.handle('island:send', async (e, text) => {
   if (!fromIsland(e) || typeof text !== 'string' || !voice.clean(text)) return false;
   const before = workingSince;
   workingSince = Date.now();
   islandAck = null;
   islandUpdate();
-  let ok = false;
-  try { ok = await voiceType(text); } catch (err) { logError('island send', err); }
-  if (!ok) {
+  let how = 'lost';
+  try { how = await voiceTypeHow(text); } catch (err) { logError('island send', err); }
+  if (how !== 'sent') {
     workingSince = before;
-    islandNote = { text: 'Not sent: install FriedLiver, or open it, and try again', until: Date.now() + 9000 };
+    islandNote = { text: TYPED_NOT_SENT[how] || TYPED_NOT_SENT.lost, until: Date.now() + 9000 };
     islandUpdate();
   }
-  return ok;
+  return how === 'sent';
 });
 
 // ---------- take notes of a call: both sides, heard on this PC, notes made by FriedLiver's agent ----------
