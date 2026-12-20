@@ -313,6 +313,7 @@ function menuTemplate() {
         { label: `Name: ${wakeNameNow()}…`, click: openWakeName },
         { label: `Name Alone: “${wakeNameNow()}” Wakes Me Too`, type: 'checkbox', checked: !!settings.wakeBare, click: (item) => setWakeBare(item.checked) },
         { label: 'Maya at the Top of the Screen', type: 'checkbox', checked: islandOn(), click: (item) => setIsland(item.checked) },
+      { label: 'Put Maya Back at the Top', enabled: islandOn() && !!settings.islandPos, click: islandToTop },
       { label: 'Only Maya (Hide the Character)', type: 'checkbox', checked: orbOnly(), enabled: islandOn(), click: (item) => setOrbOnly(item.checked) },
         { label: 'Answer to “Maya”', type: 'checkbox', checked: wake.cleanName(settings.wakeName || '') === 'Maya', click: (item) => answerToMaya(item.checked) },
         { label: 'Fewer False Wakes', type: 'checkbox', checked: wakeStrictNow(), click: (item) => { settings.wakeStrict = item.checked; saveSettings(); wakeRename(); } },
@@ -1496,6 +1497,8 @@ function answerToMaya(on) {
  */
 function spokeReply() {
   speakingUntil = 0;
+  // Stopped from the orb a moment ago: the conversation is over, so nothing listens again by itself.
+  if (Date.now() - islandStoppedAt < ISLAND_QUIET_MS) return;
   if (!voice.talkWindowMs(settings) || !settings.wakeWord || settings.wakeMuted || voiceNow.utterance || notesNow.id) return;
   listener?.wakeOff();
   wakeListening = false;
@@ -1684,13 +1687,20 @@ function islandUpdate() {
   islandLast = key;
   islandWin.webContents.send('island:state', s);
 }
-function placeIsland() { if (islandWin && !islandWin.isDestroyed()) islandWin.setBounds(island.place(screen.getPrimaryDisplay().workArea)); }
+/** Where the orb goes: where the person dragged it, if that spot is still on a screen; else the top centre. */
+function islandBounds() {
+  const p = settings.islandPos;
+  const fits = p && Number.isFinite(p.x) && Number.isFinite(p.y) && screen.getAllDisplays().some((d) => p.x + island.WIDTH / 2 >= d.bounds.x && p.x + island.WIDTH / 2 < d.bounds.x + d.bounds.width && p.y >= d.bounds.y && p.y < d.bounds.y + d.bounds.height);
+  return fits ? { x: Math.round(p.x), y: Math.round(p.y), width: island.WIDTH, height: island.HEIGHT } : island.place(screen.getPrimaryDisplay().workArea);
+}
+function placeIsland() { if (islandWin && !islandWin.isDestroyed()) islandWin.setBounds(islandBounds()); }
+function islandToTop() { settings.islandPos = null; saveSettings(); placeIsland(); }
 function showIsland() {
   if (!islandOn()) return hideIsland();
   if (islandWin && !islandWin.isDestroyed()) { placeIsland(); if (!islandWin.isVisible()) islandWin.showInactive(); return; }
   islandWin = new BrowserWindow({
-    ...island.place(screen.getPrimaryDisplay().workArea),
-    frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    ...islandBounds(),
+    frame: false, transparent: true, hasShadow: false, resizable: false, movable: true, minimizable: false, maximizable: false, fullscreenable: false,
     // Never takes the keyboard: a click on Stop or Listen leaves the app you (or an agent) type into in front.
     skipTaskbar: true, focusable: false, alwaysOnTop: true, show: false, title: 'Maya',
     webPreferences: { preload: path.join(__dirname, 'preload-island.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -1719,14 +1729,19 @@ function islandListen() {
  * Stop: she stops talking and listening at once, and every task voice started stops (the editor's own "stop", as
  * saying it does). Nothing is approved or undone by it; FriedLiver not open, there is nothing of its to stop.
  */
+/** When the orb last stopped her; for ISLAND_QUIET_MS after it nothing listens again by itself (spokeReply). */
+let islandStoppedAt = 0;
+const ISLAND_QUIET_MS = 30_000;
 async function islandStop() {
+  islandStoppedAt = Date.now();
   hush();
   if (voiceNow.utterance) voiceClose();
   talkUntil = 0;
   workingSince = 0;
   islandUpdate();
   voiceLink = voiceLink || new VoiceLink(voiceReply);
-  if (await voiceLink.connect()) voiceLink.send(voice.wire.typed('stop'));
+  // The editor's own stop: every task voice started stops, and anything queued behind it is dropped.
+  if (await voiceLink.connect()) voiceLink.send(voice.wire.stop());
 }
 /**
  * End session: Stop, and she no longer listens for her name (muted) until you click her or unmute her. Late replies
@@ -1744,6 +1759,20 @@ ipcMain.on('island:stop', (e) => { if (fromIsland(e)) islandStop().catch((err) =
 ipcMain.on('island:end', (e) => { if (fromIsland(e)) islandEnd().catch((err) => logError('island end', err)); });
 // A task that needs you: its line brings the editor forward, where it is answered (the Companion approves nothing).
 ipcMain.on('island:open', (e) => { if (fromIsland(e)) openEditor(); });
+// Dragging the orb: the page sends how far the pointer moved from where the drag began; let go, the spot is kept.
+let islandDragFrom = null;
+ipcMain.on('island:drag', (e, dx, dy) => {
+  if (!fromIsland(e) || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
+  islandDragFrom = islandDragFrom || islandWin.getBounds();
+  islandWin.setPosition(Math.round(islandDragFrom.x + dx), Math.round(islandDragFrom.y + dy));
+});
+ipcMain.on('island:dragEnd', (e) => {
+  if (!fromIsland(e) || !islandDragFrom) return;
+  islandDragFrom = null;
+  const b = islandWin.getBounds();
+  settings.islandPos = { x: b.x, y: b.y };
+  saveSettings();
+});
 ipcMain.on('island:hover', (e, on) => { if (fromIsland(e) && !islandTyping) islandWin.setIgnoreMouseEvents(!on, { forward: true }); });
 /**
  * The type box after a stop: only while it is open does the orb's window take the keyboard (and every click in it);

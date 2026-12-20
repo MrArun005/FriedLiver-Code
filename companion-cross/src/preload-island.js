@@ -12,6 +12,9 @@ contextBridge.exposeInMainWorld('island', {
   // The type box: it takes the keyboard while it is open (and only then), and sends what was typed.
   typing: (on) => ipcRenderer.send('island:typing', !!on),
   send: (text) => ipcRenderer.send('island:send', String(text || '')),
+  // Dragging the orb: how far the pointer moved since the drag began, then where it was let go.
+  drag: (dx, dy) => ipcRenderer.send('island:drag', Number(dx), Number(dy)),
+  dragEnd: () => ipcRenderer.send('island:dragEnd'),
   // The pointer is over the orb (clicks are its own) or left it (clicks go through to the app below).
   hover: (on) => ipcRenderer.send('island:hover', !!on),
 });

@@ -26,7 +26,7 @@
   .typing #cap { padding: 3px 4px 3px 3px; background: var(--glass); box-shadow: inset 0 1px 0 var(--glass-hi), 0 0 0 1px var(--edge), var(--shadow);
     backdrop-filter: blur(22px) saturate(160%); }
   #orbwrap { position: relative; width: 32px; height: 32px; flex: none; }
-  #orb { position: absolute; inset: 0; border: 0; padding: 0; border-radius: 50%; cursor: pointer; color: #fff;
+  #orb { position: absolute; inset: 0; border: 0; padding: 0; border-radius: 50%; cursor: pointer; color: #fff; touch-action: none;
     display: flex; align-items: center; justify-content: center; gap: 2px;
     background: radial-gradient(circle at 50% 22%, rgba(92, 95, 104, .92), rgba(30, 31, 36, .94) 62%, rgba(16, 17, 20, .96));
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -6px 10px rgba(0, 0, 0, .35), 0 0 0 1px var(--edge), var(--shadow);
@@ -133,10 +133,33 @@
   // Over the orb, the box or the chip: their clicks are their own; anywhere else in this window they go through.
   for (const id of ['cap', 'chip']) {
     $(id).addEventListener('mouseenter', () => { over = true; window.island.hover(true); render(); });
-    $(id).addEventListener('mouseleave', () => { over = false; window.island.hover(false); render(); });
+    $(id).addEventListener('mouseleave', () => { if (drag) return; over = false; window.island.hover(false); render(); });
   }
+  // Drag the orb to move Maya anywhere; a press that does not move is a click.
+  let drag = null, dragged = false;
+  $('orb').addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    drag = { x: e.screenX, y: e.screenY, id: e.pointerId };
+    dragged = false;
+    $('orb').setPointerCapture(e.pointerId);
+  });
+  $('orb').addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.screenX - drag.x, dy = e.screenY - drag.y;
+    if (!dragged && Math.hypot(dx, dy) < 5) return;
+    dragged = true;
+    window.island.drag(dx, dy);
+  });
+  const endDrag = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag = null;
+    if (dragged) window.island.dragEnd();
+  };
+  $('orb').addEventListener('pointerup', endDrag);
+  $('orb').addEventListener('pointercancel', endDrag);
   // Play starts her; the stop square stops her and leaves the type box; from the box, the orb talks again.
-  $('orb').addEventListener('click', () => {
+  $('orb').addEventListener('click', (e) => {
+    if (dragged) { dragged = false; e.preventDefault(); return; }
     if (!state) return;
     const busy = ['hearing', 'speaking', 'working', 'waiting', 'paused'].includes(state.mode);
     if (busy) { window.island.stop(); setTyping(true); }
@@ -150,7 +173,7 @@
     setTyping(false);
   });
   $('ask').addEventListener('keydown', (e) => { if (e.key === 'Escape') setTyping(false); });
-  // ×: stops her at once and closes the box.
+  // ×: stops her at once, ends the conversation (nothing listens again by itself), and closes the box.
   $('x').addEventListener('click', () => { window.island.stop(); if (typing) setTyping(false); });
   $('chip').addEventListener('click', () => { if (state && state.open) window.island.open(); });
 </script>
