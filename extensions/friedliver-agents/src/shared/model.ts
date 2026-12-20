@@ -335,6 +335,11 @@ export interface ChatView {
   id: string;
   /** A read-only chat (inline edit): no tools, no file access, every request refused up front. */
   readOnly?: true;
+  /**
+   * A chat voice started while friedliver.voice.mode is "likeAPerson" (shared/likeAPerson.ts): it works only on the
+   * screen (FriedLiver's system_* tools, in front, where the person can watch) and its off-screen tools are refused.
+   */
+  likeAPerson?: true;
   agent: AgentKey;
   /** Agent name, numbered when several chats use the same agent. */
   label: string;

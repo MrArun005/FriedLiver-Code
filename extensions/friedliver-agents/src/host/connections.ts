@@ -45,6 +45,11 @@ export interface NewChat {
    * request is mostly about apps, and a new person has no folder open yet.
    */
   noFolder?: boolean;
+  /**
+   * A chat voice starts while friedliver.voice.mode is "likeAPerson": told so before its first request
+   * (LIKE_A_PERSON_BRIEF), and works only on the screen, in front (ChatView.likeAPerson, shared/likeAPerson.ts).
+   */
+  likeAPerson?: boolean;
 }
 
 /** How a turn ended, and what the agent said in it. */

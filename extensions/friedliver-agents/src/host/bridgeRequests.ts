@@ -20,6 +20,7 @@ import { siteAsks } from '../shared/doitSites';
 import { agentList, chatList, renderChat } from './transcript';
 import { meterLine, NO_BUDGET, reportedFor, share, UsageMeter, type Budget } from '../shared/usageMeter';
 import { needsDesktop, screenWaitText, type DesktopLock } from './desktopLock';
+import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 
 /** A control on the browser page as browser.ts reads it: what webRisk weighs, its site and how the card names it. */
 export type BrowserTarget = WebTarget & { origin: string; what: string };
@@ -101,6 +102,12 @@ export interface SystemHost {
   paused?(): string | undefined;
   /** The person allowed the next action after a stop. */
   resume?(): void;
+  /**
+   * Runs one chat's app-control step as a person would, whatever friedliver.system.whileIWork says
+   * (SystemControl.asAPerson): in front, where they can watch, with the FriedLiver pointer, apps opened the visible
+   * way and web pages in their own browser. For a chat voice started like a person (shared/likeAPerson.ts).
+   */
+  asAPerson?<T>(run: () => Promise<T>): Promise<T>;
   /** After the person took over in "pause": whether app control resumes by itself once they are quiet (friedliver.system.autoResume). */
   resumesByItself?(): boolean;
   /** Waits for that: true once it resumed, false when it will not (kept paused, stopped, or the agent gave up). */
@@ -213,6 +220,8 @@ export class BridgeRequests {
     const caller = this.chat(chatId);
     if (!caller) throw new Error('This chat was closed in FriedLiver.');
     if (caller.readOnly) throw new Error('This chat only proposes text: FriedLiver tools are off in it.');
+    // A chat voice started like a person keeps only what works on the screen (shared/likeAPerson.ts).
+    if (caller.likeAPerson && !screenTool(call.tool)) throw new Error(screenOnlyRefusal(call.tool));
     if (isSystemCall(call)) return this.system(chatId, caller, call, signal);
     if (call.tool === 'list_agents') return agentList();
     if (call.tool === 'list_chats') return chatList(this.host.state, chatId);
@@ -534,7 +543,10 @@ export class BridgeRequests {
     const record = (ok: boolean, more: { error?: string; result?: string }) =>
       this.host.system?.record?.({ at: Date.now(), chatId: caller?.id ?? id, chat: caller?.title ?? agent, agent, call, target: info.target ?? '', summary: info.summary ?? call.tool, risk: info.risk ?? 'none', by: info.by ?? 'you', ok, ...(info.final ? { final: true } : {}), ...more });
     try {
-      const { text, summary } = await this.systemCall(id, caller, call, signal, info);
+      // A chat voice started like a person: the whole step (prepared, asked, run) as a person would, in front.
+      const step = () => this.systemCall(id, caller, call, signal, info);
+      const sys = this.host.system;
+      const { text, summary } = caller?.likeAPerson && sys?.asAPerson ? await sys.asAPerson(step) : await step();
       log(`ok: ${summary}`);
       record(true, { result: text });
       return text;
@@ -559,7 +571,8 @@ export class BridgeRequests {
       const s = sys.settings();
       if (!s.enabled) throw new Error('The user turned off Mac & Windows control in FriedLiver.');
       if (!s.tools[call.tool]) throw new Error(`The user turned off ${call.tool} in FriedLiver's settings.`);
-      return s;
+      // Like a person: in front ("pause") for this chat only; the person's own setting stays as it is.
+      return caller?.likeAPerson ? { ...s, whileIWork: 'pause' as const } : s;
     };
     const settings = on();
     // The person's latest words asked to be shown, not done for ("don't click", "show me where"): teach mode for this request.

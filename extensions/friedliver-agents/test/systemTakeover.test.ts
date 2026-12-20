@@ -4,11 +4,11 @@
 // runners check the real ones (appControlTasks.test.ts).
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
-import { autoResumeFrom, pauseNote, PAUSE_NOTE, RESUME_GRACE_MS, type AutoResume, type WorkMode } from '../src/shared/appControlMode';
+import { SystemControl, type Exec, type ExecResult, type SystemDeps } from '../src/host/system';
+import { autoResumeFrom, BACKGROUND_NOTE, pauseNote, PAUSE_NOTE, RESUME_GRACE_MS, type AutoResume, type WorkMode } from '../src/shared/appControlMode';
 import type { PointerOverlay } from '../src/host/pointerOverlay';
 import { BridgeRequests, CUT_OFF_WORDS, type ToolHost } from '../src/host/bridgeRequests';
-import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
+import { EMPTY_STATE, reduce, type AppState, type BridgeItem, type ChatView } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 
 const HELPER = '/app/bin/friedliver-ui';
@@ -26,7 +26,7 @@ function psData(e: Exec): Record<string, unknown> {
  * A SystemControl whose helper answers `reply`, may be held (an action that has not finished), and whose input
  * watcher is a function the test calls with "input" or "esc".
  */
-function control(over: { platform?: NodeJS.Platform; mode?: WorkMode; reply?: (e: Exec) => object; hold?: (e: Exec) => boolean; resume?: AutoResume; pointer?: PointerOverlay } = {}) {
+function control(over: { platform?: NodeJS.Platform; mode?: WorkMode; reply?: (e: Exec) => object; hold?: (e: Exec) => boolean; resume?: AutoResume; pointer?: PointerOverlay; deps?: Partial<SystemDeps> } = {}) {
   const runs: Exec[] = [];
   let feed: ((line: string) => void) | undefined;
   let watchers = 0;
@@ -64,6 +64,7 @@ function control(over: { platform?: NodeJS.Platform; mode?: WorkMode; reply?: (e
         s.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
       });
     },
+    ...over.deps,
   });
   return { sys, runs, halts, resumes, input: (line: string) => feed?.(line), watchers: () => watchers, stopped: () => stopped };
 }
@@ -396,8 +397,8 @@ describe('pause with auto-resume: the run goes on by itself once the person is q
 });
 
 /** The real approvals over the mocked host, in "pause" with auto-resume, for one chat in Do it. */
-function bridgeOver(sys: SystemControl, request = 'Press Save in Notes.') {
-  const chat = { id: 'chat-1', agent: 'claude' as const, label: 'Claude', title: 'Task', cwd: os.tmpdir(), createdAt: 0, busy: true, changedFiles: 0, items: [], depth: 0, files: [], lastActivity: 0, turns: 0 };
+function bridgeOver(sys: SystemControl, request = 'Press Save in Notes.', over: { mode?: WorkMode; chat?: Partial<ChatView> } = {}) {
+  const chat = { id: 'chat-1', agent: 'claude' as const, label: 'Claude', title: 'Task', cwd: os.tmpdir(), createdAt: 0, busy: true, changedFiles: 0, items: [], depth: 0, files: [], lastActivity: 0, turns: 0, ...over.chat };
   let state: AppState = reduce(reduce(EMPTY_STATE, { t: 'created', chat }), { t: 'items', chatId: chat.id, items: [{ kind: 'user', text: request, images: [] }] });
   let n = 0;
   const prepared: number[] = [];
@@ -415,8 +416,9 @@ function bridgeOver(sys: SystemControl, request = 'Press Save in Notes.') {
     message: () => {},
     cancel: async () => {},
     system: {
-      settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', autoResume: { mode: 'auto', quietMs: QUIET }, secondCheck: 'rules', tools }),
+      settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: over.mode ?? 'pause', autoResume: { mode: 'auto', quietMs: QUIET }, secondCheck: 'rules', tools }),
       prepare: (call) => (prepared.push(Date.now()), sys.prepare(call)),
+      asAPerson: (run) => sys.asAPerson(run),
       paused: () => sys.paused(),
       resume: () => sys.resume(),
       resumesByItself: () => sys.resumesByItself(),
@@ -512,5 +514,59 @@ describe('auto-resume through the approvals', () => {
     b.requests.answer(card!.requestId, 'allow');
     await expect(next).resolves.toMatch(/^Done:/);
     expect(c.sys.paused()).toBeUndefined();
+  });
+});
+
+describe('a chat voice started like a person: in front, whatever the person\'s setting says', () => {
+  it('its step acts in front and is watched; another chat\'s step stays in the background; the setting is unchanged', async () => {
+    const c = control({ mode: 'background' });
+    await c.sys.asAPerson(async () => {
+      expect(c.sys.workMode()).toBe('pause');
+      return (await c.sys.prepare(act)).run(signal);
+    });
+    // Brought forward, nothing put back behind the person's work, and their input watched.
+    expect(c.runs.find((e) => e.args[0] === 'act')!.env).toBeUndefined();
+    expect(c.watchers()).toBe(1);
+    expect(c.sys.workMode()).toBe('background');
+    await (await c.sys.prepare(act)).run(signal);
+    expect(c.runs.filter((e) => e.args[0] === 'act').at(-1)!.env).toEqual({ FL_UI_RESTORE: '1', FL_UI_BACKGROUND: '1' });
+    // Right after it worked in front, the person's own mouse pauses app control, as in "pause".
+    c.input('input');
+    expect(c.sys.paused()).toMatch(/took over/);
+  });
+
+  it('opens a web page in the person\'s own browser, not FriedLiver\'s, where app control can read it', async () => {
+    const inside: string[] = [];
+    const c = control({ mode: 'background', deps: { links: () => 'builtin', openInBrowser: async (url) => (inside.push(url), `Opened ${url} in FriedLiver's browser.`) } });
+    const docs = { tool: 'system_open', url: 'https://docs.python.org/3/' } as const;
+    await expect((await c.sys.prepare(docs)).run(signal)).resolves.toBe("Opened https://docs.python.org/3/ in FriedLiver's browser.");
+    const said = await c.sys.asAPerson(async () => (await c.sys.prepare(docs)).run(signal));
+    expect(said).toBe('Opened https://docs.python.org/3/ in the system browser.');
+    expect(inside).toEqual(['https://docs.python.org/3/']);
+    expect(c.runs.some((e) => e.file === '/usr/bin/open' && e.args.join(' ') === 'https://docs.python.org/3/')).toBe(true);
+  });
+
+  it('through the approvals: told it works in front, acts in front; a typed chat in the same window as before', async () => {
+    const c = control({ mode: 'background' });
+    const person = bridgeOver(c.sys, 'Press Save in Notes.', { mode: 'background', chat: { likeAPerson: true } });
+    const read = await person.requests.call(person.chat.id, { tool: 'system_ui_read', app: 'Notes' }, signal);
+    expect(read).not.toContain(BACKGROUND_NOTE);
+    expect(read).toContain(pauseNote({ mode: 'auto', quietMs: QUIET }));
+    await person.requests.call(person.chat.id, act, signal);
+    expect(c.runs.filter((e) => e.args[0] === 'act').at(-1)!.env).toBeUndefined();
+    const typed = bridgeOver(c.sys, 'Press Save in Notes.', { mode: 'background' });
+    expect(await typed.requests.call(typed.chat.id, { tool: 'system_ui_read', app: 'Notes' }, signal)).toContain(BACKGROUND_NOTE);
+    await typed.requests.call(typed.chat.id, act, signal);
+    expect(c.runs.filter((e) => e.args[0] === 'act').at(-1)!.env).toEqual({ FL_UI_RESTORE: '1', FL_UI_BACKGROUND: '1' });
+  });
+
+  it('keeps only FriedLiver\'s screen tools and its progress notes', async () => {
+    const c = control({ mode: 'pause' });
+    const person = bridgeOver(c.sys, 'Find how to freeze a row in Excel.', { chat: { likeAPerson: true } });
+    await expect(person.requests.call(person.chat.id, { tool: 'index_search', query: 'freeze' }, signal)).rejects.toThrow(/^FriedLiver refused index_search: in this spoken request Maya works only on the screen/);
+    await expect(person.requests.call(person.chat.id, { tool: 'browser_open', url: 'https://support.microsoft.com' }, signal)).rejects.toThrow(/^FriedLiver refused browser_open/);
+    await expect(person.requests.call(person.chat.id, { tool: 'remember', fact: 'x' }, signal)).rejects.toThrow(/^FriedLiver refused remember/);
+    await expect(person.requests.call(person.chat.id, { tool: 'task_checkpoint', done: 'Looking it up: support.microsoft.com', evidence: 'Stuck on: freezing the top row' }, signal)).resolves.toBe('Recorded (1 verified step in this task).');
+    expect(person.cards()).toEqual([]);
   });
 });

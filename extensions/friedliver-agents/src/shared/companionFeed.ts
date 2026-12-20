@@ -1,6 +1,7 @@
 // What the separate Companion app (companion-app/, companion-cross/) is told about your chats: which are
 // working, which wait for you and on what, which are done. It only ever reads this; nothing comes back.
 import { chatStatus, decisions, taskState, type AppState, type ChatStatus, type TaskContext, type TaskState } from './model';
+import { lookupChip } from './likeAPerson';
 
 export interface CompanionChat {
   id: string;
@@ -12,6 +13,11 @@ export interface CompanionChat {
   state: TaskState;
   /** What it waits on you for, when it does: one short line. */
   ask?: string;
+  /**
+   * A working task voice started like a person (shared/likeAPerson.ts): what it is doing on screen, from its latest
+   * look-up note, "Looking it up in docs.python.org…" or "Back to Set the column width". For the orb's chip.
+   */
+  doing?: string;
 }
 
 export interface CompanionFeed {
@@ -42,7 +48,8 @@ export function companionFeed(state: Pick<AppState, 'chats'>, now: number, pid: 
     if (chat.readOnly || status === 'idle') continue;
     const ask = status === 'needs-you' ? asks.get(chat.id) : undefined;
     const task = taskState(chat, ctx) ?? 'done';
-    chats.push({ id: chat.id, title: line(chat.title) || chat.label, agent: chat.label, status, state: task, ...(ask ? { ask } : {}) });
+    const doing = chat.likeAPerson && task === 'working' ? lookupChip(chat.progress) : undefined;
+    chats.push({ id: chat.id, title: line(chat.title) || chat.label, agent: chat.label, status, state: task, ...(ask ? { ask } : {}), ...(doing ? { doing: line(doing) } : {}) });
   }
   return { version: 1, pid, updatedAt: now, chats: chats.slice(-COMPANION_FEED_MAX_CHATS) };
 }

@@ -60,6 +60,8 @@ import { RemoteControl } from './remote/host';
 import { testAgentsOn, userSetting } from './host/settings';
 import { takeStartHidden } from './host/startHidden';
 import { voiceModel } from './shared/voiceModel';
+import { voiceModeOf } from './shared/likeAPerson';
+import { controlPlatform } from './host/controlPlatform';
 import { LiveView } from './host/liveView';
 import { liveWritingOf, showsLive } from './shared/liveWrite';
 import { addSpent, readSpent, SPENT_FILE } from './host/spentLog';
@@ -334,7 +336,9 @@ export class Controller {
       ...(process.platform === 'darwin' && existsSync(pointerHelper) ? { helper: pointerHelper } : {}),
       settings: () => {
         const config = vscode.workspace.getConfiguration('friedliver.system');
-        return pointerSettings((key) => config.inspect<unknown>(key), config.inspect<unknown>('cardStyle'));
+        const s = pointerSettings((key) => config.inspect<unknown>(key), config.inspect<unknown>('cardStyle'));
+        // A step run as a person would (a chat voice started like a person): drawn in front, as in "pause".
+        return this.systemControl?.asPerson() ? { ...s, mode: 'pause' } : s;
       },
       log: (line) => this.systemLog.appendLine(`${new Date().toISOString()} ${line}`),
     });
@@ -436,6 +440,8 @@ export class Controller {
         },
         record: (e) => void this.actionHistory.add(e),
         paused: () => system.paused(),
+        // A chat voice started like a person: its steps in front, whatever friedliver.system.whileIWork says.
+        asAPerson: (run) => system.asAPerson(run),
         idle: (signal) => system.idle(signal),
         resume: () => {
           system.resume();
@@ -2721,6 +2727,7 @@ export class Controller {
       // The quick model for what you say ("hands"); chats it hands work to keep their own ("brain").
       model: (agent, text) => voiceModel(vscode.workspace.getConfiguration('friedliver.voice').get<unknown>('model', 'fast'), agent, this.core.modelsOf(agent), text),
       started: (chatId) => this.voiceChatStarted(chatId),
+      likeAPerson: () => this.voiceLikeAPerson(),
       mode: (change) => this.applyVoiceMode(change),
       crew: this.workforce,
       // The brain: each request a task of its own, a later one about it back to its chat (shared/dispatch.ts).
@@ -2873,6 +2880,15 @@ export class Controller {
   private async voiceChatStarted(chatId: string): Promise<void> {
     if (!systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).handsFree) return;
     await this.core.startHandsFree(chatId).catch((err: unknown) => this.log.warn(`Hands-free: ${messageOf(err)}`));
+  }
+
+  /**
+   * Whether a chat voice starts now works like a person (shared/likeAPerson.ts): friedliver.voice.mode is
+   * "likeAPerson" (the default), and app control works here and is on, since then it is all the chat may use.
+   */
+  private voiceLikeAPerson(): boolean {
+    if (voiceModeOf(vscode.workspace.getConfiguration('friedliver.voice').get<unknown>('mode')) !== 'likeAPerson') return false;
+    return controlPlatform() !== null && systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).enabled;
   }
 
   /** `friedliver.voice.agent`, or else the agent of the chat used last, or else Claude. */

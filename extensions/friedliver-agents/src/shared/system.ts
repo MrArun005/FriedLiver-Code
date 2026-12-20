@@ -3,6 +3,7 @@
 import type { SecondCheck } from './secondCheck';
 import { controlRisk, keysRisk, type UiMode, type WorkMode } from './appControlMode';
 import { isSettingsApp } from './screenRisk';
+import { BACK_TO, LOOKING_UP } from './likeAPerson';
 
 export const SYSTEM_TOOLS = [
   'system_open',
@@ -244,13 +245,31 @@ export const HANDS_FREE_BRIEF = [
   'Ask nothing else; if the task cannot be done at all, say why. Your last message is read aloud: keep it to a sentence or two.',
 ].join(' ');
 
+/**
+ * Sent before the first request of a chat voice starts while friedliver.voice.mode is "likeAPerson" (the default),
+ * whether or not hands-free is on (core.createChat; shared/likeAPerson.ts). The owner, 2026-12-20: "I want Maya to use
+ * the computer like me. The AI model should just be a person who clicks, not someone who researches ... open the
+ * official docs, find it there, and continue the task from where you felt stuck." FriedLiver also takes the agent's
+ * off-screen tools away where it can (core.ts): this says what to do instead. The two look-up notes are what the
+ * Companion's chip shows (likeAPerson.ts lookupChip).
+ */
+export const LIKE_A_PERSON_BRIEF = [
+  'FriedLiver: this request was spoken to Maya, who uses this computer the way the person does, where they can watch.',
+  "Do it only through what is on the screen, with FriedLiver's system_* tools (system_open, system_apps, system_window, system_ui_read, system_ui_act, system_ui_point, system_ui_keys, system_ui_type).",
+  'Never use your own web search, web fetch, shell or terminal, file reading or writing, or sub-agents for it, even where you have them: FriedLiver refuses them in this chat.',
+  "When you do not know how to do a step or need a fact, look it up on screen. First say in one short line what you are looking up and where. Open the official documentation or the official site, the vendor's own domain first, with system_open and its url: it opens in the person's browser (add `in` with a browser's name from system_apps to pick one). Use the site's own search there, and read the page with system_ui_read.",
+  `Record it with task_checkpoint: once the page is open, done "${LOOKING_UP} <site>" with the step you were stuck on as the evidence; once you have the answer, done "${BACK_TO} <that step>" with what you learned and the page it is on as the evidence.`,
+  'Then go back to the app (system_window, or system_open with the app) and continue from that step: do not start over, and do not redo the steps your checkpoints list. Keep the person\'s apps in front where they can see them.',
+  'If the request can only be done by editing files or running commands, such as changing code in a project, do not do it another way: say in one sentence that in this mode you work only on the screen, and that setting Voice: Mode to "agent" lets you do it.',
+].join(' ');
+
 export const HANDS_FREE_CONFIRM = {
   title: 'Turn on hands-free?',
   detail: [
     'Say what to do ("Maya, …") and it is done without asking at each step:',
     '• App control works as Do it: apps, web pages, windows, the volume, notifications, copying text and pictures of the screen.',
     '• A step that needs the mouse and keys while you work waits until you pause, then runs.',
-    '• Chats you start by voice run on Full auto: they edit files and run commands without asking. Full auto\'s limits still ask before downloads, installs and reaching your local network.',
+    '• Chats you start by voice run on Full auto. By default (Voice: Mode "Like a person") they work only on the screen, where you can watch; with Voice: Mode "Agent" they edit files and run commands without asking. Full auto\'s limits still ask before downloads, installs and reaching your local network.',
     '',
     'Still asked every time, on screen: paying or buying, deleting or overwriting, apps that hold secrets, steps you never asked for, and the step after you take over the mouse. Passwords are never typed. A spoken "yes" never approves anything.',
   ].join('\n'),

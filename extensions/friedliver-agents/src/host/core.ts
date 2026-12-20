@@ -17,7 +17,7 @@ import { TurnLog } from '@friedliver/main/agents/turnLog';
 import { ASKS_EVERY_TIME, commandGuard, downloadTargets, FileTrail } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
 import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall } from '../bridge/protocol';
-import { LIVE_ENV, OMIT_ENV, omittedTools } from '../bridge/mcp';
+import { LIVE_ENV, OMIT_ENV, offScreenTools, omittedTools } from '../bridge/mcp';
 import type { Attachment } from '../shared/messages';
 import { describeRule, matchesRule } from '../shared/rules';
 import { describeGrant, sameGrant, siteOrigin, type Access, type Grant } from '../shared/permissions';
@@ -44,6 +44,7 @@ import {
   type OptionChoice,
   type SessionOption,
   readOnlyChoice,
+  CLAUDE_LIKE_A_PERSON_META,
   CLAUDE_READ_ONLY_META,
   FULL_AUTO_BROWSER,
   FULL_AUTO_CONFIRM,
@@ -53,7 +54,8 @@ import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from
 import { approvalOf, type Approvable } from '../shared/approval';
 import { overwritesFiles } from '../shared/commandWords';
 import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
-import { HANDS_FREE_BRIEF } from '../shared/system';
+import { HANDS_FREE_BRIEF, LIKE_A_PERSON_BRIEF } from '../shared/system';
+import { OFF_SCREEN_AUTO, OFF_SCREEN_KINDS, OFF_SCREEN_REFUSAL, friedLiverScreenToolName } from '../shared/likeAPerson';
 import { chatRef } from '../shared/names';
 import {
   agentFace,
@@ -443,7 +445,12 @@ export class AgentCore {
       primerFor: async (chatId, _agent, text) =>
         !this.toolsOffered(chatId) ? undefined : this.options.primer?.(chatId, text, Math.min(PRIMER_TOKENS, Math.floor((RULES_CAP - (this.rulesBytes.get(chatId) ?? 0)) / 4))),
       freshSessionFor: (chatId) => this.readOnlyChat(chatId),
-      sessionMetaFor: (chatId, agentId) => (this.readOnlyChat(chatId) && agentId === 'claude' ? CLAUDE_READ_ONLY_META : undefined),
+      // A chat voice started like a person: Claude's own off-screen tools are disallowed (shared/likeAPerson.ts).
+      sessionMetaFor: (chatId, agentId) => {
+        if (agentId !== 'claude') return undefined;
+        if (this.readOnlyChat(chatId)) return CLAUDE_READ_ONLY_META;
+        return this.likeAPerson(chatId) ? CLAUDE_LIKE_A_PERSON_META : undefined;
+      },
       // Per turn, not only per mode: an adapter that can hold itself read only (Antigravity's talk only) does for this turn.
       promptMetaFor: (chatId) => (this.mustStayReadOnly(chatId) ? READ_ONLY_PROMPT_META : undefined),
     });
@@ -653,6 +660,7 @@ export class AgentCore {
       origin: options.origin,
       group: options.group,
       ...(options.readOnly ? { readOnly: true as const } : {}),
+      ...(options.likeAPerson && !options.readOnly ? { likeAPerson: true as const } : {}),
       ...(options.crew ? { crew: options.crew } : {}),
       ...(options.role && options.role !== 'all' ? { role: options.role } : {}),
       depth: options.depth ?? 0,
@@ -664,6 +672,9 @@ export class AgentCore {
     if (level !== 'ask') view.approval = level;
     if (level === 'full') this.confirmedFull.add(chat.id);
     if (options.choices) this.chosen.set(chat.id, { ...options.choices });
+    // Told before its first request, with or without hands-free: only on the screen, and how to look things up there.
+    // Set before the warm start below, so its session starts with Claude's off-screen tools disallowed (sessionMetaFor).
+    if (view.likeAPerson) this.preambles.set(chat.id, LIKE_A_PERSON_BRIEF);
     // Pickers and "/" show the agent's last known options and commands until its session answers.
     const known = this.options.defaults?.get(agent);
     if (known?.options.length || known?.commands?.length) view.session = { ...EMPTY_SESSION, options: known.options, commands: known.commands ?? [], live: false };
@@ -1940,6 +1951,11 @@ export class AgentCore {
     return !!chatId && this.chat(chatId)?.readOnly === true;
   }
 
+  /** A chat voice started like a person (shared/likeAPerson.ts): only on the screen; its off-screen tools are refused. */
+  private likeAPerson(chatId: string | undefined): boolean {
+    return !!chatId && this.chat(chatId)?.likeAPerson === true;
+  }
+
   /** A read-only chat, or one in a discussion (counted, so it holds until the last one ends). */
   private mustStayReadOnly(chatId: string): boolean {
     return this.readOnlyChat(chatId) || this.discussing.has(chatId);
@@ -1959,7 +1975,7 @@ export class AgentCore {
     const token = this.bridge.token(chatId);
     const url = http ? await this.bridge.httpUrl().catch((err: unknown) => this.options.log?.(`FriedLiver tools over HTTP are unavailable: ${messageOf(err)}`)) : undefined;
     if (url) return [{ type: 'http', name: 'friedliver', url, headers: [{ name: 'Authorization', value: `Bearer ${token}` }] }];
-    const omit = this.omittedTools();
+    const omit = this.omittedTools(chatId);
     return [
       {
         name: 'friedliver',
@@ -1977,22 +1993,26 @@ export class AgentCore {
     ];
   }
 
-  /** The tools a session isn't offered: system_* this computer lacks or the user turned off, index_* with the index off. */
-  private omittedTools(): string[] {
+  /**
+   * The tools a session isn't offered: system_* this computer lacks or the user turned off, index_* with the index off,
+   * and in a chat voice started like a person everything but the screen tools (mcp.ts offScreenTools).
+   */
+  private omittedTools(chatId?: string): string[] {
     const platform = controlPlatform() ?? 'other';
     const index = !!this.options.index && (this.options.indexEnabled?.() ?? true);
-    return omittedTools({ platform, system: this.options.system?.settings(), index });
+    const off = omittedTools({ platform, system: this.options.system?.settings(), index });
+    return this.likeAPerson(chatId) ? [...new Set([...off, ...offScreenTools()])] : off;
   }
 
   /** Whether a new session gets the FriedLiver tools at all (the project map's index_* advice needs them). */
   private toolsOffered(chatId: string): boolean {
-    return !this.readOnlyChat(chatId) && !!this.options.bridgeScript && this.policy() !== 'off' && !this.omittedTools().includes('index_search');
+    return !this.readOnlyChat(chatId) && !!this.options.bridgeScript && this.policy() !== 'off' && !this.omittedTools(chatId).includes('index_search');
   }
 
   /** Starts the bridge socket before the first session that could use it. A failure only costs the tools. */
   private ensureBridge(): Promise<void> {
     if (!this.options.bridgeScript || this.policy() === 'off') return Promise.resolve();
-    this.bridgeStarting ??= BridgeServer.start((chatId, call, signal) => this.bridgeCall(chatId, call, signal), this.options.log, () => this.omittedTools()).then(
+    this.bridgeStarting ??= BridgeServer.start((chatId, call, signal) => this.bridgeCall(chatId, call, signal), this.options.log, (chatId) => this.omittedTools(chatId)).then(
       (server) => {
         this.bridge = server;
       },
@@ -2394,6 +2414,8 @@ export class AgentCore {
 
   private async readForAgent(req: acp.ReadTextFileRequest, chatId?: string): Promise<acp.ReadTextFileResponse> {
     if (this.readOnlyChat(chatId)) throw new Error(READ_ONLY);
+    // Like a person, a file is read on screen, in its app: not behind the scenes.
+    if (this.likeAPerson(chatId)) throw new Error(OFF_SCREEN_REFUSAL);
     const file = this.checkPath(req.path, chatId, 'read');
     const unsaved = this.options.ui.unsavedText?.(file);
     if (unsaved === undefined) {
@@ -2437,6 +2459,13 @@ export class AgentCore {
     if (chat && !roleAllows(chat.role, 'code') && (kind === 'edit' || kind === 'delete' || kind === 'move' || kind === 'execute' || proposals.length > 0 || !!commandOf(tool.rawInput))) {
       const reject = req.options.find((o) => o.kind === 'reject_once') ?? req.options.find((o) => o.kind.startsWith('reject'));
       this.items(chatId, [{ kind: 'permission', requestId, toolCallId: req.toolCall.toolCallId, title: tool.title?.trim() || 'A change', options: req.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })), answer: reject?.name ?? 'Refused', auto: roleRefusal(chat, 'code'), ...(kind ? { toolKind: kind } : {}) }]);
+      return reject ? { outcome: { outcome: 'selected', optionId: reject.optionId } } : { outcome: { outcome: 'cancelled' } };
+    }
+    // A chat voice started like a person: the agent's own off-screen tools (files, commands, the web, search) are
+    // refused before any rule, level or card, so hands-free needs no click for it. FriedLiver's screen tools go on.
+    if (chat?.likeAPerson && !friedLiverScreenToolName(this.toolName(chatId, req.toolCall), tool.title ?? undefined) && ((kind && OFF_SCREEN_KINDS.has(kind)) || proposals.length > 0 || !!commandOf(tool.rawInput))) {
+      const reject = req.options.find((o) => o.kind === 'reject_once') ?? req.options.find((o) => o.kind.startsWith('reject'));
+      this.items(chatId, [{ kind: 'permission', requestId, toolCallId: req.toolCall.toolCallId, title: tool.title?.trim() || 'A step off the screen', options: req.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })), answer: reject?.name ?? 'Refused', auto: OFF_SCREEN_AUTO, ...(kind ? { toolKind: kind } : {}) }]);
       return reject ? { outcome: { outcome: 'selected', optionId: reject.optionId } } : { outcome: { outcome: 'cancelled' } };
     }
     const detail = this.permissionDetail(tool, proposals, chat);
@@ -2640,6 +2669,7 @@ export class AgentCore {
   private async reviewWrite(chatId: string | undefined, req: acp.WriteTextFileRequest): Promise<void> {
     if (this.readOnlyChat(chatId)) throw new Error(READ_ONLY);
     if (chatId && this.discussing.has(chatId)) throw new Error(DISCUSS_READ_ONLY);
+    if (this.likeAPerson(chatId)) throw new Error(OFF_SCREEN_REFUSAL);
     const crewChat = chatId ? this.chat(chatId) : undefined;
     if (crewChat && !roleAllows(crewChat.role, 'code')) throw new Error(roleRefusal(crewChat, 'code'));
     const file = this.checkWrite(req.path, chatId);
@@ -2759,6 +2789,7 @@ export class AgentCore {
         // Refused, with the reason in words for the agent (never "Internal error").
         if (this.readOnlyChat(chatId)) return READ_ONLY;
         if (chatId && this.discussing.has(chatId)) return DISCUSS_READ_ONLY;
+        if (this.likeAPerson(chatId)) return OFF_SCREEN_REFUSAL;
         if (chatId && !roleAllows(this.chat(chatId)?.role, 'code')) return roleRefusal(this.chat(chatId)!, 'code');
         known.set(info.terminalId, { commandId });
         const outside = insideRoots(info.cwd, this.roots()) === null;

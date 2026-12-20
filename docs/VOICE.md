@@ -630,6 +630,68 @@ Not measured on real speech: how often a recognizer ends a cut-off thought with 
 "Hi, please open YouTube." and then "The Sidemen channel." with a capital, which is not joined), and whether the
 waits are long enough for how people pause.
 
+## Maya uses the computer like you
+
+The owner, 2026-12-20: "I want Maya to use the computer like me. The AI model should just be a person who clicks, not
+someone who researches. Like if I ask you to find out something: you should open the official docs, find it there, and
+continue the task from where you felt stuck."
+
+`friedliver.voice.mode` (Mac & Windows, application scope) decides how chats you start by voice work:
+
+- **`likeAPerson`** (the default): Maya uses the computer like you: only on screen, and looks things up in official
+  docs in the browser. The chat works only with FriedLiver's `system_*` tools, where you can watch: it opens apps,
+  clicks, types and reads what is on screen. When it does not know how to do a step or needs a fact, it says in one
+  short line what it is looking up, opens the official documentation or site (the vendor's own domain first) in your
+  browser with `system_open`, uses the site's search, reads the page with `system_ui_read`, records with
+  `task_checkpoint` "Looking it up: &lt;site&gt;" (with the step it was stuck on) and then "Back to: &lt;that step&gt;" (with
+  what it learned), switches back to the app and goes on from that step.
+- **`agent`**: as before this setting: a spoken request works as a typed chat does, with the agent's own files,
+  commands and web tools. Choose it to change code by voice.
+
+Typed chats are never affected. It applies where app control works and is on (`friedliver.system.enabled`); with app
+control off a voice chat works as `agent`, since the screen tools would be all it had. Named agents ("Hey Pilot, …",
+docs/WORKFORCE.md) keep their roles: the person chose what each may use, and their chats are made by the workforce.
+
+**Why two values and not on/off.** Code changes by voice cannot be done on screen here: the project is open in
+FriedLiver itself, and app control never acts on FriedLiver's own windows (`system.ts` `uiApp`: "FriedLiver does not
+act on its own windows this way"). So in `likeAPerson` a request like "fix the failing test" is not done another way:
+the agent says in one sentence that it works only on the screen and that `agent` lets it do that. Nothing is switched
+for you.
+
+**What a chat voice starts gets** (`core.ts` `createChat` with `likeAPerson`, from `voiceRun.ts` `newChat`):
+
+| | |
+|---|---|
+| The brief | `LIKE_A_PERSON_BRIEF` (`src/shared/system.ts`) before its first request, with or without hands-free (with hands-free, `HANDS_FREE_BRIEF` follows it). |
+| FriedLiver's tools | Only `system_*` and `task_checkpoint` are offered (`mcp.ts` `offScreenTools`, over stdio and HTTP); any other (`index_*`, `browser_*`, `ask_agent`, `send_to_chat`, `read_chat`, `remember`, `list_*`) is refused if asked for (`bridgeRequests.ts`). No project map. |
+| In front | Each of its `system_*` steps runs as `SystemControl.asAPerson`: as in "pause" whatever `friedliver.system.whileIWork` says, for that chat only (the setting is not changed): the app comes forward, nothing is put back behind your work, the FriedLiver pointer draws over it, your mouse or keys pause it (for a minute after its last step, as the input watcher runs) and Esc twice stops it; a step that needs the screen is not asked "When I'm idle". On the Mac apps open the visible way (Dock, Spotlight) unless you turned `friedliver.system.openLikeAPerson` off, and `showPointer` off still hides the pointer: those stay yours. A web page opens in your own browser, never FriedLiver's (whose window app control does not act in), whatever `friedliver.links.openIn` says. |
+| Its own tools | Refused, without a card, in every mode: a read or write through FriedLiver's file access, a command through FriedLiver's terminal, and a permission request of kind read, edit, delete, move, search, execute or fetch (or one with a diff or a command line) that is not one of FriedLiver's screen tools. The chat shows "Refused: by voice, Maya works only on the screen". |
+
+**Per agent: what is switched off, and what is only asked.** FriedLiver can refuse only what an agent asks it for or
+does through it. What an agent runs by itself without asking is held back only where the agent can be told to turn it
+off; otherwise the brief is all there is. Each agent's modes per level are in `session.ts` `KNOWN_MODES` (hands-free
+puts voice chats on Full auto):
+
+| Agent | Its own off-screen tools |
+|---|---|
+| Claude | **Switched off** in the session: `_meta.claudeCode.options.disallowedTools` = Bash, Read, Edit, MultiEdit, Write, NotebookEdit, Glob, Grep, WebFetch, WebSearch, Agent, Task (`CLAUDE_LIKE_A_PERSON_META`, `session.ts`; the field a read-only chat already uses). No `tools: []`, so FriedLiver's MCP tools stay; TodoWrite stays. Its Full auto is `acceptEdits`, so it still asks FriedLiver, which refuses anything left. |
+| Gemini | FriedLiver keeps it in Auto Edit on every level, so its shell commands ask FriedLiver and its writes go through FriedLiver: both refused. Whether its web fetch, search and file reads ask or go through FriedLiver: not checked, so **instructions only** for those. |
+| Copilot | FriedLiver keeps it in Agent mode on every level and answers its permission requests: whatever it asks for (commands, edits, fetches) is refused. What it does without asking: **instructions only**. |
+| OpenCode | FriedLiver starts it asking for every action but reading, listing file names (`glob`), `lsp` and questions (`OPENCODE_PERMISSIONS`, `registry.ts`), in its Build agent on every level: edits, commands, fetches, searches and sub-agents come to FriedLiver and are refused. Its reads are not seen: **instructions only** for those. |
+| Codex | **Instructions only** on Full auto: that is its `agent-full-access`, where its own shell and web search run without asking FriedLiver. On Ask and Edits what it asks for is refused. FriedLiver passes it no option that turns its tools off. |
+| Antigravity | FriedLiver's own adapter (`agyAcp.ts`) runs headless `agy`, which cannot ask: **instructions only**, plus the refusal of FriedLiver's file access. |
+| OpenAI-compatible (a custom agent, e.g. a Qwen model) | FriedLiver's own adapter (`openaiAcp.ts`) has no tools but FriedLiver's and ACP's file access, both refused here, so it is held to the screen. There is no separate Qwen agent in this repository. |
+
+**What you see on the orb.** The Companion feed (`companionFeed.ts`) gives a working like-a-person task a `doing`
+line from its latest look-up note: "Looking it up in support.microsoft.com…" while it reads the docs, "Back to
+freeze the top row" once it went back. Only that line of the notes, never what showed it. The Companion's chip shows
+it once the Companion reads `doing` (a change on its side, not in this one).
+
+Not checked with real agents yet: whether each agent follows the brief (stays on screen, chooses the official
+site, records both notes, goes back to the step), and whether `claude-agent-acp` honours every name in
+`disallowedTools` on Full auto (its source is not in this repository; the read-only chat's use of the same field is
+the precedent).
+
 ## Separate tasks: the brain in front of the agents
 
 With `friedliver.voice.separateTasks` on (it is off by default: then everything said goes into one voice chat, as its

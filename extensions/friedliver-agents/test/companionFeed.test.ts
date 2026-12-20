@@ -76,6 +76,19 @@ describe('the Companion feed', () => {
     expect(states({ screenChat: 'paused' })[1]).toEqual(['paused', 'working', 'working']);
   });
 
+  it('says what a working like-a-person task does on screen, from its look-up notes, and nothing for others', () => {
+    const notes = (...done: string[]) => done.map((d, i) => ({ done: d, evidence: 'seen', at: i }));
+    const looking = chat('a', { busy: true, likeAPerson: true, progress: notes('Opened Excel', 'Looking it up: support.microsoft.com') });
+    const back = chat('b', { busy: true, likeAPerson: true, progress: notes('Looking it up: support.microsoft.com', 'Back to: freeze the top row') });
+    const plain = chat('c', { busy: true, likeAPerson: true, progress: notes('Opened Excel') });
+    const typed = chat('d', { busy: true, progress: notes('Looking it up: support.microsoft.com') });
+    const finished = chat('e', { likeAPerson: true, progress: notes('Looking it up: support.microsoft.com') });
+    const feed = companionFeed({ chats: [looking, back, plain, typed, finished] }, 1, 1);
+    expect(feed.chats.map((c) => c.doing)).toEqual(['Looking it up in support.microsoft.com…', 'Back to freeze the top row', undefined, undefined, undefined]);
+    // Only that line of the notes: never what showed it.
+    expect(JSON.stringify(feed)).not.toContain('seen');
+  });
+
   it('a task card says it is queued or stopped', () => {
     expect(stateLine(chat('q', { busy: true, screenWait: 'Waiting for the screen (Codex is using it)' })).text).toBe('Queued · Waiting for the screen (Codex is using it)');
     const stopped: Item = { kind: 'notice', tone: 'info', text: STOPPED_TEXT };

@@ -665,6 +665,43 @@ describe('what voice does in the editor', () => {
     expect(made).toEqual([{ model: 'claude-haiku-4-5' }, undefined]);
   });
 
+  it('starts a voice chat like a person while that is on, in every way voice starts one, and as before while it is off', async () => {
+    const { core, chats } = fakeCore();
+    const made: unknown[] = [];
+    const create = core.createChat.bind(core);
+    core.createChat = (agent, options) => (made.push(options?.likeAPerson), create(agent, options));
+    let person = true;
+    let now = 0;
+    const run = new VoiceRun({ core, agent: () => 'claude', likeAPerson: () => person, show: () => {}, reply: () => {}, now: () => now });
+    await run.take({ type: 'typed', text: 'open notes' });
+    // A follow-up goes into the same chat: it keeps what it started with.
+    await run.take({ type: 'typed', text: 'and make the font bigger' });
+    person = false;
+    chats.get('chat-1')!.busy = false;
+    now += VOICE_CONTINUE_MS * 3;
+    await run.take({ type: 'typed', text: 'open mail' });
+    run.dispose();
+    expect(made).toEqual([true, undefined]);
+    // Separate tasks make their chats the same way.
+    const separate = fakeCore();
+    const tasks: unknown[] = [];
+    const make = separate.core.createChat.bind(separate.core);
+    separate.core.createChat = (agent, options) => (tasks.push(options?.likeAPerson), make(agent, options));
+    const run2 = new VoiceRun({ core: separate.core, timing: AT_ONCE, agent: () => 'claude', separateTasks: () => true, likeAPerson: () => true, show: () => {}, reply: () => {}, now: () => 0 });
+    await run2.take({ type: 'typed', text: 'open notes' });
+    run2.dispose();
+    expect(tasks).toEqual([true]);
+    // Without the setting's answer (older hosts, tests): as typed chats work.
+    const plain = fakeCore();
+    const seen: unknown[] = [];
+    const makePlain = plain.core.createChat.bind(plain.core);
+    plain.core.createChat = (agent, options) => (seen.push(options?.likeAPerson), makePlain(agent, options));
+    const run3 = new VoiceRun({ core: plain.core, agent: () => 'claude', show: () => {}, reply: () => {} });
+    await run3.take({ type: 'typed', text: 'open notes' });
+    run3.dispose();
+    expect(seen).toEqual([undefined]);
+  });
+
   it('passes the request\'s words to the model choice, so a build can start on the bigger model', async () => {
     const { core } = fakeCore();
     const asked: (string | undefined)[] = [];

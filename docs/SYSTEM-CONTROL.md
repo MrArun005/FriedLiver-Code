@@ -444,6 +444,26 @@ app is not opened behind your back. While agents work in the background, with th
 Linux, apps are opened directly. Windows is off for now: on CI's runner Start found Notepad and Enter was pressed, but
 no window came up in time and Search stayed in front, which broke every step after it.
 
+### A chat voice started like a person (`friedliver.voice.mode`, docs/VOICE.md)
+
+With `friedliver.voice.mode` "likeAPerson" (the default), a chat voice starts works only with the `system_*` tools
+and `task_checkpoint`; the other FriedLiver tools are not offered and are refused, and the agent's own file, command
+and web requests are refused (docs/VOICE.md, "Maya uses the computer like you", says what each agent gets). Each of
+its steps runs through `SystemControl.asAPerson`, for that chat only, without changing anyone's settings:
+
+- **In front**, as in "pause" whatever `friedliver.system.whileIWork` says: the app is brought forward, nothing is put
+  back behind your work, the FriedLiver pointer is drawn as in "pause", the agent is told it works in the foreground,
+  and a step that needs the screen is not held for "When I'm idle". Your own mouse or keys pause it, and Esc twice
+  stops it, while its steps run and for a minute after its last one (the input watcher's own minute). Another chat's
+  steps keep your setting: two chats acting at once each get their own way (an `AsyncLocalStorage` scope per step).
+- **Apps opened the visible way** on the Mac, as `friedliver.system.openLikeAPerson` does in "pause"; turning that
+  setting off still opens apps directly.
+- **Web pages in your own browser**: `system_open` with a `url` opens it in the system browser (or the one named in
+  `in`), never in FriedLiver's browser, whatever `friedliver.links.openIn` says: FriedLiver's browser is inside
+  FriedLiver's window, which app control does not act on, so the agent could not read the docs there.
+- **Its look-up notes** ("Looking it up: &lt;site&gt;", "Back to: &lt;step&gt;", recorded with `task_checkpoint`) come back with
+  every window read like any other, and the Companion's feed carries the latest as the task's `doing` line.
+
 ### Held keys and waiting
 
 `system_ui_point` takes `hold`: modifier keys (shift, ctrl, alt, cmd; on Windows cmd is Ctrl) held for that one

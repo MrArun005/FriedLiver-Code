@@ -33,7 +33,7 @@ export interface VoiceStopListener {
 /** The part of AgentCore voice uses. */
 export interface VoiceCore {
   /** `noFolder`: with no folder open, the chat works in FriedLiver's own empty folder (a request is mostly about apps). */
-  createChat(agent: AgentKey, options?: { title?: string; messageFollows?: boolean; choices?: Record<string, string | boolean>; noFolder?: boolean }): Promise<Pick<ChatView, 'id' | 'label'>>;
+  createChat(agent: AgentKey, options?: { title?: string; messageFollows?: boolean; choices?: Record<string, string | boolean>; noFolder?: boolean; likeAPerson?: boolean }): Promise<Pick<ChatView, 'id' | 'label'>>;
   chat(chatId: string): Pick<ChatView, 'busy' | 'archived' | 'label'> | undefined;
   send(chatId: string, text: string): Promise<void>;
   followUp(chatId: string, text: string): Promise<{ into: 'turn' | 'queue' | 'next'; done: Promise<void> }>;
@@ -63,6 +63,13 @@ export interface VoiceRunDeps {
   model?(agent: AgentKey, text?: string): string | undefined;
   /** A chat voice just made, before its first words go: hands-free starts it on Full auto (extension.ts). */
   started?(chatId: string): Promise<void>;
+  /**
+   * friedliver.voice.mode is "likeAPerson" (the default) and app control works here: the chats voice starts work only
+   * on the screen, in front, and look things up in the official docs there (shared/likeAPerson.ts). Read for each new
+   * chat; a chat keeps what it started with, so its follow-ups do too. Named agents (crew) keep their roles: their
+   * chats are made by the workforce, not here. Without it, as "agent": as typed chats work.
+   */
+  likeAPerson?(): boolean;
   /** Shows a chat voice started, so the person sees the work begin. */
   show(chatId: string): void;
   /** What happened, for the Companion's bubble. */
@@ -221,12 +228,17 @@ export class VoiceRun {
     return model ? { choices: { model } } : {};
   }
 
+  /** What a chat voice starts is made with: its model, and whether it works like a person (deps.likeAPerson). */
+  private newChat(agent: AgentKey, text?: string): { choices?: Record<string, string>; likeAPerson?: boolean } {
+    return { ...this.modelFor(agent, text), ...(this.deps.likeAPerson?.() ? { likeAPerson: true } : {}) };
+  }
+
   private async instant(plan: { call: SystemCall; did: Instant }, text: string, utterance: string): Promise<void> {
     const { core } = this.deps;
     let id = this.current();
     if (!id) {
       const agent = this.deps.agent();
-      const chat = await core.createChat(agent, { title: text, noFolder: true, ...this.modelFor(agent) });
+      const chat = await core.createChat(agent, { title: text, noFolder: true, ...this.newChat(agent) });
       await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
@@ -381,7 +393,7 @@ export class VoiceRun {
     let id = this.current();
     if (!id) {
       const agent = this.deps.agent();
-      const chat = await core.createChat(agent, { title: action.text, messageFollows: true, noFolder: true, ...this.modelFor(agent, action.text) });
+      const chat = await core.createChat(agent, { title: action.text, messageFollows: true, noFolder: true, ...this.newChat(agent, action.text) });
       await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
@@ -455,7 +467,7 @@ export class VoiceRun {
       return;
     }
     const agent = this.deps.agent();
-    const chat = await core.createChat(agent, { title: text, messageFollows: true, noFolder: true, ...this.modelFor(agent, text) });
+    const chat = await core.createChat(agent, { title: text, messageFollows: true, noFolder: true, ...this.newChat(agent, text) });
     await this.deps.started?.(chat.id);
     this.cards.push({ chatId: chat.id, asked: text, at: now });
     if (this.cards.length > TASK_MAX) this.cards.splice(0, this.cards.length - TASK_MAX);

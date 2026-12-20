@@ -4,6 +4,7 @@
 // JSON in one environment variable, and PowerShell only as base64 JSON on stdin, so no quote, `$()`,
 // `;`, backtick or newline in them can become code. No vscode here, so all of it is tested with a
 // mocked runner (bridgeRequests.ts asks the user before anything here acts).
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { chmod, lstat, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
@@ -2576,6 +2577,14 @@ export class SystemControl {
   /** After a take-over with friedliver.system.autoResume "auto": watching for the person to be quiet, then resuming. */
   private resuming?: { timer: ReturnType<typeof setInterval>; quietMs: number; phase: 'waiting' | 'resuming'; since: number; waiters: Set<(resumed: boolean) => void> };
   private offKeep?: () => void;
+  /**
+   * Steps run as a person would (asAPerson): set for everything a step awaits, and nothing else, so two chats acting at
+   * once each get their own way of working.
+   */
+  private readonly person = new AsyncLocalStorage<true>();
+  /** When a step as a person last ran: the person's mouse and keys pause app control for a minute after it, as in "pause". */
+  private personAt = Number.NEGATIVE_INFINITY;
+  private personSteps = 0;
 
   /**
    * Stops app control at once: what is running in an app is cut off at its next safe point (a helper is stopped
@@ -2603,9 +2612,47 @@ export class SystemControl {
     return this.deps.pointer?.onStop(listener) ?? (() => {});
   }
 
-  /** friedliver.system.whileIWork, when the host gives it; without it, the helper acts in the foreground as before. */
+  /**
+   * friedliver.system.whileIWork, when the host gives it; without it, the helper acts in the foreground as before.
+   * Inside a step run as a person would (asAPerson), "pause" whatever the setting says.
+   */
   workMode(): WorkMode | undefined {
+    if (this.asPerson()) return 'pause';
     return this.deps.whileIWork?.();
+  }
+
+  /** Whether the code running now is a step run as a person would (asAPerson). */
+  asPerson(): boolean {
+    return this.person.getStore() === true;
+  }
+
+  /**
+   * Runs one chat's step as a person would, whatever friedliver.system.whileIWork says, and without changing it: in
+   * front ("pause": the app comes forward, nothing is put back behind the person's work, the FriedLiver pointer draws
+   * over it, their own mouse or keys pause it and Esc twice stops it), apps opened the visible way on the Mac
+   * (friedliver.system.openLikeAPerson, still the person's to turn off) and a web page in their own browser rather
+   * than FriedLiver's (whose window app control does not act in). For a chat voice started like a person
+   * (shared/likeAPerson.ts; bridgeRequests.ts wraps its every system_* step in this).
+   */
+  async asAPerson<T>(run: () => Promise<T>): Promise<T> {
+    this.personSteps++;
+    this.personAt = Date.now();
+    try {
+      return await this.person.run(true, run);
+    } finally {
+      this.personSteps--;
+      this.personAt = Date.now();
+    }
+  }
+
+  /**
+   * Whether the person's own mouse and keys pause app control now: in "pause", or while a step as a person runs and for
+   * a minute after it (as long as the input watcher stays on after an action). The watcher's lines arrive outside any
+   * step (it is started outside one: watchInput), so this does not rely on asPerson().
+   */
+  private pausesForPerson(): boolean {
+    if (this.deps.whileIWork?.() === 'pause') return true;
+    return this.personSteps > 0 || Date.now() - this.personAt < 60_000;
   }
 
   /** friedliver.system.autoResume, when the host gives it; without it, a take-over waits for the person ("ask"). */
@@ -2679,7 +2726,7 @@ export class SystemControl {
   /** Waits for the person to be quiet after a take-over, shows "Resuming…" with Keep paused, then resumes. */
   private startResume(): void {
     const ar = this.autoResume();
-    if (ar.mode !== 'auto' || this.workMode() !== 'pause') return;
+    if (ar.mode !== 'auto' || !this.pausesForPerson()) return;
     // Their input must be watched to know when they are quiet; without a watcher the next action is theirs to allow.
     this.watchInput();
     if (!this.watching) return;
@@ -2776,8 +2823,9 @@ export class SystemControl {
       if (line === 'input' || line === 'esc' || line === 'move' || line === 'own' || line === 'ownesc') this.lastInput = t;
       // A click or a key of the person's in an app (not FriedLiver's own windows, not a mouse move): what was read may not hold.
       if (line === 'input' || line === 'esc') this.expireObservations('the person used the mouse or keyboard since');
-      // In the background the person's input only says they are busy (and Esc is theirs): nothing is stopped.
-      if (this.workMode() !== 'pause') return;
+      // In the background the person's input only says they are busy (and Esc is theirs): nothing is stopped. A step run
+      // as a person would (asAPerson) is in front, so their input pauses it, as in "pause".
+      if (!this.pausesForPerson()) return;
       if (line === 'esc' || line === 'ownesc') {
         // Esc twice within 600 ms: stop, wherever it is pressed. Once: the person took over, as with any key, unless it
         // was in FriedLiver's own window (closing a card or a menu there).
@@ -2794,7 +2842,9 @@ export class SystemControl {
       if (!this.halted) this.stop('Paused: the person took over (they used the mouse or keyboard).', 'takeover');
     };
     try {
-      this.watching = { stop: (this.deps.watchInput ?? ((l) => this.spawnWatch(l)))(onLine), since: Date.now() };
+      // Started outside any step as a person (asAPerson): its lines are the person's, whoever's step started it.
+      const watch = this.deps.watchInput ?? ((l: (line: string) => void) => this.spawnWatch(l));
+      this.watching = { stop: this.person.exit(() => watch(onLine)), since: Date.now() };
     } catch {
       // No watcher here: Esc twice and taking over then rely on the Stop command.
     }
@@ -3019,7 +3069,9 @@ export class SystemControl {
             return this.openedPage(href, call.in!, browser.name, before, signal);
           });
         }
-        const inside = (this.deps.links?.() ?? 'builtin') === 'builtin' && this.deps.openInBrowser;
+        // As a person would (asAPerson): in their own browser, which app control can read and act in. FriedLiver's
+        // browser is in FriedLiver's window, which app control never acts on (uiApp).
+        const inside = (this.deps.links?.() ?? 'builtin') === 'builtin' && this.deps.openInBrowser && !this.asPerson();
         return done(`url:${siteOrigin(href)}`, href, `Open ${url.host}`, async (signal) => {
           if (inside) return this.deps.openInBrowser!(href, signal);
           const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;

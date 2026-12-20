@@ -910,6 +910,27 @@
           "scope": "application",
           "markdownDescription": "Each spoken request is a task of its own, in its own chat, and they work at once: \"make a tic-tac-toe game\", then \"find me a flight to Delhi\", then \"open a whiteboard and draw a tree\" are three tasks. A later request about one of them goes back to its chat: \"change the button colour of the game\" goes to the game. \"Make it bigger\" goes to the task you spoke to last. \"Stop\" stops them all. Off (the default): every request goes into one voice chat, as follow-ups, until it has been quiet for 5 minutes. See docs/VOICE.md."
         },
+        "friedliver.voice.mode": {
+          "type": "string",
+          "default": "likeAPerson",
+          "enum": [
+            "likeAPerson",
+            "agent"
+          ],
+          "enumItemLabels": [
+            "Like a person",
+            "Agent"
+          ],
+          "enumDescriptions": [
+            "Maya uses the computer like you: only on screen, and looks things up in official docs in the browser. She opens apps, clicks and types where you can watch, in front, and never uses the agent's own web search, web fetch, commands or file tools for what you said. She cannot change code in a project this way.",
+            "A spoken request works as a typed chat does: the agent may edit files, run commands and use its own web tools. For coding by voice."
+          ],
+          "scope": "application",
+          "markdownDescription": "**Mac & Windows.** How chats you start by voice work. **Like a person** (the default): Maya uses the computer like you: only on screen, and looks things up in official docs in the browser, then goes back to the app and carries on from where she was stuck. The agent's own file, command and web tools are refused in those chats (Claude's are switched off; see docs/VOICE.md for each agent). **Agent**: as before, the agent works with files, commands and the web as in a typed chat; choose it to change code by voice. Typed chats are never affected. See docs/VOICE.md, \"Maya uses the computer like you\".",
+          "tags": [
+            "friedliver:mac-windows-only"
+          ]
+        },
         "friedliver.agents.claude.command": {
           "scope": "machine",
           "type": "string",

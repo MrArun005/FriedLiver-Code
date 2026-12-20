@@ -510,6 +510,17 @@ export const CLAUDE_READ_ONLY_META = {
   claudeCode: { options: { tools: [], disallowedTools: ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'WebFetch'] } },
 };
 
+/**
+ * Claude in a chat voice started like a person (shared/likeAPerson.ts): its own tools that act off the screen are
+ * disallowed by name: commands, reading, searching and writing files, the web, and sub-agents (which have tools of
+ * their own). The names are those this repo sees Claude use (host/subagentDetail.ts). Unlike a read-only chat there is
+ * no `tools: []`: that asks for no built-in tools at all, and the session keeps FriedLiver's MCP tools (system_*,
+ * task_checkpoint), which a deny list by name cannot take away. TodoWrite (its own plan) stays.
+ */
+export const CLAUDE_LIKE_A_PERSON_META = {
+  claudeCode: { options: { disallowedTools: ['Bash', 'Read', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Agent', 'Task'] } },
+};
+
 /** The usage tooltip's lines about tokens: what FriedLiver saved here (an estimate against the naive way) and the prompt cache's share. */
 export function savedLines(t: TokenTally | undefined): string[] {
   if (!t) return [];

@@ -12,6 +12,7 @@ import { SAY_LIMITS } from '../shared/say';
 import { CARD_SIZE_NAMES } from '../shared/cardStyle';
 import { APP_HABITS } from '../shared/habits';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
+import { screenTool } from '../shared/likeAPerson';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
@@ -589,6 +590,15 @@ export function omittedTools(o: { platform: 'mac' | 'win' | 'linux' | 'other'; s
   if (!SYSTEM_TOOLS.some((t) => t.startsWith('system_ui_') && !off.has(t))) off.add('task_checkpoint');
   if (!o.index) for (const t of TOOLS) if (t.name.startsWith('index_')) off.add(t.name);
   return [...off];
+}
+
+/**
+ * The tools a chat voice started like a person is not offered either (shared/likeAPerson.ts): everything but the
+ * system_* tools and task_checkpoint (the index, the built-in browser, other chats, memory). Asked for anyway, they are
+ * refused (bridgeRequests.ts).
+ */
+export function offScreenTools(): string[] {
+  return TOOLS.map((t) => t.name).filter((name) => !screenTool(name));
 }
 
 const listed = new Map<string, (typeof TOOLS)[number][]>();
