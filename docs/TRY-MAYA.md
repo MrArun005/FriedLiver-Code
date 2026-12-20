@@ -6,7 +6,7 @@ How to install the Companion with Maya's voice and the FriedLiver editor from th
 ## 1. Install Maya (the Companion)
 
 1. On the releases page, open the newest **Companion** release and download **`FriedLiver.Companion.Setup.<version>.exe`**
-   (about 400 MB; Maya's voice and speech recognition are inside, so nothing more downloads later).
+   (about 400 MB; Maya's voice is inside).
 2. Run it. If Windows SmartScreen warns, choose **More info › Run anyway**.
 3. A small dark orb appears at the top centre of the screen. That is all of Maya you see: the character stays hidden
    (turn off tray menu › **Only Maya (Hide the Character)** to show it). The rest of her menu is the tray icon.
