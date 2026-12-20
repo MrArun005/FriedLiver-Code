@@ -42,6 +42,20 @@ jobs:
       - run: npm ci
       - name: Check the logic
         run: node test/run.js
+      # Maya at the top in a real (hidden) Electron window, with its real preload and stand-ins for main.js: Escape and
+      # × discard the draft, late progress keeps a follow-up open, a request that needs you takes the box's place in
+      # the chip, the draft survives that, and a send goes once.
+      - name: Check Maya at the top in Electron (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: npx electron test/island-electron.js
+      # Linux: under a virtual display, without Chromium's sandbox, as the desktop check below starts the app.
+      - name: Check Maya at the top in Electron (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
+          xvfb-run -a npx electron test/island-electron.js --no-sandbox
       # Maya's voice (Kokoro-82M, Apache-2.0) from Hugging Face at the commit pinned in src/maya.js, SHA-256 checked;
       # shipped in the app as resources/maya.
       - name: Get Maya's voice
