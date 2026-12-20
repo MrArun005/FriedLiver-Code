@@ -256,14 +256,21 @@ const IslandLogic = (() => {
     return { ui: { ...ui, typing: false }, fx: [...(ui.typing ? ['typing:off'] : []), 'listen'] };
   }
   /**
-   * A new state from main.js while the box is in use. Something new began (she hears you, talks, works, pauses, or a
-   * request needs you: another mode, or a waiting request with another question): the box collapses, so a request
-   * shows in the chip, and the draft waits in it for later. Late progress of the same mode (the old task still
-   * reporting after Stop opened a follow-up) leaves the box as it is.
+   * A new state from main.js while the box is in use. Something new began: a request needs you (it starts waiting, or
+   * another question while one waits), she begins hearing you, or work starts from idle. The box collapses, so a
+   * request shows in the chip, and the draft waits in it for later. What Stop itself leads to leaves the box Stop
+   * opened: late progress of the same mode, hearing giving way to a task still working, a spoken "Stopped." (speaking).
    */
+  function started(before, s) {
+    if (!s) return false;
+    const was = before ? before.mode : null;
+    if (s.mode === 'waiting') return was !== 'waiting' || s.label !== before.label;
+    if (s.mode === 'hearing') return was !== 'hearing';
+    if (s.mode === 'working' || s.mode === 'paused') return !isBusy(was);
+    return false;
+  }
   function state(ui, before, s) {
-    const started = !!s && isBusy(s.mode) && (!before || s.mode !== before.mode || (s.mode === 'waiting' && s.label !== before.label));
-    if (ui.typing && started) return { ui: { ...ui, typing: false, dismissed: true }, fx: ['typing:off'] };
+    if (ui.typing && started(before, s)) return { ui: { ...ui, typing: false, dismissed: true }, fx: ['typing:off'] };
     return { ui, fx: [] };
   }
   /** The window lost the keyboard (another app was clicked) or the see-through part was clicked: closed, draft kept. */

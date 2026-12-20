@@ -182,8 +182,12 @@ assert.ok(reduced && /#box, [^{]*\{ animation: none !important; \}/.test(reduced
   const typingAgain = L.type(interrupted.ui).ui;
   assert.deepStrictEqual(fx(L.state(typingAgain, asking, S('waiting', { label: 'Claude needs you: Delete dist?', open: true }))), ['typing:off'], 'a new question closes it');
   assert.deepStrictEqual(fx(L.state(typingAgain, asking, { ...asking })), [], 'the same question again does not');
-  assert.deepStrictEqual(fx(L.state(typingAgain, S('working'), S('speaking'))), ['typing:off'], 'she starts talking: another mode');
   assert.deepStrictEqual(fx(L.state(typingAgain, asking, ready)), [], 'back to ready: nothing new began');
+  assert.deepStrictEqual(fx(L.state(typingAgain, ready, S('working'))), ['typing:off'], 'work starts from idle');
+  assert.deepStrictEqual(fx(L.state(typingAgain, ready, S('paused'))), ['typing:off']);
+  assert.deepStrictEqual(fx(L.state(typingAgain, S('working'), S('paused'))), [], 'busy to less busy: not new');
+  assert.deepStrictEqual(fx(L.state(typingAgain, S('working'), S('speaking'))), [], 'a spoken reply ("Stopped.") does not close it');
+  assert.deepStrictEqual(fx(L.state(typingAgain, ready, S('speaking'))), [], 'nor does talking from idle');
   // Back on it later: open again, the draft still there.
   assert.ok(L.look(ready, L.hover(interrupted.ui, true).ui).box && L.hover(interrupted.ui, true).ui.draft === 'actually use the');
   assert.strictEqual(v.text, 'Claude needs you: Run npm test');
@@ -195,6 +199,14 @@ assert.ok(reduced && /#box, [^{]*\{ animation: none !important; \}/.test(reduced
   assert.strictEqual(L.look(asking, typingAgain).stops, false, 'the orb talks instead while the box is in use');
   assert.strictEqual(v.live, 'Claude needs you: Run npm test', 'a screen reader is told');
   assert.deepStrictEqual(fx(L.chip(ui, ready)), [], 'nothing to go to: the chip does nothing');
+  // Stop while she hears you and a task still works: the next state is working (then her "Stopped."), and the
+  // follow-up box Stop opened stays open through both.
+  const hearingStop = L.orb(L.hover(ui0, true).ui, S('hearing'));
+  assert.deepStrictEqual(fx(hearingStop), ['stop', 'typing:on', 'focus:ask'], 'Stop while hearing: the box is ready');
+  const afterStop = L.input(hearingStop.ui, 'no, the other file').ui;
+  assert.deepStrictEqual(fx(L.state(afterStop, S('hearing'), S('working'))), [], 'hearing to a task still working: the box stays');
+  assert.deepStrictEqual(fx(L.state(afterStop, S('working'), S('speaking', { label: 'Stopped.' }))), [], 'her "Stopped.": the box stays');
+  assert.ok(L.look(S('working'), afterStop).box && L.look(S('speaking'), afterStop).box, 'and shows');
   // Busy and not typing: the orb stops her; a hover opens the box for a follow-up.
   ui = L.hover(ui0, true).ui;
   const w = L.look(S('working'), ui);

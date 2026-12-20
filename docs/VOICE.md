@@ -49,9 +49,10 @@ Where FriedLiver looks for her (only these places, from what each installer does
   and **discards the draft**; **Escape twice** (within 0.6 s) stops her, as **×** does. **×** stops her and discards
   the draft too. After any of these a fresh move of the pointer on the bars (or coming back onto them) opens the box
   again, empty. An input method's own Return and Escape (while it composes) are left to it. Clicking another app, or
-  something new beginning while you type (she hears you, talks or works, or a request needs you), closes the box and
-  keeps the draft for when it opens again. With the helper hidden, **Ctrl+Alt+T** (Windows) while she listens moves what she heard into the
-  box.
+  something new beginning while you type (she starts hearing you, work starts from idle, or a request needs you),
+  closes the box and keeps the draft for when it opens again; what Stop itself leads to (a task still working, her
+  "Stopped.") does not. With the helper hidden, **Ctrl+Alt+T** (Windows) while she listens moves what she heard into
+  the box.
 - **While she works**, the box takes corrections and follow-ups (*Add to it or correct it…*): the editor adds them to
   the running request or queues them after the step, as typed words always went. Stop on the bars opens the box for a
   follow-up, and the stopped task's late progress leaves it open. A new request that needs you (or another question
