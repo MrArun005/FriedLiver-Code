@@ -99,4 +99,40 @@ public enum FirstRun {
     public static func voiceReady(microphone: Access, speech: Access) -> Bool {
         microphone == .granted && speech == .granted
     }
+
+    /// What talking to Maya needs that is missing now.
+    public enum Need: String, Equatable {
+        case microphone, speech, wayToCall
+    }
+
+    /// Missing now: the microphone or speech recognition not allowed (not asked yet, or refused; one locked by a profile
+    /// is left out: only its administrator can change it), or no way to call her (the wake word off and no talk shortcut).
+    public static func missing(microphone: Access, speech: Access, wakeOn: Bool, shortcut: Bool) -> [Need] {
+        var needs: [Need] = []
+        if microphone == .notAsked || microphone == .denied { needs.append(.microphone) }
+        if speech == .notAsked || speech == .denied { needs.append(.speech) }
+        if !wakeOn && !shortcut { needs.append(.wayToCall) }
+        return needs
+    }
+
+    /// The setup's line for what is missing, or nil when nothing is.
+    public static func missingLine(_ needs: [Need]) -> String? {
+        guard !needs.isEmpty else { return nil }
+        let words = needs.map { need -> String in
+            switch need {
+            case .microphone: return "the microphone"
+            case .speech: return "speech recognition"
+            case .wayToCall: return "a way to call her (the wake word, or a talk shortcut)"
+            }
+        }
+        return "Maya still needs \(words.joined(separator: ", "))."
+    }
+
+    /// The setup opens by itself at launch: the first time, and afterwards whenever something talking needs is missing.
+    /// At most once a launch (`openedThisLaunch`), never while the person is talking to her, never in the command-line
+    /// checks (shouldShow) or a picture made for CI (`demo`).
+    public static func shouldOpen(done: Bool, arguments: [String], missing: [Need], talking: Bool, openedThisLaunch: Bool, demo: Bool) -> Bool {
+        guard !openedThisLaunch, !talking, !demo else { return false }
+        return shouldShow(done: done, arguments: arguments) || (!missing.isEmpty && shouldShow(done: false, arguments: arguments))
+    }
 }

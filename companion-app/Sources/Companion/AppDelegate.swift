@@ -29,8 +29,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var voiceKey: GlobalHotKey?
     private let notes = NotesController()
     private let wake = WakeListener()
-    /// The first launch's setup (SetupWindow.swift), and the character chosen in FriedLiver's setup, checked every 2 s.
+    /// The setup (SetupWindow.swift), and the character chosen in FriedLiver's setup, checked every 2 s.
     private let setup = SetupWindowController()
+    /// Maya at the top (OrbPanel.swift): the orb, always there while the Companion runs.
+    private let orb = OrbController()
+    /// The microphone and speech recognition as macOS last said (asked every 2 s, for the orb).
+    private var voiceAccess: (microphone: FirstRun.Access, speech: FirstRun.Access) = (.notAsked, .notAsked)
+    /// Accurate Speech's model downloading: how far, in percent; nil when not downloading.
+    private var accurateProgress: Int?
     private var sharedTimer: Timer?
     private var notesKey: GlobalHotKey?
     /// ⌃⌥M mutes or unmutes the wake word from any app.
@@ -68,6 +74,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return menu
         }
         controller.dropped = { [weak self] files, text in self?.takeDrop(files, text) }
+        // Only Maya (on unless turned off): the character is kept, out of sight, and never shown; what it says goes to
+        // the orb's chip, and what stands over it stands over the orb.
+        controller.hidden = onlyMaya
+        controller.sayInstead = { [weak self] text, sticky, onClick in self?.orb.note(text, sticky: sticky, onClick: onClick) }
+        controller.standIn = { [weak self] in self?.orb.whereItShows }
         controller.cameOut = { [weak self] in
             guard let self, self.reactions else { return }
             self.character?.say(Lines.greeting(hour: Calendar.current.component(.hour, from: Date())))
@@ -80,6 +91,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Talking to FriedLiver: hold the shortcut (⌥Space unless changed) or click the mic on the bar.
         voice.character = controller
         voice.say = { [weak self] line in self?.character?.say(line, sticky: true) }
+        // With only the orb, the panel over the character never shows: the words and answers show in the orb's chip.
+        voice.panelHidden = { [weak self] in self?.onlyMaya ?? false }
+        voice.typeInstead = { [weak self] draft in self?.orb.openTypeBox(draft) }
         voice.wakeNames = { [weak self] in [self?.wakeName ?? Wake.defaultName] + (VoiceLinkClient.current()?.agents ?? []) }
         if UserDefaults.standard.bool(forKey: "accurateSpeech") { WhisperRunner.shared.prepare(progress: { _ in }, done: { _ in }) }
         controller.clickedWhileListening = { [weak self] in self?.voice.finish() }
@@ -122,7 +136,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         statusItem = item
         setUpWake()
+        setUpOrb()
         setUpFirstRun()
+    }
+
+    // MARK: - Maya at the top (OrbPanel.swift, CompanionCore/Orb.swift)
+
+    /// Only Maya (Hide the Character): on unless turned off, also for an install from before it existed.
+    private var onlyMaya: Bool { Orb.onlyMaya(saved: UserDefaults.standard.object(forKey: "onlyMaya") as? Bool) }
+
+    private func setUpOrb() {
+        refreshVoiceAccess()
+        orb.state = { [weak self] in self?.orbInput() ?? Orb.Input() }
+        orb.words = { [weak self] in self?.voice.heardWords ?? "" }
+        // Play: talk now, no name needed (as the menu's Talk to FriedLiver); muted, it listens again first.
+        orb.onListen = { [weak self] in
+            guard let self else { return }
+            if !self.voice.isListening, self.wakeOn, self.wakeMuted { self.toggleWakeMute() }
+            self.recent.add("orb: listen")
+            self.voice.toggle()
+        }
+        orb.onStop = { [weak self] in self?.voice.stopAll() }
+        orb.onSend = { [weak self] text in self?.voice.type(text) }
+        orb.onOpen = { AgentsWatcher.openEditor() }
+        orb.onSetUp = { [weak self] in self?.setup.show() }
+        orb.menu = { [weak self] in
+            let menu = NSMenu()
+            menu.delegate = self // filled as it opens, the same as the menu bar's
+            return menu
+        }
+        orb.moved = { [weak self] in
+            self?.voice.follow()
+            self?.notes.follow()
+        }
+        orb.show()
+        // Once: who she is and where her setup is.
+        if onlyMaya, !UserDefaults.standard.bool(forKey: "orbIntroduced") {
+            UserDefaults.standard.set(true, forKey: "orbIntroduced")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                self?.orb.note("I'm Maya: click ▶ and talk. Set Up Maya… is in the menu bar.", sticky: true)
+            }
+        }
+    }
+
+    private func refreshVoiceAccess() {
+        voiceAccess = (SetupWindowController.microphone(), SetupWindowController.speech())
+    }
+
+    /// What the orb shows comes from the same state the voice panel shows: listening, the words heard, the answer said,
+    /// the request running, and the editor's tasks.
+    private func orbInput() -> Orb.Input {
+        Orb.Input(voiceOk: Orb.voiceOk(microphone: voiceAccess.microphone, speech: voiceAccess.speech), wakeOn: wakeOn, muted: wakeMuted,
+                  hearing: voice.isListening, level: Double(voice.level), speaking: voice.isSpeaking, working: voice.running,
+                  name: wakeName, bare: wakeBareNow, tasks: agents.chats)
+    }
+
+    /// Only Maya on: the character goes (and the panel over it); off: it comes back where it was.
+    private func setOnlyMaya(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "onlyMaya")
+        recent.add(on ? "only maya: on" : "only maya: off")
+        character?.hidden = on
+        voice.panelHiddenChanged()
+        // The wake word follows Maya's name while only she shows, else the character's (unless named by hand).
+        if wakeFollowsCharacter {
+            wake.stop()
+            listenForWake()
+        }
+        setup.changed()
+        character?.say(on ? "Only Maya: just the orb at the top. Only Maya in the menu bar brings the character back." : "Here I am. Only Maya in the menu bar hides me again.", sticky: true)
+    }
+
+    /// Talking needs: the microphone, speech recognition, and a way to call her.
+    private func missingNow() -> [FirstRun.Need] {
+        FirstRun.missing(microphone: SetupWindowController.microphone(), speech: SetupWindowController.speech(), wakeOn: wakeOn, shortcut: voiceShortcut != nil)
     }
 
     // MARK: - The toolbar beside the character
@@ -232,8 +318,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The name alone wakes it now: turned on (Wake Word › Name Alone) and the name long enough (Wake.bareAllowed).
     private var wakeBareNow: Bool { UserDefaults.standard.bool(forKey: "wakeBare") && Wake.bareAllowed(wakeName) }
     private var wakeSensitivity: WakeSensitivity { WakeSensitivity(stored: UserDefaults.standard.string(forKey: "wakeSensitivity")) }
-    /// The chosen character's name unless the person named it themselves (Wake Word › Name).
-    private var wakeName: String { Wake.effectiveName(override: UserDefaults.standard.string(forKey: "wakeName"), character: store.choice.displayName) }
+    /// Maya while only she shows (Only Maya), else the chosen character's name, unless the person named it (Wake Word › Name).
+    private var wakeName: String { Wake.effectiveName(override: UserDefaults.standard.string(forKey: "wakeName"), character: followName) }
+    /// The name the wake word follows when not named by hand.
+    private var followName: String { Orb.followName(onlyMaya: onlyMaya, character: store.choice.displayName) }
     private var wakeFollowsCharacter: Bool { (UserDefaults.standard.string(forKey: "wakeName") ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
 
     /// The name changed (another character, or an override): the recognizer's phrase and the line follow at once.
@@ -310,7 +398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "What should I answer to?"
-        alert.informativeText = "Say “Hey” and this name to talk to FriedLiver, like “Hey Thor”. One to three words. Leave it empty to use the character’s name (\(store.choice.displayName))."
+        alert.informativeText = "Say “Hey” and this name to talk to FriedLiver, like “Hey Thor”. One to three words. Leave it empty to use \(onlyMaya ? "Maya’s name" : "the character’s name (\(followName))")."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
         field.stringValue = UserDefaults.standard.string(forKey: "wakeName") ?? ""
         alert.accessoryView = field
@@ -333,7 +421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return submenu("Wake Word", symbol: "waveform", help: wakeOn ? Wake.listeningLine(wakeName, bare: wakeBareNow) : "Say “\(phrase)” to talk", items: [
             toggle,
             { () -> NSMenuItem in
-                let follow = action("Use the Character's Name", help: "Now “\(store.choice.displayName)”") { [weak self] in
+                let follow = action(onlyMaya ? "Use Maya's Name" : "Use the Character's Name", help: "Now “\(followName)”") { [weak self] in
                     guard let self else { return }
                     UserDefaults.standard.set(self.wakeFollowsCharacter ? self.wakeName : "", forKey: "wakeName")
                     self.wakeRenamed()
@@ -399,20 +487,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func accurateSpeechItem() -> NSMenuItem {
         let on = UserDefaults.standard.bool(forKey: "accurateSpeech")
         let item = action("Accurate Speech (whisper.cpp)", help: WhisperRunner.shared.binary == nil ? "Not in this build" : "On this Mac; downloads an 82 MB model once") { [weak self] in
-            guard let self else { return }
-            UserDefaults.standard.set(!on, forKey: "accurateSpeech")
-            guard !on else { return self.character?.say("Accurate Speech is off: Apple's on-device recognizer hears requests.", sticky: true) ?? () }
-            var shown = -1
-            WhisperRunner.shared.prepare(progress: { [weak self] pct in
-                let step = pct / 10 * 10
-                if step != shown, step < 100 { shown = step; self?.character?.say("Getting the speech model: \(step)% of 82 MB", sticky: true) }
-            }, done: { [weak self] why in
-                self?.character?.say(why.map { "Couldn't get the speech model (\($0)); Apple's recognizer hears requests." } ?? "Accurate Speech is on: whisper.cpp hears requests on this Mac; the audio is never kept.", sticky: true)
-            })
+            self?.setAccurateSpeech(!on)
         }
         item.state = on ? .on : .off
         item.isEnabled = WhisperRunner.shared.binary != nil
         return item
+    }
+
+    /// Accurate Speech on (its model downloaded once, checked by SHA-256) or off; from the menu or the setup.
+    private func setAccurateSpeech(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "accurateSpeech")
+        guard on else { return character?.say("Accurate Speech is off: Apple's on-device recognizer hears requests.", sticky: true) ?? () }
+        var shown = -1
+        if !WhisperRunner.shared.isReady, WhisperRunner.shared.binary != nil { accurateProgress = 0 }
+        WhisperRunner.shared.prepare(progress: { [weak self] pct in
+            self?.accurateProgress = pct
+            let step = pct / 10 * 10
+            if step != shown, step < 100 { shown = step; self?.character?.say("Getting the speech model: \(step)% of 82 MB", sticky: true) }
+        }, done: { [weak self] why in
+            self?.accurateProgress = nil
+            self?.character?.say(why.map { "Couldn't get the speech model (\($0)); Apple's recognizer hears requests." } ?? "Accurate Speech is on: whisper.cpp hears requests on this Mac; the audio is never kept.", sticky: true)
+        })
+    }
+
+    /// Accurate Speech for the setup: its state in words, and what its button does.
+    private func accurateState() -> (words: String, button: String?) {
+        guard WhisperRunner.shared.binary != nil else { return ("Not in this build", nil) }
+        if let pct = accurateProgress { return ("Getting the model: \(pct)%", nil) }
+        guard UserDefaults.standard.bool(forKey: "accurateSpeech") else { return ("Off", "Turn On and Download…") }
+        return WhisperRunner.shared.isReady ? ("✓ On", nil) : ("On; its model is not here yet", "Download…")
     }
 
     /// The menu-bar icon, always visible: a red dot while notes are taken; with the wake word on, a filled wave while
@@ -444,12 +547,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.shareChoice()
         }
         setup.done = { UserDefaults.standard.set(true, forKey: "setupDone") }
+        setup.onlyMaya = { [weak self] in self?.onlyMaya ?? true }
+        setup.setOnlyMaya = { [weak self] on in self?.setOnlyMaya(on) }
+        setup.missing = { [weak self] in self?.missingNow() ?? [] }
+        setup.accurate = { [weak self] in self?.accurateState() ?? ("Off", nil) }
+        setup.accurateAct = { [weak self] in self?.setAccurateSpeech(true) }
         adoptShared()
-        sharedTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.adoptShared() }
-        sharedTimer?.tolerance = 0.5
-        if FirstRun.shouldShow(done: UserDefaults.standard.bool(forKey: "setupDone"), arguments: CommandLine.arguments) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.setup.show() }
+        sharedTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            self?.adoptShared()
+            self?.refreshVoiceAccess()
         }
+        sharedTimer?.tolerance = 0.5
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.openSetupIfNeeded(tries: 6) }
+    }
+
+    /// The setup opens by itself on the first launch, and on any launch while something talking needs is missing
+    /// (FirstRun.shouldOpen): at most once a launch, and never while the person is talking to her: then it looks again
+    /// a little later (a few times, then not this launch).
+    private func openSetupIfNeeded(tries: Int) {
+        let env = ProcessInfo.processInfo.environment
+        let demo = !(env["COMPANION_VOICE_DEMO"] ?? "").isEmpty || !(env["COMPANION_NOTES_DEMO"] ?? "").isEmpty
+        let talking = voice.isListening || voice.isSpeaking || notes.isOn
+        let done = UserDefaults.standard.bool(forKey: "setupDone")
+        let missing = missingNow()
+        if talking, tries > 1, FirstRun.shouldOpen(done: done, arguments: CommandLine.arguments, missing: missing, talking: false, openedThisLaunch: setup.opened, demo: demo) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.openSetupIfNeeded(tries: tries - 1) }
+            return
+        }
+        guard FirstRun.shouldOpen(done: done, arguments: CommandLine.arguments, missing: missing, talking: talking, openedThisLaunch: setup.opened, demo: demo) else { return }
+        setup.show()
     }
 
     /// Picked in the setup: the character, its name as the wake word, the wake word on (unless turned off before).
@@ -469,7 +595,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let fm = FileManager.default
         try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let part = file.appendingPathExtension("\(getpid()).part")
-        guard fm.createFile(atPath: part.path, contents: FirstRun.encode(FirstRun.Shared(character: name, wake: wakeOn, at: at, by: "companion", name: Wake.cleanName(UserDefaults.standard.string(forKey: "wakeName")))), attributes: [.posixPermissions: 0o600]),
+        // Her name goes with it when the wake word answers to Maya (named so, or Only Maya): Shared keeps no other name.
+        guard fm.createFile(atPath: part.path, contents: FirstRun.encode(FirstRun.Shared(character: name, wake: wakeOn, at: at, by: "companion", name: wakeName)), attributes: [.posixPermissions: 0o600]),
               rename(part.path, file.path) == 0 else { return }
         UserDefaults.standard.set(at, forKey: "sharedSetupAt")
     }
@@ -496,7 +623,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let url = URL(string: "friedliver://friedliver.friedliver-agents/\(page)") { NSWorkspace.shared.open(url) }
         }
         return submenu("App Control", symbol: "cursorarrow.click.2", help: "What agents may do in your apps", items: [
-            action("Set Up Companion…", symbol: "person.crop.circle.badge.checkmark", help: "Its character, the wake word, the microphone") { [weak self] in self?.setup.show() },
+            action("Set Up Maya…", symbol: "person.crop.circle.badge.checkmark", help: "The wake word, the microphone, speech, Only Maya") { [weak self] in self?.setup.show() },
             action("Set Up App Control…", symbol: "lock.shield", help: "FriedLiver's setup: the agent, app control, its permissions and a try") { open("setup") },
             action("App Control History…", symbol: "clock.arrow.circlepath", help: "What agents did in your apps") { open("history") },
         ])
@@ -571,6 +698,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shortcuts.refresh()
         menu.removeAllItems()
         menu.autoenablesItems = false
+        // Maya first: her setup (what is still missing under it), only her or the character too, and her place.
+        let missing = FirstRun.missingLine(missingNow())
+        menu.addItem(action("Set Up Maya…", symbol: missing == nil ? "person.crop.circle.badge.checkmark" : "exclamationmark.circle", help: missing ?? "The wake word, the microphone, speech, Only Maya") { [weak self] in self?.setup.show() })
+        let only = action("Only Maya (Hide the Character)", symbol: "circle.circle", help: "Maya is the orb at the top; the character never shows") { [weak self] in
+            guard let self else { return }
+            self.setOnlyMaya(!self.onlyMaya)
+        }
+        only.state = onlyMaya ? .on : .off
+        menu.addItem(only)
+        let back = action("Put Maya Back at the Top", symbol: "arrow.up.to.line", help: "Where she started, at the top centre") { [weak self] in self?.orb.toTop() }
+        back.isEnabled = orb.placedByHand
+        menu.addItem(back)
+        menu.addItem(.separator())
         // In the order of a busy day: what talks to your agents first, then what it keeps for you, then itself.
         let notify = action("Claude Notifications", symbol: "bell.badge") { [weak self] in
             guard let self else { return }
@@ -630,7 +770,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(submenu(timerLabel, symbol: "timer", help: "Countdown with an alert", items: timerItems()))
         menu.addItem(submenu("Now Playing", symbol: "music.note", help: "Music controls", items: playingItems()))
         menu.addItem(.separator())
-        menu.addItem(submenu("Character", symbol: "person.crop.circle", help: "Pick and set up the character", items: characterActions() + characterItems()))
+        menu.addItem(onlyMaya
+            ? submenu("Maya", symbol: "waveform.circle", help: "Her wake word, her talk shortcut, app control", items: characterActions())
+            : submenu("Character", symbol: "person.crop.circle", help: "Pick and set up the character", items: characterActions() + characterItems()))
         menu.addItem(.separator())
         updateItems().forEach(menu.addItem)
         menu.addItem(action("Send Feedback…", symbol: "envelope", help: "A GitHub issue you read first") { [weak self] in self?.sendFeedback() })
@@ -691,6 +833,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// What the character itself does and how it behaves: the top of its own list, above the characters to choose from.
     private func characterActions() -> [NSMenuItem] {
+        // Only Maya: no character to move or show; what is left is how she is called.
+        if onlyMaya { return [voiceShortcutItem(), wakeItem()] + (wakeOn ? [wakeMuteItem()] : []) + [appControlItem()] }
         var items: [NSMenuItem] = []
         if character?.hasMove == true {
             let move = action("Do Its Move", symbol: "sparkles", help: "Play its move") { [weak self] in self?.character?.showMove() }
@@ -954,8 +1098,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         agents.start()
         // Claude Code's answers arrive as notifications; a reply typed on one goes to that project's window.
         cards.anchor = { [weak self] in
-            // Over its head, and over its bar of buttons when that is up.
-            guard let character = self?.character else { return nil }
+            // Over its head, and over its bar of buttons when that is up. Hidden (Only Maya): at the top right.
+            guard let character = self?.character, !character.hidden else { return nil }
             var at = character.whereItShows
             if character.barShowing { at.frame.size.height += 46 }
             return at

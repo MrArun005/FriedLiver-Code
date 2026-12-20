@@ -156,6 +156,29 @@ final class CharacterWindowController {
     /// It came out for the first time since the app started.
     var cameOut: () -> Void = {}
     private var greeted = false
+    /// Only Maya (Hide the Character), on unless turned off: the character never shows, nor its bubble, bar, shelf, moves
+    /// or powers; what it would say goes to `sayInstead` (the orb's chip), and what is placed over it goes over `standIn`
+    /// (the orb). Everything else it keeps (its choice, its place), for when it is shown again.
+    var hidden = false {
+        didSet {
+            guard hidden != oldValue else { return }
+            if hidden {
+                hover?.cancel()
+                toolbar.hide()
+                bubble.dismiss()
+                shelfPanel.hide()
+                panel.orderOut(nil)
+                life?.invalidate() // no strolling out of sight
+                life = nil
+            } else {
+                show()
+            }
+        }
+    }
+    /// What it would have said in its bubble while hidden: the line, whether it matters (stays longer), and where a click leads.
+    var sayInstead: (String, Bool, (() -> Void)?) -> Void = { _, _, _ in }
+    /// Where things placed over it go while it is hidden.
+    var standIn: () -> (frame: NSRect, screen: NSRect)? = { nil }
 
     init(store: CharacterStore, stage: StageController, actions: @escaping () -> [ToolbarAction]) {
         self.store = store
@@ -236,6 +259,7 @@ final class CharacterWindowController {
     func show() {
         loadPicture()
         settle(animated: false)
+        guard !hidden else { return }
         panel.orderFrontRegardless()
         live()
     }
@@ -302,7 +326,7 @@ final class CharacterWindowController {
 
     /// Back to peeking from the bottom edge, as if untouched.
     func tuckAway() {
-        guard !performing else { return }
+        guard !performing, !hidden else { return }
         toolbar.hide()
         bubble.dismiss()
         shelfPanel.hide()
@@ -313,7 +337,7 @@ final class CharacterWindowController {
 
     /// Out whole, straight above where it peeks. The first time, a character with a move arrives by it.
     func bringOut() {
-        guard !performing else { return }
+        guard !performing, !hidden else { return }
         let origin = Geometry.risenOrigin(screen: peekScreen, size: panel.frame.size)
         if !entered, let art = act { enter(art, at: origin) } else { place(at: origin, animated: true) }
         if !greeted {
@@ -335,6 +359,7 @@ final class CharacterWindowController {
 
     /// A line in a bubble over its head; with `hop`, it hops as it says it.
     func say(_ text: String, sticky: Bool = false, hop: Bool = false, onClick: (() -> Void)? = nil) {
+        if hidden { return sayInstead(text, sticky, onClick) }
         guard !performing else { return }
         stopStroll()
         let place = seen
@@ -344,7 +369,7 @@ final class CharacterWindowController {
 
     /// A small hop where it stands.
     func hop() {
-        guard isPlaced, !performing, pressAt == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard isPlaced, !performing, !hidden, pressAt == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let rest = panel.frame
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.14
@@ -362,7 +387,7 @@ final class CharacterWindowController {
 
     /// The shelf beside it; with nothing on it, the shelf goes.
     func showShelf(_ items: [ShelfItem], copy: @escaping (String) -> Void, remove: @escaping (Int) -> Void) {
-        guard !performing else { return }
+        guard !performing, !hidden else { return }
         let place = seen
         shelfPanel.show(items, beside: place.frame, on: place.screen, copy: copy, remove: remove)
     }
@@ -370,7 +395,7 @@ final class CharacterWindowController {
     func hideShelf() { shelfPanel.hide() }
 
     /// Where the character shows, for something to be placed over it (the prompt box).
-    var whereItShows: (frame: NSRect, screen: NSRect) { seen }
+    var whereItShows: (frame: NSRect, screen: NSRect) { hidden ? standIn() ?? seen : seen }
     var shelfShowing: Bool { shelfPanel.isVisible }
 
     /// A thin line across the character while an update downloads. Out it comes, so the line is on screen.
@@ -433,7 +458,7 @@ final class CharacterWindowController {
 
     /// Its power, drawn around it where it stands: lightning for a Thor, a web for a Spider-Man, sparks for one without.
     func usePower() {
-        guard isPlaced, !performing, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard isPlaced, !performing, !hidden, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         stopStroll()
         stage.power(Powers.kind(for: store.choiceID), rest: panel.frame, on: screenFrame(containing: NSPoint(x: panel.frame.midX, y: panel.frame.midY)))
         hop()
@@ -472,6 +497,7 @@ final class CharacterWindowController {
 
     /// Thirty times a second: a stroll moves on, a dance sways; once a second's worth of nothing has added up, a stroll starts.
     private func live() {
+        life?.invalidate() // shown again after Only Maya: one clock, not two
         life = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
         life?.tolerance = 0.01
     }
@@ -574,7 +600,7 @@ final class CharacterWindowController {
     /// Summoned by the global shortcut: out it comes if it is peeking (with its entrance the first time),
     /// and if it is already out it does its move.
     func summon() {
-        guard !performing else { return }
+        guard !performing, !hidden else { return }
         if isPlaced { showMove() } else { bringOut() }
     }
 
@@ -583,7 +609,7 @@ final class CharacterWindowController {
 
     /// Plays the character's action in place without leaving the stage.
     func showAct() {
-        guard isPlaced, !performing, stage.acts.contains(store.choiceID), let art = act else { return }
+        guard isPlaced, !performing, !hidden, stage.acts.contains(store.choiceID), let art = act else { return }
         performing = true
         toolbar.hide()
         bubble.dismiss()
@@ -603,7 +629,7 @@ final class CharacterWindowController {
 
     /// Its whole move where it stands: off the way it leaves, and back the way it comes.
     func showMove() {
-        guard isPlaced, let art = act else { return }
+        guard isPlaced, !hidden, let art = act else { return }
         let origin = panel.frame.origin
         exit(art) { [weak self] in self?.enter(art, at: origin) }
     }
@@ -697,7 +723,7 @@ final class CharacterWindowController {
 
     /// The toolbar, beside the character where it rests now.
     func showToolbar() {
-        guard !performing, !holdStill, !listening else { return }
+        guard !performing, !holdStill, !listening, !hidden else { return }
         hover?.cancel()
         leave?.cancel()
         toolbar.show(actions(), beside: toolbarAnchor.frame, on: toolbarAnchor.screen)
@@ -740,7 +766,7 @@ final class CharacterWindowController {
         characterChanged()
         loadPicture()
         entered = false
-        if isPlaced, let art = act { enter(art, at: panel.frame.origin) } // the new one makes its entrance, here or when it comes out
+        if isPlaced, !hidden, let art = act { enter(art, at: panel.frame.origin) } // the new one makes its entrance, here or when it comes out
     }
 
     func loadPicture() {

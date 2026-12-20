@@ -1,8 +1,8 @@
 // The Companion's setup window, as a screen reader or a person's clicks see it (Accessibility): used by
 // scripts/setup-check.sh only.
 //   swift scripts/setup-ax.swift <pid> windows          the app's on-screen windows (CGWindowList: title, size)
-//   swift scripts/setup-ax.swift <pid> list             "trusted" or not, then every titled control in "Set Up Companion"
-//   swift scripts/setup-ax.swift <pid> press <title>    presses the button with that title there (AXPress)
+//   swift scripts/setup-ax.swift <pid> list             "trusted" or not, then every titled control in "Set Up Maya"
+//   swift scripts/setup-ax.swift <pid> press <title>    presses the button or checkbox with that title there (AXPress)
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -30,7 +30,7 @@ func title(_ e: AXUIElement) -> String { (value(e, kAXTitleAttribute) as? String
 
 var window: AXUIElement?
 for _ in 0..<20 {
-    window = ((value(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []).first { title($0) == "Set Up Companion" }
+    window = ((value(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []).first { title($0) == "Set Up Maya" }
     if window != nil { break }
     usleep(500_000)
 }
@@ -49,7 +49,7 @@ if args[2] == "list" {
     for (role, t, _) in found { print("\(role) \(t)") }
 } else if args[2] == "press", args.count >= 4 {
     let want = args[3]
-    // A character tile is titled with its name (and ", chosen" in its label once picked).
-    guard let hit = found.first(where: { $0.0 == kAXButtonRole as String && $0.1 == want }) else { print("no button \(want)"); exit(0) }
+    // A character tile is titled with its name (and ", chosen" in its label once picked); Only Maya is a checkbox.
+    guard let hit = found.first(where: { ($0.0 == kAXButtonRole as String || $0.0 == kAXCheckBoxRole as String) && $0.1 == want }) else { print("no button \(want)"); exit(0) }
     print(AXUIElementPerformAction(hit.2, kAXPressAction as CFString) == .success ? "pressed \(want)" : "could not press \(want)")
 }

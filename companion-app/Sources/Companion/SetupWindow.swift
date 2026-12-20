@@ -3,11 +3,13 @@ import AVFoundation
 import CompanionCore
 import Speech
 
-/// The Companion's first launch (CompanionCore/FirstRun.swift): a character (its name is the wake word), the wake word,
-/// and the two permissions talking needs, each with its live state (asked again every second while the window shows,
-/// so a switch turned on in System Settings ticks here by itself) and a button: ask macOS the first time, the exact
-/// pane once refused. Then FriedLiver's own setup, for the agent, app control and a try. Shown on launch until Done;
-/// the menu's App Control › Set Up Companion… opens it again.
+/// Setting up Maya (CompanionCore/FirstRun.swift): Only Maya (the orb at the top, no character; on unless turned off),
+/// a character only when that is off (its name is then the wake word), the wake word (Maya's name while only she
+/// shows), and what talking needs: the microphone and speech recognition, each with its live state (asked again every
+/// second while the window shows, so a switch turned on in System Settings ticks here by itself) and a button (ask
+/// macOS the first time, the exact pane once refused), and Accurate Speech with its download. Then FriedLiver's own
+/// setup, for the agent, app control and a try. It opens by itself on the first launch and whenever something talking
+/// needs is missing (FirstRun.shouldOpen); the menu bar's first item, Set Up Maya…, opens it any time.
 final class SetupWindowController: NSObject, NSWindowDelegate {
     /// The built-in characters as tiles (the chosen one marked).
     var tiles: () -> [PickerTile] = { [] }
@@ -15,6 +17,14 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     var wakeOn: () -> Bool = { false }
     var setWake: (Bool) -> Void = { _ in }
     var done: () -> Void = {}
+    /// Only Maya (Hide the Character), and turning it on or off.
+    var onlyMaya: () -> Bool = { true }
+    var setOnlyMaya: (Bool) -> Void = { _ in }
+    /// What talking needs that is missing now (FirstRun.missing).
+    var missing: () -> [FirstRun.Need] = { [] }
+    /// Accurate Speech: its state in words, and the button's title when there is something to do (else nil).
+    var accurate: () -> (words: String, button: String?) = { ("Off", nil) }
+    var accurateAct: () -> Void = {}
 
     private var window: NSWindow?
     private var timer: Timer?
@@ -23,6 +33,10 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     private let wakeBox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let micRow = AccessRow(name: "Microphone", why: "To hear what you say. Optional: typing works without it.")
     private let speechRow = AccessRow(name: "Speech Recognition", why: "Turns what you say into text, on this Mac only.")
+    private let accurateRow = AccessRow(name: "Accurate Speech", why: "whisper.cpp on this Mac hears requests better. Downloads an 82 MB model once.")
+    private let onlyBox = NSButton(checkboxWithTitle: "Only Maya (Hide the Character)", target: nil, action: nil)
+    /// What is still missing, in orange; hidden when nothing is.
+    private let needs = NSTextField(wrappingLabelWithString: "")
 
     static func microphone() -> FirstRun.Access {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -45,9 +59,12 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     }
 
     var isShown: Bool { window?.isVisible == true }
+    /// It has been shown since the app started (it opens by itself at most once a launch).
+    private(set) var opened = false
 
     func show() {
         if window == nil { build() }
+        opened = true
         refresh()
         NSApp.activate(ignoringOtherApps: true)
         window?.center()
@@ -62,17 +79,26 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     }
 
     private func build() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 640), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        w.title = "Set Up Companion"
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 720), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        w.title = "Set Up Maya"
         w.isReleasedWhenClosed = false
         w.delegate = self
 
-        let title = NSTextField(labelWithString: "Set up your Companion")
+        let title = NSTextField(labelWithString: "Set up Maya")
         title.font = .systemFont(ofSize: 18, weight: .semibold)
         intro.textColor = .secondaryLabelColor
         intro.preferredMaxLayoutWidth = 500
 
         pickerHolder.orientation = .vertical
+        needs.textColor = .systemOrange
+        needs.font = .systemFont(ofSize: 12, weight: .medium)
+        needs.preferredMaxLayoutWidth = 500
+        onlyBox.target = self
+        onlyBox.action = #selector(onlyToggled)
+        let onlyNote = NSTextField(wrappingLabelWithString: "Maya is the orb at the top of the screen: play to talk, the square to stop. What the character would say shows under her. Off: a character on your desktop, its name the wake word.")
+        onlyNote.textColor = .secondaryLabelColor
+        onlyNote.font = .systemFont(ofSize: 11)
+        onlyNote.preferredMaxLayoutWidth = 500
 
         wakeBox.target = self
         wakeBox.action = #selector(wakeToggled)
@@ -83,6 +109,10 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 
         micRow.act = { [weak self] in self?.handle(SetupWindowController.microphone(), pane: FirstRun.microphonePane) { done in AVCaptureDevice.requestAccess(for: .audio) { _ in done() } } }
         speechRow.act = { [weak self] in self?.handle(SetupWindowController.speech(), pane: FirstRun.speechPane) { done in SFSpeechRecognizer.requestAuthorization { _ in done() } } }
+        accurateRow.act = { [weak self] in
+            self?.accurateAct()
+            self?.refreshAccess()
+        }
         let automation = NSTextField(wrappingLabelWithString: "Automation is only for Now Playing (Spotify, Music): macOS asks the first time you use it.")
         automation.textColor = .secondaryLabelColor
         automation.font = .systemFont(ofSize: 11)
@@ -92,7 +122,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         then.textColor = .secondaryLabelColor
         then.preferredMaxLayoutWidth = 500
 
-        let editor = SetupButton(title: "Continue in FriedLiver") { if let url = URL(string: FirstRun.editorSetup) { NSWorkspace.shared.open(url) } }
+        let editor = SetupButton(title: "Open FriedLiver's setup") { if let url = URL(string: FirstRun.editorSetup) { NSWorkspace.shared.open(url) } }
         let finish = SetupButton(title: "Done") { [weak self] in
             self?.done()
             self?.window?.close()
@@ -102,7 +132,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         buttons.orientation = .horizontal
         buttons.distribution = .gravityAreas
 
-        let stack = NSStackView(views: [title, intro, pickerHolder, heading("Wake word"), wakeBox, wakeNote, heading("Permissions for talking"), micRow, speechRow, automation, heading("Then, in FriedLiver"), then, buttons])
+        let stack = NSStackView(views: [title, intro, needs, onlyBox, onlyNote, pickerHolder, heading("Wake word"), wakeBox, wakeNote, heading("What talking needs"), micRow, speechRow, accurateRow, automation, heading("Then, in FriedLiver"), then, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
@@ -130,9 +160,15 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 
     private func refresh() {
         let phrase = self.phrase()
-        intro.stringValue = "Pick a character. Its name is your wake word: say “\(phrase), open TextEdit and type hello”."
+        let only = onlyMaya()
+        intro.stringValue = only
+            ? "Maya is the orb at the top of your screen. Click its play button and talk, or turn on the wake word and say “\(phrase), open TextEdit and type hello”."
+            : "Pick a character. Its name is your wake word: say “\(phrase), open TextEdit and type hello”."
+        onlyBox.state = only ? .on : .off
+        // Only Maya: no character to pick; her name is the wake word.
         pickerHolder.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        pickerHolder.addArrangedSubview(CharacterPicker(tiles()))
+        if !only { pickerHolder.addArrangedSubview(CharacterPicker(tiles())) }
+        pickerHolder.isHidden = only
         wakeBox.title = "Listen for “\(phrase)”"
         wakeBox.state = wakeOn() ? .on : .off
         refreshAccess()
@@ -141,6 +177,11 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     private func refreshAccess() {
         micRow.show(SetupWindowController.microphone())
         speechRow.show(SetupWindowController.speech())
+        let a = accurate()
+        accurateRow.show(words: a.words, good: a.words.hasPrefix("✓"), button: a.button)
+        let line = FirstRun.missingLine(missing())
+        needs.stringValue = line ?? ""
+        needs.isHidden = line == nil
     }
 
     /// The row's button: macOS's own prompt the first time, the pane after a no.
@@ -154,6 +195,12 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 
     @objc private func wakeToggled() {
         setWake(wakeBox.state == .on)
+        refreshAccess()
+    }
+
+    @objc private func onlyToggled() {
+        setOnlyMaya(onlyBox.state == .on)
+        refresh()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -189,13 +236,19 @@ final class AccessRow: NSStackView {
     }
 
     func show(_ access: FirstRun.Access) {
-        state.stringValue = FirstRun.words(access)
-        state.textColor = access == .granted ? .systemGreen : .secondaryLabelColor
         switch FirstRun.offer(access) {
-        case .none: button.isHidden = true
-        case .ask: button.isHidden = false; button.title = "Allow…"
-        case .openSettings: button.isHidden = false; button.title = "Open Settings"
+        case .none: show(words: FirstRun.words(access), good: access == .granted, button: nil)
+        case .ask: show(words: FirstRun.words(access), good: false, button: "Allow…")
+        case .openSettings: show(words: FirstRun.words(access), good: false, button: "Open Settings")
         }
+    }
+
+    /// Its state in words (green when all is well), and its button's title, or no button.
+    func show(words: String, good: Bool, button title: String?) {
+        state.stringValue = words
+        state.textColor = good ? .systemGreen : .secondaryLabelColor
+        button.isHidden = title == nil
+        if let title { button.title = title }
         setAccessibilityLabel("\(state.stringValue)")
     }
 }

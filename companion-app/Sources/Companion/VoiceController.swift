@@ -28,6 +28,13 @@ final class VoiceController {
     var onIdle: () -> Void = {}
     /// What it did, by fixed name ("voice: listening"), for Send Feedback (never the words).
     var recent: (String) -> Void = { _ in }
+    /// Only Maya (the orb at the top, no character): the panel over the character never shows; what it would say goes
+    /// to `say`, which the orb's chip shows, and the words heard show there too (heardWords).
+    var panelHidden: () -> Bool = { false }
+    /// ⌃⌥T to typing while the panel is hidden: what was heard and not sent goes to the orb's type box instead.
+    var typeInstead: (String) -> Void = { _ in }
+    /// When the orb last stopped everything (stopAll): for Orb.quietSeconds after it nothing listens again by itself.
+    private var stoppedAt: Date?
     /// Whether the request runs in the editor (started or sent, until stopped, done or an error).
     private(set) var running = false
     /// What the editor took of this utterance (its started/sent replies): switching to typing keeps only the rest.
@@ -95,11 +102,18 @@ final class VoiceController {
     }
 
     var isListening: Bool { utterance != nil }
+    /// The words heard so far in this utterance while it listens (the orb's chip shows them); empty otherwise.
+    var heardWords: String { isListening ? words : "" }
+    /// An answer is being said aloud now.
+    var isSpeaking: Bool { speech.isSpeaking }
+    /// The voice's loudness now, 0 to 1, while it listens (the orb swells with it).
+    private(set) var level: Float = 0
 
     init() {
         listener.onPartial = { [weak self] text in self?.heard(text, final: false) }
         listener.onFinal = { [weak self] text, named in self?.heard(text, final: true, named: named) }
         listener.onLevel = { [weak self] level in
+            self?.level = level
             self?.panel.setLevel(level)
             self?.character?.setVoiceLevel(level)
         }
@@ -277,7 +291,11 @@ final class VoiceController {
                 talkUntil = .distantPast // nothing more: the conversation is over
                 return panel.hide()
             }
-            if text.isEmpty { panel.setStatus("I didn't catch that") } else { listenOnInTalk() }
+            if text.isEmpty {
+                if panel.isVisible { panel.setStatus("I didn't catch that") } else { say("I didn't catch that") }
+            } else {
+                listenOnInTalk()
+            }
             hideSoon()
         }
     }
@@ -310,6 +328,25 @@ final class VoiceController {
         }
     }
 
+    /// The orb's stop square and ×: she stops talking and listening at once (what was not sent is not sent), every
+    /// request voice started stops (the editor's own stop, as the session shortcut sends it), and for Orb.quietSeconds
+    /// nothing listens again by itself. Nothing is approved or undone by it.
+    func stopAll() {
+        stoppedAt = Date()
+        recent("orb: stop")
+        speech.stopSpeaking(at: .immediate)
+        if isListening { close() }
+        talkUntil = .distantPast
+        running = false
+        guard link.connect() else { return } // FriedLiver not open: nothing of it runs to stop
+        link.send(VoiceWire.stop())
+    }
+
+    /// Only Maya turned on: the panel goes; off, it shows again with the next request.
+    func panelHiddenChanged() {
+        if panelHidden() { panel.hide() }
+    }
+
     /// The switch shortcut (⌃⌥T): from listening to typing, with what was heard and not sent yet in the field; from
     /// typing back to listening, with the typed draft as the start of what is said. One session, nothing sent twice.
     func switchMode() {
@@ -320,6 +357,7 @@ final class VoiceController {
             stopListening()
             recent("switch: typing")
             hideLater?.cancel()
+            if panelHidden() { return typeInstead(draft) }
             panel.setTranscript("")
             panel.setStatus("Typing — ⌃⌥T to talk again")
             showPanel()
@@ -338,8 +376,8 @@ final class VoiceController {
         }
     }
 
-    /// Typed into the panel: the same request gets it, as spoken words would.
-    private func type(_ text: String) {
+    /// Typed into the panel (or the orb's type box): the same request gets it, as spoken words would.
+    func type(_ text: String) {
         guard link.connect() || link.startEditor() else { return problem("Install FriedLiver first: I pass what you type to its agents.") }
         recent("voice: typed")
         link.send(VoiceWire.typed(text))
@@ -367,9 +405,10 @@ final class VoiceController {
         onSpokeReply()
     }
 
-    /// Listens for more, without the name; the quiet chosen under Keep Listening, or "that's all", ends it.
+    /// Listens for more, without the name; the quiet chosen under Keep Listening, or "that's all", ends it. Not just after
+    /// a stop from the orb (Orb.quiet): the conversation is over.
     func listenAfterReply() {
-        guard !isListening else { return }
+        guard !isListening, !Orb.quiet(stoppedAt: stoppedAt, now: Date()) else { return }
         start(.toggle)
         followUp = isListening
         // Without the name: its words go once they read as a request (FollowUp.judge); after a question, as the answer.
@@ -470,11 +509,12 @@ final class VoiceController {
         followUp = false
         character?.setListening(false)
         panel.setListening(false)
+        level = 0
         if was { DispatchQueue.main.async { [weak self] in self?.onIdle() } }
     }
 
     private func showPanel() {
-        guard let place = character?.whereItShows else { return }
+        guard !panelHidden(), let place = character?.whereItShows else { return }
         panel.show(over: place.frame, on: place.screen)
     }
 
@@ -533,8 +573,10 @@ final class VoiceController {
         let parts = words.split(separator: " ").map(String.init)
         for i in 0...parts.count {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25 * Double(i)) { [weak self] in
+                self?.words = parts.prefix(i).joined(separator: " ")
                 self?.panel.setTranscript(parts.prefix(i).joined(separator: " "))
                 let level = Float(0.35 + 0.5 * abs(sin(Double(i))))
+                self?.level = level
                 self?.panel.setLevel(level)
                 self?.character?.setVoiceLevel(level)
                 if i == parts.count { self?.panel.setStatus("Claude is on it: \(words)") }
@@ -545,6 +587,7 @@ final class VoiceController {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1 * Double(t)) { [weak self] in
                 guard let self, self.utterance == "demo" else { return }
                 let level = Float(0.45 + 0.4 * abs(sin(Double(t) * 0.7)))
+                self.level = level
                 self.panel.setLevel(level)
                 self.character?.setVoiceLevel(level)
             }

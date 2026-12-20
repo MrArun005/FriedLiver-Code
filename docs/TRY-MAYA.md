@@ -51,5 +51,17 @@ More in [VOICE.md](VOICE.md#setting-up-maya-from-friedliver).
 - The line under the orb shows what is going on: listening, working, paused because you took over, or a task that
   needs you (click that line to go to the editor).
 
+## On a Mac
+
+The Mac Companion is `Companion-macos.zip` on the same Companion release: unzip it and open `Companion.app` (the first
+time, allow it in System Settings › Privacy & Security › Open Anyway).
+
+- **Maya is the orb at the top** centre of the screen: play to talk, the square to stop her (and type instead), the
+  **×** to stop her at once; the line under it says what she is doing. Drag it anywhere; menu bar › **Put Maya Back
+  at the Top** returns it. The character stays hidden: menu bar › **Only Maya (Hide the Character)** shows it again.
+- **Menu bar › Set Up Maya…**, the first item, opens her setup: the microphone, speech recognition, the wake word with
+  her name, Accurate Speech, Only Maya, and **Open FriedLiver's setup**. It also opens by itself on the first launch,
+  and on any launch while something she needs is missing (it says what).
+
 More: [VOICE.md](VOICE.md) (voice, questions, wake word) and [SYSTEM-CONTROL.md](SYSTEM-CONTROL.md) (what she may do in
 your apps, and what still asks).

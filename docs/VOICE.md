@@ -32,6 +32,24 @@ Where FriedLiver looks for her (only these places, from what each installer does
 | Mac | `/Applications/Companion.app` or `~/Applications/Companion.app`, whose Info.plist carries `dev.friedliver.companion` | `Companion-macos.zip` holds `Companion.app` (`companion-app/scripts/bundle.sh`). Anywhere else, Open Maya asks macOS for that id (`open -b`). |
 | Linux | `/opt/FriedLiver Companion/friedliver-companion`, or `/usr/bin/friedliver-companion` | The .deb. An .AppImage can be anywhere and is not found: start it yourself. |
 
+## Maya on the Mac
+
+- **Maya is the orb at the top** of the screen (`companion-app/Sources/Companion/OrbPanel.swift`, its states in
+  `CompanionCore/Orb.swift`), as on Windows: play to talk (no name needed), a stop square while she listens, talks or
+  works (it stops her, every request voice started, and opens a small box to type into instead), a **×** that stops her
+  at once, and a line under it with a coloured dot: listening, the words as she hears them, working, a task that needs
+  you (click the line to go to the editor), or idle. For 30 seconds after a stop she does not start listening again by
+  herself. Drag the orb anywhere; it stays there until menu bar › **Put Maya Back at the Top**. Clicks outside its
+  shapes go to the app below, and it never takes the keyboard except while its box is open.
+- **Only Maya (Hide the Character)**, in the menu bar, is on unless you turn it off, also on a Mac that ran an older
+  Companion: the character never shows, and what it would have said shows on the line under the orb. The wake word
+  then answers to **Maya** (unless you named it yourself), and the menu bar's *Character* submenu is called *Maya*
+  (*Maya › Voice Shortcut*, *Maya › Wake Word*). Turn it off to have the character back, as before.
+- **Set Up Maya…** is the menu bar's first item: the microphone and speech recognition with their live state, the wake
+  word with her name, Accurate Speech (with its download), Only Maya, and **Open FriedLiver's setup**. It opens by
+  itself on the first launch and on any launch while the microphone or speech recognition is not allowed, or the wake
+  word is off with no talk shortcut; at most once a launch, and never while you are talking to her.
+
 ## Using it
 
 - **Hold the shortcut and talk; let go to send.** **⌥Space** on a Mac, **Ctrl+Alt+Space** on Windows. Both can

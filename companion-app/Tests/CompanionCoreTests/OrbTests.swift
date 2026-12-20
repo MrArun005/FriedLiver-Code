@@ -1,0 +1,172 @@
+import CoreGraphics
+import XCTest
+@testable import CompanionCore
+
+/// Maya at the top (Orb): what the orb and its chip show, the same states, words and dots as the Windows Companion's
+/// orb (companion-cross/src/island.js view, island.html DOT); Only Maya's default; where the orb goes.
+final class OrbTests: XCTestCase {
+    private func task(_ state: String, agent: String = "Claude", ask: String = "", title: String = "Fix the build") -> AgentChat {
+        AgentChat(id: UUID().uuidString, title: title, agent: agent, status: "working", ask: ask, state: state)
+    }
+
+    func testTheBusiestStateWins() {
+        XCTAssertEqual(Orb.view(Orb.Input(hearing: true, speaking: true, working: true, tasks: [task("waiting")])).mode, .hearing)
+        XCTAssertEqual(Orb.view(Orb.Input(speaking: true, working: true, tasks: [task("waiting")])).mode, .speaking)
+        XCTAssertEqual(Orb.view(Orb.Input(working: true, tasks: [task("waiting"), task("paused")])).mode, .waiting)
+        XCTAssertEqual(Orb.view(Orb.Input(working: true, tasks: [task("paused")])).mode, .paused)
+        XCTAssertEqual(Orb.view(Orb.Input(working: true)).mode, .working)
+        XCTAssertEqual(Orb.view(Orb.Input(wakeOn: true, muted: true)).mode, .muted)
+        XCTAssertEqual(Orb.view(Orb.Input(wakeOn: true)).mode, .ready)
+        XCTAssertEqual(Orb.view(Orb.Input()).mode, .ready)
+        XCTAssertEqual(Orb.view(Orb.Input(voiceOk: false, hearing: true)).mode, .off, "voice refused: off, whatever else")
+    }
+
+    func testTheWordsOfEachState() {
+        XCTAssertEqual(Orb.view(Orb.Input(hearing: true)).label, "Listening…")
+        XCTAssertEqual(Orb.view(Orb.Input(speaking: true)).label, "Maya is talking")
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("waiting", ask: "Run the tests?")])).label, "Claude needs you: Run the tests?")
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("waiting")])).label, "Claude needs you: Fix the build", "no question: the task's title")
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("paused")])).label, "Paused · you took over")
+        XCTAssertEqual(Orb.view(Orb.Input(working: true)).label, "Working on it")
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("working"), task("working")])).label, "2 tasks working")
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("working"), task("queued")])).label, "2 tasks working · 1 queued")
+        XCTAssertEqual(Orb.view(Orb.Input(wakeOn: true, muted: true)).label, "Muted")
+        XCTAssertEqual(Orb.view(Orb.Input(wakeOn: true)).label, "Say “Hey Maya”")
+        XCTAssertEqual(Orb.view(Orb.Input(wakeOn: true, bare: true)).label, "Say “Maya”")
+        XCTAssertEqual(Orb.view(Orb.Input(wakeOn: true, name: "Thor")).label, "Say “Hey Thor”")
+        XCTAssertEqual(Orb.view(Orb.Input()).label, "Click to talk")
+        XCTAssertTrue(Orb.view(Orb.Input(voiceOk: false)).label.contains("Set Up Maya"))
+        // A task that is done, failed or stopped is no news here.
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("done"), task("failed"), task("stopped")])).mode, .ready)
+    }
+
+    func testBusyMeansAStopSquare() {
+        for mode in [Orb.Mode.hearing, .speaking, .working, .waiting, .paused] {
+            XCTAssertTrue(Orb.View(mode: mode, label: "", level: 0, micLabel: "", open: false).busy, "\(mode)")
+        }
+        for mode in [Orb.Mode.ready, .muted, .off] {
+            XCTAssertFalse(Orb.View(mode: mode, label: "", level: 0, micLabel: "", open: false).busy, "\(mode)")
+        }
+        XCTAssertTrue(Orb.view(Orb.Input(tasks: [task("waiting")])).open, "a task that needs you: the chip opens the editor")
+        XCTAssertFalse(Orb.view(Orb.Input(working: true)).open)
+    }
+
+    func testTheLevelIsKeptBetweenZeroAndOne() {
+        XCTAssertEqual(Orb.view(Orb.Input(hearing: true, level: 3)).level, 1)
+        XCTAssertEqual(Orb.view(Orb.Input(hearing: true, level: -1)).level, 0)
+        XCTAssertEqual(Orb.view(Orb.Input(hearing: true, level: .nan)).level, 0)
+        XCTAssertEqual(Orb.view(Orb.Input(hearing: true, level: 0.4)).level, 0.4)
+        XCTAssertEqual(Orb.view(Orb.Input(level: 0.4, working: true)).level, 0, "only while she hears")
+    }
+
+    func testTheDotsAreIslandsColours() {
+        XCTAssertEqual(Orb.dot(.hearing), 0x3B82F6)
+        XCTAssertEqual(Orb.dot(.speaking), 0x60A5FA)
+        XCTAssertEqual(Orb.dot(.working), 0xF4F4F5)
+        XCTAssertEqual(Orb.dot(.waiting), 0xF59E0B)
+        XCTAssertEqual(Orb.dot(.paused), 0xA1A1AA)
+        XCTAssertEqual(Orb.dot(.muted), 0x71717A)
+        XCTAssertEqual(Orb.dot(.off), 0xE5484D)
+        XCTAssertEqual(Orb.dot(.ready), 0x8B8D93)
+    }
+
+    func testTheChip() {
+        let idle = Orb.view(Orb.Input(wakeOn: true))
+        XCTAssertEqual(Orb.chip(idle), Orb.Chip(text: "Idle · Say “Hey Maya”", dot: 0x8B8D93, shown: false), "resting: only the orb")
+        XCTAssertTrue(Orb.chip(idle, over: true).shown, "under the pointer it says what she does")
+        XCTAssertEqual(Orb.chip(idle, note: "Timer cancelled"), Orb.Chip(text: "Timer cancelled", dot: 0x8B8D93, shown: true), "what the character would have said")
+        let hearing = Orb.view(Orb.Input(hearing: true))
+        XCTAssertEqual(Orb.chip(hearing), Orb.Chip(text: "Listening…", dot: 0x3B82F6, shown: true))
+        XCTAssertEqual(Orb.chip(hearing, words: "open Notes").text, "“open Notes”")
+        XCTAssertEqual(Orb.chip(hearing, words: "  ").text, "Listening…")
+        XCTAssertEqual(Orb.chip(hearing, note: "Got it").text, "Listening…", "no note over what she is doing")
+        let working = Orb.view(Orb.Input(working: true))
+        XCTAssertEqual(Orb.chip(working, words: "open Notes"), Orb.Chip(text: "Working on it", dot: 0xF4F4F5, shown: true), "words only while she hears")
+        XCTAssertEqual(Orb.chip(idle, note: "Got it", typing: true), Orb.Chip(text: "Stopped · Type or restart", dot: 0x8B8D93, shown: true))
+        XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(tasks: [task("waiting", ask: "Allow Bash?")]))).text, "Claude needs you: Allow Bash?")
+        XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(wakeOn: true, muted: true))).text, "Muted", "only the waiting state is idle")
+    }
+
+    func testVoiceIsOffOnlyWhenRefused() {
+        XCTAssertTrue(Orb.voiceOk(microphone: .granted, speech: .granted))
+        XCTAssertTrue(Orb.voiceOk(microphone: .notAsked, speech: .notAsked), "not asked yet: a click on play asks")
+        XCTAssertFalse(Orb.voiceOk(microphone: .denied, speech: .granted))
+        XCTAssertFalse(Orb.voiceOk(microphone: .granted, speech: .denied))
+        XCTAssertFalse(Orb.voiceOk(microphone: .restricted, speech: .granted))
+    }
+
+    func testOnlyMayaIsOnForEveryoneUnlessTurnedOff() {
+        XCTAssertTrue(Orb.onlyMaya(saved: nil), "an install from before the setting existed: on")
+        XCTAssertTrue(Orb.onlyMaya(saved: true))
+        XCTAssertFalse(Orb.onlyMaya(saved: false), "turned off by the person: stays off")
+        let old = UserDefaults(suiteName: "orb-tests-\(UUID().uuidString)")!
+        XCTAssertTrue(Orb.onlyMaya(saved: old.object(forKey: "onlyMaya") as? Bool), "read as the app reads it, from settings that never had it")
+        old.set(false, forKey: "onlyMaya")
+        XCTAssertFalse(Orb.onlyMaya(saved: old.object(forKey: "onlyMaya") as? Bool))
+    }
+
+    func testTheWakeWordFollowsMayaWhileOnlySheShows() {
+        XCTAssertEqual(Orb.followName(onlyMaya: true, character: "Thunder"), "Maya")
+        XCTAssertEqual(Orb.followName(onlyMaya: false, character: "Thunder"), "Thunder")
+        XCTAssertEqual(Wake.effectiveName(override: "", character: Orb.followName(onlyMaya: true, character: "Owl")), "Maya")
+        XCTAssertEqual(Wake.effectiveName(override: "Thor", character: Orb.followName(onlyMaya: true, character: "Owl")), "Thor", "a name of the person's own wins")
+    }
+
+    func testAfterAStopNothingListensAgainForThirtySeconds() {
+        let at = Date(timeIntervalSince1970: 1_000)
+        XCTAssertFalse(Orb.quiet(stoppedAt: nil, now: at))
+        XCTAssertTrue(Orb.quiet(stoppedAt: at, now: at))
+        XCTAssertTrue(Orb.quiet(stoppedAt: at, now: at.addingTimeInterval(29.9)))
+        XCTAssertFalse(Orb.quiet(stoppedAt: at, now: at.addingTimeInterval(30)))
+        XCTAssertFalse(Orb.quiet(stoppedAt: at, now: at.addingTimeInterval(-5)), "a clock set back does not hold her quiet")
+    }
+
+    func testWhereTheOrbGoes() {
+        // macOS's coordinates: y up from the bottom of the main screen; the menu bar takes 25 points at the top.
+        let main = (frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: CGRect(x: 0, y: 0, width: 1440, height: 875))
+        let right = (frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080), visible: CGRect(x: 1440, y: 0, width: 1920, height: 1080))
+        let screens = [main, right]
+        let top = Orb.topCentre(main.visible)
+        XCTAssertEqual(top, CGPoint(x: 570, y: 787), "centred under the menu bar")
+        XCTAssertEqual(Orb.origin(saved: nil, screens: screens, main: main.visible), top, "never dragged: the top centre")
+        XCTAssertEqual(Orb.origin(saved: CGPoint(x: 100, y: 300), screens: screens, main: main.visible), CGPoint(x: 100, y: 300), "dragged: kept")
+        XCTAssertEqual(Orb.origin(saved: CGPoint(x: 2000, y: 500), screens: screens, main: main.visible), CGPoint(x: 2000, y: 500), "on the other screen")
+        XCTAssertEqual(Orb.origin(saved: CGPoint(x: -100, y: 300), screens: screens, main: main.visible), CGPoint(x: 0, y: 300), "half off the left edge: pulled whole onto it")
+        XCTAssertEqual(Orb.origin(saved: CGPoint(x: 500, y: 850), screens: screens, main: main.visible), CGPoint(x: 500, y: 791), "under the menu bar, not behind it")
+        XCTAssertEqual(Orb.origin(saved: CGPoint(x: 3200, y: 500), screens: screens, main: main.visible), CGPoint(x: 3060, y: 500), "the right screen's right edge")
+        XCTAssertEqual(Orb.origin(saved: CGPoint(x: 5000, y: 5000), screens: screens, main: main.visible), top, "a screen since unplugged: back to the top")
+        XCTAssertEqual(Orb.origin(saved: CGPoint(x: CGFloat.nan, y: 0), screens: screens, main: main.visible), top)
+        XCTAssertEqual(Orb.origin(saved: CGPoint(x: 100, y: 300), screens: [], main: main.visible), top)
+    }
+}
+
+/// The setup opens by itself (FirstRun.shouldOpen): the first launch, and whenever something talking needs is missing.
+final class SetupOpensTests: XCTestCase {
+    func testWhatIsMissing() {
+        XCTAssertEqual(FirstRun.missing(microphone: .granted, speech: .granted, wakeOn: true, shortcut: false), [])
+        XCTAssertEqual(FirstRun.missing(microphone: .granted, speech: .granted, wakeOn: false, shortcut: true), [], "the talk shortcut is a way to call her")
+        XCTAssertEqual(FirstRun.missing(microphone: .granted, speech: .granted, wakeOn: false, shortcut: false), [.wayToCall])
+        XCTAssertEqual(FirstRun.missing(microphone: .notAsked, speech: .denied, wakeOn: true, shortcut: true), [.microphone, .speech])
+        XCTAssertEqual(FirstRun.missing(microphone: .restricted, speech: .granted, wakeOn: true, shortcut: true), [], "locked by a profile: only its administrator can change it")
+        XCTAssertNil(FirstRun.missingLine([]))
+        XCTAssertEqual(FirstRun.missingLine([.microphone]), "Maya still needs the microphone.")
+        XCTAssertEqual(FirstRun.missingLine([.microphone, .speech, .wayToCall]), "Maya still needs the microphone, speech recognition, a way to call her (the wake word, or a talk shortcut).")
+    }
+
+    func testWhenItOpensByItself() {
+        let app = ["Companion"]
+        func open(done: Bool, missing: [FirstRun.Need] = [], talking: Bool = false, opened: Bool = false, demo: Bool = false, arguments: [String] = app) -> Bool {
+            FirstRun.shouldOpen(done: done, arguments: arguments, missing: missing, talking: talking, openedThisLaunch: opened, demo: demo)
+        }
+        XCTAssertTrue(open(done: false), "the first launch")
+        XCTAssertFalse(open(done: true), "set up, nothing missing: not again")
+        XCTAssertTrue(open(done: true, missing: [.microphone]), "set up once, but the microphone is not allowed now")
+        XCTAssertTrue(open(done: true, missing: [.wayToCall]), "the wake word off and no talk shortcut")
+        XCTAssertFalse(open(done: false, opened: true), "at most once a launch")
+        XCTAssertFalse(open(done: true, missing: [.speech], opened: true))
+        XCTAssertFalse(open(done: false, talking: true), "never while the person is talking to her")
+        XCTAssertFalse(open(done: true, missing: [.microphone], talking: true))
+        XCTAssertFalse(open(done: false, demo: true), "not over a picture made for CI")
+        XCTAssertFalse(open(done: false, missing: [.microphone], arguments: ["Companion", "--wake-check", "a.aiff"]), "never in the command-line checks")
+    }
+}

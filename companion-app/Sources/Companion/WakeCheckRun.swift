@@ -18,10 +18,12 @@ enum WakeCheckRun {
             exit(2)
         }
         let out = value("--out")
-        // The name given, else what the Companion answers to: the chosen character's name unless the person named it.
+        // The name given, else what the Companion answers to: Maya while only she shows (Only Maya), else the chosen
+        // character's name, unless the person named it.
         let defaults = UserDefaults.standard
+        let follow = Orb.followName(onlyMaya: Orb.onlyMaya(saved: defaults.object(forKey: "onlyMaya") as? Bool), character: CharacterChoice(saved: defaults.string(forKey: "character")).displayName)
         let name = value("--name").map { Wake.cleanName($0) }
-            ?? Wake.effectiveName(override: defaults.string(forKey: "wakeName"), character: CharacterChoice(saved: defaults.string(forKey: "character")).displayName)
+            ?? Wake.effectiveName(override: defaults.string(forKey: "wakeName"), character: follow)
         let agents = (value("--agents") ?? "").split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let expect = value("--expect") ?? ""
         let send = args.contains("--send")
