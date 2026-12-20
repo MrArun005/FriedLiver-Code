@@ -734,6 +734,32 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
   assert.strictEqual(send('um', { asked: true }).send, false, 'only sound is no answer');
   assert.strictEqual(send('the blue one', { asked: true, confidence: 0.1 }).send, false);
   assert.ok(fu.asks('Which file should I open?') && fu.asks('The red one or the blue one?\u201d ') && !fu.asks('Done. The PDF is open.') && !fu.asks(''));
+  // The rest of a request a pause cut: "Hi, please open" sent, then "YouTube Sidemen channel" heard without the name.
+  // Alone it reads as no request ("youtube" is a fragment); going on from an unfinished request moments ago, it is sent.
+  assert.strictEqual(send('youtube sidemen channel').send, false);
+  assert.strictEqual(send('YouTube.').send, false);
+  const cut = { text: 'Hi, please open', at: 10_000 };
+  assert.strictEqual(fu.continuesLast(cut, 12_000), true);
+  assert.deepStrictEqual(send('youtube sidemen channel', { continues: fu.continuesLast(cut, 12_000) }), { send: true, why: 'continues' });
+  assert.deepStrictEqual(send('YouTube.', { continues: fu.continuesLast(cut, 14_999) }), { send: true, why: 'continues' });
+  // Not after 5 s, not after a finished request, not before it was said; still not sound alone, nor when Windows is unsure.
+  assert.strictEqual(fu.continuesLast(cut, 10_000 + fu.CONTINUE_MS), false);
+  assert.strictEqual(fu.continuesLast({ text: 'Open YouTube.', at: 10_000 }, 11_000), false);
+  assert.strictEqual(fu.continuesLast(cut, 9000), false);
+  assert.strictEqual(fu.continuesLast(null, 11_000), false);
+  assert.strictEqual(send('youtube sidemen channel', { continues: false }).send, false);
+  assert.strictEqual(send('um', { continues: true }).send, false);
+  assert.strictEqual(send('youtube', { continues: true, confidence: 0.1 }).send, false);
+
+  // An unfinished thought (unfinished.js): the same list the editor and the Mac read (the editor's test compares them).
+  const un = require('../src/unfinished.js');
+  assert.strictEqual(un.UNFINISHED_WORDS.join(' '), 'a an the to of for on in at with by from into onto about and or but so then my your his her their our its this that these those some any is are was were be can could would will should please open search find play show type go get watch like um uh er hmm hi hey okay ok most more very just also');
+  for (const t of ['', 'YouTube', 'Hi, please open', 'Hi please open.', 'find the', 'Search for', 'Okay.', 'open YouTube and', 'Hi, please open\u2026'])
+    assert.strictEqual(un.isUnfinished(t), true, `unfinished: ${t}`);
+  for (const t of ['YouTube.', 'Open YouTube', 'Open YouTube.', 'most popular video', 'Stop!', 'Which one?'])
+    assert.strictEqual(un.isUnfinished(t), false, `finished: ${t}`);
+  for (const t of ['and then play it', 'the Sidemen channel', 'most popular video']) assert.strictEqual(un.continuesThought(t), true, t);
+  for (const t of ['And then play it', 'Sidemen channel', 'youtube', '']) assert.strictEqual(un.continuesThought(t), false, t);
 
   // Said to the Companion itself (own-commands.js): done at once, never sent; only when the whole utterance is one.
   const oc = require('../src/own-commands.js');

@@ -986,9 +986,11 @@ function listenOnInTalk() {
 }
 /** Whether the last thing said back was a question (followUpCheck.asks): then the next words are its answer. */
 let lastReplyAsked = false;
+/** The last words sent to the editor as a final, and when: words that go on from them are not background talk. */
+let lastSentWords = null;
 /** Whether words heard in a follow-up (no name) go to the editor: followUp.js, with what the recognizer said of them. */
 function followUpVerdict(text, e) {
-  return followUpCheck.judge({ text, confidence: e.confidence, named: !!e.named, names: wakeNames(), bare: wakeBareNow(), asked: !!voiceNow.asked });
+  return followUpCheck.judge({ text, confidence: e.confidence, named: !!e.named, names: wakeNames(), bare: wakeBareNow(), asked: !!voiceNow.asked, continues: followUpCheck.continuesLast(lastSentWords) });
 }
 /**
  * Words heard after an answer without the name that do not read as a request to her (followUpCheck.judge): background
@@ -1083,7 +1085,12 @@ async function voiceStart(mode, to = null, followUp = false, prefix = '', keepWi
     // that quietly closes (a tester saw the menu's "Talk to FriedLiver" do that with no microphone).
     if (!voiceNow.gotAudio && Date.now() - voiceNow.startedAt > NO_AUDIO_MS) { voiceEvent({ kind: 'error', code: 'audio', message: voice.NO_AUDIO }); return; }
     const quiet = Date.now() - voiceNow.lastWords;
-    if (Date.now() - voiceNow.startedAt > 120_000 || (voiceNow.mode === 'toggle' && (voiceNow.heardAny ? quiet > 2500 : quiet > (voiceNow.followUp ? Math.max(6000, talkUntil - voiceNow.startedAt) : 8000)))) voiceFinish();
+    // whisper's listener ends the request itself by the quiet in the sound (longer after words that stop mid-thought):
+    // its words come only at pauses, so 2.5 s from them could end a request while the person was still talking. Here
+    // only a long stretch with no pause at all ends it (a loud room); 12 s is a first value, not measured.
+    const endsItself = !!(listener && listener.endsItself && listener.speaking);
+    const wordsQuiet = endsItself ? 12_000 : 2500;
+    if (Date.now() - voiceNow.startedAt > 120_000 || (voiceNow.mode === 'toggle' && (voiceNow.heardAny ? quiet > wordsQuiet : quiet > (voiceNow.followUp ? Math.max(6000, talkUntil - voiceNow.startedAt) : 8000)))) voiceFinish();
   }, 250);
 }
 // ---------- accurate speech: whisper.cpp on this PC (whisper.js) ----------
@@ -1532,6 +1539,8 @@ function voiceEvent(e) {
       voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words, voiceNow.to, e.front || voiceNow.front));
       // Heard sound but no words: said, out loud in the bubble and on the panel, which stays up with typing offered.
       const caught = !!String(voiceNow.words || '').trim();
+      // Stopped mid-thought ("Hi, please open")? The next words may be its rest (followUpCheck.continuesLast).
+      if (caught) lastSentWords = { text: voiceNow.words, at: Date.now() };
       // A follow-up after an answer that heard nothing: that was all; the panel goes quietly.
       if (!caught && voiceNow.followUp) { talkUntil = 0; voiceStopped(); hideVoicePanel(); return; }
       if (!caught) { voiceNow.status = voice.NOT_CAUGHT; voiceNow.offerTyping = true; say(voice.NOT_CAUGHT, { sticky: true }); }

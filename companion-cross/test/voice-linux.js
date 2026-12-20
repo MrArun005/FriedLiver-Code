@@ -101,11 +101,18 @@ module.exports = (async () => {
     assert.ok(!kinds.includes('error'));
   }
   {
-    // A thought not finished at the pause: the partial, then the final after 1.5 s of quiet, without transcribing again.
-    const r = await listen({ said: [floats(900, true), floats(1700, false)], texts: ['make me a'] });
-    assert.ok(r.events.some((e) => e.kind === 'partial' && e.text === 'make me a'));
+    // A thought not finished at the pause ("make me a"): the partial, and no final after 1.5 s of quiet (before, there
+    // was one): it waits for 3 s, in case more is coming. Then the final, without transcribing again.
+    const early = await listen({ said: [floats(900, true), floats(1700, false)], texts: ['make me a'] });
+    assert.ok(early.events.some((e) => e.kind === 'partial' && e.text === 'make me a'));
+    assert.ok(!early.events.some((e) => e.kind === 'final'), 'no final at 1.7 s of quiet');
+    early.l.stop();
+    const r = await listen({ said: [floats(900, true), floats(3200, false)], texts: ['make me a'] });
     const fin = r.events.filter((e) => e.kind === 'final');
     assert.deepStrictEqual([fin.length, fin[0] && fin[0].text, r.calls()], [1, 'make me a', 1]);
+    // A finished thought without a full stop: the final after 1.5 s of quiet, as before.
+    const done = await listen({ said: [floats(900, true), floats(1700, false)], texts: ['open the terminal'] });
+    assert.deepStrictEqual(done.events.filter((e) => e.kind === 'final').map((e) => e.text), ['open the terminal']);
   }
   {
     // No microphone: said as main.js says it (voice.micMessage), and nothing is left open.

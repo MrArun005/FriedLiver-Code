@@ -16,6 +16,7 @@
 // speech to start is the window itself (main.js voiceWatch ends a follow-up that hears nothing for that long).
 
 const wake = require('./wake');
+const unfinished = require('./unfinished');
 
 /** Below this confidence (Windows' recognizer only) the words are dropped. A first value: unverified against recordings. */
 const MIN_CONFIDENCE = 0.3;
@@ -59,13 +60,25 @@ function asks(text) {
   return /\?["”’)\]]*$/.test(String(text == null ? '' : text).trimEnd());
 }
 
+/** Words that go on from an unfinished request are taken for this long after it was heard (CONTINUE_MS). */
+const CONTINUE_MS = 5000;
+
+/**
+ * Whether new words may go on from the last thing sent: it stopped mid-thought ("Hi, please open", unfinished.js) and
+ * was heard less than CONTINUE_MS ago. `last`: { text, at } of the last utterance sent to the editor, or null.
+ */
+function continuesLast(last, now = Date.now()) {
+  return !!last && typeof last.text === 'string' && Number.isFinite(last.at) && now - last.at >= 0 && now - last.at < CONTINUE_MS && unfinished.isUnfinished(last.text);
+}
+
 /**
  * Words heard in the window after an answer, without the wake word: go to the agent, or drop them.
  * { text, confidence (Windows' recognizer only), named (whisper took the name off the front), names, bare (the name
- * alone wakes it), asked (Maya's last words were a question) } → { send, why }.
+ * alone wakes it), asked (Maya's last words were a question), continues (the last utterance sent stopped mid-thought
+ * moments ago: continuesLast) } → { send, why }.
  * The Companion's own phrases ("that's all", "pause the music", "take notes") are acted on before this (main.js).
  */
-function judge({ text, confidence, named = false, names = [], bare = false, asked = false } = {}) {
+function judge({ text, confidence, named = false, names = [], bare = false, asked = false, continues = false } = {}) {
   const all = words(text);
   if (!all.length || all.every((w) => NOISE.has(w))) return { send: false, why: 'empty' };
   // Said to her by name: as when the wake word starts it, never filtered.
@@ -73,6 +86,8 @@ function judge({ text, confidence, named = false, names = [], bare = false, aske
   if (typeof confidence === 'number' && Number.isFinite(confidence) && confidence < MIN_CONFIDENCE) return { send: false, why: 'unsure' };
   // She asked something: the next words are the answer, whatever their shape.
   if (asked) return { send: true, why: 'answer' };
+  // The rest of a request a pause cut ("Hi, please open" … "YouTube"): the editor joins it to the start.
+  if (continues) return { send: true, why: 'continues' };
   const rest = [...all];
   // "Thank you, now open Notes": the thanks goes, the request stays.
   while (rest.length && (LEADING.has(rest[0]) || (rest[0] === 'thank' && rest[1] === 'you'))) rest.splice(0, rest[0] === 'thank' ? 2 : 1);
@@ -90,4 +105,4 @@ function judge({ text, confidence, named = false, names = [], bare = false, aske
   return { send: false, why: 'not a request' };
 }
 
-module.exports = { judge, asks, MIN_CONFIDENCE, MIN_WORDS };
+module.exports = { judge, asks, continuesLast, MIN_CONFIDENCE, MIN_WORDS, CONTINUE_MS };

@@ -732,6 +732,7 @@ function trimWave(src, dst, fromMs) {
 // ---------- whisper (whisper.js): the wake word stays with the recognizer above; the request is transcribed here ----------
 const whisper = require('./whisper');
 const vad = require('./vad');
+const unfinished = require('./unfinished');
 
 // "Hey" as whisper may write it when it hears the end of it: "A Fox", "Pay Fox", "A-Fox" (a short word, then the name).
 const GREETING = /^(?:okay|\p{L}{1,3})[\s,.!?-]+/iu;
@@ -761,15 +762,23 @@ const BYTES_PER_MS = 32;
  * kept in a short ring in memory (8 s) so a request said in the same breath as "Hey Fox" is heard from its first word.
  * Hands-free (the wake word, a click on the mic): at the first 300 ms pause the words so far are transcribed; when
  * whisper says the sentence is finished and the person has not gone on, that is the final, at once ("early final").
+ * Words that stop mid-thought ("Hi, please open.", "find the": unfinished.js) are never an early final, and the end
+ * waits for longEndMs of quiet instead of endMs, so a pause in the middle of a request does not end it.
  * Holding the shortcut: transcribed when it is let go. Nothing is written anywhere; the samples go when it is done.
+ * It ends the utterance itself, by the quiet in the sound (`endsItself`): main.js does not end it by the time of its
+ * last words, which come only at pauses.
  */
 class WhisperListener {
   /**
    * names, apps, recent: for whisper's prompt (whisper.prompt), asked each time; recent is what was said lately.
    * hearing: the Hearing choice's { beam, timeoutMs } (whisper.hearingOptions), asked each time.
+   * endMs: the quiet that ends a request; longEndMs: the quiet that ends one whose words stop mid-thought.
    */
-  constructor(onEvent, { bin, model, names = () => [], apps = () => [], recent = () => [], hearing = () => ({}), transcribeImpl = whisper.transcribe, pauseMs = 300, endMs = 1500, onFailure = () => {}, helper } = {}) {
-    Object.assign(this, { onEvent, bin, model, names, apps, recent, hearing, transcribeImpl, pauseMs, endMs, onFailure });
+  constructor(onEvent, { bin, model, names = () => [], apps = () => [], recent = () => [], hearing = () => ({}), transcribeImpl = whisper.transcribe, pauseMs = 300, endMs = 1500, longEndMs = 3000, onFailure = () => {}, helper } = {}) {
+    Object.assign(this, { onEvent, bin, model, names, apps, recent, hearing, transcribeImpl, pauseMs, endMs, longEndMs, onFailure });
+    this.endsItself = true;
+    this.passing = null; // the gen whose words are being made at a pause
+    this.quietCame = null; // the gen whose long quiet came while its words were being made
     this.helper = helper ? helper((e) => this.fromHelper(e)) : new WinListener((e) => this.fromHelper(e));
     this.ring = [];
     this.ringBytes = 0;
@@ -814,18 +823,44 @@ class WhisperListener {
     for (const ev of events) {
       if (ev.type === 'resume') this.gen++;
       else if (ev.type === 'pause' && !this.hold) this.pass();
-      else if (ev.type === 'end' && !this.hold) this.stop();
+      else if (ev.type === 'end' && !this.hold) this.quiet();
     }
   }
 
-  /** The pause: the words so far, at once. A finished sentence with no more speech is the final. */
+  /** Whether speech was heard in this utterance: from then on it ends itself (`endsItself`). */
+  get speaking() { return !!(this.active && this.ep && this.ep.heardSpeech); }
+
+  /**
+   * The pause: the words so far, at once. A finished sentence with no more speech is the final; words that stop
+   * mid-thought are not, and the end then waits for the longer quiet.
+   */
   async pass() {
     const gen = this.gen;
+    this.passing = gen;
     const text = await this.words();
+    if (this.passing === gen) this.passing = null;
     if (text == null || !this.active || gen !== this.gen) return;
     this.best = { gen, text };
     this.onEvent(corrected({ kind: 'partial', text, ...this.namedMark(text) }));
-    if (!this.hold && finished(text)) this.done(text);
+    const open = unfinished.isUnfinished(text);
+    const wasLong = !!this.ep && this.ep.endMs === this.longEndMs;
+    if (this.ep) this.ep.setEnd(open ? this.longEndMs : this.endMs);
+    if (!this.hold && finished(text) && !open) return this.done(text);
+    // The quiet that ends it came while these words were being made: it ends now, unless they stop mid-thought and
+    // the longer quiet has not passed yet (it ends then: quiet()).
+    if (this.quietCame === gen) {
+      this.quietCame = null;
+      if (!open || wasLong) this.stop();
+    }
+  }
+
+  /** The quiet that ends the speech: the final, unless the words so far stop mid-thought and want the longer quiet. */
+  quiet() {
+    const gen = this.gen;
+    if (this.passing === gen) { this.quietCame = gen; return; }
+    const b = this.best && this.best.gen === gen ? this.best : null;
+    if (b && unfinished.isUnfinished(b.text) && this.ep && this.ep.endMs !== this.longEndMs) { this.ep.setEnd(this.longEndMs); return; }
+    this.stop();
   }
 
   /** { named: true } when these words came after the name, taken off the front (stripWake): said to her by name. */
@@ -868,6 +903,8 @@ class WhisperListener {
     this.hold = !!watchSpace;
     this.best = null;
     this.namedText = null;
+    this.passing = null;
+    this.quietCame = null;
     this.ep = new vad.Endpointer({ pauseMs: this.pauseMs, endMs: this.endMs });
     this.helper.send('wake-off');
     if (!this.capturing) this.helper.send('capture-on');
@@ -925,7 +962,7 @@ async function replay(pcm, { bin, model, names = [], apps = [], recent = [], bea
     const r = await transcribeImpl(Buffer.from(ep.audio()), { bin, model, promptText, beam, timeoutMs });
     last = { text: stripWake(r.text, names), whisperMs: r.ms, waited: pauseMs };
   }
-  return { text: last.text, whisperMs: last.whisperMs, latencyMs: last.waited + last.whisperMs, early: finished(last.text), dropped };
+  return { text: last.text, whisperMs: last.whisperMs, latencyMs: last.waited + last.whisperMs, early: finished(last.text) && !unfinished.isUnfinished(last.text), dropped };
 }
 
 module.exports = { PS_SCRIPT, prepare, knownApps, hintApps, corrected, WinListener, WhisperListener, replay, stripWake, transcribeFile, setWakeName, wakeFile, trimWave };

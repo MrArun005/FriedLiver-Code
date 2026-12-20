@@ -77,6 +77,16 @@ class Endpointer {
     return events;
   }
 
+  /**
+   * How much quiet ends the speech from now on: longer while the words so far stop mid-thought (voice-win.js
+   * WhisperListener). The end may come again at the new length, even if it came at the old one.
+   */
+  setEnd(endMs) {
+    if (endMs === this.endMs) return;
+    this.endMs = endMs;
+    this.ended = false;
+  }
+
   /** The speech kept so far (with its pre-roll), up to where it last ended plus a little quiet. */
   audio(tailMs = 200) {
     const all = Buffer.concat(this.kept);

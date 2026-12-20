@@ -215,7 +215,9 @@ module.exports = (async () => {
       for (const part of said) for (const c of chunks(part)) { feed({ kind: 'pcm', pcm: Buffer.from(c) }); await tick(); }
     }
     for (let i = 0; i < 5; i++) await tick();
-    return { l, sent, events, calls: () => calls };
+    /** More of the same microphone, as it comes. */
+    const more = async (...parts) => { for (const part of parts) for (const c of chunks(part)) { feed({ kind: 'pcm', pcm: Buffer.from(c) }); await tick(); } for (let i = 0; i < 5; i++) await tick(); };
+    return { l, sent, events, more, calls: () => calls };
   };
   {
     const r = await listen({ said: [sound(300, false), sound(900, true), sound(600, false)], texts: ['Scroll down.'] });
@@ -241,6 +243,66 @@ module.exports = (async () => {
     const fin = r.events.filter((e) => e.kind === 'final');
     assert.strictEqual(fin.length, 1);
     assert.ok(r.calls() >= 1);
+  }
+  {
+    // Words that stop mid-thought ("Hi, please open."): no early final though whisper closed the sentence, and the end
+    // waits for 3 s of quiet, not 1.5 s.
+    const r = await listen({ said: [sound(900, true), sound(2000, false)], texts: ['Hi, please open.'] });
+    assert.ok(r.events.some((e) => e.kind === 'partial' && e.text === 'Hi, please open.'), 'the words show');
+    assert.ok(!r.events.some((e) => e.kind === 'final'), 'no final 2 s into the pause');
+    assert.strictEqual(r.l.speaking, true);
+    await r.more(sound(1200, false));
+    const fin = r.events.filter((e) => e.kind === 'final');
+    assert.strictEqual(fin.length, 1, 'the final after 3 s of quiet');
+    assert.strictEqual(fin[0].text, 'Hi, please open.');
+    assert.strictEqual(r.l.speaking, false, 'done listening');
+  }
+  {
+    // The person goes on after the pause: one final with the whole, at the next pause (a finished sentence).
+    const r = await listen({ said: [sound(900, true), sound(2000, false), sound(900, true), sound(600, false)], texts: ['Hi, please open.', 'Hi, please open YouTube, the Sidemen channel.'] });
+    const fin = r.events.filter((e) => e.kind === 'final');
+    assert.deepStrictEqual(fin.map((e) => e.text), ['Hi, please open YouTube, the Sidemen channel.']);
+  }
+  {
+    // Finished but with no full stop ("open notepad"): no early final, the end at 1.5 s of quiet as before.
+    const r = await listen({ said: [sound(900, true), sound(1700, false)], texts: ['open notepad'] });
+    assert.deepStrictEqual(r.events.filter((e) => e.kind === 'final').map((e) => e.text), ['open notepad']);
+  }
+  {
+    // whisper slower than the 1.5 s of quiet: the end waits for its words, then goes by them.
+    for (const [text, extraMs, finals] of [['Hi, please open.', 0, 0], ['Hi, please open.', 1400, 1], ['open notepad', 0, 1]]) {
+      let release;
+      const events = [];
+      let feed;
+      const l = new voiceWin.WhisperListener((e) => events.push(e), {
+        bin: 'w', model: 'm', names: () => [],
+        helper: (f) => { feed = f; return { send() {}, wakeOn() {}, wakeOff() {}, dispose() {} }; },
+        transcribeImpl: () => new Promise((res) => { release = () => res({ text, ms: 5 }); }),
+      });
+      const tick = () => new Promise((r) => setTimeout(r, 0));
+      const play = async (buf) => { for (const c of chunks(buf)) { feed({ kind: 'pcm', pcm: Buffer.from(c) }); await tick(); } for (let i = 0; i < 5; i++) await tick(); };
+      l.start(false);
+      feed({ kind: 'capturing', on: true, front: '' });
+      await play(Buffer.concat([sound(900, true), sound(1700, false)]));
+      assert.ok(!events.some((e) => e.kind === 'final'), 'nothing before the words come');
+      release();
+      for (let i = 0; i < 5; i++) await tick();
+      if (extraMs) await play(sound(extraMs, false));
+      assert.strictEqual(events.filter((e) => e.kind === 'final').length, finals, `${text} +${extraMs} ms`);
+    }
+  }
+  {
+    // The endpointer's end at a new length: later, and again when it already came at the old one.
+    const ep = new vad.Endpointer({ pauseMs: 300, endMs: 1500 });
+    const types = (buf) => chunks(buf).flatMap((c) => ep.push(c)).map((e) => e.type);
+    assert.deepStrictEqual(types(Buffer.concat([sound(600, true), sound(1000, false)])), ['start', 'pause']);
+    ep.setEnd(3000);
+    assert.deepStrictEqual(types(sound(1000, false)), [], 'not at 1.5 s');
+    assert.deepStrictEqual(types(sound(1100, false)), ['end'], 'at 3 s');
+    const again = new vad.Endpointer({ pauseMs: 300, endMs: 1500 });
+    assert.deepStrictEqual(chunks(Buffer.concat([sound(600, true), sound(1600, false)])).flatMap((c) => again.push(c)).map((e) => e.type), ['start', 'pause', 'end']);
+    again.setEnd(3000);
+    assert.deepStrictEqual(chunks(sound(1500, false)).flatMap((c) => again.push(c)).map((e) => e.type), ['end'], 'the end comes again at the new length');
   }
   {
     // Hold to talk: no final until let go.
