@@ -842,8 +842,9 @@ it has the agent step only, and says app control is not supported there yet.
 wake word and turns the wake word on, unless it was turned off before), the wake word switch, the Companion's own
 Microphone and Speech Recognition on the Mac (live; **Allow…** shows macOS's own prompt the first time, **Open
 Settings** after a no) or the microphone switch on Windows, a SmartScreen note on Windows, then **Continue in
-FriedLiver** (the editor's setup) and **Done**. Shown on launch until Done; App Control › *Set Up Companion…* (Mac)
-or Settings › *Set Up Companion…* (Windows, Linux) opens it again.
+FriedLiver** (the editor's setup; on the Mac **Open FriedLiver's setup**) and **Done**. On Windows and Linux it shows on
+launch until Done, and Settings › *Set Up Companion…* opens it again. On the Mac it is **Set Up Maya…**, the first
+item of the menu bar menu, and it opens by itself at launch while something Maya needs is missing (`FirstRun.shouldOpen`).
 
 **Checked on CI**: `test/firstRun.test.ts` (the steps, what each needs, the drag hint, the messages, the shared file, the
 try-it task against stand-in apps; on the real Mac and Windows runners the checks against the OS and the try-it task
