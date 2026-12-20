@@ -156,7 +156,8 @@ function createCharacterWindow() {
   characterWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   characterWin.setIgnoreMouseEvents(true, { forward: true }); // clicks pass through, but for the patches the page reports (see watchPointer)
   characterWin.loadFile(path.join(__dirname, 'character.html'));
-  characterWin.once('ready-to-show', () => characterWin.show());
+  // Only Maya at the top (orbOnly): the character is kept, out of sight, and never shown.
+  characterWin.once('ready-to-show', () => { if (!orbOnly()) characterWin.show(); });
   // A reloaded page starts out of the know: tell it again if an agent is waiting.
   characterWin.webContents.on('did-finish-load', () => { if (keepingClear) characterWin?.webContents.send('keep-clear', true); });
   // Follow a screen that changes size or resolution.
@@ -312,6 +313,7 @@ function menuTemplate() {
         { label: `Name: ${wakeNameNow()}…`, click: openWakeName },
         { label: `Name Alone: “${wakeNameNow()}” Wakes Me Too`, type: 'checkbox', checked: !!settings.wakeBare, click: (item) => setWakeBare(item.checked) },
         { label: 'Maya at the Top of the Screen', type: 'checkbox', checked: islandOn(), click: (item) => setIsland(item.checked) },
+      { label: 'Only Maya (Hide the Character)', type: 'checkbox', checked: orbOnly(), enabled: islandOn(), click: (item) => setOrbOnly(item.checked) },
         { label: 'Answer to “Maya”', type: 'checkbox', checked: wake.cleanName(settings.wakeName || '') === 'Maya', click: (item) => answerToMaya(item.checked) },
         { label: 'Fewer False Wakes', type: 'checkbox', checked: wakeStrictNow(), click: (item) => { settings.wakeStrict = item.checked; saveSettings(); wakeRename(); } },
         ...(settings.wakeWord ? [{ label: settings.wakeMuted ? 'Unmute Wake Word' : 'Mute Wake Word', type: 'checkbox', checked: !!settings.wakeMuted, accelerator: wakeControls.MUTE_SHORTCUT, click: toggleWakeMute }] : []),
@@ -433,7 +435,11 @@ function watchPointer() {
 }
 
 // ---------- what it says, and when it reacts ----------
-function say(text, opts = {}) { characterWin?.webContents.send('say', { text, sticky: !!opts.sticky, hop: !!opts.hop, action: opts.action || '' }); }
+function say(text, opts = {}) {
+  // Only Maya at the top: what the character would say shows a moment in the orb's chip instead.
+  if (orbOnly()) { islandNote = { text: String(text || '').slice(0, 160), until: Date.now() + (opts.sticky ? 9000 : 5000) }; islandUpdate(); return; }
+  characterWin?.webContents.send('say', { text, sticky: !!opts.sticky, hop: !!opts.hop, action: opts.action || '' });
+}
 let lastReact = 0;
 function react(kind) {
   if (settings.reactions === false || Date.now() - lastReact < 4000) return; // a run of copies gets one nod, not ten
@@ -1605,6 +1611,8 @@ function placeVoicePanel() {
   voiceTail = Math.round(head.x - x);
 }
 function showVoicePanel() {
+  // Only Maya at the top: the orb listens and shows the words; no panel over the character.
+  if (orbOnly()) return;
   if (voicePanel && !voicePanel.isDestroyed()) { placeVoicePanel(); voiceUpdate(); if (!voicePanel.isVisible()) voicePanel.showInactive(); return; }
   voicePanel = new BrowserWindow({
     width: VOICE_WIDTH, height: voicePanelHeight, x: 0, y: 0,
@@ -1652,9 +1660,21 @@ let islandTick = null;
 /** When the work voice started began, by the editor's replies (island.workingAfter); 0 when none runs. */
 let workingSince = 0;
 const islandOn = () => settings.mayaTop !== false;
+/** Only Maya at the top (on unless turned off): with the orb on, the character and the voice panel never show. */
+const orbOnly = () => islandOn() && settings.orbOnly !== false;
+/** What the character would have said, shown a moment in the orb's chip while only the orb shows. */
+let islandNote = null;
+function setOrbOnly(on) {
+  settings.orbOnly = !!on; saveSettings();
+  if (orbOnly()) { characterWin?.hide(); hideVoicePanel(); } else characterWin?.showInactive();
+  islandUpdate(); refreshTray();
+}
 function islandState() {
-  return island.view({ voiceOk: VOICE.ok, wakeOn: !!settings.wakeWord, muted: !!settings.wakeMuted, hearing: !!voiceNow.listening, level: voiceNow.level,
+  const v = island.view({ voiceOk: VOICE.ok, wakeOn: !!settings.wakeWord, muted: !!settings.wakeMuted, hearing: !!voiceNow.listening, level: voiceNow.level,
     speaking: Date.now() < speakingUntil, working: island.stillWorking(workingSince, Date.now()), name: wakeNameNow(), bare: wakeBareNow(), tasks: agents });
+  // The words as they are heard, and a passing note: shown in the chip, the only place there is with only the orb.
+  const note = islandNote && Date.now() < islandNote.until ? islandNote.text : '';
+  return { ...v, words: voiceNow.listening ? voice.clean(voiceNow.words || '').slice(-90) : '', note };
 }
 function islandUpdate() {
   if (!islandWin || islandWin.isDestroyed()) return;
@@ -1688,7 +1708,7 @@ function showIsland() {
   islandTick = setInterval(islandUpdate, 150);
 }
 function hideIsland() { clearInterval(islandTick); islandTick = null; if (islandWin && !islandWin.isDestroyed()) islandWin.close(); islandWin = null; }
-function setIsland(on) { settings.mayaTop = !!on; saveSettings(); if (on) showIsland(); else hideIsland(); refreshTray(); }
+function setIsland(on) { settings.mayaTop = !!on; saveSettings(); if (on) showIsland(); else hideIsland(); if (orbOnly()) characterWin?.hide(); else characterWin?.showInactive(); refreshTray(); }
 /** Listen: talk now without her name; while she listens, send what was said. Muted, it listens again first. */
 function islandListen() {
   if (voiceNow.utterance) { voiceFinish(); return; }
@@ -1724,7 +1744,26 @@ ipcMain.on('island:stop', (e) => { if (fromIsland(e)) islandStop().catch((err) =
 ipcMain.on('island:end', (e) => { if (fromIsland(e)) islandEnd().catch((err) => logError('island end', err)); });
 // A task that needs you: its line brings the editor forward, where it is answered (the Companion approves nothing).
 ipcMain.on('island:open', (e) => { if (fromIsland(e)) openEditor(); });
-ipcMain.on('island:hover', (e, on) => { if (fromIsland(e)) islandWin.setIgnoreMouseEvents(!on, { forward: true }); });
+ipcMain.on('island:hover', (e, on) => { if (fromIsland(e) && !islandTyping) islandWin.setIgnoreMouseEvents(!on, { forward: true }); });
+/**
+ * The type box after a stop: only while it is open does the orb's window take the keyboard (and every click in it);
+ * closed, the window goes back to never taking focus, and clicks go through again.
+ */
+let islandTyping = false;
+ipcMain.on('island:typing', (e, on) => {
+  if (!fromIsland(e)) return;
+  islandTyping = !!on;
+  islandWin.setFocusable(islandTyping);
+  islandWin.setIgnoreMouseEvents(!islandTyping, { forward: true });
+  if (islandTyping) { islandWin.focus(); islandWin.webContents.focus(); }
+});
+// What was typed there goes to FriedLiver as a request, the way the voice panel's typing field sends it.
+ipcMain.on('island:send', (e, text) => {
+  if (!fromIsland(e) || typeof text !== 'string' || !voice.clean(text)) return;
+  workingSince = Date.now();
+  voiceType(text).catch((err) => logError('island send', err));
+  islandUpdate();
+});
 
 // ---------- take notes of a call: both sides, heard on this PC, notes made by FriedLiver's agent ----------
 // The microphone is "You", what the PC plays (the rest of the call, through Windows' loopback) is "Others". Both
