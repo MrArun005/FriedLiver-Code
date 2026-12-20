@@ -206,11 +206,47 @@ is cheap to keep listening and it hears it reliably (16 of 16 in the bench below
   whisper says the sentence is finished (it ends it with its mark), that is the final right away (*early final*),
   instead of after the 2.5 s of quiet that ended a hands-free request before. A thought left hanging ("make me a")
   waits for 1.5 s of quiet. Holding the shortcut, it is transcribed when you let go.
-- whisper is told a few words to expect (the wake word's name, Chrome, VS Code, Notepad, React, npm, "next tab",
-  installed app names) and the same app-name correction as before is applied, so "React" is not "Rehact".
-- whisper-cli failing twice in a run puts the request back on System.Speech; Settings › Accurate Speech turns it off.
+- **Hint words.** whisper is told what was "said just before" (`--prompt`, `whisper.prompt`), in this order: the
+  Companion's own commands and a few names ("Open VS Code, Chrome, Notepad. Scroll down. Next tab. Pause the music.
+  Next song. Set a timer for 5 minutes. React, Vite, npm."), then up to 12 installed apps (the Start menu's, the
+  same list the editor opens apps from; the ones people name often first, `vocab.hintApps`), then the last two
+  things said in the conversation (the request as the editor took it, Maya's answer; only from the last
+  3 minutes, at most 160 bytes, kept in memory only), then the wake word ("Hey Maya."). whisper.cpp keeps only the
+  **last 223 tokens** of a prompt (v1.9.6 `whisper_full_with_state`: `min(n_max_text_ctx, n_text_ctx / 2)`, less one
+  for its own mark; `n_text_ctx` is 448 in both models' headers) and drops the start silently. Its tokenizer takes
+  at least one byte a token, so the conversation and the name are kept within the prompt's last 223 bytes, which
+  are always kept; the whole prompt is at most 480 bytes. The same app-name correction as before is applied after,
+  so "React" is not "Rehact". Whether the conversation words help or hurt is not measured (whisper may repeat a
+  prompt's words when the audio is unclear; unverified here).
+- **Hearing: Fast, Better, Best** (Settings › Hearing, below Accurate Speech; saved as `hearing`; `whisper.HEARINGS`):
+
+  | Choice | Model | whisper-cli | Notes |
+  |---|---|---|---|
+  | **Fast** (default) | base.en q8_0, 82 MB | `-bs 1 -bo 1`: one greedy guess | The model and arguments used before Hearing existed |
+  | **Better** | base.en q8_0 | `-bs 5 -bo 5`: beam search, 5 guesses | More work per request, so slower; how much is not measured |
+  | **Best** | small.en q5_1, 190 MB | `-bs 5 -bo 5` | Downloaded on first use; on CI's synthetic voice small.en (greedy) took about 4× as long as base.en q8_0 (2343 vs 549 ms) and was less accurate (4.2% vs 0.0%) |
+
+  The other arguments are the same for all three (`-l en -nf -sns -ac …`, `--prompt`). In whisper-cli (v1.9.6
+  `cli.cpp`) `-bs` over 1 picks beam search; `-bo` only counts when sampling above temperature 0, which `-nf`
+  never does. A settings file without `hearing`, or with a value that is not one of the three, is Fast. Picking a
+  choice whose model is not here downloads it exactly as on first use (pinned URL, HTTPS, SHA-256 checked as it comes
+  and before use, progress in the bubble); meanwhile the model already here hears, with the choice's beam search, or
+  System.Speech when there is none. A failed download is tried again after 10 minutes, or at once when a choice is
+  picked again. The beam search takes effect from the next request; Better and Best allow 60 s per transcription
+  instead of 30 s (a margin, not a measured figure). **Which one hears a real person best is not known yet**: that
+  is what the voice check below measures.
+- whisper-cli failing twice in a run puts the request back on System.Speech (picking a Hearing choice gives it
+  another chance); Settings › Accurate Speech turns it off.
 
 ### Measured (CI's Windows runner, CPU only)
+
+> **One synthetic voice only.** Every clip in this table is Piper's en_US-ljspeech-high: one neural US-English voice,
+> generated audio at two fixed speeds with digital silence around it. No real person, no accent, no laptop microphone and no room noise is in it, so it
+> chose the model for that voice; it says little about how well your voice is heard. The voice test demo
+> (`test/voice-demo.js`) also has seven real speakers (CMU ARCTIC: US, Scottish, Canadian and Indian English), but
+> theirs are sentences read for a speech corpus, not requests to an assistant, and their numbers are not in this
+> document. The numbers were also taken with the prompt as it was then (the name first, no app list from the Start
+> menu, no conversation). To measure your own voice, run the voice check (below).
 
 `.github/workflows/voice-bench.yml` speaks the demo's three lines and five commands with Piper (en_US-ljspeech-high,
 public domain), at two speeds, and hears each as the app does: System.Speech's wake grammar finds where "Hey Fox"
@@ -235,6 +271,32 @@ waiting out the quiet: about **2.2 s sooner**, with no transcript dropped on the
 first pause after the request). On the real-desktop check (`test/whisper-win.js`, AMD EPYC, 4 vCPUs) the median was
 935 ms.
 
+### How to check how well Maya hears you
+
+The table above is one synthetic voice. To compare Fast, Better and Best on **your** voice, microphone and room, run
+the voice check on your own Windows PC (it is never run on CI):
+
+```
+cd companion-cross
+node test/voice-check.js --bin "<the app's folder>\resources\whisper\whisper-cli.exe" --models "%APPDATA%\FriedLiver Companion\whisper"
+```
+
+1. It says what it will do and **asks before it records** (and before downloading any model). Answer `y` to go on.
+2. It shows 8 short requests, one at a time ("Make me a React counter app.", "Scroll down.", …). Press Enter and say
+   each in your normal voice; it stops after 1.5 s of quiet, or when you press Enter. Say nothing else meanwhile.
+3. Each choice hears the same recordings exactly as the app would (`voice-win.js` `replay`: the endpointing, the
+   prompt with your installed apps, the same whisper-cli arguments), and it prints what each heard and a table: word
+   error rate (lower is better), sentences heard exactly, and the time from the end of your speech to the words.
+4. At the end, on Ctrl+C or on an error it zeroes the recordings and deletes its temporary folder.
+
+The sound is kept in the script's memory only: never written to disk, never uploaded. The only network use is
+downloading a model that is not in the models folder (pinned, SHA-256 checked, as the app does). Options: `--n 12`
+(sentences, up to 50), `--options fast,better` (fewer choices), `--name Maya` (the name in the prompt),
+`--sentences <file>` (your own, one a line). Without `--models` the models go in the temporary folder and are
+deleted at the end (82 MB + 190 MB downloaded each run); without `--bin` it looks where the app does
+(`COMPANION_WHISPER_BIN`, or `vendor/whisper` after `scripts/build-whisper.sh`). Run it once in the quiet and
+once with the usual noise around you, and pick the choice with the lowest error rate at a speed you can live with.
+
 ### On the Mac: an option
 
 The same bench on CI's Mac (Apple M1, virtual, 3 CPUs; whole clips, "Hey Fox" taken off the text) measured the Mac
@@ -243,7 +305,7 @@ PM install", "now tested in Chrome") against **5.2%** for whisper.cpp base.en q8
 of the speech) and 3.1% for small.en q5_1 (2.5 s). That is clearly better, so the Mac offers it as an option,
 **Wake Word › Accurate Speech (whisper.cpp)**, off by default: Apple's recognizer still streams the words while you
 talk and hears the wake word, and when the request ends whisper.cpp gives the final words from the same audio
-(`WhisperRunner.swift`, `CompanionCore/Whisper.swift`: the same pinned model, SHA-256 and arguments as Windows; the
+(`WhisperRunner.swift`, `CompanionCore/Whisper.swift`: the same pinned model, SHA-256 and arguments as Windows' Fast; the
 model downloads once into `~/Library/Application Support/FriedLiver Companion/whisper` when you turn it on). The audio
 for it is held in memory (16 kHz mono, at most two minutes), handed to whisper-cli on stdin and zeroed after; if
 whisper fails, Apple's words are sent. whisper-cli is built from the pinned source by the same script and signed into
@@ -529,8 +591,9 @@ the token is closed. Anything else is ignored: there is no message that approves
   wake grammar and the rest heard by whisper; the helper's microphone capture answers (on GitHub's runner opening the
   input is refused, the same E_ACCESSDENIED as for notes, so the live part says so and is skipped); no sound file is
   written. The build step checks `resources\whisper\whisper-cli.exe` is in the app. Logic: `test/whisper-logic.js`
-  (download and checksum refusal, arguments, endpointing, early final and its drop, wake-word stripping, the helper's
-  new lines). The bench above is `voice-bench.yml`.
+  (download and checksum refusal, one download at a time per model, the arguments of each Hearing choice and the
+  setting's default for old settings files, the prompt's order and byte limits, endpointing, early final and its drop,
+  wake-word stripping, the helper's new lines). The bench above is `voice-bench.yml`.
 - **Instant commands**: `extensions/friedliver-agents/test/instant.test.ts` (the grammar, the calls, "again" and
   "more", zoom, press, type and pages, the platforms' keys, falling back to the agent, not after a refusal, off
   without the system tools).

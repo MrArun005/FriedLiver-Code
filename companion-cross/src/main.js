@@ -323,7 +323,10 @@ function menuTemplate() {
         { label: 'Its own small recognizer listens while on', enabled: false },
         { type: 'separator' },
         { label: 'Accurate Speech (whisper.cpp, on this PC)', type: 'checkbox', checked: settings.accurateSpeech !== false, enabled: !!whisper.findBinary(), click: (item) => setAccurateSpeech(item.checked) },
-        { label: whisperNow.state === 'ready' ? 'Model ready; the audio is never kept' : whisperNow.state === 'getting' ? 'Getting the model…' : 'Downloaded once, checked by SHA-256', enabled: false },
+        { label: whisperNow.getting ? 'Getting the model…' : whisperNow.state === 'ready' ? 'Model ready; the audio is never kept' : 'Downloaded once, checked by SHA-256', enabled: false },
+        { label: 'Hearing', enabled: settings.accurateSpeech !== false && !!whisper.findBinary(), submenu: [
+          ...Object.entries(whisper.HEARINGS).map(([id, h]) => ({ label: `${h.title}: ${h.menu}`, type: 'radio', checked: whisper.hearing(settings.hearing) === id, click: () => setHearing(id) })),
+        ] },
         { label: 'Voice', enabled: settings.speakReplies !== false, submenu: [
           { label: mayaDir() ? 'Maya (made on this PC)' : 'Maya (not in this copy)', type: 'radio', enabled: !!mayaDir(), checked: mayaOn(), click: () => setVoice('maya') },
           { label: process.platform === 'win32' ? "Windows' Voice" : "The System's Voice", type: 'radio', checked: !mayaOn(), click: () => setVoice('system') },
@@ -1065,39 +1068,87 @@ async function voiceStart(mode, to = null, followUp = false, prefix = '', keepWi
 // The model is downloaded once, on first use, from Hugging Face at a pinned commit into userData/whisper, its SHA-256
 // checked before it is used; the progress shows in the character's bubble. Until then, or with whisper-cli missing or
 // Settings › Accurate Speech off, Windows' own recognizer hears the request as before. The wake word is always Windows'.
+// Settings › Hearing (whisper.HEARINGS) picks how: Fast (base.en, one guess), Better (the same model, beam search) or
+// Best (small.en, 190 MB). A model not here yet is downloaded and checked the same way; meanwhile the model already
+// here hears, with the choice's beam search, or Windows' recognizer when there is none.
 const WHISPER_DIR = path.join(USER_DATA, 'whisper');
-const whisperNow = { state: 'off', bin: null, model: null, failed: 0 }; // off | getting | ready
+/**
+ * state: off | ready (a model is in use: model is its file, modelId its id); getting: the model on its way (an id);
+ * checking: looking at the models here now; refused: a download that failed, not tried again for a while.
+ */
+const whisperNow = { state: 'off', bin: null, model: null, modelId: null, failed: 0, getting: null, checking: false, refused: null };
+/** A failed download is tried again after this long, or at once when the Hearing choice changes. */
+const WHISPER_RETRY_MS = 10 * 60_000;
 function whisperWanted() { return VOICE.ok && settings.accurateSpeech !== false && !!whisper.findBinary(); }
+/** The models Hearing can use, Fast's first: one of them already here hears while another is downloaded. */
+const hearingModels = () => [...new Set([whisper.DEFAULT_MODEL, ...Object.values(whisper.HEARINGS).map((h) => h.model)])];
+/** This model hears from the next request on: an idle listener is replaced now. */
+function whisperUse(id) {
+  Object.assign(whisperNow, { state: 'ready', bin: whisper.findBinary(), model: whisper.modelPath(WHISPER_DIR, id), modelId: id });
+  if (listener && !voiceNow.utterance) { listener.dispose(); listener = null; wakeListen(); }
+  refreshTray();
+}
 async function whisperPrepare() {
-  if (!whisperWanted() || whisperNow.state !== 'off') return;
-  whisperNow.state = 'getting';
+  if (!whisperWanted() || whisperNow.checking || whisperNow.getting) return;
+  const choice = whisper.hearingOptions(settings.hearing);
+  const want = choice.modelId;
+  if (whisperNow.state === 'ready' && whisperNow.modelId === want) return;
+  if (whisperNow.refused && whisperNow.refused.id === want && Date.now() - whisperNow.refused.at < WHISPER_RETRY_MS) return;
+  // Re-entry (whisperUse makes a listener, which calls this) waits on `checking` and `getting`.
+  whisperNow.checking = true;
   try {
-    if (!(await whisper.modelReady(WHISPER_DIR))) {
-      const total = Math.round(whisper.MODELS[whisper.DEFAULT_MODEL].bytes / 1e6);
-      let shown = -1;
-      say(`Getting the speech model for accurate voice (${total} MB, once). Until then, Windows' recognizer listens.`, { sticky: true });
-      await whisper.download(WHISPER_DIR, {
-        fetchImpl: (url, o) => net.fetch(url, o),
-        onProgress: ({ got, total: all }) => { const pct = Math.floor((got / all) * 10) * 10; if (pct !== shown && pct < 100) { shown = pct; say(`Getting the speech model: ${pct}% of ${total} MB`, { sticky: true }); } },
-      });
-      if (!(await whisper.modelReady(WHISPER_DIR))) throw new Error('the model did not match its checksum');
-      say('Accurate voice is ready: heard on this PC by whisper.cpp; the audio is never kept.', { sticky: true });
+    if (await whisper.modelReady(WHISPER_DIR, want)) { whisperUse(want); return; }
+    whisperNow.getting = want;
+    if (whisperNow.state !== 'ready') {
+      for (const id of hearingModels()) if (id !== want && (await whisper.modelReady(WHISPER_DIR, id))) { whisperUse(id); break; }
     }
-    Object.assign(whisperNow, { state: 'ready', bin: whisper.findBinary(), model: whisper.modelPath(WHISPER_DIR) });
-    // The next request uses it: an idle listener is replaced now.
-    if (listener && !voiceNow.utterance) { listener.dispose(); listener = null; wakeListen(); }
   } catch (err) {
-    whisperNow.state = 'off';
     console.error('whisper model', err);
-    say(`Couldn't get the speech model (${voice.clean(err.message).slice(0, 120)}); Windows' recognizer listens instead.`, { sticky: true });
+    return;
+  } finally {
+    whisperNow.checking = false;
+  }
+  const title = whisper.HEARINGS[choice.hearing].title;
+  const total = Math.round(whisper.MODELS[want].bytes / 1e6);
+  const meanwhile = () => (whisperNow.state === 'ready' ? 'the model I have hears you meanwhile' : "Windows' recognizer listens meanwhile");
+  try {
+    let shown = -1;
+    say(`Getting the speech model for ${want === whisper.DEFAULT_MODEL ? 'accurate voice' : `${title} hearing`} (${total} MB, once); ${meanwhile()}.`, { sticky: true });
+    refreshTray();
+    await whisper.download(WHISPER_DIR, {
+      id: want,
+      fetchImpl: (url, o) => net.fetch(url, o),
+      onProgress: ({ got, total: all }) => { const pct = Math.floor((got / all) * 10) * 10; if (pct !== shown && pct < 100) { shown = pct; say(`Getting the speech model: ${pct}% of ${total} MB`, { sticky: true }); } },
+    });
+    if (!(await whisper.modelReady(WHISPER_DIR, want))) throw new Error('the model did not match its checksum');
+    whisperNow.getting = null;
+    whisperNow.refused = null;
+    say(want === whisper.DEFAULT_MODEL ? 'Accurate voice is ready: heard on this PC by whisper.cpp; the audio is never kept.' : `${title} hearing is ready: heard on this PC by whisper.cpp; the audio is never kept.`, { sticky: true });
+    // The choice may have changed while it came.
+    if (whisper.hearingOptions(settings.hearing).modelId === want) whisperUse(want);
+    else { refreshTray(); whisperPrepare(); }
+  } catch (err) {
+    whisperNow.getting = null;
+    whisperNow.refused = { id: want, at: Date.now() };
+    console.error('whisper model', err);
+    say(`Couldn't get the speech model (${voice.clean(err.message).slice(0, 120)}); ${whisperNow.state === 'ready' ? 'the model I have keeps hearing you' : "Windows' recognizer listens instead"}.`, { sticky: true });
+    refreshTray();
   }
 }
+/**
+ * What was said lately (whisper.remember): the requests as the editor took them and Maya's spoken answers, in memory
+ * only, for whisper's prompt (whisper.conversation keeps the last few minutes).
+ */
+let saidLately = [];
 /** The listener for the next request: whisper when it is ready (and has not failed twice), else Windows' recognizer. */
 function makeListener() {
   whisperPrepare();
   if (whisperNow.state === 'ready' && whisperNow.failed < 2 && settings.accurateSpeech !== false) {
     return new voiceWin.WhisperListener(voiceEvent, {
-      bin: whisperNow.bin, model: whisperNow.model, names: () => wakeNames(), apps: () => voiceWin.knownApps(),
+      bin: whisperNow.bin, model: whisperNow.model, names: () => wakeNames(),
+      apps: () => (voiceWin.hintApps().length ? voiceWin.hintApps() : voiceWin.knownApps()),
+      recent: () => whisper.conversation(saidLately),
+      hearing: () => whisper.hearingOptions(settings.hearing),
       onFailure: (err) => { whisperNow.failed++; console.error('whisper', err); if (whisperNow.failed >= 2) { listener?.dispose(); listener = null; } },
     });
   }
@@ -1108,6 +1159,27 @@ function setAccurateSpeech(on) {
   saveSettings();
   if (!voiceNow.utterance && listener) { listener.dispose(); listener = null; wakeListen(); }
   if (on) whisperPrepare();
+  refreshTray();
+}
+/** What each Hearing choice is, as said when it is picked. */
+const HEARING_SAY = {
+  fast: 'One guess with the quick model.',
+  better: 'Five guesses at once with the same model: more work, so slower.',
+  best: 'The larger model, five guesses at once: the slowest.',
+};
+/** Settings › Hearing: saved, used from the next request; a model not here yet is downloaded (whisperPrepare). */
+function setHearing(value) {
+  const id = whisper.hearing(value);
+  settings.hearing = id;
+  saveSettings();
+  if (whisperNow.refused && whisperNow.refused.id === whisper.HEARINGS[id].model) whisperNow.refused = null;
+  // whisper-cli failing twice put requests back on Windows' recognizer for this run: another choice gets its own chance.
+  const wasOff = whisperNow.failed >= 2;
+  whisperNow.failed = 0;
+  if (wasOff && !voiceNow.utterance && listener) { listener.dispose(); listener = null; wakeListen(); }
+  say(`Hearing: ${whisper.HEARINGS[id].title}. ${HEARING_SAY[id]}`, { sticky: true });
+  // The beam search follows at once (the listener asks for it each time); a model not here yet, once it is (whisperUse).
+  whisperPrepare();
   refreshTray();
 }
 /** How long listening may go without any sound from a microphone before it says there is none (ms). */
@@ -1556,6 +1628,8 @@ function spokeReply() {
 }
 function voiceReply(r) {
   if (notesReply(r)) return;
+  // The request as the editor took it, and her answers: whisper's prompt for the next words (whisper.conversation).
+  if ((r.type === 'started' || r.type === 'sent' || r.type === 'said') && r.text) saidLately = whisper.remember(saidLately, r.text);
   workingSince = island.workingAfter(workingSince, r, Date.now());
   // An answer that asks something ("Which file?"): the next words heard without the name are its answer.
   if (voice.spokenReply(r)) lastReplyAsked = r.type === 'said' && followUpCheck.asks(r.text);

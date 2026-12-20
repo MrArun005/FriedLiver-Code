@@ -74,6 +74,16 @@ function startMenuApps(env = process.env) {
   return appNames(names);
 }
 
+/**
+ * App names for whisper's prompt (whisper.js prompt, which takes the first that fit): the installed apps people name
+ * often first, in COMMON_APPS' order, then the other installed ones. Apps that are not installed are left out.
+ */
+function hintApps(installed = []) {
+  const have = new Map(appNames(installed).map((n) => [letters(n), n]));
+  const common = COMMON_APPS.map((n) => have.get(letters(n))).filter(Boolean);
+  return [...new Set([...common, ...have.values()])];
+}
+
 /** What the speech helper is told: the installed apps first, then the common ones; and the command words. */
 function vocabulary(installed = []) {
   return { apps: appNames([...installed, ...COMMON_APPS]), commands: [...COMMANDS] };
@@ -181,4 +191,4 @@ function correctAppNames(text, apps, confidence) {
   return out;
 }
 
-module.exports = { LEADS, COMMANDS, COMMON_APPS, MAX_APPS, CORRECT_BELOW, tidyName, appNames, startMenuApps, vocabulary, spokenForms, vocabFile, soundKey, levenshtein, nameMatch, correctAppNames };
+module.exports = { LEADS, COMMANDS, COMMON_APPS, MAX_APPS, CORRECT_BELOW, tidyName, appNames, startMenuApps, hintApps, vocabulary, spokenForms, vocabFile, soundKey, levenshtein, nameMatch, correctAppNames };

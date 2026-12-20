@@ -27,6 +27,24 @@ const MODELS = {
 const DEFAULT_MODEL = 'base.en-q8_0';
 const RATE = 16000;
 
+/**
+ * Settings › Hearing: how hard whisper tries. Fast is what the app always did (base.en q8_0, one greedy guess). Better
+ * keeps that model and searches 5 guesses at once (whisper-cli v1.9.6 cli.cpp: beam search when -bs is over 1; -bo, best
+ * of, only counts when sampling above temperature 0, which -nf never does, and is kept equal to -bs). Best is the larger
+ * small.en q5_1 (190 MB, downloaded on first use like the other) with the same search. Which hears a real person best
+ * is not measured: CI's table is one synthetic voice (docs/VOICE.md; test/voice-check.js measures it on a real voice).
+ * timeoutMs: a margin for the slower ones, not a measured figure. menu: the tray's words for it.
+ */
+const HEARINGS = {
+  fast: { title: 'Fast', menu: 'base.en (82 MB), one guess', model: 'base.en-q8_0', beam: 1, timeoutMs: 30_000 },
+  better: { title: 'Better', menu: 'base.en, five guesses (slower)', model: 'base.en-q8_0', beam: 5, timeoutMs: 60_000 },
+  best: { title: 'Best', menu: 'small.en (190 MB, once), five guesses (slowest)', model: 'small.en-q5_1', beam: 5, timeoutMs: 60_000 },
+};
+/** Fast unless chosen: settings from before Hearing existed have none, and they keep hearing as they did. */
+const DEFAULT_HEARING = 'fast';
+/** The setting as saved, made safe: an unknown or missing value is Fast. */
+const hearing = (value) => (typeof value === 'string' && Object.prototype.hasOwnProperty.call(HEARINGS, value) ? value : DEFAULT_HEARING);
+
 const modelUrl = (id) => MODEL_BASE + MODELS[id].file;
 const modelPath = (dir, id = DEFAULT_MODEL) => path.join(dir, MODELS[id].file);
 
@@ -80,16 +98,17 @@ async function modelReady(dir, id = DEFAULT_MODEL) {
   return verified.get(key);
 }
 
-let downloading = null;
+const downloading = new Map(); // `${dir}|${id}` -> the download on its way
 /**
- * Downloads the model into `dir` (once at a time), reporting { got, total } to `onProgress`. The bytes are hashed as
- * they come; a wrong size or hash deletes the partial file and throws. Only HTTPS, from the pinned URL (Hugging Face
- * redirects to its CDN, which `fetchImpl` follows). Resolves the model's path.
+ * Downloads the model into `dir` (once at a time for each model), reporting { got, total } to `onProgress`. The bytes
+ * are hashed as they come; a wrong size or hash deletes the partial file and throws. Only HTTPS, from the pinned URL
+ * (Hugging Face redirects to its CDN, which `fetchImpl` follows). Resolves the model's path.
  */
 function download(dir, { id = DEFAULT_MODEL, fetchImpl = globalThis.fetch, onProgress = () => {}, url = modelUrl(id) } = {}) {
-  if (downloading) return downloading;
+  const key = `${path.resolve(dir)}|${id}`;
+  if (downloading.has(key)) return downloading.get(key);
   const m = MODELS[id];
-  downloading = (async () => {
+  const job = (async () => {
     if (!/^https:\/\//.test(url)) throw new Error('the model is only downloaded over HTTPS');
     fs.mkdirSync(dir, { recursive: true });
     const final = modelPath(dir, id);
@@ -119,8 +138,9 @@ function download(dir, { id = DEFAULT_MODEL, fetchImpl = globalThis.fetch, onPro
       try { fs.unlinkSync(part); } catch { /* not written */ }
       throw err;
     }
-  })().finally(() => { downloading = null; });
-  return downloading;
+  })().finally(() => { downloading.delete(key); });
+  downloading.set(key, job);
+  return job;
 }
 
 /** 16-bit mono PCM at 16 kHz as a WAV, in memory. */
@@ -150,19 +170,104 @@ function audioContext(bytes) {
   return Math.min(1500, Math.max(512, Math.ceil((frames * 1.25 + 128) / 64) * 64));
 }
 
-/**
- * Words whisper is told to expect: the wake word's name, a few app names (so "React" is not "Rehact") and the commands
- * the Companion does itself (so "pause the music" is not "pass the music", heard so from Windows' Zira voice).
- */
-function prompt(names = [], apps = []) {
-  const said = [...names.slice(0, 3).map((n) => `Hey ${n}.`), 'Open VS Code, Chrome, Notepad.', 'Scroll down. Next tab.', 'Pause the music. Next song. Set a timer for 5 minutes.', 'React, Vite, npm.'];
-  const extra = apps.filter((a) => /^[\p{L}\p{N} .+-]{2,24}$/u.test(a)).slice(0, 12);
-  return (said.join(' ') + (extra.length ? ` ${extra.join(', ')}.` : '')).slice(0, 400);
+// ---- The prompt: words whisper is told came just before ----
+// whisper-cli's --prompt is taken as text said before the audio. whisper.cpp (v1.9.6, src/whisper.cpp,
+// whisper_full_with_state) keeps at most min(n_max_text_ctx, n_text_ctx / 2) tokens of it, one of them its own
+// "previous text" mark: n_text_ctx is 448 in the header of both base.en q8_0 and small.en q5_1, so 223 tokens of the
+// prompt are kept, the LAST ones; a longer prompt loses its start, silently. Its tokenizer takes at least one byte a
+// token, so the last 223 bytes of a prompt are always kept: the words that matter most go there (the conversation and
+// the name), the general hints before them.
+const PROMPT_KEPT_BYTES = 223;
+/** The whole prompt, in bytes: kept short. Its token count is not computed here; it is never more than its bytes. */
+const PROMPT_MAX_BYTES = 480;
+/** At most this much of the conversation, in bytes. */
+const CONVERSATION_BYTES = 160;
+/** The words of the conversation are hints only while it is going on. */
+const CONVERSATION_MS = 3 * 60_000;
+/** The commands the Companion does itself (so "pause the music" is not "pass the music", heard so from Windows' Zira voice) and a few names (so "React" is not "Rehact"). */
+const HINTS = ['Open VS Code, Chrome, Notepad.', 'Scroll down. Next tab.', 'Pause the music. Next song. Set a timer for 5 minutes.', 'React, Vite, npm.'];
+
+const byteLength = (s) => Buffer.byteLength(s, 'utf8');
+/** One line of plain text: no control characters, single spaces. */
+const plain = (s) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim(); // eslint-disable-line no-control-regex
+/** The end of `text`, at most `max` bytes, cut between words. */
+function endOf(text, max) {
+  if (byteLength(text) <= max) return text;
+  const kept = [];
+  let n = 0;
+  for (const w of text.split(' ').reverse()) {
+    const add = byteLength(w) + (kept.length ? 1 : 0);
+    if (n + add > max) break;
+    kept.unshift(w);
+    n += add;
+  }
+  return kept.join(' ');
+}
+/** A sentence ends with its mark, so the next words start a new one. */
+const closed = (s) => (!s || /[.?!]["')\]]?$/.test(s) ? s : `${s}.`);
+
+/** `said` ([{ text, at }], oldest first) with `text` added at `now`: once if said twice in a row, the last `max` kept. */
+function remember(said = [], text, now = Date.now(), max = 4) {
+  const t = plain(text);
+  if (!t) return said;
+  const kept = said.length && said[said.length - 1].text === t ? said.slice(0, -1) : said;
+  return [...kept, { text: t, at: now }].slice(-max);
 }
 
-/** The arguments for one transcription. Audio comes on stdin, text goes to stdout; nothing is written to disk. */
-function args({ model, bytes, threads = Math.max(1, Math.min(8, os.cpus().length)), promptText = '' }) {
-  return ['-m', model, '-f', '-', '-otxt', '-of', '-', '-np', '-nt', '-l', 'en', '-t', String(threads), '-bs', '1', '-bo', '1', '-nf', '-sns', '-ac', String(audioContext(bytes)), ...(promptText ? ['--prompt', promptText] : [])];
+/**
+ * What was said lately, for the prompt: `said` is [{ text, at }] (the person's requests as the editor took them and
+ * Maya's answers, oldest first). Only the last few minutes, the last `max` of them.
+ */
+function conversation(said = [], now = Date.now(), { keepMs = CONVERSATION_MS, max = 2 } = {}) {
+  return said.filter((s) => s && typeof s.text === 'string' && now - s.at >= 0 && now - s.at <= keepMs).map((s) => plain(s.text)).filter(Boolean).slice(-max);
+}
+
+/**
+ * The words whisper is told came just before the speech, oldest first:
+ *   the hints (the commands above, then the app names: the installed apps people name often first, vocab.hintApps),
+ *   then the conversation so far (`recent`: what was said lately, oldest first, at most CONVERSATION_BYTES of its end),
+ *   then the wake word ("Hey Maya."), as said just before the request.
+ * The conversation and the names are the last PROMPT_KEPT_BYTES bytes, which whisper always keeps; the whole is at most
+ * PROMPT_MAX_BYTES. Names and apps are plain words only (they go on whisper-cli's command line, as arguments, no shell).
+ */
+function prompt(names = [], apps = [], recent = []) {
+  const wake = endOf(names.map(plain).filter((n) => /^[\p{L}\p{N} .'-]{1,24}$/u.test(n)).slice(0, 3).map((n) => `Hey ${n}.`).join(' '), PROMPT_KEPT_BYTES);
+  // The conversation, newest last, in what is left of the kept bytes.
+  let room = Math.min(CONVERSATION_BYTES, PROMPT_KEPT_BYTES - byteLength(wake) - (wake ? 1 : 0));
+  const talk = [];
+  for (const line of [...recent].map(plain).filter(Boolean).reverse()) {
+    if (room <= 1) break;
+    const part = closed(endOf(line, room - 1)); // room for the mark closed() may add
+    if (!part) break;
+    talk.unshift(part);
+    room -= byteLength(part) + 1;
+  }
+  const tail = [...talk, wake].filter(Boolean).join(' ');
+  // The hints, then app names while they fit.
+  let head = HINTS.join(' ');
+  const fits = (s) => byteLength(s) + (tail ? byteLength(tail) + 1 : 0) <= PROMPT_MAX_BYTES;
+  const extra = [];
+  for (const a of apps.map(plain).filter((x) => /^[\p{L}\p{N} .+-]{2,24}$/u.test(x))) {
+    if (extra.length >= 12 || !fits(`${head} ${[...extra, a].join(', ')}.`)) break;
+    extra.push(a);
+  }
+  if (extra.length) head += ` ${extra.join(', ')}.`;
+  return [head, tail].filter(Boolean).join(' ');
+}
+
+/**
+ * The arguments for one transcription. Audio comes on stdin, text goes to stdout; nothing is written to disk.
+ * beam: 1 is one greedy guess (Fast); more is beam search with that many (Settings › Hearing, HEARINGS).
+ */
+function args({ model, bytes, threads = Math.max(1, Math.min(8, os.cpus().length)), promptText = '', beam = 1 }) {
+  const n = String(Math.max(1, Math.min(8, Math.floor(Number(beam)) || 1)));
+  return ['-m', model, '-f', '-', '-otxt', '-of', '-', '-np', '-nt', '-l', 'en', '-t', String(threads), '-bs', n, '-bo', n, '-nf', '-sns', '-ac', String(audioContext(bytes)), ...(promptText ? ['--prompt', promptText] : [])];
+}
+
+/** How one Hearing choice runs whisper: the choice, its model (an id in MODELS), and the beam and timeout for transcribe(). */
+function hearingOptions(value) {
+  const h = HEARINGS[hearing(value)];
+  return { hearing: hearing(value), modelId: h.model, beam: h.beam, timeoutMs: h.timeoutMs };
 }
 
 /** whisper's text without its non-speech marks ("[BLANK_AUDIO]", "(music)") on one line. */
@@ -195,11 +300,12 @@ function wordErrorRate(said, heard) {
 
 /**
  * Transcribes 16 kHz mono 16-bit PCM (a Buffer). Resolves { text, ms } or rejects. `spawnImpl` is for tests.
+ * beam and timeoutMs: from the Hearing choice (hearingOptions); one greedy guess and 30 s unless given.
  */
-function transcribe(pcm, { bin, model, promptText = '', timeoutMs = 30_000, spawnImpl = spawn, threads } = {}) {
+function transcribe(pcm, { bin, model, promptText = '', timeoutMs = 30_000, spawnImpl = spawn, threads, beam = 1 } = {}) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
-    const child = spawnImpl(bin, args({ model, bytes: pcm.length, promptText, threads }), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, cwd: os.tmpdir() });
+    const child = spawnImpl(bin, args({ model, bytes: pcm.length, promptText, threads, beam }), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, cwd: os.tmpdir() });
     let out = '';
     let err = '';
     const timer = setTimeout(() => { child.kill(); reject(new Error('whisper timed out')); }, timeoutMs);
@@ -218,4 +324,4 @@ function transcribe(pcm, { bin, model, promptText = '', timeoutMs = 30_000, spaw
   });
 }
 
-module.exports = { MODELS, MODEL_COMMIT, DEFAULT_MODEL, RATE, modelUrl, modelPath, findBinary, binaryOk, sha256File, modelReady, download, wav, audioContext, prompt, args, cleanText, wordErrorRate, transcribe };
+module.exports = { MODELS, MODEL_COMMIT, DEFAULT_MODEL, RATE, HEARINGS, DEFAULT_HEARING, hearing, hearingOptions, modelUrl, modelPath, findBinary, binaryOk, sha256File, modelReady, download, wav, audioContext, PROMPT_KEPT_BYTES, PROMPT_MAX_BYTES, CONVERSATION_BYTES, CONVERSATION_MS, remember, conversation, prompt, args, cleanText, wordErrorRate, transcribe };

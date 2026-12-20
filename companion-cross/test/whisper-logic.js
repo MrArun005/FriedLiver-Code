@@ -45,8 +45,39 @@ module.exports = (async () => {
   await assert.rejects(whisper.download(dir, { id: 'ci-test', fetchImpl: fakeFetch(body), url: 'http://huggingface.co/x' }), /HTTPS/);
   fs.writeFileSync(whisper.modelPath(dir, 'ci-test'), bad);
   assert.strictEqual(await whisper.modelReady(dir, 'ci-test'), false, 'a changed model file is not used');
+  // One download at a time for each model: asked twice, the same one; another model has its own.
+  whisper.MODELS['ci-test-2'] = { ...whisper.MODELS['ci-test'], file: 'ggml-ci-2.bin' };
+  const slowFetch = async (url) => ({ ok: true, status: 200, url, body: (async function* () { await new Promise((r) => setTimeout(r, 5)); yield body; })() });
+  const d1 = whisper.download(dir, { id: 'ci-test', fetchImpl: slowFetch });
+  assert.strictEqual(whisper.download(dir, { id: 'ci-test', fetchImpl: slowFetch }), d1, 'the same model: the download on its way');
+  const d2 = whisper.download(dir, { id: 'ci-test-2', fetchImpl: slowFetch });
+  assert.notStrictEqual(d2, d1, 'another model: its own download');
+  assert.deepStrictEqual(await Promise.all([d1, d2]), [whisper.modelPath(dir, 'ci-test'), whisper.modelPath(dir, 'ci-test-2')]);
+  assert.strictEqual(await whisper.modelReady(dir, 'ci-test-2'), true);
   fs.rmSync(dir, { recursive: true, force: true });
   delete whisper.MODELS['ci-test'];
+  delete whisper.MODELS['ci-test-2'];
+
+  // ---- Hearing: Fast (as before), Better (beam search), Best (small.en, beam search) ----
+  assert.deepStrictEqual(Object.keys(whisper.HEARINGS), ['fast', 'better', 'best']);
+  for (const h of Object.values(whisper.HEARINGS)) assert.ok(whisper.MODELS[h.model] && /^[0-9a-f]{64}$/.test(whisper.MODELS[h.model].sha256), `${h.title}: a pinned model`);
+  // Settings from before Hearing existed (no key), or a value that is not a choice: Fast, the model and arguments as before.
+  const loaded = { character: null, ...JSON.parse('{"wakeWord":true,"accurateSpeech":true}') };
+  assert.strictEqual(whisper.hearing(loaded.hearing), 'fast');
+  for (const v of [undefined, null, '', 'BEST', 'turbo', 'toString', '__proto__', 5, {}]) assert.strictEqual(whisper.hearing(v), 'fast', String(v));
+  for (const v of ['fast', 'better', 'best']) assert.strictEqual(whisper.hearing(v), v);
+  assert.strictEqual(whisper.DEFAULT_HEARING, 'fast');
+  assert.deepStrictEqual(whisper.hearingOptions(undefined), { hearing: 'fast', modelId: whisper.DEFAULT_MODEL, beam: 1, timeoutMs: 30_000 });
+  assert.deepStrictEqual(whisper.hearingOptions('better'), { hearing: 'better', modelId: 'base.en-q8_0', beam: 5, timeoutMs: 60_000 });
+  assert.deepStrictEqual(whisper.hearingOptions('best'), { hearing: 'best', modelId: 'small.en-q5_1', beam: 5, timeoutMs: 60_000 });
+  // The arguments per choice: only -bs and -bo change; Fast's are exactly the ones used before Hearing existed.
+  const argsFor = (v) => { const o = whisper.hearingOptions(v); return whisper.args({ model: whisper.modelPath('M', o.modelId), bytes: 32000 * 3, threads: 4, promptText: 'Hey Fox.', beam: o.beam }); };
+  const before = ['-m', whisper.modelPath('M', 'base.en-q8_0'), '-f', '-', '-otxt', '-of', '-', '-np', '-nt', '-l', 'en', '-t', '4', '-bs', '1', '-bo', '1', '-nf', '-sns', '-ac', '512', '--prompt', 'Hey Fox.'];
+  assert.deepStrictEqual(argsFor('fast'), before);
+  assert.deepStrictEqual(whisper.args({ model: whisper.modelPath('M', 'base.en-q8_0'), bytes: 32000 * 3, threads: 4, promptText: 'Hey Fox.' }), before, 'no beam given: one guess');
+  assert.deepStrictEqual(argsFor('better'), before.map((x, i) => (i === 14 || i === 16 ? '5' : x)));
+  assert.deepStrictEqual(argsFor('best'), [...before.slice(0, 1), whisper.modelPath('M', 'small.en-q5_1'), ...before.slice(2)].map((x, i) => (i === 14 || i === 16 ? '5' : x)));
+  for (const [beam, want] of [[0, '1'], [-3, '1'], ['x', '1'], [2.7, '2'], [99, '8']]) assert.strictEqual(whisper.args({ model: 'm', bytes: 0, threads: 1, beam })[14], want, `beam ${beam}: whisper.cpp allows up to 8 decoders`);
 
   // ---- the arguments: audio on stdin, text on stdout, nothing on disk ----
   const a = whisper.args({ model: 'm.bin', bytes: 32000 * 3, threads: 4, promptText: 'Hey Fox.' });
@@ -67,6 +98,46 @@ module.exports = (async () => {
   assert.strictEqual(whisper.wordErrorRate('make the button blue', 'make the button'), 1 / 4);
   assert.ok(whisper.prompt(['Fox'], ['Notepad', 'x; rm -rf']).includes('Hey Fox.'));
   assert.ok(!whisper.prompt(['Fox'], ['x; rm -rf']).includes('rm'), 'only plain app names in the prompt');
+
+  // ---- the prompt: hints, then the conversation, then the name, the last two always within what whisper keeps ----
+  {
+    const bytes = (s) => Buffer.byteLength(s, 'utf8');
+    const p = whisper.prompt(['Maya'], ['Spotify', 'Microsoft Edge'], ['Make the button blue.', 'Which blue, light or dark?']);
+    assert.strictEqual(p, 'Open VS Code, Chrome, Notepad. Scroll down. Next tab. Pause the music. Next song. Set a timer for 5 minutes. React, Vite, npm. Spotify, Microsoft Edge. Make the button blue. Which blue, light or dark? Hey Maya.');
+    assert.strictEqual(whisper.prompt([], []), 'Open VS Code, Chrome, Notepad. Scroll down. Next tab. Pause the music. Next song. Set a timer for 5 minutes. React, Vite, npm.', 'nothing else known: the hints alone');
+    assert.ok(whisper.prompt(['Maya', 'Pilot', 'Scout', 'Fourth']).endsWith('Hey Maya. Hey Pilot. Hey Scout.'), 'three names at most');
+    assert.ok(!whisper.prompt(['May"a; x'], []).includes('Hey'), 'only plain names');
+    assert.ok(whisper.prompt(['Fox'], [], ['open\nnotepad\u0007 now']).includes('open notepad now. Hey Fox.'), 'one line of plain text, closed as a sentence');
+    // Long everything: short as a whole, and the name and the newest words always in the last 223 bytes.
+    const many = Array.from({ length: 40 }, (_, i) => `Application ${i}`);
+    const long = `${'very '.repeat(80)}long reply ending with which file?`;
+    const q = whisper.prompt(['Maya', 'Pilot'], many, ['first request said a while ago', long]);
+    assert.ok(bytes(q) <= whisper.PROMPT_MAX_BYTES, `at most ${whisper.PROMPT_MAX_BYTES} bytes (${bytes(q)})`);
+    const kept = Buffer.from(q, 'utf8').subarray(-whisper.PROMPT_KEPT_BYTES).toString('utf8');
+    assert.ok(kept.endsWith('long reply ending with which file? Hey Maya. Hey Pilot.'), kept);
+    assert.ok(!q.includes('first request'), 'the conversation is cut from its oldest words');
+    assert.strictEqual((q.match(/Application \d+/g) || []).length <= 12, true, 'twelve app names at most');
+    assert.ok(q.includes('Application 0, Application 1'), 'apps in the order given');
+    const tail = q.slice(q.indexOf('very'));
+    assert.ok(bytes(tail) <= whisper.PROMPT_KEPT_BYTES && bytes(tail) >= 150, `the conversation and names fill the kept part (${bytes(tail)} bytes)`);
+    // Not ASCII: counted in bytes, never cut inside a character.
+    const u = whisper.prompt(['Zoë'], [], ['Öffne die Datei für mich, bitte. '.repeat(10)]);
+    const afterHints = u.slice(u.indexOf('React, Vite, npm. ') + 'React, Vite, npm. '.length);
+    assert.ok(bytes(afterHints) <= whisper.PROMPT_KEPT_BYTES && bytes(afterHints) > 140 && !u.includes('\ufffd'), afterHints);
+    assert.ok(u.endsWith('Hey Zoë.'));
+    // What was said lately: twice in a row kept once, the last four, the last two of the last three minutes for the prompt.
+    let said = [];
+    said = whisper.remember(said, 'Make the button blue.', 1000);
+    said = whisper.remember(said, 'Make the button blue.', 2000);
+    assert.deepStrictEqual(said, [{ text: 'Make the button blue.', at: 2000 }]);
+    for (let i = 0; i < 5; i++) said = whisper.remember(said, `line ${i}`, 3000 + i);
+    assert.deepStrictEqual(said.map((s) => s.text), ['line 1', 'line 2', 'line 3', 'line 4']);
+    assert.strictEqual(whisper.remember(said, '  \n ', 9000), said, 'nothing said: nothing kept');
+    assert.deepStrictEqual(whisper.conversation(said, 3004 + 1000), ['line 3', 'line 4']);
+    assert.deepStrictEqual(whisper.conversation(said, 3004 + whisper.CONVERSATION_MS + 1), [], 'a conversation minutes ago is no hint');
+    assert.deepStrictEqual(whisper.conversation([{ text: 'from the future', at: 5000 }], 1000), []);
+    assert.deepStrictEqual(whisper.conversation(undefined, 1), []);
+  }
 
   // transcribe: the WAV goes to stdin, the text comes back cleaned
   const { EventEmitter } = require('events');
@@ -200,8 +271,50 @@ module.exports = (async () => {
     assert.ok(events.some((e) => e.kind === 'error' && e.code === 'recognition'));
   }
 
+  {
+    // The listener asks for the prompt's words and the Hearing choice each time it transcribes.
+    const opts = [];
+    let feed;
+    let beam = 1;
+    const l = new voiceWin.WhisperListener(() => {}, {
+      bin: 'w', model: 'm', names: () => ['Maya'], apps: () => ['Spotify'], recent: () => ['Which file?'], hearing: () => whisper.hearingOptions(beam === 1 ? 'fast' : 'better'),
+      helper: (f) => { feed = f; return { send() {}, wakeOn() {}, wakeOff() {}, dispose() {} }; },
+      transcribeImpl: async (pcm, o) => { opts.push(o); return { text: 'The first one.', ms: 5 }; },
+    });
+    const say = async () => { l.start(false); for (const c of chunks(Buffer.concat([sound(900, true), sound(600, false)]))) feed({ kind: 'pcm', pcm: Buffer.from(c) }); for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
+    await say();
+    beam = 5;
+    await say();
+    assert.strictEqual(opts.length, 2);
+    assert.ok(opts[0].promptText.endsWith('Spotify. Which file? Hey Maya.'), opts[0].promptText);
+    assert.deepStrictEqual([opts[0].beam, opts[0].timeoutMs, opts[1].beam, opts[1].timeoutMs], [1, 30_000, 5, 60_000], 'the choice as it is now');
+  }
+
   // replay: CI's way of hearing a file as the app would
   const rep = await voiceWin.replay(Buffer.concat([sound(400, false), sound(1200, true), sound(800, false)]), { names: ['Fox'], transcribeImpl: async () => ({ text: 'Fox. Make the button blue.', ms: 120 }) });
   assert.deepStrictEqual({ ...rep, latencyMs: Math.round(rep.latencyMs / 20) * 20 }, { text: 'Make the button blue.', whisperMs: 120, latencyMs: 420, early: true, dropped: 0 });
+  {
+    const seen = [];
+    await voiceWin.replay(Buffer.concat([sound(1200, true), sound(800, false)]), { names: ['Maya'], apps: ['Spotify'], beam: 5, timeoutMs: 60_000, transcribeImpl: async (pcm, o) => { seen.push(o); return { text: 'Open Spotify.', ms: 1 }; } });
+    assert.deepStrictEqual([seen[0].beam, seen[0].timeoutMs], [5, 60_000], 'replay runs a Hearing choice as the app does');
+    assert.ok(seen[0].promptText.endsWith('Spotify. Hey Maya.'));
+  }
+  // The installed apps people name often first, for the prompt; apps not installed are left out.
+  const vocab = require('../src/vocab.js');
+  assert.deepStrictEqual(vocab.hintApps(['Zebra Tool.lnk', 'Spotify.lnk', 'Uninstall Foo.lnk', 'notepad.lnk', 'Obsidian.lnk']), ['notepad', 'Spotify', 'Zebra Tool', 'Obsidian']);
+  assert.deepStrictEqual(vocab.hintApps([]), []);
+
+  // The voice check (test/voice-check.js, run by hand on a real voice): only its pure parts here; requiring it records nothing.
+  const check = require('./voice-check.js');
+  assert.deepStrictEqual(check.parseArgs([]), { n: 8, name: 'Maya', options: ['fast', 'better', 'best'], sentences: null, models: null, bin: null });
+  assert.deepStrictEqual(check.parseArgs(['--n', '3', '--options', 'Fast, best,turbo', '--name', 'Pilot']).options, ['fast', 'best']);
+  assert.strictEqual(check.parseArgs(['--n', '500']).n, 50);
+  assert.throws(() => check.parseArgs(['--options', 'turbo']), /--options/);
+  assert.throws(() => check.parseArgs(['--upload']), /unknown option/);
+  assert.ok(check.SENTENCES.length >= 8 && check.SENTENCES.every((s) => !/\d|'/.test(s)), 'no numbers or contractions to be written another way');
+  const sum = check.summarize([{ wer: 0, latencyMs: 800, whisperMs: 500 }, { wer: 0.5, latencyMs: 1000, whisperMs: 700 }, { wer: 0, latencyMs: 900, whisperMs: 600 }]);
+  assert.deepStrictEqual(sum, { wer: 0.5 / 3, exact: 2, of: 3, latencyMedian: 900, latencyP90: 1000, whisperMedian: 600 });
+  const shown = check.table([{ option: 'best', rows: [{ wer: 0.25, latencyMs: 2000, whisperMs: 1700 }] }]);
+  assert.ok(shown.includes('| Best | small.en-q5_1, 5 | 25.0% | 0/1 | 2000 ms / 2000 ms | 1700 ms |'), shown);
   console.log('whisper: ok');
 })();

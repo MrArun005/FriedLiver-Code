@@ -536,6 +536,7 @@ let psFile = null;
 let vocabPath = null;
 let wakePath = null;
 let apps = [];
+let installedApps = []; // the Start menu's (or `installed`), for whisper's prompt
 /** Writes `text` to `file` unless it already says that. */
 function keep(file, text) {
   try { if (fs.readFileSync(file, 'utf8') === text) return; } catch { /* written below */ }
@@ -554,6 +555,7 @@ function prepare(dir, installed) {
   if (!names) { try { names = vocab.startMenuApps(); } catch { names = []; } }
   const v = vocab.vocabulary(names);
   apps = v.apps;
+  installedApps = vocab.hintApps(names);
   vocabPath = path.join(dir, 'vocab.txt');
   keep(vocabPath, vocab.vocabFile(v));
   wakePath = path.join(dir, 'wake.txt');
@@ -576,6 +578,8 @@ function setWakeName(names, bare = false, strict = false) {
 
 /** The app names the recognizer was told about (for correcting near-misses). */
 function knownApps() { return apps; }
+/** The installed apps for whisper's prompt, those people name often first (vocab.hintApps). */
+function hintApps() { return installedApps; }
 
 /** A partial or final with near-miss app names put right; other events as they are. */
 function corrected(e) {
@@ -760,8 +764,12 @@ const BYTES_PER_MS = 32;
  * Holding the shortcut: transcribed when it is let go. Nothing is written anywhere; the samples go when it is done.
  */
 class WhisperListener {
-  constructor(onEvent, { bin, model, names = () => [], apps = () => [], transcribeImpl = whisper.transcribe, pauseMs = 300, endMs = 1500, onFailure = () => {}, helper } = {}) {
-    Object.assign(this, { onEvent, bin, model, names, apps, transcribeImpl, pauseMs, endMs, onFailure });
+  /**
+   * names, apps, recent: for whisper's prompt (whisper.prompt), asked each time; recent is what was said lately.
+   * hearing: the Hearing choice's { beam, timeoutMs } (whisper.hearingOptions), asked each time.
+   */
+  constructor(onEvent, { bin, model, names = () => [], apps = () => [], recent = () => [], hearing = () => ({}), transcribeImpl = whisper.transcribe, pauseMs = 300, endMs = 1500, onFailure = () => {}, helper } = {}) {
+    Object.assign(this, { onEvent, bin, model, names, apps, recent, hearing, transcribeImpl, pauseMs, endMs, onFailure });
     this.helper = helper ? helper((e) => this.fromHelper(e)) : new WinListener((e) => this.fromHelper(e));
     this.ring = [];
     this.ringBytes = 0;
@@ -827,7 +835,8 @@ class WhisperListener {
     const audio = this.ep.audio();
     if (!audio.length) return '';
     try {
-      const r = await this.transcribeImpl(Buffer.from(audio), { bin: this.bin, model: this.model, promptText: whisper.prompt(this.names(), this.apps()) });
+      const { beam, timeoutMs } = this.hearing() || {};
+      const r = await this.transcribeImpl(Buffer.from(audio), { bin: this.bin, model: this.model, promptText: whisper.prompt(this.names(), this.apps(), this.recent()), ...(beam ? { beam } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
       const said = stripWake(r.text, this.names());
       if (said !== String(r.text || '').trim()) this.namedText = said;
       return said;
@@ -895,9 +904,11 @@ class WhisperListener {
  * CI: speech from a file through the same endpointing and whisper, as the app would hear it live. At each pause the
  * words so far are transcribed (timed); speech going on drops them. Resolves { text, latencyMs (from the end of the
  * speech to the words: the pause waited plus whisper's time), whisperMs, early (the final came at a pause, before a
- * long silence), dropped (transcripts dropped because speech went on) }.
+ * long silence), dropped (transcripts dropped because speech went on) }. apps, recent: for the prompt, as the app
+ * gives them; beam, timeoutMs: a Hearing choice's (whisper.hearingOptions), else Fast's.
  */
-async function replay(pcm, { bin, model, names = [], pauseMs = 300, chunkMs = 50, transcribeImpl = whisper.transcribe } = {}) {
+async function replay(pcm, { bin, model, names = [], apps = [], recent = [], beam = 1, timeoutMs = 30_000, pauseMs = 300, chunkMs = 50, transcribeImpl = whisper.transcribe } = {}) {
+  const promptText = whisper.prompt(names, apps, recent);
   const ep = new vad.Endpointer({ pauseMs });
   let last = null;
   let dropped = 0;
@@ -905,16 +916,16 @@ async function replay(pcm, { bin, model, names = [], pauseMs = 300, chunkMs = 50
     for (const ev of ep.push(pcm.subarray(at, Math.min(pcm.length, at + chunkMs * BYTES_PER_MS)))) {
       if (ev.type === 'resume' && last) { dropped++; last = null; }
       if (ev.type === 'pause') {
-        const r = await transcribeImpl(Buffer.from(ep.audio()), { bin, model, promptText: whisper.prompt(names) });
+        const r = await transcribeImpl(Buffer.from(ep.audio()), { bin, model, promptText, beam, timeoutMs });
         last = { text: stripWake(r.text, names), whisperMs: r.ms, waited: ev.atMs - ep.speechEndMs };
       }
     }
   }
   if (!last) {
-    const r = await transcribeImpl(Buffer.from(ep.audio()), { bin, model, promptText: whisper.prompt(names) });
+    const r = await transcribeImpl(Buffer.from(ep.audio()), { bin, model, promptText, beam, timeoutMs });
     last = { text: stripWake(r.text, names), whisperMs: r.ms, waited: pauseMs };
   }
   return { text: last.text, whisperMs: last.whisperMs, latencyMs: last.waited + last.whisperMs, early: finished(last.text), dropped };
 }
 
-module.exports = { PS_SCRIPT, prepare, knownApps, corrected, WinListener, WhisperListener, replay, stripWake, transcribeFile, setWakeName, wakeFile, trimWave };
+module.exports = { PS_SCRIPT, prepare, knownApps, hintApps, corrected, WinListener, WhisperListener, replay, stripWake, transcribeFile, setWakeName, wakeFile, trimWave };
