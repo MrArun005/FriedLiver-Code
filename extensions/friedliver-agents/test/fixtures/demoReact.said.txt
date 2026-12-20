@@ -1,3 +1,3 @@
-r1	Hey Fox. Make me a React counter app.
-r2	Hey Fox. Now test it in Chrome.
-r3	Hey Fox. Make the button blue.
+r1	Hey Maya. Make me a React counter app.
+r2	Hey Maya. Now test it in Chrome.
+r3	Hey Maya. Make the button blue.

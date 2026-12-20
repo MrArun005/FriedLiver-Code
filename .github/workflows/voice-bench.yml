@@ -1,6 +1,6 @@
 name: Voice bench
 
-# Word error rate and latency of what is said after the wake word ("Hey Fox, make me a React counter app"), on speech
+# Word error rate and latency of what is said after the wake word ("Hey Maya, make me a React counter app"), on speech
 # from a neural voice (Piper, en_US-ljspeech-high: public domain; the demo's lines and a few commands, two takes each):
 # Windows' own recognizer (System.Speech, before) against whisper.cpp models, CPU only, on CI's Windows runner, and the
 # Mac's on-device SFSpeechRecognizer against whisper.cpp on CI's Mac. Tables go to the run's summary
@@ -36,7 +36,7 @@ jobs:
           curl -fsSL -o "$voice/v.onnx" "$base/en_US-ljspeech-high.onnx"
           curl -fsSL -o "$voice/v.onnx.json" "$base/en_US-ljspeech-high.onnx.json"
           printf '%s  %s\n' 5d4f08ba6a2a48c44592eed3ce56bf85e9de3dd4e20df90541ae68a8310c029a "$voice/v.onnx" 7e1f4634af596d83cca997fb7a931ba80b70f8a316a2655ee69c55365e0ace14 "$voice/v.onnx.json" | sha256sum -c
-          # As the demo says them (demo/react's demo.yml): an easy pace with a pause after "Hey Fox", and slower again;
+          # As the demo says them (demo/react's demo.yml): an easy pace with a pause after "Hey Maya", and slower again;
           # a moment of quiet before and after.
           while IFS=$'\t' read -r id sentence; do
             [ -n "$id" ] || continue

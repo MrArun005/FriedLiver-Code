@@ -276,7 +276,7 @@ jobs:
           path: ${{ runner.temp }}/real-run
           if-no-files-found: warn
       # The owner's scenario (test/scenario.test.ts, docs/APP-CONTROL-PLAN.md): five requests spoken with a wake word
-      # ("Hey Thor"), heard by the Companion's own on-device recognizer, through FriedLiver's voice link, chat, queue and
+      # ("Hey Maya"), heard by the Companion's own on-device recognizer, through FriedLiver's voice link, chat, queue and
       # app control into an editor, Chrome and a drawing app, the agent's thinking scripted (no model key on CI).
       # Antigravity is installed where that works unattended; else VS Code stands in, and the run says so. Recorded:
       # desktop.mp4, stills and a JSON timeline go up as scenario-macos / scenario-windows.
@@ -369,7 +369,7 @@ jobs:
           name: scenario-overlap-${{ runner.os == 'macOS' && 'macos' || 'windows' }}
           path: ${{ runner.temp }}/scenario-overlap
           if-no-files-found: warn
-      # The owner's scenario again with hands-free on (one Allow, "Hey Jarvis, allow always"): the same requests by voice,
+      # The owner's scenario again with hands-free on (one Allow, "Hey Maya, allow always"): the same requests by voice,
       # and every card that still asks is counted; none may but the money stop. Windows, recorded.
       - name: The owner's scenario, hands-free
         if: always() && runner.os == 'Windows' && !inputs.coverage_only

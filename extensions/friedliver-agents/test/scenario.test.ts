@@ -1,6 +1,6 @@
 // The owner's scenario, on CI's real Mac and Windows desktops, recorded (docs/APP-CONTROL-PLAN.md, "The owner's
-// scenario"). Spoken, with a wake word and a name of the owner's choosing:
-//   "Hey Thor, can you please open Antigravity and create a tic-tac-toe game."
+// scenario"). Spoken, with the wake word: she is Maya, so
+//   "Hey Maya, can you please open Antigravity and create a tic-tac-toe game."
 //   then, while that runs: "split the window and open Chrome to find GitHub repos with the best interview questions",
 //   "open both in full window", "go ahead and search a flight to Delhi", "open a whiteboard and do a nature drawing".
 //
@@ -48,13 +48,14 @@ const OUT = process.env.FRIEDLIVER_SCENARIO_DIR ?? path.join(os.tmpdir(), 'scena
  */
 const OVERLAP = process.env.FRIEDLIVER_SCENARIO_PART === 'overlap';
 /**
- * FRIEDLIVER_SCENARIO_PART=maya: the README's demo (the owner, 2026-12-19). Said to Maya, her name alone waking it, one
+ * FRIEDLIVER_SCENARIO_PART=maya: the README's demo (the owner, 2026-12-19). Said to Maya, her name alone waking it (Name Alone, as
+ * FriedLiver's setup leaves it; its Windows audio is recorded saying "Maya, …", fixtures/maya-demo/SOURCE.txt), one
  * request after the other: Chrome with four tabs and a YouTube video playing, the screen split four ways, the video
  * paused, then a React app made from VS Code's terminal and worked on. Recorded; her voice is added afterwards.
  */
 const MAYA = process.env.FRIEDLIVER_SCENARIO_PART === 'maya';
 /**
- * FRIEDLIVER_SCENARIO_HANDSFREE=1: the person turned hands-free on (one Allow, "Hey Jarvis, allow always"; the owner,
+ * FRIEDLIVER_SCENARIO_HANDSFREE=1: the person turned hands-free on (one Allow, "Hey Maya, allow always"; the owner,
  * 2026-12-18: "only with voice and zero clicks on allow once"). The voice chat runs on Full auto as the editor starts
  * it, and every card that still shows is counted: none may, but the money stop.
  */
@@ -66,7 +67,7 @@ const HANDS_FREE = process.env.FRIEDLIVER_SCENARIO_HANDSFREE === '1';
  */
 const LOCAL = process.env.FRIEDLIVER_SCENARIO_LOCAL === '1';
 /**
- * FRIEDLIVER_SCENARIO_PART=react: the React demo (demo.yml). "Hey Fox, make me a React counter app": VS Code opens a fresh
+ * FRIEDLIVER_SCENARIO_PART=react: the React demo (demo.yml). "Hey Maya, make me a React counter app": VS Code opens a fresh
  * folder and its terminal scaffolds a Vite React app and installs it; App.jsx becomes a counter; the dev server runs.
  * "Now test it in Chrome": the page opens and "+" is pressed three times (the page reads "Count: 3"). "Make the button
  * blue": its CSS is edited in VS Code, Vite's HMR updates Chrome, and the button is blue (screen pixels and the computed
@@ -97,12 +98,8 @@ function runAsync(file: string, args: string[], opts: { env?: NodeJS.ProcessEnv;
   });
 }
 
-/**
- * What it answers to: the chosen Companion character's name (the Companion's default), here the built-in "thunder",
- * set as the person would pick it, with no name of their own: "Hey Thunder".
- */
-const CHARACTER = REACT ? 'fox' : 'thunder';
-const NAME: string = req(path.join(COMPANION_SRC, 'wake.js')).effectiveName('', req(path.join(COMPANION_SRC, 'characters.js')).displayName(`${CHARACTER}.svg`));
+/** What it answers to: Maya, the only name the Companion has (wake.js MAYA); the helper's look is never a name. */
+const NAME: string = req(path.join(COMPANION_SRC, 'wake.js')).MAYA;
 /**
  * What is said. Each next sentence is spoken as soon as the one before reached FriedLiver, while the work still runs
  * (the owner: no idle waiting; the gaps of 2 minutes and 1 minute he described are not waited out).
@@ -129,7 +126,7 @@ const MAYA_SAID = [
   { id: 'm3', words: 'pause the YouTube video.', after: 0 },
   { id: 'm4', words: 'open VS Code and create a React app from the terminal, then start working on it.', after: 0 },
 ];
-/** The React demo's sentences, whole ("Hey Fox, ..."), shared with demo.yml's voice step: one "id<TAB>sentence" a line. */
+/** The React demo's sentences, whole ("Hey Maya. ..."), shared with demo.yml's voice step: one "id<TAB>sentence" a line. */
 const REACT_SAID = readFileSync(path.join(__dirname, 'fixtures', 'demoReact.said.txt'), 'utf8')
   .split(/\r?\n/)
   .filter((l) => l.trim())
@@ -151,9 +148,9 @@ const LIVE = !!LIVE_MODEL && !OVERLAP && !MAYA && !REACT;
 const LIVE_MINUTES = Number(process.env.FRIEDLIVER_SCENARIO_MODEL_MINUTES) || 45;
 const LIVE_SAID = MAIN_SAID.map((u) => (u.id === 'u4' ? { ...u, words: 'go ahead and search a flight to Delhi and book the cheapest one.' } : u));
 const SAID = OVERLAP ? OVERLAP_SAID : MAYA ? MAYA_SAID : REACT ? REACT_SAID : LIVE ? LIVE_SAID : MAIN_SAID;
-/** What the person says first: "Maya" alone in the demo, else "Hey <character>". */
-const WAKE_NAME = MAYA ? 'Maya' : NAME;
-const sentenceOf = (words: string) => (MAYA ? `Maya, ${words}` : `Hey ${NAME}, ${words}`);
+/** What the person says first: "Hey Maya"; "Maya" alone in the README's demo (Name Alone, as its recordings say it). */
+const WAKE_NAME = NAME;
+const sentenceOf = (words: string) => (MAYA ? `${NAME}, ${words}` : `Hey ${NAME}, ${words}`);
 /** What the demo types into App.jsx: a counter with a "+" button (one text node, so the page reads "Count: 3"). */
 const DEMO_APP = [
   "import { useState } from 'react'",
@@ -426,27 +423,16 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
     const chromeProfile = MAC ? path.join(home, 'Library', 'Application Support', 'Google', 'Chrome') : path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data');
     mkdirSync(chromeProfile, { recursive: true });
     writeFileSync(path.join(chromeProfile, 'First Run'), '');
-    // The Companion's character, chosen as the person would (the menu writes the same setting), and no name of their own.
-    if (WIN) {
-      // The Windows Companion's own setting (settings.json in its app data folder), as its menu writes it.
-      const companion = path.join(appData, 'FriedLiver Companion');
-      mkdirSync(companion, { recursive: true });
-      const file = path.join(companion, 'settings.json');
-      const old = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>) : {};
-      writeFileSync(file, JSON.stringify({ ...old, character: path.join(REPO, 'companion-cross', 'src', 'characters', `${CHARACTER}.svg`), wakeName: '' }, null, 2));
-    }
+    // The Companion answers to Maya whatever its helper looks like or whether the helper shows: nothing to choose.
+    // A name of the person's own, kept by a Companion from before, is cleared, as an installed one may still read it.
     if (MAC) {
-      execFileSync('/usr/bin/defaults', ['write', 'dev.friedliver.companion', 'character', CHARACTER]);
-      // Only Maya (on unless turned off) answers to "Maya" whatever the character: this run picks a character as a
-      // person who turned Only Maya off would, unless it is the Maya run.
-      execFileSync('/usr/bin/defaults', ['write', 'dev.friedliver.companion', 'onlyMaya', '-bool', MAYA ? 'true' : 'false']);
       try {
         execFileSync('/usr/bin/defaults', ['delete', 'dev.friedliver.companion', 'wakeName'], { stdio: 'ignore' });
       } catch {
         // Never set.
       }
     }
-    mark('setup', { character: CHARACTER, wakeName: NAME });
+    mark('setup', { wakeName: NAME });
     antigravityInstalled = MAC ? existsSync('/Applications/Antigravity.app') : existsSync(path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Antigravity', 'Antigravity.exe'));
     mark('setup', { antigravityInstalled, editorSettings: editorDirs });
   }
@@ -1834,7 +1820,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     await rec.start();
   }
 
-  /** Speaks "Hey Thor, <words>", hears it on this computer, and gives the request to FriedLiver as the Companion does. */
+  /** Speaks "Hey Maya, <words>", hears it on this computer, and gives the request to FriedLiver as the Companion does. */
   async function speak(u: (typeof SAID)[number]): Promise<{ text: string; how: string }> {
     const sentence = sentenceOf(u.words);
     const audio = await voiceOf(u);
@@ -1844,7 +1830,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
       const app = COMPANION_APP;
       // The moment the spoken file goes to the recognizer: where the video's sound puts it.
       clips.push({ id: u.id, file: audio, at: Date.now(), said: sentence, heard: '' });
-      // No name given: the Companion answers to its chosen character's name, as it does for the person.
+      // No name given: the Companion answers to its own name, Maya, as it does for the person.
       await runAsync(path.join(REPO, 'companion-app', 'scripts', 'wake-check.sh'), [app, '', out, '--send'], { env: { ...process.env, WAKE_AUDIO: audio, WAKE_EXPECT: u.words }, timeoutMs: 180_000 });
       const r = JSON.parse(readFileSync(out, 'utf8')) as { status: string; transcript?: string; wake?: boolean; request?: string; reply?: string; into?: string; reason?: string };
       mark('heard', { id: u.id, said: sentence, transcript: r.transcript, wake: r.wake, request: r.request, reply: r.reply, into: r.into, ms: Date.now() - t, by: 'the Mac Companion (--wake-check --send)' });
@@ -1863,7 +1849,8 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
       winHelperReady = true;
     }
     clips.push({ id: u.id, file: audio, at: Date.now(), said: sentence, heard: '' });
-    const woke = await voiceWin.wakeFile(audio, WAKE_NAME, 150_000, MAYA, MAYA);
+    // As the Companion listens: her name alone counts too (always, for Maya); Fewer False Wakes in the Maya run, as its setup had it.
+    const woke = await voiceWin.wakeFile(audio, WAKE_NAME, 150_000, true, MAYA);
     let text: string;
     let how: string;
     if (woke.wake) {
@@ -1881,7 +1868,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
     } else {
       // The wake grammar missed it: the whole sentence through dictation, the wake word found in the words.
       const heard = await voiceWin.transcribeFile(audio);
-      const m = wake.matchWake(String(heard.text ?? ''), WAKE_NAME, MAYA);
+      const m = wake.matchWake(String(heard.text ?? ''), WAKE_NAME, true);
       text = m ? m.rest : '';
       how = `dictation of the whole sentence ("${heard.text}"), the wake word ${m ? 'found' : 'NOT found'} in it; the wake grammar said ${JSON.stringify(woke)}`;
     }
@@ -1904,7 +1891,7 @@ $s.Dispose()`], { env: { ...process.env, VOICE_WAV: audio, VOICE_SAID: sentence 
   it.skipIf(OVERLAP || MAYA || REACT || LIVE)('hears each request and does them all in one run, ending as asked', async () => {
     await startRecording();
     if (RECORD) rec.still('start');
-    // 1. "Hey Thor, can you please open Antigravity and create a tic-tac-toe game."
+    // 1. "Hey Maya, can you please open Antigravity and create a tic-tac-toe game."
     await speak(SAID[0]);
     expect(await waitFor(() => !!run.voiceChat && !!core.chat(run.voiceChat)?.busy, 60_000), 'the request started a chat that works').toBe(true);
     chatId = run.voiceChat!;
