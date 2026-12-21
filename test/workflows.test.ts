@@ -281,6 +281,23 @@ describe('GitHub workflows', () => {
     expect(installed).not.toContain('fromJSON(inputs.runners');
   });
 
+  it("answers only the runner's own Local Network question on the Mac, for the whole job, before the suites", () => {
+    const check = read('release-check.yml');
+    const start = check.indexOf("- name: Answer the runner's own Local Network question (macOS)");
+    expect(start).toBeGreaterThan(check.indexOf('- name: Install (macOS'));
+    expect(start).toBeLessThan(check.indexOf('- name: App-control tasks, in the installed app'));
+    expect(check.slice(start)).toMatch(/^- name: .*\n\s+if: runner\.os == 'macOS'\n\s+run: nohup bash extensions\/friedliver-agents\/test\/release\/runnerPrompt\.sh "\$RUNNER_TEMP\/release-check\/logs\/runner-prompt\.log" > \/dev\/null 2>&1 &\n/);
+    const js = fs.readFileSync(path.resolve(__dirname, '..', 'extensions', 'friedliver-agents', 'test', 'release', 'runnerPrompt.js'), 'utf8');
+    // The runner's agent's question and no other: FriedLiver's own prompts stay for the suites to see.
+    expect(js).toContain("se.processes.whose({ name: 'UserNotificationCenter' })");
+    expect(js).toContain('/hosted-compute/i.test(text)');
+    expect(js).toContain('/local networks?/i.test(text)');
+    expect(js).toContain("=== 'Allow'");
+    // An accessibility press: no pointer or key event the take-over watcher could take for the person's.
+    expect(js).toContain("actions.byName('AXPress').perform()");
+    expect(js).not.toMatch(/\.click\(|keystroke|key code|CGEvent/);
+  });
+
   it('keeps pull requests up to date by merging main, never rebasing', () => {
     const update = read('update-prs.yml');
     expect(update).toContain('/update-branch');

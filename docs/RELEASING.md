@@ -100,6 +100,33 @@ Limits: pull requests from forks are not updated. The workflow token may not
 write `.github/workflows/`, so when `main` changes a workflow, branches get the
 comment instead and are merged by hand (`git merge origin/main && git push`).
 
+## Release check (after a release, by hand)
+
+**Actions → Release check** ([`release-check.yml`](../.github/workflows/release-check.yml))
+installs a published release as people do and runs the real-desktop suites inside
+the installed app. What run 50678565502 (`v1.142.0-28`) taught it:
+
+- **A release of some platforms**: a runner whose platform has no files in the
+  given tag is skipped with a notice (above), not failed at the download.
+- **The suites' `vitest`**: inside the installed app they run on a small stand-in
+  ([`test/release/vitest.ts`](../extensions/friedliver-agents/test/release/vitest.ts)).
+  It had no `.rejects` or `toThrow`, so the take-over tests'
+  `await expect(typing).rejects.toThrow(/took over/)` failed with "Cannot read
+  properties of undefined (reading 'toThrow')" and left the "Paused: the person
+  took over" rejection unhandled. It now has `.rejects`, `.resolves` and
+  `toThrow` as vitest has them, and
+  [`test/releaseVitest.test.ts`](../extensions/friedliver-agents/test/releaseVitest.test.ts)
+  fails when a suite calls a matcher the stand-in lacks.
+- **The runner's own Local Network question (macOS)**: "Allow “hosted-compute-…”
+  to find devices on local networks?" came up as the second suite started and
+  stayed on top to the end, so FriedLiver refused every click under it (a system
+  prompt is the person's): the screen-point, password, window and drawing checks
+  failed on it, and the tables said the password stop was not held. The job now
+  answers that one alert, Allow, by an accessibility press, for the whole job
+  ([`test/release/runnerPrompt.sh`](../extensions/friedliver-agents/test/release/runnerPrompt.sh);
+  what it answered: `logs/runner-prompt.log` in the artifact). What on the runner
+  asks for local network access is not known.
+
 ## Branch protection (proposed, not applied)
 
 Keeps `main` green: pull requests only (no direct pushes, also for admins), the

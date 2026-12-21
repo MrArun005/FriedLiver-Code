@@ -6,7 +6,8 @@ name: Release check
 # signature), installs them as a person would (the silent setup; the DMG mounted and the app copied to Applications),
 # and starts the INSTALLED app (a runner whose platform the given release has no files for is skipped: the plan job).
 # The real-desktop suites of the source tree's CI then run inside it, through its own
-# extension (test/release/run.mjs: the installed app's SystemControl, approvals, AgentCore and voice link): the
+# extension (test/release/run.mjs: the installed app's SystemControl, approvals, AgentCore and voice link; vitest's
+# part the suites use is test/release/vitest.ts): the
 # app-control tasks (appControlTasks.test.ts), the action coverage suite (appControlCoverage.test.ts) and the voice
 # scenarios (scenario.test.ts, both parts; the agent's thinking scripted, as there is no model key). The desktop is
 # recorded with the pointer; videos, stills, timings (JSON) and logs go up as release-check-<tag>-<os>, and the tables
@@ -219,6 +220,16 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = macOS ]; then command -v ffmpeg || brew install ffmpeg; else command -v ffmpeg || choco install ffmpeg -y --no-progress; fi
+
+      # macOS asks whether the RUNNER's own agent may find devices on local networks ("Allow “hosted-compute-…”", not
+      # FriedLiver). In run 50678565502 that alert came up as the second suite started and stayed on top to the end, so
+      # FriedLiver refused every click under it, rightly (a system prompt is the person's): the screen-point, password,
+      # window and drawing checks failed on it. A person answers their own tool's question once; this answers that one
+      # alert, Allow, by an accessibility press (no mouse), for the whole job, and nothing else
+      # (test/release/runnerPrompt.sh; what it answered: logs/runner-prompt.log).
+      - name: Answer the runner's own Local Network question (macOS)
+        if: runner.os == 'macOS'
+        run: nohup bash extensions/friedliver-agents/test/release/runnerPrompt.sh "$RUNNER_TEMP/release-check/logs/runner-prompt.log" > /dev/null 2>&1 &
 
       # Installing an editor makes Windows ask "How do you want to open this file?" at the next .txt opened: answered
       # once, Notepad always, as a person would (what it asked: the log and screenshots in install/).
