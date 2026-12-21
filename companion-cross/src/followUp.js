@@ -49,10 +49,36 @@ const FEEDBACK = /^(?:it|that|this)(?:'s| is| was)? (?:not|still|wrong|broken|to
 /** The editor's instant tab and repeat commands that do not start with a verb ("next tab", "a bit more", "same again"). */
 const INSTANT = /^(?:the )?(?:next|previous|prev|last) (?:tab|song|track|page|one)$|^(?:a (?:little|bit|little bit|lot) |much |some )?more$|^(?:same again|one more time)$/;
 
+/**
+ * What a lead-in before a request starts with: where or when the request is about ("In the South region, last quarter,
+ * which product…", "For this file, add tests"). Only these: other words before a comma stay background talk.
+ */
+const LEAD_IN = new Set(['in', 'on', 'at', 'for', 'from', 'by', 'during', 'after', 'before', 'within', 'over', 'under', 'across', 'around',
+  'since', 'until', 'between', 'last', 'next', 'this', 'today', 'tomorrow', 'yesterday', 'tonight', 'first', 'here', 'there']);
+/** A lead-in is short: a clause of more words is a sentence of its own. */
+const LEAD_IN_WORDS = 5;
+
 /** Lower case words, the apostrophe kept ("that's"), any recognizer's curly one made straight. */
 function words(text) {
   return String(text == null ? '' : text).replace(/[‘’]/g, "'").toLowerCase().normalize('NFKD').replace(/\p{M}+/gu, '')
     .replace(/[^\p{L}\p{N}' ]+/gu, ' ').split(/\s+/).map((w) => w.replace(/^'+|'+$/g, '')).filter(Boolean);
+}
+
+/**
+ * The words after the lead-ins at the start ("In the South region, last quarter, which product…" → "which product…"),
+ * or null when it does not start with one, or nothing comes after them. A lead-in is a clause up to a comma, of at most
+ * LEAD_IN_WORDS words, whose first word is in LEAD_IN.
+ */
+function afterLeadIns(text) {
+  const clauses = String(text == null ? '' : text).split(',');
+  let n = 0;
+  while (n < clauses.length - 1) {
+    const w = words(clauses[n]);
+    if (!w.length || w.length > LEAD_IN_WORDS || !LEAD_IN.has(w[0])) break;
+    n++;
+  }
+  const rest = clauses.slice(n).join(',').trim();
+  return n && words(rest).length ? rest : null;
 }
 
 /** Whether something said ends with a question ("Which file?", "…the red one or the blue one?”"). */
@@ -102,7 +128,15 @@ function judge({ text, confidence, named = false, names = [], bare = false, aske
   if (VERBS.has(rest[0]) || ASKING.test(said)) return { send: true, why: 'request' };
   if (QUESTIONS.has(rest[0]) || asks(text)) return { send: true, why: 'question' };
   if (FEEDBACK.test(said)) return { send: true, why: 'feedback' };
+  // A request after where or when it is about: judged by what follows the lead-ins ("In the South region, last quarter,
+  // which product had the lowest margin" was dropped: it starts with "in"). Background talk with a lead-in ("In the
+  // morning, we went out") still reads as no request.
+  const after = afterLeadIns(text);
+  if (after !== null) {
+    const r = judge({ text: after, confidence });
+    if (r.send) return { send: true, why: `${r.why} after a lead-in` };
+  }
   return { send: false, why: 'not a request' };
 }
 
-module.exports = { judge, asks, continuesLast, MIN_CONFIDENCE, MIN_WORDS, CONTINUE_MS };
+module.exports = { judge, asks, continuesLast, afterLeadIns, MIN_CONFIDENCE, MIN_WORDS, CONTINUE_MS };

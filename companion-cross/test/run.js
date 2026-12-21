@@ -745,6 +745,25 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
   for (const t of ['That no one', 'atlanta and', 'That no one.', 'Atlanta and.', 'the weather is nice today', 'yeah', 'okay', 'no', 'open', 'um uh', '', 'I told him about it'])
     assert.strictEqual(send(t).send, false, `dropped: ${t} (${send(t).why})`);
   assert.strictEqual(send('That no one').why, 'not a request');
+  // A request after where or when it is about (a Linux run: "In the South region, last quarter, …" was never taken,
+  // reworded it was): judged by what follows the lead-ins. Background talk with a lead-in is still dropped.
+  for (const t of ['In the South region, last quarter, which product had the lowest margin', 'In the South region, last quarter, which product had the lowest margin?',
+    'In the South region, last quarter, show me the product with the lowest margin.', 'For this file, add tests'])
+    assert.strictEqual(send(t).send, true, `sent after a lead-in: ${t} (${send(t).why})`);
+  assert.strictEqual(send('In the South region, last quarter, which product had the lowest margin').why, 'question after a lead-in');
+  for (const t of ['In the morning, we went to the park', 'In the morning we went to the park', 'Last quarter, the numbers were fine', 'At the time, nobody knew', 'In the South region, last quarter,'])
+    assert.strictEqual(send(t).send, false, `dropped: ${t} (${send(t).why})`);
+  assert.strictEqual(fu.afterLeadIns('In the South region, last quarter, which product'), 'which product');
+  assert.strictEqual(fu.afterLeadIns('In the morning we went out'), null, 'no comma: no lead-in');
+  assert.strictEqual(fu.afterLeadIns('In the very long and winding south east region of it, show it'), null, 'a long clause is a sentence of its own');
+  // Stopped at a comma ("…, last quarter,"): mid-thought, so the listener waits for the longer quiet and the next words
+  // go on with it (unfinished.js, as the editor reads it).
+  {
+    const un = require('../src/unfinished.js');
+    assert.strictEqual(un.isUnfinished('In the South region, last quarter,'), true);
+    assert.strictEqual(un.isUnfinished('In the South region, last quarter, which product had the lowest margin?'), false);
+    assert.strictEqual(fu.continuesLast({ text: 'In the South region, last quarter,', at: 1000 }, 2000), true, 'the rest of it is taken after the pause');
+  }
   // Follow-ups to her keep working: a request, a connector before it, a stop, a question, a word on what was just done.
   for (const t of ['and make it blue', 'now open Chrome', 'Now open Chrome.', 'stop', 'Stop.', 'cancel that', 'never mind', 'okay stop', 'undo', 'again', 'a bit more',
     'next tab', 'scroll down', 'thank you, now open Notes', 'what time is it', 'Is it done?', 'can you make it bigger', 'I want a dark theme', "let's try again",

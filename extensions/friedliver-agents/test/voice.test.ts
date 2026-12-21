@@ -356,7 +356,7 @@ describe('an unfinished thought', () => {
   });
 
   it('stops mid-thought: nothing, one word without its full stop, or a last word more must follow', () => {
-    for (const t of ['', '  ', '...', 'YouTube', 'Hi, please open', 'Hi please open.', 'Hi, please open…', 'find the', 'Search for', 'go to the', 'open YouTube and', 'Play the most', 'Okay.', 'hmm', 'show me (the', 'I want to watch “the']) {
+    for (const t of ['', '  ', '...', 'YouTube', 'Hi, please open', 'Hi please open.', 'Hi, please open…', 'find the', 'Search for', 'go to the', 'open YouTube and', 'Play the most', 'Okay.', 'hmm', 'show me (the', 'I want to watch “the', 'In the South region, last quarter,']) {
       expect(isUnfinished(t), t).toBe(true);
     }
     for (const t of ['YouTube.', 'Open YouTube', 'Open YouTube.', 'the Sidemen channel', 'most popular video', 'Stop!', 'Which one?', 'open notes;', 'Open the file']) {
@@ -370,7 +370,7 @@ describe('an unfinished thought', () => {
   });
 });
 
-const SAMPLES = ['', 'YouTube', 'YouTube.', 'Hi, please open', 'Hi please open.', 'Open YouTube.', 'and then', 'The most', 'most popular video', 'open notes;', 'find “the', 'Okay.'];
+const SAMPLES = ['', 'YouTube', 'YouTube.', 'Hi, please open', 'Hi please open.', 'Open YouTube.', 'and then', 'The most', 'most popular video', 'open notes;', 'find “the', 'Okay.', 'In the South region, last quarter,', 'last quarter,”'];
 
 describe('a request said with pauses: one request', () => {
   const final = (utterance: string, text: string, extra: object = {}): VoiceIn => ({ type: 'final', utterance, seq: 99, text, ...extra });
@@ -400,6 +400,15 @@ describe('a request said with pauses: one request', () => {
     expect(s.nextDeadline()).toBe(2000 + DEFAULT_VOICE_TIMING.unfinishedMs);
     s.take(final('u3', 'the Sidemen channel.'), 3000);
     expect(s.tick(3000 + DEFAULT_VOICE_TIMING.continueMs)).toEqual([{ kind: 'send', text: 'Hi, please open YouTube and the Sidemen channel.', first: true }]);
+  });
+
+  it('"In the South region, last quarter," … "which product had the lowest margin?": a comma at the end waits for the rest', () => {
+    // A Linux run: the speaker paused after "quarter," and the rest came as an utterance of its own.
+    const s = new VoiceSession();
+    expect(s.take(final('u1', 'In the South region, last quarter,'), 0)).toEqual([]);
+    expect(s.nextDeadline()).toBe(DEFAULT_VOICE_TIMING.unfinishedMs);
+    expect(s.take(final('u2', 'Which product had the lowest margin?'), 2000)).toEqual([]);
+    expect(s.tick(2000 + DEFAULT_VOICE_TIMING.continueMs)).toEqual([{ kind: 'send', text: 'In the South region, last quarter Which product had the lowest margin?', first: true }]);
   });
 
   it('sends an unfinished request alone once nothing more comes in 2.5 s', () => {

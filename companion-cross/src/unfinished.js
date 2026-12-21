@@ -19,13 +19,15 @@ function bareWords(text) {
 
 /**
  * Whether these words stop mid-thought, so more is coming after a pause: nothing; one word without a closing . ? !
- * ("YouTube"); or a last word from UNFINISHED_WORDS ("Hi, please open", "Open the.", "most"). Ending in . ? ! is
+ * ("YouTube"); a comma at the end (whisper writes one where the speaker paused mid-sentence: "In the South region, last
+ * quarter,"); or a last word from UNFINISHED_WORDS ("Hi, please open", "Open the.", "most"). Ending in . ? ! is
  * finished otherwise ("Open YouTube.").
  */
 function isUnfinished(text) {
   const all = bareWords(text);
   if (!all.length) return true;
   if (all.length === 1 && !/[.?!]["'”’)\]]*$/.test(String(text).trim())) return true;
+  if (/,["'”’)\]]*$/.test(String(text).trim())) return true;
   return UNFINISHED.has(all[all.length - 1]);
 }
 

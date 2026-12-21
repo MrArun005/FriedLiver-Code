@@ -328,13 +328,15 @@ function bareWords(text: string): string[] {
 
 /**
  * Whether these words stop mid-thought, so more is coming after a pause: nothing; one word without a closing . ? !
- * ("YouTube"); or a last word from UNFINISHED_WORDS ("Hi, please open", "Open the.", "most"). Ending in . ? ! is
- * finished otherwise ("Open YouTube.").
+ * ("YouTube"); a comma at the end ("In the South region, last quarter,"); or a last word from UNFINISHED_WORDS ("Hi,
+ * please open", "Open the.", "most"). Ending in . ? ! is finished otherwise ("Open YouTube.").
  */
 export function isUnfinished(text: string): boolean {
   const all = bareWords(text);
   if (!all.length) return true;
   if (all.length === 1 && !/[.?!]["'”’)\]]*$/.test(String(text).trim())) return true;
+  // A comma at the end: whisper writes one where the speaker paused mid-sentence ("In the South region, last quarter,").
+  if (/,["'”’)\]]*$/.test(String(text).trim())) return true;
   return UNFINISHED.has(all[all.length - 1]);
 }
 
@@ -649,7 +651,8 @@ export class VoiceSession {
       } else if (first) send = { ...a, utterance: first };
       // The utterance's last words: the request waits a moment for words that go on with it.
       if (message.type === 'final' && u.ended) {
-        const unfinished = isUnfinished(send.text);
+        // Its comma at the end was trimmed off the request (send): as said, it stopped mid-sentence (isUnfinished).
+        const unfinished = isUnfinished(send.text) || /,["'”’)\]]*$/.test(message.text.trim());
         const ms = unfinished ? this.timing.unfinishedMs : this.timing.continueMs;
         if (ms > 0) {
           res.push(...this.release());
