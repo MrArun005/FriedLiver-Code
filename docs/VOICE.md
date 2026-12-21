@@ -635,8 +635,9 @@ on-device recognizer), so whisper.cpp does it (`companion-cross/src/wake-linux.j
   where it ended. Not her name: the sound is dropped at once (zeroed).
 - **What it costs.** No whisper run for a stretch under **250 ms**, at most its first **3 s** (a long stretch is
   transcribed once, while it goes on, and not again until a pause), **one whisper at a time** (a stretch that ends
-  while one runs is dropped, not queued), whisper on at most half the cores (at most 4), and none while Maya speaks or
-  in the orb's 30 s quiet after a stop (those stretches are not even transcribed). A steady sound that never pauses
+  while one runs is dropped, not queued), whisper on at most half the cores (at most 4), and none while Maya speaks
+  (those stretches are not even transcribed). Right after the orb's Stop her name still wakes her: its 30 s quiet only
+  keeps her from listening again by herself, and a request said by name is a new one. A steady sound that never pauses
   (a fan) is taken as the room's quiet after 10 s. In a quiet room nothing runs. While people talk near it, each
   stretch costs one whisper run: on CI's Windows runner base.en q8_0 took a median 549 ms for a request of a few
   seconds on 4 vCPUs (above), so roughly half a second of a few cores per stretch; **on Linux this is not measured
@@ -787,15 +788,35 @@ The Companion streams each utterance (one press of the mic) as the recognizer re
 so far, again and again, then a final one when you let go. The editor (`src/shared/voice.ts`) acts on it:
 
 - **Start** at the end of the utterance (its `final`), or earlier only with a finished sentence (. ? !, at least
-  two words, not ending on a word more must follow) the speaker has moved past: "Open Notes. And then…" sends
-  "Open Notes." while you go on. Words that hold still in a pause are not sent any more (they were, after 0.5 s: a
+  two words, not ending on a word more must follow) the speaker has moved past, and only into the voice chat that is
+  already there: "Open Notes. And then…" sends "Open Notes." into it while you go on. With no voice chat yet (or with
+  separate tasks on) the whole utterance is one request at its end: "Open Notes. Type hello." starts one chat with
+  both sentences. Before, a Linux run started "Open Notes." on its own and "Type hello." became a second task in a
+  second chat, both acting on the same window. Two sentences are never one instant command either ("Open Notes. Type
+  hello." had opened an app called "Notes Type Hello"). Words that hold still in a pause are not sent any more (they were, after 0.5 s: a
   one-second pause in "Hi, please open… YouTube…" sent "Hi please open" on its own). The request then waits a
   moment for more (below).
 - **Follow up**: words after that go to the same request as more input. Where the agent takes messages during a
   turn (Claude's adapter does) they go into the running turn at once; otherwise they wait right after it.
 - **Stop** on a stop phrase said on its own, once it has held for half a second (so "stop the server" is not
   cut short), or as its own clause ("delete the build folder, no, stop": the unsent part is dropped with it).
-  It stops the turn, drops what was queued behind it, and calls whatever else registered to stop (below).
+  It stops the turn, drops what was queued behind it, and calls whatever else registered to stop (below). It ends
+  what was running and nothing more: the next request runs. A request said in the same breath ("Stop. Open Notes
+  instead") says "Done" when it is done (it was taken for stopped too, since it began in the same millisecond), and
+  the app-control halt the spoken stop left ends before the next request's first step (below), so that step does not
+  wait on a card nobody is in front of.
+- **One chat.** Everything said goes into the one voice chat while it goes on (working, used in the last 5 minutes,
+  or waiting for the answer to its question), and after that into a new one: never back into an older chat because
+  the words look alike. (Separate tasks, below, are the opt-in exception.)
+- **A card waiting for your click** (an approval in a voice chat): spoken words never approve anything. "Yes",
+  "allow it", "go ahead" said while one waits are not sent to the agent: that chat comes to the front with the card in
+  view, and Maya says "It needs your click in FriedLiver: Wants to type in Kate. Click Allow there; a spoken yes
+  can't allow it." (`voice.ts` `isSpokenYes`, `voiceRun.ts` `cardWaiting`). The Companion's line for it says what
+  is asked first, then which chat ("Claude needs you: Wants to type in Kate · Open Notes. Type hello."; the feed's
+  `ask`, `shared/companionFeed.ts` `cardAsk`), and a click on it, or a chat in the Agents menu, opens that chat with
+  its card in view through `friedliver://friedliver.friedliver-agents/chat?id=<chat>` (extension.ts `handleUri`;
+  Windows and Linux: `island.js` `openLink`). The link only shows the chat. On the Mac the line reads the same
+  feed; its click still only brings FriedLiver forward.
 - **Never empty, never twice**: what was handled is remembered by its letters, so a recognizer respelling
   "TextEdit" as "text edit" does not resend it; "um" and punctuation alone are never sent; lines that arrive
   out of order are ignored.
@@ -961,16 +982,21 @@ own, in a chat of its own, and the tasks work at once. A later request about one
 | "Make it bigger" | the task spoken to last |
 
 - **How it picks, without a model:** the words a request shares with each task: what was asked of it (counted
-  twice) and what its agent answered when it was done (so "the buttons" it made finds the game). Asking words and
-  the apps the work happens in ("open", "change", "Chrome", "VS Code") are not a topic: two things in Chrome are two
-  tasks. On a tie, the task spoken to last. A request that points back ("make it bigger", "do that again") and says
+  twice) and what its agent answered when it was done (so "the buttons" it made finds the game). Only on purpose:
+  two shared words or more, or one said as a thing already there ("the game", "that flight", "the reset button").
+  One word in passing is not enough: "search the weather in Delhi" is not the flight to Delhi (a Linux run sent a new
+  request into an old chat because the words looked alike). Asking words, everyday words ("hello", "text", "list")
+  and the apps the work happens in ("open", "change", "Chrome", "VS Code", "Notes", "Terminal") are not a topic: two
+  things in Chrome are two tasks. On a tie, the task spoken to last. A request that points back ("make it bigger", "do that again") and says
   little else goes to the task spoken to last, within 10 minutes. Nothing shared: a new task.
 - **Said aloud:** a request that goes back to an earlier task (not the one just spoken to) is answered "Back to
   “make a tic-tac-toe game in VS…”", the first words of that task, so you know where it went without looking.
 - **"How's it going?"** with no agent named is answered from the tasks, with no model: "One task working: “make a
   tic-tac-toe game”. Finished: “find me a flight to Delhi”."
 - **Forgetting:** a task not spoken to for 30 minutes and not working is no longer looked for; at most 12 are kept.
-- **The rest of a sentence** goes where its start went: "make a game … with a reset button" is one task.
+- **The rest of a sentence** goes where its start went: "make a game … with a reset button" is one task. So does what
+  to do in the place the last task only opened, said within 30 s as a request of its own ("Open Notes." … "Type
+  hello.": `dispatch.ts` `goesOnFrom`), unless it starts a job of its own ("Open Notes." … "Find me a flight").
 - **Two jobs in one breath** are two tasks: "Hey Captain, make a tic-tac-toe game and find me a flight to Delhi". A part
   is a task of its own when it starts a job (find, search, book, play, open…), points back at nothing ("it", "that"),
   shares no topic with what came before, and what came before was more than opening a place: "open Chrome and search
@@ -992,12 +1018,17 @@ command and the pointer's Stop pill. The interface:
 // extensions/friedliver-agents/src/host/voiceRun.ts
 export interface VoiceStopListener {
   voiceStop(chatId: string | undefined): void | Promise<void>;
+  /** Once, before the first request after a stop: what the stop halted must not hold the new request. */
+  voiceGo?(chatId: string | undefined): void | Promise<void>;
 }
 // extension.ts: FriedLiver.onVoiceStop(listener): vscode.Disposable
 ```
 
-Registered where `SystemControl` is made:
-`context.subscriptions.push(this.onVoiceStop({ voiceStop: () => system.stop('Stopped by the person (said "stop").') }))`.
+Registered where `SystemControl` is made: `voiceStop` calls `system.stop('Stopped by the person (said "stop").')`, and
+`voiceGo` resumes app control when that spoken stop is still what halts it (`system.paused()` is its reason). A halt
+from the Stop command, Esc twice, the pointer's Stop pill or the person taking over is left as it is: the next step
+there still asks. Not checked on a real desktop: that a request said right after a spoken stop acts in an app without
+a card (the unit tests cover `VoiceRun` calling `voiceGo`, not `SystemControl` itself).
 
 ## Meeting notes
 
