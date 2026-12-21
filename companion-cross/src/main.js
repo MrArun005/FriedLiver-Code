@@ -1031,6 +1031,7 @@ function followUpDropped(why) {
       if (!voiceNow.utterance || !voiceNow.followUp || voiceNow.heardAny) return;
       voiceNow.status = `Not sent: “${shown}” didn't sound like a request. Still listening…`;
       voiceUpdate();
+      if (orbOnly()) say(`Not sent: “${shown}” didn't sound like a request`);
     });
   }, 300);
 }
@@ -1177,7 +1178,7 @@ async function whisperPrepare() {
     whisperNow.getting = null;
     whisperNow.refused = { id: want, at: Date.now() };
     console.error('whisper model', err);
-    say(`Couldn't get the speech model (${voice.clean(err.message).slice(0, 120)}); ${whisperNow.state === 'ready' ? 'the model I have keeps hearing you' : WIN_VOICE ? "Windows' recognizer listens instead" : 'voice waits for it; try again later'}.`, { sticky: true });
+    say(`Couldn't get the speech model: ${voice.modelError(err && err.message)}; ${whisperNow.state === 'ready' ? 'the model I have keeps hearing you' : WIN_VOICE ? "Windows' recognizer listens instead" : 'voice waits for it; try again later'}.`, { sticky: true });
     refreshTray();
   }
 }
@@ -1196,7 +1197,7 @@ function makeListener() {
       bin: whisperNow.bin, model: whisperNow.model, names: () => wakeNames(), apps: () => [],
       recent: () => whisper.conversation(saidLately),
       hearing: () => whisper.hearingOptions(settings.hearing),
-      onFailure: (err) => { whisperNow.failed++; console.error('whisper', err); if (whisperNow.failed >= 2) { listener?.dispose(); listener = null; } },
+      onFailure: (err) => { whisperNow.failed++; console.error('whisper', err); if (whisperNow.failed >= 2) { listener?.dispose(); listener = null; say(`Voice is off: ${linuxNotReady()}`, { sticky: true }); wakeShown(); } },
       helper: (onEvent) => new voiceLinux.LinuxMic(onEvent, { open: linuxMic().open, wake: linuxWake() }),
       muted: herVoice,
     });
@@ -1207,7 +1208,7 @@ function makeListener() {
       apps: () => (voiceWin.hintApps().length ? voiceWin.hintApps() : voiceWin.knownApps()),
       recent: () => whisper.conversation(saidLately),
       hearing: () => whisper.hearingOptions(settings.hearing),
-      onFailure: (err) => { whisperNow.failed++; console.error('whisper', err); if (whisperNow.failed >= 2) { listener?.dispose(); listener = null; } },
+      onFailure: (err) => { whisperNow.failed++; console.error('whisper', err); if (whisperNow.failed >= 2) { listener?.dispose(); listener = null; say("Accurate speech stopped: the speech engine failed twice. Windows' recognizer listens instead; Settings › Hearing tries it again.", { sticky: true }); } },
       muted: herVoice,
     });
   }

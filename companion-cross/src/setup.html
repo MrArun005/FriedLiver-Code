@@ -51,7 +51,7 @@
   function draw(v) {
     view = v;
     for (const el of document.querySelectorAll('.phrase')) el.textContent = v.phrase;
-    for (const el of document.querySelectorAll('.app')) el.textContent = v.platform === 'darwin' ? 'TextEdit' : 'Notepad';
+    for (const el of document.querySelectorAll('.app')) el.textContent = v.platform === 'darwin' ? 'TextEdit' : v.platform === 'linux' ? 'Text Editor' : 'Notepad';
     $('wake').checked = v.wakeWord;
     $('wake').disabled = !!v.voice;
     if (v.voice) $('wake-note').textContent = v.voice;

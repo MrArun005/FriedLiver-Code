@@ -1093,6 +1093,23 @@ require('./voice-ack.js').catch((err) => { console.error(err); process.exitCode 
 require('./voice-twice.js').catch((err) => { console.error(err); process.exitCode = 1; });
 // Maya never hears herself: her voice is silence to every listener while she speaks.
 require('./her-voice.js').catch((err) => { console.error(err); process.exitCode = 1; });
+// A failure is said in plain words, never silent (a Linux run): the model download, whisper failing twice, a
+// follow-up dropped while only the orb shows.
+{
+  const vo = require('../src/voice.js');
+  for (const raw of ['getaddrinfo ENOTFOUND huggingface.co', 'net::ERR_CONNECTION_REFUSED', 'fetch failed', 'HTTP 403 Forbidden', 'connect ETIMEDOUT 1.2.3.4:443', 'self-signed certificate in certificate chain'])
+    assert.strictEqual(vo.modelError(raw), 'no connection to huggingface.co, or it is blocked here', raw);
+  assert.strictEqual(vo.modelError('the model did not match its checksum'), 'the download was damaged');
+  assert.strictEqual(vo.modelError('ENOSPC: no space left on device'), 'the download failed');
+  assert.strictEqual(vo.modelError(undefined), 'the download failed');
+  const m = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+  assert.ok(m.includes("say(`Couldn't get the speech model: ${voice.modelError(err && err.message)}; "), 'no raw error');
+  assert.ok(m.includes("say(`Voice is off: ${linuxNotReady()}`, { sticky: true }); wakeShown();"), 'Linux: whisper failing twice is said');
+  assert.ok(m.includes("say(\"Accurate speech stopped: the speech engine failed twice."), 'Windows: so is the fall back to its own recognizer');
+  assert.ok(m.includes("if (orbOnly()) say(`Not sent: “${shown}” didn't sound like a request`);"), 'a dropped follow-up shows on the orb');
+}
+// The setup's example names the platform's own text editor: never Notepad on Linux (a Linux run).
+assert.ok(fs.readFileSync(path.join(__dirname, '..', 'src', 'setup.html'), 'utf8').includes("v.platform === 'darwin' ? 'TextEdit' : v.platform === 'linux' ? 'Text Editor' : 'Notepad'"));
 
 // ---- whisper-cli: checked against the checksum shipped beside it (whisper.js binaryOk) ----
 {

@@ -289,6 +289,17 @@ function micMessage(raw, platform = process.platform) {
     ? { text: 'No microphone found — check Windows Settings → Privacy → Microphone, or plug one in. Click here to open those settings.', action: 'mic-settings' }
     : { text: platform === 'darwin' ? 'No microphone found — check System Settings → Privacy & Security → Microphone, or plug one in.' : 'No microphone found — check your sound settings, or plug one in.' };
 }
+/**
+ * Why the speech model did not download, in plain words (a Linux run showed the raw error when the download was
+ * blocked): no connection or blocked, a file that did not match its checksum, or the download failing otherwise.
+ */
+function modelError(raw) {
+  const t = String(raw || '');
+  if (/checksum|sha-?256|did not match/i.test(t)) return 'the download was damaged';
+  if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|net::ERR_|fetch failed|network|proxy|certificate|\b(403|407|451)\b|blocked|offline|timed? ?out/i.test(t)) return 'no connection to huggingface.co, or it is blocked here';
+  return 'the download failed';
+}
+
 /** Said when the microphone worked but nothing was recognized: never a silent "Listening…" that just closes. */
 const NOT_CAUGHT = "Didn't catch that — try again, or type it below.";
 /** How long the panel stays up after that, for typing (ms). */
@@ -326,4 +337,4 @@ function endsTalk(text) {
   while (w.length && AROUND_END.has(w[w.length - 1])) w.pop();
   return w.length > 0 && w.length <= 6 && ENDS.test(w.join(' '));
 }
-module.exports = { TALK_WINDOWS, DEFAULT_TALK_SECONDS, talkWindowMs, endsTalk, NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, spokenReply, pickLink, utteranceIds, support, wakeSupport, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard, SESSION_SHORTCUT, SWITCH_SHORTCUT, sessionAction, runningAfter, draftAfter, withDraft, switchDraft, sentWithDraft };
+module.exports = { modelError, TALK_WINDOWS, DEFAULT_TALK_SECONDS, talkWindowMs, endsTalk, NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, spokenReply, pickLink, utteranceIds, support, wakeSupport, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard, SESSION_SHORTCUT, SWITCH_SHORTCUT, sessionAction, runningAfter, draftAfter, withDraft, switchDraft, sentWithDraft };
