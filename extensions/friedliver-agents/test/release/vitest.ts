@@ -1,8 +1,9 @@
 // The part of vitest the real-desktop suites use, for running them inside the installed FriedLiver (run.mjs bundles a
 // suite with `vitest` pointing here). Same order and defaults as vitest with this folder's config: suites and tests in
 // order, beforeAll/afterAll around them, 30 s a test and 10 s a hook unless given, ctx.skip(), runIf/skipIf, and the
-// matchers the suites call. A test that times out is failed and left behind, as vitest does; a hook that times out
-// is failed but waited for a while longer, so the results it writes are not lost when the app exits.
+// matchers the suites call, with .not, .rejects, .resolves and toThrow (test/releaseVitest.test.ts). A test that times
+// out is failed and left behind, as vitest does; a hook that times out is failed but waited for a while longer, so the
+// results it writes are not lost when the app exits.
 import { isDeepStrictEqual, inspect } from 'node:util';
 
 type Ctx = { skip(note?: string): never };
@@ -106,21 +107,80 @@ const checks = {
   toBeLessThanOrEqual: (v: unknown, n: number): Check => [typeof v === 'number' && v <= n, `to be less than or equal to ${n}`],
 };
 type Name = keyof typeof checks;
-type Matchers<R> = { [K in Name]: (...args: Parameters<(typeof checks)[K]> extends [unknown, ...infer P] ? P : never) => R };
+/** toThrow's argument, as vitest takes it: none (anything thrown), a part of the message, a RegExp, a class or an Error. */
+type Thrown = string | RegExp | (abstract new (...args: never[]) => unknown) | Error;
+type Matchers<R> = { [K in Name]: (...args: Parameters<(typeof checks)[K]> extends [unknown, ...infer P] ? P : never) => R } & {
+  toThrow: (expected?: Thrown) => R;
+};
 
 function fail(message: string | undefined, actual: unknown, not: boolean, says: string): never {
   throw new Error(`${message ? `${message}: ` : ''}expected ${show(actual)} ${not ? 'not ' : ''}${says}`);
 }
 
-function matchers(actual: unknown, message: string | undefined, not: boolean): Matchers<void> {
-  const out = {} as Record<Name, (...args: unknown[]) => void>;
+/** vitest's toThrow on what was thrown (or what a promise rejected with, after .rejects). */
+function threw(value: unknown, expected: Thrown | undefined): Check {
+  const text = value instanceof Error ? value.message : typeof value === 'object' && value !== null && 'message' in value ? String((value as { message: unknown }).message) : String(value);
+  const saw = `(it threw ${show(text)})`;
+  if (expected === undefined) return [true, 'to throw'];
+  if (typeof expected === 'string') return [text.includes(expected), `to throw an error containing ${show(expected)} ${saw}`];
+  if (expected instanceof RegExp) return [expected.test(text), `to throw an error matching ${String(expected)} ${saw}`];
+  if (expected instanceof Error) return [text === expected.message, `to throw an error with the message ${show(expected.message)} ${saw}`];
+  if (typeof expected === 'function') return [value instanceof expected, `to throw a ${expected.name || 'value of that class'} ${saw}`];
+  return [false, `to throw ${show(expected)}, which toThrow does not take`];
+}
+
+/** Every matcher on `actual`; `rejected`: `actual` is what a promise rejected with (.rejects), so toThrow checks it. */
+function matchers(actual: unknown, message: string | undefined, not: boolean, rejected = false): Matchers<void> {
+  const out = {} as Record<Name | 'toThrow', (...args: unknown[]) => void>;
   for (const name of Object.keys(checks) as Name[]) {
     out[name] = (...args: unknown[]) => {
       const [ok, says] = (checks[name] as (v: unknown, ...a: unknown[]) => Check)(actual, ...args);
       if (ok === not) fail(message, actual, not, says);
     };
   }
+  out.toThrow = (expected?: unknown) => {
+    let check: Check;
+    if (rejected) {
+      check = threw(actual, expected as Thrown | undefined);
+    } else {
+      if (typeof actual !== 'function') throw new Error(`${message ? `${message}: ` : ''}expected a function for toThrow, got ${show(actual)}`);
+      try {
+        (actual as () => unknown)();
+        check = [false, expected === undefined ? 'to throw' : `to throw (it returned)`];
+      } catch (err) {
+        check = threw(err, expected as Thrown | undefined);
+      }
+    }
+    if (check[0] === not) fail(message, actual, not, check[1]);
+  };
   return out as unknown as Matchers<void>;
+}
+
+/**
+ * vitest's .rejects / .resolves: the promise is waited for, then the matcher runs on what it rejected with or resolved
+ * to. A promise that settles the other way fails, as in vitest. The promise gets its handler at once, so a rejection
+ * is never left unhandled.
+ */
+function settled(promise: unknown, message: string | undefined, want: 'rejects' | 'resolves'): Matchers<Promise<void>> & { not: Matchers<Promise<void>> } {
+  const prefix = message ? `${message}: ` : '';
+  const outcome: Promise<{ rejected: boolean; value: unknown }> =
+    typeof (promise as { then?: unknown })?.then === 'function'
+      ? Promise.resolve(promise).then((value) => ({ rejected: false, value }), (value: unknown) => ({ rejected: true, value }))
+      : Promise.reject(new Error(`${prefix}expected a promise for .${want}, got ${show(promise)}`));
+  outcome.catch(() => undefined);
+  const make = (not: boolean) => {
+    const out = {} as Record<Name | 'toThrow', (...args: unknown[]) => Promise<void>>;
+    for (const name of [...(Object.keys(checks) as Name[]), 'toThrow' as const]) {
+      out[name] = async (...args: unknown[]) => {
+        const { rejected, value } = await outcome;
+        if (want === 'rejects' && !rejected) throw new Error(`${prefix}promise resolved ${show(value)} instead of rejecting`);
+        if (want === 'resolves' && rejected) throw new Error(`${prefix}promise rejected ${show(value)} instead of resolving`);
+        (matchers(value, message, not, rejected)[name] as (...a: unknown[]) => void)(...args);
+      };
+    }
+    return out as unknown as Matchers<Promise<void>>;
+  };
+  return Object.assign(make(false), { not: make(true) });
 }
 
 /** expect.poll: the value is read again until the matcher passes or the time is up (vitest: 1 s, every 50 ms). */
@@ -141,7 +201,16 @@ function poll(get: () => unknown, opts: { timeout?: number; interval?: number; m
   return out as unknown as Matchers<Promise<void>>;
 }
 
-export const expect = Object.assign((actual: unknown, message?: string) => Object.assign(matchers(actual, message, false), { not: matchers(actual, message, true) }), { poll });
+type Settled = ReturnType<typeof settled>;
+export const expect = Object.assign(
+  (actual: unknown, message?: string) =>
+    // Getters (defineProperties: Object.assign would read them): only .rejects or .resolves waits on a promise.
+    Object.defineProperties(Object.assign(matchers(actual, message, false), { not: matchers(actual, message, true) }), {
+      rejects: { get: () => settled(actual, message, 'rejects') },
+      resolves: { get: () => settled(actual, message, 'resolves') },
+    }) as Matchers<void> & { not: Matchers<void>; readonly rejects: Settled; readonly resolves: Settled },
+  { poll },
+);
 
 // ---- Running ----
 
