@@ -45,6 +45,8 @@ export class PsHost {
     private readonly start: () => PsChild,
     private readonly idleMs = PS_HOST_IDLE_MS,
     private readonly startMs = PS_HOST_START_MS,
+    /** What the host is, in its "did not start" message (the Linux helper's serve uses this class too). */
+    private readonly what = 'PowerShell',
   ) {}
 
   /** One request: `op` is one of PS_UI_HOST's fixed calls, `data` its `$d`. */
@@ -101,7 +103,7 @@ export class PsHost {
     });
     // Not every caller awaits ready before the host dies: never an unhandled rejection.
     this.ready.catch(() => {});
-    const startTimer = setTimeout(() => this.restart(new Error('PowerShell did not start in time.')), this.startMs);
+    const startTimer = setTimeout(() => this.restart(new Error(`${this.what} did not start in time.`)), this.startMs);
     child.stdin?.on('error', () => {});
     child.on('error', (err) => {
       clearTimeout(startTimer);
@@ -119,7 +121,7 @@ export class PsHost {
       this.rest = lines.pop() ?? '';
       for (const line of lines) {
         if (!line.trim()) continue;
-        let msg: { id?: string; ok?: boolean; out?: string };
+        let msg: { id?: string; ok?: boolean; out?: string; code?: number; err?: string };
         try {
           msg = JSON.parse(Buffer.from(line.trim(), 'base64').toString('utf8')) as typeof msg;
         } catch {
@@ -134,7 +136,9 @@ export class PsHost {
         if (!w) continue;
         this.waiting.delete(String(msg.id));
         clearTimeout(w.timer);
-        w.resolve(msg.ok ? { code: 0, stdout: String(msg.out ?? ''), stderr: '' } : { code: 1, stdout: '', stderr: String(msg.out ?? '') });
+        // The Linux helper's serve says the exit code, stdout and stderr as the one-off helper had them.
+        if (typeof msg.code === 'number') w.resolve({ code: msg.code, stdout: String(msg.out ?? ''), stderr: String(msg.err ?? '') });
+        else w.resolve(msg.ok ? { code: 0, stdout: String(msg.out ?? ''), stderr: '' } : { code: 1, stdout: '', stderr: String(msg.out ?? '') });
       }
     });
     return this.ready;

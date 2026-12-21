@@ -117,4 +117,19 @@ describe('the long-lived PowerShell host', () => {
     expect(new SystemControl({ platform: 'win32', home: 'C:\\Users\\a', shotsBase: 'C:\\tmp' }).uiHostState()).toEqual({ running: false, starts: 0 });
     expect(new SystemControl({ platform: 'darwin', home: '/Users/a', shotsBase: '/tmp' }).uiHostState()).toBeUndefined();
   });
+
+  it('Linux (friedliver-ui serve): one kept for the helper, not without it, nor when FriedLiver does not run programs itself', () => {
+    const linux = { platform: 'linux' as const, home: '/home/a', shotsBase: '/tmp', env: { DISPLAY: ':0' } };
+    expect(new SystemControl({ ...linux, uiHelper: '/app/bin/friedliver-ui' }).uiHostState()).toEqual({ running: false, starts: 0 });
+    expect(new SystemControl({ ...linux, uiHelper: '/app/bin/friedliver-ui', uiHost: false }).uiHostState()).toBeUndefined();
+    expect(new SystemControl({ ...linux, uiHelper: '/app/bin/friedliver-ui', run: async () => ({ code: 0, stdout: '', stderr: '' }) }).uiHostState()).toBeUndefined();
+  });
+
+  it("takes the Linux helper's exit code, stdout and stderr as the one-off helper had them", async () => {
+    const f = fake((r) => (r.op === 'ui' ? ({ ok: false, out: '', code: 2, err: 'usage: friedliver-ui <command> …\n' } as unknown as { ok: boolean; out: string }) : { ok: true, out: '{}\n' }));
+    const host = new PsHost(f.start, 60_000, 5000, "FriedLiver's Linux helper");
+    expect(await host.call('ui', { args: ['focus', 'x'], env: {}, input: '' }, 5000)).toEqual({ code: 2, stdout: '', stderr: 'usage: friedliver-ui <command> …\n' });
+    expect(f.made[0].lines.map(un64)).toEqual([{ id: '1', op: 'ui', data: { args: ['focus', 'x'], env: {}, input: '' } }]);
+    host.dispose();
+  });
 });

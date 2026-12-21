@@ -12,6 +12,10 @@
 #
 # X11 only. Under Wayland, xdotool cannot reach native Wayland windows: every command answers "wayland".
 #
+# "serve" keeps one helper running for FriedLiver's session (system.ts starts "friedliver-ui serve" through psHost.ts):
+# each request is a line on stdin, and each runs as the one-off command would, in a child process of its own (see
+# serve() below). Python and its imports start once, not four times a click.
+#
 # Never: a password field (read, described, filled or pointed at), a point where another app's window is on top, or
 # keys and typing into an app that did not come to the front. It decides nothing: FriedLiver asks the person first.
 
@@ -26,7 +30,8 @@ import warnings
 
 warnings.filterwarnings('ignore')
 
-MODE = 'screen' if 'screen' in os.path.basename(sys.argv[0]) else 'ui'
+# Which of the two helpers: from its own name, or FL_LINUX_MODE (set only by serve() for a request it starts afresh).
+MODE = os.environ.get('FL_LINUX_MODE') if os.environ.get('FL_LINUX_MODE') in ('ui', 'screen') else ('screen' if 'screen' in os.path.basename(sys.argv[0]) else 'ui')
 ARGS = sys.argv[1:]
 ENV = os.environ
 
@@ -71,9 +76,6 @@ def fail(error, **more):
     finish({'trusted': True, 'error': error, **more})
 
 
-if not ENV.get('DISPLAY'):
-    fail('wayland' if ENV.get('WAYLAND_DISPLAY') else 'nodisplay')
-
 # ---- Limits (one place) ----
 
 TIMEOUT_S = float(ENV.get('FL_LINUX_TIMEOUT_S', '10'))
@@ -84,6 +86,17 @@ PER_PARENT = 80
 READ_DEADLINE_S = 12
 MAX_STROKE = 2000
 SCROLL_MAX = 50
+
+
+def wait_until(ok, most_s=SETTLE_S, step_s=0.02):
+    """Asks `ok` until it holds, for at most `most_s` (what was a fixed pause that long): True once it holds."""
+    end = time.monotonic() + most_s
+    while True:
+        if ok():
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(step_s)
 
 
 def x(*args, data=None, timeout=TIMEOUT_S):
@@ -233,8 +246,8 @@ def click_centre(e, w):
     spot = re.findall(r'(\w+):(\d+)', x('xdotool', 'getmouselocation').stdout) if back else []
     if before != w:
         x('xdotool', 'windowactivate', '--sync', str(w), timeout=4)
-        time.sleep(SETTLE_S)
-        if active_window() != w:
+        # As soon as it is the active window (it was a fixed SETTLE_S pause, then the same check).
+        if not wait_until(lambda: active_window() == w):
             return False
     def centre():
         box = c.get_extents(Atspi.CoordType.SCREEN)
@@ -275,8 +288,7 @@ def bring_to_front(pid, w):
     if focused_pid() == pid:
         return True
     x('xdotool', 'windowactivate', '--sync', str(w), timeout=4)
-    time.sleep(SETTLE_S)
-    return focused_pid() == pid
+    return wait_until(lambda: focused_pid() == pid)
 
 
 def owner_at(sx, sy, skip=()):
@@ -777,8 +789,7 @@ def ui_main():
             if w is None:
                 fail('nowindow')
         x('xdotool', 'windowactivate', '--sync', str(w), timeout=4)
-        time.sleep(SETTLE_S)
-        if active_window() != w:
+        if not wait_until(lambda: active_window() == w):
             fail('background')
         finish({'trusted': True, 'ok': True, 'window': w})
     w = front_window(pid)
@@ -1067,10 +1078,9 @@ def ui_main():
         if focused_pid() != pid and not value.endswith(('\n', '\r')):
             fail('its window left the front while typing: the text may not all have arrived')
         if target is not None and before is not None and not value.endswith(('\n', '\r')):
-            time.sleep(0.3)
-            after = text_of(target) or ''
+            # As soon as the field holds it, for at most 0.3 s (it was a fixed 0.3 s pause, then the same check).
             want = value.replace('\r', '')
-            if want not in after:
+            if not wait_until(lambda: want in (text_of(target) or ''), 0.3, 0.03):
                 fail('the text did not all arrive')
         finish({'trusted': True, 'ok': True, **({} if front is not None else {'unchecked': True})})
 
@@ -1288,5 +1298,335 @@ def name_at(at, ours):
     return {'pid': pid, 'app': app_name(pid, w), **found}
 
 
-if __name__ == '__main__':
+def main():
+    if not ENV.get('DISPLAY'):
+        fail('wayland' if ENV.get('WAYLAND_DISPLAY') else 'nodisplay')
     screen_main() if MODE == 'screen' else ui_main()
+
+
+# ---- serve: one helper for the session ----
+#
+# FriedLiver writes a request a line: base64 of JSON {"id", "op", "data"}, `op` "ui" or "screen" (which helper),
+# `data` {"args": [...], "env": {...}, "input": "..."}: the command line, environment and stdin the one-off helper would
+# have been given. Each answer is a line: base64 of JSON {"id", "ok", "out", "code", "err"}: its stdout, exit code and
+# stderr. The first line is {"id": "ready"}.
+#
+# Each request runs in a child of its own, forked from this process before it ever talks to AT-SPI or X, so every
+# request starts as clean as a new helper did (its own connection to the accessibility bus, nothing cached from the
+# last one) without starting Python and loading its modules again. The child is cut off from the others: stdin, stdout
+# and stderr of its own, this loop's pipes closed, its own process group (stopping it stops what it started). If this
+# process holds anything a child would share (a thread, a socket, an event fd: AT-SPI or GLib started at import), each
+# request runs as a new helper instead (spawn), as before.
+#
+# Data stays data: arguments become the child's argv exactly (never a shell, never parsed here); of the environment
+# only FL_UI_* names are taken (the window to work in, the background, a read's length), on top of this process's own;
+# the input is the child's stdin. "watch" is not served (it runs until stopped; FriedLiver starts it on its own).
+# FriedLiver stops this process (SIGTERM, or stdin closed): every child still running is killed with its group.
+
+SERVE_ENV = re.compile(r'FL_UI_[A-Z_]{1,40}')
+SERVE_LINE_MAX = 16 * 1024 * 1024
+SERVE_OUT_MAX = 2 * 1024 * 1024
+SERVE_ARGS_MAX = 64
+SERVE_JOBS_MAX = 32
+
+
+def serve_request(line):
+    """One request line, checked: (id, op, args, env, input). ValueError for anything else."""
+    import base64  # noqa: PLC0415
+
+    try:
+        req = json.loads(base64.b64decode(line.strip(), validate=True).decode('utf-8'))
+    except (ValueError, UnicodeDecodeError) as e:
+        raise ValueError('not a request') from e
+    if not isinstance(req, dict):
+        raise ValueError('not a request')
+    rid = req.get('id')
+    if not isinstance(rid, str) or not re.fullmatch(r'[0-9A-Za-z_-]{1,40}', rid):
+        raise ValueError('not a request')
+    op, data = req.get('op'), req.get('data')
+    if op not in ('ui', 'screen') or not isinstance(data, dict):
+        raise ValueError('not an app-control request')
+    args, env, given = data.get('args'), data.get('env') or {}, data.get('input') or ''
+    if not isinstance(args, list) or not 1 <= len(args) <= SERVE_ARGS_MAX or not all(isinstance(a, str) and '\0' not in a for a in args):
+        raise ValueError('not an app-control request')
+    if args[0] == 'watch' or args[0] == 'serve':
+        raise ValueError('not served')
+    if not isinstance(env, dict) or not all(isinstance(k, str) and SERVE_ENV.fullmatch(k) and isinstance(v, str) and '\0' not in v for k, v in env.items()):
+        raise ValueError('not an app-control request')
+    if not isinstance(given, str):
+        raise ValueError('not an app-control request')
+    return rid, op, args, dict(env), given
+
+
+def fork_safe():
+    """Whether a child forked now starts clean: this process has one thread and no socket or event fd past stdio."""
+    if not hasattr(os, 'fork'):
+        return False
+    try:
+        if len(os.listdir('/proc/self/task')) != 1:
+            return False
+        for fd in os.listdir('/proc/self/fd'):
+            if int(fd) <= 2:
+                continue
+            try:
+                target = os.readlink(f'/proc/self/fd/{fd}')
+            except OSError:
+                continue
+            if target.startswith(('socket:', 'anon_inode:')):
+                return False
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def exit_code(status):
+    if os.WIFEXITED(status):
+        return os.WEXITSTATUS(status)
+    if os.WIFSIGNALED(status):
+        return -os.WTERMSIG(status)
+    return 1
+
+
+def serve():
+    import io  # noqa: PLC0415
+    import selectors  # noqa: PLC0415
+    import signal  # noqa: PLC0415
+    import traceback  # noqa: PLC0415
+
+    forking = fork_safe()
+    streams = {n: (getattr(sys, n).encoding or 'utf-8', getattr(sys, n).errors or 'strict') for n in ('stdin', 'stdout', 'stderr')}
+    script = os.path.abspath(sys.argv[0])
+    sel = selectors.DefaultSelector()
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_r, False)
+    os.set_blocking(wake_w, False)
+    signal.set_wakeup_fd(wake_w)
+    signal.signal(signal.SIGCHLD, lambda *_: None)
+    jobs = {}
+
+    def send(answer):
+        import base64  # noqa: PLC0415
+
+        data = memoryview(base64.b64encode(json.dumps(answer).encode('utf-8')) + b'\n')
+        while data:
+            try:
+                data = data[os.write(1, data):]
+            except BlockingIOError:
+                time.sleep(0.005)
+            except OSError:
+                stop()
+
+    def kill(pid):
+        """A request's child and what it started (its process group)."""
+        for end in (lambda: os.killpg(pid, signal.SIGKILL), lambda: os.kill(pid, signal.SIGKILL)):
+            try:
+                end()
+                return
+            except OSError:
+                pass
+
+    def stop(*_):
+        for pid in list(jobs):
+            kill(pid)
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+
+    def child(op, args, env, fds):
+        """In the forked child: the one-off helper, with these arguments, this environment and the pipes for stdio."""
+        global ARGS, MODE
+        code = 1
+        try:
+            try:
+                os.setpgid(0, 0)
+            except OSError:
+                pass
+            for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGCHLD):
+                signal.signal(s, signal.SIG_DFL)
+            signal.set_wakeup_fd(-1)
+            in_r, out_w, err_w = fds
+            os.dup2(in_r, 0)
+            os.dup2(out_w, 1)
+            os.dup2(err_w, 2)
+            sel.close()
+            mine = {wake_r, wake_w, in_r, out_w, err_w}
+            for job in jobs.values():
+                mine.update(job['fds'])
+            for fd in mine - {0, 1, 2}:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            for k in [k for k in os.environ if SERVE_ENV.fullmatch(k)]:
+                del os.environ[k]
+            os.environ.update(env)
+            sys.stdin = io.TextIOWrapper(io.FileIO(0, 'rb', closefd=False), encoding=streams['stdin'][0], errors=streams['stdin'][1])
+            sys.stdout = io.TextIOWrapper(io.FileIO(1, 'wb', closefd=False), encoding=streams['stdout'][0], errors=streams['stdout'][1], write_through=True)
+            sys.stderr = io.TextIOWrapper(io.FileIO(2, 'wb', closefd=False), encoding=streams['stderr'][0], errors='backslashreplace', write_through=True)
+            sys.argv = [f'friedliver-{op}', *args]
+            ARGS, MODE = args, op
+            main()
+            code = 0
+        except SystemExit as e:
+            code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+        except BaseException:  # noqa: BLE001
+            try:
+                traceback.print_exc()
+            except Exception:  # noqa: BLE001
+                pass
+        finally:
+            try:
+                sys.stdout.flush()
+                sys.stderr.flush()
+            except Exception:  # noqa: BLE001
+                pass
+            os._exit(code)
+
+    def start(rid, op, args, env, given):
+        in_r, in_w = os.pipe()
+        out_r, out_w = os.pipe()
+        err_r, err_w = os.pipe()
+        proc = None
+        if forking:
+            pid = os.fork()
+            if pid == 0:
+                child(op, args, env, (in_r, out_w, err_w))
+            try:
+                os.setpgid(pid, pid)
+            except OSError:
+                pass
+        else:
+            # As a new helper, the way it was started before serve: its own process group, the request's environment.
+            fresh = {k: v for k, v in os.environ.items() if not SERVE_ENV.fullmatch(k)}
+            fresh.update(env)
+            fresh.update({'FL_LINUX_REEXEC': '1', 'FL_LINUX_MODE': op})
+            try:
+                proc = subprocess.Popen([sys.executable, '-I', script, *args], stdin=in_r, stdout=out_w, stderr=err_w, env=fresh, start_new_session=True)
+            except OSError as e:
+                for fd in (in_r, in_w, out_r, out_w, err_r, err_w):
+                    os.close(fd)
+                send({'id': rid, 'ok': False, 'out': '', 'code': 127, 'err': str(e)})
+                return
+            pid = proc.pid
+        for fd in (in_r, out_w, err_w):
+            os.close(fd)
+        for fd in (in_w, out_r, err_r):
+            os.set_blocking(fd, False)
+        jobs[pid] = {'id': rid, 'proc': proc, 'out': bytearray(), 'err': bytearray(), 'fds': {in_w, out_r, err_r}, 'by': {'out': out_r, 'err': err_r}, 'input': memoryview(given.encode('utf-8', 'surrogateescape'))}
+        sel.register(out_r, selectors.EVENT_READ, (pid, 'out'))
+        sel.register(err_r, selectors.EVENT_READ, (pid, 'err'))
+        if len(jobs[pid]['input']):
+            sel.register(in_w, selectors.EVENT_WRITE, (pid, 'in'))
+        else:
+            close(pid, in_w)
+
+    def close(pid, fd):
+        job = jobs.get(pid)
+        if job and fd in job['fds']:
+            job['fds'].discard(fd)
+            try:
+                sel.unregister(fd)
+            except (KeyError, ValueError):
+                pass
+            os.close(fd)
+
+    def take(pid, kind, fd):
+        job = jobs[pid]
+        while fd in job['fds']:
+            try:
+                chunk = os.read(fd, 65536)
+            except BlockingIOError:
+                return
+            except OSError:
+                chunk = b''
+            if not chunk:
+                close(pid, fd)
+                return
+            job[kind] += chunk
+            if len(job[kind]) > SERVE_OUT_MAX:
+                # Too much to be an answer: stopped, as FriedLiver stopped the one-off helper.
+                kill(pid)
+                close(pid, fd)
+
+    def give(pid, fd):
+        job = jobs[pid]
+        try:
+            job['input'] = job['input'][os.write(fd, job['input'][:65536]):]
+        except BlockingIOError:
+            return
+        except OSError:
+            job['input'] = memoryview(b'')
+        if not len(job['input']):
+            close(pid, fd)
+
+    def reap():
+        while jobs:
+            try:
+                pid, status = os.waitpid(-1, os.WNOHANG)
+            except ChildProcessError:
+                return
+            if pid == 0:
+                return
+            job = jobs.get(pid)
+            if job is None:
+                continue
+            code = exit_code(status)
+            if job['proc'] is not None:
+                job['proc'].returncode = code
+            # All it wrote is in its pipes now: read to the end of that, never waiting on anything it started.
+            for kind, fd in job['by'].items():
+                take(pid, kind, fd)
+            for fd in list(job['fds']):
+                close(pid, fd)
+            del jobs[pid]
+            send({'id': job['id'], 'ok': code == 0, 'out': job['out'].decode('utf-8', 'replace'), 'code': code, 'err': job['err'].decode('utf-8', 'replace')})
+
+    os.set_blocking(0, False)
+    sel.register(0, selectors.EVENT_READ, (None, 'requests'))
+    sel.register(wake_r, selectors.EVENT_READ, (None, 'wake'))
+    send({'id': 'ready', 'ok': True, 'out': '', 'code': 0, 'err': '', 'fork': forking})
+    pending = bytearray()
+    while True:
+        for key, _ in sel.select():
+            pid, kind = key.data
+            if kind == 'requests':
+                try:
+                    chunk = os.read(0, 65536)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    stop()
+                pending += chunk
+                while b'\n' in pending:
+                    line, _, rest = bytes(pending).partition(b'\n')
+                    pending = bytearray(rest)
+                    if not line.strip():
+                        continue
+                    try:
+                        rid, op, args, env, given = serve_request(line)
+                    except ValueError as e:
+                        send({'id': '', 'ok': False, 'out': '', 'code': 2, 'err': str(e)})
+                        continue
+                    if len(jobs) >= SERVE_JOBS_MAX:
+                        send({'id': rid, 'ok': False, 'out': '', 'code': 1, 'err': 'busy'})
+                        continue
+                    start(rid, op, args, env, given)
+                if len(pending) > SERVE_LINE_MAX:
+                    stop()
+            elif kind == 'wake':
+                try:
+                    while os.read(wake_r, 4096):
+                        pass
+                except BlockingIOError:
+                    pass
+                reap()
+            elif pid in jobs:
+                if kind == 'in':
+                    give(pid, key.fd)
+                else:
+                    take(pid, kind, key.fd)
+
+
+if __name__ == '__main__':
+    serve() if ARGS == ['serve'] else main()

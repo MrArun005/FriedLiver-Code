@@ -28,7 +28,7 @@ import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName } from '../shared/riskWords';
 import { cleanSites, siteFromOutline } from '../shared/doitSites';
 import { fileMenuUndo, findUndoItem, restorableValue, windowUndoable, type MenuUndoKind } from '../shared/appUndo';
-import { PsHost, type PsChild } from './psHost';
+import { PS_HOST_IDLE_MS, PsHost, type PsChild } from './psHost';
 import { parseBudget, type Budget } from '../shared/usageMeter';
 import { applyStyle, describeStyle, type CardStyle, type StyleChange } from '../shared/cardStyle';
 import { isSensitive } from './permissions';
@@ -2335,7 +2335,7 @@ export interface SystemDeps {
   home: string;
   /** The private folder screenshots go in (the extension's global storage). */
   shotsBase: string;
-  /** Windows: false runs each app-control request as its own PowerShell instead of the long-lived host. */
+  /** false runs each app-control request as its own PowerShell (Windows) or helper (Linux) instead of the long-lived one. */
   uiHost?: boolean;
   /** Where window screenshots for the model go: a fresh 0700 folder under it (the system's temp folder when not given). */
   windowShots?: string;
@@ -2515,6 +2515,16 @@ export class SystemControl {
         const op = this.uiOps.get(e);
         return op ? host.call(op.op, op.data, e.timeoutMs ?? 30_000, signal) : run(e, signal);
       };
+    } else if (!deps.run && this.platform === 'linux' && deps.uiHost !== false && deps.uiHelper) {
+      // On Linux, one helper kept running (friedliver-ui serve), each request run in a child of its own forked from it,
+      // rather than a new Python four times a click. `watch` runs on its own, as before.
+      const ui = deps.uiHelper;
+      const host = new PsHost(() => this.startLinuxHost(ui), PS_HOST_IDLE_MS, LINUX_HOST_START_MS, "FriedLiver's Linux helper");
+      this.uiHost = host;
+      this.run = (e, signal) => {
+        const op = e.file === ui && e.args[0] !== 'watch' ? 'ui' : e.file === this.screenHelper ? 'screen' : undefined;
+        return op ? host.call(op, { args: e.args, env: e.env ?? {}, input: e.input ?? '' }, e.timeoutMs ?? 15_000, signal) : run(e, signal);
+      };
     } else this.run = run;
     // The whole screen, the shell's processes and OCR (screen.ts; docs/ACTION-COVERAGE.md).
     this.screen = new ScreenControl({
@@ -2566,6 +2576,14 @@ export class SystemControl {
     });
     child.stdin.write(`${Buffer.from(PS_UI_HOST, 'utf8').toString('base64')}\n`);
     // Never what keeps FriedLiver (or a test run) alive between requests.
+    child.unref();
+    for (const stream of [child.stdin, child.stdout]) (stream as unknown as { unref?: () => void }).unref?.();
+    return child;
+  }
+
+  /** Starts friedliver-ui serve (native/linux/friedliver-linux.py): requests on its stdin, answers on its stdout. */
+  private startLinuxHost(helper: string): PsChild {
+    const child = spawn(helper, ['serve'], { shell: false, env: baseEnv('linux', this.env), stdio: ['pipe', 'pipe', 'ignore'] });
     child.unref();
     for (const stream of [child.stdin, child.stdout]) (stream as unknown as { unref?: () => void }).unref?.();
     return child;
@@ -5174,6 +5192,9 @@ export function processAlive(pid: number): boolean {
     return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
+
+/** How long friedliver-ui serve may take to say it is ready (Python and its modules loading). */
+export const LINUX_HOST_START_MS = 20_000;
 
 /** How long the helper may keep reading a window after an action until it holds still. */
 const SETTLE_MS = 1500;
