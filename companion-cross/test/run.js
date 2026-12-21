@@ -846,6 +846,17 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
   assert.strictEqual(w.barePasses('normal', 0.6), true);
   assert.strictEqual(w.barePasses('high', 0.3), false);
   assert.strictEqual(w.barePasses('high', undefined), false);
+  // Linux's whisper has its own numbers (voice bench, job linux): every "Hey Maya" it heard (0.65 at the least) and
+  // every name first (0.57 at the least) passes Normal; System.Speech's numbers are unchanged.
+  for (const s of w.SENSITIVITIES) assert.ok(w.WHISPER_BARE_THRESHOLDS[s] > w.WHISPER_THRESHOLDS[s], s);
+  for (const c of [0.73, 0.66, 0.68, 0.65]) assert.strictEqual(w.wakePasses('normal', c, 'whisper'), true, c);
+  for (const c of [0.93, 0.94, 0.91, 0.96, 0.61, 0.77, 0.57, 0.69]) assert.strictEqual(w.barePasses('normal', c, 'whisper'), true, c);
+  assert.strictEqual(w.barePasses('normal', 0.57), false, "Windows' bare Normal is still 0.6");
+  assert.strictEqual(w.barePasses('normal', 0.45, 'whisper'), false);
+  assert.strictEqual(w.wakePasses('low', 0.55, 'whisper'), false);
+  assert.strictEqual(w.wakePasses('normal', undefined, 'whisper'), false, 'unknown counts only on high');
+  assert.strictEqual(w.wakePasses('high', undefined, 'whisper'), true);
+  assert.strictEqual(w.barePasses('high', undefined, 'whisper'), false);
   assert.strictEqual(w.indicator({ on: true, muted: true, listening: true }), 'muted');
   assert.strictEqual(w.indicator({ on: true, muted: false, listening: false }), 'paused');
   assert.strictEqual(w.indicator({ on: false, muted: false, listening: true }), 'off');

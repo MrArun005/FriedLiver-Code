@@ -25,7 +25,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : NaN; };
 
 /** One clip (16 kHz mono 16-bit) heard as the app hears it, with 2.5 s of quiet after it. */
-async function hear(pcm, { bin, model }) {
+async function hear(pcm, { bin, model, prompt = wakeLinux.wakePrompt }) {
   const events = [];
   const runs = [];
   const seen = []; // each whisper run: { promptText, bytes, text, error, stdout, stderr }, for a miss to say why
@@ -50,12 +50,12 @@ async function hear(pcm, { bin, model }) {
     // main.js voiceEvent 'wake': past the chosen sensitivity (Normal), the request is heard at once.
     if (e.kind === 'wake' && !l.active) {
       const m = wake.matchWakeAny(e.heard, [NAME], true);
-      e.passes = !!m && (m.bare ? wakeControls.barePasses('normal', e.confidence) : wakeControls.wakePasses('normal', e.confidence));
+      e.passes = !!m && (m.bare ? wakeControls.barePasses('normal', e.confidence, 'whisper') : wakeControls.wakePasses('normal', e.confidence, 'whisper'));
       if (e.passes) l.start(false);
     }
   }, {
     bin, model, names: () => [NAME],
-    helper: (onEvent) => new vl.LinuxMic(onEvent, { open: async ({ onAudio }) => { feed = onAudio; return { close() {} }; }, wake: { transcribe, names: () => [NAME] } }),
+    helper: (onEvent) => new vl.LinuxMic(onEvent, { open: async ({ onAudio }) => { feed = onAudio; return { close() {} }; }, wake: { transcribe, names: () => [NAME], prompt } }),
   });
   l.wakeOn();
   for (let i = 0; i < 50 && !feed; i++) await sleep(10);
@@ -112,14 +112,20 @@ function why(seen) {
   for (const [clip, want, said] of lines) {
     const file = path.join(dir, `${clip}.wav`);
     if (!fs.existsSync(file)) { console.log(`${clip}: no clip`); wrong++; continue; }
-    const r = await hear(vad.readWav(fs.readFileSync(file)), { bin, model });
+    const pcm = vad.readWav(fs.readFileSync(file));
+    const r = await hear(pcm, { bin, model });
     allRuns.push(...r.runs);
+    // The same clip with the variant prompt (wake-linux.js wakePromptBare): reported, never counted as right or wrong.
+    const v = await hear(pcm, { bin, model, prompt: wakeLinux.wakePromptBare });
+    const vPassed = !!(v.woke && v.woke.passes);
+    const vConf = v.woke && typeof v.woke.confidence === 'number' ? v.woke.confidence.toFixed(2) : '—';
     const passed = !!(r.woke && r.woke.passes);
     const ok = want === 'no' ? !passed : want === 'name' ? passed : passed && !!String(r.final || '').trim();
     if (!ok) wrong++;
     const conf = r.woke && typeof r.woke.confidence === 'number' ? r.woke.confidence.toFixed(2) : '—';
-    rows.push(`| ${clip} | ${said} | ${want} | ${r.woke ? `“${r.woke.heard}”` : '—'} | ${conf} | ${passed ? 'yes' : 'no'} | ${r.final != null ? `“${r.final}”` : '—'} | ${r.runs.join(', ') || '—'} | ${ok ? 'ok' : '**wrong**'} |`);
+    rows.push(`| ${clip} | ${said} | ${want} | ${r.woke ? `“${r.woke.heard}”` : (r.seen[0] && r.seen[0].text != null ? `(“${r.seen[0].text}”)` : '—')} | ${conf} | ${passed ? 'yes' : 'no'} | ${r.final != null ? `“${r.final}”` : '—'} | ${r.runs.join(', ') || '—'} | ${ok ? 'ok' : '**wrong**'} | ${v.woke ? `“${v.woke.heard}”` : (v.seen[0] && v.seen[0].text != null ? `(“${v.seen[0].text}”)` : '—')} | ${vConf} | ${vPassed ? 'yes' : 'no'} |`);
     console.log(`${clip} (${want}): "${said}" -> wake ${passed ? `"${r.woke.heard}" at ${conf}` : r.woke ? `below Normal ("${r.woke.heard}" at ${conf})` : 'no'}; request ${JSON.stringify(r.final)}; whisper ${r.runs.join('/') || '-'} ms; ${ok ? 'ok' : 'WRONG'}`);
+    console.log(`  with prompt ${JSON.stringify(wakeLinux.wakePromptBare([NAME]))}: heard ${JSON.stringify(v.seen.map((s) => s.text))}, wake ${vPassed ? 'yes' : 'no'} at ${vConf}`);
     if (!ok) console.log(why(r.seen).join('\n'));
   }
   // Silence (with the faint hiss of a quiet room): whisper is never run.
@@ -127,11 +133,12 @@ function why(seen) {
   for (let i = 0; i < hiss.length / 2; i++) hiss.writeInt16LE((i % 7) - 3, i * 2);
   const quiet = await hear(hiss, { bin, model });
   if (quiet.runs.length || quiet.woke) wrong++;
-  rows.push(`| silence | 8 s of a quiet room | no | — | — | ${quiet.woke ? 'yes' : 'no'} | — | ${quiet.runs.length ? quiet.runs.join(', ') : 'not run'} | ${quiet.runs.length || quiet.woke ? '**wrong**' : 'ok'} |`);
+  rows.push(`| silence | 8 s of a quiet room | no | — | — | ${quiet.woke ? 'yes' : 'no'} | — | ${quiet.runs.length ? quiet.runs.join(', ') : 'not run'} | ${quiet.runs.length || quiet.woke ? '**wrong**' : 'ok'} | — | — | — |`);
 
   const t = wakeLinux.threads();
   const table = [`Wake word on Linux (whisper.cpp ${id}, ${t} threads) on ${process.platform} ${os.arch()}, ${os.cpus().length} CPUs (${os.cpus()[0]?.model || '?'})`, '',
-    '| Clip | Said | Should | whisper heard | Confidence | Woke (Normal) | Request sent | whisper runs (ms) | |', '|---|---|---|---|---|---|---|---|---|', ...rows, '',
+    `Thresholds (Normal, whisper's own: wake-controls.js): "Hey Maya" ${wakeControls.WHISPER_THRESHOLDS.normal}, the name alone ${wakeControls.WHISPER_BARE_THRESHOLDS.normal}. Prompt ${JSON.stringify(wakeLinux.wakePrompt([NAME]))}; the last three columns are the same clip with the prompt ${JSON.stringify(wakeLinux.wakePromptBare([NAME]))} (reported only; in brackets what whisper heard when it did not match).`, '',
+    '| Clip | Said | Should | whisper heard | Confidence | Woke (Normal) | Request sent | whisper runs (ms) | | Variant heard | Variant confidence | Variant woke |', '|---|---|---|---|---|---|---|---|---|---|---|---|', ...rows, '',
     `whisper runs for the wake word: ${allRuns.length}, median ${median(allRuns)} ms each (at most ${t} threads x that long of CPU each: an upper bound, not measured). Wrong: ${wrong}.`].join('\n');
   console.log(`\n${table}\n`);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n`);

@@ -57,6 +57,8 @@ module.exports = (async () => {
   assert.strictEqual(wl.wakePrompt(['Maya']), 'Hey Maya.', 'the wake phrase, as a request\'s prompt ends');
   assert.strictEqual(wl.wakePrompt(['Maya', 'Pilot', 'Maya']), 'Hey Maya. Hey Pilot.');
   assert.strictEqual(wl.wakePrompt([]), '');
+  assert.strictEqual(wl.wakePromptBare(['Maya']), 'Maya. Hey Maya.', 'the bench\'s variant: the name alone, then with the greeting');
+  assert.strictEqual(wl.wakePromptBare(['Maya', 'Pilot']), 'Maya. Hey Maya. Pilot. Hey Pilot.');
   assert.strictEqual(wl.threads(16), 4, 'at most 4 threads');
   assert.strictEqual(wl.threads(4), 2, 'half the cores');
   assert.strictEqual(wl.threads(1), 1);
@@ -175,6 +177,12 @@ module.exports = (async () => {
     const r = await spot([[400, false], [700, true], [800, false]], ['Hey Pilot, run the tests.'], { names: () => ['Maya', 'Pilot'] });
     assert.deepStrictEqual(r.woke.map((e) => e.heard), ['Hey Pilot, run the tests.']);
     assert.strictEqual(r.heard[0].promptText, 'Hey Maya. Hey Pilot.');
+  }
+  {
+    // The bench's variant prompt goes to whisper when given (wake-linux-bench.js); the app keeps wakePrompt.
+    const r = await spot([[400, false], [700, true], [800, false]], ['Maya.'], { prompt: wl.wakePromptBare });
+    assert.strictEqual(r.heard[0].promptText, 'Maya. Hey Maya.');
+    assert.deepStrictEqual(r.woke.map((e) => e.heard), ['Maya.']);
   }
 
   // ---- cost: what is never transcribed ----

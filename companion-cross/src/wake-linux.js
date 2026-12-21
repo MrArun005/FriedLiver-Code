@@ -44,6 +44,17 @@ function wakePrompt(names) {
 }
 
 /**
+ * A variant for the bench to try against a bare "Maya.": each name alone, then with the greeting ("Maya. Hey Maya.").
+ * With "Hey Maya." whisper base.en heard CI's clip of "Maya." alone as "Fire." on each of the voice bench's Linux runs
+ * 50662978821, 50707896109, 50709149890 and 50775728823. Not what the app uses until the bench shows it helps a bare
+ * "Maya." without costing the other clips (test/wake-linux-bench.js runs every clip with both and reports both).
+ */
+function wakePromptBare(names) {
+  const kept = [...new Set((names || []).map(wake.cleanName))].filter((n) => /^[\p{L}\p{N} .'-]{1,24}$/u.test(n)).slice(0, 3);
+  return kept.map((n) => `${n}. Hey ${n}.`).join(' ');
+}
+
+/**
  * How sure whisper was of the wake phrase: the mean probability of its words (the greeting and the name, each word's
  * least sure token: whisper.fullResult), as Windows' helper takes the mean confidence of the name's words. `words`
  * are whisper's, `text` what it heard, `rest` what came after the name (wake.matchWakeAny). Undefined when whisper's
@@ -65,13 +76,14 @@ function wakeConfidence(words, text, rest, names) {
 /**
  * Listens for the name in the microphone's sound. push(pcm, at) with each piece as it comes (16 kHz mono 16-bit, `at`
  * its byte offset since the microphone opened); start() / stop(). transcribe(pcm, promptText) resolves whisper's
- * { text, words } (whisper.transcribe with full). allowed(): false while she must not wake (Maya speaking, the
+ * { text, words } (whisper.transcribe with full); prompt(names) is what whisper is told came before (wakePrompt).
+ * allowed(): false while she must not wake (Maya speaking, the
  * quiet after a stop). onWake(event) gets { kind: 'wake', heard, confidence, micMs, endMs }; onFailure(err) a
  * whisper that failed. `stats` counts what happened to each stretch, for the tests and the bench.
  */
 class WakeSpotter {
-  constructor({ transcribe, names = () => [wake.MAYA], bare = () => true, allowed = () => true, onWake = () => {}, onFailure = () => {}, now = Date.now, pauseMs = PAUSE_MS, minMs = MIN_MS, maxMs = MAX_MS, noiseMs = NOISE_MS, holdMs = HOLD_MS, minRms = 300 } = {}) {
-    Object.assign(this, { transcribe, names, bare, allowed, onWake, onFailure, now, pauseMs, minMs, maxMs, noiseMs, holdMs, minRms });
+  constructor({ transcribe, names = () => [wake.MAYA], bare = () => true, allowed = () => true, onWake = () => {}, onFailure = () => {}, now = Date.now, pauseMs = PAUSE_MS, minMs = MIN_MS, maxMs = MAX_MS, noiseMs = NOISE_MS, holdMs = HOLD_MS, minRms = 300, prompt = wakePrompt } = {}) {
+    Object.assign(this, { transcribe, names, bare, allowed, onWake, onFailure, now, pauseMs, minMs, maxMs, noiseMs, holdMs, minRms, prompt });
     this.on = false;
     this.ep = null;
     this.base = 0; // the byte offset of the endpointer's first sample
@@ -143,7 +155,7 @@ class WakeSpotter {
     this.busy = true;
     this.stats.transcribed++;
     Promise.resolve()
-      .then(() => this.transcribe(pcm, wakePrompt(names)))
+      .then(() => this.transcribe(pcm, this.prompt(names)))
       .then((r) => {
         if (gen !== this.gen || !this.on) return;
         const text = String((r && r.text) || '').trim();
@@ -162,4 +174,4 @@ class WakeSpotter {
   }
 }
 
-module.exports = { BYTES_PER_MS, PAUSE_MS, MIN_MS, MAX_MS, NOISE_MS, HOLD_MS, threads, wakePrompt, wakeConfidence, WakeSpotter };
+module.exports = { BYTES_PER_MS, PAUSE_MS, MIN_MS, MAX_MS, NOISE_MS, HOLD_MS, threads, wakePrompt, wakePromptBare, wakeConfidence, WakeSpotter };

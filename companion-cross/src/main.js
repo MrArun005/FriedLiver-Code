@@ -1605,9 +1605,11 @@ function voiceEvent(e) {
         // A named agent's name ("Hey Pilot") sends the request to that agent; the Companion's own name, to the usual one.
         // Her name alone ("Maya, …", "Maya, Maya") counts as the first thing said, at a stricter confidence (barePasses).
         const heard = wake.matchWakeAny(e.heard, wakeNames(), wakeBareNow());
+        // Linux's confidence is whisper's (wake-linux.js), measured against its own thresholds (wake-controls.js).
+        const engine = LINUX_VOICE ? 'whisper' : 'system';
         const passes = heard && (heard.bare
-          ? wakeControls.barePasses(settings.wakeSensitivity, e.confidence)
-          : wakeControls.wakePasses(settings.wakeSensitivity, e.confidence));
+          ? wakeControls.barePasses(settings.wakeSensitivity, e.confidence, engine)
+          : wakeControls.wakePasses(settings.wakeSensitivity, e.confidence, engine));
         if (!id && passes) {
           wakeFront = e.front || '';
           setTimeout(() => { wakeFront = ''; }, 3000);

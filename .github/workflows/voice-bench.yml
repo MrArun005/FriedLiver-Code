@@ -9,7 +9,7 @@ name: Voice bench
 # (companion-cross/test/wake-linux-bench.js, from test/fixtures/wake-linux.said.txt).
 on:
   push:
-    paths: ['.github/workflows/voice-bench.yml', 'companion-cross/src/whisper.js', 'companion-cross/src/vad.js', 'companion-cross/src/voice-win.js', 'companion-app/Sources/CompanionCore/Whisper.swift', 'companion-cross/test/voice-bench.js', 'companion-cross/test/fixtures/voice-bench.said.txt', 'companion-cross/scripts/build-whisper.sh', 'companion-cross/src/wake-linux.js', 'companion-cross/src/voice-linux.js', 'companion-cross/test/wake-linux-bench.js', 'companion-cross/test/fixtures/wake-linux.said.txt']
+    paths: ['.github/workflows/voice-bench.yml', 'companion-cross/src/whisper.js', 'companion-cross/src/vad.js', 'companion-cross/src/voice-win.js', 'companion-app/Sources/CompanionCore/Whisper.swift', 'companion-cross/test/voice-bench.js', 'companion-cross/test/fixtures/voice-bench.said.txt', 'companion-cross/scripts/build-whisper.sh', 'companion-cross/src/wake-linux.js', 'companion-cross/src/wake-controls.js', 'companion-cross/src/voice-linux.js', 'companion-cross/test/wake-linux-bench.js', 'companion-cross/test/fixtures/wake-linux.said.txt']
   workflow_dispatch:
 
 permissions:

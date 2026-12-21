@@ -365,10 +365,14 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
     speaking: a request ended for quiet now finishes rather than is cancelled, so that result arrives). `WakeGate`.
   - Windows: the wake grammar's own confidence: Low 0.75, Normal 0.45, High any (the helper already ignores matches
     under 0.5, so High and Normal differ little there). A wake below the threshold is dropped and it listens again.
-  - Linux: the same thresholds, on whisper's own probabilities: the mean of the wake phrase's words ("hey" and the
-    name), each word as sure as its least sure token (`whisper-cli -ojf`'s per-token `p`). Her name alone needs
-    the stricter thresholds as on Windows (Low 0.8, Normal 0.6, High 0.5). Whether those numbers suit whisper's
-    probabilities is **not measured on real voices**: they were set for Windows' recognizer.
+  - Linux: thresholds of its own, on whisper's own probabilities: the mean of the wake phrase's words ("hey" and
+    the name), each word as sure as its least sure token (`whisper-cli -ojf`'s per-token `p`). "Hey Maya": Low 0.6,
+    Normal 0.45, High any; her name alone: Low 0.75, Normal 0.5, High 0.35 (`wake-controls.js`
+    WHISPER_THRESHOLDS, WHISPER_BARE_THRESHOLDS). Set from the voice bench's Linux job (runs 50662978821,
+    50707896109, 50709149890, 50775728823): "Hey Maya. Open Notes." 0.65–0.73, "Maya, open the terminal."
+    0.91–0.96, "Maya, Maya, scroll down." 0.57–0.77 (Windows' bare Normal, 0.6, turned the 0.57 away). Normal
+    passes each of those; the clips that should not wake her never matched her name, so no false wake has a
+    measured confidence. One synthetic voice: **not measured on real voices**.
 - Swift tests: `WakeControlsTests` (CoreTests.swift, `swift test` on the Companion workflow); Windows: `companion-cross/test/run.js`.
 
 ## Accurate speech on Windows: whisper.cpp
@@ -602,7 +606,10 @@ on-device recognizer), so whisper.cpp does it (`companion-cross/src/wake-linux.j
   on the voice bench (*Checked*, below), so on Linux it never comes on by itself (`voice-linux.js` `wakeStartsOn`):
   the first-run setup's row starts unticked and *Done* leaves it off; the editor's setup, which writes the wake word
   on with any look chosen there, does not turn it on (`setup.js` `adopt`, `optIn`; its "off" is still taken). Turn it
-  on in the setup or under *Settings › Wake Word*, which says *Works best as “Hey Maya” on Linux for now*. A wake
+  on in the setup or under *Settings › Wake Word*, which says *Works best as “Hey Maya” on Linux for now*: **on
+  Linux say "Hey Maya"**. The bench also runs each clip with the prompt "Maya. Hey Maya." (`wakePromptBare`,
+  reported in its table, not used by the app) to see whether it helps "Maya." alone; until it does, the app keeps
+  "Hey Maya." and the wake word stays off until turned on. A wake
   word already turned on stays on. Windows is unchanged: the row starts ticked and *Done* turns it on.
 - **What is heard.** While the wake word is on and not muted, the microphone stays open and its sound goes through
   the same endpointing as a request (`vad.js`). Each stretch of speech, ended by **500 ms** of quiet (longer than a

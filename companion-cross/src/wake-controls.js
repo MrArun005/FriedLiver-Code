@@ -13,9 +13,23 @@ function sensitivity(stored) {
   return SENSITIVITIES.includes(stored) ? stored : 'normal';
 }
 
+/**
+ * Linux hears the wake phrase with whisper (wake-linux.js wakeConfidence: the mean of its words' least sure token
+ * probabilities), not System.Speech, so its numbers are not Windows' and it has thresholds of its own, from CI's
+ * voice bench (voice-bench.yml, job linux, Piper's ljspeech voice, whisper base.en-q8_0, prompt "Hey Maya.", runs
+ * 50662978821, 50707896109, 50709149890, 50775728823): "Hey Maya. Open Notes." 0.73, 0.66, 0.68, 0.65; "Maya, open
+ * the terminal." 0.93, 0.94, 0.91, 0.96; "Maya, Maya, scroll down." 0.61, 0.77, 0.57, 0.69 (Windows' bare Normal, 0.6,
+ * turned the 0.57 away). Normal sits below every one of those; Low keeps the surest. The clips that should not wake her
+ * never matched the name, so no false wake has a measured confidence: how low is too low on a real room is unmeasured.
+ */
+const WHISPER_THRESHOLDS = { low: 0.6, normal: 0.45, high: 0 };
+const WHISPER_BARE_THRESHOLDS = { low: 0.75, normal: 0.5, high: 0.35 };
+/** Which recognizer's numbers: 'whisper' (Linux) or anything else (Windows' System.Speech). */
+const table = (engine, system, whisperOwn) => (engine === 'whisper' ? whisperOwn : system);
+
 /** Whether a wake the helper heard counts: its confidence reaches the threshold (unknown counts only on high). */
-function wakePasses(stored, confidence) {
-  const t = THRESHOLDS[sensitivity(stored)];
+function wakePasses(stored, confidence, engine) {
+  const t = table(engine, THRESHOLDS, WHISPER_THRESHOLDS)[sensitivity(stored)];
   if (typeof confidence !== 'number' || !Number.isFinite(confidence)) return t === 0;
   return confidence >= t;
 }
@@ -25,9 +39,9 @@ function wakePasses(stored, confidence) {
  * a higher confidence at each sensitivity, and an unknown confidence never counts.
  */
 const BARE_THRESHOLDS = { low: 0.8, normal: 0.6, high: 0.5 };
-function barePasses(stored, confidence) {
+function barePasses(stored, confidence, engine) {
   if (typeof confidence !== 'number' || !Number.isFinite(confidence)) return false;
-  return confidence >= BARE_THRESHOLDS[sensitivity(stored)];
+  return confidence >= table(engine, BARE_THRESHOLDS, WHISPER_BARE_THRESHOLDS)[sensitivity(stored)];
 }
 
 /** off / listening / muted / paused (the microphone busy), as the Mac's WakeIndicator. */
@@ -49,4 +63,4 @@ function trayWords(state, phrase) {
 
 const TITLES = { low: 'Low (fewer false wakes)', normal: 'Normal', high: 'High (wakes most readily)' };
 
-module.exports = { THRESHOLDS, BARE_THRESHOLDS, SENSITIVITIES, TITLES, MUTE_SHORTCUT, sensitivity, wakePasses, barePasses, indicator, trayWords };
+module.exports = { THRESHOLDS, BARE_THRESHOLDS, WHISPER_THRESHOLDS, WHISPER_BARE_THRESHOLDS, SENSITIVITIES, TITLES, MUTE_SHORTCUT, sensitivity, wakePasses, barePasses, indicator, trayWords };
