@@ -55,6 +55,30 @@ function wakePromptBare(names) {
 }
 
 /**
+ * "Hey" as whisper base.en wrote it on CI's Linux runner: "Pay Maya." and "Pay Maya. Open the text editor." for "Hey
+ * Maya, open the text editor and type hello" (run 50911116529, every play of that clip). Only what was seen is here.
+ */
+const MISHEARD = ['pay'];
+
+/**
+ * What whisper heard, { text, words }, with a misheard greeting put right ("Pay Maya. Open Notes." → "Hey Maya. Open
+ * Notes."), or null when there is none. Only as the first word, with the name right after it and the name ending there
+ * (a mark or nothing follows), so "Pay Maya back tomorrow" and "I'll pay Maya" stay as they are. The misheard word is
+ * left out of `words`, so how sure whisper was is judged on the name (wakeConfidence): its sureness of the wrong word
+ * says nothing about the right one.
+ */
+function mendGreeting({ text, words } = {}, names) {
+  const heard = String(text || '').trim();
+  const first = /^([\p{L}']+)[\s,.!?-]+/u.exec(heard);
+  if (!first || !MISHEARD.includes(fold(first[1]))) return null;
+  const after = heard.slice(first[0].length);
+  const forms = (names || []).flatMap((n) => wake.nameForms(n)).map(fold);
+  if (!forms.some((f) => fold(after).startsWith(f) && /^\s*(?:[,.!?;:]|$)/.test(fold(after).slice(f.length)))) return null;
+  const lined = Array.isArray(words) && words.length && fold(words[0].word) === fold(first[1]);
+  return { text: `Hey ${after}`, after, words: lined ? words.slice(1) : undefined };
+}
+
+/**
  * How sure whisper was of the wake phrase: the mean probability of its words (the greeting and the name, each word's
  * least sure token: whisper.fullResult), as Windows' helper takes the mean confidence of the name's words. `words`
  * are whisper's, `text` what it heard, `rest` what came after the name (wake.matchWakeAny). Undefined when whisper's
@@ -158,7 +182,9 @@ class WakeSpotter {
       .then(() => this.transcribe(pcm, this.prompt(names)))
       .then((r) => {
         if (gen !== this.gen || !this.on) return;
-        const text = String((r && r.text) || '').trim();
+        const said = String((r && r.text) || '').trim();
+        const mended = mendGreeting(r || {}, names);
+        const text = mended ? mended.text : said;
         const m = wake.matchWakeAny(text, names, !!this.bare());
         if (!m) { this.stats.notWake++; return; }
         if (!this.allowed()) { this.stats.held++; return; }
@@ -167,11 +193,11 @@ class WakeSpotter {
         const cut = Math.floor((m.rest ? startBytes : endBytes) / BYTES_PER_MS);
         this.lastWake = this.now();
         this.stats.wakes++;
-        this.onWake({ kind: 'wake', heard: text, confidence: wakeConfidence(r.words, text, m.rest, names), micMs: cut, endMs: cut });
+        this.onWake({ kind: 'wake', heard: text, confidence: mended ? wakeConfidence(mended.words, mended.after, m.rest, names) : wakeConfidence(r.words, text, m.rest, names), micMs: cut, endMs: cut });
       })
       .catch((err) => { if (gen === this.gen) { this.stats.failed++; this.onFailure(err); } })
       .finally(() => { pcm.fill(0); this.busy = false; });
   }
 }
 
-module.exports = { BYTES_PER_MS, PAUSE_MS, MIN_MS, MAX_MS, NOISE_MS, HOLD_MS, threads, wakePrompt, wakePromptBare, wakeConfidence, WakeSpotter };
+module.exports = { BYTES_PER_MS, PAUSE_MS, MIN_MS, MAX_MS, NOISE_MS, HOLD_MS, threads, wakePrompt, wakePromptBare, mendGreeting, wakeConfidence, WakeSpotter };

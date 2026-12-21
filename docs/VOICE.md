@@ -349,7 +349,8 @@ and holds what you say the same way, but FriedLiver's window does show: it canno
   ([When the Mac stops listening](#when-the-mac-stops-listening)). In a quiet room nothing is recognized; while people talk near it, the Neural Engine runs the dictation
   model, roughly what dictation costs (a few percent of one core). That is why it is off unless you turn it on.
 - Matching is on words, any case or accent, the last time the phrase was said: "Hey Maya, open Notes" gives
-  "open Notes"; "Mayan ruins" and "hey mayan" do not wake it. Her name as the first words heard counts too
+  "open Notes"; "Mayan ruins" and "hey mayan" do not wake it. On Linux, whisper writing "Pay Maya." for "Hey Maya."
+  wakes it too, only as the first words and with the name ending there ("Pay Maya back tomorrow" does not). Her name as the first words heard counts too
   (`matchWake(text, name, bare)`, `Wake.match(_:name:bare:)`, always with bare for her), never a name mid-sentence;
   the name said again at once ("Maya, Maya", "Maya, hey Maya") is taken with the first, and whisper's words after the
   wake lose every repeat at the start too (`stripWake`, `WhisperModel.afterWake`). Windows' wake grammar takes the

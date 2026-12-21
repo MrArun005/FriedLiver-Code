@@ -173,6 +173,23 @@ module.exports = (async () => {
     assert.ok(r.heard[0].pcm.every((x) => x === 0), 'not a wake: its sound is dropped at once');
   }
   {
+    // "Hey" misheard as "Pay" (CI's Linux runner, run 50911116529): it wakes her, handed on as "Hey Maya", and how sure
+    // whisper was is the name's, not that of the wrong word. Paying Maya, said in a sentence, does not.
+    const quietly = async () => ({ text: 'Pay Maya. Open the text editor.', words: [{ word: 'Pay', p: 0.2 }, { word: 'Maya', p: 0.8 }, { word: 'Open', p: 0.9 }, { word: 'the', p: 0.9 }, { word: 'text', p: 0.9 }, { word: 'editor', p: 0.9 }] });
+    const r = await spot([[500, false], [900, true], [800, false]], [''], { transcribe: quietly, bare: () => false });
+    assert.deepStrictEqual(r.woke.map((e) => [e.heard, e.confidence]), [['Hey Maya. Open the text editor.', 0.8]]);
+    assert.ok(r.woke[0].micMs >= 140 && r.woke[0].micMs <= 240, 'the request is heard from the start of the stretch');
+    assert.strictEqual(voiceWin.stripWake('Pay Maya. Open the text editor and type hello.', ['Maya']), 'Open the text editor and type hello.', 'and the name is taken off it, misheard again');
+    const alone = await spot([[500, false], [900, true], [800, false]], ['Pay Maya.']);
+    assert.deepStrictEqual(alone.woke.map((e) => e.heard), ['Hey Maya.']);
+    const unsure = wl.mendGreeting({ text: 'Pay Maya.', words: [{ word: 'Maya', p: 0.9 }] }, ['Maya']);
+    assert.strictEqual(unsure.words, undefined, 'words that do not line up: unknown, as without the misheard word');
+    for (const text of ['Pay Maya back tomorrow.', "I'll pay Maya.", 'Pay Mayan.', 'Pay Mayan taxes.', 'Pay the bill, Maya.', 'Pay.', 'Say Maya.']) {
+      const no = await spot([[400, false], [900, true], [800, false]], [text]);
+      assert.strictEqual(no.woke.length, 0, `"${text}" does not wake her`);
+    }
+  }
+  {
     // A named agent's name wakes her too (main.js sends the request to it).
     const r = await spot([[400, false], [700, true], [800, false]], ['Hey Pilot, run the tests.'], { names: () => ['Maya', 'Pilot'] });
     assert.deepStrictEqual(r.woke.map((e) => e.heard), ['Hey Pilot, run the tests.']);

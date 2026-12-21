@@ -1261,7 +1261,7 @@ function linuxWake() {
       const at = Date.now();
       const heard = whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText, full: true, threads: wakeLinux.threads(), timeoutMs: 15_000 });
       // With COMPANION_DEBUG: each stretch whisper heard while listening for her name (the Linux Hey Maya check prints it).
-      if (process.env.COMPANION_DEBUG) heard.then((r) => console.log(`wake word: ${pcm.length} B heard as "${(r && r.text) || ''}" in ${Date.now() - at} ms`), () => {});
+      if (process.env.COMPANION_DEBUG) heard.then((r) => console.log(`wake word: ${pcm.length} B heard as "${(r && r.text) || ''}" (${((r && r.words) || []).slice(0, 3).map((w) => `${w.word} ${Number(w.p).toFixed(2)}`).join(', ')}) in ${Date.now() - at} ms`), () => {});
       return heard;
     },
     // Not the orb's quiet after a stop: that keeps her from listening again by herself; her name said is a new request.
