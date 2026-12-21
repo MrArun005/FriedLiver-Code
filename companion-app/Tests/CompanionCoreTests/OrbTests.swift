@@ -52,7 +52,8 @@ final class OrbTests: XCTestCase {
         XCTAssertEqual(Orb.view(Orb.Input(working: true, tasks: [task("working", doing: "Back to Set the column width")])).label, "Back to Set the column width")
         XCTAssertEqual(Orb.view(Orb.Input(tasks: [looking, task("working")])).label, "2 tasks working")
         XCTAssertEqual(Orb.view(Orb.Input(tasks: [looking, task("queued")])).label, "2 tasks working · 1 queued")
-        XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("queued", doing: "Looking it up…")])).label, "Working on it", "only a working task's line")
+        // A queued task's line is not shown; the count is, as island.js view says it ("Working on it · 1 queued").
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("queued", doing: "Looking it up…")])).label, "Working on it · 1 queued", "only a working task's line")
         XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("working"), task("done", doing: "Looking it up…")])).label, "Working on it")
         XCTAssertEqual(Orb.view(Orb.Input(tasks: [looking, task("waiting", ask: "Allow Bash?")])).label, "Claude needs you: Allow Bash?", "a task that needs you wins")
         XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(tasks: [looking]))).text, "Looking it up in docs.github.com…")
@@ -271,7 +272,8 @@ final class OrbTests: XCTestCase {
         XCTAssertTrue(Orb.revealSeconds >= 0.15 && Orb.revealSeconds <= 0.2, "the box fades in within 150–200 ms")
         XCTAssertTrue(Orb.stillOver(on: true, lastOn: nil, now: at))
         XCTAssertTrue(Orb.stillOver(on: false, lastOn: at, now: at.addingTimeInterval(0.1)), "crossing the gap")
-        XCTAssertFalse(Orb.stillOver(on: false, lastOn: at, now: at.addingTimeInterval(Orb.leaveSeconds)), "then it closes")
+        // Just past the grace (a Date sum can land a hair under it, so not exactly on it).
+        XCTAssertFalse(Orb.stillOver(on: false, lastOn: at, now: at.addingTimeInterval(Orb.leaveSeconds + 0.001)), "then it closes")
         XCTAssertFalse(Orb.stillOver(on: false, lastOn: nil, now: at), "never on her, or shut since: closed at once")
         XCTAssertFalse(Orb.stillOver(on: false, lastOn: at, now: at.addingTimeInterval(-1)), "a clock set back does not hold it open")
     }
