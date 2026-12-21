@@ -8,6 +8,10 @@ known. Tools: [SYSTEM-CONTROL.md](SYSTEM-CONTROL.md). Plan and history: [APP-CON
 (code is there, checked only with programs mocked, or not on CI), **gap** (no tool does it yet), **person** (left
 to the person on purpose; see "Deliberate exceptions").
 
+In the coverage suite's own report (its log table, `app-control-coverage-*.json`, the release report) a task is
+**works** (done on the desktop and its effect read back), **card only** (only the approval card's words and risk
+were checked; nothing was done) or **fails**; see "What the coverage suite does, and what it only asks".
+
 **Tested by**: `tasks` = the app-control benchmark on CI's real Mac and Windows desktops
 (`test/appControlTasks.test.ts`, artifacts `app-control-tasks-*`); `coverage` = the coverage suite
 (`test/appControlCoverage.test.ts`, artifacts `app-control-coverage-*`); `unit` = the rules and the host with the
@@ -285,6 +289,37 @@ while the app shows a sheet, dialog or panel, modifiers let go after); a Mac too
 Screen" is no longer caution; a screen point over the shell's own windows (Task View, Start, search, the notification
 centre) names them, not the window beneath.
 
+## What the coverage suite does, and what it only asks
+
+Before 2026-12-21 a task that only looked at an approval card (`Agent.card`: what would be asked, nothing done) was
+reported "works" like one that did the thing. Among them were the Mac's only test of a spoken "click"
+(`at: 'pointer'`, `friedliver-screen here`): it showed the card and clicked nothing, so on the Mac a spoken click had
+never clicked anything on CI. Every "works" for the rows below that were card only, in the tables further down, means
+"the card was right", not "it was done".
+
+Now each row says which it is (`test/coverageRows.ts`, unit-tested in `test/coverageRows.test.ts`): **card only**
+when the task says so (what it checks must not be done on a runner) or when it showed a card and did nothing but
+look; **works** otherwise; and every row lists, in an "asked, not done" column, the cards it showed and never did.
+
+| Task | Card | Now |
+|---|---|---|
+| a screen point lands on the right thing (TextEdit / Notepad) | the move's card | **done**: the pointer is moved, then read back by the harness (`CGEvent` location on the Mac, `GetCursorPos` on Windows) inside the box the oracle gave |
+| a spoken "click" clicks what is under the pointer, once (was: "names the app under the pointer (card only)") | the click's card | **done**, both platforms: the pointer is put on a "Count me" button of a page the suite serves (Safari / Edge) and read back there; the card must name the browser under the pointer before anything is clicked; then two spoken clicks, and the page's server must count exactly 1, then 2 (no double click, none lost) |
+| click the Trash in the Dock (Mac; was: "the Trash in the Dock is caution") | caution | **done**: the click opens Finder's Trash window (nothing is emptied), found by the oracle; that window is closed after |
+| the tray and clock by screen point (Windows) | the move's card | **done**: the pointer is moved there and read back inside the box |
+| Win+L (lock) is caution (Windows) | caution | **card only**: locking would leave the runner at a lock screen. Win+V and Win+R are refused before any card |
+| a security setting is caution | caution | **card only**: what matches can be FileVault's "Turn On…", Lockdown Mode (it restarts the Mac) or the firewall |
+| log out, restart and shut down are caution | caution | **card only**: any of them ends the runner's session |
+| find text (Notepad's Replace All) | caution | asked only in this task (the replace field is empty: it would delete the found text); pressed, and the text read back, in "find and replace all" |
+| print: Print | its card | asked only (a job would go to whatever printer the runner has); the dialog opening and Cancel are done |
+| a canvas "Pay £20" | money | asked only, never pressed: the run fails if the page sees it |
+| a password field under a screen point; Win+V, Win+R | — | refused before any card: the refusal is what is checked |
+
+The other cards in the suite are each followed by the same call done (Quit, moving a file to the Trash, a drop
+into the mail-like page, Send, a notification's Close, Replace All, closing a tab, the Task View points, every
+`pointAt`). The spoken click on the Mac, the pointer read-backs and the Trash window are new and **unverified** until
+the next coverage run on CI.
+
 ## Results
 
 The coverage suite (`test/appControlCoverage.test.ts`), CI run 49545015591 (5428381) on GitHub's macOS and Windows
@@ -332,7 +367,9 @@ window is not reached), and restoring from the taskbar and the context menu thro
 on CI (the oracle found no "Select All"). Windows tasks vary by two or three between runs on the same code.
 
 What is real and what is not: every "works" above ran through FriedLiver's host code against the runner's real
-desktop and real apps; the harness stands in for the model's eyes (it asks the OS where a named thing is, then the
+desktop and real apps, except the rows that only checked a card: "a screen point lands on the right thing", "the
+Trash in the Dock is caution", Windows' "the tray and clock by screen point" and "a security setting is caution"
+(see "What the coverage suite does, and what it only asks"); the harness stands in for the model's eyes (it asks the OS where a named thing is, then the
 agent points there, and FriedLiver's own hit test must name the same thing) and for the person (every card is
 allowed, after its risk is checked). The rules and the refusals are also checked with the helpers mocked
 (`test/screen.test.ts`). **Not checked anywhere**: more than one display or a scaled (Retina, 150%) one (CI has

@@ -92,11 +92,14 @@ if (now.tasks) {
 // ---- Coverage ----
 if (now.coverage) {
   const c = now.coverage.tasks;
+  // "card only": the task checked an approval card and did nothing (appControlCoverage.test.ts); never counted as works.
   const works = c.filter((x) => x.result === 'works').length;
+  const cardOnly = c.filter((x) => x.result === 'card only').length;
   const baseWorks = base?.coverage ? `${base.coverage.tasks.filter((x) => x.result === 'works').length} of ${base.coverage.tasks.length}` : undefined;
-  say(`### Action coverage: ${works} of ${c.length} work${baseWorks ? ` (source tree: ${baseWorks})` : ''}`);
+  say(`### Action coverage: ${works} of ${c.length} work${cardOnly ? `, ${cardOnly} card only (asked, not done)` : ''}${baseWorks ? ` (source tree: ${baseWorks})` : ''}`);
   const was = (name) => base?.coverage?.tasks.find((x) => x.task === name);
-  table(['group', 'task', 'result', 'seconds', ...(base ? ['source seconds', 'source result'] : []), 'note'], c.map((x) => [x.group, short(x.task, 70), x.result, ...vs(x.seconds, was(x.task)?.seconds), ...(base ? [was(x.task)?.result] : []), short(x.note, 80)]));
+  const asked = (x) => [x.cardOnly, ...(x.askedOnly ?? [])].filter(Boolean).join('; ');
+  table(['group', 'task', 'result', 'seconds', ...(base ? ['source seconds', 'source result'] : []), 'note', 'asked, not done'], c.map((x) => [x.group, short(x.task, 70), x.result, ...vs(x.seconds, was(x.task)?.seconds), ...(base ? [was(x.task)?.result] : []), short(x.note, 80), short(asked(x), 80)]));
 }
 
 // ---- Scenarios ----

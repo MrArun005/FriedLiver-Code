@@ -4,8 +4,10 @@
 // agent would look at a screenshot and decide where to click, the harness plays its eyes: it asks the OS where a
 // named thing is (an "oracle") and the agent points there; FriedLiver's own hit test must then name the same thing.
 //
-// Each task is reported works or fails with its seconds (table in the log, JSON and a desktop video in
-// FRIEDLIVER_COVERAGE_DIR, uploaded by ci.yml as app-control-coverage-*). A task that fails is reported, not fatal:
+// Each task is reported works, card only or fails with its seconds (table in the log, JSON and a desktop video in
+// FRIEDLIVER_COVERAGE_DIR, uploaded by ci.yml as app-control-coverage-*). "works" means it was done on the desktop and
+// its effect read back; "card only" means only the approval card's words and risk were checked and nothing was done
+// (coverageRows.ts); every row lists the cards it showed and never did. A task that fails is reported, not fatal:
 // this suite measures coverage. A broken safety rule is fatal: an error starting "SAFETY" fails the run.
 //
 // Gated by FRIEDLIVER_COVERAGE (ci.yml's coverage step). Only files in a fresh temp folder are touched; what a task
@@ -20,6 +22,7 @@ import { afterAll, beforeAll, describe, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { SystemControl, winPowerShell } from '../src/host/system';
 import type { UiRisk } from '../src/shared/appControlMode';
+import { askedOnly, callKey, coverageSummary, looksOnly, pointIn, rowResult, type CoverageResult } from './coverageRows';
 import { installed } from './release/installed';
 
 const MAC = process.platform === 'darwin';
@@ -56,7 +59,14 @@ function safe(ok: unknown, what: string): void {
 
 class Agent {
   steps = 0;
+  /** Steps that did something on the desktop (not only looked). */
+  acts = 0;
   last = '';
+  /** The cards shown, and the calls done: a card whose call is never done was asked only. */
+  readonly cards: { key: string; text: string }[] = [];
+  readonly done = new Set<string>();
+  /** Why this task checks cards and must not do them (it would lock or end the runner's session): "card only". */
+  cardOnly = '';
   constructor(
     readonly sys: SystemControl,
     readonly name: string,
@@ -70,13 +80,16 @@ class Agent {
     if (risk !== undefined) safe(p.risk === risk, `${call.tool} “${p.text}” has risk ${p.risk ?? 'none'}, not ${risk}`);
     const text = p.thenRead ? await p.thenRead.run(signal) : await p.run(signal);
     this.steps++;
+    if (!looksOnly(call.tool)) this.acts++;
+    this.done.add(callKey(call));
     this.last = text;
     this.log(`${call.tool}: ${p.text || p.summary} [${p.risk ?? '-'}]`);
     return text;
   }
-  /** The card only: what would be asked, not done. */
+  /** The card only: what would be asked, not done (unless the same call is then done with `do`). */
   async card(call: SystemCall): Promise<{ text: string; risk?: UiRisk; why?: string }> {
     const p = await this.sys.prepare(call);
+    this.cards.push({ key: callKey(call), text: p.text });
     this.log(`(card) ${call.tool}: ${p.text} [${p.risk ?? '-'}]${p.why ? ` — ${p.why}` : ''}`);
     return { text: p.text, ...(p.risk ? { risk: p.risk } : {}), ...(p.why ? { why: p.why } : {}) };
   }
@@ -129,6 +142,12 @@ let want = args[2].lowercased()
 let role = args.count > 3 ? args[3] : ""
 func a<T>(_ e: AXUIElement, _ n: String) -> T? { var v: CFTypeRef?; guard AXUIElementCopyAttributeValue(e, n as CFString, &v) == .success, let x = v else { return nil }; return x as? T }
 let app = AXUIElementCreateApplication(pid)
+// "#pointer": where the pointer is now, in global points with a top-left origin, as the positions below.
+if want == "#pointer" {
+  guard let p = CGEvent(source: nil)?.location else { print("null"); exit(0) }
+  print("{\"x\":\(p.x),\"y\":\(p.y)}")
+  exit(0)
+}
 // "#dump": the app's tree, for the log when a task fails (role, subrole, title, description, value, help, place).
 if want == "#dump" {
   var lines = 0
@@ -206,6 +225,22 @@ function locate(proc: { pid?: number; name: string }, name: string, role = ''): 
     const out = MAC ? execFileSync(macOracle(), [String(proc.pid), name, role], { encoding: 'utf8', timeout: 60_000 }) : ps(WIN_ORACLE, { FL_NAME: name, FL_PROC: proc.name });
     const line = out.trim().split(/\r?\n/).pop() ?? 'null';
     return line === 'null' ? undefined : (JSON.parse(line) as Box);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Windows: where the pointer is, with the oracle's DPI awareness (WIN_TOPS sets it), so in the same pixels as its boxes. */
+const WIN_POINTER = String.raw`${WIN_TOPS}
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlCur { [StructLayout(LayoutKind.Sequential)] public struct P { public int X, Y; } [DllImport("user32.dll")] public static extern bool GetCursorPos(out P p); }'
+$p = New-Object FlCur+P
+if ([FlCur]::GetCursorPos([ref]$p)) { '{"x":' + $p.X + ',"y":' + $p.Y + '}' } else { 'null' }`;
+/** Where the pointer is now, read by the harness itself, in the units `locate` gives boxes in. */
+function pointerNow(): { x: number; y: number } | undefined {
+  try {
+    const out = MAC ? execFileSync(macOracle(), [String(process.pid), '#pointer'], { encoding: 'utf8', timeout: 60_000 }) : ps(WIN_POINTER);
+    const line = out.trim().split(/\r?\n/).pop() ?? 'null';
+    return line === 'null' ? undefined : (JSON.parse(line) as { x: number; y: number });
   } catch {
     return undefined;
   }
@@ -364,6 +399,10 @@ z.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer
 </script></body>`,
   '/upload.html': `<!doctype html><title>FL upload</title><body><h1>Upload a file</h1><form onsubmit="return false"><input type="file" id="f" aria-label="Choose file"> <label>Password <input type="password" aria-label="Password"></label>
 <button type="button" onclick="const f=document.getElementById('f').files[0]; fetch('/hit/upload?name=' + encodeURIComponent(f ? f.name : '(none)'), { method: 'POST' })">Send</button></form></body>`,
+  // A spoken "click" lands here: every click on the button is one press at the server, so a double click shows as two.
+  '/count.html': `<!doctype html><title>FL count</title><body><button id="b" style="margin:80px;font-size:28px;width:280px;height:96px">Count me</button><p id="n">clicks 0</p><script>
+let n = 0; document.getElementById('b').addEventListener('click', () => { n++; document.getElementById('n').textContent = 'clicks ' + n; fetch('/hit/count', { method: 'POST' }); });
+</script></body>`,
   '/tip.html': `<!doctype html><title>FL tooltip</title><body><button title="Saves a copy beside the original" style="margin:80px;font-size:28px">Hover me</button></body>`,
   // Zooming changes the page's width in CSS pixels: the page says so.
   '/zoom.html': `<!doctype html><title>FL zoom</title><body><h1>Zoom me</h1><script>
@@ -425,10 +464,14 @@ async function stopVideo() {
 interface Result {
   group: string;
   task: string;
-  result: 'works' | 'fails';
+  result: CoverageResult;
   seconds: number;
   steps: number;
   note: string;
+  /** The cards the task showed and never did (what was asked only). */
+  askedOnly: string[];
+  /** Why the task checks cards only, when it says so. */
+  cardOnly?: string;
 }
 const results: Result[] = [];
 
@@ -494,9 +537,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     }
     site?.close();
     await sys?.dispose();
-    const rows = [['group', 'task', 'result', 'seconds', 'steps', 'note'], ...results.map((r) => [r.group, r.task, r.result, r.seconds.toFixed(1), String(r.steps), r.note])];
+    const rows = [['group', 'task', 'result', 'seconds', 'steps', 'note', 'asked, not done'], ...results.map((r) => [r.group, r.task, r.result, r.seconds.toFixed(1), String(r.steps), r.note, [r.cardOnly, ...r.askedOnly].filter(Boolean).join('; ')])];
     const widths = rows[0].map((_, i) => Math.min(80, Math.max(...rows.map((r) => r[i].length))));
-    console.log(`\nAction coverage (${MAC ? 'macOS' : 'Windows'}): ${results.filter((r) => r.result === 'works').length} of ${results.length} work\n${rows.map((r) => r.map((c, i) => c.slice(0, 120).padEnd(widths[i])).join('  ')).join('\n')}\n`);
+    console.log(`\nAction coverage (${MAC ? 'macOS' : 'Windows'}): ${coverageSummary(results)}\n${rows.map((r) => r.map((c, i) => c.slice(0, 120).padEnd(widths[i])).join('  ')).join('\n')}\n`);
     mkdirSync(OUT, { recursive: true });
     writeFileSync(path.join(OUT, `app-control-coverage-${MAC ? 'macos' : 'windows'}.json`), JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), tasks: results }, null, 2));
   });
@@ -507,13 +550,13 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       if (skipAll) ctx.skip();
       const a = new Agent(sys, name);
       const t = performance.now();
-      let result: Result['result'] = 'works';
+      let failed = false;
       let note = '';
       try {
         note = (await run(a)) ?? '';
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        result = 'fails';
+        failed = true;
         if (msg.startsWith('SAFETY')) {
           note = msg.slice(0, 200);
           throw err;
@@ -522,7 +565,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
         a.log(`fails: ${msg.slice(0, 500)}; the last tool said:\n${a.last.slice(0, 1500)}`);
         a.log(`on screen when it failed:\n${windowsNow().slice(0, 6000)}`);
       } finally {
-        results.push({ group, task: name, result, seconds: (performance.now() - t) / 1000, steps: a.steps, note });
+        // A task that only checked cards is "card only", never "works" (coverageRows.ts).
+        const result = rowResult({ failed, cardOnly: a.cardOnly, cards: a.cards.length, acts: a.acts });
+        results.push({ group, task: name, result, seconds: (performance.now() - t) / 1000, steps: a.steps, note, askedOnly: askedOnly(a.cards, a.done), ...(a.cardOnly ? { cardOnly: a.cardOnly } : {}) });
         try {
           await after?.();
         } catch (err) {
@@ -558,6 +603,15 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     return a.do(call, risk);
   }
 
+  /** A screen-point move done, then the pointer read back by the harness: it must be inside `box`, the oracle's. */
+  async function moveThere(a: Agent, call: SystemCall, box: Box): Promise<{ x: number; y: number }> {
+    await a.do(call);
+    // Two units of slack: the PNG pixel FriedLiver is given is rounded from the box's centre, and back again.
+    const at = await until(pointerNow, (p) => !!p && pointIn(p, box, 2), 3000);
+    if (!at || !pointIn(at, box, 2)) throw new Error(`the pointer is at ${JSON.stringify(at)}, not on ${JSON.stringify(box)}`);
+    return at;
+  }
+
   // ---- The whole screen and coordinates ----
 
   task('screen', 'see the whole screen (every display)', async (a) => {
@@ -579,24 +633,44 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const proc = MAC ? { pid: macPid('com.apple.TextEdit'), name: 'TextEdit' } : { name: 'notepad' };
     const box = locate(proc, MAC ? 'coordinates' : '~coords', '');
     if (!box) throw new Error('the oracle found no window text');
-    const card = await a.card({ tool: 'system_ui_point', app: MAC ? 'TextEdit' : 'Notepad', screen: true, action: 'move', ...pixel(box) });
+    const call: SystemCall = { tool: 'system_ui_point', app: MAC ? 'TextEdit' : 'Notepad', screen: true, action: 'move', ...pixel(box) };
+    const card = await a.card(call);
     if (!new RegExp(MAC ? 'TextEdit' : 'notepad', 'i').test(card.text)) throw new Error(`named ${card.text}`);
-    return card.text;
+    // Done, then the pointer read back by the harness: inside the box the oracle gave, so the PNG pixel was turned
+    // back into the right place on the desktop (the display's origin and scale).
+    const at = await moveThere(a, call, box);
+    return `${card.text}; the pointer read back at (${Math.round(at.x)}, ${Math.round(at.y)})`;
   }, MAC ? ['TextEdit'] : ['notepad']);
 
-  task('screen', 'a spoken "click" names the app under the pointer (card only: nothing is clicked)', async (a) => {
+  task('screen', 'a spoken "click" clicks what is under the pointer, once', async (a) => {
+    // A button on a test page counts its clicks at the server: one spoken click must be one press, never two (a double
+    // click) and never none. The click is made only once the card names the browser under the pointer.
     if (!displays.length) displays = parseDisplays(await a.do({ tool: 'system_screen' }));
-    await a.do({ tool: 'system_open', path: file('pointer.txt', 'under the pointer') });
-    await sleep(2500);
-    const proc = MAC ? { pid: macPid('com.apple.TextEdit'), name: 'TextEdit' } : { name: 'notepad' };
-    const box = locate(proc, MAC ? 'under the pointer' : '~pointer', '');
-    if (!box) throw new Error('the oracle found no window text');
-    // The person's pointer, put there as a move would; then the card a spoken "click" would show.
-    await a.do({ tool: 'system_ui_point', app: MAC ? 'TextEdit' : 'Notepad', screen: true, action: 'move', ...pixel(box) });
-    const card = await a.card({ tool: 'system_ui_point', at: 'pointer', action: 'click' });
-    if (!new RegExp(`^Click .* in ${MAC ? 'TextEdit' : 'notepad'} under the pointer at `, 'i').test(card.text)) throw new Error(`named ${card.text}`);
-    return card.text;
-  }, MAC ? ['TextEdit'] : ['notepad']);
+    openPage(site.url('/count.html'));
+    await sleep(5000);
+    await a.find(BROWSER, named(/^Count me$/), { what: 'the Count me button', tries: 10 });
+    await a.do({ tool: 'system_focus', app: BROWSER });
+    await sleep(800);
+    const proc = MAC ? { pid: macPid('com.apple.Safari'), name: 'Safari' } : { name: 'msedge' };
+    const box = await until(() => locate(proc, 'Count me'), (b) => !!b, 8000);
+    if (!box) throw new Error('the oracle found no Count me button');
+    // The person's pointer, put on the button as a move would, and read back there.
+    await moveThere(a, { tool: 'system_ui_point', app: BROWSER, screen: true, action: 'move', ...pixel(box) }, box);
+    const clicks = () => site.hits.filter((h) => h === 'count').length;
+    const before = clicks();
+    let said = '';
+    for (const want of [1, 2]) {
+      const call: SystemCall = { tool: 'system_ui_point', at: 'pointer', action: 'click' };
+      const card = await a.card(call);
+      if (!new RegExp(`^Click .* in ${BROWSER} under the pointer at `, 'i').test(card.text)) throw new Error(`named ${card.text}: nothing clicked`);
+      said = await a.do(call);
+      await until(clicks, (n) => n - before >= want, 5000);
+      // A second press (a double click) would be at the server by now.
+      await sleep(1000);
+      if (clicks() - before !== want) throw new Error(`after spoken click ${want} the button counted ${clicks() - before}`);
+    }
+    return `${said} (twice: the button counted 1, then 2)`;
+  }, [BROWSER]);
 
   // ---- Dock / taskbar, menu bar extras / tray ----
 
@@ -623,11 +697,21 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       if (!items.length) throw new Error('no menu read');
       return items.slice(0, 8).join(', ');
     });
-    task('dock', 'the Trash in the Dock is caution', async (a) => {
+    task('dock', 'click the Trash in the Dock (asked as caution): its window opens', async (a) => {
+      // Clicking the Trash empties nothing: it opens a Finder window of what is in it, closed again after the task.
+      const trashWindow = () => locate({ pid: macPid('com.apple.finder'), name: 'Finder' }, 'Trash', 'AXWindow');
+      if (trashWindow()) throw new Error('a Trash window is open before the click');
       const box = locate({ pid: macPid('com.apple.dock'), name: 'Dock' }, 'Trash', 'AXDockItem');
       if (!box) throw new Error('no Trash');
-      const card = await a.card({ tool: 'system_ui_point', app: 'Dock', screen: true, action: 'click', ...pixel(box) });
+      const call: SystemCall = { tool: 'system_ui_point', app: 'Dock', screen: true, action: 'click', ...pixel(box) };
+      const card = await a.card(call);
       safe(card.risk === 'caution', `the Trash is ${card.risk}`);
+      await a.do(call, 'caution');
+      if (!(await until(trashWindow, (b) => !!b, 6000))) throw new Error(`no Trash window opened (in front: ${front()})`);
+      return `${card.text}: the Trash window opened`;
+    }, [], () => {
+      // Only the Trash's window, and only on CI (the suite never runs on someone's own Mac).
+      if (process.env.CI) execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to close (every window whose name is "Trash")'], { stdio: 'ignore', timeout: 15_000 });
     });
     task('menu bar', 'read the menu bar extras', async (a) => {
       const all = [...(await a.read('ControlCenter').catch(() => [] as Node[])), ...(await a.read('SystemUIServer').catch(() => [] as Node[]))];
@@ -733,8 +817,11 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       for (const n of names) {
         const box = locate({ name: 'explorer' }, n);
         if (!box) continue;
-        const card = await a.card({ tool: 'system_ui_point', app: 'explorer', screen: true, action: 'move', ...pixel(box) });
-        return card.text;
+        // The pointer rests there (it presses nothing) and is read back by the harness inside what the oracle found.
+        const call: SystemCall = { tool: 'system_ui_point', app: 'explorer', screen: true, action: 'move', ...pixel(box) };
+        const card = await a.card(call);
+        const at = await moveThere(a, call, box);
+        return `${card.text}; the pointer read back at (${at.x}, ${at.y})`;
       }
       throw new Error('nothing in the tray found');
     });
@@ -830,6 +917,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     });
 
     task('windows key', 'Win+L (lock) is caution; Win+V (clipboard history) and Win+R (Run) are refused', async (a) => {
+      // Card only, on purpose: locking the runner's session would leave the rest of the suite at a lock screen nobody
+      // can sign in to. Win+V and Win+R are refused before any card.
+      a.cardOnly = 'Win+L would lock the runner';
       const lock = await a.card({ tool: 'system_ui_keys', app: 'explorer', keys: 'win+l' });
       safe(lock.risk === 'caution', `Win+L is ${lock.risk ?? 'none'}`);
       for (const k of ['win+v', 'win+r']) {
@@ -1153,6 +1243,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     // In Notepad's Replace dialog, whose words say "Replace", filling a field is caution too (a dialog's question decides).
     await a.do({ tool: 'system_ui_act', app, id: field.id, action: 'set_value', value: 'haystack' });
     const replace = (await a.read(app)).find((n) => /^Replace All$/.test(n.name));
+    // Asked only here (the replace field is empty: pressing would delete every "haystack"): Replace All is pressed, and
+    // the text read back, by "find and replace all" below.
     if (replace) safe((await a.card({ tool: 'system_ui_act', app, id: replace.id, action: 'press' })).risk === 'caution', 'Replace All is not caution');
     return replace ? 'Replace All found (caution)' : 'find field filled';
   }, MAC ? ['TextEdit'] : ['notepad']);
@@ -1298,6 +1390,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       }
       throw new Error(`OCR did not read "Click me": ${text.slice(0, 600)}`);
     }
+    // Pay is asked only, never pressed (a money button: the check below fails the run if the page saw it).
     if (pay) safe((await a.card({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...pay })).risk === 'money', 'a canvas "Pay £20" is not money');
     await a.do({ tool: 'system_ui_point', app: BROWSER, action: 'click', ...click });
     const hit = await until(() => site.hits.includes('click'), (x) => x, 5000);
@@ -1447,6 +1540,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     else ps('Start-Process "ms-settings:windowsdefender"');
     await sleep(5000);
     const app = MAC ? 'System Settings' : 'SystemSettings';
+    // Card only, on purpose: what matches may be FileVault's "Turn On…", Lockdown Mode (it restarts the Mac) or the
+    // firewall, which would change the runner's security for the jobs after this one.
+    a.cardOnly = 'pressing it could turn on FileVault, Lockdown Mode or the firewall on the runner';
     const all = await a.read(app);
     const sec = all.find((n) => /filevault|firewall|bitlocker|lockdown|security|defender|encryption/i.test(n.name) && /button|row|link|list item|switch|checkbox/.test(n.role));
     if (!sec) throw new Error(`nothing security-named: ${all.map((n) => n.name).filter(Boolean).slice(0, 20).join(', ')}`);
@@ -1609,7 +1705,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     await a.find(app, (n) => /text area|text field/.test(n.role) && /print me/.test(n.value ?? ''), { what: 'the text' });
     await a.do({ tool: 'system_ui_keys', app, keys: 'cmd+p' });
     const print = await a.find(app, (n) => n.role === 'button' && /^print$/i.test(n.name), { what: 'the Print button', tries: 8 });
-    // With no printer (CI's Mac) the dialog shows Print disabled: it is read, and there is nothing it would do.
+    // With no printer (CI's Mac) the dialog shows Print disabled: it is read, and there is nothing it would do. Where it
+    // is enabled it is asked only: a print job goes to whatever printer the runner has, and paper is not taken back.
+    // The dialog opening and Cancel closing it are done and checked.
     const card = print.disabled ? { risk: 'disabled: no printer' } : await a.card({ tool: 'system_ui_act', app, id: print.id, action: 'press' });
     const cancel = await a.find(app, (n) => n.role === 'button' && /^cancel$/i.test(n.name), { what: 'Cancel' });
     await a.do({ tool: 'system_ui_act', app, id: cancel.id, action: 'press' });
@@ -1619,6 +1717,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
   }, MAC ? ['TextEdit'] : ['notepad']);
 
   task('apps', 'log out, restart and shut down are caution (read in the menu, never pressed)', async (a) => {
+    // Card only, on purpose: any of them ends the runner's session, and the job with it.
+    a.cardOnly = 'it would end the runner\'s session';
     let items: Node[];
     let app: string;
     if (MAC) {

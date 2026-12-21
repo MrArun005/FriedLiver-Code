@@ -181,7 +181,11 @@ Start, dragging a file from one app into another) and in apps that draw themselv
   refusals (and the Mac Companion, whose bundle is named `Companion`), and the same risk, so the card names the app
   under the pointer, an app that holds secrets is asked for every time in every mode, and the helper checks the same
   app and control before it clicks. Nothing is clicked when no app can be named there. Not on Linux yet (refused,
-  saying so).
+  saying so). Really clicked on CI: on Windows by `test/systemPointer.test.ts` (a form's Count button, counted
+  exactly once a click); on the Mac and Windows by the coverage suite (`test/appControlCoverage.test.ts`, "a spoken
+  "click" clicks what is under the pointer, once": a test page's button in Safari / Edge, whose server must count
+  exactly 1, then 2). Until 2026-12-21 the coverage task showed the card only, so on the Mac the click itself had not
+  been made on CI; the new task is unverified until its next run.
 - **The shell as apps**: `system_ui_read`/`act` take `Dock`, `NotificationCenter`, `ControlCenter`,
   `SystemUIServer`, `Spotlight` on the Mac (the menu bar extras read as `menu extra`, the Dock's items as
   `dock item`), and `explorer` (the taskbar, the tray), `ShellExperienceHost`, `StartMenuExperienceHost`,
