@@ -7,7 +7,7 @@ import { instantCall, matchInstant, matchModeChange, refused, type Instant, type
 import type { AgentKey, ChatView } from '../shared/model';
 import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
-import { moreAsked, newTaskAfter, pickTask, splitTasks, taskName, tasksLine, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
+import { goesOnFrom, moreAsked, newTaskAfter, pickTask, splitTasks, taskName, tasksLine, TASK_GOES_ON_MS, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
 import { isStatusQuestion } from '../shared/workforce';
 
 /** The named agents, for "Hey Pilot, …" (host/workforce.ts). */
@@ -104,6 +104,8 @@ export class VoiceRun {
   private lastAt = 0;
   /** When "stop" was last said: a turn that began before it ends stopped, not done. */
   private stoppedAt = Number.NEGATIVE_INFINITY;
+  /** The request the last task (separate tasks) was given, and when: "Type hello." after "Open Notes." goes on there. */
+  private lastTask: { chatId: string; text: string; at: number } | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private work: Promise<void> = Promise.resolve();
   private readonly stops = new Set<VoiceStopListener>();
@@ -116,7 +118,9 @@ export class VoiceRun {
   private asking: { chatId: string; at: number; question: string } | undefined;
 
   constructor(private readonly deps: VoiceRunDeps) {
-    this.session = new VoiceSession(deps.timing ?? DEFAULT_VOICE_TIMING);
+    // An utterance's first sentence goes before its final only into the one voice chat that is already there: else
+    // "Open Notes. Type hello." is one request, not "Open Notes." starting a chat with "Type hello." after it.
+    this.session = new VoiceSession(deps.timing ?? DEFAULT_VOICE_TIMING, () => !this.deps.separateTasks?.() && !!this.current());
   }
 
   /** The chat voice is working in, if any. */
@@ -390,6 +394,7 @@ export class VoiceRun {
     // A new job of its own ("open mail" after "Which Dana?") is not the answer: the question no longer holds the words.
     if (this.asking && newTaskAfter(this.asking.question, action.text)) this.asking = undefined;
     if (this.deps.separateTasks?.()) return this.task(action, failed);
+    // One chat: everything said goes to the voice chat while it goes on (current), never to an older chat by its words.
     let id = this.current();
     if (!id) {
       const agent = this.deps.agent();
@@ -445,13 +450,17 @@ export class VoiceRun {
     const now = this.now();
     // The answer to a task's question goes to that task, whatever its words share with another's.
     const answering = !follows ? this.answering() : undefined;
-    const to = follows ?? answering ?? pickTask(text, this.cards.map((c) => ({ ...c, busy: !!core.chat(c.chatId)?.busy })), now)?.chatId;
+    // What to do in the place the last task just opened ("Open Notes." … "Type hello."): that task, not a new one.
+    const last = this.lastTask;
+    const goesOn = !follows && !answering && last && now - last.at < TASK_GOES_ON_MS && this.cards.some((c) => c.chatId === last.chatId) && goesOnFrom(last.text, text) ? last.chatId : undefined;
+    const to = follows ?? answering ?? goesOn ?? pickTask(text, this.cards.map((c) => ({ ...c, busy: !!core.chat(c.chatId)?.busy })), now)?.chatId;
     if (answering) this.asking = undefined;
     const remember = (chatId: string) => {
       if (utterance) this.taskOf.set(utterance, chatId);
       for (const k of [...this.taskOf.keys()].slice(0, -16)) this.taskOf.delete(k);
       this.chatId = chatId;
       this.lastAt = now;
+      this.lastTask = { chatId, text, at: now };
     };
     if (to) {
       const card = this.cards.find((c) => c.chatId === to)!;

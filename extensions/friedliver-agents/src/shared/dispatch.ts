@@ -132,6 +132,20 @@ export function newTaskAfter(before: string, part: string): boolean {
   return ![...mine].some((w) => theirs.has(w));
 }
 
+/** A request this soon after one that only opened a place may be what to do there (goesOnFrom). */
+export const TASK_GOES_ON_MS = 30_000;
+
+/**
+ * Whether `part`, said as a request of its own right after `before`, is what to do in the place `before` only opened:
+ * "Open Notes." then "Type hello." (the Companion cut one request at the pause and it became two tasks, both acting on
+ * the same window). Not when `part` starts a job of its own ("Open Notes." then "Find me a flight").
+ */
+export function goesOnFrom(before: string, part: string): boolean {
+  const b = before.trim().replace(/[.!?…]+$/, '');
+  if (!OPENS.test(b) || JOINS.test(b) || /[.;!?]/.test(b)) return false;
+  return !STARTS_TASK.test(part.trim());
+}
+
 /**
  * One request said as several ("open VS Code and make a game, and find me a flight to Delhi"): the tasks in it, in
  * order, each as said. A sentence that is one task comes back whole.

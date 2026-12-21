@@ -29,6 +29,14 @@ describe('the instant grammar', () => {
     }
   });
 
+  it('two sentences are one request, never one command', () => {
+    // A Linux run: "Open Notes. Type hello." opened an app named "Notes Type Hello".
+    for (const t of ['Open Notes. Type hello.', 'Open Notes. Type', 'Scroll down. Then summarize it.', 'Next tab! Close it.']) expect(matchInstant(t), t).toBeNull();
+    // A full stop at the end, or inside a web address, is still one command.
+    expect(matchInstant('Open Notes.')).toEqual({ kind: 'open', app: 'Notes' });
+    expect(matchInstant('open github.com')).toEqual({ kind: 'site', url: 'https://github.com/' });
+  });
+
   it('becomes one call in the app in front; again and more repeat the last', () => {
     expect(instantCall({ kind: 'scroll', dir: 'down', little: false }, 'chrome')?.call).toEqual({ tool: 'system_ui_keys', app: 'chrome', keys: 'pagedown' });
     expect(instantCall({ kind: 'scroll', dir: 'up', little: true }, 'chrome')?.call).toEqual({ tool: 'system_ui_keys', app: 'chrome', keys: 'up' });

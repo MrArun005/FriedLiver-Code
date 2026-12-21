@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moreAsked, newTaskAfter, pickTask, splitTasks, stem, taskName, tasksLine, TASK_FORGET_MS, TASK_IT_MS, topicWords, type TaskCard } from '../src/shared/dispatch';
+import { goesOnFrom, moreAsked, newTaskAfter, pickTask, splitTasks, stem, taskName, tasksLine, TASK_FORGET_MS, TASK_IT_MS, topicWords, type TaskCard } from '../src/shared/dispatch';
 
 const game: TaskCard = { chatId: 'game', asked: 'make a tic-tac-toe game in VS Code', at: 1000 };
 const flight: TaskCard = { chatId: 'flight', asked: 'and find me a flight to Delhi', at: 2000 };
@@ -12,6 +12,16 @@ describe('the brain: which task a request is about', () => {
     expect(pickTask('and find me a flight to Delhi', [game], 2000)).toBeUndefined();
     expect(pickTask('open a whiteboard and draw a tree', [game, flight], 3000)).toBeUndefined();
     expect(pickTask('change the button colour of the game', tasks, 4000)).toMatchObject({ chatId: 'game', why: 'topic', shared: ['game'] });
+  });
+
+  it('"Type hello." right after "Open Notes." is what to do there; a job of its own is not', () => {
+    expect(goesOnFrom('Open Notes.', 'Type hello.')).toBe(true);
+    expect(goesOnFrom('open VS Code', 'make a snake game')).toBe(true);
+    expect(goesOnFrom('Open Notes.', 'Find me a flight to Delhi.')).toBe(false);
+    expect(goesOnFrom('Open Notes.', 'open Chrome')).toBe(false);
+    // More than an opening: a request of its own already.
+    expect(goesOnFrom('Open Notes and write a list', 'Type hello.')).toBe(false);
+    expect(goesOnFrom('make a game', 'Type hello.')).toBe(false);
   });
 
   it('apps and asking words are not a topic: two things in Chrome are two tasks', () => {

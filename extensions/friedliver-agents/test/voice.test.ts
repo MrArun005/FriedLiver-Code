@@ -1176,3 +1176,105 @@ describe('separate tasks: the brain in front of the agents', () => {
     expect(calls.at(-1)).toBe('followUp chat-1 turn the buttons green');
   });
 });
+
+describe('one chat for what is said: the owner\'s rule (a Linux run)', () => {
+  afterEach(() => void vi.useRealTimers());
+  const partial = (utterance: string, seq: number, text: string): VoiceIn => ({ type: 'partial', utterance, seq, text, front: 'kate' });
+  const final = (utterance: string, text: string): VoiceIn => ({ type: 'final', utterance, seq: 99, text, front: 'kate' });
+
+  it('"Open Notes. Type hello." in one breath is one request in one chat, with or without instant commands', async () => {
+    for (const instant of [false, true]) {
+      for (const separate of [false, true]) {
+        vi.useFakeTimers();
+        const { core, calls } = fakeCore();
+        if (instant) core.bridgeCall = async (id, call) => (calls.push(`${id} ${JSON.stringify(call)}`), 'Done.');
+        const run = new VoiceRun({ core, agent: () => 'claude', separateTasks: () => separate, show: () => {}, reply: () => {} });
+        // The speaker moved past "Open Notes." while still talking: with no voice chat yet, it waits for the rest.
+        await run.take(partial('u1', 0, 'Open Notes'));
+        await run.take(partial('u1', 1, 'Open Notes. Type'));
+        await run.take(partial('u1', 2, 'Open Notes. Type hello'));
+        expect(calls, `instant ${instant}, separate ${separate}`).toEqual([]);
+        await run.take(final('u1', 'Open Notes. Type hello.'));
+        await vi.advanceTimersByTimeAsync(DEFAULT_VOICE_TIMING.continueMs + 10);
+        await run.idle();
+        // Before: an instant "open" of an app named "Notes Type Hello", or "Open Notes." alone and "Type hello." after it.
+        expect(calls, `instant ${instant}, separate ${separate}`).toEqual(['create claude "Open Notes. Type hello."', 'send chat-1 Open Notes. Type hello.']);
+        run.dispose();
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('into a voice chat that is already there, a finished first sentence still goes early, into that chat', async () => {
+    vi.useFakeTimers();
+    const { core, calls } = fakeCore();
+    const run = new VoiceRun({ core, agent: () => 'claude', show: () => {}, reply: () => {} });
+    await run.take({ type: 'typed', text: 'open the expense sheet' });
+    await run.idle();
+    await run.take(partial('u1', 0, 'Add a row. Then'));
+    await run.idle();
+    expect(calls.at(-1)).toBe('followUp chat-1 Add a row.');
+    await run.take(final('u1', 'Add a row. Then save it.'));
+    await vi.advanceTimersByTimeAsync(DEFAULT_VOICE_TIMING.continueMs + 10);
+    await run.idle();
+    expect(calls.filter((c) => c.startsWith('create'))).toHaveLength(1);
+    expect(calls.at(-1)).toBe('followUp chat-1 Then save it.');
+    run.dispose();
+  });
+
+  it('two requests said back to back while the first chat is still being made: one chat', async () => {
+    const { core, calls } = fakeCore();
+    const create = core.createChat.bind(core);
+    // A slow start (an agent signing in): the second request is handled only after the first made its chat.
+    core.createChat = async (agent, options) => (await new Promise((r) => setTimeout(r, 30)), create(agent, options));
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: () => {} });
+    void run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'Open Notes.' });
+    void run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'Type hello.' });
+    await run.idle();
+    run.dispose();
+    expect(calls).toEqual(['create claude "Open Notes."', 'send chat-1 Open Notes.', 'followUp chat-1 Type hello.']);
+  });
+
+  it('separate tasks: "Type hello." cut off from "Open Notes." by a pause is done there, not a task of its own', async () => {
+    const { core, calls } = fakeCore();
+    let now = 0;
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', separateTasks: () => true, show: () => {}, reply: () => {}, now: () => now });
+    await run.take(final('u1', 'Open Notes.'));
+    now = 2000;
+    await run.take(final('u2', 'Type hello.'));
+    // A job of its own is still its own task.
+    now = 4000;
+    await run.take(final('u3', 'Find me a flight to Delhi.'));
+    run.dispose();
+    expect(calls.filter((c) => !c.startsWith('show'))).toEqual([
+      'create claude "Open Notes."',
+      'send chat-1 Open Notes.',
+      'followUp chat-1 Type hello.',
+      'create claude "Find me a flight to Delhi."',
+      'send chat-2 Find me a flight to Delhi.',
+    ]);
+  });
+
+  it('one chat: a request that shares words with an older chat goes to the current one, or a new one; never back to the old', async () => {
+    const { core, calls, chats } = fakeCore();
+    let now = 0;
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: () => {}, now: () => now });
+    await run.take({ type: 'typed', text: 'write hello world in Notes' });
+    chats.get('chat-1')!.busy = false;
+    now += VOICE_CONTINUE_MS + 1;
+    await run.take({ type: 'typed', text: 'open the terminal' });
+    // Words from the first chat's request, said while the second goes on: the second.
+    await run.take({ type: 'typed', text: 'type hello world' });
+    chats.get('chat-2')!.busy = false;
+    now += VOICE_CONTINUE_MS + 1;
+    // Later, the same words again: a new chat, not the first.
+    await run.take({ type: 'typed', text: 'write hello world in Notes' });
+    run.dispose();
+    expect(calls.filter((c) => /^(create|followUp)/.test(c))).toEqual([
+      'create claude "write hello world in Notes"',
+      'create claude "open the terminal"',
+      'followUp chat-2 type hello world',
+      'create claude "write hello world in Notes"',
+    ]);
+  });
+});

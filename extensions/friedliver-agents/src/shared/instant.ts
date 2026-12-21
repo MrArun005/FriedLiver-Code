@@ -145,6 +145,8 @@ export function matchInstant(text: string): Instant | null {
   if (typed !== undefined) return { kind: 'type', text: typed };
   const url = matchSite(text);
   if (url) return { kind: 'site', url };
+  // Two sentences are a request, never one command: "Open Notes. Type hello." opened an app named "Notes Type Hello".
+  if (/[.!?…]+\s+\S/.test(text.trim())) return null;
   const said = (POLITE.exec(words(text))?.[1] ?? '').trim();
   if (!said || said.split(' ').length > 6) return null;
   let m = /^(?:scroll|page|go) (down|up)(?: (?:a (?:little|bit)|a little bit|slightly))?$/.exec(said);

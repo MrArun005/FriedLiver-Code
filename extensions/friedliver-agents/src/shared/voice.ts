@@ -387,7 +387,15 @@ export class Utterance {
   /** Something of it was sent: the next send is a follow-up. */
   sent = false;
 
-  constructor(private readonly timing: VoiceTiming = DEFAULT_VOICE_TIMING) {}
+  /**
+   * `early`: whether its first sentence may go before the final, once the speaker has moved past it. The editor says
+   * yes only while there is a voice chat to send it into (VoiceRun): with none, "Open Notes." started a request of its
+   * own and "Type hello." came after it, so the whole utterance now goes as one at its final. Later sentences always may.
+   */
+  constructor(
+    private readonly timing: VoiceTiming = DEFAULT_VOICE_TIMING,
+    private readonly early: () => boolean = () => true,
+  ) {}
 
   partial(seq: number, text: string, now: number): VoiceAction[] {
     if (this.ended || seq <= this.lastSeq) return [];
@@ -470,6 +478,8 @@ export class Utterance {
       }
       // While the person may still be talking, only a finished sentence they have moved past goes ("Open Notes. And…");
       // one that stops mid-thought ("Hi, please open. YouTube…") and words holding still in a pause wait for the final.
+      // The first goes early only where `early` allows it (the constructor); else the utterance goes whole at its final.
+      if (!this.sent && !this.early()) return out;
       const sentence = sentenceEnds(tail)
         .reverse()
         .find((end) => words(tail.slice(0, end)).length >= this.timing.minWords && !isUnfinished(tail.slice(0, end)));
@@ -544,7 +554,11 @@ export class VoiceSession {
   /** An utterance joined onto an earlier one: its later words go where that one's went (a named agent, a task). */
   private readonly joined = new Map<string, string>();
 
-  constructor(private readonly timing: VoiceTiming = DEFAULT_VOICE_TIMING) {}
+  /** `early`: whether an utterance's first sentence may go before its final (Utterance). */
+  constructor(
+    private readonly timing: VoiceTiming = DEFAULT_VOICE_TIMING,
+    private readonly early: () => boolean = () => true,
+  ) {}
 
   /** The words heard and not sent yet, for a "Listening…" line: a held request and the latest utterance's new words. */
   get listening(): string {
@@ -601,7 +615,7 @@ export class VoiceSession {
     }
     if (!u) {
       if (message.type === 'cancel') return [];
-      u = new Utterance(this.timing);
+      u = new Utterance(this.timing, this.early);
       this.utterances.set(message.utterance, u);
       // Only the last few are kept: a late line for an old one starts nothing.
       for (const key of [...this.utterances.keys()].slice(0, -8)) this.utterances.delete(key);
