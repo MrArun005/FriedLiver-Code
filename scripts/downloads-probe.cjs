@@ -108,12 +108,30 @@ function nextDownload(win) {
   }));
 }
 
+/**
+ * A real click, sent again (at most 3 times in all) when the page's own listeners saw nothing of it. Release run
+ * 50899754618 on Windows: main saw mouseDown and mouseUp, the page, loaded and visible, saw neither, and the step hung.
+ * Why Chromium dropped them is unknown; a page not yet drawn is the guess, so a frame is waited for first.
+ */
 async function click(win, selector) {
+  await Promise.race([win.webContents.executeJavaScript('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))'), sleep(1000)]);
+  for (let attempt = 1; ; attempt++) {
+    await clickOnce(win, selector);
+    for (let i = 0; i < 20; i++) {
+      if (await win.webContents.executeJavaScript("window.seen.some((t) => t.startsWith('click@'))")) return;
+      await sleep(100);
+    }
+    note(`click ${attempt} on ${selector}`, 'the page did not see it');
+    if (attempt === 3) return; // the step times out and says what was seen
+  }
+}
+
+async function clickOnce(win, selector) {
+  await win.webContents.executeJavaScript('window.seen.length = 0');
   const r = await win.webContents.executeJavaScript(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(b.left + 20), y: Math.round(b.top + 20) }; })()`);
   clickedAt = `${selector} at ${r.x},${r.y}`;
   win.webContents.sendInputEvent({ type: 'mouseDown', x: r.x, y: r.y, button: 'left', clickCount: 1 });
   win.webContents.sendInputEvent({ type: 'mouseUp', x: r.x, y: r.y, button: 'left', clickCount: 1 });
-  return r;
 }
 
 const run = (cmd, args) => { try { return execFileSync(cmd, args, { encoding: 'utf8' }).trim(); } catch { return undefined; } };
