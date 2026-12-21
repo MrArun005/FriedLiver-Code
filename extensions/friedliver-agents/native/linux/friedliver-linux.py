@@ -222,6 +222,49 @@ def focused_pid():
     return window_pid(w) if w else None
 
 
+GLIDE_MS = int(ENV.get('FL_UI_GLIDE_MS', '260'))  # how long the pointer takes to travel to a control before a click
+GLIDE_STEPS = max(1, int(ENV.get('FL_UI_GLIDE_STEPS', '18')))
+
+
+def glide(tx, ty):
+    """Moves the pointer to (tx, ty) over GLIDE_MS, eased, so a person watching sees where the click goes."""
+    if GLIDE_MS <= 0:
+        return False
+    at = dict(re.findall(r'(\w+):(\d+)', x('xdotool', 'getmouselocation').stdout))
+    if not (at.get('x', '').isdigit() and at.get('y', '').isdigit()):
+        return False
+    sx, sy = int(at['x']), int(at['y'])
+    pause = f'{GLIDE_MS / 1000 / GLIDE_STEPS:.3f}'
+    chain = []
+    for i in range(1, GLIDE_STEPS + 1):
+        e = 1 - (1 - i / GLIDE_STEPS) ** 3
+        chain += ['mousemove', str(round(sx + (tx - sx) * e)), str(round(sy + (ty - sy) * e)), 'sleep', pause]
+    return x('xdotool', *chain, timeout=4).returncode == 0  # one process: one per step would be slow and jerky
+
+
+def scale_of(e, w):
+    """Screen pixels per point the app reports. An app scaled on its own (Qt's QT_SCALE_FACTOR, as on a 4K screen)
+    gives its controls' places in its own unscaled points, so they are multiplied by how much bigger its window is on
+    screen than it says. 1 when the app reports screen pixels."""
+    top, n = None, e
+    for _ in range(80):
+        p = n.get_parent()
+        if p is None:
+            break
+        if p.get_role() == Atspi.Role.APPLICATION:
+            top = n
+            break
+        n = p
+    area = geometry(w)
+    if top is None or not area:
+        return 1
+    box = top.get_component_iface().get_extents(Atspi.CoordType.SCREEN) if top.get_component_iface() else None
+    if not box or box.width <= 0:
+        return 1
+    k = area['width'] / box.width
+    return 1 if abs(k - 1) < 0.15 else round(k * 4) / 4
+
+
 def click_centre(e, w):
     """A real left click on the middle of a control in window w, only when that point is on the control and w is on
     top there. In the background (FL_UI_BACKGROUND) the person's window and pointer are put back afterwards."""
@@ -236,14 +279,32 @@ def click_centre(e, w):
         time.sleep(SETTLE_S)
         if active_window() != w:
             return False
+    k = scale_of(e, w)
+    doc, n = None, e
+    for _ in range(80):
+        if n is None:
+            break
+        if n.get_role() in (Atspi.Role.DOCUMENT_WEB, Atspi.Role.DOCUMENT_FRAME) and n.get_component_iface():
+            doc = n
+            break
+        n = n.get_parent()
+
     def centre():
         box = c.get_extents(Atspi.CoordType.SCREEN)
         area = geometry(w)
         if not area or box.width <= 0 or box.height <= 0:
             return None
-        cx, cy = box.x + box.width // 2, box.y + box.height // 2
+        lx, ly = box.x + box.width // 2, box.y + box.height // 2
+        if k == 1:
+            cx, cy = lx, ly
+        elif doc is not None:
+            # Inside a web page (Qt WebEngine) the page's own origin is in the app's points and the rest is in pixels.
+            d = doc.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
+            cx, cy = round(d.x * k + (lx - d.x)), round(d.y * k + (ly - d.y))
+        else:
+            cx, cy = round(lx * k), round(ly * k)
         inside = area['x'] <= cx < area['x'] + area['width'] and area['y'] <= cy < area['y'] + area['height']
-        return (cx, cy) if inside else None
+        return ((cx, cy), (lx, ly)) if inside else None
 
     try:
         at = centre()
@@ -256,10 +317,13 @@ def click_centre(e, w):
                 c.grab_focus()
             time.sleep(SETTLE_S)
             at = centre()
-        if at is None or not c.contains(*at, Atspi.CoordType.SCREEN) or owner_at(*at)[1] != w:
+        if at is None or not c.contains(*at[1], Atspi.CoordType.SCREEN) or owner_at(*at[0])[1] != w:
             return False
-        cx, cy = at
-        x('xdotool', 'mousemove', '--sync', str(cx), str(cy), 'click', '1', timeout=4)
+        cx, cy = at[0]
+        if glide(cx, cy):
+            x('xdotool', 'click', '1', timeout=4)  # already there: --sync would wait for a move that never comes
+        else:
+            x('xdotool', 'mousemove', '--sync', str(cx), str(cy), 'click', '1', timeout=4)
         time.sleep(SETTLE_S)
         return True
     finally:
@@ -571,20 +635,23 @@ def framed(e, front):
 
 
 def focused_in(front, limit=4000):
-    """The control that has the keyboard: the deepest focused one. A web view (Qt WebEngine, Chromium) is itself
-    focused while the field inside its page has the keyboard, so the search goes on below a focused node."""
-    queue, seen, found = [front], 0, None
+    """The control that has the keyboard. A web view (Qt WebEngine, Chromium) is itself focused while the field inside
+    its page has the keyboard, and Qt can leave a stale focused mark on a web view while the address bar has the
+    keyboard, and a page keeps a stale focused mark on its field after the address bar takes the keyboard. So every
+    focused control that shows is collected: one that takes text wins over one that does not, and of those the
+    shallowest wins, as the app's own control (the address bar) is above the page's."""
+    queue, seen, best = [(front, 0)], 0, None
     while queue and seen < limit:
-        n = queue.pop(0)
+        n, depth = queue.pop(0)
         seen += 1
         st = states(n)
         if has(n, 'FOCUSED', st):
-            found = n
-            queue = kids(n)
-            continue
+            rank = (1 if takes_text(n) else 0, -depth if takes_text(n) else depth)
+            if best is None or rank > best[0]:
+                best = (rank, n)
         if has(n, 'SHOWING', st) or n is front:
-            queue.extend(kids(n))
-    return found
+            queue.extend((k, depth + 1) for k in kids(n))
+    return best[1] if best else None
 
 
 def takes_text(e):
