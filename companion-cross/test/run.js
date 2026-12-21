@@ -93,6 +93,33 @@ fs.unlinkSync(file);
   assert.strictEqual(m.styleFor(voice, 12)[0], 10);
   assert.strictEqual(m.styleFor(voice, 9999)[0], 509, 'a long piece takes the last row');
   assert.strictEqual(m.present(fs.mkdtempSync(path.join(os.tmpdir(), 'maya-none-'))), false, 'no model there: not present');
+  // Linux downloads her voice on first use (pinned URL, SHA-256), Windows ships it; the real FILES are pinned to HTTPS.
+  assert.deepStrictEqual([m.downloaded('linux'), m.downloaded('win32'), m.downloaded('darwin')], [true, false, false]);
+  for (const f of Object.values(m.FILES)) assert.ok(f.url.startsWith(`https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/${m.COMMIT}/`) && /^[0-9a-f]{64}$/.test(f.sha256), f.file);
+  (async () => {
+    const crypto = require('crypto');
+    const a = Buffer.alloc(300_000, 7);
+    const b = Buffer.from('voice');
+    const sum = (x) => crypto.createHash('sha256').update(x).digest('hex');
+    const files = { model: { url: 'https://huggingface.co/m', file: 'model_fp16.onnx', bytes: a.length, sha256: sum(a) }, voice: { url: 'https://huggingface.co/v', file: 'af_heart.bin', bytes: b.length, sha256: sum(b) } };
+    const asked = [];
+    const fetchOf = (byUrl) => async (url) => { asked.push(url); return { ok: true, status: 200, url, body: (async function* () { yield byUrl[url]; })() }; };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maya-get-'));
+    const seen = [];
+    assert.strictEqual(await m.download(dir, { files, fetchImpl: fetchOf({ 'https://huggingface.co/m': a, 'https://huggingface.co/v': b }), onProgress: (p) => seen.push(p) }), dir);
+    assert.deepStrictEqual([fs.readFileSync(path.join(dir, 'model_fp16.onnx')).equals(a), fs.readFileSync(path.join(dir, 'af_heart.bin')).equals(b)], [true, true]);
+    assert.deepStrictEqual(seen.at(-1), { got: a.length + b.length, total: a.length + b.length }, 'progress over both files');
+    assert.ok(!fs.readdirSync(dir).some((f) => f.endsWith('.part')), 'no partial file left');
+    asked.length = 0;
+    await m.download(dir, { files, fetchImpl: fetchOf({}) });
+    assert.deepStrictEqual(asked, [], 'files already here and matching are not downloaded again: offline once here');
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'maya-bad-'));
+    await assert.rejects(m.download(dir2, { files, fetchImpl: fetchOf({ 'https://huggingface.co/m': Buffer.alloc(a.length, 8), 'https://huggingface.co/v': b }) }), /checksum/);
+    assert.deepStrictEqual(fs.readdirSync(dir2), [], 'a mismatch keeps nothing');
+    await assert.rejects(m.download(dir2, { files: { model: { ...files.model, url: 'http://huggingface.co/m' } }, fetchImpl: fetchOf({}) }), /HTTPS/);
+    await assert.rejects(m.download(dir2, { files, fetchImpl: async (_url) => ({ ok: true, status: 200, url: 'http://elsewhere/m', body: (async function* () { yield a; })() }) }), /left HTTPS/);
+    console.log('maya voice download: ok');
+  })().catch((err) => { console.error(err); process.exitCode = 1; });
 
   const { MayaHost } = require('../src/maya-host.js');
   const { EventEmitter } = require('events');

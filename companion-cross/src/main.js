@@ -339,7 +339,7 @@ function menuTemplate() {
           ...Object.entries(whisper.HEARINGS).map(([id, h]) => ({ label: `${h.title}: ${h.menu}`, type: 'radio', checked: whisper.hearing(settings.hearing) === id, click: () => setHearing(id) })),
         ] },
         { label: 'Voice', enabled: settings.speakReplies !== false, submenu: [
-          { label: mayaDir() ? 'Maya (made on this PC)' : 'Maya (not in this copy)', type: 'radio', enabled: !!mayaDir(), checked: mayaOn(), click: () => setVoice('maya') },
+          { label: mayaDir() ? 'Maya (made on this PC)' : maya.downloaded() ? (mayaGetting ? 'Maya (downloading her voice…)' : 'Maya (downloads her voice once)') : 'Maya (not in this copy)', type: 'radio', enabled: !!mayaDir() || maya.downloaded(), checked: mayaOn(), click: () => setVoice('maya') },
           { label: process.platform === 'win32' ? "Windows' Voice" : "The System's Voice", type: 'radio', checked: !mayaOn(), click: () => setVoice('system') },
         ] },
         { label: 'Speak Replies', type: 'checkbox', checked: settings.speakReplies !== false, click: (item) => { settings.speakReplies = item.checked; saveSettings(); say(item.checked ? "I'll say my answers aloud." : "I'll answer on screen only.", { sticky: true }); } },
@@ -1098,6 +1098,7 @@ async function voiceStart(mode, to = null, followUp = false, prefix = '', keepWi
   clearTimeout(voiceHide);
   hush(); // you talk: it stops talking
   if (mayaOn() && settings.speakReplies !== false) mayaHost().warm();
+  else if (settings.speakReplies !== false) mayaFetch();
   voiceLink = voiceLink || new VoiceLink(voiceReply);
   // No FriedLiver window listens: start it; what is said meanwhile goes once it listens.
   if (!(await voiceLink.connect()) && !startEditorForVoice()) { say('Install FriedLiver first: I pass what you say to its agents.', { sticky: true }); return; }
@@ -1665,7 +1666,7 @@ function speakReply(r) {
     voiceStopped();
   }
   speakingUntil = Date.now() + Math.min(60_000, 3000 + words.length * 90);
-  if (!mayaOn()) { characterWin?.webContents.send('speak', words); return; }
+  if (!mayaOn()) { mayaFetch(); characterWin?.webContents.send('speak', words); return; }
   const host = mayaHost();
   const id = host.say(words, {
     onPiece: (p) => { speakingUntil = Math.max(speakingUntil, Date.now() + 15_000); characterWin?.webContents.send('maya', { id, samples: p.samples, rate: p.rate, last: p.last }); },
@@ -1680,14 +1681,39 @@ function hush() { speakingUntil = 0; echoUntil = 0; mayaNow?.cancel(); character
  */
 let mayaNow = null;
 let mayaFound;
+/** Linux: her voice is downloaded here on first use (maya.download), not shipped; once here it works offline. */
+const MAYA_DOWNLOAD_DIR = path.join(USER_DATA, 'maya');
 function mayaDir() {
   if (mayaFound === undefined) {
-    const places = [process.env.COMPANION_MAYA_DIR, app.isPackaged ? path.join(process.resourcesPath, 'maya') : null, path.join(__dirname, '..', 'vendor', 'maya')];
+    const places = [process.env.COMPANION_MAYA_DIR, app.isPackaged ? path.join(process.resourcesPath, 'maya') : null, maya.downloaded() ? MAYA_DOWNLOAD_DIR : null, path.join(__dirname, '..', 'vendor', 'maya')];
     mayaFound = places.find((p) => p && maya.present(p)) || null;
   }
   return mayaFound;
 }
 function mayaOn() { return settings.voice !== 'system' && !!mayaDir() && !mayaNow?.broken; }
+/** Her voice is wanted but not here yet on a copy that downloads it (Linux): get it; the system's voice speaks meanwhile. */
+let mayaGetting = null;
+let mayaRefusedAt = 0;
+function mayaFetch() {
+  if (mayaGetting || !maya.downloaded() || settings.voice === 'system' || mayaDir()) return;
+  if (Date.now() - mayaRefusedAt < 10 * 60_000) return;
+  const total = Math.round(Object.values(maya.FILES).reduce((a, f) => a + f.bytes, 0) / 1e6);
+  let shown = -1;
+  say(`Downloading Maya's voice… (${total} MB, once); the system's voice speaks meanwhile.`, { sticky: true });
+  mayaGetting = maya.download(MAYA_DOWNLOAD_DIR, {
+    fetchImpl: (url, o) => net.fetch(url, o),
+    onProgress: ({ got, total: all }) => { const pct = Math.floor((got / all) * 10) * 10; if (pct !== shown && pct < 100) { shown = pct; say(`Downloading Maya's voice… ${pct}% of ${total} MB`, { sticky: true }); } },
+  }).then(() => {
+    mayaFound = undefined;
+    if (mayaNow) mayaNow.broken = null;
+    say(mayaDir() ? "Maya's voice is here: made on this PC from now on, offline." : "Maya's voice didn't come through; the system's voice speaks for now.", { sticky: true });
+    refreshTray();
+  }, (err) => {
+    mayaRefusedAt = Date.now();
+    console.error('maya download', err);
+    say(`Couldn't download Maya's voice: ${voice.modelError(err && err.message)}; the system's voice speaks for now.`, { sticky: true });
+  }).finally(() => { mayaGetting = null; });
+}
 function mayaHost() {
   if (!mayaNow) {
     const { utilityProcess } = require('electron');

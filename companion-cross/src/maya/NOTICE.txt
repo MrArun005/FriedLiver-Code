@@ -1,8 +1,9 @@
 Maya, the Companion's voice, is made from these parts:
 
 - Kokoro-82M v1.0 (https://huggingface.co/hexgrad/Kokoro-82M), Apache License 2.0. Its ONNX export by
-  onnx-community (https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) is shipped as resources/maya,
-  model_fp16.onnx and the af_heart voice, at the commit and checksums written in src/maya.js.
+  onnx-community (https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) is shipped as resources/maya on
+  Windows and downloaded on first use on Linux, model_fp16.onnx and the af_heart voice, at the commit and
+  checksums written in src/maya.js.
 - misaki's US English dictionaries us_gold.json and us_silver.json (https://github.com/hexgrad/misaki, commit
   fba1236595f2d2bf21d414ba6e57d25256afada3), Apache License 2.0: LICENSE-misaki.txt here. They are minified;
   their contents are unchanged. maya-g2p.js follows the lookup in misaki's en.py.

@@ -2,7 +2,8 @@
 // onnx-community at a pinned commit, half precision) reads the phonemes from maya-g2p.js in the af_heart voice.
 // Nothing goes to the cloud and no audio file is written: the sound is handed back in memory.
 //
-// The model ships with the app (resources/maya); its SHA-256 is checked once per run before it is loaded. It is
+// The model ships with the app on Windows (resources/maya); on Linux it is downloaded once, on first use, into the
+// app's own folder (download, below). Either way its SHA-256 is checked once per run before it is loaded. It is
 // loaded when first needed and let go after a quiet spell, so an idle Companion does not hold its memory.
 // No Electron here: the logic is tested by test/run.js; test/maya-win.js runs it for real.
 const crypto = require('crypto');
@@ -49,6 +50,71 @@ function sha256(file) {
     const h = crypto.createHash('sha256');
     fs.createReadStream(file).on('data', (d) => h.update(d)).on('end', () => resolve(h.digest('hex'))).on('error', reject);
   });
+}
+
+/**
+ * Where her voice comes with the app: Windows ships it (resources/maya); Linux downloads it on first use, to keep the
+ * AppImage and the .deb about 160 MB smaller (package.json's linux build has no vendor/maya).
+ */
+const downloaded = (platform = process.platform) => platform === 'linux';
+
+const fetching = new Map(); // the folder -> the download on its way
+/**
+ * Downloads the model and the voice into `dir` (the app's own folder, userData/maya), as whisper.js downloads its
+ * model: from the pinned URL only, over HTTPS only, each file hashed as it comes and kept (renamed from .part) only
+ * when its size and SHA-256 match FILES; a mismatch deletes the partial file and throws. A file already there and
+ * matching is kept. Once both are there, her voice works offline as a shipped one does. onProgress({ got, total }) is
+ * over both files. One download per folder at a time. Resolves `dir`.
+ */
+function download(dir, { fetchImpl = globalThis.fetch, onProgress = () => {}, files = FILES } = {}) {
+  const key = path.resolve(dir);
+  if (fetching.has(key)) return fetching.get(key);
+  const job = (async () => {
+    fs.mkdirSync(dir, { recursive: true });
+    const list = Object.values(files);
+    const total = list.reduce((a, f) => a + f.bytes, 0);
+    let before = 0;
+    for (const f of list) {
+      const final = path.join(dir, f.file);
+      let have = false;
+      try { have = fs.statSync(final).size === f.bytes && (await sha256(final)) === f.sha256; } catch { /* not there */ }
+      if (!have) await fetchOne(f, final, { fetchImpl, onProgress: (got) => onProgress({ got: before + got, total }) });
+      before += f.bytes;
+      onProgress({ got: before, total });
+    }
+    return dir;
+  })().finally(() => { fetching.delete(key); });
+  fetching.set(key, job);
+  return job;
+}
+
+async function fetchOne(f, final, { fetchImpl, onProgress }) {
+  if (!/^https:\/\//.test(f.url)) throw new Error("Maya's voice is only downloaded over HTTPS");
+  const res = await fetchImpl(f.url, { redirect: 'follow' });
+  if (!res.ok || !res.body) throw new Error(`the download answered ${res.status}`);
+  if (res.url && !/^https:\/\//.test(res.url)) throw new Error('the download left HTTPS');
+  const part = `${final}.part`;
+  const hash = crypto.createHash('sha256');
+  const out = fs.createWriteStream(part);
+  let got = 0;
+  let shown = 0;
+  try {
+    for await (const chunk of res.body) {
+      got += chunk.length;
+      if (got > f.bytes) throw new Error(`the download is bigger than ${f.file}`);
+      hash.update(chunk);
+      if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+      if (got - shown >= 1024 * 1024) { shown = got; onProgress(got); }
+    }
+    await new Promise((resolve, reject) => out.end((err) => (err ? reject(err) : resolve())));
+    const sum = hash.digest('hex');
+    if (got !== f.bytes || sum !== f.sha256) throw new Error(`${f.file} did not match its checksum (${got} bytes, sha256 ${sum.slice(0, 12)}…)`);
+    fs.renameSync(part, final);
+  } catch (err) {
+    out.destroy();
+    try { fs.unlinkSync(part); } catch { /* not written */ }
+    throw err;
+  }
 }
 
 /**
@@ -152,4 +218,4 @@ class Maya {
   }
 }
 
-module.exports = { Maya, ids, styleFor, present, filesIn, FILES, RATE, VOCAB, COMMIT };
+module.exports = { Maya, ids, styleFor, present, filesIn, downloaded, download, FILES, RATE, VOCAB, COMMIT };

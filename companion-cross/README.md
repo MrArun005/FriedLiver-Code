@@ -115,8 +115,11 @@ system's own voice; the system's voice also takes over by itself if hers cannot 
 - **Light when idle.** Her process held about 420 MB while she talked (measured) and is ended after 5 minutes of quiet.
 - **No GPL code.** Words are pronounced from misaki's US dictionaries (Apache-2.0, `src/maya`), their stems and
   parts, then spelling rules written for this app (`src/maya-rules.js`); eSpeak NG is not used.
-- **What ships.** The installer carries the model (163 MB, half precision) and the voice, pinned to one Hugging Face
-  commit and checked by SHA-256 (`scripts/fetch-maya.js`), the ONNX Runtime for this platform only, and on Windows
+- **What ships.** On Windows the installer carries the model (163 MB, half precision) and the voice, pinned to one
+  Hugging Face commit and checked by SHA-256 (`scripts/fetch-maya.js`). On Linux the AppImage and the .deb do not:
+  the first reply in her voice downloads them once from the same pinned URLs, checked by the same SHA-256, into the
+  app's own folder (`src/maya.js` `download`), saying "Downloading Maya's voice…" while the system's voice speaks;
+  from then on she speaks offline. The ONNX Runtime for this platform only ships with the app, and on Windows
   Microsoft's C++ runtime beside the program (`scripts/copy-vc-runtime.js`). Maya is on Windows and Linux; the Mac
   Companion uses the Mac's own voices.
 

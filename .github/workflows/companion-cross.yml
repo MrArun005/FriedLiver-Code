@@ -59,8 +59,9 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
           xvfb-run -a npx electron test/island-electron.js --no-sandbox
       # Maya's voice (Kokoro-82M, Apache-2.0) from Hugging Face at the commit pinned in src/maya.js, SHA-256 checked;
-      # shipped in the app as resources/maya.
-      - name: Get Maya's voice
+      # shipped in the Windows app as resources/maya. Linux downloads it on first use instead (src/maya.js download).
+      - name: Get Maya's voice (Windows)
+        if: runner.os == 'Windows'
         run: node scripts/fetch-maya.js
       # whisper-cli (whisper.cpp, MIT) from source at a pinned commit, CPU only; shipped in the app as resources/whisper.
       - name: Build whisper.cpp (Windows)
@@ -172,6 +173,22 @@ jobs:
             ort=dist/linux-unpacked/resources/app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/linux/x64
             scripts/check-glibc.sh 2.39 "$w/whisper-cli" "$ort/onnxruntime_binding.node" "$ort"/libonnxruntime.so*
             if ls "$ort" | grep -E 'providers_(cuda|tensorrt)'; then echo "::error::onnxruntime's GPU providers are shipped though Maya runs on the CPU"; exit 1; fi
+            # Maya's voice is downloaded on first use on Linux: neither package carries it.
+            if find dist/linux-unpacked -name model_fp16.onnx -o -name af_heart.bin | grep .; then echo "::error::Maya's voice is in the Linux app; it is downloaded on first use"; exit 1; fi
+            if dpkg-deb -c dist/*.deb | grep -E 'model_fp16\.onnx|af_heart\.bin'; then echo "::error::the .deb carries Maya's voice"; exit 1; fi
+            # The AppImage's files: its squashfs, from the offset its own runtime says (no FUSE needed for that).
+            command -v unsquashfs >/dev/null || sudo apt-get install -y -qq squashfs-tools
+            listing=$(unsquashfs -l -o "$(./dist/*.AppImage --appimage-offset)" dist/*.AppImage)
+            echo "$listing" | grep -q 'resources/whisper/whisper-cli' || { echo "::error::could not list the AppImage's files"; exit 1; }
+            if echo "$listing" | grep -E 'model_fp16\.onnx|af_heart\.bin'; then echo "::error::the AppImage carries Maya's voice"; exit 1; fi
+            # Smaller: with her voice, the AppImage and the .deb together were 566229459 bytes (this workflow's
+            # companion-linux artifact, run 50775728960); without it (163 MB in each, before compression) they must be
+            # at least 150 MB smaller in all.
+            ls -l dist/*.AppImage dist/*.deb
+            du -sh dist/linux-unpacked
+            total=$(( $(stat -c %s dist/*.AppImage) + $(stat -c %s dist/*.deb) ))
+            echo "Linux packages: $total bytes in all (566229459 with Maya's voice)"
+            test "$total" -lt $(( 566229459 - 150000000 )) || { echo "::error::the Linux packages did not get smaller ($total bytes)"; exit 1; }
           fi
         env:
           TARGET: ${{ matrix.name }}
