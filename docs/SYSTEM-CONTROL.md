@@ -275,6 +275,23 @@ UI Automation events on Windows) until none has come for 150 ms, then reads once
 listened to, until two reads agree). When the window was read before, only what changed comes back
 (`~` changed, `+` new, `- #id (gone)`), or the whole window when most of it changed.
 
+**Time around each step** (a measured Linux run of 2026-12-21 saw about 2 s around a 0.8 s click):
+- *The card, then the check again.* A click, a key or typing is worked out once for its card (the app looked up, the
+  control or the keyboard focus asked about). Just before acting it is checked again: the helper is asked the same
+  question, and when the app answers exactly as it did, its process still runs, the read the call names still holds
+  and FriedLiver's own notes on the window are unchanged, the card is what is acted on (`Prepared.again`). Anything
+  else, a failure included, works the step out again in full, as before; so does a card that read more than the
+  control (the page around a vague browser button, a window's unsaved work, what a document holds).
+- *After acting*, the window is read until it holds still, as above: 150 ms of quiet on the Mac and Windows, two
+  reads 120 ms apart that agree on Linux, at most 1.5 s (`SETTLE_MS`). Unchanged. The pointer tools do not read
+  after acting (the agent takes a new screenshot).
+- *"When I'm idle"* waits until 5 s after the person's last mouse or key input the watcher heard; when it has heard
+  none since it started listening, 2 s of listening is enough (`IDLE_WATCHED_MS`). Before, it waited 5 s from the
+  moment the watcher started.
+- *Linux* keeps one helper running (see Linux below) instead of starting Python for each request.
+- CI's voice-to-action benchmark prints, per OS, each step's time from prepare to done and its two checks
+  (`test/voiceLatency.test.ts`: `step`, `check`, `again`); no thresholds yet.
+
 **Closing and unsaved work** (coordinator, 2026-12-16, after a "Close window" went through in Do it on a live run):
 whether the window shows unsaved changes is read when the close is prepared and again just before it acts: on the
 Mac what the app tells Accessibility (AXEdited, on the window or its close button: the dot in it), else the mark in
@@ -514,7 +531,8 @@ The owner, 2026-12-15: "I might be doing other work and ask you to do it in the 
   forward or moving the keyboard focus (press, set_value, select, menu items), so you can keep working in
   another app. A step that needs the screen (`system_ui_keys`, `system_ui_point`, `system_ui_type`, a plan with
   keys or typing) is held and asked for, in either mode: **When I'm idle** (it runs once you have not used the
-  mouse or keyboard for 5 seconds), **Go now**, or **Skip**. Afterwards the app that was in front, what had its
+  mouse or keyboard for 5 seconds, or after 2 seconds of listening in which you used neither), **Go now**, or
+  **Skip**. Afterwards the app that was in front, what had its
   keyboard focus, and the pointer are put back. It never types into a window you are typing in: "When I'm idle"
   waits until you have left keys and mouse alone, "Go now" is your own click in FriedLiver, and on Windows typing
   checks every 20 characters that the app is still in front. Your Esc presses are yours. The clipboard is never used. The
@@ -950,6 +968,17 @@ process uses `Accessible.GetApplication` and `/proc/<pid>/comm`. On CI, `xvfb-ru
 GTK window (`python3 -c` with a button and an entry) would check it. Wayland compositors still expose AT-SPI, but
 acting (press, set_value) and screenshots there need portals; reading is the safe first step. It was left out of this
 round to keep it short; nothing on Linux acts on other apps.
+
+**The Linux helper** (`native/linux/friedliver-linux.py`, installed as `bin/friedliver-ui` and `bin/friedliver-screen`)
+runs as one process for the session: FriedLiver starts `friedliver-ui serve` on the first request (through `psHost.ts`,
+as the Windows PowerShell host) and stops it after a minute with nothing to do. Each request is a line of base64 JSON
+(`op` "ui" or "screen", the arguments, `FL_UI_*` environment and stdin the one-off helper took), and runs in a child
+forked from the server before it talks to AT-SPI or X: its own accessibility connection, its own pipes and process
+group, killed with the server on a timeout or a stop. If the server holds a thread, a socket or an event fd after its
+imports, each request runs as a new helper instead. `watch` still runs on its own. Waits that were fixed pauses after
+bringing a window forward (0.15 s) and before checking typed text arrived (0.3 s) now end as soon as the check holds,
+with the same limits. Unverified on a real Linux desktop: which of fork or the fallback a given machine gets, and the
+saving per click.
 
 ## macOS permissions
 
