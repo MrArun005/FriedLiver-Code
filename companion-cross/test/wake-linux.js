@@ -325,7 +325,7 @@ module.exports = (async () => {
     assert.ok(main.includes('helper: (onEvent) => new voiceLinux.LinuxMic(onEvent, { open: linuxMic().open, wake: linuxWake() }),'), 'Linux: the microphone listens for her name too');
     const lw = main.slice(main.indexOf('function linuxWake() {'), main.indexOf('/** Linux: the microphone through Chromium'));
     assert.ok(lw.includes('full: true') && lw.includes('threads: wakeLinux.threads()'), 'whisper with its probabilities, on at most half the cores');
-    assert.ok(/allowed: \(\) => Date\.now\(\) > speakingUntil && Date\.now\(\) - islandStoppedAt >= ISLAND_QUIET_MS && !voiceNow\.utterance && !notesNow\.id,/.test(lw), 'never while she speaks, in the quiet after a stop, or while it listens for a request');
+    assert.ok(/allowed: \(\) => !herVoice\(\) && Date\.now\(\) - islandStoppedAt >= ISLAND_QUIET_MS && !voiceNow\.utterance && !notesNow\.id,/.test(lw), 'never while she speaks, in the quiet after a stop, or while it listens for a request');
     const listen = main.slice(main.indexOf('function wakeListen() {'), main.indexOf('/** Every name that wakes it'));
     assert.ok(listen.includes('if (LINUX_VOICE && linuxNotReady()) { listener?.wakeOff(); wakeListening = false; whisperPrepare(); wakeShown(); return; }'), 'Linux waits for the speech model');
     assert.ok(listen.includes('if (WIN_VOICE) voiceWin.setWakeName('), "Windows' wake grammar file, Windows only");

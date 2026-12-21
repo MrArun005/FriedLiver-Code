@@ -791,8 +791,9 @@ class WhisperListener {
    * hearing: the Hearing choice's { beam, timeoutMs } (whisper.hearingOptions), asked each time.
    * endMs: the quiet that ends a request; longEndMs: the quiet that ends one whose words stop mid-thought.
    */
-  constructor(onEvent, { bin, model, names = () => [], apps = () => [], recent = () => [], hearing = () => ({}), transcribeImpl = whisper.transcribe, pauseMs = 300, endMs = 1500, longEndMs = 3000, onFailure = () => {}, helper } = {}) {
-    Object.assign(this, { onEvent, bin, model, names, apps, recent, hearing, transcribeImpl, pauseMs, endMs, longEndMs, onFailure });
+  constructor(onEvent, { bin, model, names = () => [], apps = () => [], recent = () => [], hearing = () => ({}), transcribeImpl = whisper.transcribe, pauseMs = 300, endMs = 1500, longEndMs = 3000, onFailure = () => {}, helper, muted = () => false } = {}) {
+    // muted(): true while Maya's own voice may be in the microphone (main.js herVoice): that sound is heard as quiet.
+    Object.assign(this, { onEvent, bin, model, names, apps, recent, hearing, transcribeImpl, pauseMs, endMs, longEndMs, onFailure, muted });
     this.endsItself = true;
     this.passing = null; // the gen whose words are being made at a pause
     this.quietCame = null; // the gen whose long quiet came while its words were being made
@@ -827,6 +828,8 @@ class WhisperListener {
   }
 
   samples(pcm) {
+    // Her own voice is never a request or the start of one: silence in its place, so the timing stays as it was.
+    if (this.muted()) pcm = Buffer.alloc(pcm.length);
     this.ring.push({ at: this.capturedBytes, pcm });
     this.capturedBytes += pcm.length;
     this.ringBytes += pcm.length;

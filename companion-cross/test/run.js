@@ -1091,6 +1091,8 @@ require('./wake-linux.js').catch((err) => { console.error(err); process.exitCode
 require('./voice-ack.js').catch((err) => { console.error(err); process.exitCode = 1; });
 // One request is never sent twice: whisper's late words after main.js ended a request itself.
 require('./voice-twice.js').catch((err) => { console.error(err); process.exitCode = 1; });
+// Maya never hears herself: her voice is silence to every listener while she speaks.
+require('./her-voice.js').catch((err) => { console.error(err); process.exitCode = 1; });
 
 // ---- whisper-cli: checked against the checksum shipped beside it (whisper.js binaryOk) ----
 {

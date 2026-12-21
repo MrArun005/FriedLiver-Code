@@ -979,6 +979,14 @@ const nextUtterance = voice.utteranceIds();
 let talkUntil = 0;
 /** Saying an answer until about then (the voice says when it ends; this is in case it never does). */
 let speakingUntil = 0;
+/**
+ * After she finished speaking, her last words may still be in the room and the microphone (the sound plays on after the
+ * page says it ended, and echoes): heard as her own voice until then. 600 ms is a first value, not measured.
+ */
+let echoUntil = 0;
+const ECHO_MS = 600;
+/** Whether Maya's own voice may be in the microphone now: every listener drops it (Linux report: it became a request). */
+const herVoice = () => Date.now() < speakingUntil || Date.now() < echoUntil;
 const talking = () => talkUntil > Date.now();
 function extendTalk() { const ms = voice.talkWindowMs(settings); talkUntil = ms ? Date.now() + ms : 0; }
 function setTalkSeconds(sec) {
@@ -1190,6 +1198,7 @@ function makeListener() {
       hearing: () => whisper.hearingOptions(settings.hearing),
       onFailure: (err) => { whisperNow.failed++; console.error('whisper', err); if (whisperNow.failed >= 2) { listener?.dispose(); listener = null; } },
       helper: (onEvent) => new voiceLinux.LinuxMic(onEvent, { open: linuxMic().open, wake: linuxWake() }),
+      muted: herVoice,
     });
   }
   if (whisperNow.state === 'ready' && whisperNow.failed < 2 && settings.accurateSpeech !== false) {
@@ -1199,6 +1208,7 @@ function makeListener() {
       recent: () => whisper.conversation(saidLately),
       hearing: () => whisper.hearingOptions(settings.hearing),
       onFailure: (err) => { whisperNow.failed++; console.error('whisper', err); if (whisperNow.failed >= 2) { listener?.dispose(); listener = null; } },
+      muted: herVoice,
     });
   }
   return new voiceWin.WinListener(voiceEvent);
@@ -1217,7 +1227,7 @@ function linuxWake() {
     names: () => wakeNames(),
     bare: () => wakeBareNow(),
     transcribe: (pcm, promptText) => whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText, full: true, threads: wakeLinux.threads(), timeoutMs: 15_000 }),
-    allowed: () => Date.now() > speakingUntil && Date.now() - islandStoppedAt >= ISLAND_QUIET_MS && !voiceNow.utterance && !notesNow.id,
+    allowed: () => !herVoice() && Date.now() - islandStoppedAt >= ISLAND_QUIET_MS && !voiceNow.utterance && !notesNow.id,
     onFailure: (err) => {
       whisperNow.failed++;
       console.error('whisper (wake word)', err);
@@ -1560,6 +1570,8 @@ function voiceEvent(e) {
       // "Hey <name>": the request is heard as when the mic is clicked (the helper turned the wake word off), once its
       // confidence reaches the chosen sensitivity; below it, the wake word listens again.
       wakeListening = false;
+      // Her own voice saying her name (Windows' wake recognizer hears the speakers too): not a wake.
+      if (!id && herVoice()) { setTimeout(wakeListen, 200); return; }
       {
         // A named agent's name ("Hey Pilot") sends the request to that agent; the Companion's own name, to the usual one.
         // Her name alone ("Maya, …", "Maya, Maya") counts as the first thing said, at a stricter confidence (barePasses).
@@ -1630,7 +1642,7 @@ function speakReply(r) {
     onError: (err, pieces) => { console.error('maya', err.message); if (!pieces) characterWin?.webContents.send('speak', words); },
   });
 }
-function hush() { speakingUntil = 0; mayaNow?.cancel(); characterWin?.webContents.send('speak', ''); }
+function hush() { speakingUntil = 0; echoUntil = 0; mayaNow?.cancel(); characterWin?.webContents.send('speak', ''); }
 /**
  * Maya, the Companion's own voice (maya.js): on by default where this copy carries her model, made in her own process
  * (maya-worker.js) so the app's memory stays small; the process ends after a quiet spell.
@@ -1665,6 +1677,7 @@ function setVoice(v) {
  */
 function spokeReply() {
   speakingUntil = 0;
+  echoUntil = Date.now() + ECHO_MS;
   // Stopped from the orb a moment ago: the conversation is over, so nothing listens again by itself.
   if (Date.now() - islandStoppedAt < ISLAND_QUIET_MS) return;
   if (!voice.talkWindowMs(settings) || !wakeWordOn() || settings.wakeMuted || voiceNow.utterance || notesNow.id) return;

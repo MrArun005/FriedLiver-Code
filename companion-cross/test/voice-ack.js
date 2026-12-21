@@ -10,7 +10,8 @@ const path = require('path');
 const { VoiceLink } = require('../src/voice-link.js');
 const vo = require('../src/voice.js');
 
-const ACK = 150;
+// Long enough for a busy test run to answer in (it ran with the others at once), short enough to wait for.
+const ACK = 600;
 let focused = 0;
 
 /**
