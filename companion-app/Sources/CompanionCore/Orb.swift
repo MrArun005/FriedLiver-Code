@@ -26,6 +26,11 @@ public enum Orb {
     /// (island.js ACK_MS, ACK_WAIT_MS).
     public static let ackSeconds: TimeInterval = 2.5
     public static let ackWaitSeconds: TimeInterval = 60
+    /// A second Escape within this of the first stops her, as the × does; the panel keeps the keyboard this long after
+    /// the first, so the second can reach it (island.html ESC_MS, 600 ms).
+    public static let escapeSeconds: TimeInterval = 0.6
+    /// The chip while a line typed in the box is on its way, until FriedLiver answers (island.html sendLabel).
+    public static let sendingLine = "Sending…"
 
     /// What she is doing, the busiest first: listening to you, talking, a task that needs you, a paused one, working,
     /// done a moment ago, muted, waiting. `off`: the microphone or speech recognition was refused.
@@ -193,9 +198,14 @@ public enum Orb {
     /// With only the orb on screen, the chip is where she says things: the words as you speak them, what she is doing, a
     /// short note (what the character would have said in its bubble) while she is idle, "Done" a moment after a request,
     /// "muted", or why voice is off. Idle with nothing to say, there is no chip: only the bars. It shows under the type box
-    /// while that is open (island.html look).
-    public static func chip(_ view: View, words: String = "", note: String = "") -> Chip {
+    /// while that is open (island.html look). `sending`: a line typed in the box is on its way, so the chip says
+    /// "Sending…" until FriedLiver answers, unless she hears you or a task needs you or is paused (their line, and its
+    /// click, matter more).
+    public static func chip(_ view: View, words: String = "", note: String = "", sending: Bool = false) -> Chip {
         let mode = view.mode
+        if sending, mode != .hearing, mode != .waiting, mode != .paused {
+            return Chip(text: sendingLine, dot: dot(mode), shown: true)
+        }
         let busy = isBusy(mode)
         let note = busy ? "" : note.trimmingCharacters(in: .whitespacesAndNewlines)
         let heard = words.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -331,6 +341,26 @@ public enum Orb {
     public static func afterSend(_ draft: String, sent: String, ok: Bool) -> String? {
         guard draft == sent else { return nil }
         return ok ? "" : draft
+    }
+
+    /// Escape again within `escapeSeconds` of the first (`firstAt`; nil when the keyboard went back since, or there was
+    /// none): she stops, as the × does (island.html key: `now - escAt <= ESC_MS`).
+    public static func secondEscape(firstAt: Date?, now: Date) -> Bool {
+        guard let firstAt else { return false }
+        let since = now.timeIntervalSince(firstAt)
+        return since >= 0 && since <= escapeSeconds
+    }
+
+    /// Whether a request voice started is working, for the orb, after this reply from the editor: started or sent, until
+    /// its answer is said, a stop, done or an error (island.js workingAfter). The editor says a finished request's line
+    /// ("Done. The PDF is open.") before its `done` (host/voiceRun.ts `finished`), so "Done" shows once that is said, not
+    /// a turn later. The session shortcut keeps its own rule (VoiceSession.running: until a stop, done or an error).
+    public static func workingAfter(_ working: Bool, reply: VoiceReply) -> Bool {
+        switch reply {
+        case .started, .sent: return true
+        case .said, .stopped, .done, .error: return false
+        default: return working
+        }
     }
 
     /// "Done" after a request ran: its words, when it was due, and when it began to show (nil: not yet).

@@ -85,7 +85,9 @@ Where FriedLiver looks for her (only these places, from what each installer does
   words as she hears them, what she is doing, a task that needs you with **Answer**, a paused one with **Resume**, and
   **Done** in mint for 2.5 s once she is idle after a request voice started was answered or finished (a task in the
   editor that finished says so the same way: "Claude finished: …") (`Orb.ackAfter`, `Orb.ackNow`; a new request, a
-  stop or an error drop it). While a task is working,
+  stop or an error drop it). Her working ends once the answer is said, as on Windows (`Orb.workingAfter`, the
+  editor says a finished request's line before its `done`), so **Done** shows as soon as she has said it; the session
+  shortcut still counts the request as running until `done` (`VoiceSession.running`). While a task is working,
   queued, paused or needs you, a click on the line brings the editor forward, where it is answered or resumed; the
   Companion approves nothing. A task working on screen says what it does there instead of "Working on it" ("Looking it
   up in docs.python.org…", "Back to …": the feed's `doing`), while it is the only one working. The bars follow the
@@ -94,8 +96,14 @@ Where FriedLiver looks for her (only these places, from what each installer does
   she works, waits, is paused or talks (not while she hears you), and stays while the pointer crosses the gap (0.18 s);
   the line moves under it. Idle it says **Ask Maya…**; mid-task **Add to it or correct it…** (the editor adds the words
   to the running request or queues them after the step), paused **Say how to go on…**. Click into it and type; Return
-  sends it once, and the words stay in the box until FriedLiver has the line (not sent, they stay for another try and
-  the line says "Not sent…"). **Escape** closes the box even with the pointer on it and throws the draft away; it stays
+  sends it once, and the words stay in the box until FriedLiver has the line: meanwhile they cannot be changed, send is
+  grey and the line says *Sending…* (not while she hears you, or a task needs you or is paused) (`Orb.chip`
+  `sending`); not sent, they stay for another try and the line says "Not sent…". **Escape** closes the box even with
+  the pointer on it and throws the draft away; **Escape twice** (within 0.6 s, `Orb.secondEscape`) stops her, as the
+  **×** does. For those 0.6 s after the first Escape the panel keeps the keyboard it already had while you typed, with
+  nothing in it taking keys, then hands it back to the app you were in; any other key, or a click in another app, hands
+  it back at once. Only keys sent to the panel are looked at (a local event monitor, never one over other apps), and a
+  held-down Escape's repeats do not count as a second. The box stays
   shut while the pointer rests there, and a fresh move over the button (or leaving and coming back) opens it again.
   While you type the button never looks idle: amber while a task needs you, the working line while she works (a click
   on it still talks instead). A task that newly needs you (or a different request), her starting to hear you, or a
@@ -104,8 +112,8 @@ Where FriedLiver looks for her (only these places, from what each installer does
   behind do not close the box the stop opened (`Orb.closesTypeBox`). For 30 seconds after a stop she does not start
   listening again by herself.
 - **VoiceOver** hears what she is doing as it changes, not each word as it is heard (`Orb.spoken`); the line is a button
-  when it leads somewhere ("… Answer in FriedLiver"). The panel takes the keyboard only while you type in its box, so
-  there is no keyboard focus on the button and no Escape twice (Windows has both).
+  when it leads somewhere ("… Answer in FriedLiver"). The panel takes the keyboard only while you type in its box (and
+  0.6 s after an Escape there), so there is no keyboard focus on the button (Windows has it).
 - **Drag** the button anywhere: it is kept on the screen under it with room below for the box and the line, only its
   see-through sides past the edges (`Orb.dragged`, `Orb.clampTo`); it stays there until menu bar › **Put Maya Back at
   the Top**. Clicks outside its shapes go to the app below.

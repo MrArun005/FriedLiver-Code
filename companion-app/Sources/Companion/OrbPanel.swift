@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import CompanionCore
 
 extension NSColor {
@@ -8,11 +9,13 @@ extension NSColor {
     }
 }
 
-/// The orb's panel: it takes the keyboard only while its type box is open, and never brings the Companion forward.
+/// The orb's panel: it takes the keyboard only while you type in its box (and keeps it Orb.escapeSeconds after an Escape
+/// there, `holding`, for a second Escape), and never brings the Companion forward.
 private final class OrbKeyPanel: NSPanel {
     var typing = false
+    var holding = false
     var onEscape: () -> Void = {}
-    override var canBecomeKey: Bool { typing }
+    override var canBecomeKey: Bool { typing || holding }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { onEscape() }
 }
@@ -485,8 +488,14 @@ final class OrbController: NSObject, NSTextFieldDelegate {
     private var shut = false
     /// Where the pointer was at the last look, to tell a fresh move from a pointer at rest.
     private var pointerAt: NSPoint?
-    /// A line typed here is on its way: sent once, and the words stay until FriedLiver has it.
+    /// A line typed here is on its way: sent once, and the words stay until FriedLiver has it; meanwhile they cannot be
+    /// changed and the chip says "Sending…".
     private var sending = false
+    /// The first Escape in the box: a second within Orb.escapeSeconds stops her (Orb.secondEscape). Meanwhile the panel
+    /// keeps the keyboard, and only keys sent to it are looked at (escapeMonitor), until escapeRelease gives it back.
+    private var escapedAt: Date?
+    private var escapeMonitor: Any?
+    private var escapeRelease: DispatchWorkItem?
     /// The chip takes clicks only while it leads somewhere: a task in the editor (Orb.Chip.opens), a note with a link.
     private var chipTakes = false
     private var note: (text: String, until: Date, onClick: (() -> Void)?)?
@@ -591,11 +600,7 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         sendLooks()
 
         // ×: she stops at once, and the draft goes with the box (island.html #x); a "Done" waiting to show goes too.
-        close.onClick = { [weak self] in
-            self?.ack = nil
-            self?.onStop()
-            self?.dismiss(discard: true)
-        }
+        close.onClick = { [weak self] in self?.stopNow() }
         close.isHidden = true
         content.addSubview(close)
 
@@ -743,7 +748,7 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         view = now
         if typing, closes { return dismiss(discard: false) }
         if let n = note, n.until < Date() { note = nil }
-        let c = Orb.chip(view, words: TranscriptLine.tail(words(), max: 90), note: note?.text ?? "")
+        let c = Orb.chip(view, words: TranscriptLine.tail(words(), max: 90), note: note?.text ?? "", sending: sending)
         let b = Orb.button(view, typing: typing, onButton: onButton)
         if let shown, shown.view == view, shown.chip == c, shown.button == b, shown.typing == typing, shown.over == over,
            shown.onButton == onButton { return }
@@ -855,22 +860,90 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         panel.typing = on
         if on {
             shut = false
+            releaseKeys() // typing again within the Escape window: the keyboard stays, for the box
             panel.ignoresMouseEvents = false
             panel.makeKey()
             panel.makeFirstResponder(field)
             (field.currentEditor() as? NSTextView)?.insertionPointColor = NSColor(rgb: OrbButton.mint)
+            lockField(sending)
         } else if panel.isKeyWindow {
-            // The keyboard goes back to the app you were in: out and in again, the panel is no longer key.
-            panel.orderOut(nil)
-            panel.orderFrontRegardless()
+            if panel.holding {
+                // After an Escape: the panel keeps the keyboard a moment (holdKeys), but nothing in it takes the keys.
+                panel.makeFirstResponder(nil)
+            } else {
+                // The keyboard goes back to the app you were in: out and in again, the panel is no longer key.
+                panel.orderOut(nil)
+                panel.orderFrontRegardless()
+            }
         }
         shown = nil
         refresh()
     }
 
-    /// Escape: the words go and the box closes, even under the pointer (island.html Escape).
+    /// Escape: the words go and the box closes, even under the pointer (island.html Escape). Escape again within
+    /// Orb.escapeSeconds stops her, as the × does (island.html ESC_MS).
     private func cancelTyping() {
+        if Orb.secondEscape(firstAt: escapedAt, now: Date()) { return stopNow() }
+        if typing { holdKeys() }
         dismiss(discard: true)
+    }
+
+    /// The × or Escape twice: she stops at once, and the draft goes with the box; a "Done" waiting to show goes too.
+    private func stopNow() {
+        releaseKeys()
+        ack = nil
+        onStop()
+        dismiss(discard: true)
+    }
+
+    /// After the first Escape in the box, the panel keeps the keyboard for Orb.escapeSeconds, so a second Escape reaches
+    /// it (as Windows keeps it on the orb for ESC_MS); then it goes back to the app you were in. The panel had the
+    /// keyboard already (you were typing in it), so no other app loses a key it would have had; clicking another app
+    /// takes the keyboard back at once, as ever. Only keys sent to this panel are looked at: a local monitor, which
+    /// never sees another app's keys (a global one would, and would need Input Monitoring).
+    private func holdKeys() {
+        escapedAt = Date()
+        panel.holding = true
+        if escapeMonitor == nil {
+            escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self else { return event }
+                return self.heldKey(event)
+            }
+        }
+        escapeRelease?.cancel()
+        let release = DispatchWorkItem { [weak self] in self?.releaseKeys() }
+        escapeRelease = release
+        DispatchQueue.main.asyncAfter(deadline: .now() + Orb.escapeSeconds, execute: release)
+    }
+
+    /// A key while the panel holds the keyboard after an Escape: Escape again in time stops her (Orb.secondEscape); any
+    /// other key gives the keyboard back at once. Neither goes into the closed box. A key held down (its repeats) is not
+    /// a second Escape. Keys for another window go on as they came.
+    private func heldKey(_ event: NSEvent) -> NSEvent? {
+        guard panel.holding, !typing, event.window === panel else { return event }
+        if event.keyCode == UInt16(kVK_Escape) {
+            if event.isARepeat { return nil }
+            if Orb.secondEscape(firstAt: escapedAt, now: Date()) { stopNow() } else { releaseKeys() }
+            return nil
+        }
+        releaseKeys()
+        return nil
+    }
+
+    /// The Escape window ends (Orb.escapeSeconds, another key, the ×, typing again): the monitor goes, and the keyboard
+    /// goes back to the app you were in unless you type in the box again.
+    private func releaseKeys() {
+        escapeRelease?.cancel()
+        escapeRelease = nil
+        if let monitor = escapeMonitor { NSEvent.removeMonitor(monitor) }
+        escapeMonitor = nil
+        escapedAt = nil
+        guard panel.holding else { return }
+        panel.holding = false
+        if !typing, panel.isKeyWindow {
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
+        }
     }
 
     /// The box closes and stays shut while the pointer stays over her, until it moves on the button again or leaves
@@ -887,12 +960,16 @@ final class OrbController: NSObject, NSTextFieldDelegate {
         if typing { setTyping(false) } else { refresh() }
     }
 
-    /// Enter or send: the line goes once; the words stay in the box until FriedLiver has it (VoiceController.type).
+    /// Enter or send: the line goes once; the words stay in the box, unchangeable, and the chip says "Sending…" until
+    /// FriedLiver answers (VoiceController.type; island.html `readOnly` while sending).
     @objc private func typed() {
         let draft = field.stringValue
         let text = String(draft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
         guard !text.isEmpty, !sending else { return }
         sending = true
+        lockField(true)
+        sendLooks()
+        refresh()
         onSend(text) { [weak self] ok in self?.sent(draft, ok: ok) }
     }
 
@@ -902,17 +979,27 @@ final class OrbController: NSObject, NSTextFieldDelegate {
     /// as they are, and so is the box.
     private func sent(_ draft: String, ok: Bool) {
         sending = false
-        guard let words = Orb.afterSend(field.stringValue, sent: draft, ok: ok) else { return }
+        lockField(false)
+        sendLooks()
+        guard let words = Orb.afterSend(field.stringValue, sent: draft, ok: ok) else { return refresh() }
         field.stringValue = words
         sendLooks()
         dismiss(discard: false)
     }
 
-    /// Send is mint with something to send, grey while the box is empty.
+    /// While a line is on its way the box's words cannot be changed (the field and, while you type in it, its editor),
+    /// and send says "Sending…" to VoiceOver (island.html `readOnly`, sendLabel).
+    private func lockField(_ locked: Bool) {
+        field.isEditable = !locked
+        (field.currentEditor() as? NSTextView)?.isEditable = !locked
+        send.setAccessibilityLabel(locked ? Orb.sendingLine : "Send")
+    }
+
+    /// Send is mint with something to send, grey while the box is empty or a line is on its way (island.html .sending).
     private func sendLooks() {
-        let empty = field.stringValue.isEmpty
-        send.layer?.backgroundColor = NSColor(rgb: empty ? 0x383B42 : OrbButton.mint).cgColor
-        send.contentTintColor = NSColor(rgb: empty ? 0xB1B5BD : 0x132C24)
+        let grey = field.stringValue.isEmpty || sending
+        send.layer?.backgroundColor = NSColor(rgb: grey ? 0x383B42 : OrbButton.mint).cgColor
+        send.contentTintColor = NSColor(rgb: grey ? 0xB1B5BD : 0x132C24)
     }
 
     func controlTextDidChange(_ obj: Notification) {

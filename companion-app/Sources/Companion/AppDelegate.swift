@@ -198,7 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// the request running, and the editor's tasks.
     private func orbInput() -> Orb.Input {
         Orb.Input(voiceOk: Orb.voiceOk(microphone: voiceAccess.microphone, speech: voiceAccess.speech), wakeOn: wakeOn, muted: wakeMuted,
-                  hearing: voice.isListening, level: Double(voice.level), speaking: voice.isSpeaking, working: voice.running,
+                  hearing: voice.isListening, level: Double(voice.level), speaking: voice.isSpeaking, working: voice.working,
                   name: wakeName, bare: false, tasks: agents.chats) // it says "Hey Maya"; her name alone wakes her too
     }
 

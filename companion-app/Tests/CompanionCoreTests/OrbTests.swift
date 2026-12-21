@@ -285,6 +285,67 @@ final class OrbTests: XCTestCase {
         XCTAssertNil(Orb.afterSend("open Notes and Mail", sent: "open Notes", ok: true), "more typed since: left as it is")
     }
 
+    /// Escape twice within 600 ms stops her, as the × does (island.html ESC_MS, key).
+    func testEscapeTwiceStopsHer() {
+        let at = Date(timeIntervalSince1970: 1_000)
+        XCTAssertEqual(Orb.escapeSeconds, 0.6)
+        XCTAssertFalse(Orb.secondEscape(firstAt: nil, now: at), "the first Escape only closes the box")
+        XCTAssertTrue(Orb.secondEscape(firstAt: at, now: at.addingTimeInterval(0.2)), "again soon: she stops")
+        XCTAssertTrue(Orb.secondEscape(firstAt: at, now: at.addingTimeInterval(0.599)))
+        XCTAssertFalse(Orb.secondEscape(firstAt: at, now: at.addingTimeInterval(0.601)), "too late: the keyboard went back")
+        XCTAssertFalse(Orb.secondEscape(firstAt: at, now: at.addingTimeInterval(-0.1)), "a clock set back does not stop her")
+    }
+
+    /// While a typed line is on its way the chip says "Sending…" until FriedLiver answers; her hearing you, a task that
+    /// needs you and a paused one keep their own line (island.html sendLabel, readOnly).
+    func testTheChipSaysSendingWhileALineIsOnItsWay() {
+        let idle = Orb.view(Orb.Input(wakeOn: true)), working = Orb.view(Orb.Input(working: true))
+        XCTAssertEqual(Orb.chip(idle, sending: true), Orb.Chip(text: "Sending…", dot: 0x8B8D93, shown: true))
+        XCTAssertEqual(Orb.chip(working, sending: true), Orb.Chip(text: "Sending…", dot: 0xF4F4F5, shown: true), "mid-task, a correction on its way")
+        XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(ack: "Done")), sending: true).text, "Sending…")
+        XCTAssertEqual(Orb.chip(idle, note: "Copied", sending: true).text, "Sending…", "over a note")
+        XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(hearing: true)), words: "open Notes", sending: true).text, "“open Notes”", "she hears you: your words")
+        let confirm = Orb.view(Orb.Input(tasks: [task("waiting", ask: "Run the tests?")]))
+        XCTAssertEqual(Orb.chip(confirm, sending: true), Orb.chip(confirm), "a task that needs you keeps its Answer")
+        let paused = Orb.view(Orb.Input(tasks: [task("paused")]))
+        XCTAssertEqual(Orb.chip(paused, sending: true), Orb.chip(paused), "a paused one keeps its Resume")
+        XCTAssertEqual(Orb.chip(idle, sending: false), Orb.chip(idle), "FriedLiver answered: as before")
+        XCTAssertEqual(Orb.spoken(idle, chip: Orb.chip(idle, sending: true)), "Sending…", "VoiceOver hears it")
+    }
+
+    /// The orb's working ends once the answer is said (island.js workingAfter), so "Done" shows as soon as she is idle,
+    /// not a reply later; the session shortcut still waits for done (VoiceSession.running).
+    func testHerAnswerSaidEndsTheWorkSoDoneShowsAtOnce() {
+        var working = false
+        let steps: [(VoiceReply, Bool)] = [(.ready(workspace: "shop"), false), (.started(agent: "Claude", text: "open the PDF"), true),
+                                           (.sent(text: "in Preview", into: "turn"), true), (.notesWorking(id: "n", agent: "Claude"), true),
+                                           (.said(agent: "Claude", text: "Done. The PDF is open."), false), (.done, false),
+                                           (.sent(text: "and print it", into: "next"), true), (.stopped, false),
+                                           (.started(agent: "", text: "a"), true), (.error("no"), false),
+                                           (.started(agent: "", text: "b"), true), (.done, false)]
+        for (reply, want) in steps {
+            working = Orb.workingAfter(working, reply: reply)
+            XCTAssertEqual(working, want, "\(reply)")
+        }
+        XCTAssertFalse(Orb.workingAfter(false, reply: .said(agent: "Pilot", text: "Pilot is listening.")), "an answer with nothing running")
+
+        // The editor's sequence for a finished request: started, then its line said, then done (host/voiceRun.ts finished).
+        let at = Date(timeIntervalSince1970: 1_000)
+        var ack: Orb.Ack?
+        working = false
+        var session = false
+        for reply in [VoiceReply.started(agent: "Claude", text: "open the PDF"), .said(agent: "Claude", text: "Done. The PDF is open.")] {
+            ack = Orb.ackAfter(ack, wasWorking: working, reply: reply, now: at)
+            working = Orb.workingAfter(working, reply: reply)
+            session = VoiceSession.running(session, after: reply)
+        }
+        XCTAssertTrue(session, "the session shortcut still stops the request until its done")
+        let view = Orb.view(Orb.Input(working: working, ack: Orb.ackNow(ack, busy: false, now: at.addingTimeInterval(0.1)).text))
+        XCTAssertEqual(view.mode, .done, "said: Done shows right away, before the done reply")
+        XCTAssertEqual(view.label, "Done")
+        XCTAssertEqual(Orb.ackAfter(ack, wasWorking: working, reply: .done, now: at.addingTimeInterval(0.2)), ack, "then done: the same Done")
+    }
+
     /// Under the pointer the box opens for a correction or a follow-up while she works, waits, is paused or talks; never
     /// while she hears you (island.html look).
     func testTheTypeBoxAndTheClose() {

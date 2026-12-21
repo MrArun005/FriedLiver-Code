@@ -33,12 +33,16 @@ final class VoiceController {
     var panelHidden: () -> Bool = { false }
     /// ⌃⌥T to typing while the panel is hidden: what was heard and not sent goes to the orb's type box instead.
     var typeInstead: (String) -> Void = { _ in }
-    /// A reply from the editor (not one about notes), and whether a request ran before it: the orb's "Done" (Orb.ackAfter).
+    /// A reply from the editor (not one about notes), and whether the orb showed a request working before it: the orb's
+    /// "Done" (Orb.ackAfter).
     var onReplied: (VoiceReply, Bool) -> Void = { _, _ in }
     /// When the orb last stopped everything (stopAll): for Orb.quietSeconds after it nothing listens again by itself.
     private var stoppedAt: Date?
     /// Whether the request runs in the editor (started or sent, until stopped, done or an error).
     private(set) var running = false
+    /// Whether the orb shows a request voice started as working: as `running`, but it ends once its answer is said, so
+    /// the orb's "Done" shows then rather than a reply later (Orb.workingAfter).
+    private(set) var working = false
     /// What the editor took of this utterance (its started/sent replies): switching to typing keeps only the rest.
     private var sent: [String] = []
     /// The words heard so far in this utterance, with any typed draft before them.
@@ -348,6 +352,7 @@ final class VoiceController {
         link.dropHeld() // after close(): its cancel is held too while FriedLiver starts
         talkUntil = .distantPast
         running = false
+        working = false
         guard link.connect() else { return } // FriedLiver not open: nothing of it runs to stop
         link.send(VoiceWire.stop())
     }
@@ -499,8 +504,9 @@ final class VoiceController {
             if case .said(_, let text) = reply { lastReplyAsked = FollowUp.asks(text) } else { lastReplyAsked = false }
         }
         speak(reply)
-        let ran = running
         running = VoiceSession.running(running, after: reply)
+        let ran = working
+        working = Orb.workingAfter(working, reply: reply)
         onReplied(reply, ran)
         switch reply {
         case .started(_, let text), .sent(let text, _): if isListening { sent.append(text) }
