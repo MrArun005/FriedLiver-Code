@@ -1241,7 +1241,7 @@ function linuxNotReady() {
 }
 /**
  * Linux: what hears her name (wake-linux.js WakeSpotter): each stretch of speech, alone, by whisper with the model in
- * use, its words' probabilities for the Sensitivity. Never while she speaks or in the orb's quiet after a stop. whisper
+ * use, its words' probabilities for the Sensitivity. Never while she speaks; right after a Stop it does (a new request). whisper
  * failing counts as for a request (twice: voice says so, and the wake word waits: wakeListen).
  */
 function linuxWake() {
@@ -1249,7 +1249,8 @@ function linuxWake() {
     names: () => wakeNames(),
     bare: () => wakeBareNow(),
     transcribe: (pcm, promptText) => whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, promptText, full: true, threads: wakeLinux.threads(), timeoutMs: 15_000 }),
-    allowed: () => !herVoice() && Date.now() - islandStoppedAt >= ISLAND_QUIET_MS && !voiceNow.utterance && !notesNow.id,
+    // Not the orb's quiet after a stop: that keeps her from listening again by herself; her name said is a new request.
+    allowed: () => !herVoice() && !voiceNow.utterance && !notesNow.id,
     onFailure: (err) => {
       whisperNow.failed++;
       console.error('whisper (wake word)', err);

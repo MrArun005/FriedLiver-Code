@@ -385,8 +385,20 @@ export class Controller {
     this.actionHistory = new ActionHistory(context.globalState, (file) => system.windowShots().includes(file), () => system.undoable(), () => void this.historyPage?.refresh());
     this.historyPage = new HistoryPage(context.extensionUri, this.actionHistory, system, (line) => this.systemLog.appendLine(line));
     context.subscriptions.push(this.setupPage, this.historyPage);
-    // A spoken "stop" (voiceRun.ts) also ends an agent's acting in other apps, like the Stop command.
-    context.subscriptions.push(this.onVoiceStop({ voiceStop: () => system.stop('Stopped by the person (said "stop").') }));
+    // A spoken "stop" (voiceRun.ts) also ends an agent's acting in other apps, like the Stop command. The next request
+    // the person makes is theirs to run: a halt that spoken stop left (and nothing else did since) ends with it, so its
+    // first step in an app does not wait on a card no one is in front of to answer.
+    const saidStop = 'Stopped by the person (said "stop").';
+    context.subscriptions.push(
+      this.onVoiceStop({
+        voiceStop: () => system.stop(saidStop),
+        voiceGo: () => {
+          if (system.paused() !== saidStop) return;
+          system.resume();
+          this.companionFeed?.schedule();
+        },
+      }),
+    );
     // Window screenshots taken for the model live in a temp folder and go when FriedLiver closes; any a FriedLiver
     // that did not close cleanly left there go now.
     context.subscriptions.push({ dispose: () => void system.dispose() });

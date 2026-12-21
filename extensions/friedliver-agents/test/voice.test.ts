@@ -1278,3 +1278,51 @@ describe('one chat for what is said: the owner\'s rule (a Linux run)', () => {
     ]);
   });
 });
+
+describe('after a stop, the next request starts clean', () => {
+  it('a request said in the same breath as the stop says "Done" when it is done (the same millisecond)', async () => {
+    const { core } = fakeCore();
+    const replies: VoiceOut[] = [];
+    core.lastReplyOf = () => 'Opened Notes.';
+    // The clock does not move: the stop and the request after it share a millisecond, as they do in one breath.
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), now: () => 0 });
+    await run.take({ type: 'typed', text: 'open Safari' });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'Stop. Open Notes instead' });
+    await new Promise((r) => setTimeout(r, 5));
+    run.dispose();
+    // Before: taken for stopped too, so neither "Done" nor `done` (the Companion went on thinking it worked).
+    expect(replies.map((r) => r.type)).toEqual(['started', 'stopped', 'sent', 'said', 'done']);
+    expect(replies[3]).toEqual({ type: 'said', agent: 'Claude', text: 'Done. Opened Notes.' });
+  });
+
+  it('what the stop halted is let go before the next request, once; not by a stop alone or a "yes"', async () => {
+    const { core } = fakeCore();
+    const seen: string[] = [];
+    let now = 0;
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: () => {}, now: () => now });
+    run.onStop({ voiceStop: () => void seen.push('stop'), voiceGo: (id) => void seen.push(`go ${id}`) });
+    await run.take({ type: 'typed', text: 'open the expense sheet' });
+    expect(seen).toEqual([]);
+    await run.take({ type: 'typed', text: 'stop' });
+    expect(seen).toEqual(['stop']);
+    now += VOICE_CONTINUE_MS + 1;
+    await run.take({ type: 'typed', text: 'open notes' });
+    await run.take({ type: 'typed', text: 'and type hello' });
+    run.dispose();
+    expect(seen).toEqual(['stop', 'go undefined']);
+  });
+
+  it('an instant command after a stop is let go too', async () => {
+    const { core, calls } = fakeCore();
+    core.bridgeCall = async (id, call) => (calls.push(`${id} ${JSON.stringify(call)}`), 'Done.');
+    const seen: string[] = [];
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: () => {}, now: () => 0 });
+    run.onStop({ voiceStop: () => void seen.push('stop'), voiceGo: (id) => void seen.push(`go ${id}`) });
+    await run.take({ type: 'typed', text: 'open the expense sheet' });
+    await run.take({ type: 'typed', text: 'stop' });
+    await run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'Scroll down.', front: 'kate' });
+    run.dispose();
+    expect(seen).toEqual(['stop', 'go chat-1']);
+    expect(calls.at(-1)).toBe('chat-1 {"tool":"system_ui_keys","app":"kate","keys":"pagedown"}');
+  });
+});

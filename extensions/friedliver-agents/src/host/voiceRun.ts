@@ -28,6 +28,11 @@ export interface VoiceCrew {
 export interface VoiceStopListener {
   /** The person said stop. `chatId` is the voice chat, when there is one. */
   voiceStop(chatId: string | undefined): void | Promise<void>;
+  /**
+   * After a stop, the person asked for something new (`chatId`: the chat it goes to): the stop ended what was running,
+   * and what it halted must not hold the new request too. Called once, before the first request after each stop.
+   */
+  voiceGo?(chatId: string | undefined): void | Promise<void>;
 }
 
 /** The part of AgentCore voice uses. */
@@ -102,13 +107,19 @@ export class VoiceRun {
   private readonly session: VoiceSession;
   private chatId: string | undefined;
   private lastAt = 0;
-  /** When "stop" was last said: a turn that began before it ends stopped, not done. */
-  private stoppedAt = Number.NEGATIVE_INFINITY;
+  /**
+   * How many times "stop" was said: a turn that began before the latest ends stopped, not done. A count, not a time: a
+   * request said in the same breath as the stop ("Stop. Open Notes instead") began in the same millisecond, and was
+   * taken for stopped too, so it never said "Done" and the Companion never heard the work end.
+   */
+  private stops = 0;
+  /** A stop halted things (app control) that the next request must not find halted (VoiceStopListener.voiceGo). */
+  private haltedByStop = false;
   /** The request the last task (separate tasks) was given, and when: "Type hello." after "Open Notes." goes on there. */
   private lastTask: { chatId: string; text: string; at: number } | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private work: Promise<void> = Promise.resolve();
-  private readonly stops = new Set<VoiceStopListener>();
+  private readonly stopListeners = new Set<VoiceStopListener>();
   private disposed = false;
   /** The tasks voice started (separate tasks), newest last. */
   private readonly cards: TaskCard[] = [];
@@ -135,8 +146,8 @@ export class VoiceRun {
 
   /** Registers something else "stop" stops (app control); returns how to unregister it. */
   onStop(listener: VoiceStopListener): () => void {
-    this.stops.add(listener);
-    return () => this.stops.delete(listener);
+    this.stopListeners.add(listener);
+    return () => this.stopListeners.delete(listener);
   }
 
   /** A checked message from the Companion. Resolves when what it started has been handed to the agent. */
@@ -202,11 +213,11 @@ export class VoiceRun {
 
   /**
    * A turn voice started ended: when the whole request is done (nothing more queued, not stopped since), the
-   * Companion is told in a line it can say aloud ("Done. The PDF is open.").
+   * Companion is told in a line it can say aloud ("Done. The PDF is open."). `began`: the stop count when it began.
    */
   private finished(chatId: string, began: number): void {
     const chat = this.deps.core.chat(chatId);
-    if (!chat || chat.busy || chat.archived || this.stoppedAt >= began) return;
+    if (!chat || chat.busy || chat.archived || this.stops !== began) return;
     const reply = this.deps.core.lastReplyOf?.(chatId) ?? '';
     // What the agent answered is part of what the task is known by ("the button" it made).
     const card = this.cards.find((c) => c.chatId === chatId);
@@ -219,7 +230,7 @@ export class VoiceRun {
     // Then, once nothing voice started still runs (a queued follow-up may start at once), the Companion is told: its
     // session shortcut starts anew instead of stopping (Companion voice.runningAfter, VoiceSession.running).
     setTimeout(() => {
-      if (this.disposed || this.stoppedAt >= began) return;
+      if (this.disposed || this.stops !== began) return;
       const ids = new Set([...(this.chatId ? [this.chatId] : []), ...this.cards.map((c) => c.chatId)]);
       if ([...ids].some((id) => this.deps.core.chat(id)?.busy)) return;
       this.deps.reply({ type: 'done' });
@@ -249,6 +260,7 @@ export class VoiceRun {
       this.deps.show(id);
     }
     this.lastAt = this.now();
+    await this.go(id);
     try {
       const done = await core.bridgeCall!(id, plan.call, new AbortController().signal);
       this.lastInstant = plan.did;
@@ -363,6 +375,7 @@ export class VoiceRun {
   }
 
   private async give(m: { id: string; name: string }, text: string): Promise<void> {
+    await this.go(undefined);
     const { chatId, into } = await this.deps.crew!.assign(m.id, text);
     if (into === 'new') {
       this.deps.show(chatId);
@@ -377,13 +390,14 @@ export class VoiceRun {
       const id = this.current();
       // Separate tasks: a plain "stop" stops every task voice started that is working, as it stopped the one chat before.
       const ids = new Set([...(id ? [id] : []), ...this.cards.filter((c) => core.chat(c.chatId)?.busy).map((c) => c.chatId)]);
-      if (ids.size) this.stoppedAt = this.now();
+      if (ids.size) this.stops++;
       this.asking = undefined;
+      this.haltedByStop = true;
       for (const one of ids) {
         core.clearQueue(one);
         if (core.chat(one)?.busy) await core.cancel(one);
       }
-      for (const l of this.stops) await Promise.resolve(l.voiceStop(id)).catch((err: unknown) => this.deps.error?.(err));
+      for (const l of this.stopListeners) await Promise.resolve(l.voiceStop(id)).catch((err: unknown) => this.deps.error?.(err));
       this.deps.reply({ type: 'stopped' });
       return;
     }
@@ -396,6 +410,7 @@ export class VoiceRun {
     if (this.deps.separateTasks?.()) return this.task(action, failed);
     // One chat: everything said goes to the voice chat while it goes on (current), never to an older chat by its words.
     let id = this.current();
+    await this.go(id);
     if (!id) {
       const agent = this.deps.agent();
       const chat = await core.createChat(agent, { title: action.text, messageFollows: true, noFolder: true, ...this.newChat(agent, action.text) });
@@ -405,13 +420,13 @@ export class VoiceRun {
       this.lastAt = this.now();
       this.deps.show(id);
       // Not awaited: the turn runs while the person keeps talking; its follow-ups find it busy.
-      const began = this.now();
+      const began = this.stops;
       core.send(chat.id, action.text).then(() => this.finished(chat.id, began), failed);
       this.deps.reply({ type: 'started', agent: chat.label, text: action.text });
       return;
     }
     this.lastAt = this.now();
-    const began = this.now();
+    const began = this.stops;
     const { into, done } = await core.followUp(id, action.text);
     const chatId = id;
     done.then(() => this.finished(chatId, began), failed);
@@ -448,6 +463,7 @@ export class VoiceRun {
   private async oneTask(text: string, utterance: string | undefined, follows: string | undefined, failed: (err: unknown) => void): Promise<void> {
     const { core } = this.deps;
     const now = this.now();
+    const began = this.stops;
     // The answer to a task's question goes to that task, whatever its words share with another's.
     const answering = !follows ? this.answering() : undefined;
     // What to do in the place the last task just opened ("Open Notes." … "Type hello."): that task, not a new one.
@@ -455,6 +471,7 @@ export class VoiceRun {
     const goesOn = !follows && !answering && last && now - last.at < TASK_GOES_ON_MS && this.cards.some((c) => c.chatId === last.chatId) && goesOnFrom(last.text, text) ? last.chatId : undefined;
     const to = follows ?? answering ?? goesOn ?? pickTask(text, this.cards.map((c) => ({ ...c, busy: !!core.chat(c.chatId)?.busy })), now)?.chatId;
     if (answering) this.asking = undefined;
+    await this.go(to);
     const remember = (chatId: string) => {
       if (utterance) this.taskOf.set(utterance, chatId);
       for (const k of [...this.taskOf.keys()].slice(0, -16)) this.taskOf.delete(k);
@@ -470,7 +487,7 @@ export class VoiceRun {
       card.at = now;
       remember(to);
       const { into, done } = await core.followUp(to, text);
-      done.then(() => this.finished(to, now), failed);
+      done.then(() => this.finished(to, began), failed);
       this.deps.reply({ type: 'sent', text, into });
       if (back) this.deps.reply({ type: 'said', agent: core.chat(to)?.label ?? 'FriedLiver', text: `Back to “${back}”.` });
       return;
@@ -483,8 +500,15 @@ export class VoiceRun {
     remember(chat.id);
     this.deps.show(chat.id);
     // Not awaited: this task runs while the person asks for the next one.
-    core.send(chat.id, text).then(() => this.finished(chat.id, now), failed);
+    core.send(chat.id, text).then(() => this.finished(chat.id, began), failed);
     this.deps.reply({ type: 'started', agent: chat.label, text });
+  }
+
+  /** The first request after a stop: what the stop halted is let go (VoiceStopListener.voiceGo), once. */
+  private async go(chatId: string | undefined): Promise<void> {
+    if (!this.haltedByStop) return;
+    this.haltedByStop = false;
+    for (const l of this.stopListeners) await Promise.resolve(l.voiceGo?.(chatId)).catch((err: unknown) => this.deps.error?.(err));
   }
 
   /** The voice chat, while it is still the one to talk to: running, used in the last few minutes, or waiting for an answer. */
