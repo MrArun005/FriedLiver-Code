@@ -229,6 +229,7 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 - `src/main.js` — the app: tray, the character window, clipboard, the global shortcut, IPC.
 - `src/maya.js`, `src/maya-g2p.js`, `src/maya-rules.js` — Maya's voice: the model, the pronouncer, the spelling rules (no Electron; tested). `src/maya-worker.js` runs her in her own process; `src/maya-host.js` starts and ends it.
 - `src/character.html` — the see-through, click-through character window that plays the moves.
+- `src/blur-linux.js` — blur behind Maya's orb on KDE Plasma under X11 (`xprop` sets `_KDE_NET_WM_BLUR_BEHIND_REGION`); nothing elsewhere (no Electron; tested; not yet tried on a real KDE desktop).
 - `src/passwords.html` — the vault's window.
 - `src/characters.js` — finding characters and moves on disk (no Electron; tested).
 - `src/alive.js` — the shelf, timers, what it says, reading what is playing (no Electron; tested).

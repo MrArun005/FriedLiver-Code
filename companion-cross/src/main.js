@@ -18,6 +18,7 @@ const voiceLinux = require('./voice-linux');
 const wakeLinux = require('./wake-linux');
 const whisper = require('./whisper');
 const maya = require('./maya.js');
+const blurLinux = require('./blur-linux.js');
 const { MayaHost } = require('./maya-host.js');
 const wake = require('./wake');
 const wakeControls = require('./wake-controls');
@@ -2029,6 +2030,8 @@ function showIsland() {
   islandWin.loadFile(path.join(__dirname, 'island.html'));
   islandWin.once('ready-to-show', () => {
     islandLast = ''; islandUpdate(); islandWin.showInactive();
+    // KDE under X11: blur behind the orb (blur-linux.js); elsewhere nothing.
+    blurLinux.apply(islandWin, { onError: (err) => console.error('blur', err.message) });
     // The one draft, typed before the orb was there (the voice panel): in its box.
     if (voiceNow.draft) islandWin.webContents.send('island:set-draft', voiceNow.draft);
   });

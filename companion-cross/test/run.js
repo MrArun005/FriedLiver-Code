@@ -83,6 +83,37 @@ fs.unlinkSync(file);
   console.log(`maya pronouncer: ok (spelling rules ${(100 * wrong / total).toFixed(1)}% of sounds off)`);
 }
 
+// ---- Blur behind the orb on Linux: KDE (KWin) under X11 with xprop, and nowhere else (blur-linux.js) ----
+{
+  const bl = require('../src/blur-linux.js');
+  const kdeX11 = { XDG_SESSION_TYPE: 'x11', XDG_CURRENT_DESKTOP: 'KDE', DISPLAY: ':0' };
+  assert.strictEqual(bl.applies({ platform: 'linux', env: kdeX11, xprop: '/usr/bin/xprop' }), true);
+  assert.strictEqual(bl.applies({ platform: 'linux', env: { ...kdeX11, XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0' }, xprop: '/usr/bin/xprop' }), false, 'not on Wayland');
+  assert.strictEqual(bl.applies({ platform: 'linux', env: { ...kdeX11, XDG_CURRENT_DESKTOP: 'ubuntu:GNOME' }, xprop: '/usr/bin/xprop' }), false, 'not on GNOME');
+  assert.strictEqual(bl.applies({ platform: 'linux', env: kdeX11, xprop: null }), false, 'not without xprop');
+  assert.strictEqual(bl.applies({ platform: 'win32', env: kdeX11, xprop: '/usr/bin/xprop' }), false, 'not on Windows');
+  assert.strictEqual(bl.applies({ platform: 'linux', env: { DISPLAY: ':0', KDE_FULL_SESSION: 'true' }, xprop: '/usr/bin/xprop' }), true, 'no session type: a DISPLAY and no WAYLAND_DISPLAY is X11');
+  assert.strictEqual(bl.isX11({ DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' }), false);
+  assert.strictEqual(bl.isKde({ XDG_CURRENT_DESKTOP: 'plasma:kde' }), true);
+  assert.strictEqual(bl.findXprop({ PATH: ['/nope', '/usr/bin'].join(path.delimiter) }, (p) => p === path.join('/usr/bin', 'xprop')), path.join('/usr/bin', 'xprop'));
+  assert.strictEqual(bl.findXprop({ PATH: '/nope' }, () => false), null);
+  const handle = Buffer.alloc(8);
+  handle.writeUInt32LE(0x4a00007, 0);
+  assert.strictEqual(bl.windowId(handle), 0x4a00007);
+  assert.strictEqual(bl.windowId(Buffer.alloc(8)), null);
+  assert.strictEqual(bl.windowId('x'), null);
+  assert.deepStrictEqual(bl.argv(77594631), ['-id', '77594631', '-f', '_KDE_NET_WM_BLUR_BEHIND_REGION', '32c', '-set', '_KDE_NET_WM_BLUR_BEHIND_REGION', '0']);
+  const ran = [];
+  const run = (file, args, opts, cb) => { ran.push([file, args, opts]); cb(null); };
+  const win = { getNativeWindowHandle: () => handle };
+  assert.deepStrictEqual(bl.apply(win, { platform: 'linux', env: kdeX11, xprop: '/usr/bin/xprop', run }), bl.argv(0x4a00007));
+  assert.deepStrictEqual(ran, [['/usr/bin/xprop', bl.argv(0x4a00007), { timeout: 3000 }]], 'xprop with argv, no shell');
+  assert.strictEqual(bl.apply(win, { platform: 'linux', env: { ...kdeX11, XDG_CURRENT_DESKTOP: 'XFCE' }, xprop: '/usr/bin/xprop', run }), null);
+  assert.strictEqual(bl.apply(win, { platform: 'win32', env: kdeX11, run }), null);
+  assert.strictEqual(ran.length, 1, 'nothing run elsewhere');
+  console.log('blur behind the orb on KDE: ok');
+}
+
 // ---- Maya: the model's inputs, and the process that holds it ----
 {
   const m = require('../src/maya.js');
