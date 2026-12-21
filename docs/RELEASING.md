@@ -86,7 +86,10 @@ next normal version (Mac and Linux as `-27`, Windows later as `-28`).
   - the Releases page shows the partial release on top; its notes say which
     platforms it has, and each platform's newest files are in the newest release
     that lists them. `release-check.yml` without a tag tests the newest release
-    with its runner's installer.
+    with its runner's installer; with a tag, a runner whose platform has no
+    files in that release is skipped with a notice (its `plan` job,
+    `scripts/platforms.mjs release-check`), so the Mac-only `-28` runs on the
+    Mac alone instead of failing on Windows.
 
   To bring every app onto the new update check, the first release after this
   change is best a full one (`windows,linux,mac`).

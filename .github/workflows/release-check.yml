@@ -4,7 +4,8 @@ name: Release check
 # Each runner downloads the release's installer (Windows: FriedLiverUserSetup-x64-*.exe; Mac: FriedLiver-darwin-arm64-*.dmg)
 # and the Companion, checks them against SHA256SUMS.txt and the digests GitHub recorded at upload (and the Mac app's
 # signature), installs them as a person would (the silent setup; the DMG mounted and the app copied to Applications),
-# and starts the INSTALLED app. The real-desktop suites of the source tree's CI then run inside it, through its own
+# and starts the INSTALLED app (a runner whose platform the given release has no files for is skipped: the plan job).
+# The real-desktop suites of the source tree's CI then run inside it, through its own
 # extension (test/release/run.mjs: the installed app's SystemControl, approvals, AgentCore and voice link): the
 # app-control tasks (appControlTasks.test.ts), the action coverage suite (appControlCoverage.test.ts) and the voice
 # scenarios (scenario.test.ts, both parts; the agent's thinking scripted, as there is no model key). The desktop is
@@ -40,11 +41,38 @@ permissions:
   contents: read
 
 jobs:
+  # A release may hold only some platforms (v1.142.0-28 was the Mac's alone, and run 50678565502 failed on Windows for
+  # want of an installer): with a tag, a runner whose platform has no file in it is left out with a notice, so that
+  # platform's job does not run (scripts/platforms.mjs release-check). With no tag every runner runs and takes the
+  # newest release with its own installer.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runners: ${{ steps.plan.outputs.runners }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: The runners with something to test
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          RUNNERS: ${{ inputs.runners || '["windows-latest", "macos-latest"]' }}
+        run: node scripts/platforms.mjs release-check
+
   installed:
+    needs: plan
+    if: needs.plan.outputs.runners != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.runners || '["windows-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(needs.plan.outputs.runners) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     steps:

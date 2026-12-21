@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPlan, ciVerdict, hasPlatform, parsePlatforms, platformsLine, requiredCiJobs } from '../scripts/platforms.mjs';
+import { buildPlan, ciVerdict, hasAnyOf, hasPlatform, parsePlatforms, platformsLine, releaseCheckRunners, requiredCiJobs } from '../scripts/platforms.mjs';
 import { latestTag, nextVersion, previousRelease, prsInRange, releaseNotes } from '../scripts/release.mjs';
 import { summary, updateLinks } from '../scripts/update-links.mjs';
 
@@ -163,6 +163,24 @@ describe('release platforms', () => {
     for (const p of ['windows', 'mac', 'linux']) expect(hasPlatform(all, p), p).toBe(true);
     expect(hasPlatform(['FriedLiver-darwin-arm64-1.142.0.dmg'], 'mac')).toBe(false);
     expect(hasPlatform(['friedliver-companion_1.0.0_amd64.deb', 'friedliver-fork-linux-x64.tar.gz'], 'linux')).toBe(false);
+  });
+
+  it('checks a release only on the runners whose platform it has files for (release-check.yml)', () => {
+    const runners = ['windows-latest', 'macos-latest'];
+    // v1.142.0-28, the Mac's alone (run 50678565502 failed on Windows for want of an installer).
+    const macOnly = ['FriedLiver-darwin-arm64-1.142.0.dmg', 'friedliver-fork-macos-arm64.zip', 'SHA256SUMS.txt'];
+    expect(releaseCheckRunners(runners, macOnly)).toEqual({ run: ['macos-latest'], skipped: [{ runner: 'windows-latest', platform: 'windows', label: 'Windows' }] });
+    expect(hasAnyOf(macOnly, 'windows')).toBe(false);
+    // Every platform: both run.
+    const all = [...macOnly, 'FriedLiverUserSetup-x64-1.142.0.exe', 'friedliver-fork-windows-x64.zip'];
+    expect(releaseCheckRunners(runners, all)).toEqual({ run: runners, skipped: [] });
+    // Linux only: nothing to check on either; any version of a runner label is placed by its prefix.
+    expect(releaseCheckRunners(['windows-2025', 'macos-15'], ['friedliver_1.142.0-1_amd64.deb', 'SHA256SUMS.txt']).run).toEqual([]);
+    // Some of a platform's files: it runs, so a missing installer fails loudly there rather than being skipped.
+    expect(releaseCheckRunners(['windows-latest'], ['friedliver-fork-windows-x64.zip']).run).toEqual(['windows-latest']);
+    // No tag given: each runner takes the newest release with its own installer.
+    expect(releaseCheckRunners(runners, null)).toEqual({ run: runners, skipped: [] });
+    expect(() => releaseCheckRunners(['ubuntu-latest'], null)).toThrow(/windows-\* and macos-\* runners, not "ubuntu-latest"/);
   });
 
   it("starts the notes at the last release that had every one of this release's platforms", () => {

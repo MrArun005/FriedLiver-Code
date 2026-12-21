@@ -266,6 +266,21 @@ describe('GitHub workflows', () => {
     expect(check).toMatch(/name: release-check-\$\{\{ steps\.which\.outputs\.tag/);
   });
 
+  it('skips a runner whose platform the release has no files for, instead of failing it', () => {
+    const check = read('release-check.yml');
+    // The plan (scripts/platforms.mjs releaseCheckRunners, tested in release.test.ts) names the runners to use.
+    const plan = job(check, 'plan');
+    expect(plan).toContain('TAG: ${{ inputs.tag }}');
+    expect(plan).toContain(`RUNNERS: \${{ inputs.runners || '["windows-latest", "macos-latest"]' }}`);
+    expect(plan).toMatch(/run: node scripts\/platforms\.mjs release-check\n/);
+    expect(plan).not.toMatch(/secrets\./);
+    const installed = job(check, 'installed');
+    expect(installed).toContain('needs: plan');
+    expect(installed).toContain("if: needs.plan.outputs.runners != '[]'");
+    expect(installed).toContain('os: ${{ fromJSON(needs.plan.outputs.runners) }}');
+    expect(installed).not.toContain('fromJSON(inputs.runners');
+  });
+
   it('keeps pull requests up to date by merging main, never rebasing', () => {
     const update = read('update-prs.yml');
     expect(update).toContain('/update-branch');

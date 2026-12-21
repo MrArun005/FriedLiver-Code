@@ -5,8 +5,10 @@
 //   PLATFORMS=mac,linux node scripts/platforms.mjs plan    # build.yml: the build matrix and the per-OS jobs
 //   PLATFORMS=mac,linux SHA=<main commit> node scripts/platforms.mjs gate
 //                                                           # release.yml: CI's jobs for those platforms passed on it
+//   TAG=v1.142.0-28 RUNNERS='["windows-latest","macos-latest"]' node scripts/platforms.mjs release-check
+//                                                           # release-check.yml: the runners with files in that release
 //
-// Both write to $GITHUB_OUTPUT (or print). docs/RELEASING.md.
+// Each writes to $GITHUB_OUTPUT (or prints). docs/RELEASING.md.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -117,6 +119,38 @@ export function hasPlatform(assetNames, platform) {
 	return PLATFORMS[platform].assets.every((re) => assetNames.some((name) => re.test(name)));
 }
 
+/** Whether a release has any file of `platform` at all (hasPlatform: all of them). */
+export function hasAnyOf(assetNames, platform) {
+	return PLATFORMS[platform].assets.some((re) => assetNames.some((name) => re.test(name)));
+}
+
+/** The platforms release-check.yml installs on, by runner label prefix. */
+const CHECK_RUNNERS = { windows: 'windows', macos: 'mac' };
+
+/**
+ * release-check.yml: which of `runners` test the release. `assetNames`: the given tag's files, or null when no tag was
+ * given (each runner then takes the newest release with its own installer). A runner whose platform has no file in
+ * the tag is skipped, not failed: a release may hold only some platforms (v1.142.0-28 was the Mac's alone). A runner
+ * with some of its platform's files still runs, and fails loudly if its installer is the one missing. Throws on a
+ * runner that is not windows-* or macos-*.
+ */
+export function releaseCheckRunners(runners, assetNames) {
+	const run = [];
+	const skipped = [];
+	for (const runner of runners) {
+		const platform = CHECK_RUNNERS[String(runner).toLowerCase().split('-')[0]];
+		if (!platform) {
+			throw new Error(`release-check installs on windows-* and macos-* runners, not ${JSON.stringify(runner)}`);
+		}
+		if (assetNames === null || hasAnyOf(assetNames, platform)) {
+			run.push(runner);
+		} else {
+			skipped.push({ runner, platform, label: PLATFORMS[platform].label });
+		}
+	}
+	return { run, skipped };
+}
+
 function output(values) {
 	const text = Object.entries(values).map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}\n`).join('');
 	if (process.env.GITHUB_OUTPUT) {
@@ -176,13 +210,48 @@ function gate() {
 	output({ platforms: platforms.join(','), ...Object.fromEntries(ALL.map((p) => [p, platforms.includes(p)])) });
 }
 
+/** release-check.yml's plan job: the runners (RUNNERS, a JSON list) that have something to test in TAG. */
+function releaseCheck() {
+	const tag = (process.env.TAG || '').trim();
+	let runners;
+	try {
+		runners = JSON.parse(process.env.RUNNERS || '[]');
+	} catch {
+		fail(`RUNNERS is not a JSON list: ${process.env.RUNNERS}`);
+	}
+	if (!Array.isArray(runners) || !runners.length) {
+		fail(`no runners: ${process.env.RUNNERS}`);
+	}
+	if (tag && !/^v\d/.test(tag)) {
+		console.log(`::error::not an editor release: ${tag}`);
+		process.exit(1);
+	}
+	const names = tag ? JSON.parse(gh(['release', 'view', tag, '--json', 'assets', '--jq', '[.assets[].name]'])) : null;
+	let verdict;
+	try {
+		verdict = releaseCheckRunners(runners, names);
+	} catch (err) {
+		console.log(`::error::${err.message}`);
+		return process.exit(1);
+	}
+	for (const s of verdict.skipped) {
+		console.log(`::notice title=Nothing for ${s.label} in ${tag}::${tag} has no ${s.label} files, so ${s.runner} is skipped (a release may hold only some platforms).`);
+	}
+	if (!verdict.run.length) {
+		console.log(`::notice::${tag} has nothing for ${runners.join(' or ')}: nothing to test.`);
+	}
+	output({ runners: JSON.stringify(verdict.run) });
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
 	const command = process.argv[2];
 	if (command === 'plan') {
 		plan();
 	} else if (command === 'gate') {
 		gate();
+	} else if (command === 'release-check') {
+		releaseCheck();
 	} else {
-		fail('usage: node scripts/platforms.mjs plan|gate');
+		fail('usage: node scripts/platforms.mjs plan|gate|release-check');
 	}
 }
