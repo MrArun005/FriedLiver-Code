@@ -1356,6 +1356,24 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   assert.deepStrictEqual([bg.mode, bg.open, bg.act], ['working', true, ''], 'a task running in the background is a click away');
   assert.strictEqual(island.view({ ...base, working: true }).open, false, 'voice work the editor has not listed yet: nothing to open');
   assert.strictEqual(island.view(base).open, false);
+  // A card in a chat that is not in front: the chip goes to that chat, with its card in view (the editor's /chat link),
+  // not only to FriedLiver (a Linux run: the orb said "Claude needs you" and the card was in a chat behind).
+  const chatTask = (state, id) => ({ ...task(state), id });
+  assert.strictEqual(island.openLink([chatTask('working', '7:chat-1'), chatTask('paused', '7:chat-2'), chatTask('waiting', '7:chat-3')]), 'friedliver://friedliver.friedliver-agents/chat?id=chat-3');
+  assert.strictEqual(island.openLink([chatTask('working', '7:chat-1'), chatTask('paused', '7:chat-2')]), 'friedliver://friedliver.friedliver-agents/chat?id=chat-2', 'paused work: resumed in its chat');
+  assert.strictEqual(island.openLink([chatTask('working', '7:chat-1')]), island.EDITOR_LINK, 'nothing waits: FriedLiver itself');
+  assert.strictEqual(island.openLink(null), 'friedliver://open');
+  assert.strictEqual(island.chatLink('7:a b'), island.EDITOR_LINK, 'an id it cannot be: FriedLiver itself');
+  assert.strictEqual(island.chatLink(5), island.EDITOR_LINK);
+  {
+    const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
+    assert.ok(mainSrc.includes("ipcMain.on('island:open', (e) => { if (fromIsland(e)) openEditor(island.openLink(agents)); });"), 'the chip opens the chat that needs you');
+    assert.ok(mainSrc.includes('click: () => openEditor(island.chatLink(c.id))'), "the Agents menu's chat opens that chat");
+    assert.ok(!/click: openEditor\b/.test(mainSrc), "a menu click's arguments are never taken for the link");
+    // After the orb's Stop her name still wakes her: the 30 s quiet is for listening again by herself only.
+    assert.ok(mainSrc.includes('allowed: () => !herVoice() && !voiceNow.utterance && !notesNow.id,'), 'her name right after a Stop is a new request');
+    assert.ok(/function spokeReply\(\) \{[\s\S]{0,200}if \(Date\.now\(\) - islandStoppedAt < ISLAND_QUIET_MS\) return;/.test(mainSrc), 'she does not listen again by herself after a Stop');
+  }
   // Done: shown while idle, never over a busy state.
   assert.deepStrictEqual([island.view({ ...base, ack: 'Done' }).mode, island.view({ ...base, ack: 'Done' }).label, island.view({ ...base, ack: 'Done' }).busy], ['done', 'Done', false]);
   assert.strictEqual(island.view({ ...base, ack: 'Done', speaking: true }).mode, 'speaking');

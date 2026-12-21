@@ -19,6 +19,7 @@ import {
   continuesThought,
   askLine,
   doneLine,
+  isSpokenYes,
   endsTalk,
   encodeVoice,
   isNoise,
@@ -1176,7 +1177,6 @@ describe('separate tasks: the brain in front of the agents', () => {
     expect(calls.at(-1)).toBe('followUp chat-1 turn the buttons green');
   });
 });
-
 describe('one chat for what is said: the owner\'s rule (a Linux run)', () => {
   afterEach(() => void vi.useRealTimers());
   const partial = (utterance: string, seq: number, text: string): VoiceIn => ({ type: 'partial', utterance, seq, text, front: 'kate' });
@@ -1324,5 +1324,40 @@ describe('after a stop, the next request starts clean', () => {
     run.dispose();
     expect(seen).toEqual(['stop', 'go chat-1']);
     expect(calls.at(-1)).toBe('chat-1 {"tool":"system_ui_keys","app":"kate","keys":"pagedown"}');
+  });
+});
+
+describe('a card waiting in a chat that is not in front', () => {
+  it('"yes" brings the card to the front and says where to click; it is never sent, and never approves', async () => {
+    const { core, calls } = fakeCore();
+    const replies: VoiceOut[] = [];
+    const shown: string[] = [];
+    let waiting: string | undefined;
+    const run = new VoiceRun({
+      core,
+      timing: AT_ONCE,
+      agent: () => 'claude',
+      show: () => {},
+      reply: (m) => replies.push(m),
+      waitingAsk: (id) => (id === 'chat-1' ? waiting : undefined),
+      showWaiting: (id) => void shown.push(id),
+    });
+    await run.take({ type: 'typed', text: 'open notes and type hello' });
+    waiting = 'Wants to type in an app';
+    for (const [i, yes] of ['Yes.', 'allow it', 'Okay, go ahead.'].entries()) await run.take({ type: 'final', utterance: `y${i}`, seq: 0, text: yes });
+    expect(calls.filter((c) => c.startsWith('followUp'))).toEqual([]);
+    expect(shown).toEqual(['chat-1', 'chat-1', 'chat-1']);
+    expect(replies.at(-1)).toEqual({ type: 'said', agent: 'Claude', text: "It needs your click in FriedLiver: Wants to type in an app. Click Allow there; a spoken yes can't allow it." });
+    // Other words still go to the chat; with no card waiting, "yes" does too.
+    await run.take({ type: 'typed', text: 'and make it bold' });
+    waiting = undefined;
+    await run.take({ type: 'typed', text: 'yes' });
+    run.dispose();
+    expect(calls.filter((c) => c.startsWith('followUp'))).toEqual(['followUp chat-1 and make it bold', 'followUp chat-1 yes']);
+  });
+
+  it('knows a spoken yes, and nothing more', () => {
+    for (const t of ['yes', 'Yes please.', 'yeah', 'OK.', 'allow it', 'go ahead', 'Approve it.', 'do it', 'yes, do it', 'okay go ahead']) expect(isSpokenYes(t), t).toBe(true);
+    for (const t of ['yes open the file', 'allow notifications in settings', 'do it again tomorrow', '', 'no', 'stop']) expect(isSpokenYes(t), t).toBe(false);
   });
 });

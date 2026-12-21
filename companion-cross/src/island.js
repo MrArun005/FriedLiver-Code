@@ -120,4 +120,24 @@ function view(s) {
   return { ...base, mode: 'ready', label: 'Click to talk' };
 }
 
-module.exports = { WIDTH, HEIGHT, BOX, TOP, WORK_MS, ACK_MS, ACK_WAIT_MS, place, clampTo, workingAfter, stillWorking, ackAfter, ackNow, tasksNow, view };
+/** The editor's link that brings FriedLiver forward (and starts it when it is not running). */
+const EDITOR_LINK = 'friedliver://open';
+
+/**
+ * The editor's link to one chat, with its waiting card in view (extension.ts handleUri /chat); FriedLiver alone for an
+ * id it cannot be. A feed's chat id is "<pid>:<chat id>" (alive.readFeeds). The link only shows the chat: every answer
+ * is still a click in the editor.
+ */
+function chatLink(feedId) {
+  const id = typeof feedId === 'string' ? feedId.slice(feedId.indexOf(':') + 1) : '';
+  return /^[\w.:-]{1,100}$/.test(id) ? `friedliver://friedliver.friedliver-agents/chat?id=${encodeURIComponent(id)}` : EDITOR_LINK;
+}
+
+/** Where a click on the chip goes: the chat that needs you, or else a paused one (chatLink); else FriedLiver. */
+function openLink(tasks) {
+  const list = Array.isArray(tasks) ? tasks : [];
+  const task = tasksNow(list).waiting || list.find((x) => x && x.state === 'paused');
+  return task ? chatLink(task.id) : EDITOR_LINK;
+}
+
+module.exports = { WIDTH, HEIGHT, BOX, TOP, WORK_MS, ACK_MS, ACK_WAIT_MS, EDITOR_LINK, place, clampTo, workingAfter, stillWorking, ackAfter, ackNow, tasksNow, view, chatLink, openLink };

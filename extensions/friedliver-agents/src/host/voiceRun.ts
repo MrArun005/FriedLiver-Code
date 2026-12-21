@@ -5,7 +5,7 @@
 import type { SystemCall } from '../bridge/protocol';
 import { instantCall, matchInstant, matchModeChange, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
-import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
+import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, isSpokenYes, waitingLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
 import type { Route } from '../shared/workforce';
 import { goesOnFrom, moreAsked, newTaskAfter, pickTask, splitTasks, taskName, tasksLine, TASK_GOES_ON_MS, TASK_MAX, TASK_REPLY_CHARS, type TaskCard } from '../shared/dispatch';
 import { isStatusQuestion } from '../shared/workforce';
@@ -96,6 +96,10 @@ export interface VoiceRunDeps {
    * back to its chat (shared/dispatch.ts). Without it (or false), every request goes to the one voice chat.
    */
   separateTasks?(): boolean;
+  /** What a card in this chat waits on the person for (its first, one short line), or undefined when none waits. */
+  waitingAsk?(chatId: string): string | undefined;
+  /** Brings the chat to the front in the editor with its waiting card in view. */
+  showWaiting?(chatId: string): void;
 }
 
 /** An idle voice chat this recent takes the next request as its next turn; an older one gets a new chat. */
@@ -405,6 +409,9 @@ export class VoiceRun {
       this.deps.error?.(err);
       this.deps.reply({ type: 'error', message: err instanceof Error ? err.message : String(err) });
     };
+    // "Yes", "allow it" while a card waits for the person's click: spoken words never approve anything, so the card is
+    // brought to the front and they are told where to click; the words go nowhere.
+    if (isSpokenYes(action.text) && this.cardWaiting()) return;
     // A new job of its own ("open mail" after "Which Dana?") is not the answer: the question no longer holds the words.
     if (this.asking && newTaskAfter(this.asking.question, action.text)) this.asking = undefined;
     if (this.deps.separateTasks?.()) return this.task(action, failed);
@@ -509,6 +516,24 @@ export class VoiceRun {
     if (!this.haltedByStop) return;
     this.haltedByStop = false;
     for (const l of this.stopListeners) await Promise.resolve(l.voiceGo?.(chatId)).catch((err: unknown) => this.deps.error?.(err));
+  }
+
+  /**
+   * A card voice's chats wait on (the voice chat first, then the tasks, newest first): brought to the front, and the
+   * person told it waits for their click. False when none waits (or the editor cannot say).
+   */
+  private cardWaiting(): boolean {
+    const ask = this.deps.waitingAsk;
+    if (!ask) return false;
+    const ids = [...new Set([...(this.current() ? [this.chatId!] : []), ...this.cards.map((c) => c.chatId).reverse()])];
+    for (const id of ids) {
+      const what = ask(id);
+      if (!what) continue;
+      this.deps.showWaiting?.(id);
+      this.deps.reply({ type: 'said', agent: this.deps.core.chat(id)?.label ?? 'FriedLiver', text: waitingLine(what) });
+      return true;
+    }
+    return false;
   }
 
   /** The voice chat, while it is still the one to talk to: running, used in the last few minutes, or waiting for an answer. */

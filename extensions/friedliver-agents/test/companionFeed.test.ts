@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CompanionFeedFile, companionFeedPath } from '../src/host/companionFeed';
-import { COMPANION_FEED_MAX_CHATS, companionFeed, sameFeed } from '../src/shared/companionFeed';
+import { COMPANION_FEED_MAX_CHATS, cardAsk, companionFeed, sameFeed } from '../src/shared/companionFeed';
 import { STOPPED_TEXT, stateLine, taskState, type AppState, type ChatView, type Item } from '../src/shared/model';
 
 function chat(id: string, over: Partial<ChatView> = {}): ChatView {
@@ -24,8 +24,18 @@ describe('the Companion feed', () => {
 
   it('says what a waiting chat waits on, in one line', () => {
     const feed = companionFeed({ chats: [chat('a', { busy: true, items: [command] }), chat('b', { busy: true })] }, 1, 1);
-    expect(feed.chats[0]).toEqual({ id: 'a', title: 'Task a', agent: 'Claude', status: 'needs-you', state: 'waiting', ask: 'Run npm test' });
+    expect(feed.chats[0]).toEqual({ id: 'a', title: 'Task a', agent: 'Claude', status: 'needs-you', state: 'waiting', ask: 'Run npm test · Task a' });
     expect(feed.chats[1].ask).toBeUndefined();
+  });
+
+  it('a card waiting in a voice chat says what it asks first, then which chat (the orb shows only the start)', () => {
+    // A Linux run: the orb said "Claude needs you: “Open Notes. Type hel…" and never what was asked.
+    const typeCard: Item = { kind: 'bridge', requestId: 'r1', tool: 'system_ui_type', target: { system: 'kate' }, text: 'hello', state: 'awaiting' };
+    const voice = chat('v', { busy: true, title: 'Open Notes. Type hello. Then save it as todo.txt', items: [typeCard] });
+    const feed = companionFeed({ chats: [voice] }, 1, 1);
+    expect(feed.chats[0].ask).toBe('Wants to type in kate · Open Notes. Type hello. Then…');
+    expect(cardAsk({ chats: [voice] }, voice)).toBe('Wants to type in kate');
+    expect(cardAsk({ chats: [voice] }, chat('w', { busy: true }))).toBeUndefined();
   });
 
   it('carries titles as one short line and never the conversation', () => {

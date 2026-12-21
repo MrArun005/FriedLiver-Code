@@ -31,6 +31,7 @@ import { insideRoots } from './host/paths';
 import { ensureFile, importRules, loadRules, PROJECT_MEMORY, PROJECT_RULES, remember } from './host/sharedRules';
 import { StateFile } from './host/persist';
 import { CompanionFeedFile } from './host/companionFeed';
+import { cardAsk } from './shared/companionFeed';
 import { toastButtons } from './shared/toastButtons';
 import { SetupPage, type SetupHost } from './host/setupPage';
 import { runTryIt } from './host/setupTry';
@@ -75,7 +76,7 @@ import { attachSurface, post, webviewHtml, webviewOptions, type Script, type Sur
 import { installedOrUnknown, isVendor, preselectAgents, rosterOf, shownAgents } from './shared/accounts';
 import { discussLayoutOf, type DiscussLayout } from './shared/discussView';
 import { LIMITS, parseWebviewMessage, type Attachment, type ClaudeSession, type HostMessage, type TaskChoices, type WebviewMessage } from './shared/messages';
-import { agentFace, customAgent, isAgentKey, isBuiltinAgent, setCustomAgents, type Action, type AgentKey, type AppState, type ChatView, type CodeRef, type Item, type NoticeAction } from './shared/model';
+import { agentFace, customAgent, decisions, isAgentKey, isBuiltinAgent, setCustomAgents, type Action, type AgentKey, type AppState, type ChatView, type CodeRef, type Item, type NoticeAction } from './shared/model';
 import { describeRule } from './shared/rules';
 import { appBundle, Permissions, userDataDir } from './host/permissions';
 import { APPROVAL_HINTS, FULL_AUTO_BROWSER, FULL_AUTO_CONFIRM, dailyWarning, usageTotals, type AgentDefaults, type ApprovalLevel } from './shared/session';
@@ -678,7 +679,9 @@ export class Controller {
     context.subscriptions.push(
       vscode.window.registerUriHandler({
         handleUri: (uri) => {
-          if (uri.path === '/setup') this.setupPage.show();
+          // The Companion's "needs you" line clicked: that chat, with its waiting card in view. It only shows; it decides nothing.
+          if (uri.path === '/chat') this.showWaiting(new URLSearchParams(uri.query).get('id') ?? '');
+          else if (uri.path === '/setup') this.setupPage.show();
           else if (uri.path === '/history') this.historyPage.show();
           else if (uri.path === '/feedback') void this.sendFeedback();
         },
@@ -1079,6 +1082,13 @@ export class Controller {
 
   private chatSurfaces(): Surface[] {
     return [...this.surfaces].filter((s) => s.kind === 'chat');
+  }
+
+  /** A chat brought to the front with its first waiting card in view (the Companion's link, a spoken "yes"); nothing for an unknown id. */
+  private showWaiting(chatId: string): void {
+    if (!/^[\w.:-]{1,100}$/.test(chatId) || !this.core.chat(chatId)) return;
+    const card = decisions(this.core.snapshot).find((d) => d.chatId === chatId);
+    void this.showChat(chatId, card?.id);
   }
 
   /**
@@ -2744,6 +2754,12 @@ export class Controller {
       crew: this.workforce,
       // The brain: each request a task of its own, a later one about it back to its chat (shared/dispatch.ts).
       separateTasks: () => vscode.workspace.getConfiguration('friedliver.voice').get<boolean>('separateTasks', false) === true,
+      // A card a voice chat waits on: a spoken "yes" is told where to click (it never approves), and the card comes forward.
+      waitingAsk: (chatId) => {
+        const chat = this.core.chat(chatId);
+        return chat ? cardAsk(this.core.snapshot, chat) : undefined;
+      },
+      showWaiting: (chatId) => this.showWaiting(chatId),
       // Started hidden: the chat waits in the background until the person brings FriedLiver forward.
       show: (chatId) => this.startedHidden || void this.showChat(chatId),
       reply: (m) => this.voiceLink?.reply(m),

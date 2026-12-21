@@ -624,15 +624,15 @@ function agentsLabel() {
   return waiting ? `Agents (${waiting} waiting)` : 'Agents';
 }
 function agentItems() {
-  if (!agents.length) return [{ label: 'No chats running in FriedLiver', enabled: false }, { label: 'Open FriedLiver', click: openEditor }];
+  if (!agents.length) return [{ label: 'No chats running in FriedLiver', enabled: false }, { label: 'Open FriedLiver', click: () => openEditor() }];
   const order = { 'needs-you': 0, error: 1, working: 2, done: 3 };
   const items = [...agents].sort((a, b) => order[a.status] - order[b.status]).slice(0, 15).map((c) => ({
-    label: `${alive.statusMark(c.status, c.state)}  ·  ${c.agent}: ${alive.label(c.ask || c.title, 44)}`, click: openEditor,
+    label: `${alive.statusMark(c.status, c.state)}  ·  ${c.agent}: ${alive.label(c.ask || c.title, 44)}`, click: () => openEditor(island.chatLink(c.id)),
   }));
-  return [...items, { type: 'separator' }, { label: 'Open FriedLiver', click: openEditor }];
+  return [...items, { type: 'separator' }, { label: 'Open FriedLiver', click: () => openEditor() }];
 }
 // The editor registers this address for itself; opening it brings its window forward.
-function openEditor() { shell.openExternal('friedliver://open').catch(() => say('I could not find FriedLiver to open')); }
+function openEditor(link = island.EDITOR_LINK) { shell.openExternal(link).catch(() => say('I could not find FriedLiver to open')); }
 
 // ---------- Claude Code: it tells the Companion when it has finished, or needs you ----------
 // Wherever Claude Code runs — a terminal, VS Code, Antigravity — it can run a command when it stops. Turned on
@@ -2086,8 +2086,9 @@ ipcMain.handle('island:state', (e) => (fromIsland(e) ? islandState() : null));
 ipcMain.on('island:listen', (e) => { if (fromIsland(e)) islandListen(); });
 ipcMain.on('island:stop', (e) => { if (fromIsland(e)) islandStop().catch((err) => logError('island stop', err)); });
 ipcMain.on('island:end', (e) => { if (fromIsland(e)) islandEnd().catch((err) => logError('island end', err)); });
-// A task that needs you: its line brings the editor forward, where it is answered (the Companion approves nothing).
-ipcMain.on('island:open', (e) => { if (fromIsland(e)) openEditor(); });
+// A task that needs you: its line brings the editor forward with that chat and its card in view, where it is answered
+// (the Companion approves nothing).
+ipcMain.on('island:open', (e) => { if (fromIsland(e)) openEditor(island.openLink(agents)); });
 // The box's draft as it changes (typed, Escape, ×, sent): the one draft, shared with the voice panel (setDraft).
 ipcMain.on('island:draft', (e, text) => { if (fromIsland(e) && typeof text === 'string') setDraft(text, { from: 'island' }); });
 // Dragging the orb: the page sends how far the pointer moved from where the drag began; let go, the spot is kept.

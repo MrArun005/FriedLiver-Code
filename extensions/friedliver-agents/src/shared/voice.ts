@@ -278,6 +278,23 @@ export function endsTalk(text: string): boolean {
   return w.length > 0 && w.length <= 6 && ENDS.test(w.join(' '));
 }
 
+const YES = /^(yes|yeah|yep|yup|sure|ok|okay|allow|allow it|approve|approve it|accept|accept it|confirm|confirm it|do it|go ahead|go for it|yes please|yes do it|yes go ahead|yes allow it|sure go ahead|ok do it|okay do it|okay go ahead|ok go ahead)$/;
+
+/**
+ * "Yes", "allow it", "go ahead", said on their own: what a person says to a card that waits for their click. Spoken words
+ * never approve anything (docs/VOICE.md), so while a card waits these are answered with where to click (VoiceRun).
+ */
+export function isSpokenYes(text: string): boolean {
+  const w = words(String(text || '').replace(/[‘’]/g, "'")).filter((x) => x !== 'please' && x !== 'maya');
+  return w.length > 0 && w.length <= 4 && YES.test(w.join(' '));
+}
+
+/** What is said when the person says "yes" to a card: where to click, and that saying it does not. */
+export function waitingLine(ask: string): string {
+  const what = cleanSpoken(ask).replace(/[.!?]+$/, '');
+  return `It needs your click in FriedLiver: ${what.length > 120 ? `${what.slice(0, 119)}…` : what}. Click Allow there; a spoken yes can't allow it.`;
+}
+
 /**
  * Where the words not yet handled begin. `handled` is the letters of what was handled already; a recognizer
  * may have respelled those words since ("TextEdit" → "text edit"), so they are counted by letters, not words.
