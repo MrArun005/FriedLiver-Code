@@ -33,7 +33,7 @@ async function consentGate(settings, ask, agreed) {
 /** Whether notes work here, and why not. */
 function support(platform = process.platform) {
   if (platform === 'win32') return { ok: true };
-  if (platform === 'linux') return { ok: false, why: "Notes aren't available on Linux yet" };
+  if (platform === 'linux') return { ok: true }; // whisper hears both sides (notes-linux.js); main.js says when it is not ready
   return { ok: false, why: 'On a Mac, use the Mac Companion: it takes notes' };
 }
 

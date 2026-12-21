@@ -636,7 +636,7 @@ assert.deepStrictEqual(fixedEvent({ kind: 'level', level: 0.3 }), { kind: 'level
   const nt = require('../src/notes.js');
   const nw = require('../src/notes-win.js');
   assert.deepStrictEqual(nt.support('win32'), { ok: true });
-  assert.deepStrictEqual(nt.support('linux'), { ok: false, why: "Notes aren't available on Linux yet" });
+  assert.deepStrictEqual(nt.support('linux'), { ok: true }, 'Linux: whisper hears both sides (test/notes-linux.js)');
 
   // Who said it comes from where it was heard: the microphone is "You", the PC's sound "Others".
   const t = new nt.Transcript(1_000_000);
@@ -1110,6 +1110,8 @@ require('./her-voice.js').catch((err) => { console.error(err); process.exitCode 
 }
 // The setup's example names the platform's own text editor: never Notepad on Linux (a Linux run).
 assert.ok(fs.readFileSync(path.join(__dirname, '..', 'src', 'setup.html'), 'utf8').includes("v.platform === 'darwin' ? 'TextEdit' : v.platform === 'linux' ? 'Text Editor' : 'Notepad'"));
+// Linux parity: notes, Open at Login, the switch shortcut (test/notes-linux.js).
+require('./notes-linux.js').catch((err) => { console.error(err); process.exitCode = 1; });
 
 // ---- whisper-cli: checked against the checksum shipped beside it (whisper.js binaryOk) ----
 {

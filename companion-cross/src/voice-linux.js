@@ -192,12 +192,13 @@ class LinuxMic {
  * Returns { open, dispose }: open as LinuxMic takes it.
  */
 const PARTITION = 'companion-mic';
-function chromiumMic({ BrowserWindow, session, ipcMain }, dir, { timeoutMs = 8000 } = {}) {
+function chromiumMic({ BrowserWindow, session, ipcMain }, dir, { timeoutMs = 8000, partition = PARTITION } = {}) {
   let win = null;
   let loaded = null;
   let current = null; // { id, onAudio, onError, resolve, reject, timer, started }
   let next = 0;
-  const ses = session.fromPartition(PARTITION);
+  // A second microphone (the notes', notes-linux.js) uses a partition of its own: a session has one permission handler.
+  const ses = session.fromPartition(partition);
   const mine = (wc) => !!(win && !win.isDestroyed() && wc === win.webContents);
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     const types = details && Array.isArray(details.mediaTypes) ? details.mediaTypes : [];
@@ -226,7 +227,7 @@ function chromiumMic({ BrowserWindow, session, ipcMain }, dir, { timeoutMs = 800
     win = new BrowserWindow({
       show: false, width: 1, height: 1, frame: false, skipTaskbar: true, focusable: false, title: 'Companion microphone',
       // Timers and audio keep running though it is never shown; nothing waits for a click to play or capture.
-      webPreferences: { preload: path.join(dir, 'preload-mic.js'), partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
+      webPreferences: { preload: path.join(dir, 'preload-mic.js'), partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
     });
     win.webContents.on('will-navigate', (e) => e.preventDefault());
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

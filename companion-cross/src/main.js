@@ -26,6 +26,9 @@ const notes = require('./notes');
 const ownCommands = require('./own-commands');
 const followUpCheck = require('./followUp');
 const notesWin = require('./notes-win');
+const notesLinux = require('./notes-linux');
+const autostartLinux = require('./autostart-linux');
+const switchKeys = require('./switch-shortcut');
 const setup = require('./setup');
 const island = require('./island');
 const feedback = require('./feedback');
@@ -268,7 +271,7 @@ function menuTemplate() {
     : characterItems.length ? [{ type: 'separator' }, { label: 'Look', enabled: false }, ...characterItems[0].submenu] : [{ type: 'separator' }, { label: 'No looks found', enabled: false }];
   return [
     { label: VOICE.ok ? 'Talk to FriedLiver' : `Talk to FriedLiver — ${VOICE.why}`, glyph: 'mic', enabled: VOICE.ok, click: () => voiceToggle() },
-    ...(VOICE.ok ? [{ label: `Start or Stop a Session  (${prettyAccel(voice.SESSION_SHORTCUT)})`, glyph: 'mic', click: () => voiceSession() }, { label: WIN_VOICE ? `Switch Voice ⇄ Typing  (${prettyAccel(voice.SWITCH_SHORTCUT)})` : 'Switch Voice ⇄ Typing', glyph: 'send', click: () => voiceSwitch() }] : []),
+    ...(VOICE.ok ? [{ label: `Start or Stop a Session  (${prettyAccel(voice.SESSION_SHORTCUT)})`, glyph: 'mic', click: () => voiceSession() }, { label: switchShortcutNow() ? `Switch Voice ⇄ Typing  (${prettyAccel(switchShortcutNow())})` : 'Switch Voice ⇄ Typing', glyph: 'send', click: () => voiceSwitch() }] : []),
     ...notesMenuItems(),
     { ...claudeCodeItem(), glyph: 'bell' },
     { label: 'Prompt an App', glyph: 'send', submenu: [
@@ -312,6 +315,8 @@ function menuTemplate() {
       ...(VOICE.ok ? [{ type: 'separator' }, { label: 'Hold to Talk', enabled: false },
         ...voice.SHORTCUTS.map((accel) => ({ label: prettyAccel(accel), type: 'radio', checked: voice.voiceShortcut(settings.voiceShortcut) === accel, click: () => setVoiceShortcut(accel) })),
         { label: 'Off', type: 'radio', checked: voice.voiceShortcut(settings.voiceShortcut) === '', click: () => setVoiceShortcut('off') },
+        { label: 'Switch Voice ⇄ Typing', submenu: [...switchKeys.choices().map((accel) => ({ label: prettyAccel(accel), type: 'radio', checked: switchShortcutNow() === accel, click: () => setSwitchShortcut(accel) })),
+          { label: 'Off', type: 'radio', checked: switchShortcutNow() === '', click: () => setSwitchShortcut('off') }] },
         { label: 'Heard on this PC only; the audio is never kept', enabled: false },
         { type: 'separator' }, { label: 'Wake Word', enabled: false },
         ...(WAKE ? [
@@ -390,9 +395,10 @@ async function chooseFolder() {
 function toggleLogin(item) {
   settings.openAtLogin = item.checked;
   saveSettings();
-  // macOS and Windows do this through the app; Linux has no such API in Electron.
-  if (process.platform !== 'linux') app.setLoginItemSettings({ openAtLogin: item.checked });
-  else notify('On Linux, add Companion to your desktop\'s Startup Applications.');
+  // macOS and Windows do this through the app; Linux has no such API in Electron: the XDG autostart entry (autostart-linux.js).
+  if (process.platform !== 'linux') { app.setLoginItemSettings({ openAtLogin: item.checked }); return; }
+  const r = autostartLinux.setOpenAtLogin(item.checked);
+  if (!r.ok) { settings.openAtLogin = autostartLinux.isOpenAtLogin(); saveSettings(); say(r.why, { sticky: true }); refreshTray(); }
 }
 
 function openPasswords() {
@@ -1063,6 +1069,19 @@ function registerVoiceShortcut() {
   } catch { /* an accelerator this Electron cannot register */ }
 }
 function setVoiceShortcut(accel) { settings.voiceShortcut = accel; saveSettings(); registerVoiceShortcut(); refreshTray(); if (LINUX_VOICE) wakeShown(); }
+/** The Voice ⇄ Typing shortcut (switch-shortcut.js): Ctrl+Alt+T on Windows, Ctrl+Alt+Y on Linux, or the one chosen. */
+let activeSwitchShortcut = null;
+const switchShortcutNow = () => (VOICE.ok ? switchKeys.switchShortcut(settings.switchShortcut) : '');
+function registerSwitchShortcut() {
+  if (activeSwitchShortcut) { globalShortcut.unregister(activeSwitchShortcut); activeSwitchShortcut = null; }
+  const accel = switchShortcutNow();
+  if (!accel) return;
+  try {
+    if (globalShortcut.register(accel, voiceSwitch)) activeSwitchShortcut = accel;
+    else say(`${prettyAccel(accel)} is taken by another app. Pick another under Settings › Switch Voice ⇄ Typing.`, { sticky: true });
+  } catch { /* an accelerator this Electron cannot register */ }
+}
+function setSwitchShortcut(accel) { settings.switchShortcut = accel; saveSettings(); registerSwitchShortcut(); refreshTray(); }
 /** The Linux talk shortcut's last press (voiceLinux.pressAction). */
 const linuxPresses = { last: 0 };
 
@@ -1241,6 +1260,15 @@ let linuxMicNow = null;
 function linuxMic() {
   if (!linuxMicNow) linuxMicNow = voiceLinux.chromiumMic(require('electron'), __dirname);
   return linuxMicNow;
+}
+/** Linux notes (notes-linux.js): a microphone of their own (its own partition) and the PC's sound, heard by whisper. */
+let linuxNotesMic = null;
+function linuxNotesListener() {
+  if (!linuxNotesMic) linuxNotesMic = voiceLinux.chromiumMic(require('electron'), __dirname, { partition: 'companion-notes-mic' });
+  return new notesLinux.LinuxNotesListener(notesEvent, {
+    openMic: linuxNotesMic.open,
+    transcribe: (pcm) => whisper.transcribe(pcm, { bin: whisperNow.bin, model: whisperNow.model, threads: wakeLinux.threads(), timeoutMs: 60_000 }),
+  });
 }
 function setAccurateSpeech(on) {
   settings.accurateSpeech = !!on;
@@ -1749,7 +1777,7 @@ function voiceSwitch() {
     // No panel yet: what is sent before its page has loaded may not reach it, so its field gets the draft once it shows.
     voiceNow.typeFocus = !(voicePanel && !voicePanel.isDestroyed());
     voiceNow.words = '';
-    voiceNow.status = WIN_VOICE ? 'Typing — Ctrl+Alt+T to talk again' : 'Typing — the menu’s Switch Voice ⇄ Typing talks again';
+    voiceNow.status = activeSwitchShortcut ? `Typing — ${prettyAccel(activeSwitchShortcut)} to talk again` : 'Typing — the menu’s Switch Voice ⇄ Typing talks again';
     recent.add('switch: typing');
     showVoicePanel();
     clearTimeout(voiceHide);
@@ -2143,14 +2171,15 @@ async function notesStart() {
   recent.add('notes: started');
   if (!NOTES.ok) { say(NOTES.why, { sticky: true }); return; }
   if (notesNow.id) return;
+  if (LINUX_VOICE && linuxNotReady()) { say(linuxNotReady(), { sticky: true }); return; } // Linux: whisper hears the notes
   if (!(await notes.consentGate(settings, askNotesConsent, (v) => { settings.notesConsent = v; saveSettings(); }))) { say('Not taking notes'); return; }
   if (notesNow.id) return;
   if (voiceNow.utterance) voiceClose(); // the mic is the notes' now
   listener?.wakeOff();
   const started = Date.now();
   Object.assign(notesNow, { id: notes.callId(started), started, transcript: new notes.Transcript(started), file: '', you: false, others: false, demo: false });
-  notesNow.helper = new notesWin.NotesListener(notesEvent);
-  try { notesNow.helper.start(); } catch (err) { notesFailed(String(err.message || err)); return; }
+  notesNow.helper = process.platform === 'linux' ? linuxNotesListener() : new notesWin.NotesListener(notesEvent);
+  try { Promise.resolve(notesNow.helper.start()).catch((err) => notesFailed(String(err.message || err))); } catch (err) { notesFailed(String(err.message || err)); return; }
   notesShown(true);
 }
 
@@ -2610,12 +2639,13 @@ if (!single) {
     registerVoiceShortcut();
     // One session by voice or typing: start it (and pressed again during a run, stop it); switch between the two.
     if (VOICE.ok) {
-      // Not Ctrl+Alt+T on Linux: Ubuntu's desktop opens a terminal with it; the menu item switches there.
-      for (const [accel, fn] of [[voice.SESSION_SHORTCUT, voiceSession], ...(WIN_VOICE ? [[voice.SWITCH_SHORTCUT, voiceSwitch]] : [])]) {
-        try { if (!globalShortcut.register(accel, fn)) say(`${prettyAccel(accel)} is taken by another app; the tray menu does the same.`); } catch { /* an accelerator this Electron cannot register */ }
-      }
+      try { if (!globalShortcut.register(voice.SESSION_SHORTCUT, voiceSession)) say(`${prettyAccel(voice.SESSION_SHORTCUT)} is taken by another app; the tray menu does the same.`); } catch { /* an accelerator this Electron cannot register */ }
+      // Ctrl+Alt+T on Windows; not on Linux, where Ubuntu's desktop opens a terminal with it (switch-shortcut.js).
+      registerSwitchShortcut();
     }
     if (VOICE.ok) setTimeout(wakeListen, 1500);
+    // Linux: the autostart entry follows the AppImage when it was moved or updated (autostart-linux.js).
+    if (process.platform === 'linux' && settings.openAtLogin) autostartLinux.setOpenAtLogin(true);
     setTimeout(showIsland, 1200);
     screen.on('display-metrics-changed', placeIsland);
     screen.on('display-added', placeIsland);
@@ -2638,7 +2668,7 @@ if (!single) {
     nativeTheme.on('updated', () => characterWin?.webContents.send('theme', nativeTheme.shouldUseDarkColors));
   });
   app.on('window-all-closed', () => { /* a tray app stays up with no windows */ });
-  app.on('will-quit', () => { globalShortcut.unregisterAll(); ocr.stop().catch(() => {}); listener?.dispose(); linuxMicNow?.dispose(); notesNow.helper?.stop(); voiceLink?.close(); mayaNow?.stop(); });
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); ocr.stop().catch(() => {}); listener?.dispose(); linuxMicNow?.dispose(); notesNow.helper?.stop(); linuxNotesMic?.dispose(); voiceLink?.close(); mayaNow?.stop(); });
 
   // Scratch-only: COMPANION_SHOT=dir makes it bring the character out, photograph it, play a move,
   // photograph that, and quit — so a headless check can see what renders.
