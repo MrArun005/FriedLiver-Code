@@ -442,6 +442,19 @@ assert.strictEqual(vo.draftAfter('open notes', ['open notes']), '', 'all sent');
 assert.strictEqual(vo.withDraft('write to Sam', 'and say thanks'), 'write to Sam and say thanks');
 assert.strictEqual(vo.withDraft('', 'say thanks'), 'say thanks');
 assert.strictEqual(vo.withDraft('write\u0007 to Sam', ''), 'write to Sam');
+// The one draft across voice and typing (main.js setDraft): switched to typing, what was typed comes first, then what
+// was heard and not sent; never the typed words twice, never what the editor took.
+assert.strictEqual(vo.switchDraft({ draft: 'open the', prefix: 'open the', words: 'open the PDF', sent: [] }), 'open the PDF', 'it began with the draft: the words hold it already');
+assert.strictEqual(vo.switchDraft({ draft: 'write to Sam', prefix: '', words: 'and say thanks', sent: [] }), 'write to Sam and say thanks', 'woken by her name: the draft waited aside, the words go after it');
+assert.strictEqual(vo.switchDraft({ draft: 'write to Sam', prefix: '', words: '', sent: [] }), 'write to Sam', 'nothing heard: the draft is not lost');
+assert.strictEqual(vo.switchDraft({ draft: 'open TextEdit', prefix: 'open TextEdit', words: 'open TextEdit and type hello', sent: ['open TextEdit'] }), 'and type hello', 'the editor took the start: only the rest');
+assert.strictEqual(vo.switchDraft({ draft: '', prefix: '', words: 'open notes', sent: [] }), 'open notes', 'no draft: as before');
+// A spoken request that began with the draft takes it with it; one that did not (her name, hold to talk) leaves it.
+assert.strictEqual(vo.sentWithDraft({ draft: 'open the', prefix: 'open the' }), true);
+assert.strictEqual(vo.sentWithDraft({ draft: 'open the ', prefix: ' open  the' }), true, 'the same words');
+assert.strictEqual(vo.sentWithDraft({ draft: 'open the', prefix: '' }), false, 'it did not carry the draft: kept');
+assert.strictEqual(vo.sentWithDraft({ draft: 'open the PDF', prefix: 'open the' }), false, 'changed while it listened: kept');
+assert.strictEqual(vo.sentWithDraft({ draft: '', prefix: '' }), false);
 assert.notStrictEqual(vo.SESSION_SHORTCUT, vo.SWITCH_SHORTCUT);
 for (const k of [vo.SESSION_SHORTCUT, vo.SWITCH_SHORTCUT]) assert.ok(!vo.SHORTCUTS.includes(k), `${k} is not a hold-to-talk choice`);
 
@@ -1281,10 +1294,37 @@ require('./wake-linux.js').catch((err) => { console.error(err); process.exitCode
   assert.ok(mainJs.includes("if (process.platform === 'linux') islandWin.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);"), 'Linux: cut to shape, not deaf to the mouse');
   assert.ok(mainJs.includes("ipcMain.on('island:shape', (e, rects) => {"));
   assert.ok(mainJs.includes('islandWin.setIgnoreMouseEvents(!(islandTyping || islandHover), { forward: true });'), 'the box closing under the pointer keeps it clickable');
-  assert.ok(mainJs.includes("islandWin.webContents.send('island:type', draft);"), 'voice to typing, with only the orb: its box');
+  assert.ok(mainJs.includes("islandWin.webContents.send('island:type', voiceNow.draft);"), 'voice to typing, with only the orb: its box');
+  // One draft, kept in main.js: the panel's field and the orb's box both write it and are told when it changes.
+  const sw = mainJs.slice(mainJs.indexOf('function voiceSwitch() {'), mainJs.indexOf('function setDraft('));
+  assert.ok(sw.includes('const draft = voice.switchDraft({ draft: voiceNow.draft, prefix: voiceNow.prefix, words: voiceNow.words, sent: voiceNow.sent });'), 'to typing: the typed draft, then what was heard');
+  assert.ok(sw.includes("setDraft(draft, { from: 'island' });") && sw.includes("setDraft(draft, { from: 'panel' });"), 'both places hold it');
+  assert.ok(sw.includes("voiceStart('toggle', null, false, voiceNow.draft);"), 'to voice: the draft is the start of what is said');
+  assert.ok(!/voiceNow\.draft = ''|setDraft\(''\)/.test(sw), 'going to voice does not empty the draft: a start that does not happen, or a stop, loses nothing');
+  assert.ok(mainJs.includes("ipcMain.on('voice:draft', (e, text) => { if (fromVoice(e) && typeof text === 'string') setDraft(text, { from: 'panel' }); });"));
+  assert.ok(mainJs.includes("ipcMain.on('island:draft', (e, text) => { if (fromIsland(e) && typeof text === 'string') setDraft(text, { from: 'island' }); });"));
+  assert.ok(mainJs.includes("if (from !== 'panel' && voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:set-draft', { text: voiceNow.draft, focus: false });"));
+  assert.ok(mainJs.includes("if (from !== 'island' && islandWin && !islandWin.isDestroyed()) islandWin.webContents.send('island:set-draft', voiceNow.draft);"));
+  // Emptied only by a send FriedLiver took, a spoken request that carried it, or the panel's ✕/Escape (the box's own
+  // Escape and × reach main.js as island:draft '').
+  assert.deepStrictEqual(mainJs.split("setDraft('')").length - 1, 3, 'three places empty it');
+  assert.ok(/voiceLink\.deliverHow[\s\S]*?if \(how !== 'sent'\) \{[\s\S]*?return how;\r?\n\s*\}[\s\S]*?setDraft\(''\);\r?\n\s*voiceHideSoon\(20_000\);/.test(mainJs), 'a typed send: only once FriedLiver has it');
+  assert.ok(mainJs.includes("if (voice.sentWithDraft({ draft: voiceNow.draft, prefix: voiceNow.prefix })) setDraft('');"), 'a spoken request that began with it');
+  assert.ok(mainJs.includes("ipcMain.on('voice:close', (e) => { if (fromVoice(e)) { voiceClose(); setDraft(''); } });"), "the panel's ✕ and Escape discard it");
+  assert.ok(!mainJs.slice(mainJs.indexOf('async function islandStop()'), mainJs.indexOf('async function islandEnd()')).includes('setDraft'), 'Stop keeps it');
+  assert.ok(!mainJs.slice(mainJs.indexOf('function voiceClose()'), mainJs.indexOf('function voiceStopped()')).includes('setDraft'), 'so does what Stop and a switch close (voiceClose)');
+  assert.ok(/function islandListen\(\) \{[\s\S]*?voiceStart\('toggle', null, false, voiceNow\.draft\);/.test(mainJs), "the box's Talk instead: what is said goes after the draft");
+  // The panel keeps what it sent until FriedLiver has it, and gets it back to try again.
+  const panelPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'voice.html'), 'utf8');
+  const submit = panelPage.slice(panelPage.indexOf("getElementById('form').addEventListener('submit'"), panelPage.indexOf("addEventListener('keydown'"));
+  assert.ok(submit.includes('window.voice.type(text);') && !submit.includes("input.value = ''") && !submit.includes("window.voice.draft('')"), 'a send from the panel does not empty its field by itself');
+  assert.ok(submit.includes('input.readOnly = true;') && panelPage.includes('input.readOnly = false;'));
+  assert.ok(/ipcMain\.on\('voice:type', \(e, text\) => \{[\s\S]*?\.finally\(\(\) => \{\r?\n\s*if \(voicePanel && !voicePanel\.isDestroyed\(\)\) voicePanel\.webContents\.send\('voice:set-draft', \{ text: voiceNow\.draft, focus: false \}\);/.test(mainJs), 'the field is told the draft after a send, taken or not');
   assert.ok(mainJs.includes('islandAck = island.ackAfter(islandAck, workingSince, r, Date.now());\r\n  workingSince = island.workingAfter(') || mainJs.includes('islandAck = island.ackAfter(islandAck, workingSince, r, Date.now());\n  workingSince = island.workingAfter('), 'the acknowledgement sees whether work ran before the reply ends it');
   const preload = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload-island.js'), 'utf8');
   assert.ok(preload.includes("send: (text) => ipcRenderer.invoke('island:send', String(text || ''))"));
+  assert.ok(preload.includes("draft: (text) => ipcRenderer.send('island:draft', String(text || ''))"));
+  assert.ok(preload.includes("onDraft: (fn) => ipcRenderer.on('island:set-draft', (_e, draft) => fn(String(draft || ''))),"));
   console.log('Maya at the top: ok');
   // The page itself (island.html): hover, focus, Escape, drafts, waiting requests, duplicate sends.
   require('./island-renderer.js');

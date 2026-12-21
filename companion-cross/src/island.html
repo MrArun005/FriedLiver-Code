@@ -277,20 +277,32 @@ const IslandLogic = (() => {
   function away(ui) { return ui.typing ? { ui: { ...ui, typing: false, focus: false }, fx: ['typing:off'] } : { ui: { ...ui, focus: false }, fx: [] }; }
   /** The chip clicked: a task's line brings the editor forward. */
   function chip(ui, s) { return { ui, fx: look(s, ui).opens ? ['open'] : [] }; }
-  /** Switched from voice to typing (Ctrl+Alt+T): the box opens with what was heard after what was typed. */
-  function typeWith(ui, heard) {
-    const h = String(heard || '').trim(), d = ui.draft.trim();
-    const draft = h ? (d ? `${d} ${h}` : h) : ui.draft;
-    return { ui: { ...ui, typing: true, dismissed: false, escAt: 0, draft }, fx: ['fill', ...(ui.typing ? [] : ['typing:on']), 'focus:ask'] };
+  /**
+   * Switched from voice to typing (Ctrl+Alt+T): the box opens with the one draft main.js keeps (voice.switchDraft:
+   * what was typed, then what was heard and not sent).
+   */
+  function typeWith(ui, draft) {
+    return { ui: { ...ui, typing: true, dismissed: false, escAt: 0, draft: String(draft || '') }, fx: ['fill', ...(ui.typing ? [] : ['typing:on']), 'focus:ask'] };
+  }
+  /**
+   * The one draft changed elsewhere (main.js setDraft): typed in the voice panel, sent, carried by a spoken request,
+   * or discarded there. The box shows it; it does not open or close for it.
+   */
+  function shared(ui, draft) {
+    const d = String(draft || '');
+    return d === ui.draft ? { ui, fx: [] } : { ui: { ...ui, draft: d }, fx: ['fill'] };
   }
 
-  return { BUSY, LEAVE_MS, ESC_MS, DOT, isBusy, fresh, look, hover, move, left, focus, type, key, release, close, input, submit, sent, orb, state, away, chip, typeWith };
+  return { BUSY, LEAVE_MS, ESC_MS, DOT, isBusy, fresh, look, hover, move, left, focus, type, key, release, close, input, submit, sent, orb, state, away, chip, typeWith, shared };
 })();
 /* /island-logic */
 
   const $ = (id) => document.getElementById(id);
   const L = IslandLogic;
   let s = null, ui = L.fresh();
+  // The draft as main.js has it: the box's own changes (typing, Escape, ×, a send) go to it, so the voice panel and
+  // going to voice share it (main.js setDraft); its changes come back here (onDraft, onType).
+  let known = '';
   const timers = {};
   function render() {
     const v = L.look(s, ui);
@@ -333,12 +345,14 @@ const IslandLogic = (() => {
         Promise.resolve(window.island.send(f.text)).then((ok) => run(L.sent(ui, ok === true)), () => run(L.sent(ui, false)));
       }
     }
+    if (ui.draft !== known) { known = ui.draft; window.island.draft(ui.draft); }
     render();
   }
 
   window.island.onState((next) => { const before = s; s = next; run(L.state(ui, before, next)); });
   window.island.state().then((first) => { if (first && !s) { s = first; render(); } });
-  window.island.onType((heard) => run(L.typeWith(ui, heard)));
+  window.island.onType((draft) => { known = draft; run(L.typeWith(ui, draft)); });
+  window.island.onDraft((draft) => { known = draft; run(L.shared(ui, draft)); });
 
   // Over the orb, the box or the chip: their clicks are their own; anywhere else in this window they go through.
   for (const id of ['cap', 'chip']) {

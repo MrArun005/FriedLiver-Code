@@ -153,12 +153,41 @@ assert.ok(reduced && /#box, [^{]*\{ animation: none !important; \}/.test(reduced
   assert.strictEqual(x.ui.draft, '');
   assert.strictEqual(L.look(ready, { ...x.ui, over: true }).box, false, '× with the pointer on it: shut until the pointer comes back or moves on the orb');
   assert.ok(L.look(ready, L.move({ ...x.ui, over: true }).ui).box);
-  // The switch shortcut (voice to typing): what was heard goes after what was typed.
-  const sw = L.typeWith(L.input(ui0, 'open').ui, 'the PDF');
+  // The switch shortcut (voice to typing): main.js sends the one draft, what was typed then what was heard
+  // (voice.switchDraft), and the box shows it as it is: the typed words are not added a second time.
+  const sw = L.typeWith(L.input(ui0, 'open').ui, 'open the PDF');
   assert.strictEqual(sw.ui.draft, 'open the PDF');
   assert.deepStrictEqual(fx(sw), ['fill', 'typing:on', 'focus:ask']);
   assert.strictEqual(L.typeWith(ui0, '').ui.draft, '');
   assert.deepStrictEqual(fx(L.typeWith(typing.ui, 'x')), ['fill', 'focus:ask'], 'already typing: the window has the keyboard');
+  // The one draft changed elsewhere (typed in the voice panel, sent, carried by a spoken request, discarded there):
+  // the box shows it, without opening or closing.
+  const fromPanel = L.shared(ui0, 'write to Sam');
+  assert.deepStrictEqual(fx(fromPanel), ['fill']);
+  assert.strictEqual(fromPanel.ui.draft, 'write to Sam');
+  assert.strictEqual(L.look(ready, fromPanel.ui).box, false, 'it does not open the box');
+  assert.deepStrictEqual(fx(L.shared(fromPanel.ui, 'write to Sam')), [], 'the same: nothing to do');
+  const gone = L.shared({ ...typing.ui, draft: 'open the' }, '');
+  assert.strictEqual(gone.ui.draft, '');
+  assert.strictEqual(gone.ui.typing, true, 'it does not close the box either');
+}
+// ---- 2b. One draft with main.js: the box's changes go out, main's come in, and nothing echoes back ----
+{
+  assert.ok(page.includes("if (ui.draft !== known) { known = ui.draft; window.island.draft(ui.draft); }"), 'typing, Escape, × and a send tell main.js');
+  assert.ok(page.includes('window.island.onType((draft) => { known = draft; run(L.typeWith(ui, draft)); });'));
+  assert.ok(page.includes('window.island.onDraft((draft) => { known = draft; run(L.shared(ui, draft)); });'), 'what main.js says is not sent back');
+  // What reaches main.js, in order, for: type, talk instead, the spoken request carries it (main empties it), type
+  // again, Escape. A stop or a click elsewhere sends nothing: the draft stays.
+  const toMain = [];
+  let known = '', u = L.fresh();
+  const step = (r) => { u = r.ui; if (u.draft !== known) { known = u.draft; toMain.push(u.draft); } };
+  step(L.type(u)); step(L.input(u, 'open the')); step(L.orb(u, ready));
+  assert.strictEqual(u.draft, 'open the', 'talk instead: the draft stays in the box');
+  step(L.state(u, ready, S('hearing')));
+  step(L.away(u));
+  known = ''; step(L.shared(u, ''));
+  step(L.type(u)); step(L.input(u, 'scroll down')); step(L.key(u, 'Escape', false, 1000));
+  assert.deepStrictEqual(toMain, ['open the', 'scroll down', ''], 'only the box\'s own changes');
 }
 
 // ---- 3. Status: Stop, then a task that needs you, while a draft is open; live words; done ----

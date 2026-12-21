@@ -188,6 +188,27 @@ function withDraft(draft, heard) {
   return d && h ? `${d} ${h}` : d || h;
 }
 
+// The one draft: the voice panel's field and the orb's type box show the same typed words, kept in main.js
+// (voiceNow.draft). Only a send FriedLiver took, a spoken request that carried it, or Escape/× empty it.
+/**
+ * Switched from listening to typing: the draft the field and the box now hold. `prefix` is the draft the utterance
+ * began with (it is in `words` then); else the draft waited aside (her name, hold to talk) and what was heard goes
+ * after it. Never what the editor already took (`sent`, draftAfter).
+ */
+function switchDraft({ draft, prefix, words, sent }) {
+  const rest = draftAfter(words, sent);
+  return clean(prefix) ? rest : withDraft(draft, rest);
+}
+
+/**
+ * A spoken request went to the editor: whether it took the draft with it, so the draft goes. Only when it began with
+ * the draft (`prefix`) and the draft was not changed meanwhile.
+ */
+function sentWithDraft({ draft, prefix }) {
+  const p = clean(prefix);
+  return !!p && clean(draft) === p;
+}
+
 /** What the panel shows of a long transcript: its end, from a word boundary. */
 function tail(text, max = 160) {
   const flat = clean(text);
@@ -300,4 +321,4 @@ function endsTalk(text) {
   while (w.length && AROUND_END.has(w[w.length - 1])) w.pop();
   return w.length > 0 && w.length <= 6 && ENDS.test(w.join(' '));
 }
-module.exports = { TALK_WINDOWS, DEFAULT_TALK_SECONDS, talkWindowMs, endsTalk, NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, spokenReply, pickLink, utteranceIds, support, wakeSupport, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard, SESSION_SHORTCUT, SWITCH_SHORTCUT, sessionAction, runningAfter, draftAfter, withDraft };
+module.exports = { TALK_WINDOWS, DEFAULT_TALK_SECONDS, talkWindowMs, endsTalk, NOT_CAUGHT, NOT_CAUGHT_MS, micMessage, NO_AUDIO, MAX_TEXT, clean, parseNotesLine, wire, parseReply, sayReply, spokenReply, pickLink, utteranceIds, support, wakeSupport, DEFAULT_SHORTCUT, SHORTCUTS, voiceShortcut, tail, parseHelperLine, heard, SESSION_SHORTCUT, SWITCH_SHORTCUT, sessionAction, runningAfter, draftAfter, withDraft, switchDraft, sentWithDraft };

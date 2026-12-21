@@ -97,9 +97,11 @@ document.getElementById('x').addEventListener('click', () => window.voice.close(
 document.getElementById('badge').addEventListener('click', () => window.voice.finish());
 input.addEventListener('mousedown', () => window.voice.focus());
 input.addEventListener('input', () => { send.disabled = !input.value.trim(); window.voice.draft(input.value); });
-// Ctrl+Alt+T: what was heard and not sent comes here to type on; going back to voice takes the draft along.
+// The one draft (main.js setDraft), shared with the orb's type box: Ctrl+Alt+T brings what was heard and not sent here
+// to type on, going back to voice takes it along, and a send FriedLiver took, or Escape/✕, empties it.
 window.voice.onDraft((d) => {
   input.value = d && typeof d.text === 'string' ? d.text : '';
+  input.readOnly = false;
   send.disabled = !input.value.trim();
   if (d && d.focus) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
 });
@@ -107,9 +109,10 @@ document.getElementById('form').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = input.value.trim();
   if (!text) return;
+  // Kept until FriedLiver has it: main.js empties the field then, or gives it back to try again (voice:set-draft).
+  if (input.readOnly) return;
   window.voice.type(text);
-  input.value = '';
-  window.voice.draft('');
+  input.readOnly = true;
   send.disabled = true;
 });
 addEventListener('keydown', (e) => { if (e.key === 'Escape') window.voice.close(); });

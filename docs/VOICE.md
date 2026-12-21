@@ -148,6 +148,15 @@ Where FriedLiver looks for her (only these places, from what each installer does
   switches the Companion between listening and its typing field in the same session: from listening, what was heard
   and not yet sent goes into the field to edit (never words the editor already took), and the keyboard goes to it;
   from typing, it listens again with the typed draft as the start of what you say.
+- **One draft** (Windows, Linux). The panel's typing field and Maya's type box at the top hold the same draft, kept by the Companion
+  (`main.js` `setDraft`): typed in one, it is in the other; switched to typing, what you typed comes first and what
+  was heard and not sent after it (`voice.switchDraft`), also when her name woke her meanwhile. Going to voice (the
+  switch, *Talk instead* on the box, ⌃⌥F) starts what you say with it and does not empty it: a start that does not
+  happen (FriedLiver not installed, Linux's speech model not here yet), Stop, or a click elsewhere leaves it where it
+  was. It is emptied only when FriedLiver took a typed send, when a spoken request that began with it was sent
+  (`voice.sentWithDraft`; changed while she listened, it stays), or by **Escape** or **×** on the box or the panel. A
+  send from the panel keeps its words in the field until FriedLiver has them, as the box does, and gives them back
+  with "Not sent: …" if not. Checked by `test/run.js` and `test/island-renderer.js`; not yet seen on a real desktop.
 - **The same shortcut starts and stops.** **⌃⌥F** (Ctrl+Alt+F; also *Start a Session* in the menu) opens the panel
   and listens; pressed again while it listens, it sends; pressed again while the request runs, it stops it, as
   saying "stop" does (Skydive's same-shortcut stop).

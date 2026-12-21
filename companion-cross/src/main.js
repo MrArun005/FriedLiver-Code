@@ -1026,7 +1026,7 @@ function followUpDropped(why) {
     });
   }, 300);
 }
-const voiceNow = { utterance: null, seq: 0, mode: 'toggle', to: null, pressedAt: 0, startedAt: 0, lastWords: 0, heardAny: false, words: '', status: '', listening: false, level: 0, sent: [], prefix: '', draft: '' };
+const voiceNow = { utterance: null, seq: 0, mode: 'toggle', to: null, pressedAt: 0, startedAt: 0, lastWords: 0, heardAny: false, words: '', status: '', listening: false, level: 0, sent: [], prefix: '', draft: '', typeFocus: false };
 /** Whether the request runs in the editor (its started/sent until stopped, done or an error): the session shortcut stops it then. */
 let voiceRunning = false;
 let voiceLink = null;
@@ -1526,6 +1526,8 @@ function voiceEvent(e) {
         extendTalk();
       }
       voiceLink?.send(voice.wire.final(id, voiceNow.seq++, voiceNow.words, voiceNow.to, e.front || voiceNow.front));
+      // It began with the typed draft (voiceSwitch, the box's Talk instead, Ctrl+Alt+F): sent with it, the draft goes.
+      if (voice.sentWithDraft({ draft: voiceNow.draft, prefix: voiceNow.prefix })) setDraft('');
       // Heard sound but no words: said, out loud in the bubble and on the panel, which stays up with typing offered.
       const caught = !!String(voiceNow.words || '').trim();
       // Stopped mid-thought ("Hi, please open")? The next words may be its rest (followUpCheck.continuesLast).
@@ -1709,7 +1711,8 @@ function voiceSession() {
 function voiceSwitch() {
   if (!VOICE.ok) { say(VOICE.why, { sticky: true }); return; }
   if (voiceNow.utterance) {
-    const draft = voice.draftAfter(voiceNow.words, voiceNow.sent);
+    // The one draft: what was typed, then what was heard and not sent (voice.switchDraft).
+    const draft = voice.switchDraft({ draft: voiceNow.draft, prefix: voiceNow.prefix, words: voiceNow.words, sent: voiceNow.sent });
     listener?.cancel();
     voiceLink?.send(voice.wire.cancel(voiceNow.utterance));
     voiceStopped();
@@ -1717,10 +1720,13 @@ function voiceSwitch() {
     if (orbOnly() && islandWin && !islandWin.isDestroyed()) {
       voiceNow.words = '';
       recent.add('switch: typing');
-      islandWin.webContents.send('island:type', draft);
+      setDraft(draft, { from: 'island' });
+      islandWin.webContents.send('island:type', voiceNow.draft);
       return;
     }
-    voiceNow.draft = draft;
+    setDraft(draft, { from: 'panel' });
+    // No panel yet: what is sent before its page has loaded may not reach it, so its field gets the draft once it shows.
+    voiceNow.typeFocus = !(voicePanel && !voicePanel.isDestroyed());
     voiceNow.words = '';
     voiceNow.status = WIN_VOICE ? 'Typing — Ctrl+Alt+T to talk again' : 'Typing — the menu’s Switch Voice ⇄ Typing talks again';
     recent.add('switch: typing');
@@ -1729,15 +1735,24 @@ function voiceSwitch() {
     if (voicePanel && !voicePanel.isDestroyed()) {
       voicePanel.focus();
       voicePanel.webContents.focus();
-      voicePanel.webContents.send('voice:set-draft', { text: draft, focus: true });
+      voicePanel.webContents.send('voice:set-draft', { text: voiceNow.draft, focus: true });
     }
     return;
   }
-  const draft = voiceNow.draft;
-  voiceNow.draft = '';
-  if (voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:set-draft', { text: '', focus: false });
+  // From typing: it listens with the draft as the start of what is said. The draft stays (in the field and the box)
+  // until the spoken request that carries it is sent, so a start that does not happen, or a stop, loses nothing.
   recent.add('switch: voice');
-  voiceStart('toggle', null, false, draft);
+  voiceStart('toggle', null, false, voiceNow.draft);
+}
+/**
+ * The one draft (voiceNow.draft): the voice panel's field and the orb's type box both show it and write it
+ * (voice:draft, island:draft). Only a send FriedLiver took (voiceTypeHow), a spoken request that began with it
+ * (voice.sentWithDraft), or Escape/× (the panel's, the box's) empty it. `from`: the one that changed it, not told again.
+ */
+function setDraft(text, { from = null } = {}) {
+  voiceNow.draft = voice.clean(text);
+  if (from !== 'panel' && voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:set-draft', { text: voiceNow.draft, focus: false });
+  if (from !== 'island' && islandWin && !islandWin.isDestroyed()) islandWin.webContents.send('island:set-draft', voiceNow.draft);
 }
 /** Send Feedback…: the person reads what goes into the issue, then GitHub's own form opens; nothing is sent from here. */
 async function sendFeedback() {
@@ -1785,7 +1800,8 @@ async function voiceTypeHow(text) {
     voiceUpdate();
     return how;
   }
-  voiceNow.draft = '';
+  // FriedLiver has it: the draft goes, from the panel and the orb's box alike.
+  setDraft('');
   voiceHideSoon(20_000);
   return 'sent';
 }
@@ -1821,7 +1837,12 @@ function showVoicePanel() {
   voicePanel.setAlwaysOnTop(true, 'screen-saver');
   voicePanel.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   voicePanel.loadFile(path.join(__dirname, 'voice.html'));
-  voicePanel.once('ready-to-show', () => { placeVoicePanel(); voicePanel.showInactive(); voiceUpdate(); });
+  voicePanel.once('ready-to-show', () => {
+    placeVoicePanel(); voicePanel.showInactive(); voiceUpdate();
+    // A draft from before the panel was there (the orb's box, a switch to typing as it opened): in its field now.
+    if (voiceNow.draft || voiceNow.typeFocus) voicePanel.webContents.send('voice:set-draft', { text: voiceNow.draft, focus: !!voiceNow.typeFocus });
+    voiceNow.typeFocus = false;
+  });
   voicePanel.on('closed', () => { voicePanel = null; });
 }
 function hideVoicePanel() { clearTimeout(voiceHide); if (voicePanel && !voicePanel.isDestroyed()) voicePanel.hide(); }
@@ -1829,10 +1850,17 @@ const fromVoice = (e) => voicePanel && e.sender === voicePanel.webContents;
 ipcMain.handle('voice:state', (e) => (fromVoice(e) ? voiceState() : null));
 ipcMain.on('voice:size', (e, height) => { if (fromVoice(e) && Number.isFinite(height)) { voicePanelHeight = Math.ceil(height); placeVoicePanel(); voiceUpdate(); } });
 ipcMain.on('voice:focus', (e) => { if (fromVoice(e)) { clearTimeout(voiceHide); voicePanel.focus(); voicePanel.webContents.focus(); } });
-ipcMain.on('voice:type', (e, text) => { if (fromVoice(e) && typeof text === 'string') voiceType(text); });
+// Sent from the field: it keeps the draft until FriedLiver has it (then setDraft empties it), and gets it back if not.
+ipcMain.on('voice:type', (e, text) => {
+  if (!fromVoice(e) || typeof text !== 'string') return;
+  voiceType(text).catch((err) => logError('voice type', err)).finally(() => {
+    if (voicePanel && !voicePanel.isDestroyed()) voicePanel.webContents.send('voice:set-draft', { text: voiceNow.draft, focus: false });
+  });
+});
 // What is in the typing field, as it is typed: the draft the switch to voice keeps.
-ipcMain.on('voice:draft', (e, text) => { if (fromVoice(e) && typeof text === 'string') voiceNow.draft = voice.clean(text); });
-ipcMain.on('voice:close', (e) => { if (fromVoice(e)) voiceClose(); });
+ipcMain.on('voice:draft', (e, text) => { if (fromVoice(e) && typeof text === 'string') setDraft(text, { from: 'panel' }); });
+// ✕ or Escape on the panel: stop listening and discard the draft, as the orb's × and Escape do.
+ipcMain.on('voice:close', (e) => { if (fromVoice(e)) { voiceClose(); setDraft(''); } });
 ipcMain.on('voice:finish', (e) => { if (fromVoice(e)) voiceFinish(); });
 
 /** COMPANION_VOICE_DEMO: the listening state with these words arriving, without a microphone or an editor, for CI's picture. */
@@ -1919,7 +1947,11 @@ function showIsland() {
   if (process.platform === 'linux') islandWin.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);
   else islandWin.setIgnoreMouseEvents(true, { forward: true });
   islandWin.loadFile(path.join(__dirname, 'island.html'));
-  islandWin.once('ready-to-show', () => { islandLast = ''; islandUpdate(); islandWin.showInactive(); });
+  islandWin.once('ready-to-show', () => {
+    islandLast = ''; islandUpdate(); islandWin.showInactive();
+    // The one draft, typed before the orb was there (the voice panel): in its box.
+    if (voiceNow.draft) islandWin.webContents.send('island:set-draft', voiceNow.draft);
+  });
   islandWin.on('closed', () => { islandWin = null; islandTyping = false; islandHover = false; islandDragFrom = null; });
   clearInterval(islandTick);
   // Listening's level and the end of an answer change by themselves: looked at often, sent only when they changed.
@@ -1931,7 +1963,8 @@ function setIsland(on) { settings.mayaTop = !!on; saveSettings(); if (on) showIs
 function islandListen() {
   if (voiceNow.utterance) { voiceFinish(); return; }
   if (wakeWordOn() && settings.wakeMuted) toggleWakeMute();
-  voiceStart('toggle');
+  // With a draft in the box (Talk instead): what is said goes after it, as the switch shortcut does.
+  voiceStart('toggle', null, false, voiceNow.draft);
 }
 /**
  * Stop: she stops talking and listening at once, and every task voice started stops (the editor's own "stop", as
@@ -1971,6 +2004,8 @@ ipcMain.on('island:stop', (e) => { if (fromIsland(e)) islandStop().catch((err) =
 ipcMain.on('island:end', (e) => { if (fromIsland(e)) islandEnd().catch((err) => logError('island end', err)); });
 // A task that needs you: its line brings the editor forward, where it is answered (the Companion approves nothing).
 ipcMain.on('island:open', (e) => { if (fromIsland(e)) openEditor(); });
+// The box's draft as it changes (typed, Escape, ×, sent): the one draft, shared with the voice panel (setDraft).
+ipcMain.on('island:draft', (e, text) => { if (fromIsland(e) && typeof text === 'string') setDraft(text, { from: 'island' }); });
 // Dragging the orb: the page sends how far the pointer moved from where the drag began; let go, the spot is kept.
 // Kept on the screen it is dragged over, with room under the orb for the type box and the chip (island.clampTo).
 let islandDragFrom = null;

@@ -13,8 +13,11 @@ contextBridge.exposeInMainWorld('island', {
   // FriedLiver has it, false when it could not (the draft is kept).
   typing: (on) => ipcRenderer.send('island:typing', !!on),
   send: (text) => ipcRenderer.invoke('island:send', String(text || '')),
-  // Switched from voice to typing (the switch shortcut): the box opens with what was heard and not sent.
-  onType: (fn) => ipcRenderer.on('island:type', (_e, heard) => fn(String(heard || ''))),
+  // Switched from voice to typing (the switch shortcut): the box opens with the draft, what was heard and not sent in it.
+  onType: (fn) => ipcRenderer.on('island:type', (_e, draft) => fn(String(draft || ''))),
+  // The one draft, shared with the voice panel and going to voice (main.js setDraft): the box's changes out, others' in.
+  draft: (text) => ipcRenderer.send('island:draft', String(text || '')),
+  onDraft: (fn) => ipcRenderer.on('island:set-draft', (_e, draft) => fn(String(draft || ''))),
   // Dragging the orb: how far the pointer moved since the drag began, then where it was let go.
   drag: (dx, dy) => ipcRenderer.send('island:drag', Number(dx), Number(dy)),
   dragEnd: () => ipcRenderer.send('island:dragEnd'),
