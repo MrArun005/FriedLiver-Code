@@ -21,7 +21,8 @@ function py(body: string): unknown {
     body,
   ].join('\n');
   // FL_LINUX_REEXEC: never look for another Python that has AT-SPI; it is not needed here.
-  const r = spawnSync('python3', ['-I', '-c', script, HELPER], { encoding: 'utf8', windowsHide: true, env: { ...process.env, FL_LINUX_REEXEC: '1' }, timeout: 20_000 });
+  // -B: no __pycache__ left beside the helper.
+  const r = spawnSync('python3', ['-I', '-B', '-c', script, HELPER], { encoding: 'utf8', windowsHide: true, env: { ...process.env, FL_LINUX_REEXEC: '1' }, timeout: 20_000 });
   expect(r.stderr).toBe('');
   expect(r.status).toBe(0);
   return JSON.parse(r.stdout);
