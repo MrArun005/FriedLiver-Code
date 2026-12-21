@@ -7,10 +7,13 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         case jarvis
         case arun
         case system
+        /// Maya's own voice, the same as on Windows and Linux; the Mac's voice speaks until she is ready on this Mac.
+        case maya
     }
 
     private let synthesizer = AVSpeechSynthesizer()
     private var finishCallback: (() -> Void)?
+    let maya = MayaSpeaker()
 
     override init() {
         super.init()
@@ -37,6 +40,7 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
 
     func stop() {
         finishCallback = nil
+        maya.stop()
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
@@ -53,7 +57,11 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
             return
         }
 
-        if #available(macOS 14.0, *), choice != .system {
+        if choice == .maya {
+            stop()
+            if maya.speak(cleaned, onFinish: onFinish) { return }
+        }
+        if #available(macOS 14.0, *), choice != .system, choice != .maya {
             let status = AVSpeechSynthesizer.personalVoiceAuthorizationStatus
             if status == .notDetermined {
                 AVSpeechSynthesizer.requestPersonalVoiceAuthorization { [weak self] _ in
@@ -74,7 +82,7 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         utterance.pitchMultiplier = 1.0
         utterance.volume = 1.0
 
-        if choice == .system {
+        if choice == .system || choice == .maya {
             // Prefer an enhanced British/English system voice (e.g. Daniel) if installed, else system default.
             let all = AVSpeechSynthesisVoice.speechVoices()
             utterance.voice = all.first(where: { $0.name == "Daniel" && $0.quality == .enhanced })

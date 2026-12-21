@@ -681,6 +681,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ("Jarvis (Personal Voice)", VoiceSpeaker.Choice.jarvis),
             ("Arun's Personal Voice", VoiceSpeaker.Choice.arun),
             ("System Voice (Daniel)", VoiceSpeaker.Choice.system),
+            (speaker.maya.ready ? "Maya" : "Maya (not on this Mac yet: the Mac's voice speaks)", VoiceSpeaker.Choice.maya),
         ].map { label, choice in
             let item = action(label) { [weak self] in
                 self?.speaker.choice = choice
