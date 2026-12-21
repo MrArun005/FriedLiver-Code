@@ -53,6 +53,14 @@ describe('summarize', () => {
     expect(row.handed).toEqual({ p50: 10, p95: 30, min: 10, max: 30 });
     expect(row.dispatched).toEqual({ p50: 100, p95: 300, min: 100, max: 300 });
     expect(row.acted).toEqual({ p50: 200, p95: 400, min: 200, max: 400 });
+    // Prepare to done, per step: acted - handed.
+    expect(row.step).toEqual({ p50: 190, p95: 370, min: 190, max: 370 });
+  });
+
+  it('the checks around a step: its card, and the check again just before acting', () => {
+    const row = summarize('Linux', 'instant', 'x', 'x', 'system_ui_keys', [sample({ checkMs: 40, againMs: 10 }), sample({ checkMs: 60, againMs: null })]);
+    expect(row.check).toEqual({ p50: 40, p95: 60, min: 40, max: 60 });
+    expect(row.again).toEqual({ p50: 10, p95: 10, min: 10, max: 10 });
   });
 
   it('a row with nothing that worked has no numbers', () => {
@@ -71,9 +79,9 @@ describe('the tables', () => {
   it('the log table lines up its columns', () => {
     const lines = latencyTable(rows).split('\n');
     expect(lines).toHaveLength(3);
-    expect(lines[0]).toMatch(/^os\s+kind\s+command\s+ok\/runs\s+cards\s+handed p50\s+p95\s+dispatched p50\s+p95\s+acted p50\s+p95$/);
-    expect(lines[1]).toMatch(/^macOS\s+instant\s+zoom in\s+1\/1\s+0\s+3\s+3\s+120\s+120\s+480\s+480$/);
-    expect(lines[2]).toMatch(/^macOS\s+agent\s+agent: a \| b\s+0\/1\s+0\s+-\s+-\s+-\s+-\s+-\s+-$/);
+    expect(lines[0]).toMatch(/^os\s+kind\s+command\s+ok\/runs\s+cards\s+handed p50\s+p95\s+dispatched p50\s+p95\s+acted p50\s+p95\s+step p50\s+p95\s+check p50\s+again p50$/);
+    expect(lines[1]).toMatch(/^macOS\s+instant\s+zoom in\s+1\/1\s+0\s+3\s+3\s+120\s+120\s+480\s+480\s+477\s+477\s+-\s+-$/);
+    expect(lines[2]).toMatch(/^macOS\s+agent\s+agent: a \| b\s+0\/1\s+0(\s+-){10}$/);
     // Each column starts at the same place on every line.
     const at = (l: string) => l.indexOf('instant') >= 0 ? l.indexOf('instant') : l.indexOf('agent');
     expect(at(lines[1])).toBe(at(lines[2]));
@@ -82,7 +90,7 @@ describe('the tables', () => {
   it('the Markdown table escapes a pipe and says what the columns are', () => {
     const md = latencyMarkdown(rows).split('\n');
     expect(md[0].startsWith('| os | kind | command |')).toBe(true);
-    expect(md[1]).toBe('|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|');
+    expect(md[1]).toBe('|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|');
     expect(md[3]).toContain('agent: a \\| b');
     expect(md.at(-1)).toMatch(/^ms from the voice final reaching the editor/);
   });

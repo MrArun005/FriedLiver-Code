@@ -18,6 +18,9 @@ export interface LatencySample {
   dispatchedMs: number | null;
   actedMs: number | null;
   saidMs: number | null;
+  /** In the first call: its card worked out (the first prepare), and the check again just before acting, in ms. */
+  checkMs?: number | null;
+  againMs?: number | null;
   /** The tool of the first system_* call (what was dispatched). */
   tool?: string;
   /** A card asked the person (the harness allowed it at once): its wait is in these times. */
@@ -49,6 +52,10 @@ export interface LatencyRow {
   handed: Spread;
   dispatched: Spread;
   acted: Spread;
+  /** Per step, prepare to done (acted - handed): the click's own time and the checks around it. */
+  step: Spread;
+  check: Spread;
+  again: Spread;
 }
 
 export interface LatencyResult {
@@ -101,15 +108,18 @@ export function summarize(os: string, kind: LatencyRow['kind'], name: string, sa
     handed: spread(good.map((s) => s.handedMs)),
     dispatched: spread(good.map((s) => s.dispatchedMs)),
     acted: spread(good.map((s) => s.actedMs)),
+    step: spread(good.map((s) => (s.actedMs !== null && s.handedMs !== null ? s.actedMs - s.handedMs : null))),
+    check: spread(good.map((s) => s.checkMs ?? null)),
+    again: spread(good.map((s) => s.againMs ?? null)),
   };
 }
 
 const ms = (x: number | null) => (x === null ? '-' : String(x));
 
-const HEAD = ['os', 'kind', 'command', 'ok/runs', 'cards', 'handed p50', 'p95', 'dispatched p50', 'p95', 'acted p50', 'p95'];
+const HEAD = ['os', 'kind', 'command', 'ok/runs', 'cards', 'handed p50', 'p95', 'dispatched p50', 'p95', 'acted p50', 'p95', 'step p50', 'p95', 'check p50', 'again p50'];
 
 function cells(r: LatencyRow): string[] {
-  return [r.os, r.kind, r.name, `${r.ok}/${r.runs}`, String(r.cards), ms(r.handed.p50), ms(r.handed.p95), ms(r.dispatched.p50), ms(r.dispatched.p95), ms(r.acted.p50), ms(r.acted.p95)];
+  return [r.os, r.kind, r.name, `${r.ok}/${r.runs}`, String(r.cards), ms(r.handed.p50), ms(r.handed.p95), ms(r.dispatched.p50), ms(r.dispatched.p95), ms(r.acted.p50), ms(r.acted.p95), ms(r.step.p50), ms(r.step.p95), ms(r.check.p50), ms(r.again.p50)];
 }
 
 /** The rows as a fixed-width table for the log (ms from the final reaching the editor). */
@@ -127,7 +137,7 @@ export function latencyMarkdown(rows: readonly LatencyRow[]): string {
     `|${HEAD.map((_, i) => (i < 3 ? '---' : '--:')).join('|')}|`,
     ...rows.map((r) => `| ${cells(r).map(esc).join(' | ')} |`),
     '',
-    'ms from the voice final reaching the editor: handed = the first system call handed to app control; dispatched = its action started; acted = its action finished. Nearest-rank percentiles over the runs that worked.',
+    'ms from the voice final reaching the editor: handed = the first system call handed to app control; dispatched = its action started; acted = its action finished. step = acted - handed (the step from prepare to done); check = its card worked out; again = the check again just before acting. Nearest-rank percentiles over the runs that worked.',
   ].join('\n');
 }
 

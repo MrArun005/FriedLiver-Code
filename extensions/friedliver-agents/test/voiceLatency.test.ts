@@ -66,6 +66,9 @@ interface Pending {
   error?: string;
   card: boolean;
   replies: string[];
+  /** The first call's card worked out, and its check again before acting (ms; the first of each). */
+  checkMs?: number;
+  againMs?: number;
 }
 
 describe.runIf(ON)(`voice to action, timed, on a real ${OS} desktop`, () => {
@@ -129,7 +132,24 @@ describe.runIf(ON)(`voice to action, timed, on a real ${OS} desktop`, () => {
         settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
         // Each prepared call's action is timed: the first call's run is "dispatched" when it starts, "acted" when it ends.
         prepare: async (call) => {
+          const w0 = cur && cur.firstOpen && cur.startAt === undefined ? cur : undefined;
+          const t0 = now();
           const p = await sys.prepare(call);
+          // The first prepare is the card; a second one, before the run starts, is the check again in full.
+          if (w0) {
+            if (w0.checkMs === undefined) w0.checkMs = now() - t0;
+            else w0.againMs ??= now() - t0;
+          }
+          // The cheap check again (Prepared.again), timed the same way.
+          const again = p.again?.bind(p);
+          if (again)
+            p.again = async () => {
+              const w = cur && cur.firstOpen && cur.startAt === undefined ? cur : undefined;
+              const t = now();
+              const r = await again();
+              if (w && r) w.againMs ??= now() - t;
+              return r;
+            };
           const timed = <A extends unknown[]>(go: (...a: A) => Promise<string>) => async (...a: A): Promise<string> => {
             const w = cur && cur.firstOpen && cur.startAt === undefined ? cur : undefined;
             if (w) w.startAt = now();
@@ -371,6 +391,8 @@ describe.runIf(ON)(`voice to action, timed, on a real ${OS} desktop`, () => {
       ok,
       linkMs: p.finalAt === undefined ? null : Math.round((p.finalAt - p.sentAt) * 10) / 10,
       handedMs: at(p.handedAt),
+      checkMs: p.checkMs ?? null,
+      againMs: p.againMs ?? null,
       dispatchedMs: at(p.startAt),
       actedMs: at(p.doneAt),
       saidMs: at(p.saidAt),
