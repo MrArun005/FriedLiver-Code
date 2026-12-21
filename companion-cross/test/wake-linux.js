@@ -269,7 +269,7 @@ module.exports = (async () => {
       bin: 'w', model: 'm', names: () => ['Maya'],
       helper: (onEvent) => (mic = new vl.LinuxMic(onEvent, {
         open: async ({ onAudio }) => { feed = onAudio; return { close() {} }; },
-        wake: { transcribe: async (pcm) => ({ text: spotText, words: wordsOf(spotText) }), names: () => ['Maya'] },
+        wake: { transcribe: async (_pcm) => ({ text: spotText, words: wordsOf(spotText) }), names: () => ['Maya'] },
       })),
       transcribeImpl: async (pcm) => { listenHeard.push(pcm.length); return { text: listenText, ms: 5 }; },
     });
