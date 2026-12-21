@@ -10,7 +10,8 @@
 # AT-SPI (python3-gi with gir1.2-atspi-2.0), where the app exposes them; without it, reading controls answers
 # "noaccessibility" and the pointer, keys and typing still work.
 #
-# X11 only. Under Wayland, xdotool cannot reach native Wayland windows: every command answers "wayland".
+# Everything on X11. Under Wayland, xdotool cannot reach native Wayland windows nor check where its events land: there
+# only listing apps and reading and pressing their controls through AT-SPI work; the rest answers "wayland".
 #
 # "serve" keeps one helper running for FriedLiver's session (system.ts starts "friedliver-ui serve" through psHost.ts):
 # each request is a line on stdin, and each runs as the one-off command would, in a child process of its own (see
@@ -76,6 +77,16 @@ def fail(error, **more):
     finish({'trusted': True, 'error': error, **more})
 
 
+# ---- Wayland: reading and pressing through AT-SPI only ----
+# A Wayland session (XDG_SESSION_TYPE, or a Wayland display with no X one) gives no app a way to see other windows'
+# places or to send them pointer and key events: xdotool and xprop see only the XWayland windows, and where a pointer
+# or key event lands cannot be checked. So there FriedLiver lists apps, reads their controls and presses them through
+# AT-SPI (which works the same on Wayland), and answers "wayland" for clicks, keys, typing, pictures and arranging,
+# never acting where it cannot check.
+WAYLAND = ENV.get('XDG_SESSION_TYPE', '').lower() == 'wayland' or (bool(ENV.get('WAYLAND_DISPLAY')) and not ENV.get('DISPLAY'))
+WAYLAND_UI = ('read', 'describe', 'act', 'focused', 'release')
+WAYLAND_SCREEN = ('apps', 'displays')
+
 # ---- Limits (one place) ----
 
 TIMEOUT_S = float(ENV.get('FL_LINUX_TIMEOUT_S', '10'))
@@ -110,7 +121,9 @@ def x(*args, data=None, timeout=TIMEOUT_S):
 
 
 def stacking():
-    """Client windows, the top one first."""
+    """Client windows, the top one first (none under Wayland: there X sees only XWayland's)."""
+    if WAYLAND:
+        return []
     r = x('xprop', '-root', '_NET_CLIENT_LIST_STACKING')
     return [int(i, 16) for i in reversed(re.findall(r'0x[0-9a-fA-F]+', r.stdout))]
 
@@ -210,6 +223,8 @@ def app_name(pid, w=None):
 def front_window(pid):
     """The app's window to work in: FL_UI_WINDOW when given (and still there), else its top shown window."""
     pin = ENV.get('FL_UI_WINDOW')
+    if WAYLAND:
+        return None
     if pin and pin.isdigit():
         w = int(pin)
         if w in stacking() and window_pid(w) == pid and geometry(w):
@@ -715,6 +730,112 @@ def read_stdin():
     return sys.stdin.read() if not sys.stdin.isatty() else ''
 
 
+# ---- Keys held with the pointer, letting go of them, and where the pointer is ----
+# The same as the Mac helper's (native/friedliver-ui.swift "pointer" with "hold", "release"; friedliver-screen.swift
+# "here"): modifier keys down just before one pointer action and up just after it, in reverse order, before this helper
+# answers; never left down for a later step.
+
+# The keysyms xdotool presses for a held key (cmd is Ctrl on Linux, as in MODIFIERS), and the xmodmap modifier row each is on.
+HELD_SYMS = {'ctrl': ('Control_L', 'control'), 'alt': ('Alt_L', 'mod1'), 'shift': ('Shift_L', 'shift')}
+
+
+def held_names(names):
+    """The keys a step holds, in order, once each (cmd and ctrl are both Ctrl here), or None when one is not a modifier."""
+    if names is None:
+        return []
+    if not isinstance(names, list) or len(names) > 4:
+        return None
+    out = []
+    for n in names:
+        if n not in MODIFIERS:
+            return None
+        if MODIFIERS[n] not in out:
+            out.append(MODIFIERS[n])
+    return out
+
+
+def held_pointer_act(names, action, start, end, a, b, stroke):
+    """pointer_act with the keys held around it. Checked before anything is pressed; let go even when the action failed."""
+    keys = held_names(names)
+    if keys is None:
+        fail('not a modifier FriedLiver sends')
+    down = []
+    try:
+        for k in keys:
+            if x('xdotool', 'keydown', HELD_SYMS[k][0]).returncode != 0:
+                return False
+            down.append(k)
+            time.sleep(0.01)
+        return pointer_act(action, start, end, a, b, stroke)
+    finally:
+        for k in reversed(down):
+            x('xdotool', 'keyup', HELD_SYMS[k][0])
+            time.sleep(0.01)
+
+
+def xtest_down():
+    """The keycodes and buttons down on X's XTEST devices (where FriedLiver's own key and button presses come from, not
+    the person's keyboard and mouse), or None when xinput cannot say."""
+    keys, buttons, said = set(), set(), False
+    for dev in ('Virtual core XTEST keyboard', 'Virtual core XTEST pointer'):
+        r = x('xinput', 'query-state', dev)
+        if r.returncode != 0:
+            continue
+        said = True
+        keys.update(int(m) for m in re.findall(r'key\[(\d+)\]=down', r.stdout))
+        buttons.update(int(m) for m in re.findall(r'button\[(\d+)\]=down', r.stdout))
+    return (keys, buttons) if said else None
+
+
+def modifier_codes():
+    """Each xmodmap modifier row's keycodes: {'shift': {50, 62}, 'control': {...}, 'mod1': {...}}."""
+    rows = {}
+    for line in x('xmodmap', '-pm').stdout.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2 and parts[0] in ('shift', 'control', 'mod1'):
+            rows[parts[0]] = {int(c, 16) for c in re.findall(r'\((0x[0-9a-fA-F]+)\)', parts[1])}
+    return rows
+
+
+def release_held():
+    """release <pid> <keys|-> <0|1>: after a pointer step cut off part way, lets go of the keys it held and (1) the left
+    button after a drag or stroke, if they are down on XTEST now. The person's own keys and drags are on their own
+    devices and are left as they are. When xinput cannot say, the step's keys are let go anyway (a key-up for a key
+    that is up does nothing in the apps FriedLiver acts in)."""
+    if len(ARGS) != 4 or ARGS[3] not in ('0', '1'):
+        usage()
+    keys = held_names([] if ARGS[2] == '-' else ARGS[2].split(','))
+    if keys is None:
+        usage()
+    if WAYLAND:
+        finish({'trusted': True, 'ok': True})
+    state = xtest_down()
+    rows = modifier_codes() if state else {}
+    for k in reversed(keys):
+        sym, row = HELD_SYMS[k]
+        if state is None or not rows.get(row) or rows[row] & state[0]:
+            x('xdotool', 'keyup', sym)
+    if ARGS[3] == '1' and (state is None or 1 in state[1]):
+        x('xdotool', 'mouseup', '1')
+    finish({'trusted': True, 'ok': True})
+
+
+def pointer_here():
+    """here: where the person's pointer is, as a display and a pixel of that display's PNG (what `point` and `pointer`
+    take). Nothing is moved or pressed."""
+    if len(ARGS) != 1:
+        usage()
+    spot = dict(re.findall(r'(\w+):(-?\d+)', x('xdotool', 'getmouselocation').stdout))
+    if not (re.fullmatch(r'-?\d+', spot.get('x', '')) and re.fullmatch(r'-?\d+', spot.get('y', ''))):
+        fail('the pointer could not be read')
+    px, py = int(spot['x']), int(spot['y'])
+    for d in displays():
+        dx, dy = px - int(d['x']), py - int(d['y'])
+        if 0 <= dx < d['pixelWidth'] and 0 <= dy < d['pixelHeight']:
+            finish({'trusted': True, 'display': d['index'], 'x': dx, 'y': dy})
+    fail('outside')
+
+
 # ---- ui commands ----
 
 
@@ -769,10 +890,14 @@ def ui_main():
     if len(ARGS) < 2:
         usage()
     cmd = ARGS[0]
+    if WAYLAND and cmd not in WAYLAND_UI:
+        fail('wayland')
     if cmd == 'watch':
         watch()
     if not ARGS[1].isdigit():
         usage()
+    if cmd == 'release':
+        release_held()
     pid = int(ARGS[1])
     if not os.path.exists(f'/proc/{pid}'):
         fail('gone')
@@ -1035,7 +1160,7 @@ def ui_main():
             owner, ow = owner_at(*spot)
             if owner is not None and owner != pid:
                 fail('covered', by=app_name(owner, ow))
-        if not pointer_act(action, start, end, a, b, stroke):
+        if not held_pointer_act((expected or {}).get('hold'), action, start, end, a, b, stroke):
             fail('the mouse event could not be made')
         finish({**size_of(g), 'trusted': True, 'ok': True})
 
@@ -1212,6 +1337,12 @@ def screen_main():
     if not ARGS:
         usage()
     cmd = ARGS[0]
+    if WAYLAND and cmd not in WAYLAND_SCREEN:
+        fail('wayland')
+    if WAYLAND and cmd == 'apps':
+        wayland_apps()
+    if cmd == 'here':
+        pointer_here()
     if cmd == 'apps':
         apps, windows = {}, []
         for w in stacking():
@@ -1284,6 +1415,33 @@ def screen_main():
     usage()
 
 
+def wayland_apps():
+    """apps under Wayland: the apps AT-SPI lists, by process, and each one's shown windows by title. Wayland gives no
+    window numbers or places to other apps, so a window's id here is its app's process id (one an app); it names the
+    app to read, never a place to click."""
+    apps, windows = {}, []
+    if Atspi:
+        try:
+            listed = kids(Atspi.get_desktop(0))
+        except Exception:  # noqa: BLE001
+            listed = []
+        for a in listed:
+            try:
+                pid = a.get_process_id()
+            except Exception:  # noqa: BLE001
+                continue
+            if not pid or pid in apps or not os.path.exists(f'/proc/{pid}'):
+                continue
+            frames = [f for f in kids(a) if role_name(f) in ('frame', 'window', 'dialog') and has(f, 'SHOWING')]
+            if not frames:
+                continue
+            name = app_name(pid) if not a.get_name() else clean(a.get_name(), 80)
+            apps[pid] = {'name': name, 'pid': pid, 'path': os.path.realpath(f'/proc/{pid}/exe') if os.path.exists(f'/proc/{pid}/exe') else ''}
+            front = next((f for f in frames if has(f, 'ACTIVE')), frames[0])
+            windows.append({'id': pid, 'app': name, 'pid': pid, 'title': clean(front.get_name(), 200)})
+    finish({'apps': list(apps.values()), 'windows': windows, 'session': 'wayland'})
+
+
 def name_at(at, ours):
     pid, w = owner_at(*at)
     if pid is None:
@@ -1299,8 +1457,9 @@ def name_at(at, ours):
 
 
 def main():
-    if not ENV.get('DISPLAY'):
-        fail('wayland' if ENV.get('WAYLAND_DISPLAY') else 'nodisplay')
+    # Checked per request (the session helper serves many): no X display and no Wayland session is no desktop.
+    if not ENV.get('DISPLAY') and not WAYLAND:
+        fail('nodisplay')
     screen_main() if MODE == 'screen' else ui_main()
 
 

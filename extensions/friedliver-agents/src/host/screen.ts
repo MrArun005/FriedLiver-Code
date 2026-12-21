@@ -242,7 +242,6 @@ export class ScreenControl {
 
   /** Where the person's pointer is now: a display, and a pixel of its system_screen PNG. */
   private async pointerSpot(signal: AbortSignal): Promise<{ display: number; x: number; y: number }> {
-    if (this.d.platform === 'linux') throw new Error('Clicking where the pointer is is not on Linux yet, so nothing was clicked.');
     let v: { display?: unknown; x?: unknown; y?: unknown; error?: string };
     if (this.d.platform !== 'win') v = await this.answer<typeof v>(this.exec(['here']), signal);
     else {
@@ -252,6 +251,8 @@ export class ScreenControl {
     }
     const n = (k: unknown, max: number): k is number => Number.isInteger(k) && (k as number) >= 0 && (k as number) < max;
     if (v.error === 'outside') throw new Error('The pointer is on no display FriedLiver can name, so nothing was clicked.');
+    // Linux under Wayland (native/linux/friedliver-linux.py): no app may read the pointer or check where a click lands.
+    if (v.error === 'wayland') throw new Error('In a Wayland session FriedLiver cannot read where the pointer is or check where a click lands, so nothing was clicked. An "on Xorg" (X11) session has it.');
     if (v.error || !n(v.display, 16) || !n(v.x, 32_768) || !n(v.y, 32_768)) throw new Error(`Where the pointer is could not be read${v.error ? ` (${plain(v.error, 100)})` : ''}, so nothing was clicked.`);
     return { display: v.display, x: v.x, y: v.y };
   }

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { controlPlatform } from '../src/host/controlPlatform';
-import { desktopEntryName, linuxAppDirs, linuxControl, NOT_ON_LINUX, SystemControl, type Exec, type ExecResult } from '../src/host/system';
+import { desktopEntryName, LINUX_WAYLAND, linuxAppDirs, linuxControl, linuxWayland, NOT_ON_LINUX, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import { unsupportedOn } from '../src/shared/system';
 
 const signal = new AbortController().signal;
@@ -35,11 +35,20 @@ function control(reply: (e: Exec) => object | undefined = () => undefined, over:
 }
 
 describe('when Linux app control is on', () => {
-  it('needs the helper and an X display', () => {
+  it('needs the helper and an X display, or a Wayland session', () => {
     expect(linuxControl('linux', UI, { DISPLAY: ':0' })).toBe(true);
     expect(linuxControl('linux', undefined, { DISPLAY: ':0' })).toBe(false);
     expect(linuxControl('linux', UI, {})).toBe(false);
     expect(linuxControl('darwin', UI, { DISPLAY: ':0' })).toBe(false);
+    expect(linuxControl('linux', UI, { WAYLAND_DISPLAY: 'wayland-0', XDG_SESSION_TYPE: 'wayland' })).toBe(true);
+    expect(linuxControl('linux', undefined, { WAYLAND_DISPLAY: 'wayland-0', XDG_SESSION_TYPE: 'wayland' })).toBe(false);
+  });
+
+  it('tells a Wayland session as the helper does: XDG_SESSION_TYPE, or a Wayland display with no X one', () => {
+    expect(linuxWayland({ XDG_SESSION_TYPE: 'wayland', DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' })).toBe(true);
+    expect(linuxWayland({ WAYLAND_DISPLAY: 'wayland-0' })).toBe(true);
+    expect(linuxWayland({ XDG_SESSION_TYPE: 'x11', DISPLAY: ':0' })).toBe(false);
+    expect(linuxWayland({ DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' })).toBe(false);
   });
 
   it('says "not on Linux" without the helper or without a display, and runs nothing', async () => {
@@ -143,7 +152,7 @@ describe('Linux tools through the helper', () => {
 
   it('turns the helper\'s Linux refusals into words the agent can act on', async () => {
     for (const [error, words] of [
-      ['wayland', /X11 session only/],
+      ['wayland', /Wayland session .*"on Xorg" \(X11\)/],
       ['noaccessibility', /no accessibility tree/],
       ['nowindow', /no window on screen/],
       ['noclipboard', /clipboard did not take/],
@@ -152,6 +161,51 @@ describe('Linux tools through the helper', () => {
       const tool = error === 'noclipboard' ? ({ tool: 'system_clipboard_write', text: 'x' } as const) : ({ tool: 'system_ui_read', app: 'Mousepad' } as const);
       await expect((await sys.prepare(tool)).run(signal), error).rejects.toThrow(words);
     }
+  });
+
+  it('holds keys with the pointer through the helper, and asks it to let go when a held step is cut off', async () => {
+    const AREA = { window: 31457283, width: 800, height: 600, scale: 1, role: 'cell', name: 'a.txt', area: false, secure: false };
+    const { sys, ui } = control((e) => (e.args[0] === 'pointer' ? { ok: true } : AREA));
+    const p = await sys.prepare({ tool: 'system_ui_point', app: 'Mousepad', action: 'click', x: 10, y: 20, hold: ['cmd', 'shift'] });
+    expect(p.text).toBe('Click cell “a.txt” at (10, 20) holding Ctrl+Shift');
+    await p.run(signal);
+    expect(JSON.parse(ui().find((e) => e.args[0] === 'pointer')!.input!)).toMatchObject({ hold: ['cmd', 'shift'] });
+    expect(ui().some((e) => e.args[0] === 'release')).toBe(false);
+    const runs: Exec[] = [];
+    const cut = new SystemControl({
+      platform: 'linux',
+      env: { DISPLAY: ':99' },
+      home: '/nonexistent-home',
+      shotsBase: os.tmpdir(),
+      appDirs: [],
+      uiSettleMs: 0,
+      uiHelper: UI,
+      run: async (e): Promise<ExecResult> => {
+        runs.push(e);
+        if (e.file === SCREEN) return { code: 0, stdout: `${JSON.stringify(APPS)}\n`, stderr: '' };
+        if (e.args[0] === 'pointer') return { code: null, stdout: '', stderr: '' };
+        return { code: 0, stdout: `${JSON.stringify({ trusted: true, ok: true, ...AREA })}\n`, stderr: '' };
+      },
+    });
+    await expect((await cut.prepare({ tool: 'system_ui_point', app: 'Mousepad', action: 'drag', x: 10, y: 20, toX: 90, toY: 20, hold: ['alt'] })).run(signal)).rejects.toThrow();
+    expect(runs.find((e) => e.args[0] === 'release')?.args).toEqual(['release', '701', 'alt', '1']);
+  });
+
+  it('opens an app directly when "like a person" is on, and says why', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'fl-desktop-'));
+    await mkdir(path.join(dir, 'applications'));
+    await writeFile(path.join(dir, 'applications', 'mousepad.desktop'), '[Desktop Entry]\nType=Application\nName=Mousepad\n');
+    const runs: Exec[] = [];
+    const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':99' }, uiHelper: UI, home: dir, shotsBase: os.tmpdir(), appDirs: [path.join(dir, 'applications')], openWaitMs: 0, openLikeAPerson: () => true, run: async (e) => (runs.push(e), { code: 0, stdout: '{"trusted": true, "ok": true}\n', stderr: '' }) });
+    expect(await (await sys.prepare({ tool: 'system_open', app: 'Mousepad' })).run(signal)).toMatch(/Opened directly: each Linux desktop has its own app launcher/);
+    expect(runs.filter((e) => e.args[0] === 'launch')).toHaveLength(1);
+    expect(runs.some((e) => e.args[0] === 'keys' || e.args[0] === 'type')).toBe(false);
+  });
+
+  it('under Wayland takes no window picture (it could be of another window) and says why', async () => {
+    const { sys, runs } = control(undefined, { env: { WAYLAND_DISPLAY: 'wayland-0', XDG_SESSION_TYPE: 'wayland', DISPLAY: ':0' } });
+    await expect(sys.prepare({ tool: 'system_screenshot_window', window: 701 })).rejects.toThrow(LINUX_WAYLAND);
+    expect(runs.some((e) => e.file.endsWith('/import'))).toBe(false);
   });
 
   it('does not set the volume or run Shortcuts on Linux', async () => {

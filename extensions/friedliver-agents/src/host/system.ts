@@ -55,13 +55,23 @@ export function systemPlatform(p: NodeJS.Platform = process.platform): OsPlatfor
 export { controlPlatform } from './controlPlatform';
 
 /**
- * Linux (X11): app control works only with the Linux helper (native/linux/friedliver-linux.py, installed as
- * bin/friedliver-ui and bin/friedliver-screen) and an X display. Under Wayland alone, or without the helper, Linux keeps
- * the NOT_ON_LINUX answer, as before.
+ * Linux: app control works only with the Linux helper (native/linux/friedliver-linux.py, installed as
+ * bin/friedliver-ui and bin/friedliver-screen) and a desktop: all of it on X11; in a Wayland session only listing apps
+ * and reading and pressing their controls (AT-SPI), see linuxWayland. Without the helper or a desktop, Linux keeps the
+ * NOT_ON_LINUX answer, as before.
  */
 export function linuxControl(p: NodeJS.Platform, helper: string | undefined, env: NodeJS.ProcessEnv): boolean {
-  return p === 'linux' && !!helper && !!env.DISPLAY;
+  return p === 'linux' && !!helper && (!!env.DISPLAY || linuxWayland(env));
 }
+
+/** A Linux Wayland session, as the helper tells it (XDG_SESSION_TYPE, or a Wayland display with no X one). */
+export function linuxWayland(env: NodeJS.ProcessEnv): boolean {
+  return env.XDG_SESSION_TYPE?.toLowerCase() === 'wayland' || (!!env.WAYLAND_DISPLAY && !env.DISPLAY);
+}
+
+/** Said for a step a Wayland session gives FriedLiver no way to check (where a click or key lands, what a picture shows). */
+export const LINUX_WAYLAND =
+  'In a Wayland session FriedLiver can list apps and read and press their controls (accessibility, AT-SPI), but not click, type, send keys, arrange windows or take pictures: Wayland lets no app check where those land. The user can log in with an "on Xorg" (X11) session for all of app control.';
 
 /** Linux programs, by absolute path only (xdg-utils, glib, xclip, libnotify, ImageMagick). */
 /**
@@ -2150,7 +2160,7 @@ export function powershell(script: string, data: unknown = {}, env: NodeJS.Proce
 const MAX_OUTPUT = 1024 * 1024;
 
 /** The environment programs start with: fixed on macOS (nothing from the editor's), the user's own on Windows (PowerShell needs it). */
-const LINUX_ENV = ['DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY'] as const;
+const LINUX_ENV = ['DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'XDG_SESSION_TYPE'] as const;
 
 function baseEnv(platform: Platform, env: NodeJS.ProcessEnv): Record<string, string> {
   if (platform === 'win') return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string'));
@@ -2554,6 +2564,7 @@ export class SystemControl {
       if (!w) throw new Error(`${app.name} has no window on screen. Bring it to the front with system_focus.`);
       await this.checked({ file: MAC_BIN.screencapture, args: ['-x', '-o', `-l${w.id}`, file], timeoutMs: 20_000 }, signal);
     } else if (this.platform === 'linux') {
+      if (linuxWayland(this.env)) throw new Error(LINUX_WAYLAND);
       const w = (await this.running(signal)).windows.find((x) => x.pid === app.pid);
       if (!w) throw new Error(`${app.name} has no window on screen. Bring it to the front with system_focus.`);
       await this.checked(linuxShot(w.id, file), signal);
@@ -3219,6 +3230,7 @@ export class SystemControl {
         });
       }
       case 'system_screenshot_window': {
+        if (p === 'linux' && linuxWayland(this.env)) throw new Error(LINUX_WAYLAND);
         const w = (await this.running(new AbortController().signal)).windows.find((x) => x.id === call.window);
         if (!w) throw new Error(`There is no window ${call.window} on screen. Use system_apps to see the windows.`);
         const what = `${w.app}${w.title ? ` — ${w.title}` : ''}`;
@@ -4094,7 +4106,7 @@ export class SystemControl {
    * time and Search stayed in front, so every desktop step after it failed (run 50579872061). Windows opens directly.
    */
   private byHand(): boolean {
-    if (this.platform !== 'mac') return false;
+    if (this.platform !== 'mac' && this.platform !== 'linux') return false;
     if (this.workMode() === 'background') return false;
     try {
       return this.deps.openLikeAPerson?.() === true;
@@ -4110,6 +4122,9 @@ export class SystemControl {
    * it could not be: then the caller opens it directly. Nothing here asks: the open itself was approved.
    */
   private async openByHand(name: string, signal: AbortSignal): Promise<{ how: string } | { why: string }> {
+    // Linux: each desktop has its own launcher (GNOME's Activities, KDE's KRunner, others), with no one way to drive
+    // and check it, so the app is opened directly and the answer says so (the setting is on, nothing is hidden).
+    if (this.platform === 'linux') return { why: 'each Linux desktop has its own app launcher, and FriedLiver does not drive them yet' };
     const mac = this.platform === 'mac';
     const step = async (call: SystemCall) => (await this.prepare(call)).run(signal);
     const pause = (ms: number) => new Promise((r) => setTimeout(r, this.deps.uiSettleMs === 0 ? 0 : ms));
@@ -4374,7 +4389,7 @@ export class SystemControl {
     if (v.error === 'secure') throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
     if (v.error === 'background') throw new Error('The app did not come to the front (is it running?), so no keys were sent. Open or focus it with system_open or system_focus, then try again.');
     // The Linux helper's own refusals (native/linux/friedliver-linux.py).
-    if (v.error === 'wayland') throw new Error('App control on Linux works in an X11 session only, and this one is Wayland. The user can log in with an "on Xorg" session to use it.');
+    if (v.error === 'wayland') throw new Error(LINUX_WAYLAND);
     if (v.error === 'nodisplay') throw new Error('FriedLiver has no desktop to work in (DISPLAY is not set).');
     if (v.error === 'noaccessibility') throw new Error("FriedLiver can't read that app's controls: it gives no accessibility tree (AT-SPI). Work from a screenshot with system_screenshot_window and system_ui_point instead.");
     if (v.error === 'noclipboard') throw new Error('The clipboard did not take the text (xclip is missing or failed).');
@@ -4656,7 +4671,6 @@ export class SystemControl {
     // Modifier keys held for this one action (shift+click, alt+drag): down just before it, let go just after, in
     // reverse order, by the helper in the same run. Never left down for a later step (skydive: held inputs).
     const hold = 'hold' in call && call.hold?.length ? call.hold : undefined;
-    if (hold && this.platform === 'linux') throw new Error('Holding keys with the pointer is not on Linux yet: click without them, or use system_ui_keys.');
     if (hold) text += ` holding ${hold.map((k) => HELD_WORDS[k][this.platform === 'mac' ? 0 : 1]).join('+')}`;
     // What the user approved, for the helper to compare with what is there once the app is in front.
     const expected = JSON.stringify({ window: at.window, role: typeof at.role === 'string' ? at.role : '', name: typeof at.name === 'string' ? at.name : '', ...(stroke.length ? { path: stroke } : {}), ...(hold ? { hold } : {}) });

@@ -164,20 +164,35 @@ describe('preparing it (screen.ts): the app under the pointer decides', () => {
     expect(m.screen('here')).toEqual([]);
   });
 
-  it('is not on Linux yet', async () => {
+  /** A Linux ScreenControl whose helper (friedliver-linux.py's screen commands) answers `answers[command]`. */
+  const linux = (answers: Record<string, object>) => {
     const runs: Exec[] = [];
     const screen = new ScreenControl({
       platform: 'linux',
-      run: async (e) => (runs.push(e), { code: 0, stdout: '{}', stderr: '' }),
+      run: async (e) => (runs.push(e), { code: 0, stdout: `${JSON.stringify({ trusted: true, ...answers[e.args[0]] })}\n`, stderr: '' }),
       ps: () => ({ file: 'ps', args: [] }),
       jxa: () => ({ file: 'jxa', args: [] }),
       helper: '/app/bin/friedliver-linux',
-      running: async () => ({ apps: [] }),
+      running: async () => ({ apps: [{ name: 'Mail', pid: 702 }] }),
       windowPicture: async () => {},
       guarded: (s, run) => run(s),
     });
-    await expect(screen.preparePointer({ tool: 'system_ui_point', at: 'pointer', action: 'click' })).rejects.toThrow(/not on Linux yet/);
+    return { screen, runs };
+  };
+
+  it('on Linux the helper reads the pointer (`here`) and what is there is named as on the Mac', async () => {
+    const { screen, runs } = linux({ here: { display: 1, x: 5, y: 6 }, point: MAIL, pointer: { ok: true } });
+    const p = await screen.preparePointer({ tool: 'system_ui_point', at: 'pointer', action: 'click' });
+    expect(p.text).toBe('Click button “Archive” in Mail under the pointer at (5, 6) on display 1');
+    expect(runs.find((e) => e.args[0] === 'here')?.args).toEqual(['here']);
+    expect(runs.find((e) => e.args[0] === 'point')?.args.slice(0, 4)).toEqual(['point', '1', '5', '6']);
     expect(runs.filter((e) => e.args[0] === 'pointer')).toEqual([]);
+  });
+
+  it('on Linux under Wayland (the helper answers "wayland") nothing is clicked', async () => {
+    const { screen, runs } = linux({ here: { error: 'wayland' } });
+    await expect(screen.preparePointer({ tool: 'system_ui_point', at: 'pointer', action: 'click' })).rejects.toThrow(/Wayland session .* nothing was clicked/);
+    expect(runs.filter((e) => e.args[0] === 'pointer' || e.args[0] === 'point')).toEqual([]);
   });
 
   it('on Windows the pointer is read by PowerShell (GetCursorPos) and the click goes as data only', async () => {
