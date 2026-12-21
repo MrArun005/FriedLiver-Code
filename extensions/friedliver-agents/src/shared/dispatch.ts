@@ -42,9 +42,16 @@ const NOT_TOPIC = new Set(
     'create open opened find search show look see start run use put set change add remove take try keep turn bring tell ask ' +
     'new another other one two thing things bit little lot way also yes yeah sure thanks thank ' +
     'app apps application window windows screen tab tabs page browser chrome safari edge firefox editor code vs vscode visual studio ' +
-    'file files folder computer mac pc desktop'
+    'file files folder computer mac pc desktop ' +
+    // Words almost any request may say, and the everyday apps (a Linux run: a new request went into an old chat over one
+    // such word).
+    'hello hi world text type typed write written word words line lines name list today tomorrow yesterday time ' +
+    'something everything anything nothing first last next back up down out off done good great nice right left top bottom ' +
+    'notes note notepad textedit terminal calculator calc kate gedit libreoffice soffice writer falkon finder explorer settings'
   ).split(' '),
 );
+/** Words before a thing that say it is one already there: "the game", "that flight", "my notes". */
+const REFERS = /^(?:the|that|this|those|these|my|our|your)$/;
 // A request that points back at something already there: "make it bigger", "change its colour", "do that again".
 const POINTS_BACK = /\b(it|its|it's|that|this|them|those|these|there)\b/i;
 
@@ -69,19 +76,36 @@ export function topicWords(text: string): Set<string> {
 }
 
 /**
- * Which task a request is about. The one sharing the most topic words with it (the most recent on a tie); else, for a
- * request that points back ("make it bigger") and says little else, the task last spoken to; else a new task.
+ * The words of a request said as a thing already there: right after "the", "that", "my"… or with one word between
+ * ("the game", "that cheap flight", "the reset button"; not "Delhi" in "the weather in Delhi").
+ */
+export function referredWords(text: string): Set<string> {
+  const out = new Set<string>();
+  const all = text.toLowerCase().replace(/colou?r/g, 'colour').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  all.forEach((w, i) => {
+    if (all.slice(Math.max(0, i - 2), i).some((b) => REFERS.test(b))) out.add(stem(w));
+  });
+  return out;
+}
+
+/**
+ * Which task a request is about. Only on purpose: it shares two topic words or more with what was asked of the task
+ * or what its agent answered, or one it says as a thing already there ("change the button colour of the game"); the
+ * one scoring most wins (the most recent on a tie). One word in passing is not enough (a Linux run: a new request
+ * went into an old chat because the words looked alike). Else, for a request that points back ("make it bigger") and
+ * says little else, the task last spoken to; else a new task.
  */
 export function pickTask(text: string, tasks: readonly TaskCard[], now: number): TaskPick {
   const live = tasks.filter((t) => t.busy || now - t.at < TASK_FORGET_MS);
   if (!live.length) return undefined;
   const mine = topicWords(text);
+  const referred = referredWords(text);
   let best: { card: TaskCard; shared: string[]; score: number } | undefined;
   for (const card of live) {
     const asked = topicWords(card.asked);
     const answered = topicWords(card.answered ?? '');
     const shared = [...mine].filter((w) => asked.has(w) || answered.has(w));
-    if (!shared.length) continue;
+    if (shared.length < 2 && !shared.some((w) => referred.has(w))) continue;
     const score = shared.reduce((n, w) => n + (asked.has(w) ? ASKED_WEIGHT : 1), 0);
     if (!best || score > best.score || (score === best.score && card.at > best.card.at)) best = { card, shared, score };
   }

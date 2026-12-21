@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { goesOnFrom, moreAsked, newTaskAfter, pickTask, splitTasks, stem, taskName, tasksLine, TASK_FORGET_MS, TASK_IT_MS, topicWords, type TaskCard } from '../src/shared/dispatch';
+import { goesOnFrom, moreAsked, newTaskAfter, pickTask, referredWords, splitTasks, stem, taskName, tasksLine, TASK_FORGET_MS, TASK_IT_MS, topicWords, type TaskCard } from '../src/shared/dispatch';
 
 const game: TaskCard = { chatId: 'game', asked: 'make a tic-tac-toe game in VS Code', at: 1000 };
 const flight: TaskCard = { chatId: 'flight', asked: 'and find me a flight to Delhi', at: 2000 };
@@ -12,6 +12,19 @@ describe('the brain: which task a request is about', () => {
     expect(pickTask('and find me a flight to Delhi', [game], 2000)).toBeUndefined();
     expect(pickTask('open a whiteboard and draw a tree', [game, flight], 3000)).toBeUndefined();
     expect(pickTask('change the button colour of the game', tasks, 4000)).toMatchObject({ chatId: 'game', why: 'topic', shared: ['game'] });
+  });
+
+  it('one word in passing is not enough: two shared words, or one said as a thing already there', () => {
+    // A Linux run: a new request went into an old chat because the words looked alike.
+    expect(pickTask('search the weather in Delhi', [flight], 3000)).toBeUndefined();
+    const notes: TaskCard = { chatId: 'notes', asked: 'write hello world in Notes', at: 1000 };
+    expect(pickTask('type hello in the terminal', [notes], 2000)).toBeUndefined();
+    expect(pickTask('Open Notes. Type hello.', [notes], 2000)).toBeUndefined();
+    // Said as the one already there, or two words of it: that task.
+    expect(pickTask('book that flight', [flight, board], 4000)).toMatchObject({ chatId: 'flight', shared: ['flight'] });
+    expect(pickTask('draw an apple tree on a whiteboard', [game, flight, board], 4000)).toMatchObject({ chatId: 'board' });
+    expect([...referredWords('change the button colour of the game')]).toEqual(['button', 'colour', 'game']);
+    expect(referredWords('the weather in Delhi').has('delhi')).toBe(false);
   });
 
   it('"Type hello." right after "Open Notes." is what to do there; a job of its own is not', () => {
