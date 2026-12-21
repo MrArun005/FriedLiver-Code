@@ -112,10 +112,11 @@ written anywhere. Only the words go to FriedLiver, over a local socket only you 
 for your language, it says so; turning on Dictation once (System Settings › Keyboard) downloads one. Details:
 [docs/VOICE.md](../docs/VOICE.md).
 
-**Maya's own voice (in progress).** Replies are spoken with the Mac's voice. *Voice › Maya* is for the voice Windows
-and Linux use; her pronouncer (`CompanionCore/Maya*.swift`, tested against the Windows Companion's output) and her
-sentence-by-sentence playback (`MayaSpeaker.swift`) are here, the model runner and its first-use download not yet, so
-for now that choice says "not on this Mac yet" and the Mac's voice speaks.
+**Maya's own voice.** *Voice › Maya* speaks with the voice Windows and Linux use (Kokoro-82M), made on this Mac
+by Microsoft's ONNX Runtime (`OnnxMaya.swift`). Picking her the first time downloads 209 MB once (the runtime, the
+model, her voice, two dictionaries), each checked by SHA-256 (`MayaInstaller.swift`); the menu shows how far. Once she
+has loaded she is the voice, unless you picked another. Until then, or if the download fails, the Mac's voice speaks.
+The model is let go after 5 minutes without a reply. Details in [docs/VOICE.md](../docs/VOICE.md).
 
 ## Prompt any app
 
@@ -214,7 +215,8 @@ Clipboard history is in memory only and is gone when you quit. Text over 100 KB 
 not kept, and neither is anything the copying app marks as concealed or transient (password managers,
 one-time codes). A file copied in Finder is not kept as a picture. Where the
 character sits, which one you chose and the folder you picked are saved in the app's preferences. Its only
-network requests are the update check and, when you ask for it, the update's download, both to GitHub.
+network requests are the update check and, when you ask for it, the update's download, both to GitHub; and, when
+you turn them on, Accurate Speech's model and Maya's voice files, from their pinned URLs on Hugging Face and GitHub.
 
 ## Build
 

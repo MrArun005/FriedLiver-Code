@@ -120,17 +120,38 @@ Where FriedLiver looks for her (only these places, from what each installer does
   itself on the first launch and on any launch while the microphone or speech recognition is not allowed, or the wake
   word is off with no talk shortcut; at most once a launch, and never while you are talking to her. It opens centred
   on the screen, lower when that would put it under Maya's button.
-- **Maya's own voice on the Mac (in progress).** The Mac speaks replies with the system voice (`VoiceSpeaker.swift`,
-  AVSpeechSynthesizer). *Voice › Maya* is the choice for the voice Windows and Linux use (Kokoro-82M, af_heart), and
-  what is there so far is: the pronouncer ported to Swift rule for rule (`CompanionCore/Maya.swift`,
-  `MayaLexicon.swift`, `MayaRules.swift`, from `companion-cross/src/maya-g2p.js`, `maya-rules.js`, `maya.js`), pinned
-  to the JavaScript's output by `Tests/CompanionCoreTests/MayaTests.swift`; the model, the voice and misaki's two
-  dictionaries pinned by URL, size and SHA-256 for a download on first use (`MayaFiles`, the same commits as on
-  Windows and Linux); and playback (`Companion/MayaSpeaker.swift`) that makes a reply one sentence or clause at a
-  time and plays each on an AVAudioEngine node as soon as it is made, so she starts after the first piece, not the
-  whole reply. Stop, × and barge-in stop her at once (`VoiceSpeaker.stop`). Not there yet: the code that runs the
-  model on the Mac and the download itself, so until then *Voice › Maya* says "not on this Mac yet" and the system
-  voice speaks. The voice choice stays as it was (Jarvis) until Maya is picked.
+- **Maya's own voice on the Mac.** *Voice › Maya* speaks with the voice Windows and Linux use (Kokoro-82M, af_heart),
+  made on the Mac. The parts:
+  - **The pronouncer**, ported to Swift rule for rule (`CompanionCore/Maya.swift`, `MayaLexicon.swift`,
+    `MayaRules.swift`, from `companion-cross/src/maya-g2p.js`, `maya-rules.js`, `maya.js`), pinned to the
+    JavaScript's output by `Tests/CompanionCoreTests/MayaTests.swift`.
+  - **The model runner** (`Companion/OnnxMaya.swift`): Microsoft's ONNX Runtime 1.32.0 for macOS arm64, the library
+    from the official release archive, opened with `dlopen` and called through its C API (`OrtGetApiBase` →
+    `GetApi(32)`; the places of the functions used are in `CompanionCore/MayaRuntime.swift` `OrtTable`, counted in that
+    release's `include/onnxruntime_c_api.h`). The session is made as `maya.js` makes it: the CPU, basic graph
+    optimisation, no memory arena, at most 6 threads; inputs `input_ids` int64 [1, n], `style` float32 [1, 256],
+    `speed` float32 [1]; output `waveform`, float32 at 24 kHz. It is opened at the first reply and let go after 5
+    minutes without one (`MayaIdle`), as on Windows and Linux.
+  - **The download, on first use** (`Companion/MayaInstaller.swift`): picking *Voice › Maya* fetches ONNX Runtime's
+    archive, the model, the voice and misaki's two dictionaries, 209 MB in all, over HTTPS from pinned URLs (`MayaFiles`,
+    `MayaRuntime`) into `~/Library/Application Support/FriedLiver Companion/maya`. Each is kept only when its size and
+    SHA-256 match. The menu item reads *Downloading Maya's voice… 34%* while it runs (the helper says it too). From the
+    archive only `libonnxruntime.1.32.0.dylib` and `LICENSE` are taken, by `/usr/bin/tar` with an argument list (no
+    shell) into a new folder inside hers; that folder must hold only regular files and folders, nothing outside it, and
+    the library must match its own pinned SHA-256 before it is moved into place. The archive is not kept. At every
+    launch after, the files are checked by SHA-256 and loaded without downloading anything.
+  - **Playback** (`Companion/MayaSpeaker.swift`): a reply is made one sentence or clause at a time and each piece plays
+    on an AVAudioEngine node as soon as it is made. Stop, × and barge-in stop her at once (`VoiceSpeaker.stop`). The
+    end of a reply (what continuous voice chat listens again after) comes once every piece has been made and played,
+    also when the last piece failed (`MayaPlayback`).
+  - **Which voice speaks** (`VoiceDefault`): the one picked in *Voice*; with none picked, Maya once her voice has
+    loaded and made a first word, otherwise Jarvis as before. A pick is kept: someone who chose the System Voice keeps
+    it. When the download, the check or the load fails, the system voice speaks and the helper says why in plain words.
+  - **Signing.** ONNX Runtime's library is signed only by its linker (ad hoc, no Team ID), read from its Mach-O
+    code-signature blob. The Companion is signed without the hardened runtime (`scripts/bundle.sh` passes no
+    `--options runtime` and no entitlements), so macOS does not apply library validation to it and `dlopen` of that
+    library is allowed. If the app is ever signed with the hardened runtime, this needs
+    `com.apple.security.cs.disable-library-validation` or ONNX Runtime signed with the app's own identity.
 
 ## Using it
 
