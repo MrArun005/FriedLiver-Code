@@ -176,7 +176,7 @@ Where FriedLiver looks for her (only these places, from what each installer does
   of (below 30%) are dropped too; the more accurate speech (whisper) gives no such number, and neither does the Mac's
   listener as it is used (it reads only the words). The rules are in `companion-cross/src/followUp.js` on Windows and,
   the same rules with the same words, in `companion-app/Sources/CompanionCore/FollowUp.swift` on a Mac.
-- **One session, by voice or typing.** **⌃⌥T** (Ctrl+Alt+T on Windows; also *Switch Voice ⇄ Typing* in the menu)
+- **One session, by voice or typing.** **⌃⌥T** (Ctrl+Alt+T on Windows, **Ctrl+Alt+Y** on Linux, changeable under *Settings › Switch Voice ⇄ Typing*; also *Switch Voice ⇄ Typing* in the menu)
   switches the Companion between listening and its typing field in the same session: from listening, what was heard
   and not yet sent goes into the field to edit (never words the editor already took), and the keyboard goes to it;
   from typing, it listens again with the typed draft as the start of what you say.
@@ -551,7 +551,10 @@ events the panel, the orb, `followUp.js` and the editor link take). Only the mic
   watches the key. So "hold, talk, let go" works because you stop talking; pressing it again sends what was heard.
   Presses that come less than a second after the last one are taken as the key repeating while held and ignored.
   Ctrl+Alt+F (start or stop a session) is registered as on Windows; Ctrl+Alt+T is not, since Ubuntu's desktop
-  opens a terminal with it (the menu's *Switch Voice ⇄ Typing* does it).
+  opens a terminal with it: Voice ⇄ Typing is **Ctrl+Alt+Y** there (`companion-cross/src/switch-shortcut.js`; also
+  Ctrl+Alt+U or Ctrl+Shift+Y under *Settings › Switch Voice ⇄ Typing*, or off). That Ctrl+Alt+Y is free on GNOME, KDE
+  Plasma and Xfce by default is from those desktops' known shortcut lists, not checked on each (unverified); a
+  shortcut another app holds is not registered and the Companion says so.
 - **The wake word** ("Hey Maya", or "Maya" first), off until turned on (*Settings › Wake Word*, or the first-run
   setup, whose row starts ticked as on Windows): whisper on each stretch of speech, below. With it come *Mute Wake
   Word* (Ctrl+Alt+M), *Sensitivity* and *Keep Listening* (listening on after an answer, without the name, filtered by
@@ -966,7 +969,7 @@ Registered where `SystemControl` is made:
 write the notes.
 
 **Starting and stopping.** From the Companion's menu (**Take Notes of a Call**), the red tile on the bar over
-the character, the shortcut (**⌃⌥N** on the Mac, **Ctrl+Alt+N** on Windows), or by saying "take notes" to the
+the character, the shortcut (**⌃⌥N** on the Mac, **Ctrl+Alt+N** on Windows and Linux), or by saying "take notes" to the
 Companion. While it listens, the character wears a **red dot**, and a badge beside it says **"Taking notes ·
 12:34"**. The badge stays on top of every window and Space, is not tucked away with the character, and comes back
 if hidden. One click on it stops, and so do the menu, the tile, the shortcut, or saying "stop taking notes".
@@ -985,7 +988,13 @@ because of where it was heard, not by guessing:
     before asking: it wants only the sound, and nothing of the screen is used or kept.
   - **Windows**: WASAPI loopback of the default output device, in the same fixed helper style as voice
     (`companion-cross/src/notes-win.js`: no shell, JSON lines, nothing it is given is run).
-- **Linux**: not yet; the tile is greyed and says *"Notes aren't available on Linux yet"*.
+  - **Linux** (`companion-cross/src/notes-linux.js`): the sound server's monitor of the default output, read by
+    `parec --device=@DEFAULT_MONITOR@` as raw 16 kHz mono samples on its standard output (PulseAudio, and
+    PipeWire's PulseAudio server). The server resolves which device that is and converts the sound, so nothing
+    guesses at Chromium's translated "Monitor of …" device labels. Without `parec` (the `pulseaudio-utils`
+    package), only your side is heard and the Companion says so. The microphone is Chromium's own input, as for
+    voice, in a hidden window with a session of its own. **Not yet tried on a real Linux desktop or call**;
+    whether PipeWire's server answers `@DEFAULT_MONITOR@` as PulseAudio does is unverified.
 - Without headphones the microphone also hears the speakers. Words on "You" that match what "Others" said a
   moment before or after are treated as that echo and kept once, as Others.
 
@@ -994,6 +1003,9 @@ because of where it was heard, not by guessing:
   audio per request, so each side rolls to a new request at a pause after 25 s, or at 50 s whatever is being
   said, and the audio carries on into the new request without a gap (`RollingPolicy`).
 - On Windows, System.Speech. The loopback audio reaches its recognizer through a stream held in memory.
+- On Linux, whisper.cpp (the model voice uses, so it must be downloaded first). Each side is cut into stretches of
+  speech (700 ms of quiet ends one; 25 s of speech is cut), each transcribed alone, one at a time; the samples are
+  wiped once heard. Words come per stretch, not as they are said.
 
 **The audio is never written to disk and never leaves the computer.** Only text is kept:
 - the transcript, while it listens;

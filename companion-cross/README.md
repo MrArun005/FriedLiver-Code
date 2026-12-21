@@ -34,7 +34,9 @@ puts it away. The tray icon has the same things, in the same order, as the syste
 - **Helper** — *Show the Helper (capture, copy, read)* (off at first; an install that showed the character keeps
   it), *Do Its Move*, *Use Its Power*, the *Reactions* and *Wander About* switches, then its **look**: the eight
   that come with it, then your own, a set to each folder. A look never changes what you say: always “Hey Maya”.
-- **Settings** — *Open at Login*, *Choose Characters Folder…*, and on Windows the *Hold to Talk* shortcut.
+- **Settings** — *Open at Login* (on Linux an XDG autostart entry in `~/.config/autostart`, `src/autostart-linux.js`),
+  *Choose Characters Folder…*, the *Hold to Talk* shortcut and the *Switch Voice ⇄ Typing* shortcut (Ctrl+Alt+T on
+  Windows, Ctrl+Alt+Y on Linux, where Ctrl+Alt+T opens a terminal: `src/switch-shortcut.js`).
 - **Quit Companion**.
 
 One global shortcut summons it from anywhere — **⌘⇧Space** on a Mac, **Ctrl⇧Space** on Windows and Linux:
@@ -88,14 +90,16 @@ is turned into text on this PC, a stretch of speech at a time, to hear her name;
 (`src/wake-linux.js`; off and muted, the microphone is closed). Not yet tried on a real Linux desktop.
 Details: [docs/VOICE.md](../docs/VOICE.md#voice-on-linux).
 
-**Take notes of a call** (Windows): click the red tile on the bar (or *Take Notes of a Call* in the menu,
+**Take notes of a call** (Windows, Linux): click the red tile on the bar (or *Take Notes of a Call* in the menu,
 **Ctrl+Alt+N**, or say "take notes"). The Companion hears both sides on this PC: the microphone ("You") and what
 the PC plays ("Others", through WASAPI loopback of the default output). It turns them into text with Windows'
 own recognizer and never writes the audio. While it listens, the character wears a red dot and a badge says
 "Taking notes · 12:34"; one click stops. FriedLiver's agent writes the notes, which are saved as
 `Meeting notes – <date time>.md` in `Documents\FriedLiver Notes` (or a folder you choose) with the transcript
-folded under them. A one-time sheet first reminds you to tell the others in the call. On Linux the tile is
-greyed: notes aren't available there yet. Details: [docs/VOICE.md](../docs/VOICE.md#meeting-notes).
+folded under them. A one-time sheet first reminds you to tell the others in the call. On Linux the other side is
+the sound server's monitor of the default output, read by `parec` (pulseaudio-utils; without it only your side),
+and both sides are heard by whisper, so the speech model must be downloaded first (`src/notes-linux.js`; not yet
+tried on a real Linux desktop). Details: [docs/VOICE.md](../docs/VOICE.md#meeting-notes).
 
 ## Maya, its voice
 
@@ -232,7 +236,7 @@ and keeps each as an artifact. Builds there are unsigned, so the first open need
 - `src/claude-hooks.js` — hearing from Claude Code: its settings, what a hook says, which window it is (tested).
 - `src/cards.html`, `src/preload-cards.js` — the notification cards.
 - `src/voice.js` (tested), `src/voice-win.js`, `src/voice-link.js`, `src/voice.html`, `src/preload-voice.js` — talking to FriedLiver: the protocol, the Windows speech helper, the connection to the editor, and the panel. `src/voice-linux.js` (tested), `src/mic.html`, `src/preload-mic.js` — the microphone on Linux, through Chromium, for whisper. `src/wake-linux.js` (tested) — the wake word on Linux: whisper on each stretch of speech.
-- `src/notes.js` (tested), `src/notes-win.js`, `src/notes.html`, `src/consent.html`, `src/preload-notes.js`, `src/preload-consent.js` — taking notes of a call: the transcript, file and consent logic, the loopback + microphone helper, the badge, and the one-time sheet.
+- `src/notes.js` (tested), `src/notes-win.js`, `src/notes-linux.js` (tested), `src/notes.html`, `src/consent.html`, `src/preload-notes.js`, `src/preload-consent.js` — taking notes of a call: the transcript, file and consent logic, the loopback + microphone helper, the badge, and the one-time sheet.
 - `src/powers.js` — the powers' drawing code; the Mac app ships the same file.
 - `src/vault.js` — the encrypted password store (no Electron; tested).
 - `src/preload-character.js`, `src/preload-passwords.js` — the only bridges between a window and the app; the character window's has no password access.
