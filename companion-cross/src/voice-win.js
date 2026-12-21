@@ -772,6 +772,8 @@ const finished = (text) => /[.?!]["')\]]?$/.test(text);
 
 const RING_MS = 8000;
 const BYTES_PER_MS = 32;
+/** With COMPANION_DEBUG: what the listener did with a wake and what whisper heard (the Linux Hey Maya check prints it). */
+const debug = (...a) => { if (process.env.COMPANION_DEBUG) console.log('listener:', ...a); };
 
 /**
  * Same events as WinListener (listening, partial, final, level, released, wake, error…), with the words from whisper.
@@ -820,6 +822,7 @@ class WhisperListener {
       case 'wake':
         if (e.front) this.front = e.front;
         this.wakeCut = this.capturing && Number.isSafeInteger(e.micMs) ? { at: e.micMs * BYTES_PER_MS, time: Date.now() } : null;
+        debug(`wake "${e.heard || ''}" micMs ${e.micMs} capturing ${this.capturing} captured ${this.capturedBytes} B, ring ${this.ringBytes} B`);
         return this.onEvent(e);
       // The recognizer's own words are not used here.
       case 'partial': case 'final': case 'phrase': case 'listening': case 'level': return undefined;
@@ -888,11 +891,12 @@ class WhisperListener {
 
   async words() {
     const audio = this.ep.audio();
-    if (!audio.length) return '';
+    if (!audio.length) { debug('words: the endpointer kept no audio'); return ''; }
     try {
       const { beam, timeoutMs } = this.hearing() || {};
       const r = await this.transcribeImpl(Buffer.from(audio), { bin: this.bin, model: this.model, promptText: whisper.prompt(this.names(), this.apps(), this.recent()), ...(beam ? { beam } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
       const said = stripWake(r.text, this.names());
+      debug(`whisper on ${audio.length} B: "${r.text}" -> "${said}"`);
       if (said !== String(r.text || '').trim()) this.namedText = said;
       return said;
     } catch (err) {
@@ -939,7 +943,9 @@ class WhisperListener {
     // Said in one breath with the wake word: from where the wake word ended.
     const cut = this.wakeCut && Date.now() - this.wakeCut.time < 6000 ? this.wakeCut.at : null;
     this.wakeCut = null;
-    if (cut != null) for (const r of this.ring) { const from = Math.max(0, cut - r.at); if (from < r.pcm.length) this.feed(r.pcm.subarray(from)); }
+    let fed = 0;
+    if (cut != null) for (const r of this.ring) { const from = Math.max(0, cut - r.at); if (from < r.pcm.length) { fed += r.pcm.length - from; this.feed(r.pcm.subarray(from)); } }
+    debug(`start: cut ${cut} B, ring from ${this.ring.length ? this.ring[0].at : '-'} to ${this.capturedBytes} B, fed ${fed} B, capturing ${this.capturing}`);
   }
 
   async stop() {

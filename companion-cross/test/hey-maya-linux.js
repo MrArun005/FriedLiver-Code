@@ -106,7 +106,7 @@ async function editor() {
   console.log(`what arrived on the voice link: ${lines.join('; ') || 'nothing'}`);
   console.log(`video: ${video} (${fs.existsSync(video) ? fs.statSync(video).size : 0} bytes)`);
   // What the app said about its microphone and whisper (COMPANION_DEBUG): Electron's own noise left out.
-  const said = fs.readFileSync(path.join(out, 'hey-maya-linux.log'), 'utf8').split('\n').filter((l) => /microphone|whisper|wake/i.test(l) && !/^\[\d+:/.test(l));
+  const said = fs.readFileSync(path.join(out, 'hey-maya-linux.log'), 'utf8').split('\n').filter((l) => /microphone|whisper|wake|listener:/i.test(l) && !/^\[\d+:/.test(l));
   console.log(said.length ? `the app said:\n  ${said.slice(-30).join('\n  ')}` : 'the app said nothing about its microphone');
   if (!final) throw new Error('the request did not arrive on the voice link ("open the text editor and type hello")');
   console.log(`arrived: "${final.text}"`);
