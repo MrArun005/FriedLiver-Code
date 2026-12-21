@@ -21,17 +21,18 @@ function listener() {
   const events = [];
   const sent = [];
   const waiting = [];
+  const failing = [];
   const l = new voiceWin.WhisperListener((e) => events.push(e), {
     bin: 'w', model: 'm',
     helper: (onEvent) => ({
       send: (w) => { sent.push(w); if (w === 'capture-on') onEvent({ kind: 'capturing', on: true }); if (w === 'capture-off') onEvent({ kind: 'capturing', on: false }); },
       wakeOn() {}, wakeOff() {}, dispose() {},
     }),
-    transcribeImpl: () => new Promise((resolve) => waiting.push(resolve)),
+    transcribeImpl: () => new Promise((resolve, reject) => { waiting.push(resolve); failing.push(reject); }),
   });
   const speak = (ms) => { for (let i = 0; i < ms / 50; i++) l.samples(tone(50)); };
   const release = async (text) => { waiting.shift()({ text, ms: 5 }); for (let i = 0; i < 5; i++) await tick(); };
-  return { l, events, sent, waiting, speak, release, finals: () => events.filter((e) => e.kind === 'final').map((e) => e.text) };
+  return { l, events, sent, waiting, failing, speak, release, finals: () => events.filter((e) => e.kind === 'final').map((e) => e.text) };
 }
 
 module.exports = (async () => {
@@ -94,10 +95,27 @@ module.exports = (async () => {
     assert.deepStrictEqual(t.finals(), ['Open the text editor and type hello.']);
   }
 
+  // whisper failing on a dropped request does not end the next one, nor keep it busy.
+  {
+    const t = listener();
+    t.l.start(false);
+    t.speak(900);
+    t.l.stop();
+    await tick();
+    t.l.cancel();
+    t.l.start(false);
+    assert.strictEqual(t.l.busy, false, "the last request's work is not this one's");
+    t.failing[0](new Error('whisper timed out'));
+    for (let i = 0; i < 5; i++) await tick();
+    assert.ok(!t.events.some((e) => e.kind === 'error'), 'no error for a dropped request');
+    assert.strictEqual(t.l.active, true, 'the next request still listens');
+  }
+
   // main.js: its own end (voiceFinish's fallback) drops the listener before it sends the words it has.
   const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
   const finish = mainJs.slice(mainJs.indexOf('function voiceFinish()'), mainJs.indexOf('function voiceClose()'));
   assert.ok(/listener\?\.cancel\(\);\r?\n\s*voiceEvent\(\{ kind: 'final', text: voiceNow\.words \}\);/.test(finish), 'cancelled, then ended with the words so far');
+  assert.ok(/listener\.busy\) \{ voiceFinishing = setTimeout\(giveUp, 250\); return; \}/.test(finish), 'not while whisper works on them');
   // Its clock: never while whisper works on a request that heard speech, and speech heard counts as something said.
   assert.ok(/if \(endsItself && listener\.busy\) return;/.test(mainJs), "the clock waits for whisper's words");
   assert.ok(/const heard = voiceNow\.heardAny \|\| endsItself;/.test(mainJs), 'speech heard is something said');

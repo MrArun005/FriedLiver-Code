@@ -21,6 +21,8 @@ const vad = require('./vad');
 const { Resampler, okRate } = require('./voice-linux');
 
 const BYTES_PER_MS = 32; // 16 kHz mono 16-bit
+const FRAME_BYTES = 20 * BYTES_PER_MS; // vad.js's frame
+const SLICE_BYTES = 5 * FRAME_BYTES;
 /** A stretch of speech ends after this much quiet: a short pause inside a sentence does not cut it. */
 const PAUSE_MS = 700;
 /** Shorter stretches are not transcribed (a cough, a click). */
@@ -52,11 +54,23 @@ class Side {
     this.baseMs = 0; // ms of this side's sound before the current endpointer
     this.floor = null;
     this.startMs = -1; // where the current stretch began, in ms of this side's sound
+    this.rest = Buffer.alloc(0); // less than a frame, for the next push
     this.lastLevel = -Infinity; // when the level was last said, in ms of this side's sound
   }
 
+  /**
+   * In whole 20 ms frames, a tenth of a second at a time: the sound server may hand over seconds at once, with a pause
+   * and the next words in one piece, and a stretch is cut at the pause, not in the middle of those words.
+   */
   push(pcm) {
     if (!pcm || !pcm.length) return;
+    const all = this.rest.length ? Buffer.concat([this.rest, pcm]) : pcm;
+    const whole = all.length - (all.length % FRAME_BYTES);
+    for (let at = 0; at < whole; at += SLICE_BYTES) this.slice(all.subarray(at, Math.min(whole, at + SLICE_BYTES)));
+    this.rest = Buffer.from(all.subarray(whole));
+  }
+
+  slice(pcm) {
     if (!this.ep) {
       this.ep = new vad.Endpointer({ pauseMs: this.pauseMs, endMs: 3_600_000, minRms: this.minRms });
       if (this.floor != null) this.ep.floor = this.floor;

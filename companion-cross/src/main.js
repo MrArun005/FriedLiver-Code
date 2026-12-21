@@ -1097,7 +1097,10 @@ async function voiceStart(mode, to = null, followUp = false, prefix = '', keepWi
   if (LINUX_VOICE) { const why = linuxNotReady(); if (why) { whisperPrepare(); say(why, { sticky: true }); return; } }
   if (notesNow.id) { say('Taking notes: say "stop taking notes", or click the red dot', { sticky: true }); return; }
   clearTimeout(voiceHide);
-  hush(); // you talk: it stops talking
+  // You talk: it stops talking. Listening again after her answer, the echo of it is still dropped (spokeReply).
+  const echo = followUp ? echoUntil : 0;
+  hush();
+  echoUntil = echo;
   if (mayaOn() && settings.speakReplies !== false) mayaHost().warm();
   else if (settings.speakReplies !== false) mayaFetch();
   voiceLink = voiceLink || new VoiceLink(voiceReply);
@@ -1505,12 +1508,16 @@ function voiceFinish() {
   listener?.stop();
   // The listener did not end it in time (whisper slow): it ends here with the words so far, and the listener is dropped
   // first, so its own final, when it comes, cannot end the next request too and send these words again.
-  voiceFinishing = setTimeout(() => {
+  // While whisper still works on the words it waits for them (whisper has a time limit of its own): a held request has
+  // no words before that, so ending it here sent it empty on a slow computer.
+  const giveUp = () => {
+    if (voiceNow.utterance && listener && listener.busy) { voiceFinishing = setTimeout(giveUp, 250); return; }
     voiceFinishing = null;
     if (!voiceNow.utterance) return;
     listener?.cancel();
     voiceEvent({ kind: 'final', text: voiceNow.words });
-  }, 5000);
+  };
+  voiceFinishing = setTimeout(giveUp, 5000);
 }
 /** Dropped: what was not sent is not sent, and the panel goes. */
 function voiceClose() {

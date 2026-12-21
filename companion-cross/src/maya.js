@@ -96,6 +96,9 @@ async function fetchOne(f, final, { fetchImpl, onProgress }) {
   const part = `${final}.part`;
   const hash = crypto.createHash('sha256');
   const out = fs.createWriteStream(part);
+  // A full disk or a folder it may not write: the download fails and says so, instead of waiting for ever.
+  const broke = new Promise((_, reject) => out.on('error', reject));
+  broke.catch(() => {});
   let got = 0;
   let shown = 0;
   try {
@@ -103,10 +106,10 @@ async function fetchOne(f, final, { fetchImpl, onProgress }) {
       got += chunk.length;
       if (got > f.bytes) throw new Error(`the download is bigger than ${f.file}`);
       hash.update(chunk);
-      if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+      if (!out.write(chunk)) await Promise.race([broke, new Promise((r) => out.once('drain', r))]);
       if (got - shown >= 1024 * 1024) { shown = got; onProgress(got); }
     }
-    await new Promise((resolve, reject) => out.end((err) => (err ? reject(err) : resolve())));
+    await Promise.race([broke, new Promise((resolve, reject) => out.end((err) => (err ? reject(err) : resolve())))]);
     const sum = hash.digest('hex');
     if (got !== f.bytes || sum !== f.sha256) throw new Error(`${f.file} did not match its checksum (${got} bytes, sha256 ${sum.slice(0, 12)}…)`);
     fs.renameSync(part, final);

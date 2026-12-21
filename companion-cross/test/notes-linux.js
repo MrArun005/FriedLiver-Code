@@ -37,6 +37,13 @@ module.exports = (async () => {
     const s2 = new nl.Side('others', { onStretch: (pcm) => long.push(pcm.length / 32), maxMs: 2000 });
     for (let i = 0; i < 10; i++) s2.push(sound(500, true));
     assert.ok(long.length >= 2 && long.every((ms) => ms <= 2800), `long speech is cut: ${long}`);
+    // Seconds of sound handed over at once, in pieces of odd length: cut at the pause, not in the middle of the next words.
+    const lump = [];
+    const s4 = new nl.Side('others', { onStretch: (pcm) => lump.push(pcm.length / 32) });
+    const all = Buffer.concat([sound(1000, true), sound(900, false), sound(1500, true), sound(900, false)]);
+    for (const [a, b] of [[0, 77_777], [77_777, all.length]]) s4.push(all.subarray(a, b));
+    assert.strictEqual(lump.length, 2, 'two stretches');
+    assert.ok(lump[0] < 1500 && lump[1] >= 1500 && lump[1] < 2100, `each its own words: ${lump}`);
     // flush hands on what is held.
     const held = [];
     const s3 = new nl.Side('you', { onStretch: (pcm) => held.push(pcm.length) });

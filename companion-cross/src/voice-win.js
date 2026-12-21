@@ -806,10 +806,12 @@ class WhisperListener {
     this.capturing = false;
     this.wakeCut = null; // { at: byte offset in the capture, time }
     this.active = false;
+    this.turn = 0; // bumps at each start: what whisper still does for an earlier request is not this one's
     this.gen = 0; // bumps when the speech goes on: older transcripts are dropped
     this.best = null; // { gen, text }
     this.namedText = null; // the last words whisper heard after the name (namedMark)
     this.front = '';
+    this.working = 0; // transcriptions on their way for this request (busy)
   }
 
   fromHelper(e) {
@@ -895,22 +897,24 @@ class WhisperListener {
   async words() {
     const audio = this.ep.audio();
     if (!audio.length) { debug('words: the endpointer kept no audio'); return ''; }
-    this.working = (this.working || 0) + 1;
+    const turn = this.turn;
+    this.working++;
     try {
       const { beam, timeoutMs } = this.hearing() || {};
       const r = await this.transcribeImpl(Buffer.from(audio), { bin: this.bin, model: this.model, promptText: whisper.prompt(this.names(), this.apps(), this.recent()), ...(beam ? { beam } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
       const said = stripWake(r.text, this.names());
       debug(`whisper on ${audio.length} B: "${r.text}" -> "${said}"`);
-      if (said !== String(r.text || '').trim()) this.namedText = said;
+      if (turn === this.turn && said !== String(r.text || '').trim()) this.namedText = said;
       return said;
     } catch (err) {
-      if (!this.active) return null;
+      // The request it was for is over (dropped, or the next one began): its failure does not end the next one.
+      if (!this.active || turn !== this.turn) return null;
       this.onFailure(err);
       this.onEvent({ kind: 'error', code: 'recognition', message: `Speech to text didn't work: ${voice.clean(err.message).slice(0, 200)}` });
       this.end();
       return null;
     } finally {
-      this.working--;
+      if (turn === this.turn) this.working--;
     }
   }
 
@@ -934,6 +938,8 @@ class WhisperListener {
     // final, so the last request went to FriedLiver twice.
     const stale = this.active;
     if (stale) { this.gen++; this.ep?.clear(); }
+    this.turn++;
+    this.working = 0;
     this.active = true;
     this.hold = !!watchSpace;
     this.best = null;

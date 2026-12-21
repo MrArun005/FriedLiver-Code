@@ -44,5 +44,7 @@ module.exports = (async () => {
   assert.ok(mainJs.includes('allowed: () => !herVoice() &&'), 'the Linux wake word waits while she may be heard');
   assert.ok(mainJs.includes('if (!id && herVoice()) { setTimeout(wakeListen, 200); return; }'), "Windows' wake recognizer: her name in her voice is no wake");
   assert.ok(/function spokeReply\(\) \{\r?\n\s*speakingUntil = 0;\r?\n\s*echoUntil = Date\.now\(\) \+ ECHO_MS;/.test(mainJs), 'after she ends, the echo time');
+  // Listening again after her answer hushes first: that must not clear the echo time it has just set.
+  assert.ok(/const echo = followUp \? echoUntil : 0;\r?\n\s*hush\(\);\r?\n\s*echoUntil = echo;/.test(mainJs), 'the echo time outlives the hush');
   console.log('Maya does not hear herself: ok');
 })();

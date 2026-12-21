@@ -149,6 +149,9 @@ fs.unlinkSync(file);
     assert.deepStrictEqual(fs.readdirSync(dir2), [], 'a mismatch keeps nothing');
     await assert.rejects(m.download(dir2, { files: { model: { ...files.model, url: 'http://huggingface.co/m' } }, fetchImpl: fetchOf({}) }), /HTTPS/);
     await assert.rejects(m.download(dir2, { files, fetchImpl: async (_url) => ({ ok: true, status: 200, url: 'http://elsewhere/m', body: (async function* () { yield a; })() }) }), /left HTTPS/);
+    // A file it cannot write (a folder in its place here; a full disk alike): it fails, it does not wait for ever.
+    fs.mkdirSync(path.join(dir2, files.model.file + '.part'));
+    await assert.rejects(m.download(dir2, { files, fetchImpl: fetchOf({ 'https://huggingface.co/m': a, 'https://huggingface.co/v': b }) }), /EISDIR|EPERM|EACCES/);
     console.log('maya voice download: ok');
   })().catch((err) => { console.error(err); process.exitCode = 1; });
 
