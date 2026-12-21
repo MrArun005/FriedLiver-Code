@@ -92,6 +92,8 @@ WAYLAND_SCREEN = ('apps', 'displays')
 TIMEOUT_S = float(ENV.get('FL_LINUX_TIMEOUT_S', '10'))
 SETTLE_S = 0.15
 TYPE_DELAY_MS = int(ENV.get('FL_LINUX_TYPE_DELAY_MS', '8'))
+RETURN_WAIT_S = 1.0  # at most, for a typed line to show in the field before Return
+RETURN_PAUSE_S = 0.1  # before Return, where the field cannot be read
 DRAG_STEPS = 16
 PER_PARENT = 80
 READ_DEADLINE_S = 12
@@ -595,6 +597,33 @@ def framed(e, front):
             return {}
         r = (x0, y0, x1 - x0, y1 - y0)
     return {'frame': [float(v) for v in r]}
+
+
+def typing_steps(value):
+    """The order text is typed in: ('type', line) for each line with something on it, and ('return', the line just
+    before) between lines. xdotool types a newline as the Linefeed key, which GTK and most toolkits ignore, so a newline
+    is the Return key; and the line before it is waited for (line_arrived) first, since an address bar takes Return as
+    soon as it comes, with whatever of the line has arrived by then ("…/file" then Return went to "…/fil")."""
+    steps, prev = [], None
+    for line in value.replace('\r\n', '\n').replace('\r', '\n').split('\n'):
+        if prev is not None:
+            steps.append(('return', prev))
+        if line:
+            steps.append(('type', line))
+        prev = line
+    return steps
+
+
+def line_arrived(field, line):
+    """Before a Return: until the line just typed shows in the field, as soon as it does, for at most RETURN_WAIT_S. A
+    field that cannot be read (no AT-SPI tree, or no text in it to read) gets a short pause instead. False only when
+    the field can be read and the line never showed."""
+    if not line:
+        return True
+    if field is not None and text_of(field) is not None:
+        return wait_until(lambda: line in (text_of(field) or ''), RETURN_WAIT_S, 0.03)
+    time.sleep(RETURN_PAUSE_S)
+    return True
 
 
 def focused_in(front, limit=4000):
@@ -1190,13 +1219,21 @@ def ui_main():
         if front is not None and (target is None or not takes_text(target)):
             fail('notext')
         before = text_of(target) if target is not None else None
-        # xdotool types a newline as the Linefeed key, which GTK and most toolkits ignore: type each line, and Return between.
-        for i, line in enumerate(value.replace('\r\n', '\n').replace('\r', '\n').split('\n')):
-            if i:
+        field = target
+        for step, line in typing_steps(value):
+            if step == 'return':
+                if line and front is not None:
+                    # A Return can move the keyboard on (a search runs, a page opens): the line goes to what has it now.
+                    if field is None or not has(field, 'FOCUSED'):
+                        field = focused_in(front)
+                    if field is not None and is_secure(field):
+                        fail('secure')
+                if not line_arrived(field, line):
+                    fail('the line did not all arrive in the field, so Return was not pressed')
                 r = x('xdotool', 'key', '--clearmodifiers', 'Return')
                 if r.returncode != 0:
                     fail('the key events could not be made')
-            if line:
+            else:
                 r = x('xdotool', 'type', '--clearmodifiers', '--delay', str(TYPE_DELAY_MS), '--', line, timeout=max(TIMEOUT_S, len(line) * TYPE_DELAY_MS / 1000 * 3 + 5))
                 if r.returncode != 0:
                     fail('the key events could not be made')
