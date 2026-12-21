@@ -203,3 +203,35 @@ jobs:
             companion-cross/dist/*.AppImage
             companion-cross/dist/*.deb
           if-no-files-found: warn
+      # "Hey Maya, open the text editor and type hello", said aloud to the real Companion (electron . under Xvfb):
+      # PulseAudio with a null sink whose monitor is the default source, so what is played into the sink is what the
+      # app's microphone hears; the sentence spoken by Piper as the voice bench makes its clips (voice-bench.yml, the
+      # same pinned voice and checksums); the wake word turned on in the app's settings file (off by default on
+      # Linux); a stand-in FriedLiver on the voice link records what arrives, and the request must be among it. The
+      # screen is recorded with ffmpeg (x11grab). Last in the job, so a miss here does not hold back the packages.
+      - name: Say "Hey Maya" to the Companion (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: |
+          sudo apt-get install -y -qq pulseaudio pulseaudio-utils ffmpeg xvfb openbox
+          pulseaudio --check 2>/dev/null || pulseaudio -D --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=maya_sink sink_properties=device.description=maya_sink
+          pactl set-default-sink maya_sink
+          pactl set-default-source maya_sink.monitor
+          pactl info | grep -E 'Default (Sink|Source)'
+          python3 -m venv "$RUNNER_TEMP/piper"
+          "$RUNNER_TEMP/piper/bin/pip" install -q piper-tts==1.9.2
+          base=https://huggingface.co/rhasspy/piper-voices/resolve/58a8b9408e89ae616f72cdef2df05ebce43aa58d/en/en_US/ljspeech/high
+          voice="$RUNNER_TEMP/voice"
+          mkdir -p "$voice"
+          curl -fsSL -o "$voice/v.onnx" "$base/en_US-ljspeech-high.onnx"
+          curl -fsSL -o "$voice/v.onnx.json" "$base/en_US-ljspeech-high.onnx.json"
+          printf '%s  %s\n' 5d4f08ba6a2a48c44592eed3ce56bf85e9de3dd4e20df90541ae68a8310c029a "$voice/v.onnx" 7e1f4634af596d83cca997fb7a931ba80b70f8a316a2655ee69c55365e0ace14 "$voice/v.onnx.json" | sha256sum -c
+          printf '%s\n' 'Hey Maya, open the text editor and type hello.' | "$RUNNER_TEMP/piper/bin/python" -m piper -m "$voice/v.onnx" -c "$voice/v.onnx.json" --length-scale 1.1 --sentence-silence 0.35 -f "$RUNNER_TEMP/hey-maya.wav"
+          xvfb-run -a -s "-screen 0 1280x800x24" sh -c 'openbox & sleep 1; node test/hey-maya-linux.js "$RUNNER_TEMP/hey-maya.wav" maya_sink hey-maya'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && runner.os == 'Linux'
+        with:
+          name: companion-linux-hey-maya
+          path: companion-cross/hey-maya/
+          if-no-files-found: warn
