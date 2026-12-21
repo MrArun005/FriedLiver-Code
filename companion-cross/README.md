@@ -80,7 +80,8 @@ changes the shortcut (Ctrl+Alt+Space, Ctrl+Shift+Space, Alt+Shift+Space) or turn
 recording is written anywhere. Windows.Media.SpeechRecognition is not used, because its dictation goes through
 Microsoft's online service. Only the words go to FriedLiver, over a local pipe only you can open. A PC without a
 speech language installed says so (Settings › Time & language › Speech). On **Linux** click Maya at the top or
-press Ctrl+Alt+Space and talk, or turn on *Settings › Wake Word* and say "Hey Maya" (or "Maya" first); it is sent
+press Ctrl+Alt+Space and talk, or turn on *Settings › Wake Word* (off until you do on Linux, for now: it works best
+as "Hey Maya" there) and say "Hey Maya" (or "Maya" first); it is sent
 when you stop. There whisper.cpp hears it, from Chromium's own microphone input (`src/voice-linux.js`). Linux has
 no speech recognizer of its own to listen for her name, so with the wake word on, **what is said near the computer
 is turned into text on this PC, a stretch of speech at a time, to hear her name; nothing of it is kept or sent**

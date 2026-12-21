@@ -155,7 +155,8 @@ Where FriedLiver looks for her (only these places, from what each installer does
   what to do; it is sent when you stop talking (the same 300 ms pause and 1.5 s quiet as on Windows), or press the
   shortcut again. Or turn on *Settings › Wake Word* and say "Hey Maya": there whisper hears her name too, which
   means what is said near the computer is turned into text on it while the wake word listens
-  ([The wake word on Linux](#the-wake-word-on-linux)). Heard by whisper.cpp only, so the speech model must be
+  ([The wake word on Linux](#the-wake-word-on-linux)). On Linux it is **off until you turn it on**, for now: the
+  setup's row starts unticked, and the menu says *Works best as “Hey Maya” on Linux for now*. Heard by whisper.cpp only, so the speech model must be
   downloaded first (the first click, or turning the wake word on, starts that). See [Voice on Linux](#voice-on-linux):
   **not yet tried on a real Linux desktop or microphone.**
 - **Or say her name: "Hey Maya"**. Maya is the only name the Companion answers to: no other name, and never the
@@ -532,6 +533,12 @@ Linux has no speech recognizer of its own that can listen for a name (Windows ha
 on-device recognizer), so whisper.cpp does it (`companion-cross/src/wake-linux.js` `WakeSpotter`, fed by
 `voice-linux.js` `LinuxMic`):
 
+- **Off until you turn it on, for now.** "Hey Maya" and "Maya, Maya" wake her, but "Maya." alone is still misheard
+  on the voice bench (*Checked*, below), so on Linux it never comes on by itself (`voice-linux.js` `wakeStartsOn`):
+  the first-run setup's row starts unticked and *Done* leaves it off; the editor's setup, which writes the wake word
+  on with any look chosen there, does not turn it on (`setup.js` `adopt`, `optIn`; its "off" is still taken). Turn it
+  on in the setup or under *Settings › Wake Word*, which says *Works best as “Hey Maya” on Linux for now*. A wake
+  word already turned on stays on. Windows is unchanged: the row starts ticked and *Done* turns it on.
 - **What is heard.** While the wake word is on and not muted, the microphone stays open and its sound goes through
   the same endpointing as a request (`vad.js`). Each stretch of speech, ended by **500 ms** of quiet (longer than a
   request's 300 ms, so a short pause inside a sentence does not start a new stretch where "Maya" would count as said

@@ -293,6 +293,15 @@ function pressAction(state, now, listening) {
 // the computer is turned into text on it, a stretch at a time, while the wake word is on (not when muted or off).
 /** Said when it is turned on, and under the setup's wake word row. */
 const WAKE_PRIVACY = 'On Linux, while it listens, what is said near the computer is turned into text on this PC to hear her name; nothing of it is kept or sent.';
+// For now the person turns it on on Linux: "Hey Maya" and "Maya, Maya" wake her there, but the voice bench's "Maya."
+// alone is still heard as another word (docs/VOICE.md, The wake word on Linux). Until that is solved it never comes
+// on by itself: the setup's row starts unticked, Done leaves it off, and the editor's setup does not turn it on.
+/** Under the wake word in the menu and the setup's row on Linux. */
+const WAKE_OPT_IN_NOTE = 'Works best as “Hey Maya” on Linux for now';
+/** Whether the wake word starts on where the person has not chosen yet: Windows yes, Linux not for now. */
+function wakeStartsOn(platform) {
+  return platform !== 'linux';
+}
 /** The menu's lines under Wake Word on Linux (where Windows says its own small recognizer listens). */
 function wakeMenuLines(why = '') {
   return [
@@ -328,4 +337,4 @@ function notReady({ bin, accurate, state, getting, failed }) {
   return 'Getting the speech model ready; try again in a moment.';
 }
 
-module.exports = { RATE, toInt16, Resampler, asFloats, okRate, LinuxMic, PARTITION, chromiumMic, PRESS_GAP_MS, pressAction, WAKE_PRIVACY, wakeMenuLines, trayWords, notReady };
+module.exports = { RATE, toInt16, Resampler, asFloats, okRate, LinuxMic, PARTITION, chromiumMic, PRESS_GAP_MS, pressAction, WAKE_PRIVACY, WAKE_OPT_IN_NOTE, wakeStartsOn, wakeMenuLines, trayWords, notReady };

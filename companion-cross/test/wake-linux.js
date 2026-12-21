@@ -335,8 +335,19 @@ module.exports = (async () => {
     assert.ok(main.includes("...(LINUX_VOICE ? voiceLinux.wakeMenuLines(wakeWordOn() ? linuxNotReady() : '').map((label) => ({ label, enabled: false })) : [{ label: 'Its own small recognizer listens while on', enabled: false }]),"));
     assert.ok(main.includes("...(WAKE ? [{ label: 'Keep Listening'"), 'Keep Listening wherever the wake word is');
     assert.ok(!main.includes('WAKE_WHY') && !main.includes("doesn't wake her on Linux"), 'nothing says her name does not wake her on Linux');
-    assert.ok(main.includes('const wakeUnchosen = () => WAKE && settings.wakeWord === undefined;'), 'the setup turns it on as on Windows');
-    assert.ok(main.includes("note: LINUX_VOICE ? voiceLinux.WAKE_PRIVACY : '',"));
+    // Off until the person turns it on, on Linux for now: the bench still mishears "Maya." alone.
+    assert.strictEqual(vl.wakeStartsOn('linux'), false, 'Linux: the wake word does not start on');
+    assert.strictEqual(vl.wakeStartsOn('win32'), true, 'Windows: as before');
+    assert.strictEqual(vl.WAKE_OPT_IN_NOTE, 'Works best as “Hey Maya” on Linux for now');
+    assert.ok(main.includes('const wakeUnchosen = () => WAKE && settings.wakeWord === undefined;'));
+    assert.ok(main.includes('const wakeStartsTicked = () => wakeUnchosen() && voiceLinux.wakeStartsOn(process.platform);'));
+    assert.ok(main.includes('wakeWord: wakeWordOn() || wakeStartsTicked(),'), "the setup's row starts unticked on Linux");
+    assert.ok(main.includes('if (wakeStartsTicked()) { setWake(true); shareChoice(); }'), 'Done leaves it off on Linux');
+    assert.ok(!/if \(wakeUnchosen\(\)\)/.test(main), 'nothing else turns it on for a person who never chose');
+    assert.ok(main.includes('const WAKE_OPT_IN = !voiceLinux.wakeStartsOn(process.platform);'));
+    assert.strictEqual(main.split('setup.adopt(settings, setup.readShared(), { optIn: WAKE_OPT_IN })').length - 1, 2, "the editor's setup does not turn it on on Linux");
+    assert.ok(main.includes("...(LINUX_VOICE ? [{ label: voiceLinux.WAKE_OPT_IN_NOTE, enabled: false }] : []),"), 'the menu says it works best as "Hey Maya"');
+    assert.ok(main.includes("note: LINUX_VOICE ? `${voiceLinux.WAKE_OPT_IN_NOTE}. ${voiceLinux.WAKE_PRIVACY}` : '',"));
     const setupPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'setup.html'), 'utf8');
     assert.ok(setupPage.includes('else if (v.note)'), 'the setup shows how her name is heard on Linux');
   }

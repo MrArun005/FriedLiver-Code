@@ -843,6 +843,13 @@ console.log('wake controls: ok');
   assert.strictEqual(s.adopt({ sharedSetupAt: 5 }, { character: 'owl', wake: true, at: 5 }), null);
   assert.strictEqual(s.adopt({}, null), null);
   assert.strictEqual(s.adopt({}, { character: 'fox', wake: false, at: 1 }).wakeWord, false);
+  // Linux for now (optIn): the editor writes the wake word on with any look, so that "on" is not taken; the look is,
+  // an "off" is, and the Companion's own "on" is. Nothing else changes a wake word already on.
+  assert.deepStrictEqual(s.adopt({}, { character: 'owl', wake: true, at: 5, by: 'editor' }, { optIn: true }), { character: 'owl.svg', sharedSetupAt: 5 });
+  assert.deepStrictEqual(s.adopt({ wakeWord: true }, { character: 'owl', wake: true, at: 5, by: 'editor' }, { optIn: true }), { character: 'owl.svg', sharedSetupAt: 5 }, 'already on: stays on');
+  assert.strictEqual(s.adopt({ wakeWord: true }, { character: 'owl', wake: false, at: 5, by: 'editor' }, { optIn: true }).wakeWord, false);
+  assert.strictEqual(s.adopt({}, { character: 'owl', wake: true, at: 5, by: 'companion' }, { optIn: true }).wakeWord, true);
+  assert.strictEqual(s.adopt({}, { character: 'owl', wake: true, at: 5, by: 'editor' }).wakeWord, true, 'Windows: as before');
   // Maya's name in the file is kept (read by a Companion from before); any other name is dropped; it changes nothing.
   assert.deepStrictEqual(s.parseShared('{"v":1,"character":"jas","wake":true,"at":9,"name":"Maya"}'), { v: 1, character: 'jas', wake: true, at: 9, by: 'editor', name: 'Maya' });
   assert.strictEqual(s.parseShared('{"v":1,"character":"jas","wake":true,"at":9,"name":"Evil"}').name, undefined);

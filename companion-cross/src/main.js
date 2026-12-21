@@ -316,6 +316,7 @@ function menuTemplate() {
         { type: 'separator' }, { label: 'Wake Word', enabled: false },
         ...(WAKE ? [
         { label: settings.wakeWord ? wake.listeningLine(wakeNameNow()) : `Listen for “${wakeSaid()}”`, type: 'checkbox', checked: !!settings.wakeWord, click: (item) => setWake(item.checked) },
+        ...(LINUX_VOICE ? [{ label: voiceLinux.WAKE_OPT_IN_NOTE, enabled: false }] : []),
         ] : []),
         { label: 'Maya at the Top of the Screen', type: 'checkbox', checked: islandOn(), click: (item) => setIsland(item.checked) },
       { label: 'Put Maya Back at the Top', enabled: islandOn() && !!settings.islandPos, click: islandToTop },
@@ -1372,17 +1373,21 @@ function micNow() {
   const one = (key) => new Promise((resolve) => execFile('reg.exe', ['query', key, '/v', 'Value'], { windowsHide: true, timeout: 5000 }, (err, out) => resolve(err ? null : setup.regValue(out))));
   return Promise.all(setup.MIC_KEYS.map(one)).then((vals) => setup.micState(vals));
 }
-/** Not chosen yet: the setup's wake word row starts ticked, and Done turns it on (setup:done). */
+/** Not chosen yet: on Windows the setup's wake word row starts ticked, and Done turns it on (setup:done). */
 const wakeUnchosen = () => WAKE && settings.wakeWord === undefined;
+/** Not chosen yet, where it starts on: Windows. On Linux, for now, the row starts unticked and Done leaves it off. */
+const wakeStartsTicked = () => wakeUnchosen() && voiceLinux.wakeStartsOn(process.platform);
+/** The editor's setup writes the wake word on with any look: on Linux, for now, that "on" is not taken (setup.adopt). */
+const WAKE_OPT_IN = !voiceLinux.wakeStartsOn(process.platform);
 async function setupView() {
   return {
     platform: process.platform,
     phrase: wakeSaid(),
-    wakeWord: wakeWordOn() || wakeUnchosen(),
+    wakeWord: wakeWordOn() || wakeStartsTicked(),
     // What the setup's wake word row says when it cannot be turned on (it is greyed then).
     voice: VOICE.ok ? (WAKE ? '' : 'Her name cannot wake her here.') : VOICE.why,
-    // Linux: how her name is heard there, under the row (setup.html).
-    note: LINUX_VOICE ? voiceLinux.WAKE_PRIVACY : '',
+    // Linux: that "Hey Maya" works best there for now, and how her name is heard there, under the row (setup.html).
+    note: LINUX_VOICE ? `${voiceLinux.WAKE_OPT_IN_NOTE}. ${voiceLinux.WAKE_PRIVACY}` : '',
     mic: await micNow(),
     done: !!settings.setupDone,
   };
@@ -1396,14 +1401,14 @@ function shareChoice() {
 }
 /** At start, before the helper can show: the shared choice, taken without a word. */
 function adoptSharedQuietly() {
-  const patch = setup.adopt(settings, setup.readShared());
+  const patch = setup.adopt(settings, setup.readShared(), { optIn: WAKE_OPT_IN });
   if (!patch) return;
   Object.assign(settings, patch);
   saveSettings();
 }
 /** FriedLiver's setup changed the wake word (or the helper's look): take it, and say what she listens for now. */
 function adoptShared() {
-  const patch = setup.adopt(settings, setup.readShared());
+  const patch = setup.adopt(settings, setup.readShared(), { optIn: WAKE_OPT_IN });
   if (!patch) return;
   const wasOn = wakeWordOn();
   Object.assign(settings, patch);
@@ -1432,7 +1437,8 @@ ipcMain.on('setup:editor', (e) => {
 ipcMain.on('setup:done', (e) => {
   if (!fromSetup(e)) return;
   // The wake word row was shown ticked and left so: Done turns it on (the person turned it off before: it stays off).
-  if (wakeUnchosen()) { setWake(true); shareChoice(); }
+  // On Linux, for now, it was shown unticked: left so, it stays off.
+  if (wakeStartsTicked()) { setWake(true); shareChoice(); }
   settings.setupDone = true;
   saveSettings();
   setupWin.close();

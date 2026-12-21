@@ -59,10 +59,12 @@ function writeShared(choice, file = sharedPath()) {
 /**
  * What a newer shared choice changes in the Companion's settings: the helper's look (its built-in file) and the wake
  * word on or off. Never the name it answers to, nor how: "Hey Maya" and "Maya" alone, always. Null when there is
- * nothing new.
+ * nothing new. `optIn` (Linux for now, voice-linux.js wakeStartsOn): the editor's setup writes the wake word on with
+ * any look chosen there, so its "on" is not taken; its "off", and the Companion's own choice, are.
  */
-function adopt(settings, shared) {
+function adopt(settings, shared, { optIn = false } = {}) {
   if (!shared || shared.at <= (Number(settings.sharedSetupAt) || 0)) return null;
+  if (optIn && shared.wake && shared.by !== 'companion') return { character: `${shared.character}.svg`, sharedSetupAt: shared.at };
   return { character: `${shared.character}.svg`, wakeWord: shared.wake, sharedSetupAt: shared.at };
 }
 
