@@ -44,14 +44,15 @@ export interface MayaPick {
 }
 
 /** The menu: open or get her, hands-free on or off (by the existing commands, so turning it on still asks), the spending limit, the setup. */
-export function mayaPicks(state: MayaState, handsFree: boolean, platform: NodeJS.Platform): MayaPick[] {
+/** `control`: app control works here (always on the Mac and Windows; on Linux once its helper and a desktop are found). */
+export function mayaPicks(state: MayaState, handsFree: boolean, platform: NodeJS.Platform, control = platform !== 'linux'): MayaPick[] {
   return [
     state === 'missing'
       ? { label: '$(cloud-download) Get Maya', description: 'the Companion’s download page', command: 'friedliver.maya.open' }
       : { label: '$(mic) Open Maya', description: state === 'running' ? 'running' : 'installed: start her', command: 'friedliver.maya.open' },
     handsFree
       ? { label: '$(debug-pause) Turn Off Hands-Free', description: 'app control asks as your settings say', command: 'friedliver.system.handsFreeOff' }
-      : { label: '$(rocket) Turn On Hands-Free', description: platform === 'linux' ? 'Mac & Windows only' : '“Maya, do it”: asks you to confirm first', command: 'friedliver.system.handsFreeOn' },
+      : { label: '$(rocket) Turn On Hands-Free', description: control ? '“Maya, do it”: asks you to confirm first' : 'needs app control: on Linux, FriedLiver’s Linux helper', command: 'friedliver.system.handsFreeOn' },
     { label: '$(credit-card) Set Hands-Free Spending Limit…', command: 'friedliver.system.handsFreeSpendLimit' },
     { label: '$(gear) Set Up App Control', command: 'friedliver.system.setup' },
   ];

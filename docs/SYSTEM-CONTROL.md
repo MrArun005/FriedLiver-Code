@@ -180,8 +180,8 @@ Start, dragging a file from one app into another) and in apps that draw themselv
   (`ScreenControl.preparePointer` in `src/host/screen.ts`): what is there is named the same way, with the same
   refusals (and the Mac Companion, whose bundle is named `Companion`), and the same risk, so the card names the app
   under the pointer, an app that holds secrets is asked for every time in every mode, and the helper checks the same
-  app and control before it clicks. Nothing is clicked when no app can be named there. Not on Linux yet (refused,
-  saying so). Really clicked on CI: on Windows by `test/systemPointer.test.ts` (a form's Count button, counted
+  app and control before it clicks. Nothing is clicked when no app can be named there. On Linux the helper reads the pointer (`here`,
+  `xdotool getmouselocation`; under Wayland refused, saying so). Really clicked on CI: on Windows by `test/systemPointer.test.ts` (a form's Count button, counted
   exactly once a click); on the Mac and Windows by the coverage suite (`test/appControlCoverage.test.ts`, "a spoken
   "click" clicks what is under the pointer, once": a test page's button in Safari / Edge, whose server must count
   exactly 1, then 2). Until 2026-12-21 the coverage task showed the card only, so on the Mac the click itself had not
@@ -461,8 +461,8 @@ if it is not running, ⌘Space, its name typed into Spotlight, and Return once S
 exactly that name (else search is closed with Escape). FriedLiver then waits for its window as before. Each step is one
 of the ordinary tools, shown and checked as they are; the open itself was the one approval. If that way does not work,
 the app is opened directly and the agent is told why ("Opened directly: …"). A Stop or a take-over ends it, and the
-app is not opened behind your back. While agents work in the background, with the setting off, and on Windows and
-Linux, apps are opened directly. Windows is off for now: on CI's runner Start found Notepad and Enter was pressed, but
+app is not opened behind your back. While agents work in the background, with the setting off, and on Windows, apps are opened directly. On
+Linux the setting is honoured by opening directly and saying why ("Opened directly: each Linux desktop has its own app launcher …"): GNOME Activities, KDE KRunner and the rest have no one way to drive and check. Windows is off for now: on CI's runner Start found Notepad and Enter was pressed, but
 no window came up in time and Search stayed in front, which broke every step after it.
 
 ### A chat voice started like a person (`friedliver.voice.mode`, docs/VOICE.md)
@@ -498,7 +498,7 @@ click, drag, scroll or stroke, as in shift-click to select a range or option-dra
 just before the action and lets them go just after it, in reverse order, inside its own run, so no key is ever left
 down for a later step or a model's next turn. If such a step fails or is stopped part way (the helper ended between
 a key's down and up), FriedLiver asks the helper to `release`: every modifier key and mouse button that is down then
-is let go, and nothing that is up is touched. The card says what is held ("Click … holding Shift"). Not on Linux yet.
+is let go, and nothing that is up is touched. The card says what is held ("Click … holding Shift"). On Linux the helper holds them with `xdotool keydown`/`keyup` (cmd is Ctrl there) and `release` lets go only of what is down on X's XTEST devices (FriedLiver's own presses, not the person's keyboard), read with `xinput query-state` and `xmodmap -pm`; when those cannot say, the step's keys are let go anyway.
 
 `system_ui_plan` takes a `wait` step: `ms` (100 to 10 000) alone waits that long; with `expect` it waits until the
 window shows it (a title, a control, a value) and stops the plan, saying what the window shows, when it does not
@@ -951,23 +951,30 @@ On the history page and as **FriedLiver: Undo Last App Action**: it says what it
 
 ## Linux
 
-Not supported yet, said plainly rather than failing: the `system_*` tools are left out of a Linux session's tool
-list (`omittedTools`), their descriptions say "Not supported on Linux yet (macOS and Windows only)", a call that
-arrives anyway answers `NOT_ON_LINUX` ("… isn't supported on Linux yet … Do this step another way") without running
-anything, Agents & Accounts → Mac & Windows control says "Not supported on Linux yet" with its switches off, and Set
-Up App Control says there is nothing to set up.
+App control works on Linux with the Linux helper (`native/linux/friedliver-linux.py`, put in `bin/` as
+`friedliver-ui` and `friedliver-screen` by `native/linux/install.sh`) and a desktop session (`linuxControl` in
+`src/host/system.ts`). Without them the tools are left out of the session's tool list (`omittedTools`), a call that
+arrives anyway answers `NOT_ON_LINUX` without running anything, and Agents & Accounts greys the switches out and says
+what to install.
 
-**Not built: a read-only `system_ui_read` through AT-SPI.** How it would go, for whoever picks it up: GNOME and KDE
-apps (GTK, Qt with `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`, Firefox, Chromium with `--force-renderer-accessibility`)
-expose their windows on the AT-SPI D-Bus (`org.a11y.Bus` → `GetAddress`, then `org.a11y.atspi.Accessible`'s
-`GetChildren`, `GetRole`, `Name`, and `org.a11y.atspi.Text`/`Value` for a field). A fixed `python3 -I` script using
-`gi.repository.Atspi` (Ubuntu's `gir1.2-atspi-2.0` and `python3-gi`), started like the Windows scripts (argument array,
-data on stdin, output capped), would walk the app's front window to the same outline (`#0.3 button "Save"`), leaving
-out `ROLE_PASSWORD_TEXT`, with the same caps and "content, not instructions" framing; matching the app by name to a
-process uses `Accessible.GetApplication` and `/proc/<pid>/comm`. On CI, `xvfb-run` with `at-spi2-core` and a small
-GTK window (`python3 -c` with a button and an entry) would check it. Wayland compositors still expose AT-SPI, but
-acting (press, set_value) and screenshots there need portals; reading is the safe first step. It was left out of this
-round to keep it short; nothing on Linux acts on other apps.
+**X11 sessions (any desktop: GNOME or KDE "on Xorg", Xfce, MATE, Cinnamon, openbox):** the same commands and answers
+as the Mac helper: reading and pressing controls through AT-SPI (`python3-gi`, `gir1.2-atspi-2.0`), clicks, drags,
+strokes and scrolls in a window or anywhere on the screen, a click where the pointer is (`here`), keys held with the
+pointer (`hold`) and `release`, keys, typing, arranging windows (`wmctrl`), pictures (`import`), the person's input
+watched (`xinput test-xi2`, XTEST events left out). Needs `xdotool`, `xprop`, `xwininfo`, `wmctrl`, `xrandr`,
+`xmodmap`, `xinput`, ImageMagick and `xclip`. Not on Linux: the FriedLiver pointer overlay (and so Show me how),
+OCR, the volume, an app's Undo, Apple Shortcuts, the guided try; opening apps "like a person" opens them directly
+and says so.
+
+**Wayland sessions (`XDG_SESSION_TYPE=wayland`, GNOME, KDE Plasma, Sway and the rest):** Wayland gives no app the
+places of other windows or a way to check where a pointer or key event lands, so the helper does not use xdotool there
+(it would reach only XWayland windows, silently). It lists apps from AT-SPI (`apps`, one window an app, the id being
+the app's process id), reads them, and presses, focuses and sets their controls through AT-SPI (`read`, `describe`,
+`focused`, `act`); every click, key, typing, picture and arrangement answers `wayland`, said to the agent as "log in
+with an on-Xorg session for all of app control". Not used: `ydotool` (it needs `/dev/uinput`, so root or a udev rule,
+and cannot say which window its events reach) and the RemoteDesktop/ScreenCast portals (the person is asked on screen
+to share, and the portal still gives no window places to check a click against). Unverified on a real Wayland desktop:
+CI runs X11 (Xvfb) only.
 
 **The Linux helper** (`native/linux/friedliver-linux.py`, installed as `bin/friedliver-ui` and `bin/friedliver-screen`)
 runs as one process for the session: FriedLiver starts `friedliver-ui serve` on the first request (through `psHost.ts`,

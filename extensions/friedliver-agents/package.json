@@ -926,7 +926,7 @@
             "A spoken request works as a typed chat does: the agent may edit files, run commands and use its own web tools. For coding by voice."
           ],
           "scope": "application",
-          "markdownDescription": "**Mac & Windows.** How chats you start by voice work. **Like a person** (the default): Maya uses the computer like you: only on screen, and looks things up in official docs in the browser, then goes back to the app and carries on from where she was stuck. The agent's own file, command and web tools are refused in those chats (Claude's are switched off; see docs/VOICE.md for each agent). **Agent**: as before, the agent works with files, commands and the web as in a typed chat; choose it to change code by voice. Typed chats are never affected. See docs/VOICE.md, \"Maya uses the computer like you\".",
+          "markdownDescription": "**Mac, Windows and Linux.** How chats you start by voice work. **Like a person** (the default): Maya uses the computer like you: only on screen, and looks things up in official docs in the browser, then goes back to the app and carries on from where she was stuck. The agent's own file, command and web tools are refused in those chats (Claude's are switched off; see docs/VOICE.md for each agent). **Agent**: as before, the agent works with files, commands and the web as in a typed chat; choose it to change code by voice. Typed chats are never affected. See docs/VOICE.md, \"Maya uses the computer like you\".",
           "tags": [
             "friedliver:mac-windows-only"
           ]
@@ -1341,7 +1341,7 @@
           "type": "boolean",
           "default": true,
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only** (greyed out on Linux, where it does nothing). Let agents ask to act on your Mac or Windows PC through the `system_*` tools: open apps, files and links, bring apps to the front, use the clipboard, show notifications, change the volume, run Shortcuts and screenshot a window. Each action asks you first and is logged in **FriedLiver: System Actions**. How much they do inside apps is **App control** (`friedliver.system.appControl`). See docs/SYSTEM-CONTROL.md.",
+          "markdownDescription": "**Mac, Windows and Linux** (on Linux with FriedLiver's Linux helper, greyed out without it; in a Wayland session only reading and pressing controls). Let agents ask to act on your Mac or Windows PC through the `system_*` tools: open apps, files and links, bring apps to the front, use the clipboard, show notifications, change the volume, run Shortcuts and screenshot a window. Each action asks you first and is logged in **FriedLiver: System Actions**. How much they do inside apps is **App control** (`friedliver.system.appControl`). See docs/SYSTEM-CONTROL.md.",
           "tags": [
             "friedliver:mac-windows-only"
           ]
@@ -1350,7 +1350,7 @@
           "type": "boolean",
           "default": true,
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only.** **Full auto** is a chat mode (Manual, Edit automatically, Full auto: what an agent may do with a chat's files and commands). On (the default): chats in Full auto also use the Mac & Windows actions (`system_*`) without asking, and work inside your apps as **Do it** whatever App control says; money, secrets, risky steps and anything you did not ask for still ask. Off: they ask before they touch anything outside the project. Reading the clipboard, window screenshots and terminal-like apps ask every time either way. Only your user settings count.",
+          "markdownDescription": "**Mac, Windows and Linux** (Linux: with FriedLiver's Linux helper; clicks, keys and pictures need an X11 session). **Full auto** is a chat mode (Manual, Edit automatically, Full auto: what an agent may do with a chat's files and commands). On (the default): chats in Full auto also use the Mac & Windows actions (`system_*`) without asking, and work inside your apps as **Do it** whatever App control says; money, secrets, risky steps and anything you did not ask for still ask. Off: they ask before they touch anything outside the project. Reading the clipboard, window screenshots and terminal-like apps ask every time either way. Only your user settings count.",
           "tags": [
             "friedliver:mac-windows-only"
           ]
@@ -1367,7 +1367,7 @@
           ],
           "default": "careful",
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only.** **App control**: how much agents do inside your other apps (`system_ui_*`) before they ask, **Careful** or **Do it**. Separate from a chat's mode (Manual, Edit automatically, Full auto), which covers that chat's files and commands; a chat in Full auto still follows this. Only your user settings count. See docs/SYSTEM-CONTROL.md, \"Careful and Do it\".",
+          "markdownDescription": "**Mac, Windows and Linux** (Linux: with FriedLiver's Linux helper; clicks, keys and pictures need an X11 session). **App control**: how much agents do inside your other apps (`system_ui_*`) before they ask, **Careful** or **Do it**. Separate from a chat's mode (Manual, Edit automatically, Full auto), which covers that chat's files and commands; a chat in Full auto still follows this. Only your user settings count. See docs/SYSTEM-CONTROL.md, \"Careful and Do it\".",
           "tags": [
             "friedliver:mac-windows-only"
           ]
@@ -1424,7 +1424,7 @@
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only.** **Hands-free** (\"Maya, do it\"): App control works as **Do it**; a step that needs the mouse and keys while you work waits until you pause instead of asking; arranging windows, the volume, notifications, copying text and a picture of the screen go ahead without a card. Money, deleting, apps that hold secrets, overwriting your words, steps you never asked for and the step after you take over still ask, on screen; a spoken \"yes\" never approves. Turn it on with **FriedLiver: Turn On Hands-Free**. Only your user settings count.",
+          "markdownDescription": "**Mac, Windows and Linux** (Linux: with FriedLiver's Linux helper; clicks, keys and pictures need an X11 session). **Hands-free** (\"Maya, do it\"): App control works as **Do it**; a step that needs the mouse and keys while you work waits until you pause instead of asking; arranging windows, the volume, notifications, copying text and a picture of the screen go ahead without a card. Money, deleting, apps that hold secrets, overwriting your words, steps you never asked for and the step after you take over still ask, on screen; a spoken \"yes\" never approves. Turn it on with **FriedLiver: Turn On Hands-Free**. Only your user settings count.",
           "tags": [
             "friedliver:mac-windows-only"
           ]
@@ -1433,7 +1433,7 @@
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only.** With **Hands-free** on: typing or filling over text a document already holds goes without asking when what is written is the text you asked for in your own words (\"type Hello from Maya\" writes \"Hello from Maya\"). The text it replaces is lost unless it was saved. Text the agent wrote itself still asks, and so do money, deleting, passwords, signing out and anything you never asked for. Off: every overwrite asks. Only your user settings count.",
+          "markdownDescription": "**Mac, Windows and Linux** (Linux: with FriedLiver's Linux helper; clicks, keys and pictures need an X11 session). With **Hands-free** on: typing or filling over text a document already holds goes without asking when what is written is the text you asked for in your own words (\"type Hello from Maya\" writes \"Hello from Maya\"). The text it replaces is lost unless it was saved. Text the agent wrote itself still asks, and so do money, deleting, passwords, signing out and anything you never asked for. Off: every overwrite asks. Only your user settings count.",
           "tags": [
             "friedliver:mac-windows-only"
           ]
@@ -1476,7 +1476,7 @@
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only.** In **Do it** (`friedliver.system.appControl`), press a web page's vaguely named button (\"Continue\") only on the sites in `#friedliver.system.doitSites#`, and ask on every other site. Off (the default): Do it does so on any site, unless the page around the button is about money or deleting. Money, deleting and passwords stop everywhere either way. Only your user settings count.",
+          "markdownDescription": "**Mac, Windows and Linux** (Linux: with FriedLiver's Linux helper; clicks, keys and pictures need an X11 session). In **Do it** (`friedliver.system.appControl`), press a web page's vaguely named button (\"Continue\") only on the sites in `#friedliver.system.doitSites#`, and ask on every other site. Off (the default): Do it does so on any site, unless the page around the button is about money or deleting. Money, deleting and passwords stop everywhere either way. Only your user settings count.",
           "tags": [
             "friedliver:mac-windows-only"
           ]
@@ -1488,7 +1488,7 @@
           },
           "default": [],
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only.** The sites (`example.com`; subdomains count too) where **Do it** may press vaguely named web buttons when `#friedliver.system.doitOnlyListedSites#` is on. Edited on Agents & Accounts → Mac & Windows control. Only your user settings count.",
+          "markdownDescription": "**Mac, Windows and Linux** (Linux: with FriedLiver's Linux helper; clicks, keys and pictures need an X11 session). The sites (`example.com`; subdomains count too) where **Do it** may press vaguely named web buttons when `#friedliver.system.doitOnlyListedSites#` is on. Edited on Agents & Accounts → Mac & Windows control. Only your user settings count.",
           "tags": [
             "friedliver:mac-windows-only"
           ]
@@ -1505,7 +1505,7 @@
           ],
           "default": "background",
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only.** What agents acting in your apps (`system_ui_*`) do while you use the computer. The Stop command stops them in either case. Only your user settings count.",
+          "markdownDescription": "**Mac, Windows and Linux** (Linux: with FriedLiver's Linux helper; clicks, keys and pictures need an X11 session). What agents acting in your apps (`system_ui_*`) do while you use the computer. The Stop command stops them in either case. Only your user settings count.",
           "tags": [
             "friedliver:mac-windows-only"
           ]
@@ -1639,7 +1639,7 @@
           ],
           "default": "rules",
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only.** The second check before an agent acting in your apps (`system_ui_*`) sends, spends, deletes, installs or changes a permission: the step is weighed against your own words in the chat, never against what an app or web page says. Only your user settings count.",
+          "markdownDescription": "**Mac, Windows and Linux** (Linux: with FriedLiver's Linux helper; clicks, keys and pictures need an X11 session). The second check before an agent acting in your apps (`system_ui_*`) sends, spends, deletes, installs or changes a permission: the step is weighed against your own words in the chat, never against what an app or web page says. Only your user settings count.",
           "tags": [
             "friedliver:mac-windows-only"
           ]
@@ -1647,7 +1647,7 @@
         "friedliver.system.tools": {
           "type": "object",
           "scope": "machine",
-          "markdownDescription": "**Mac & Windows only.** Turn single `system_*` tools on or off. All are on by default: in **Careful** (`friedliver.system.appControl`) each app is asked first, and a picture of the whole screen (`system_screen`) is asked every time. Set one to `false` to take it away from agents.",
+          "markdownDescription": "**Mac, Windows and Linux** (Linux: with FriedLiver's Linux helper; clicks, keys and pictures need an X11 session). Turn single `system_*` tools on or off. All are on by default: in **Careful** (`friedliver.system.appControl`) each app is asked first, and a picture of the whole screen (`system_screen`) is asked every time. Set one to `false` to take it away from agents.",
           "properties": {
             "system_open": {
               "type": "boolean",

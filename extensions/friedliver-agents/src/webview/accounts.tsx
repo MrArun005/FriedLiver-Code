@@ -143,7 +143,7 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
         {s.supported
           ? 'Agents can ask to open apps, files and links, use the clipboard, show a notification, change the volume or screenshot a window. Each action asks you first and goes in the action log.'
           : document.body.dataset.platform === 'linux'
-            ? 'Not supported on Linux yet: agents can’t open, read or use other apps here. FriedLiver acts on macOS and Windows only for now.'
+            ? 'Not on here yet: on Linux, agents open, read and use other apps once FriedLiver’s Linux helper is installed (native/linux/install.sh) and a desktop session is found. Clicks, keys and pictures need an X11 session; under Wayland only reading and pressing controls work.'
             : 'Not available here: FriedLiver can act on macOS and Windows only.'}
       </p>
       <div class="acct-block">

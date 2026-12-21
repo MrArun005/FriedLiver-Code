@@ -3,6 +3,7 @@
 // (the existing commands, so turning it on still asks on its modal), the spending limit, the setup.
 import * as vscode from 'vscode';
 import { mayaPicks, mayaStatus, mayaSupported, type MayaState } from '../shared/maya';
+import { controlPlatform } from './controlPlatform';
 import { mayaState, openMaya, type MayaOpened, type MayaSystem } from './maya';
 import { RELEASES_PAGE } from './updateCheck';
 
@@ -66,7 +67,7 @@ export class MayaButton implements vscode.Disposable {
     const handsFree = this.handsFree();
     const words: Record<MayaState, string> = { running: 'Maya is running', installed: 'Maya is installed', missing: "Maya isn't installed" };
     const chosen = await vscode.window.showQuickPick(
-      mayaPicks(state, handsFree, this.sys.platform).map((p) => ({ label: p.label, description: p.description, command: p.command })),
+      mayaPicks(state, handsFree, this.sys.platform, controlPlatform(this.sys.platform) !== null).map((p) => ({ label: p.label, description: p.description, command: p.command })),
       { title: 'Maya', placeHolder: `${words[state]} · hands-free is ${handsFree ? 'on' : 'off'}` },
     );
     if (chosen) await vscode.commands.executeCommand(chosen.command);

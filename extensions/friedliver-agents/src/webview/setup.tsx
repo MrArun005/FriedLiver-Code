@@ -257,9 +257,13 @@ export function FlowPage({ view }: { view: FlowView | null }) {
           <BrandMark size={20} /> Set up FriedLiver
         </h1>
         {view.platform === 'other' && view.linuxControl ? (
-          <p class="hint">App control works here (Linux, X11) with nothing to grant: agents can read and use other apps' windows. Voice and the guided try are not on Linux yet. Pick the agent you work with.</p>
+          <p class="hint">
+            App control works here (Linux) with nothing to grant. In an X11 session (any desktop: GNOME or KDE “on Xorg”, Xfce, MATE, Cinnamon) agents can read and use other apps' windows. In a Wayland session they can only list apps and read and press their controls: clicks, keys, typing and pictures need X11. Apps show their controls through AT-SPI (python3-gi, gir1.2-atspi-2.0). The guided try is not on Linux yet. Pick the agent you work with.
+          </p>
         ) : view.platform === 'other' ? (
-          <p class="hint">App control and voice are not supported on Linux yet: agents cannot read or use other apps here. Pick the agent you work with.</p>
+          <p class="hint">
+            App control is not on here: on Linux it needs FriedLiver’s Linux helper (native/linux/install.sh) and, for clicks and keys, an X11 session with xdotool, xprop, xwininfo, wmctrl, xrandr, xinput and ImageMagick installed; reading controls needs python3-gi and gir1.2-atspi-2.0. Pick the agent you work with.
+          </p>
         ) : (
           <p class="hint">
             Hi, I’m {MAYA}, your deputy: say “{MAYA}, …” and I get your agents doing it. A few choices, then a quick try. You can come back any time: FriedLiver: Set Up App Control.
