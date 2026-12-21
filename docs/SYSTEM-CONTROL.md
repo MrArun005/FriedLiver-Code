@@ -467,6 +467,12 @@ its steps runs through `SystemControl.asAPerson`, for that chat only, without ch
   FriedLiver's window, which app control does not act on, so the agent could not read the docs there.
 - **Its look-up notes** ("Looking it up: &lt;site&gt;", "Back to: &lt;step&gt;", recorded with `task_checkpoint`) come back with
   every window read like any other, and the Companion's feed carries the latest as the task's `doing` line.
+- **Research** (`friedliver.research.*`, docs/VOICE.md "Research the way a person does"): how it looks things up,
+  on screen by default (official docs, then the search page in `friedliver.research.searchUrl`, at most
+  `maxPages` pages, "Searching: &lt;words&gt;" as a note). The same can apply to typed chats with
+  `friedliver.research.typedChats`. When a chat keeps failing (the same step twice, "not there" twice, or its own "I'm
+  not sure how"), its next `system_ui_read` starts with FriedLiver's note to look it up before trying again
+  (`research.ts` `StuckWatch`, in `bridgeRequests.ts` `system`).
 
 ### Held keys and waiting
 

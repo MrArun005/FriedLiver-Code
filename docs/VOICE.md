@@ -844,6 +844,52 @@ site, records both notes, goes back to the step), and whether `claude-agent-acp`
 `disallowedTools` on Full auto (its source is not in this repository; the read-only chat's use of the same field is
 the precedent).
 
+## Research the way a person does
+
+The owner, 2026-12-21: "I ask how to solve a problem: instead of grinding in the background, it should go to the
+internet, search about it, get info, then use it to solve."
+
+`friedliver.research.*` (application scope, read from the user's own settings only; Agents & Accounts → **Research**):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `mode` | `onScreen` | **On screen**: when asked how to do something, or when stuck, the chat opens the official docs (the vendor's own domain) in the person's browser with `system_open` url, else the search page, reads with `system_ui_read`, notes what it learned with `task_checkpoint`, then carries on from the stuck step, or answers naming the pages it read. Its own web search and fetch are refused. **Agent's own tools**: it may use its own web search and fetch. **Off**: no web research; it says what it does not know. |
+| `typedChats` | `false` | The same for typed chats. Off by default: typed chats are mostly coding, where the agent's own look-ups are expected and quicker, so nothing changes for them unless the person asks. On screen in a typed chat also needs app control on; without it the chat uses its own tools and says so in a notice (`RESEARCH_FALLBACK`). |
+| `searchUrl` | `https://duckduckgo.com/?q=%s` | The search page. Checked (`searchUrlProblem`): https only, `%s` after the site's name (the words never choose the site), no user name or password, one line; a bad one is not used (the default is) and the settings page says why. DuckDuckGo: no account needed; its own privacy policy says it keeps no search history tied to a person (their statement, not checked here). |
+| `preferOfficialDocs` | `true` | The vendor's docs before the search page. Off: the search page first, official docs first among its results. |
+| `maxPages` | `3` | Pages opened per question, 1 to 10. |
+
+**Which chats** (`research.ts` `researchFor`, at `core.ts` `createChat`): a chat voice starts like a person follows
+`mode` (on screen as before; `agent` gives back its own web search and fetch only, files and commands stay refused;
+`off` no look-ups). A typed chat, and a voice chat with Voice: Mode `agent` (it works as a typed chat), is as before
+unless `typedChats` is on. Read-only chats never. The chat keeps its mode (`ChatView.research`) for its life; it is
+not saved across a reopened window, like `likeAPerson`.
+
+**What is enforced.** The brief (`likeAPersonBrief` in `system.ts`, `typedResearchBrief` in `research.ts`) before the
+first request. Claude's own WebFetch and WebSearch are switched off by name where research is on screen or off
+(`claudeMetaFor`, `session.ts`). Every agent's permission request of kind `fetch` (`subagentDetail.ts` maps Claude's
+WebFetch and WebSearch to it) is refused without a card in those chats, unless it is one of FriedLiver's own tools
+(`ownWebRefused`). What an agent does without asking FriedLiver (Codex on Full auto, and the others listed above as
+"instructions only") is held only by the brief. Approvals, money, passwords and refusals are unchanged: a search
+page is opened by `system_open` like any other page.
+
+**Stuck: look it up instead of trying again** (`research.ts` `StuckWatch`, fed in `bridgeRequests.ts` `system`). A
+chat is stuck when the same step (tool and what it names, without the read it came from) did not work twice, or twice
+in a row what it looked for was not there ("not found", "Nothing that takes text …"), or its own latest message in
+this turn says it does not know how. A failure that needs a fresh read, the person or a setting (out of date, not
+allowed, turned off, too many, a permission) never counts, and of a result only FriedLiver's first line is weighed. The
+next `system_ui_read` then starts with "FriedLiver's note (not the app's): You've tried this twice and it did not
+work. Look it up on screen before trying again …" (or the `agent` / `off` wording), once; a step that worked, or the
+person's next message, starts counting again. Cheap and deterministic: no model.
+
+**The orb.** "Searching: &lt;words&gt;" (the agent's `task_checkpoint` when it opens the search page) shows as
+"Searching: &lt;words&gt;…" in the Companion feed's `doing` line, before "Looking it up in &lt;site&gt;…" and "Back to
+&lt;step&gt;"; typed chats that research on screen get the line too.
+
+Not checked with real agents: whether each follows the research brief (chooses the official site, stays within the
+page count, cites pages), and whether a real agent's web search arrives as a permission request of kind `fetch`
+(Claude's is switched off by name instead).
+
 ## Separate tasks: the brain in front of the agents
 
 With `friedliver.voice.separateTasks` on (it is off by default: then everything said goes into one voice chat, as its
