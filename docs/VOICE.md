@@ -60,9 +60,14 @@ Where FriedLiver looks for her (only these places, from what each installer does
   waits in the box; a paused task with **Resume**; a click (or Enter on the line)
   brings FriedLiver forward, where it is answered or resumed. The Companion approves nothing.
 - **While FriedLiver starts** (none was open), a typed request waits for it: the box says *Sending…* and keeps the
-  draft until FriedLiver has it (written to it once it listens), and keeps it with "Not sent: FriedLiver did not
+  draft until FriedLiver has it, and keeps it with "Not sent: FriedLiver did not
   start…" if it does not. **Stop**, **×**, **Escape twice** and the session shortcut drop whatever waits, said or
   typed, so none of it runs once FriedLiver comes up (`voice-link.js` `dropHeld`, `deliver`).
+- **FriedLiver has it** means FriedLiver said so: a typed request carries an `id`, and FriedLiver answers `got` with
+  it once its voice handling took the words. Only then does the draft go. Written but not confirmed within 5 s, the
+  draft stays with "Not confirmed: FriedLiver didn't say it got this…": it may have taken it after all, so the person
+  checks before sending again. An older FriedLiver, whose `ready` has no `acks`, never answers `got`: there the
+  request counts as sent once it is written, as before (`voice-link.js` `writeConfirmed`; Mac `sendConfirmed`).
 - On **Linux** the window cannot hear the pointer while it lets clicks through, so it is cut to the orb, the box and
   the line instead (`setShape`). Not yet tried on a real Linux desktop.
 
@@ -971,8 +976,8 @@ Each editor window listens on `~/.friedliver/companion/voice-<pid>.sock` (Window
 Lines are JSON, one object each, with `"v": 1`. Companion to editor: `hello` (`token`, `client`), then
 `partial` / `final` (`utterance`, `seq`, `text`: the whole utterance so far; `to`, a named agent the wake word heard;
 on a `final`, `front`, the app in front when the person spoke), `cancel` (`utterance`), `typed`
-(`text`), `stop` (the session shortcut during a run; handled as a spoken "stop"). Editor to Companion: `ready`
-(`workspace`), `started` (`agent`, `text`), `sent` (`text`, `into`: `turn`, `queue` or `next`), `stopped`, `done`
+(`text`; `id`, to be answered `got`), `stop` (the session shortcut during a run; handled as a spoken "stop"). Editor to Companion: `ready`
+(`workspace`; `acks: true` when it answers `got`), `got` (`id`: that typed line was taken), `started` (`agent`, `text`), `sent` (`text`, `into`: `turn`, `queue` or `next`), `stopped`, `done`
 (the voice chat's turn ended and nothing runs: the session shortcut starts anew), `error` (`message`). Notes: the Companion sends `notes` (`id`, `partial`,
 `started`, `ended`, `segments`: `{who: "you"|"others", at, text}`), which alone may be up to 2 MB and only after
 the token; the editor answers `notes-working` (`id`, `agent`), then `notes` (`id`, `partial`, `markdown`) or

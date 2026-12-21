@@ -27,7 +27,8 @@ const wire = {
   // `front`: the app that was in front when the person spoke (its process name), for the editor's instant commands.
   final: (utterance, seq, text, to, front) => line({ type: 'final', utterance, seq, text: clean(text), ...(to ? { to: clean(to).slice(0, 30) } : {}), ...(frontApp(front) ? { front } : {}) }),
   cancel: (utterance) => line({ type: 'cancel', utterance }),
-  typed: (text) => line({ type: 'typed', text: clean(text) }),
+  /** `id`: the editor answers `got` with it once it has taken the words (VoiceLink.deliverHow waits for that). */
+  typed: (text, id) => line({ type: 'typed', text: clean(text), ...(id ? { id } : {}) }),
   /** The session shortcut pressed again while the request runs: stop it, as a spoken "stop" does. */
   stop: () => line({ type: 'stop' }),
   /** A call's transcript (text only), for the editor's agent to make notes of. */
@@ -46,7 +47,9 @@ function parseReply(text) {
   const id = typeof o.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(o.id) ? o.id : null;
   const s = (k) => clean(typeof o[k] === 'string' ? o[k] : '');
   switch (o.type) {
-    case 'ready': return { type: 'ready', workspace: s('workspace') };
+    // `acks`: this editor answers `got` for a line with an id; an older one leaves it out and never answers.
+    case 'ready': return { type: 'ready', workspace: s('workspace'), acks: o.acks === true };
+    case 'got': return id ? { type: 'got', id } : null;
     case 'started': return { type: 'started', agent: s('agent'), text: s('text') };
     case 'sent': return ['turn', 'queue', 'next'].includes(o.into) ? { type: 'sent', text: s('text'), into: o.into } : null;
     case 'stopped': return { type: 'stopped' };

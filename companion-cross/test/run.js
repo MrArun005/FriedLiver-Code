@@ -1191,6 +1191,117 @@ require('./wake-linux.js').catch((err) => { console.error(err); process.exitCode
   console.log('starting FriedLiver for voice: ok');
 })().catch((err) => { console.error(err); process.exit(1); });
 
+// A typed request counts as sent only once FriedLiver says it took it (`got`), not once it is written to the socket.
+(async () => {
+  const net = require('net');
+  const { VoiceLink } = require('../src/voice-link.js');
+  const vo = require('../src/voice.js');
+  const ACK = 150;
+  let n = 0;
+  /**
+   * A stand-in FriedLiver: answers hello with `ready` (with acks unless `legacy`), then answers each line with an id
+   * as `answer` says: 'got' (taken), 'none' (read, never answered), 'close' (closes the link). `silent`: never ready.
+   */
+  const editor = async ({ legacy = false, silent = false, answer = 'got', late = false } = {}) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fl-voice-ack-'));
+    const pid = process.pid;
+    const hex = require('crypto').randomBytes(8).toString('hex');
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\friedliver-voice-${pid}-${hex}` : path.join(dir, `voice-${pid}.sock`);
+    const seen = [];
+    const server = net.createServer((s) => {
+      s.setEncoding('utf8');
+      let buf = '';
+      s.on('data', (d) => {
+        buf += d;
+        const lines = buf.split('\n');
+        buf = lines.pop();
+        for (const l of lines) {
+          const m = JSON.parse(l);
+          seen.push(m);
+          if (m.type === 'hello' && !silent) s.write(JSON.stringify({ v: 1, type: 'ready', workspace: 'shop', ...(legacy ? {} : { acks: true }) }) + '\n');
+          if (m.type !== 'hello' && m.id) {
+            if (answer === 'close') s.destroy();
+            // Another line's id first: it settles nothing.
+            else if (answer === 'got') {
+              s.write(JSON.stringify({ v: 1, type: 'got', id: 'not-this-one' }) + '\n');
+              setTimeout(() => s.write(JSON.stringify({ v: 1, type: 'got', id: m.id }) + '\n'), late ? ACK * 3 : 0);
+            }
+          }
+        }
+      });
+    });
+    await new Promise((r) => server.listen(address, r));
+    fs.writeFileSync(path.join(dir, `voice-${pid}.json`), JSON.stringify({ version: 1, pid, address, token: 'c'.repeat(32), focusedAt: ++n }));
+    return { dir, seen, server };
+  };
+  const typedOnce = async (ed, text = 'and make it bold') => {
+    const replies = [];
+    const link = new VoiceLink((r) => replies.push(r), ed.dir, { ackMs: ACK });
+    assert.strictEqual(await link.connect(), true);
+    const id = link.newId();
+    assert.ok(/^[A-Za-z0-9_-]{1,40}$/.test(id), 'an id the editor takes');
+    const how = await link.deliverHow(vo.wire.typed(text, id), id);
+    link.close();
+    ed.server.close();
+    return { how, id, replies };
+  };
+
+  // Taken: 'sent' on its own `got`, and `got` is never shown as a reply.
+  const ok = await editor();
+  const taken = await typedOnce(ok);
+  assert.strictEqual(taken.how, 'sent', 'FriedLiver said it took it');
+  assert.deepStrictEqual(taken.replies, [{ type: 'ready', workspace: 'shop', acks: true }], 'ready reaches the page; got does not');
+  assert.strictEqual(ok.seen.find((m) => m.type === 'typed').id, taken.id, 'the line carries its id');
+
+  // Read but never confirmed (its handler failed, or it hangs): not sent, and the draft stays.
+  assert.strictEqual((await typedOnce(await editor({ answer: 'none' }))).how, 'unconfirmed', 'no got: not confirmed');
+  // The false success the review found: something listens and reads, but never says anything back.
+  assert.strictEqual((await typedOnce(await editor({ silent: true, answer: 'none' }))).how, 'unconfirmed', 'a silent editor is no success');
+  // A got that comes after the wait: already counted as not confirmed, and nothing breaks.
+  assert.strictEqual((await typedOnce(await editor({ late: true }))).how, 'unconfirmed', 'too late');
+  // The link closes before FriedLiver answers.
+  assert.strictEqual((await typedOnce(await editor({ answer: 'close' }))).how, 'lost', 'closed under it');
+  // An older FriedLiver (its ready says nothing of acks) never answers got: written is all that can be known.
+  assert.strictEqual((await typedOnce(await editor({ legacy: true, answer: 'none' }))).how, 'sent', 'older FriedLiver: as before');
+
+  // Held while FriedLiver starts: answered only once it listens and confirms.
+  const later = await editor();
+  const linkFile = fs.readdirSync(later.dir).find((f) => f.endsWith('.json'));
+  const kept = fs.readFileSync(path.join(later.dir, linkFile));
+  fs.rmSync(path.join(later.dir, linkFile));
+  const link = new VoiceLink(() => {}, later.dir, { ackMs: ACK });
+  const started = new Promise((resolve) => link.startEditor(() => {}, resolve, { everyMs: 20, waitMs: 5000 }));
+  const id = link.newId();
+  let answered = null;
+  const held = link.deliverHow(vo.wire.typed('and the PDF', id), id).then((h) => (answered = h));
+  await new Promise((r) => setTimeout(r, 60));
+  assert.strictEqual(answered, null, 'held: not answered yet');
+  fs.writeFileSync(path.join(later.dir, linkFile), kept);
+  assert.strictEqual(await started, true);
+  assert.strictEqual(await held, 'sent', 'held, then written, then confirmed');
+  link.close();
+  later.server.close();
+
+  // Closing the link answers what still waits: nothing is left hanging.
+  const hang = await editor({ answer: 'none' });
+  const h = new VoiceLink(() => {}, hang.dir, { ackMs: 60_000 });
+  await h.connect();
+  const hid = h.newId();
+  const waiting = h.deliverHow(vo.wire.typed('x', hid), hid);
+  await new Promise((r) => setTimeout(r, 50));
+  h.close();
+  assert.strictEqual(await waiting, 'lost', 'closed: answered at once, not after a minute');
+  hang.server.close();
+
+  // The wire: an id goes out only when given; the reply parser knows got and acks.
+  assert.strictEqual(JSON.parse(vo.wire.typed('x')).id, undefined);
+  assert.strictEqual(JSON.parse(vo.wire.typed('x', 't1')).id, 't1');
+  assert.deepStrictEqual(vo.parseReply('{"v":1,"type":"got","id":"t1"}'), { type: 'got', id: 't1' });
+  assert.strictEqual(vo.parseReply('{"v":1,"type":"got","id":"bad id!"}'), null, 'a bad id is no got');
+  assert.strictEqual(vo.parseReply('{"v":1,"type":"ready","workspace":"w"}').acks, false, 'an older ready: no acks');
+  console.log('typed requests confirmed by FriedLiver: ok');
+})().catch((err) => { console.error(err); process.exit(1); });
+
 // Maya at the top (island.js): the orb's place, what it shows, and when work counts as running.
 {
   const island = require('../src/island.js');

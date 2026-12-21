@@ -7,14 +7,15 @@
 //   {"v":1,"type":"partial","utterance":"u7","seq":3,"text":"open TextEdit and"}   the whole utterance so far
 //   {"v":1,"type":"final","utterance":"u7","seq":9,"text":"open TextEdit and type hello"}   the end of it
 //   {"v":1,"type":"cancel","utterance":"u7"}   the person dropped it: what was not sent is not sent
-//   {"v":1,"type":"typed","text":"and make it bold"}   typed in the Companion instead of spoken
+//   {"v":1,"type":"typed","text":"and make it bold","id":"t1"}   typed in the Companion instead of spoken; with an
+//      id, the editor answers `got` with it once the request is taken, so the Companion clears the draft only then
 //   {"v":1,"type":"stop"}   the session shortcut pressed again during a run: stop it (as a spoken "stop")
 //   {"v":1,"type":"notes","id":"n1","partial":false,"started":…,"ended":…,"segments":[{"who":"you","at":1200,"text":"…"}]}
 //      a call's transcript (text only, "you" from the microphone, "others" from what the computer played):
 //      make meeting notes of it
 //
-// The editor answers on the same connection with `ready`, `started`, `sent`, `stopped`, `done` (the voice chat's turn
-// ended: nothing runs now) and `error` (VoiceOut), and
+// The editor answers on the same connection with `ready` (with `acks: true`: it answers `got` for a line with an id),
+// `got`, `started`, `sent`, `stopped`, `done` (the voice chat's turn ended: nothing runs now) and `error` (VoiceOut), and
 // for notes with `notes-working`, then `notes` (the Markdown) or `notes-error`.
 // Nothing on this channel can approve anything: it can only say what a person said, or stop.
 //
@@ -51,14 +52,18 @@ export type VoiceIn =
    */
   | { type: 'partial' | 'final'; utterance: string; seq: number; text: string; to?: string; front?: string }
   | { type: 'cancel'; utterance: string }
-  | { type: 'typed'; text: string }
+  /** `id` (optional): the Companion waits for `got` with it before it treats the words as sent. */
+  | { type: 'typed'; text: string; id?: string }
   /** The Companion's session shortcut, pressed again while the request runs: stop it, as a spoken "stop" does. */
   | { type: 'stop' }
   /** `partial`: the notes so far, while it still listens. */
   | { type: 'notes'; id: string; partial: boolean; started: number; ended: number; segments: NotesSegment[] };
 
 export type VoiceOut =
-  | { type: 'ready'; workspace: string }
+  /** `acks`: this editor answers `got` for each line that carries an id (older editors leave it out). */
+  | { type: 'ready'; workspace: string; acks?: boolean }
+  /** The line with this id reached the editor's voice handling: the Companion may clear its draft. */
+  | { type: 'got'; id: string }
   /** A new request began with these words. */
   | { type: 'started'; agent: string; text: string }
   /** Words went to the running request (`turn`: into it now; `queue`: right after it) or as the chat's next turn (`next`). */
@@ -158,7 +163,7 @@ export function parseVoiceMessage(line: string): VoiceIn | null {
     case 'cancel':
       return typeof o.utterance === 'string' && ID.test(o.utterance) ? { type: 'cancel', utterance: o.utterance } : null;
     case 'typed':
-      return typeof o.text === 'string' ? { type: 'typed', text: cleanSpoken(o.text) } : null;
+      return typeof o.text === 'string' ? { type: 'typed', text: cleanSpoken(o.text), ...(typeof o.id === 'string' && ID.test(o.id) ? { id: o.id } : {}) } : null;
     case 'stop':
       return { type: 'stop' };
     case 'notes': {

@@ -13,6 +13,10 @@ final class VoiceLinkClient {
     private var fd: Int32 = -1
     private var connectedTo: VoiceLinkInfo?
     private let writes = DispatchQueue(label: "dev.friedliver.companion.voice-out")
+    /// How long a typed line waits for FriedLiver's `got` once written, before it counts as not confirmed.
+    private static let ackWait: TimeInterval = 5
+    /// Typed lines waiting for `got` (sendConfirmed), on the main thread.
+    private var acks = AckWaits<(Delivery) -> Void>()
 
     /// The editor window to talk to now: the live one most recently in front.
     static func current() -> VoiceLinkInfo? {
@@ -59,6 +63,7 @@ final class VoiceLinkClient {
         }
         fd = sock
         connectedTo = link
+        acks.reset()
         read(sock)
         send(VoiceWire.hello(token: link.token))
         return true
@@ -159,12 +164,35 @@ final class VoiceLinkClient {
         }
     }
 
+    /// A typed line that counts as sent only once FriedLiver says it took it. `done`, on the main thread, once: `sent` on
+    /// its `got` (from an older FriedLiver that never answers, once written), `notSent` when it was not written (as
+    /// send's false: nothing listens, the link broke, a stop dropped it), `unconfirmed` when no `got` came within ackWait
+    /// of the write. The wait is set before the line goes, so a quick `got` is never missed.
+    func sendConfirmed(_ line: String, id: String, done: @escaping (Delivery) -> Void) {
+        guard acks.wait(id, done) else {
+            return send(line) { ok in done(ok ? .sent : .notSent) }
+        }
+        send(line) { [weak self] ok in
+            guard let self else { return }
+            guard ok else {
+                if let waiting = self.acks.settle(id) { waiting(.notSent) }
+                return
+            }
+            Timer.scheduledTimer(withTimeInterval: VoiceLinkClient.ackWait, repeats: false) { [weak self] _ in
+                if let waiting = self?.acks.settle(id) { waiting(.unconfirmed) }
+            }
+        }
+    }
+
     func close() {
         guard fd >= 0 else { return }
         Darwin.shutdown(fd, SHUT_RDWR)
         Darwin.close(fd)
         fd = -1
         connectedTo = nil
+        // What waited on this link's `got` will not hear it. (Not before: while FriedLiver starts, connect() closes
+        // nothing open, and a held line's wait is settled by send's own answer.)
+        acks.takeAll().forEach { $0(.notSent) }
     }
 
     /// The editor's answers, one JSON line each, on a thread of their own.
@@ -180,6 +208,20 @@ final class VoiceLinkClient {
                 while let newline = buffer.firstIndex(of: 10) {
                     let line = String(decoding: buffer[..<newline], as: UTF8.self)
                     buffer.removeSubrange(...newline)
+                    // `got` settles a typed line and is not shown; `ready` also says whether `got` will come.
+                    if let id = VoiceWire.got(line) {
+                        DispatchQueue.main.async {
+                            guard let self, self.fd == sock, let waiting = self.acks.settle(id) else { return }
+                            waiting(.sent)
+                        }
+                        continue
+                    }
+                    if let supported = VoiceWire.readyAcks(line) {
+                        DispatchQueue.main.async {
+                            guard let self, self.fd == sock else { return }
+                            self.acks.ready(acks: supported).forEach { $0(.sent) }
+                        }
+                    }
                     if let reply = VoiceWire.reply(line) { DispatchQueue.main.async { self?.onReply(reply) } }
                 }
             }

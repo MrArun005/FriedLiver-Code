@@ -980,6 +980,45 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(HeldLines<String>().limit, 1000)
     }
 
+    /// A typed line counts as sent only on FriedLiver's `got` with its id (VoiceLinkClient.sendConfirmed); an older
+    /// FriedLiver, whose `ready` has no `acks`, settles what waits as written, as before.
+    func testATypedLineWaitsForFriedLiversGot() {
+        var acks = AckWaits<String>()
+        XCTAssertNil(acks.supported, "nothing known before ready")
+        XCTAssertTrue(acks.wait("t1", "first"))
+        XCTAssertTrue(acks.wait("t2", "second"))
+        XCTAssertEqual(acks.ready(acks: true), [], "this editor answers got: nothing settles yet")
+        XCTAssertNil(acks.settle("not-this-one"), "another line's got settles nothing")
+        XCTAssertEqual(acks.settle("t1"), "first")
+        XCTAssertNil(acks.settle("t1"), "settled once")
+        XCTAssertEqual(acks.takeAll(), ["second"], "the link closed: what still waits is told")
+        XCTAssertEqual(acks.count, 0)
+
+        var older = AckWaits<String>()
+        XCTAssertTrue(older.wait("t3", "held"))
+        XCTAssertEqual(older.ready(acks: false), ["held"], "an older editor never answers: settled as written")
+        XCTAssertFalse(older.wait("t4", "x"), "and later lines need no wait")
+        older.reset()
+        XCTAssertTrue(older.wait("t5", "new link"), "a new link: unknown again")
+
+        let id = VoiceWire.newId()
+        XCTAssertNotNil(id.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression), "an id the editor takes")
+        XCTAssertNotEqual(id, VoiceWire.newId())
+        let typed = try? JSONSerialization.jsonObject(with: Data(VoiceWire.typed("and make it bold", id: id).utf8)) as? [String: Any]
+        XCTAssertEqual(typed?["id"] as? String, id)
+        let plain = try? JSONSerialization.jsonObject(with: Data(VoiceWire.typed("x").utf8)) as? [String: Any]
+        XCTAssertNil(plain?["id"], "no id unless given")
+        XCTAssertEqual(VoiceWire.got(#"{"v":1,"type":"got","id":"t1"}"#), "t1")
+        XCTAssertNil(VoiceWire.got(#"{"v":1,"type":"got","id":"bad id!"}"#))
+        XCTAssertNil(VoiceWire.got(#"{"v":1,"type":"ready","workspace":"w"}"#))
+        XCTAssertEqual(VoiceWire.readyAcks(#"{"v":1,"type":"ready","workspace":"w","acks":true}"#), true)
+        XCTAssertEqual(VoiceWire.readyAcks(#"{"v":1,"type":"ready","workspace":"w"}"#), false, "an older FriedLiver")
+        XCTAssertNil(VoiceWire.readyAcks(#"{"v":1,"type":"done"}"#))
+        XCTAssertNil(VoiceWire.reply(#"{"v":1,"type":"got","id":"t1"}"#), "got is never a reply to show")
+        XCTAssertTrue(VoiceSession.notConfirmed.hasPrefix("Not confirmed"))
+        XCTAssertTrue(Feedback.isName("voice: not confirmed"), "its fixed name for Send Feedback")
+    }
+
     func testANotSentLineSaysSo() {
         XCTAssertTrue(VoiceSession.notSent.hasPrefix("Not sent"))
         XCTAssertTrue(Feedback.isName("voice: not sent"), "its fixed name for Send Feedback")

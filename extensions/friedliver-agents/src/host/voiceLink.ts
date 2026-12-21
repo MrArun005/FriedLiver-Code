@@ -190,7 +190,7 @@ export class VoiceLink {
           this.last = socket;
           this.greeted.add(socket);
           this.deps.linked?.(this.greeted.size);
-          socket.write(encodeVoice({ type: 'ready', workspace: this.deps.workspace() }));
+          socket.write(encodeVoice({ type: 'ready', workspace: this.deps.workspace(), acks: true }));
           continue;
         }
         if (!message) {
@@ -205,8 +205,12 @@ export class VoiceLink {
         try {
           this.deps.message(message);
         } catch (err) {
+          // Not taken: no `got`, so the Companion keeps the draft and says FriedLiver did not confirm it.
           this.deps.log?.(`Voice: ${String(err)}`);
+          continue;
         }
+        // Taken: the Companion that sent it (not whichever spoke last) may now clear its draft.
+        if ('id' in message && message.id && !socket.destroyed) socket.write(encodeVoice({ type: 'got', id: message.id }));
       }
     });
   }

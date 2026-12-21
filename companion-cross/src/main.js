@@ -1777,18 +1777,21 @@ const TYPED_NOT_SENT = {
   start: 'Not sent: FriedLiver did not start. Open it, and try again',
   stopped: 'Not sent: you stopped it before FriedLiver started',
   lost: 'Not sent: FriedLiver closed. Open it, and try again',
+  unconfirmed: 'Not confirmed: FriedLiver did not say it got this. Your text is kept; check FriedLiver before you send it again',
 };
 /**
- * Typed into the panel or the orb's box: 'sent' only once the line was written to FriedLiver (while FriedLiver
- * starts, once it listens and the held line went out); else why not: 'empty', 'none' (nothing to start), 'start' (it
- * did not start), 'stopped' (Stop dropped it while FriedLiver started) or 'lost' (the link closed under it).
+ * Typed into the panel or the orb's box: 'sent' only once FriedLiver said it took the line (`got`; from an older
+ * FriedLiver that never says, once written); else why not: 'empty', 'none' (nothing to start), 'start' (it did not
+ * start), 'stopped' (Stop dropped it while FriedLiver started), 'lost' (the link closed under it) or 'unconfirmed'
+ * (written, but FriedLiver did not confirm it in time: the draft stays).
  */
 async function voiceTypeHow(text) {
   const t = voice.clean(text);
   if (!t) return 'empty';
   voiceLink = voiceLink || new VoiceLink(voiceReply);
   if (!(await voiceLink.connect()) && !startEditorForVoice()) { voiceNow.status = 'Install FriedLiver first'; voiceUpdate(); return 'none'; }
-  const delivered = voiceLink.deliverHow(voice.wire.typed(t));
+  const id = voiceLink.newId();
+  const delivered = voiceLink.deliverHow(voice.wire.typed(t, id), id);
   recent.add('voice: typed');
   voiceNow.words = t;
   voiceNow.status = voiceLink.starting ? 'Starting FriedLiver…' : 'Sending…';

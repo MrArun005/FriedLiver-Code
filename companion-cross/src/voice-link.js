@@ -1,5 +1,6 @@
 // The connection to the FriedLiver window voice goes to: the pipe (a socket on Linux) named in its link file in
 // ~/.friedliver/companion, opened with that window's token. Lines go out in order; answers come back checked.
+const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -7,6 +8,10 @@ const path = require('path');
 const voice = require('./voice');
 
 const DIR = path.join(os.homedir(), '.friedliver', 'companion');
+/** How long a line with an id waits for the editor's `got` before it counts as not confirmed. */
+const ACK_MS = 5000;
+/** A new id for a line the editor is to confirm: short, and only the letters parseReply's id allows. */
+function lineId() { return `t${crypto.randomBytes(6).toString('hex')}`; }
 function runs(pid) { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } }
 
 /** The editor window to talk to now, or null when none listens. */
@@ -21,11 +26,16 @@ function current(dir = DIR) {
 }
 
 class VoiceLink {
-  constructor(onReply, dir = DIR) {
+  constructor(onReply, dir = DIR, { ackMs = ACK_MS } = {}) {
     this.onReply = onReply;
     this.dir = dir;
+    this.ackMs = ackMs;
     this.socket = null;
     this.link = null;
+    /** Whether the editor on this socket answers `got`: undefined until its `ready` says, true or false after. */
+    this.acks = undefined;
+    /** Lines written with an id, waiting for `got`: id -> { resolve, timer }. */
+    this.pending = new Map();
   }
 
   /** Connected to the window most recently in front (reconnecting when that changed). Resolves false when none listens. */
@@ -44,6 +54,7 @@ class VoiceLink {
         socket.on('error', () => { if (this.socket === socket) this.close(); });
         this.socket = socket;
         this.link = link;
+        this.acks = undefined;
         socket.write(voice.wire.hello(link.token));
         resolve(true);
       });
@@ -53,9 +64,20 @@ class VoiceLink {
         if (buffer.length > 2 * 1024 * 1024) { socket.destroy(); return; } // a call's notes fit in one line
         const lines = buffer.split('\n');
         buffer = lines.pop() || '';
-        for (const l of lines) { const r = voice.parseReply(l.trim()); if (r) this.onReply(r); }
+        for (const l of lines) {
+          const r = voice.parseReply(l.trim());
+          if (!r) continue;
+          // `got` is the link's own business: it settles a line, and is not a reply to show.
+          if (r.type === 'got') { if (this.socket === socket) this.settle(r.id, 'sent'); continue; }
+          if (r.type === 'ready' && this.socket === socket) {
+            this.acks = r.acks;
+            // An older editor never answers `got`: written is all that can be known, as before.
+            if (!r.acks) for (const id of [...this.pending.keys()]) this.settle(id, 'sent');
+          }
+          this.onReply(r);
+        }
       });
-      socket.on('close', () => { if (this.socket === socket) { this.socket = null; this.link = null; } });
+      socket.on('close', () => { if (this.socket === socket) { this.socket = null; this.link = null; this.settleAll('lost'); } });
     });
   }
 
@@ -103,7 +125,12 @@ class VoiceLink {
     this.held = [];
     this.heldDone = [];
     // After the hello connect() wrote, on the same socket; each deliver() is answered once its line is written.
-    lines.forEach((l, i) => { const how = !ok ? 'start' : this.write(l) ? 'sent' : 'lost'; if (answers[i]) answers[i](how); });
+    lines.forEach((l, i) => {
+      const answer = answers[i] || (() => {});
+      if (!ok) return answer('start');
+      if (l.id) return void this.writeConfirmed(l.text, l.id).then(answer);
+      answer(this.write(l.text) ? 'sent' : 'lost');
+    });
     this.onStarted(ok);
   }
 
@@ -131,25 +158,60 @@ class VoiceLink {
 
   send(text) { this.deliverHow(text); }
 
+  /** A new id for a line to be confirmed (wire.typed(text, id)). */
+  newId() { return lineId(); }
+
+  /**
+   * Writes a line that carries `id` and answers once the editor confirms it: 'sent' on its `got` (or, from an older
+   * editor whose `ready` says it never confirms, once written), 'lost' when the link closes first or nothing listens,
+   * 'unconfirmed' when no `got` came within ackMs. Only 'sent' may clear a draft.
+   */
+  writeConfirmed(text, id) {
+    if (!this.write(text)) return Promise.resolve('lost');
+    if (this.acks === false) return Promise.resolve('sent');
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.settle(id, 'unconfirmed'), this.ackMs);
+      timer.unref?.();
+      this.pending.set(id, { resolve, timer });
+    });
+  }
+
+  settle(id, how) {
+    const p = this.pending.get(id);
+    if (!p) return;
+    this.pending.delete(id);
+    clearTimeout(p.timer);
+    p.resolve(how);
+  }
+
+  settleAll(how) { for (const id of [...this.pending.keys()]) this.settle(id, how); }
+
   /**
    * Send a line and say whether it reached the editor: true once it was written to the editor's socket (at once, or,
    * held while FriedLiver starts, once it listens), false when nothing listens, the start failed, or Stop dropped it.
    */
   deliver(text) { return this.deliverHow(text).then((how) => how === 'sent'); }
 
-  /** As deliver(), saying how it went: 'sent', 'start' (FriedLiver did not start), 'stopped' (Stop dropped it), 'lost'. */
-  deliverHow(text) {
+  /**
+   * As deliver(), saying how it went: 'sent', 'start' (FriedLiver did not start), 'stopped' (Stop dropped it), 'lost',
+   * or, for a line with an `id`, 'unconfirmed' (written, but the editor did not say it took it: writeConfirmed).
+   */
+  deliverHow(text, id) {
     if (!text) return Promise.resolve('lost');
     if (this.startTimer && !this.open) {
       if (this.held.length >= 1000) return Promise.resolve('lost');
-      return new Promise((resolve) => { this.held.push(text); this.heldDone.push(resolve); });
+      return new Promise((resolve) => { this.held.push({ text, id }); this.heldDone.push(resolve); });
     }
+    if (id) return this.writeConfirmed(text, id);
     return Promise.resolve(this.write(text) ? 'sent' : 'lost');
   }
 
-  close() { if (this.socket) { this.socket.destroy(); this.socket = null; this.link = null; } }
+  close() {
+    if (this.socket) { this.socket.destroy(); this.socket = null; this.link = null; }
+    this.settleAll('lost');
+  }
 }
 
 const START_HIDDEN_FILE = 'start-hidden';
 
-module.exports = { VoiceLink, current, START_HIDDEN_FILE };
+module.exports = { VoiceLink, current, START_HIDDEN_FILE, ACK_MS };

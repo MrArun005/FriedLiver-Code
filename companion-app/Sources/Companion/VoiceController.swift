@@ -387,8 +387,9 @@ final class VoiceController {
     }
 
     /// Typed into the panel (or the orb's type box): the same request gets it, as spoken words would. `done`: true once
-    /// the line is written to FriedLiver (after it starts, when it was not open); false when it was not, and it says so
-    /// ("Not sent…"), unless a stop dropped it on purpose. Whoever typed it keeps the words until then.
+    /// FriedLiver says it took the line (after it starts, when it was not open); false when it was not written ("Not
+    /// sent…") or not confirmed in time ("Not confirmed…"), unless a stop dropped it on purpose. Whoever typed it keeps
+    /// the words until then.
     func type(_ text: String, done: @escaping (Bool) -> Void = { _ in }) {
         guard link.connect() || link.startEditor() else {
             problem("Not sent: install FriedLiver first. I pass what you type to its agents.")
@@ -399,15 +400,17 @@ final class VoiceController {
         panel.setStatus("Sending…")
         hideSoon(after: 20)
         let at = Date()
-        link.send(VoiceWire.typed(text)) { [weak self] ok in
-            if !ok, let self {
-                self.recent("voice: not sent")
+        let id = VoiceWire.newId()
+        link.sendConfirmed(VoiceWire.typed(text, id: id), id: id) { [weak self] how in
+            if how != .sent, let self {
+                self.recent(how == .unconfirmed ? "voice: not confirmed" : "voice: not sent")
                 // Dropped by a stop since: as asked, nothing to say.
                 if (self.stoppedAt ?? .distantPast) < at {
-                    if self.panel.isVisible { self.panel.setStatus(VoiceSession.notSent) } else { self.say(VoiceSession.notSent) }
+                    let line = how == .unconfirmed ? VoiceSession.notConfirmed : VoiceSession.notSent
+                    if self.panel.isVisible { self.panel.setStatus(line) } else { self.say(line) }
                 }
             }
-            done(ok)
+            done(how == .sent)
         }
     }
 

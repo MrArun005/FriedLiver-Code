@@ -107,7 +107,34 @@ public enum VoiceWire {
         return o
     }
     public static func cancel(utterance: String) -> String { line(["type": "cancel", "utterance": utterance]) }
-    public static func typed(_ text: String) -> String { line(["type": "typed", "text": clean(text)]) }
+    /// `id`: FriedLiver answers `got` with it once it has taken the words (VoiceLinkClient.sendConfirmed waits for that).
+    public static func typed(_ text: String, id: String? = nil) -> String {
+        var o: [String: Any] = ["type": "typed", "text": clean(text)]
+        if let id { o["id"] = id }
+        return line(o)
+    }
+    /// A new id for a line FriedLiver is to confirm: short, and only what the editor's id check allows.
+    public static func newId() -> String { "t" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased() }
+    private static func object(_ line: String) -> [String: Any]? {
+        guard line.utf8.count <= 16 * 1024,
+              let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], o["v"] as? Int == 1
+        else { return nil }
+        return o
+    }
+    /// The id of the editor's `got` (it took that line), or nil for any other line. Not a VoiceReply: it is the link's
+    /// own business, never shown.
+    public static func got(_ line: String) -> String? {
+        guard let o = object(line), o["type"] as? String == "got", let id = o["id"] as? String,
+              id.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression) != nil
+        else { return nil }
+        return id
+    }
+    /// For the editor's `ready`: whether it answers `got` (an older FriedLiver leaves `acks` out: false); nil for any
+    /// other line.
+    public static func readyAcks(_ line: String) -> Bool? {
+        guard let o = object(line), o["type"] as? String == "ready" else { return nil }
+        return o["acks"] as? Bool == true
+    }
     /// The session shortcut pressed again while the request runs: stop it, as a spoken "stop" does.
     public static func stop() -> String { line(["type": "stop"]) }
     /// A call's transcript (text only), for the editor's agent to make notes of.

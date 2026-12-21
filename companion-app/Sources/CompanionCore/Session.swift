@@ -54,6 +54,57 @@ public enum VoiceSession {
 
     /// Said when a typed line did not reach FriedLiver: the words stay where they were typed, for another try.
     public static let notSent = "Not sent: FriedLiver didn't take it. Open it, then try again."
+    /// Said when a typed line was written to FriedLiver but it did not say it took it (no `got` in time): the words stay,
+    /// and the person checks FriedLiver first, since it may have taken them after all.
+    public static let notConfirmed = "Not confirmed: FriedLiver didn't say it got this. Your text is kept; check FriedLiver before you send it again."
+}
+
+/// How a typed line went (VoiceLinkClient.sendConfirmed): only `sent` may clear the draft.
+public enum Delivery: Equatable {
+    /// FriedLiver said it took it (`got`), or, from an older FriedLiver that never says, it was written.
+    case sent
+    /// It never reached FriedLiver: nothing listens, the link broke, or a stop dropped it.
+    case notSent
+    /// Written, but FriedLiver did not say it took it in time.
+    case unconfirmed
+}
+
+/// Typed lines that wait for FriedLiver's `got` (VoiceLinkClient.sendConfirmed), by id. An editor whose `ready` says
+/// it never answers `got` (an older FriedLiver) settles them as written, as before.
+public struct AckWaits<Done> {
+    /// Whether this link's editor answers `got`: nil until its `ready` says.
+    public private(set) var supported: Bool?
+    private var waiting: [String: Done] = [:]
+
+    public init() {}
+
+    public var count: Int { waiting.count }
+
+    /// A new link: nothing is known of its editor yet.
+    public mutating func reset() { supported = nil }
+
+    /// Waits for `got` with this id; false when there is nothing to wait for (this editor never answers).
+    public mutating func wait(_ id: String, _ done: Done) -> Bool {
+        if supported == false { return false }
+        waiting[id] = done
+        return true
+    }
+
+    /// `got` came, the wait ran out, or the write failed: who waited on this id, once; nil for another line's id.
+    public mutating func settle(_ id: String) -> Done? { waiting.removeValue(forKey: id) }
+
+    /// The editor's `ready`: when it never answers `got`, all that waits is settled as written.
+    public mutating func ready(acks: Bool) -> [Done] {
+        supported = acks
+        return acks ? [] : takeAll()
+    }
+
+    /// The link closed: everything that waits, to be told it was not sent.
+    public mutating func takeAll() -> [Done] {
+        let all = Array(waiting.values)
+        waiting = [:]
+        return all
+    }
 }
 
 /// What is said or typed while FriedLiver starts for voice (Companion/VoiceLinkClient.swift startEditor): held in order,
