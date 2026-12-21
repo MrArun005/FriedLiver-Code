@@ -2,7 +2,7 @@
 // start for many requests, answers matched by id, restarted after a crash, a timeout or a cancel, stopped when idle.
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import { PsHost, type PsChild } from '../src/host/psHost';
+import { PS_HOST_CANCEL_MS, PsHost, wasCutOff, type PsChild } from '../src/host/psHost';
 import { PS, PS_UI_HOST, SystemControl } from '../src/host/system';
 
 const b64 = (v: unknown) => Buffer.from(JSON.stringify(v), 'utf8').toString('base64');
@@ -130,6 +130,29 @@ describe('the long-lived PowerShell host', () => {
     const host = new PsHost(f.start, 60_000, 5000, "FriedLiver's Linux helper");
     expect(await host.call('ui', { args: ['focus', 'x'], env: {}, input: '' }, 5000)).toEqual({ code: 2, stdout: '', stderr: 'usage: friedliver-ui <command> …\n' });
     expect(f.made[0].lines.map(un64)).toEqual([{ id: '1', op: 'ui', data: { args: ['focus', 'x'], env: {}, input: '' } }]);
+    host.dispose();
+  });
+
+  it('Linux: a request cancelled or out of time ends alone, the others go on; a host that does not end it is stopped', async () => {
+    // Like serve: "slow" answers only once it is cancelled (killed), "deaf" never.
+    const f = fake((r) => (r.op === 'cancel' ? 'hang' : r.op === 'ok' ? { ok: true, out: 'fine' } : 'hang'));
+    const host = new PsHost(f.start, 60_000, 5000, "FriedLiver's Linux helper", true);
+    const stop = new AbortController();
+    const mine = host.call('slow', {}, 5000, stop.signal);
+    const other = host.call('slow', {}, 5000);
+    let otherEnded = false;
+    void other.catch(() => {}).finally(() => (otherEnded = true));
+    await host.call('ok', {}, 5000);
+    stop.abort(new Error('Stopped by the person.'));
+    const err: unknown = await mine.catch((e: unknown) => e);
+    expect(String(err)).toMatch(/Stopped by the person/);
+    expect(wasCutOff(err)).toBe(true);
+    expect(f.made[0].lines.map(un64).at(-1)).toEqual({ id: 'c1', op: 'cancel', data: { id: '1' } });
+    expect([f.made[0].killed, otherEnded, host.starts]).toEqual([false, false, 1]);
+    expect((await host.call('ok', {}, 5000)).code).toBe(0);
+    // It never said that request ended: the whole host goes.
+    await new Promise((r) => setTimeout(r, PS_HOST_CANCEL_MS + 200));
+    expect([f.made[0].killed, otherEnded]).toEqual([true, true]);
     host.dispose();
   });
 });

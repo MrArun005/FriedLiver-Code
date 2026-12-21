@@ -1329,6 +1329,43 @@ describe('after a stop, the next request starts clean', () => {
   });
 });
 
+describe('a stop, and what is said after it', () => {
+  it('the next request waits for the stopped turn to end, so it is not queued behind it', async () => {
+    const { core, calls, chats } = fakeCore();
+    let ended = () => {};
+    core.cancel = async (id) => void calls.push(`cancel ${id}`);
+    core.whenIdle = () => new Promise((r) => (ended = r));
+    core.followUp = async (id, text) => (calls.push(`followUp ${id} ${text} ${chats.get(id)!.busy ? 'queued' : 'sent'}`), { into: 'next', done: Promise.resolve() });
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: () => {}, now: () => 0 });
+    await run.take({ type: 'typed', text: 'open the expense sheet' });
+    await run.take({ type: 'typed', text: 'stop' });
+    const next = run.take({ type: 'typed', text: 'open notes' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(calls.some((c) => c.startsWith('followUp'))).toBe(false);
+    chats.get('chat-1')!.busy = false;
+    ended();
+    await next;
+    run.dispose();
+    expect(calls.at(-1)).toBe('followUp chat-1 open notes sent');
+  });
+
+  it('an instant command waiting on its card: "yes" is told where to click at once, and "stop" ends the wait', async () => {
+    const { core, calls } = fakeCore();
+    core.bridgeCall = (_id, _call, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('Stopped.'))));
+    const replies: VoiceOut[] = [];
+    const run = new VoiceRun({ core, timing: AT_ONCE, agent: () => 'claude', show: () => {}, reply: (m) => replies.push(m), waitingAsk: () => 'Wants to scroll', now: () => 0 });
+    await run.take({ type: 'typed', text: 'open the expense sheet' });
+    void run.take({ type: 'final', utterance: 'u1', seq: 0, text: 'Scroll down.', front: 'kate' });
+    await new Promise((r) => setTimeout(r, 0));
+    void run.take({ type: 'final', utterance: 'u2', seq: 0, text: 'Yes.' });
+    expect(replies.at(-1)).toMatchObject({ type: 'said', text: expect.stringContaining('It needs your click') });
+    await run.take({ type: 'final', utterance: 'u3', seq: 0, text: 'Stop.' });
+    run.dispose();
+    expect(replies.at(-1)).toEqual({ type: 'stopped' });
+    expect(calls.filter((c) => c.startsWith('followUp'))).toEqual([]);
+  });
+});
+
 describe('a card waiting in a chat that is not in front', () => {
   it('"yes" brings the card to the front and says where to click; it is never sent, and never approves', async () => {
     const { core, calls } = fakeCore();

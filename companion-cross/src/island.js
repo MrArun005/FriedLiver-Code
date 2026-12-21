@@ -130,7 +130,8 @@ const EDITOR_LINK = 'friedliver://open';
  */
 function chatLink(feedId) {
   const id = typeof feedId === 'string' ? feedId.slice(feedId.indexOf(':') + 1) : '';
-  return /^[\w.:-]{1,100}$/.test(id) ? `friedliver://friedliver.friedliver-agents/chat?id=${encodeURIComponent(id)}` : EDITOR_LINK;
+  const of = /^(\d{1,10}):/.exec(String(feedId)); // the window it is in: ids are numbered in each window
+  return /^[\w.:-]{1,100}$/.test(id) ? `friedliver://friedliver.friedliver-agents/chat?id=${encodeURIComponent(id)}${of ? `&window=${of[1]}` : ''}` : EDITOR_LINK;
 }
 
 /** Where a click on the chip goes: the chat that needs you, or else a paused one (chatLink); else FriedLiver. */

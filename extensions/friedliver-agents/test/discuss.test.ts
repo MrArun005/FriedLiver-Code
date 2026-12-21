@@ -600,6 +600,15 @@ describe('/discuss: saved and restored', () => {
     chats: { 'chat-1': { agent: 'claude', cwd: '/w' } },
   });
 
+  it('what a chat may not do comes back too: its research and working like a person', () => {
+    const s = saved([]);
+    Object.assign(s.state.chats[0], { research: 'off', likeAPerson: true });
+    expect(parseSaved(JSON.parse(JSON.stringify(s)))!.state.chats[0]).toMatchObject({ research: 'off', likeAPerson: true });
+    Object.assign(s.state.chats[0], { research: 'all', likeAPerson: 'yes' });
+    const bad = parseSaved(JSON.parse(JSON.stringify(s)))!.state.chats[0];
+    expect([bad.research, bad.likeAPerson]).toEqual([undefined, undefined]);
+  });
+
   it('a finished card comes back as it was', () => {
     const done: DiscussionItem = { ...base, state: 'done', ended: 'agreed', speaking: undefined, span: 1, conclusion: { agreed: ['a'], disagreed: [], next: 'n', by: 'claude', carryOut: 'gemini' }, carried: 'claude' };
     const back = parseSaved(JSON.parse(JSON.stringify(saved([done, { kind: 'agent', text: 'x' }]))))!;

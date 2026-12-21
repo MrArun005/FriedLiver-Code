@@ -28,7 +28,7 @@ import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName } from '../shared/riskWords';
 import { cleanSites, siteFromOutline } from '../shared/doitSites';
 import { fileMenuUndo, findUndoItem, restorableValue, windowUndoable, type MenuUndoKind } from '../shared/appUndo';
-import { PS_HOST_IDLE_MS, PsHost, type PsChild } from './psHost';
+import { PS_HOST_IDLE_MS, PsHost, wasCutOff, type PsChild } from './psHost';
 import { parseBudget, type Budget } from '../shared/usageMeter';
 import { applyStyle, describeStyle, type CardStyle, type StyleChange } from '../shared/cardStyle';
 import { isSensitive } from './permissions';
@@ -2504,6 +2504,9 @@ function notRunning(name: string, apps: readonly RunningApp[]): string {
   return `${quote(name)} isn't running.${names.length ? ` Running now: ${names.join(', ')}.` : ''} Use one of those names, or system_open to start it.`;
 }
 
+/** The window a step was for is closed (ui(): "window-gone"). */
+class WindowGone extends Error {}
+
 export class SystemControl {
   readonly platform: Platform | null;
   private readonly run: Runner;
@@ -2529,7 +2532,7 @@ export class SystemControl {
       // On Linux, one helper kept running (friedliver-ui serve), each request run in a child of its own forked from it,
       // rather than a new Python four times a click. `watch` runs on its own, as before.
       const ui = deps.uiHelper;
-      const host = new PsHost(() => this.startLinuxHost(ui), PS_HOST_IDLE_MS, LINUX_HOST_START_MS, "FriedLiver's Linux helper");
+      const host = new PsHost(() => this.startLinuxHost(ui), PS_HOST_IDLE_MS, LINUX_HOST_START_MS, "FriedLiver's Linux helper", true);
       this.uiHost = host;
       this.run = (e, signal) => {
         const op = e.file === ui && e.args[0] !== 'watch' ? 'ui' : e.file === this.screenHelper ? 'screen' : undefined;
@@ -2725,6 +2728,7 @@ export class SystemControl {
     try {
       for (let wait = left(); wait > 0; wait = left()) {
         if (signal.aborted) throw new Error('The agent stopped waiting.');
+        if (this.unwatchable) throw new Error("FriedLiver can't tell when you are idle here. Choose “Go now” instead.");
         // No later than the moment it is due (it was a fixed 250 ms step, up to 250 ms late).
         await new Promise((r) => setTimeout(r, Math.min(250, wait)));
       }
@@ -2862,7 +2866,11 @@ export class SystemControl {
     return `It resumes by itself once the person leaves the mouse and keyboard alone for ${s} s (your next step waits until then): read the window again first, since they may have changed it, then go on.`;
   }
 
+  /** The person's input cannot be watched on this desktop (the watcher said so): only Stop stops an agent. */
+  private unwatchable = false;
+
   private watchInput(): void {
+    if (this.unwatchable) return;
     if (this.watching) {
       if (this.watching.idle) clearTimeout(this.watching.idle);
       this.watching.idle = undefined;
@@ -2871,6 +2879,12 @@ export class SystemControl {
     const watching: NonNullable<SystemControl['watching']> = { stop: () => {}, since: Date.now() };
     const onLine = (line: string) => {
       const t = Date.now();
+      // The helper cannot watch here (a Wayland session, no xinput): the same as no watcher, never one that hears nothing.
+      if (line.startsWith('{') && line.includes('"error"')) {
+        this.unwatchable = true;
+        if (this.watching === watching) this.watching = undefined;
+        return;
+      }
       // The watcher listens from here on: silence after this is the person's (idle()).
       if (line === 'ready') {
         watching.ready ??= t;
@@ -3033,7 +3047,14 @@ export class SystemControl {
     if (unchanged) {
       const out = prepared;
       // Unsure (the helper failed, the read it named went out of date): undefined, and the caller prepares again in full.
-      out.again = async () => ((await unchanged().catch(() => false)) ? out : undefined);
+      // The window it was approved for is gone: refused here, since a new check would find the app's other window.
+      out.again = async () =>
+        (await unchanged().catch((err: unknown) => {
+          if (err instanceof WindowGone) throw err;
+          return false;
+        }))
+          ? out
+          : undefined;
     }
     return prepared;
   }
@@ -4398,7 +4419,7 @@ export class SystemControl {
       // What the helper looked for and found, for the log (window numbers only).
       const seen = v as { wanted?: unknown; focused?: unknown; windows?: unknown; known?: unknown };
       const detail = [seen.wanted, seen.focused, seen.windows, seen.known].every((x) => x === undefined) ? '' : ` [wanted ${plain(String(seen.wanted ?? ''), 24)}, front ${plain(String(seen.focused ?? ''), 24)}, open ${plain(String(seen.windows ?? ''), 120)}, seen ${plain(String(seen.known ?? ''), 120)}]`;
-      throw new Error(`The window FriedLiver was working in${was?.title ? ` (${quote(was.title)})` : ''} is closed or gone. Nothing was done, and nothing was done in another window of the app instead. Read the app again with system_ui_read to see which window is in front now, and check it is the one the person means before acting.${detail}`);
+      throw new WindowGone(`The window FriedLiver was working in${was?.title ? ` (${quote(was.title)})` : ''} is closed or gone. Nothing was done, and nothing was done in another window of the app instead. Read the app again with system_ui_read to see which window is in front now, and check it is the one the person means before acting.${detail}`);
     }
     if (v.error === 'secure') throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
     if (v.error === 'background') throw new Error('The app did not come to the front (is it running?), so no keys were sent. Open or focus it with system_open or system_focus, then try again.');
@@ -4710,13 +4731,14 @@ export class SystemControl {
         // Words read from a picture are checked again from a new picture just before acting.
         if (said) await this.screen.recheck(app, call.x, call.y, said, signal);
         const done = await this.guarded(signal, shown)
-          // Cut off or failed while keys were held (a helper stopped part way lets go of nothing): let go of them now.
+          // Cut off or failed while keys or the button were held (a helper stopped part way lets go of nothing): let go of them now.
           .catch(async (err: unknown) => {
             // Only when the helper may have stopped between a key's down and up: stopped, taken over, or killed (no
             // answer). A refusal (changed, covered, outside, secure) came before any key went down, and a helper that
             // finished let go itself. Then only what this step held: the person's own keys and drags are theirs.
             const msg = err instanceof Error ? err.message : String(err);
-            if (hold && (signal.aborted || this.halted || /helper for app controls (did not answer|failed)/.test(msg))) await this.releaseHeld(app.pid, hold, call.action === 'drag' || call.action === 'path');
+            const button = call.action === 'drag' || call.action === 'path';
+            if ((hold || button) && (signal.aborted || this.halted || wasCutOff(err) || /helper for app controls (did not answer|failed)/.test(msg))) await this.releaseHeld(app.pid, hold ?? [], button);
             throw err;
           })
           .finally(() => this.usedShots(app.pid));

@@ -275,6 +275,14 @@ describe('when to look it up instead of trying again', () => {
     expect(w.note('c', 1, 'onScreen')).toBeUndefined();
   });
 
+  it('a step refused for another reason in between does not clear it', () => {
+    const w = new StuckWatch();
+    w.saw('c', 1, act, false, 'The app did not take it: no element');
+    w.saw('c', 1, act, false, "Observation o1 of Notes's window is out of date: it changed. Nothing was done. Read the window again.");
+    w.saw('c', 1, act, false, 'The app did not take it: no element');
+    expect(w.why('c', 1)).toBe('same');
+  });
+
   it('"not there" twice in a row on any target; a window read that went through never counts, whatever the app says', () => {
     const w = new StuckWatch();
     const type = (text: string) => ({ tool: 'system_ui_type', app: 'Notes', text });

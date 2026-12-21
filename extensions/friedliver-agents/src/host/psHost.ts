@@ -24,10 +24,19 @@ export const PS_HOST_START_MS = 60_000;
 /** A host with nothing to do for this long is stopped. */
 export const PS_HOST_IDLE_MS = 60_000;
 
+/** After a request is cancelled, how long its host may take to say it ended before the whole host is stopped. */
+export const PS_HOST_CANCEL_MS = 3000;
+
+/** Errors of requests cut off part way (a timeout, a cancel, the host gone): what they held down may still be down. */
+const cutOff = new WeakSet<Error>();
+export const wasCutOff = (err: unknown): boolean => err instanceof Error && cutOff.has(err);
+
 interface Waiting {
   resolve(r: PsResult): void;
   reject(err: Error): void;
   timer: ReturnType<typeof setTimeout>;
+  /** Written to the host. */
+  sent?: boolean;
 }
 
 export class PsHost {
@@ -36,6 +45,8 @@ export class PsHost {
   private rest = '';
   private n = 0;
   private readonly waiting = new Map<string, Waiting>();
+  /** Requests cancelled and not yet ended in the host: the host is stopped if one does not end in time. */
+  private readonly ending = new Map<string, ReturnType<typeof setTimeout>>();
   private idle?: ReturnType<typeof setTimeout>;
   /** Times a host was started, for tests and the log. */
   starts = 0;
@@ -47,6 +58,8 @@ export class PsHost {
     private readonly startMs = PS_HOST_START_MS,
     /** What the host is, in its "did not start" message (the Linux helper's serve uses this class too). */
     private readonly what = 'PowerShell',
+    /** Whether the host can stop one request and go on with the others ({ op: 'cancel' }; the Linux helper's serve). */
+    private readonly cancels = false,
   ) {}
 
   /** One request: `op` is one of PS_UI_HOST's fixed calls, `data` its `$d`. */
@@ -57,17 +70,24 @@ export class PsHost {
     const ready = this.ensure();
     const id = String(++this.n);
     const answer = new Promise<PsResult>((resolve, reject) => {
-      const timer = setTimeout(() => this.restart(new Error('The app did not answer in time.')), timeoutMs);
+      const timer = setTimeout(() => this.cut(id, new Error('The app did not answer in time.')), timeoutMs);
       this.waiting.set(id, { resolve, reject, timer });
     });
     // Refused before it was awaited (the host died while starting): handled where it is awaited, or not at all.
     answer.catch(() => {});
-    const onAbort = () => this.restart(signal!.reason instanceof Error ? signal!.reason : new Error('Stopped.'));
+    const onAbort = () => this.cut(id, signal!.reason instanceof Error ? signal!.reason : new Error('Stopped.'));
     signal?.addEventListener('abort', onAbort, { once: true });
     try {
-      await ready;
-      this.child?.stdin?.write(`${Buffer.from(JSON.stringify({ id, op, data }), 'utf8').toString('base64')}\n`);
+      await Promise.race([ready, answer]);
+      const w = this.waiting.get(id);
+      if (w) {
+        w.sent = true;
+        this.write({ id, op, data });
+      }
       return await answer;
+    } catch (err) {
+      if (err instanceof Error) cutOff.add(err);
+      throw err;
     } finally {
       signal?.removeEventListener('abort', onAbort);
       const w = this.waiting.get(id);
@@ -75,6 +95,28 @@ export class PsHost {
       this.waiting.delete(id);
       this.rest_();
     }
+  }
+
+  private write(request: { id: string; op: string; data: unknown }): void {
+    this.child?.stdin?.write(`${Buffer.from(JSON.stringify(request), 'utf8').toString('base64')}\n`);
+  }
+
+  /**
+   * One request ends now (its time is up, or it was cancelled). A host that can stop one request goes on with the
+   * others: each chat's step is its own. Another host is stopped whole, and so is one that does not end the request.
+   */
+  private cut(id: string, err: Error): void {
+    const w = this.waiting.get(id);
+    if (!this.cancels || !w) return this.restart(err);
+    clearTimeout(w.timer);
+    this.waiting.delete(id);
+    if (w.sent) {
+      const timer = setTimeout(() => this.restart(new Error("FriedLiver's helper for app controls stopped.")), PS_HOST_CANCEL_MS);
+      (timer as { unref?: () => void }).unref?.();
+      this.ending.set(id, timer);
+      this.write({ id: `c${id}`, op: 'cancel', data: { id } });
+    }
+    w.reject(err);
   }
 
   /** Stops the host (FriedLiver is closing): whatever waits is refused. */
@@ -132,6 +174,9 @@ export class PsHost {
           started();
           continue;
         }
+        const ending = this.ending.get(String(msg.id));
+        if (ending) clearTimeout(ending);
+        this.ending.delete(String(msg.id));
         const w = this.waiting.get(String(msg.id));
         if (!w) continue;
         this.waiting.delete(String(msg.id));
@@ -149,6 +194,8 @@ export class PsHost {
     if (this.child !== child) return;
     this.child = undefined;
     this.ready = undefined;
+    for (const timer of this.ending.values()) clearTimeout(timer);
+    this.ending.clear();
     for (const [id, w] of this.waiting) {
       clearTimeout(w.timer);
       this.waiting.delete(id);

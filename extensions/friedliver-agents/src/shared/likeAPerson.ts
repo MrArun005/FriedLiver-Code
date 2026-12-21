@@ -55,6 +55,15 @@ export function friedLiverScreenToolName(name: string | undefined, title?: strin
   return [name, title].some((text) => !!text && /friedliver/i.test(text) && (text.match(/system_[a-z_]+|task_checkpoint/g) ?? []).some(screenTool));
 }
 
+/**
+ * Whether a tool is FriedLiver's own: by its name; without one, by a title that names FriedLiver and a tool
+ * ("browser_open (friedliver MCP Server)"), not one that only has the word in an address or a search.
+ */
+export function friedLiverToolName(name: string | undefined, title?: string): boolean {
+  if (name) return /friedliver/i.test(name);
+  return !!title && /friedliver/i.test(title) && !/https?:/i.test(title) && /[a-z]_[a-z]/.test(title);
+}
+
 /** How the agent names a look-up and the way back in task_checkpoint's `done` (LIKE_A_PERSON_BRIEF): the Companion's chip says them. */
 export const LOOKING_UP = 'Looking it up:';
 export const BACK_TO = 'Back to:';

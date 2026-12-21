@@ -59,4 +59,43 @@ describe.skipIf(!python)('typing on Linux: lines and Return', () => {
     expect(out.paused).toBeLessThan(2 * out.pause + 0.5);
     expect(out.emptyTook).toBeLessThan(out.pause);
   });
+
+  it('a line the app tidied up (a capital, curly quotes, a no-break space) has arrived', () => {
+    const arrived = (field: string, line: string) => py(`h.RETURN_WAIT_S = 0.05\nh.text_of = lambda f: f\nprint(json.dumps(h.line_arrived(${JSON.stringify(field)}, ${JSON.stringify(line)})))`);
+    expect(arrived('Hello', 'hello')).toBe(true);
+    expect(arrived('it\u2019s \u201cdone\u201d\u00a0', 'it\'s "done" ')).toBe(true);
+    expect(arrived('helo', 'hello')).toBe(false);
+  });
+
+  it("another app's window of the same process is not the window to work in; its own dialog is", () => {
+    const other = (transient: string, theirs: string) =>
+      py([
+        'h.active_window = lambda: 2',
+        'h.window_pid = lambda w: 7',
+        `h.prop = lambda w, name: ${JSON.stringify(transient)}`,
+        `h.window_classes = lambda w: ["libreoffice", "libreoffice-calc"] if w == 1 else ["libreoffice", ${JSON.stringify(theirs)}]`,
+        'print(json.dumps(h.other_app_in_front(1)))',
+      ].join('\n'));
+    expect(other('WM_TRANSIENT_FOR:  not found.', 'libreoffice-writer')).toBe(true);
+    expect(other('WM_TRANSIENT_FOR:  not found.', 'libreoffice-calc')).toBe(false);
+    expect(other('WM_TRANSIENT_FOR(WINDOW): window id # 0x1', 'soffice')).toBe(false);
+  });
+
+  it.skipIf(process.platform !== 'linux')('serve: a request that reads its input comes to the end of it and answers', () => {
+    const b64 = (v: unknown) => Buffer.from(JSON.stringify(v), 'utf8').toString('base64');
+    // copy reads all of its input first; with no xclip, or no display, it then says so. Before, it never ended.
+    const out = py(
+      [
+        'import base64, subprocess, threading',
+        'p = subprocess.Popen([sys.executable, "-I", "-B", sys.argv[1], "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)',
+        'threading.Timer(12, p.kill).start()',
+        `p.stdin.write(b"${b64({ id: '1', op: 'ui', data: { args: ['copy'], env: {}, input: 'hello' } })}\\n"); p.stdin.flush()`,
+        'lines = [json.loads(base64.b64decode(p.stdout.readline() or b"e30=")) for _ in range(2)]',
+        'print(json.dumps([l.get("id") for l in lines]), flush=True)',
+        'p.kill()',
+        'import os; os._exit(0)',
+      ].join('\n'),
+    );
+    expect(out).toEqual(['ready', '1']);
+  });
 });

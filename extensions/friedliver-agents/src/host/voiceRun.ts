@@ -44,6 +44,8 @@ export interface VoiceCore {
   followUp(chatId: string, text: string): Promise<{ into: 'turn' | 'queue' | 'next'; done: Promise<void> }>;
   cancel(chatId: string): Promise<void>;
   clearQueue(chatId: string): void;
+  /** Resolves once the chat's turn has ended (a cancelled turn takes a moment). */
+  whenIdle?(chatId: string): Promise<void>;
   /** The agent's words since the person last wrote (shared/model.ts lastReply): what "Done" says. */
   lastReplyOf?(chatId: string): string;
   /**
@@ -107,6 +109,9 @@ export const VOICE_CONTINUE_MS = 5 * 60_000;
 /** A task that asked the person a question waits this long for the answer: what they say next goes to it. */
 export const ANSWER_WAIT_MS = 10 * 60_000;
 
+/** The first request after a stop waits at most this long for the stopped turn to end. */
+export const STOP_ENDS_MS = 5000;
+
 export class VoiceRun {
   private readonly session: VoiceSession;
   private chatId: string | undefined;
@@ -157,6 +162,13 @@ export class VoiceRun {
   /** A checked message from the Companion. Resolves when what it started has been handed to the agent. */
   take(message: VoiceIn): Promise<void> {
     if (this.disposed) return this.work;
+    // "Yes" to the card an instant command waits on: told where to click now, not after the card is settled (then the
+    // "yes" would find no card and go to the agent as a request).
+    if (this.instantStop && message.type === 'final' && isSpokenYes(message.text) && this.cardWaiting()) {
+      this.session.takeFor({ type: 'cancel', utterance: message.utterance }, this.now());
+      this.deps.listening?.('');
+      return this.work;
+    }
     if (this.instantly(message)) return this.work;
     const actions = this.session.takeFor(message, this.now());
     // Its own words did something (sent, held, joined or stopped), not only a held request that went before it.
@@ -172,6 +184,8 @@ export class VoiceRun {
   /** Utterances the session already acted on: never an instant command as well. */
   private readonly acted = new Set<string>();
   private lastInstant: Instant | undefined;
+  /** The instant command running now, so a stop can end it. */
+  private instantStop: AbortController | undefined;
 
   /**
    * An instant command (shared/instant.ts), matched before anything reaches the agent: a partial that is one waits
@@ -265,11 +279,14 @@ export class VoiceRun {
     }
     this.lastAt = this.now();
     await this.go(id);
+    const stop = (this.instantStop = new AbortController());
     try {
-      const done = await core.bridgeCall!(id, plan.call, new AbortController().signal);
+      const done = await core.bridgeCall!(id, plan.call, stop.signal);
       this.lastInstant = plan.did;
       this.deps.reply({ type: 'said', agent: 'FriedLiver', text: done.slice(0, 300) });
     } catch (err) {
+      // Stopped: not the agent's to do instead.
+      if (stop.signal.aborted) return;
       const message = err instanceof Error ? err.message : String(err);
       // A click at the pointer that could not be done (nothing FriedLiver may click is under it, FriedLiver's own
       // window, a password field) is said as it is: an agent cannot see the pointer, so it would only guess.
@@ -280,6 +297,8 @@ export class VoiceRun {
       // It could not be done that way (the app isn't installed or running): the agent takes the words instead.
       this.deps.error?.(err);
       await this.act({ kind: 'send', text, first: true, utterance });
+    } finally {
+      if (this.instantStop === stop) this.instantStop = undefined;
     }
   }
 
@@ -315,6 +334,8 @@ export class VoiceRun {
 
   /** One after another, in the order they were said. */
   private run(actions: VoiceAction[]): Promise<void> {
+    // An instant command waiting on its card holds up everything said after it: a stop ends that wait.
+    if (actions.some((a) => a.kind === 'stop')) this.instantStop?.abort(new Error('Stopped.'));
     for (const action of actions) {
       this.work = this.work.then(() => this.act(action)).catch((err: unknown) => {
         this.deps.error?.(err);
@@ -475,8 +496,10 @@ export class VoiceRun {
     const answering = !follows ? this.answering() : undefined;
     // What to do in the place the last task just opened ("Open Notes." … "Type hello."): that task, not a new one.
     const last = this.lastTask;
-    const goesOn = !follows && !answering && last && now - last.at < TASK_GOES_ON_MS && this.cards.some((c) => c.chatId === last.chatId) && goesOnFrom(last.text, text) ? last.chatId : undefined;
-    const to = follows ?? answering ?? goesOn ?? pickTask(text, this.cards.map((c) => ({ ...c, busy: !!core.chat(c.chatId)?.busy })), now)?.chatId;
+    // The task it is about by its words goes before that.
+    const picked = pickTask(text, this.cards.map((c) => ({ ...c, busy: !!core.chat(c.chatId)?.busy })), now);
+    const goesOn = !follows && !answering && picked?.why !== 'topic' && last && now - last.at < TASK_GOES_ON_MS && this.cards.some((c) => c.chatId === last.chatId) && goesOnFrom(last.text, text) ? last.chatId : undefined;
+    const to = follows ?? answering ?? goesOn ?? picked?.chatId;
     if (answering) this.asking = undefined;
     await this.go(to);
     const remember = (chatId: string) => {
@@ -515,6 +538,12 @@ export class VoiceRun {
   private async go(chatId: string | undefined): Promise<void> {
     if (!this.haltedByStop) return;
     this.haltedByStop = false;
+    // The stopped turn may still be ending: words queued behind it would wait for a click, as after any stop.
+    if (chatId && this.deps.core.chat(chatId)?.busy && this.deps.core.whenIdle) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([this.deps.core.whenIdle(chatId), new Promise<void>((r) => (timer = setTimeout(r, STOP_ENDS_MS)))]);
+      clearTimeout(timer);
+    }
     for (const l of this.stopListeners) await Promise.resolve(l.voiceGo?.(chatId)).catch((err: unknown) => this.deps.error?.(err));
   }
 
@@ -525,6 +554,9 @@ export class VoiceRun {
   private cardWaiting(): boolean {
     const ask = this.deps.waitingAsk;
     if (!ask) return false;
+    // The task that asked a question gets the answer, whatever another task's card waits for.
+    const asked = this.answering();
+    if (asked && !ask(asked)) return false;
     const ids = [...new Set([...(this.current() ? [this.chatId!] : []), ...this.cards.map((c) => c.chatId).reverse()])];
     for (const id of ids) {
       const what = ask(id);

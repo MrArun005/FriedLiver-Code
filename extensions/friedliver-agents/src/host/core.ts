@@ -56,7 +56,7 @@ import { overwritesFiles } from '../shared/commandWords';
 import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
 import { HANDS_FREE_BRIEF, likeAPersonBrief } from '../shared/system';
 import { DEFAULT_RESEARCH, ownWebAuto, ownWebRefused, researchFor, researchOf, typedResearchBrief, type ResearchSettings } from '../shared/research';
-import { OFF_SCREEN_AUTO, OFF_SCREEN_KINDS, OFF_SCREEN_REFUSAL, friedLiverScreenToolName } from '../shared/likeAPerson';
+import { OFF_SCREEN_AUTO, OFF_SCREEN_KINDS, OFF_SCREEN_REFUSAL, friedLiverScreenToolName, friedLiverToolName } from '../shared/likeAPerson';
 import { chatRef } from '../shared/names';
 import {
   agentFace,
@@ -955,7 +955,7 @@ export class AgentCore {
   }
 
   /** Resolves once the chat is not busy, or is gone. */
-  private whenIdle(chatId: string): Promise<void> {
+  whenIdle(chatId: string): Promise<void> {
     return new Promise((resolve) => {
       const check = () => {
         if (this.chat(chatId)?.busy) return false;
@@ -2488,7 +2488,7 @@ export class AgentCore {
     }
     // A chat that looks things up on screen, or not at all (friedliver.research): the agent's own web fetch or search
     // is refused before any rule, level or card. FriedLiver's own tools go on: they are checked where they run.
-    if (chat && ownWebRefused(research, kind, /friedliver/i.test(`${this.toolName(chatId, req.toolCall) ?? ''} ${tool.title ?? ''}`))) {
+    if (chat && ownWebRefused(research, kind, friedLiverToolName(this.toolName(chatId, req.toolCall), tool.title ?? undefined))) {
       const reject = req.options.find((o) => o.kind === 'reject_once') ?? req.options.find((o) => o.kind.startsWith('reject'));
       this.items(chatId, [{ kind: 'permission', requestId, toolCallId: req.toolCall.toolCallId, title: tool.title?.trim() || 'A web look-up', options: req.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })), answer: reject?.name ?? 'Refused', auto: ownWebAuto(research), ...(kind ? { toolKind: kind } : {}) }]);
       return reject ? { outcome: { outcome: 'selected', optionId: reject.optionId } } : { outcome: { outcome: 'cancelled' } };

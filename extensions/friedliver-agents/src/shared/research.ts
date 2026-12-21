@@ -301,7 +301,8 @@ export class StuckWatch {
     if (ok && call.tool === 'system_ui_read') return;
     if (ok) text = (text.split('\n', 1)[0] ?? '').slice(0, 300);
     if (!didNotWork(ok, text)) {
-      if (call.tool !== 'system_ui_read') {
+      // Only a step that worked clears it; one refused for another reason ("read the window again") says nothing.
+      if (ok) {
         w.failures.clear();
         w.notThere = 0;
       }

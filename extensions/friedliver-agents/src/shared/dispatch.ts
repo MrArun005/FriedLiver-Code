@@ -167,8 +167,10 @@ export const TASK_GOES_ON_MS = 30_000;
 export function goesOnFrom(before: string, part: string): boolean {
   const b = before.trim().replace(/[.!?…]+$/, '');
   if (!OPENS.test(b) || JOINS.test(b) || /[.;!?]/.test(b)) return false;
-  return !STARTS_TASK.test(part.trim());
+  return !STARTS_TASK.test(part.trim()) && !QUESTION.test(part.trim());
 }
+/** A question ("What's the weather in Delhi?") is a request of its own, not something to do in what was opened. */
+const QUESTION = /^(?:what|who|whose|when|where|why|how|which)\b/i;
 
 /**
  * One request said as several ("open VS Code and make a game, and find me a flight to Delhi"): the tasks in it, in

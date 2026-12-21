@@ -32,6 +32,7 @@ describe('the brain: which task a request is about', () => {
     expect(goesOnFrom('open VS Code', 'make a snake game')).toBe(true);
     expect(goesOnFrom('Open Notes.', 'Find me a flight to Delhi.')).toBe(false);
     expect(goesOnFrom('Open Notes.', 'open Chrome')).toBe(false);
+    expect(goesOnFrom('Open Notes.', "What's the weather in Delhi?")).toBe(false);
     // More than an opening: a request of its own already.
     expect(goesOnFrom('Open Notes and write a list', 'Type hello.')).toBe(false);
     expect(goesOnFrom('make a game', 'Type hello.')).toBe(false);

@@ -973,7 +973,8 @@ the app's process id), reads them, and presses, focuses and sets their controls 
 `focused`, `act`); every click, key, typing, picture and arrangement answers `wayland`, said to the agent as "log in
 with an on-Xorg session for all of app control". Not used: `ydotool` (it needs `/dev/uinput`, so root or a udev rule,
 and cannot say which window its events reach) and the RemoteDesktop/ScreenCast portals (the person is asked on screen
-to share, and the portal still gives no window places to check a click against). Unverified on a real Wayland desktop:
+to share, and the portal still gives no window places to check a click against). The person's own mouse and keys cannot
+be watched there either, so using them (or Esc twice) does not pause an agent: the Stop command does. Unverified on a real Wayland desktop:
 CI runs X11 (Xvfb) only.
 
 **The Linux helper** (`native/linux/friedliver-linux.py`, installed as `bin/friedliver-ui` and `bin/friedliver-screen`)
@@ -981,7 +982,8 @@ runs as one process for the session: FriedLiver starts `friedliver-ui serve` on 
 as the Windows PowerShell host) and stops it after a minute with nothing to do. Each request is a line of base64 JSON
 (`op` "ui" or "screen", the arguments, `FL_UI_*` environment and stdin the one-off helper took), and runs in a child
 forked from the server before it talks to AT-SPI or X: its own accessibility connection, its own pipes and process
-group, killed with the server on a timeout or a stop. If the server holds a thread, a socket or an event fd after its
+group. A request that is stopped or out of time is killed alone (`op` "cancel"), and the other chats' requests go on;
+the server is stopped only if that request does not end within 3 seconds. If the server holds a thread, a socket or an event fd after its
 imports, each request runs as a new helper instead. `watch` still runs on its own. Waits that were fixed pauses after
 bringing a window forward (0.15 s) and before checking typed text arrived (0.3 s) now end as soon as the check holds,
 with the same limits. Unverified on a real Linux desktop: which of fork or the fallback a given machine gets, and the

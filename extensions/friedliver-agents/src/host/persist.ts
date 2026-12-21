@@ -215,6 +215,9 @@ export function parseSaved(raw: unknown): SavedState | null {
       session: savedSession(c.session),
       usageLog: savedUsageLog(c.usageLog),
       progress: savedProgress(c.progress),
+      // What the chat may not do (the agent's own web tools, anything off the screen) holds after a reload too.
+      likeAPerson: c.likeAPerson === true || undefined,
+      research: c.research === 'onScreen' || c.research === 'agent' || c.research === 'off' ? c.research : undefined,
       // Full auto is never restored: a reopened chat asks again.
       approval: c.approval === 'edits' ? 'edits' : undefined,
     });

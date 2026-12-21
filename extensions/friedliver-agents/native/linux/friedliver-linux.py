@@ -316,11 +316,24 @@ def click_centre(e, w, reveal=True):
                 x('xdotool', 'mousemove', where['x'], where['y'], timeout=4)
 
 
+def other_app_in_front(w):
+    """Whether the active window is another app's window of the same process as w (soffice shows Writer and Calc: their
+    WM_CLASS differs). A dialog (WM_TRANSIENT_FOR says whose) is never taken for one."""
+    a = active_window()
+    if not a or not w or a == w or window_pid(a) != window_pid(w) or 'window id' in prop(a, 'WM_TRANSIENT_FOR'):
+        return False
+    mine, theirs = window_classes(w), window_classes(a)
+    return bool(mine and theirs) and mine != theirs
+
+
 def bring_to_front(pid, w):
-    if focused_pid() == pid:
+    def there():
+        return focused_pid() == pid and not other_app_in_front(w)
+
+    if there():
         return True
     x('xdotool', 'windowactivate', '--sync', str(w), timeout=4)
-    return wait_until(lambda: focused_pid() == pid)
+    return wait_until(there)
 
 
 def owner_at(sx, sy, skip=()):
@@ -537,10 +550,13 @@ def atspi_app(pid):
     return None
 
 
-def roots(app, title):
-    """[front window, its menu bar] as AT-SPI objects: the active window, else the one titled as the X window, else the first."""
+def roots(app, title, by_title=False):
+    """[front window, its menu bar] as AT-SPI objects: the active window, else the one titled as the X window, else the
+    first. by_title: the active one is another app's of the same process (other_app_in_front), so the title goes first."""
     frames = [c for c in kids(app) if role_name(c) in ('frame', 'window', 'dialog', 'alert', 'file chooser')]
-    front = next((f for f in frames if has(f, 'ACTIVE')), None) or next((f for f in frames if title and clean(f.get_name(), 400) == clean(title, 400)), None) or (frames[0] if frames else None)
+    active = next((f for f in frames if has(f, 'ACTIVE')), None)
+    titled = next((f for f in frames if title and clean(f.get_name(), 400) == clean(title, 400)), None)
+    front = (titled or active if by_title else active or titled) or (frames[0] if frames else None)
     bar = None
     if front:
         queue, seen = [(front, 0)], 0
@@ -647,6 +663,14 @@ def typing_steps(value):
     return steps
 
 
+def as_typed(text):
+    """Text as compared with what was typed: an app may capitalise a first letter, curl a quote or keep a space as a
+    no-break one, and the line has arrived all the same."""
+    for a, b in (('\u00a0', ' '), ('\u2018', "'"), ('\u2019', "'"), ('\u201c', '"'), ('\u201d', '"')):
+        text = text.replace(a, b)
+    return text.casefold()
+
+
 def line_arrived(field, line):
     """Before a Return: until the line just typed shows in the field, as soon as it does, for at most RETURN_WAIT_S. A
     field that cannot be read (no AT-SPI tree, or no text in it to read) gets a short pause instead. False only when
@@ -654,7 +678,8 @@ def line_arrived(field, line):
     if not line:
         return True
     if field is not None and text_of(field) is not None:
-        return wait_until(lambda: line in (text_of(field) or ''), RETURN_WAIT_S, 0.03)
+        want = as_typed(line)
+        return wait_until(lambda: want in as_typed(text_of(field) or ''), RETURN_WAIT_S, 0.03)
     time.sleep(RETURN_PAUSE_S)
     return True
 
@@ -988,7 +1013,7 @@ def ui_main():
     w = front_window(pid)
     title = window_title(w) if w else ''
     app = atspi_app(pid)
-    root_list = roots(app, title) if app else [None, None]
+    root_list = roots(app, title, other_app_in_front(w)) if app else [None, None]
     front = root_list[0]
 
     def need_tree():
@@ -1268,9 +1293,19 @@ def ui_main():
         if front is not None and (target is None or not takes_text(target)):
             fail('notext')
         before = text_of(target) if target is not None else None
-        field = target
+        field, returned = target, False
         for step, line in typing_steps(value):
+            if step == 'type' and returned and front is not None:
+                # The Return before may have moved the keyboard on, to a password field: that is never typed into. In a
+                # field of many lines it does not move, so nothing is waited for there.
+                if field is not None and not has(field, 'MULTI_LINE'):
+                    wait_until(lambda f=field: not has(f, 'FOCUSED'))
+                if field is None or not has(field, 'FOCUSED'):
+                    field = focused_in(front)
+                if field is not None and is_secure(field):
+                    fail('secure')
             if step == 'return':
+                returned = True
                 if line and front is not None:
                     # A Return can move the keyboard on (a search runs, a page opens): the line goes to what has it now.
                     if field is None or not has(field, 'FOCUSED'):
@@ -1290,8 +1325,8 @@ def ui_main():
             fail('its window left the front while typing: the text may not all have arrived')
         if target is not None and before is not None and not value.endswith(('\n', '\r')):
             # As soon as the field holds it, for at most 0.3 s (it was a fixed 0.3 s pause, then the same check).
-            want = value.replace('\r', '')
-            if not wait_until(lambda: want in (text_of(target) or ''), 0.3, 0.03):
+            want = as_typed(value.replace('\r', ''))
+            if not wait_until(lambda: want in as_typed(text_of(target) or ''), 0.3, 0.03):
                 fail('the text did not all arrive')
         finish({'trusted': True, 'ok': True, **({} if front is not None else {'unchecked': True})})
 
@@ -1590,6 +1625,8 @@ def serve_request(line):
     if not isinstance(rid, str) or not re.fullmatch(r'[0-9A-Za-z_-]{1,40}', rid):
         raise ValueError('not a request')
     op, data = req.get('op'), req.get('data')
+    if op == 'cancel' and isinstance(data, dict) and isinstance(data.get('id'), str):
+        return rid, op, [data['id']], {}, ''
     if op not in ('ui', 'screen') or not isinstance(data, dict):
         raise ValueError('not an app-control request')
     args, env, given = data.get('args'), data.get('env') or {}, data.get('input') or ''
@@ -1679,7 +1716,7 @@ def serve():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)
 
-    def child(op, args, env, fds):
+    def child(op, args, env, fds, theirs):
         """In the forked child: the one-off helper, with these arguments, this environment and the pipes for stdio."""
         global ARGS, MODE
         code = 1
@@ -1696,7 +1733,8 @@ def serve():
             os.dup2(out_w, 1)
             os.dup2(err_w, 2)
             sel.close()
-            mine = {wake_r, wake_w, in_r, out_w, err_w}
+            # `theirs`: this loop's ends of its own pipes. Holding the writing end of its own input, it never came to the end.
+            mine = {wake_r, wake_w, in_r, out_w, err_w, *theirs}
             for job in jobs.values():
                 mine.update(job['fds'])
             for fd in mine - {0, 1, 2}:
@@ -1737,7 +1775,7 @@ def serve():
         if forking:
             pid = os.fork()
             if pid == 0:
-                child(op, args, env, (in_r, out_w, err_w))
+                child(op, args, env, (in_r, out_w, err_w), (in_w, out_r, err_r))
             try:
                 os.setpgid(pid, pid)
             except OSError:
@@ -1853,6 +1891,11 @@ def serve():
                         rid, op, args, env, given = serve_request(line)
                     except ValueError as e:
                         send({'id': '', 'ok': False, 'out': '', 'code': 2, 'err': str(e)})
+                        continue
+                    if op == 'cancel':
+                        # That request only, with what it started; it is answered as it ends (reap).
+                        for one in [p for p, job in jobs.items() if job['id'] == args[0]]:
+                            kill(one)
                         continue
                     if len(jobs) >= SERVE_JOBS_MAX:
                         send({'id': rid, 'ok': False, 'out': '', 'code': 1, 'err': 'busy'})

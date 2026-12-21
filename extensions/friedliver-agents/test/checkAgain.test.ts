@@ -16,7 +16,7 @@ const signal = new AbortController().signal;
 
 function control(over: { alive?: boolean; app?: string } = {}) {
   const runs: Exec[] = [];
-  const state = { name: 'Save', focus: 'Body', dialog: '' };
+  const state = { name: 'Save', focus: 'Body', dialog: '', gone: false };
   const running = over.app ? RUNNING.replace(/Notes/g, over.app) : RUNNING;
   const sys = new SystemControl({
     platform: 'darwin',
@@ -40,6 +40,7 @@ function control(over: { alive?: boolean; app?: string } = {}) {
               : cmd === 'read'
                 ? { title: 'Notes', nodes: [{ id: '0', role: 'window', name: 'Notes' }] }
                 : { ok: true };
+      if (state.gone) return { code: 1, stdout: `${JSON.stringify({ trusted: true, error: 'window-gone' })}\n`, stderr: '' };
       return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...reply })}\n`, stderr: '' };
     },
   });
@@ -73,6 +74,15 @@ describe('the check again before acting, made cheap', () => {
     const q = await c.sys.prepare(press);
     c.state.dialog = 'Delete everything?';
     expect(await q.again!()).toBeUndefined();
+  });
+
+  it("its window closed while the card was up: refused, not prepared again in the app's other window", async () => {
+    for (const call of [press, { tool: 'system_ui_type', app: 'Notes', text: 'hello' } satisfies SystemCall]) {
+      const c = control();
+      const p = await c.sys.prepare(call);
+      c.state.gone = true;
+      await expect(p.again!()).rejects.toThrow(/closed or gone\. Nothing was done/);
+    }
   });
 
   it('the app quit (its process is gone): not the card, and the helper is not asked', async () => {

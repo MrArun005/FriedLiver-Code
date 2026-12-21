@@ -1362,8 +1362,8 @@ require('./notes-linux.js').catch((err) => { console.error(err); process.exitCod
   // A card in a chat that is not in front: the chip goes to that chat, with its card in view (the editor's /chat link),
   // not only to FriedLiver (a Linux run: the orb said "Claude needs you" and the card was in a chat behind).
   const chatTask = (state, id) => ({ ...task(state), id });
-  assert.strictEqual(island.openLink([chatTask('working', '7:chat-1'), chatTask('paused', '7:chat-2'), chatTask('waiting', '7:chat-3')]), 'friedliver://friedliver.friedliver-agents/chat?id=chat-3');
-  assert.strictEqual(island.openLink([chatTask('working', '7:chat-1'), chatTask('paused', '7:chat-2')]), 'friedliver://friedliver.friedliver-agents/chat?id=chat-2', 'paused work: resumed in its chat');
+  assert.strictEqual(island.openLink([chatTask('working', '7:chat-1'), chatTask('paused', '7:chat-2'), chatTask('waiting', '7:chat-3')]), 'friedliver://friedliver.friedliver-agents/chat?id=chat-3&window=7');
+  assert.strictEqual(island.openLink([chatTask('working', '7:chat-1'), chatTask('paused', '7:chat-2')]), 'friedliver://friedliver.friedliver-agents/chat?id=chat-2&window=7', 'paused work: resumed in its chat');
   assert.strictEqual(island.openLink([chatTask('working', '7:chat-1')]), island.EDITOR_LINK, 'nothing waits: FriedLiver itself');
   assert.strictEqual(island.openLink(null), 'friedliver://open');
   assert.strictEqual(island.chatLink('7:a b'), island.EDITOR_LINK, 'an id it cannot be: FriedLiver itself');

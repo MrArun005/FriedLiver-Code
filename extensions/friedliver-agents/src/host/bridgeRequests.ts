@@ -930,6 +930,7 @@ export class BridgeRequests {
     this.systemRate.forget(chatId);
     this.readRate.forget(chatId);
     this.meter.forget(chatId);
+    this.stuck.forget(chatId);
     this.waits.delete(chatId);
   }
 

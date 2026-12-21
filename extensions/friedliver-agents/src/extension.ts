@@ -392,7 +392,10 @@ export class Controller {
     const saidStop = 'Stopped by the person (said "stop").';
     context.subscriptions.push(
       this.onVoiceStop({
-        voiceStop: () => system.stop(saidStop),
+        voiceStop: () => {
+          // Already stopped by a click, Esc or Keep paused: that pause is theirs and stays after the next request.
+          if (!system.paused() || system.resumesByItself()) system.stop(saidStop);
+        },
         voiceGo: () => {
           if (system.paused() !== saidStop) return;
           system.resume();
@@ -680,7 +683,13 @@ export class Controller {
       vscode.window.registerUriHandler({
         handleUri: (uri) => {
           // The Companion's "needs you" line clicked: that chat, with its waiting card in view. It only shows; it decides nothing.
-          if (uri.path === '/chat') this.showWaiting(new URLSearchParams(uri.query).get('id') ?? '');
+          if (uri.path === '/chat') {
+            // Chat ids are numbered in each window: the link says whose it is (its process), so no other window's chat shows.
+            const q = new URLSearchParams(uri.query);
+            const of = q.get('window');
+            if (of && of !== String(process.pid)) void vscode.window.showInformationMessage('That chat is in another FriedLiver window.');
+            else this.showWaiting(q.get('id') ?? '');
+          }
           else if (uri.path === '/setup') this.setupPage.show();
           else if (uri.path === '/history') this.historyPage.show();
           else if (uri.path === '/feedback') void this.sendFeedback();

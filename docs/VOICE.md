@@ -129,7 +129,8 @@ Where FriedLiver looks for her (only these places, from what each installer does
   word is off with no talk shortcut; at most once a launch, and never while you are talking to her. It opens centred
   on the screen, lower when that would put it under Maya's button.
 - **Maya's own voice on the Mac.** *Voice › Maya* speaks with the voice Windows and Linux use (Kokoro-82M, af_heart),
-  made on the Mac. The parts:
+  made on the Mac, for the editor's answers and Apple Intelligence's replies alike. ONNX Runtime's library is built for
+  macOS 14, so on macOS 13 she is not offered. The parts:
   - **The pronouncer**, ported to Swift rule for rule (`CompanionCore/Maya.swift`, `MayaLexicon.swift`,
     `MayaRules.swift`, from `companion-cross/src/maya-g2p.js`, `maya-rules.js`, `maya.js`), pinned to the
     JavaScript's output by `Tests/CompanionCoreTests/MayaTests.swift`.
@@ -149,9 +150,10 @@ Where FriedLiver looks for her (only these places, from what each installer does
     the library must match its own pinned SHA-256 before it is moved into place. The archive is not kept. At every
     launch after, the files are checked by SHA-256 and loaded without downloading anything.
   - **Playback** (`Companion/MayaSpeaker.swift`): a reply is made one sentence or clause at a time and each piece plays
-    on an AVAudioEngine node as soon as it is made. Stop, × and barge-in stop her at once (`VoiceSpeaker.stop`). The
-    end of a reply (what continuous voice chat listens again after) comes once every piece has been made and played,
-    also when the last piece failed (`MayaPlayback`).
+    on an AVAudioEngine node as soon as it is made. Stop, ×, Escape twice and barge-in stop her at once
+    (`VoiceSpeaker.stop`). The end of a reply (what continuous voice chat listens again after) comes once every piece has been made and played,
+    also when the last piece failed (`MayaPlayback`). When none of it was heard, the system voice says it. When the sound
+    output changes while she talks (headphones in or out), the reply ends there. The engine is paused between replies.
   - **Which voice speaks** (`VoiceDefault`): the one picked in *Voice*; with none picked, Maya once her voice has
     loaded and made a first word, otherwise Jarvis as before. A pick is kept: someone who chose the System Voice keeps
     it. When the download, the check or the load fails, the system voice speaks and the helper says why in plain words.
@@ -180,8 +182,8 @@ Where FriedLiver looks for her (only these places, from what each installer does
   chat itself is an ordinary FriedLiver chat, so you can type into it in the editor too.
 - **Esc or ×** drops what was not sent yet and closes the panel.
 - **It answers aloud.** With *Speak Replies* (on unless you turn it off: *Character › Wake Word* on a Mac,
-  *Settings › Wake Word* on Windows), the Companion says a short answer with the computer's own voice: "Claude is on
-  it.", "Stopped.", "Done." with the first sentence of the agent's answer when the request is finished, what a named
+  *Settings › Wake Word* on Windows), the Companion says a short answer aloud (on a Mac in the voice
+  picked under *Voice*): "Claude is on it.", "Stopped.", "Done." with the first sentence of the agent's answer when the request is finished, what a named
   agent tells you, and errors. It never reads your request back, never talks while the mic listens, and stops as soon
   as you talk.
 - **It keeps listening: a conversation.** With the wake word on, once you have said the name you can keep talking
@@ -814,7 +816,7 @@ so far, again and again, then a final one when you let go. The editor (`src/shar
   can't allow it." (`voice.ts` `isSpokenYes`, `voiceRun.ts` `cardWaiting`). The Companion's line for it says what
   is asked first, then which chat ("Claude needs you: Wants to type in Kate · Open Notes. Type hello."; the feed's
   `ask`, `shared/companionFeed.ts` `cardAsk`), and a click on it, or a chat in the Agents menu, opens that chat with
-  its card in view through `friedliver://friedliver.friedliver-agents/chat?id=<chat>` (extension.ts `handleUri`;
+  its card in view through `friedliver://friedliver.friedliver-agents/chat?id=<chat>&window=<process>` (extension.ts `handleUri`;
   Windows and Linux: `island.js` `openLink`). The link only shows the chat. On the Mac the line reads the same
   feed; its click still only brings FriedLiver forward.
 - **Never empty, never twice**: what was handled is remembered by its letters, so a recognizer respelling
