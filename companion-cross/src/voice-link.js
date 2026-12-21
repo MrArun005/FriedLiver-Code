@@ -1,5 +1,6 @@
 // The connection to the FriedLiver window voice goes to: the pipe (a socket on Linux) named in its link file in
 // ~/.friedliver/companion, opened with that window's token. Lines go out in order; answers come back checked.
+const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -7,6 +8,11 @@ const path = require('path');
 const voice = require('./voice');
 
 const DIR = path.join(os.homedir(), '.friedliver', 'companion');
+/**
+ * How long a typed line waits for the editor's `got` before it counts as not sent ('unanswered'). The editor answers as
+ * soon as it has read the line (host/voiceLink.ts), so this is long only for an editor busy starting up.
+ */
+const ACK_MS = 8000;
 function runs(pid) { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } }
 
 /** The editor window to talk to now, or null when none listens. */
@@ -21,11 +27,16 @@ function current(dir = DIR) {
 }
 
 class VoiceLink {
-  constructor(onReply, dir = DIR) {
+  constructor(onReply, dir = DIR, { ackMs = ACK_MS } = {}) {
     this.onReply = onReply;
     this.dir = dir;
+    this.ackMs = ackMs;
     this.socket = null;
     this.link = null;
+    /** Whether the editor on this socket answers `got`: undefined until its `ready`, then what that said. */
+    this.acks = undefined;
+    /** Typed lines written and waiting for their `got`: id -> { answer, timer }. */
+    this.awaiting = new Map();
   }
 
   /** Connected to the window most recently in front (reconnecting when that changed). Resolves false when none listens. */
@@ -44,6 +55,7 @@ class VoiceLink {
         socket.on('error', () => { if (this.socket === socket) this.close(); });
         this.socket = socket;
         this.link = link;
+        this.acks = undefined;
         socket.write(voice.wire.hello(link.token));
         resolve(true);
       });
@@ -53,9 +65,15 @@ class VoiceLink {
         if (buffer.length > 2 * 1024 * 1024) { socket.destroy(); return; } // a call's notes fit in one line
         const lines = buffer.split('\n');
         buffer = lines.pop() || '';
-        for (const l of lines) { const r = voice.parseReply(l.trim()); if (r) this.onReply(r); }
+        for (const l of lines) {
+          const r = voice.parseReply(l.trim());
+          if (!r) continue;
+          if (this.socket === socket) this.heard(r);
+          // `got` is the link's own: it settles a typed line and is never shown.
+          if (r.type !== 'got') this.onReply(r);
+        }
       });
-      socket.on('close', () => { if (this.socket === socket) { this.socket = null; this.link = null; } });
+      socket.on('close', () => { if (this.socket === socket) { this.socket = null; this.link = null; this.answerAll('lost'); } });
     });
   }
 
@@ -103,7 +121,11 @@ class VoiceLink {
     this.held = [];
     this.heldDone = [];
     // After the hello connect() wrote, on the same socket; each deliver() is answered once its line is written.
-    lines.forEach((l, i) => { const how = !ok ? 'start' : this.write(l) ? 'sent' : 'lost'; if (answers[i]) answers[i](how); });
+    lines.forEach((l, i) => {
+      const answer = answers[i] || (() => {});
+      if (!ok) answer('start');
+      else this.writeAcked(l.text, l.id).then(answer);
+    });
     this.onStarted(ok);
   }
 
@@ -123,6 +145,44 @@ class VoiceLink {
 
   get open() { return !!(this.socket && !this.socket.destroyed); }
 
+  /** What the editor's reply says about typed lines waiting: `got` settles one; a `ready` without acks, all of them. */
+  heard(r) {
+    if (r.type === 'got') this.answer(r.id, 'sent');
+    else if (r.type === 'ready') {
+      this.acks = r.acks;
+      // An older editor never answers `got`: written is all that can be known there, as before.
+      if (!r.acks) this.answerAll('sent');
+    }
+  }
+
+  /**
+   * Writes a line and answers how it went: 'lost' when nothing listens; without an id, or to an older editor whose
+   * `ready` said it never answers, 'sent' once written; with an id, 'sent' only on the editor's `got` for it,
+   * 'unanswered' when none came within ackMs, 'lost' when the link closed first.
+   */
+  writeAcked(text, id) {
+    if (!this.write(text)) return Promise.resolve('lost');
+    if (!id || this.acks === false) return Promise.resolve('sent');
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.answer(id, 'unanswered'), this.ackMs);
+      timer.unref?.();
+      this.awaiting.set(id, { answer: resolve, timer });
+    });
+  }
+
+  answer(id, how) {
+    const w = this.awaiting.get(id);
+    if (!w) return;
+    this.awaiting.delete(id);
+    clearTimeout(w.timer);
+    w.answer(how);
+  }
+
+  answerAll(how) { for (const id of [...this.awaiting.keys()]) this.answer(id, how); }
+
+  /** A new id for a typed line the editor is to answer `got` for. */
+  newId() { return `t${crypto.randomBytes(6).toString('hex')}`; }
+
   write(text) {
     if (!this.open) return false;
     this.socket.write(text);
@@ -137,19 +197,26 @@ class VoiceLink {
    */
   deliver(text) { return this.deliverHow(text).then((how) => how === 'sent'); }
 
-  /** As deliver(), saying how it went: 'sent', 'start' (FriedLiver did not start), 'stopped' (Stop dropped it), 'lost'. */
-  deliverHow(text) {
+  /**
+   * As deliver(), saying how it went: 'sent', 'start' (FriedLiver did not start), 'stopped' (Stop dropped it), 'lost',
+   * or, for a line with an `id` (wire.typed(text, id)), 'unanswered': written, but FriedLiver never said it got it
+   * (writeAcked). Only 'sent' may clear a draft.
+   */
+  deliverHow(text, id) {
     if (!text) return Promise.resolve('lost');
     if (this.startTimer && !this.open) {
       if (this.held.length >= 1000) return Promise.resolve('lost');
-      return new Promise((resolve) => { this.held.push(text); this.heldDone.push(resolve); });
+      return new Promise((resolve) => { this.held.push({ text, id }); this.heldDone.push(resolve); });
     }
-    return Promise.resolve(this.write(text) ? 'sent' : 'lost');
+    return this.writeAcked(text, id);
   }
 
-  close() { if (this.socket) { this.socket.destroy(); this.socket = null; this.link = null; } }
+  close() {
+    if (this.socket) { this.socket.destroy(); this.socket = null; this.link = null; }
+    this.answerAll('lost');
+  }
 }
 
 const START_HIDDEN_FILE = 'start-hidden';
 
-module.exports = { VoiceLink, current, START_HIDDEN_FILE };
+module.exports = { VoiceLink, current, START_HIDDEN_FILE, ACK_MS };

@@ -190,7 +190,8 @@ export class VoiceLink {
           this.last = socket;
           this.greeted.add(socket);
           this.deps.linked?.(this.greeted.size);
-          socket.write(encodeVoice({ type: 'ready', workspace: this.deps.workspace() }));
+          // `acks`: a typed line with an id is answered `got` once it is taken (below).
+          socket.write(encodeVoice({ type: 'ready', workspace: this.deps.workspace(), acks: true }));
           continue;
         }
         if (!message) {
@@ -205,8 +206,12 @@ export class VoiceLink {
         try {
           this.deps.message(message);
         } catch (err) {
+          // Not taken: no `got`, so the Companion keeps the typed draft and says FriedLiver did not answer.
           this.deps.log?.(`Voice: ${String(err)}`);
+          continue;
         }
+        // Taken: told to the Companion that sent it (not whichever spoke last), which may now clear its draft.
+        if (message.type === 'typed' && message.id && !socket.destroyed) socket.write(encodeVoice({ type: 'got', id: message.id }));
       }
     });
   }

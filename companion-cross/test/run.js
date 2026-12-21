@@ -1068,6 +1068,8 @@ require('./whisper-logic.js').catch((err) => { console.error(err); process.exitC
 require('./voice-linux.js').catch((err) => { console.error(err); process.exitCode = 1; });
 // The wake word on Linux: whisper on each stretch of speech (test/wake-linux.js).
 require('./wake-linux.js').catch((err) => { console.error(err); process.exitCode = 1; });
+// A typed request counts as sent only once FriedLiver says it got it.
+require('./voice-ack.js').catch((err) => { console.error(err); process.exitCode = 1; });
 
 // ---- whisper-cli: checked against the checksum shipped beside it (whisper.js binaryOk) ----
 {

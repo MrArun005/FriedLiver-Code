@@ -45,6 +45,9 @@ describe('voice messages', () => {
     expect(parseVoiceMessage(line({ type: 'final', utterance: 'u_2', seq: 9, text: 'open TextEdit and type hello' }))).toMatchObject({ type: 'final', seq: 9 });
     expect(parseVoiceMessage(line({ type: 'cancel', utterance: 'u3' }))).toEqual({ type: 'cancel', utterance: 'u3' });
     expect(parseVoiceMessage(line({ type: 'typed', text: 'and make it bold' }))).toEqual({ type: 'typed', text: 'and make it bold' });
+    // An id to answer `got` with: kept when it is one; a bad one is left out and the words still go.
+    expect(parseVoiceMessage(line({ type: 'typed', text: 'x', id: 't0a1b2' }))).toEqual({ type: 'typed', text: 'x', id: 't0a1b2' });
+    expect(parseVoiceMessage(line({ type: 'typed', text: 'x', id: 'no id!' }))).toEqual({ type: 'typed', text: 'x' });
   });
 
   it('refuses anything else: another version, bad ids, a negative or fractional seq, an unknown client, junk', () => {
@@ -912,7 +915,7 @@ describe('the voice link', () => {
     c.socket.write(line({ type: 'hello', token: written.token, client: 'test' }) + '\n' + line({ type: 'partial', utterance: 'u1', seq: 0, text: 'open ' }).slice(0, 20));
     c.socket.write(line({ type: 'partial', utterance: 'u1', seq: 0, text: 'open ' }).slice(20) + '\nnot json\n' + line({ type: 'final', utterance: 'u1', seq: 1, text: 'open notes' }) + '\n');
     await waitFor(() => got.length === 2 && c.lines.length === 1, 3000);
-    expect(JSON.parse(c.lines[0])).toEqual({ v: 1, type: 'ready', workspace: 'shop' });
+    expect(JSON.parse(c.lines[0])).toEqual({ v: 1, type: 'ready', workspace: 'shop', acks: true });
     expect(got).toEqual([
       { type: 'partial', utterance: 'u1', seq: 0, text: 'open' },
       { type: 'final', utterance: 'u1', seq: 1, text: 'open notes' },
@@ -955,11 +958,44 @@ describe('the voice link', () => {
       { type: 'final', utterance: 'w1-1', seq: 1, text: 'open TextEdit and type hello' },
       { type: 'typed', text: 'and make it bold' },
     ]);
-    expect(replies).toEqual([{ type: 'ready', workspace: 'shop' }]);
+    expect(replies).toEqual([{ type: 'ready', workspace: 'shop', acks: true }]);
     link.reply({ type: 'sent', text: 'and make it bold', into: 'turn' });
     await waitFor(() => replies.length === 2, 3000);
     expect(replies[1]).toEqual({ type: 'sent', text: 'and make it bold', into: 'turn' });
     client.close();
+  });
+
+  it('answers got for a typed line with an id once it is taken, to the Companion that sent it, and not when taking it failed', async () => {
+    const home = tmpDir('vl-');
+    const got: VoiceIn[] = [];
+    let fail = false;
+    const link = new VoiceLink({ message: (m) => { if (fail) throw new Error('not taken'); got.push(m); }, workspace: () => 'shop', home, pid: process.pid });
+    links.push(link);
+    await link.start(true);
+    type How = 'sent' | 'lost' | 'unanswered' | 'start' | 'stopped';
+    type Client = { connect(): Promise<boolean>; newId(): string; deliverHow(t: string, id?: string): Promise<How>; close(): void };
+    const req = createRequire(import.meta.url);
+    const cross = req('../../../companion-cross/src/voice-link.js') as { VoiceLink: new (onReply: (r: unknown) => void, dir: string, o?: { ackMs?: number }) => Client };
+    const wire = (req('../../../companion-cross/src/voice.js') as { wire: Record<string, (...a: unknown[]) => string> }).wire;
+    const replies: unknown[] = [];
+    const sender = new cross.VoiceLink((r) => replies.push(r), path.dirname(link.file), { ackMs: 2000 });
+    // Another Companion connected after it: the got still goes to the one that sent the line.
+    const other: unknown[] = [];
+    const bystander = new cross.VoiceLink((r) => other.push(r), path.dirname(link.file), { ackMs: 2000 });
+    expect(await sender.connect()).toBe(true);
+    expect(await bystander.connect()).toBe(true);
+    const id = sender.newId();
+    expect(await sender.deliverHow(wire.typed('and make it bold', id), id)).toBe('sent');
+    expect(got).toEqual([{ type: 'typed', text: 'and make it bold', id }]);
+    // `got` settles the line; it is never passed on as a reply to show, and the other Companion hears nothing of it.
+    expect(replies).toEqual([{ type: 'ready', workspace: 'shop', acks: true }]);
+    expect(other).toEqual([{ type: 'ready', workspace: 'shop', acks: true }]);
+    // Taking it failed: no got, so the Companion keeps the draft and says FriedLiver did not answer.
+    fail = true;
+    const id2 = sender.newId();
+    expect(await sender.deliverHow(wire.typed('and push', id2), id2)).toBe('unanswered');
+    sender.close();
+    bystander.close();
   });
 
   it('keeps the words of a hello that came while the editor was busy, says in the log how far words got, and still closes a silent one', async () => {
