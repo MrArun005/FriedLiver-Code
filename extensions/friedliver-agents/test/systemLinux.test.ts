@@ -14,7 +14,7 @@ const UI = path.posix.join(BIN, 'friedliver-ui');
 const SCREEN = path.posix.join(BIN, 'friedliver-screen');
 const APPS = { apps: [{ name: 'Mousepad', pid: 701, path: '/usr/bin/mousepad' }], windows: [{ id: 31457283, app: 'Mousepad', pid: 701, title: 'note.txt - Mousepad' }] };
 
-function control(reply: (e: Exec) => object | undefined = () => undefined, over: { env?: NodeJS.ProcessEnv; helper?: string | null; other?: (e: Exec) => ExecResult } = {}) {
+function control(reply: (e: Exec) => object | undefined = () => undefined, over: { env?: NodeJS.ProcessEnv; helper?: string | null; other?: (e: Exec) => ExecResult; apps?: object } = {}) {
   const runs: Exec[] = [];
   const sys = new SystemControl({
     platform: 'linux',
@@ -26,7 +26,7 @@ function control(reply: (e: Exec) => object | undefined = () => undefined, over:
     ...(over.helper === null ? {} : { uiHelper: over.helper ?? UI }),
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
-      if (e.file === SCREEN && e.args[0] === 'apps') return { code: 0, stdout: `${JSON.stringify(APPS)}\n`, stderr: '' };
+      if (e.file === SCREEN && e.args[0] === 'apps') return { code: 0, stdout: `${JSON.stringify(over.apps ?? APPS)}\n`, stderr: '' };
       if (e.file === UI || e.file === SCREEN) return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...reply(e) })}\n`, stderr: '' };
       return over.other?.(e) ?? { code: 0, stdout: '', stderr: '' };
     },
@@ -126,6 +126,27 @@ describe('Linux tools through the helper', () => {
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Mousepad' })).run(signal);
     const read = ui().find((r) => r.args[0] === 'read');
     expect(read?.args[1]).toBe('701');
+  });
+
+  it('works in the window of the app asked for when one process shows two apps (soffice: Calc and Writer)', async () => {
+    // The helper lists soffice once under each app it shows; Writer's window is on top.
+    const apps = {
+      apps: [
+        { name: 'LibreOffice Writer', pid: 900, path: '/usr/lib/libreoffice/program/soffice.bin' },
+        { name: 'LibreOffice Calc', pid: 900, path: '/usr/lib/libreoffice/program/soffice.bin' },
+      ],
+      windows: [
+        { id: 41943047, app: 'LibreOffice Writer', pid: 900, title: 'Untitled 1 - LibreOffice Writer' },
+        { id: 41943050, app: 'LibreOffice Calc', pid: 900, title: 'Untitled 2 - LibreOffice Calc' },
+      ],
+    };
+    const { sys, ui } = control((e) => (e.args[0] === 'read' ? { window: e.env?.FL_UI_WINDOW ?? '41943047', nodes: [{ id: '0', role: 'window', name: 'Untitled 2 - LibreOffice Calc' }] } : undefined), { apps });
+    for (const name of ['LibreOffice Calc', 'Calc']) {
+      await (await sys.prepare({ tool: 'system_ui_read', app: name })).run(signal);
+      const read = ui().filter((r) => r.args[0] === 'read').at(-1);
+      expect(read?.args[1], name).toBe('900');
+      expect(read?.env?.FL_UI_WINDOW, name).toBe('41943050');
+    }
   });
 
   it('brings an app or a named window to the front with the helper', async () => {

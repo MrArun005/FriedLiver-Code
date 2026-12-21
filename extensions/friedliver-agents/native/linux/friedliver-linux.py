@@ -145,9 +145,9 @@ def window_title(w):
     return r.stdout.rstrip('\n') if r.returncode == 0 else ''
 
 
-def window_class(w):
-    names = re.findall(r'"([^"]*)"', prop(w, 'WM_CLASS'))
-    return names[-1] if names else ''
+def window_classes(w):
+    """WM_CLASS: [instance, class] ("libreoffice", "libreoffice-calc" for a Calc window of soffice)."""
+    return re.findall(r'"([^"]*)"', prop(w, 'WM_CLASS'))
 
 
 def geometry(w):
@@ -181,12 +181,13 @@ _DESKTOP = None
 
 
 def desktop_names():
-    """Each shown app entry's Name, by its StartupWMClass and by the program its Exec runs (past `env` and its
-    VAR=value words), lower case. The first folder wins, as the desktop's own menus do."""
+    """Each shown app entry's Name, by its StartupWMClass, by the program its Exec runs (past `env` and its
+    VAR=value words) and by the entry's own id (its file name without .desktop, which a window's WM_CLASS names when
+    the entry has no StartupWMClass), lower case. The first folder wins, as the desktop's own menus do."""
     global _DESKTOP
     if _DESKTOP is not None:
         return _DESKTOP
-    by_class, by_program = {}, {}
+    by_class, by_program, by_id = {}, {}, {}
     for d in desktop_dirs():
         try:
             files = sorted(f for f in os.listdir(d) if f.endswith('.desktop'))
@@ -211,16 +212,27 @@ def desktop_names():
                 by_class.setdefault(keys['StartupWMClass'].lower(), keys['Name'])
             if words:
                 by_program.setdefault(os.path.basename(words[0]).lower(), keys['Name'])
-    _DESKTOP = (by_class, by_program)
+            by_id.setdefault(f[: -len('.desktop')].lower(), keys['Name'])
+    _DESKTOP = (by_class, by_program, by_id)
     return _DESKTOP
+
+
+def name_for(classes, proc, tables):
+    """An app's name from its window's WM_CLASS words (class first, then instance) and its process name: the menu
+    entry that names that class (StartupWMClass, else the entry's id), else the entry that runs the program, else the
+    class or the process. One soffice process shows Writer and Calc windows: by class each is named as its own entry
+    ("LibreOffice Calc"), where the process alone ("soffice.bin") named neither."""
+    by_class, by_program, by_id = tables
+    for c in reversed([c for c in classes if c]):
+        hit = by_class.get(c.lower()) or by_id.get(c.lower())
+        if hit:
+            return hit
+    return by_program.get(proc.lower()) or (classes[-1] if classes else '') or proc
 
 
 def app_name(pid, w=None):
     """The app's name as its menu entry gives it (the name system_open takes), else its window class or process."""
-    cls = window_class(w) if w else ''
-    proc = process_name(pid)
-    by_class, by_program = desktop_names()
-    return by_class.get(cls.lower()) or by_program.get(proc.lower()) or cls or proc or f'process {pid}'
+    return name_for(window_classes(w) if w else [], process_name(pid), desktop_names()) or f'process {pid}'
 
 
 def front_window(pid):
@@ -1410,7 +1422,8 @@ def screen_main():
             if not pid or not geometry(w):
                 continue
             name = app_name(pid, w)
-            apps.setdefault(pid, {'name': name, 'pid': pid, 'path': os.path.realpath(f'/proc/{pid}/exe') if os.path.exists(f'/proc/{pid}/exe') else ''})
+            # Once for each app a process shows: soffice is "LibreOffice Calc" and "LibreOffice Writer" when it shows both.
+            apps.setdefault((pid, name), {'name': name, 'pid': pid, 'path': os.path.realpath(f'/proc/{pid}/exe') if os.path.exists(f'/proc/{pid}/exe') else ''})
             windows.append({'id': w, 'app': name, 'pid': pid, 'title': window_title(w)})
         finish({'apps': list(apps.values()), 'windows': windows})
     if cmd == 'displays':

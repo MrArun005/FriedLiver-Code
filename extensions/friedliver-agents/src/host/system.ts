@@ -4078,7 +4078,21 @@ export class SystemControl {
       throw new Error(notRunning(name, apps));
     }
     if (/^friedliver\b/i.test(app.name) || app.pid === process.pid || app.pid === process.ppid) throw new Error('FriedLiver does not act on its own windows this way.');
+    if (this.platform === 'linux') await this.pinNamedWindow(app);
     return app;
+  }
+
+  /**
+   * Linux: one process can show several apps' windows (soffice shows LibreOffice Calc and Writer; the helper lists it
+   * once under each name). The app asked for is worked in a window of its own name: pinned, unless one already is.
+   */
+  private async pinNamedWindow(app: RunningApp): Promise<void> {
+    const windows = (await this.runningBefore(new AbortController().signal))?.windows.filter((w) => w.pid === app.pid) ?? [];
+    if (new Set(windows.map((w) => w.app)).size < 2) return;
+    const named = windows.filter((w) => w.app === app.name);
+    const pin = this.windowsOf.get(app.pid);
+    if (!named.length || named.some((w) => String(w.id) === pin?.id)) return;
+    this.windowsOf.set(app.pid, { id: String(named[0].id), title: plain(named[0].title, 80) });
   }
 
   /**
