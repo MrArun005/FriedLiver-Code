@@ -45,20 +45,34 @@ function check(name, ok, detail = '') {
 }
 const note = (name, detail) => say(`info ${name}: ${detail}`);
 let step = 'start';
-// What the window had seen when a step hangs: on Windows step 1 has timed out now and then (no check printed, so
-// whether the click reached the page or no download started was unknown).
+// What the window had seen when a step hangs: on Windows step 1 has timed out now and then (9 of the 28 runs still
+// listed, October to 20 December; always "1. a real click", never another step; no check printed, so whether the click
+// reached the page or no download started was unknown). Each layer is reported: the input events main saw, where the click
+// went, what the page's own listeners saw and whether it thought itself visible, what the server was asked for, and
+// how many downloads started. 5 s are kept for asking the page, inside the same 120 s.
 const inputs = [];
+const requests = [];
 let downloadsStarted = 0;
-setTimeout(() => {
-  console.log(`FAIL timed out at: ${step} (input events: ${inputs.join(',') || 'none'}; downloads started: ${downloadsStarted})`);
+let probeWin;
+let clickedAt = 'nowhere';
+setTimeout(async () => {
+  let page = 'no window';
+  if (probeWin && !probeWin.isDestroyed()) {
+    const ask = probeWin.webContents.executeJavaScript('JSON.stringify({ saw: window.seen, visibility: document.visibilityState, focus: document.hasFocus() })');
+    page = await Promise.race([ask, sleep(5000).then(() => 'no answer in 5 s')]).catch((e) => `error: ${e && e.message}`);
+    page = `${page}; window visible: ${probeWin.isVisible()}, focused: ${probeWin.isFocused()}`;
+  }
+  console.log(`FAIL timed out at: ${step} (input events: ${inputs.join(',') || 'none'}; clicked at: ${clickedAt}; page: ${page}; server asked for: ${requests.join(',') || 'nothing'}; downloads started: ${downloadsStarted})`);
   app.exit(1);
-}, 120_000).unref();
+}, 115_000).unref();
 
 const PAGE = `<!doctype html><body style="margin:0">
 <a id="file" href="/file.bin" download style="position:absolute;left:10px;top:10px;width:120px;height:40px;display:block">file</a>
 <button id="blob" style="position:absolute;left:10px;top:80px;width:120px;height:40px">blob</button>
 <a id="cdp" href="/cdp.bin" download style="position:absolute;left:10px;top:150px;width:120px;height:40px;display:block">cdp</a>
 <script>
+window.seen = [];
+for (const t of ['mousedown', 'mouseup', 'click']) document.addEventListener(t, (e) => window.seen.push(t + '@' + e.clientX + ',' + e.clientY + (e.isTrusted ? '' : ' untrusted')), true);
 document.getElementById('blob').onclick = () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['made by the page']));
@@ -70,6 +84,7 @@ window.later = () => setTimeout(() => { const a = document.createElement('a'); a
 
 // A slow body, so a pause is visible: 64 KB every 25 ms.
 const server = http.createServer((req, res) => {
+  requests.push(req.url);
   if (req.url === '/') {
     res.writeHead(200, { 'content-type': 'text/html' });
     return res.end(PAGE);
@@ -95,6 +110,7 @@ function nextDownload(win) {
 
 async function click(win, selector) {
   const r = await win.webContents.executeJavaScript(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(b.left + 20), y: Math.round(b.top + 20) }; })()`);
+  clickedAt = `${selector} at ${r.x},${r.y}`;
   win.webContents.sendInputEvent({ type: 'mouseDown', x: r.x, y: r.y, button: 'left', clickCount: 1 });
   win.webContents.sendInputEvent({ type: 'mouseUp', x: r.x, y: r.y, button: 'left', clickCount: 1 });
   return r;
@@ -120,6 +136,7 @@ async function main() {
   const origin = `http://127.0.0.1:${server.address().port}`;
   app.dock?.hide();
   const win = new BrowserWindow({ width: 400, height: 300, show: false, paintWhenInitiallyHidden: true, webPreferences: { partition: 'fl-dl-probe', sandbox: true, contextIsolation: true } });
+  probeWin = win;
   win.webContents.on('input-event', (_e, input) => inputs.push(input.type));
   await win.loadURL(`${origin}/`);
   note('electron', process.versions.electron);
