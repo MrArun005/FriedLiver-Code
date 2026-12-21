@@ -31,3 +31,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## misaki
+
+Used in `companion-app/Sources/CompanionCore/MayaLexicon.swift` (the dictionary lookup, stress and stems follow
+misaki's `en.py` Lexicon, as `companion-cross/src/maya-g2p.js` does) and, on the Mac, misaki's US dictionaries
+`us_gold.json` and `us_silver.json`, downloaded on first use at commit fba1236595f2d2bf21d414ba6e57d25256afada3
+(https://github.com/hexgrad/misaki). Apache License 2.0; the full text is in
+`companion-cross/src/maya/LICENSE-misaki.txt`. Kokoro-82M's weights (hexgrad), downloaded the same way, are under the
+same licence.

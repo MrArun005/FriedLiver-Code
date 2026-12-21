@@ -120,6 +120,17 @@ Where FriedLiver looks for her (only these places, from what each installer does
   itself on the first launch and on any launch while the microphone or speech recognition is not allowed, or the wake
   word is off with no talk shortcut; at most once a launch, and never while you are talking to her. It opens centred
   on the screen, lower when that would put it under Maya's button.
+- **Maya's own voice on the Mac (in progress).** The Mac speaks replies with the system voice (`VoiceSpeaker.swift`,
+  AVSpeechSynthesizer). *Voice › Maya* is the choice for the voice Windows and Linux use (Kokoro-82M, af_heart), and
+  what is there so far is: the pronouncer ported to Swift rule for rule (`CompanionCore/Maya.swift`,
+  `MayaLexicon.swift`, `MayaRules.swift`, from `companion-cross/src/maya-g2p.js`, `maya-rules.js`, `maya.js`), pinned
+  to the JavaScript's output by `Tests/CompanionCoreTests/MayaTests.swift`; the model, the voice and misaki's two
+  dictionaries pinned by URL, size and SHA-256 for a download on first use (`MayaFiles`, the same commits as on
+  Windows and Linux); and playback (`Companion/MayaSpeaker.swift`) that makes a reply one sentence or clause at a
+  time and plays each on an AVAudioEngine node as soon as it is made, so she starts after the first piece, not the
+  whole reply. Stop, × and barge-in stop her at once (`VoiceSpeaker.stop`). Not there yet: the code that runs the
+  model on the Mac and the download itself, so until then *Voice › Maya* says "not on this Mac yet" and the system
+  voice speaks. The voice choice stays as it was (Jarvis) until Maya is picked.
 
 ## Using it
 

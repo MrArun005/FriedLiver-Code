@@ -112,6 +112,11 @@ written anywhere. Only the words go to FriedLiver, over a local socket only you 
 for your language, it says so; turning on Dictation once (System Settings › Keyboard) downloads one. Details:
 [docs/VOICE.md](../docs/VOICE.md).
 
+**Maya's own voice (in progress).** Replies are spoken with the Mac's voice. *Voice › Maya* is for the voice Windows
+and Linux use; her pronouncer (`CompanionCore/Maya*.swift`, tested against the Windows Companion's output) and her
+sentence-by-sentence playback (`MayaSpeaker.swift`) are here, the model runner and its first-use download not yet, so
+for now that choice says "not on this Mac yet" and the Mac's voice speaks.
+
 ## Prompt any app
 
 Connect an app to the character and you can type prompts into it from the character, without hunting for
