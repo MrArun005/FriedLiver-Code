@@ -1,0 +1,120 @@
+{
+ "vars": {
+  "region": "South",
+  "period": "Last quarter",
+  "rowButton": "Flag",
+  "rowField": "margin"
+ },
+ "steps": [
+  {
+   "tool": "system_ui_read",
+   "title": "Read the dashboard",
+   "args": {
+    "app": "Falkon"
+   },
+   "check": true,
+   "find": {
+    "page": "#(\\S+) web page",
+    "regionBtn": "#(\\S+) button \"South\"",
+    "periodBtn": "#(\\S+) button \"Last quarter\"",
+    "table": "#(\\S+) table$",
+    "note": "#(\\S+) text area \"Review note\"",
+    "send": "#(\\S+) button \"Send to review\""
+   }
+  },
+  {
+   "tool": "system_ui_act",
+   "title": "Pick the {region} region",
+   "args": {
+    "app": "Falkon",
+    "id": "{regionBtn}",
+    "action": "press"
+   }
+  },
+  {
+   "wait": 400
+  },
+  {
+   "tool": "system_ui_act",
+   "title": "Pick {period}",
+   "args": {
+    "app": "Falkon",
+    "id": "{periodBtn}",
+    "action": "press"
+   }
+  },
+  {
+   "wait": 900
+  },
+  {
+   "tool": "system_ui_read",
+   "title": "Read the products table",
+   "args": {
+    "app": "Falkon",
+    "from": "{table}"
+   },
+   "save": "rows"
+  },
+  {
+   "transform": "lowestInRows",
+   "from": "rows",
+   "into": "product"
+  },
+  {
+   "tool": "system_ui_act",
+   "title": "Flag {product} ({lowValue}% margin)",
+   "args": {
+    "app": "Falkon",
+    "id": "{lowId}",
+    "action": "press"
+   }
+  },
+  {
+   "wait": 400
+  },
+  {
+   "tool": "system_ui_act",
+   "title": "Click into the note",
+   "args": {
+    "app": "Falkon",
+    "id": "{note}",
+    "action": "focus"
+   }
+  },
+  {
+   "tool": "system_ui_type",
+   "title": "Write the note",
+   "args": {
+    "app": "Falkon",
+    "text": "Lowest margin in the {region} region, {period}: {lowValue}%. Please check supplier costs before the next order."
+   }
+  },
+  {
+   "wait": 300
+  },
+  {
+   "tool": "system_ui_act",
+   "title": "Send it to review",
+   "args": {
+    "app": "Falkon",
+    "id": "{send}",
+    "action": "press"
+   }
+  },
+  {
+   "wait": 700
+  },
+  {
+   "tool": "system_ui_read",
+   "title": "Check it was sent",
+   "args": {
+    "app": "Falkon"
+   },
+   "find": {
+    "sent": "Sent to review: (.+?)\""
+   },
+   "check": true
+  }
+ ],
+ "done": "{product} had the lowest margin in the {region} region last quarter, at {lowValue} percent, so I flagged it for review."
+}

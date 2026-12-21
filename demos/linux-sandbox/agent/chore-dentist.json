@@ -1,0 +1,22 @@
+{"vars":{"day":"Tue 23 December","time":"10:00","who":"Alex Demo","phone":"555 0100"},
+ "steps":[
+  {"tool":"system_ui_keys","title":"New tab","args":{"app":"Falkon","keys":"ctrl+t"}},
+  {"wait":700},
+  {"tool":"system_ui_keys","title":"Go to the address bar","args":{"app":"Falkon","keys":"ctrl+l"}},
+  {"tool":"system_ui_type","title":"Open the dentist's booking page","args":{"app":"Falkon","text":"http://localhost:8080/clinic/"}},
+  {"tool":"system_ui_keys","title":"Press Enter","args":{"app":"Falkon","keys":"return"}},
+  {"wait":1500},
+  {"tool":"system_ui_read","title":"Read the booking page","args":{"app":"Falkon"},"check":true,"find":{"dayBtn":"#(\\S+) button \"{day}\""}},
+  {"tool":"system_ui_act","title":"Pick {day}","args":{"app":"Falkon","id":"{dayBtn}","action":"press"}},
+  {"wait":300},
+  {"tool":"system_ui_read","title":"Read the times","args":{"app":"Falkon"},"check":true,"find":{"timeBtn":"#(\\S+) button \"{time}\"","nameBox":"#(\\S+) [^\\n]*\"Your name\"","phoneBox":"#(\\S+) [^\\n]*\"Phone\"","book":"#(\\S+) button \"Book appointment\""}},
+  {"tool":"system_ui_act","title":"Pick {time}","args":{"app":"Falkon","id":"{timeBtn}","action":"press"}},
+  {"tool":"system_ui_act","title":"Click into the name","args":{"app":"Falkon","id":"{nameBox}","action":"focus"}},
+  {"tool":"system_ui_type","title":"Type the name","args":{"app":"Falkon","text":"{who}"}},
+  {"tool":"system_ui_act","title":"Click into the phone","args":{"app":"Falkon","id":"{phoneBox}","action":"focus"}},
+  {"tool":"system_ui_type","title":"Type the phone","args":{"app":"Falkon","text":"{phone}"}},
+  {"tool":"system_ui_act","title":"Book it","args":{"app":"Falkon","id":"{book}","action":"press"}},
+  {"wait":600},
+  {"tool":"system_ui_read","title":"Check the booking","args":{"app":"Falkon"},"find":{"booked":"(Booked: [^\"]+)"},"check":true}
+ ],
+ "done":"Your dentist check-up is booked for Tuesday the 23rd at ten."}

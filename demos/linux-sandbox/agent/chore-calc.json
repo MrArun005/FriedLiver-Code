@@ -1,0 +1,13 @@
+{"vars":{"file":"/root/Documents/December-expenses.ods"},
+ "steps":[
+  {"tool":"system_open","title":"Open the expenses sheet","args":{"path":"{file}","in":"LibreOffice Calc"}},
+  {"wait":4000},
+  {"tool":"system_ui_read","title":"Read the sheet","args":{"app":"LibreOffice Calc"},"check":true,"find":{"title":"(December-expenses)"}},
+  {"tool":"system_ui_keys","title":"Go to the end of the data","args":{"app":"LibreOffice Calc","keys":"ctrl+end"}},
+  {"tool":"system_ui_keys","title":"Move below the amounts","args":{"app":"LibreOffice Calc","keys":"down"}},
+  {"tool":"system_ui_type","title":"Write the total formula","args":{"app":"LibreOffice Calc","text":"=SUM(D2:D9)\n"}},
+  {"tool":"system_ui_keys","title":"Save","args":{"app":"LibreOffice Calc","keys":"ctrl+s"}},
+  {"wait":1500},
+  {"tool":"system_ui_read","title":"Check the total","args":{"app":"LibreOffice Calc"},"find":{"total":"(352\\.24)"},"optional":true}
+ ],
+ "done":"Your December expenses add up to 352 dollars 24, and I saved the sheet."}

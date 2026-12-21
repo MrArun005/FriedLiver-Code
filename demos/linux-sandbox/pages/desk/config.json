@@ -1,0 +1,14 @@
+{
+  "company": "Northpeak Gear",
+  "product": "Support",
+  "agentName": "You",
+  "statuses": ["Open", "Pending", "Solved"],
+  "tickets": [
+    {"id": 1042, "customer": "Priya Raman", "email": "priya@example.com", "subject": "Order still not here", "priority": "Urgent", "minutesAgo": 190, "order": "#48213", "topic": "Late delivery", "body": "Hi, my order #48213 was due last Friday and the tracking hasn't moved in four days. It's a birthday gift for Saturday. Can you help?"},
+    {"id": 1047, "customer": "Daniel Okafor", "email": "daniel@example.com", "subject": "Charged twice", "priority": "Urgent", "minutesAgo": 75, "order": "#48390", "topic": "Billing", "body": "I see two charges for the same order on my card. Please refund one of them."},
+    {"id": 1049, "customer": "Mei Lin", "email": "mei@example.com", "subject": "Wrong size boots", "priority": "Normal", "minutesAgo": 240, "order": "#48177", "topic": "Exchange", "body": "The hiking boots came in a 9 but I ordered a 9.5. How do I swap them?"},
+    {"id": 1051, "customer": "Tom Becker", "email": "tom@example.com", "subject": "Discount code not working", "priority": "Normal", "minutesAgo": 55, "order": "", "topic": "Checkout", "body": "The WINTER15 code says it's expired but your email says it's valid until Sunday."},
+    {"id": 1053, "customer": "Sara Haddad", "email": "sara@example.com", "subject": "Tent pole snapped", "priority": "Urgent", "minutesAgo": 30, "order": "#47920", "topic": "Warranty", "body": "One pole on my tent snapped on the first night. It's under warranty, right?"},
+    {"id": 1055, "customer": "Lucas Moreau", "email": "lucas@example.com", "subject": "Change delivery address", "priority": "Normal", "minutesAgo": 12, "order": "#48455", "topic": "Shipping", "body": "Can you ship to my office instead? 14 Rue Oberkampf, Paris."}
+  ]
+}

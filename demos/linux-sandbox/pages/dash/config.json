@@ -1,0 +1,11 @@
+{
+  "company": "Brightside Coffee",
+  "title": "Sales",
+  "currency": "$",
+  "regions": ["All", "North", "South", "East", "West"],
+  "periods": ["This quarter", "Last quarter"],
+  "products": ["House Blend Beans", "Espresso Roast", "Cold Brew Cans", "Oat Latte Mix", "Decaf Beans", "Chai Concentrate", "Mocha Syrup", "Travel Mugs"],
+  "seed": 20261221,
+  "revenueRange": [18000, 92000],
+  "marginRange": [6, 48]
+}

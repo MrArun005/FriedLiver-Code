@@ -1,0 +1,16 @@
+{"vars":{"name":"groceries"},
+ "steps":[
+  {"tool":"system_open","title":"Open Writer","args":{"app":"LibreOffice Writer"}},
+  {"wait":5000},
+  {"tool":"system_ui_read","title":"Read Writer","args":{"app":"LibreOffice Writer"},"check":true,"find":{"title":"(Untitled \\d+)"}},
+  {"tool":"system_ui_type","title":"Write the list","args":{"app":"LibreOffice Writer","text":"Weekend groceries\nMilk\nEggs\nBread\nBananas\nTomatoes\nRice\nCoffee"}},
+  {"tool":"system_ui_keys","title":"Save","args":{"app":"LibreOffice Writer","keys":"ctrl+s"}},
+  {"wait":2000},
+  {"tool":"system_ui_read","title":"Read the save dialog","args":{"app":"LibreOffice Writer"},"check":true,"find":{"nameBox":"#(\\S+) text[^\\n]*\"Name\""}},
+  {"tool":"system_ui_act","title":"Click into the file name","args":{"app":"LibreOffice Writer","id":"{nameBox}","action":"focus"}},
+  {"tool":"system_ui_keys","title":"Select the name","args":{"app":"LibreOffice Writer","keys":"ctrl+a"}},
+  {"tool":"system_ui_type","title":"Name it {name}","args":{"app":"LibreOffice Writer","text":"{name}\n"}},
+  {"wait":2000},
+  {"tool":"system_ui_read","title":"Check it saved","args":{"app":"LibreOffice Writer"},"find":{"saved":"({name}\\.odt)"},"check":true}
+ ],
+ "done":"I wrote your weekend grocery list and saved it as groceries in Documents."}

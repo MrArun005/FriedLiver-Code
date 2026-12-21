@@ -1,0 +1,11 @@
+{"vars":{"file":"/root/Documents/todo.txt","item":"Call the plumber about the kitchen tap"},
+ "steps":[
+  {"tool":"system_open","title":"Open the to-do list","args":{"path":"{file}","in":"Mousepad"}},
+  {"wait":1500},
+  {"tool":"system_ui_read","title":"Read the to-do list","args":{"app":"Mousepad"},"check":true,"find":{"has":"(Pay the water bill)"}},
+  {"tool":"system_ui_keys","title":"Go to the end","args":{"app":"Mousepad","keys":"ctrl+end"}},
+  {"tool":"system_ui_type","title":"Add the new item","args":{"app":"Mousepad","text":"- {item}\n"}},
+  {"tool":"system_ui_keys","title":"Save","args":{"app":"Mousepad","keys":"ctrl+s"}},
+  {"tool":"system_ui_read","title":"Check it saved","args":{"app":"Mousepad"},"find":{"saved":"(Call the plumber)"},"check":true}
+ ],
+ "done":"I added call the plumber to your to-do list and saved it."}

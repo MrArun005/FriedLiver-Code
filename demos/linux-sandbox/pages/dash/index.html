@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sales dashboard</title>
+<link rel="stylesheet" href="dash.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="dot"></span><span id="company"></span><span class="sep">/</span><span id="title"></span></div>
+  <div class="note">Demo data</div>
+</header>
+<main>
+  <section class="filters">
+    <div class="group" role="group" aria-label="Region" id="regions"></div>
+    <div class="group" role="group" aria-label="Period" id="periods"></div>
+  </section>
+  <section class="kpis" id="kpis"></section>
+  <section class="grid">
+    <div class="card">
+      <h2>Revenue by product</h2>
+      <div class="chart" id="chart"></div>
+    </div>
+    <div class="card review">
+      <h2>Review queue</h2>
+      <p class="picked" id="picked">Pick a product with Flag.</p>
+      <label class="lbl" for="note">Note</label>
+      <textarea id="note" aria-label="Review note" rows="3" placeholder="Why it needs a look"></textarea>
+      <button id="send" class="primary" disabled>Send to review</button>
+      <ul id="queue" aria-label="Flagged products"></ul>
+    </div>
+    <div class="card wide">
+      <h2>Products</h2>
+      <table>
+        <thead><tr><th>Product</th><th>Revenue</th><th>Margin</th><th>Change</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="dash.js"></script>
+</body>
+</html>

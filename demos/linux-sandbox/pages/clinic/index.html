@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Book a visit</title>
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;background:#f4f8f7;color:#16302b}
+header{background:#0f766e;color:#fff;padding:16px 32px;display:flex;justify-content:space-between;align-items:center}
+header b{font-size:20px} header span{font-size:13px;opacity:.8;border:1px solid #fff6;padding:3px 10px;border-radius:20px}
+main{max-width:900px;margin:28px auto;background:#fff;border-radius:14px;padding:28px 32px;box-shadow:0 2px 10px #0001}
+h1{margin:0 0 4px;font-size:24px} p.sub{margin:0 0 20px;color:#4b6661}
+h2{font-size:15px;color:#4b6661;font-weight:500;margin:20px 0 10px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+button.opt{border:1px solid #cfe3df;background:#fff;border-radius:10px;padding:10px 16px;font:inherit;cursor:pointer;color:#16302b}
+button.opt[aria-pressed=true]{background:#0f766e;color:#fff;border-color:#0f766e}
+button.opt:disabled{opacity:.35;text-decoration:line-through;cursor:default}
+label{display:block;font-size:13px;color:#4b6661;margin:14px 0 6px}
+input{width:100%;box-sizing:border-box;border:1px solid #cfe3df;border-radius:8px;padding:10px;font:inherit}
+.book{margin-top:22px;background:#0f766e;color:#fff;border:0;border-radius:10px;padding:12px 22px;font:inherit;font-weight:600;cursor:pointer}
+#done{margin-top:20px;padding:14px 16px;border-radius:10px;background:#e6f6f1;color:#0f5d55;font-weight:600;display:none}
+</style></head><body>
+<header><b id="clinic"></b><span>Demo site</span></header>
+<main><h1>Book a visit</h1><p class="sub" id="service"></p>
+<h2>Day</h2><div class="row" id="days" role="group" aria-label="Day"></div>
+<h2>Time</h2><div class="row" id="slots" role="group" aria-label="Time"></div>
+<label for="nm">Your name</label><input id="nm" aria-label="Your name">
+<label for="ph">Phone</label><input id="ph" aria-label="Phone">
+<button class="book" id="book">Book appointment</button>
+<div id="done" role="status"></div></main>
+<script>
+let cfg, day=null, slot=null;
+const $=(i)=>document.getElementById(i);
+function render(){
+  $('days').replaceChildren(...cfg.days.map(([d,date])=>{const b=document.createElement('button');b.className='opt';b.textContent=`${d} ${date}`;b.setAttribute('aria-pressed',String(day===d));b.onclick=()=>{day=d;slot=null;render()};return b;}));
+  $('slots').replaceChildren(...cfg.slots.map((s)=>{const b=document.createElement('button');b.className='opt';b.textContent=s;b.disabled=!day||!!cfg.taken[`${day} ${s}`];b.setAttribute('aria-pressed',String(slot===s));b.onclick=()=>{slot=s;render()};return b;}));
+}
+fetch('config.json').then(r=>r.json()).then(c=>{cfg=c;$('clinic').textContent=cfg.name;$('service').textContent=cfg.service;render();
+  $('book').onclick=()=>{const n=$('nm').value.trim();if(!day||!slot||!n){$('done').style.display='block';$('done').textContent='Pick a day, a time and fill your name.';return;}
+    const date=cfg.days.find(([d])=>d===day)[1];$('done').style.display='block';$('done').textContent=`Booked: ${day} ${date} at ${slot} for ${n}`;document.title=`Booked - ${cfg.name}`;};});
+</script></body></html>

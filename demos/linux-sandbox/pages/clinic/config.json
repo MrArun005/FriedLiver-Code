@@ -1,0 +1,4 @@
+{ "name": "Smile Street Dental", "service": "Check-up (30 min)",
+  "days": [["Mon","22 December"],["Tue","23 December"],["Wed","24 December"],["Fri","26 December"]],
+  "slots": ["09:00","09:30","10:00","11:30","14:00","16:30"],
+  "taken": {"Tue 10:00": false, "Tue 09:00": true, "Mon 10:00": true} }
