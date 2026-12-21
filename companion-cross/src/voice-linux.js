@@ -150,6 +150,11 @@ class LinuxMic {
     if (!pcm.length) return;
     const at = this.sent;
     this.sent += pcm.length;
+    // With COMPANION_DEBUG: the loudest sample of each 5 s, so a microphone that opens but hears nothing shows.
+    if (process.env.COMPANION_DEBUG) {
+      for (let i = 0; i + 1 < pcm.length; i += 2) this.peak = Math.max(this.peak || 0, Math.abs(pcm.readInt16LE(i)));
+      if (Math.floor(this.sent / 160_000) !== Math.floor(at / 160_000)) { console.log(`microphone: loudest ${this.peak || 0} of 32767 in the last 5 s`); this.peak = 0; }
+    }
     this.onEvent({ kind: 'pcm', pcm });
     this.spotter?.push(pcm, at);
   }
