@@ -781,7 +781,10 @@ export class BridgeRequests {
     // countdown, no wait for the screen) was prepared a moment ago with nothing in between: it is not prepared again,
     // which took a second lookup off the path to the page (CI 49995554815). Inside an app the control is always read
     // again just before acting, even in Do it: its name or risk can change in that moment (docs/SYSTEM-CONTROL.md).
-    const now = unseen && !isUiTool(call.tool) ? prepared : await sys.prepare(call);
+    // Inside an app the check is made cheap where it can be (Prepared.again): the control or the keyboard focus is asked
+    // about again, and when the app answers exactly as it did for the card, with FriedLiver's own notes on the window
+    // unchanged, the card's own Prepared is acted on; when that cannot be told, it is prepared again in full.
+    const now = unseen && !isUiTool(call.tool) ? prepared : ((await prepared.again?.()) ?? (await sys.prepare(call)));
     // After waiting for another agent's screen step, or after the person's click on the card itself took the front (it
     // moved the keyboard to FriedLiver), what depends only on which app is in front may read differently: the step
     // checks it again once its app is in front (RunHooks.approved).

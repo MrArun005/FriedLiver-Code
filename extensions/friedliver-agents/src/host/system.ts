@@ -2258,6 +2258,15 @@ export interface Prepared {
   summary: string;
   /** Asked for every time whatever its target: a browser, or a control or key that sends, deletes or pays. In careful mode, for system_ui_*. */
   once?: boolean;
+  /**
+   * The check again just before acting (BridgeRequests), made cheap where it can be: this same Prepared when what it was
+   * worked out from reads the same now (the helper asked about the control or the keyboard focus again, and FriedLiver's
+   * own notes on the window as they were), else undefined: then the caller prepares again in full. It never skips
+   * asking the app; only the lookup of the app and what this prepare worked out from the answer are not done again.
+   */
+  again?(): Promise<Prepared | undefined>;
+  /** Inside SystemControl: whether what this was worked out from reads the same now (`again` uses it). */
+  unchanged?(): Promise<boolean>;
   /** system_ui_*: what acting risks (appControlMode.ts); the mode decides whether it asks. `once` is careful mode's answer. */
   risk?: UiRisk;
   /** Why it asks, when FriedLiver's own words say it better than the risk's. */
@@ -2345,6 +2354,11 @@ export interface SystemDeps {
   storeApps?: { name: string; id: string }[];
   /** How long a window is given to settle after an action before it is read again (ms). */
   uiSettleMs?: number;
+  /**
+   * Whether a process still runs (the cheap check again before acting): process.kill(pid, 0) when not given, and never
+   * (always the full check) when `run` is given without it.
+   */
+  alive?(pid: number): boolean;
   /**
    * Watches the person's mouse and keys while agents act in apps (take over and stop). Calls `line` with "input"
    * or "esc"; returns how to stop watching. Without it, the platform's own watcher (friedliver-ui watch, or
@@ -2981,9 +2995,17 @@ export class SystemControl {
   private readonly sites = new Map<string, string | undefined>();
 
   async prepare(call: SystemCall): Promise<Prepared> {
-    const prepared = this.working(call, await this.prepareCall(call));
+    const raw = await this.prepareCall(call);
+    let prepared = this.working(call, raw);
     // In a browser, the site its window shows, for Do it's per-site list (doitSites.ts); undefined when unknown.
-    if (prepared.risk === 'browser' && 'app' in call && typeof call.app === 'string') return { ...prepared, site: this.sites.get(call.app.toLowerCase()) };
+    if (prepared.risk === 'browser' && 'app' in call && typeof call.app === 'string') prepared = { ...prepared, site: this.sites.get(call.app.toLowerCase()) };
+    const unchanged = raw.unchanged;
+    delete prepared.unchanged;
+    if (unchanged) {
+      const out = prepared;
+      // Unsure (the helper failed, the read it named went out of date): undefined, and the caller prepares again in full.
+      out.again = async () => ((await unchanged().catch(() => false)) ? out : undefined);
+    }
     return prepared;
   }
 
@@ -3221,6 +3243,8 @@ export class SystemControl {
         const app = await this.uiApp(call.app);
         // Acting on the read it names: refused when that is not the latest read of this window, or it has expired.
         if (call.observation) this.checkObservation(app, call.observation);
+        // FriedLiver's own notes on this window, as this card is worked out from them (unchangedBy).
+        const memo = this.uiMemo(app, call.id);
         const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string; frame?: unknown; edited?: unknown; windowTitle?: unknown }>(['describe', String(app.pid), call.id], new AbortController().signal);
         if (c.secure) throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
@@ -3254,7 +3278,8 @@ export class SystemControl {
         // Read afresh around the control (its containers' words), at this prepare and again at the one just before acting,
         // never from what an earlier outline happened to hold. Unreadable or cut short: it asks (caution).
         // Only for a vaguely named control: one that says what it is ("USB-C Cable (2 m)") is judged by its own name.
-        const page = appRisk(app.name) === 'browser' && (call.action === 'press' || call.action === 'select') && isVagueControl(label) ? await this.freshAround(app.pid, call.id) : '';
+        const around = appRisk(app.name) === 'browser' && (call.action === 'press' || call.action === 'select') && isVagueControl(label);
+        const page = around ? await this.freshAround(app.pid, call.id) : '';
         // The page's words: money anywhere around it; caution only where they ask something ("Delete your account? This
         // cannot be undone"), not where a toolbar merely names its tools (Excalidraw's "Delete" beside "Draw").
         const pageRisk: UiRisk = page === null ? 'caution' : page ? aroundRisk(page, label) : 'none';
@@ -3323,7 +3348,12 @@ export class SystemControl {
         const overwrite = call.action === 'set_value' && /^(text area|document)$/.test(role) && replacesText(role, (await this.valueNow(app, call.id)) ?? this.known.get(app.pid)?.get(call.id)?.value, call.value);
         // The status bar and the audit log name the action and its target, never what was filled (its length only).
         const summary = call.action === 'set_value' ? `${verb} ${thing} with ${call.value.length} characters${asks} in ${app.name}` : `${text} in ${app.name}`;
+        // The check again just before acting: the control described again. Where this prepare read more than the control
+        // (the page around a vague button, a window's unsaved work, what a document holds), it is prepared again in full.
+        const more = around || closing === 'window' || (call.action === 'set_value' && /^(text area|document)$/.test(role));
+        const unchanged = more ? undefined : this.unchangedBy(app, memo, ['describe', String(app.pid), call.id], c, call.observation);
         return {
+          ...(unchanged ? { unchanged } : {}),
           // Checked: a press, a selection or a fill that changed nothing in the window is not reported as done.
           ...done(`app:${app.name}`, text, summary, async (signal) => (call.action === 'focus' ? `${await act(signal)} ${READ_AGAIN}` : this.effect(app, await act(signal), signal))),
           risk,
@@ -3347,14 +3377,17 @@ export class SystemControl {
         if (!keys) throw new Error(`${quote(call.keys)} isn't a key combination FriedLiver sends. Use modifiers (cmd, ctrl, alt, shift) and one key, like "cmd+s" or "return".`);
         // Windows and Linux name them their own way (cmd is Ctrl there).
         const words = p === 'mac' ? keysWords(keys) : winKeysWords(keys);
+        const memo = this.uiMemo(app);
         // Return and Space press what has the keyboard: in a dialog, its question decides (Return on "replace it?" replaces).
         let question = '';
         let button = '';
         let focusFrame: unknown;
         let keyRisk: UiRisk = keysRisk(keys.key);
         let command = false;
+        let described: object | undefined;
         if (keyRisk === 'send') {
           const f = await this.ui<{ dialog?: string; default?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal);
+          described = f;
           question = plain(typeof f.dialog === 'string' ? f.dialog : '', 400);
           focusFrame = f.frame;
           // A bare Return in an editor, outside any dialog, is a new line; in a dialog it answers it, so it keeps its risk.
@@ -3378,7 +3411,11 @@ export class SystemControl {
           return `Pressed ${words} in ${app.name}.${note ? ` ${note}` : ''}`;
         };
         const risk = worse(appRisk(app.name), worse(keyRisk, questionRisk(question)));
+        // The check again just before acting: what has the keyboard described again, for a key that presses it; any
+        // other key is worked out from its name and the app alone.
+        const unchanged = this.unchangedBy(app, memo, described ? ['describe', String(app.pid), '-'] : undefined, described);
         return {
+          ...(unchanged ? { unchanged } : {}),
           ...done(`app:${app.name}`, text, `${text} in ${app.name}`, async (signal) => {
             const said = await press(signal);
             return this.effect(app, said, signal, said);
@@ -3622,6 +3659,51 @@ export class SystemControl {
   /** The latest observation of an app's window, for a test or the harness. */
   observation(pid: number): Readonly<Observation> | undefined {
     return this.observed.get(pid);
+  }
+
+  /**
+   * FriedLiver's own notes on an app's window that a card for it is worked out from, as one string: whether its window
+   * changed since the agent's read, what that read said of the control `id`, the last whole read's title, the window it
+   * is worked in, select all, its latest observation, who it writes to, its fields, its site. Equal before and after:
+   * a card worked out again would read them the same.
+   */
+  private uiMemo(app: RunningApp, id?: string): string {
+    const pid = app.pid;
+    return JSON.stringify([
+      this.stale.has(pid),
+      id !== undefined ? (this.known.get(pid)?.get(id) ?? null) : null,
+      this.seen.get(pid)?.title ?? null,
+      this.windowsOf.get(pid) ?? null,
+      this.selectedAll.has(pid),
+      this.ownDocument(pid),
+      this.observed.get(pid) ?? null,
+      this.replyTo(pid) ?? null,
+      this.fieldFacts(pid),
+      this.sites.get(app.name.toLowerCase()) ?? null,
+    ]);
+  }
+
+  /**
+   * The cheap check again before acting (Prepared.unchanged), or undefined when FriedLiver's notes on the window already
+   * changed while the card was worked out. True only when the app's process still runs, the read the call names (if
+   * any) still holds, the notes read as they did (`memo`), and the helper, asked `ask` again, answers exactly `was`.
+   * Anything else is false (or throws), and the step is prepared again in full.
+   */
+  private unchangedBy(app: RunningApp, memo: string, ask: string[] | undefined, was: object | undefined, observation?: string): (() => Promise<boolean>) | undefined {
+    const id = ask?.[0] === 'describe' && ask[2] !== '-' ? ask[2] : undefined;
+    if (this.uiMemo(app, id) !== memo) return undefined;
+    // A caller that runs programs itself (tests, with made-up process ids) gets the full check unless it says which run.
+    const alive = this.deps.alive ?? (this.deps.run ? () => false : processAlive);
+    return async () => {
+      if (!alive(app.pid)) return false;
+      if (observation) this.checkObservation(app, observation);
+      if (this.uiMemo(app, id) !== memo) return false;
+      if (ask) {
+        const now = await this.ui<object>(ask, new AbortController().signal);
+        if (JSON.stringify(now) !== JSON.stringify(was)) return false;
+      }
+      return this.uiMemo(app, id) === memo;
+    };
   }
 
   private checkObservation(app: RunningApp, id: string): void {
@@ -4797,6 +4879,7 @@ export class SystemControl {
       if (isSecretName(label)) throw new Error(PASSWORD_FIELD);
       return { f, role, label, where: f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}` };
     };
+    const memo = this.uiMemo(app);
     const { f, role, label, where } = await focused(new AbortController().signal);
     const steady = `Type ${quote(call.text, 400)}`;
     const text = `${steady} ${where}`;
@@ -4813,7 +4896,11 @@ export class SystemControl {
     const oneLine = !f.none && (f.dialog === true || fileBox) && (role === 'text field' || role === 'combo box');
     // Whether it holds words is read afresh (emptyNow): the last read can be of a document since closed or left.
     const overwrite = this.selectedAll.has(app.pid) && !oneLine && !this.ownDocument(app.pid) && !(await this.emptyNow(app));
+    // The check again just before acting: what has the keyboard asked again. After select all, what the document holds
+    // was read too (emptyNow): then it is prepared again in full.
+    const unchanged = this.selectedAll.has(app.pid) ? undefined : this.unchangedBy(app, memo, ['focused', pid], f);
     return {
+      ...(unchanged ? { unchanged } : {}),
       tool: call.tool,
       target: `app:${app.name}`,
       text,
@@ -5076,6 +5163,16 @@ function holds(now: string, want: string): boolean {
   const digits = (x: string) => x.replace(/\D/g, '');
   const letters = (x: string) => x.replace(/[^\p{L}]/gu, '');
   return !!digits(w) && digits(n) === digits(w) && letters(n) === letters(w);
+}
+
+/** Whether a process runs: signal 0 only checks (EPERM: it runs, as another user's). */
+export function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }
 
 /** How long the helper may keep reading a window after an action until it holds still. */
