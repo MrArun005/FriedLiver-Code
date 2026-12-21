@@ -1449,7 +1449,14 @@ ipcMain.on('setup:close', (e) => { if (fromSetup(e)) setupWin.close(); });
 function voiceFinish() {
   if (!voiceNow.utterance || voiceFinishing) return;
   listener?.stop();
-  voiceFinishing = setTimeout(() => { voiceFinishing = null; if (voiceNow.utterance) voiceEvent({ kind: 'final', text: voiceNow.words }); }, 5000);
+  // The listener did not end it in time (whisper slow): it ends here with the words so far, and the listener is dropped
+  // first, so its own final, when it comes, cannot end the next request too and send these words again.
+  voiceFinishing = setTimeout(() => {
+    voiceFinishing = null;
+    if (!voiceNow.utterance) return;
+    listener?.cancel();
+    voiceEvent({ kind: 'final', text: voiceNow.words });
+  }, 5000);
 }
 /** Dropped: what was not sent is not sent, and the panel goes. */
 function voiceClose() {

@@ -915,7 +915,12 @@ class WhisperListener {
   }
 
   start(watchSpace) {
-    if (this.active) return;
+    // Still active here only when a stop waits for whisper's words while main.js has already ended that request by
+    // its own clock and begun the next one: those words are the last request's. They are dropped (stop and pass check
+    // the gen), and this one starts afresh; before, it did not start at all, and the late words ended it as its own
+    // final, so the last request went to FriedLiver twice.
+    const stale = this.active;
+    if (stale) { this.gen++; this.ep?.clear(); }
     this.active = true;
     this.hold = !!watchSpace;
     this.best = null;
@@ -924,7 +929,8 @@ class WhisperListener {
     this.quietCame = null;
     this.ep = new vad.Endpointer({ pauseMs: this.pauseMs, endMs: this.endMs });
     this.helper.send('wake-off');
-    if (!this.capturing) this.helper.send('capture-on');
+    // The stop sent capture-off; the helper may not have said so yet. Asking again is harmless (both helpers ignore it).
+    if (!this.capturing || stale) this.helper.send('capture-on');
     if (this.hold) this.helper.send('watch-space');
     this.onEvent({ kind: 'listening' });
     // Said in one breath with the wake word: from where the wake word ended.
@@ -939,7 +945,8 @@ class WhisperListener {
     const ready = this.best && this.best.gen === gen ? this.best.text : null;
     this.helper.send('capture-off');
     const text = ready != null ? ready : await this.words();
-    if (text == null || !this.active) return;
+    // Dropped, or a new request started while whisper worked (start): not this one's final.
+    if (text == null || !this.active || gen !== this.gen) return;
     this.done(text);
   }
 

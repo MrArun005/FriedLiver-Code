@@ -1070,6 +1070,8 @@ require('./voice-linux.js').catch((err) => { console.error(err); process.exitCod
 require('./wake-linux.js').catch((err) => { console.error(err); process.exitCode = 1; });
 // A typed request counts as sent only once FriedLiver says it got it.
 require('./voice-ack.js').catch((err) => { console.error(err); process.exitCode = 1; });
+// One request is never sent twice: whisper's late words after main.js ended a request itself.
+require('./voice-twice.js').catch((err) => { console.error(err); process.exitCode = 1; });
 
 // ---- whisper-cli: checked against the checksum shipped beside it (whisper.js binaryOk) ----
 {
