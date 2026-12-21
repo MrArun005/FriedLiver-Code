@@ -168,3 +168,113 @@ it is not pushed anywhere.
 | The toast drops the app name ("wants to see what is on screen in") | open |
 | Terminal and editor steps ask every time, also in hands-free | by design |
 | The sandbox's default `python3` (3.13) has no `gi`, so every helper call starts Python twice | sandbox setting, adds about 0.1 s per call |
+
+## 3. Everyday chores (added 2026-12-21, later the same day)
+
+### What was done
+
+Five everyday chores, each started by voice, in five different apps. Each run is uncut and timed. The settings are the
+same as the uncut run in part 1: app control "Do it", hands-free on, "While I work" set to Pause. All data is made up
+(a to-do file, an expense sheet with 8 rows, 3 fake bill PDFs, a fictional dentist page called "Smile Street Dental").
+Nothing was signed in to and nothing was sent.
+
+What is not real here: the agent is the scripted "Fox" agent (fixed steps, no model). The voice is Maya's own voice
+played into a virtual microphone. A small sandbox script presses Enter on each card when the island says "needs you"
+(after 0.8 s). The script is the reason for some of the stalls below, and the table says where.
+
+"Voice to answer" is from the end of the spoken request to the end of Maya's last sentence.
+
+| # | Chore | App | Result | Voice to answer | Cards |
+|---|---|---|---|---|---|
+| 1 | "Add call the plumber to my to-do list and save it" | Mousepad | done | 18.7 s | 1 (type) |
+| 2 | "Total my December expenses in the spreadsheet" | LibreOffice Calc | failed: the read of the sheet did not return | stopped after 6 min | 1 |
+| 3 | "Create my weekend grocery list in a new document and save it as groceries" | LibreOffice Writer | failed 2 times: typing was refused after Allow | none | 1 each try |
+| 4 | "Move the bills from my Downloads into a Bills folder" | Xfce Terminal | done, 3 PDFs moved, 3 other files kept | 37.5 s | 4 |
+| 5 | "Book my dentist check-up for Tuesday at 10" | Falkon (web page) | failed 2 times: first a split request, then the name field did not take focus | none | 1 to 3 |
+
+Score: 2 of 5 chores finished. The two that finished were correct.
+
+### Chore by chore
+
+**1. To-do in Mousepad (done, 18.7 s).** Whisper took about 1.5 s after the speech. The agent steps took 11.2 s:
+open 0.7 s, read 0.8 s, Ctrl+End 1.2 s, type 5.2 s (most of it is the "type in Mousepad" card), save 1.1 s,
+check 0.6 s. Whisper lost the word "Add" ("Call the plumber to my to do list"). The scripted agent did not care, but a
+real model could read that as a request to phone someone. Maya said "Done." about 2.5 s before the real last line.
+
+**2. Total in LibreOffice Calc (failed).**
+- First try: `system_ui_read` with app "LibreOffice Calc" said "isn't running. Running now: Soffice". On Linux the
+  LibreOffice apps show as one process called soffice, so the name the person says does not match.
+- Second try: the read of the sheet did not come back. The helper's `kids()` (friedliver-linux.py, line 447 in
+  `6823bdfa`) asks for every child of every node, and a Calc sheet says it has a very large number of cells. The
+  helper ran for more than 6 minutes. FriedLiver has no time-out for a helper call, so the island said "Working on it"
+  for all that time.
+- Saying "stop" set the halt ("app control halted") but did not end the helper call. The step ended only when I killed
+  the helper process by hand ("FriedLiver's helper for app controls failed").
+- Before this worked at all, LibreOffice had to get the GTK3 plug-in (`libreoffice-gtk3`). Without it, LibreOffice
+  shows nothing to the accessibility bus, so FriedLiver can see no control in it. A real Ubuntu desktop usually has the
+  plug-in; a minimal install does not.
+
+**3. Grocery list in LibreOffice Writer (failed 2 times).**
+- The request did not get a new chat. It went into the old to-do chat from chore 1 ("Call plumber to my to do"),
+  because the words are alike ("list", "and save it"). The router is `pickTask` in `voiceRun.ts` (about line 449).
+  So the card for the new job had the old job's name on it.
+- The "stop" from chore 2 was still in force in this other chat. The card said "Stopped by the person (said "stop").
+  Allow to let the agent go on." A stop for one task stopped the next, different task.
+- The card was in a chat that was not in front. FriedLiver showed "Waiting in another chat … Show". The approve
+  script pressed Enter in the chat in front, so the card stayed up for 6 minutes (my script's fault). When I allowed
+  it by hand, the step failed with "What this would act on changed after the user approved it. Ask again."
+- Second try, with nothing else open: the card was allowed after about 4 s and the same error came back. In Mousepad
+  the same kind of card worked. My guess (not proven): pressing Allow brings FriedLiver to the front, so the focused
+  text in Writer reads differently on the second check (`bridgeRequests.ts` line 785), and the looser check only
+  applies when the app reports "unfocused". The result is that typing in Writer cannot finish when the card is used.
+
+**4. Bills in the terminal (done, 37.5 s).** The command made the folder, moved the 3 bill PDFs and listed them; the
+photos and the zip stayed in Downloads. The agent steps took 28 s, and most of that is 4 cards: open the terminal
+(7.4 s with its card), read (3.9 s), type the command (8.9 s), read again (3.7 s). A terminal asks every time, also
+in Do it, so 4 cards for one shell line is the normal cost here.
+
+**5. Dentist booking in Falkon (failed 2 times).**
+- First try: Whisper wrote "Book a dentist. Check up for Tuesday at 10." with a full stop in the middle.
+  `splitTasks` (`voiceRun.ts` line 433) made two tasks of it. The first half made a new chat. The second half went to
+  the old Calc chat from chore 2, because that chat still had a question open ("Allow to let the agent go on") and
+  `answering()` sends the next words to a chat that waits for an answer. Both chats then ran at the same time in the
+  same browser window, and both typed the address. The address bar got the URL two times and the page was a 404.
+- Second try, said as one sentence: it went into the old "Book dentist" chat (good, same job). "Press Enter" in the
+  address bar asks every time ("nothing you wrote asks to send anything"), and that card was again in a chat that was
+  not in front, so my script missed it. After I allowed it by hand, the agent opened the page, pressed "Tue 23
+  December" and "10:00" correctly, then `system_ui_act` with "focus" on the "Your name" field failed: "that control
+  does not take this action". So nothing was booked. Typing into the field without the focus step may work; it was
+  not tried, because the script has fixed steps.
+- Falkon's address bar sent the typed text to a search-suggestion service on the internet, which the sandbox blocks.
+  Harmless here, but it means each typed URL goes out to a search engine.
+
+### What the chores show
+
+- The two chores in small, simple apps (a text editor and a terminal) worked. Office documents and a web form did not.
+- The worst problems are in routing, not in clicking: a new request can go into an old chat by word likeness, one
+  spoken request can become two tasks that run at once on the same window, and a "stop" carries over to the next task.
+- A hands-free person has no way to answer a card from the island. The island says "Claude needs you", but the card
+  can be in a chat that is not in front, behind a "Show" button. A person has the same problem as my script.
+- There is no time-out on a helper call, and "stop" does not end one. One slow read (a big sheet, a big page) holds the
+  whole run with no message.
+- The composer showed "Full auto: 4 chats" while app control was set to Do it. Typing, keys and terminal steps still
+  asked each time.
+
+### Issues found in this part
+
+| Issue | Status |
+|---|---|
+| A new voice request goes into an old, finished chat when the words are alike (`pickTask`) | open |
+| One spoken request with a full stop in it becomes two tasks; the second can go to another chat that waits for an answer, and both act on the same window | open |
+| A "stop" in one chat keeps the next, different task stopped until a card is allowed | open |
+| A card that waits in a chat not in front cannot be answered from the island; only "Claude needs you" shows | open |
+| Linux helper `read` does not return on a LibreOffice Calc sheet (walks every cell); no time-out, and "stop" does not end it | open |
+| "LibreOffice Calc" is not found by name; the process is "soffice" | open |
+| Typing in LibreOffice Writer fails after Allow: "What this would act on changed after the user approved it" | open, cause not proven |
+| `system_ui_act` "focus" on a web text field in Falkon: "that control does not take this action" | open |
+| LibreOffice needs `libreoffice-gtk3` for any app control on Linux | setup note |
+
+### Time
+
+About 1.5 hours for this part, setup included (LibreOffice plug-in, made-up files, one script per chore, voice files),
+and 9 voice runs.
