@@ -7,10 +7,11 @@
 //
 //   node scripts/workbench-shots.mjs --app <FriedLiver.app | FriedLiver.exe> --out shots
 //       [--themes fl-dark,fl-light,dark-2026] [--sizes 1440x900,1280x800] [--record]
-//       [--write-baseline] [--strict-gates]
+//       [--write-baseline] [--strict-gates] [--max-minutes 90]
 //
 // Output: <out>/<mac|windows>/<theme>/<WxH>/NN-name.png + gates.json, <out>/<platform>/recordings/*.webm,
-// <out>/<platform>/composer-<theme>.json, failures.txt and gates-summary.txt.
+// <out>/<platform>/composer-<theme>.json, failures.txt and gates-summary.txt. A step that hangs ends its theme's run
+// (hung-desktop.png and hung-window.png beside its shots); the script stops after --max-minutes.
 //
 // CI only (.github/workflows/workbench-shots.yml, macOS and Windows). No network sign-ins: a fresh
 // profile, the mock keychain, no update checks. Surfaces are opened through user keybindings to
@@ -20,6 +21,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { clearTimeout } from 'node:timers';
 import { parseArgs } from 'node:util';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +38,51 @@ export const THEMES = {
 };
 const PLATFORM = process.platform === 'win32' ? 'windows' : 'mac';
 const MOD = PLATFORM === 'windows' ? 'Control' : 'Meta';
+
+// A stuck window must not hold the job until its timeout. Release run 50672224108 (and build run 50584297578): after
+// 16-welcome nothing more was printed for 44 minutes, until the job's 45 cancelled it; a Playwright key press or
+// evaluate has no timeout of its own and waits on a window that no longer answers. So: each step has STEP_MS, a hung
+// step ends that theme's run (its app is killed, the desktop saved as hung-desktop.png beside the shots), and the
+// whole script stops after --max-minutes.
+const STEP_MS = 150_000;
+/** Every app launched and not yet closed, killed if the script has to stop. */
+const running = new Set();
+
+/** A step or call that did not finish in time: its window is taken to be stuck. */
+export class Hung extends Error {}
+
+/** `p`, or a Hung error once `ms` pass first. `what` (a string, or a function read at that moment) names it. */
+export function withDeadline(p, ms, what) {
+	let timer;
+	const late = new Promise((_, reject) => {
+		timer = setTimeout(() => reject(new Hung(`${typeof what === 'function' ? what() : what} did not finish in ${Math.round(ms / 1000)} s`)), ms);
+	});
+	return Promise.race([Promise.resolve(p), late]).finally(() => clearTimeout(timer));
+}
+
+/** Closes the app, or kills it when closing does not finish (a stuck window). */
+async function closeApp(app) {
+	running.delete(app);
+	await withDeadline(app.close(), 20_000, 'closing the app').catch(() => {
+		try {
+			app.process().kill('SIGKILL');
+		} catch {
+			// already gone
+		}
+	});
+}
+
+/** What the screen showed when a run hung: the whole desktop (macOS), then the window if it still answers. */
+async function hungEvidence(win, dirOut) {
+	if (PLATFORM === 'mac') {
+		try {
+			execFileSync('screencapture', ['-x', path.join(dirOut, 'hung-desktop.png')], { timeout: 15_000 });
+		} catch (e) {
+			console.error(`no desktop picture: ${e.message.split('\n')[0]}`);
+		}
+	}
+	await withDeadline(win.screenshot({ path: path.join(dirOut, 'hung-window.png'), timeout: 10_000 }), 15_000, 'the window picture').catch(() => {});
+}
 
 // One key per command; ctrl+alt+shift+<letter> is unbound upstream.
 const COMMANDS = {
@@ -158,38 +205,57 @@ async function launch(themeKey, [w, h], failures, extra = {}) {
 		timeout: 120_000,
 		...extra,
 	});
-	const win = await app.firstWindow({ timeout: 120_000 });
-	await app.evaluate(({ BrowserWindow }, [cw, ch]) => {
-		const b = BrowserWindow.getAllWindows()[0];
-		b.setContentSize(cw, ch);
-		b.center();
-	}, [w, h]);
-	// The runner's screen may be smaller than the window; emulate the viewport so every shot is exactly w x h.
-	await win.setViewportSize({ width: w, height: h });
-	await win.waitForSelector('.monaco-workbench', { timeout: 120_000 });
-	await win.waitForTimeout(8000);
-	return { app, win, dir, startedAt };
+	running.add(app);
+	try {
+		const win = await app.firstWindow({ timeout: 120_000 });
+		await withDeadline(app.evaluate(({ BrowserWindow }, [cw, ch]) => {
+			const b = BrowserWindow.getAllWindows()[0];
+			b.setContentSize(cw, ch);
+			b.center();
+		}, [w, h]), 30_000, 'sizing the window');
+		// The runner's screen may be smaller than the window; emulate the viewport so every shot is exactly w x h.
+		await withDeadline(win.setViewportSize({ width: w, height: h }), 30_000, 'the viewport size');
+		await win.waitForSelector('.monaco-workbench', { timeout: 120_000 });
+		await win.waitForTimeout(8000);
+		return { app, win, dir, startedAt };
+	} catch (e) {
+		await closeApp(app);
+		throw e;
+	}
 }
 
-/** Keyboard and wait helpers for one window; `failures` gets one line per failed step. */
+/**
+ * Keyboard and wait helpers for one window; `failures` gets one line per failed step. A step that does not finish in
+ * STEP_MS throws Hung (naming the last key or wait it was on), which ends the run: the window is stuck.
+ */
 function helpers(win, label, failures, [w, h]) {
+	let doing = 'starting';
 	const wait = (ms) => win.waitForTimeout(ms);
 	const cmd = async (command, ms = 900) => {
+		doing = `the key for ${command}`;
 		await win.keyboard.press(`Control+Alt+Shift+Key${keyOf[command].toUpperCase()}`);
+		doing = `the wait after ${command}`;
 		await wait(ms);
 	};
 	const escape = async (n = 2) => {
+		doing = 'Escape';
 		for (let i = 0; i < n; i++) await win.keyboard.press('Escape');
 		await wait(300);
 	};
 	const step = async (name, fn) => {
+		const started = Date.now();
+		doing = 'its first call';
 		try {
-			await fn();
+			await withDeadline(Promise.resolve().then(fn), STEP_MS, () => `${label}/${name} (on ${doing})`);
 		} catch (e) {
+			if (e instanceof Hung) {
+				console.error(`HUNG ${e.message}`);
+				throw e;
+			}
 			failures.push(`${label}/${name}: ${e.message.split('\n')[0]}`);
-			console.error(`FAILED ${label}/${name}: ${e.message}`);
-			await escape(3).catch(() => {});
-			await win.mouse.move(w / 2, h / 2).catch(() => {});
+			console.error(`FAILED ${label}/${name} after ${((Date.now() - started) / 1000).toFixed(1)} s: ${e.message}`);
+			await withDeadline(escape(3), 15_000, 'Escape').catch(() => {});
+			await withDeadline(win.mouse.move(w / 2, h / 2), 15_000, 'the pointer').catch(() => {});
 		}
 	};
 	/** Runs a command until `selector` shows (a test-extension command may land before it activates). */
@@ -210,15 +276,29 @@ async function run(themeKey, size, out, failures, summary) {
 	const dirOut = path.join(out, PLATFORM, themeKey, sizeName);
 	fs.mkdirSync(dirOut, { recursive: true });
 	const { app, win, dir } = await launch(themeKey, size, failures);
+	try {
+		await surfaces(win, { themeKey, W, H, sizeName, label, dirOut, out, failures, summary });
+	} catch (e) {
+		if (e instanceof Hung) await hungEvidence(win, dirOut);
+		throw e;
+	} finally {
+		await closeApp(app);
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+/** Every surface, shot in turn in one window; then its gates. */
+async function surfaces(win, { themeKey, W, H, sizeName, label, dirOut, out, failures, summary }) {
+	const size = [W, H];
 	const { wait, cmd, escape, step, until } = helpers(win, label, failures, size);
 	const report = {};
 	const shot = async (name) => {
 		await win.screenshot({ path: path.join(dirOut, `${name}.png`) });
 		console.log(`${label}/${name}`);
-		report[name] = await win.evaluate(gates).catch((e) => ({ error: e.message.split('\n')[0] }));
+		report[name] = await withDeadline(win.evaluate(gates), 30_000, 'the gates').catch((e) => ({ error: e.message.split('\n')[0] }));
 	};
 
-	await cmd('notifications.clearAll', 300);
+	await withDeadline(cmd('notifications.clearAll', 300), 30_000, `${label}: clearing notifications`);
 	await step('01-workbench', async () => {
 		await cmd('workbench.view.explorer');
 		// The first file on the command line opens in front; bring format.ts forward (the explorer reveals it).
@@ -423,8 +503,6 @@ async function run(themeKey, size, out, failures, summary) {
 
 	fs.writeFileSync(path.join(dirOut, 'gates.json'), JSON.stringify(report, null, 1) + '\n');
 	summary.push(summarize(label, report));
-	await app.close();
-	fs.rmSync(dir, { recursive: true, force: true });
 }
 
 /** Compares (or saves) the composer's computed styles. Only themes with a baseline, and only on macOS, are compared. */
@@ -478,17 +556,17 @@ async function record(out, failures) {
 		try {
 			session = await launch('fl-dark', size, failures, { recordVideo: { dir: dirOut, size: { width: size[0], height: size[1] } } });
 			const h = { win: session.win, ...helpers(session.win, label, failures, size) };
-			await h.cmd('notifications.clearAll', 300);
+			await withDeadline(h.cmd('notifications.clearAll', 300), 30_000, `${label}: clearing notifications`);
 			times[name] = { actionStartsAt: +((Date.now() - session.startedAt) / 1000).toFixed(1) };
 			await h.step('clip', () => fn(h));
 			await h.wait(500);
 			const video = session.win.video();
-			await session.app.close();
-			if (video) fs.renameSync(await video.path(), path.join(dirOut, `${name}.webm`));
+			await closeApp(session.app);
+			if (video) fs.renameSync(await withDeadline(video.path(), 30_000, 'the video'), path.join(dirOut, `${name}.webm`));
 			console.log(label);
 		} catch (e) {
 			failures.push(`${label}: ${e.message.split('\n')[0]}`);
-			await session?.app.close().catch(() => {});
+			if (session) await closeApp(session.app);
 		} finally {
 			if (session) fs.rmSync(session.dir, { recursive: true, force: true });
 		}
@@ -710,12 +788,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 			record: { type: 'boolean', default: false },
 			'write-baseline': { type: 'boolean', default: false },
 			'strict-gates': { type: 'boolean', default: false },
+			// The whole script, every theme and size: past it the apps are killed and it fails with what it has.
+			'max-minutes': { type: 'string', default: '90' },
 		},
 	}));
 	if (!values.app) {
 		console.error('Usage: node scripts/workbench-shots.mjs --app <FriedLiver.app|FriedLiver.exe> --out <dir>');
 		process.exit(2);
 	}
+	const maxMinutes = Number(values['max-minutes']);
+	if (!(maxMinutes > 0)) throw new Error(`bad --max-minutes ${values['max-minutes']}`);
 	const sizes = values.sizes.split(',').map((s) => {
 		const m = /^(\d{3,4})x(\d{3,4})$/.exec(s.trim());
 		if (!m) throw new Error(`bad size ${s} (want WxH, e.g. 1440x900)`);
@@ -729,6 +811,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	fs.mkdirSync(platOut, { recursive: true });
 	const failures = [];
 	const summary = [];
+	setTimeout(() => {
+		failures.push(`stopped after ${maxMinutes} minutes (--max-minutes); ${running.size} app(s) still open were killed`);
+		for (const app of running) {
+			try {
+				app.process().kill('SIGKILL');
+			} catch {
+				// already gone
+			}
+		}
+		fs.writeFileSync(path.join(platOut, 'failures.txt'), failures.join('\n') + '\n');
+		console.error(`\n${failures.length} problem(s):\n${failures.join('\n')}`);
+		process.exit(1);
+	}, maxMinutes * 60_000).unref();
 	for (const t of themes) {
 		for (const s of sizes) {
 			await run(t, s, out, failures, summary).catch((e) => failures.push(`${PLATFORM}/${t}/${s.join('x')}: ${e.message.split('\n')[0]}`));

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { newestVersion, prBody, tagCommit, updateBuildDoc, updateReadme } from '../scripts/check-upstream.mjs';
 import { checkRun, parseRef } from '../scripts/fetch-build.mjs';
-import { diffStyles, summarize } from '../scripts/workbench-shots.mjs';
+import { diffStyles, Hung, summarize, withDeadline } from '../scripts/workbench-shots.mjs';
 import { codesignArgs, friedliverStamp, friedliverVersion, gitReleaseState, keepChromiumLocale, newestReleaseTag, matchesIntegrity, pinnedSha256, sha256File, shasumFor, vscodeSysrootAsset } from '../scripts/lib.mjs';
 
 const root = path.resolve(__dirname, '..');
@@ -300,5 +300,20 @@ describe('workbench harness', () => {
       '.composer border-radius: "8px" -> "6px"',
       '.send-btn: present -> absent',
     ]);
+  });
+
+  it('gives up on a call that never finishes, naming what it was on then, and leaves one that does alone', async () => {
+    // A key press into a stuck window never settles (release run 50672224108 waited 44 minutes after 16-welcome).
+    let doing = 'the key for harness.downloads';
+    const hung = withDeadline(new Promise(() => {}), 30, () => `mac/fl-dark/1440x900/25-downloads-toast (on ${doing})`);
+    doing = 'the wait after harness.downloads';
+    const err = await hung.catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Hung);
+    expect((err as Error).message).toBe('mac/fl-dark/1440x900/25-downloads-toast (on the wait after harness.downloads) did not finish in 0 s');
+    await expect(withDeadline(Promise.resolve(7), 1000, 'quick')).resolves.toBe(7);
+    // A failure of its own is passed on as it is, not taken for a hang.
+    const own = await withDeadline(Promise.reject(new Error('no toast')), 1000, 'step').catch((e: unknown) => e);
+    expect(own).not.toBeInstanceOf(Hung);
+    expect((own as Error).message).toBe('no toast');
   });
 });
