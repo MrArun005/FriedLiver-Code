@@ -1126,7 +1126,13 @@ async function voiceStart(mode, to = null, followUp = false, prefix = '', keepWi
     // only a long stretch with no pause at all ends it (a loud room); 12 s is a first value, not measured.
     const endsItself = !!(listener && listener.endsItself && listener.speaking);
     const wordsQuiet = endsItself ? 12_000 : 2500;
-    if (Date.now() - voiceNow.startedAt > 120_000 || (voiceNow.mode === 'toggle' && (voiceNow.heardAny ? quiet > wordsQuiet : quiet > (voiceNow.followUp ? Math.max(6000, talkUntil - voiceNow.startedAt) : 8000)))) voiceFinish();
+    // Speech heard counts as something said even before its words come: "Hey Maya." alone gives none (the name is taken
+    // off), and on a slow computer whisper's words for the rest came 11-13 s after the wake (CI's Linux runner, run
+    // 50904364487), past the 8 s for nothing said, so the request was sent empty. And while whisper works on the words,
+    // the clock does not end it: the listener ends it once they come.
+    if (endsItself && listener.busy) return;
+    const heard = voiceNow.heardAny || endsItself;
+    if (Date.now() - voiceNow.startedAt > 120_000 || (voiceNow.mode === 'toggle' && (heard ? quiet > wordsQuiet : quiet > (voiceNow.followUp ? Math.max(6000, talkUntil - voiceNow.startedAt) : 8000)))) voiceFinish();
   }, 250);
 }
 // ---------- accurate speech: whisper.cpp on this PC (whisper.js) ----------

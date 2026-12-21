@@ -79,9 +79,27 @@ module.exports = (async () => {
     assert.deepStrictEqual(t.finals(), ['Open the sales dashboard.']);
   }
 
+  // `busy` while whisper works on the words, not before or after: main.js's clock does not end a request meanwhile
+  // (CI's Linux runner: "Hey Maya." gave no words, the rest came 11-13 s after the wake, and the clock sent it empty).
+  {
+    const t = listener();
+    t.l.start(false);
+    assert.strictEqual(t.l.busy, false, 'not busy before whisper starts');
+    t.speak(900);
+    t.l.stop();
+    await tick();
+    assert.strictEqual(t.l.busy, true, 'busy while whisper works');
+    await t.release('Open the text editor and type hello.');
+    assert.strictEqual(t.l.busy, false, 'not busy once the words came');
+    assert.deepStrictEqual(t.finals(), ['Open the text editor and type hello.']);
+  }
+
   // main.js: its own end (voiceFinish's fallback) drops the listener before it sends the words it has.
   const mainJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8');
   const finish = mainJs.slice(mainJs.indexOf('function voiceFinish()'), mainJs.indexOf('function voiceClose()'));
   assert.ok(/listener\?\.cancel\(\);\r?\n\s*voiceEvent\(\{ kind: 'final', text: voiceNow\.words \}\);/.test(finish), 'cancelled, then ended with the words so far');
+  // Its clock: never while whisper works on a request that heard speech, and speech heard counts as something said.
+  assert.ok(/if \(endsItself && listener\.busy\) return;/.test(mainJs), "the clock waits for whisper's words");
+  assert.ok(/const heard = voiceNow\.heardAny \|\| endsItself;/.test(mainJs), 'speech heard is something said');
   console.log('one request is sent once: ok');
 })();

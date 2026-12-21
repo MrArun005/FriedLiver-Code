@@ -889,9 +889,13 @@ class WhisperListener {
   /** { named: true } when these words came after the name, taken off the front (stripWake): said to her by name. */
   namedMark(text) { return this.namedText != null && text === this.namedText ? { named: true } : {}; }
 
+  /** whisper is working on this utterance's words now: main.js does not end it by its clock meanwhile. */
+  get busy() { return this.active && this.working > 0; }
+
   async words() {
     const audio = this.ep.audio();
     if (!audio.length) { debug('words: the endpointer kept no audio'); return ''; }
+    this.working = (this.working || 0) + 1;
     try {
       const { beam, timeoutMs } = this.hearing() || {};
       const r = await this.transcribeImpl(Buffer.from(audio), { bin: this.bin, model: this.model, promptText: whisper.prompt(this.names(), this.apps(), this.recent()), ...(beam ? { beam } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
@@ -905,6 +909,8 @@ class WhisperListener {
       this.onEvent({ kind: 'error', code: 'recognition', message: `Speech to text didn't work: ${voice.clean(err.message).slice(0, 200)}` });
       this.end();
       return null;
+    } finally {
+      this.working--;
     }
   }
 
