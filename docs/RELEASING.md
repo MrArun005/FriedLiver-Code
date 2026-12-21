@@ -22,7 +22,15 @@
    creates the tag on that commit; a failed build leaves no tag) and then, when the
    Mac is in it, on a Mac downloads the DMG and zip and checks them against
    `SHA256SUMS.txt`, `codesign --verify --deep --strict` and the signing
-   certificate's root hash. Any mismatch fails the run.
+   certificate's root hash. Any mismatch fails the run. This check (`verify`)
+   runs whatever else in `build.yml` failed or timed out after publishing: the
+   workbench screenshots (`shots`) are nice to have, the published files'
+   checksums and signature are not. In `v1.142.0-28` (run 50672224108) `shots`
+   hung until its 45-minute limit, `build` ended "cancelled" and `verify` was
+   skipped; now a stuck screenshot step ends its theme after 150 s, the script
+   after 15 minutes, the step after 20. With no release published (the build
+   failed or was cancelled first) `verify` says so; it fails if `build` passed
+   without a release.
 3. **LINKS.md** (outside the repo, `~/code/FriedLiver-Code-design/LINKS.md`):
    `node scripts/update-links.mjs` reads GitHub's latest release with `gh` and adds
    its row to the Releases table (moving "live, latest" to it). `--file <path>` for

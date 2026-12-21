@@ -158,7 +158,13 @@ describe('GitHub workflows', () => {
     expect(release).toContain('uses: ./.github/workflows/build.yml');
     expect(release).toContain('platforms: ${{ needs.prepare.outputs.platforms }}');
     const verify = release.slice(release.indexOf('\n  verify:'));
-    expect(verify).toContain("if: needs.prepare.outputs.mac == 'true'");
+    // After build whatever its result: the screenshots (nice to have) timing out after the release was out made
+    // build "cancelled" and skipped this check in run 50672224108. It checks the published release itself.
+    expect(verify).toContain('needs: [prepare, build]');
+    expect(verify).toContain("if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.mac == 'true'");
+    expect(verify).toContain('BUILD: ${{ needs.build.result }}');
+    // No release published: fine only when build did not pass (it failed or was cancelled before publishing).
+    expect(verify).toMatch(/if ! gh release view "\$TAG" --json tagName > \/dev\/null; then\n\s+if \[ "\$BUILD" = success \]; then echo "::error::[^"]*"; exit 1; fi\n/);
     expect(verify).toContain('runs-on: macos-latest');
     expect(verify).toContain('shasum -a 256 -c');
     expect(verify).toContain('codesign --verify --deep --strict');
@@ -194,6 +200,11 @@ describe('GitHub workflows', () => {
     expect(probe).toContain("needs.plan.outputs.probe != '[]'");
     expect(probe).toContain('os: ${{ fromJSON(needs.plan.outputs.probe) }}');
     expect(job(build, 'shots')).toContain("needs.plan.outputs.mac == 'true'");
+    // A stuck window can't hold the shots job to its timeout: the script gives up first, then the step.
+    const shots = job(build, 'shots');
+    expect(shots).toMatch(/- name: Screenshots\n\s+timeout-minutes: 20\n\s+run: node scripts\/workbench-shots\.mjs .* --max-minutes 15\n/);
+    expect(shots).toMatch(/- name: First-run panel\n\s+if: always\(\)\n\s+timeout-minutes: 10\n/);
+    expect(Number(/^ {4}timeout-minutes: (\d+)$/m.exec(shots)![1])).toBeGreaterThan(20 + 10);
     expect(job(build, 'windows-install')).toContain("needs.plan.outputs.windows == 'true'");
     // Publishes what was built, checks each chosen platform's files are there, and is "latest" only with all of them.
     const release = job(build, 'release');

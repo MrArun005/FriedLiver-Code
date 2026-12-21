@@ -337,12 +337,17 @@ jobs:
         run: |
           ditto -x -k build/friedliver-fork-macos-arm64.zip build/app
           echo "APP=$(ls -d "$PWD"/build/app/*.app | head -1)" >> "$GITHUB_ENV"
+      # A stuck window ends its theme's run after 150 s and the script after 15 minutes (scripts/workbench-shots.mjs);
+      # the step's own limit is the backstop. Release run 50672224108 hung after 16-welcome until the job's 45 minutes.
+      # Nice to have: in a release, release.yml's verify does not wait on this job's result.
       - name: Screenshots
-        run: node scripts/workbench-shots.mjs --app "$APP" --out shots --themes fl-dark,fl-light --sizes 1440x900
+        timeout-minutes: 20
+        run: node scripts/workbench-shots.mjs --app "$APP" --out shots --themes fl-dark,fl-light --sizes 1440x900 --max-minutes 15
       # What a new person sees in the Agents panel on a fresh profile (scripts/first-run-shots.mjs): Restricted Mode,
       # no folder, and a folder trusted from the panel; fails when the panel is empty.
       - name: First-run panel
         if: always()
+        timeout-minutes: 10
         run: node scripts/first-run-shots.mjs --app "$APP" --out shots/first-run
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

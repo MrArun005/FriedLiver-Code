@@ -94,10 +94,13 @@ jobs:
 
   # What a user gets: the published DMG and zip match SHA256SUMS.txt, and the app in each
   # is signed with FriedLiver's certificate (not ad hoc, not a cdhash) and verifies strictly.
-  # Only when the release has the Mac.
+  # Only when the release has the Mac. It checks what was published, whatever else in build.yml failed or timed out:
+  # in run 50672224108 (v1.142.0-28) the screenshots job hit its timeout after the release was out, build.yml's result
+  # was "cancelled", and verify was skipped. So it runs after build whatever build's result (always()); with no release
+  # published it says so, and fails only if build passed without one.
   verify:
     needs: [prepare, build]
-    if: needs.prepare.outputs.mac == 'true'
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.mac == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     permissions:
@@ -108,11 +111,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.version }}
+          BUILD: ${{ needs.build.result }}
           # The signing certificate's hash (docs/BUILD.md); change it here when the certificate is rotated.
           CERT_ROOT: b96aa277e482e0496e8a4c1cda1b881748597643
         run: |
           set -euo pipefail
           shopt -s nullglob
+          if ! gh release view "$TAG" --json tagName > /dev/null; then
+            if [ "$BUILD" = success ]; then echo "::error::build passed but there is no release $TAG"; exit 1; fi
+            echo "No release $TAG was published (build: $BUILD), so there is nothing to verify." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           dir="$RUNNER_TEMP/verify"
           mkdir -p "$dir" && cd "$dir"
           gh release download "$TAG" -p 'FriedLiver-darwin-arm64-*.dmg' -p 'friedliver-fork-macos-arm64.zip' -p SHA256SUMS.txt
