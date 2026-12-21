@@ -96,6 +96,7 @@ RETURN_WAIT_S = 1.0  # at most, for a typed line to show in the field before Ret
 RETURN_PAUSE_S = 0.1  # before Return, where the field cannot be read
 DRAG_STEPS = 16
 PER_PARENT = 80
+KIDS_MOST = 1000  # children asked for under one control, at most, anywhere (a sheet says it has millions of cells)
 READ_DEADLINE_S = 12
 MAX_STROKE = 2000
 SCROLL_MAX = 50
@@ -473,11 +474,28 @@ def value_of(e, role):
     return None
 
 
-def kids(e):
+def child_count(e):
     try:
-        return [c for c in (e.get_child_at_index(i) for i in range(e.get_child_count())) if c is not None]
+        return max(0, int(e.get_child_count()))
     except Exception:  # noqa: BLE001
-        return []
+        return 0
+
+
+def kids(e, most=None, deadline=None):
+    """A control's children: the first `most` (KIDS_MOST unless given), none asked for past `deadline` (time.time()).
+    Each child is a call to the app, and a LibreOffice Calc sheet says it has a million rows of cells: asking for them
+    all never ended (a read of Calc on a Linux run)."""
+    out = []
+    for i in range(min(child_count(e), KIDS_MOST if most is None else most)):
+        if deadline is not None and time.time() > deadline:
+            break
+        try:
+            c = e.get_child_at_index(i)
+        except Exception:  # noqa: BLE001
+            break
+        if c is not None:
+            out.append(c)
+    return out
 
 
 def extents(e):
@@ -530,7 +548,8 @@ def resolve(root_list, ident):
     for p in parts[1:]:
         if node is None:
             return None
-        ks = kids(node)
+        # Counted as a read lists them, and only as far as that child: never all of a sheet's cells.
+        ks = kids(node, int(p) + 1)
         node = ks[int(p)] if int(p) < len(ks) else None
     return node
 
@@ -982,9 +1001,13 @@ def ui_main():
                     return
                 role = role_word(e)
                 name = name_of(e, role)
-                ks = kids(e)
-                cut = depth >= depth_limit and bool(ks)
-                if name or role in SHOWN_UNNAMED or cut or len(ks) > PER_PARENT:
+                # How many it says it has, and only the first PER_PARENT of them asked for, within the read's time.
+                n = child_count(e)
+                ks = kids(e, PER_PARENT, deadline) if depth < depth_limit else []
+                if len(ks) < min(n, PER_PARENT) and depth < depth_limit:
+                    cut_any = True
+                cut = depth >= depth_limit and n > 0
+                if name or role in SHOWN_UNNAMED or cut or n > PER_PARENT:
                     node = {'id': ident, 'role': role, 'name': name}
                     v = value_of(e, role)
                     if v is not None and v != name:
@@ -993,7 +1016,7 @@ def ui_main():
                         node['disabled'] = True
                     if st and st.contains(S('FOCUSED')):
                         node['focused'] = True
-                    if cut or len(ks) > PER_PARENT:
+                    if cut or n > PER_PARENT:
                         node['more'] = True
                     nodes.append(node)
                 if cut:
@@ -1002,7 +1025,7 @@ def ui_main():
                 if ident != '1' and frm == '-' and root_list[1] is not None and e == root_list[1]:
                     nodes.pop()
                     return
-                for i, k in enumerate(ks[:PER_PARENT]):
+                for i, k in enumerate(ks):
                     walk(k, f'{ident}.{i}', depth + 1)
 
             if frm != '-':
