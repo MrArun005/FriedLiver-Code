@@ -21,6 +21,8 @@ final class PromptPanelController: NSObject, NSTextFieldDelegate {
     private var onSend: (String, [Int?]) -> Void = { _, _ in }
     private var onLocalSend: ((String) -> Void)?
     private var onListenError: ((String) -> Void)?
+    /// Just before the mic opens: what is being said aloud stops.
+    var willListen: () -> Void = {}
     private var onCancel: (() -> Void)?
     /// The windows each choice in the list stands for: one window, or all of them.
     private var choices: [[Int?]] = []
@@ -166,6 +168,7 @@ final class PromptPanelController: NSObject, NSTextFieldDelegate {
     }
 
     private func startListening() {
+        willListen()
         updateMicButton(listening: true)
         heading.stringValue = "Listening…  ·  speak your direction"
         speech.start(

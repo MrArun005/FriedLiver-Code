@@ -1,5 +1,4 @@
 import AppKit
-import AVFoundation
 import CompanionCore
 
 /// Talking to FriedLiver through the character: hold the shortcut (or click the mic) and say what to do.
@@ -102,7 +101,7 @@ final class VoiceController {
     /// A request went: listen again, without the name, while the conversation lasts (not while it speaks).
     private func listenOnInTalk() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            guard let self, self.talking, !self.isListening, !self.speech.isSpeaking, self.busy() == nil else { return }
+            guard let self, self.talking, !self.isListening, !self.speaker.isSpeaking, self.busy() == nil else { return }
             self.onSpokeReply()
         }
     }
@@ -111,7 +110,7 @@ final class VoiceController {
     /// The words heard so far in this utterance while it listens (the orb's chip shows them); empty otherwise.
     var heardWords: String { isListening ? words : "" }
     /// An answer is being said aloud now.
-    var isSpeaking: Bool { speech.isSpeaking }
+    var isSpeaking: Bool { speaker.isSpeaking }
     /// The voice's loudness now, 0 to 1, while it listens (the orb swells with it).
     private(set) var level: Float = 0
 
@@ -184,7 +183,7 @@ final class VoiceController {
         // Taken first, before anything of the Companion's shows.
         let inFront = VoiceController.appInFront()
         hideLater?.cancel()
-        speech.stopSpeaking(at: .immediate) // you talk: it stops talking
+        speaker.stop() // you talk: it stops talking
         prefix = ""
         wakeVoiceAt = nil
         to = nil
@@ -237,6 +236,7 @@ final class VoiceController {
 
     /// Dropped: what was not sent yet is not sent, and the panel goes.
     func close() {
+        speaker.stop()
         if let id = utterance {
             listener.cancel()
             link.send(VoiceWire.cancel(utterance: id))
@@ -333,6 +333,7 @@ final class VoiceController {
             finish()
         case .stop:
             recent("session: stop")
+            speaker.stop()
             guard link.connect() else { return problem("Open FriedLiver first: I pass what you say to its agents.") }
             link.send(VoiceWire.stop())
             panel.setStatus("Stopping…")
@@ -347,7 +348,7 @@ final class VoiceController {
     func stopAll() {
         stoppedAt = Date()
         recent("orb: stop")
-        speech.stopSpeaking(at: .immediate)
+        speaker.stop()
         if isListening { close() }
         link.dropHeld() // after close(): its cancel is held too while FriedLiver starts
         talkUntil = .distantPast
@@ -418,7 +419,8 @@ final class VoiceController {
 
     /// Speak Replies (Wake Word menu; on unless turned off): the answer said aloud, never while the mic listens.
     static var speaksReplies: Bool { UserDefaults.standard.object(forKey: "speakReplies") as? Bool ?? true }
-    private let speech = AVSpeechSynthesizer()
+    /// The one voice that speaks: the editor's answers here, and Apple Intelligence's replies (AppDelegate).
+    let speaker = VoiceSpeaker()
     /// Keep Listening (Wake Word menu; on unless turned off): a conversation (Talk, talkSeconds): after a request goes and
     /// after each answer is said, it listens for more without the name (the owner, 2026-12-18: "always ready to listen, just asking a
     /// name to start, then it'll keep listening"). Silence ends it quietly and the wake word listens again. What is heard
@@ -428,10 +430,9 @@ final class VoiceController {
     var onSpokeReply: () -> Void = {}
     /// This listening is a follow-up after an answer: quiet means "nothing more", not "I didn't catch that".
     private var followUp = false
-    private lazy var speechDone = SpeechDone { [weak self] in self?.spoke() }
 
     private func spoke() {
-        guard VoiceController.talkSeconds > 0, !isListening, !speech.isSpeaking, busy() == nil else { return }
+        guard VoiceController.talkSeconds > 0, !isListening, !speaker.isSpeaking, busy() == nil else { return }
         onSpokeReply()
     }
 
@@ -469,7 +470,7 @@ final class VoiceController {
         let shown = ClipboardHistory.label(for: heard, max: 40)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self else { return }
-            guard self.talking, !self.isListening, !self.speech.isSpeaking, VoiceController.talkSeconds > 0, self.busy() == nil else {
+            guard self.talking, !self.isListening, !self.speaker.isSpeaking, VoiceController.talkSeconds > 0, self.busy() == nil else {
                 if !self.isListening { self.panel.hide() }
                 return
             }
@@ -493,9 +494,7 @@ final class VoiceController {
             link.send(VoiceWire.cancel(utterance: id))
             stopListening()
         }
-        speech.delegate = speechDone
-        speech.stopSpeaking(at: .word)
-        speech.speak(AVSpeechUtterance(string: words))
+        speaker.speak(words, mayAsk: false) { [weak self] in self?.spoke() }
     }
 
     private func replied(_ reply: VoiceReply) {
@@ -580,15 +579,6 @@ final class VoiceController {
             // A follow-up waits less for the first word: it was not asked for with the name.
             let silent = !self.heardAny && quiet > (self.followUp ? max(6, self.talkUntil.timeIntervalSince(self.startedAt)) : 8)
             if long || (self.mode == .toggle && (spoken || silent)) { self.finish() }
-        }
-    }
-
-    /// Told when an answer has been said in full (not when it was cut off: you started talking).
-    final class SpeechDone: NSObject, AVSpeechSynthesizerDelegate {
-        private let done: () -> Void
-        init(_ done: @escaping () -> Void) { self.done = done }
-        func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-            DispatchQueue.main.async(execute: done)
         }
     }
 

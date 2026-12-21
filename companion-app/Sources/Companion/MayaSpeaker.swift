@@ -19,7 +19,14 @@ final class MayaSpeaker {
     private let work = DispatchQueue(label: "maya.voice", qos: .userInitiated)
     /// Bumped by every stop and every new reply: a piece made for an older reply is dropped, not played.
     private var generation = 0
+    /// Guards everything that changes here, and the node: checked and scheduled, or stopped, in one go.
     private let lock = NSLock()
+    /// The reply being said: what has played of it (`heard`: any piece at all), and who waits for its end.
+    private var talking = false
+    private var heard = false
+    private var playback = MayaPlayback()
+    private var onFinish: (() -> Void)?
+    private var onFailed: (() -> Void)?
 
     private(set) var lexicon: MayaLexicon?
     private(set) var voice: [Float] = []
@@ -31,6 +38,10 @@ final class MayaSpeaker {
     init() {
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
+        // Posted on the engine's own thread, where nothing of it may be waited for: handled on the main thread.
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in self?.outputChanged() }
+        }
     }
 
     /// The files as downloaded and checked (MayaFiles), and the model that runs them.
@@ -64,67 +75,102 @@ final class MayaSpeaker {
         voice = []
     }
 
+    /// She is saying a reply, or making its first piece.
+    var isSpeaking: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return talking
+    }
+
     private func current(_ g: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return g == generation
     }
 
     func stop() {
-        lock.lock(); generation += 1; lock.unlock()
-        node.stop()
+        lock.lock(); defer { lock.unlock() }
+        silence()
     }
 
-    /// Says text; onFinish runs on the main thread once every piece has been made and played, also when the last one
-    /// failed (not after stop()). False when Maya
-    /// is not ready, so the caller speaks with the Mac's voice instead.
-    @discardableResult
-    func speak(_ text: String, onFinish: (() -> Void)?) -> Bool {
+    /// On lock: the reply is dropped, the node cleared and the engine paused, so it does not hold the sound output.
+    private func silence() {
+        generation += 1
+        talking = false
+        onFinish = nil
+        onFailed = nil
+        node.stop()
+        if engine.isRunning { engine.pause() }
+    }
+
+    /// Says text. On the main thread, once, when the reply is over: onFinish, or onFailed when none of it was heard (no
+    /// piece could be made, or the sound output changed first); neither after stop(). False when Maya is not ready or the
+    /// sound does not start, so the caller speaks with the Mac's voice instead.
+    func speak(_ text: String, onFinish: (() -> Void)?, onFailed: @escaping () -> Void) -> Bool {
         guard ready, let lexicon, let model else { return false }
-        stop()
-        lock.lock(); let g = generation; lock.unlock()
         let voice = self.voice
-        do {
-            if !engine.isRunning { try engine.start() }
-        } catch {
-            return false
-        }
+        lock.lock(); defer { lock.unlock() }
+        silence()
+        do { try engine.start() } catch { return false }
         node.play()
-        // The reply is over when every piece has been made (or failed) and every one scheduled has played: onFinish
-        // fires then, once, even when the last piece failed or none could be made (MayaPlayback).
-        let playback = Playback()
-        let finish: () -> Void = { [weak self] in
-            guard let self, self.current(g), let onFinish else { return }
-            DispatchQueue.main.async(execute: onFinish)
-        }
+        talking = true
+        heard = false
+        playback = MayaPlayback()
+        self.onFinish = onFinish
+        self.onFailed = onFailed
+        let g = generation
         work.async { [weak self] in
-            guard let self else { return }
-            let pieces = lexicon.chunks(text)
-            for piece in pieces {
-                guard self.current(g) else { return }
+            for piece in lexicon.chunks(text) {
+                guard let self, self.current(g) else { return }
                 let ids = MayaTokens.ids(piece.phonemes)
                 guard let samples = try? model.sound(ids: ids, style: Array(MayaTokens.style(voice, count: ids.count)), speed: 1),
-                      !samples.isEmpty, self.current(g),
+                      !samples.isEmpty,
                       let buffer = AVAudioPCMBuffer(pcmFormat: self.format, frameCapacity: AVAudioFrameCount(samples.count)) else { continue }
                 buffer.frameLength = AVAudioFrameCount(samples.count)
                 samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
-                playback.change { $0.scheduled(); return false }
-                self.node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
-                    if playback.change({ $0.played() }) { finish() }
-                }
+                self.schedule(buffer, g)
             }
-            if playback.change({ $0.finishedMaking() }) { finish() }
+            DispatchQueue.main.async { [weak self] in self?.step(g, played: false) }
         }
         return true
     }
 
-    /// MayaPlayback for one reply, shared by the making queue and the player's callbacks.
-    private final class Playback {
-        private var state = MayaPlayback()
-        private let lock = NSLock()
-        @discardableResult
-        func change(_ body: (inout MayaPlayback) -> Bool) -> Bool {
-            lock.lock(); defer { lock.unlock() }
-            return body(&state)
+    /// A made piece to the player, unless its reply was stopped: looked at and scheduled on one lock, so it never lands
+    /// in the next reply. The player's callback takes no lock itself: node.stop() may wait for it.
+    private func schedule(_ buffer: AVAudioPCMBuffer, _ g: Int) {
+        lock.lock(); defer { lock.unlock() }
+        guard g == generation else { return }
+        playback.scheduled()
+        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in self?.step(g, played: true) }
         }
+    }
+
+    /// Main thread: a piece has played, or (`played` false) no more are coming. The reply may be over (MayaPlayback).
+    private func step(_ g: Int, played: Bool) {
+        lock.lock()
+        guard g == generation else { return lock.unlock() }
+        if played { heard = true }
+        let over = played ? playback.played() : playback.finishedMaking()
+        lock.unlock()
+        if over { end(g) }
+    }
+
+    /// Main thread: the reply is over; who waits on it is told, off the lock.
+    private func end(_ g: Int) {
+        lock.lock()
+        guard g == generation else { return lock.unlock() }
+        let tell = heard ? onFinish : onFailed
+        silence()
+        lock.unlock()
+        tell?()
+    }
+
+    /// Main thread: the sound output changed (headphones in or out) and the engine stopped itself, so the pieces waiting
+    /// would never play: the reply ends here.
+    private func outputChanged() {
+        lock.lock()
+        let cut = talking && !engine.isRunning
+        let g = generation
+        lock.unlock()
+        if cut { end(g) }
     }
 }

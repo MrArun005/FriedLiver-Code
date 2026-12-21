@@ -12,6 +12,12 @@ import Foundation
 final class MayaInstaller: NSObject, URLSessionDownloadDelegate {
     static let shared = MayaInstaller()
 
+    /// ONNX Runtime's library is built for macOS 14 and later; on 13 she is not offered.
+    static var supported: Bool {
+        if #available(macOS 14.0, *) { return true }
+        return false
+    }
+
     let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("FriedLiver Companion/maya", isDirectory: true)
     var library: URL { dir.appendingPathComponent(MayaRuntime.libraryName) }

@@ -17,7 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let promptBox = PromptPanelController()
     private let claude = ClaudeCodeListener()
     private let cards = CardsController()
-    private let speaker = VoiceSpeaker()
+    /// The one voice, shared with the editor's answers.
+    private var speaker: VoiceSpeaker { voice.speaker }
     private var voiceConversationActive = false
     private var awayTimer: Timer?
     private var shelf = Shelf(paths: UserDefaults.standard.stringArray(forKey: "shelf") ?? [])
@@ -99,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         voice.wakeNames = { [weak self] in [self?.wakeName ?? Wake.defaultName] + (VoiceLinkClient.current()?.agents ?? []) }
         if UserDefaults.standard.bool(forKey: "accurateSpeech") { WhisperRunner.shared.prepare(progress: { _ in }, done: { _ in }) }
         // Maya's own voice, when it is already on this Mac (checked by SHA-256 first); nothing is downloaded here.
-        prepareMaya(download: false)
+        if MayaInstaller.supported { prepareMaya(download: false) }
         controller.clickedWhileListening = { [weak self] in self?.voice.finish() }
         registerVoiceKey()
         voice.recent = { [weak self] name in self?.recent.add(name) }
@@ -162,7 +163,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.recent.add("orb: listen")
             self.voice.toggle()
         }
-        orb.onStop = { [weak self] in self?.voice.stopAll() }
+        orb.onStop = { [weak self] in
+            self?.voiceConversationActive = false
+            self?.voice.stopAll()
+        }
+        promptBox.willListen = { [weak self] in self?.speaker.stop() }
         orb.onSend = { [weak self] text, done in
             guard let self else { return done(false) }
             self.voice.type(text, done: done)
@@ -417,7 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The answer said aloud ("Claude is on it.", "Stopped.", what a named agent says); on unless turned off.
     private func speakRepliesItem() -> NSMenuItem {
         let on = VoiceController.speaksReplies
-        let item = action("Speak Replies", help: "Says the answer aloud, with this Mac's voice") { [weak self] in
+        let item = action("Speak Replies", help: "Says the answer aloud, in the voice picked under Voice") { [weak self] in
             UserDefaults.standard.set(!on, forKey: "speakReplies")
             self?.character?.say(on ? "I'll answer on screen only." : "I'll say my answers aloud.", sticky: true)
         }
@@ -711,12 +716,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         continuousItem.state = speaker.continuousVoice ? .on : .off
         menu.addItem(continuousItem)
-        let voiceItems: [NSMenuItem] = [
+        var voices: [(String, VoiceSpeaker.Choice)] = [
             ("Jarvis (Personal Voice)", VoiceSpeaker.Choice.jarvis),
             ("Arun's Personal Voice", VoiceSpeaker.Choice.arun),
             ("System Voice (Daniel)", VoiceSpeaker.Choice.system),
-            (mayaVoiceLabel(), VoiceSpeaker.Choice.maya),
-        ].map { label, choice in
+        ]
+        if MayaInstaller.supported { voices.append((mayaVoiceLabel(), VoiceSpeaker.Choice.maya)) }
+        let voiceItems: [NSMenuItem] = voices.map { label, choice in
             let item = action(label) { [weak self] in
                 guard let self else { return }
                 self.speaker.choice = choice

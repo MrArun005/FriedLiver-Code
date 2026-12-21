@@ -2,7 +2,8 @@ import AVFoundation
 import CompanionCore
 import Foundation
 
-/// Speaks Apple Intelligence replies aloud, supporting Personal Voices and clean system voices.
+/// Speaks the editor's answers and Apple Intelligence's replies aloud: Maya, Personal Voices or a clean system voice.
+/// Used on the main thread.
 final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
     enum Choice: String {
         case jarvis
@@ -14,6 +15,10 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
 
     private let synthesizer = AVSpeechSynthesizer()
     private var finishCallback: (() -> Void)?
+    /// What the synthesizer says now: a callback about an older one is not taken for it.
+    private var utterance: AVSpeechUtterance?
+    /// Bumped by every stop: a reply that waited for Personal Voice's permission is not said after one.
+    private var turn = 0
     let maya = MayaSpeaker()
 
     override init() {
@@ -41,15 +46,20 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "voiceChoice") }
     }
 
+    /// Either voice is talking.
+    var isSpeaking: Bool { maya.isSpeaking || synthesizer.isSpeaking }
+
     func stop() {
+        turn += 1
         finishCallback = nil
+        utterance = nil
         maya.stop()
-        if synthesizer.isSpeaking {
-            synthesizer.stopSpeaking(at: .immediate)
-        }
+        synthesizer.stopSpeaking(at: .immediate)
     }
 
-    func speak(_ text: String, onFinish: (() -> Void)? = nil) {
+    /// `mayAsk`: macOS may ask to allow Personal Voice first. `onFinish` runs on the main thread once it is said, not
+    /// after a stop.
+    func speak(_ text: String, mayAsk: Bool = true, onFinish: (() -> Void)? = nil) {
         guard enabled else {
             if let onFinish { DispatchQueue.main.async(execute: onFinish) }
             return
@@ -60,15 +70,22 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
             return
         }
 
+        stop()
         if choice == .maya {
-            stop()
-            if maya.speak(cleaned, onFinish: onFinish) { return }
+            // The text as it came: her normalizer drops code blocks and reads lines itself. The Mac's voice says it when
+            // nothing of hers was heard.
+            let failed: () -> Void = { [weak self] in self?.enqueueUtterance(cleaned, onFinish: onFinish) }
+            if maya.speak(text, onFinish: onFinish, onFailed: failed) { return }
         }
-        if #available(macOS 14.0, *), choice != .system, choice != .maya {
+        if #available(macOS 14.0, *), mayAsk, choice != .system, choice != .maya {
             let status = AVSpeechSynthesizer.personalVoiceAuthorizationStatus
             if status == .notDetermined {
+                let asked = turn
                 AVSpeechSynthesizer.requestPersonalVoiceAuthorization { [weak self] _ in
-                    DispatchQueue.main.async { self?.enqueueUtterance(cleaned, onFinish: onFinish) }
+                    DispatchQueue.main.async {
+                        guard let self, self.turn == asked else { return }
+                        self.enqueueUtterance(cleaned, onFinish: onFinish)
+                    }
                 }
                 return
             }
@@ -101,6 +118,7 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
                 utterance.voice = picked
             }
         }
+        self.utterance = utterance
         synthesizer.speak(utterance)
     }
 
@@ -119,12 +137,12 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        let cb = finishCallback
-        finishCallback = nil
-        if let cb { DispatchQueue.main.async(execute: cb) }
-    }
-
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        finishCallback = nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.utterance === utterance else { return }
+            let done = self.finishCallback
+            self.finishCallback = nil
+            self.utterance = nil
+            done?()
+        }
     }
 }

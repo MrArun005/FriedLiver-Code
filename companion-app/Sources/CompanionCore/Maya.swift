@@ -121,13 +121,16 @@ public enum MayaText {
     /// "3.25" → "three point two five"; "2,450" → "two thousand four hundred fifty".
     static func numberWords(_ raw: String) -> String {
         let s = raw.replacingOccurrences(of: ",", with: "")
-        if s.range(of: #"^\d+\.\d+$"#, options: .regularExpression) != nil {
+        if s.range(of: #"^[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil {
             let parts = s.split(separator: ".", maxSplits: 1).map(String.init)
             return "\(cardinal(Int(parts[0]) ?? 0)) point \(digits(parts[1]))"
         }
-        if s.range(of: #"^0\d"#, options: .regularExpression) != nil || s.count > 15 { return digits(s) }
+        if s.range(of: #"^0[0-9]"#, options: .regularExpression) != nil || s.count > 15 { return digits(s) }
         return Int(s).map(cardinal) ?? digits(s)
     }
+
+    /// A matched group of ASCII digits as a number.
+    static func int(_ group: String?) -> Int { group.flatMap { Int($0) } ?? 0 }
 
     static func clock(_ h: Int, _ m: Int) -> String {
         if m == 0 { return "\(cardinal(h)) o'clock" }
@@ -160,6 +163,7 @@ public enum MayaText {
     }
 
     /// Text as it should be read: markdown, links and symbols as words, numbers spelled out (maya-g2p.js normalize).
+    /// Digits are written [0-9]: \d here also takes other scripts' digits, which Int does not read.
     public static func normalize(_ text: String) -> String {
         var t = text
         t = sub(t, #"```[\s\S]*?```"#, " ")
@@ -171,7 +175,7 @@ public enum MayaText {
         t = sub(t, "[‘’]", "'")
         t = sub(t, "[“”]", "\"")
         t = t.replacingOccurrences(of: "–", with: "-")
-        t = replace(t, #"([$£€₹])\s?(\d[\d,]*)(?:\.(\d{1,2}))?(?:\s?(thousand|million|billion|trillion|[kKmMbB])\b)?"#) { g in
+        t = replace(t, #"([$£€₹])\s?([0-9][0-9,]*)(?:\.([0-9]{1,2}))?(?:\s?(thousand|million|billion|trillion|[kKmMbB])\b)?"#) { g in
             let names = currency[g[1]!]!
             let whole = g[2]!, cents = g[3], scale = g[4]
             let n = Int(whole.replacingOccurrences(of: ",", with: "")) ?? 0
@@ -184,20 +188,20 @@ public enum MayaText {
             if c != 0 { parts.append("\(cardinal(c)) \(c == 1 ? names[2] : names[3])") }
             return parts.joined(separator: " and ")
         }
-        t = replace(t, #"(\d[\d,]*(?:\.\d+)?)\s?%"#) { "\(numberWords($0[1]!)) percent" }
-        t = replace(t, #"(?i)\b(\d{1,2}):(\d{2})(?::\d{2})?\s?([ap])\.?m\.?(?![\w.])"#) { g in
-            "\(clock(Int(g[1]!)!, Int(g[2]!)!)) \(g[3]!.uppercased()) M"
+        t = replace(t, #"([0-9][0-9,]*(?:\.[0-9]+)?)\s?%"#) { "\(numberWords($0[1]!)) percent" }
+        t = replace(t, #"(?i)\b([0-9]{1,2}):([0-9]{2})(?::[0-9]{2})?\s?([ap])\.?m\.?(?![\w.])"#) { g in
+            "\(clock(int(g[1]), int(g[2]))) \((g[3] ?? "").uppercased()) M"
         }
-        t = replace(t, #"\b(\d{1,2}):(\d{2})\b"#) { clock(Int($0[1]!)!, Int($0[2]!)!) }
-        t = replace(t, #"(?i)\b(\d+)(st|nd|rd|th)\b"#) { g in Int(g[1]!).map(ordinal) ?? g[0]! }
-        t = sub(t, #"(\d)\s?-\s?(?=\d)"#, "$1 to ")
-        t = replace(t, #"(?<![\d.])\b(1[1-9]\d\d|20\d\d)\b(?![\d,.]\d)(?!s\b)"#) { year(Int($0[1]!)!) }
-        t = replace(t, #"\b(1[1-9]\d0|20\d0)s\b"#) { g in
-            replace(year(Int(g[1]!)!), #"(\w+)$"#) { w in w[0]!.hasSuffix("y") ? "\(w[0]!.dropLast())ies" : "\(w[0]!)s" }
+        t = replace(t, #"\b([0-9]{1,2}):([0-9]{2})\b"#) { clock(int($0[1]), int($0[2])) }
+        t = replace(t, #"(?i)\b([0-9]+)(st|nd|rd|th)\b"#) { g in Int(g[1]!).map(ordinal) ?? g[0]! }
+        t = sub(t, #"([0-9])\s?-\s?(?=[0-9])"#, "$1 to ")
+        t = replace(t, #"(?<![0-9.])\b(1[1-9][0-9][0-9]|20[0-9][0-9])\b(?![0-9,.][0-9])(?!s\b)"#) { year(int($0[1])) }
+        t = replace(t, #"\b(1[1-9][0-9]0|20[0-9]0)s\b"#) { g in
+            replace(year(int(g[1])), #"(\w+)$"#) { w in w[0]!.hasSuffix("y") ? "\(w[0]!.dropLast())ies" : "\(w[0]!)s" }
         }
-        t = replace(t, #"\d[\d,]*(?:\.\d+)?"#) { g in
+        t = replace(t, #"[0-9][0-9,]*(?:\.[0-9]+)?"#) { g in
             let m = g[0]!
-            if m.range(of: #"^\d{1,3}(,\d{3})+(\.\d+)?$|^\d+(\.\d+)?$"#, options: .regularExpression) != nil { return " \(numberWords(m)) " }
+            if m.range(of: #"^[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?$|^[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil { return " \(numberWords(m)) " }
             return " \(m.split(separator: ",", omittingEmptySubsequences: false).map { numberWords(String($0)) }.joined(separator: ", ")) "
         }
         t = sub(t, #"\s&\s"#, " and ")

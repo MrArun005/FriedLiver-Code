@@ -57,6 +57,22 @@ final class MayaTests: XCTestCase {
         for (n, want) in years { XCTAssertEqual(MayaText.year(n), want) }
     }
 
+    /// Only 0-9 are read as numbers, as in the JS: Devanagari, Arabic and full-width digits are left as they are.
+    func testOtherScriptsDigitsAreLeftAsTheJSLeavesThem() {
+        for text in ["Meet at १०:३०.", "Meet at ١٠:٣٠.", "Meet at １０:３０.", "Meet at १०:३० pm.", "It costs ₹५००.", "It costs $５.",
+                     "Up ５０%.", "In १९८४ or ２０２６.", "The ５th."] {
+            XCTAssertEqual(MayaText.normalize(text), text)
+            _ = lexicon.chunks(text) // and saying it does not crash
+        }
+        XCTAssertEqual(MayaText.normalize("Rows ３-４ and 3-4."), "Rows ３-４ and three to four.")
+        XCTAssertEqual(MayaText.normalize("At 10:30 pm, 10:05, ₹500, 1984, the 1990s."),
+                       "At ten thirty P M, ten oh five, five hundred rupees nineteen eighty-four, the nineteen nineties.")
+    }
+
+    func testCodeBlocksAreNotRead() {
+        XCTAssertEqual(MayaText.normalize("Run this:\n```sh\nnpm install\n```\nThen wait."), "Run this:. Then wait.")
+    }
+
     func testSentencesMatchTheJS() {
         XCTAssertEqual(MayaText.sentences("First one. Second one! Third?"), ["First one.", "Second one!", "Third?"])
         XCTAssertEqual(MayaText.sentences("A long sentence that goes on and on, with a clause here, and another clause there, then the last bit of it all."),

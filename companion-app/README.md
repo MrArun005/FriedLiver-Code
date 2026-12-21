@@ -113,8 +113,8 @@ for your language, it says so; turning on Dictation once (System Settings › Ke
 [docs/VOICE.md](../docs/VOICE.md).
 
 **Maya's own voice.** *Voice › Maya* speaks with the voice Windows and Linux use (Kokoro-82M), made on this Mac
-by Microsoft's ONNX Runtime (`OnnxMaya.swift`). Picking her the first time downloads 209 MB once (the runtime, the
-model, her voice, two dictionaries), each checked by SHA-256 (`MayaInstaller.swift`); the menu shows how far. Once she
+(macOS 14 or later, Apple silicon) by Microsoft's ONNX Runtime (`OnnxMaya.swift`). Picking her the first time
+downloads 209 MB once (the runtime, the model, her voice, two dictionaries), each checked by SHA-256 (`MayaInstaller.swift`); the menu shows how far. Once she
 has loaded she is the voice, unless you picked another. Until then, or if the download fails, the Mac's voice speaks.
 The model is let go after 5 minutes without a reply. Details in [docs/VOICE.md](../docs/VOICE.md).
 
