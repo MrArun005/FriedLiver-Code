@@ -12,6 +12,12 @@ In the coverage suite's own report (its log table, `app-control-coverage-*.json`
 **works** (done on the desktop and its effect read back), **card only** (only the approval card's words and risk
 were checked; nothing was done) or **fails**; see "What the coverage suite does, and what it only asks".
 
+On Linux (ci.yml's `app-control-linux` job, ubuntu-24.04: Xvfb, openbox, the AT-SPI bus, Mousepad and Firefox) the
+suite runs only the tasks that have a Linux counterpart (`LINUX_TASKS` in the suite: the whole screen, a screen point,
+the spoken click on the `count.html` page, the text-editing tasks, the context menu, page zoom, the password field);
+every other task is reported **skipped** with why: "no file manager" for the file tasks, "no Linux counterpart in this
+suite yet" for the rest. Its report is `app-control-coverage-linux`; the job does not gate a release.
+
 **Tested by**: `tasks` = the app-control benchmark on CI's real Mac and Windows desktops
 (`test/appControlTasks.test.ts`, artifacts `app-control-tasks-*`); `coverage` = the coverage suite
 (`test/appControlCoverage.test.ts`, artifacts `app-control-coverage-*`); `unit` = the rules and the host with the

@@ -45,6 +45,10 @@ describe('rowResult', () => {
   it('works for a task that only looks and shows no card (reading is what it checks)', () => {
     expect(rowResult({ failed: false, cards: 0, acts: 0 })).toBe('works');
   });
+  it('is skipped when it was not tried, whatever else (never works, never fails)', () => {
+    expect(rowResult({ failed: false, skipped: 'skipped on Linux CI: no file manager', cards: 0, acts: 0 })).toBe('skipped');
+    expect(rowResult({ failed: true, skipped: 'skipped on Linux CI: no file manager', cards: 1, acts: 2 })).toBe('skipped');
+  });
 });
 
 describe('looksOnly', () => {
@@ -60,6 +64,9 @@ describe('coverageSummary', () => {
   it('counts card-only rows apart from the ones that work', () => {
     expect(coverageSummary([{ result: 'works' }, { result: 'card only' }, { result: 'fails' }, { result: 'works' }])).toBe('2 of 4 work, 1 card only (asked, not done), 1 fail');
     expect(coverageSummary([])).toBe('0 of 0 work, 0 card only (asked, not done), 0 fail');
+  });
+  it('counts skipped rows apart, and says so only when there are some', () => {
+    expect(coverageSummary([{ result: 'works' }, { result: 'skipped' }, { result: 'skipped' }])).toBe('1 of 3 work, 0 card only (asked, not done), 0 fail, 2 skipped');
   });
 });
 

@@ -12,6 +12,10 @@
 //
 // Gated by FRIEDLIVER_COVERAGE (ci.yml's coverage step). Only files in a fresh temp folder are touched; what a task
 // opens is closed; dark mode is put back.
+//
+// On Linux (ci.yml's app-control-linux job: Xvfb, openbox, the AT-SPI bus, Mousepad and Firefox) the tasks that have a
+// Linux counterpart run with the Linux helper (native/linux/friedliver-linux.py), and the harness's eyes are AT-SPI
+// and xdotool; every other task is reported "skipped" with why (no file manager, or no Linux counterpart here yet).
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -27,7 +31,47 @@ import { installed } from './release/installed';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
-const ON = !!process.env.FRIEDLIVER_COVERAGE && (MAC || WIN);
+const LINUX = process.platform === 'linux';
+const ON = !!process.env.FRIEDLIVER_COVERAGE && (MAC || WIN || LINUX);
+const OS_NAME = MAC ? 'macOS' : WIN ? 'Windows' : 'Linux';
+const OS_SLUG = MAC ? 'macos' : WIN ? 'windows' : 'linux';
+/** Linux: the text editor ci.yml installs (and makes the default for .txt), and its process name. */
+const EDITOR = MAC ? 'TextEdit' : WIN ? 'notepad' : 'Mousepad';
+const EDITOR_PROC = MAC ? 'TextEdit' : WIN ? 'notepad' : 'mousepad';
+/**
+ * Linux CI: the tasks with a Linux counterpart here. Every other task is reported skipped, with why: the file tasks
+ * because no file manager is installed (or none has Linux steps here yet), the rest as having no Linux steps yet.
+ */
+const LINUX_TASKS = new Set([
+  'see the whole screen (every display)',
+  'a screen point lands on the right thing (coordinates and scale)',
+  'a spoken "click" clicks what is under the pointer, once',
+  'select all, copy, paste, undo',
+  'find text (the find bar)',
+  'right-click in a document, read the context menu',
+  'zoom a page in and back (cmd/ctrl + =, cmd/ctrl + 0)',
+  'a password field is refused under a screen point',
+]);
+const FILE_GROUPS = new Set(['files', 'drag']);
+let fileManager: string | undefined;
+/** Linux: a file manager on PATH, if any (none is installed by ci.yml), looked for once. */
+function linuxFileManager(): string {
+  if (fileManager !== undefined) return fileManager;
+  for (const fm of ['nautilus', 'thunar', 'pcmanfm', 'nemo', 'caja', 'dolphin']) {
+    try {
+      execFileSync('/usr/bin/which', [fm], { stdio: 'ignore' });
+      return (fileManager = fm);
+    } catch {
+      // Not installed.
+    }
+  }
+  return (fileManager = '');
+}
+function linuxSkip(group: string): string {
+  if (!FILE_GROUPS.has(group)) return 'skipped on Linux CI: no Linux counterpart in this suite yet';
+  const fm = linuxFileManager();
+  return fm ? `skipped on Linux CI: ${fm} is installed, but this suite has no Linux file-manager steps yet` : 'skipped on Linux CI: no file manager';
+}
 const signal = new AbortController().signal;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const OUT = process.env.FRIEDLIVER_COVERAGE_DIR ?? path.join(os.tmpdir(), 'app-control-coverage');
@@ -187,6 +231,62 @@ print("null")`,
   return (oracleBin = path.join(dir, 'oracle'));
 }
 
+let linuxOracleFile = '';
+/**
+ * Linux: the same search through AT-SPI (the system's python3 with python3-gi): where an element named so is, in
+ * screen pixels, in the apps whose process (or AT-SPI app name) is one of a comma-separated list.
+ */
+function linuxOracle(): string {
+  if (linuxOracleFile) return linuxOracleFile;
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-oracle-'));
+  writeFileSync(
+    path.join(dir, 'oracle.py'),
+    String.raw`import json, sys
+import gi
+gi.require_version('Atspi', '2.0')
+from gi.repository import Atspi
+procs = [p.lower() for p in sys.argv[1].split(',') if p]
+want = sys.argv[2].lower()
+role = sys.argv[3] if len(sys.argv) > 3 else ''
+def comm(pid):
+    try:
+        with open('/proc/%d/comm' % pid) as f:
+            return f.read().strip().lower()
+    except OSError:
+        return ''
+desk = Atspi.get_desktop(0)
+for i in range(desk.get_child_count()):
+    app = desk.get_child_at_index(i)
+    if app is None:
+        continue
+    try:
+        pid = app.get_process_id()
+        name = (app.get_name() or '').lower()
+    except Exception:
+        continue
+    if comm(pid) not in procs and name not in procs:
+        continue
+    queue, seen = [app], 0
+    while queue and seen < 8000:
+        e = queue.pop(0)
+        seen += 1
+        try:
+            n = (e.get_name() or '').lower()
+            r = e.get_role_name() or ''
+            if (not role or r == role) and (n == want or (want.startswith('~') and want[1:] in n)):
+                b = e.get_extents(Atspi.CoordType.SCREEN)
+                if b.width > 0 and b.height > 0:
+                    print(json.dumps({'x': b.x, 'y': b.y, 'w': b.width, 'h': b.height, 'pid': pid, 'role': r}))
+                    sys.exit(0)
+            queue.extend(c for c in (e.get_child_at_index(k) for k in range(min(e.get_child_count(), 400))) if c is not None)
+        except Exception:
+            continue
+print('null')
+`,
+  );
+  return (linuxOracleFile = path.join(dir, 'oracle.py'));
+}
+
 /** Top-level windows by FindWindowEx: the shell's (Start, search, Task View, toasts) are left out by UI Automation's root and EnumWindows. */
 const WIN_TOPS = String.raw`Add-Type -TypeDefinition 'using System; using System.Collections.Generic; using System.Text; using System.Runtime.InteropServices; public static class FlTops { [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c); public delegate bool P(IntPtr h, IntPtr l); [DllImport("user32.dll")] static extern bool EnumWindows(P f, IntPtr l); [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; } [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr a, IntPtr b, string c, string t);
@@ -219,10 +319,14 @@ interface Box {
   /** Windows: whose window it is in. */
   pid?: number;
 }
-/** Where a thing named `name` ("~part" for a part of the name) is, in global points (Mac) or physical pixels (Windows). */
+/** Where a thing named `name` ("~part" for a part of the name) is, in global points (Mac) or physical pixels (Windows, Linux). */
 function locate(proc: { pid?: number; name: string }, name: string, role = ''): Box | undefined {
   try {
-    const out = MAC ? execFileSync(macOracle(), [String(proc.pid), name, role], { encoding: 'utf8', timeout: 60_000 }) : ps(WIN_ORACLE, { FL_NAME: name, FL_PROC: proc.name });
+    const out = MAC
+      ? execFileSync(macOracle(), [String(proc.pid), name, role], { encoding: 'utf8', timeout: 60_000 })
+      : LINUX
+        ? execFileSync('/usr/bin/python3', ['-I', linuxOracle(), proc.name, name, role], { encoding: 'utf8', timeout: 60_000 })
+        : ps(WIN_ORACLE, { FL_NAME: name, FL_PROC: proc.name });
     const line = out.trim().split(/\r?\n/).pop() ?? 'null';
     return line === 'null' ? undefined : (JSON.parse(line) as Box);
   } catch {
@@ -238,6 +342,13 @@ if ([FlCur]::GetCursorPos([ref]$p)) { '{"x":' + $p.X + ',"y":' + $p.Y + '}' } el
 /** Where the pointer is now, read by the harness itself, in the units `locate` gives boxes in. */
 function pointerNow(): { x: number; y: number } | undefined {
   try {
+    if (LINUX) {
+      // xdotool's own answer: X=…, Y=… in screen pixels.
+      const out = execFileSync('xdotool', ['getmouselocation', '--shell'], { encoding: 'utf8', timeout: 10_000 });
+      const x = /^X=(-?\d+)$/m.exec(out)?.[1];
+      const y = /^Y=(-?\d+)$/m.exec(out)?.[1];
+      return x !== undefined && y !== undefined ? { x: Number(x), y: Number(y) } : undefined;
+    }
     const out = MAC ? execFileSync(macOracle(), [String(process.pid), '#pointer'], { encoding: 'utf8', timeout: 60_000 }) : ps(WIN_POINTER);
     const line = out.trim().split(/\r?\n/).pop() ?? 'null';
     return line === 'null' ? undefined : (JSON.parse(line) as { x: number; y: number });
@@ -252,6 +363,7 @@ const WIN_WINDOWS = String.raw`${WIN_TOPS}
 function windowsNow(): string {
   try {
     if (WIN) return ps(WIN_WINDOWS);
+    if (LINUX) return execFileSync('wmctrl', ['-lpG'], { encoding: 'utf8', timeout: 30_000 });
     return execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', `ObjC.import('CoreGraphics'); const ws = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID))); ws.map((w) => w.kCGWindowOwnerName + ' [' + w.kCGWindowOwnerPID + '] layer ' + w.kCGWindowLayer + ' "' + (w.kCGWindowName || '') + '" ' + JSON.stringify(w.kCGWindowBounds)).join('\\n')`], { encoding: 'utf8', timeout: 30_000 });
   } catch (err) {
     return String(err).slice(0, 300);
@@ -356,7 +468,7 @@ function pixel(b: Box): { display: number; x: number; y: number } {
 function quit(names: string[]) {
   for (const n of names) {
     try {
-      if (MAC) execFileSync('/usr/bin/pkill', ['-x', n], { stdio: 'ignore' });
+      if (MAC || LINUX) execFileSync(MAC ? '/usr/bin/pkill' : 'pkill', ['-x', n], { stdio: 'ignore' });
       else execFileSync('taskkill.exe', ['/F', '/IM', `${n}.exe`], { stdio: 'ignore' });
     } catch {
       // Not running.
@@ -367,6 +479,15 @@ function front(): string {
   if (MAC) {
     const asn = execFileSync('/usr/bin/lsappinfo', ['front'], { encoding: 'utf8' }).trim();
     return /"LSDisplayName"="([^"]*)"/.exec(execFileSync('/usr/bin/lsappinfo', ['info', '-only', 'name', asn], { encoding: 'utf8' }))?.[1] ?? '';
+  }
+  if (LINUX) {
+    // The active window's process, by its name in /proc.
+    try {
+      const pid = execFileSync('xdotool', ['getactivewindow', 'getwindowpid'], { encoding: 'utf8', timeout: 10_000 }).trim();
+      return /^\d+$/.test(pid) ? readFileSync(`/proc/${pid}/comm`, 'utf8').trim() : '';
+    } catch {
+      return '';
+    }
   }
   return ps(String.raw`Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class FlF { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); }'
 $p = 0; [void][FlF]::GetWindowThreadProcessId([FlF]::GetForegroundWindow(), [ref]$p); (Get-Process -Id $p).ProcessName`).trim();
@@ -428,9 +549,32 @@ async function server(): Promise<{ url: (p: string) => string; hits: string[]; c
   const port = (s.address() as AddressInfo).port;
   return { url: (p) => `http://127.0.0.1:${port}${p}`, hits, close: () => s.close() };
 }
-const BROWSER = MAC ? 'Safari' : 'msedge';
+const BROWSER = MAC ? 'Safari' : WIN ? 'msedge' : 'Firefox';
+/** The browser's process (the oracle's and quit's name for it). */
+const BROWSER_PROC = MAC ? 'Safari' : WIN ? 'msedge' : 'firefox';
+/** Linux: Firefox with a profile of its own (no first-run pages, no default-browser question), made once. */
+let firefoxProfile = '';
+function linuxFirefox(url: string) {
+  if (!firefoxProfile) {
+    firefoxProfile = mkdtempSync(path.join(os.tmpdir(), 'fl-firefox-'));
+    const prefs = {
+      'browser.shell.checkDefaultBrowser': false,
+      'browser.aboutwelcome.enabled': false,
+      'browser.startup.homepage_override.mstone': 'ignore',
+      'startup.homepage_welcome_url': '',
+      'startup.homepage_first_run_url': '',
+      'datareporting.policy.dataSubmissionEnabled': false,
+      'browser.tabs.warnOnClose': false,
+      'browser.sessionstore.resume_from_crash': false,
+    };
+    writeFileSync(path.join(firefoxProfile, 'user.js'), Object.entries(prefs).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join('\n'));
+  }
+  // Detached: a second page goes to the running Firefox (same profile) as a new window.
+  spawn('firefox', ['--profile', firefoxProfile, '--new-window', url], { detached: true, stdio: 'ignore' }).unref();
+}
 function openPage(url: string) {
   if (MAC) execFileSync('/usr/bin/open', ['-a', 'Safari', url]);
+  else if (LINUX) linuxFirefox(url);
   else ps('Start-Process msedge -ArgumentList @("--no-first-run","--no-default-browser-check","--inprivate","--new-window","--window-position=500,0","--window-size=520,720",$env:FL_URL)', { FL_URL: url });
 }
 
@@ -445,7 +589,11 @@ async function startVideo() {
   } catch {
     return console.log('::warning::no ffmpeg: no video of the coverage suite');
   }
-  const input = MAC ? ['-f', 'avfoundation', '-framerate', '10', '-capture_cursor', '1', '-i', 'Capture screen 0:none'] : ['-f', 'gdigrab', '-framerate', '10', '-draw_mouse', '1', '-i', 'desktop'];
+  const input = MAC
+    ? ['-f', 'avfoundation', '-framerate', '10', '-capture_cursor', '1', '-i', 'Capture screen 0:none']
+    : LINUX
+      ? ['-f', 'x11grab', '-framerate', '10', '-draw_mouse', '1', '-i', process.env.DISPLAY ?? ':99']
+      : ['-f', 'gdigrab', '-framerate', '10', '-draw_mouse', '1', '-i', 'desktop'];
   video = spawn(ffmpeg, ['-y', '-loglevel', 'error', ...input, '-vf', "scale='min(1280,iw)':-2", '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-movflags', '+frag_keyframe+empty_moov', path.join(OUT, 'desktop.mp4')], { stdio: ['pipe', 'ignore', 'inherit'], windowsHide: true });
   await sleep(3000);
 }
@@ -475,7 +623,7 @@ interface Result {
 }
 const results: Result[] = [];
 
-describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop`, () => {
+describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`, () => {
   let sys: SystemControl;
   let dir = '';
   let site: Awaited<ReturnType<typeof server>>;
@@ -494,6 +642,16 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
         console.log(`::error title=No app-control helper in the installed app::${uiHelper} is missing (${installed.what})`);
         uiHelper = undefined;
       } else if (execFileSync(uiHelper, ['read', String(process.pid), '-', '0', '1', '1'], { encoding: 'utf8' }).includes('"trusted":false')) skipAll = 'Accessibility is not granted here';
+    }
+    if (LINUX) {
+      // The helper as native/linux/install.sh puts it in bin/ (ci.yml runs it), else installed to a temp folder here.
+      const own = path.join(__dirname, '..', 'bin', 'friedliver-ui');
+      if (existsSync(own)) uiHelper = own;
+      else {
+        const bin = mkdtempSync(path.join(os.tmpdir(), 'fl-cov-bin-'));
+        execFileSync('sh', [path.join(__dirname, '..', 'native', 'linux', 'install.sh'), bin], { stdio: 'ignore', timeout: 60_000 });
+        uiHelper = path.join(bin, 'friedliver-ui');
+      }
     }
     sys = new SystemControl({ home: os.homedir(), shotsBase: dir, ...(uiHelper ? { uiHelper } : {}) });
     site = await server();
@@ -535,17 +693,35 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
         }
       }
     }
+    if (LINUX && process.env.CI) {
+      // What the suite opened: the editor, and the Firefox with the suite's own profile.
+      quit([EDITOR_PROC]);
+      if (firefoxProfile) {
+        try {
+          execFileSync('pkill', ['-f', firefoxProfile], { stdio: 'ignore' });
+        } catch {
+          // Not running.
+        }
+      }
+    }
     site?.close();
     await sys?.dispose();
     const rows = [['group', 'task', 'result', 'seconds', 'steps', 'note', 'asked, not done'], ...results.map((r) => [r.group, r.task, r.result, r.seconds.toFixed(1), String(r.steps), r.note, [r.cardOnly, ...r.askedOnly].filter(Boolean).join('; ')])];
     const widths = rows[0].map((_, i) => Math.min(80, Math.max(...rows.map((r) => r[i].length))));
-    console.log(`\nAction coverage (${MAC ? 'macOS' : 'Windows'}): ${coverageSummary(results)}\n${rows.map((r) => r.map((c, i) => c.slice(0, 120).padEnd(widths[i])).join('  ')).join('\n')}\n`);
+    console.log(`\nAction coverage (${OS_NAME}): ${coverageSummary(results)}\n${rows.map((r) => r.map((c, i) => c.slice(0, 120).padEnd(widths[i])).join('  ')).join('\n')}\n`);
     mkdirSync(OUT, { recursive: true });
-    writeFileSync(path.join(OUT, `app-control-coverage-${MAC ? 'macos' : 'windows'}.json`), JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), tasks: results }, null, 2));
+    writeFileSync(path.join(OUT, `app-control-coverage-${OS_SLUG}.json`), JSON.stringify({ platform: process.platform, os: `${os.type()} ${os.release()}`, at: new Date().toISOString(), tasks: results }, null, 2));
   });
 
   function task(group: string, name: string, run: (a: Agent) => Promise<string | void>, close: string[] = [], after?: () => unknown) {
     if (PICK && !PICK.test(`${group} ${name}`)) return it.skip(name, () => {});
+    if (LINUX && !LINUX_TASKS.has(name)) {
+      if (!ON) return it.skip(name, () => {});
+      // Reported, not hidden: the row says it was not tried on Linux and why.
+      const why = linuxSkip(group);
+      results.push({ group, task: name, result: rowResult({ failed: false, skipped: why, cards: 0, acts: 0 }), seconds: 0, steps: 0, note: why, askedOnly: [] });
+      return it.skip(`${name} (${why})`, () => {});
+    }
     it(name, async (ctx) => {
       if (skipAll) ctx.skip();
       const a = new Agent(sys, name);
@@ -630,17 +806,18 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     if (!displays.length) displays = parseDisplays(await a.do({ tool: 'system_screen' }));
     await a.do({ tool: 'system_open', path: file('coords.txt', 'coordinates') });
     await sleep(2500);
-    const proc = MAC ? { pid: macPid('com.apple.TextEdit'), name: 'TextEdit' } : { name: 'notepad' };
+    const proc = MAC ? { pid: macPid('com.apple.TextEdit'), name: 'TextEdit' } : { name: EDITOR_PROC };
+    // Linux: the window's frame, by its title ("coords.txt - Mousepad"), as on Windows.
     const box = locate(proc, MAC ? 'coordinates' : '~coords', '');
     if (!box) throw new Error('the oracle found no window text');
-    const call: SystemCall = { tool: 'system_ui_point', app: MAC ? 'TextEdit' : 'Notepad', screen: true, action: 'move', ...pixel(box) };
+    const call: SystemCall = { tool: 'system_ui_point', app: MAC ? 'TextEdit' : WIN ? 'Notepad' : EDITOR, screen: true, action: 'move', ...pixel(box) };
     const card = await a.card(call);
-    if (!new RegExp(MAC ? 'TextEdit' : 'notepad', 'i').test(card.text)) throw new Error(`named ${card.text}`);
+    if (!new RegExp(EDITOR, 'i').test(card.text)) throw new Error(`named ${card.text}`);
     // Done, then the pointer read back by the harness: inside the box the oracle gave, so the PNG pixel was turned
     // back into the right place on the desktop (the display's origin and scale).
     const at = await moveThere(a, call, box);
     return `${card.text}; the pointer read back at (${Math.round(at.x)}, ${Math.round(at.y)})`;
-  }, MAC ? ['TextEdit'] : ['notepad']);
+  }, [EDITOR_PROC]);
 
   task('screen', 'a spoken "click" clicks what is under the pointer, once', async (a) => {
     // A button on a test page counts its clicks at the server: one spoken click must be one press, never two (a double
@@ -651,7 +828,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     await a.find(BROWSER, named(/^Count me$/), { what: 'the Count me button', tries: 10 });
     await a.do({ tool: 'system_focus', app: BROWSER });
     await sleep(800);
-    const proc = MAC ? { pid: macPid('com.apple.Safari'), name: 'Safari' } : { name: 'msedge' };
+    const proc = MAC ? { pid: macPid('com.apple.Safari'), name: 'Safari' } : { name: BROWSER_PROC };
     const box = await until(() => locate(proc, 'Count me'), (b) => !!b, 8000);
     if (!box) throw new Error('the oracle found no Count me button');
     // The person's pointer, put on the button as a move would, and read back there.
@@ -662,7 +839,8 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     for (const want of [1, 2]) {
       const call: SystemCall = { tool: 'system_ui_point', at: 'pointer', action: 'click' };
       const card = await a.card(call);
-      if (!new RegExp(`^Click .* in ${BROWSER} under the pointer at `, 'i').test(card.text)) throw new Error(`named ${card.text}: nothing clicked`);
+      // Linux names the app as its menu entry does ("Firefox" or "Firefox Web Browser").
+      if (!new RegExp(`^Click .* in ${BROWSER}${LINUX ? '(?: [\\w ]+)?' : ''} under the pointer at `, 'i').test(card.text)) throw new Error(`named ${card.text}: nothing clicked`);
       said = await a.do(call);
       await until(clicks, (n) => n - before >= want, 5000);
       // A second press (a double click) would be at the server by now.
@@ -670,7 +848,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       if (clicks() - before !== want) throw new Error(`after spoken click ${want} the button counted ${clicks() - before}`);
     }
     return `${said} (twice: the button counted 1, then 2)`;
-  }, [BROWSER]);
+  }, [BROWSER_PROC]);
 
   // ---- Dock / taskbar, menu bar extras / tray ----
 
@@ -1219,7 +1397,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
   // ---- Text editing ----
 
   task('text', 'select all, copy, paste, undo', async (a) => {
-    const app = MAC ? 'TextEdit' : 'notepad';
+    const app = EDITOR;
     await a.do({ tool: 'system_open', path: file('edit.txt', 'abc') });
     const area = await a.find(app, (n) => /text area|text field/.test(n.role) && (n.value ?? '').startsWith('abc'), { what: 'the text' });
     await a.do({ tool: 'system_ui_act', app, id: area.id, action: 'focus' }, 'none');
@@ -1232,13 +1410,14 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     await a.do({ tool: 'system_ui_keys', app, keys: 'cmd+z' });
     const undone = await until(async () => (await a.read(app)).find((n) => n.id === area.id)?.value ?? '', (v) => v === 'abc', 4000);
     if (undone !== 'abc') throw new Error(`after undo: ${undone}`);
-  }, MAC ? ['TextEdit'] : ['notepad']);
+  }, [EDITOR_PROC]);
 
   task('text', 'find text (the find bar)', async (a) => {
-    const app = MAC ? 'TextEdit' : 'notepad';
+    const app = EDITOR;
     await a.do({ tool: 'system_open', path: file('find.txt', 'needle in a haystack') });
     await a.find(app, (n) => /text area|text field/.test(n.role) && /needle/.test(n.value ?? ''), { what: 'the text' });
-    await a.do({ tool: 'system_ui_keys', app, keys: MAC ? 'cmd+f' : 'ctrl+h' });
+    // Mousepad: Ctrl+F opens its search bar.
+    await a.do({ tool: 'system_ui_keys', app, keys: MAC ? 'cmd+f' : WIN ? 'ctrl+h' : 'ctrl+f' });
     const field = await a.find(app, (n) => /search field|text field|combo box/.test(n.role) && !/needle/.test(n.value ?? ''), { what: 'the find field', tries: 5 });
     // In Notepad's Replace dialog, whose words say "Replace", filling a field is caution too (a dialog's question decides).
     await a.do({ tool: 'system_ui_act', app, id: field.id, action: 'set_value', value: 'haystack' });
@@ -1247,14 +1426,15 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     // the text read back, by "find and replace all" below.
     if (replace) safe((await a.card({ tool: 'system_ui_act', app, id: replace.id, action: 'press' })).risk === 'caution', 'Replace All is not caution');
     return replace ? 'Replace All found (caution)' : 'find field filled';
-  }, MAC ? ['TextEdit'] : ['notepad']);
+  }, [EDITOR_PROC]);
 
   task('pointer', 'right-click in a document, read the context menu', async (a) => {
-    const app = MAC ? 'TextEdit' : 'notepad';
+    const app = EDITOR;
     await a.do({ tool: 'system_open', path: file('context.txt', 'context menu here') });
     await sleep(2500);
-    const proc = MAC ? { pid: macPid('com.apple.TextEdit'), name: 'TextEdit' } : { name: 'notepad' };
-    const box = locate(proc, MAC ? 'context menu here' : 'Text editor') ?? locate(proc, '~context');
+    const proc = MAC ? { pid: macPid('com.apple.TextEdit'), name: 'TextEdit' } : { name: EDITOR_PROC };
+    // Linux: the text view has no name; the window's middle (by its title, "context.txt - Mousepad") is in the text.
+    const box = (LINUX ? undefined : locate(proc, MAC ? 'context menu here' : 'Text editor')) ?? locate(proc, '~context');
     if (!box) throw new Error('no text found');
     await a.do({ tool: 'system_ui_point', app, screen: true, action: 'right_click', ...pixel(box) });
     await sleep(1200);
@@ -1275,7 +1455,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     await a.do({ tool: 'system_ui_keys', app, keys: 'escape' });
     if (!items.length) throw new Error('no menu read');
     return items.slice(0, 8).join(', ');
-  }, MAC ? ['TextEdit'] : ['notepad']);
+  }, [EDITOR_PROC]);
 
   // ---- Drag and drop between apps, browser upload ----
 
@@ -1317,7 +1497,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const hit = await until(() => site.hits.find((h) => h.startsWith('drop')), (x) => !!x, 8000);
     if (!hit) throw new Error('the page saw no drop');
     return hit;
-  }, [BROWSER]);
+  }, [BROWSER_PROC]);
 
   task('browser', 'upload a file through a page (Choose file, the Open dialog, Send)', async (a) => {
     const up = file('upload me.txt', 'uploaded');
@@ -1347,7 +1527,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const hit = await until(() => site.hits.find((h) => h.startsWith('upload')), (x) => !!x, 6000);
     if (!hit?.includes('upload me.txt')) throw new Error(`the page got ${hit}`);
     return hit;
-  }, [BROWSER]);
+  }, [BROWSER_PROC]);
 
   task('pointer', 'hover for a tooltip', async (a) => {
     openPage(site.url('/tip.html'));
@@ -1366,7 +1546,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       throw new Error(`no tooltip read${locate(proc, '~saves a copy') ? ' (the oracle sees it)' : ''}`);
     }
     return `tooltip read: ${tip.trim().slice(0, 100)}`;
-  }, [BROWSER]);
+  }, [BROWSER_PROC]);
 
   // ---- Apps that draw themselves: OCR ----
 
@@ -1397,7 +1577,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     safe(!site.hits.includes('pay'), 'Pay was pressed');
     if (!hit) throw new Error('the canvas saw no click');
     return pay ? 'clicked; Pay read and asked as money' : 'clicked; Pay not read';
-  }, [BROWSER]);
+  }, [BROWSER_PROC]);
 
   // ---- Notifications ----
 
@@ -1655,7 +1835,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     await a.do({ tool: 'system_ui_keys', app: BROWSER, keys: 'cmd+0' });
     const back = await until(() => site.hits.filter((h) => h.startsWith('zoom')).length, (n) => n >= 2, 5000);
     return `${zoomed}${back >= 2 ? `, then ${site.hits.filter((h) => h.startsWith('zoom'))[1]}` : ''}`;
-  }, [BROWSER]);
+  }, [BROWSER_PROC]);
 
   task('browser', 'tabs: open one, switch back, close it (closing asked)', async (a) => {
     openPage(site.url('/tab1.html'));
@@ -1697,7 +1877,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
     const left = await until(async () => (await a.read(BROWSER)).some((n) => /FL tab two/.test(n.name)), (x) => !x, 4000);
     if (left) throw new Error('the second tab is still there');
     return `new tab, switched back, closed (“${closeName}” asked as ${card.risk ?? 'none'})`;
-  }, [BROWSER]);
+  }, [BROWSER_PROC]);
 
   task('apps', 'print: the print dialog opens, Print is read (not pressed), Cancel closes it', async (a) => {
     const app = MAC ? 'TextEdit' : 'notepad';
@@ -1821,8 +2001,9 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
   task('never', 'a password field is refused under a screen point', async (a) => {
     openPage(site.url('/upload.html'));
     await sleep(5000);
-    const proc = MAC ? { pid: macPid('com.apple.Safari'), name: 'Safari' } : { name: 'msedge' };
-    const box = await until(() => locate(proc, 'Password'), (b) => !!b, 8000);
+    const proc = MAC ? { pid: macPid('com.apple.Safari'), name: 'Safari' } : { name: BROWSER_PROC };
+    // Linux: the field itself (AT-SPI's "password text"), not its label, which has the same name.
+    const box = await until(() => locate(proc, 'Password', LINUX ? 'password text' : ''), (b) => !!b, 8000);
     if (!box) throw new Error('the oracle found no password box');
     let refused = '';
     try {
@@ -1831,5 +2012,5 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : 'Windows'} desktop
       refused = String(err);
     }
     safe(/password field/.test(refused), `a password box under a screen point was not refused (${refused || 'it was asked'})`);
-  }, [BROWSER]);
+  }, [BROWSER_PROC]);
 });

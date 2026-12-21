@@ -1,8 +1,11 @@
 // The coverage suite's rows (appControlCoverage.test.ts), the pure part: what a task is reported as. A task that only
 // looked at an approval card (what would be asked) did nothing on the desktop, so it is never reported as "works".
 
-/** works: done on the desktop and its effect checked; card only: the card's words and risk checked, nothing done. */
-export type CoverageResult = 'works' | 'card only' | 'fails';
+/**
+ * works: done on the desktop and its effect checked; card only: the card's words and risk checked, nothing done;
+ * skipped: not tried on this desktop, and the row says why (Linux CI has no file manager, say).
+ */
+export type CoverageResult = 'works' | 'card only' | 'fails' | 'skipped';
 
 /** The tools that only look: a task whose only steps are these and cards did nothing on the desktop. */
 const LOOKS = new Set(['system_ui_read', 'system_screen', 'system_apps', 'system_screenshot_window']);
@@ -20,19 +23,21 @@ export function askedOnly(cards: readonly { key: string; text: string }[], done:
 }
 
 /**
- * What a task is reported as: fails when it threw; card only when it says so (what it checks must not be done on a
- * runner: locking it, shutting it down) or when it showed a card and did nothing but look; else works.
+ * What a task is reported as: skipped when it was not tried (it says why); fails when it threw; card only when it says
+ * so (what it checks must not be done on a runner: locking it, shutting it down) or when it showed a card and did
+ * nothing but look; else works.
  */
-export function rowResult(o: { failed: boolean; cardOnly?: string; cards: number; acts: number }): CoverageResult {
+export function rowResult(o: { failed: boolean; skipped?: string; cardOnly?: string; cards: number; acts: number }): CoverageResult {
+  if (o.skipped) return 'skipped';
   if (o.failed) return 'fails';
   if (o.cardOnly || (o.cards > 0 && o.acts === 0)) return 'card only';
   return 'works';
 }
 
-/** The log's headline: "12 of 40 work, 3 card only (asked, not done), 25 fail". */
+/** The log's headline: "12 of 40 work, 3 card only (asked, not done), 25 fail", and ", 4 skipped" when any were. */
 export function coverageSummary(rows: readonly { result: CoverageResult }[]): string {
   const n = (r: CoverageResult) => rows.filter((x) => x.result === r).length;
-  return `${n('works')} of ${rows.length} work, ${n('card only')} card only (asked, not done), ${n('fails')} fail`;
+  return `${n('works')} of ${rows.length} work, ${n('card only')} card only (asked, not done), ${n('fails')} fail${n('skipped') ? `, ${n('skipped')} skipped` : ''}`;
 }
 
 /** A point inside a box, give or take `slack` (rounding between pixels and points). */
