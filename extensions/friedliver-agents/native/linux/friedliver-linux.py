@@ -265,9 +265,11 @@ def focused_pid():
     return window_pid(w) if w else None
 
 
-def click_centre(e, w):
+def click_centre(e, w, reveal=True):
     """A real left click on the middle of a control in window w, only when that point is on the control and w is on
-    top there. In the background (FL_UI_BACKGROUND) the person's window and pointer are put back afterwards."""
+    top there. In the background (FL_UI_BACKGROUND) the person's window and pointer are put back afterwards. `reveal`:
+    a control off the shown part is first brought into view by its first action (never for a text field, whose first
+    action can be "activate", which sends what it holds)."""
     c = e.get_component_iface()
     if not c:
         return False
@@ -290,7 +292,7 @@ def click_centre(e, w):
 
     try:
         at = centre()
-        if at is None:
+        if at is None and reveal:
             # Off the shown part of the page: focusing the control scrolls it into view (web pages do).
             act = e.get_action_iface()
             if act and act.get_n_actions():
@@ -655,6 +657,12 @@ def line_arrived(field, line):
         return wait_until(lambda: line in (text_of(field) or ''), RETURN_WAIT_S, 0.03)
     time.sleep(RETURN_PAUSE_S)
     return True
+
+
+def focus_by_click(text_field, grabbed, moved):
+    """Whether `act … focus` clicks the control's centre: only a field that takes text, and only when the app refused
+    AT-SPI's focus or the focus did not move to the field."""
+    return bool(text_field) and not (grabbed and moved)
 
 
 def focused_in(front, limit=4000):
@@ -1115,7 +1123,13 @@ def ui_main():
                         ok = click_centre(e, w)
             elif how == 'focus':
                 c = e.get_component_iface()
-                ok = bool(c and c.grab_focus())
+                grabbed = bool(c and c.grab_focus())
+                moved = grabbed and wait_until(lambda: has(e, 'FOCUSED'))
+                ok = moved or (grabbed and not takes_text(e))
+                if focus_by_click(takes_text(e), grabbed, moved) and w and not WAYLAND:
+                    # Falkon's (Qt WebEngine) page fields refuse AT-SPI's focus: a click in the field, as a person
+                    # gives it the keyboard, with the same checks as a press's click (on the field, its window on top).
+                    ok = click_centre(e, w, reveal=False)
             elif how == 'set':
                 value = read_stdin()
                 et = e.get_editable_text_iface()

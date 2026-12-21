@@ -1,0 +1,77 @@
+// The Linux helper's pure parts behind three things a real Linux run met (native/linux/friedliver-linux.py):
+// - reading a LibreOffice Calc sheet never returned: a sheet says it has a million rows of cells, and every child was
+//   asked for; now at most a few, and none past the read's deadline;
+// - "LibreOffice Calc" was not found: one soffice process shows Calc and Writer, and its process name named neither;
+//   now each window is named by its WM_CLASS through the menu entries;
+// - "focus" on a web page's field in Falkon failed: AT-SPI's focus is refused there; now a text field is clicked.
+import { describe, expect, it } from 'vitest';
+import { py, python } from './linuxPy';
+
+describe.skipIf(!python)('the Linux helper', () => {
+  it('asks a control for its first children only, however many it says it has', () => {
+    const out = py(
+      [
+        'class Sheet:',
+        '    calls = 0',
+        '    def get_child_count(self): return 2**31 - 1',
+        '    def get_child_at_index(self, i):',
+        '        Sheet.calls += 1',
+        '        return ("cell", i)',
+        'first = h.kids(Sheet(), 80)',
+        'took80 = Sheet.calls',
+        'Sheet.calls = 0',
+        'default = len(h.kids(Sheet()))',
+        'tookDefault = Sheet.calls',
+        'Sheet.calls = 0',
+        'late = h.kids(Sheet(), 80, time.time() - 1)',
+        'print(json.dumps({"n": len(first), "last": first[-1], "took80": took80, "default": default, "tookDefault": tookDefault, "most": h.KIDS_MOST, "late": len(late), "tookLate": Sheet.calls, "count": h.child_count(Sheet())}))',
+      ].join('\n'),
+    ) as { n: number; last: [string, number]; took80: number; default: number; tookDefault: number; most: number; late: number; tookLate: number; count: number };
+    expect([out.n, out.last[1], out.took80]).toEqual([80, 79, 80]);
+    expect(out.default).toBe(out.most);
+    expect(out.tookDefault).toBe(out.most);
+    expect(out.most).toBeLessThanOrEqual(1000);
+    // Past the read's deadline: nothing more is asked for.
+    expect([out.late, out.tookLate]).toEqual([0, 0]);
+    expect(out.count).toBe(2 ** 31 - 1);
+  });
+
+  it('keeps what it has when a child cannot be had, and counts a control that will not say as empty', () => {
+    const out = py(
+      [
+        'class Flaky:',
+        '    def get_child_count(self): return 5',
+        '    def get_child_at_index(self, i):',
+        '        if i == 2: raise RuntimeError("gone")',
+        '        return None if i == 1 else i',
+        'class Mute:',
+        '    def get_child_count(self): raise RuntimeError("no")',
+        'print(json.dumps({"flaky": h.kids(Flaky()), "mute": h.kids(Mute()), "count": h.child_count(Mute())}))',
+      ].join('\n'),
+    );
+    expect(out).toEqual({ flaky: [0], mute: [], count: 0 });
+  });
+
+  it('names a window by its WM_CLASS through the menu entries: soffice shows "LibreOffice Calc" and "LibreOffice Writer"', () => {
+    const out = py(
+      [
+        // As desktop_names() builds them: StartupWMClass, the program Exec runs, the entry's own id.
+        'tables = ({"navigator": "Firefox"}, {"libreoffice": "LibreOffice Base", "mousepad": "Mousepad"}, {"libreoffice-calc": "LibreOffice Calc", "libreoffice-writer": "LibreOffice Writer", "firefox": "Firefox"})',
+        'print(json.dumps([',
+        '    h.name_for(["libreoffice", "libreoffice-calc"], "soffice.bin", tables),',
+        '    h.name_for(["libreoffice", "libreoffice-writer"], "soffice.bin", tables),',
+        '    h.name_for(["Navigator", "firefox"], "firefox", tables),',
+        '    h.name_for(["mousepad", "Mousepad"], "mousepad", tables),',
+        '    h.name_for(["xterm", "XTerm"], "xterm", tables),',
+        '    h.name_for([], "soffice.bin", tables),',
+        ']))',
+      ].join('\n'),
+    );
+    expect(out).toEqual(['LibreOffice Calc', 'LibreOffice Writer', 'Firefox', 'Mousepad', 'XTerm', 'soffice.bin']);
+  });
+
+  it('clicks to focus only a text field, and only when AT-SPI refused the focus or it did not move there', () => {
+    const out = py('print(json.dumps([h.focus_by_click(t, g, m) for (t, g, m) in [(True, False, False), (True, True, False), (True, True, True), (False, False, False), (False, True, False)]]))');
+    expect(out).toEqual([true, true, false, false, false]);
+  });
+});
