@@ -1,4 +1,5 @@
 import AVFoundation
+import CompanionCore
 import Foundation
 
 /// Speaks Apple Intelligence replies aloud, supporting Personal Voices and clean system voices.
@@ -33,8 +34,10 @@ final class VoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "continuousVoice") }
     }
 
+    /// What the person picked in Voice; with nothing picked, Maya once her own voice is loaded on this Mac, else Jarvis
+    /// (VoiceDefault). Only a pick in the menu stores a choice.
     var choice: Choice {
-        get { Choice(rawValue: UserDefaults.standard.string(forKey: "voiceChoice") ?? "") ?? .jarvis }
+        get { Choice(rawValue: VoiceDefault.choice(stored: UserDefaults.standard.string(forKey: "voiceChoice"), mayaReady: maya.ready)) ?? .jarvis }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "voiceChoice") }
     }
 

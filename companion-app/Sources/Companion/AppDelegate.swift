@@ -37,6 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var voiceAccess: (microphone: FirstRun.Access, speech: FirstRun.Access) = (.notAsked, .notAsked)
     /// Accurate Speech's model downloading: how far, in percent; nil when not downloading.
     private var accurateProgress: Int?
+    /// Voice › Maya in the open menu, so its words follow the download while the menu shows.
+    private weak var mayaVoiceItem: NSMenuItem?
     private var sharedTimer: Timer?
     private var notesKey: GlobalHotKey?
     /// ⌃⌥M mutes or unmutes the wake word from any app.
@@ -96,6 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         voice.typeInstead = { [weak self] draft in self?.orb.openTypeBox(draft) }
         voice.wakeNames = { [weak self] in [self?.wakeName ?? Wake.defaultName] + (VoiceLinkClient.current()?.agents ?? []) }
         if UserDefaults.standard.bool(forKey: "accurateSpeech") { WhisperRunner.shared.prepare(progress: { _ in }, done: { _ in }) }
+        // Maya's own voice, when it is already on this Mac (checked by SHA-256 first); nothing is downloaded here.
+        prepareMaya(download: false)
         controller.clickedWhileListening = { [weak self] in self?.voice.finish() }
         registerVoiceKey()
         voice.recent = { [weak self] name in self?.recent.add(name) }
@@ -437,6 +441,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         })
     }
 
+    /// Voice › Maya's words: ready, downloading (how far), or what picking her does.
+    private func mayaVoiceLabel() -> String {
+        if speaker.maya.ready { return "Maya" }
+        if let pct = MayaInstaller.shared.progress { return "Downloading Maya's voice… \(pct)%" }
+        return "Maya (downloads her voice once, \(MayaDownload.sizeLabel))"
+    }
+
+    /// Maya's own voice on this Mac (MayaInstaller): loaded when her files are already here, downloaded first when
+    /// `download` (she was picked). Once loaded she is the voice unless another was picked (VoiceDefault). A failure
+    /// leaves the Mac's voice speaking and says why, in plain words, when she was picked.
+    private func prepareMaya(download: Bool) {
+        var shown = -1
+        MayaInstaller.shared.prepare(speaker.maya, download: download, progress: { [weak self] pct in
+            guard let self else { return }
+            self.mayaVoiceItem?.title = self.mayaVoiceLabel()
+            let step = pct / 10 * 10
+            if step != shown, step < 100 { shown = step; self.character?.say("Downloading Maya's voice… \(step)% of \(MayaDownload.sizeLabel)", sticky: true) }
+        }, done: { [weak self] why in
+            guard let self else { return }
+            self.mayaVoiceItem?.title = self.mayaVoiceLabel()
+            guard download else { return }
+            if let why {
+                self.character?.say("Couldn't get Maya's voice (\(why)); the Mac's voice speaks for her.", sticky: true)
+            } else {
+                self.character?.say("Maya's own voice is on this Mac.", sticky: true)
+                self.speaker.speak("Hi, I'm Maya. This is my own voice, made on this Mac.")
+            }
+        })
+    }
+
     /// whisper.cpp for the request (off by default on the Mac): its model is downloaded once, checked by SHA-256.
     private func accurateSpeechItem() -> NSMenuItem {
         let on = UserDefaults.standard.bool(forKey: "accurateSpeech")
@@ -681,13 +715,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ("Jarvis (Personal Voice)", VoiceSpeaker.Choice.jarvis),
             ("Arun's Personal Voice", VoiceSpeaker.Choice.arun),
             ("System Voice (Daniel)", VoiceSpeaker.Choice.system),
-            (speaker.maya.ready ? "Maya" : "Maya (not on this Mac yet: the Mac's voice speaks)", VoiceSpeaker.Choice.maya),
+            (mayaVoiceLabel(), VoiceSpeaker.Choice.maya),
         ].map { label, choice in
             let item = action(label) { [weak self] in
-                self?.speaker.choice = choice
-                self?.speaker.speak("All systems nominal, sir. Ready when you are.")
+                guard let self else { return }
+                self.speaker.choice = choice
+                // Maya's voice is downloaded the first time she is picked; the Mac's voice speaks until it is here.
+                if choice == .maya, !self.speaker.maya.ready { return self.prepareMaya(download: true) }
+                self.speaker.speak("All systems nominal, sir. Ready when you are.")
             }
             item.state = speaker.choice == choice ? .on : .off
+            if choice == .maya { mayaVoiceItem = item }
             return item
         }
         menu.addItem(submenu("Voice", symbol: "speaker.wave.2", help: "Pick Companion's speaking voice", items: voiceItems))

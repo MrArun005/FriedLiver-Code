@@ -44,6 +44,26 @@ final class MayaSpeaker {
         self.model = model
     }
 
+    /// One short word made off the main thread, as maya.js does after loading: the slowest run (the first) is spent
+    /// here, and it shows the model works before she is made the voice. Throws when it made no sound.
+    func warmUp() throws {
+        lock.lock(); let lexicon = self.lexicon, model = self.model, voice = self.voice; lock.unlock()
+        guard let lexicon, let model, !voice.isEmpty, let piece = lexicon.chunks("Hi.").first else { throw OnnxMaya.Failure("Maya's files are not loaded") }
+        let ids = MayaTokens.ids(piece.phonemes)
+        if try model.sound(ids: ids, style: Array(MayaTokens.style(voice, count: ids.count)), speed: 1).isEmpty {
+            throw OnnxMaya.Failure("the model made no sound")
+        }
+    }
+
+    /// Back to not ready (a load that failed its warm-up): the Mac's voice speaks.
+    func unload() {
+        stop()
+        lock.lock(); defer { lock.unlock() }
+        model = nil
+        lexicon = nil
+        voice = []
+    }
+
     private func current(_ g: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return g == generation
@@ -54,7 +74,8 @@ final class MayaSpeaker {
         node.stop()
     }
 
-    /// Says text; onFinish runs on the main thread once the last piece has played (not after stop()). False when Maya
+    /// Says text; onFinish runs on the main thread once every piece has been made and played, also when the last one
+    /// failed (not after stop()). False when Maya
     /// is not ready, so the caller speaks with the Mac's voice instead.
     @discardableResult
     func speak(_ text: String, onFinish: (() -> Void)?) -> Bool {
@@ -68,11 +89,17 @@ final class MayaSpeaker {
             return false
         }
         node.play()
+        // The reply is over when every piece has been made (or failed) and every one scheduled has played: onFinish
+        // fires then, once, even when the last piece failed or none could be made (MayaPlayback).
+        let playback = Playback()
+        let finish: () -> Void = { [weak self] in
+            guard let self, self.current(g), let onFinish else { return }
+            DispatchQueue.main.async(execute: onFinish)
+        }
         work.async { [weak self] in
             guard let self else { return }
             let pieces = lexicon.chunks(text)
-            var scheduled = 0
-            for (i, piece) in pieces.enumerated() {
+            for piece in pieces {
                 guard self.current(g) else { return }
                 let ids = MayaTokens.ids(piece.phonemes)
                 guard let samples = try? model.sound(ids: ids, style: Array(MayaTokens.style(voice, count: ids.count)), speed: 1),
@@ -80,16 +107,24 @@ final class MayaSpeaker {
                       let buffer = AVAudioPCMBuffer(pcmFormat: self.format, frameCapacity: AVAudioFrameCount(samples.count)) else { continue }
                 buffer.frameLength = AVAudioFrameCount(samples.count)
                 samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
-                scheduled += 1
-                let last = i == pieces.count - 1
-                self.node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                    guard last, let self, self.current(g) else { return }
-                    if let onFinish { DispatchQueue.main.async(execute: onFinish) }
+                playback.change { $0.scheduled(); return false }
+                self.node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
+                    if playback.change({ $0.played() }) { finish() }
                 }
             }
-            // Nothing could be said (an empty reply, or every piece failed): the reply is still over.
-            if scheduled == 0, self.current(g), let onFinish { DispatchQueue.main.async(execute: onFinish) }
+            if playback.change({ $0.finishedMaking() }) { finish() }
         }
         return true
+    }
+
+    /// MayaPlayback for one reply, shared by the making queue and the player's callbacks.
+    private final class Playback {
+        private var state = MayaPlayback()
+        private let lock = NSLock()
+        @discardableResult
+        func change(_ body: (inout MayaPlayback) -> Bool) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            return body(&state)
+        }
     }
 }
