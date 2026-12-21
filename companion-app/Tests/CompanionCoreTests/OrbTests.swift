@@ -3,10 +3,10 @@ import XCTest
 @testable import CompanionCore
 
 /// Maya at the top (Orb): what the orb and its chip show, the same states, words and dots as the Windows Companion's
-/// orb (companion-cross/src/island.js view, island.html DOT); Only Maya's default; where the orb goes.
+/// orb (companion-cross/src/island.js view, island.html DOT and look); Only Maya's default; where the orb goes.
 final class OrbTests: XCTestCase {
-    private func task(_ state: String, agent: String = "Claude", ask: String = "", title: String = "Fix the build") -> AgentChat {
-        AgentChat(id: UUID().uuidString, title: title, agent: agent, status: "working", ask: ask, state: state)
+    private func task(_ state: String, agent: String = "Claude", ask: String = "", title: String = "Fix the build", doing: String = "") -> AgentChat {
+        AgentChat(id: UUID().uuidString, title: title, agent: agent, status: "working", ask: ask, state: state, doing: doing)
     }
 
     func testTheBusiestStateWins() {
@@ -15,6 +15,9 @@ final class OrbTests: XCTestCase {
         XCTAssertEqual(Orb.view(Orb.Input(working: true, tasks: [task("waiting"), task("paused")])).mode, .waiting)
         XCTAssertEqual(Orb.view(Orb.Input(working: true, tasks: [task("paused")])).mode, .paused)
         XCTAssertEqual(Orb.view(Orb.Input(working: true)).mode, .working)
+        XCTAssertEqual(Orb.view(Orb.Input(working: true, ack: "Done")).mode, .working, "still working: no Done yet")
+        XCTAssertEqual(Orb.view(Orb.Input(wakeOn: true, muted: true, ack: "Done")).mode, .done, "Done over muted, a moment")
+        XCTAssertEqual(Orb.view(Orb.Input(wakeOn: true, ack: "  ")).mode, .ready, "no words: no Done")
         XCTAssertEqual(Orb.view(Orb.Input(wakeOn: true, muted: true)).mode, .muted)
         XCTAssertEqual(Orb.view(Orb.Input(wakeOn: true)).mode, .ready)
         XCTAssertEqual(Orb.view(Orb.Input()).mode, .ready)
@@ -30,6 +33,7 @@ final class OrbTests: XCTestCase {
         XCTAssertEqual(Orb.view(Orb.Input(working: true)).label, "Working on it")
         XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("working"), task("working")])).label, "2 tasks working")
         XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("working"), task("queued")])).label, "2 tasks working · 1 queued")
+        XCTAssertEqual(Orb.view(Orb.Input(ack: "Done")).label, "Done")
         XCTAssertEqual(Orb.view(Orb.Input(wakeOn: true, muted: true)).label, "Muted")
         XCTAssertEqual(Orb.view(Orb.Input(wakeOn: true)).label, "Say “Hey Maya”")
         XCTAssertEqual(Orb.view(Orb.Input(wakeOn: true, bare: true)).label, "Say “Maya”")
@@ -40,15 +44,53 @@ final class OrbTests: XCTestCase {
         XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("done"), task("failed"), task("stopped")])).mode, .ready)
     }
 
+    /// The look-up line (the editor's `doing`, island.js tasksNow): shown instead of "Working on it" while that task is
+    /// the only one working; two at once say how many.
+    func testAWorkingTaskSaysWhatItIsDoing() {
+        let looking = task("working", doing: "Looking it up in docs.github.com…")
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [looking])).label, "Looking it up in docs.github.com…")
+        XCTAssertEqual(Orb.view(Orb.Input(working: true, tasks: [task("working", doing: "Back to Set the column width")])).label, "Back to Set the column width")
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [looking, task("working")])).label, "2 tasks working")
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [looking, task("queued")])).label, "2 tasks working · 1 queued")
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("queued", doing: "Looking it up…")])).label, "Working on it", "only a working task's line")
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [task("working"), task("done", doing: "Looking it up…")])).label, "Working on it")
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [looking, task("waiting", ask: "Allow Bash?")])).label, "Claude needs you: Allow Bash?", "a task that needs you wins")
+        XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(tasks: [looking]))).text, "Looking it up in docs.github.com…")
+    }
+
     func testBusyMeansAStopSquare() {
         for mode in [Orb.Mode.hearing, .speaking, .working, .waiting, .paused] {
             XCTAssertTrue(Orb.View(mode: mode, label: "", level: 0, micLabel: "", open: false).busy, "\(mode)")
         }
-        for mode in [Orb.Mode.ready, .muted, .off] {
+        for mode in [Orb.Mode.ready, .done, .muted, .off] {
             XCTAssertFalse(Orb.View(mode: mode, label: "", level: 0, micLabel: "", open: false).busy, "\(mode)")
         }
-        XCTAssertTrue(Orb.view(Orb.Input(tasks: [task("waiting")])).open, "a task that needs you: the chip opens the editor")
-        XCTAssertFalse(Orb.view(Orb.Input(working: true)).open)
+    }
+
+    /// The chip's action (island.js view open, act): a task in the editor is reachable from it; Answer when one needs
+    /// you, Resume when one is paused.
+    func testTheChipLeadsToTheTaskWithAnAction() {
+        let waiting = Orb.view(Orb.Input(tasks: [task("waiting", ask: "Allow Bash?")]))
+        XCTAssertTrue(waiting.open)
+        XCTAssertEqual(waiting.act, "Answer")
+        let paused = Orb.view(Orb.Input(tasks: [task("paused")]))
+        XCTAssertTrue(paused.open)
+        XCTAssertEqual(paused.act, "Resume")
+        for tasks in [[task("working")], [task("queued")], [task("working"), task("queued")]] {
+            let working = Orb.view(Orb.Input(tasks: tasks))
+            XCTAssertTrue(working.open, "a task working or queued: the chip takes you to it")
+            XCTAssertEqual(working.act, "", "no action word: it only goes there")
+        }
+        XCTAssertFalse(Orb.view(Orb.Input(working: true)).open, "a request with no task in the feed yet: nowhere to go")
+        XCTAssertFalse(Orb.view(Orb.Input(speaking: true, tasks: [task("working")])).open, "talking: the chip says so, it leads nowhere")
+        XCTAssertFalse(Orb.view(Orb.Input(ack: "Done")).open)
+
+        XCTAssertEqual(Orb.chip(waiting), Orb.Chip(text: "Claude needs you: Allow Bash?", dot: 0xF59E0B, shown: true, act: "Answer", opens: true))
+        XCTAssertEqual(Orb.chip(paused), Orb.Chip(text: "Paused · you took over", dot: 0xA1A1AA, shown: true, act: "Resume", opens: true))
+        XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(tasks: [task("working")]))), Orb.Chip(text: "Working on it", dot: 0xF4F4F5, shown: true, act: "", opens: true))
+        XCTAssertEqual(Orb.chip(waiting).spokenLabel, "Claude needs you: Allow Bash?. Answer in FriedLiver", "VoiceOver hears where a click goes")
+        XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(tasks: [task("working")]))).spokenLabel, "Working on it. Open in FriedLiver")
+        XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(working: true))).spokenLabel, "Working on it", "leads nowhere: only its words")
     }
 
     func testTheLevelIsKeptBetweenZeroAndOne() {
@@ -59,40 +101,79 @@ final class OrbTests: XCTestCase {
         XCTAssertEqual(Orb.view(Orb.Input(level: 0.4, working: true)).level, 0, "only while she hears")
     }
 
+    /// Each bar follows the microphone by its own weight (island.html: scale .4 + .6 × level × --w; --w .7, .85, 1, .8, .7).
+    func testEachBarFollowsTheMicrophone() {
+        XCTAssertEqual(Orb.barWeights, [0.7, 0.85, 1, 0.8, 0.7])
+        let silent = Orb.barScales(Orb.view(Orb.Input(hearing: true, level: 0)))
+        XCTAssertEqual(silent, [0.4, 0.4, 0.4, 0.4, 0.4], "silence: every bar low")
+        let loud = Orb.barScales(Orb.view(Orb.Input(hearing: true, level: 1)))
+        for (got, want) in zip(loud, [0.82, 0.91, 1, 0.88, 0.82]) { XCTAssertEqual(got, want, accuracy: 1e-9) }
+        XCTAssertEqual(loud[2], 1, accuracy: 1e-9, "the middle bar reaches its full height")
+        let half = Orb.barScales(Orb.view(Orb.Input(hearing: true, level: 0.5)))
+        for (got, want) in zip(half, [0.61, 0.655, 0.7, 0.64, 0.61]) { XCTAssertEqual(got, want, accuracy: 1e-9) }
+        XCTAssertTrue(half[2] > half[1] && half[1] > half[0], "per bar, not the whole group alike")
+        XCTAssertEqual(Orb.barScales(Orb.view(Orb.Input(hearing: true, level: 7))), loud, "kept to the level's 0 to 1")
+        XCTAssertEqual(Orb.barScales(Orb.view(Orb.Input(speaking: true))), [1, 1, 1, 1, 1], "talking: only the beat")
+        XCTAssertEqual(Orb.barScales(Orb.view(Orb.Input(level: 0.9, working: true))), [1, 1, 1, 1, 1])
+        XCTAssertEqual(Orb.barScales(Orb.view(Orb.Input())), [1, 1, 1, 1, 1], "resting: whole bars")
+    }
+
     func testTheDotsAreIslandsColours() {
         XCTAssertEqual(Orb.dot(.hearing), 0x3B82F6)
         XCTAssertEqual(Orb.dot(.speaking), 0x60A5FA)
         XCTAssertEqual(Orb.dot(.working), 0xF4F4F5)
         XCTAssertEqual(Orb.dot(.waiting), 0xF59E0B)
         XCTAssertEqual(Orb.dot(.paused), 0xA1A1AA)
+        XCTAssertEqual(Orb.dot(.done), 0x89EFCF)
         XCTAssertEqual(Orb.dot(.muted), 0x71717A)
         XCTAssertEqual(Orb.dot(.off), 0xE5484D)
         XCTAssertEqual(Orb.dot(.ready), 0x8B8D93)
     }
 
+    /// Idle with nothing to say: no chip, only the bars (island.html look; the owner's issue: no "ready" chip).
     func testTheChip() {
         let idle = Orb.view(Orb.Input(wakeOn: true))
-        XCTAssertEqual(Orb.chip(idle), Orb.Chip(text: "ready", dot: 0x8B8D93, shown: true), "resting: a word under the button")
-        XCTAssertFalse(Orb.chip(idle, over: true).shown, "under the pointer the type box takes its place")
+        XCTAssertEqual(Orb.chip(idle), Orb.Chip(text: "", dot: 0x8B8D93, shown: false), "idle, nothing to say: no chip")
+        XCTAssertFalse(Orb.chip(Orb.view(Orb.Input())).shown, "the wake word off: none either")
         XCTAssertEqual(Orb.chip(idle, note: "Timer cancelled"), Orb.Chip(text: "Timer cancelled", dot: 0x8B8D93, shown: true), "what the character would have said")
+        XCTAssertEqual(Orb.chip(idle, note: "  ").shown, false)
         let hearing = Orb.view(Orb.Input(hearing: true))
         XCTAssertEqual(Orb.chip(hearing), Orb.Chip(text: "Listening…", dot: 0x3B82F6, shown: true))
-        XCTAssertTrue(Orb.chip(hearing, over: true).shown, "busy: it stays under the pointer too")
         XCTAssertEqual(Orb.chip(hearing, words: "open Notes").text, "“open Notes”")
         XCTAssertEqual(Orb.chip(hearing, words: "  ").text, "Listening…")
         XCTAssertEqual(Orb.chip(hearing, note: "Got it").text, "Listening…", "no note over what she is doing")
         let working = Orb.view(Orb.Input(working: true))
         XCTAssertEqual(Orb.chip(working, words: "open Notes"), Orb.Chip(text: "Working on it", dot: 0xF4F4F5, shown: true), "words only while she hears")
-        XCTAssertEqual(Orb.chip(idle, note: "Got it", typing: true), Orb.Chip(text: "ready", dot: 0x8B8D93, shown: false), "typing: the box, no chip")
-        XCTAssertEqual(Orb.chip(working, typing: true), Orb.Chip(text: "Working on it", dot: 0xF4F4F5, shown: false),
-                       "typing after a stop: the box stands there, and the chip keeps her real state for when it closes")
-        let needsYou = Orb.view(Orb.Input(working: true, tasks: [task("waiting", ask: "Allow Bash?")]))
-        XCTAssertEqual(Orb.chip(needsYou, typing: true), Orb.Chip(text: "Claude needs you: Allow Bash?", dot: 0xF59E0B, shown: false),
-                       "a task that needs you is never made to look idle")
+        XCTAssertEqual(Orb.chip(working, note: "Got it").text, "Working on it", "busy: what she is doing wins")
         XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(tasks: [task("waiting", ask: "Allow Bash?")]))).text, "Claude needs you: Allow Bash?")
         XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(wakeOn: true, muted: true))), Orb.Chip(text: "muted", dot: 0x71717A, shown: true))
-        XCTAssertEqual(Orb.chip(Orb.view(Orb.Input())).text, "ready", "the wake word off: ready too")
+        XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(ack: "Done"))), Orb.Chip(text: "Done", dot: 0x89EFCF, shown: true), "Done, mint")
+        XCTAssertEqual(Orb.chip(Orb.view(Orb.Input(ack: "Done")), note: "Got it").text, "Got it", "a note before Done, as on Windows")
         XCTAssertTrue(Orb.chip(Orb.view(Orb.Input(voiceOk: false))).text.contains("Set Up Maya"))
+    }
+
+    /// VoiceOver hears what she is doing as it changes, never each word as it is heard (island.html `live`).
+    func testVoiceOverHearsTheStateNotEachWord() {
+        let hearing = Orb.view(Orb.Input(hearing: true))
+        XCTAssertEqual(Orb.spoken(hearing, chip: Orb.chip(hearing, words: "open")), "Listening…")
+        XCTAssertEqual(Orb.spoken(hearing, chip: Orb.chip(hearing, words: "open Notes and")), "Listening…", "the same line as the words grow")
+        let waiting = Orb.view(Orb.Input(tasks: [task("waiting", ask: "Allow Bash?")]))
+        XCTAssertEqual(Orb.spoken(waiting, chip: Orb.chip(waiting)), "Claude needs you: Allow Bash?")
+        let done = Orb.view(Orb.Input(ack: "Done"))
+        XCTAssertEqual(Orb.spoken(done, chip: Orb.chip(done)), "Done")
+        let idle = Orb.view(Orb.Input())
+        XCTAssertEqual(Orb.spoken(idle, chip: Orb.chip(idle)), "", "idle, nothing to say: nothing said")
+    }
+
+    func testTheTypeBoxsHintSaysWhereTheWordsGo() {
+        XCTAssertEqual(Orb.placeholder(.ready), "Ask Maya…")
+        XCTAssertEqual(Orb.placeholder(.muted), "Ask Maya…")
+        XCTAssertEqual(Orb.placeholder(.done), "Ask Maya…")
+        XCTAssertEqual(Orb.placeholder(.off), "Ask Maya…")
+        XCTAssertEqual(Orb.placeholder(.working), "Add to it or correct it…", "mid-task: to the running request")
+        XCTAssertEqual(Orb.placeholder(.waiting), "Add to it or correct it…")
+        XCTAssertEqual(Orb.placeholder(.speaking), "Add to it or correct it…")
+        XCTAssertEqual(Orb.placeholder(.paused), "Say how to go on…")
     }
 
     func testTheVoiceButtonsFace() {
@@ -111,6 +192,8 @@ final class OrbTests: XCTestCase {
         XCTAssertEqual(face(Orb.Input(tasks: [task("paused")])).face, .hollowStop)
         XCTAssertEqual(face(Orb.Input(wakeOn: true, muted: true)), B(face: .play, live: false, progress: false, amber: false, dim: true))
         XCTAssertEqual(face(Orb.Input(voiceOk: false)), B(face: .play, live: false, progress: false, amber: false, dim: true))
+        XCTAssertEqual(face(Orb.Input(ack: "Done")), B(face: .bars, live: false, progress: false, amber: false, dim: false, done: true), "Done: still bars, mint")
+        XCTAssertEqual(face(Orb.Input(ack: "Done"), onButton: true).face, .play, "idle again: a click talks")
         XCTAssertEqual(face(Orb.Input(working: true), typing: true), B(face: .bars, live: false, progress: true, amber: false, dim: false),
                        "typing: a click talks instead (no stop square), and the working line still shows")
         XCTAssertEqual(face(Orb.Input(working: true), typing: true, onButton: true).face, .play, "from the box, a click talks again")
@@ -133,14 +216,17 @@ final class OrbTests: XCTestCase {
         let ready = Orb.view(Orb.Input(wakeOn: true))
         let working = Orb.view(Orb.Input(working: true))
         let stillWorking = Orb.view(Orb.Input(tasks: [task("working"), task("working")]))
+        let lookingUp = Orb.view(Orb.Input(working: true, tasks: [task("working", doing: "Looking it up in docs.github.com…")]))
         let confirm = Orb.view(Orb.Input(working: true, tasks: [task("waiting", ask: "Run the tests?")]))
         let another = Orb.view(Orb.Input(working: true, tasks: [task("waiting", ask: "Allow Bash?")]))
         let hearing = Orb.view(Orb.Input(hearing: true, working: true))
         let speaking = Orb.view(Orb.Input(speaking: true))
         let paused = Orb.view(Orb.Input(tasks: [task("paused")]))
+        let done = Orb.view(Orb.Input(ack: "Done"))
         func closes(_ before: Orb.View, _ now: Orb.View) -> Bool { Orb.closesTypeBox(before: before, now: now) }
 
         XCTAssertFalse(closes(working, stillWorking), "late progress of the same work: the box a stop opened stays")
+        XCTAssertFalse(closes(working, lookingUp), "a look-up line: progress too")
         XCTAssertFalse(closes(working, working))
         XCTAssertTrue(closes(working, confirm), "a task that needs you, while she works: closes, the request shows")
         XCTAssertTrue(closes(ready, confirm))
@@ -148,6 +234,7 @@ final class OrbTests: XCTestCase {
         XCTAssertFalse(closes(confirm, confirm), "the same request: the box opened under it stays")
         XCTAssertTrue(closes(working, hearing), "she starts hearing you")
         XCTAssertTrue(closes(ready, working), "a request starts")
+        XCTAssertTrue(closes(done, working), "a new request after Done")
         XCTAssertTrue(closes(ready, paused))
         XCTAssertFalse(closes(hearing, working), "a stop while she heard you: the work going on does not close its box")
         XCTAssertFalse(closes(speaking, working), "a stop while she talked: the same")
@@ -155,11 +242,11 @@ final class OrbTests: XCTestCase {
         XCTAssertFalse(closes(working, speaking))
         XCTAssertFalse(closes(working, paused), "you took over in the editor: the box stays")
         XCTAssertFalse(closes(working, ready), "she is done: nothing to close for")
+        XCTAssertFalse(closes(working, done), "Done: nothing to close for")
         XCTAssertFalse(closes(ready, Orb.view(Orb.Input(wakeOn: true, muted: true))))
 
-        // The box closed by a new request shows it in the chip, in its own words and amber.
-        XCTAssertEqual(Orb.chip(confirm), Orb.Chip(text: "Claude needs you: Run the tests?", dot: 0xF59E0B, shown: true))
-        XCTAssertFalse(Orb.typeBox(confirm, typing: false, over: true), "busy: under the pointer the chip, not the box")
+        // The box closed by a new request shows it in the chip, in its own words and amber, with Answer.
+        XCTAssertEqual(Orb.chip(confirm), Orb.Chip(text: "Claude needs you: Run the tests?", dot: 0xF59E0B, shown: true, act: "Answer", opens: true))
         XCTAssertTrue(Orb.typeBox(ready, typing: false, over: true), "idle again: the pointer opens the box, with the draft it kept")
     }
 
@@ -167,7 +254,7 @@ final class OrbTests: XCTestCase {
     /// to the pointer again (island.html, the owner's rule).
     func testEscapeKeepsTheBoxShutUntilTheButtonIsMovedOn() {
         XCTAssertTrue(Orb.stillShut(true, over: true, onButton: true, moved: false), "the pointer at rest on the button: shut")
-        XCTAssertTrue(Orb.stillShut(true, over: true, onButton: false, moved: true), "moving over the × or the gap, not the button: shut")
+        XCTAssertTrue(Orb.stillShut(true, over: true, onButton: false, moved: true), "moving over the ×, the gap or the chip, not the button: shut")
         XCTAssertFalse(Orb.stillShut(true, over: true, onButton: true, moved: true), "a fresh move on the button: it opens")
         XCTAssertFalse(Orb.stillShut(true, over: false, onButton: false, moved: true), "the pointer left: the next time it comes, it opens")
         XCTAssertFalse(Orb.stillShut(false, over: true, onButton: true, moved: false), "never shut: nothing to keep shut")
@@ -177,6 +264,18 @@ final class OrbTests: XCTestCase {
         XCTAssertFalse(Orb.closeShown(idle, typing: false, over: over))
     }
 
+    /// Off her, the box stays a moment (crossing the gap to it), then closes (island.html LEAVE_MS, 150–200 ms).
+    func testTheBoxStaysWhileThePointerCrossesTheGap() {
+        let at = Date(timeIntervalSince1970: 1_000)
+        XCTAssertTrue(Orb.leaveSeconds >= 0.15 && Orb.leaveSeconds <= 0.2)
+        XCTAssertTrue(Orb.revealSeconds >= 0.15 && Orb.revealSeconds <= 0.2, "the box fades in within 150–200 ms")
+        XCTAssertTrue(Orb.stillOver(on: true, lastOn: nil, now: at))
+        XCTAssertTrue(Orb.stillOver(on: false, lastOn: at, now: at.addingTimeInterval(0.1)), "crossing the gap")
+        XCTAssertFalse(Orb.stillOver(on: false, lastOn: at, now: at.addingTimeInterval(Orb.leaveSeconds)), "then it closes")
+        XCTAssertFalse(Orb.stillOver(on: false, lastOn: nil, now: at), "never on her, or shut since: closed at once")
+        XCTAssertFalse(Orb.stillOver(on: false, lastOn: at, now: at.addingTimeInterval(-1)), "a clock set back does not hold it open")
+    }
+
     func testASentLineLeavesTheBoxOnlyOnceFriedLiverHasIt() {
         XCTAssertEqual(Orb.afterSend("open Notes", sent: "open Notes", ok: true), "", "written to FriedLiver: the words go")
         XCTAssertEqual(Orb.afterSend("open Notes", sent: "open Notes", ok: false), "open Notes", "not sent: the draft stays for another try")
@@ -184,17 +283,57 @@ final class OrbTests: XCTestCase {
         XCTAssertNil(Orb.afterSend("open Notes and Mail", sent: "open Notes", ok: true), "more typed since: left as it is")
     }
 
+    /// Under the pointer the box opens for a correction or a follow-up while she works, waits, is paused or talks; never
+    /// while she hears you (island.html look).
     func testTheTypeBoxAndTheClose() {
         let idle = Orb.view(Orb.Input(wakeOn: true)), working = Orb.view(Orb.Input(working: true))
-        XCTAssertFalse(Orb.typeBox(idle, typing: false, over: false), "resting: the chip")
+        XCTAssertFalse(Orb.typeBox(idle, typing: false, over: false), "resting: only the bars")
         XCTAssertTrue(Orb.typeBox(idle, typing: false, over: true), "under the pointer while she is idle")
-        XCTAssertFalse(Orb.typeBox(working, typing: false, over: true), "busy: the chip says what she does")
+        XCTAssertTrue(Orb.typeBox(working, typing: false, over: true), "while she works: for a correction or a follow-up")
+        XCTAssertTrue(Orb.typeBox(Orb.view(Orb.Input(tasks: [task("waiting")])), typing: false, over: true), "while one waits")
+        XCTAssertTrue(Orb.typeBox(Orb.view(Orb.Input(tasks: [task("paused")])), typing: false, over: true), "paused: how to go on")
+        XCTAssertTrue(Orb.typeBox(Orb.view(Orb.Input(speaking: true)), typing: false, over: true), "while she talks")
+        XCTAssertFalse(Orb.typeBox(Orb.view(Orb.Input(hearing: true)), typing: false, over: true), "never while she hears you: the chip has your words")
+        XCTAssertFalse(Orb.typeBox(Orb.view(Orb.Input(hearing: true)), typing: true, over: false))
+        XCTAssertFalse(Orb.typeBox(working, typing: false, over: false), "busy, the pointer away: the chip says what she does")
         XCTAssertTrue(Orb.typeBox(working, typing: true, over: false), "after a stop, typing")
         XCTAssertTrue(Orb.typeBox(Orb.view(Orb.Input(wakeOn: true, muted: true)), typing: false, over: true))
-        XCTAssertFalse(Orb.closeShown(idle, typing: false, over: false))
+        XCTAssertFalse(Orb.closeShown(idle, typing: false, over: false), "idle: no ×")
+        XCTAssertFalse(Orb.closeShown(Orb.view(Orb.Input(ack: "Done")), typing: false, over: false), "Done is idle: no ×")
         XCTAssertTrue(Orb.closeShown(idle, typing: false, over: true))
         XCTAssertTrue(Orb.closeShown(working, typing: false, over: false))
         XCTAssertTrue(Orb.closeShown(idle, typing: true, over: false))
+    }
+
+    /// "Done" a moment once she is idle after a request ran and was answered or done (island.js ackAfter, ackNow).
+    func testDoneIsSaidAMomentOnceSheIsIdle() {
+        let at = Date(timeIntervalSince1970: 1_000)
+        func gone(_ now: (ack: Orb.Ack?, text: String)) -> Bool { now.ack == nil && now.text.isEmpty }
+        XCTAssertEqual(Orb.ackAfter(nil, wasWorking: true, reply: .said(agent: "Claude", text: "Done. The PDF is open."), now: at), Orb.Ack(at: at))
+        XCTAssertNil(Orb.ackAfter(nil, wasWorking: false, reply: .said(agent: "Pilot", text: "Pilot is listening."), now: at), "an answer with nothing running: no Done")
+        XCTAssertEqual(Orb.ackAfter(nil, wasWorking: false, reply: .done, now: at), Orb.Ack(at: at), "the turn is done")
+        let a = Orb.Ack(at: at)
+        XCTAssertEqual(Orb.ackAfter(a, wasWorking: false, reply: .done, now: at.addingTimeInterval(5)), a, "said, then done: one acknowledgement")
+        for reply in [VoiceReply.started(agent: "Claude", text: "open"), .sent(text: "and Mail", into: "turn"), .stopped, .error("No")] {
+            XCTAssertNil(Orb.ackAfter(a, wasWorking: true, reply: reply, now: at), "\(reply)")
+        }
+        XCTAssertEqual(Orb.ackAfter(a, wasWorking: true, reply: .ready(workspace: "x"), now: at), a, "anything else leaves it")
+        XCTAssertEqual(Orb.ackAfter(a, wasWorking: true, reply: .notesWorking(id: "n", agent: "Claude"), now: at), a)
+        XCTAssertEqual(Orb.Ack(at: at).text, "Done")
+
+        XCTAssertTrue(gone(Orb.ackNow(nil, busy: false, now: at)))
+        let waiting = Orb.ackNow(a, busy: true, now: at.addingTimeInterval(1))
+        XCTAssertEqual(waiting.ack, a, "still saying the answer: later")
+        XCTAssertEqual(waiting.text, "")
+        let shown = Orb.ackNow(a, busy: false, now: at.addingTimeInterval(1))
+        XCTAssertEqual(shown.text, "Done", "idle: it shows")
+        XCTAssertEqual(shown.ack, Orb.Ack(at: at, shown: at.addingTimeInterval(1)))
+        XCTAssertEqual(Orb.ackNow(shown.ack, busy: false, now: at.addingTimeInterval(1 + Orb.ackSeconds - 0.01)).text, "Done", "for 2.5 s")
+        XCTAssertTrue(gone(Orb.ackNow(shown.ack, busy: false, now: at.addingTimeInterval(1 + Orb.ackSeconds))), "then gone")
+        XCTAssertTrue(gone(Orb.ackNow(shown.ack, busy: true, now: at.addingTimeInterval(1.5))), "busy again after it showed: gone")
+        XCTAssertTrue(gone(Orb.ackNow(a, busy: true, now: at.addingTimeInterval(Orb.ackWaitSeconds + 1))), "never idle within a minute: dropped")
+        XCTAssertEqual(Orb.ackSeconds, 2.5)
+        XCTAssertEqual(Orb.ackWaitSeconds, 60)
     }
 
     func testTheFirstRunNoteFitsTheChip() {
@@ -206,12 +345,12 @@ final class OrbTests: XCTestCase {
     func testTheSetupWindowOpensClearOfTheOrb() {
         let visible = CGRect(x: 0, y: 0, width: 1440, height: 875)
         let atTop = CGRect(origin: Orb.topCentre(visible), size: CGSize(width: Orb.width, height: Orb.height))
-        XCTAssertEqual(atTop, CGRect(x: 570, y: 787, width: 300, height: 84))
+        XCTAssertEqual(atTop, CGRect(x: 570, y: 765, width: 300, height: 106))
         let small = CGSize(width: 560, height: 600), tall = CGSize(width: 560, height: 700)
         XCTAssertEqual(Orb.setupOrigin(size: small, visible: visible, orb: nil), CGPoint(x: 440, y: 138), "no orb: centred")
         XCTAssertEqual(Orb.setupOrigin(size: small, visible: visible, orb: atTop), CGPoint(x: 440, y: 138), "centred is already clear of it")
-        XCTAssertEqual(Orb.setupOrigin(size: tall, visible: visible, orb: atTop), CGPoint(x: 440, y: 75), "centred would reach the orb: just below it")
-        XCTAssertEqual(Orb.setupOrigin(size: CGSize(width: 560, height: 748), visible: visible, orb: atTop), CGPoint(x: 440, y: 27), "the setup's own size")
+        XCTAssertEqual(Orb.setupOrigin(size: tall, visible: visible, orb: atTop), CGPoint(x: 440, y: 53), "centred would reach the orb: just below it")
+        XCTAssertEqual(Orb.setupOrigin(size: CGSize(width: 560, height: 748), visible: visible, orb: atTop), CGPoint(x: 440, y: 5), "the setup's own size")
         XCTAssertEqual(Orb.setupOrigin(size: CGSize(width: 560, height: 800), visible: visible, orb: atTop), CGPoint(x: 440, y: 0),
                        "no room below: as low as the screen goes")
         XCTAssertEqual(Orb.setupOrigin(size: tall, visible: visible, orb: CGRect(x: 570, y: 0, width: 300, height: 84)), CGPoint(x: 440, y: 96),
@@ -256,19 +395,49 @@ final class OrbTests: XCTestCase {
         XCTAssertFalse(Orb.quiet(stoppedAt: at, now: at.addingTimeInterval(-5)), "a clock set back does not hold her quiet")
     }
 
+    /// Kept on its screen with room under the button for the box and the chip; its see-through sides may go past the
+    /// edges (island.js clampTo, with WIDTH 300, BOX 244, HEIGHT 106; macOS's y up).
+    func testTheOrbIsKeptOnItsScreenWithRoomUnderIt() {
+        XCTAssertEqual(Orb.width, 300)
+        XCTAssertEqual(Orb.height, 106)
+        XCTAssertEqual(Orb.box, 244)
+        let visible = CGRect(x: 0, y: 0, width: 1440, height: 875)
+        XCTAssertEqual(Orb.clampTo(CGPoint(x: 500, y: 300), visible: visible), CGPoint(x: 500, y: 300), "on the screen: where it is")
+        XCTAssertEqual(Orb.clampTo(CGPoint(x: -100, y: 300), visible: visible), CGPoint(x: -28, y: 300), "the left edge: the box's edge on it")
+        XCTAssertEqual(Orb.clampTo(CGPoint(x: 1400, y: 300), visible: visible), CGPoint(x: 1168, y: 300), "the right edge")
+        XCTAssertEqual(Orb.clampTo(CGPoint(x: 500, y: -40), visible: visible), CGPoint(x: 500, y: 0), "the bottom: the box and the chip stay above it")
+        XCTAssertEqual(Orb.clampTo(CGPoint(x: 500, y: 860), visible: visible), CGPoint(x: 500, y: 769), "the top: under the menu bar")
+        XCTAssertEqual(Orb.clampTo(CGPoint(x: 500.4, y: 300.6), visible: visible), CGPoint(x: 500, y: 301), "whole points")
+        let right = CGRect(x: 1440, y: 0, width: 1920, height: 1080)
+        XCTAssertEqual(Orb.clampTo(CGPoint(x: 1300, y: 1000), visible: right), CGPoint(x: 1412, y: 974))
+
+        // While it is dragged: the screen under the top of its button, else the nearest.
+        let screens = [(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: visible), (frame: right, visible: right)]
+        XCTAssertEqual(Orb.dragged(to: CGPoint(x: 300, y: 200), screens: screens, main: visible), CGPoint(x: 300, y: 200))
+        XCTAssertEqual(Orb.dragged(to: CGPoint(x: 2000, y: 1100), screens: screens, main: visible), CGPoint(x: 2000, y: 974), "over the other screen's top")
+        XCTAssertEqual(Orb.dragged(to: CGPoint(x: 1200, y: 200), screens: screens, main: visible), CGPoint(x: 1168, y: 200),
+                       "its button still on the left screen: kept on it, only its see-through side past the edge")
+        XCTAssertEqual(Orb.dragged(to: CGPoint(x: 1300, y: 200), screens: screens, main: visible), CGPoint(x: 1412, y: 200),
+                       "its button over the right screen: onto that one")
+        XCTAssertEqual(Orb.dragged(to: CGPoint(x: -900, y: -900), screens: screens, main: visible), CGPoint(x: -28, y: 0), "off every screen: the nearest")
+        XCTAssertEqual(Orb.dragged(to: CGPoint(x: 300, y: 200), screens: [], main: visible), CGPoint(x: 300, y: 200), "no screens listed: the main one")
+        XCTAssertEqual(Orb.dragged(to: CGPoint(x: CGFloat.nan, y: 0), screens: screens, main: visible), Orb.topCentre(visible))
+    }
+
     func testWhereTheOrbGoes() {
         // macOS's coordinates: y up from the bottom of the main screen; the menu bar takes 25 points at the top.
         let main = (frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: CGRect(x: 0, y: 0, width: 1440, height: 875))
         let right = (frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080), visible: CGRect(x: 1440, y: 0, width: 1920, height: 1080))
         let screens = [main, right]
         let top = Orb.topCentre(main.visible)
-        XCTAssertEqual(top, CGPoint(x: 570, y: 787), "centred under the menu bar")
+        XCTAssertEqual(top, CGPoint(x: 570, y: 765), "centred under the menu bar")
         XCTAssertEqual(Orb.origin(saved: nil, screens: screens, main: main.visible), top, "never dragged: the top centre")
         XCTAssertEqual(Orb.origin(saved: CGPoint(x: 100, y: 300), screens: screens, main: main.visible), CGPoint(x: 100, y: 300), "dragged: kept")
         XCTAssertEqual(Orb.origin(saved: CGPoint(x: 2000, y: 500), screens: screens, main: main.visible), CGPoint(x: 2000, y: 500), "on the other screen")
-        XCTAssertEqual(Orb.origin(saved: CGPoint(x: -100, y: 300), screens: screens, main: main.visible), CGPoint(x: 0, y: 300), "half off the left edge: pulled whole onto it")
-        XCTAssertEqual(Orb.origin(saved: CGPoint(x: 500, y: 850), screens: screens, main: main.visible), CGPoint(x: 500, y: 791), "under the menu bar, not behind it")
-        XCTAssertEqual(Orb.origin(saved: CGPoint(x: 3200, y: 500), screens: screens, main: main.visible), CGPoint(x: 3060, y: 500), "the right screen's right edge")
+        XCTAssertEqual(Orb.origin(saved: CGPoint(x: -100, y: 300), screens: screens, main: main.visible), CGPoint(x: -28, y: 300),
+                       "half off the left edge: pulled onto it, only its see-through side past the edge")
+        XCTAssertEqual(Orb.origin(saved: CGPoint(x: 500, y: 790), screens: screens, main: main.visible), CGPoint(x: 500, y: 769), "under the menu bar, not behind it")
+        XCTAssertEqual(Orb.origin(saved: CGPoint(x: 3200, y: 500), screens: screens, main: main.visible), CGPoint(x: 3088, y: 500), "the right screen's right edge")
         XCTAssertEqual(Orb.origin(saved: CGPoint(x: 5000, y: 5000), screens: screens, main: main.visible), top, "a screen since unplugged: back to the top")
         XCTAssertEqual(Orb.origin(saved: CGPoint(x: CGFloat.nan, y: 0), screens: screens, main: main.visible), top)
         XCTAssertEqual(Orb.origin(saved: CGPoint(x: 100, y: 300), screens: [], main: main.visible), top)

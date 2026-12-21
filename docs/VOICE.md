@@ -74,20 +74,36 @@ Where FriedLiver looks for her (only these places, from what each installer does
   needed) or, while she listens, the stop square. While she works it is the stop square with a short line travelling
   along its bottom; amber when a task needs you; an outlined square while paused; a faded play while muted or with
   voice off. The stop square stops her and every request voice started, and opens the type box. A **×** at its top left
-  stops her at once and throws the draft away. Under it, a line with a coloured dot: "ready", "muted", listening and the
-  words as she hears them, working, or a task that needs you (click the line to go to the editor); a note longer than
-  one line wraps to two. Under the pointer while she is idle, the line gives way to a type box, **Ask Maya…**: click
-  into it and type; Return sends it once, and the words stay in the box until FriedLiver has the line (not sent, they
-  stay for another try and the line says "Not sent…"). **Escape** closes the box even with the pointer on it and throws
-  the draft away; it stays shut while the pointer rests there, and a fresh move over the button (or leaving and coming
-  back) opens it again. While you type the button never looks idle: amber while a task needs you, the working line
-  while she works (a click on it still talks instead). A task that newly needs you (or a different request), her
-  starting to hear you, or a request starting while she was idle closes the box and shows on the line; the draft stays
-  in the box for when it opens again. Late progress of the work, an answer said aloud and what a stop leaves behind do
-  not close the box the stop opened (`Orb.closesTypeBox`). For 30 seconds after a stop she does not start listening
-  again by herself. Drag
-  the button anywhere; it stays there until menu bar › **Put Maya Back at the Top**. Clicks outside its shapes go to
-  the app below, and it takes the keyboard only while you type in its box.
+  stops her at once and throws the draft away; it shows under the pointer, while you type and while she is busy.
+  **Idle** with nothing to say it is only the bars: no "ready" line. The line under it, with a coloured dot, shows only
+  when there is something to say: "muted", voice off, a note (one longer than a line wraps to two), listening and the
+  words as she hears them, what she is doing, a task that needs you with **Answer**, a paused one with **Resume**, and
+  **Done** in mint for 2.5 s once she is idle after a request voice started was answered or finished (a task in the
+  editor that finished says so the same way: "Claude finished: …") (`Orb.ackAfter`, `Orb.ackNow`; a new request, a
+  stop or an error drop it). While a task is working,
+  queued, paused or needs you, a click on the line brings the editor forward, where it is answered or resumed; the
+  Companion approves nothing. A task working on screen says what it does there instead of "Working on it" ("Looking it
+  up in docs.python.org…", "Back to …": the feed's `doing`), while it is the only one working. The bars follow the
+  microphone, each by its own weight, while she hears you (`Orb.barScales`).
+- **The type box** fades in under the button with the pointer on it (0.18 s, at once with Reduce Motion), also while
+  she works, waits, is paused or talks (not while she hears you), and stays while the pointer crosses the gap (0.18 s);
+  the line moves under it. Idle it says **Ask Maya…**; mid-task **Add to it or correct it…** (the editor adds the words
+  to the running request or queues them after the step), paused **Say how to go on…**. Click into it and type; Return
+  sends it once, and the words stay in the box until FriedLiver has the line (not sent, they stay for another try and
+  the line says "Not sent…"). **Escape** closes the box even with the pointer on it and throws the draft away; it stays
+  shut while the pointer rests there, and a fresh move over the button (or leaving and coming back) opens it again.
+  While you type the button never looks idle: amber while a task needs you, the working line while she works (a click
+  on it still talks instead). A task that newly needs you (or a different request), her starting to hear you, or a
+  request starting while she was idle closes the box, keeps it shut under the pointer and shows on the line; the draft
+  stays in the box for when it opens again. Late progress of the work, an answer said aloud and what a stop leaves
+  behind do not close the box the stop opened (`Orb.closesTypeBox`). For 30 seconds after a stop she does not start
+  listening again by herself.
+- **VoiceOver** hears what she is doing as it changes, not each word as it is heard (`Orb.spoken`); the line is a button
+  when it leads somewhere ("… Answer in FriedLiver"). The panel takes the keyboard only while you type in its box, so
+  there is no keyboard focus on the button and no Escape twice (Windows has both).
+- **Drag** the button anywhere: it is kept on the screen under it with room below for the box and the line, only its
+  see-through sides past the edges (`Orb.dragged`, `Orb.clampTo`); it stays there until menu bar › **Put Maya Back at
+  the Top**. Clicks outside its shapes go to the app below.
 - **Show the Helper (capture, copy, read)**, in the menu bar (Windows and Linux: the tray's *Helper* menu), is off
   unless you tick it: the helper is a small character for the tools (capture, copy, the shelf, reading aloud); hidden,
   what it would have said shows on the line under the orb. Its look is only a look: the wake word is always **Maya**,

@@ -165,6 +165,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         orb.onOpen = { AgentsWatcher.openEditor() }
         orb.onSetUp = { [weak self] in self?.setup.show() }
+        // "Done" a moment once a request voice started is answered or done (Orb.ackAfter).
+        voice.onReplied = { [weak self] reply, ran in self?.orb.replied(reply, wasWorking: ran) }
         orb.menu = { [weak self] in
             let menu = NSMenu()
             menu.delegate = self // filled as it opens, the same as the menu bar's
@@ -1018,6 +1020,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             character?.say(news.text) { AgentsWatcher.openEditor() }
         default:
             if reactions { character?.say(news.text, hop: true) { AgentsWatcher.openEditor() } }
+            // The orb acknowledges a task that finished ("Claude finished: …") a moment once she is idle.
+            if news.kind == "done" { orb.acknowledge(news.text) }
         }
     }
 

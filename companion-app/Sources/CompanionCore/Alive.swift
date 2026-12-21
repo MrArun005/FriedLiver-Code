@@ -203,15 +203,20 @@ public struct AgentChat: Equatable {
     /// Finer than status (the editor's taskState): queued, working, paused, waiting, done, failed or stopped. From an
     /// editor that does not write it, or one it does not know, it is said by the status.
     public let state: String
+    /// A working task voice started like a person: what it is doing on screen, one short line ("Looking it up in
+    /// docs.python.org…", "Back to Set the column width"), from the editor's feed (companionFeed.ts `doing`); else empty.
+    /// The orb's chip shows it instead of "Working on it" while it is the only task working (Orb.view).
+    public let doing: String
 
     public static let states: Set<String> = ["queued", "working", "paused", "waiting", "done", "failed", "stopped"]
 
-    public init(id: String, title: String, agent: String, status: String, ask: String = "", state: String? = nil) {
+    public init(id: String, title: String, agent: String, status: String, ask: String = "", state: String? = nil, doing: String = "") {
         self.id = id
         self.title = title
         self.agent = agent
         self.status = status
         self.ask = ask
+        self.doing = doing
         if let state, AgentChat.states.contains(state) {
             self.state = state
         } else {
@@ -263,7 +268,8 @@ public enum AgentFeed {
             for case let chat as [String: Any] in list.prefix(30) {
                 guard let id = chat["id"] as? String, let status = chat["status"] as? String, statuses.contains(status) else { continue }
                 let title = flat(chat["title"], max: 60), agent = flat(chat["agent"], max: 30)
-                chats.append(AgentChat(id: "\(pid):\(id)", title: title.isEmpty ? "A chat" : title, agent: agent.isEmpty ? "An agent" : agent, status: status, ask: flat(chat["ask"], max: 90), state: chat["state"] as? String))
+                chats.append(AgentChat(id: "\(pid):\(id)", title: title.isEmpty ? "A chat" : title, agent: agent.isEmpty ? "An agent" : agent, status: status, ask: flat(chat["ask"], max: 90), state: chat["state"] as? String,
+                                       doing: flat(chat["doing"], max: 90)))
             }
         }
         return chats

@@ -33,6 +33,8 @@ final class VoiceController {
     var panelHidden: () -> Bool = { false }
     /// ⌃⌥T to typing while the panel is hidden: what was heard and not sent goes to the orb's type box instead.
     var typeInstead: (String) -> Void = { _ in }
+    /// A reply from the editor (not one about notes), and whether a request ran before it: the orb's "Done" (Orb.ackAfter).
+    var onReplied: (VoiceReply, Bool) -> Void = { _, _ in }
     /// When the orb last stopped everything (stopAll): for Orb.quietSeconds after it nothing listens again by itself.
     private var stoppedAt: Date?
     /// Whether the request runs in the editor (started or sent, until stopped, done or an error).
@@ -497,7 +499,9 @@ final class VoiceController {
             if case .said(_, let text) = reply { lastReplyAsked = FollowUp.asks(text) } else { lastReplyAsked = false }
         }
         speak(reply)
+        let ran = running
         running = VoiceSession.running(running, after: reply)
+        onReplied(reply, ran)
         switch reply {
         case .started(_, let text), .sent(let text, _): if isListening { sent.append(text) }
         case .stopped: recent("voice: stopped")

@@ -334,6 +334,28 @@ final class PowersAndAgentsTests: XCTestCase {
         let before = [AgentChat(id: "7:d", title: "Deploy", agent: "Claude", status: "working")]
         XCTAssertEqual(AgentFeed.news(before: before, after: [chats[3]]), [], "a task the person stopped is not announced as finished")
     }
+
+    /// The look-up line (companionFeed.ts `doing`; companion-cross alive.js readFeeds): one short line, flattened and cut
+    /// to 90 characters like `ask`; absent, empty.
+    func testAWorkingTasksLookUpLineIsRead() {
+        let live = { (pid: Int) in pid == 7 }
+        let long = String(repeating: "word ", count: 30)
+        let chats = AgentFeed.read(texts: [feed(7, [
+            "{\"id\":\"a\",\"title\":\"Set the column width\",\"agent\":\"Claude\",\"status\":\"working\",\"state\":\"working\",\"doing\":\"Looking it up in docs.python.org…\"}",
+            "{\"id\":\"b\",\"title\":\"Fix login\",\"agent\":\"Claude\",\"status\":\"working\",\"state\":\"working\"}",
+            "{\"id\":\"c\",\"title\":\"Docs\",\"agent\":\"Codex\",\"status\":\"working\",\"doing\":\"Back to\\nSet the   column width\"}",
+            "{\"id\":\"d\",\"title\":\"Build\",\"agent\":\"Claude\",\"status\":\"working\",\"doing\":\"\(long)\"}",
+            "{\"id\":\"e\",\"title\":\"Odd\",\"agent\":\"Claude\",\"status\":\"working\",\"doing\":42}",
+        ].joined(separator: ","))], alive: live)
+        XCTAssertEqual(chats.map(\.doing)[0..<3], ["Looking it up in docs.python.org…", "", "Back to Set the column width"], "control characters and runs of spaces flattened")
+        XCTAssertEqual(chats[3].doing.count, 90, "cut to 90")
+        XCTAssertTrue(chats[3].doing.hasSuffix("…"))
+        XCTAssertEqual(chats[4].doing, "", "not words: none")
+        XCTAssertEqual(AgentChat(id: "x", title: "t", agent: "a", status: "working").doing, "", "an older editor: none")
+        XCTAssertEqual(Orb.view(Orb.Input(tasks: [chats[0]])).label, "Looking it up in docs.python.org…", "the orb says it")
+        XCTAssertEqual(AgentFeed.news(before: [chats[1]], after: [AgentChat(id: chats[1].id, title: "Fix login", agent: "Claude", status: "working", state: "working", doing: "Looking it up…")]),
+                       [], "a new look-up line is not news")
+    }
 }
 
 final class ReachTests: XCTestCase {
