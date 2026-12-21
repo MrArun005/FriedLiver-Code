@@ -241,6 +241,35 @@ describe('GitHub workflows', () => {
     expect(job(ci, 'extensions-windows')).not.toMatch(/^\s+needs:/m);
   });
 
+  it('runs the app-control coverage suite on a Linux desktop, on ubuntu-24.04, without gating anything, and keeps its report', () => {
+    const linux = job(read('ci.yml'), 'app-control-linux');
+    expect(linux).toContain('runs-on: ubuntu-24.04');
+    expect(linux).toContain("if: github.event_name != 'pull_request'");
+    // Not a release gate, and its failure while it settles does not fail the run.
+    expect(requiredCiJobs(Object.keys(PLATFORMS))).not.toContain('app-control-linux');
+    expect(linux).toMatch(/^ {4}continue-on-error: true$/m);
+    expect(linux).not.toMatch(/^\s+needs:/m);
+    expect(linux).not.toMatch(/secrets\./);
+    // What the helper needs, the desktop it works in, and the helper put in bin/ by its own install script.
+    const apt = (/apt-get install ((?:[^\n]*\\\n)*[^\n]*)/.exec(linux)?.[1] ?? '').replace(/\\\n/g, ' ').split(/\s+/);
+    for (const pkg of ['xvfb', 'openbox', 'xdotool', 'x11-utils', 'x11-xserver-utils', 'wmctrl', 'imagemagick', 'xinput', 'xclip', 'at-spi2-core', 'dbus-x11', 'python3-gi', 'gir1.2-atspi-2.0', 'mousepad']) {
+      expect(apt, pkg).toContain(pkg);
+    }
+    expect(linux).toContain("DISPLAY: ':99'");
+    expect(linux).toMatch(/Xvfb "\$DISPLAY" -screen 0 /);
+    expect(linux).toContain('at-spi-bus-launcher');
+    expect(linux).toContain('DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"');
+    expect(linux).toContain('run: sh extensions/friedliver-agents/native/linux/install.sh');
+    expect(linux.indexOf('native/linux/install.sh')).toBeLessThan(linux.indexOf('test/appControlCoverage.test.ts'));
+    // The suite, gated by its own variable, its log beside its JSON, both uploaded whatever happened.
+    expect(linux).toContain("FRIEDLIVER_COVERAGE: '1'");
+    expect(linux).toContain('FRIEDLIVER_COVERAGE_DIR: ${{ runner.temp }}/app-control-coverage');
+    expect(linux).toContain('npx vitest run test/appControlCoverage.test.ts 2>&1 | tee "$FRIEDLIVER_COVERAGE_DIR/coverage.log"');
+    // tee keeps the suite's exit status only with pipefail, which "shell: bash" sets.
+    expect(linux).toMatch(/defaults:\n\s+run:\n\s+shell: bash\n/);
+    expect(linux).toMatch(/- name: Action coverage \(Linux\)\n\s+if: always\(\)\n\s+uses: actions\/upload-artifact@[0-9a-f]{40} .*\n\s+with:\n\s+name: app-control-coverage-linux\n/);
+  });
+
   it('checks the newest release with the runner\'s installer when no tag is given', () => {
     const check = read('release-check.yml');
     expect(check).not.toContain('releases/latest');

@@ -506,3 +506,74 @@ jobs:
           npm ci
           npm run typecheck
           npm test
+
+  # App control on Linux (native/linux/friedliver-linux.py) on a real X11 desktop: Xvfb, openbox, the AT-SPI bus, the
+  # helper installed by native/linux/install.sh, Mousepad (the .txt default) and the runner's own Firefox, with
+  # accessibility on. The coverage suite (appControlCoverage.test.ts) runs the tasks that have a Linux counterpart and
+  # reports every other one "skipped" with why. On ubuntu-24.04, like the Linux build. Not a release gate (only the
+  # jobs scripts/platforms.mjs names are), and continue-on-error while it settles: the report it uploads is its result,
+  # and a broken safety rule still shows as this job failing.
+  app-control-linux:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 60
+    env:
+      DISPLAY: ':99'
+      # Firefox (GTK) and other GTK apps expose their controls to AT-SPI.
+      GNOME_ACCESSIBILITY: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: A desktop for app control (Xvfb, openbox, AT-SPI) and its apps
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb openbox xdotool x11-utils x11-xserver-utils wmctrl imagemagick xinput xclip \
+            at-spi2-core dbus-x11 python3-gi gir1.2-atspi-2.0 mousepad xdg-utils ffmpeg
+          command -v firefox
+          logs="$RUNNER_TEMP/app-control-coverage"
+          mkdir -p "$logs"
+          # Mousepad opens .txt files (system_open of a file), as Notepad and TextEdit do on the other runners.
+          editor=$(grep -l '^Exec=.*mousepad' /usr/share/applications/*.desktop | head -n 1)
+          xdg-mime default "$(basename "$editor")" text/plain
+          xdg-mime query default text/plain
+          Xvfb "$DISPLAY" -screen 0 1920x1080x24 -nolisten tcp > "$logs/xvfb.log" 2>&1 &
+          for _ in $(seq 50); do xdpyinfo > /dev/null 2>&1 && break; sleep 0.2; done
+          xdpyinfo | grep dimensions
+          # A session bus for the steps after this one, and the accessibility bus on it.
+          eval "$(dbus-launch --sh-syntax)"
+          echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
+          launcher=$(ls /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher 2> /dev/null | head -n 1)
+          "$launcher" --launch-immediately > "$logs/at-spi.log" 2>&1 &
+          openbox > "$logs/openbox.log" 2>&1 &
+          for _ in $(seq 50); do wmctrl -m > /dev/null 2>&1 && break; sleep 0.2; done
+          wmctrl -m
+          /usr/bin/python3 -I -c 'import gi; gi.require_version("Atspi", "2.0"); from gi.repository import Atspi; print("AT-SPI desktop:", Atspi.get_desktop(0).get_name())'
+      - run: npm ci
+      - name: The Linux helper, installed
+        run: sh extensions/friedliver-agents/native/linux/install.sh
+      - name: Action coverage suite (Linux)
+        timeout-minutes: 45
+        working-directory: extensions/friedliver-agents
+        env:
+          FRIEDLIVER_COVERAGE: '1'
+          FRIEDLIVER_COVERAGE_ONLY: ${{ inputs.coverage_only }}
+          FRIEDLIVER_COVERAGE_DIR: ${{ runner.temp }}/app-control-coverage
+        run: |
+          npm ci
+          npx vitest run test/appControlCoverage.test.ts 2>&1 | tee "$FRIEDLIVER_COVERAGE_DIR/coverage.log"
+      - name: Action coverage (Linux)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-control-coverage-linux
+          path: ${{ runner.temp }}/app-control-coverage
+          if-no-files-found: warn
