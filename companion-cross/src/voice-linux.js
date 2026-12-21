@@ -209,6 +209,7 @@ function chromiumMic({ BrowserWindow, session, ipcMain }, dir, { timeoutMs = 800
   const settle = (fn) => { const c = current; if (!c) return; clearTimeout(c.timer); fn(c); };
   ipcMain.on('mic:started', (e, id) => {
     if (!mine(e.sender) || !current || current.id !== id || current.started) return;
+    if (process.env.COMPANION_DEBUG) console.log(`microphone (${partition}): open`);
     settle((c) => { c.started = true; c.resolve({ close: () => stop(c.id) }); });
   });
   ipcMain.on('mic:audio', (e, id, samples, rate) => {
@@ -219,6 +220,8 @@ function chromiumMic({ BrowserWindow, session, ipcMain }, dir, { timeoutMs = 800
   ipcMain.on('mic:error', (e, id, message) => {
     if (!mine(e.sender) || !current || current.id !== id) return;
     const why = String(message || 'no reason given').slice(0, 200);
+    // The browser's own words (NotFoundError, NotAllowedError, ...): the bubble says only "No microphone found".
+    if (process.env.COMPANION_DEBUG) console.log(`microphone (${partition}): ${why}`);
     settle((c) => { current = null; if (c.started) c.onError(why); else c.reject(new Error(why)); });
   });
 
@@ -259,6 +262,7 @@ function chromiumMic({ BrowserWindow, session, ipcMain }, dir, { timeoutMs = 800
       current = { id, onAudio, onError, resolve, reject, started: false, timer: null };
       current.timer = setTimeout(() => {
         if (!current || current.id !== id) return;
+        if (process.env.COMPANION_DEBUG) console.log(`microphone (${partition}): no answer in ${timeoutMs} ms`);
         reject(new Error('no answer from the microphone'));
         stop(id);
       }, timeoutMs);

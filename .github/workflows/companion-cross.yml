@@ -204,8 +204,9 @@ jobs:
             companion-cross/dist/*.deb
           if-no-files-found: warn
       # "Hey Maya, open the text editor and type hello", said aloud to the real Companion (electron . under Xvfb):
-      # PulseAudio with a null sink whose monitor is the default source, so what is played into the sink is what the
-      # app's microphone hears; the sentence spoken by Piper as the voice bench makes its clips (voice-bench.yml, the
+      # PulseAudio with a null sink, and a source remapped from its monitor (maya_mic) as the default source, so what is
+      # played into the sink is what the app's microphone hears: a plain source, not a monitor, as a real microphone is
+      # (run 50786692802 with the monitor itself as the default: the app said "No microphone found"); the sentence spoken by Piper as the voice bench makes its clips (voice-bench.yml, the
       # same pinned voice and checksums); the wake word turned on in the app's settings file (off by default on
       # Linux); a stand-in FriedLiver on the voice link records what arrives, and the request must be among it. The
       # screen is recorded with ffmpeg (x11grab). Last in the job, so a miss here does not hold back the packages.
@@ -217,8 +218,11 @@ jobs:
           pulseaudio --check 2>/dev/null || pulseaudio -D --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=maya_sink sink_properties=device.description=maya_sink
           pactl set-default-sink maya_sink
-          pactl set-default-source maya_sink.monitor
-          pactl info | grep -E 'Default (Sink|Source)'
+          pactl load-module module-remap-source master=maya_sink.monitor source_name=maya_mic source_properties=device.description=maya_mic
+          pactl set-default-source maya_mic
+          pactl info | grep -E 'Default (Sink|Source)|Server String'
+          pactl list short sources
+          echo "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-unset} PULSE_SERVER=${PULSE_SERVER:-unset}"
           python3 -m venv "$RUNNER_TEMP/piper"
           "$RUNNER_TEMP/piper/bin/pip" install -q piper-tts==1.9.2
           base=https://huggingface.co/rhasspy/piper-voices/resolve/58a8b9408e89ae616f72cdef2df05ebce43aa58d/en/en_US/ljspeech/high
