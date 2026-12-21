@@ -999,6 +999,8 @@ describe('the voice link', () => {
     expect(got).toEqual([{ type: 'typed', text: 'and make it bold', id }]);
     // `got` settles the line; it is never passed on as a reply to show, and the other Companion hears nothing of it.
     expect(replies).toEqual([{ type: 'ready', workspace: 'shop', acks: true }]);
+    // The bystander's own ready may still be on its way (CI's Linux runner: checked before it came, run 50863490318).
+    await waitFor(() => other.length > 0, 3000);
     expect(other).toEqual([{ type: 'ready', workspace: 'shop', acks: true }]);
     // Taking it failed: no got, so the Companion keeps the draft and says FriedLiver did not answer.
     fail = true;

@@ -15,7 +15,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
-import { JXA, jxa, SystemControl, winPowerShell, type SystemDeps } from '../src/host/system';
+import { JXA, jxa, SystemControl, winPowerShell, type Prepared, type SystemDeps } from '../src/host/system';
 import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
 import { controlRisk, IDLE_WATCHED_MS, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
@@ -1297,9 +1297,16 @@ function resumeBridge(sys: SystemControl, request: string, prepares: number[]) {
     cancel: async () => {},
     system: {
       settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
-      prepare: (call) => {
+      // The check just before acting may be the cheap one (Prepared.again: the app asked once more, not a whole
+      // prepare): it is counted as a prepare too, as it reads the window as it is now.
+      prepare: async (call) => {
         prepares.push(Date.now());
-        return sys.prepare(call);
+        const counted = (p: Prepared): Prepared => {
+          const again = p.again?.bind(p);
+          if (!again) return p;
+          return Object.assign(p, { again: async () => { prepares.push(Date.now()); const q = await again(); return q && counted(q); } });
+        };
+        return counted(await sys.prepare(call));
       },
       paused: () => sys.paused(),
       resume: () => sys.resume(),

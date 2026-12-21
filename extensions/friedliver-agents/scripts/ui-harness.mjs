@@ -2950,7 +2950,7 @@ async function firstRunChecks({ open, check }) {
         check(scroll <= 1, `${tag}: nothing wider than the page (${scroll}px)`);
         await shot(p, `first-run-${tag}`);
         if (width === 900 && tone === 'dark') {
-          if (platform === 'linux') check(!(await p.locator('.setup-stepper').count()) && text.includes('not supported on Linux'), 'Linux: the agent only, and why');
+          if (platform === 'linux') check(!(await p.locator('.setup-stepper').count()) && /App control works here \(Linux\)|App control is not on here: on Linux it needs/.test(text), 'Linux: the agent only, and why');
           if (step === 'agent' && platform === 'mac') {
             await p.locator('[data-agent="codex"]').click();
             check((await posted(p)).some((m) => m.type === 'choose' && m.choices?.agent === 'codex'), 'picking an agent sends its name');

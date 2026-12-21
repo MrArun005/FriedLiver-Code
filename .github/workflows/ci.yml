@@ -551,7 +551,10 @@ jobs:
           # A session bus for the steps after this one, and the accessibility bus on it.
           eval "$(dbus-launch --sh-syntax)"
           echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
-          launcher=$(ls /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher 2> /dev/null | head -n 1)
+          # Not `ls a b | head`: ls exits 2 when one of them is missing, and the step runs with pipefail.
+          launcher=''
+          for l in /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher; do [ -x "$l" ] && { launcher=$l; break; }; done
+          [ -n "$launcher" ] || { echo 'at-spi-bus-launcher not found'; exit 1; }
           "$launcher" --launch-immediately > "$logs/at-spi.log" 2>&1 &
           openbox > "$logs/openbox.log" 2>&1 &
           for _ in $(seq 50); do wmctrl -m > /dev/null 2>&1 && break; sleep 0.2; done
