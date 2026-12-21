@@ -28,6 +28,8 @@ import { installCommandFor } from './signin';
 import { controlPlatform, systemSettings } from './system';
 import { cleanSites, siteHost } from '../shared/doitSites';
 import { webviewHtml, webviewOptions } from './webviews';
+import { userSetting } from './settings';
+import { DEFAULT_SEARCH_URL, researchSettingsOf, searchUrlProblem, type ResearchChange, type ResearchView } from '../shared/research';
 
 export const ACCOUNTS_PANEL = 'friedliver.accountsPanel';
 
@@ -70,6 +72,7 @@ export class AccountsPage implements vscode.Disposable {
       accounts.onDidUpdate(() => this.refresh()),
       vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('friedliver.links.openIn') && this.refresh()),
       vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('friedliver.system') && this.refresh()),
+      vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('friedliver.research') && this.refresh()),
     );
   }
 
@@ -145,7 +148,7 @@ export class AccountsPage implements vscode.Disposable {
     });
     const links = vscode.workspace.getConfiguration('friedliver.links').get('openIn') === 'external' ? 'external' : 'builtin';
     const custom = customAgents();
-    return { cards, links, system: this.systemView(), ...(this.focus ? { focus: this.focus } : {}), ...(custom.length ? { custom: [...custom] } : {}), ...(this.form ? { form: this.form } : {}) };
+    return { cards, links, system: this.systemView(), research: this.researchView(), ...(this.focus ? { focus: this.focus } : {}), ...(custom.length ? { custom: [...custom] } : {}), ...(this.form ? { form: this.form } : {}) };
   }
 
   /** A custom agent's settings for the form's Edit; its secret variables by name only. */
@@ -160,6 +163,36 @@ export class AccountsPage implements vscode.Disposable {
     const off = new Set(unsupportedOn(platform));
     const tools = Object.fromEntries(Object.entries(settings.tools).map(([t, on]) => [t, on && !off.has(t as SystemTool)])) as Record<SystemTool, boolean>;
     return { supported: platform !== 'other', platform, enabled: settings.enabled, fullAutoAllowed: settings.fullAutoAllowed, handsFree: settings.handsFree, appControl: settings.appControl, whileIWork: settings.whileIWork, secondCheck: settings.secondCheck, tools, doitOnlyListedSites: settings.doitOnlyListedSites, doitSites: settings.doitSites };
+  }
+
+  /** "Research": friedliver.research from the user's own settings (a workspace's are not read), and whether app control is on. */
+  private researchView(): ResearchView {
+    const config = vscode.workspace.getConfiguration('friedliver.research');
+    const s = researchSettingsOf((key) => userSetting(config.inspect<unknown>(key)).value);
+    const platform = controlPlatform();
+    const appControl = platform !== null && systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).enabled;
+    return { ...s, appControl };
+  }
+
+  /** One research setting in the user's own settings. */
+  private async setResearch(change: ResearchChange): Promise<void> {
+    await vscode.workspace.getConfiguration('friedliver.research').update(change.key, change.value, vscode.ConfigurationTarget.Global);
+    this.log(`Research: ${change.key} set to ${String(change.value)}.`);
+  }
+
+  /** friedliver.research.searchUrl: asked for here, checked before it is kept (searchUrlProblem). Empty puts the default back. */
+  private async editSearchUrl(): Promise<void> {
+    const config = vscode.workspace.getConfiguration('friedliver.research');
+    const now = this.researchView().searchUrl;
+    const url = await vscode.window.showInputBox({
+      title: 'Search page for research',
+      prompt: `An https address with %s where the search words go. Leave it empty for the default, ${DEFAULT_SEARCH_URL}.`,
+      value: now,
+      validateInput: (v) => (v.trim() ? searchUrlProblem(v) : undefined),
+    });
+    if (url === undefined) return;
+    await config.update('searchUrl', url.trim() ? url.trim() : undefined, vscode.ConfigurationTarget.Global);
+    this.log(`Research: search page set to ${url.trim() || DEFAULT_SEARCH_URL}.`);
   }
 
   /** friedliver.system.doitOnlyListedSites in the user's own settings; turning it off (Do it on every site again) asks first. */
@@ -321,6 +354,12 @@ export class AccountsPage implements vscode.Disposable {
         return;
       case 'setWhileIWork':
         await this.setWhileIWork(m.mode);
+        return;
+      case 'setResearch':
+        await this.setResearch(m.change);
+        return;
+      case 'editSearchUrl':
+        await this.editSearchUrl();
         return;
       case 'setSecondCheck':
         await this.setSecondCheck(m.mode);

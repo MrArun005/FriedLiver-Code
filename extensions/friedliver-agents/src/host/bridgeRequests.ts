@@ -21,6 +21,7 @@ import { agentList, chatList, renderChat } from './transcript';
 import { meterLine, NO_BUDGET, reportedFor, share, UsageMeter, type Budget } from '../shared/usageMeter';
 import { needsDesktop, screenWaitText, type DesktopLock } from './desktopLock';
 import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
+import { StuckWatch } from '../shared/research';
 
 /** A control on the browser page as browser.ts reads it: what webRisk weighs, its site and how the card names it. */
 export type BrowserTarget = WebTarget & { origin: string; what: string };
@@ -196,6 +197,8 @@ export class BridgeRequests {
   private readonly systemRate = new RateLimit();
   /** Reads are counted on their own (SYSTEM_LIMITS.readsPerMinute). */
   private readonly readRate = new RateLimit(SYSTEM_LIMITS.readsPerMinute);
+  /** When a chat should look something up instead of trying again (shared/research.ts): a note on its next window read. */
+  private readonly stuck = new StuckWatch();
   /** What each chat's app-control session used, against the person's budget (usageMeter.ts). */
   private readonly meter = new UsageMeter();
   /**
@@ -549,11 +552,13 @@ export class BridgeRequests {
       const { text, summary } = caller?.likeAPerson && sys?.asAPerson ? await sys.asAPerson(step) : await step();
       log(`ok: ${summary}`);
       record(true, { result: text });
-      return text;
+      // Stuck (the same step twice, or "not there" twice): the next window read says to look it up first.
+      return caller ? this.stuck.after(this.chat(caller.id) ?? caller, call, true, text) : text;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       log(`not done: ${message}`);
       record(false, { error: message });
+      if (caller) this.stuck.after(this.chat(caller.id) ?? caller, call, false, message);
       throw err;
     }
   }

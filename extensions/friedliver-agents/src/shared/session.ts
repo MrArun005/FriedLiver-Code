@@ -3,6 +3,7 @@
 // each agent's own modes. Pure, so the host and the webviews agree.
 import type * as acp from '@agentclientprotocol/sdk';
 import type { AgentKey, ChatView, TokenTally, TurnUsage } from './model';
+import type { ResearchMode } from './research';
 
 /** FriedLiver's own say over what an agent may do without asking, per chat. */
 export type ApprovalLevel = 'ask' | 'edits' | 'full';
@@ -520,6 +521,28 @@ export const CLAUDE_READ_ONLY_META = {
 export const CLAUDE_LIKE_A_PERSON_META = {
   claudeCode: { options: { disallowedTools: ['Bash', 'Read', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Agent', 'Task'] } },
 };
+
+/** The web tools of Claude's own (WebFetch, WebSearch): off where research is on screen or off (shared/research.ts). */
+const CLAUDE_WEB_TOOLS = ['WebFetch', 'WebSearch'];
+
+/** Like a person, with friedliver.research.mode "agent": its own web search and fetch stay, nothing else off screen. */
+export const CLAUDE_LIKE_A_PERSON_WEB_META = {
+  claudeCode: { options: { disallowedTools: CLAUDE_LIKE_A_PERSON_META.claudeCode.options.disallowedTools.filter((t) => !CLAUDE_WEB_TOOLS.includes(t)) } },
+};
+
+/** A typed chat that researches on screen or not at all: only its own web search and fetch are off. */
+export const CLAUDE_NO_WEB_META = {
+  claudeCode: { options: { disallowedTools: [...CLAUDE_WEB_TOOLS] } },
+};
+
+/**
+ * Claude's session options for a chat (not read-only), by whether voice started it like a person and how it
+ * researches (shared/research.ts researchOf): undefined for a typed chat that uses its own tools, as before.
+ */
+export function claudeMetaFor(likeAPerson: boolean, research: ResearchMode): { claudeCode: { options: { disallowedTools: string[] } } } | undefined {
+  if (likeAPerson) return research === 'agent' ? CLAUDE_LIKE_A_PERSON_WEB_META : CLAUDE_LIKE_A_PERSON_META;
+  return research === 'agent' ? undefined : CLAUDE_NO_WEB_META;
+}
 
 /** The usage tooltip's lines about tokens: what FriedLiver saved here (an estimate against the naive way) and the prompt cache's share. */
 export function savedLines(t: TokenTally | undefined): string[] {

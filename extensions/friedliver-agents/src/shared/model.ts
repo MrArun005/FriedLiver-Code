@@ -340,6 +340,11 @@ export interface ChatView {
    * screen (FriedLiver's system_* tools, in front, where the person can watch) and its off-screen tools are refused.
    */
   likeAPerson?: true;
+  /**
+   * How it looks things up (friedliver.research, shared/research.ts), set when it differs from before that setting:
+   * absent, a like-a-person chat looks up on screen and any other uses its own tools (research.ts researchOf).
+   */
+  research?: 'onScreen' | 'agent' | 'off';
   agent: AgentKey;
   /** Agent name, numbered when several chats use the same agent. */
   label: string;

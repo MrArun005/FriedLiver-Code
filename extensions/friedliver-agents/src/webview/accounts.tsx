@@ -8,6 +8,7 @@ import { AGENT_EXAMPLE, AGENT_GLYPHS, EMPTY_DRAFT, idFromName, looksSecret, vali
 import { age, setCustomAgents, type AgentKey } from '../shared/model';
 import type { SessionOption } from '../shared/session';
 import { NEVER_ALWAYS, SYSTEM_TOOLS, SYSTEM_WORDS, unsupportedOn, type SystemSettingsView } from '../shared/system';
+import { RESEARCH_MODES, RESEARCH_WORDS, type ResearchView } from '../shared/research';
 import { Glyph, Icon, Popover, send } from './common';
 import { AgentMark, BrandMark, Button, Field, IconButton, Input, MarkSvg, MenuItem, Segmented, selectTrigger, Toggle } from './ui';
 
@@ -98,6 +99,7 @@ function Page() {
         <Card key={card.agent} card={card} focused={view.focus?.agent === card.agent} onEdit={card.custom ? () => setForm({ draft: card.custom!, editing: card.custom!.id, n: Date.now() }) : undefined} />
       ))}
       {view.system && <SystemCard s={view.system} />}
+      {view.research && <ResearchCard r={view.research} />}
     </main>
   );
 }
@@ -249,6 +251,69 @@ function SystemCard({ s }: { s: SystemSettingsView }) {
             Maya and hands-free…
           </Button>
         </p>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * "Research": how chats look things up when asked how to do something or when stuck (friedliver.research,
+ * shared/research.ts). Built from the page's existing classes and the design system's Segmented and Toggle.
+ */
+function ResearchCard({ r }: { r: ResearchView }) {
+  const onScreen = r.mode === 'onScreen';
+  let host = r.searchUrl;
+  try {
+    host = new URL(r.searchUrl.split('%s').join('x')).host;
+  } catch {
+    // Shown as it is.
+  }
+  return (
+    <section class="acct-card" aria-labelledby="research-title">
+      <div class="acct-top">
+        <h2 id="research-title">Research</h2>
+      </div>
+      <p class="acct-note hint">When you ask how to do something, or an agent gets stuck, this is how it finds out.</p>
+      <div class="acct-block">
+        <h3>Mode</h3>
+        <Segmented
+          label="Research mode"
+          value={r.mode}
+          onChange={(value) => send({ type: 'setResearch', change: { key: 'mode', value } })}
+          options={RESEARCH_MODES.map((m) => ({ value: m, label: RESEARCH_WORDS[m].label }))}
+        />
+        <p class="hint">{RESEARCH_WORDS[r.mode].hint}</p>
+      </div>
+      <div class="acct-block">
+        <div class="acct-top">
+          <h3>Typed chats too</h3>
+          <Switch label="Typed chats too" on={r.typedChats} onChange={(value) => send({ type: 'setResearch', change: { key: 'typedChats', value } })} />
+        </div>
+        <p class="hint">
+          Off (the default): only chats you start by voice research this way; typed chats use the agent&rsquo;s own tools, as before.
+          {r.typedChats && onScreen && !r.appControl ? ' Mac & Windows control is off, so typed chats still use their own tools and say so.' : ''}
+        </p>
+      </div>
+      <div class="acct-block">
+        <div class="acct-top">
+          <h3>Official docs first</h3>
+          <Switch label="Official docs first" on={r.preferOfficialDocs} disabled={r.mode === 'off'} onChange={(value) => send({ type: 'setResearch', change: { key: 'preferOfficialDocs', value } })} />
+        </div>
+        <p class="hint">The maker&rsquo;s own documentation before a web search. Off: the search page first.</p>
+        <h3>Pages per question</h3>
+        <Segmented
+          label="Pages per question"
+          value={String(r.maxPages)}
+          onChange={(value) => send({ type: 'setResearch', change: { key: 'maxPages', value: Number(value) } })}
+          options={[...new Set(['1', '2', '3', '5', String(r.maxPages)])].map((n) => ({ value: n, label: n, disabled: r.mode === 'off' }))}
+        />
+        <p class="acct-note">
+          Search page: <code>{host}</code>{' '}
+          <Button variant="link" onClick={() => send({ type: 'editSearchUrl' })}>
+            Change…
+          </Button>
+        </p>
+        {r.searchUrlProblem && <p class="hint">Your search page was not used: {r.searchUrlProblem}</p>}
       </div>
     </section>
   );

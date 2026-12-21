@@ -4,6 +4,7 @@ import type { SecondCheck } from './secondCheck';
 import { controlRisk, keysRisk, type UiMode, type WorkMode } from './appControlMode';
 import { isSettingsApp } from './screenRisk';
 import { BACK_TO, LOOKING_UP } from './likeAPerson';
+import { DEFAULT_RESEARCH, likeAPersonOwnTools, NO_RESEARCH, researchSteps, type ResearchMode, type ResearchSettings } from './research';
 
 export const SYSTEM_TOOLS = [
   'system_open',
@@ -251,17 +252,26 @@ export const HANDS_FREE_BRIEF = [
  * the computer like me. The AI model should just be a person who clicks, not someone who researches ... open the
  * official docs, find it there, and continue the task from where you felt stuck." FriedLiver also takes the agent's
  * off-screen tools away where it can (core.ts): this says what to do instead. The two look-up notes are what the
- * Companion's chip shows (likeAPerson.ts lookupChip).
+ * Companion's chip shows (likeAPerson.ts lookupChip). How it looks things up follows friedliver.research
+ * (shared/research.ts): on screen by default; its own web tools with "agent"; not at all with "off".
  */
-export const LIKE_A_PERSON_BRIEF = [
-  'FriedLiver: this request was spoken to Maya, who uses this computer the way the person does, where they can watch.',
-  "Do it only through what is on the screen, with FriedLiver's system_* tools (system_open, system_apps, system_window, system_ui_read, system_ui_act, system_ui_point, system_ui_keys, system_ui_type).",
-  'Never use your own web search, web fetch, shell or terminal, file reading or writing, or sub-agents for it, even where you have them: FriedLiver refuses them in this chat.',
-  "When you do not know how to do a step or need a fact, look it up on screen. First say in one short line what you are looking up and where. Open the official documentation or the official site, the vendor's own domain first, with system_open and its url: it opens in the person's browser (add `in` with a browser's name from system_apps to pick one). Use the site's own search there, and read the page with system_ui_read.",
-  `Record it with task_checkpoint: once the page is open, done "${LOOKING_UP} <site>" with the step you were stuck on as the evidence; once you have the answer, done "${BACK_TO} <that step>" with what you learned and the page it is on as the evidence.`,
-  'Then go back to the app (system_window, or system_open with the app) and continue from that step: do not start over, and do not redo the steps your checkpoints list. Keep the person\'s apps in front where they can see them.',
-  'If the request can only be done by editing files or running commands, such as changing code in a project, do not do it another way: say in one sentence that in this mode you work only on the screen, and that setting Voice: Mode to "agent" lets you do it.',
-].join(' ');
+export function likeAPersonBrief(research: ResearchSettings = DEFAULT_RESEARCH, mode: ResearchMode = 'onScreen'): string {
+  return [
+    'FriedLiver: this request was spoken to Maya, who uses this computer the way the person does, where they can watch.',
+    "Do it only through what is on the screen, with FriedLiver's system_* tools (system_open, system_apps, system_window, system_ui_read, system_ui_act, system_ui_point, system_ui_keys, system_ui_type).",
+    likeAPersonOwnTools(mode),
+    mode === 'onScreen'
+      ? researchSteps(research)
+      : mode === 'off'
+        ? NO_RESEARCH
+        : `When you do not know how to do a step or need a fact, look it up with your own web search, at most ${research.maxPages} page${research.maxPages === 1 ? '' : 's'}, and record task_checkpoint done "${LOOKING_UP} <site>", then "${BACK_TO} <that step>" with what you learned.`,
+    'Then go back to the app (system_window, or system_open with the app) and continue from that step: do not start over, and do not redo the steps your checkpoints list. Keep the person\'s apps in front where they can see them.',
+    'If the request can only be done by editing files or running commands, such as changing code in a project, do not do it another way: say in one sentence that in this mode you work only on the screen, and that setting Voice: Mode to "agent" lets you do it.',
+  ].join(' ');
+}
+
+/** The brief with the default research settings: on screen, official docs first, at most three pages. */
+export const LIKE_A_PERSON_BRIEF = likeAPersonBrief();
 
 export const HANDS_FREE_CONFIRM = {
   title: 'Turn on hands-free?',

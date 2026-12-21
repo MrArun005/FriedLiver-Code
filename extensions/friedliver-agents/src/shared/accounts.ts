@@ -8,6 +8,7 @@ import { isUiMode, isWorkMode, type UiMode, type WorkMode } from './appControlMo
 import { isSecondCheck, type SecondCheck } from './secondCheck';
 import { isSystemTool, type SystemSettingsView, type SystemTool } from './system';
 import { defaultChoices, offers, optionKey, type AgentDefaults, type SessionOption } from './session';
+import { parseResearchChange, type ResearchChange, type ResearchView } from './research';
 
 export type SignInState = 'signed-in' | 'needs-sign-in' | 'not-installed' | 'error';
 /** A built-in agent from an AI company; custom agents and Demo aren't. */
@@ -417,6 +418,8 @@ export interface AccountsView {
   links: LinkMode;
   /** "Mac & Windows control": the system_* tools' settings. */
   system?: SystemSettingsView;
+  /** "Research": how chats look things up (friedliver.research, shared/research.ts). */
+  research?: ResearchView;
   /** The custom agents (names and marks only), so the page draws their marks. */
   custom?: CustomAgent[];
   /** Grows each time "Add Agent…" opens the page on the form. */
@@ -468,6 +471,10 @@ export type AccountsMessage =
   | { type: 'removeDoitSite'; site: string }
   /** friedliver.system.secondCheck (the host confirms going back to the rules alone). */
   | { type: 'setSecondCheck'; mode: SecondCheck }
+  /** friedliver.research.mode, .typedChats, .preferOfficialDocs or .maxPages (shared/research.ts). */
+  | { type: 'setResearch'; change: ResearchChange }
+  /** friedliver.research.searchUrl: the host asks for the address and checks it. */
+  | { type: 'editSearchUrl' }
   /** Shows the "FriedLiver: System Actions" log. */
   | { type: 'systemLog' }
   /** Opens Set Up App Control, or the app control history. */
@@ -502,6 +509,11 @@ export function parseAccountsMessage(raw: unknown, shown: readonly AgentKey[]): 
   if (m.type === 'removeDoitSite') return typeof m.site === 'string' && m.site.length <= 300 ? { type: 'removeDoitSite', site: m.site } : null;
   if (m.type === 'setWhileIWork') return isWorkMode(m.mode) ? { type: 'setWhileIWork', mode: m.mode } : null;
   if (m.type === 'setSecondCheck') return isSecondCheck(m.mode) ? { type: 'setSecondCheck', mode: m.mode } : null;
+  if (m.type === 'setResearch') {
+    const change = parseResearchChange(m.change);
+    return change ? { type: 'setResearch', change } : null;
+  }
+  if (m.type === 'editSearchUrl') return { type: 'editSearchUrl' };
   if (m.type === 'setSystem') {
     const key = m.key;
     return (key === 'enabled' || key === 'fullAutoAllowed' || key === 'handsFree' || isSystemTool(key)) && typeof m.value === 'boolean' ? { type: 'setSystem', key, value: m.value } : null;

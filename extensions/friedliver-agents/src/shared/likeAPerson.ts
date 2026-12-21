@@ -58,6 +58,8 @@ export function friedLiverScreenToolName(name: string | undefined, title?: strin
 /** How the agent names a look-up and the way back in task_checkpoint's `done` (LIKE_A_PERSON_BRIEF): the Companion's chip says them. */
 export const LOOKING_UP = 'Looking it up:';
 export const BACK_TO = 'Back to:';
+/** How the agent names a web search it opened on screen (shared/research.ts researchSteps): the chip says it too. */
+export const SEARCHING = 'Searching:';
 
 const CHIP = 80;
 function chipLine(text: string): string {
@@ -68,8 +70,9 @@ function chipLine(text: string): string {
 
 /**
  * What the Companion's chip says a like-a-person task is doing, from its latest look-up note: "Looking it up in
- * docs.python.org…" while it reads the docs, "Back to Set the column width" once it went back. Undefined when its
- * latest note is neither, or names nothing.
+ * docs.python.org…" while it reads the docs, "Searching: freeze top row excel…" while it reads a search page it
+ * opened (friedliver.research), "Back to Set the column width" once it went back. Undefined when its latest note is
+ * none of those, or names nothing.
  */
 export function lookupChip(progress: readonly Checkpoint[] | undefined): string | undefined {
   for (let i = (progress?.length ?? 0) - 1; i >= 0; i--) {
@@ -78,6 +81,10 @@ export function lookupChip(progress: readonly Checkpoint[] | undefined): string 
     if (starts(LOOKING_UP)) {
       const site = chipLine(done.slice(LOOKING_UP.length));
       return site ? `Looking it up in ${site}…` : undefined;
+    }
+    if (starts(SEARCHING)) {
+      const words = chipLine(done.slice(SEARCHING.length));
+      return words ? `${SEARCHING} ${words}…` : undefined;
     }
     if (starts(BACK_TO)) {
       const step = chipLine(done.slice(BACK_TO.length));

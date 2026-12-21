@@ -931,6 +931,55 @@
             "friedliver:mac-windows-only"
           ]
         },
+        "friedliver.research.mode": {
+          "type": "string",
+          "default": "onScreen",
+          "enum": [
+            "onScreen",
+            "agent",
+            "off"
+          ],
+          "enumItemLabels": [
+            "On screen",
+            "Agent's own tools",
+            "Off"
+          ],
+          "enumDescriptions": [
+            "When you ask how to do something, or it gets stuck, it opens the official docs (or a search page) in your browser, reads them where you can watch, then carries on. Its own hidden web search and fetch are off.",
+            "It may search and read the web with its own tools, in the background, as agents do in typed chats today.",
+            "No web research at all: when it does not know how, it says so instead of guessing."
+          ],
+          "scope": "application",
+          "markdownDescription": "How a chat finds out what it does not know: when you ask how to do something (\"how do I…\", \"why does…\") or it gets stuck. **On screen** (the default): it opens the maker's official docs, or a search page, in your browser, reads at most a few pages where you can watch, notes what it learned, and then carries on from where it was stuck, or answers and names the pages it read. Its own web search and fetch are refused (Claude's are switched off). **Agent's own tools**: it may search and read the web itself, in the background. **Off**: no web research; it says what it does not know. Applies to chats you start by voice; to typed chats only with **Research: Typed Chats** on. See docs/VOICE.md, \"Research the way a person does\"."
+        },
+        "friedliver.research.typedChats": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "Typed chats research the same way as voice chats (**Research: Mode**). Off (the default): typed chats keep the agent's own web tools, as before, because they are mostly coding work where the agent's own look-ups are expected and quicker. On screen also needs Mac & Windows control on; without it a typed chat uses its own tools and says so."
+        },
+        "friedliver.research.searchUrl": {
+          "type": "string",
+          "default": "https://duckduckgo.com/?q=%s",
+          "pattern": "^https://\\S*%s\\S*$",
+          "patternErrorMessage": "An https address with %s where the search words go.",
+          "scope": "application",
+          "markdownDescription": "The search page a chat opens in your browser when the official docs do not have the answer: an https address with `%s` where the words go. The default is DuckDuckGo: no account needed, and its own privacy policy says it keeps no search history tied to you. Another address with `%s` after the site's name works too, such as `https://www.startpage.com/do/search?q=%s`. An address that is not https, or has `%s` in the site's name, is not used: the default is."
+        },
+        "friedliver.research.preferOfficialDocs": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "Look in the maker's own documentation (their own website) before a web search. Off: the search page first, official docs first among its results."
+        },
+        "friedliver.research.maxPages": {
+          "type": "integer",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 10,
+          "scope": "application",
+          "markdownDescription": "The most pages a chat opens and reads for one question (1 to 10). More pages is slower and is grinding again, only on screen."
+        },
         "friedliver.agents.claude.command": {
           "scope": "machine",
           "type": "string",

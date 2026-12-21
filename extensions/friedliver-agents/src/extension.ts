@@ -61,6 +61,7 @@ import { testAgentsOn, userSetting } from './host/settings';
 import { takeStartHidden } from './host/startHidden';
 import { voiceModel } from './shared/voiceModel';
 import { voiceModeOf } from './shared/likeAPerson';
+import { researchSettingsOf } from './shared/research';
 import { controlPlatform } from './host/controlPlatform';
 import { LiveView } from './host/liveView';
 import { liveWritingOf, showsLive } from './shared/liveWrite';
@@ -456,6 +457,8 @@ export class Controller {
         done: (summary) => void vscode.window.setStatusBarMessage(`$(device-desktop) Agent used: ${plainText(summary).replace(/\$\(/g, '$ (')}`, 5000),
       },
       approvalDefault: () => this.approvalDefault(),
+      // The user's own settings only: a repository must not choose how agents look things up.
+      research: () => ({ settings: researchSettingsOf((key) => userSetting(vscode.workspace.getConfiguration('friedliver.research').inspect<unknown>(key)).value), appControl: this.appControlOn() }),
       whileWorking: () => (vscode.workspace.getConfiguration('friedliver.agents').get<string>('whileWorking') === 'queue' ? 'queue' : 'steer'),
       // User settings only: a repository must not lift Full auto's hard limits.
       fullAutoGuards: () => userSetting(vscode.workspace.getConfiguration('friedliver.approvals').inspect<unknown>('fullAutoGuards')).value !== false,
@@ -2885,6 +2888,11 @@ export class Controller {
    */
   private voiceLikeAPerson(): boolean {
     if (voiceModeOf(vscode.workspace.getConfiguration('friedliver.voice').get<unknown>('mode')) !== 'likeAPerson') return false;
+    return this.appControlOn();
+  }
+
+  /** Whether app control works here and is on: what a chat that works or looks things up on screen needs. */
+  private appControlOn(): boolean {
     return controlPlatform() !== null && systemSettings((key) => vscode.workspace.getConfiguration('friedliver.system').inspect<unknown>(key)).enabled;
   }
 

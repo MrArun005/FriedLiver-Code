@@ -44,7 +44,7 @@ import {
   type OptionChoice,
   type SessionOption,
   readOnlyChoice,
-  CLAUDE_LIKE_A_PERSON_META,
+  claudeMetaFor,
   CLAUDE_READ_ONLY_META,
   FULL_AUTO_BROWSER,
   FULL_AUTO_CONFIRM,
@@ -54,7 +54,8 @@ import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from
 import { approvalOf, type Approvable } from '../shared/approval';
 import { overwritesFiles } from '../shared/commandWords';
 import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
-import { HANDS_FREE_BRIEF, LIKE_A_PERSON_BRIEF } from '../shared/system';
+import { HANDS_FREE_BRIEF, likeAPersonBrief } from '../shared/system';
+import { DEFAULT_RESEARCH, ownWebAuto, ownWebRefused, researchFor, researchOf, typedResearchBrief, type ResearchSettings } from '../shared/research';
 import { OFF_SCREEN_AUTO, OFF_SCREEN_KINDS, OFF_SCREEN_REFUSAL, friedLiverScreenToolName } from '../shared/likeAPerson';
 import { chatRef } from '../shared/names';
 import {
@@ -242,6 +243,11 @@ export interface CoreOptions {
   liveWriting?(): boolean;
   /** The level new chats start at, from the user's own settings (never a workspace's). Ask when not given. */
   approvalDefault?(): Exclude<ApprovalLevel, 'full'>;
+  /**
+   * friedliver.research from the user's own settings (shared/research.ts), and whether app control works here and is
+   * on (research on screen in a typed chat needs it). Read for each new chat; the defaults when not given.
+   */
+  research?(): { settings: ResearchSettings; appControl: boolean };
   /**
    * What a message typed while the agent works does (friedliver.agents.whileWorking): "steer" (the default) sends it
    * into the running turn at once where the agent takes that; "queue" holds it for the end of the turn (or Send now).
@@ -445,11 +451,12 @@ export class AgentCore {
       primerFor: async (chatId, _agent, text) =>
         !this.toolsOffered(chatId) ? undefined : this.options.primer?.(chatId, text, Math.min(PRIMER_TOKENS, Math.floor((RULES_CAP - (this.rulesBytes.get(chatId) ?? 0)) / 4))),
       freshSessionFor: (chatId) => this.readOnlyChat(chatId),
-      // A chat voice started like a person: Claude's own off-screen tools are disallowed (shared/likeAPerson.ts).
+      // A chat voice started like a person: Claude's own off-screen tools are disallowed (shared/likeAPerson.ts); a chat
+      // that looks things up on screen or not at all: its own web search and fetch (shared/research.ts).
       sessionMetaFor: (chatId, agentId) => {
         if (agentId !== 'claude') return undefined;
         if (this.readOnlyChat(chatId)) return CLAUDE_READ_ONLY_META;
-        return this.likeAPerson(chatId) ? CLAUDE_LIKE_A_PERSON_META : undefined;
+        return claudeMetaFor(this.likeAPerson(chatId), researchOf(this.chat(chatId)));
       },
       // Per turn, not only per mode: an adapter that can hold itself read only (Antigravity's talk only) does for this turn.
       promptMetaFor: (chatId) => (this.mustStayReadOnly(chatId) ? READ_ONLY_PROMPT_META : undefined),
@@ -464,7 +471,8 @@ export class AgentCore {
       id: (prefix) => this.id(prefix),
       createChat: (agent, opts) => this.createChat(agent, opts),
       prompt: (chatId, blocks) => this.promptBlocks(chatId, blocks),
-      preamble: (chatId, text) => this.preambles.set(chatId, text),
+      // After any brief the chat was made with (like a person, research), not in place of it.
+      preamble: (chatId, text) => this.preambles.set(chatId, [this.preambles.get(chatId), text].filter(Boolean).join('\n\n')),
     });
     this.discussions = new Discussions({
       get state() {
@@ -644,6 +652,9 @@ export class AgentCore {
     // Counted still (saved state keeps it), never shown: a chat is named by its topic (names.ts).
     this.chatCount[agent] = (this.chatCount[agent] ?? 0) + 1;
     const name = agentFace(agent).name;
+    // How it looks things up (friedliver.research): stored only where it differs from before that setting.
+    const research = this.options.research?.() ?? { settings: DEFAULT_RESEARCH, appControl: false };
+    const how = researchFor({ likeAPerson: !!options.likeAPerson, readOnly: !!options.readOnly }, research.settings, research.appControl);
     const view: ChatView = {
       id: chat.id,
       agent,
@@ -658,6 +669,7 @@ export class AgentCore {
         ? [{ kind: 'notice', tone: 'info', text: `Continues Claude Code session ${options.resume.sessionId}. Its earlier messages aren't shown here, but ${name} remembers them.` }]
         : [],
       origin: options.origin,
+      ...(how.mode ? { research: how.mode } : {}),
       group: options.group,
       ...(options.readOnly ? { readOnly: true as const } : {}),
       ...(options.likeAPerson && !options.readOnly ? { likeAPerson: true as const } : {}),
@@ -674,7 +686,11 @@ export class AgentCore {
     if (options.choices) this.chosen.set(chat.id, { ...options.choices });
     // Told before its first request, with or without hands-free: only on the screen, and how to look things up there.
     // Set before the warm start below, so its session starts with Claude's off-screen tools disallowed (sessionMetaFor).
-    if (view.likeAPerson) this.preambles.set(chat.id, LIKE_A_PERSON_BRIEF);
+    // A typed chat that looks things up on screen or not at all is told how (shared/research.ts), and Claude's own web
+    // tools are off for it too (sessionMetaFor); when it cannot be on screen here, the chat says so.
+    const brief = view.likeAPerson ? likeAPersonBrief(research.settings, researchOf(view)) : typedResearchBrief(research.settings, researchOf(view));
+    if (brief) this.preambles.set(chat.id, brief);
+    if (how.notice) view.items = [...view.items, { kind: 'notice', tone: 'info', text: how.notice }];
     // Pickers and "/" show the agent's last known options and commands until its session answers.
     const known = this.options.defaults?.get(agent);
     if (known?.options.length || known?.commands?.length) view.session = { ...EMPTY_SESSION, options: known.options, commands: known.commands ?? [], live: false };
@@ -2463,9 +2479,18 @@ export class AgentCore {
     }
     // A chat voice started like a person: the agent's own off-screen tools (files, commands, the web, search) are
     // refused before any rule, level or card, so hands-free needs no click for it. FriedLiver's screen tools go on.
-    if (chat?.likeAPerson && !friedLiverScreenToolName(this.toolName(chatId, req.toolCall), tool.title ?? undefined) && ((kind && OFF_SCREEN_KINDS.has(kind)) || proposals.length > 0 || !!commandOf(tool.rawInput))) {
+    // With friedliver.research.mode "agent" its own web fetch and search (kind fetch) go on to the usual checks.
+    const research = researchOf(chat);
+    if (chat?.likeAPerson && !friedLiverScreenToolName(this.toolName(chatId, req.toolCall), tool.title ?? undefined) && ((kind && OFF_SCREEN_KINDS.has(kind) && !(research === 'agent' && kind === 'fetch')) || proposals.length > 0 || !!commandOf(tool.rawInput))) {
       const reject = req.options.find((o) => o.kind === 'reject_once') ?? req.options.find((o) => o.kind.startsWith('reject'));
       this.items(chatId, [{ kind: 'permission', requestId, toolCallId: req.toolCall.toolCallId, title: tool.title?.trim() || 'A step off the screen', options: req.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })), answer: reject?.name ?? 'Refused', auto: OFF_SCREEN_AUTO, ...(kind ? { toolKind: kind } : {}) }]);
+      return reject ? { outcome: { outcome: 'selected', optionId: reject.optionId } } : { outcome: { outcome: 'cancelled' } };
+    }
+    // A chat that looks things up on screen, or not at all (friedliver.research): the agent's own web fetch or search
+    // is refused before any rule, level or card. FriedLiver's own tools go on: they are checked where they run.
+    if (chat && ownWebRefused(research, kind, /friedliver/i.test(`${this.toolName(chatId, req.toolCall) ?? ''} ${tool.title ?? ''}`))) {
+      const reject = req.options.find((o) => o.kind === 'reject_once') ?? req.options.find((o) => o.kind.startsWith('reject'));
+      this.items(chatId, [{ kind: 'permission', requestId, toolCallId: req.toolCall.toolCallId, title: tool.title?.trim() || 'A web look-up', options: req.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })), answer: reject?.name ?? 'Refused', auto: ownWebAuto(research), ...(kind ? { toolKind: kind } : {}) }]);
       return reject ? { outcome: { outcome: 'selected', optionId: reject.optionId } } : { outcome: { outcome: 'cancelled' } };
     }
     const detail = this.permissionDetail(tool, proposals, chat);

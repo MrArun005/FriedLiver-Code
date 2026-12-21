@@ -15,7 +15,8 @@ export interface CompanionChat {
   ask?: string;
   /**
    * A working task voice started like a person (shared/likeAPerson.ts): what it is doing on screen, from its latest
-   * look-up note, "Looking it up in docs.python.org…" or "Back to Set the column width". For the orb's chip.
+   * look-up note, "Looking it up in docs.python.org…", "Searching: freeze top row excel…" or "Back to Set the column
+   * width"; also a typed task that looks things up on screen (friedliver.research, shared/research.ts). For the orb's chip.
    */
   doing?: string;
 }
@@ -48,7 +49,7 @@ export function companionFeed(state: Pick<AppState, 'chats'>, now: number, pid: 
     if (chat.readOnly || status === 'idle') continue;
     const ask = status === 'needs-you' ? asks.get(chat.id) : undefined;
     const task = taskState(chat, ctx) ?? 'done';
-    const doing = chat.likeAPerson && task === 'working' ? lookupChip(chat.progress) : undefined;
+    const doing = (chat.likeAPerson || chat.research === 'onScreen') && task === 'working' ? lookupChip(chat.progress) : undefined;
     chats.push({ id: chat.id, title: line(chat.title) || chat.label, agent: chat.label, status, state: task, ...(ask ? { ask } : {}), ...(doing ? { doing: line(doing) } : {}) });
   }
   return { version: 1, pid, updatedAt: now, chats: chats.slice(-COMPANION_FEED_MAX_CHATS) };
