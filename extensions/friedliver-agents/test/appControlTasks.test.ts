@@ -17,7 +17,7 @@ import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
 import { JXA, jxa, SystemControl, winPowerShell, type SystemDeps } from '../src/host/system';
 import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
-import { controlRisk, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
+import { controlRisk, IDLE_WATCHED_MS, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { parseOutline, type OutlineNode } from '../src/shared/outline';
@@ -804,12 +804,13 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       // TextEdit comes forward for ⌘S, then Calculator, its focus and the pointer are put back.
       const fileMenu = await a.find('TextEdit', (n) => n.id.startsWith('1.') && n.role === 'menu' && n.name === 'File', { menus: true, what: 'the File menu' });
       a.log(`File ▸ Save in the background: ${(await a.read('TextEdit', { from: fileMenu.id })).nodes.find(named(/^Save$/))?.disabled ? 'disabled' : 'enabled'}`);
-      // "When I'm idle": the real input watcher, until nobody has touched mouse or keys for 5 s (nobody does on CI).
+      // "When I'm idle": the real input watcher, until nobody has touched mouse or keys for 5 s after their last input,
+      // or, with none heard at all (nobody touches them on CI), once the watcher has listened IDLE_WATCHED_MS.
       const idleFrom = performance.now();
       await a.control.idle(signal);
       const waited = performance.now() - idleFrom;
       a.log(`idle after ${Math.round(waited)} ms`);
-      expect(waited).toBeGreaterThanOrEqual(4900);
+      expect(waited).toBeGreaterThanOrEqual(IDLE_WATCHED_MS - 100);
       // Waiting for the person is not the task's speed.
       a.overheadMs += waited;
       await a.keys('TextEdit', 'cmd+s');

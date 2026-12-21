@@ -3,9 +3,9 @@
 // twice stops it; the Stop command stops it in either. The helper and the input watcher are mocked here; CI's
 // runners check the real ones (appControlTasks.test.ts).
 import os from 'node:os';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SystemControl, type Exec, type ExecResult, type SystemDeps } from '../src/host/system';
-import { autoResumeFrom, BACKGROUND_NOTE, pauseNote, PAUSE_NOTE, RESUME_GRACE_MS, type AutoResume, type WorkMode } from '../src/shared/appControlMode';
+import { autoResumeFrom, BACKGROUND_NOTE, IDLE_MS, IDLE_WATCHED_MS, idleLeft, pauseNote, PAUSE_NOTE, RESUME_GRACE_MS, type AutoResume, type WorkMode } from '../src/shared/appControlMode';
 import type { PointerOverlay } from '../src/host/pointerOverlay';
 import { BridgeRequests, CUT_OFF_WORDS, type ToolHost } from '../src/host/bridgeRequests';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem, type ChatView } from '../src/shared/model';
@@ -238,6 +238,85 @@ describe('background (the default): the person keeps working', () => {
     expect(done).toBe(false);
     await waiting;
     expect(Date.now() - t0).toBeGreaterThanOrEqual(650);
+  });
+});
+
+describe('"when I\'m idle" counts from the person\'s last input, not from when watching began', () => {
+  it('idleLeft: the old rule with input heard or no "ready"; 2 s of listening when nothing was heard', () => {
+    const at = { ms: IDLE_MS, watchedSince: 1000 };
+    // Input heard after watching began: 5 s after it (as before).
+    expect(idleLeft({ ...at, now: 2000, lastInput: 1500, readyAt: 1100 })).toBe(4500);
+    expect(idleLeft({ ...at, now: 7000, lastInput: 1500, readyAt: 1100 })).toBe(0);
+    // A watcher that never said it listens: 5 s from when it was started (as before).
+    expect(idleLeft({ ...at, now: 1000, lastInput: -Infinity })).toBe(5000);
+    // Listening since 1100 with nothing heard: IDLE_WATCHED_MS from then.
+    expect(idleLeft({ ...at, now: 1100, lastInput: -Infinity, readyAt: 1100 })).toBe(IDLE_WATCHED_MS);
+    expect(idleLeft({ ...at, now: 1100 + IDLE_WATCHED_MS, lastInput: -Infinity, readyAt: 1100 })).toBe(0);
+    // Never longer than the old rule (a watcher that said "ready" late).
+    expect(idleLeft({ ...at, now: 1000, lastInput: -Infinity, readyAt: 5000 })).toBe(5000);
+    // Input heard before this watcher started still counts: 5 s after it.
+    expect(idleLeft({ ...at, now: 1100, lastInput: 900, readyAt: 1100 })).toBe(4800);
+    // A shorter wait asked for (tests): never more listening than that.
+    expect(idleLeft({ ms: 400, watchedSince: 0, now: 0, lastInput: -Infinity, readyAt: 0 })).toBe(400);
+  });
+
+  /** A control whose watcher the test drives, on a fake clock. */
+  function watched() {
+    let feed: ((line: string) => void) | undefined;
+    const sys = new SystemControl({
+      platform: 'darwin',
+      home: '/nonexistent-home',
+      shotsBase: os.tmpdir(),
+      appDirs: [],
+      uiSettleMs: 0,
+      uiHelper: HELPER,
+      whileIWork: () => 'background',
+      watchInput: (line) => {
+        feed = line;
+        return () => {};
+      },
+      run: async () => ({ code: 0, stdout: '{}', stderr: '' }),
+    });
+    return { sys, say: (line: string) => feed?.(line) };
+  }
+
+  async function timeIdle(script: (say: (line: string) => void) => Promise<void>): Promise<number> {
+    vi.useFakeTimers();
+    try {
+      const { sys, say } = watched();
+      const t0 = Date.now();
+      let doneAt = -1;
+      const waiting = sys.idle(signal).then(() => (doneAt = Date.now() - t0));
+      await script(say);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await waiting;
+      return doneAt;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it('nobody touches anything: it goes once the watcher has listened 2 s, not after 5 s', async () => {
+    const took = await timeIdle(async (say) => {
+      await vi.advanceTimersByTimeAsync(100);
+      say('ready');
+    });
+    expect(took).toBe(100 + IDLE_WATCHED_MS);
+  });
+
+  it('the person keeps working: 5 s after their last input, as before', async () => {
+    const took = await timeIdle(async (say) => {
+      say('ready');
+      await vi.advanceTimersByTimeAsync(1000);
+      say('input');
+      await vi.advanceTimersByTimeAsync(1500);
+      say('move');
+    });
+    expect(took).toBe(2500 + IDLE_MS);
+  });
+
+  it('a watcher that never says it listens: 5 s from when watching began, as before', async () => {
+    expect(await timeIdle(async () => {})).toBe(IDLE_MS);
   });
 });
 

@@ -22,7 +22,7 @@ import { appKey, matchRunningApp, processNamesFor } from '../shared/appNames';
 import { moneySummary } from '../shared/moneyCard';
 import { paidPrice, spendLimitOf, type SpendLimit } from '../shared/spendLimit';
 import { WORKING_TOOL_MS } from '../shared/view';
-import { aroundRisk, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { aroundRisk, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName } from '../shared/riskWords';
@@ -2569,7 +2569,8 @@ export class SystemControl {
   /** How it was halted: the person took over (may resume by itself), or a stop (Esc twice, the Stop command), or kept paused. */
   private haltKind?: 'takeover' | 'stop' | 'kept';
   private stopper = new AbortController();
-  private watching?: { stop: () => void; since: number; idle?: ReturnType<typeof setTimeout> };
+  /** The person's input watcher: when it was started, and when it said it listens ("ready"; every helper's watch says so). */
+  private watching?: { stop: () => void; since: number; ready?: number; idle?: ReturnType<typeof setTimeout> };
   private escAt = -Infinity;
   private lastInput = -Infinity;
   private acting = 0;
@@ -2665,18 +2666,24 @@ export class SystemControl {
   }
 
   /**
-   * Resolves once the person has left mouse and keys alone for `ms` (a held screen step "when I'm idle"). Throws when
-   * their input cannot be watched here: then the step is theirs to start ("go now").
+   * Resolves once the person has left mouse and keys alone for `ms` (a held screen step "when I'm idle"): `ms` after
+   * their last input heard, or, when the watcher has heard none from them at all, once it has listened IDLE_WATCHED_MS
+   * (idleLeft). Throws when their input cannot be watched here: then the step is theirs to start ("go now").
    */
   async idle(signal: AbortSignal, ms = IDLE_MS): Promise<void> {
     this.watchInput();
     if (!this.watching) throw new Error("FriedLiver can't tell when you are idle here. Choose “Go now” instead.");
-    const since = () => Math.max(this.lastInput, this.watching?.since ?? Date.now());
+    const left = () => {
+      const now = Date.now();
+      const w = this.watching;
+      return idleLeft({ now, ms, lastInput: this.lastInput, watchedSince: w?.since ?? now, ...(w?.ready !== undefined ? { readyAt: w.ready } : {}) });
+    };
     this.waitingIdle++;
     try {
-      while (Date.now() - since() < ms) {
+      for (let wait = left(); wait > 0; wait = left()) {
         if (signal.aborted) throw new Error('The agent stopped waiting.');
-        await new Promise((r) => setTimeout(r, 250));
+        // No later than the moment it is due (it was a fixed 250 ms step, up to 250 ms late).
+        await new Promise((r) => setTimeout(r, Math.min(250, wait)));
       }
     } finally {
       this.waitingIdle--;
@@ -2818,8 +2825,14 @@ export class SystemControl {
       this.watching.idle = undefined;
       return;
     }
+    const watching: NonNullable<SystemControl['watching']> = { stop: () => {}, since: Date.now() };
     const onLine = (line: string) => {
       const t = Date.now();
+      // The watcher listens from here on: silence after this is the person's (idle()).
+      if (line === 'ready') {
+        watching.ready ??= t;
+        return;
+      }
       if (line === 'input' || line === 'esc' || line === 'move' || line === 'own' || line === 'ownesc') this.lastInput = t;
       // A click or a key of the person's in an app (not FriedLiver's own windows, not a mouse move): what was read may not hold.
       if (line === 'input' || line === 'esc') this.expireObservations('the person used the mouse or keyboard since');
@@ -2844,7 +2857,8 @@ export class SystemControl {
     try {
       // Started outside any step as a person (asAPerson): its lines are the person's, whoever's step started it.
       const watch = this.deps.watchInput ?? ((l: (line: string) => void) => this.spawnWatch(l));
-      this.watching = { stop: this.person.exit(() => watch(onLine)), since: Date.now() };
+      watching.stop = this.person.exit(() => watch(onLine));
+      this.watching = watching;
     } catch {
       // No watcher here: Esc twice and taking over then rely on the Stop command.
     }

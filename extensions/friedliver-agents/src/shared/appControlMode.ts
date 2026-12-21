@@ -384,7 +384,8 @@ export const RISK_WORDS: Record<Exclude<UiRisk, 'none'>, string> = {
  * to do it in the background"):
  * background (default): agents act through Accessibility / UI Automation without bringing the app forward; the
  * person's mouse and keys are theirs. A step that needs the screen (keys, the pointer, typing) is held and asked
- * for: now, or once the person has been idle for 5 seconds; afterwards their app, focus and pointer are put back.
+ * for: now, or once the person has been idle for 5 seconds (2 s of listening when nothing was heard from them at all:
+ * idleLeft); afterwards their app, focus and pointer are put back.
  * pause: the person's own mouse or keys pause the run (Esc twice stops it), as Skydive does.
  */
 export const WORK_MODES = ['background', 'pause'] as const;
@@ -394,6 +395,30 @@ export const isWorkMode = (v: unknown): v is WorkMode => (WORK_MODES as readonly
 export const SCREEN_TOOLS: readonly string[] = ['system_ui_keys', 'system_ui_point', 'system_ui_type'];
 /** How long the person must leave mouse and keys alone before a held screen step runs "when I'm idle". */
 export const IDLE_MS = 5000;
+/**
+ * When the input watcher has heard nothing at all from the person since it started listening: how long it must have
+ * listened before a held screen step runs. Their mouse moves come several times a second and their keys at a typing
+ * pace, so this long a silence means their hands are off. Before, the step waited IDLE_MS from the moment watching
+ * began, so a person who touched nothing still waited the whole 5 s once a watcher had started (a measured Linux run,
+ * 2026-12-21, saw it as a fixed 5 s on its typing step).
+ */
+export const IDLE_WATCHED_MS = 2000;
+
+/**
+ * How many ms a held screen step still waits "until the person is idle", at `now`:
+ * - input heard since watching began (`lastInput` >= `watchedSince`): until `ms` after the last of it, as always;
+ * - a watcher that has not said it listens (`readyAt` unknown): `ms` from when watching began, as always;
+ * - listening and nothing heard: until it has listened IDLE_WATCHED_MS (never longer than the rule above), and never
+ *   sooner than `ms` after any input heard before this watcher started.
+ * `watchedMs` replaces IDLE_WATCHED_MS (tests); it is never more than `ms`.
+ */
+export function idleLeft(o: { now: number; ms: number; lastInput: number; watchedSince: number; readyAt?: number; watchedMs?: number }): number {
+  const old = Math.max(o.lastInput, o.watchedSince) + o.ms;
+  if (o.lastInput >= o.watchedSince || o.readyAt === undefined) return Math.max(0, old - o.now);
+  const listened = Math.min(o.readyAt + Math.min(o.ms, o.watchedMs ?? IDLE_WATCHED_MS), o.watchedSince + o.ms);
+  const earlier = Number.isFinite(o.lastInput) ? o.lastInput + o.ms : -Infinity;
+  return Math.max(0, Math.max(listened, earlier) - o.now);
+}
 /** Told to the agent with each window it reads in background mode, so it plans steps that need no screen first. */
 export const BACKGROUND_NOTE =
   'FriedLiver works in the background here while the person uses their computer: prefer system_ui_act (press, set_value, select, menu items), which works without bringing the app forward. system_ui_keys, system_ui_point and system_ui_type need the screen: each is held and asked for, and runs when the person allows it or is idle.';
