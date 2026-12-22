@@ -94,9 +94,9 @@ describe.skipIf(!python)('the Linux helper', () => {
   });
 
   it("opens apps with the folders games, Snap, Flatpak and the person's own programs are in, after the system's", () => {
-    const out = py('h.ENV = {"PATH": "/usr/bin:/bin"}\nprint(json.dumps(h.launch_path()))') as string;
+    const out = py('h.ENV = {"PATH": "/usr/bin:/bin"}\nh.os.path.expanduser = lambda p: "/home/me"\nprint(json.dumps(h.launch_path()))') as string;
     expect(out).toMatch(/^\/usr\/bin:\/bin:/);
     for (const d of ['/usr/games', '/usr/local/bin', '/snap/bin', '/var/lib/flatpak/exports/bin']) expect(out.split(':')).toContain(d);
-    expect(out).toMatch(/\/\.local\/bin/);
+    expect(out.split(':').slice(-3)).toEqual(['/home/me/.local/share/flatpak/exports/bin', '/home/me/.local/bin', '/home/me/bin']);
   });
 });
