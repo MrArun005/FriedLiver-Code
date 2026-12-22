@@ -117,6 +117,8 @@ describe('Return sends in a message composer, not in an editor (coordinator, 202
     expect(returnRisk('Antigravity', 'text area', 'main.js')).toBe('none');
     expect(returnRisk('Notepad', 'document', 'Text editor')).toBe('none');
     expect(returnRisk('TextEdit', 'text area', '')).toBe('none');
+    for (const app of ['LibreOffice Calc', 'Microsoft Excel', 'LibreCAD', 'AutoCAD 2027']) expect(returnRisk(app, 'text field', ''), app).toBe('none');
+    expect(returnRisk('Microsoft Excel', 'text area', 'Add a comment')).toBe('send');
   });
   it("an editor's terminal or command palette runs a command: asked in Careful, but no message", () => {
     expect(returnRisk('Code', 'text area', 'Terminal 1, powershell')).toBe('send');

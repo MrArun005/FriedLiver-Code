@@ -274,7 +274,8 @@ const MESSAGING = /^(slack|microsoft teams|teams|ms-teams|discord|messages|whats
 /** A box for a message, a reply or a comment: Return there can send it. */
 const COMPOSER = /\b(message|messages|reply|compose|chat|comment|tweet|post|send|to:|subject)\b/i;
 /** Editors and word processors, where Return starts a new line and sends nothing. */
-const EDITORS = /^(code|visual studio code|code - insiders|antigravity|cursor|windsurf|zed|notepad|notepad\+\+|textedit|sublime text|xcode|bbedit|nova|vim|gvim|macvim|emacs|microsoft word|word|winword|pages|wordpad|libreoffice|soffice|intellij idea|pycharm|webstorm|android studio)$/i;
+// Spreadsheets, CAD and maths programs too: Return there takes a cell or runs a drawing command, and nothing leaves.
+const EDITORS = /^(code|visual studio code|code - insiders|antigravity|cursor|windsurf|zed|notepad|notepad\+\+|textedit|sublime text|xcode|bbedit|nova|vim|gvim|macvim|emacs|microsoft word|word|winword|pages|wordpad|libreoffice( (writer|calc|impress|draw|math|base))?|soffice|microsoft excel|excel|numbers|gnumeric|abiword|mousepad|gedit|kate|geany|librecad|qcad|freecad|autocad( .*)?|gnu octave|matlab( .*)?|intellij idea|pycharm|webstorm|android studio)$/i;
 
 /**
  * What a Return (a typed newline, or the key) risks where it lands. It sends in a message composer (a messaging app, or

@@ -135,9 +135,19 @@ def prop(w, name):
     return x('xprop', '-id', str(w), name).stdout
 
 
+_PIDS = {}
+
+
 def window_pid(w):
+    """The window's process: asked once a request for each window (it does not change), as every window is gone through
+    several times. Not remembered by `watch`, which runs on while windows come and go."""
+    if w in _PIDS:
+        return _PIDS[w]
     m = re.search(r'=\s*(\d+)', prop(w, '_NET_WM_PID'))
-    return int(m.group(1)) if m else None
+    pid = int(m.group(1)) if m else None
+    if pid is not None and ARGS[:1] != ['watch']:
+        _PIDS[w] = pid
+    return pid
 
 
 def window_title(w):
@@ -997,6 +1007,17 @@ LAUNCHERS = {'gio': '/usr/bin/gio', 'xdg-open': '/usr/bin/xdg-open'}
 LAUNCH_WAIT_S = float(ENV.get('FL_LINUX_LAUNCH_WAIT_S', '5'))
 
 
+def launch_path():
+    """PATH for an app that is opened. The helper's own is only the system's folders; a desktop's also has the ones games,
+    Snap, Flatpak and the person's own installs go in, and an entry whose program is not found there does not start
+    (2048 and Mines, in /usr/games). After the system's, so nothing in them stands in for a system program."""
+    home = os.path.expanduser('~')
+    more = ['/usr/local/bin', '/usr/games', '/usr/local/games', '/snap/bin', '/var/lib/flatpak/exports/bin',
+            os.path.join(home, '.local/share/flatpak/exports/bin'), os.path.join(home, '.local/bin'), os.path.join(home, 'bin')]
+    path = [d for d in ENV.get('PATH', '/usr/bin:/bin').split(':') if d]
+    return ':'.join(path + [d for d in more if d not in path])
+
+
 def launch():
     """Starts an app with gio or xdg-open, cut off from this helper's output: the app (gio's child) must not hold
     FriedLiver's pipe open, or the request waits until the app quits. gio itself ends at once; its failure is said."""
@@ -1008,7 +1029,7 @@ def launch():
     with tempfile.TemporaryFile() as err:
         try:
             proc = subprocess.Popen([LAUNCHERS[ARGS[1]], *ARGS[2:]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=err, start_new_session=True, close_fds=True)
+                                    stderr=err, start_new_session=True, close_fds=True, env={**ENV, 'PATH': launch_path()})
         except OSError:
             fail('the app could not be started')
         try:

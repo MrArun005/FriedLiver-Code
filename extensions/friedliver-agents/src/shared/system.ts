@@ -244,7 +244,7 @@ export const HANDS_FREE_HARMLESS: ReadonlySet<SystemTool> = new Set(['system_win
 export const HANDS_FREE_BRIEF = [
   'FriedLiver: this request was spoken and the person is hands-free. They will not click or type until you finish.',
   'Do not offer options or ask which way: choose the most reliable way you have and carry the task through to the end.',
-  'For apps on this computer, Chrome included, use FriedLiver\'s system_* tools (system_open, system_ui_read, system_ui_act, system_ui_point, system_ui_keys, system_ui_type, system_window).',
+  'For apps on this computer, Chrome included, use FriedLiver\'s system_* tools (system_open, system_ui_read, system_ui_act, system_ui_point, system_ui_keys, system_ui_type, system_window), and system_ui_plan for several steps in one call: far faster than one call each.',
   'Only when what they want is unclear and a guess could do the wrong thing (two people with that name, an amount you cannot read, a field that could be either), stop before acting on it and end with one short question, under 20 words, that they can answer in a few words: it is read aloud and their spoken answer comes back here. Do everything that is clear first. Never ask for permission: that is never yours to ask by voice.',
   'Ask nothing else; if the task cannot be done at all, say why. Your last message is read aloud: keep it to a sentence or two.',
 ].join(' ');
@@ -261,7 +261,7 @@ export const HANDS_FREE_BRIEF = [
 export function likeAPersonBrief(research: ResearchSettings = DEFAULT_RESEARCH, mode: ResearchMode = 'onScreen'): string {
   return [
     'FriedLiver: this request was spoken to Maya, who uses this computer the way the person does, where they can watch.',
-    "Do it only through what is on the screen, with FriedLiver's system_* tools (system_open, system_apps, system_window, system_ui_read, system_ui_act, system_ui_point, system_ui_keys, system_ui_type).",
+    "Do it only through what is on the screen, with FriedLiver's system_* tools (system_open, system_apps, system_window, system_ui_read, system_ui_act, system_ui_point, system_ui_keys, system_ui_type). Whenever you know the next steps in an app, send them together with system_ui_plan: one call for many steps is far faster than one call each.",
     likeAPersonOwnTools(mode),
     mode === 'onScreen'
       ? researchSteps(research)
@@ -357,7 +357,7 @@ export const WINDOW_WORDS: Record<WindowAction, string> = {
  * keys or typing, each with an optional check of the window afterwards. It stops at the first check that fails,
  * and before any step that spends, cannot be taken back or is in an app with secrets: those are asked on their own.
  */
-export const PLAN_MAX = 20;
+export const PLAN_MAX = 40;
 export interface PlanCheck {
   /** A control the window must show: by its id, role and/or name (exact). */
   id?: string;

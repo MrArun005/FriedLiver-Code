@@ -53,6 +53,8 @@ export interface VoiceCore {
    * the same approvals as an agent's in that chat. Without it, every request goes to the agent.
    */
   bridgeCall?(chatId: string, call: SystemCall, signal: AbortSignal): Promise<string>;
+  /** Hands-free: reads the window in front and gives it to the agent with the chat's next words (AgentCore.lookFirst). */
+  lookFirst?(chatId: string, front?: string): Promise<void>;
 }
 
 export interface VoiceRunDeps {
@@ -127,6 +129,8 @@ export class VoiceRun {
   /** The request the last task (separate tasks) was given, and when: "Type hello." after "Open Notes." goes on there. */
   private lastTask: { chatId: string; text: string; at: number } | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** The app in front when the person last spoke, as the Companion says it. */
+  private front: string | undefined;
   private work: Promise<void> = Promise.resolve();
   private readonly stopListeners = new Set<VoiceStopListener>();
   private disposed = false;
@@ -162,6 +166,7 @@ export class VoiceRun {
   /** A checked message from the Companion. Resolves when what it started has been handed to the agent. */
   take(message: VoiceIn): Promise<void> {
     if (this.disposed) return this.work;
+    if (message.type === 'partial' || message.type === 'final') this.front = message.front;
     // "Yes" to the card an instant command waits on: told where to click now, not after the card is settled (then the
     // "yes" would find no card and go to the agent as a request).
     if (this.instantStop && message.type === 'final' && isSpokenYes(message.text) && this.cardWaiting()) {
@@ -449,12 +454,14 @@ export class VoiceRun {
       this.deps.show(id);
       // Not awaited: the turn runs while the person keeps talking; its follow-ups find it busy.
       const began = this.stops;
+      await core.lookFirst?.(chat.id, this.front);
       core.send(chat.id, action.text).then(() => this.finished(chat.id, began), failed);
       this.deps.reply({ type: 'started', agent: chat.label, text: action.text });
       return;
     }
     this.lastAt = this.now();
     const began = this.stops;
+    if (!core.chat(id)?.busy) await core.lookFirst?.(id, this.front);
     const { into, done } = await core.followUp(id, action.text);
     const chatId = id;
     done.then(() => this.finished(chatId, began), failed);

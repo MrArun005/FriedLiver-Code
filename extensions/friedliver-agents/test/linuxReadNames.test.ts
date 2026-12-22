@@ -92,4 +92,11 @@ describe.skipIf(!python)('the Linux helper', () => {
     );
     expect(out).toEqual(['Mousepad', 'Only']);
   });
+
+  it("opens apps with the folders games, Snap, Flatpak and the person's own programs are in, after the system's", () => {
+    const out = py('h.ENV = {"PATH": "/usr/bin:/bin"}\nprint(json.dumps(h.launch_path()))') as string;
+    expect(out).toMatch(/^\/usr\/bin:\/bin:/);
+    for (const d of ['/usr/games', '/usr/local/bin', '/snap/bin', '/var/lib/flatpak/exports/bin']) expect(out.split(':')).toContain(d);
+    expect(out).toMatch(/\/\.local\/bin/);
+  });
 });
