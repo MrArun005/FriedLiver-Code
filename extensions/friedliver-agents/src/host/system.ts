@@ -2278,6 +2278,11 @@ export interface Prepared {
   again?(): Promise<Prepared | undefined>;
   /** Inside SystemControl: whether what this was worked out from reads the same now (`again` uses it). */
   unchanged?(): Promise<boolean>;
+  /**
+   * Inside SystemControl, for a control on Linux: whether FriedLiver's own notes it was worked out from are the same now.
+   * Then `run` with RunHooks.asDescribed acts on it without asking about the control in a request of its own first.
+   */
+  still?(): boolean;
   /** system_ui_*: what acting risks (appControlMode.ts); the mode decides whether it asks. `once` is careful mode's answer. */
   risk?: UiRisk;
   /** Why it asks, when FriedLiver's own words say it better than the risk's. */
@@ -2347,7 +2352,15 @@ export interface RunHooks {
    * plan never used it). The next step looks at its own control afresh, and the last one reads the window as ever.
    */
   between?: boolean;
+  /**
+   * The helper checks, in the same request that acts, that the control is exactly what this Prepared was made from
+   * (Prepared.still says FriedLiver's own notes are too), and does nothing when it is not (ControlChanged).
+   */
+  asDescribed?: boolean;
 }
+
+/** The control is not what the step was prepared from: nothing was done. */
+class ControlChanged extends Error {}
 
 export interface SystemDeps {
   /** When a process started, '' when it is gone (tests, with made-up process ids; else /proc). */
@@ -3376,9 +3389,11 @@ export class SystemControl {
         const shown = pointed(this.deps.pointer, actShow({ pid: app.pid, app: app.name }, call.action, role, label, c.frame), async (s) => {
           await reading;
           if (saving && p === 'mac') saveNote = await this.showExtension(app, s);
-          answer = await this.ui<SaveAnswer>(exec, s);
+          answer = await this.ui<SaveAnswer>(expecting ? this.expecting(exec, c) : exec, s);
         });
-        const act = async (signal: AbortSignal) => {
+        let expecting = false;
+        const act = async (signal: AbortSignal, asDescribed = false) => {
+          expecting = asDescribed;
           this.selectedAll.delete(app.pid);
           if (call.action === 'set_value') this.noteWritten(app.pid, call.value);
           reading = call.action === 'set_value' ? this.valueBefore(app, call.id, signal) : Promise.resolve(undefined);
@@ -3425,8 +3440,9 @@ export class SystemControl {
         const unchanged = more ? undefined : this.unchangedBy(app, memo, ['describe', String(app.pid), call.id], c, call.observation);
         return {
           ...(unchanged ? { unchanged } : {}),
+          ...(unchanged && this.platform === 'linux' ? { still: () => this.uiMemo(app, call.id) === memo && (!call.observation || !this.observed.get(app.pid)?.expired) } : {}),
           // Checked: a press, a selection or a fill that changed nothing in the window is not reported as done.
-          ...done(`app:${app.name}`, text, summary, async (signal, hooks) => (hooks?.between ? act(signal) : call.action === 'focus' ? `${await act(signal)} ${READ_AGAIN}` : this.effect(app, await act(signal), signal))),
+          ...done(`app:${app.name}`, text, summary, async (signal, hooks) => (hooks?.between ? act(signal, hooks.asDescribed) : call.action === 'focus' ? `${await act(signal, hooks?.asDescribed)} ${READ_AGAIN}` : this.effect(app, await act(signal, hooks?.asDescribed), signal))),
           risk,
           facts,
           once: asksEveryTime('careful', risk),
@@ -4499,6 +4515,7 @@ export class SystemControl {
       throw new Error(`FriedLiver's helper for app controls did not answer${said(r) ? `: ${said(r)}` : '.'}`);
     }
     if (v.trusted === false) throw new Error('macOS has not let FriedLiver use other apps yet. The user turns it on in System Settings → Privacy & Security → Accessibility → FriedLiver, then tries again.');
+    if (v.error === 'changed') throw new ControlChanged('That control is not what it was when this was approved. Nothing was done.');
     if (v.error === 'gone') throw new Error('That control is not there any more. Read the window again with system_ui_read.');
     if (v.error === 'window-gone') {
       // Never the app's other window instead: the agent reads again, and sees which window that is.
@@ -4846,6 +4863,14 @@ export class SystemControl {
     return this.planApp.run({ asked: call.app, app, at: Date.now() }, () => this.preparePlanIn(app, call));
   }
 
+  /** This control run as `exec`, only if it is still exactly `was` (the helper's FL_UI_EXPECT). */
+  private expecting(exec: Exec, was: object): Exec {
+    const e: Exec = { ...exec, env: { ...exec.env, FL_UI_EXPECT: JSON.stringify(was) } };
+    const pid = this.execPids.get(exec);
+    if (pid !== undefined) this.execPids.set(e, pid);
+    return e;
+  }
+
   /**
    * Linux: every control of a plan asked about in one request, for its card (each was a request of its own). Each answer
    * is used once, by the prepare that comes right after; one that is gone, secret or missing is asked about on its own.
@@ -4921,6 +4946,20 @@ export class SystemControl {
           const missed = await this.waitStep(app, step, signal);
           if (missed) return `${stop(`waited ${step.ms / 1000} s, but ${missed}`)}\n\n${await this.windowNow(app, signal)}`;
           continue;
+        }
+        // Prepared for the card, and FriedLiver's notes on the window are as they were: the helper checks the control
+        // itself in the request that acts, with no moment between the two. Anything different, and it is prepared again.
+        const card = shown[i];
+        if (card?.still?.()) {
+          try {
+            await card.run(signal, { asDescribed: true, ...(i < call.steps.length - 1 ? { between: true } : {}) });
+            const failed = step.expect ? await this.check(app, step.expect, signal) : '';
+            if (failed) return `${stop(`after “${card.text}”, ${failed}`)}\n\n${await this.windowNow(app, signal)}`;
+            continue;
+          } catch (err) {
+            // Neither of these did anything: the control changed, or is not there (yet).
+            if (!(err instanceof ControlChanged) && !/^That control is not there any more/.test(err instanceof Error ? err.message : String(err))) throw err;
+          }
         }
         let p: Prepared;
         try {

@@ -1,5 +1,5 @@
-// A plan on Linux asks less and checks as much: its card's controls in one request, each control
-// described again just before it is acted on, and the app's identity used again only while it is certain (host/system.ts).
+// A plan on Linux asks less and checks as much: its card's controls in one request, each control checked by the helper
+// in the request that acts on it, and the app's identity used again only while it is certain (host/system.ts).
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
@@ -52,7 +52,7 @@ function desk(controls: Record<string, Control>, over: { app?: string; onPress?:
 const keys = (): Record<string, Control> => ({ '0.1': { role: 'button', name: 'One' }, '0.2': { role: 'button', name: 'Two' }, '0.3': { role: 'button', name: 'Three' } });
 
 describe('a plan on Linux', () => {
-  it('describes its controls in one request for the card, and each again just before it is pressed', async () => {
+  it('describes its controls once for the card, and checks each in the request that presses it', async () => {
     const d = desk(keys());
     await d.read();
     const p = await d.plan(['0.1', '0.2', '0.3']);
@@ -61,7 +61,8 @@ describe('a plan on Linux', () => {
     expect(d.count('describe')).toBe(1);
     expect(await p.run(d.signal)).toMatch(/^Done: all 3 steps/);
     expect(d.state.pressed).toEqual(['One', 'Two', 'Three']);
-    expect(d.count('describe')).toBe(1 + 3);
+    expect(d.count('describe')).toBe(1);
+    for (const r of d.state.runs.filter((x) => x.args[0] === 'act')) expect(JSON.parse(r.env!.FL_UI_EXPECT!)).toMatchObject({ role: 'button', window: 'aaaaaaaaaaaaaaaa' });
   });
 
   it('presses nothing where another control took the place of the approved one', async () => {

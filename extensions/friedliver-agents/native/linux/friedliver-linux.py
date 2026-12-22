@@ -1189,7 +1189,7 @@ def ui_main():
         finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, 'window': str(w or ''), 'windows': seen})
 
     def described(e):
-        """What a control is now, as the card names it: what `describe` answers."""
+        """What a control is now, as the card names it: what `describe` answers, and what `act` checks it against."""
         if is_secure(e):
             return {'trusted': True, 'secure': True}
         role = role_word(e)
@@ -1228,6 +1228,9 @@ def ui_main():
             fail('gone')
         if is_secure(e):
             fail('secure')
+        # Exactly the control the card was made from, in the same moment it is acted on: anything else, and nothing is done.
+        if ENV.get('FL_UI_EXPECT') and json.loads(json.dumps(described(e))) != json.loads(ENV['FL_UI_EXPECT']):
+            fail('changed')
         if not ENV.get('FL_UI_BACKGROUND') and w:
             bring_to_front(pid, w)
         how, ok = ARGS[3], False
