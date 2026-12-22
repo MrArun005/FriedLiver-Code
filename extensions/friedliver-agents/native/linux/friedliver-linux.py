@@ -1013,7 +1013,7 @@ def launch_path():
     (2048 and Mines, in /usr/games). After the system's, so nothing in them stands in for a system program."""
     home = os.path.expanduser('~')
     more = ['/usr/local/bin', '/usr/games', '/usr/local/games', '/snap/bin', '/var/lib/flatpak/exports/bin',
-            os.path.join(home, '.local/share/flatpak/exports/bin'), os.path.join(home, '.local/bin'), os.path.join(home, 'bin')]
+            f'{home}/.local/share/flatpak/exports/bin', f'{home}/.local/bin', f'{home}/bin']
     path = [d for d in ENV.get('PATH', '/usr/bin:/bin').split(':') if d]
     return ':'.join(path + [d for d in more if d not in path])
 
