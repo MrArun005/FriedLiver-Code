@@ -328,6 +328,15 @@ function browserTools() {
   ];
 }
 
+/** `#0.3` as `0.3` wherever a control's id is given: `id`, `from`, and a plan's steps and their checks. */
+function withPlainIds(raw: unknown): unknown {
+  if (Array.isArray(raw)) return raw.map(withPlainIds);
+  if (!isObj(raw)) return raw;
+  return Object.fromEntries(
+    Object.entries(raw).map(([k, v]) => [k, (k === 'id' || k === 'from') && typeof v === 'string' && /^#\d/.test(v) ? v.slice(1) : k === 'steps' || k === 'expect' ? withPlainIds(v) : v]),
+  );
+}
+
 function systemTools() {
   const ASKS = ' The user is asked to allow it first. On Linux it needs FriedLiver\'s Linux helper; in a Wayland session only listing apps and reading and pressing their controls work.';
   const NAME = { type: 'string', minLength: 1, maxLength: SYSTEM_LIMITS.name };
@@ -678,7 +687,7 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
       if (!tool) return { reply: result(id, toolError(`MCP error -32602: Tool ${String(name)} not found`)) };
       const raw = params.arguments === undefined ? {} : params.arguments;
       // A control's id as the outline prints it ("#0.3"): the same id, so a model that copies it as shown is understood.
-      const args = isObj(raw) ? Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, (k === 'id' || k === 'from') && typeof v === 'string' && /^#\d/.test(v) ? v.slice(1) : v])) : raw;
+      const args = withPlainIds(raw);
       // The editor checks every call again; this is so the agent hears what is wrong at once.
       if (!isObj(args) || !parseCall(tool.name, args)) {
         const why = isObj(args) ? schemaProblems(tool.inputSchema as JsonSchema, args) : ['the arguments must be an object'];
@@ -758,8 +767,8 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
       name: 'system_ui_plan',
       title: 'Run several steps in an app',
       description:
-        `Runs up to ${PLAN_MAX} steps in one app back to back, approved once: each \`press\`, \`select\`, \`focus\` or \`set_value\` on a control id from system_ui_read, \`keys\` (as system_ui_keys), \`type\` (as system_ui_type) or \`wait\` (\`ms\`, at most ${PLAN_WAIT_MAX_MS / 1000} s: with \`expect\`, until the window shows it, for a slow window, menu or dialog; it fails when that does not come), each with an optional \`expect\` checked in the window afterwards (a control by id, role or name, its value, or words in the title). ` +
-        'It stops at the first check that fails, and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that step on its own. Ids for controls that appear only after an earlier step (a dialog) are named and checked when reached. Returns what was done and the window as it is now. macOS and Windows.' +
+        `The fastest way to work in an app: whenever you know the next two or more steps, send them together here instead of one call each. Runs up to ${PLAN_MAX} steps in one app back to back, approved once: each \`press\`, \`select\`, \`focus\` or \`set_value\` on a control id from system_ui_read, \`keys\` (as system_ui_keys), \`type\` (as system_ui_type) or \`wait\` (\`ms\`, at most ${PLAN_WAIT_MAX_MS / 1000} s: with \`expect\`, until the window shows it, for a slow window, menu or dialog; it fails when that does not come), each with an optional \`expect\` checked in the window afterwards (a control by id, role or name, its value, or words in the title). ` +
+        'It stops at the first check that fails, and before any step that spends money, cannot be taken back or is in an app with secrets: ask for that step on its own. Ids for controls that appear only after an earlier step (a dialog) are named and checked when reached. Returns what was done and the window as it is now. macOS, Windows and Linux.' +
         ASKS,
       inputSchema: schema(
         {

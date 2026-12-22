@@ -135,9 +135,19 @@ def prop(w, name):
     return x('xprop', '-id', str(w), name).stdout
 
 
+_PIDS = {}
+
+
 def window_pid(w):
+    """The window's process: asked once a request for each window (it does not change), as every window is gone through
+    several times. Not remembered by `watch`, which runs on while windows come and go."""
+    if w in _PIDS:
+        return _PIDS[w]
     m = re.search(r'=\s*(\d+)', prop(w, '_NET_WM_PID'))
-    return int(m.group(1)) if m else None
+    pid = int(m.group(1)) if m else None
+    if pid is not None and ARGS[:1] != ['watch']:
+        _PIDS[w] = pid
+    return pid
 
 
 def window_title(w):

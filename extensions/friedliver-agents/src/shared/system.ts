@@ -357,7 +357,7 @@ export const WINDOW_WORDS: Record<WindowAction, string> = {
  * keys or typing, each with an optional check of the window afterwards. It stops at the first check that fails,
  * and before any step that spends, cannot be taken back or is in an app with secrets: those are asked on their own.
  */
-export const PLAN_MAX = 20;
+export const PLAN_MAX = 40;
 export interface PlanCheck {
   /** A control the window must show: by its id, role and/or name (exact). */
   id?: string;

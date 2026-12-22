@@ -2325,6 +2325,11 @@ export interface Prepared {
 }
 
 /** What the host can say while a call runs: a plan checks it between its steps. */
+/** How long a plan's step waits for its control when the step before has just run (it was read back for up to SETTLE_MS). */
+const PLAN_CATCH_UP_MS = 1500;
+/** How long a plan goes on with the app it found before it is looked up again. */
+const PLAN_APP_MS = 3000;
+
 export interface RunHooks {
   /** The person sent a new instruction for this chat (a redirect): what is not started yet is not started. */
   redirected?(): boolean;
@@ -2334,6 +2339,11 @@ export interface RunHooks {
    * field there is the one on the card.
    */
   approved?: string;
+  /**
+   * More steps of a plan come right after this one: the window is not read back after it (0.5 s and more a step, and the
+   * plan never used it). The next step looks at its own control afresh, and the last one reads the window as ever.
+   */
+  between?: boolean;
 }
 
 export interface SystemDeps {
@@ -3406,7 +3416,7 @@ export class SystemControl {
         return {
           ...(unchanged ? { unchanged } : {}),
           // Checked: a press, a selection or a fill that changed nothing in the window is not reported as done.
-          ...done(`app:${app.name}`, text, summary, async (signal) => (call.action === 'focus' ? `${await act(signal)} ${READ_AGAIN}` : this.effect(app, await act(signal), signal))),
+          ...done(`app:${app.name}`, text, summary, async (signal, hooks) => (hooks?.between ? act(signal) : call.action === 'focus' ? `${await act(signal)} ${READ_AGAIN}` : this.effect(app, await act(signal), signal))),
           risk,
           facts,
           once: asksEveryTime('careful', risk),
@@ -3467,9 +3477,9 @@ export class SystemControl {
         const unchanged = this.unchangedBy(app, memo, described ? ['describe', String(app.pid), '-'] : undefined, described);
         return {
           ...(unchanged ? { unchanged } : {}),
-          ...done(`app:${app.name}`, text, `${text} in ${app.name}`, async (signal) => {
+          ...done(`app:${app.name}`, text, `${text} in ${app.name}`, async (signal, hooks) => {
             const said = await press(signal);
-            return this.effect(app, said, signal, said);
+            return hooks?.between ? said : this.effect(app, said, signal, said);
           }),
           risk,
           facts: { values: [], context: [question, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}), ...(command ? { command: true } : {}) },
@@ -4082,6 +4092,18 @@ export class SystemControl {
 
   /** A running app by name, for the system_ui_* tools (FriedLiver itself is not one of them). */
   private async uiApp(name: string): Promise<RunningApp> {
+    // A plan's steps are all in one app: looked up once every few seconds, not before each (0.12 s, twice a step). What
+    // acts names the process and its window, so an app that quit meanwhile is told by the step itself.
+    const held = this.planApp.getStore();
+    if (held && held.asked === name && Date.now() - held.at < PLAN_APP_MS) return held.app;
+    const app = await this.findUiApp(name);
+    if (held && held.asked === name) Object.assign(held, { app, at: Date.now() });
+    return app;
+  }
+
+  private readonly planApp = new AsyncLocalStorage<{ asked: string; app: RunningApp; at: number }>();
+
+  private async findUiApp(name: string): Promise<RunningApp> {
     if (this.platform === 'mac' && !this.deps.uiHelper) throw new Error("This build of FriedLiver has no helper for using other apps' controls.");
     // The app the name means here (findApp), else the name as the person said it ("notepad plus plus" is Notepad++).
     const loose = async () => {
@@ -4753,6 +4775,10 @@ export class SystemControl {
 
   private async preparePlan(call: Extract<SystemCall, { tool: 'system_ui_plan' }>): Promise<Prepared> {
     const app = await this.uiApp(call.app);
+    return this.planApp.run({ asked: call.app, app, at: Date.now() }, () => this.preparePlanIn(app, call));
+  }
+
+  private async preparePlanIn(app: RunningApp, call: Extract<SystemCall, { tool: 'system_ui_plan' }>): Promise<Prepared> {
     const mode = this.deps.appControl?.() ?? 'careful';
     const asCall = (s: Exclude<PlanStep, { do: 'wait' }>): SystemCall =>
       s.do === 'keys'
@@ -4792,7 +4818,8 @@ export class SystemControl {
     const text = `${call.steps.length} steps in ${app.name}:\n${call.steps.map((s, i) => line(s, i, false)).join('\n')}`;
     // Where typing goes depends on what is in front, and on the plan's own earlier steps (one that puts the cursor in a field).
     const steady = `${call.steps.length} steps in ${app.name}:\n${call.steps.map((s, i) => line(s, i, true)).join('\n')}`;
-    const run = async (signal: AbortSignal, hooks?: RunHooks): Promise<string> => {
+    const run = (signal: AbortSignal, hooks?: RunHooks): Promise<string> => this.planApp.run({ asked: call.app, app, at: Date.now() }, () => steps(signal, hooks));
+    const steps = async (signal: AbortSignal, hooks?: RunHooks): Promise<string> => {
       for (const [i, step] of call.steps.entries()) {
         const stop = (why: string) => `Stopped at step ${i + 1} of ${call.steps.length}${i ? ` (steps 1–${i} were done)` : ''}: ${why}`;
         // A new instruction from the person: the steps not started are dropped, and the agent plans again.
@@ -4805,8 +4832,17 @@ export class SystemControl {
         let p: Prepared;
         try {
           p = await this.prepare(asCall(step));
+          // The step before is not waited out (RunHooks.between): what it opens or changes may still be on its way, so a
+          // control that is not there yet, or not yet as it was approved, is looked at again for a moment.
+          const until = Date.now() + PLAN_CATCH_UP_MS;
+          while (i > 0 && shown[i] && p.text !== shown[i]!.text && p.steady === undefined && Date.now() < until && !signal.aborted && !this.halted) {
+            await new Promise((r) => setTimeout(r, 100));
+            p = await this.prepare(asCall(step));
+          }
         } catch (err) {
-          return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
+          const late = i > 0 && /not there any more/.test(String(err)) ? await this.soon(() => this.prepare(asCall(step)), signal) : undefined;
+          if (!late) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
+          p = late;
         }
         if (p.risk && STOPS.has(p.risk)) return stop(`${p.text} needs its own approval. Ask for it on its own.`);
         const was = shown[i];
@@ -4815,10 +4851,14 @@ export class SystemControl {
         const cursorSet = call.steps.slice(0, i).some((x) => x.do === 'focus');
         const loose = !!was && was.steady !== undefined && was.steady === p.steady && was.text !== p.text;
         if (was && ((was.text !== p.text && !loose) || was.risk !== p.risk)) return `${stop(`it changed since it was approved (now: ${p.text}).`)}\n\n${await this.windowNow(app, signal)}`;
+        // It would now replace words that were not there when it was approved.
+        if (p.overwrite && !overwrite) return `${stop(`${p.text} would now replace text already in the document. Ask for it on its own.`)}\n\n${await this.windowNow(app, signal)}`;
         // A step that was not on the card, and would be asked for on its own in this mode, is not done unseen.
         if (!was && p.risk && asksEveryTime(mode, p.risk) && worse(p.risk, risk) !== risk) return stop(`${p.text} was not on the card and is asked for on its own: ask for it.`);
         try {
-          await p.run(signal, loose && !cursorSet ? { approved: was.text } : undefined);
+          // Read back only where it is used: after the last step, and before a check or a wait, which look for themselves.
+          const between = i < call.steps.length - 1;
+          await p.run(signal, { ...(loose && !cursorSet ? { approved: was.text } : {}), ...(between ? { between } : {}) });
         } catch (err) {
           if (loose && !cursorSet && /changed after the user approved it/.test(String(err))) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
           throw err;
@@ -4830,7 +4870,11 @@ export class SystemControl {
       }
       return `Done: all ${call.steps.length} steps in ${app.name}.\n\n${await this.windowNow(app, signal)}`;
     };
+    // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
+    // also gone through once more before the first one: unless a step was not there to name, or text is replaced.
+    const checkedInRun = !overwrite && call.steps.every((s, i) => s.do === 'wait' || ((s.do === 'press' || s.do === 'select' || s.do === 'focus' || s.do === 'set_value') && !!shown[i]));
     return {
+      ...(checkedInRun ? { unchanged: async () => true } : {}),
       tool: call.tool,
       target: `app:${app.name}`,
       text,
@@ -4848,6 +4892,19 @@ export class SystemControl {
       },
       run,
     };
+  }
+
+  /** What `make` gives as soon as it does (a control of a dialog still opening), for at most PLAN_CATCH_UP_MS. */
+  private async soon(make: () => Promise<Prepared>, signal: AbortSignal): Promise<Prepared | undefined> {
+    for (const until = Date.now() + PLAN_CATCH_UP_MS; Date.now() < until && !signal.aborted && !this.halted; ) {
+      await new Promise((r) => setTimeout(r, 100));
+      try {
+        return await make();
+      } catch (err) {
+        if (!/not there any more/.test(String(err))) return undefined;
+      }
+    }
+    return undefined;
   }
 
   /**
