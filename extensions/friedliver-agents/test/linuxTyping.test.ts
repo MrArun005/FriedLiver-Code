@@ -8,6 +8,62 @@ import { py, python } from './linuxPy';
 // The clock and sleeps are only as fine as the system's timer (about 16 ms on Windows).
 const SLACK = 0.04;
 
+describe.skipIf(!python)('typing on Linux: into what is no text field', () => {
+  it('goes to a cell, a canvas or a plain window, and never to a button, a menu, a list or a dialog', () => {
+    const out = py(
+      [
+        'h.role_word = lambda e: e',
+        'on = ["cell", "table", "group", "image", "canvas", "button", "menu item", "checkbox", "list", "link", "tab"]',
+        'print(json.dumps({"on": {r: h.types_unchecked("window", r) for r in on}, "window": h.types_unchecked("window", None), "dialog": h.types_unchecked("dialog", None)}))',
+      ].join('\n'),
+    );
+    const yes = { cell: true, table: true, group: true, image: true, canvas: true };
+    const no = { button: false, 'menu item': false, checkbox: false, list: false, link: false, tab: false };
+    expect(out).toEqual({ on: { ...yes, ...no }, window: true, dialog: false });
+  });
+
+  it('finds the field that has the keyboard past a tab that says it has it too', () => {
+    const find = (kids: string) =>
+      py(
+        [
+          'h.states = lambda e: e',
+          'h.has = lambda e, s, st=None: s in e["s"]',
+          'h.kids = lambda e: e.get("k", [])',
+          'h.child_count = lambda e: 17179869184 if e.get("k", 0) is None else 0',
+          'h.is_secure = lambda e: e["n"] == "password"',
+          'h.role_name = lambda e: e["n"]',
+          `r = h.focused_in({"n": "frame", "s": ["SHOWING"], "k": ${kids}})`,
+          'print(json.dumps(r and r["n"]))',
+        ].join('\n'),
+      );
+    const tab = '{"n": "page tab", "s": ["SHOWING", "FOCUSED"]}';
+    expect(find(`[${tab}, {"n": "entry", "s": ["SHOWING", "FOCUSED"]}]`)).toBe('entry');
+    expect(find(`[${tab}, {"n": "password", "s": ["SHOWING", "FOCUSED"]}]`)).toBe('password');
+    expect(find(`[${tab}]`)).toBe('page tab');
+    expect(find('[]')).toBeNull();
+    // A sheet that has the keyboard is the answer: its cells are never gone through.
+    expect(find('[{"n": "table", "s": ["SHOWING", "FOCUSED"], "k": None}, {"n": "entry", "s": ["SHOWING", "FOCUSED"]}]')).toBe('table');
+    expect(find('[{"n": "table", "s": ["SHOWING"], "k": None}, {"n": "entry", "s": ["SHOWING", "FOCUSED"]}]')).toBe('entry');
+    expect(find('[{"n": "table", "s": ["SHOWING"], "k": None}]')).toBeNull();
+    expect(find(`[${tab}, {"n": "table", "s": ["SHOWING"], "k": None}, {"n": "entry", "s": ["SHOWING", "FOCUSED"]}]`)).toBe('entry');
+  });
+
+  it('works in the dialog that waits over the window, not in the window under it', () => {
+    const over = (state: string) =>
+      py(
+        [
+          'h.stacking = lambda: [9, 20, 10]',
+          'h.window_pid = lambda w: 1 if w != 9 else 2',
+          'h.geometry = lambda w: {"x": 0}',
+          `h.prop = lambda w, n: ("window id # 0xa" if n == "WM_TRANSIENT_FOR" else "${state}") if w == 20 else ""`,
+          'print(json.dumps(h.dialog_over(10, 1)))',
+        ].join('\n'),
+      );
+    expect(over('_NET_WM_STATE(ATOM) = _NET_WM_STATE_MODAL')).toBe(20);
+    expect(over('')).toBe(10);
+  });
+});
+
 describe.skipIf(!python)('typing on Linux: lines and Return', () => {
   it('types each line and presses Return between, after the line just typed', () => {
     const steps = (v: string) => py(`print(json.dumps(h.typing_steps(${JSON.stringify(v)})))`);

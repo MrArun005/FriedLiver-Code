@@ -2140,12 +2140,29 @@ ipcMain.on('island:hover', (e, on) => {
  * window goes back to never taking focus, and clicks go through again, except where the pointer still is on it.
  */
 let islandTyping = false;
+/**
+ * Linux: a window made with focusable: false is one the window manager leaves alone, and setFocusable does nothing
+ * there, so the type box looked ready while the keys went to the app behind. The keyboard is given to it directly
+ * (xdotool, as FriedLiver's Linux helper has it), and back to the window that had it when the box closes.
+ */
+let islandKeysFrom = '';
+function islandKeyboard(on) {
+  const xdotool = (...args) => new Promise((resolve) => execFile('xdotool', args, { timeout: 2000 }, (err, out) => resolve(err ? '' : String(out).trim())));
+  if (!on) { const back = islandKeysFrom; islandKeysFrom = ''; if (back) xdotool('windowfocus', back); return; }
+  const own = String(islandWin.getNativeWindowHandle().readUInt32LE(0));
+  xdotool('getwindowfocus').then((had) => {
+    if (!islandTyping || !islandWin || islandWin.isDestroyed()) return;
+    if (/^\d+$/.test(had) && had !== own) islandKeysFrom = had;
+    xdotool('windowfocus', own);
+  });
+}
 ipcMain.on('island:typing', (e, on) => {
   if (!fromIsland(e)) return;
   islandTyping = !!on;
   islandWin.setFocusable(islandTyping);
   if (process.platform !== 'linux') islandWin.setIgnoreMouseEvents(!(islandTyping || islandHover), { forward: true });
   if (islandTyping) { islandWin.focus(); islandWin.webContents.focus(); }
+  if (process.platform === 'linux') islandKeyboard(islandTyping);
 });
 // Linux: the window is cut to the orb, and to the box and the chip while they show (island.html shapeNow).
 ipcMain.on('island:shape', (e, rects) => {

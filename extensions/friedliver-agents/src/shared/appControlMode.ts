@@ -311,7 +311,7 @@ export function returnRisk(app: string, role: string, rawName: string): 'send' |
  * words in it) loses that text, which may be saved nowhere (a tester's unsaved shopping list in Notepad). It asks
  * (caution) unless the person asked for it to be replaced: these are their words for that.
  */
-const REPLACE_ASKED = /\b(replace|replacing|overwrite|overwriting|over-write|clear|clearing|erase|wipe|rewrite|start (over|afresh|fresh)|from scratch|instead of (what|the text)|select all|delete (it|all|everything|the text|what)|remove (it|all|everything|the text|what))\b/i;
+const REPLACE_ASKED = /\b((?:fix|correct) (?:the |my |any |all |this |that |a )*(?:spelling|typos?|mistakes?|grammar|errors?)|replace|replacing|overwrite|overwriting|over-write|clear|clearing|erase|wipe|rewrite|start (over|afresh|fresh)|from scratch|instead of (what|the text)|select all|delete (it|all|everything|the text|what)|remove (it|all|everything|the text|what))\b/i;
 export const askedToReplace = (personsWords: string): boolean => readings(personsWords).some((w) => REPLACE_ASKED.test(w));
 /** Whether filling a field with `value` replaces words it holds now (`now`; undefined: not known). Appending keeps them. */
 export function replacesText(role: string, now: string | undefined, value: string): boolean {

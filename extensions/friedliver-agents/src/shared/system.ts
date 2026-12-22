@@ -84,8 +84,11 @@ export const SYSTEM_LIMITS = {
   body: 1000,
   /** App, Shortcut or path names. */
   name: 1024,
-  /** Actions one chat (or external session) may take per minute. */
-  perMinute: 30,
+  /**
+   * Actions one chat (or external session) may take per minute: a stop for a run gone wild, not a pace. It was 30, one
+   * action every two seconds, which held up a calculation, a form or a game; what is risky asks by its own rules.
+   */
+  perMinute: 240,
   /**
    * Reads of a window (system_ui_read) one chat may make per minute, counted apart from the actions: reading changes
    * nothing, and a long web page takes many reads, which the action limit made wait (CI's Google Flights step).

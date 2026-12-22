@@ -64,14 +64,32 @@ describe.skipIf(!python)('the Linux helper', () => {
         '    h.name_for(["mousepad", "Mousepad"], "mousepad", tables),',
         '    h.name_for(["xterm", "XTerm"], "xterm", tables),',
         '    h.name_for([], "soffice.bin", tables),',
+        '    h.name_for(["soffice", "Soffice"], "soffice.bin", tables),',
         ']))',
       ].join('\n'),
     );
-    expect(out).toEqual(['LibreOffice Calc', 'LibreOffice Writer', 'Firefox', 'Mousepad', 'XTerm', 'soffice.bin']);
+    expect(out).toEqual(['LibreOffice Calc', 'LibreOffice Writer', 'Firefox', 'Mousepad', 'XTerm', 'soffice.bin', 'LibreOffice']);
   });
 
   it('clicks to focus only a text field, and only when AT-SPI refused the focus or it did not move there', () => {
     const out = py('print(json.dumps([h.focus_by_click(t, g, m) for (t, g, m) in [(True, False, False), (True, True, False), (True, True, True), (False, False, False), (False, True, False)]]))');
     expect(out).toEqual([true, true, false, false, false]);
+  });
+
+  it('names a program by the entry that just runs it, not one that opens its settings', () => {
+    const out = py(
+      [
+        'import os, tempfile',
+        'd = tempfile.mkdtemp()',
+        'def entry(f, name, run): open(os.path.join(d, f), "w").write(f"[Desktop Entry]\\nType=Application\\nName={name}\\nExec={run}\\n")',
+        'entry("org.xfce.mousepad-settings.desktop", "Text Editor Settings", "mousepad --preferences")',
+        'entry("org.xfce.mousepad.desktop", "Mousepad", "mousepad %U")',
+        'entry("only.desktop", "Only", "only --start")',
+        'h.desktop_dirs = lambda: [d]',
+        't = h.desktop_names()',
+        'print(json.dumps([h.name_for([], "mousepad", t), h.name_for([], "only", t)]))',
+      ].join('\n'),
+    );
+    expect(out).toEqual(['Mousepad', 'Only']);
   });
 });
