@@ -16,7 +16,7 @@ import { REFUSED_COMMAND, visibleText, type TerminalListener } from '@friedliver
 import { TurnLog } from '@friedliver/main/agents/turnLog';
 import { ASKS_EVERY_TIME, commandGuard, downloadTargets, FileTrail } from './fullAutoGuards';
 import * as git from '@friedliver/main/workspace/git';
-import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall } from '../bridge/protocol';
+import { BRIDGE_ENV, EXTERNAL_CLIENT, TOKEN_ENV, isSystemCall, type BridgeCall, type SystemCall } from '../bridge/protocol';
 import { LIVE_ENV, OMIT_ENV, offScreenTools, omittedTools } from '../bridge/mcp';
 import type { Attachment } from '../shared/messages';
 import { describeRule, matchesRule } from '../shared/rules';
@@ -54,7 +54,10 @@ import { ESCALATING, claudeMeta, commandOf, planOf, type PermissionDetail } from
 import { approvalOf, type Approvable } from '../shared/approval';
 import { overwritesFiles } from '../shared/commandWords';
 import { autoRoutineCommand, commandRisk, destructiveGit, filesRisk, forcePush, type DroppedCommits } from '../shared/risk';
-import { HANDS_FREE_BRIEF, likeAPersonBrief } from '../shared/system';
+import { JOB_STEPS_MAX, jobSteps, nextTogether, stepWords, withOpen, type JobRecord, type JobStep, type SavedJob } from '../shared/savedJobs';
+import { refused } from '../shared/instant';
+import { openedBySound } from '../shared/appMatch';
+import { HANDS_FREE_BRIEF, likeAPersonBrief, type PlanStep } from '../shared/system';
 import { DEFAULT_RESEARCH, ownWebAuto, ownWebRefused, researchFor, researchOf, typedResearchBrief, type ResearchSettings } from '../shared/research';
 import { OFF_SCREEN_AUTO, OFF_SCREEN_KINDS, OFF_SCREEN_REFUSAL, friedLiverScreenToolName, friedLiverToolName } from '../shared/likeAPerson';
 import { chatRef } from '../shared/names';
@@ -339,6 +342,30 @@ export function frontApp(apps: string): string | undefined {
   }
 }
 
+/** A saved job's control is waited for this long (an app still opening) before the agent takes over. */
+const JOB_WAIT_MS = 8000;
+
+/** A saved job stopped before its end: how many of its steps were done, and why. */
+export class JobStopped extends Error {
+  constructor(readonly done: number, message: string) {
+    super(message);
+  }
+}
+
+/** How many steps a plan that stopped had done, from what it says (system.ts preparePlanIn); undefined for one that finished. */
+const stoppedAt = (said: string): number | undefined => {
+  const m = /^Stopped at step (\d+) of \d+/.exec(said);
+  return m ? Number(m[1]) - 1 : undefined;
+};
+
+/** One plan step as a call of its own. */
+const single = (app: string, s: PlanStep): SystemCall => {
+  if (s.do === 'keys') return { tool: 'system_ui_keys', app, keys: s.keys };
+  if (s.do === 'type') return { tool: 'system_ui_type', app, text: s.text };
+  if (s.do === 'wait') return { tool: 'system_ui_plan', app, steps: [s] };
+  return s.do === 'set_value' ? { tool: 'system_ui_act', app, id: s.id, action: 'set_value', value: s.value } : { tool: 'system_ui_act', app, id: s.id, action: s.do };
+};
+
 export class AgentCore {
   private state: AppState = EMPTY_STATE;
   private readonly listeners = new Set<(action: Action, state: AppState) => void>();
@@ -371,6 +398,8 @@ export class AgentCore {
   private readonly confirmedFull = new Set<string>();
   /** Chats voice started with hands-free on (startHandsFree): on Full auto their commands ask less (fullAutoGuards, handsFree). */
   private readonly handsFreeChats = new Set<string>();
+  /** What each chat's latest request did in apps, for "save that as …" (shared/savedJobs.ts). */
+  private readonly jobRecords = new Map<string, JobRecord>();
   private readonly queues = new Map<string, Queued[]>();
   /** Chats whose waiting messages are being steered into the running turn, and those whose drain waits for that. */
   private readonly steeringNow = new Set<string>();
@@ -799,6 +828,7 @@ export class AgentCore {
     }
     if (options.title) this.dispatch({ t: 'title', chatId, title: titleFrom(options.title) });
     else this.retitle(chat, text);
+    this.jobRecords.set(chatId, { asked: text.slice(0, 500), steps: [] });
     this.items(chatId, [{ kind: 'user', text, images: ids, ...(options.refs?.length ? { refs: options.refs } : {}) }]);
     const blocks: acp.ContentBlock[] = [];
     if (options.context) blocks.push({ type: 'text', text: options.context });
@@ -1148,6 +1178,21 @@ export class AgentCore {
     if (chat.approval === 'full') return;
     this.confirmedFull.add(chatId);
     await this.setApproval(chatId, 'full');
+  }
+
+  /**
+   * The installed app a spoken "open …" sounds like ("open mouse bed" is Mousepad), or undefined. Only in a hands-free
+   * chat, where listing the apps is not asked about.
+   */
+  async appBySound(chatId: string, heard: string): Promise<string | undefined> {
+    if (!this.handsFreeChats.has(chatId)) return undefined;
+    try {
+      const said = await this.bridgeCall(chatId, { tool: 'system_apps' }, AbortSignal.timeout(LOOK_FIRST_MS));
+      const { installed } = JSON.parse(said.slice(said.indexOf('{'), said.lastIndexOf('}') + 1)) as { installed?: unknown };
+      return Array.isArray(installed) ? openedBySound(heard, installed.filter((n): n is string => typeof n === 'string')) : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -1518,15 +1563,109 @@ export class AgentCore {
     const role = this.chat(chatId)?.role;
     const group = toolGroup(call.tool);
     if (group && !roleAllows(role, group)) return Promise.reject(new Error(roleRefusal(this.chat(chatId)!, group)));
-    if (!isSystemCall(call)) return this.requests.call(chatId, call, signal);
+    if (!isSystemCall(call)) {
+      const record = this.jobRecords.get(chatId);
+      if (record && call.tool.startsWith('browser_')) record.cannot ??= "it used FriedLiver's own browser";
+      return this.requests.call(chatId, call, signal);
+    }
     // While an app-control step runs, typed words wait for its redirect; what it didn't take joins the turn after it.
     this.appSteps.set(chatId, (this.appSteps.get(chatId) ?? 0) + 1);
-    return this.requests.call(chatId, call, signal).finally(() => {
+    return this.recorded(chatId, call, this.requests.call(chatId, call, signal)).finally(() => {
       const left = (this.appSteps.get(chatId) ?? 1) - 1;
       if (left > 0) this.appSteps.set(chatId, left);
       else this.appSteps.delete(chatId);
       void this.steerWaiting(chatId);
     });
+  }
+
+  /** Notes a done step of the request that is running (not an instant command or a repeat: no turn runs then). */
+  private recorded(chatId: string, call: SystemCall, result: Promise<string>): Promise<string> {
+    const record = this.chat(chatId)?.busy ? this.jobRecords.get(chatId) : undefined;
+    if (!record) return result;
+    const since = Date.now();
+    return result.then((said) => {
+      if (record.cannot) return said;
+      // A plan that stopped part way did only some of its steps.
+      const did = call.tool === 'system_ui_plan' ? stoppedAt(said) : undefined;
+      const done = call.tool === 'system_ui_plan' && did !== undefined ? { ...call, steps: call.steps.slice(0, did) } : call;
+      const steps = jobSteps(done, (app, id) => this.options.system?.controlSince?.(app, id, since));
+      if (typeof steps === 'string') record.cannot = steps;
+      else record.steps.push(...steps);
+      if (record.steps.length > JOB_STEPS_MAX) record.cannot = `it took more than ${JOB_STEPS_MAX} steps`;
+      return said;
+    });
+  }
+
+  /** The app steps of the chat's latest request, to save as a job; an error says why they cannot be repeated. */
+  jobOf(chatId: string): { asked: string; steps: JobStep[] } {
+    const chat = this.requireChat(chatId);
+    const record = this.jobRecords.get(chatId);
+    if (chat.busy) throw new Error('That is still being done. Save it once it is finished.');
+    // Files changed or commands run are not in the steps: a repeat would leave them out without a word.
+    const turn = chat.items.slice(chat.items.findLastIndex((i) => i.kind === 'user' && !i.steered) + 1);
+    const outside = turn.some((i) => i.kind === 'command' || (i.kind === 'tool' && /^(?:edit|execute|delete|move)$/.test(i.toolKind ?? '')));
+    const cannot = record?.cannot ?? (outside ? 'it also ran commands or changed files itself' : undefined);
+    if (cannot) throw new Error(`I can't repeat that one by myself: ${cannot}.`);
+    if (!record?.steps.length) throw new Error('There is nothing to save: the last request did nothing in an app.');
+    return { asked: record.asked, steps: withOpen(record.steps) };
+  }
+
+  /**
+   * Does a saved job's steps again with no agent: each through bridgeCall, so what is asked about, refused and stopped is
+   * the same as when an agent does it. The window is read before each group of steps, and a control that is not there yet
+   * is waited for. Throws JobStopped with how many steps were done when one cannot be.
+   */
+  async repeatJob(chatId: string, job: SavedJob, signal: AbortSignal): Promise<void> {
+    const system = this.options.system;
+    if (!system?.controlsNow) throw new JobStopped(0, 'App control does not work here.');
+    let at = 0;
+    try {
+      while (at < job.steps.length) {
+        signal.throwIfAborted();
+        const step = job.steps[at];
+        if (step.do === 'call') {
+          await this.bridgeCall(chatId, step.call, signal);
+          at++;
+          continue;
+        }
+        let steps: PlanStep[] = [];
+        let why = `“${stepWords(step)}”: that is not in the window`;
+        for (const until = Date.now() + JOB_WAIT_MS; !steps.length; await new Promise((r) => setTimeout(r, 150))) {
+          signal.throwIfAborted();
+          try {
+            await this.bridgeCall(chatId, { tool: 'system_ui_read', app: step.app }, signal);
+            steps = nextTogether(job.steps, at, await system.controlsNow(step.app));
+          } catch (err) {
+            why = messageOf(err);
+            if (refused(why)) throw err;
+          }
+          if (steps.length || Date.now() > until) break;
+        }
+        if (!steps.length) throw new Error(why);
+        let said: string;
+        try {
+          said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps }, signal);
+        } catch (err) {
+          // A step that is asked about on its own cannot be in a plan: up to it first, then it alone.
+          const alone = /^Step (\d+) .*needs its own approval/s.exec(messageOf(err));
+          if (!alone) throw err;
+          const before = Number(alone[1]) - 1;
+          if (before) said = await this.bridgeCall(chatId, { tool: 'system_ui_plan', app: step.app, steps: steps.slice(0, before) }, signal);
+          else {
+            await this.bridgeCall(chatId, single(step.app, steps[0]), signal);
+            at++;
+            continue;
+          }
+          steps = steps.slice(0, before);
+        }
+        const did = stoppedAt(said);
+        at += did ?? steps.length;
+        // Stopped only because the next step is asked about on its own: it is, next time round.
+        if (did !== undefined && !(did > 0 && /needs its own approval/.test(said))) throw new Error(said.split('\n')[0]);
+      }
+    } catch (err) {
+      throw new JobStopped(at, messageOf(err));
+    }
   }
 
   /** Files the chat proposed or made changes to, as absolute paths. */

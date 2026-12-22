@@ -152,6 +152,38 @@ export function matchApp<T extends { name: string }>(asked: string, apps: readon
   return { kind: 'several', apps: found };
 }
 
+// ---- Heard, not typed: a name by its sound ----
+
+/**
+ * How a word sounds, roughly: its consonants, with the ones speech recognition swaps taken as one (b and p, d and t,
+ * g, k, c and q, s and z, f and v, m and n apart), vowels and doubles left out. "mouse bed" and "Mousepad" are both
+ * MSPT; "openly bracead" and "open LibreCAD" both PNLPRKT.
+ */
+export function soundOf(text: string): string {
+  const t = text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return t
+    .replace(/ph/g, 'f').replace(/ck/g, 'k').replace(/x/g, 'ks').replace(/[sc]h/g, 's').replace(/th/g, 't').replace(/c(?=[eiy])/g, 's')
+    .replace(/[bp]/g, 'P').replace(/[dt]/g, 'T').replace(/[gkcqj]/g, 'K').replace(/[sz]/g, 'S').replace(/[fvw]/g, 'F').replace(/[aeiouyh]/g, '')
+    .toUpperCase()
+    .replace(/(.)\1+/g, '$1');
+}
+
+/**
+ * The one app a spoken "open …" most likely named, when its words match none as written: the whole sentence sounds like
+ * "open" and that app's name. Only a name with enough sound to tell (4 consonants), of about the same length, and only
+ * when no other app sounds the same: else nothing, and the agent takes the words.
+ */
+export function openedBySound(heard: string, apps: readonly string[]): string | undefined {
+  const said = heard.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const sound = soundOf(heard.replace(/c(?=ead\b)/gi, 'k'));
+  const hits = [...new Set(apps)].filter((name) => {
+    const own = soundOf(name);
+    const whole = `open${name.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+    return own.length >= 4 && soundOf(`open${name}`) === sound && Math.abs(whole.length - said.length) <= 3;
+  });
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 // ---- Not installed: what is installed of the same kind ----
 
 /** Kinds of app a person asks for by name, with the names (as appCore words, compact) of well-known ones. */

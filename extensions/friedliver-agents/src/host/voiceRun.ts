@@ -3,6 +3,7 @@
 // request as follow-ups, and "stop" stops it.
 // The words come checked from voiceLink.ts; when to act on them is decided in shared/voice.ts.
 import type { SystemCall } from '../bridge/protocol';
+import { JOBS_MAX, jobKey, matchJob, takeOver, type JobCommand, type JobStep, type SavedJob } from '../shared/savedJobs';
 import { instantCall, matchInstant, matchModeChange, refused, type Instant, type ModeChange } from '../shared/instant';
 import type { AgentKey, ChatView } from '../shared/model';
 import { DEFAULT_VOICE_TIMING, continuesThought, doneLine, askLine, isSpokenYes, waitingLine, VoiceSession, type VoiceAction, type VoiceIn, type VoiceOut, type VoiceTiming } from '../shared/voice';
@@ -53,6 +54,11 @@ export interface VoiceCore {
    * the same approvals as an agent's in that chat. Without it, every request goes to the agent.
    */
   bridgeCall?(chatId: string, call: SystemCall, signal: AbortSignal): Promise<string>;
+  /** Hands-free: the installed app a spoken "open …" sounds like (AgentCore.appBySound). */
+  appBySound?(chatId: string, heard: string): Promise<string | undefined>;
+  /** The app steps of the chat's last request, to save, and doing a saved job again (AgentCore; shared/savedJobs.ts). */
+  jobOf?(chatId: string): { asked: string; steps: JobStep[] };
+  repeatJob?(chatId: string, job: SavedJob, signal: AbortSignal): Promise<void>;
   /** Hands-free: reads the window in front and gives it to the agent with the chat's next words (AgentCore.lookFirst). */
   lookFirst?(chatId: string, front?: string): Promise<void>;
 }
@@ -93,6 +99,8 @@ export interface VoiceRunDeps {
   /** Where the editor runs (process.platform when left out): instant commands' keys differ on the Mac (zooming is Cmd). */
   platform?: NodeJS.Platform;
   timing?: VoiceTiming;
+  /** Where saved jobs are kept ("save that as morning setup"). Without it, those words go to the agent. */
+  jobs?: { all(): readonly SavedJob[]; set(jobs: SavedJob[]): PromiseLike<void> };
   /** Named agents: "Hey Pilot, …" goes to Pilot, "Hey Pilot, stop" stops only Pilot. Without it, one voice chat. */
   crew?: VoiceCrew;
   /**
@@ -104,6 +112,15 @@ export interface VoiceRunDeps {
   waitingAsk?(chatId: string): string | undefined;
   /** Brings the chat to the front in the editor with its waiting card in view. */
   showWaiting?(chatId: string): void;
+}
+
+/**
+ * "Open" run together with the name after it ("Openly Bracead" for "open LibreCAD"): tried as an app by its sound, and
+ * the agent's when no installed app sounds like it.
+ */
+function openRunOn(text: string): Instant | undefined {
+  const m = /^open(?!s\b|ed\b|er\b|ing\b)([a-z]+(?: [a-z]+){0,2})[.!]?$/i.exec(text.trim());
+  return m ? { kind: 'open', app: m[1] } : undefined;
 }
 
 /** An idle voice chat this recent takes the next request as its next turn; an older one gets a new chat. */
@@ -222,7 +239,20 @@ export class VoiceRun {
       return true;
     }
     if (!this.deps.core.bridgeCall) return false;
-    const cmd = matchInstant(message.text);
+    const jobs = this.deps.jobs;
+    const job = jobs && this.deps.core.repeatJob ? matchJob(message.text, jobs.all().map((j) => j.name)) : null;
+    if (jobs && job) {
+      if (message.type === 'partial') return true;
+      first();
+      this.session.takeFor({ type: 'cancel', utterance: message.utterance }, this.now());
+      this.deps.listening?.('');
+      this.work = this.work.then(() => this.job(jobs, job, message.utterance)).catch((err: unknown) => {
+        this.deps.error?.(err);
+        this.deps.reply({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+      });
+      return true;
+    }
+    const cmd = matchInstant(message.text) ?? (this.deps.core.appBySound ? openRunOn(message.text) : undefined);
     if (!cmd) return false;
     if (message.type === 'partial') return true;
     const plan = instantCall(cmd, message.front, this.lastInstant, (this.deps.platform ?? process.platform) === 'darwin');
@@ -271,12 +301,12 @@ export class VoiceRun {
     return { ...this.modelFor(agent, text), ...(this.deps.likeAPerson?.() ? { likeAPerson: true } : {}) };
   }
 
-  private async instant(plan: { call: SystemCall; did: Instant }, text: string, utterance: string): Promise<void> {
-    const { core } = this.deps;
+  /** The voice chat, or a new one titled `title`, for something done without an agent. */
+  private async chatFor(title: string): Promise<string> {
     let id = this.current();
     if (!id) {
       const agent = this.deps.agent();
-      const chat = await core.createChat(agent, { title: text, noFolder: true, ...this.newChat(agent) });
+      const chat = await this.deps.core.createChat(agent, { title, noFolder: true, ...this.newChat(agent) });
       await this.deps.started?.(chat.id);
       id = chat.id;
       this.chatId = id;
@@ -284,6 +314,51 @@ export class VoiceRun {
     }
     this.lastAt = this.now();
     await this.go(id);
+    return id;
+  }
+
+  /** A saved job: kept, done again without an agent, forgotten, or all of them named. */
+  private async job(jobs: NonNullable<VoiceRunDeps['jobs']>, cmd: JobCommand, utterance: string): Promise<void> {
+    const { core } = this.deps;
+    const say = (text: string) => this.deps.reply({ type: 'said', agent: 'FriedLiver', text });
+    const all = jobs.all();
+    if (cmd.kind === 'list') return say(all.length ? `Your saved jobs: ${all.map((j) => j.name).join(', ')}.`.slice(0, 300) : 'No saved jobs yet. After I do something, say “save that as” and a name.');
+    const others = all.filter((j) => jobKey(j.name) !== jobKey(cmd.name));
+    if (cmd.kind === 'forget') {
+      await jobs.set(others);
+      return say(`Forgot “${cmd.name}”.`);
+    }
+    if (cmd.kind === 'save') {
+      const id = this.current();
+      if (!id) throw new Error('There is nothing to save yet: ask me to do something first.');
+      if (others.length >= JOBS_MAX) throw new Error(`You have ${JOBS_MAX} saved jobs already. Say “forget” and a name first.`);
+      const { asked, steps } = core.jobOf!(id);
+      await jobs.set([...others, { name: cmd.name, asked, steps, savedAt: this.now() }]);
+      return say(`Saved “${cmd.name}”, ${steps.length} steps. Say its name and I do the same steps again.`);
+    }
+    const job = all.find((j) => j.name === cmd.name)!;
+    const id = await this.chatFor(job.name);
+    const stop = (this.instantStop = new AbortController());
+    const began = this.now();
+    try {
+      await core.repeatJob!(id, job, stop.signal);
+      const ms = this.now() - began;
+      await jobs.set(jobs.all().map((j) => (j.name === job.name ? { ...j, runs: (j.runs ?? 0) + 1, lastMs: ms } : j)));
+      say(`Done: ${job.name}.`);
+    } catch (err) {
+      if (stop.signal.aborted) return;
+      const message = err instanceof Error ? err.message : String(err);
+      if (refused(message)) return this.deps.reply({ type: 'error', message });
+      this.deps.error?.(err);
+      await this.act({ kind: 'send', text: takeOver(job, err instanceof Error && 'done' in err ? Number(err.done) : 0, message), first: true, utterance });
+    } finally {
+      if (this.instantStop === stop) this.instantStop = undefined;
+    }
+  }
+
+  private async instant(plan: { call: SystemCall; did: Instant }, text: string, utterance: string): Promise<void> {
+    const { core } = this.deps;
+    const id = await this.chatFor(text);
     const stop = (this.instantStop = new AbortController());
     try {
       const done = await core.bridgeCall!(id, plan.call, stop.signal);
@@ -298,6 +373,18 @@ export class VoiceRun {
       if (refused(message) || plan.did.kind === 'click') {
         this.deps.reply({ type: 'error', message });
         return;
+      }
+      // The app's name was heard as other words: the one installed app it sounds like is opened.
+      const meant = plan.call.tool === 'system_open' && 'app' in plan.call ? await core.appBySound?.(id, text) : undefined;
+      if (meant && !stop.signal.aborted) {
+        try {
+          const done = await core.bridgeCall!(id, { tool: 'system_open', app: meant }, stop.signal);
+          this.lastInstant = { kind: 'open', app: meant };
+          this.deps.reply({ type: 'said', agent: 'FriedLiver', text: done.slice(0, 300) });
+          return;
+        } catch {
+          if (stop.signal.aborted) return;
+        }
       }
       // It could not be done that way (the app isn't installed or running): the agent takes the words instead.
       this.deps.error?.(err);

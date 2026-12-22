@@ -32,6 +32,7 @@ import { ensureFile, importRules, loadRules, PROJECT_MEMORY, PROJECT_RULES, reme
 import { StateFile } from './host/persist';
 import { CompanionFeedFile } from './host/companionFeed';
 import { cardAsk } from './shared/companionFeed';
+import type { SavedJob } from './shared/savedJobs';
 import { toastButtons } from './shared/toastButtons';
 import { SetupPage, type SetupHost } from './host/setupPage';
 import { runTryIt } from './host/setupTry';
@@ -456,6 +457,8 @@ export class Controller {
           return system.prepare(call);
         },
         record: (e) => void this.actionHistory.add(e),
+        controlSince: (app, id, since) => system.controlSince(app, id, since),
+        controlsNow: (app) => system.controlsNow(app),
         paused: () => system.paused(),
         // A chat voice started like a person: its steps in front, whatever friedliver.system.whileIWork says.
         asAPerson: (run) => system.asAPerson(run),
@@ -2761,6 +2764,11 @@ export class Controller {
       likeAPerson: () => this.voiceLikeAPerson(),
       mode: (change) => this.applyVoiceMode(change),
       crew: this.workforce,
+      // Saved jobs ("save that as morning setup"): on this computer only, in the editor's own state.
+      jobs: {
+        all: () => this.context.globalState.get<SavedJob[]>(SAVED_JOBS, []),
+        set: async (jobs) => this.context.globalState.update(SAVED_JOBS, jobs),
+      },
       // The brain: each request a task of its own, a later one about it back to its chat (shared/dispatch.ts).
       separateTasks: () => vscode.workspace.getConfiguration('friedliver.voice').get<boolean>('separateTasks', false) === true,
       // A card a voice chat waits on: a spoken "yes" is told where to click (it never approves), and the card comes forward.
@@ -2960,6 +2968,8 @@ export class Controller {
   }
 }
 
+/** The person's saved jobs (globalState; shared/savedJobs.ts). */
+const SAVED_JOBS = 'friedliver.savedJobs';
 /** Where a task typed with no folder open waits for the folder (globalState). */
 const PENDING_TASK = 'friedliver.pendingTask';
 

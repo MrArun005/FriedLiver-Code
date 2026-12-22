@@ -3320,6 +3320,7 @@ export class SystemControl {
         // A field whose name says password, PIN or one-time code, in English or another language (riskWords.ts), is
         // treated as a password field even when the app does not mark it secure.
         if (call.action === 'set_value' && isSecretName(label)) throw new Error(PASSWORD_FIELD);
+        this.noteControl(call.app, call.id, role, label);
         const thing = label ? `${role} ${quote(label)}` : `an unnamed ${role}`;
         // The window changed after the agent's last read (an earlier step did something): an id from that read must
         // still name the same control, or nothing is done until the window is read again.
@@ -3843,6 +3844,27 @@ export class SystemControl {
   }
   /** What was read of each app's window (by pid) since its last whole read, by id. */
   private readonly known = new Map<number, Map<string, UiNode>>();
+
+  /** What each id a step used was at the time, the latest last (shared/savedJobs.ts keeps controls by what they are). */
+  private readonly controls: { at: number; app: string; id: string; role: string; name: string }[] = [];
+
+  private noteControl(app: string, id: string, role: string, name: string): void {
+    this.controls.push({ at: Date.now(), app, id, role, name });
+    if (this.controls.length > 400) this.controls.splice(0, 100);
+  }
+
+  /** What `id` was in `app` in the steps since `since`; undefined when it was two different things, or not used. */
+  controlSince(app: string, id: string, since: number): { id: string; role: string; name: string } | undefined {
+    const seen = this.controls.filter((c) => c.at >= since && c.app === app && c.id === id);
+    const last = seen.at(-1);
+    return last && seen.every((c) => c.role === last.role && c.name === last.name) ? { id, role: last.role, name: last.name } : undefined;
+  }
+
+  /** The controls of an app's window as last read (system_ui_read), by id. */
+  async controlsNow(name: string): Promise<ReadonlyMap<string, { role: string; name: string }>> {
+    const nodes = this.known.get((await this.uiApp(name)).pid) ?? new Map<string, UiNode>();
+    return new Map([...nodes].map(([id, n]) => [id, { role: plain(n.role ?? 'control', 40), name: plain(n.name ?? '', 120) }]));
+  }
 
   /** What the agent itself wrote into each app (filled or typed), so the app's own words can be told from it. */
   private readonly written = new Map<number, Set<string>>();

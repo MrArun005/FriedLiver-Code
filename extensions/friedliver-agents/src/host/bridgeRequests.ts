@@ -103,6 +103,9 @@ export interface SystemHost {
   paused?(): string | undefined;
   /** The person allowed the next action after a stop. */
   resume?(): void;
+  /** What a control's id was when a step used it, and the controls of a window as last read (shared/savedJobs.ts). */
+  controlSince?(app: string, id: string, since: number): { id: string; role: string; name: string } | undefined;
+  controlsNow?(app: string): Promise<ReadonlyMap<string, { role: string; name: string }>>;
   /**
    * Runs one chat's app-control step as a person would, whatever friedliver.system.whileIWork says
    * (SystemControl.asAPerson): in front, where they can watch, with the FriedLiver pointer, apps opened the visible

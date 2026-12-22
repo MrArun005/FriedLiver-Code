@@ -1,0 +1,192 @@
+// Teach once, repeat without a model: "save that as morning setup" keeps the app steps the last request took, and
+// "morning setup" does them again with no agent at all. A saved job is a list of the same system_* steps an agent's
+// were, so each goes through the same approvals, risk checks and stops when it is repeated (AgentCore.repeatJob →
+// bridgeCall). Controls are kept by what they are (role and name), not by an id: ids are places in one window, and are
+// looked up afresh. A step whose control is not there, or that fails, stops the job, and the agent takes over from it.
+// What cannot be repeated blindly is not saved: clicks at a point in a picture, and jobs with work outside apps.
+import type { SystemCall } from '../bridge/protocol';
+import { PLAN_MAX, type PlanCheck, type PlanStep } from './system';
+
+/** A control by what it is. `id` is where it was: tried first, and what tells two of the same name apart. */
+export interface JobControl {
+  id: string;
+  role: string;
+  name: string;
+}
+export type JobStep =
+  | { do: 'call'; call: SystemCall }
+  | { do: 'press' | 'select' | 'focus'; app: string; at: JobControl; expect?: PlanCheck }
+  | { do: 'set_value'; app: string; at: JobControl; value: string; expect?: PlanCheck }
+  | { do: 'keys'; app: string; keys: string; expect?: PlanCheck }
+  | { do: 'type'; app: string; text: string; expect?: PlanCheck }
+  | { do: 'wait'; app: string; ms: number; expect?: PlanCheck };
+
+export interface SavedJob {
+  name: string;
+  steps: JobStep[];
+  /** What was asked, for the agent when a repeat stops part way. */
+  asked: string;
+  savedAt: number;
+  runs?: number;
+  lastMs?: number;
+}
+
+/** The steps of the request running now (or the last one), and why they cannot be repeated, when they cannot. */
+export interface JobRecord {
+  asked: string;
+  steps: JobStep[];
+  cannot?: string;
+}
+
+export const JOBS_MAX = 100;
+export const JOB_STEPS_MAX = 120;
+
+/** Looking changes nothing: left out of a job. */
+const LOOKS = new Set(['system_apps', 'system_clipboard_read', 'system_screen', 'system_screenshot_window', 'system_ui_read', 'system_ui_say', 'system_ui_annotate']);
+
+/** An expectation that still means something in another window: never one by id. */
+const lasting = (e: PlanCheck | undefined): { expect?: PlanCheck } => (e && e.id === undefined ? { expect: e } : {});
+
+/**
+ * The steps to keep for a call that was done, or why it cannot be repeated. `control` says what an id was when the call
+ * used it, undefined when that is not known for sure.
+ */
+export function jobSteps(call: SystemCall, control: (app: string, id: string) => JobControl | undefined): JobStep[] | string {
+  if (LOOKS.has(call.tool)) return [];
+  const unknown = 'one of its buttons could not be told apart from others';
+  switch (call.tool) {
+    case 'system_ui_act': {
+      const at = control(call.app, call.id);
+      if (!at) return unknown;
+      return [call.action === 'set_value' ? { do: 'set_value', app: call.app, at, value: call.value } : { do: call.action, app: call.app, at }];
+    }
+    case 'system_ui_keys':
+      return [{ do: 'keys', app: call.app, keys: call.keys }];
+    case 'system_ui_type':
+      return [{ do: 'type', app: call.app, text: call.text }];
+    case 'system_ui_plan': {
+      const out: JobStep[] = [];
+      for (const s of call.steps) {
+        if (s.do === 'keys') out.push({ do: 'keys', app: call.app, keys: s.keys, ...lasting(s.expect) });
+        else if (s.do === 'type') out.push({ do: 'type', app: call.app, text: s.text, ...lasting(s.expect) });
+        else if (s.do === 'wait') out.push({ do: 'wait', app: call.app, ms: s.ms, ...lasting(s.expect) });
+        else {
+          const at = control(call.app, s.id);
+          if (!at) return unknown;
+          out.push(s.do === 'set_value' ? { do: 'set_value', app: call.app, at, value: s.value, ...lasting(s.expect) } : { do: s.do, app: call.app, at, ...lasting(s.expect) });
+        }
+      }
+      return out;
+    }
+    case 'system_ui_point':
+      return 'it clicked at places in a picture, which may be somewhere else next time';
+    case 'system_focus':
+      return 'window' in call ? 'it used one window that will not be the same next time' : [{ do: 'call', call }];
+    default:
+      return [{ do: 'call', call }];
+  }
+}
+
+/** The app a job works in first, opened before its first step unless the job opens something itself. */
+export function withOpen(steps: readonly JobStep[]): JobStep[] {
+  const first = steps[0];
+  return first && first.do !== 'call' ? [{ do: 'call', call: { tool: 'system_open', app: first.app } }, ...steps] : [...steps];
+}
+
+/** Where the control is now: the same place when it still is that control, else the only one of that role and name. */
+export function findControl(at: JobControl, now: ReadonlyMap<string, { role: string; name: string }>): string | undefined {
+  const same = (n: { role: string; name: string } | undefined) => !!n && n.role === at.role && n.name === at.name;
+  if (same(now.get(at.id))) return at.id;
+  if (!at.name) return undefined;
+  const hits = [...now].filter(([, n]) => same(n));
+  return hits.length === 1 ? hits[0][0] : undefined;
+}
+
+/**
+ * The next steps that can be done in one go in the window as it is now: all in one app, each control there. Empty when
+ * the first one's control is not there (yet).
+ */
+export function nextTogether(steps: readonly JobStep[], from: number, now: ReadonlyMap<string, { role: string; name: string }>): PlanStep[] {
+  const out: PlanStep[] = [];
+  const first = steps[from];
+  if (!first || first.do === 'call') return out;
+  for (let i = from; i < steps.length && out.length < PLAN_MAX; i++) {
+    const s = steps[i];
+    if (s.do === 'call' || s.app !== first.app) break;
+    const expect = s.expect ? { expect: s.expect } : {};
+    if (s.do === 'keys') out.push({ do: 'keys', keys: s.keys, ...expect });
+    else if (s.do === 'type') out.push({ do: 'type', text: s.text, ...expect });
+    else if (s.do === 'wait') out.push({ do: 'wait', ms: s.ms, ...expect });
+    else {
+      const id = findControl(s.at, now);
+      if (!id) break;
+      out.push(s.do === 'set_value' ? { do: 'set_value', id, value: s.value, ...expect } : { do: s.do, id, ...expect });
+    }
+  }
+  return out;
+}
+
+/** One step in words, for the agent that takes over. */
+export function stepWords(s: JobStep): string {
+  const thing = 'at' in s ? `${s.at.role}${s.at.name ? ` “${s.at.name}”` : ''}` : '';
+  switch (s.do) {
+    case 'call':
+      return `${s.call.tool} ${JSON.stringify({ ...s.call, tool: undefined })}`;
+    case 'set_value':
+      return `fill ${thing} with ${JSON.stringify(s.value)} in ${s.app}`;
+    case 'keys':
+      return `press ${s.keys} in ${s.app}`;
+    case 'type':
+      return `type ${JSON.stringify(s.text)} in ${s.app}`;
+    case 'wait':
+      return `wait ${s.ms / 1000} s`;
+    default:
+      return `${s.do} ${thing} in ${s.app}`;
+  }
+}
+
+/** What the agent is asked when a repeat stopped part way: what was asked, what is done, what is left, and why. */
+export function takeOver(job: SavedJob, done: number, why: string): string {
+  return [
+    `Finish my saved job “${job.name}” (when I first asked: “${job.asked}”).`,
+    done ? `Its first ${done} of ${job.steps.length} steps are done already, do not do them again.` : 'None of its steps is done yet.',
+    `It stopped because: ${why.slice(0, 600)}`,
+    `Look at the window as it is now, then do what is left:\n${job.steps.slice(done).map((s, i) => `${done + i + 1}. ${stepWords(s)}`).join('\n')}`,
+  ].join('\n');
+}
+
+// ---- What is said ----
+
+export type JobCommand = { kind: 'save'; name: string } | { kind: 'run'; name: string } | { kind: 'forget'; name: string } | { kind: 'list' };
+
+/** A job's name as compared: words only, any case, without "my" or "the" in front. */
+export const jobKey = (name: string): string =>
+  name
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[^\p{L}\p{N} ]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(?:(?:my|the) )+/, '');
+
+/**
+ * "Save that as morning setup", "remember this as my report", "forget morning setup", "what jobs do you know", and a
+ * saved job's own name, alone or after "do", "run" or "start". Anything else, and a name nothing is saved under, is null.
+ */
+export function matchJob(text: string, saved: readonly string[]): JobCommand | null {
+  const said = jobKey(text).replace(/^(?:(?:ok|okay|please|now|can you|could you) )+/, '').replace(/(?: (?:please|now|again|for me))+$/, '');
+  if (!said) return null;
+  const save = /^(?:save|remember|keep) (?:that|this|it|what you (?:just )?did|how (?:you did|to do) (?:that|this|it)) as (?:a job (?:called|named) )?(.+)$/.exec(said);
+  if (save) {
+    const name = jobKey(save[1]);
+    return name && name.split(' ').length <= 6 && name.length <= 60 ? { kind: 'save', name } : null;
+  }
+  if (/^(?:what|which) (?:saved )?jobs (?:do you (?:know|have|remember)|are saved|did i save)$|^(?:list|show|tell me) (?:my |the )?saved jobs$/.test(said)) return { kind: 'list' };
+  const has = (name: string) => saved.find((s) => jobKey(s) === jobKey(name));
+  const forget = /^(?:forget|delete|remove) (?:the )?(?:saved )?(?:job )?(.+?)(?: job)?$/.exec(said);
+  const gone = forget && has(forget[1]);
+  if (gone) return { kind: 'forget', name: gone };
+  const run = has(said) ?? has(said.replace(/^(?:do|run|start|repeat) (?:my |the )?(?:saved )?(?:job )?/, ''));
+  return run ? { kind: 'run', name: run } : null;
+}
