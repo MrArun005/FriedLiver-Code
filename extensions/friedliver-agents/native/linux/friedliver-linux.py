@@ -1188,10 +1188,25 @@ def ui_main():
         seen = [str(c) for c in stacking() if window_pid(c) == pid]
         finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, 'window': str(w or ''), 'windows': seen})
 
+    def described(e):
+        """What a control is now, as the card names it: what `describe` answers."""
+        if is_secure(e):
+            return {'trusted': True, 'secure': True}
+        role = role_word(e)
+        return {'trusted': True, 'role': role, 'name': name_of(e, role), 'secure': False, 'disabled': not has(e, 'ENABLED'), 'window': window_identity(front),
+                'dialog': dialog_question(e), 'default': dialog_default(e), **framed(e, front)}
+
     if cmd == 'describe':
-        if len(ARGS) != 3:
+        if len(ARGS) < 3:
             usage()
         need_tree()
+        if len(ARGS) > 3:
+            # Several at once (a plan's controls, for its card): the window is found once, each is described the same.
+            each = {}
+            for i in ARGS[2:]:
+                e = resolve(root_list, i)
+                each[i] = described(e) if e is not None else {'trusted': True, 'error': 'gone'}
+            finish({'trusted': True, 'many': each})
         if ARGS[2] == '-':
             e = focused_in(front)
             if e is None:
@@ -1200,11 +1215,7 @@ def ui_main():
             e = resolve(root_list, ARGS[2])
             if e is None:
                 fail('gone')
-        if is_secure(e):
-            finish({'trusted': True, 'secure': True})
-        role = role_word(e)
-        finish({'trusted': True, 'role': role, 'name': name_of(e, role), 'secure': False, 'disabled': not has(e, 'ENABLED'), 'window': window_identity(front),
-                'dialog': dialog_question(e), 'default': dialog_default(e), **framed(e, front)})
+        finish(described(e))
 
     if cmd == 'act':
         if len(ARGS) not in (4, 5):

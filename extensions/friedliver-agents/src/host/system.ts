@@ -3315,7 +3315,7 @@ export class SystemControl {
         // FriedLiver's own notes on this window, as this card is worked out from them (unchangedBy).
         const memo = this.uiMemo(app, call.id);
         type Described = { role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string; frame?: unknown; edited?: unknown; windowTitle?: unknown };
-        const c = await this.ui<Described>(['describe', String(app.pid), call.id], new AbortController().signal);
+        const c = (this.takeDescribed(app.pid, call.id) as Described | undefined) ?? (await this.ui<Described>(['describe', String(app.pid), call.id], new AbortController().signal));
         if (c.secure) throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
         const same = (a: string, b: string) => a.replace(/…$/, '').slice(0, 100) === b.replace(/…$/, '').slice(0, 100);
@@ -4132,7 +4132,7 @@ export class SystemControl {
     return app;
   }
 
-  private readonly planApp = new AsyncLocalStorage<{ asked: string; app: RunningApp; at: number }>();
+  private readonly planApp = new AsyncLocalStorage<{ asked: string; app: RunningApp; at: number; described?: Map<string, object> }>();
 
   /**
    * Linux: the app a name was found to mean a moment ago, used again while that is still certain: the same process (its
@@ -4846,6 +4846,27 @@ export class SystemControl {
     return this.planApp.run({ asked: call.app, app, at: Date.now() }, () => this.preparePlanIn(app, call));
   }
 
+  /**
+   * Linux: every control of a plan asked about in one request, for its card (each was a request of its own). Each answer
+   * is used once, by the prepare that comes right after; one that is gone, secret or missing is asked about on its own.
+   */
+  private async describeAll(app: RunningApp, steps: readonly PlanStep[]): Promise<void> {
+    const held = this.planApp.getStore();
+    const ids = [...new Set(steps.flatMap((s) => ('id' in s ? [s.id] : [])))];
+    if (!held || this.platform !== 'linux' || (this.deps.run && !this.deps.processStart) || ids.length < 2) return;
+    try {
+      const v = await this.ui<{ many?: Record<string, { error?: string; secure?: boolean }> }>(['describe', String(app.pid), ...ids], new AbortController().signal);
+      held.described = new Map(Object.entries(v.many ?? {}).filter(([, d]) => !d.error && !d.secure));
+    } catch {
+      // Each is asked about on its own, as before, and says what is wrong.
+    }
+  }
+
+  private takeDescribed(pid: number, id: string): object | undefined {
+    const held = this.planApp.getStore();
+    return held?.app.pid === pid ? held.described?.get(id) : undefined;
+  }
+
   private async preparePlanIn(app: RunningApp, call: Extract<SystemCall, { tool: 'system_ui_plan' }>): Promise<Prepared> {
     const mode = this.deps.appControl?.() ?? 'careful';
     const asCall = (s: Exclude<PlanStep, { do: 'wait' }>): SystemCall =>
@@ -4858,6 +4879,7 @@ export class SystemControl {
             : { tool: 'system_ui_act', app: call.app, id: s.id, action: s.do };
     // What each step will do, where its control is there now; a later one (in a dialog the plan opens) is named when reached.
     const shown: (Prepared | undefined)[] = [];
+    await this.describeAll(app, call.steps);
     for (const [i, step] of call.steps.entries()) {
       let p: Prepared | undefined;
       // A wait touches nothing: nothing to prepare or approve.
@@ -4873,6 +4895,9 @@ export class SystemControl {
       if (p?.risk && STOPS.has(p.risk)) throw new Error(`Step ${i + 1} (${p.text}) needs its own approval. Run the steps before it as a plan, then that step on its own.`);
       shown.push(p);
     }
+    // Only for the card: what a step acts on is looked at again when it is done.
+    const held = this.planApp.getStore();
+    if (held) held.described = undefined;
     const risk = shown.reduce<UiRisk>((r, p) => worse(r, p?.risk ?? 'none'), appRisk(app.name));
     // A step that fills over a document's words, or select all and then typing: the plan overwrites.
     const selectAt = call.steps.findIndex((s) => s.do === 'keys' && isSelectAll(parseKeys(s.keys)));

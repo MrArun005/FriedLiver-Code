@@ -1,5 +1,5 @@
-// App control on Linux asks less and checks as much: the app's identity is used again only while it is certain
-// (host/system.ts).
+// A plan on Linux asks less and checks as much: its card's controls in one request, each control
+// described again just before it is acted on, and the app's identity used again only while it is certain (host/system.ts).
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
@@ -50,6 +50,53 @@ function desk(controls: Record<string, Control>, over: { app?: string; onPress?:
   return { sys, state, count, read, plan, signal };
 }
 const keys = (): Record<string, Control> => ({ '0.1': { role: 'button', name: 'One' }, '0.2': { role: 'button', name: 'Two' }, '0.3': { role: 'button', name: 'Three' } });
+
+describe('a plan on Linux', () => {
+  it('describes its controls in one request for the card, and each again just before it is pressed', async () => {
+    const d = desk(keys());
+    await d.read();
+    const p = await d.plan(['0.1', '0.2', '0.3']);
+    expect(p.text).toContain('1. Press button “One”');
+    expect(p.text).toContain('3. Press button “Three”');
+    expect(d.count('describe')).toBe(1);
+    expect(await p.run(d.signal)).toMatch(/^Done: all 3 steps/);
+    expect(d.state.pressed).toEqual(['One', 'Two', 'Three']);
+    expect(d.count('describe')).toBe(1 + 3);
+  });
+
+  it('presses nothing where another control took the place of the approved one', async () => {
+    const d = desk(keys(), { onPress: (id) => id === '0.1' && (d.state.controls['0.2'] = { role: 'button', name: 'Delete everything' }) });
+    await d.read();
+    const said = await (await d.plan(['0.1', '0.2', '0.3'])).run(d.signal);
+    expect(said).toMatch(/^Stopped at step 2 of 3/);
+    expect(d.state.pressed).toEqual(['One']);
+  });
+
+  it('presses nothing when a dialog came up around the control, or it is gone', async () => {
+    const dialog = desk(keys(), { onPress: () => (dialog.state.controls['0.2'] = { role: 'button', name: 'Two', dialog: 'Delete all your files?' }) });
+    await dialog.read();
+    expect(await (await dialog.plan(['0.1', '0.2'])).run(dialog.signal)).toMatch(/^Stopped at step 2 of 2/);
+    expect(dialog.state.pressed).toEqual(['One']);
+    const gone = desk(keys(), { onPress: () => delete gone.state.controls['0.2'] });
+    await gone.read();
+    expect(await (await gone.plan(['0.1', '0.2'])).run(gone.signal)).toMatch(/^Stopped at step 2 of 2.*not there any more/s);
+    expect(gone.state.pressed).toEqual(['One']);
+  });
+
+  it('still refuses a step that needs its own approval, before anything is pressed', async () => {
+    const d = desk({ ...keys(), '0.3': { role: 'button', name: 'Pay now' } });
+    await d.read();
+    await expect(d.plan(['0.1', '0.2', '0.3'])).rejects.toThrow(/Step 3 .*needs its own approval/);
+    expect(d.state.pressed).toEqual([]);
+  });
+
+  it('stops at once when the person stops it, with nothing more pressed', async () => {
+    const d = desk(keys(), { onPress: () => d.sys.stop() });
+    await d.read();
+    await expect((await d.plan(['0.1', '0.2', '0.3'])).run(d.signal)).rejects.toThrow(/Stopped/);
+    expect(d.state.pressed).toEqual(['One']);
+  });
+});
 
 describe('the app a name means, used again', () => {
   it('is not looked up again for the next step, and is once the process is another', async () => {
