@@ -1617,6 +1617,7 @@ export class AgentCore {
    */
   async repeatJob(chatId: string, job: SavedJob, signal: AbortSignal): Promise<void> {
     const system = this.options.system;
+    perfMark('job:start');
     if (!system?.controlsNow) throw new JobStopped(0, 'App control does not work here.');
     let at = 0;
     try {
@@ -1625,6 +1626,7 @@ export class AgentCore {
         const step = job.steps[at];
         if (step.do === 'call') {
           await this.bridgeCall(chatId, step.call, signal);
+          perfMark('job:call');
           at++;
           continue;
         }
@@ -1634,6 +1636,7 @@ export class AgentCore {
           signal.throwIfAborted();
           try {
             await this.bridgeCall(chatId, { tool: 'system_ui_read', app: step.app }, signal);
+            perfMark('job:read');
             steps = nextTogether(job.steps, at, await system.controlsNow(step.app));
           } catch (err) {
             why = messageOf(err);
@@ -1663,6 +1666,7 @@ export class AgentCore {
         // Stopped only because the next step is asked about on its own: it is, next time round.
         if (did !== undefined && !(did > 0 && /needs its own approval/.test(said))) throw new Error(said.split('\n')[0]);
       }
+      perfMark('job:end', { steps: at });
     } catch (err) {
       throw new JobStopped(at, messageOf(err));
     }

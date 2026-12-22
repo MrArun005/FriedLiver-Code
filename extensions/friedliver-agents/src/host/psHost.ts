@@ -3,6 +3,8 @@
 // typing stops at once); stopped after a minute with nothing to do and when FriedLiver closes. It only ever sends the
 // fixed ops PS_UI_HOST knows, with their data: no script text goes over the line.
 
+import { perfMark, perfOn } from '@friedliver/main/perf';
+
 /** What a request returns: the same shape as running the one-off script. */
 export interface PsResult {
   code: number | null;
@@ -35,8 +37,11 @@ interface Waiting {
   resolve(r: PsResult): void;
   reject(err: Error): void;
   timer: ReturnType<typeof setTimeout>;
-  /** Written to the host. */
+  /** Written to the host, and when. */
   sent?: boolean;
+  at?: number;
+  /** What was asked, for the speed bench (never its input). */
+  what?: string;
 }
 
 export class PsHost {
@@ -82,6 +87,11 @@ export class PsHost {
       const w = this.waiting.get(id);
       if (w) {
         w.sent = true;
+        if (perfOn) {
+          w.at = performance.now();
+          const args = (data as { args?: unknown } | null)?.args;
+          w.what = Array.isArray(args) ? [op, args[0], args.length].join(' ') : op;
+        }
         this.write({ id, op, data });
       }
       return await answer;
@@ -163,7 +173,7 @@ export class PsHost {
       this.rest = lines.pop() ?? '';
       for (const line of lines) {
         if (!line.trim()) continue;
-        let msg: { id?: string; ok?: boolean; out?: string; code?: number; err?: string };
+        let msg: { id?: string; ok?: boolean; out?: string; code?: number; err?: string; ms?: number };
         try {
           msg = JSON.parse(Buffer.from(line.trim(), 'base64').toString('utf8')) as typeof msg;
         } catch {
@@ -181,6 +191,8 @@ export class PsHost {
         if (!w) continue;
         this.waiting.delete(String(msg.id));
         clearTimeout(w.timer);
+        // `ms`: the time in the helper itself; the rest of the round trip is the pipes and this process.
+        if (w.at !== undefined) perfMark('helper', { what: w.what, ms: Math.round((performance.now() - w.at) * 10) / 10, inside: msg.ms });
         // The Linux helper's serve says the exit code, stdout and stderr as the one-off helper had them.
         if (typeof msg.code === 'number') w.resolve({ code: msg.code, stdout: String(msg.out ?? ''), stderr: String(msg.err ?? '') });
         else w.resolve(msg.ok ? { code: 0, stdout: String(msg.out ?? ''), stderr: '' } : { code: 1, stdout: '', stderr: String(msg.out ?? '') });

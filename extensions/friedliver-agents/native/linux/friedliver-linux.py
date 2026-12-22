@@ -1843,6 +1843,7 @@ def serve():
             os._exit(code)
 
     def start(rid, op, args, env, given):
+        since = time.monotonic()
         in_r, in_w = os.pipe()
         out_r, out_w = os.pipe()
         err_r, err_w = os.pipe()
@@ -1872,7 +1873,7 @@ def serve():
             os.close(fd)
         for fd in (in_w, out_r, err_r):
             os.set_blocking(fd, False)
-        jobs[pid] = {'id': rid, 'proc': proc, 'out': bytearray(), 'err': bytearray(), 'fds': {in_w, out_r, err_r}, 'by': {'out': out_r, 'err': err_r}, 'input': memoryview(given.encode('utf-8', 'surrogateescape'))}
+        jobs[pid] = {'id': rid, 'since': since, 'proc': proc, 'out': bytearray(), 'err': bytearray(), 'fds': {in_w, out_r, err_r}, 'by': {'out': out_r, 'err': err_r}, 'input': memoryview(given.encode('utf-8', 'surrogateescape'))}
         sel.register(out_r, selectors.EVENT_READ, (pid, 'out'))
         sel.register(err_r, selectors.EVENT_READ, (pid, 'err'))
         if len(jobs[pid]['input']):
@@ -1939,7 +1940,7 @@ def serve():
             for fd in list(job['fds']):
                 close(pid, fd)
             del jobs[pid]
-            send({'id': job['id'], 'ok': code == 0, 'out': job['out'].decode('utf-8', 'replace'), 'code': code, 'err': job['err'].decode('utf-8', 'replace')})
+            send({'id': job['id'], 'ok': code == 0, 'out': job['out'].decode('utf-8', 'replace'), 'code': code, 'err': job['err'].decode('utf-8', 'replace'), 'ms': round((time.monotonic() - job['since']) * 1000, 1)})
 
     os.set_blocking(0, False)
     sel.register(0, selectors.EVENT_READ, (None, 'requests'))
