@@ -20,10 +20,11 @@ function sensitivity(stored) {
  * 50662978821, 50707896109, 50709149890, 50775728823): "Hey Maya. Open Notes." 0.73, 0.66, 0.68, 0.65; "Maya, open
  * the terminal." 0.93, 0.94, 0.91, 0.96; "Maya, Maya, scroll down." 0.61, 0.77, 0.57, 0.69 (Windows' bare Normal, 0.6,
  * turned the 0.57 away). Normal sits below every one of those; Low keeps the surest. The clips that should not wake her
- * never matched the name, so no false wake has a measured confidence: how low is too low on a real room is unmeasured.
+ * never matched the name. A steady hum was heard as "Hey Maya." at 0.45 and 0.47 (2026-12-22), the least sure real one
+ * at 0.53: Normal sits between them.
  */
-const WHISPER_THRESHOLDS = { low: 0.6, normal: 0.45, high: 0 };
-const WHISPER_BARE_THRESHOLDS = { low: 0.75, normal: 0.5, high: 0.35 };
+const WHISPER_THRESHOLDS = { low: 0.6, normal: 0.5, high: 0 };
+const WHISPER_BARE_THRESHOLDS = { low: 0.75, normal: 0.55, high: 0.35 };
 /** Which recognizer's numbers: 'whisper' (Linux) or anything else (Windows' System.Speech). */
 const table = (engine, system, whisperOwn) => (engine === 'whisper' ? whisperOwn : system);
 
