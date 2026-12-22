@@ -4333,8 +4333,7 @@ export class SystemControl {
           this.remember(asked, found);
           this.remember(name, found);
           // A moment for the window to take input once it is there.
-          perfMark('wait', { what: 'opened app takes input', ms: 300 });
-          await new Promise((r) => setTimeout(r, 300));
+          await this.takesInput(found, signal);
           // The window it opened (in front now) is the one later steps act in, never another window of the app.
           await this.pinFront(found, asked, signal);
           this.identities.clear();
@@ -4374,6 +4373,19 @@ export class SystemControl {
       await new Promise((r) => setTimeout(r, openPollMs(end - this.openWaitMs())));
     }
     return `Opened ${href} in ${name}, but the page is still starting: no browser window showed it after ${Math.round(this.openWaitMs() / 1000)} seconds. Read the browser's window (system_ui_read) before acting on it.`;
+  }
+
+  /**
+   * After an app's window came up, until it can be worked in: OPENED_PAUSE_MS, or less on Linux, where the helper sees
+   * that it is shown and has stopped changing.
+   */
+  private async takesInput(app: RunningApp, signal: AbortSignal): Promise<void> {
+    if (this.platform === 'linux' && (!this.deps.run || this.deps.processStart)) {
+      const said = await this.ui<{ ready?: boolean }>(this.uiExec(['ready', String(app.pid), String(OPENED_PAUSE_MS)]), signal).catch(() => undefined);
+      if (said?.ready !== undefined) return;
+    }
+    perfMark('wait', { what: 'opened app takes input', ms: OPENED_PAUSE_MS });
+    await new Promise((r) => setTimeout(r, OPENED_PAUSE_MS));
   }
 
   /** Remembers that `name` means this running app. */
@@ -5446,6 +5458,9 @@ export function processAlive(pid: number): boolean {
 
 /** How long friedliver-ui serve may take to say it is ready (Python and its modules loading). */
 export const LINUX_HOST_START_MS = 20_000;
+
+/** How long an app that was opened is given to take input, once its window is up. */
+const OPENED_PAUSE_MS = 300;
 
 /** How long the helper may keep reading a window after an action until it holds still. */
 const SETTLE_MS = 1500;

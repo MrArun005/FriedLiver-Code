@@ -122,6 +122,9 @@ DRAG_STEPS = 16
 PER_PARENT = 80
 KIDS_MOST = 1000  # children asked for under one control, at most, anywhere (a sheet says it has millions of cells)
 READ_DEADLINE_S = 12
+# How often a window is looked at while waiting for it.
+LOOK_S = 0.03
+READY_LOOKS = 3
 MAX_STROKE = 2000
 SCROLL_MAX = 50
 
@@ -1066,6 +1069,37 @@ def launch():
     finish({'trusted': True, 'ok': True})
 
 
+def ready(pid, most_s):
+    """After an app was opened: waits until its window can be worked in, for at most `most_s` (what was a fixed pause that
+    long): shown, its controls readable, and its first levels the same in READY_LOOKS looks in a row. An app that gives
+    no controls gets the whole time, as before."""
+    end = time.monotonic() + most_s
+    last, same = None, 0
+
+    def shape(e, depth):
+        if depth == 0:
+            return ()
+        return tuple((c.get_role_name(), has(c, 'SHOWING'), shape(c, depth - 1)) for c in kids(e, 12))
+
+    while True:
+        now = None
+        try:
+            w = next((c for c in stacking() if window_pid(c) == pid and geometry(c)), None)
+            app = atspi_app(pid) if w else None
+            front = roots(app, window_title(w), other_app_in_front(w))[0] if app else None
+            if front is not None and has(front, 'SHOWING'):
+                now = (w, shape(front, 3))
+        except Exception:  # noqa: BLE001
+            now = None
+        same = same + 1 if now is not None and now == last and now[1] else 0
+        last = now
+        if same >= READY_LOOKS - 1:
+            finish({'trusted': True, 'ok': True, 'ready': True})
+        if time.monotonic() >= end:
+            finish({'trusted': True, 'ok': True, 'ready': False})
+        time.sleep(min(LOOK_S, max(0, end - time.monotonic())))
+
+
 def ui_main():
     if ARGS[:1] == ['copy']:
         copy_text()
@@ -1101,6 +1135,10 @@ def ui_main():
         if not wait_until(lambda: active_window() == w):
             fail('background')
         finish({'trusted': True, 'ok': True, 'window': w})
+    if cmd == 'ready':
+        if len(ARGS) != 3 or not ARGS[2].isdigit():
+            usage()
+        ready(pid, min(2000, int(ARGS[2])) / 1000)
     w = front_window(pid)
     title = window_title(w) if w else ''
     app = atspi_app(pid)
