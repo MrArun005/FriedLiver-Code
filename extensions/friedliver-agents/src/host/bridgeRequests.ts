@@ -610,9 +610,9 @@ export class BridgeRequests {
     // In the background, a step that needs the screen (keys, pointer, typing) never takes it unasked: now, when idle, or skip.
     const work = isUiTool(call.tool) ? settings.whileIWork : undefined;
     const needsScreen = work === 'background' && (SCREEN_TOOLS.includes(call.tool) || !!prepared.screen);
-    // Hands-free ("Hey Jarvis, do it"): such a step does not ask; it waits until the person has left mouse and keys
+    // Hands-free ("Hey Jarvis, do it") and a chat in Full auto: such a step does not ask; it waits until the person has left mouse and keys
     // alone for a few seconds, as "When I'm idle" on its card would, and then runs. The other reasons to ask stand.
-    const idleFirst = needsScreen && !!settings.handsFree && !!sys.idle;
+    const idleFirst = needsScreen && (!!settings.handsFree || chatFullAuto) && !!sys.idle;
     const screen = needsScreen && !idleFirst;
     // The second check: a step that sends, spends, deletes, installs or grants, weighed against the person's own words
     // in this chat (never an app's): what they never asked for is asked, in every mode, saying so.

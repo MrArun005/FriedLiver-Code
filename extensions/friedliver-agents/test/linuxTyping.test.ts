@@ -8,6 +8,36 @@ import { py, python } from './linuxPy';
 // The clock and sleeps are only as fine as the system's timer (about 16 ms on Windows).
 const SLACK = 0.04;
 
+describe.skipIf(!python)('typing on Linux: into what is no text field', () => {
+  it('goes to a cell, a canvas or a plain window, and never to a button, a menu, a list or a dialog', () => {
+    const out = py(
+      [
+        'h.role_word = lambda e: e',
+        'on = ["cell", "table", "group", "image", "canvas", "button", "menu item", "checkbox", "list", "link", "tab"]',
+        'print(json.dumps({"on": {r: h.types_unchecked("window", r) for r in on}, "window": h.types_unchecked("window", None), "dialog": h.types_unchecked("dialog", None)}))',
+      ].join('\n'),
+    );
+    const yes = { cell: true, table: true, group: true, image: true, canvas: true };
+    const no = { button: false, 'menu item': false, checkbox: false, list: false, link: false, tab: false };
+    expect(out).toEqual({ on: { ...yes, ...no }, window: true, dialog: false });
+  });
+
+  it('works in the dialog that waits over the window, not in the window under it', () => {
+    const over = (state: string) =>
+      py(
+        [
+          'h.stacking = lambda: [9, 20, 10]',
+          'h.window_pid = lambda w: 1 if w != 9 else 2',
+          'h.geometry = lambda w: {"x": 0}',
+          `h.prop = lambda w, n: ("window id # 0xa" if n == "WM_TRANSIENT_FOR" else "${state}") if w == 20 else ""`,
+          'print(json.dumps(h.dialog_over(10, 1)))',
+        ].join('\n'),
+      );
+    expect(over('_NET_WM_STATE(ATOM) = _NET_WM_STATE_MODAL')).toBe(20);
+    expect(over('')).toBe(10);
+  });
+});
+
 describe.skipIf(!python)('typing on Linux: lines and Return', () => {
   it('types each line and presses Return between, after the line just typed', () => {
     const steps = (v: string) => py(`print(json.dumps(h.typing_steps(${JSON.stringify(v)})))`);

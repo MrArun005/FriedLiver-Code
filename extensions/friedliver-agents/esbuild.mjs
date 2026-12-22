@@ -23,8 +23,8 @@ const ownPackages = {
 const shared = {
   bundle: true,
   minify: production,
-  // Minified, functions and classes keep their names: stack traces and logs stay readable.
-  keepNames: production,
+  // Not keepNames: it wraps functions in a helper of the bundle's own, and browser.ts sends extractPage's text into web
+  // pages, where that helper does not exist (every browser_snapshot failed with "c is not defined" in released builds).
   sourcemap: !production,
   logLevel: 'warning',
   absWorkingDir: here,

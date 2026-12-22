@@ -127,6 +127,9 @@ describe('typing or filling over a document\'s words asks', () => {
     expect(isSelectAll(parseKeys('ctrl+s'))).toBe(false);
     expect(askedToReplace('Replace the text in Notepad with my new list')).toBe(true);
     expect(askedToReplace('clear the note and write: call mom')).toBe(true);
+    expect(askedToReplace('Fix the spelling mistake "writting" in letter.txt and save')).toBe(true);
+    expect(askedToReplace('correct my typos')).toBe(true);
+    expect(askedToReplace('fix a meeting with Sam and note it')).toBe(false);
     expect(askedToReplace('Open Notepad and write my shopping list')).toBe(false);
   });
 
