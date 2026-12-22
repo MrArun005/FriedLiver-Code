@@ -22,6 +22,32 @@ describe.skipIf(!python)('typing on Linux: into what is no text field', () => {
     expect(out).toEqual({ on: { ...yes, ...no }, window: true, dialog: false });
   });
 
+  it('finds the field that has the keyboard past a tab that says it has it too', () => {
+    const find = (kids: string) =>
+      py(
+        [
+          'h.states = lambda e: e',
+          'h.has = lambda e, s, st=None: s in e["s"]',
+          'h.kids = lambda e: e.get("k", [])',
+          'h.child_count = lambda e: 17179869184 if e.get("k", 0) is None else 0',
+          'h.is_secure = lambda e: e["n"] == "password"',
+          'h.role_name = lambda e: e["n"]',
+          `r = h.focused_in({"n": "frame", "s": ["SHOWING"], "k": ${kids}})`,
+          'print(json.dumps(r and r["n"]))',
+        ].join('\n'),
+      );
+    const tab = '{"n": "page tab", "s": ["SHOWING", "FOCUSED"]}';
+    expect(find(`[${tab}, {"n": "entry", "s": ["SHOWING", "FOCUSED"]}]`)).toBe('entry');
+    expect(find(`[${tab}, {"n": "password", "s": ["SHOWING", "FOCUSED"]}]`)).toBe('password');
+    expect(find(`[${tab}]`)).toBe('page tab');
+    expect(find('[]')).toBeNull();
+    // A sheet that has the keyboard is the answer: its cells are never gone through.
+    expect(find('[{"n": "table", "s": ["SHOWING", "FOCUSED"], "k": None}, {"n": "entry", "s": ["SHOWING", "FOCUSED"]}]')).toBe('table');
+    expect(find('[{"n": "table", "s": ["SHOWING"], "k": None}, {"n": "entry", "s": ["SHOWING", "FOCUSED"]}]')).toBe('entry');
+    expect(find('[{"n": "table", "s": ["SHOWING"], "k": None}]')).toBeNull();
+    expect(find(`[${tab}, {"n": "table", "s": ["SHOWING"], "k": None}, {"n": "entry", "s": ["SHOWING", "FOCUSED"]}]`)).toBe('entry');
+  });
+
   it('works in the dialog that waits over the window, not in the window under it', () => {
     const over = (state: string) =>
       py(

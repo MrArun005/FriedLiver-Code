@@ -707,17 +707,32 @@ def focus_by_click(text_field, grabbed, moved):
     return bool(text_field) and not (grabbed and moved)
 
 
+def child_count(e):
+    try:
+        return e.get_child_count()
+    except Exception:  # noqa: BLE001 (a control that went away)
+        return 0
+
+
 def focused_in(front, limit=4000):
-    queue, seen = [front], 0
+    """What has the keyboard. Qt marks a tab focused along with the field that has it (LibreCAD's command line), so
+    past something that takes no text the rest is looked through for a field that does (a password field counts: it is
+    refused where it is found). Not past a sheet or a canvas, and then not into tables, lists and trees: a spreadsheet's
+    table has millions of cells, and asking for them all crashed LibreOffice."""
+    queue, seen, first = [front], 0, None
     while queue and seen < limit:
         n = queue.pop(0)
         seen += 1
         st = states(n)
         if has(n, 'FOCUSED', st):
-            return n
+            if is_secure(n) or takes_text(n) or role_word(n) not in NOT_FOR_TYPING:
+                return n
+            first = first or n
+        if role_word(n) in ('table', 'list', 'outline') and (first is not None or child_count(n) > limit):
+            continue
         if has(n, 'SHOWING', st) or n is front:
             queue.extend(kids(n))
-    return None
+    return first
 
 
 def takes_text(e):
@@ -1328,8 +1343,13 @@ def ui_main():
             unchecked, target = True, None
         before = text_of(target) if target is not None else None
         field, returned = target, False
+        # LibreOffice crashes when its controls are asked about while a cell takes what was typed (24.2, the second lot
+        # of formulas). Its document is one window: that it is still the active one says no dialog has the keyboard.
+        ask = not (unchecked and process_name(pid).startswith('soffice'))
         for step, line in typing_steps(value):
-            if step == 'type' and returned and front is not None:
+            if returned and not ask and active_window() != w:
+                fail('its window left the front while typing: the text may not all have arrived')
+            if step == 'type' and returned and front is not None and ask:
                 # The Return before may have moved the keyboard on, to a password field: that is never typed into. In a
                 # field of many lines it does not move, so nothing is waited for there.
                 if field is not None and not has(field, 'MULTI_LINE'):
@@ -1340,7 +1360,7 @@ def ui_main():
                     fail('secure')
             if step == 'return':
                 returned = True
-                if line and front is not None:
+                if line and front is not None and ask:
                     # A Return can move the keyboard on (a search runs, a page opens): the line goes to what has it now.
                     if field is None or not has(field, 'FOCUSED'):
                         field = focused_in(front)
