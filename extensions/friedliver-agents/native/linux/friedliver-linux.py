@@ -122,8 +122,9 @@ DRAG_STEPS = 16
 PER_PARENT = 80
 KIDS_MOST = 1000  # children asked for under one control, at most, anywhere (a sheet says it has millions of cells)
 READ_DEADLINE_S = 12
-# How often a window is looked at while waiting for it.
+# How often a window is looked at while waiting for it, and how long it must read the same to have held still.
 LOOK_S = 0.03
+QUIET_S = 0.12
 READY_LOOKS = 3
 MAX_STROKE = 2000
 SCROLL_MAX = 50
@@ -1069,6 +1070,23 @@ def launch():
     finish({'trusted': True, 'ok': True})
 
 
+def held_still(read, most_s, deadline):
+    """What `read` (nodes, cut short) gives once it has given the same for QUIET_S, or after `most_s`; at once for 0.
+    Looked at more often than QUIET_S: one look each QUIET_S found a change only then, and waited another whole one."""
+    nodes, truncated = read()
+    until, same_since = time.time() + most_s, time.time()
+    while most_s and time.time() < until and time.time() < deadline:
+        time.sleep(LOOK_S)
+        looked = time.time()
+        again = read()
+        if again[0] != nodes:
+            nodes, truncated = again
+            same_since = time.time()
+        elif looked - same_since >= QUIET_S:
+            break
+    return nodes, truncated
+
+
 def ready(pid, most_s):
     """After an app was opened: waits until its window can be worked in, for at most `most_s` (what was a fixed pause that
     long): shown, its controls readable, and its first levels the same in READY_LOOKS looks in a row. An app that gives
@@ -1215,14 +1233,7 @@ def ui_main():
                     walk(root_list[1], '1', 0)
             return nodes, cut_any
 
-        nodes, truncated = read_once()
-        until = time.time() + settle
-        while settle and time.time() < until and time.time() < deadline:
-            time.sleep(0.12)
-            again = read_once()
-            if again[0] == nodes:
-                break
-            nodes, truncated = again
+        nodes, truncated = held_still(read_once, settle, deadline)
         seen = [str(c) for c in stacking() if window_pid(c) == pid]
         finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, 'window': str(w or ''), 'windows': seen})
 

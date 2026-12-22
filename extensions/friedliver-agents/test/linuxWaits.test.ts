@@ -56,3 +56,35 @@ describe.skipIf(!python)('an app that was opened', () => {
     }
   });
 });
+
+/** `held_still` with a window that reads `reads` (a list by seconds since the start). */
+const still = (value: string, most = 1.5) =>
+  py(`
+t = time.time()
+def read():
+    now = time.time() - t
+    return (${value}), False
+nodes, cut = h.held_still(read, ${most}, time.time() + 12)
+print(json.dumps({'nodes': nodes, 's': time.time() - t}))
+`) as { nodes: number; s: number };
+
+describe.skipIf(!python)('a window after a step', () => {
+  it('has held still only after 0.12 s without a change', () => {
+    const r = still('1');
+    expect(r.nodes).toBe(1);
+    expect(r.s).toBeGreaterThanOrEqual(0.12);
+  });
+
+  it('is read as it is after a late change, and waited for again from that change', () => {
+    const r = still('1 if now < 0.1 else 2');
+    expect(r.nodes).toBe(2);
+    expect(r.s).toBeGreaterThanOrEqual(0.22);
+  });
+
+  it('is not waited for past the limit, nor at all when nothing is asked', () => {
+    const r = still('now', 0.5);
+    expect(r.s).toBeGreaterThanOrEqual(0.5);
+    expect(r.s).toBeLessThan(1);
+    expect(still('now', 0).s).toBeLessThan(0.05);
+  });
+});
