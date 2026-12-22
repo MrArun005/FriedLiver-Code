@@ -6,7 +6,7 @@
 // mocked runner (bridgeRequests.ts asks the user before anything here acts).
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { chmod, lstat, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { cropPng } from './png';
 import { parseOutline } from '../shared/outline';
@@ -28,6 +28,7 @@ import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName } from '../shared/riskWords';
 import { cleanSites, siteFromOutline } from '../shared/doitSites';
 import { fileMenuUndo, findUndoItem, restorableValue, windowUndoable, type MenuUndoKind } from '../shared/appUndo';
+import { perfMark } from '@friedliver/main/perf';
 import { PS_HOST_IDLE_MS, PsHost, wasCutOff, type PsChild } from './psHost';
 import { parseBudget, type Budget } from '../shared/usageMeter';
 import { applyStyle, describeStyle, type CardStyle, type StyleChange } from '../shared/cardStyle';
@@ -2329,6 +2330,8 @@ export interface Prepared {
 const PLAN_CATCH_UP_MS = 1500;
 /** How long a plan goes on with the app it found before it is looked up again. */
 const PLAN_APP_MS = 3000;
+/** How long the app a name was found to mean is used without listing the windows again (SystemControl.identity). */
+const IDENTITY_MS = 3000;
 
 export interface RunHooks {
   /** The person sent a new instruction for this chat (a redirect): what is not started yet is not started. */
@@ -2347,6 +2350,8 @@ export interface RunHooks {
 }
 
 export interface SystemDeps {
+  /** When a process started, '' when it is gone (tests, with made-up process ids; else /proc). */
+  processStart?(pid: number): string;
   /**
    * friedliver.system.openLikeAPerson: system_open of an app goes the way a person's does (the Dock or taskbar, else
    * Spotlight or Start), on the Mac and Windows, unless agents work in the background. Without it, opened directly.
@@ -2651,6 +2656,7 @@ export class SystemControl {
    */
   stop(reason = 'Stopped by the person.', kind: 'takeover' | 'stop' = 'stop'): void {
     this.endResume(false);
+    this.identities.clear();
     this.halted = reason;
     this.haltKind = kind;
     this.expireObservations(kind === 'takeover' ? 'the person took over since' : 'app control was stopped since');
@@ -3082,7 +3088,8 @@ export class SystemControl {
         let stop: (() => void) | undefined;
         let done = false;
         const timer = setTimeout(() => {
-          void this.findApp(app)
+          void Promise.resolve(this.identity(app))
+            .then((a) => a ?? this.findApp(app))
             .then((a) => {
               if (a && !done) stop = pointer.working({ pid: a.pid, app: a.name, label: 'Working…', kind: 'window' });
             })
@@ -3182,6 +3189,7 @@ export class SystemControl {
           return JSON.stringify({ installed: installed.map((a) => a.name), running: running.apps.map((a) => a.name), windows: running.windows });
         });
       case 'system_focus': {
+        this.identities.clear();
         const running = await this.running(new AbortController().signal);
         let app: RunningApp | undefined;
         let pid: number;
@@ -3306,7 +3314,8 @@ export class SystemControl {
         if (call.observation) this.checkObservation(app, call.observation);
         // FriedLiver's own notes on this window, as this card is worked out from them (unchangedBy).
         const memo = this.uiMemo(app, call.id);
-        const c = await this.ui<{ role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string; frame?: unknown; edited?: unknown; windowTitle?: unknown }>(['describe', String(app.pid), call.id], new AbortController().signal);
+        type Described = { role?: string; name?: string; secure?: boolean; disabled?: boolean; window?: string; dialog?: string; frame?: unknown; edited?: unknown; windowTitle?: unknown };
+        const c = await this.ui<Described>(['describe', String(app.pid), call.id], new AbortController().signal);
         if (c.secure) throw new Error('That is a password field. FriedLiver does not read or fill those: the user types it.');
         if (c.disabled) throw new Error(`#${call.id} is disabled in ${app.name} right now. Read the window again.`);
         const same = (a: string, b: string) => a.replace(/…$/, '').slice(0, 100) === b.replace(/…$/, '').slice(0, 100);
@@ -4125,7 +4134,39 @@ export class SystemControl {
 
   private readonly planApp = new AsyncLocalStorage<{ asked: string; app: RunningApp; at: number }>();
 
+  /**
+   * Linux: the app a name was found to mean a moment ago, used again while that is still certain: the same process (its
+   * start time, so never another that got its number), no longer than IDENTITY_MS, and nothing since that could make
+   * the name mean another app or window (an app opened or focused, a window gone, the person taking over: forgotten).
+   * Not kept for a process that shows several apps' windows (soffice). It says only which process is meant: the window,
+   * and the control in it, are checked by every request as ever.
+   */
+  private readonly identities = new Map<string, { app: RunningApp; started: string; at: number }>();
+
+  /** A caller that runs programs itself (tests) has made-up process ids: nothing is kept unless it says when they started. */
+  private startOf(pid: number): string {
+    return this.deps.processStart ? this.deps.processStart(pid) : this.deps.run ? '' : processStart(pid);
+  }
+
+  private identity(name: string): RunningApp | undefined {
+    const key = name.trim().toLowerCase();
+    const held = this.identities.get(key);
+    if (!held) return undefined;
+    if (Date.now() - held.at < IDENTITY_MS && this.startOf(held.app.pid) === held.started) return held.app;
+    this.identities.delete(key);
+    return undefined;
+  }
+
+  private keepIdentity(name: string, app: RunningApp, windows: readonly RunningWindow[]): void {
+    // Never FriedLiver itself, which system_open can open: that is refused where the name is looked up (findUiApp).
+    if (this.platform !== 'linux' || ownApp(app) || new Set(windows.filter((w) => w.pid === app.pid).map((w) => w.app)).size !== 1) return;
+    const started = this.startOf(app.pid);
+    if (started) for (const n of [name, app.name]) this.identities.set(n.trim().toLowerCase(), { app, started, at: Date.now() });
+  }
+
   private async findUiApp(name: string): Promise<RunningApp> {
+    const same = this.identity(name);
+    if (same) return same;
     if (this.platform === 'mac' && !this.deps.uiHelper) throw new Error("This build of FriedLiver has no helper for using other apps' controls.");
     // The app the name means here (findApp), else the name as the person said it ("notepad plus plus" is Notepad++).
     const loose = async () => {
@@ -4142,8 +4183,9 @@ export class SystemControl {
       // With the names that do run: a model that opened "Google Chrome" sees that Windows lists it as "chrome".
       throw new Error(notRunning(name, apps));
     }
-    if (/^friedliver\b/i.test(app.name) || app.pid === process.pid || app.pid === process.ppid) throw new Error('FriedLiver does not act on its own windows this way.');
+    if (ownApp(app)) throw new Error('FriedLiver does not act on its own windows this way.');
     if (this.platform === 'linux') await this.pinNamedWindow(app);
+    if (this.lastRunning) this.keepIdentity(name, app, this.lastRunning.value.windows);
     return app;
   }
 
@@ -4275,9 +4317,12 @@ export class SystemControl {
           this.remember(asked, found);
           this.remember(name, found);
           // A moment for the window to take input once it is there.
+          perfMark('wait', { what: 'opened app takes input', ms: 300 });
           await new Promise((r) => setTimeout(r, 300));
           // The window it opened (in front now) is the one later steps act in, never another window of the app.
           await this.pinFront(found, asked, signal);
+          this.identities.clear();
+          this.keepIdentity(asked, found, now.windows);
           const shownAs = appKey(found.name) !== appKey(asked) ? ` It runs as ${quote(found.name)}; system_ui_* calls may name it ${quote(asked)} or ${quote(found.name)}.` : '';
           return `Opened ${name}${named}: its window is up${window?.title ? ` (${quote(plain(window.title, 80))})` : ''}.${shownAs}`;
         }
@@ -4460,6 +4505,7 @@ export class SystemControl {
       const pid = this.execPids.get(exec);
       const was = pid !== undefined ? this.windowsOf.get(pid) : undefined;
       if (pid !== undefined) this.windowsOf.delete(pid);
+      this.identities.clear();
       // What the helper looked for and found, for the log (window numbers only).
       const seen = v as { wanted?: unknown; focused?: unknown; windows?: unknown; known?: unknown };
       const detail = [seen.wanted, seen.focused, seen.windows, seen.known].every((x) => x === undefined) ? '' : ` [wanted ${plain(String(seen.wanted ?? ''), 24)}, front ${plain(String(seen.focused ?? ''), 24)}, open ${plain(String(seen.windows ?? ''), 120)}, seen ${plain(String(seen.known ?? ''), 120)}]`;
@@ -5313,6 +5359,18 @@ function holds(now: string, want: string): boolean {
 }
 
 /** Whether a process runs: signal 0 only checks (EPERM: it runs, as another user's). */
+/** FriedLiver's own windows, which app control never acts on. */
+const ownApp = (app: RunningApp): boolean => /^friedliver\b/i.test(app.name) || app.pid === process.pid || app.pid === process.ppid;
+
+/** When a process started, in clock ticks since boot (/proc): a process number used again has another. '' when it is gone. */
+function processStart(pid: number): string {
+  try {
+    return readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)!.split(' ')[19] ?? '';
+  } catch {
+    return '';
+  }
+}
+
 export function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
