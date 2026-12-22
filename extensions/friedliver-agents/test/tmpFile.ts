@@ -13,4 +13,5 @@ import { afterAll } from 'vitest';
 const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'flf-')));
 process.env.TMPDIR = process.env.TEMP = process.env.TMP = dir;
 // A file whose tests are all skipped runs no hooks; its (empty) folder goes with the run's.
-afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+// Windows keeps a folder a moment after what used it closed (CI: EBUSY on rmdir, with every test passed).
+afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
