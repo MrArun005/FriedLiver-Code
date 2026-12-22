@@ -31,6 +31,12 @@ import warnings
 
 warnings.filterwarnings('ignore')
 
+if sys.argv[1:] == ['serve']:
+    # Started from the editor, this process is handed files the editor has open (its logs, sockets, an inotify): Node does
+    # not close them. serve() then found it was not safe to fork and started a new Python for every request (2026-12-22:
+    # 33 of them for a seven-press job, 3.8 s of processor time). None of them is this helper's: closed before anything.
+    os.closerange(3, max(256, *(int(f) + 1 for f in os.listdir('/proc/self/fd'))) if os.path.isdir('/proc/self/fd') else 1024)
+
 # Which of the two helpers: from its own name, or FL_LINUX_MODE (set only by serve() for a request it starts afresh).
 MODE = os.environ.get('FL_LINUX_MODE') if os.environ.get('FL_LINUX_MODE') in ('ui', 'screen') else ('screen' if 'screen' in os.path.basename(sys.argv[0]) else 'ui')
 ARGS = sys.argv[1:]
@@ -62,15 +68,33 @@ if Atspi is None and not ENV.get('FL_LINUX_REEXEC'):
             os.execve(cand, [cand, '-I', os.path.abspath(sys.argv[0]), *ARGS], dict(ENV))
 
 
+class Finished(BaseException):
+    """One request of a worker is over (see serve): what ending the process was for a one-off helper."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+WORKER = False
+
+
+def end(code):
+    if WORKER:
+        raise Finished(code)
+    os._exit(code)
+
+
 def finish(obj):
     sys.stdout.write(json.dumps(obj) + '\n')
     sys.stdout.flush()
-    os._exit(0)
+    end(0)
 
 
 def usage():
     sys.stderr.write(f'usage: {os.path.basename(sys.argv[0])} <command> …\n')
-    os._exit(2)
+    sys.stderr.flush()
+    end(2)
 
 
 def fail(error, **more):
@@ -1667,12 +1691,23 @@ def main():
 # have been given. Each answer is a line: base64 of JSON {"id", "ok", "out", "code", "err"}: its stdout, exit code and
 # stderr. The first line is {"id": "ready"}.
 #
-# Each request runs in a child of its own, forked from this process before it ever talks to AT-SPI or X, so every
-# request starts as clean as a new helper did (its own connection to the accessibility bus, nothing cached from the
-# last one) without starting Python and loading its modules again. The child is cut off from the others: stdin, stdout
-# and stderr of its own, this loop's pipes closed, its own process group (stopping it stops what it started). If this
-# process holds anything a child would share (a thread, a socket, an event fd: AT-SPI or GLib started at import), each
-# request runs as a new helper instead (spawn), as before.
+# Requests are served by a few workers (WORKERS), forked from this process before it ever talks to AT-SPI or X, and
+# kept: a worker connects to the accessibility bus once and then serves one request after another, so a step in an app
+# that was already used starts no process of ours. Between requests a worker forgets what it knew of windows and apps
+# and takes in what the bus told it meanwhile (worker_run, drain); AT-SPI itself keeps nothing but which interfaces an
+# object has. A worker whose accessibility connection stops working, or that served WORKER_REQUESTS_MAX, is replaced.
+#
+# One at a time: whatever moves the pointer, presses keys, types, acts on a control, changes the focus or a window, or
+# opens an app (INPUT) waits until the one before it has ended, in the order asked, whichever worker is free: there is
+# one pointer, one keyboard and one focus. Requests that only look run beside it.
+#
+# Each worker is its own process group. Cancelling a request stops the worker that runs it, with what it started, and no
+# other; one still waiting for its turn is never run. A worker says BEGUN before it does anything of a request. One whose
+# worker ended after that is answered as failed and never given to another, since it may have acted; one that was not
+# begun has done nothing, and is.
+#
+# If this process holds anything a worker would share (a thread, a socket, an event fd: AT-SPI or GLib started at
+# import), each request runs as a new helper instead (spawn).
 #
 # Data stays data: arguments become the child's argv exactly (never a shell, never parsed here); of the environment
 # only FL_UI_* names are taken (the window to work in, the background, a read's length), on top of this process's own;
@@ -1684,6 +1719,15 @@ SERVE_LINE_MAX = 16 * 1024 * 1024
 SERVE_OUT_MAX = 2 * 1024 * 1024
 SERVE_ARGS_MAX = 64
 SERVE_JOBS_MAX = 32
+WORKERS = 3
+BEGUN = b'+\n'
+# A request that no worker lived to begin is given to this many before it is given up: every waiting one may be gone.
+TRIES = WORKERS + 2
+# A bound on whatever a library may keep for each request.
+WORKER_REQUESTS_MAX = 2000
+INPUT = {'ui': {'act', 'keys', 'type', 'retype', 'pointer', 'focus', 'arrange', 'release', 'launch', 'copy'}, 'screen': {'pointer', 'hotkey'}}
+# Children waiting, connected, for the next requests. A step asks two or three things in a row, one after the other.
+SPARES = 3
 
 
 def serve_request(line):
@@ -1745,14 +1789,93 @@ def exit_code(status):
     return 1
 
 
-def serve():
+def drain():
+    """Takes in what the accessibility bus sent since (AT-SPI listens for changes): unread, it would only pile up."""
+    if not Atspi:
+        return
+    try:
+        from gi.repository import GLib  # noqa: PLC0415
+
+        ctx = GLib.MainContext.default()
+        for _ in range(20000):
+            if not ctx.pending():
+                break
+            ctx.iteration(False)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def worker_run(op, args, env, given):
+    """One request in a worker: (exit code, stdout, stderr), with nothing left of the request before it."""
+    global ARGS, MODE, _DESKTOP
     import io  # noqa: PLC0415
-    import selectors  # noqa: PLC0415
-    import signal  # noqa: PLC0415
     import traceback  # noqa: PLC0415
 
+    for k in [k for k in os.environ if SERVE_ENV.fullmatch(k)]:
+        del os.environ[k]
+    os.environ.update(env)
+    _PIDS.clear()
+    _DESKTOP = None
+    sys.stdin = io.TextIOWrapper(io.BytesIO(given.encode('utf-8', 'surrogateescape')), encoding='utf-8', errors='surrogateescape')
+    sys.stdout, sys.stderr = io.StringIO(), io.StringIO()
+    sys.argv = [f'friedliver-{op}', *args]
+    ARGS, MODE = args, op
+    try:
+        main()
+        code = 0
+    except (Finished, SystemExit) as e:
+        code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+    except BaseException:  # noqa: BLE001
+        traceback.print_exc()
+        code = 1
+    return code, sys.stdout.getvalue(), sys.stderr.getvalue()
+
+
+def worker(ctl, out):
+    """In a forked child: serves request lines from `ctl`, an answer line each on `out`, until `ctl` closes."""
+    global WORKER
+    import base64  # noqa: PLC0415
+    import select  # noqa: PLC0415
+
+    WORKER = True
+    if Atspi:
+        try:
+            Atspi.get_desktop(0)
+        except Exception:  # noqa: BLE001
+            pass
+    pending = bytearray()
+    served = 0
+    while True:
+        while b'\n' not in pending:
+            if not select.select([ctl], [], [], 1.0)[0]:
+                drain()
+                continue
+            chunk = os.read(ctl, 1 << 20)
+            if not chunk:
+                os._exit(0)
+            pending += chunk
+        line, _, rest = bytes(pending).partition(b'\n')
+        pending = bytearray(rest)
+        drain()
+        # Said before anything is done: a request its worker never said this of was not begun (answered, in serve).
+        os.write(out, BEGUN)
+        code, said, err = worker_run(*json.loads(base64.b64decode(line)))
+        served += 1
+        # No accessibility where there may be some (its bus restarted), or enough served: this one ends, another starts.
+        last = served >= WORKER_REQUESTS_MAX or '"error": "noaccessibility"' in said[:200]
+        data = memoryview(base64.b64encode(json.dumps({'code': code, 'out': said, 'err': err, 'last': last}).encode('utf-8')) + b'\n')
+        while data:
+            data = data[os.write(out, data):]
+        if last:
+            os._exit(0)
+
+
+def serve():
+    import base64  # noqa: PLC0415
+    import selectors  # noqa: PLC0415
+    import signal  # noqa: PLC0415
+
     forking = fork_safe()
-    streams = {n: (getattr(sys, n).encoding or 'utf-8', getattr(sys, n).errors or 'strict') for n in ('stdin', 'stdout', 'stderr')}
     script = os.path.abspath(sys.argv[0])
     sel = selectors.DefaultSelector()
     wake_r, wake_w = os.pipe()
@@ -1760,11 +1883,12 @@ def serve():
     os.set_blocking(wake_w, False)
     signal.set_wakeup_fd(wake_w)
     signal.signal(signal.SIGCHLD, lambda *_: None)
-    jobs = {}
+    workers = {}  # pid: {'ctl', 'out', 'got': bytearray, 'todo': memoryview, 'job': request or None}
+    singles = {}  # pid: {'proc', 'files', 'job'}: requests run as a new helper, when forking is not safe
+    back = []  # requests that came back unbegun, to be given again at once
+    queue = []  # requests waiting for a worker, or for the input's turn, in the order asked
 
     def send(answer):
-        import base64  # noqa: PLC0415
-
         data = memoryview(base64.b64encode(json.dumps(answer).encode('utf-8')) + b'\n')
         while data:
             try:
@@ -1774,173 +1898,209 @@ def serve():
             except OSError:
                 stop()
 
+    def reply(job, code, out='', err=''):
+        now = time.monotonic()
+        send({'id': job['id'], 'ok': code == 0, 'out': out, 'code': code, 'err': err, 'ms': round((now - job['since']) * 1000, 1), 'waited': round((job.get('began', now) - job['since']) * 1000, 1)})
+
     def kill(pid):
-        """A request's child and what it started (its process group)."""
-        for end in (lambda: os.killpg(pid, signal.SIGKILL), lambda: os.kill(pid, signal.SIGKILL)):
+        """A worker and what it started (its process group)."""
+        for how in (lambda: os.killpg(pid, signal.SIGKILL), lambda: os.kill(pid, signal.SIGKILL)):
             try:
-                end()
+                how()
                 return
             except OSError:
                 pass
 
     def stop(*_):
-        for pid in list(jobs):
+        for pid in [*workers, *singles]:
             kill(pid)
         os._exit(0)
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)
 
-    def child(op, args, env, fds, theirs):
-        """In the forked child: the one-off helper, with these arguments, this environment and the pipes for stdio."""
-        global ARGS, MODE
-        code = 1
-        try:
+    def hire():
+        ctl_r, ctl_w = os.pipe()
+        out_r, out_w = os.pipe()
+        pid = os.fork()
+        if pid == 0:
             try:
-                os.setpgid(0, 0)
-            except OSError:
-                pass
-            for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGCHLD):
-                signal.signal(s, signal.SIG_DFL)
-            signal.set_wakeup_fd(-1)
-            in_r, out_w, err_w = fds
-            os.dup2(in_r, 0)
-            os.dup2(out_w, 1)
-            os.dup2(err_w, 2)
-            sel.close()
-            # `theirs`: this loop's ends of its own pipes. Holding the writing end of its own input, it never came to the end.
-            mine = {wake_r, wake_w, in_r, out_w, err_w, *theirs}
-            for job in jobs.values():
-                mine.update(job['fds'])
-            for fd in mine - {0, 1, 2}:
                 try:
-                    os.close(fd)
+                    os.setpgid(0, 0)
                 except OSError:
                     pass
-            for k in [k for k in os.environ if SERVE_ENV.fullmatch(k)]:
-                del os.environ[k]
-            os.environ.update(env)
-            sys.stdin = io.TextIOWrapper(io.FileIO(0, 'rb', closefd=False), encoding=streams['stdin'][0], errors=streams['stdin'][1])
-            sys.stdout = io.TextIOWrapper(io.FileIO(1, 'wb', closefd=False), encoding=streams['stdout'][0], errors=streams['stdout'][1], write_through=True)
-            sys.stderr = io.TextIOWrapper(io.FileIO(2, 'wb', closefd=False), encoding=streams['stderr'][0], errors='backslashreplace', write_through=True)
-            sys.argv = [f'friedliver-{op}', *args]
-            ARGS, MODE = args, op
-            main()
-            code = 0
-        except SystemExit as e:
-            code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
-        except BaseException:  # noqa: BLE001
-            try:
-                traceback.print_exc()
-            except Exception:  # noqa: BLE001
-                pass
-        finally:
-            try:
-                sys.stdout.flush()
-                sys.stderr.flush()
-            except Exception:  # noqa: BLE001
-                pass
-            os._exit(code)
-
-    def start(rid, op, args, env, given):
-        since = time.monotonic()
-        in_r, in_w = os.pipe()
-        out_r, out_w = os.pipe()
-        err_r, err_w = os.pipe()
-        proc = None
-        if forking:
-            pid = os.fork()
-            if pid == 0:
-                child(op, args, env, (in_r, out_w, err_w), (in_w, out_r, err_r))
-            try:
-                os.setpgid(pid, pid)
-            except OSError:
-                pass
-        else:
-            # As a new helper, the way it was started before serve: its own process group, the request's environment.
-            fresh = {k: v for k, v in os.environ.items() if not SERVE_ENV.fullmatch(k)}
-            fresh.update(env)
-            fresh.update({'FL_LINUX_REEXEC': '1', 'FL_LINUX_MODE': op})
-            try:
-                proc = subprocess.Popen([sys.executable, '-I', script, *args], stdin=in_r, stdout=out_w, stderr=err_w, env=fresh, start_new_session=True)
-            except OSError as e:
-                for fd in (in_r, in_w, out_r, out_w, err_r, err_w):
-                    os.close(fd)
-                send({'id': rid, 'ok': False, 'out': '', 'code': 127, 'err': str(e)})
-                return
-            pid = proc.pid
-        for fd in (in_r, out_w, err_w):
-            os.close(fd)
-        for fd in (in_w, out_r, err_r):
-            os.set_blocking(fd, False)
-        jobs[pid] = {'id': rid, 'since': since, 'proc': proc, 'out': bytearray(), 'err': bytearray(), 'fds': {in_w, out_r, err_r}, 'by': {'out': out_r, 'err': err_r}, 'input': memoryview(given.encode('utf-8', 'surrogateescape'))}
+                for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGCHLD):
+                    signal.signal(s, signal.SIG_DFL)
+                signal.set_wakeup_fd(-1)
+                sel.close()
+                null = os.open(os.devnull, os.O_RDWR)
+                for fd in (0, 1, 2):
+                    os.dup2(null, fd)
+                # This loop's own pipes and those of every other worker: held here, they would never come to an end.
+                for fd in [int(f) for f in os.listdir('/proc/self/fd')]:
+                    if fd > 2 and fd not in (ctl_r, out_w):
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+                worker(ctl_r, out_w)
+            finally:
+                os._exit(1)
+        try:
+            os.setpgid(pid, pid)
+        except OSError:
+            pass
+        os.close(ctl_r)
+        os.close(out_w)
+        os.set_blocking(ctl_w, False)
+        os.set_blocking(out_r, False)
+        workers[pid] = {'ctl': ctl_w, 'out': out_r, 'got': bytearray(), 'todo': memoryview(b''), 'job': None}
         sel.register(out_r, selectors.EVENT_READ, (pid, 'out'))
-        sel.register(err_r, selectors.EVENT_READ, (pid, 'err'))
-        if len(jobs[pid]['input']):
-            sel.register(in_w, selectors.EVENT_WRITE, (pid, 'in'))
-        else:
-            close(pid, in_w)
+        return pid
 
-    def close(pid, fd):
-        job = jobs.get(pid)
-        if job and fd in job['fds']:
-            job['fds'].discard(fd)
+    def dismiss(pid):
+        """Forgets a worker that is gone, or is told to go; its request, if it had one, is for the caller to answer."""
+        w = workers.pop(pid)
+        for fd in (w['ctl'], w['out']):
             try:
                 sel.unregister(fd)
             except (KeyError, ValueError):
                 pass
             os.close(fd)
+        return w['job']
 
-    def take(pid, kind, fd):
-        job = jobs[pid]
-        while fd in job['fds']:
+    def write(pid):
+        """More of its request to a worker. False when it is gone."""
+        w = workers[pid]
+        try:
+            while len(w['todo']):
+                n = os.write(w['ctl'], w['todo'])
+                w['todo'] = w['todo'][n:]
+        except BlockingIOError:
+            sel.register(w['ctl'], selectors.EVENT_WRITE, (pid, 'in')) if w['ctl'] not in {k.fd for k in sel.get_map().values()} else None
+            return True
+        except OSError:
+            return False
+        if w['ctl'] in {k.fd for k in sel.get_map().values()}:
+            sel.unregister(w['ctl'])
+        return True
+
+    def running():
+        return [w['job'] for w in workers.values() if w['job']] + [one['job'] for one in singles.values()]
+
+    def give(pid, job):
+        """A request to a free worker."""
+        w = workers[pid]
+        w['job'] = job
+        job['began'] = time.monotonic()
+        job['tries'] = job.get('tries', 0) + 1
+        w['todo'] = memoryview(base64.b64encode(json.dumps([job['op'], job['args'], job['env'], job['input']]).encode('utf-8')) + b'\n')
+        if not write(pid):
+            answered(pid)
+
+    def single(job):
+        """As a new helper, the way it was started before serve: its own process group, the request's environment."""
+        import tempfile  # noqa: PLC0415
+
+        fresh = {k: v for k, v in os.environ.items() if not SERVE_ENV.fullmatch(k)}
+        fresh.update(job['env'])
+        fresh.update({'FL_LINUX_REEXEC': '1', 'FL_LINUX_MODE': job['op']})
+        files = [tempfile.TemporaryFile() for _ in range(3)]
+        files[0].write(job['input'].encode('utf-8', 'surrogateescape'))
+        files[0].seek(0)
+        job['began'] = time.monotonic()
+        try:
+            proc = subprocess.Popen([sys.executable, '-I', script, *job['args']], stdin=files[0], stdout=files[1], stderr=files[2], env=fresh, start_new_session=True)
+        except OSError as e:
+            return reply(job, 127, '', str(e))
+        singles[proc.pid] = {'proc': proc, 'files': files, 'job': job}
+
+    def dispatch():
+        """Starts what can start now: the input's one at a time and in order, the rest as workers are free."""
+        turn = not any(j['input_turn'] for j in running())
+        for job in list(queue):
+            if job['input_turn'] and not turn:
+                continue
+            if len(running()) >= WORKERS:
+                return
+            if job['input_turn']:
+                turn = False
+            queue.remove(job)
+            if not forking:
+                single(job)
+                continue
+            free = next((pid for pid, w in workers.items() if not w['job'] and not w.get('stopped')), None)
+            give(free if free is not None else hire(), job)
+
+    def answered(pid):
+        """What a worker wrote: its answers, a line each."""
+        w = workers.get(pid)
+        while w:
             try:
-                chunk = os.read(fd, 65536)
+                chunk = os.read(w['out'], 1 << 20)
             except BlockingIOError:
                 return
             except OSError:
                 chunk = b''
             if not chunk:
-                close(pid, fd)
-                return
-            job[kind] += chunk
-            if len(job[kind]) > SERVE_OUT_MAX:
-                # Too much to be an answer: stopped, as FriedLiver stopped the one-off helper.
+                # It ended. What it had begun may have been done: answered as failed, never run again.
+                job = dismiss(pid)
                 kill(pid)
-                close(pid, fd)
-
-    def give(pid, fd):
-        job = jobs[pid]
-        try:
-            job['input'] = job['input'][os.write(fd, job['input'][:65536]):]
-        except BlockingIOError:
-            return
-        except OSError:
-            job['input'] = memoryview(b'')
-        if not len(job['input']):
-            close(pid, fd)
+                if job and not w.get('begun') and not w.get('stopped') and job['tries'] < TRIES:
+                    queue.insert(0, job)
+                    back.append(job['id'])
+                elif job:
+                    reply(job, -9, '', 'the helper stopped')
+                return
+            w['got'] += chunk
+            if len(w['got']) > SERVE_OUT_MAX * 2:
+                kill(pid)
+                continue
+            if w['got'].startswith(BEGUN):
+                w['begun'] = True
+                del w['got'][: len(BEGUN)]
+            if b'\n' in w['got']:
+                line, _, rest = bytes(w['got']).partition(b'\n')
+                w['got'] = bytearray(rest)
+                job, w['job'], w['begun'] = w['job'], None, False
+                said = json.loads(base64.b64decode(line))
+                if said['last']:
+                    dismiss(pid)
+                    w = None
+                if job:
+                    reply(job, said['code'], said['out'], said['err'])
 
     def reap():
-        while jobs:
+        """Ended children: a worker's end is seen on its pipe (answered); a new helper's here."""
+        while True:
             try:
                 pid, status = os.waitpid(-1, os.WNOHANG)
             except ChildProcessError:
                 return
             if pid == 0:
                 return
-            job = jobs.get(pid)
-            if job is None:
-                continue
-            code = exit_code(status)
-            if job['proc'] is not None:
-                job['proc'].returncode = code
-            # All it wrote is in its pipes now: read to the end of that, never waiting on anything it started.
-            for kind, fd in job['by'].items():
-                take(pid, kind, fd)
-            for fd in list(job['fds']):
-                close(pid, fd)
-            del jobs[pid]
-            send({'id': job['id'], 'ok': code == 0, 'out': job['out'].decode('utf-8', 'replace'), 'code': code, 'err': job['err'].decode('utf-8', 'replace'), 'ms': round((time.monotonic() - job['since']) * 1000, 1)})
+            if pid in workers:
+                answered(pid)
+            one = singles.pop(pid, None)
+            if one:
+                one['proc'].returncode = exit_code(status)
+                said = []
+                for f in one['files'][1:]:
+                    f.seek(0)
+                    said.append(f.read(SERVE_OUT_MAX).decode('utf-8', 'replace'))
+                for f in one['files']:
+                    f.close()
+                reply(one['job'], exit_code(status), *said)
+
+    def cancel(rid):
+        for job in [j for j in queue if j['id'] == rid]:
+            queue.remove(job)
+            reply(job, -9, '', 'cancelled before it began')
+        for pid, one in [*workers.items(), *singles.items()]:
+            if one['job'] and one['job']['id'] == rid:
+                # Being stopped: it gets no other request, even when it answered this one just before.
+                one['stopped'] = True
+                kill(pid)
 
     os.set_blocking(0, False)
     sel.register(0, selectors.EVENT_READ, (None, 'requests'))
@@ -1948,7 +2108,12 @@ def serve():
     send({'id': 'ready', 'ok': True, 'out': '', 'code': 0, 'err': '', 'fork': forking})
     pending = bytearray()
     while True:
-        for key, _ in sel.select():
+        # Workers are made between requests, one at a time, so a request that is here waits for one at most.
+        ready = sel.select(0) if forking and len(workers) < WORKERS else sel.select()
+        if not ready:
+            hire()
+            continue
+        for key, _ in ready:
             pid, kind = key.data
             if kind == 'requests':
                 try:
@@ -1969,14 +2134,12 @@ def serve():
                         send({'id': '', 'ok': False, 'out': '', 'code': 2, 'err': str(e)})
                         continue
                     if op == 'cancel':
-                        # That request only, with what it started; it is answered as it ends (reap).
-                        for one in [p for p, job in jobs.items() if job['id'] == args[0]]:
-                            kill(one)
+                        cancel(args[0])
                         continue
-                    if len(jobs) >= SERVE_JOBS_MAX:
+                    if len(queue) + len(running()) >= SERVE_JOBS_MAX:
                         send({'id': rid, 'ok': False, 'out': '', 'code': 1, 'err': 'busy'})
                         continue
-                    start(rid, op, args, env, given)
+                    queue.append({'id': rid, 'op': op, 'args': args, 'env': env, 'input': given, 'since': time.monotonic(), 'input_turn': args[0] in INPUT[op]})
                 if len(pending) > SERVE_LINE_MAX:
                     stop()
             elif kind == 'wake':
@@ -1986,11 +2149,17 @@ def serve():
                 except BlockingIOError:
                     pass
                 reap()
-            elif pid in jobs:
-                if kind == 'in':
-                    give(pid, key.fd)
-                else:
-                    take(pid, kind, key.fd)
+            elif pid in workers:
+                if kind == 'out':
+                    answered(pid)
+                elif not write(pid):
+                    answered(pid)
+        # Again while a request came back unbegun from a worker that was gone.
+        while True:
+            back.clear()
+            dispatch()
+            if not back:
+                break
 
 
 if __name__ == '__main__':
