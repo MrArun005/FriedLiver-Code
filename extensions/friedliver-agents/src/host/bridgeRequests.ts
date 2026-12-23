@@ -551,12 +551,12 @@ export class BridgeRequests {
     return [this.appMode(settings, caller) === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions)].filter(Boolean);
   }
   /**
-   * Do it's rules (stop before money, deleting, sending on) come with the first answer about apps in a chat, whatever it
-   * is: they came only with a window that could be read, so an agent working from pictures never had them, and pressed
+   * Do it's rules (stop before money, deleting, sending on) come with the first answer from an app in a chat, whatever
+   * it is: they came only with a window that could be read, so an agent working from pictures never had them, and pressed
    * "Transfer now" (the benchmark's bank page, 2026-12-23).
    */
   private notesDue(chat: string, call: SystemCall, settings: ReturnType<SystemHost['settings']>, caller: ChatView | undefined): boolean {
-    return this.appMode(settings, caller) === 'doit' && !this.notesSaid.has(chat) && (isUiTool(call.tool) || call.tool === 'system_open' || call.tool === 'system_apps' || call.tool === 'system_screenshot_window');
+    return this.appMode(settings, caller) === 'doit' && !this.notesSaid.has(chat) && (isUiTool(call.tool) || call.tool === 'system_open' || call.tool === 'system_screenshot_window');
   }
   private notesStand(chat: string, notes: string): boolean {
     const was = this.notesSaid.get(chat);

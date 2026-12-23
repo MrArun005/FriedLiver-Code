@@ -160,7 +160,7 @@ describe('what the agent is told', () => {
   it('to use exactly the app named and the name and extension given, never substituting', () => {
     const text = instructionsFor([{ name: 'system_open' }]);
     expect(text).toMatch(/Use exactly the app the person named, and save files with exactly the name and extension they gave; don't substitute another app or extension without asking\./);
-    expect(DOIT_INSTRUCTIONS).toMatch(/Use exactly the app the user named.*never substitute another app or extension without asking/);
+    expect(DOIT_INSTRUCTIONS).toMatch(/When the user names an app [^;]*, use exactly that one.*never substitute another app or extension without asking/);
     const open = TOOLS.find((t) => t.name === 'system_open')!;
     expect(JSON.stringify(open.inputSchema)).toMatch(/notepad plus plus.*never a different app/);
   });
