@@ -25,7 +25,7 @@ import { paidPrice, spendLimitOf, type SpendLimit } from '../shared/spendLimit';
 import { WORKING_TOOL_MS } from '../shared/view';
 import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from './authority';
 import { commitsAnyway, onlySearches, OPEN_POSITION, seenIn, worthALook, type InWindow } from '../shared/consequence';
-import { afterTyping, commandAt, consoleAt, weigh, weighShell, type Line, type Place, type Weighed } from '../shared/consoleCommand';
+import { afterTyping, commandAt, consoleAt, mayAnswer, weigh, weighShell, type Line, type Place, type Weighed } from '../shared/consoleCommand';
 import { decide, effectOf, openRisk, typedRisk, type Decision, type Effect } from '../shared/stepPolicy';
 import { expectedChange, inspect, pageName, settled, tellsControls, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
 import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
@@ -4619,8 +4619,10 @@ export class SystemControl {
     const command = await this.readCommand(app, place, on, adds);
     if (command === undefined) return { place, weighed: { verdict: 'unsure', why: 'can’t be read', vars: new Map() }, ...(place.unnamed ? {} : { runs: 'unsure' }) };
     // Only what Return ends is run; what follows the last line break is typed and stays.
-    const weighed = place.kind === 'language' ? weigh(command, place.language, this.lineOf(app.pid, on, place)?.vars) : weighShell(command);
-    const told = place.kind === 'language' && !place.unnamed ? true : weighed.verdict !== 'unsure';
+    const line = this.lineOf(app.pid, on, place);
+    const weighed: Weighed = place.kind !== 'language' ? weighShell(command) : line?.asks && mayAnswer(command) ? { verdict: 'unsure', why: 'may answer something the last command asks', vars: new Map() } : weigh(command, place.language, line?.vars);
+    // What a program's place with no name is, nobody says: a program written in Python runs as "python" too.
+    const told = place.kind === 'language' && !place.unnamed ? true : place.kind === 'language' ? weighed.verdict === 'harmful' : weighed.verdict !== 'unsure';
     return { place, command, weighed, ...(told ? { runs: weighed.verdict } : {}) };
   }
 

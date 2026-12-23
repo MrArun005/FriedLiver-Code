@@ -26,7 +26,7 @@ import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 import { StuckWatch } from '../shared/research';
 import { redactSecrets } from '../shared/redact';
 import { answerCard, wantsAnswer } from '../shared/say';
-import { admits, newTurn, noteFailed, noteStep, unchecked, type TurnCheck } from '../shared/unchecked';
+import { admits, newTurn, noteFailed, noteOther, noteStep, unchecked, type TurnCheck } from '../shared/unchecked';
 import { openRisk, webStepRisk } from '../shared/stepPolicy';
 import { ticked } from './transaction';
 
@@ -262,11 +262,14 @@ export class BridgeRequests {
   async call(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
     const note = <T>(said: T) => (this.left.has(chatId) ? `${WENT_ON}\n\n${said}` : said);
     try {
-      return note(await this.answered(chatId, call, signal));
+      const said = await this.answered(chatId, call, signal);
+      const turn = this.turns.get(chatId);
+      if (turn) noteOther(turn, call.tool);
+      return note(said);
     } catch (err) {
       // A step that was refused or failed is not done, whatever the turn ends with.
       const turn = this.turns.get(chatId);
-      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '');
+      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '', err instanceof Error ? err.message : String(err));
       if (!this.left.has(chatId)) throw err;
       throw new Error(note(err instanceof Error ? err.message : String(err)), { cause: err });
     }
@@ -964,7 +967,7 @@ export class BridgeRequests {
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
       throw err;
     }
-    if (turn) noteStep(turn, { tool: call.tool, target: now.target, text, wrote });
+    if (turn) noteStep(turn, { tool: call.tool, target: now.target, text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? '') });
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);
@@ -1102,7 +1105,7 @@ export class BridgeRequests {
   unchecked(chatId: string, last: string): string | undefined {
     const turn = this.turns.get(chatId);
     if (!turn || turn.told || admits(last) || this.host.policy() === 'off' || this.host.system?.paused?.() || !this.host.system?.settings().enabled || this.host.redirectWaiting?.(chatId)) return undefined;
-    const line = unchecked(turn, this.latestWords(this.chat(chatId)), existsSync);
+    const line = unchecked(turn, this.latestWords(this.chat(chatId)), existsSync, last);
     if (line) turn.told = true;
     return line;
   }

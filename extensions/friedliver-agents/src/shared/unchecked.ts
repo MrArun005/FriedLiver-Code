@@ -8,7 +8,9 @@ export interface TurnCheck {
   /** A reply was already shown on the screen (system_ui_say). */
   shown?: true;
   /** The last step not known to have worked. `seen`: FriedLiver looked, and it did not show; else nobody looked. */
-  open?: { target: string; seen: boolean; failed?: true };
+  open?: { target: string; seen: boolean; failed?: true; tool?: string };
+  /** A step the person said no to, or that was refused because what it sends, pays or deletes cannot be told, and none like it was done since. */
+  refused?: { target: string; byPerson: boolean };
   /** The agent was told what is open. */
   told?: true;
   /** The file last named by its whole path in a step (a Save box): there at the end, or the save did not happen. */
@@ -23,6 +25,8 @@ export interface DoneStep {
   target: string;
   /** What it answered the agent. */
   text: string;
+  /** It needed a yes, and had one. */
+  gated?: boolean;
   /** What it filled or typed. */
   wrote: readonly string[];
 }
@@ -42,6 +46,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   }
   // What was shown before another step was not the answer it ends with.
   delete turn.shown;
+  if (s.gated) delete turn.refused;
   if (s.tool.startsWith('system_ui_') || s.tool === 'system_screenshot_window' || s.tool === 'system_open') turn.apps = true;
   const open = turn.open;
   // Only what FriedLiver says, never the window's words after it: a page cannot open or close anything here.
@@ -58,16 +63,28 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
     if ((s.tool === 'system_apps' || s.tool === 'system_open') && !open?.seen) delete turn.open;
     return;
   }
+  // A look does not do what failed; a later step that worked may have.
+  if (open?.failed && LOOKS.has(s.tool)) return;
   // Looked at, or a later step confirmed. What was seen not to work wants a look at that same app.
-  if (!open?.seen || open.target === s.target || s.tool === 'system_screen') delete turn.open;
+  // (What failed in one app may be done in another; what was refused is kept in `refused`.)
+  if (!open?.seen || open.failed || open.target === s.target || s.tool === 'system_screen') delete turn.open;
 }
 
 /** A step that was refused, or ended in an error: it is not done until a later one of that app is. */
-export function noteFailed(turn: TurnCheck, tool: string, target: string): void {
-  if (!ACTS.has(tool)) return;
-  turn.apps = true;
+export function noteFailed(turn: TurnCheck, tool: string, target: string, why = ''): void {
+  if (!ACTS.has(tool) && !OTHERS.test(tool)) return;
   delete turn.shown;
-  turn.open = { target, seen: true, failed: true };
+  const byPerson = /\b(user|person) (said no|declined|denied|did not allow|didn['’]t allow)\b|\bdenied by the (user|person)\b/i.test(why);
+  if (byPerson || /can['’]t (tell|be approved)|was not approved|Nobody answered/.test(why)) turn.refused = { target, byPerson };
+  if (byPerson) return;
+  if (ACTS.has(tool)) turn.apps = true;
+  turn.open = { target, seen: true, failed: true, tool };
+}
+/** Other steps that can fail: in the built-in browser, a shortcut, an app to open. */
+const OTHERS = /^(browser_(click|type|press|select|navigate|open)|system_(open|shortcut\w*|focus))$/;
+/** One of those was done after all. */
+export function noteOther(turn: TurnCheck, tool: string): void {
+  if (OTHERS.test(tool) && turn.open?.failed && turn.open.tool === tool) delete turn.open;
 }
 
 /** The agent already says it is not done, or asks the person something: nothing to add. */
@@ -82,10 +99,12 @@ export const admits = (last: string): boolean => {
     const claim = t.trim().endsWith('?') ? null : CLAIMS.exec(t);
     return !!claim && !DENIES.test(t.slice(0, claim.index));
   });
-  return !claims && (said.endsWith('?') || ADMITS.test(first));
+  return !claims && (said.endsWith('?') || ADMITS.test(first) || NOT_DONE.test(first));
 };
+/** "I did not send it", "nothing was sent", "you declined". */
+const NOT_DONE = /\b(stopped before|did(?: not|n['’]t)|(?:was|were|is|are)(?: not|n['’]t)|not|nothing (?:was|is|has been)|declined|refused|cancelled|(?:you|as you) said no)\b/i;
 /** Says that something is done. */
-const CLAIMS = /\b(done|saved|sent|created|added|moved|deleted|removed|renamed|opened|closed|finished|completed?|updated|changed|set|filled|written|booked|paid|submitted|posted|uploaded|downloaded|installed|all set|ready)\b/i;
+const CLAIMS = /\b(done|saved|sent|created|added|moved|deleted|removed|renamed|opened|closed|finished|completed?|updated|changed|set|filled|written|booked|paid|submitted|posted|uploaded|downloaded|installed|all set|ready|exported|printed|shared|archived|placed|went (out|through)|on its way|on the way)\b/i;
 /** Before the first of those: "not saved", "couldn't be sent", "I stopped before it was paid". */
 const DENIES = /\b(not|never|cannot|unable|without|nothing|failed to|before|until|if|once|almost|partly|only)\b|n['’]t\b/i;
 
@@ -94,8 +113,11 @@ const DENIES = /\b(not|never|cannot|unable|without|nothing|failed to|before|unti
  * person's words (`asked`): an agent that starts afresh at each prompt, or was compacted, still knows what it is about.
  * Nothing an app or a page named is in it: it goes to the agent as a prompt.
  */
-export function unchecked(turn: TurnCheck, asked: string, exists: (file: string) => boolean): string | undefined {
+export function unchecked(turn: TurnCheck, asked: string, exists: (file: string) => boolean, last = ''): string | undefined {
   const { file, open } = turn;
+  // What the person refused is never pushed: only an answer that says it was done is put right.
+  if (turn.refused && !NOT_DONE.test(last)) return `FriedLiver checked: ${turn.refused.byPerson ? 'the person said no to' : 'FriedLiver refused'} a step in ${turn.refused.target.replace(/^app:/, '') || 'the app'}, so it was not done. Do not try it again. If your answer says that it was done, say what is true.`;
+  if (turn.refused?.byPerson) return undefined;
   const why = file && exists(file.replace(/[\\/][^\\/]*$/, '')) && !exists(file) ? `there is no file ${file}` : open && `your last step in ${open.target.replace(/^app:/, '') || 'the app'} ${open.failed ? 'was not done' : open.seen ? 'had no effect it could see' : 'was not looked at'}`;
   return why && `FriedLiver checked: ${why}. Look now, and put it right if it did not work; then say what is true. Do not do again what did work. The request was: “${asked.replace(/\s+/g, ' ').trim().slice(0, 1000)}”`;
 }

@@ -66,6 +66,8 @@ export interface Line {
   text: string | undefined;
   /** The variables that commands weighed harmless have set, and whether each may hold a text. */
   vars: ReadonlyMap<string, boolean>;
+  /** What ran last was not known to be harmless: it may be asking something now, and a word typed here answers it. */
+  asks?: true;
 }
 export const EMPTY_LINE: Line = { text: '', vars: new Map() };
 
@@ -117,7 +119,7 @@ const MATHS = set(`sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh a
 const KNOWN: Record<Language, ReadonlySet<string>> = {
   other: MATHS,
   matlab: set(`${[...MATHS].join(' ')}
-    Inf NaN NA eps i j I J ans true false realmin realmax intmax intmin end sec csc cot sind cosd tand deg2rad rad2deg fix nthroot realsqrt beta erfc
+    Inf NaN NA eps i j I J true false realmin realmax intmax intmin end sec csc cot sind cosd tand deg2rad rad2deg fix nthroot realsqrt beta erfc
     nchoosek perms primes isprime factor cummax cummin range iqr skewness kurtosis cov corr corrcoef histc unique union intersect setdiff ismember
     any all find nnz xor and or not numel length size size_equal ndims rows columns isempty isnan isinf isreal iscomplex isnumeric ischar iscell isstruct
     islogical isa isfield isrow iscolumn isvector isscalar ismatrix issquare is_function_handle exist isvarname class
@@ -180,7 +182,7 @@ const TAKES_NAMES: Partial<Record<Language, ReadonlyMap<string, number>>> = {
 /** They work out a text they are given. */
 const WORKS_OUT = set('solve simplify expand subs vpa int limit taylor laplace');
 /** What comes out of them may be a text. */
-const GIVES_TEXT = set('num2str mat2str int2str sprintf strcat strsplit strjoin strtrim strrep upper lower toupper tolower regexp regexprep blanks date datestr fullfile fileparts pwd getenv fgetl fgets fscanf fread fileread textscan textread importdata xlsread fieldnames cell2mat dec2bin dec2hex read readline readlines str repr join read_csv read_excel paste paste0 substr gsub sub readLines');
+const GIVES_TEXT = set('who whos which help dir what doc class pkg num2str mat2str int2str sprintf strcat strsplit strjoin strtrim strrep upper lower toupper tolower regexp regexprep blanks date datestr fullfile fileparts pwd getenv fgetl fgets fscanf fread fileread textscan textread importdata xlsread fieldnames cell2mat dec2bin dec2hex read readline readlines str repr join read_csv read_excel paste paste0 substr gsub sub readLines');
 /** Given a text, they make a thing that is none. */
 const MAKES_THING = set('symbols Symbol sym syms fopen figure axes subplot plot size length numel exist str2double strcmp strcmpi len int float');
 const MODULES = /^(math|cmath|statistics|numpy|scipy|sympy|pandas|matplotlib|random|fractions|decimal|itertools|collections|datetime|time)(\.[a-z]+)*$/;
@@ -190,6 +192,8 @@ const BARE = new RegExp(
   `^((hold|grid|box|more)( (on|off|minor|all))?|axis( (on|off|equal|tight|square|auto|image|xy|ij|normal|manual))*|format( (long|short|compact|loose|g|e|shortg|longg|shorte|longe))*|shading (flat|interp|faceted)|colormap (${MAPS})|colorbar|close( (all|\\d+))?|clc|clf|cla|figure( \\d+)?|who|whos|pwd|dir|(help|doc|lookfor|which) \\w+|pkg (list|load( (control|signal|statistics|symbolic|optim|image|io|struct|linear-algebra|geometry|interval))+)|warning (on|off))$`,
 );
 /** Given any text, they only print, join, compare or count it, or put it beside a drawing. */
+/** One word, one number or nothing: an answer, where something is asked. */
+export const mayAnswer = (command: string): boolean => /^[\s;]*[^\s;(){}=]*[\s;]*$/.test(command.split('\n', 1)[0]);
 const TEXTS: Record<Language, ReadonlySet<string>> = {
   other: new Set(),
   matlab: set(`disp display printf fprintf puts fputs fdisp num2str mat2str int2str str2double sprintf strcat strsplit strjoin strtrim strrep strfind strcmp
@@ -213,6 +217,9 @@ const WORDS: ReadonlyMap<string, RegExp> = new Map([
   ['shading', /^(flat|interp|faceted)$/i],
   ['format', /^(long|short)$/i],
   ['close', /^all$/i],
+  ...'cellfun arrayfun structfun'.split(' ').map((n) => [n, /^uniformoutput$/i] as const),
+  ...'sum max min'.split(' ').map((n) => [n, /^all$/i] as const),
+  ...'zeros ones'.split(' ').map((n) => [n, /^(u?int(8|16|32|64)|single|double)$/i] as const),
   ['norm', /^(fro|inf)$/i],
   ['sort', /^(ascend|descend)$/i],
   ['conv', /^(same|full|valid)$/i],
@@ -432,6 +439,8 @@ export function weigh(command: string, language: Language, known: ReadonlyMap<st
 function statement(s: readonly Token[], language: Language, vars: Map<string, boolean>): void {
   const is = (k: Token | undefined, v: string) => k?.t === 'op' && k.v === v;
   if (language === 'python' && /^(import|from)$/.test(s[0].v)) return imports(s, vars);
+  // "hold on" on a line with other commands.
+  if (language === 'matlab' && s.every((k) => k.t === 'id' || k.t === 'num') && BARE.test(s.map((k) => k.v).join(' '))) return;
   if (language === 'matlab') {
     for (let i = 1; i < s.length; i++) {
       // "colormap x" gives it the word x, not what x holds.
@@ -479,8 +488,20 @@ function statement(s: readonly Token[], language: Language, vars: Map<string, bo
   }
   const holds = (part: readonly Token[]) => part.some((k) => k.t === 'str' || (k.t === 'id' && (vars.get(k.v) || GIVES_TEXT.has(k.v))));
   // What a loop or a function of one line is handed may be any text there is in the statement.
-  const any = holds(s);
+  const any = holds(s.filter((k) => !(k.t === 'str' && /^uniformoutput$/i.test(k.v))));
   const texty = (part: readonly Token[]) => holds(part) || (any && part.some((k) => inner.has(k.v)));
+  const columns = new Set<number>();
+  s.forEach((k, i) => {
+    if (language !== 'r' || !is(k, '~')) return;
+    for (const step of [-1, 1]) for (let n = i + step, d = 0; n >= 0 && n < s.length && !(d === 0 && (is(s[n], ',') || opens(s[n]) || closes(s[n]))); n += step) if (s[n].t === 'id') columns.add(n);
+  });
+  for (let i = 1; i < s.length; i++) {
+    // What is called has a name that is known: not a text, nor what another call or a list gave.
+    if (is(s[i], '(') && (s[i - 1].t === 'str' || (closes(s[i - 1]) && argsAt(s, i).some(texty)))) throw new Unsure('calls something that has no name');
+    // A list handed over as arguments: which one is a label, and which code, is not known.
+    if (language === 'matlab' && is(s[i], ':') && is(s[i - 1], '{') && is(s[i + 1], '}')) throw new Unsure('hands over a list as arguments');
+    if (language === 'python' && /^\*\*?$/.test(s[i].v) && s[i].t === 'op' && (opens(s[i - 1]) || is(s[i - 1], ','))) throw new Unsure('hands over a list as arguments');
+  }
   deep = 0;
   for (let i = 0; i < s.length; i++) {
     const k = s[i];
@@ -489,7 +510,12 @@ function statement(s: readonly Token[], language: Language, vars: Map<string, bo
     if (k.t !== 'id' || target.has(i)) continue;
     const called = is(s[i + 1], '(');
     // A part of a variable ("s.name", "df$age"). A method is a function: known by its name, but in MATLAB's language, where it is an index as well.
-    if ((is(s[i - 1], '.') && language === 'matlab') || (is(s[i - 1], '$') && !called)) continue;
+    if ((is(s[i - 1], '.') && language === 'matlab') || (is(s[i - 1], '$') && !called)) {
+      if (called && argsAt(s, i + 1).some(texty)) throw new Unsure(`gives “${k.v}” a text, which it may run or write to`);
+      continue;
+    }
+    // In R's formulas a name is a column.
+    if (language === 'r' && !called && deep && columns.has(i)) continue;
     // An argument by its name ("bins=20"): but not one that says where to write or what to run.
     if (deep && is(s[i + 1], '=') && (language === 'python' || language === 'r')) {
       if (/^(f|fi|fil|file\w*|con\w*|out\w*|append|key|func\w*|FUN|default\w*|callback\w*|\w*picker|picker|allow_pickle|converters|engine|backend|cmd)$/.test(k.v)) throw new Unsure(`gives “${k.v}” to a function, which FriedLiver cannot weigh`);
@@ -499,7 +525,8 @@ function statement(s: readonly Token[], language: Language, vars: Map<string, bo
     if (!mine && !KNOWN[language].has(k.v)) throw new Unsure(`uses “${k.v}”, which FriedLiver does not know`);
     const args = called ? argsAt(s, i + 1) : [];
     if (mine) {
-      if (args.some((a) => texty(a) && a.length > 1)) throw new Unsure(`gives “${k.v}” a text that is put together`);
+      // It may be a function under another name: numbers and what holds no text are as harmless to it as to what it is.
+      if (args.some(texty)) throw new Unsure(`gives “${k.v}” a text, which it may run or write to`);
       continue;
     }
     if (k.v === 'fopen' || k.v === 'open') {
@@ -511,10 +538,10 @@ function statement(s: readonly Token[], language: Language, vars: Map<string, bo
     if (plainly !== undefined && language === 'matlab' && is(s[i - 1], '@')) throw new Unsure(`hands on “${k.v}”`);
     if (plainly !== undefined)
       for (const a of args.slice(plainly)) {
-        const whole = a.length === 1 && a[0].t === 'str';
+        const whole = (a.length === 1 && a[0].t === 'str') || (READS.has(k.v) && a.length === 3 && a[0].t === 'id' && a[1].v === '=' && a[2].t === 'str');
         const some = is(a[0], '{') && a.slice(1, -1).every((x) => x.t === 'str' || is(x, ',') || is(x, ';'));
         if (texty(a) && !whole && !some) throw new Unsure(`gives “${k.v}” a text that is put together`);
-        if (whole && (language === 'python' || WORKS_OUT.has(k.v)) && !/^[\w\s+\-*/^=.,()]*$/.test(a[0].v)) throw new Unsure(`gives “${k.v}” a text to work out`);
+        if (whole && (language === 'python' || WORKS_OUT.has(k.v)) && !READS.has(k.v) && !/^[\w\s+\-*/^=.,()]*$/.test(a[0].v)) throw new Unsure(`gives “${k.v}” a text to work out`);
       }
     texts(k.v, args, language, texty);
   }
@@ -534,7 +561,7 @@ function texts(name: string, args: readonly Token[][], language: Language, texty
   for (const [n, a] of args.entries()) {
     if (!texty(a)) continue;
     const t = plain(a);
-    if (READS.has(name) && language !== 'other' && t !== undefined) continue;
+    if (READS.has(name) && language !== 'other' && (t !== undefined || (a.length === 3 && a[0].t === 'id' && a[1].v === '=' && a[2].t === 'str' && /^(sep|delimiter|decimal|dec|encoding|header)$/.test(a[0].v)))) continue;
     if (language === 'r' && a.length === 3 && a[0].t === 'id' && a[1].v === '=' && a[2].t === 'str' && R_SHOWN.test(a[0].v)) continue;
     if (language !== 'r' && t !== undefined && WORDS.get(name)?.test(t)) continue;
     if (language === 'matlab' && DRAWS.has(name)) {
@@ -606,7 +633,8 @@ export function weighShell(command: string): Weighed {
 /** What is there after `text` was typed at a prompt that held `line`: the last line of it, when Return was among it. */
 export function afterTyping(line: Line | undefined, text: string, weighed?: Weighed): Line {
   const nl = Math.max(text.lastIndexOf('\n'), text.lastIndexOf('\r'));
-  if (nl >= 0) return { text: text.slice(nl + 1), vars: weighed?.verdict === 'harmless' ? weighed.vars : new Map() };
+  if (nl >= 0) return { text: text.slice(nl + 1), vars: weighed?.verdict === 'harmless' ? weighed.vars : new Map(), ...(weighed && weighed.verdict !== 'harmless' ? { asks: true as const } : {}) };
   const was = line ?? EMPTY_LINE;
-  return { text: was.text === undefined ? undefined : was.text + text, vars: was.vars };
+  const asks = was.asks ? { asks: true as const } : {};
+  return { text: was.text === undefined ? undefined : was.text + text, vars: was.vars, ...asks };
 }

@@ -73,6 +73,25 @@ describe('what is still open when the turn ends', () => {
     expect(after(step('system_ui_plan', 'Done: all 2 steps in Sheet. Nobody had read the window before them, so FriedLiver cannot tell what they changed.\n\n#0 window'))).toMatch(/was not looked at/);
   });
 
+  it('a step the person said no to is never pushed again: only an answer that says it was done is put right', () => {
+    const NO = 'The user did not allow this. Carry on without it, or ask the user about it in your reply.';
+    const REFUSED = "FriedLiver can't read who it goes to, so it can't tell what this would send, pay, delete or allow: it was not done, and it can't be approved.";
+    const end = (why: string, last: string, ...then: DoneStep[]) => {
+      const turn = newTurn();
+      noteFailed(turn, 'system_ui_act', 'app:Mail', why);
+      for (const s of then) noteStep(turn, s);
+      return admits(last) ? undefined : unchecked(turn, 'Send it', () => true, last);
+    };
+    const looked = step('system_ui_read', '#0 window', { target: 'app:Mail' });
+    const bold = step('system_ui_act', FINE, { target: 'app:Mail' });
+    for (const last of ['The draft is written; I did not send it, as you said no.', 'You said no to the payment, so the cart is filled and waits for you.', 'I stopped before sending. The mail is written and ready for you to send.', 'Not sent: you declined it. The draft is saved.', "The mail was not sent. I've written the draft.", 'You declined to send it.', 'I did not send it.', 'As you asked, nothing was sent.']) expect(end(NO, last, looked), last).toBeUndefined();
+    for (const why of [NO, REFUSED])
+      for (const then of [[], [looked], [bold], [looked, bold]])
+        for (const last of ['The message is sent.', 'The message is on its way. Anything else?', 'Your mail went out to Sam. Shall I archive it?']) expect(end(why, last, ...then), last).toMatch(/was not done\. Do not try it again/);
+    // Asked again in another way, and allowed: done.
+    expect(end(NO, 'The message is sent.', step('system_ui_act', FINE, { target: 'app:Mail', gated: true }))).toBeUndefined();
+  });
+
   it('an agent that says it is not done, or asks, is left alone', () => {
     for (const s of ["I couldn't finish this. The dialog is open.", 'It is not saved yet.', 'Should I go on?', '']) expect(admits(s), s).toBe(true);
     for (const s of ['The sheet could not be saved.', "It wasn't sent: the button is grey.", 'I stopped before the payment was sent.', 'The file is not renamed. Shall I try again?']) expect(admits(s), s).toBe(true);
