@@ -498,20 +498,35 @@ What it must do:
 - Go away once the step is done, refused or no longer pending. Running out of time is a no.
 - Keep the mouse and the keyboard as other ways to answer.
 
+How (owner, 2026-12-23): the voice is how the person answers, never proof of who they are. Nothing new to install: no
+voice recognition of the person, no enrollment, no further model and no model call.
+
+| What | With |
+|---|---|
+| Hear the answer | The speech recognition each system uses already ([VOICE.md](VOICE.md)) |
+| Know a yes from a no | A fixed list of phrases, matched against the whole answer |
+| Show the approval | The island |
+| Know who it is, where that matters | The system's own sign-in check (Touch ID, Windows Hello, the desktop's on Linux) |
+| Do the step | The gate there is (`src/host/authority.ts`) |
+
+An ordinary step takes a spoken yes while its approval is open. A sensitive one takes the system's check, whatever was
+said.
+
 What must not pass for a yes:
 
-- Maya's own voice, sound the computer plays, a recording, another person talking in the room as far as that can be told,
-  and any words outside the few seconds after the question.
-- A message from another program: the answer travels over an authenticated link, not the file of chat states, which any
-  program of the person's can write. Turning voice approval on takes a click, never a voice or a workspace's setting.
-- For a sensitive payment, where the voice alone cannot tell who spoke, the person confirms it with something that can.
+- Maya's own voice (she does not listen while she speaks), and any words outside the few seconds after the question.
+- A message from another program: the answer travels over the authenticated voice link, not the file of chat states, which
+  any program of the person's can write. Turning voice approval on takes a click, never a voice or a workspace's setting.
+
+Known limit: a recording, a video or another person who says a whole yes phrase in those seconds is not told from the
+person. That is why a sensitive step never goes by voice alone.
 
 To settle when it is designed:
 
-- What that confirmation is on each system. Face recognition (Windows Hello) keeps it hands-free; a fingerprint or a
-  password does not, and Linux has no one way. Where nothing hands-free is there, a sensitive payment is not hands-free.
-- Which payments are sensitive, and whether the amount has to be said ("yes, pay 499").
+- Which steps are sensitive: payments above an amount the person sets, and deleting for good, to begin with.
+- What stands in where a system has no such check, or it is not set up: then a sensitive step is pressed on the island.
 - Staying on top under Wayland, where a program cannot place its own windows.
 
-Tests before it ships: phrases that are and are not a yes, a yes from the speakers, a replayed recording, an answer for a
-step that changed or was already answered, two steps waiting at once, no answer, and each of these on all three systems.
+Tests before it ships: phrases that are and are not a yes, a yes while Maya speaks or after the time is up, an answer for
+a step that changed or was already answered, two steps waiting at once, no answer, a sensitive step answered by voice
+alone, and each of these on all three systems.
