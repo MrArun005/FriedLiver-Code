@@ -126,6 +126,11 @@ READ_DEADLINE_S = 12
 LOOK_S = 0.03
 QUIET_S = 0.12
 READY_LOOKS = 3
+# A blinking text cursor is a bar no wider than this.
+CURSOR_PX = 4
+# How long an app that was just opened may take to put the keyboard in its document, and what was typed to show.
+FOCUS_WAIT_S = 1.5
+DRAW_WAIT_S = 0.6
 MAX_STROKE = 2000
 SCROLL_MAX = 50
 
@@ -775,6 +780,63 @@ def focused_in(front, limit=4000):
 
 def takes_text(e):
     return has(e, 'EDITABLE') or role_name(e) in ('entry', 'text', 'terminal', 'search box')
+
+
+def in_the_way(front):
+    """The dialog that has the keyboard instead of a document, by its title and what it can be answered with."""
+    if role_word(front) != 'dialog':
+        return {}
+    queue, seen, buttons = [front], 0, []
+    while queue and seen < 200 and len(buttons) < 6:
+        n = queue.pop(0)
+        seen += 1
+        role = role_word(n)
+        if role == 'button' and has(n, 'SHOWING') and has(n, 'ENABLED'):
+            name = name_of(n, role)
+            if name:
+                buttons.append(name)
+        queue.extend(kids(n, 60))
+    return {'dialog': clean(front.get_name() or '', 120), 'buttons': buttons}
+
+
+def picture(w):
+    """The window's pixels as (width, height, bytes, 4 a pixel), or None. For telling whether typing changed anything in
+    an app that does not say what it holds; never kept, never leaves this process."""
+    g = geometry(w)
+    if not g:
+        return None
+    try:
+        r = subprocess.run(['import', '-silent', '-window', str(w), '-depth', '8', 'rgba:-'], capture_output=True, timeout=TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    data = r.stdout
+    # The window with its border may be a little larger than the client area: the width that fits the bytes.
+    if r.returncode != 0 or not data or len(data) != g['width'] * g['height'] * 4:
+        return None
+    return g['width'], g['height'], data
+
+
+def drew(before, after):
+    """Whether the window's picture changed by more than a text cursor that blinks (a bar a few pixels wide): True, False,
+    or None when there is no picture to compare."""
+    if not before or not after or before[:2] != after[:2]:
+        return None if not before or not after else True
+    width, height, a = before
+    b = after[2]
+    if a == b:
+        return False
+    row = width * 4
+    left, right = width, -1
+    for y in range(height):
+        p, q = a[y * row:(y + 1) * row], b[y * row:(y + 1) * row]
+        if p == q:
+            continue
+        first = next(i for i in range(0, row, 4) if p[i:i + 4] != q[i:i + 4]) // 4
+        last = next(i for i in range(row - 4, -1, -4) if p[i:i + 4] != q[i:i + 4]) // 4
+        left, right = min(left, first), max(right, last)
+        if right - left >= CURSOR_PX:
+            return True
+    return False
 
 
 # Where typed keys would press, choose or open something instead of writing.
@@ -1445,11 +1507,24 @@ def ui_main():
         # With the app's controls readable, only into something that takes text. An app with no AT-SPI tree (xterm, many
         # games) cannot say what has the keyboard: the text goes to its window, and the answer says it was not checked.
         unchecked = front is None
+        if front is not None and (target is None or not takes_text(target)) and not types_unchecked(front, target):
+            # Just opened, an app may show its window before the keyboard is in its document (LibreOffice Writer).
+            def settled():
+                nonlocal target
+                target = focused_in(front)
+                return target is not None and (takes_text(target) or is_secure(target) or types_unchecked(front, target))
+
+            wait_until(settled, FOCUS_WAIT_S, 0.1)
+            if target is not None and is_secure(target):
+                fail('secure')
         if front is not None and (target is None or not takes_text(target)):
             if not types_unchecked(front, target):
-                fail('notext')
+                fail('notext', **in_the_way(front))
             unchecked, target = True, None
         before = text_of(target) if target is not None else None
+        # Not read back when the app does not say what it holds, nor when the text ends in Return (it left the field).
+        unread = unchecked or before is None or value.endswith(('\n', '\r'))
+        looked = picture(w) if unread else None
         field, returned = target, False
         # LibreOffice crashes when its controls are asked about while a cell takes what was typed (24.2, the second lot
         # of formulas). Its document is one window: that it is still the active one says no dialog has the keyboard.
@@ -1490,7 +1565,19 @@ def ui_main():
             want = as_typed(value.replace('\r', ''))
             if not wait_until(lambda: want in as_typed(text_of(target) or ''), 0.3, 0.03):
                 fail('the text did not all arrive')
-        finish({'trusted': True, 'ok': True, **({'unchecked': True} if unchecked else {})})
+        said = {}
+        if unread:
+            # What it holds now cannot be read: whether its window drew anything is what can be told.
+            shows = None
+            if looked:
+                def drawn():
+                    nonlocal shows
+                    shows = drew(looked, picture(w))
+                    return shows is not False
+
+                wait_until(drawn, DRAW_WAIT_S, 0.05)
+            said = {**({'unchecked': True} if unchecked else {}), **({'drew': shows} if shows is not None else {})}
+        finish({'trusted': True, 'ok': True, **said})
 
     if cmd == 'arrange':
         if len(ARGS) != 3:

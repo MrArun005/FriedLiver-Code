@@ -1585,6 +1585,11 @@ export class AgentCore {
     const since = Date.now();
     return result.then((said) => {
       if (record.cannot) return said;
+      // Sent, but nothing showed that it worked: not something to do again unseen.
+      if (/^Not (?:done|confirmed)\b/.test(said)) {
+        record.cannot = 'one of its steps could not be confirmed';
+        return said;
+      }
       // A plan that stopped part way did only some of its steps.
       const did = call.tool === 'system_ui_plan' ? stoppedAt(said) : undefined;
       const done = call.tool === 'system_ui_plan' && did !== undefined ? { ...call, steps: call.steps.slice(0, did) } : call;

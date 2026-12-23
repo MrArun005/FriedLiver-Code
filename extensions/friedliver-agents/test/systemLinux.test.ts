@@ -71,6 +71,38 @@ describe('when Linux app control is on', () => {
   });
 });
 
+describe('typing on Linux says what happened', () => {
+  const type = async (answer: object) => {
+    const { sys } = control((e) => (e.args[0] === 'focused' ? { none: true } : e.args[0] === 'type' ? answer : e.args[0] === 'read' ? { title: 'x', nodes: [{ id: '0', role: 'window', name: 'x' }] } : { ok: true }));
+    return (await sys.prepare({ tool: 'system_ui_type', app: 'Mousepad', text: 'hello' })).run(signal);
+  };
+
+  it('is not done when the app does not say what it holds and its window did not change', async () => {
+    expect(await type({ ok: true, unchecked: true, drew: false })).toMatch(/^Not done: 5 characters were typed in Mousepad, but nothing in its window changed/);
+  });
+
+  it('is said not to be read back when it could not be, never plain "Typed"', async () => {
+    expect(await type({ ok: true, unchecked: true, drew: true })).toMatch(/^Typed 5 characters in Mousepad, not read back: .* its window did change/);
+    expect(await type({ ok: true, unchecked: true })).toMatch(/not read back/);
+    expect(await type({ ok: true })).toMatch(/^Typed 5 characters in Mousepad\./);
+  });
+
+  it('names the dialog that has the keyboard', async () => {
+    await expect(type({ error: 'notext', dialog: 'Tip of the Day', buttons: ['Next Tip', 'OK'] })).rejects.toThrow(/dialog, “Tip of the Day”, is open in Mousepad .*nothing was typed.*“Next Tip”, “OK”/);
+  });
+
+  it('stops a plan at typing that went nowhere: the steps after it are not done', async () => {
+    const done: string[] = [];
+    const { sys } = control((e) => {
+      if (e.args[0] === 'keys') done.push(e.args[2]!);
+      return e.args[0] === 'focused' ? { none: true } : e.args[0] === 'type' ? { ok: true, unchecked: true, drew: false } : e.args[0] === 'read' ? { title: 'x', nodes: [{ id: '0', role: 'window', name: 'x' }] } : { ok: true };
+    });
+    const said = await (await sys.prepare({ tool: 'system_ui_plan', app: 'Mousepad', steps: [{ do: 'type', text: 'hello' }, { do: 'keys', keys: 'ctrl+s' }] })).run(signal);
+    expect(said).toMatch(/^Stopped at step 1 of 2: Not done: 5 characters/);
+    expect(done).toEqual([]);
+  });
+});
+
 describe('installed apps on Linux (.desktop files)', () => {
   it('reads an application entry, and skips hidden ones and other types', () => {
     expect(desktopEntryName('[Desktop Entry]\nType=Application\nName=Mousepad\nExec=mousepad %U\n')).toBe('Mousepad');

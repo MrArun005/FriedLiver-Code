@@ -2357,6 +2357,8 @@ export interface RunHooks {
    * (Prepared.still says FriedLiver's own notes are too), and does nothing when it is not (ControlChanged).
    */
   asDescribed?: boolean;
+  /** Told when the step was sent but did not do what it should (what it answers says how): a plan stops there. */
+  failed?(why: string): void;
 }
 
 /** The control is not what the step was prepared from: nothing was done. */
@@ -3829,7 +3831,7 @@ export class SystemControl {
    * as done. Changed: ids from the agent's last read are checked before they are used again. Only whether it changed
    * is said, never what the window shows.
    */
-  private async effect(app: RunningApp, said: string, signal: AbortSignal, plainly = `${said} ${READ_AGAIN}`, check?: (nodes: UiNode[]) => string | undefined): Promise<string> {
+  private async effect(app: RunningApp, said: string, signal: AbortSignal, plainly = `${said} ${READ_AGAIN}`, check?: (nodes: UiNode[]) => string | undefined, drew = false): Promise<string> {
     const was = this.seen.get(app.pid);
     let now: { title: string; nodes: UiNode[] };
     try {
@@ -3845,7 +3847,12 @@ export class SystemControl {
     }
     // Nothing to compare with (the agent never read this window, or it has none FriedLiver can read).
     if (!was || !now.nodes.length) return plainly;
-    if (sameWindow(was, now)) return notConfirmed(said, app.name);
+    // Its controls may read the same whatever it holds (a sheet, a canvas): its picture did change.
+    if (sameWindow(was, now)) {
+      if (!drew) return notConfirmed(said, app.name);
+      this.expireObservations('the window changed after the last step', app.pid);
+      return plainly;
+    }
     this.expireObservations('the window changed after the last step', app.pid);
     return `${said} ${READ_AGAIN}`;
   }
@@ -5002,7 +5009,10 @@ export class SystemControl {
         try {
           // Read back only where it is used: after the last step, and before a check or a wait, which look for themselves.
           const between = i < call.steps.length - 1;
-          await p.run(signal, { ...(loose && !cursorSet ? { approved: was.text } : {}), ...(between ? { between } : {}) });
+          let failed = '';
+          await p.run(signal, { failed: (why) => (failed = why), ...(loose && !cursorSet ? { approved: was.text } : {}), ...(between ? { between } : {}) });
+          // Sent, and it did not do what it should: the steps after it were meant for a window where it did.
+          if (failed) return `${stop(failed)}\n\n${await this.windowNow(app, signal)}`;
         } catch (err) {
           if (loose && !cursorSet && /changed after the user approved it/.test(String(err))) return `${stop(err instanceof Error ? err.message : String(err))}\n\n${await this.windowNow(app, signal)}`;
           throw err;
@@ -5153,7 +5163,7 @@ export class SystemControl {
     const steady = `Type ${quote(call.text, 400)}`;
     const text = `${steady} ${where}`;
     const exec = this.uiExec(['type', pid], call.text);
-    const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer(exec, app.name, call, s));
+    const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer<TypedReply>(exec, app.name, call, s));
     // A newline is the Return key: it sends in a chat and submits a form, but in an editor it is a new line.
     const risk = worse(appRisk(app.name), hasLineBreak(call.text) ? returnRisk(app.name, f.none ? '' : role, label) : 'none');
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.
@@ -5208,11 +5218,25 @@ export class SystemControl {
         // Windows: the field was read before and after, so what arrived is known (typedCheck.ts); keys that went missing
         // in a field whose value can be set are put right once, and anything still wrong is said, never "Typed".
         const back = await this.typedBack(app, call, typed, signal);
-        if (back.wrong) return back.wrong;
+        const wrong = (why: string): string => {
+          hooks?.failed?.(why);
+          return why;
+        };
+        if (back.wrong) return wrong(back.wrong);
+        if (typed.unchecked && typed.drew === false) {
+          this.expireObservations('the window changed after the last step', app.pid);
+          return wrong(`Not done: ${call.text.length} characters were typed in ${app.name}, but nothing in its window changed, so most likely nothing there takes text now. Look at the window (system_screenshot_window), put the cursor where the text goes or open a document, then type again.`);
+        }
         const did = `Typed ${call.text.length} characters in ${app.name}${back.note}.`;
-        const said = `${did} Take a new screenshot (system_screenshot_window) before the next step.`;
+        const said = typed.unchecked
+          ? `Typed ${call.text.length} characters in ${app.name}, not read back: it does not say what it holds${typed.drew ? '; its window did change' : ''}. Check with a new screenshot (system_screenshot_window) that they are where they should be.`
+          : `${did} Take a new screenshot (system_screenshot_window) before the next step.`;
         // Typing that changed nothing in the window went nowhere it can see (no field took it): not reported as done.
-        return this.effect(app, did, signal, said, blank || unread || redo ? own : undefined);
+        return this.effect(app, did, signal, said, blank || unread || redo ? (nodes) => {
+          const why = own(nodes);
+          if (why) hooks?.failed?.(`${did} ${why}`);
+          return why;
+        } : undefined, typed.drew === true);
       },
     };
   }
@@ -5620,6 +5644,9 @@ interface TypedReply extends PointerReply {
   after?: string | null;
   /** Its value can be set: a field typed as keys can be put right (uiRetype). */
   settable?: boolean;
+  /** Linux: the app does not say what it holds, so nothing could be read back. `drew`: whether its window's picture changed, looked at when the text could not be read back. */
+  unchecked?: boolean;
+  drew?: boolean;
 }
 interface PointerReply {
   trusted?: boolean;
@@ -5629,6 +5656,9 @@ interface PointerReply {
   width?: number;
   height?: number;
   by?: string;
+  /** The dialog that has the keyboard, and the names of its buttons ("notext"). */
+  dialog?: string;
+  buttons?: string[];
 }
 
 function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string {
@@ -5648,6 +5678,10 @@ function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string
     case 'secure':
       return PASSWORD_FIELD;
     case 'notext':
+      if (typeof v.dialog === 'string') {
+        const buttons = (Array.isArray(v.buttons) ? v.buttons : []).slice(0, 6).map((b) => quote(plain(String(b), 60)));
+        return `A dialog${v.dialog ? `, ${quote(plain(v.dialog, 120))},` : ''} is open in ${app} and has the keyboard, so nothing was typed. ${buttons.length ? `Its buttons: ${buttons.join(', ')}. ` : ''}Read the window (system_ui_read), answer or close the dialog if that is what the person wants, then type.`;
+      }
       return `Nothing that takes text has the keyboard in ${app} (no field is focused, or a button or a window is), so nothing was typed. Click into the field first (system_ui_act focus, or system_ui_point), then type.`;
     case 'gone':
       return `What was under that point in ${app} is not there any more, so nothing was done. Take a new screenshot and ask again.`;
