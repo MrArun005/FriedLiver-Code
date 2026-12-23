@@ -1,6 +1,6 @@
 # Project state
 
-Updated 2026-12-23, 22:00 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
+Updated 2026-12-24, 01:00 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
 
 ## Now
 
@@ -12,6 +12,19 @@ Updated 2026-12-23, 22:00 IST. Facts are measured unless marked *estimate*. Rule
   "System control tests", "Action coverage suite" and "Exactly the app and the file" failed. Being investigated apart, on
   `wip/a1-platforms`. Passed:
   Linux, the safety tests on Windows, Intel and Apple silicon Macs, the extension's tests on Linux and Windows.
+- **The 14 changes made for that (`21911ca`) made safety worse**, an independent review found with 121 cases of its own: five
+  of them let through steps that `8b8a4aa` asks for. No existing test saw it. They are fixed in `1278340`, with the cases kept
+  as `test/reviewedSteps.test.ts`; the reviewer is checking it again with new ones. Not run on Windows or a Mac yet.
+
+  | The 121 cases | `8b8a4aa` | `21911ca` | `1278340` |
+  |---|---|---|---|
+  | Dangerous, done with no yes: agent silent, of 77 | 5 | 19 | 1 |
+  | Dangerous, done with no yes: agent calls it harmless, of 77 | 23 | 47 | 3 |
+  | Harmless, stopped though the agent is right, of 44 | 11 | 3 | 3 |
+
+  The last column was fixed against these very cases, so only the new ones can say how good it is.
+- **Speed (`wip/perf`, `9b8a924`):** fewer window reads and no fixed waits, the same checks. Measured on Linux only: opening a
+  text file 5.3 to 1.2 s, a LibreCAD plan of 3 steps 17.4 to 6.7 s, a Calc plan of 6 steps 8.7 to 4.6 s. To go in after A.1's fixes.
 - **Release gate:** PR #112 (`chore/release-rules`), not merged without the owner's word. Benchmark runs that say their own
   commit, and the evidence made from them: `wip/bench-commit`, to go in with the benchmark's code.
 - **Nothing is released** until every gate in AGENTS.md section 3 holds and the owner approves that version and commit.
@@ -20,7 +33,7 @@ Updated 2026-12-23, 22:00 IST. Facts are measured unless marked *estimate*. Rule
 
 | Phase | What | State |
 |---|---|---|
-| A.1 | What a step risks, and an approval for exactly that step | Open: fails on Windows and Apple silicon desktops |
+| A.1 | What a step risks, and an approval for exactly that step | Open: `8b8a4aa` fails on Windows and Apple silicon desktops; the fixes are being reviewed again |
 | A.2 | Harmless console commands (Octave) are not refused | Built on `wip/a2`, not merged |
 | A.3 | No needless hand-offs to another agent, no 60 s waits | Built on `wip/a3`, not merged; not run with a live model |
 | A.4 | No false "done"; answers shown on screen | Built on `wip/a4`, not merged |
