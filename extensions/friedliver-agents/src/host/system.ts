@@ -2197,10 +2197,6 @@ export function spawnRunner(platform: Platform, env: NodeJS.ProcessEnv = process
 
 /** A window's picture by its X id (ImageMagick's import); -silent: no bell. */
 
-function linuxShot(id: number | string, file: string): Exec {
-  return { file: LINUX_BIN.import, args: ['-silent', '-window', String(id), file], timeoutMs: 20_000 };
-}
-
 /** xclip serves the clipboard from a child it leaves running; -quiet would keep it in front, so it is told to let go of the pipes. */
 /** The helper copies: xclip stays alive to serve the clipboard, so it runs detached there and never holds our pipes. */
 function linuxCopy(helper: string, text: string): Exec {
@@ -2604,9 +2600,14 @@ export class SystemControl {
       if (linuxWayland(this.env)) throw new Error(LINUX_WAYLAND);
       const w = (await this.running(signal)).windows.find((x) => x.pid === app.pid);
       if (!w) throw new Error(`${app.name} has no window on screen. Bring it to the front with system_focus.`);
-      await this.checked(linuxShot(w.id, file), signal);
+      await this.checked(this.linuxShot(w.id, file), signal);
     } else await this.checked({ ...powershell(PS.screenshot, { pid: app.pid, file }, this.env), timeoutMs: 30_000 }, signal);
     if (!(await exists(file))) throw new Error('No picture of the window was taken. On macOS, FriedLiver needs Screen Recording permission (System Settings → Privacy & Security).');
+  }
+
+  /** A picture of a window by the helper, which sees to its open menus; by ImageMagick alone without one. */
+  private linuxShot(id: number | string, file: string): Exec {
+    return this.screenHelper ? { file: this.screenHelper, args: ['window', String(id), file], timeoutMs: 25_000 } : { file: LINUX_BIN.import, args: ['-silent', '-window', String(id), file], timeoutMs: 20_000 };
   }
 
   /** The long-lived PowerShell for app control on Windows, when used. */
@@ -3297,7 +3298,7 @@ export class SystemControl {
         return done(`app:${w.app}`, what, `Screenshot ${w.app}`, async (signal) => {
           const file = await this.windowShotFile();
           await this.checked(
-            p === 'mac' ? { file: MAC_BIN.screencapture, args: ['-x', '-o', `-l${w.id}`, file], timeoutMs: 20_000 } : p === 'linux' ? linuxShot(w.id, file) : { ...powershell(PS.screenshot, { pid: w.pid, file }, this.env), timeoutMs: 30_000 },
+            p === 'mac' ? { file: MAC_BIN.screencapture, args: ['-x', '-o', `-l${w.id}`, file], timeoutMs: 20_000 } : p === 'linux' ? this.linuxShot(w.id, file) : { ...powershell(PS.screenshot, { pid: w.pid, file }, this.env), timeoutMs: 30_000 },
             signal,
           );
           if (!(await exists(file))) throw new Error('No screenshot was taken. On macOS, FriedLiver needs Screen Recording permission (System Settings → Privacy & Security).');

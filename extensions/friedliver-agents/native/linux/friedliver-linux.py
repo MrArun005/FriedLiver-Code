@@ -1745,6 +1745,51 @@ def display_point(n, px, py):
     return int(d['x']) + px, int(d['y']) + py
 
 
+def overlaps(a, b):
+    return a['x'] < b['x'] + b['width'] and b['x'] < a['x'] + a['width'] and a['y'] < b['y'] + b['height'] and b['y'] < a['y'] + a['height']
+
+
+def menus_over(w):
+    """Whether only the app's own menus, lists or tips lie over its window: windows no window manager manages, of the same
+    process. False when there are none, or when anything of another program lies over it too."""
+    area, pid = geometry(w), window_pid(w)
+    clients = stacking()
+    if not area or not pid or w not in clients:
+        return False
+    for c in clients[: clients.index(w)]:
+        g = geometry(c)
+        if g and overlaps(area, g):
+            return False
+    own = False
+    # Every shown window straight under the root, top first; a client's is its frame, told apart by what it holds.
+    for m in re.finditer(r'^\s+(0x[0-9a-f]+) .*?(\d+)x(\d+)[+-]', x('xwininfo', '-root', '-children').stdout, re.M):
+        c = int(m.group(1), 16)
+        if c in clients or int(m.group(2)) < 8 or int(m.group(3)) < 8:
+            continue
+        g = geometry(c)
+        if not g or not overlaps(area, g):
+            continue
+        # A window manager's frame around a client (this one's too) is not a menu.
+        if re.search(r'^\s+0x[0-9a-f]+ ', x('xwininfo', '-id', str(c), '-children').stdout.split('children', 1)[-1], re.M) and window_pid(c) is None:
+            continue
+        if window_pid(c) != pid:
+            return False
+        own = True
+    return own
+
+
+def window_shot(w, file):
+    args = ['-window', str(w)]
+    if menus_over(w):
+        # The window alone has a black hole where its menu is: the same place is cut from the whole screen.
+        g = geometry(w)
+        args = ['-window', 'root', '-crop', f'{g["width"]}x{g["height"]}+{g["x"]}+{g["y"]}', '+repage']
+    r = x('import', '-silent', *args, file, timeout=20)
+    if r.returncode != 0 or not os.path.exists(file):
+        fail('noshot')
+    finish({'trusted': True, 'ok': True})
+
+
 def screen_main():
     if not ARGS:
         usage()
@@ -1768,6 +1813,11 @@ def screen_main():
         finish({'apps': list(apps.values()), 'windows': windows})
     if cmd == 'displays':
         finish({'displays': displays()})
+    if cmd == 'window':
+        # A picture of one window (an X window id), its own menus and lists included.
+        if len(ARGS) != 3 or not ARGS[1].isdigit() or not os.path.isabs(ARGS[2]):
+            usage()
+        window_shot(int(ARGS[1]), ARGS[2])
     if cmd == 'shot':
         if len(ARGS) != 3 or not os.path.isdir(ARGS[1]):
             usage()

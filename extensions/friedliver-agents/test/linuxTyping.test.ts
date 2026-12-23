@@ -161,3 +161,34 @@ describe.skipIf(!python)('a short text for something that is no text field', () 
     expect(py('print(json.dumps([h.unhurried(t) for t in ["48879", "100200", "555", "12", ""]]))')).toEqual([['48', '879'], ['10', '02', '0', '0'], ['5', '5', '5'], ['12'], []]);
   });
 });
+
+describe.skipIf(!python)("a window's picture", () => {
+  /** `menus_over` for window 5 of process 701, with other windows: [id, pid, x, y, is a client on top]. */
+  const over = (...windows: [number, number, number, boolean][]) =>
+    py(`
+ws = {5: (701, 0)}
+clients = [5]
+for w, pid, x, client in ${JSON.stringify(windows).replaceAll('true', 'True').replaceAll('false', 'False')}:
+    ws[w] = (pid, x)
+    if client:
+        clients.insert(0, w)
+h.stacking = lambda: clients
+h.window_pid = lambda w: ws[w][0]
+h.geometry = lambda w: {'x': ws[w][1], 'y': 0, 'width': 100, 'height': 100}
+class R: pass
+def x(*a, **k):
+    r = R()
+    r.stdout = '\\n'.join('     %#x (has no name): ()  100x100+%d+0  +0+0' % (w, ws[w][1]) for w in ws if w != 5) if '-root' in a else '  0 children.'
+    return r
+h.x = x
+print(json.dumps(h.menus_over(5)))
+`);
+
+  it('takes in its own open menu, and nothing of another program', () => {
+    expect(over(), 'no menu').toBe(false);
+    expect(over([9, 701, 50, false]), 'its own menu').toBe(true);
+    expect(over([9, 701, 500, false]), 'its menu, elsewhere').toBe(false);
+    expect(over([9, 702, 50, false]), "another program's popup").toBe(false);
+    expect(over([9, 701, 50, false], [10, 702, 50, true]), 'another window over it').toBe(false);
+  });
+});
