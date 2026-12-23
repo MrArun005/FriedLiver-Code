@@ -1141,7 +1141,10 @@ case "keys":
     raisePinned()
     // Brought forward, and a moment for that to take; an app already in front has nothing to wait for. One that does not
     // come to the front gets no keys, and the step says so (a tester saw "Pressed ⌘L in Chrome" with Chrome not running).
-    if focusedPid() != pid {
+    // Escape to the Dock, which never is the app in front, while its menu or Mission Control is open: it goes to the Dock
+    // alone, and does nothing but close them (CI 51375172001: refused as "did not come to the front", so both stayed open).
+    let closesDock = running.bundleIdentifier == "com.apple.dock" && arguments[4] == "escape" && flags.isEmpty
+    if focusedPid() != pid && !closesDock {
         running.activate(options: [])
         usleep(200_000)
         guard bringToFront(app, pid) else { finish(["trusted": true, "error": "background"]) }
@@ -1441,7 +1444,10 @@ case "type":
     if let element = target, isSecure(element) { finish(["trusted": true, "error": "secure"]) }
     // Only into something that takes text: with nothing focused, or a button or a window focused, the keys would go
     // nowhere and "Typed 65 characters" would not be true (a tester saw it with an iCloud sheet up).
-    guard let focused = target, takesText(focused) else { finish(["trusted": true, "error": "notext"]) }
+    guard let focused = target, takesText(focused) else {
+        // Which kind of control has the keyboard instead, so that a refusal that is wrong can be told from one that is right.
+        finish(["trusted": true, "error": "notext", "on": target.map { roleWord($0) } ?? "nothing"])
+    }
     // Where the field says what it holds (never a password field, refused above): what it should hold after, to check.
     let expected = inWebPage(focused) ? nil : typedField(focused, value)
     let system = throughSystem(app, pid)

@@ -365,6 +365,9 @@ describe('keys and typing say when nothing arrived (a tester, 2026-12-20)', () =
     const { sys } = control(() => ({}), by({ keys: { error: 'background' }, focused: { none: true }, type: { error: 'notext' } }));
     await expect((await sys.prepare({ tool: 'system_ui_keys', app: 'Finder', keys: 'cmd+l' })).run(signal)).rejects.toThrow(/did not come to the front.*no keys were sent/);
     await expect((await sys.prepare({ tool: 'system_ui_type', app: 'Finder', text: 'hello' })).run(signal)).rejects.toThrow(/Nothing that takes text has the keyboard/);
+    // The Mac's helper says what has it instead, for the next log to tell a wrong refusal from a right one.
+    const told = control(() => ({}), by({ focused: { none: true }, type: { error: 'notext', on: 'outline' } }));
+    await expect((await told.sys.prepare({ tool: 'system_ui_type', app: 'Finder', text: 'hello' })).run(signal)).rejects.toThrow(/has the keyboard in Finder \(it is on: outline\), so nothing was typed/);
   });
 });
 
