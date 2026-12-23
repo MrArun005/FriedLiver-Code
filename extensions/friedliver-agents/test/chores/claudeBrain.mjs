@@ -6,7 +6,7 @@
 // whose terms allow the terminal (chores.test.ts writes them to FRIEDLIVER_CHORES_TRACE/terms.json before each one).
 // The same script is its own guard (`claudeBrain.mjs guard`), run by claude before each Read and Bash.
 import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -190,4 +190,4 @@ function agent() {
   });
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === ME) (process.argv[2] === 'guard' ? guard : agent)();
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(ME)) (process.argv[2] === 'guard' ? guard : agent)();
