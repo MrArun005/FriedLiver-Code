@@ -35,7 +35,8 @@ describe('opening hands back the window', () => {
     [{ tool: 'system_open', url: 'http://127.0.0.1:1/', in: 'Google Chrome' }, 'app:Google Chrome', /^Opened http/],
   ];
 
-  it('for an app, a file and a page, each read as its app', async () => {
+  // A Linux desktop is made up here, with this computer's own paths: not on Windows, whose paths Linux does not take.
+  it.skipIf(process.platform === 'win32')('for an app, a file and a page, each read as its app', async () => {
     for (const i of [0, 1, 2]) {
       const d = desktop();
       const [call, target, said] = cases(d.file)[i];

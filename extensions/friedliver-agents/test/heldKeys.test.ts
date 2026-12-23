@@ -4,7 +4,7 @@
 // The helpers are mocked here; the Mac helper's Swift is built and checked on CI's Mac.
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { letGo } from './letGo';
+import { letGo, plainWindow, weighs } from './letGo';
 import { parseCall } from '../src/bridge/protocol';
 import { PS, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import { PLAN_WAIT_MAX_MS, type SystemTool } from '../src/shared/system';
@@ -27,7 +27,7 @@ function mac(reply: (e: Exec) => object = () => AREA) {
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       if (e.file !== HELPER) return { code: 0, stdout: RUNNING, stderr: '' };
-      const r = reply(e) as object | string;
+      const r = (e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow(reply({ ...e, args: ['point', e.args[1], '0', '0'] })) : reply(e)) as object | string;
       // A helper stopped part way (killed on a timeout or a Stop): no answer, no exit code.
       if (r === 'killed') return { code: null, stdout: '', stderr: '' };
       return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...(r as object) })}\n`, stderr: '' };

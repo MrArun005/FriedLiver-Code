@@ -16,6 +16,7 @@ const RUNNING = JSON.stringify({ apps: [{ name: 'Notes', pid: 501, path: '/Appli
 
 function control(reply: (e: Exec) => object | undefined = () => undefined, over: { platform?: NodeJS.Platform; helper?: string | null } = {}) {
   const runs: Exec[] = [];
+  let last = '-';
   const sys = new SystemControl({
     platform: over.platform ?? 'darwin',
     home: '/nonexistent-home',
@@ -26,7 +27,8 @@ function control(reply: (e: Exec) => object | undefined = () => undefined, over:
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       if (e.file !== HELPER) return { code: 0, stdout: e.args.some((a) => a === JXA.running) || e.args.join(' ').includes('NSWorkspace') ? RUNNING : RUNNING, stderr: '' };
-      const answer = e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow((reply({ ...e, args: ['describe', e.args[1], '-'] }) ?? reply({ ...e, args: ['point', e.args[1], '0', '0'] })) as object) : reply(e);
+      const answer = e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow((reply({ ...e, args: ['describe', e.args[1], last] }) ?? reply({ ...e, args: ['point', e.args[1], '0', '0'] })) as object) : reply(e);
+      if (e.args[0] === 'describe') last = e.args[2];
       return { code: 0, stdout: JSON.stringify({ trusted: true, ...answer }) + '\n', stderr: '' };
     },
   });
@@ -622,6 +624,7 @@ function decodePs(e: Exec): { command: string; script: string; data: Record<stri
 /** A Windows SystemControl: the process list from PS.running, each FlUi call answered by `reply`. */
 function winControl(reply: (call: string, data: Record<string, unknown>) => object | undefined = () => undefined, over: { code?: number; stderr?: string; running?: string } = {}) {
   const runs: Exec[] = [];
+  let last = '-';
   const sys = new SystemControl({
     platform: 'win32',
     home: 'C:\\Users\\me',
@@ -634,8 +637,9 @@ function winControl(reply: (call: string, data: Record<string, unknown>) => obje
       const { script, data } = decodePs(e);
       if (script.includes('Get-Process')) return { code: 0, stdout: over.running ?? WIN_RUNNING, stderr: '' };
       const call = /\[FlUi\]::(\w+)\(/.exec(script)![1];
-      const seen = () => (reply('Describe', { ...data, id: '-' }) ?? reply('PtPoint', data)) as object;
+      const seen = () => (reply('Describe', { ...data, id: last }) ?? reply('PtPoint', data)) as object;
       const answer = call === 'Read' && weighs(data.depth) ? plainWindow(seen()) : reply(call, data);
+      if (call === 'Describe') last = String(data.id);
       return { code: over.code ?? 0, stdout: over.code ? '' : JSON.stringify({ trusted: true, ...answer }) + '\r\n', stderr: over.stderr ?? '' };
     },
   });

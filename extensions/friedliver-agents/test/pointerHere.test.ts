@@ -4,6 +4,7 @@
 // (bridgeRequests.ts). The helper and PowerShell are mocked here: the real click is CI's (appControlCoverage.test.ts).
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
+import { plainWindow, weighs } from './letGo';
 import { parseCall, pointerHere, type SystemCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
@@ -31,7 +32,7 @@ function mac(answers: Record<string, object | ((e: Exec) => object)>) {
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       const a = e.file === SCREEN ? answers[e.args[0]] : undefined;
-      const said = typeof a === 'function' ? a(e) : a;
+      const said = e.file === UI && e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow() : typeof a === 'function' ? a(e) : a;
       if (e.file === SCREEN || e.file === UI) return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...said })}\n`, stderr: '' };
       return { code: 0, stdout: JSON.stringify({ apps: [{ name: 'Mail', pid: 702 }], windows: [] }), stderr: '' };
     },

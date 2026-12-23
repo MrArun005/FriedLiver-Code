@@ -8,6 +8,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { plainWindow, weighs } from './letGo';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
@@ -36,9 +37,11 @@ function control(reply: (e: Exec) => object | undefined, platform: NodeJS.Platfo
       if (platform === 'win32') {
         const { script, data } = decodePs(e);
         if (script.includes('Get-Process') && !script.includes('[FlWin]') && !script.includes('[FlUi]')) return { code: 0, stdout: JSON.stringify([{ id: 701, name: 'chrome', title: 'Chrome' }, { id: 703, name: 'FriedLiver', title: 'FriedLiver' }]), stderr: '' };
+        if (script === PS.uiRead && weighs(data.depth)) return { code: 0, stdout: JSON.stringify({ trusted: true, ...plainWindow() }) + '\r\n', stderr: '' };
         return { code: 0, stdout: JSON.stringify(reply({ ...e, input: JSON.stringify({ script, data }) }) ?? {}) + '\r\n', stderr: '' };
       }
       if (e.file !== HELPER) return { code: 0, stdout: RUNNING, stderr: '' };
+      if (e.args[0] === 'read' && weighs(e.args[4])) return { code: 0, stdout: JSON.stringify({ trusted: true, ...plainWindow() }) + '\n', stderr: '' };
       return { code: 0, stdout: JSON.stringify({ trusted: true, ...reply(e) }) + '\n', stderr: '' };
     },
   });

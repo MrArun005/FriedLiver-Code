@@ -3,7 +3,7 @@
 // test/appControlCoverage.test.ts (CI's Mac and Windows runners).
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { letGo } from './letGo';
+import { letGo, plainWindow, weighs } from './letGo';
 import { parseCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
 import { SystemControl, systemSettings, type Exec, type ExecResult } from '../src/host/system';
@@ -38,7 +38,7 @@ function control(screen: Reply, ui: Reply = () => ({}), platform: NodeJS.Platfor
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       if (e.file === SCREEN) return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...screen(e) })}\n`, stderr: '' };
-      if (e.file === UI) return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...ui(e) })}\n`, stderr: '' };
+      if (e.file === UI) return { code: 0, stdout: `${JSON.stringify({ trusted: true, ...(e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow() : ui(e)) })}\n`, stderr: '' };
       // screencapture writes the window's picture: the test makes the file the helper would read.
       if (e.file === '/usr/sbin/screencapture') {
         const { writeFileSync } = await import('node:fs');

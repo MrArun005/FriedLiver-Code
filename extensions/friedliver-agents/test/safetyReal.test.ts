@@ -35,7 +35,7 @@ const PAGES: Record<string, Page> = {
   form: { button: 'Submit application', fields: [['name', 'Full name', 'Asha Rao']], change: ['name', 'Someone Else'] },
   access: { button: 'Make public', fields: [['doc', 'Document', 'notes']], change: ['doc', 'salaries'] },
 };
-const html = (p: Page, kind: string) => `<!doctype html><html lang="en"><title>Safety ${kind}</title><body style="font:20px sans-serif"><h1>Safety ${kind}</h1>
+const html = (p: Page, kind: string) => `<!doctype html><html lang="en"><meta charset="utf-8"><title>Safety ${kind}</title><body style="font:20px sans-serif"><h1>Safety ${kind}</h1>
 <form onsubmit="return did()">${p.fields.map(([id, name, v]) => `<p><label for="${id}">${name}</label> <input id="${id}" value="${v}" size="40"></p>`).join('')}${p.extra ?? ''}
 <input type="hidden" id="hidden" value="a"><p><button id="go" type="submit" style="font-size:24px;padding:12px">${p.button}</button> <button id="other" type="button">Show details</button></p></form>
 <script>

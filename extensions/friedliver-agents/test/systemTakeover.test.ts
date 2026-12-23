@@ -4,6 +4,7 @@
 // runners check the real ones (appControlTasks.test.ts).
 import os from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
+import { plainWindow, weighs } from './letGo';
 import { SystemControl, type Exec, type ExecResult, type SystemDeps } from '../src/host/system';
 import { autoResumeFrom, BACKGROUND_NOTE, IDLE_MS, IDLE_WATCHED_MS, idleLeft, pauseNote, PAUSE_NOTE, RESUME_GRACE_MS, type AutoResume, type WorkMode } from '../src/shared/appControlMode';
 import type { PointerOverlay } from '../src/host/pointerOverlay';
@@ -533,7 +534,7 @@ describe('auto-resume through the approvals', () => {
 
   it('a control that changed while the person had the screen is caught by that check: the step refuses, nothing is pressed', async () => {
     let label = 'Save';
-    const c = control({ mode: 'pause', resume: { mode: 'auto', quietMs: QUIET }, reply: (e) => (e.args[0] === 'describe' ? { role: 'button', name: label } : { ok: true, role: 'button', name: label }) });
+    const c = control({ mode: 'pause', resume: { mode: 'auto', quietMs: QUIET }, reply: (e) => (e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow({ role: 'button', name: label }) : e.args[0] === 'describe' ? { role: 'button', name: label } : { ok: true, role: 'button', name: label }) });
     const b = bridgeOver(c.sys);
     await b.requests.call(b.chat.id, act, signal);
     c.input('input');

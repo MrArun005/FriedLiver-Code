@@ -30,6 +30,7 @@ const AREA = { window: 77, width: 2880, height: 1800, scale: 2, role: 'group', n
 
 function control(reply: (e: Exec) => object | undefined = () => ({ ...AREA }), over: { platform?: NodeJS.Platform; helper?: string | null; code?: number } = {}) {
   const runs: Exec[] = [];
+  let last = '-';
   const sys = new SystemControl({
     platform: over.platform ?? 'darwin',
     home: '/nonexistent-home',
@@ -39,7 +40,8 @@ function control(reply: (e: Exec) => object | undefined = () => ({ ...AREA }), o
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       if (e.file !== HELPER) return { code: 0, stdout: RUNNING, stderr: '' };
-      const answer = e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow((reply({ ...e, args: ['describe', e.args[1], '-'] }) ?? reply({ ...e, args: ['point', e.args[1], '0', '0'] })) as object) : reply(e);
+      const answer = e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow((reply({ ...e, args: ['describe', e.args[1], last] }) ?? reply({ ...e, args: ['point', e.args[1], '0', '0'] })) as object) : reply(e);
+      if (e.args[0] === 'describe') last = e.args[2];
       return { code: over.code ?? 0, stdout: JSON.stringify({ trusted: true, ...answer }) + '\n', stderr: '' };
     },
   });
@@ -397,6 +399,7 @@ function decodePs(e: Exec): { command: string; script: string; data: Record<stri
 /** A Windows SystemControl: the process list from PS.running, each [FlUi]:: call answered by `reply`. */
 function winControl(reply: (call: string, data: Record<string, unknown>) => object | undefined = () => ({ ...WIN_AREA })) {
   const runs: Exec[] = [];
+  let last = '-';
   const sys = new SystemControl({
     platform: 'win32',
     home: 'C:\\Users\\me',
@@ -408,8 +411,9 @@ function winControl(reply: (call: string, data: Record<string, unknown>) => obje
       const { script, data } = decodePs(e);
       if (script.includes('Get-Process') && !script.includes('[FlUi]::')) return { code: 0, stdout: WIN_RUNNING, stderr: '' };
       const call = /\[FlUi\]::(\w+)\(/.exec(script)![1];
-      const seen = () => (reply('Describe', { ...data, id: '-' }) ?? reply('PtPoint', data)) as object;
+      const seen = () => (reply('Describe', { ...data, id: last }) ?? reply('PtPoint', data)) as object;
       const answer = call === 'Read' && weighs(data.depth) ? plainWindow(seen()) : reply(call, data);
+      if (call === 'Describe') last = String(data.id);
       return { code: 0, stdout: JSON.stringify({ trusted: true, ...answer }) + '\r\n', stderr: '' };
     },
   });

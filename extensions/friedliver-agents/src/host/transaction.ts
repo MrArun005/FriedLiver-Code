@@ -143,7 +143,9 @@ function contents(nodes: readonly Seen[], scope: string): { lines: string[]; who
 /** Who a message goes to, as the window says it; '' when it does not. `empty`: it has a field for that, with nothing in it. */
 function recipients(nodes: readonly Seen[], scope: string, title: string, app: string, browser: boolean): { to: string; empty?: true } {
   const in_ = nodes.filter((n) => within(n.id, scope));
-  const field = in_.find((n) => TO.test(n.name) && (FIELD.test(n.role) || in_.some((k) => k.id.startsWith(`${n.id}.`))));
+  // The field itself, not its label (which reads "To" as well); a list of people chosen, where there is no field.
+  const named = in_.filter((n) => TO.test(n.name));
+  const field = named.find((n) => FIELD.test(n.role) && n.value) ?? named.find((n) => FIELD.test(n.role)) ?? named.find((n) => !TEXT.test(n.role) && in_.some((k) => k.id.startsWith(`${n.id}.`)));
   if (field) {
     const parent = field.id.split('.').slice(0, -1).join('.');
     const beside = in_.filter((n) => n.id !== field.id && n.id !== parent && within(n.id, parent) && !FIELD.test(n.role));
@@ -167,13 +169,24 @@ function recipients(nodes: readonly Seen[], scope: string, title: string, app: s
 }
 
 /** Whether the window can be read at all: for a browser, something of its page. */
-export const readableWindow = (nodes: readonly UiNode[], browser: boolean): boolean => {
+export const readableWindow = (all: readonly UiNode[], browser: boolean): boolean => {
+  const nodes = pagesNamed(all, browser);
   const page = nodes.find(isPage);
   return browser ? !!page && nodes.some((n) => n.id.startsWith(`${page.id}.`)) : nodes.some((n) => n.role !== 'window' && (n.name || n.value));
 };
 
+/**
+ * Windows calls a web page a document, as it calls a text editor's: in a browser, one that holds other controls is the
+ * page (its value, all of the page's text, is no field of it).
+ */
+function pagesNamed<T extends UiNode>(nodes: readonly T[], browser: boolean): readonly T[] {
+  if (!browser || nodes.some(isPage)) return nodes;
+  return nodes.map((n) => (/^(text area|document)$/.test(n.role) && nodes.some((k) => k.id.startsWith(`${n.id}.`) && !TEXT.test(k.role)) ? { ...n, role: 'web page', value: undefined } : n));
+}
+
 export function inspect(o: { app: string; browser: boolean; risk: UiRisk; title: string; nodes: readonly Seen[]; truncated: boolean; on?: ActedOn; scope?: string }): Inspected {
-  const { app, browser, risk, title, nodes, on } = o;
+  const { app, browser, risk, title, on } = o;
+  const nodes = pagesNamed(o.nodes, browser);
   if (!readableWindow(nodes, browser)) return { details: [], shows: [], missing: browser ? 'what the page shows' : 'what its window shows' };
   const at = on ? find(nodes, on) : undefined;
   const label = on?.label ?? at?.name ?? on?.name ?? '';

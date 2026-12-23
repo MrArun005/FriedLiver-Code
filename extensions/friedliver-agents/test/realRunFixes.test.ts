@@ -4,6 +4,7 @@
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
+import { plainWindow, weighs } from './letGo';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
 import { hideFinishedToast, composerOnScreen } from '../src/host/surfaceState';
 import { SystemControl, type Exec, type ExecResult, type Prepared } from '../src/host/system';
@@ -212,7 +213,7 @@ describe('Return in a Save As or Open dialog saves or opens: it is no send', () 
       appDirs: [],
       uiSettleMs: 0,
       uiHelper: HELPER,
-      run: async (e): Promise<ExecResult> => ({ code: 0, stdout: e.file === HELPER ? `${JSON.stringify({ trusted: true, ...describe })}\n` : RUNNING, stderr: '' }),
+      run: async (e): Promise<ExecResult> => ({ code: 0, stdout: e.file === HELPER ? `${JSON.stringify({ trusted: true, ...(e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow(describe) : describe) })}\n` : RUNNING, stderr: '' }),
     });
 
   it('its default button is Save: nothing risky; what the dialog asks still counts', async () => {

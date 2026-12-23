@@ -63,7 +63,8 @@ describe('files', () => {
     expect(DOIT_INSTRUCTIONS).toMatch(/names an app .* use exactly that one; when they name a kind \("the calculator", .*\), pick an installed one/);
   });
 
-  it('with source code open in a named text editor only, never in the default app, a terminal or a browser', async () => {
+  // A Linux desktop is made up here, with this computer's own paths: not on Windows, whose paths Linux does not take.
+  it.skipIf(process.platform === 'win32')('with source code open in a named text editor only, never in the default app, a terminal or a browser', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-code-'));
     const file = path.join(dir, 'greet.py');
     writeFileSync(file, 'print(1)\n');

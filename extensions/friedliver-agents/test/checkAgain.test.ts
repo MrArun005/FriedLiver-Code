@@ -4,6 +4,7 @@
 // The helper is mocked here.
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
+import { plainWindow, weighs } from './letGo';
 import { SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
 import { EMPTY_STATE, reduce, type AppState } from '../src/shared/model';
@@ -37,6 +38,8 @@ function control(over: { alive?: boolean; app?: string } = {}) {
             ? { role: 'button', name: state.name, dialog: state.dialog, window: '00000000000000aa' }
             : cmd === 'focused'
               ? { role: 'text area', name: state.focus }
+              : cmd === 'read' && weighs(e.args[4])
+                ? plainWindow({ role: 'button', name: state.name })
               : cmd === 'read'
                 ? { title: 'Notes', nodes: [{ id: '0', role: 'window', name: 'Notes' }] }
                 : { ok: true };
