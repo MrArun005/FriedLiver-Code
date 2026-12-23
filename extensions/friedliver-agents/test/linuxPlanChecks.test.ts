@@ -9,7 +9,7 @@ const UI = '/app/bin/friedliver-ui';
 type Control = { role: string; name: string; value?: string; dialog?: string };
 
 /** A calculator as the helper sees it: `press` lists what was really pressed. */
-function desk(controls: Record<string, Control>, over: { app?: string; onPress?: (id: string) => void; notifies?: boolean } = {}) {
+function desk(controls: Record<string, Control>, over: { app?: string; onPress?: (id: string) => void; notifies?: boolean; answer?: (cmd: string, e: Exec) => object | undefined } = {}) {
   /** `gone`: the window worked in closed; the app's other one answers once it is not asked for by number. */
   const state = { gone: false, card: 'ok' as 'ok' | 'nocard', controls, pressed: [] as string[], runs: [] as Exec[], start: '100', apps: [{ name: over.app ?? 'Calc', pid: 701, path: '/usr/bin/calc' }] };
   const described = (id: string) => {
@@ -18,6 +18,8 @@ function desk(controls: Record<string, Control>, over: { app?: string; onPress?:
   };
   const answer = (e: Exec): object => {
     const [cmd, , ...rest] = e.args;
+    const own = over.answer?.(cmd!, e);
+    if (own) return own;
     if (cmd === 'say') return state.card === 'ok' ? { trusted: true, ok: true } : { trusted: true, error: 'nocard' };
     if (cmd === 'apps') return { apps: state.apps, windows: state.apps.map((a, i) => ({ id: 50 + i, app: a.name, pid: a.pid, title: a.name })) };
     if (cmd === 'read' && state.gone && e.env?.FL_UI_WINDOW === '50') return { trusted: true, error: 'window-gone' };
@@ -211,5 +213,68 @@ describe('the app a name means, used again', () => {
     const opened = d.sys as unknown as { keepIdentity(name: string, app: object, windows: object[]): void };
     opened.keepIdentity('FriedLiver', { name: 'FriedLiver', pid: 701 }, [{ id: 50, app: 'FriedLiver', pid: 701, title: '' }]);
     await expect(d.read()).rejects.toThrow(/own windows/);
+  });
+});
+
+describe('a plan that types, on Linux', () => {
+  const field = { trusted: true, role: 'text field', name: 'Command', secure: false, frame: [1, 1, 9, 9] };
+  const steps = (...texts: string[]) => texts.flatMap((text) => [{ do: 'type' as const, text, effect: 'reversible' as const }, { do: 'keys' as const, keys: 'tab', effect: 'reversible' as const }]);
+  /** `now`: what has the keyboard; `typed`: what the helper answers to typing. */
+  function typing(typed: object, now = () => field as object, value = 'old') {
+    const d = desk({ '0.1': { role: 'text field', name: 'Command', value } }, {
+      answer: (cmd, e) => (cmd === 'focused' ? now() : cmd === 'describe' && e.args[2] === '-' ? { ...now(), disabled: false, window: 'aaaaaaaaaaaaaaaa', dialog: '', default: '' } : cmd === 'type' ? { trusted: true, ok: true, ...typed } : undefined),
+    });
+    return { ...d, make: (...texts: string[]) => d.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps: steps(...texts) }) };
+  }
+  it('asks once for its card what has the keyboard, and again before each step it does', async () => {
+    const d = typing({ held: true });
+    await d.read();
+    const p = await d.make('a', 'b', 'c');
+    expect([d.count('focused'), d.count('describe')]).toEqual([1, 1]);
+    expect(await p.run(d.signal)).toMatch(/^Done: all 6 steps/);
+    expect(d.count('type')).toBe(3);
+    // Each of the three typed texts, and each of the three keys.
+    expect(d.count('focused')).toBeGreaterThanOrEqual(4);
+    expect(d.count('describe')).toBeGreaterThanOrEqual(4);
+  });
+  it('types nothing where the keyboard moved to a password field after its card', async () => {
+    let now: object = field;
+    const d = typing({ held: true }, () => now);
+    await d.read();
+    const p = await d.make('a');
+    now = { ...field, secure: true };
+    expect(await p.run(d.signal)).toMatch(/^Stopped at step 1 of 2: That is a password field/);
+    expect(d.count('type')).toBe(0);
+  });
+  it('reads the window between steps only where the text was not seen to arrive, and once at the end', async () => {
+    const reads = async (typed: object) => {
+      const d = typing(typed);
+      await d.read();
+      const p = await d.make('a', 'b');
+      const before = d.count('read');
+      await p.run(d.signal);
+      return d.count('read') - before;
+    };
+    expect(await reads({ held: true })).toBe(1);
+    expect(await reads({ unchecked: true, drew: true })).toBe(1);
+    expect(await reads({})).toBe(3);
+  });
+  it('an empty document’s text counts only when it holds that and nothing else', async () => {
+    const reads = async (typed: object) => {
+      const d = typing(typed, undefined, '');
+      d.state.controls['0.1'] = { role: 'text area', name: 'Command' };
+      await d.read();
+      const p = await d.make('a', 'b');
+      const before = d.count('read');
+      await p.run(d.signal);
+      return d.count('read') - before;
+    };
+    expect(await reads({ held: true, whole: true })).toBeLessThan(await reads({ held: true }));
+  });
+  it('stops where nothing took the text', async () => {
+    const d = typing({ unchecked: true, drew: false });
+    await d.read();
+    expect(await (await d.make('a', 'b')).run(d.signal)).toMatch(/^Stopped at step 1 of 4: Not done: 1 characters were typed/);
+    expect(d.count('type')).toBe(1);
   });
 });

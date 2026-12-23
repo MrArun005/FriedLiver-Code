@@ -2616,6 +2616,8 @@ const unreadable = (what: string): string =>
 const SAID_FINAL = 'The agent says this step cannot be taken back: you decide.';
 const UNSAID = 'Nothing says what this step does: you decide.';
 const OPENS_ADDRESS = 'Opening this address may do something that cannot be taken back: you decide.';
+/** How old the read after a plan's last step may be to be told as its window now. */
+const PLAN_READ_MS = 300;
 const UNKNOWN_LINE: Line = { text: undefined, vars: new Map() };
 /** Why a form is asked for that was taken for a payment, though nothing in it speaks of money. */
 const HANDS_IN = 'This hands in the form: check what it says, and that it costs nothing you did not expect. You decide.';
@@ -3331,7 +3333,38 @@ export class SystemControl {
     // Whatever acts may change what is typed at a prompt (a key recalls a command, a click pastes): it is not known then,
     // until the step that knows says so (typing, Return).
     if (this.actingExecs.has(exec) && !this.keepsLine.has(exec)) this.loseLines(this.execPids.get(exec));
-    return this.send(exec, signal);
+    return this.askedOnce(exec, signal);
+  }
+
+  /**
+   * The request, but for two answers a plan has already: the same question asked for each of its steps while its card is
+   * prepared (nothing is done meanwhile, and each step is looked at again just before it is done), and the window as it
+   * was read, held until still, after its last step.
+   */
+  private async askedOnce(exec: Exec, signal: AbortSignal): Promise<ExecResult> {
+    const plan = this.planApp.getStore();
+    const [cmd, pid, id] = exec.args;
+    if (!plan || pid !== String(plan.app.pid)) return this.send(exec, signal);
+    const looks = cmd === 'read' || cmd === 'focused' || (cmd === 'describe' && id === '-');
+    if (!looks) {
+      if (this.actingExecs.has(exec)) plan.sofar = plan.last = undefined;
+      return this.send(exec, signal);
+    }
+    const settles = cmd === 'read' && exec.args.length === 7;
+    const key = JSON.stringify([settles ? exec.args.slice(0, 6) : exec.args, exec.input ?? '', exec.env ?? {}]);
+    if (plan.sofar) {
+      const had = plan.sofar.get(key);
+      if (had) return had;
+      const now = this.send(exec, signal);
+      plan.sofar.set(key, now);
+      // One that failed is asked again.
+      now.then((r) => r.code !== 0 && plan.sofar?.delete(key), () => plan.sofar?.delete(key));
+      return now;
+    }
+    if (plan.take && plan.last?.key === key && Date.now() - plan.last.at < PLAN_READ_MS) return plan.last.result;
+    const result = await this.send(exec, signal);
+    if (settles && result.code === 0) plan.last = { key, at: Date.now(), result };
+    return result;
   }
 
   /**
@@ -4927,7 +4960,11 @@ export class SystemControl {
     return app;
   }
 
-  private readonly planApp = new AsyncLocalStorage<{ asked: string; app: RunningApp; at: number; described?: Map<string, object>; line?: Line & { where?: string } }>();
+  private readonly planApp = new AsyncLocalStorage<{ asked: string; app: RunningApp; at: number; described?: Map<string, object>; line?: Line & { where?: string };
+    /** While its card is prepared, before any step: what the window and the keyboard's place answered, asked once for all its steps. */
+    sofar?: Map<string, Promise<ExecResult>>;
+    /** The last whole read of its window, until anything is done in it; `take`: the read asked for now may be that one. */
+    last?: { key: string; at: number; result: ExecResult }; take?: true }>();
 
   /**
    * Linux: the app a name was found to mean a moment ago, used again while that is still certain: the same process (its
@@ -5771,6 +5808,8 @@ export class SystemControl {
     // What each step will do, where its control is there now; a later one (in a dialog the plan opens) is named when reached.
     const shown: (Prepared | undefined)[] = [];
     await this.describeAll(app, call.steps);
+    const once = this.planApp.getStore();
+    if (once) once.sofar = new Map();
     for (const [i, step] of call.steps.entries()) {
       let p: Prepared | undefined;
       // A wait touches nothing: nothing to prepare or approve.
@@ -5791,7 +5830,7 @@ export class SystemControl {
     }
     // Only for the card: what a step acts on is looked at again when it is done.
     const held = this.planApp.getStore();
-    if (held) held.described = undefined;
+    if (held) held.described = held.sofar = undefined;
     const risk = shown.reduce<UiRisk>((r, p) => worse(r, p?.risk ?? 'none'), appRisk(app.name));
     // A step that fills over a document's words, or select all and then typing: the plan overwrites.
     const selectAt = call.steps.findIndex((s) => s.do === 'keys' && isSelectAll(parseKeys(s.keys)));
@@ -5903,6 +5942,8 @@ export class SystemControl {
           if (failed) return `${stop(`after “${p.text}”, ${failed}`)}\n\n${await this.windowNow(app, signal)}`;
         }
       }
+      const plan = this.planApp.getStore();
+      if (plan) plan.take = true;
       const now = await this.windowNow(app, signal);
       // A wait at the end: the step before it was sent on unchecked (RunHooks.between), so it is told here, from the read
       // that follows anyway. "Done: all 3 steps" was said of a Return and a Ctrl+S that did nothing (2026-12-23).
@@ -6172,6 +6213,15 @@ export class SystemControl {
         const said = typed.unchecked
           ? `Typed ${call.text.length} characters in ${app.name}, not read back: it does not say what it holds${typed.drew ? '; its window did change' : ''}. Check with a new screenshot (system_screenshot_window) that they are where they should be.`
           : `${did} Take a new screenshot (system_screenshot_window) before the next step.`;
+        // In a plan, before another step: the field was read back and holds it, or the window's picture did change, so there is
+        // nothing this could find wrong. The next step is looked at again before it is done.
+        // An empty document's text is compared whole, as the read of the window would.
+        const arrived = blank ? typed.whole === true : typed.held === true || typed.drew === true;
+        if (hooks?.between && arrived && !unread && !redo) {
+          if (blank) this.ownDocs.set(app.pid, pinned);
+          this.expireObservations('the window changed after the last step', app.pid);
+          return said;
+        }
         // Typing that changed nothing in the window went nowhere it can see (no field took it): not reported as done.
         return this.effect(app, did, signal, said, blank || unread || redo ? (nodes) => {
           const why = own(nodes);
@@ -6607,6 +6657,10 @@ interface TypedReply extends PointerReply {
   /** Linux: the app does not say what it holds, so nothing could be read back. `drew`: whether its window's picture changed, looked at when the text could not be read back. */
   unchecked?: boolean;
   drew?: boolean;
+  /** Linux: read back, and the field holds what was typed, once more than it did before. */
+  held?: boolean;
+  /** And nothing else: it was empty before, and is now what was typed, letter for letter. */
+  whole?: boolean;
 }
 interface PointerReply {
   trusted?: boolean;

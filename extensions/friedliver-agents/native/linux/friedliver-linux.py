@@ -113,6 +113,7 @@ WAYLAND_SCREEN = ('apps', 'displays')
 
 # ---- Limits (one place) ----
 
+ARRIVE_S = float(ENV.get('FL_LINUX_ARRIVE_S', '1.5'))
 TIMEOUT_S = float(ENV.get('FL_LINUX_TIMEOUT_S', '10'))
 SETTLE_S = 0.15
 # Text up to this long, typed into something that is no text field (a calculator's display), is pressed key by key.
@@ -671,8 +672,8 @@ def role_name(e):
         return ''
 
 
-def is_secure(e):
-    return role_name(e) == 'password text'
+def is_secure(e, r=None):
+    return (role_name(e) if r is None else r) == 'password text'
 
 
 def text_of(e):
@@ -684,8 +685,8 @@ def text_of(e):
     return None
 
 
-def role_word(e):
-    r = role_name(e)
+def role_word(e, r=None):
+    r = role_name(e) if r is None else r
     if r == 'text':
         st = states(e)
         if has(e, 'EDITABLE', st):
@@ -770,12 +771,12 @@ def child_count(e):
         return 0
 
 
-def kids(e, most=None, deadline=None):
+def kids(e, most=None, deadline=None, count=None):
     """A control's children: the first `most` (KIDS_MOST unless given), none asked for past `deadline` (time.time()).
     Each child is a call to the app, and a LibreOffice Calc sheet says it has a million rows of cells: asking for them
-    all never ended (a read of Calc on a Linux run)."""
+    all never ended (a read of Calc on a Linux run). `count`: how many it has, where that was just asked."""
     out = []
-    for i in range(min(child_count(e), KIDS_MOST if most is None else most)):
+    for i in range(min(child_count(e) if count is None else count, KIDS_MOST if most is None else most)):
         if deadline is not None and time.time() > deadline:
             break
         try:
@@ -819,17 +820,39 @@ def roots(app, title, by_title=False):
     active = next((f for f in frames if has(f, 'ACTIVE')), None)
     titled = next((f for f in frames if title and clean(f.get_name(), 400) == clean(title, 400)), None)
     front = (titled or active if by_title else active or titled) or (frames[0] if frames else None)
-    bar = None
-    if front:
-        queue, seen = [(front, 0)], 0
-        while queue and not bar and seen < 400:
-            node, depth = queue.pop(0)
-            seen += 1
-            if role_name(node) == 'menu bar':
-                bar = node
-            elif depth < 6:
-                queue.extend((k, depth + 1) for k in kids(node))
-    return [front, bar]
+    return Roots(front)
+
+
+class Roots:
+    """[front window, its menu bar]. The menu bar is looked for only when it is asked for: that goes through the top of the
+    window, one call to the app for each control, and was most of what every question about a big window took (LibreCAD:
+    0.12 of 0.15 s), where only a read with menus and an id inside the menu bar need it."""
+
+    def __init__(self, front):
+        self.front, self.looked, self.bar = front, False, None
+
+    def __getitem__(self, i):
+        if i == 0:
+            return self.front
+        if i != 1:
+            raise IndexError(i)
+        if not self.looked:
+            self.looked, self.bar = True, menu_bar(self.front)
+        return self.bar
+
+
+def menu_bar(front):
+    if not front:
+        return None
+    queue, seen = [(front, 0)], 0
+    while queue and seen < 400:
+        node, depth = queue.pop(0)
+        seen += 1
+        if role_name(node) == 'menu bar':
+            return node
+        if depth < 6:
+            queue.extend((k, depth + 1) for k in kids(node))
+    return None
 
 
 def resolve(root_list, ident):
@@ -1848,17 +1871,18 @@ def ui_main():
                 if len(nodes) >= node_limit or time.time() > deadline:
                     cut_any = True
                     return
-                if is_secure(e):
+                kind = role_name(e)
+                if is_secure(e, kind):
                     return
                 st = states(e)
                 # A whole-window read lists what is shown; a read from an id (a closed menu) lists all that is inside.
                 if frm == '-' and ident not in ('0', '1') and st and not st.contains(S('SHOWING')):
                     return
-                role = role_word(e)
+                role = role_word(e, kind)
                 name = name_of(e, role)
                 # How many it says it has, and only the first PER_PARENT of them asked for, within the read's time.
                 n = child_count(e)
-                ks = kids(e, PER_PARENT, deadline) if depth < depth_limit else []
+                ks = kids(e, PER_PARENT, deadline, n) if depth < depth_limit else []
                 if len(ks) < min(n, PER_PARENT) and depth < depth_limit:
                     cut_any = True
                 cut = depth >= depth_limit and n > 0
@@ -1880,7 +1904,7 @@ def ui_main():
                 if cut:
                     return
                 # The menu bar is read as "1" (with menus), not again inside the window.
-                if ident != '1' and frm == '-' and root_list[1] is not None and e == root_list[1]:
+                if kind == 'menu bar' and ident != '1' and frm == '-' and root_list[1] is not None and e == root_list[1]:
                     nodes.pop()
                     return
                 for i, k in enumerate(ks):
@@ -2159,6 +2183,7 @@ def ui_main():
         # Not read back when the app does not say what it holds, nor when the text ends in Return (it left the field).
         unread = unchecked or before is None or value.endswith(('\n', '\r'))
         looked = picture(w) if unread else None
+        held = whole = False
         field, returned = target, False
         # LibreOffice crashes when its controls are asked about while a cell takes what was typed (24.2, the second lot
         # of formulas). Its document is one window: that it is still the active one says no dialog has the keyboard.
@@ -2201,11 +2226,16 @@ def ui_main():
         if focused_pid() != pid and not value.endswith(('\n', '\r')):
             fail('its window left the front while typing: the text may not all have arrived')
         if target is not None and before is not None and not value.endswith(('\n', '\r')):
-            # As soon as the field holds it, for at most 0.3 s (it was a fixed 0.3 s pause, then the same check).
+            # As soon as the field holds it. An app that is slow to answer (LibreCAD: 0.2 to 0.5 s for one question) had not
+            # taken the last letters yet after 0.3 s, and was said to have lost them; only a text that is missing waits this long.
             want = as_typed(value.replace('\r', ''))
-            if not wait_until(lambda: want in as_typed(text_of(target) or ''), 0.3, 0.03):
+            if not wait_until(lambda: want in as_typed(text_of(target) or ''), ARRIVE_S, 0.03):
                 fail('the text did not all arrive')
-        said = {}
+            # Once more than before it was typed: it was not merely there already.
+            now = text_of(target) or ''
+            held = bool(want) and as_typed(now).count(want) > as_typed(before).count(want)
+            whole = held and not before.strip() and now.rstrip('\n') == value.replace('\r', '')
+        said = {**({'held': True} if held else {}), **({'whole': True} if whole else {})}
         if unread:
             # What it holds now cannot be read: whether its window drew anything is what can be told.
             shows = None

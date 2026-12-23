@@ -233,3 +233,18 @@ print(json.dumps([r.name if r else None, a.asked, len(h._HAD_FOCUS)]))`);
   it('a password field that has it is found as one, and so refused', () => expect(at("a.role = 'password text'")).toEqual(['a', 1, 1]));
   it('an app that no longer answers for it: looked for again', () => expect((at("a.clear_cache_single = lambda: 1 / 0") as unknown[])[0]).toBeNull());
 });
+
+describe.runIf(python)('the menu bar is looked for only where it is needed', () => {
+  const at = (body: string) =>
+    py(`
+class E:
+    def __init__(s, role, *below): s.role, s.below = role, below
+bar = E('menu bar'); front = E('frame', E('panel', E('panel')), E('panel', bar)); asked = []
+h.role_name = lambda e: (asked.append(e.role), e.role)[1]
+h.kids = lambda e, *a: list(e.below)
+r = h.Roots(front)
+${body}`);
+  it('not for the window itself', () => expect(at('w = r[0]; print(json.dumps([w is front, len(asked)]))')).toEqual([true, 0]));
+  it('found once for its own controls, and kept', () => expect(at('one = r[1]; n = len(asked); two = r[1]; print(json.dumps([one is bar, two is bar, len(asked) == n]))')).toEqual([true, true, true]));
+  it('none where there is no window', () => expect(at('print(json.dumps(h.Roots(None)[1]))')).toBeNull());
+});
