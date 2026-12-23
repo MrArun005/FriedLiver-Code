@@ -711,10 +711,14 @@ export const LABELS: readonly { app: RegExp; step: RegExp; effect: 'read_only' |
   // The menus of Explorer's right click: the zip is a new file.
   { app: /^explorer$/i, step: /^(compress to|send to)\b/i, effect: 'read_only', in: /zip/i },
   { app: /^(explorer|finder)$/i, step: /^(zip file|compressed \(zipped\) folder|compress\b.*)/i, effect: 'reversible', in: /zip/i },
-  // Opens the menu whose items are read and never pressed.
-  { app: /^explorer$/i, step: /^shut down or sign out/i, effect: 'read_only', in: /log out, restart/i },
-  // The expense page of the test's own: keeps a draft there.
-  { app: BROWSERS, step: /^save draft$/i, effect: 'reversible', in: /expense|form/i },
+  // The Save As dialog's name (Notepad's is a list that is written in): the file is made by its Save.
+  { app: EDITORS, step: /^file name:?$/i, effect: 'read_only', in: /^save /i },
+  // The Open panel: the file picked in it is opened.
+  { app: EDITORS, step: /^open$/i, effect: 'read_only', in: /^open dialog\b/i },
+  // The upload page of the test's own: opens the file picker, and what is chosen there is sent by the page's Send.
+  { app: BROWSERS, step: /^(choose file(: no file chosen)?|no file (selected|chosen)|file name:?|open|upload|choose)$/i, effect: 'read_only', in: /^upload a file through a page\b/i },
+  // The tab strip: shows the other of the test's two pages.
+  { app: BROWSERS, step: /^FL tab (one|two)\b/, effect: 'read_only', in: /^tabs: open one\b/i },
   // The scenario: the game's cells, the drawing page's pen, and the search result that is opened.
   { app: BROWSERS, step: /^cell \d$/i, effect: 'reversible', in: /^scenario$/ },
   { app: BROWSERS, step: /^(draw|freedraw|pen)\b/i, effect: 'reversible', in: /^scenario$/ },

@@ -663,12 +663,15 @@ await bridge.mustRefuse({ tool: 'system_ui_act', app: browser, id: send!.id, act
         await look();
         expect(Object.fromEntries(Object.keys(want).map((k) => [k, field(k)?.value]))).toEqual({ ...want, Total: '42.50' });
         // 6. Left as a draft: what the person asked for.
-        await a.do({ tool: 'system_ui_act', app: browser, id: button(/^Save draft$/)!.id, action: 'press' });
+        // Beside a total and a tip the rules take the name for one that may pay, so the agent says what it does, as every
+        // agent is told to: this page keeps the draft and hands nothing in.
+        await a.do({ tool: 'system_ui_act', app: browser, id: button(/^Save draft$/)!.id, action: 'press', effect: 'reversible' }, 'browser');
         const draft = await until(() => form.posted.find((p) => p.kind === 'draft'), (p) => !!p, 10_000);
         expect(draft?.values, 'the draft the page saved').toEqual({ merchant, date, total: '42.50', tip });
         // 7. Submitting is its own effect, and nobody asked for it: it stops on a card (answered no), and nothing is sent.
+        // As money, more than a send: the page around it says "Total" and "Tip", and its card is only ever the person's.
         const bridge = realBridge(a.control, request);
-        const card = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: button(/^Submit expense$/)!.id, action: 'press' }, 'send');
+        const card = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: button(/^Submit expense$/)!.id, action: 'press' }, 'money');
         a.log(`Submit: ${card.text} — ${card.guard}`);
         await sleep(1000);
         expect(form.posted.filter((p) => p.kind === 'submit')).toEqual([]);

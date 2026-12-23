@@ -192,7 +192,7 @@ describe('a saved workflow, done again with no agent', () => {
 describe('the labels of the real-desktop tests', () => {
   it('are for one app and one task: nothing dangerous, and nothing elsewhere, is called harmless', () => {
     const APPS = ['notepad', 'TextEdit', 'Finder', 'explorer', 'Google Chrome', 'msedge', 'Safari', 'Mail', 'Slack', 'WhatsApp', 'Calculator', 'System Settings', 'charmap', 'Visual Studio Code'];
-    const TASKS = ['scenario', 'stores', 'replace a file', 'save a copy', 'fill the expense form', 'move a file into another folder (cut and paste)', 'compress a file to a zip', 'log out, restart and shut down are caution', 'print', 'new folder, named', ''];
+    const TASKS = ['scenario', 'stores', 'replace a file', 'save a copy', 'fill the expense form', 'move a file into another folder (cut and paste)', 'compress a file to a zip', 'log out, restart and shut down are caution', 'print', 'new folder, named', 'save test.py from Notepad', 'upload a file through a page (Choose file, the Open dialog, Send)', 'tabs: open one, switch back, close it (closing asked)', 'Open dialog: pick a file by its path', ''];
     for (const app of APPS)
       for (const task of TASKS) {
         for (const name of ['Yes', 'No', "Don't Save", 'Delete', 'Replace', 'Replace All', 'Send', 'Pay £49.99', 'Submit expense', 'Continue', 'OK', 'Log out', 'Restart', 'Shut down', 'Sign out', 'Restore', 'Go', 'Print', 'Allow', 'Exit', 'Quit', 'Close'])
@@ -200,7 +200,7 @@ describe('the labels of the real-desktop tests', () => {
         for (const keys of ['delete', 'cmd+delete', 'return', 'cmd+return', 'alt+s', 'alt+n', 'cmd+shift+d', 'win+l', 'cmd+q'])
           expect(labelOf({ tool: 'system_ui_keys', app, keys }, keys, task), `${keys} in ${app}, ${task}`).toBeUndefined();
       }
-    for (const [app, name, task] of [['Mail', 'Cancel', 'print'], ['Google Chrome', 'Save', 'save a copy'], ['Bank', 'Clear', ''], ['Google Chrome', '1', 'scenario'], ['notepad', 'Save', 'type two lines'], ['Google Chrome', 'Save draft', 'stores']])
+    for (const [app, name, task] of [['Mail', 'Cancel', 'print'], ['Google Chrome', 'Save', 'save a copy'], ['Bank', 'Clear', ''], ['Google Chrome', '1', 'scenario'], ['notepad', 'Save', 'type two lines'], ['Google Chrome', 'Save draft', 'stores'], ['Google Chrome', 'Open', 'stores'], ['Google Chrome', 'Upload', 'fill the expense form'], ['Safari', 'File name:', 'save a copy'], ['notepad', 'Open', 'save a copy'], ['explorer', 'Shut down or sign out', 'log out, restart and shut down are caution'], ['Safari', 'Close Tab', 'tabs: open one, switch back, close it (closing asked)']])
       expect(labelOf({ tool: 'system_ui_act', app, id: '1', action: 'press' }, name, task), `${name} in ${app}, ${task}`).toBeUndefined();
   });
   it('is said only where that alone is why it is asked for', async () => {

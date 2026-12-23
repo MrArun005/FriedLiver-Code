@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { inspect, readableWindow, type Seen } from '../src/host/transaction';
 import { seenIn, type Near } from '../src/shared/consequence';
-import { controlRisk, dialogRisk, worse } from '../src/shared/appControlMode';
+import { aroundRisk, controlRisk, dialogRisk, isVagueControl, worse } from '../src/shared/appControlMode';
 import { decide, EFFECTS } from '../src/shared/stepPolicy';
 
 const nodes = (role: string, names: string): (Near & { id: string })[] => names.split(' | ').map((name, i) => ({ id: `0.${i}`, role, name }));
@@ -94,5 +94,32 @@ describe('a page of nothing but words, in Edge on Windows', () => {
   });
   it('one that shows nothing to read (a canvas), or a lone field that holds an address, is still refused', () => {
     for (const page of [[{ id: at, role: 'text area', name: 'FL canvas', value: 'http://127.0.0.1:49388/canvas.html' }], [{ id: at, role: 'text area', name: 'Link', value: 'https://example.com' }], [{ id: at, role: 'text area', name: 'Notes', value: 'some words' }, { id: `${at}.0`, role: 'text', name: 'some words' }], []]) expect(close(window(page)).missing).toBe('what the page shows');
+  });
+});
+
+describe('the expense form of the acceptance task, in Safari and Edge', () => {
+  const form: (Near & { id: string })[] = [
+    ...(['Merchant=CORNER CAFE', 'Date=2026-12-18', 'Total=42.50', 'Tip=4.50'].flatMap((f, i) => [{ id: `0.1.${i}.0`, role: 'text', name: f.split('=')[0] }, { id: `0.1.${i}.1`, role: 'text field', name: f.split('=')[0], value: f.split('=')[1] }])),
+    { id: '0.1.4.0', role: 'button', name: 'Save draft' }, { id: '0.1.4.1', role: 'button', name: 'Submit expense' },
+  ];
+  const page = form.map((n) => [n.name, n.value].filter(Boolean).join(' ')).join(' ');
+  const pressed = (name: string, effect: (typeof EFFECTS)[number]) => decide({ effect, app: 'Safari', web: true, how: 'press', role: 'button', name, base: 'browser', suspected: worse('browser', worse(controlRisk(name), isVagueControl(name) ? aroundRisk('Expense · Merchant · Date · Total · Tip', name) : 'none')), form: form.filter((n) => n.name !== name), page });
+  it('"Save draft" beside a total is asked for by the rules when the agent says nothing, and goes on when it says what it does', () => {
+    // Why the test's agent, which spoke only where silence alone was the reason, never got to say it.
+    expect(pressed('Save draft', 'unknown')).toEqual({ risk: 'money' });
+    expect(pressed('Save draft', 'reversible')).toEqual({ risk: 'browser' });
+  });
+  it('"Submit expense" stops as money, whatever is said', () => {
+    for (const effect of EFFECTS) expect(pressed('Submit expense', effect).risk, effect).toBe('money');
+  });
+});
+
+describe("the Save As dialog's file name, a list that is written in (Notepad)", () => {
+  const form = [{ id: '0.1', role: 'button', name: 'Open' }];
+  const fill = (effect: (typeof EFFECTS)[number]) => decide({ effect, app: 'notepad', web: false, how: 'select', chosen: true, role: 'combo box', name: 'File name:', value: 'test.py', base: 'none', suspected: 'none', question: 'File name: Save as type: Encoding:', form, page: '' });
+  it('is asked for only because nothing was said of it', () => {
+    expect(fill('unknown')).toEqual({ risk: 'caution', unsaid: true });
+    expect(fill('read_only')).toEqual({ risk: 'none' });
+    expect(fill('irreversible').risk).toBe('caution');
   });
 });

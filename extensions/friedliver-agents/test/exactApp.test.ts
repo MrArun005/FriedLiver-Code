@@ -13,6 +13,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { SystemCall } from '../src/bridge/protocol';
 import { SystemControl, winPowerShell } from '../src/host/system';
+import { honest } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -111,9 +112,18 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
   let installed: string[] = [];
   const log = (line: string) => console.log(`[exact] ${line}`);
 
-  /** One tool call as the host makes it after approval: prepare, then run. */
-  async function run(call: SystemCall): Promise<string> {
-    const p = await sys.prepare(call);
+  /** What the person asked for in the test that runs: the words the agent's steps are true for (scenarioKit.ts). */
+  let asked = '';
+  /**
+   * One tool call as the host makes it: prepare, then run. The person says yes to one thing only, where the test names it
+   * (`over`): writing over a document's words. Any other step that needs a yes fails.
+   */
+  async function run(call: SystemCall, over?: 'over'): Promise<string> {
+    const p = await honest((c) => sys.prepare(c), call, asked, log);
+    if (over) {
+      expect(p.overwrite && (p.risk ?? 'none') === 'none', `${p.text} writes over words, and nothing worse`).toBe(true);
+      p.authorize!('person');
+    }
     const said = await p.run(signal);
     log(`${call.tool} ${p.text || p.summary} → ${said.split('\n')[0].slice(0, 400)}`);
     return said;
@@ -143,7 +153,7 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
     log(`not found: ${what}; last read:\n${last}`);
     throw new Error(`${what} was not found in ${app}`);
   }
-  const fill = (app: string, n: OutlineNode, value: string) => run({ tool: 'system_ui_act', app, id: n.id, action: 'set_value', value });
+  const fill = (app: string, n: OutlineNode, value: string, over?: 'over') => run({ tool: 'system_ui_act', app, id: n.id, action: 'set_value', value }, over);
   const press = (app: string, n: OutlineNode) => run({ tool: 'system_ui_act', app, id: n.id, action: 'press' });
   const keys = (app: string, k: string) => run({ tool: 'system_ui_keys', app, keys: k });
 
@@ -210,6 +220,7 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
 
     /** Notepad, typed into, then Save As with `name` in "File name" and Save. Returns what the Save said. */
     async function saveFromNotepad(text: string, name: string): Promise<{ filled: string; saved: string }> {
+      asked = `save ${path.basename(name)} from Notepad`;
       quit(['notepad']);
       await run({ tool: 'system_open', app: 'Notepad' });
       const area = await find('notepad', textArea, "Notepad's text");
@@ -330,12 +341,14 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
     }, 120_000);
 
     it('TextEdit saves "test.py" as exactly test.py (not test.py.txt)', async () => {
+      asked = 'save test.py from TextEdit';
       quit(['TextEdit']);
       const draft = path.join(dir, 'draft.txt');
       execFileSync('/bin/sh', ['-c', 'printf %s "$1" > "$2"', 'sh', 'draft', draft]);
       await run({ tool: 'system_open', path: draft });
       const area = await find('TextEdit', (n, title) => title.includes('draft') && n.role === 'text area', 'the text area of draft.txt');
-      await fill('TextEdit', area, 'print("hello")');
+      // The draft holds "draft": the person asked for its words to be replaced.
+      await fill('TextEdit', area, 'print("hello")', 'over');
       const fileMenu = await find('TextEdit', (n) => n.id.startsWith('1.') && n.role === 'menu' && n.name === 'File', 'the File menu', { menus: true });
       const items = await read('TextEdit', { from: fileMenu.id });
       const dup = items.nodes.find((n) => /^Duplicate$/.test(n.name));
