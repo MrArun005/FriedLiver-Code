@@ -88,6 +88,8 @@ export function transactionOf(title: string, nodes: readonly Seen[], most = 60):
 const READS = 'reads: ';
 /** The same beside a message: a conversation goes on, so more of it may come, but nothing that was there may be another thing. */
 const BESIDE = 'beside: ';
+/** The same, of what comes after the message's own part. */
+const BELOW = 'below: ';
 /** The browser's or the system's own bars, and what comes and goes by itself (a chat's log, a ticker). */
 const BARS = /^(status ?bar|status|tool ?bar|menu ?bar|title ?bar|scroll ?bar|log|timer|marquee|tooltip)$/;
 /**
@@ -101,48 +103,73 @@ function around(nodes: readonly Seen[], at: Seen | undefined, message: boolean, 
   const top = up ?? nodes.find(isPage);
   const bars = nodes.filter((n) => BARS.test(n.role)).map((n) => n.id);
   const out = at ? [`does: ${at.role} ${oneLine(at.name)}`] : [];
-  for (const n of nodes) {
+  const own = nodes.findLastIndex((n) => (scope ? within(n.id, scope) : n === at));
+  for (const [i, n] of nodes.entries()) {
     // A list that says what is chosen only in its name ("Pay to Sam Smith") is held by it; a field says it as its value.
     if ((top && !within(n.id, top.id)) || n === at || n.role === 'window' || (HOLDS.test(n.role) && (FIELD.test(n.role) && n.role !== 'combo box' ? true : n.value !== undefined && n.value !== ''))) continue;
     // The message's own part is held already, line by line (contents).
     if (bars.some((b) => within(n.id, b)) || (message && scope && within(n.id, scope))) continue;
     const words = oneLine([n.name, n.value !== n.name ? n.value : ''].filter(Boolean).join(' '));
-    if (words && !TYPING.test(words)) out.push(`${message ? BESIDE : READS}${words.replace(/ = /g, ' =')}`);
+    if (words && !TYPING.test(words)) out.push(`${!message ? READS : i < own ? BESIDE : BELOW}${words.replace(/ = /g, ' =')}`);
   }
   return out;
 }
 const TYPING = /\bis typing\b|^\s*(saving|saved|sending|online|offline|just now)\W*$/i;
 
 const TIME = /\b(\d{1,2}):(\d\d)(?::(\d\d))?\b|\b(\d+)( ?)(s|m|h|secs?|seconds?|mins?|minutes?|hours?)\b/gi;
-/** Said of time that runs by itself. Without it "30 min", "5 m" and "10:00" are a length, a cable, an appointment. */
-const RUNS_BY = /\b(ends?|ending|left|remain(s|ing)?|expires?|expiring|held|holding|reserved for|ago|updated|refreshe[sd]|closes in|starts in|time ?(r|out)|countdown|endet|verbleibend|restante?s?|expire|reste)\b/i;
-const stamps = (t: string) => [...t.matchAll(TIME)].map((m) => (m[4] ? { n: Number(m[4]), unit: m[6][0].toLowerCase() } : { n: Number(m[1]) * 60 + Number(m[2]), unit: m[3] ? 'hms' : ':', s: m[3] ? Number(m[3]) : 0 }));
 /**
- * Whether a line only ticked: a clock went on by a few minutes, or a line that speaks of running time moved a little.
+ * What makes a time run down, right before it ("Offer ends in 04:59") or right after it ("04:59 left"). Not "ends 17:00",
+ * "held for 19:30" or "reserved for 19:30": those are hours, and an hour that changes is another booking (the closing
+ * review, 2026-12-23: 19:30 became 17:30 on an old approval).
+ */
+const RUNS_DOWN = /\b((ends?|ending|expires?|expiring|closes|closing|starts|starting|begins|resets|refreshes|renews) in|endet in|(se termine|expire) dans|(termina|expira|finaliza) en|time (left|remaining)|remaining( time)?|countdown|timer)\s*:?\s*$/i;
+const LEFT = /^\s*(left|remaining|to go|verbleibend|restantes?)\b/i;
+const MONEY_BEFORE = /([$€£₹¥₩]|\b(rs\.?|inr|usd|eur|gbp))\s?$/i;
+/** A line that is a clock and nothing else: "10:30", "Wed 23 Dec 10:30 AM". */
+const CLOCK_WORDS = /^([\W\d]|\b((mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?|jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?|am|pm|now|time|local|utc|gmt|ist)\b)*$/i;
+interface Stamp { n: number; unit: string; pre: string; post: string }
+const stamps = (t: string): Stamp[] =>
+  [...t.matchAll(TIME)].map((m) => ({
+    // Hours and minutes, or minutes and seconds: in the smaller of them. With seconds: in seconds.
+    n: m[4] ? Number(m[4]) : m[3] ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : Number(m[1]) * 60 + Number(m[2]),
+    unit: m[4] ? m[6][0].toLowerCase() : m[3] ? 'hms' : ':',
+    // "2 h 5 min left": the words around the whole of it.
+    pre: t.slice(0, m.index).replace(/(\s*\b\d+ ?(h|hours?|m|mins?|minutes?)\b)+\s*$/i, ' '),
+    post: t.slice(m.index + m[0].length).replace(/^(\s*\b\d+ ?(m|mins?|minutes?|s|secs?|seconds?)\b)+/i, ''),
+  }));
+/**
+ * Whether a line only ticked: a line that is a clock went on by three minutes at most, or a time that is said to run down
+ * (or "ago") moved a little. Anything else that differs is a change: a price, a length, an hour that something is at.
  * `before`: the line it follows, for a page that writes "Offer ends in" and "04:59" as two.
  */
 export function ticked(was: string, now: string, before = ''): boolean {
   if (was === now) return true;
+  // A step's words quote the page's lines with " · " between them: each is weighed by itself.
+  const [parts, others] = [was.split(' · '), now.split(' · ')];
+  if (parts.length > 1) return parts.length === others.length && parts.every((l, i) => ticked(l, others[i], i ? (parts[i - 1] === others[i - 1] ? parts[i - 1] : '') : before));
   const shape = (t: string) => t.replace(TIME, '#');
   if (!shape(was).includes('#') || shape(was) !== shape(now)) return false;
-  const [a, b] = [stamps(was), stamps(now)];
-  const said = /^\W*#\W*$/.test(shape(was).replace(READS, '').replace(BESIDE, '')) ? `${before} #` : shape(was);
-  // "Ends at 10:00", "held until 10:00": an hour, which does not run down.
-  const running = RUNS_BY.test(said) && !/\b(at|until|till|by|um|bis|à|a las|alle)\s*:?\s*#/i.test(said);
+  const bare = (t: string) => t.replace(/^(reads|beside|below): /, '');
+  const [a, b] = [stamps(bare(was)), stamps(bare(now))];
+  const clock = CLOCK_WORDS.test(bare(shape(was)));
   return a.every((x, i) => {
     const d = b[i].n - x.n;
-    if (x.unit === 'hms') return Math.abs(d) <= 3;
-    // As a clock's hours and minutes, on by three minutes at most. As a countdown's minutes and seconds, down by three minutes.
-    if (x.unit === ':') return (d >= 0 && d <= 3) || (running && d < 0 && d >= -180);
-    return running && Math.abs(d) <= (x.unit === 's' ? 180 : x.unit === 'm' ? 3 : 0);
+    if (x.unit !== b[i].unit) return false;
+    if (!d) return true;
+    if (MONEY_BEFORE.test(x.pre) || /^\s?[$€£₹¥₩]/.test(x.post)) return false;
+    const [few, many] = x.unit === 'm' ? [3, 3] : x.unit === 'h' ? [0, 0] : x.unit === ':' ? [3, 180] : [180, 180];
+    if ((x.unit === ':' || x.unit === 'hms') && clock && d > 0 && d <= few) return true;
+    if (d < 0) return -d <= many && (RUNS_DOWN.test(/^\W*$/.test(x.pre) ? bare(before) : x.pre) || LEFT.test(x.post));
+    return x.unit !== ':' && d <= few && /^\s*ago\b/i.test(x.post);
   });
 }
 /**
  * The same lines, read again, with those that only ticked given as they were; beside a message, without what has come
- * since, as long as all that was there still is. Anything else is a change, the order of the lines too.
+ * since at the end of what stood above it, or of what stood below. A line that came between or before those that were
+ * there is a change: a name at the top is whom the chat is with, wherever else that name stands (the closing review).
  */
 export function settled(was: readonly string[], now: readonly string[]): string[] {
-  const prefix = (l: string) => (l.startsWith(READS) ? READS : l.startsWith(BESIDE) ? BESIDE : '');
+  const prefix = (l: string) => [READS, BESIDE, BELOW].find((p) => l.startsWith(p)) ?? '';
   const left = was.filter((l) => prefix(l) && !now.includes(l));
   const out = now.map((l, at) => {
     if (!prefix(l) || was.includes(l)) return l;
@@ -150,12 +177,13 @@ export function settled(was: readonly string[], now: readonly string[]): string[
     const i = left.findIndex((o) => prefix(o) === prefix(l) && ticked(o, l, was[was.indexOf(o) - 1] === before ? before : ''));
     return i < 0 ? l : left.splice(i, 1)[0];
   });
-  const old = was.filter((l) => l.startsWith(BESIDE));
-  if (!old.length) return out;
-  // Those that were there, in their order, with others among them.
-  let k = 0;
-  const kept = out.filter((l) => !l.startsWith(BESIDE) || (l === old[k] && ++k > 0));
-  return k === old.length ? kept : out;
+  return [BESIDE, BELOW].reduce<string[]>((lines, p) => {
+    const old = was.filter((l) => l.startsWith(p));
+    const held = lines.filter((l) => l.startsWith(p));
+    if (!old.length || !old.every((l, i) => held[i] === l)) return lines;
+    let k = 0;
+    return lines.filter((l) => !l.startsWith(p) || k++ < old.length);
+  }, out);
 }
 
 function addressOf(nodes: readonly Seen[]): string {

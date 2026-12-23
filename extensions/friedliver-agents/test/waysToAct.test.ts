@@ -250,9 +250,12 @@ describe('an approval is of all that is shown', () => {
   });
   it('a countdown and a clock may tick; an appointment put to another hour is a change', () => {
     const now = (was: string, is: string) => settled([`reads: ${was}`], [`reads: ${is}`])[0] === `reads: ${was}`;
-    for (const [was, is] of [['Held for 04:59', 'Held for 04:12'], ['10:30', '10:31'], ['13:59', '14:00'], ['Offer ends in 45 seconds', 'Offer ends in 12 seconds'], ['Updated 2 min ago', 'Updated 3 min ago'], ['Time left 1:00', 'Time left 0:41']]) expect(now(was, is), is).toBe(true);
+    for (const [was, is] of [['04:59 left', '04:12 left'], ['Expires in 00:04:59', 'Expires in 00:04:41'], ['5 min 30 s left', '5 min 2 s left'], ['10:30', '10:31'], ['13:59', '14:00'], ['Offer ends in 45 seconds', 'Offer ends in 12 seconds'], ['Updated 2 min ago', 'Updated 3 min ago'], ['Time left 1:00', 'Time left 0:41']]) expect(now(was, is), is).toBe(true);
     // The fourth round: ten o'clock was taken for ten minutes, and a length for a time that runs.
-    for (const [was, is] of [['Appointment 10:30', 'Appointment 18:30'], ['Sam 10:30', 'Eve 10:31'], ['Total 49.99', 'Total 499.99'], ['Order 12', 'Order 13'], ['10:00', '11:00'], ['10:00', '13:00'], ['Departs 09:40', 'Departs 12:40'], ['09:40', '09:10'], ['Cable 5 m', 'Cable 8 m'], ['Session 30 min', 'Session 33 min'], ['Ratio 1:50', 'Ratio 1:90'], ['£5m', '£7m'], ['Held until 10:00', 'Held until 13:00']])
+    for (const [was, is] of [['Appointment 10:30', 'Appointment 18:30'],
+      // The closing review: an hour beside "ends" or "reserved for", and what a running word elsewhere in the line let through.
+      ['Table reserved for 19:30', 'Table reserved for 17:30'], ['Meeting ends 17:00', 'Meeting ends 15:00'], ['Booking 16:00, ends 18:00', 'Booking 16:00, ends 17:00'], ['Table held 19:30', 'Table held 17:00'], ['Held for 19:30', 'Held for 17:30'],
+      ['Held £5m', 'Held £8m'], ['£5m left', '£2m left'], ['Cable 5 m, 3 left', 'Cable 8 m, 3 left'], ['Session 30 min, ends today', 'Session 33 min, ends today'], ['Appointment 10:00', 'Appointment 10:03'], ['Lap 1:02:03', 'Lap 1:02:59'], ['Sam 10:30', 'Eve 10:31'], ['Total 49.99', 'Total 499.99'], ['Order 12', 'Order 13'], ['10:00', '11:00'], ['10:00', '13:00'], ['Departs 09:40', 'Departs 12:40'], ['09:40', '09:10'], ['Cable 5 m', 'Cable 8 m'], ['Session 30 min', 'Session 33 min'], ['Ratio 1:50', 'Ratio 1:90'], ['£5m', '£7m'], ['Held until 10:00', 'Held until 13:00']])
       expect(now(was, is), `${was} → ${is}`).toBe(false);
   });
 });
@@ -454,6 +457,25 @@ describe('an approval is of what the person saw', () => {
         expect(e.acts).toHaveLength(1);
       }
   });
+  it('a chat that becomes another one, where the first name is still to be read further down: not sent', async () => {
+    for (const call of send) {
+      const d = desk(G, { nodes: chatWith({ role: 'text', name: 'Sam' }), title: 'Acme Desk', focus: { role: 'text area', name: 'Write' } });
+      const p = await d.sys.prepare({ ...call, effect: 'irreversible' } as SystemCall);
+      p.authorize!('person');
+      d.nodes.find((n) => n.id === '0.1.0')!.name = 'Everyone at Acme';
+      d.nodes.splice(3, 0, { id: '0.1.3', role: 'text', name: 'Sam' }, { id: '0.1.4', role: 'text', name: 'Hello all' });
+      await expect(p.run(signal), call.tool).rejects.toThrow(/changed/);
+      expect(d.acts).toEqual([]);
+    }
+  });
+  it('a booking whose hour changes while the card is up is not paid for', async () => {
+    const d = desk(G, { nodes: page({ id: '0.1.1', role: 'text', name: 'Table reserved for 19:30' }, button('Pay £20 deposit')) });
+    const p = await d.sys.prepare({ tool: 'system_ui_act', app: G, id: '0.1.9', action: 'press' });
+    p.authorize!('person');
+    d.nodes.find((n) => n.id === '0.1.1')!.name = 'Table reserved for 17:30';
+    await expect(p.run(signal)).rejects.toThrow(/changed/);
+    expect(d.acts).toEqual([]);
+  });
   it('what is chosen in a list that says it only in its name, and the end of a long text', async () => {
     for (const [was, now, role] of [['Pay to Sam Smith', 'Pay to Eve Black', 'popup'], ['Pay to Sam Smith', 'Pay to Eve Black', 'combo box'], [`${'All the terms. '.repeat(20)}To Sam`, `${'All the terms. '.repeat(20)}To Eve`, 'text']]) {
       const d = desk(G, { nodes: page({ id: '0.1.0', role, name: was }, { id: '0.1.1', role: 'text', name: 'Total £49.99' }, button('Pay £49.99')) });
@@ -466,7 +488,7 @@ describe('an approval is of what the person saw', () => {
   it('a countdown in a piece of its own goes by the words before it; an hour does not run down', () => {
     const two = (words: string, t: string) => [`reads: ${words}`, `reads: ${t}`];
     expect(settled(two('Offer ends in', '04:59'), two('Offer ends in', '04:41'))).toEqual(two('Offer ends in', '04:59'));
-    for (const [words, was, is] of [['Departs', '04:59', '04:41'], ['Ends at', '10:00', '09:58'], ['Held until', '10:00', '09:30'], ['Offer ends in', '04:59', '09:59']]) expect(settled(two(words, was), two(words, is)), words).toEqual(two(words, is));
+    for (const [words, was, is] of [['Departs', '04:59', '04:41'], ['Ends', '17:00', '15:00'], ['Reserved for', '19:30', '17:30'], ['Ends at', '10:00', '09:58'], ['Held until', '10:00', '09:30'], ['Offer ends in', '04:59', '09:59']]) expect(settled(two(words, was), two(words, is)), words).toEqual(two(words, is));
     expect(settled(two('Departs', '04:59'), two('Offer ends in', '04:41'))).toEqual(two('Offer ends in', '04:41'));
     expect(settled(['reads: Ends at 10:00'], ['reads: Ends at 09:58'])).toEqual(['reads: Ends at 09:58']);
   });

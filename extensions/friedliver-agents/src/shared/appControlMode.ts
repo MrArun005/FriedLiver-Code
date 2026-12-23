@@ -205,9 +205,9 @@ export const dialogRisk = (label: string, question: string): 'caution' | 'none' 
   return does === 'loses' ? 'caution' : does === 'leaves' || backsOut(label) ? 'none' : questionRisk(question);
 };
 
-const NO = /^(no|nein|non|nej|nee|nie|n[ãa]o|нет|hayır|아니요|لا|いいえ|否|不|नहीं)$/i;
+const NO = /^(no([, ]+thank(s| you))?|nein|non|nej|nee|nie|n[ãa]o|нет|hayır|아니요|لا|いいえ|否|不|नहीं)$/i;
 /** Not to save, in the words systems use for it. */
-const UNSAVED = /^(don[’']?t save|do not save|discard( .{1,24})?|(close|exit|quit|leave) without saving|nicht (speichern|sichern)|ne pas enregistrer|no guardar|non salvare|n[ãa]o (salvar|guardar)|niet opslaan|spara inte|nie zapisuj|не сохранять|kaydetme|저장 안 ?함|عدم الحفظ|保存しない|不保存|सहेजें नहीं|न सहेजें)$/i;
+const UNSAVED = /^(don[’']?t save|do not save|discard( .{1,24})?|(close|exit|quit|leave) without saving|nicht (speichern|sichern)|ne pas enregistrer|no guardar|non salvare|n[ãa]o (salvar|guardar)|niet opslaan|spara inte|gem ikke|ikke lagre|nie zapisuj|не сохранять|kaydetme|저장 안 ?함|عدم الحفظ|保存しない|不保存|सहेजें नहीं|न सहेजें)$/i;
 /** Whether a control is a "No" or a "Don't Save": what it does is in the question it answers, wherever that stands. */
 export const saysNo = (label: string): boolean => {
   const name = readable(label).trim().replace(/[.…!]+$/, '');

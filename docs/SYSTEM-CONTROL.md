@@ -672,14 +672,19 @@ Paying, sending, deleting, submitting and changing who has access are let go in 
   last step to the person.
 - **An approval is for that one card's step, once, for two minutes.** It is used up by the request that acts, right after
   the window is read once more. Any difference (a recipient, a letter, a file, an amount, the address, which control has
-  the keyboard, any other word shown in the dialog or the page, the button's own name) voids it; only a clock (on
-  by three minutes at most) or a countdown that says it is one ("Offer ends in 04:59") may tick. "10:00" that becomes
-  "13:00", "30 min" that becomes "33 min", and lines in another order are changes. Beside a message, what others write
-  meanwhile may be added; nothing that was there may change, so a chat that names whom it writes to only in a word above
-  is held to that word. Stopping the agent voids all of them.
+  the keyboard, any other word shown in the dialog or the page, the button's own name) voids it; only a line
+  that is a clock and nothing else (on by three minutes at most), or a time said to run down right beside it ("Offer ends
+  in 04:59", "04:59 left"), may tick. "Ends 17:00" and "reserved for 19:30" are hours: another hour is a change, as are
+  another price or length and lines in another order. Beside a message, what others write meanwhile may be added after
+  what was there, never before or between it: a name at the top is whom the chat is with. Stopping the agent voids all of them.
 - **What a "No" does is in its question**, in a dialog or in the page: to "Save changes?" it loses the work and is asked for,
   whatever the agent calls it; to "Replace it?" it leaves everything as it is.
 - **No countdown is a yes.** A card nobody answers is refused.
+
+Known limits (the closing review, 2026-12-23): on a page too long to read whole, an agent that wrongly says a step can be
+undone lets through a button whose name says nothing by itself ("IMPS now"); the same wrong word lets through "No" to "Keep
+your subscription?" and "Leave" on a page that says there are unsaved changes. A chat whose older messages scroll away, or
+whose list of chats changes, while the card is up is asked for again.
 
 What it cannot see: values a page hides in its form, in your own browser (the built-in browser's are checked); what is
 inside an attached file, only its name and size as the app shows them; and a change in the few milliseconds between the

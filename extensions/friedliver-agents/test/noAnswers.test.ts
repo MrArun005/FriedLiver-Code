@@ -124,7 +124,7 @@ describe('spoken commands', () => {
       expect(said, text).toMatch(/was not approved|can't be approved/);
       expect(d.did).toEqual([]);
     }
-    expect(tried, 'one of them is an instant command').toBeGreaterThan(0);
+    expect(tried, 'both are instant commands').toBe(2);
   });
   it('"click", where the person\'s own pointer is, clicks an ordinary button; on one that pays or deletes it is asked for', async () => {
     const page = (name: string, extra: UiNode[] = []): UiNode[] => [{ id: '0.1', role: 'web page', name: 'Page' }, ...extra, button('0.1.9', name)];

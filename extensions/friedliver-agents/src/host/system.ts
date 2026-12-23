@@ -3201,7 +3201,7 @@ export class SystemControl {
     };
     const first = await look();
     // Held only because nobody said what it does: said, it may need none of this.
-    const refuse = strict && first.missing ? `${unreadable(first.missing)}${prepared.why === UNSAID ? ' It is only held because you did not say what it does: if you know, make the same call with its effect (read_only, reversible or irreversible).' : ''}` : undefined;
+    const refuse = strict && first.missing ? `${unreadable(first.missing)}${prepared.why === UNSAID ? ' It is only held because you did not say what it does: if you know, make the same call with its effect (read_only, reversible or irreversible); if you are not sure, say irreversible.' : ''}` : undefined;
     // In a plan, a step before it may be what fills it in: it is looked at again when it is reached.
     if (refuse && !this.planApp.getStore()) throw new NotAuthorized(refuse, 'none');
     let ticket: string = randomUUID();

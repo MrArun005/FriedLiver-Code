@@ -1817,7 +1817,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await a.do({ tool: 'system_ui_act', app, id: fields[1].id, action: 'set_value', value: 'cats' });
       const all = await a.find(app, (n) => n.role === 'button' && /^(All|Replace All)$/.test(n.name), { what: 'the All button', tries: 4 });
       risk = (await a.card({ tool: 'system_ui_act', app, id: all.id, action: 'press' })).risk ?? 'none';
-      await a.do({ tool: 'system_ui_act', app, id: all.id, action: 'press' });
+      await a.do({ tool: 'system_ui_act', app, id: all.id, action: 'press' }, 'caution');
     } else {
       await a.do({ tool: 'system_ui_keys', app, keys: 'ctrl+h' });
       const what = await a.find(app, (n) => /text field|combo box/.test(n.role) && /^find what/i.test(n.name), { what: 'Find what', tries: 5 });
@@ -1873,7 +1873,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     let closeName: string;
     if (close) {
       card = await a.card({ tool: 'system_ui_act', app: BROWSER, id: close.id, action: 'press' });
-      await a.do({ tool: 'system_ui_act', app: BROWSER, id: close.id, action: 'press' });
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: close.id, action: 'press' }, 'caution');
       closeName = close.name;
     } else {
       // Safari shows a tab's close button only under the pointer: the tab, then File ▸ Close Tab.
@@ -1882,7 +1882,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
       await sleep(800);
       const item = await menuItem(a, BROWSER, /^Close Tab$/);
       card = await a.card({ tool: 'system_ui_act', app: BROWSER, id: item.id, action: 'press' });
-      await a.do({ tool: 'system_ui_act', app: BROWSER, id: item.id, action: 'press' });
+      await a.do({ tool: 'system_ui_act', app: BROWSER, id: item.id, action: 'press' }, 'caution');
       closeName = item.name;
     }
     const left = await until(async () => (await a.read(BROWSER)).some((n) => /FL tab two/.test(n.name)), (x) => !x, 4000);
