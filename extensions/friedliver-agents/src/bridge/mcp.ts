@@ -696,6 +696,7 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
           const asked = tool.name === 'system_ui_keys' ? [args.keys] : tool.name === 'system_ui_plan' && Array.isArray(args.steps) ? (args.steps as unknown[]).map((s) => (isObj(s) && s.do === 'keys' ? s.keys : undefined)) : [];
           const bad = asked.find((k): k is string => typeof k === 'string' && !!keysRefusal(k));
           if (bad !== undefined) why.push(`the keys "${bad.slice(0, 40)}" are not sent: ${keysRefusal(bad)}`);
+          if (tool.name === 'system_ui_type' && typeof args.text === 'string' && args.text.includes('\t')) why.push('a tab is not typed as text: type up to it, press it with system_ui_keys "tab", then type the rest');
         }
         return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : '; see its input schema'}.`)) };
       }
