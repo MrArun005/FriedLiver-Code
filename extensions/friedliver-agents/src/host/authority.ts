@@ -13,9 +13,14 @@ export interface Demand {
   act: string;
   /** What it would act on, read from the window: "To account = 0042 7781", "Amount (₹) = 5000", "Total £49.99". */
   details: readonly string[];
+  /** Its Return runs a command in a terminal or a command box: a message to nobody. */
+  command?: boolean;
 }
-/** Who let it go: the person on its card, or a choice of theirs that covers it (Do it for a message, a spending limit). */
-export type By = 'person' | 'standing' | 'limit' | 'plan';
+/**
+ * Who let it go: the person on its card; the plan's card they allowed, for a message in it; or their standing choice (Do
+ * it), for a command run in a terminal and nothing else. Time passing is none of these: no countdown lets a step go.
+ */
+export type By = 'person' | 'standing' | 'plan';
 
 /** A step with one of these is done only with its own approval. */
 export const GATED: ReadonlySet<UiRisk> = new Set(['money', 'caution', 'send', 'secrets']);
@@ -60,8 +65,8 @@ export class Authority {
 
   /** This step, once, as it was shown. A newer approval of the same action replaces an older one. */
   allow(demand: Demand, by: By): void {
-    // A standing choice never covers these, whoever says it does; a spending limit covers money, a plan's card a message.
-    if (by !== 'person' && (demand.risk === 'caution' || demand.risk === 'secrets' || (demand.risk === 'money' && by !== 'limit'))) throw new NotAuthorized('Only the person can let this go, on its own card: nothing was done.', 'none');
+    // Only a message can be part of a plan's card, and only a command in a terminal goes by a standing choice.
+    if (by !== 'person' && !(demand.risk === 'send' && (by === 'plan' || demand.command)) && GATED.has(demand.risk)) throw new NotAuthorized('Only the person can let this go, on its own card: nothing was done.', 'none');
     for (const [k, a] of this.approved) if (a.until < this.now() || a.demand.act === demand.act) this.approved.delete(k);
     this.approved.set(digest(demand), { demand, until: this.now() + APPROVAL_MS, by });
   }

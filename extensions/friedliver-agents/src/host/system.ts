@@ -3132,7 +3132,7 @@ export class SystemControl {
     const act = `${call.tool} ${prepared.target} ${prepared.steady ?? prepared.text}`;
     // A plan's own steps are each looked at where they are done (planLetsGo); an app of secrets is not read for this.
     const details = async () => (call.tool === 'system_ui_plan' || risk === 'secrets' ? [] : prepared.look ? await prepared.look() : 'app' in call && call.app ? await this.transaction(call.app) : []);
-    const demand: Demand = { risk, act, details: await details() };
+    const demand: Demand = { risk, act, details: await details(), ...(prepared.command ? { command: true } : {}) };
     const { run, thenRead } = prepared;
     const letGo = async () => this.authority.take({ risk, act, details: await details() });
     const out: Prepared = {

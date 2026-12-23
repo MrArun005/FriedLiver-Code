@@ -183,10 +183,8 @@ function realRun(sys: SystemControl, request: string) {
         answered.add(card.requestId);
         report.cards.push({ step: `${call.tool} ${'app' in call ? call.app : ''}`.trim(), why: card.guard ?? card.text ?? '' });
         console.log(`[${request}] card: ${call.tool} — ${card.guard ?? ''} ${card.text ?? ''}`);
-        if (!card.autoAt) {
-          await friedliver!.click();
-          requests.answer(card.requestId, 'allow');
-        }
+        await friedliver!.click();
+        requests.answer(card.requestId, 'allow');
       }
       await sleep(100);
     }

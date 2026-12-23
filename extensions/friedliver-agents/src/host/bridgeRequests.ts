@@ -41,8 +41,6 @@ const APPROVAL_TIMEOUT_MS = BRIDGE_TIMEOUT_MS;
 const DEFAULT_READ = 10;
 /** Requests one chat may have waiting on the user, so an agent can't bury its chat in questions. */
 export const MAX_WAITING_PER_CHAT = 3;
-/** How long a purchase within hands-free's spending limit shows on its card before it goes (cancel stops it). */
-export const SPEND_REVIEW_MS = 5000;
 /** Said after a step in an app that was stopped or taken over while it acted: it may have partly happened. */
 export const CUT_OFF_WORDS =
   'It was cut off part way, so it may or may not have taken effect: read the window before trying it again, and never repeat it blindly.';
@@ -686,30 +684,28 @@ export class BridgeRequests {
     // no card (an app that holds secrets or runs commands still asks). Only money, caution, secrets and sending ask.
     const harmless = ((settings.appControl ?? 'careful') === 'doit' || chatFullAuto) && (doitHarmless(call.tool, prepared.target) || (!!settings.handsFree && handsFreeHarmless(call.tool, prepared.target))) && !['money', 'caution', 'secrets', 'send'].includes(prepared.risk ?? 'none');
     // Hands-free's spending limit (spendLimit.ts): a purchase the person asked for, at a plain price within the limit and
-    // the day's amount, goes after 5 seconds on its card (cancel stops it) instead of the press-and-hold.
+    // the day's amount, takes one plain Allow on its card instead of the press-and-hold. It never goes by itself.
     const spendCheck = !!settings.handsFree && mode === 'doit' && prepared.risk === 'money' && !!caller && !!sys.spent && !unasked && !overwrite && !offSite && !halted
       ? withinSpend(prepared.price, settings.spend, sys.spent.list(), Date.now())
       : undefined;
     const spend = spendCheck && 'ok' in spendCheck ? spendCheck.ok : undefined;
-    const once = !!budgetPause || !!unasked || !!overwrite || !!offSite || !!halted || (!harmless && !spend && (screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) : !!prepared.once)));
+    // A command run in a terminal or a command box is no message to anyone: Do it runs it as any other step.
+    const runsIt = prepared.risk === 'send' && !!prepared.command;
+    const once = !!budgetPause || !!unasked || !!overwrite || !!offSite || !!halted || (!harmless && (screen || !alwaysAllowable(call.tool, prepared.target) || (prepared.risk !== undefined ? asksEveryTime(mode, prepared.risk) && !(runsIt && mode === 'doit') : !!prepared.once)));
     const allowKey = `${id} system ${call.tool} ${prepared.target}`;
     const grant: Grant | undefined = !once && this.host.permissions ? { kind: 'system', tool: call.tool, target: prepared.target } : undefined;
     const remembered = grant ? this.host.permissions?.system?.(call.tool, prepared.target) : undefined;
     // Inside apps Full auto works through Do it (`mode` above), so it stops where Do it stops; elsewhere it covers the call.
     const fullAuto = chatFullAuto && !isUiTool(call.tool);
     // "Do it": a task is not stopped to ask about each app it passes through; what still asks is `once` above.
-    const doit = ((harmless || !!spend) && !once) || (mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk));
-    // Do it's review pause: what sends goes after 3 seconds on its card, unless the person cancels it.
-    // A command run in a terminal or a command box is no message: it goes without the pause.
-    const review = doit && ((prepared.risk === 'send' && !prepared.command) || !!spend) && !!caller;
-    const reviewMs = spend ? SPEND_REVIEW_MS : 3000;
+    const doit = (harmless && !once) || (mode === 'doit' && !once && prepared.risk !== undefined && !asksPerApp(mode, prepared.risk));
     // Drawing a note or showing a reply on the screen (system_ui_annotate, system_ui_say) never clicks or types: it is
     // not asked for, unless app control was stopped.
     const drawsOnly = (call.tool === 'system_ui_annotate' || call.tool === 'system_ui_say') && !halted && !budgetPause;
-    const auto = drawsOnly || (!once && !review && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit));
+    const auto = drawsOnly || (!once && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit));
     // For the history: what it was, and who let it go (the person on its card unless something standing covered it).
     const final = cannotUndo(prepared.risk, prepared.text);
-    Object.assign(info, { summary: prepared.summary, risk: prepared.risk ?? 'none', target: prepared.target, final, by: (doit || review ? 'doit' : auto ? 'auto' : 'you') satisfies ApprovedBy });
+    Object.assign(info, { summary: prepared.summary, risk: prepared.risk ?? 'none', target: prepared.target, final, by: (doit ? 'doit' : auto ? 'auto' : 'you') satisfies ApprovedBy });
     // Why it stops, in the owner's words, on the card.
     const riskWords = unasked ?? overwrite ?? offSite ?? (once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined);
     const why = budgetPause
@@ -718,10 +714,8 @@ export class BridgeRequests {
       ? `${halted} Allow to let the agent go on.`
       : screen
         ? `${SCREEN_WORDS}${riskWords ? ` ${riskWords}` : ''}`
-        : review
-          ? spend
-            ? `Within your spending limit: paying ${prepared.price ?? ''} in ${SPEND_REVIEW_MS / 1000} seconds; cancel to stop it.`
-            : `${RISK_WORDS.send} Sending in 3 seconds; cancel to stop it.`
+        : spend
+          ? `Within your spending limit: pay ${prepared.price ?? ''}?`
           : riskWords;
     // Names come from disk (an app's folder name): no control or direction characters that could make it read as another.
     const shown = clean(prepared.target.replace(/^(app|url|file):/, ''), 300);
@@ -741,14 +735,11 @@ export class BridgeRequests {
         // What can't be taken back says so on its card before it runs (and in the history).
         ...(final ? { final: true as const } : {}),
         // Spending money: the red press-and-hold, whether its name says so or the words around it do.
-        ...(prepared.risk === 'money' ? { money: true as const } : {}),
+        ...(prepared.risk === 'money' && !spend ? { money: true as const } : {}),
         ...(prepared.risk === 'money' && prepared.moneyLine ? { moneyLine: clean(prepared.moneyLine, 160) } : {}),
-        ...(review ? { autoAt: Date.now() + reviewMs } : {}),
-        ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit && !review ? { auto: 'Do it' } : {}),
+        ...(remembered ? { auto: `Always allowed${prepared.target ? `: ${shown}` : ''}` } : fullAuto ? { auto: 'Full auto' } : doit ? { auto: 'Do it' } : {}),
       };
-      const decided = this.approve(caller, item, auto, signal, grant, false, allowKey);
-      if (review) setTimeout(() => this.answer(item.requestId, 'allow'), reviewMs).unref?.();
-      const answer = await decided;
+      const answer = await this.approve(caller, item, auto, signal, grant, false, allowKey);
       if (budgetPause && answer !== 'allowed') throw new Error(BUDGET_STOPPED);
       settled(answer);
       // Counted once it is let go, not once it worked: the day's amount never comes out lower than what was paid.
@@ -769,7 +760,7 @@ export class BridgeRequests {
     if (budgetPause) this.meter.continued(meterKey, budgetPause.at);
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     // Decided: exactly this step may be done, once (authority.ts). Where it is done, nothing else is let go.
-    prepared.authorize?.(!auto && !review ? 'person' : spend ? 'limit' : 'standing');
+    prepared.authorize?.(auto ? 'standing' : 'person');
     on();
     // Hands-free: a step that needs mouse and keys waits, without a card, until the person leaves them alone.
     let idled = false;
@@ -785,7 +776,7 @@ export class BridgeRequests {
     }
     // The person allowed it on its card after whatever they did meanwhile (their click on the card itself, or in another
     // app while it waited): that is their go-ahead, so a take-over seen while it waited no longer holds the next step.
-    const answered = !!caller && !auto && !review;
+    const answered = !!caller && !auto;
     if (halted || answered) sys.resume?.();
     // After acting in an app, the window read again comes back with the result, but only where reading that app
     // would have gone ahead without asking: an action allowed once is not a way to read what was never allowed.
@@ -1083,9 +1074,8 @@ export class BridgeRequests {
       this.host.dispatch({ t: 'items', chatId: caller.id, items: [item], at: Date.now() });
       if (signal.aborted) return done('denied');
       signal.addEventListener('abort', onAbort, { once: true });
-      // A review pause goes ahead by itself in seconds: its card counts down in the chat, without a popup.
       // Money is held on its card: its notification offers no Allow either.
-      if (!item.autoAt) this.host.notify({ chatId: caller.id, requestId, title: bridgeTitle(this.host.state, this.chat(caller.id) ?? caller, item), ...(careful || item.money ? { careful: true } : {}), ...(item.once ? { once: true } : {}) });
+      this.host.notify({ chatId: caller.id, requestId, title: bridgeTitle(this.host.state, this.chat(caller.id) ?? caller, item), ...(careful || item.money ? { careful: true } : {}), ...(item.once ? { once: true } : {}) });
     });
   }
 

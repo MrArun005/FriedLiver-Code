@@ -115,10 +115,10 @@ describe('app-control instructions (friedliver.system.instructions)', () => {
     const send = (c: SystemCall) => step(c, { risk: 'send', text: 'Press button “Send” in Mail', facts: { values: [], context: ['To: boss@corp.example'] } });
     const without = await bridge('Send the weekly report', { prepare: send }).call(press, 'deny');
     expect(without.card?.guard).toMatch(/You didn't ask for this: “boss@corp\.example” is not in anything you wrote/);
-    // Grounded: only Do it's ordinary review pause for a send, which goes ahead.
+    // Grounded: only the ordinary card of a send, which goes once it is allowed.
     const withIt = await bridge('Send the weekly report', { settings: { instructions: 'Weekly reports go to boss@corp.example.' }, prepare: send }).call(press, 'allow');
     expect(withIt.card?.guard).not.toMatch(/You didn't ask/);
-    expect(withIt.card?.guard).toMatch(/Sending in 3 seconds/);
+    expect(withIt.card?.guard).toBe('This sends something from you.');
     expect(withIt.text).toMatch(/(?:^|\n\n)Done/);
   });
 

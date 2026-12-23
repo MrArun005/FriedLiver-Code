@@ -1,8 +1,8 @@
 // The system_* tools' approvals (bridgeRequests.ts): who is asked, what "this chat" and "Always"
 // cover, what is asked every time, Full auto, the settings, the rate limit and the audit log.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { EXTERNAL_CLIENT, type SystemCall } from '../src/bridge/protocol';
-import { BridgeRequests, HANDS_FREE_IDLE_WORDS, SPEND_REVIEW_MS, type SystemHost, type ToolHost } from '../src/host/bridgeRequests';
+import { BridgeRequests, HANDS_FREE_IDLE_WORDS, type SystemHost, type ToolHost } from '../src/host/bridgeRequests';
 import type { Spent } from '../src/shared/spendLimit';
 import { systemSettings, type Prepared } from '../src/host/system';
 import { EMPTY_STATE, reduce, type Action, type AppState, type BridgeItem, type ChatView } from '../src/shared/model';
@@ -364,21 +364,21 @@ describe('app control: careful and Do it', () => {
     expect(s.ran).toEqual([]);
   });
 
-  it('Do it: goes ahead without the per-app question, shown as "Do it", logged, and a send goes too', async () => {
+  it('Do it: goes ahead without the per-app question, shown as "Do it", logged; a send waits for its card', async () => {
     const s = setup();
     s.settings.appControl = 'doit';
     for (const risk of ['none', 'send', 'browser'] as const) {
       risky(s, risk);
       const p = s.requests.call('chat-1', press, s.signal);
       if (risk === 'send') {
-        // The review pause: on its card for 3 seconds, then it goes.
         await s.flush();
-        expect(s.last()).toMatchObject({ state: 'awaiting', autoAt: expect.any(Number), guard: expect.stringMatching(/Sending in 3 seconds/) });
+        expect(s.last()).toMatchObject({ state: 'awaiting', once: true, guard: RISK_WORDS.send });
+        s.requests.answer(s.last().requestId, 'allow');
       }
       await expect(p, risk).resolves.toBe('done');
       expect(s.last()).toMatchObject({ state: 'allowed', ...(risk === 'send' ? {} : { auto: 'Do it' }) });
     }
-    expect(s.asks).toEqual([]);
+    expect(s.asks).toHaveLength(1);
     expect(s.ran).toHaveLength(3);
     expect(s.audit.at(-1)).toMatch(/system_ui_act .* → ok: Do system_ui_act$/);
     // Nothing remembered by it.
@@ -770,7 +770,7 @@ describe('while the person works, and after a stop', () => {
       expect(s.ran).toEqual([]);
     });
 
-    it('pays within the spending limit after its countdown; over it, unclear, cancelled or without the limit it asks with the hold', async () => {
+    it('within the spending limit a purchase takes one Allow; over it, unclear or without the limit, the hold; never by itself', async () => {
       const s = setup();
       handsFree(s);
       const spent: Spent[] = [];
@@ -785,7 +785,7 @@ describe('while the person works, and after a stop', () => {
       };
       const denied = async (price?: string) => {
         const { call } = await start(price);
-        expect(s.last().autoAt, price).toBeUndefined();
+        expect(s.last(), price).toMatchObject({ state: 'awaiting', money: true, once: true });
         s.requests.answer(s.last().requestId, 'deny');
         await expect(call).rejects.toThrow(/did not allow/);
       };
@@ -793,18 +793,17 @@ describe('while the person works, and after a stop', () => {
       await denied('₹499');
 
       s.settings.spend = { currency: 'INR', perPurchase: 2000, perDay: 2500 };
-      // Within it: a countdown on its card, saying so; the amount is counted once it goes.
+      // Within it: a plain Allow, saying so; the amount is counted once it goes.
       const { call } = await start('₹499');
-      expect(s.last()).toMatchObject({ state: 'awaiting', money: true });
-      expect(s.last().autoAt).toBeGreaterThan(Date.now() + SPEND_REVIEW_MS - 1000);
-      expect(s.last().guard).toMatch(/Within your spending limit: paying ₹499 in 5 seconds/);
-      s.requests.answer(s.last().requestId, 'allow'); // what the countdown does
+      expect(s.last()).toMatchObject({ state: 'awaiting', once: true, final: true, guard: 'Within your spending limit: pay ₹499?' });
+      expect(s.last().money).toBeUndefined();
+      expect(s.ran).toEqual([]);
+      s.requests.answer(s.last().requestId, 'allow');
       await expect(call).resolves.toBe('done');
       expect(spent).toEqual([expect.objectContaining({ amount: 499, currency: 'INR' })]);
 
       // Cancelled on its card: nothing paid, nothing counted.
       const cancelled = await start('₹100');
-      expect(s.last().autoAt).toBeDefined();
       s.requests.answer(s.last().requestId, 'deny');
       await expect(cancelled.call).rejects.toThrow(/did not allow/);
       expect(spent).toHaveLength(1);
@@ -874,17 +873,41 @@ describe('while the person works, and after a stop', () => {
     await expect(s.requests.call('chat-1', press, s.signal)).resolves.toBe('done');
   });
 
-  it('Do it\'s review pause: cancelling a send on its card refuses it', async () => {
+  it('Do it: denying a send on its card refuses it', async () => {
     const s = setup();
     s.settings.appControl = 'doit';
     ui(s, 'send');
     const p = s.requests.call('chat-1', press, s.signal);
     await s.flush();
-    expect(s.last()).toMatchObject({ state: 'awaiting', autoAt: expect.any(Number) });
+    expect(s.last()).toMatchObject({ state: 'awaiting', once: true });
     s.requests.answer(s.last().requestId, 'deny');
     await expect(p).rejects.toThrow(/did not allow/);
     expect(s.ran).toEqual([]);
-    expect(s.asks).toEqual([]);
+  });
+
+  it('no wait ever lets a send, a payment or a deletion go, hands-free or not: unanswered, it is refused', async () => {
+    vi.useFakeTimers();
+    try {
+      for (const risk of ['send', 'money', 'caution'] as const)
+        for (const handsFree of [false, true]) {
+          const s = setup();
+          Object.assign(s.settings, { appControl: 'doit', handsFree, spend: { currency: 'INR', perPurchase: 2000, perDay: 2500 } });
+          s.h.system!.spent = { list: () => [], add: () => {} };
+          s.setPrepared(() => ({ risk, once: true, ...(risk === 'money' ? { price: '₹499' } : {}) }));
+          let how = '';
+          const p = s.requests.call('chat-1', press, s.signal).then(() => void (how = 'done'), (err: Error) => void (how = err.message));
+          await vi.advanceTimersByTimeAsync(60_000);
+          expect(s.last(), risk).toMatchObject({ state: 'awaiting' });
+          expect([how, s.ran], risk).toEqual(['', []]);
+          await vi.advanceTimersByTimeAsync(24 * 3_600_000);
+          await p;
+          expect(how, risk).not.toBe('done');
+          expect(s.last().state, risk).not.toBe('allowed');
+          expect(s.ran, risk).toEqual([]);
+        }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -902,20 +925,20 @@ describe('the second check: what the person never asked for is asked, in every m
     const p = s.requests.call('chat-1', send, s.signal);
     await s.flush();
     expect(s.last()).toMatchObject({ state: 'awaiting', once: true, guard: expect.stringMatching(/^You didn't ask for this/) });
-    expect(s.last().autoAt).toBeUndefined();
     s.requests.answer(s.last().requestId, 'deny');
     await expect(p).rejects.toThrow(/did not allow/);
     expect(s.ran).toEqual([]);
   });
 
-  it('a send the person asked for, to someone they named, goes after Do it\'s review pause', async () => {
+  it('a send the person asked for, to someone they named, goes once its card is allowed, and says nothing of "not asked for"', async () => {
     const s = setup();
     s.settings.appControl = 'doit';
     said(s, 'Reply to Sam saying I will be late.');
     mail(s, 'sam.jones@example.com');
     const p = s.requests.call('chat-1', send, s.signal);
     await s.flush();
-    expect(s.last()).toMatchObject({ state: 'awaiting', autoAt: expect.any(Number), guard: expect.stringMatching(/Sending in 3 seconds/) });
+    expect(s.last()).toMatchObject({ state: 'awaiting', once: true, guard: RISK_WORDS.send });
+    s.requests.answer(s.last().requestId, 'allow');
     await expect(p).resolves.toBe('done');
   });
 
@@ -949,7 +972,8 @@ describe('the second check: what the person never asked for is asked, in every m
     };
     const q = s.requests.call('chat-1', send, s.signal);
     await s.flush();
-    expect(s.last()).toMatchObject({ autoAt: expect.any(Number) });
+    expect(s.last()).toMatchObject({ state: 'awaiting', guard: RISK_WORDS.send });
+    s.requests.answer(s.last().requestId, 'allow');
     await expect(q).resolves.toBe('done');
   });
 });
@@ -1235,7 +1259,6 @@ describe('the person\'s latest words: "don\'t click" shows only, "don\'t send" s
     const p = s.requests.call('chat-1', { tool: 'system_ui_act', app: 'Mail', id: '0.9', action: 'press' }, s.signal);
     await s.flush();
     expect(s.last()).toMatchObject({ state: 'awaiting', once: true, guard: 'You said not to send or submit yet: this would.' });
-    expect(s.last().autoAt).toBeUndefined();
     s.requests.answer(s.last().requestId, 'deny');
     await expect(p).rejects.toThrow(/did not allow/);
     expect(s.ran).toEqual([]);

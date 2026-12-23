@@ -1467,7 +1467,7 @@
               "exclusiveMinimum": 0
             }
           },
-          "markdownDescription": "With hands-free on, what agents may pay without the press-and-hold: a purchase you asked for in your own words, at a price shown plainly on the button or after \"Total\", in this currency, up to `perPurchase` each and `perDay` in all over 24 hours. It shows on its card for 5 seconds first; Cancel stops it. Anything else asks as before. Set it with **FriedLiver: Set Hands-Free Spending Limit…**; only your own settings count, never a workspace's, and voice can never change it. Off (`null`) by default.",
+          "markdownDescription": "With hands-free on, what agents may pay without the press-and-hold: a purchase you asked for in your own words, at a price shown plainly on the button or after \"Total\", in this currency, up to `perPurchase` each and `perDay` in all over 24 hours. It then takes one Allow on its card; it never goes by itself. Anything else asks as before. Set it with **FriedLiver: Set Hands-Free Spending Limit…**; only your own settings count, never a workspace's, and voice can never change it. Off (`null`) by default.",
           "tags": [
             "friedliver:mac-windows-only"
           ]

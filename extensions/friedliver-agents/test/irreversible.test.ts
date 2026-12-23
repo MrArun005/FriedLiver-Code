@@ -266,14 +266,15 @@ describe('an approval', () => {
     expect(() => a.take({ ...pay, risk: 'caution' })).toThrow();
   });
 
-  it('for money, deleting, access and passwords is only ever the person\'s; a spending limit covers money', () => {
+  it('for money, deleting, access and passwords is only ever the person\'s; a standing choice covers a command in a terminal, a plan its message', () => {
     const a = new Authority();
     for (const risk of ['money', 'caution', 'secrets'] as const) for (const by of ['standing', 'plan'] as const) expect(() => a.allow({ ...pay, risk }, by), `${risk} ${by}`).toThrow(/Only the person/);
-    expect(() => a.allow({ ...pay, risk: 'caution' }, 'limit')).toThrow(/Only the person/);
-    a.allow(pay, 'limit');
-    expect(a.take(pay)).toBe('limit');
-    a.allow({ ...pay, risk: 'send' }, 'standing');
-    expect(a.take({ ...pay, risk: 'send' })).toBe('standing');
+    const message: Demand = { ...pay, risk: 'send' };
+    expect(() => a.allow(message, 'standing')).toThrow(/Only the person/);
+    a.allow(message, 'plan');
+    expect(a.take(message)).toBe('plan');
+    a.allow({ ...message, command: true }, 'standing');
+    expect(a.take(message)).toBe('standing');
   });
 });
 

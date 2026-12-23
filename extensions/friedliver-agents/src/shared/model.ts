@@ -220,8 +220,6 @@ export interface BridgeItem {
   once?: true;
   /** A step that needs the screen while the person works: "When I'm idle", "Go now" or "Skip". */
   screen?: true;
-  /** Do it's review pause: it goes ahead at this time (host clock) unless cancelled. */
-  autoAt?: number;
   /** It can't be taken back once it runs (a send, a payment, a delete for good): said on its card first. */
   final?: true;
   /**

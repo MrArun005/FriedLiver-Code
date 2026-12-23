@@ -302,8 +302,9 @@ when `menus` is asked for. With macOS's default ("Ask to keep changes when closi
 saves an edited document by itself and reports nothing unsaved, so closing it loses nothing and goes ahead in Do it.
 A close by pointer (`system_ui_point` on the close button) is asked every time, as before.
 
-**Do it's review pause**: something that sends (a message, a post, a form, Return) is no longer asked for in
-"Do it", but its card counts down for 3 seconds ("Sending in 3 seconds"); Cancel refuses it.
+**Sending** (a message, a post, a form, Return in a message) is asked every time, in "Do it" too. No countdown lets a step
+go: a card nobody answers is refused. (Until 2026-12-23 a send in "Do it" went by itself after 3 seconds, and a purchase
+within the spending limit after 5.) A command run in a terminal is a message to nobody and is not asked for again here.
 
 ### Hands-free (`friedliver.system.handsFree`)
 
@@ -347,8 +348,7 @@ Off Hands-Free**. On:
     amount. That total is kept in `~/.friedliver/hands-free-spent.json` (0600), shared by every window. A purchase
     counts once it is let go. A damaged file stops every purchase going without the hold until it reads again.
 
-  It then shows on its card for 5 seconds ("Within your spending limit: paying ₹499 in 5 seconds"), and **Cancel**
-  stops it. Anything else asks with the hold as before. This applies to app control (`system_ui_act`, and Return on a
+  Its card then takes one plain **Allow** ("Within your spending limit: pay ₹499?"); it never goes by itself. Anything else asks with the hold as before. This applies to app control (`system_ui_act`, and Return on a
   dialog's pay button); the agent's own browser keeps asking for every purchase.
 
 Code: `src/host/bridgeRequests.ts` (`idleFirst`, `spendCheck`), `src/shared/spendLimit.ts`, `src/host/spentLog.ts`;
