@@ -501,8 +501,12 @@ def role_word(e):
     return ROLE_WORDS.get(r, r or 'control')
 
 
+# Stands for a control inside a text (a page, a toolbar): the control is listed on its own, so this says nothing.
+EMBEDDED = '\ufffc'
+
+
 def clean(s, limit):
-    s = re.sub(r'\s+', ' ', s or '').strip()
+    s = re.sub(r'\s+', ' ', (s or '').replace(EMBEDDED, ' ')).strip()
     return s[: limit - 1] + '…' if len(s) > limit else s
 
 
@@ -552,7 +556,7 @@ def value_of(e, role):
         return None
     if role in ('checkbox', 'switch', 'radio button'):
         return 'on' if has(e, 'CHECKED') or has(e, 'PRESSED') else 'off'
-    t = text_of(e)
+    t = (text_of(e) or '').replace(EMBEDDED, ' ').strip()
     if t:
         most = value_max()
         return lines(t, most) if most > VALUE_SHORT else clean(t, VALUE_SHORT)
@@ -773,11 +777,59 @@ def child_count(e):
         return 0
 
 
+def from_chromium(e):
+    try:
+        return (e.get_toolkit_name() or '').lower() == 'chromium'
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def all_focused(front):
+    """Everything a Chromium window says is focused, asked in one question: its page can have tens of thousands of controls
+    (12,000: 0.2 s this way, 5 s one by one). It says so with an error when it cannot tell: nothing is typed on a guess."""
+    kinds, own = Atspi.CollectionMatchType, Atspi.StateSet.new([Atspi.StateType.FOCUSED])
+    rule = Atspi.MatchRule.new(own, kinds.ALL, {}, kinds.ALL, [], kinds.ALL, [], kinds.ALL, False)
+    return front.get_collection_iface().get_matches(rule, Atspi.CollectionSortOrder.CANONICAL, 50, True) or []
+
+
+def foremost(focused):
+    """Which of several focused controls has the keyboard: a password field, else a field, else a button or the like, else
+    the page, else what is left."""
+    def rank(e):
+        role = role_word(e)
+        return 0 if is_secure(e) else 1 if takes_text(e) else 2 if role in NOT_FOR_TYPING else 4 if role == 'web page' else 5 if role == 'group' else 3
+
+    return min(focused, key=rank, default=None)
+
+
+def fill_by_keys(e, value):
+    """Fills a page's field that takes no value from outside (Chromium): the keyboard put in it, its text chosen, the new
+    text typed over it. Only a field that surely has the keyboard, and no line breaks (Return may send a form or a
+    message). What it holds is compared after."""
+    if '\n' in value or '\r' in value:
+        fail('its text would need Return, which may send it: type it with system_ui_type instead')
+    c = e.get_component_iface()
+    if not c or not c.grab_focus() or not wait_until(lambda: has(e, 'FOCUSED')):
+        fail('the field did not take the keyboard')
+    if x('xdotool', 'key', '--clearmodifiers', 'ctrl+a').returncode != 0:
+        fail('the key events could not be made')
+    r = x('xdotool', 'type', '--clearmodifiers', '--delay', str(TYPE_DELAY_MS), '--', value, timeout=max(TIMEOUT_S, len(value) * TYPE_DELAY_MS / 1000 * 3 + 5)) if value else x('xdotool', 'key', '--clearmodifiers', 'Delete')
+    if r.returncode != 0:
+        fail('the key events could not be made')
+    if not wait_until(lambda: as_typed(text_of(e) or '') == as_typed(value), 0.6, 0.03):
+        fail('the field does not hold that text after it was typed')
+    return True
+
+
 def focused_in(front, limit=4000):
     """What has the keyboard. Qt marks a tab focused along with the field that has it (LibreCAD's command line), so
     past something that takes no text the rest is looked through for a field that does (a password field counts: it is
     refused where it is found). Not past a sheet or a canvas, and then not into tables, lists and trees: a spreadsheet's
-    table has millions of cells, and asking for them all crashed LibreOffice."""
+    table has millions of cells, and asking for them all crashed LibreOffice. A Chromium browser keeps its page and its
+    toolbar focused beside the field in them, a password field too: it is asked for all of them, and those two are the
+    answer only when nothing else is."""
+    if from_chromium(front):
+        return foremost(all_focused(front))
     queue, seen, first = [front], 0, None
     while queue and seen < limit:
         n = queue.pop(0)
@@ -1124,6 +1176,39 @@ def launch_path():
     return ':'.join(path + [d for d in more if d not in path])
 
 
+# Browsers made from Chromium say nothing of their pages, buttons or fields unless they are started asked to (both of
+# these: with one alone, Chrome 158 gave its window and nothing in it).
+CHROMIUM = re.compile(r'(google-chrome|chrome|chromium|chromium-browser|brave|brave-browser|microsoft-edge|vivaldi|opera)(-(stable|beta|dev|unstable|nightly|snapshot|canary))?')
+SAYS_ALL = '--force-renderer-accessibility'
+
+
+def saying_all(text):
+    """A menu entry's text with its own command (not its other actions') started so that the browser tells its controls, or
+    None when that command is no Chromium browser's own program (a Flatpak, a script), or it asks for that already."""
+    m = re.search(r'^\[Desktop Entry\][ \t]*$(?:\n(?!\[).*)*?\nExec[ \t]*=[ \t]*(?:(?:/usr/bin/)?env[ \t]+)?(?:[A-Za-z_]\w*=\S*[ \t]+)*("[^"\n]+"|[^\s"]+)(.*)', text, re.M)
+    if not m or not CHROMIUM.fullmatch(os.path.basename(m.group(1).strip('"'))) or SAYS_ALL in m.group(2):
+        return None
+    return f'{text[:m.end(1)]} {SAYS_ALL}{text[m.end(1):]}'
+
+
+def browser_entry(args, folder):
+    """(gio's arguments, its environment besides) for `launch`: a Chromium browser's entry as saying_all has it, in
+    `folder`, a folder that is this request's only; anything else as it was asked."""
+    if len(args) < 2 or args[0] != 'launch' or not args[1].endswith('.desktop'):
+        return args, {}
+    try:
+        with open(args[1], encoding='utf-8') as f:
+            text = saying_all(f.read(262144))
+        if text is None:
+            return args, {}
+        entry = os.path.join(folder, os.path.basename(args[1]))
+        with open(entry, 'w', encoding='utf-8') as f:
+            f.write(text)
+    except (OSError, ValueError):
+        return args, {}
+    return ['launch', entry, *args[2:]], {'ACCESSIBILITY_ENABLED': '1'}
+
+
 def launch():
     """Starts an app with gio or xdg-open, cut off from this helper's output: the app (gio's child) must not hold
     FriedLiver's pipe open, or the request waits until the app quits. gio itself ends at once; its failure is said."""
@@ -1132,10 +1217,11 @@ def launch():
     import tempfile  # noqa: PLC0415
 
     # gio's errors go to a file, not a pipe: the app it starts inherits whatever gio has, and a pipe would stay open.
-    with tempfile.TemporaryFile() as err:
+    with tempfile.TemporaryFile() as err, tempfile.TemporaryDirectory(prefix='friedliver-') as folder:
+        given, more = browser_entry(ARGS[2:], folder) if ARGS[1] == 'gio' else (ARGS[2:], {})
         try:
-            proc = subprocess.Popen([LAUNCHERS[ARGS[1]], *ARGS[2:]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=err, start_new_session=True, close_fds=True, env={**ENV, 'PATH': launch_path()})
+            proc = subprocess.Popen([LAUNCHERS[ARGS[1]], *given], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=err, start_new_session=True, close_fds=True, env={**ENV, **more, 'PATH': launch_path()})
         except OSError:
             fail('the app could not be started')
         try:
@@ -1421,6 +1507,8 @@ def ui_main():
                     if c and not ENV.get('FL_UI_BACKGROUND'):
                         c.grab_focus()
                     ok = et.set_text_contents(value)
+                elif from_chromium(e) and has(e, 'EDITABLE') and w and not ENV.get('FL_UI_BACKGROUND'):
+                    ok = fill_by_keys(e, value)
             else:
                 usage()
         except Exception as err:  # noqa: BLE001
