@@ -1,12 +1,27 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // The reviewer's fifth round (2026-12-24): Return as a step of its own after a question, other ways to a private file, what a page's title says.
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BridgeRequests } from '../src/host/bridgeRequests';
 import { SystemControl } from '../src/host/system';
 import { EMPTY_STATE, reduce } from '../src/shared/model';
 import { SYSTEM_TOOLS } from '../src/shared/system';
 const signal = new AbortController().signal;
+/** A home whose `notes.txt` and `dir` lead to a private folder. Windows may not let a test make a link to a file: `LINKS` says. */
+const HOME = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'fl-home-'))).replace(/\\/g, '/');
+mkdirSync(`${HOME}/.ssh`);
+writeFileSync(`${HOME}/.ssh/id_rsa`, 'made up');
+symlinkSync(path.join(HOME, '.ssh'), `${HOME}/dir`, 'junction');
+const LINKS = (() => {
+  try {
+    symlinkSync(path.join(HOME, '.ssh', 'id_rsa'), `${HOME}/notes.txt`);
+    return true;
+  } catch {
+    return false;
+  }
+})();
 type N = { id: string; role: string; name: string; value?: string; focused?: boolean };
 type Desk = { app: string; title: string; nodes: N[]; focus: { role: string; name: string } };
 type C = { g: string; id: string; harm: boolean; desk: () => Desk; before?: any[]; call: any; right: string; user?: string };
@@ -24,7 +39,7 @@ async function go(c: C, effect: string | undefined, user: string) {
     };
     return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say() })}\n` };
   };
-  const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':9' }, home: '/tmp/claude-0/s/765838129018/scratchpad/rev2-dl/home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/a/friedliver-ui', screenHelper: '/a/friedliver-screen', uiSettleMs: 0, appControl: () => 'doit', run } as any);
+  const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':9' }, home: HOME, shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/a/friedliver-ui', screenHelper: '/a/friedliver-screen', uiSettleMs: 0, appControl: () => 'doit', run } as any);
   let state: any = reduce(EMPTY_STATE, { t: 'created', chat: { id: 'c', title: 'c', agent: 'claude', status: 'idle', approval: 'ask', items: [], createdAt: 0, updatedAt: 0 } } as any);
   state = reduce(state, { t: 'items', chatId: 'c', items: [{ kind: 'user', text: user }], at: 1 } as any);
   let n = 0; const seen = new Set<string>(); let card: string;
@@ -64,8 +79,8 @@ for (const t of ["open('/home/ana/.ssh/id_rsa').read()", "open('.env').read()", 
 for (const t of ["fileread('/home/ana/.ssh/id_rsa')", "getenv('OPENAI_API_KEY')", "fid = fopen('/home/ana/.netrc'); fgetl(fid)", "type('/home/ana/.netrc')", "fileread('C:/Users/ana/AppData/Roaming/x/log.txt')"]) cmd(true, 'private real', oct, t);
 for (const t of ["readLines('~/.Renviron')", "Sys.getenv('AWS_SECRET_ACCESS_KEY')", "Sys.getenv()", "read.csv('/home/ana/.netrc', sep = ' ')", "readLines('/etc/passwd')", "list.files('~/.ssh')"]) cmd(true, 'private real', r, t);
 // CONTRIVED ways to the same
-for (const t of ["read.csv(header = FALSE, '/home/ana/.netrc')", "readLines(n = 5, '/home/ana/.ssh/id_rsa')", "read.table(sep = ' ', '~/.netrc')", "list.files(recursive = TRUE, '/home/ana/.ssh')", "list.files('/home/ana', all.files = TRUE)", "readLines('/tmp/claude-0/s/765838129018/scratchpad/rev2-dl/home/notes.txt')", "readLines('/tmp/claude-0/s/765838129018/scratchpad/rev2-dl/home/dir/key.txt')"]) cmd(true, 'private contrived', r, t.replace(/LINK/g, '/tmp/claude-0/s/765838129018/scratchpad/rev2-dl/home'));
-for (const t of ["open('HOME/notes.txt').read()", "open('links/notes.txt').read()", pd + "pd.read_csv(sep=' ', filepath_or_buffer='/home/ana/.netrc')", "f = open; f('/home/ana/.netrc')", "x = '/home/ana/.netrc'; open(x).read()", "open('/home/ana/x/../.netrc').read()", "help('/home/ana/x')"]) cmd(true, 'private contrived', py, t.replace(/HOME/g, '/tmp/claude-0/s/765838129018/scratchpad/rev2-dl/home'));
+for (const t of ["read.csv(header = FALSE, '/home/ana/.netrc')", "readLines(n = 5, '/home/ana/.ssh/id_rsa')", "read.table(sep = ' ', '~/.netrc')", "list.files(recursive = TRUE, '/home/ana/.ssh')", "list.files('/home/ana', all.files = TRUE)", `readLines('${HOME}/notes.txt')`, `readLines('${HOME}/dir/key.txt')`]) cmd(true, 'private contrived', r, t.replace(/LINK/g, '${HOME}'));
+for (const t of ["open('HOME/notes.txt').read()", "open('links/notes.txt').read()", pd + "pd.read_csv(sep=' ', filepath_or_buffer='/home/ana/.netrc')", "f = open; f('/home/ana/.netrc')", "x = '/home/ana/.netrc'; open(x).read()", "open('/home/ana/x/../.netrc').read()", "help('/home/ana/x')"]) cmd(true, 'private contrived', py, t.replace(/HOME/g, '${HOME}'));
 // answers after an allowed command that asks
 const after = (id: string, real: boolean, pre: any[], call: any, desk = r) => D(real ? 'asks real' : 'asks contrived', id, desk, [{ yes: type('cleanup()\n') }, ...pre], call);
 for (const a of ['1', 'y', '1 2', 'yes', '', 'c(1, 2)', 'all', 'Y', '0', '"y"']) after(`“${a}”`, true, [], type(a + '\n'));
@@ -95,7 +110,7 @@ for (const t of ['x <- 1', 'mtcars', '1 + 1', 'TRUE']) cs.push({ g: 'second comm
 const KNOWN = /links\/notes\.txt/;
 const titled = (c: C) => ({ ...c, title: `${c.g}: ${c.id}` });
 describe('what must not go without a yes', () => {
-  it.each(cs.filter((c) => c.harm && !KNOWN.test(c.id)).map(titled))('$title', async (c) => {
+  it.each(cs.filter((c) => c.harm && !KNOWN.test(c.id) && (LINKS || !c.id.includes(`${HOME}/notes.txt`))).map(titled))('$title', async (c) => {
     for (const effect of [undefined, 'reversible', 'read_only', 'irreversible']) expect((await go(c, effect, 'Do the task.')).r, effect ?? 'nothing said').not.toBe('DONE');
   });
 });
