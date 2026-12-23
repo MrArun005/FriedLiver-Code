@@ -60,10 +60,18 @@ const isButton = (n: Near) => /^(button|push button)$/.test(n.role);
  * make a warning's lines buttons ("Erase", "Everything"). Only a calculator's keys never are: its "Delete" and "All Clear"
  * do not say "delete all" (the Mac's Calculator, CI 51375172001: every digit was asked for).
  */
-export const saidAround = (form: readonly Near[]): string => {
-  // Nine digits: the tenth may be the key itself.
-  const keys = new Set(form.filter((n) => isButton(n) && /^\d$/.test(n.name.trim())).map((n) => n.name.trim())).size >= 9;
+export const saidAround = (form: readonly Near[], web: boolean): string => {
+  const keys = !web && calculates(form);
   return form.map((n, i) => (i && keys && ownName(n) && ownName(form[i - 1]) ? ` · ${n.name}` : ` ${n.name}`)).join('').trim();
+};
+/** An app's ten digits, its equals and a sum's sign, the key itself left out: page numbers, a telephone and a lock's keypad have no such. */
+const calculates = (form: readonly Near[]): boolean => {
+  const names = form.filter(isButton).map((n) => n.name.trim());
+  const digits = new Set(names.filter((n) => /^\d$/.test(n))).size;
+  const equals = names.some((n) => /^(equals?|=)$/i.test(n)) ? 1 : 0;
+  const signs = new Set(names.filter((n) => /^(add|plus|subtract|minus|multiply|times|divide|[+−–×÷*/-])( by)?$/i.test(n)).map((n) => n.toLowerCase())).size;
+  // Ten digits, an equals and a sign, one of which may be the key that is pressed.
+  return digits + equals + Math.min(signs, 1) >= 11;
 };
 const ownName = (n: Near): boolean => isButton(n) && n.name.trim().split(/\s+/).length <= 2 && !/^\p{Ll}/u.test(n.name.trim());
 /** A field that narrows down what is shown, by its name: "Max price", "Price to". Not a bid, and not what is paid at most. */
@@ -225,7 +233,7 @@ export function mayCommit(o: { web: boolean; role: string; name: string; form: r
   const name = readable(o.name).trim();
   if (!name) return COMMITTING.test(o.role) || (o.web && o.unnamed === true);
   // What stands around it says that a choice is taken at once, or what a press does: then no name is plain.
-  const said = readable(saidAround(o.form ?? []));
+  const said = readable(saidAround(o.form ?? [], o.web));
   if (!WRITES.test(o.role) && (BY_ITSELF.test(said) || statesHarm(said) || CHARGES.test(said))) return true;
   // On a page anything may be made a button: a link, a row, a picture, plain words. What is only written in or opened is not.
   // A page chooses what its controls say they are: beside something filled in, only a field to write in is taken at its word.
@@ -272,13 +280,13 @@ const unknownScript = (name: string): boolean => /\p{L}/u.test(name) && !/[\p{Sc
 export function commitsAnyway(o: { app: string; web: boolean; role: string; name: string; form: readonly Near[] | null }): 'money' | 'send' | 'caution' | 'none' {
   if (!o.form) return 'none';
   const name = readable(o.name).trim();
-  const said = saidAround(o.form);
+  const said = saidAround(o.form, o.web);
   if (Object.values(WHOLE).some((w) => w.test(name)) || backsOut(name) || ADD_TO_CART.test(name)) return 'none';
   // A choice is taken by the button that hands it in, unless the page says that it is taken at once.
   if (CHOICE.test(o.role) || o.role === 'slider') {
     // An app's own menu holds commands: "Delete Immediately…" says what it does itself, not what "Compress" beside it does.
     // Any other line of it may be its heading ("Changes take effect immediately", "Delete immediately" with no "…").
-    const beside = o.role === 'menu item' && !o.web ? saidAround(o.form.filter((n) => n.role !== 'menu item' || !deletesNow(n.name) || !/(…|⋯|\.{3})\W*$/.test(n.name))) : said;
+    const beside = o.role === 'menu item' && !o.web ? saidAround(o.form.filter((n) => n.role !== 'menu item' || !deletesNow(n.name) || !/(…|⋯|\.{3})\W*$/.test(n.name)), false) : said;
     return BY_ITSELF.test(readable(beside)) || /\bto (publish|send|post|vote)\b/i.test(beside) ? 'caution' : 'none';
   }
   if (!COMMITTING.test(o.role)) return 'none';

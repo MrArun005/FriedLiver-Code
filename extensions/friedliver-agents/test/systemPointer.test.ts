@@ -338,9 +338,11 @@ describe('SystemControl: typing', () => {
     expect(p).toMatchObject({ target: 'app:Final Cut Pro', text: `Type “${nasty}” in text area “Title”`, summary: `Type ${nasty.length} characters in Final Cut Pro`, once: false });
     expect(helper()[0].args).toEqual(['focused', '601']);
     expect(await p.run(signal)).toMatch(/^Typed \d+ characters in Final Cut Pro\. Take a new screenshot/);
-    expect(helper()[1].args).toEqual(['type', '601']);
-    expect(helper()[1].input).toBe(nasty);
-    expect(helper()[1].args.join(' ')).not.toContain('rm -rf');
+    // The dialog around the field, if any, is asked for: only Windows says with what has the keyboard that there is one.
+    expect(helper()[1].args).toEqual(['describe', '601', '-']);
+    expect(helper()[2].args).toEqual(['type', '601']);
+    expect(helper()[2].input).toBe(nasty);
+    for (const h of helper()) expect(h.args.join(' ')).not.toContain('rm -rf');
   });
 
   it('says where the focus is when nothing has a name', async () => {

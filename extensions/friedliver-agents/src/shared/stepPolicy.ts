@@ -8,7 +8,7 @@
 //      missing, unknown or not one of these takes nothing away.
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
-import { answers, asksOfWork, onlyLabels, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
+import { answers, asksOfWork, onlyReplaces, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
 import { commitsAnyway, deletesNow, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, saidAround, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
@@ -97,8 +97,6 @@ const isUnmistakable = (name: string): boolean => deletesNow(name) || readings(n
 const preparesOnly = (s: Step): boolean => (s.how === 'press' || s.how === 'select' || s.how === 'set_value') && onlyPrepares({ how: s.how, role: s.role, name: s.name, value: s.value, form: s.form, page: s.page });
 /** A place's name is short ("How about we order it for you" is none). Money and messages only: "Unsubscribe", "Log out" and "Delete account" may be done by the link itself, "Place order now" too. */
 const goesThere = (s: Step): boolean => s.effect === 'read_only' && !s.question && (s.suspected === 'money' || s.suspected === 'send') && !/^(place|submit|confirm|complete|authori[sz]e|approve|send now|post|publish|donate|bid|transfer now)\b/i.test(readable(s.name).trim()) && readable(s.name).trim().split(/\s+/).length <= 3 && goesSomewhere(s);
-/** The names of the fields that are written in, this one's too. */
-const fieldNames = (s: Step): string[] => [s, ...(s.form ?? [])].filter((n) => /^(text field|text area|combo box)$/.test(n.role)).map((n) => n.name);
 /** Whether what the rules suspect stands whatever the agent says. */
 export function isHard(s: Step): boolean {
   if (s.suspected === 'secrets' || s.forGood || runs(s)) return true;
@@ -111,15 +109,15 @@ export function isHard(s: Step): boolean {
     // Nothing around it could be read, so nothing says what is deleted.
     if (s.web && !s.form && TAKES_AWAY.test(name)) return true;
   }
-  // A dialog asks, and this is not its way out. Words written in a field answer nothing yet where the dialog says nothing
-  // but what to write (Notepad's "Replace with:") and a button beside it takes them: they are weighed as in any form, below.
-  const written = s.how === 'set_value' && !s.chosen && !!s.form?.some(handsIn) && preparesOnly(s) && onlyLabels(s.question ?? '', (s.form ?? []).filter((n) => /^(text|heading|static text|label)$/.test(n.role)).map((n) => n.name), fieldNames(s));
+  // A dialog asks, and this is not its way out. Words written in a find and replace answer nothing yet: its buttons do
+  // (Notepad's says "Replace with:"). They are weighed as in any form, below.
+  const written = s.how === 'set_value' && !s.chosen && !!s.form?.some(handsIn) && preparesOnly(s) && onlyReplaces(s.question ?? '', [s, ...s.form]);
   if (s.question && !written && (answers(s.name, s.question) === 'loses' || (!backsOut(name) && !(/^no$/i.test(name) && !/\b(keep|stay|recover|back ?up|save|first|before|otherwise)\b/i.test(s.question)) && s.suspected !== 'send'))) return true;
   // Money is never cleared by the agent's word on what may commit it: only by what FriedLiver itself sees, that this step
   // just prepares it. A menu, a quantity or a way back beside a price is no such thing.
   if (s.suspected === 'money' && (ENTERS.has(s.how) || (/^(button|push button|switch|toggle button)$/.test(s.role) && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, said: s.effect !== 'unknown' }) && !preparesOnly(s)))) return true;
   // The window itself says what is lost or paid here, and this is not the way out of it.
-  if (s.how !== 'set_value' && s.form && !backsOut(name) && statesHarm(readable(saidAround(s.form)))) return true;
+  if (s.how !== 'set_value' && s.form && !backsOut(name) && statesHarm(readable(saidAround(s.form, s.web)))) return true;
   if (ENTERS.has(s.how)) {
     if (s.newline) return false;
     if (/\b(otp|m?pin|tan|passcode|(verification|security) code)\b/i.test(name)) return true;

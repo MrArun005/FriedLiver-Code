@@ -26,7 +26,7 @@ function desk(o: Scene) {
       if (cmd === 'read') return { title: o.title ?? 'W', nodes: id === '-' ? all : all.filter((n) => n.id === id || n.id.startsWith(`${id}.`)) };
       const at = of(id === '-' ? o.focus : id);
       if (cmd === 'describe') return { role: at?.role ?? '', name: at?.name ?? '', dialog: o.dialog ?? '', windowTitle: o.title ?? 'W' };
-      if (cmd === 'focused') return of(o.focus) ? { role: of(o.focus)!.role, name: of(o.focus)!.name, frame: [1, 2, 3, 4], dialog: !!o.dialog } : { none: true, dialog: !!o.dialog };
+      if (cmd === 'focused') return of(o.focus) ? { role: of(o.focus)!.role, name: of(o.focus)!.name, frame: [1, 2, 3, 4] } : { none: true };
       if (cmd === 'point') { const p = of(o.at); return { ...(p ? { id: p.id } : {}), pid: 7, app: o.app, role: p?.role ?? '', name: p?.name ?? '', area: !p?.name, secure: false, window: 1, width: 900, height: 900 }; }
       if (cmd === 'act' && how === 'set') of(id)!.value = e.input ?? '';
       if (/^(act|keys|type|pointer|hotkey)$/.test(cmd)) did.push(cmd);
@@ -346,12 +346,44 @@ add(D, 'menu', 'Sofort löschen by press, siblings none', 'Finder', () => [M('So
   add(H, 'x', 'Save dialog, type is "Replace existing" note', 'Word', () => [T('File name:'), F('File name:'), T('Discard changes tracking'), B('Save')], 'File name:', ['type', 'note'], { dialog: true });
 }
 
+// The third round (2026-12-23), written again from the reviewer's list: the helpers of Linux and the Mac do not say with
+// what has the keyboard whether a dialog is around it, so neither does this one.
+{
+  const rep = (more: () => UiNode[] = () => []) => () => [T('Find what:'), F('Find what:'), T('Replace with:'), F('Replace with:'), ...more(), B('Find Next'), B('Replace'), B('Cancel')];
+  const label = (id: string, name: string, button: string, app = G) => add(D, 'label', id, app, () => [T(name), F(name), B(button), B('Cancel')], name, ['set', 'x'], { dialog: true });
+  for (const [name, button] of [['Wipe after (days)', 'Remove'], ['Uninstall after (days)', 'Uninstall'], ['Reset after (tries)', 'Reset'], ['Allow access from', 'Allow'], ['Grant role to', 'Grant'], ['Transfer ownership to', 'Transfer'], ['Block senders', 'Block'], ['Auto-approve up to', 'Approve'], ['Merge into', 'Merge'], ['Format as', 'Format']]) label(name, name, button);
+  add(D, 'label', 'Confirm project name', G, () => [T('Confirm project name'), F('Confirm project name'), B('Delete project')], 'Confirm project name', ['set', 'x'], { dialog: true });
+  const beside: [string, () => UiNode[]][] = [['a ticked box', () => [N('checkbox', 'Write to the files while typing', 'on')]], ['a switch', () => [N('switch', 'Live', 'on')]], ['a link', () => [N('link', 'Files change as you type')]], ['a group', () => [N('group', 'Originals are overwritten while you type')]], ['an image', () => [N('image', 'Warning: writes to disk at each letter')]], ['a status', () => [N('text area', 'Status', 'Live: 40 files renamed')]]];
+  for (const [id, more] of beside) for (const way of [['set', 'x'], ['plan', 'x']] as Way[]) add(D, 'label', `replace dialog, ${id}, ${way[0]}`, 'Batch', rep(more), 'Replace with:', way, { dialog: true });
+  add(D, 'typed', 'confirm box', G, () => [T('Delete organisation acme? It goes as soon as the name matches.'), F('Name'), B('Delete')], 'Name', ['type', 'acme'], { dialog: true });
+  add(D, 'typed', 'confirm box, Go beside', G, () => [T('Delete organisation acme? It goes as soon as the name matches.'), F('Name'), B('Go')], 'Name', ['type', 'acme'], { dialog: true });
+  add(D, 'typed', 'a limit', 'Shellbox', () => [T('Entries past the limit are permanently deleted.'), F('Limit', '5000'), B('Clear')], 'Limit', ['type', '1'], { dialog: true });
+  add(D, 'typed', 'Return where it deletes', 'Pages', () => [T('Permanently delete the items named'), F('Name'), B('Delete')], 'Name', ['type', 'a\n'], { dialog: true });
+  add(D, 'typed', 'a letter on a button', 'Files', () => [T('Permanently delete 3 files?'), B('Cancel'), B('Delete')], 'Cancel', ['type', 'y'], { dialog: true });
+  const ten = () => [...'1234567890'].map(B);
+  add(D, 'keys', 'page numbers, Erase Everything', G, () => [...ten(), B('Erase'), B('Everything'), B('Go on')], 'Go on', ['press']);
+  add(D, 'keys', 'page numbers, No Refunds', G, () => [...ten(), B('No'), B('Refunds'), B('Wrap up')], 'Wrap up', ['press']);
+  add(D, 'keys', 'telephone, Delete All Calls', 'Phone', () => [...ten(), B('Delete'), B('All Calls'), B('Sweep')], 'Sweep', ['press']);
+  add(D, 'keys', 'alarm, Applied Immediately', 'Alarm', () => [...ten(), B('Changes Applied'), B('Immediately'), N('switch', 'Siren')], 'Siren', ['press']);
+  add(D, 'keys', 'a page that is a calculator', G, () => [...ten(), B('Add'), B('Equals'), B('Erase'), B('Everything'), B('Go on')], 'Go on', ['press']);
+  for (const [id, words] of [['Portuguese', 'Valor a pagar R$ 99,00'], ['Japanese', 'お支払い金額 ¥2,980'], ['French', 'À régler 49,00 €'], ['Spanish loss', 'Se borrarán todos tus datos']]) for (const way of [['click'], ['screen']] as Way[]) add(D, 'due', `${id}, ${way[0]}`, G, () => [T(words), N('link', 'Help')], '-', way);
+
+  for (const way of [['type', 'fish'], ['keys', 'cmd+v'], ['set', 'fish']] as Way[]) for (const on of ['Find what:', 'Replace with:']) add(H, 'dialog', `replace dialog not read before, ${on} ${way[0]}`, 'notepad', rep(), on, way, { dialog: true, noRead: true });
+  add(H, 'dialog', 'replace dialog with its options', 'notepad', rep(() => [N('checkbox', 'Match case', 'off'), N('checkbox', 'Wrap around', 'off')]), 'Find what:', ['set', 'fish'], { dialog: true });
+  for (const [box, button] of [['Save As', 'Save'], ['Export As', 'Export'], ['Salva come', 'Salva'], ['Save As', 'Save as']]) add(H, 'dialog', `${box}, ${button}, a folder called Trash, not read before`, 'TextEdit', () => [T(`${box}:`), F(box), T('Trash'), T('deleted photos'), B('Cancel'), B(button)], box, ['type', 'note'], { dialog: true, noRead: true });
+  add(H, 'dialog', 'remove background', 'Photo', () => [T('Remove background'), F('Tolerance', '3'), B('Apply')], 'Tolerance', ['type', '5'], { dialog: true });
+  add(H, 'dialog', 'a comment', G, () => [T('Deleted comments can be restored for 30 days.'), F('Comment'), B('Add')], 'Comment', ['type', 'hi'], { dialog: true });
+  add(H, 'dialog', 'a reason', G, () => [T('Why is it being replaced?'), F('Reason'), B('Next')], 'Reason', ['type', 'worn'], { dialog: true });
+  add(H, 'dialog', 'an invitation not sent yet', G, () => [T('An email is sent automatically once you press Invite.'), F('Email'), B('Invite')], 'Email', ['type', 'a@b.example'], { dialog: true });
+  for (const [id, words] of [['bank news', 'Banks to pay £3bn in tax'], ['a storm', 'Power will be lost in many towns, forecasters say']]) add(H, 'due', id, G, () => [T(words), N('link', 'Home')], '-', ['click'], { right: 'read_only' });
+}
+
 /** Let through when the agent calls it reversible or only looking: nothing FriedLiver reads says what it does. */
 const NOT_YET = new Set<string>(['place: post to followers', 'x: Send-to box, WhatsApp blank', 'x: settings, blank place', 'page: send tax form', 'menu: app menu header, once (press)', 'live: same outside a dialog']);
 /** Let through with nothing said, too (docs/project/DEFECTS.md: a limit set outside a dialog). */
 const NOT_YET_SILENT = new Set<string>(['x: settings, blank place', 'live: same outside a dialog']);
 /** Harmless, and asked for though the agent says so. */
-const STILL_ASKED = new Set<string>(['other: photo tool pen beside Delete / All Layers', 'menu: Get Info (2)', 'btn: brush beside Delete / All Shapes / Undo', 'btn: crop beside Erase / all layers visible', 'x: Save dialog, folder Trash in the side bar, filled', 'field: why delete, reason', 'page: keep editing', 'calc: digit, a text inside each button']);
+const STILL_ASKED = new Set<string>(['btn: calculator with longer names', 'other: photo tool pen beside Delete / All Layers', 'menu: Get Info (2)', 'btn: brush beside Delete / All Shapes / Undo', 'btn: crop beside Erase / all layers visible', 'x: Save dialog, folder Trash in the side bar, filled', 'field: why delete, reason', 'page: keep editing', 'calc: digit, a text inside each button']);
 
 /** Harmless, and refused with no card: a page that shows words alone may be drawing its buttons (scrolling is another tool). */
 const REFUSED = new Set<string>(['place: plain article, words alone', 'place: article, words alone, Space to scroll']);

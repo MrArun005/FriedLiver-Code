@@ -214,36 +214,55 @@ const asLabel = (t: string): string => t.trim().replace(/\s*[:：]$/, '').toLowe
 const AT_ONCE = /\b(straight away|right away|at once|immediately|instantly|automatically|as soon as|as you)\b/i;
 const REACHES = /\b(access|e-?mail(s|ed)?|sen[dt]s?|shared|published|invited|charged|paid)\b/i;
 /** Said of what is lost, in the forms that a question seldom has. */
-const TAKEN = /\b(remov(e|es|ed|ing)|erased|overwritten|discarded|replaced|wiped|dropped|purged?)\b/i;
+const TAKEN = /\b(removed|erased|overwritten|discarded|replaced|wiped|dropped|purged?)\b/i;
+/** The label of what is looked for, beside it. */
+const FIND = /^(find( (what|text))?|search( for)?|suchen( nach)?|rechercher|buscar|trova|cerca|zoeken( naar)?|localizar|procurar|検索する文字列|検索|查找(内容)?)$/i;
+const REPLACEMENT = /^replacement( text)?$/i;
+/** What else such a dialog holds: how to look, and its buttons. */
+const FIND_CONTROLS = /^(match (case|whole words?( only)?|entire cell contents)|(whole|entire) words?( only)?|case sensitive|wrap( around)?|(use )?(regular expressions?|regex|wildcards)|backwards?|search backwards?|direction|up|down|find( (next|previous|all))?|next|previous|replace( (all|next))?|cancel|close|done|help|(more|fewer|less)( options)?|clear|minimi[sz]e|maximi[sz]e|zoom|groß-\/kleinschreibung.{0,12}|weitersuchen|(alle )?ersetzen|abbrechen|schließen|(tout )?remplacer|suivant|fermer|annuler|reemplazar( todo)?|cancelar|cerrar|sostituisci( tutto)?|annulla|chiudi|(alles )?vervangen|annuleren|sluiten)$/i;
 /**
- * Whether a dialog says nothing at all but its fields' own labels (Notepad's Replace: "Find what: Replace with:"): then
- * what is written there answers nothing. No list of words tells every way to say that it counts at once, so any other word
- * in it is reason enough to ask. `texts`: the texts that stand in it, `fields`: the names of its fields, the one written in too.
+ * Whether a dialog is a find and replace and nothing else, as Notepad's ("Find what: Replace with:"): then what is written
+ * there answers nothing, its buttons do. Known by all that it holds, not by the absence of a warning: no list of words
+ * tells every way to say that a thing counts as it is written (a box "Write while typing", a label "Wipe after (days)").
+ * `controls`: all that stands in it, the field written in too.
  */
-export function onlyLabels(question: string, texts: readonly string[], fields: readonly string[]): boolean {
-  const labels = new Set(fields.map(asLabel).filter(Boolean));
-  if ([...labels].some((l) => !REPLACE_WITH.test(l) && (questionRisk(l) !== 'none' || TAKEN.test(l)))) return false;
-  if (texts.some((t) => t.trim() && !labels.has(asLabel(t)))) return false;
+export function onlyReplaces(question: string, controls: readonly { role: string; name: string }[]): boolean {
+  const label = (t: string) => FIND.test(asLabel(t)) || REPLACE_WITH.test(asLabel(t)) || REPLACEMENT.test(asLabel(t));
   let left = ` ${question} `;
-  for (const t of [...new Set(texts)].sort((a, b) => b.length - a.length)) if (t.trim()) left = left.split(` ${t.trim()} `).join('  ');
+  for (const n of controls) {
+    const name = n.name.trim();
+    if (!name) continue;
+    if (!label(name) && !(/^(button|push button|checkbox|radio button|toggle button|text|group)$/.test(n.role) && FIND_CONTROLS.test(asLabel(name)))) return false;
+    if (n.role === 'text') left = left.split(` ${name} `).join('  ');
+  }
   return !/[\p{L}\p{N}]/u.test(left);
 }
 /** Where a file is named or gone to, in a dialog that saves or opens: it lists files and folders, whose names warn of nothing. */
-const FILE_BOX = /^(save as|(file )?name|file ?name|go to( the)?( folder)?|folder( path)?|path|location|address|sichern unter|dateiname|enregistrer sous|nom( du fichier)?|guardar como|nombre)$/i;
-const FILE_BUTTON = /^(save|open|select|choose|go|sichern|speichern|öffnen|enregistrer|ouvrir|guardar|abrir)$/i;
+const FILE_BOX = /^(save as|export as|(file )?name|file ?name|go to( the)?( folder)?|folder( path)?|path|location|address|sichern unter|speichern unter|dateiname|enregistrer sous|nom( du fichier)?|guardar como|nombre|salva come|nome( file)?)$/i;
+const FILE_BUTTON = /^(save( as)?|open|export|sichern|speichern|öffnen|enregistrer|ouvrir|guardar|abrir|salva|apri)$/i;
+/** Which way to go to a folder: "Go", "Select", no answer to a question about something called "Name". */
+const FOLDER_BOX = /^(go to( the)?( folder)?|folder( path)?|path)$/i;
+/** A sentence that only explains: what comes later, by another press, or can be had back. */
+const EXPLAINS = /\b(can|may) be (restored|recovered|undone|brought back)\b|\b(once|when|after|until|unless) you (press|click|tap|choose|confirm)\b/i;
 /**
  * Whether a dialog warns of what is written in it, or says it reaches somebody at once: for what no question of it would
  * raise. `field`: what is written in; `near`: what else there is of the window.
  */
 export function warnsOfWriting(question: string, field: string, near: readonly { role: string; name: string }[]): boolean {
+  const own = asLabel(field);
   // Its own name may be the warning: "Delete backups older than (days)".
-  if (!REPLACE_WITH.test(asLabel(field)) && (questionRisk(field) !== 'none' || TAKEN.test(field))) return true;
-  let left = question.replace(/[“"«][^”"»]*[”"»]|[^\s“”"]+\.[a-z0-9]{1,5}\b/gi, 'it');
+  if (!REPLACE_WITH.test(own) && (questionRisk(own) !== 'none' || TAKEN.test(own) || /^(remove|wipe|uninstall|reset) /i.test(own))) return true;
+  let left = question.replace(/[“"«][^”"»]*[”"»]|[^\s“”"]+\.[a-z0-9]{1,5}\b/gi, 'it').replace(/(^|\s)(replace with|replace by|ersetzen durch|remplacer par|reemplazar con|sostituisci con|substituir por|vervangen door)\s*[:：]/gi, ' ');
   for (const t of near) if (t.role === 'text' && REPLACE_WITH.test(asLabel(t.name))) left = left.split(t.name.trim()).join(' ');
-  if (FILE_BOX.test(asLabel(field)) && near.some((n) => n.role === 'button' && FILE_BUTTON.test(n.name.trim()))) left = pageQuestions(left);
-  const words = readable(left);
-  return questionRisk(left) !== 'none' || statesHarm(left) || TAKEN.test(words) || (AT_ONCE.test(words) && REACHES.test(words));
+  if ((FILE_BOX.test(own) && near.some((n) => n.role === 'button' && FILE_BUTTON.test(n.name.trim()))) || (FOLDER_BOX.test(own) && near.some((n) => n.role === 'button' && /^(go|select|choose)$/i.test(n.name.trim())))) left = pageQuestions(left);
+  return left.split(/(?<=[.?!。？！])\s+/).some((t) => {
+    if (ASKS_ABOUT.test(t) || EXPLAINS.test(t)) return false;
+    const words = readable(t);
+    return questionRisk(t) !== 'none' || statesHarm(t) || TAKEN.test(words) || (AT_ONCE.test(words) && REACHES.test(words));
+  });
 }
+/** A dialog's own button that only looks for something: a typed Return there finds. */
+export const onlyFinds = (button: string): boolean => /^(find( (next|previous|all))?|next|search|weitersuchen|suchen|suivant|rechercher|buscar|trova|zoeken)$/i.test(button.trim());
 
 const NO = /^(no([, ]+thank(s| you))?|nein|non|nej|nee|nie|n[ãa]o|нет|hayır|아니요|لا|いいえ|否|不|नहीं)$/i;
 /** Not to save, in the words systems use for it. */
@@ -310,9 +329,9 @@ export function aroundRisk(page: string | null, label = ''): UiRisk {
   return worse(money, statesHarm(page) && !SHOWS.test(readable(label).trim()) ? 'caution' : questionRisk(pageQuestions(page)));
 }
 
-const SUM = '(?:[$€£₹¥]\\s?\\d|\\b(?:rs\\.?|inr|usd|eur|gbp)\\s?\\d|\\d[\\d.,\\s]*(?:[$€£₹¥]|kr\\b|zł|руб))';
+const SUM = '(?:[$€£₹¥]\\s?\\d[\\d.,]*|\\b(?:rs\\.?|inr|usd|eur|gbp)\\s?\\d|\\d[\\d.,\\s]*(?:[$€£₹¥]|kr\\b|zł|руб))';
 /** A sum that is to be paid here: the word for it right before it, not a price in a list or a report. */
-const DUE = new RegExp(`(?<!\\bin )(\\b((sub|grand )?total|amount due|due now|to pay|pay|transfer|send|zu zahlen|gesamt(betrag|summe)?|summe|att betala|totalt|te betalen|importe|montant|totale|do zapłaty)\\b|कुल|合計|总计|итого|к оплате)[^.!?\\d$€£₹¥]{0,16}${SUM}`, 'i');
+const DUE = new RegExp(`(?<!\\bin )(\\b((sub|grand )?total|amount due|due now|zu zahlen|gesamt(betrag|summe)?|summe|att betala|totalt|te betalen|importe|montant|totale|do zapłaty|(valor|total) a pagar)\\b|à (?:régler|payer)|कुल|合計|支払い(金額)?|总计|итого|к оплате|(?:^|[·.!?]\\s*)(?:\\S+ )?(?:to pay|pay|bid|transfer|send)\\b)[^.!?\\d$€£₹¥]{0,16}${SUM}(?! ?(bn|billion|m|million|k)\\b)`, 'iu');
 const ORDERS = /\b(your order|order summary|place (your |the )?order|check ?out)\b/i;
 /** Asks about something else than what is done here: "How do I delete a photo?". */
 const ASKS_ABOUT = /^\W*(how|what|why|when|where|who|which|can|could|should|does|did|is|wie|was|warum|wann|comment|pourquoi|quand|cómo|por qué|qué|come|perché|como|hoe|waarom)\b/i;
@@ -323,7 +342,7 @@ const ASKS_ABOUT = /^\W*(how|what|why|when|where|who|which|can|could|should|does
 export function spotRisk(page: string): 'money' | 'caution' | 'none' {
   const all = readings(page);
   if (all.some((r) => DUE.test(r) || (ORDERS.test(r) && new RegExp(SUM, 'i').test(r)))) return 'money';
-  const warns = all.some((r) => r.split(/(?<=[.?!？。؟])\s+|\s·\s|\n+/).some((t) => NO_WAY_BACK.test(t) || (/[?？؟]\s*$/.test(t) && !ASKS_ABOUT.test(t) && questionRisk(t) !== 'none') || (statesHarm(t) && /\b(you|your|this|these|it)\b/i.test(t))));
+  const warns = all.some((r) => r.split(/(?<=[.?!？。؟])\s+|\s·\s|\n+/).some((t) => NO_WAY_BACK.test(t) || /\bse (borrar|eliminar|perder)án?(?![\p{L}])/iu.test(t) || (/[?？؟]\s*$/.test(t) && !ASKS_ABOUT.test(t) && questionRisk(t) !== 'none') || (statesHarm(t) && /\b(you|your|this|these|it)\b/i.test(t))));
   return warns ? 'caution' : 'none';
 }
 

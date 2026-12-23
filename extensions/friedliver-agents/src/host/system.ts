@@ -27,7 +27,7 @@ import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from '
 import { commitsAnyway, onlySearches, OPEN_POSITION, seenIn, worthALook, type InWindow } from '../shared/consequence';
 import { decide, effectOf, openRisk, typedRisk, type Decision, type Effect } from '../shared/stepPolicy';
 import { expectedChange, inspect, settled, tellsControls, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
-import { aroundRisk, warnsOfWriting, spotRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { aroundRisk, warnsOfWriting, onlyFinds, spotRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName, OTHER_LANGUAGES } from '../shared/riskWords';
@@ -3846,7 +3846,7 @@ export class SystemControl {
           const f = await this.ui<{ dialog?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined);
           const says = plain(typeof f?.dialog === 'string' ? f.dialog : '', 400);
           const at = { role: plain(f?.role ?? '', 40), name: plain(f?.name ?? '', 120) };
-          if (f && says && (!steps || /^(stepper|slider)$/.test(at.role)) && warnsOfWriting(says, at.name, [...(this.known.get(app.pid)?.values() ?? [])])) {
+          if (f && says && (!steps || /^(stepper|slider)$/.test(at.role)) && (await this.warnsWritten(app, says, at.name))) {
             described = f;
             focus = at;
             question = says;
@@ -4436,6 +4436,13 @@ export class SystemControl {
     const looks = doubted ? o.effect === 'read_only' || o.effect === 'reversible' : step.web || sets || worthALook(step.web, o.role, o.label) || saysNo(o.label);
     const stands = looks ? await this.formAround(app.pid, id, !doubted, window) : { form: null, page: '' };
     return { ...decide({ ...step, suspected, forGood, ...(question ? { question } : {}), form: stands.form, ...('seen' in stands ? { seen: stands.seen } : {}), page: stands.page || o.page || (around ?? '') }), ...(question ? { question } : {}) };
+  }
+
+  /** Whether a dialog warns of what is written in it: by what was read of it, and, before that stops anything, by how it is now. */
+  private async warnsWritten(app: RunningApp, question: string, field: string): Promise<boolean> {
+    if (!question || !warnsOfWriting(question, field, [...(this.known.get(app.pid)?.values() ?? [])])) return false;
+    const now = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', '40', '400'], new AbortController().signal).catch(() => undefined);
+    return !now?.nodes || warnsOfWriting(question, field, now.nodes);
   }
 
   /** Whether the app's window can be read well enough to tell what a place with no name is: in a browser, its page shows some control. */
@@ -5859,12 +5866,13 @@ export class SystemControl {
     // Letters typed where there is nothing to write in press a dialog's buttons ("y") or are a page's own keys ("#" deletes).
     const writes = !f.none && (editsText(role) || /^(text field|search field|combo box|document)$/.test(role));
     // Words written in a dialog's field answer nothing, unless the dialog says what they do (stepPolicy.ts, the same for set_value).
-    const asked = f.dialog === true ? await this.ui<{ dialog?: string; default?: string }>(['describe', pid, '-'], new AbortController().signal).catch(() => undefined) : undefined;
+    // Asked for on every system: only Windows says with what has the keyboard whether a dialog is around it.
+    const asked = f.none && f.dialog !== true ? undefined : await this.ui<{ dialog?: string; default?: string }>(['describe', pid, '-'], new AbortController().signal).catch(() => undefined);
     const dialogSays = plain(typeof asked?.dialog === 'string' ? asked.dialog : '', 400);
     // A typed Return presses the dialog's own button, as the key does.
-    const button = enters && !newline && typeof asked?.default === 'string' ? plain(asked.default, 120) : '';
-    const dialogPress: UiRisk = button ? worse(controlRisk(button), dialogRisk(button, dialogSays)) : enters && !newline ? questionRisk(dialogSays) : 'none';
-    const answers = !writes || dialogPress !== 'none' || warnsOfWriting(dialogSays, label, [...(this.known.get(app.pid)?.values() ?? [])]) ? dialogSays : '';
+    const button = enters && !newline && typeof asked?.default === 'string' && dialogSays ? plain(asked.default, 120) : '';
+    const dialogPress: UiRisk = button ? (onlyFinds(button) ? 'none' : worse(controlRisk(button), dialogRisk(button, dialogSays))) : enters && !newline ? questionRisk(dialogSays) : 'none';
+    const answers = !writes || dialogPress !== 'none' || (await this.warnsWritten(app, dialogSays, label)) ? dialogSays : '';
     const suspected = worse(answers ? writes ? 'caution' : worse(questionRisk(answers), asksToSave(answers) ? 'caution' : 'none') : 'none', worse(appRisk(app.name), unknown ? 'caution' : enters ? worse(returnRisk(app.name, f.none ? '' : role, label), presses) : 'none'));
     const weighed: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers ? '' : label, value: call.text, base: appRisk(app.name), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app.name) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}) });
     const decided: Decision = opened === 'none' || GATED.has(weighed.risk) ? weighed : { risk: opened };
