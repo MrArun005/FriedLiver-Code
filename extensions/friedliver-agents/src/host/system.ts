@@ -25,6 +25,7 @@ import { paidPrice, spendLimitOf, type SpendLimit } from '../shared/spendLimit';
 import { WORKING_TOOL_MS } from '../shared/view';
 import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from './authority';
 import { commitsAnyway, onlySearches, OPEN_POSITION, seenIn, worthALook, type InWindow } from '../shared/consequence';
+import { afterTyping, commandAt, consoleAt, weigh, weighShell, type Line, type Place, type Weighed } from '../shared/consoleCommand';
 import { decide, effectOf, openRisk, typedRisk, type Decision, type Effect } from '../shared/stepPolicy';
 import { expectedChange, inspect, pageName, settled, tellsControls, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
 import { aroundRisk, warnsOfWriting, onlyFinds, namesFile, spotRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
@@ -2353,7 +2354,9 @@ export interface Prepared {
   /** Typing: the control that has the keyboard, by its kind and place (RunHooks.approvedSpot). */
   spot?: string;
   /** Inside SystemControl: the control it presses, or that has the keyboard: what of the window it is about (transaction.ts). */
-  on?: ActedOn;
+  on?: ActedOn & { console?: Place };
+  /** Typing or Return in a console: what stands at its prompt once this is done. */
+  leaves?: Line & { where: string };
   /** What it would press cannot be read, in an app where that may pay, send, delete or allow: refused. */
   blind?: boolean;
   /** What it would act on, for its card: who a message goes to, what it says and what is attached; a form's fields. */
@@ -2609,6 +2612,11 @@ const unreadable = (what: string): string =>
 const SAID_FINAL = 'The agent says this step cannot be taken back: you decide.';
 const UNSAID = 'Nothing says what this step does: you decide.';
 const OPENS_ADDRESS = 'Opening this address may do something that cannot be taken back: you decide.';
+const UNKNOWN_LINE: Line = { text: undefined, vars: new Map() };
+/** A shortcut that neither types, pastes nor recalls anything at a prompt: Ctrl+` (an editor's terminal), Ctrl+Shift+P. Ctrl and a letter alone may (Ctrl+R, Ctrl+Y). */
+const typesNothing = (mods: string, key: string): boolean => /\b(cmd|ctrl)\b/.test(mods) && (/^[`,\-=0-9]$/.test(key) || (/\bshift\b/.test(mods) && /^[a-uw-z]$/.test(key)));
+/** Why a command is asked for. */
+const commandWhy = (w: Weighed): string => `This command ${w.why}: you decide.`;
 /** A control as the helper read it, its text whole: no control or direction characters. */
 const seenNode = (n: UiNode & { selected?: unknown }): Seen => ({
   id: String(n.id),
@@ -2777,6 +2785,8 @@ export class SystemControl {
     this.identities.clear();
     this.halted = reason;
     this.authority.clear();
+    // The person may have typed at a prompt since.
+    this.loseLines(undefined);
     this.haltKind = kind;
     this.expireObservations(kind === 'takeover' ? 'the person took over since' : 'app control was stopped since');
     const old = this.stopper;
@@ -3311,6 +3321,9 @@ export class SystemControl {
       // Stopped while it was looked at once more: the person's stop counts, not the approval.
       if (signal.aborted || this.halted) throw new Error(this.halted ? `${this.halted} Nothing was done.` : 'Stopped. Nothing was done.');
     }
+    // Whatever acts may change what is typed at a prompt (a key recalls a command, a click pastes): it is not known then,
+    // until the step that knows says so (typing, Return).
+    if (this.actingExecs.has(exec) && !this.keepsLine.has(exec)) this.loseLines(this.execPids.get(exec));
     return this.send(exec, signal);
   }
 
@@ -3318,14 +3331,17 @@ export class SystemControl {
    * What a payment, a message or a deletion in this window would be of (transaction.ts), read whole: every field, all of
    * its text. Never a password (the helpers leave them out).
    */
-  private async inspectWindow(name: string, risk: UiRisk, on: ActedOn | undefined, scope: string | undefined, known: boolean): Promise<Inspected> {
+  private async inspectWindow(name: string, risk: UiRisk, on: Prepared['on'], scope: string | undefined, known: boolean): Promise<Inspected> {
     const browser = appRisk(name) === 'browser';
     const theApp = async (): Promise<RunningApp> => (on?.pid ? { name, pid: on.pid } : this.uiApp(name));
     const read = async (): Promise<Inspected> => {
       try {
         const app = await theApp();
         const v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean }>(this.uiExec(['read', String(app.pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT), new AbortController().signal);
-        return inspect({ app: app.name, browser, risk, title: plain(v.title ?? '', 200), nodes: (v.nodes ?? []).map(seenNode), truncated: !!v.truncated, on, scope });
+        const nodes = (v.nodes ?? []).map(seenNode);
+        // The command as it stands at this moment, not as it was when the step was prepared.
+        const now = on?.console ? { ...on, runs: { command: this.commandNow(app.pid, on.console, on, nodes, on.typed) } } : on;
+        return inspect({ app: app.name, browser, risk, title: plain(v.title ?? '', 200), nodes, truncated: !!v.truncated, on: now, scope });
       } catch {
         return { details: ['its window cannot be read'], shows: [], missing: 'its window' };
       }
@@ -3671,6 +3687,7 @@ export class SystemControl {
         const saving = call.action === 'set_value' && isSaveNameField(role, label) ? askedFile(call.value) : undefined;
         const fill = saving && p === 'win' ? 'savename' : 'set';
         const exec: Exec = call.action === 'set_value' ? this.uiExec(['act', String(app.pid), call.id, fill, ...expect], call.value) : this.uiExec(['act', String(app.pid), call.id, call.action, ...expect]);
+        if (call.action === 'press' && role === 'tab' && this.intoConsole(app, '', label)) this.keepsLine.add(exec);
         // Shown on screen by the FriedLiver pointer while it acts (pointerOverlay.ts), started now while the user is asked.
         // For "Undo last action": the field's value just before it is filled (appUndo.ts says what can be put back). Read
         // while the pointer shows where it acts, and always finished before the action itself.
@@ -3787,6 +3804,7 @@ export class SystemControl {
         let focusFrame: unknown;
         let keyRisk: UiRisk = keysRisk(keys.key);
         let command = false;
+        let ran: Awaited<ReturnType<SystemControl['weighLine']>>;
         let presses: UiRisk = 'none';
         let described: object | undefined;
         let focus = { role: '', name: '' };
@@ -3811,10 +3829,13 @@ export class SystemControl {
             keyRisk = returnRisk(app.name, plain(f.role ?? '', 40), plain(f.name ?? '', 120));
             command = keyRisk === 'send' && runsCommand(app.name, plain(f.name ?? '', 120));
           }
+          // Where commands are typed, Return runs what stands there (with a modifier too): that is weighed, not a message.
+          if (keys.key === 'return' && !question) ran = await this.weighLine(app, focus);
           // In a dialog, Return presses its default button (Save As's "Save", Open's "Open"): it risks what that button
           // does, and what the dialog asks. One that cannot be told keeps the risk of a send.
           button = keys.key === 'return' && !keys.mods.length && question ? plain(typeof f.default === 'string' ? f.default : '', 120) : '';
           if (button) keyRisk = worse(controlRisk(button), dialogRisk(button, question));
+          else if (ran?.runs) keyRisk = 'none';
           // It presses what has the keyboard, or the form's own button: that button's risk, not only a message's.
           else {
             newline = keys.key === 'return' && !question && (await this.startsLine(app, focus.role, focus.name, keys.mods));
@@ -3864,7 +3885,9 @@ export class SystemControl {
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
         const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), async (s) => this.noteDrew(app.pid, await this.ui<{ drew?: boolean }>(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s)));
         const press = async (signal: AbortSignal) => {
+          if (ran) await this.sameCommand(app, ran, focus);
           await this.guarded(signal, shown);
+          if (ran) this.lines.set(`${app.pid} ${SystemControl.place(focus)}`, afterTyping(undefined, '\n', ran.weighed));
           // Select all: typing next replaces the whole text (an overwrite, asked unless the person said so).
           if (isSelectAll(keys)) this.selectedAll.add(app.pid);
           else this.selectedAll.delete(app.pid);
@@ -3878,6 +3901,7 @@ export class SystemControl {
           presses: !newline && presses === 'none' && keyRisk === 'send' && keys.mods.length ? 'caution' : presses, form: null, page: '',
           // Return, Space and Delete were weighed by what has the keyboard: a search box, an editor, a dialog's Save.
           plain: plainly || (!keys.mods.length && /^(return|space|delete|forwarddelete)$/.test(keys.key)), opens, trashes,
+          ...(ran?.runs ? { runs: ran.runs } : {}),
         });
         const decided: Decision = opened === 'none' || GATED.has(weighed.risk) ? weighed : { risk: opened };
         const risk = decided.risk;
@@ -3892,10 +3916,11 @@ export class SystemControl {
           }),
           risk,
           // A key that presses or deletes acts on what has the keyboard; a dialog's default button, or the key's own name, says what it does.
-          on: { ...focus, keyboard: true, ...(button || question ? { label: button || question } : keysRisk(keys.key) === 'caution' ? { label: words } : {}) },
+          ...(ran ? { leaves: { ...afterTyping(undefined, '\n', ran.weighed), where: SystemControl.place(focus) } } : {}),
+          on: { ...focus, keyboard: true, ...(ran ? { console: ran.place } : {}), ...(button || question ? { label: button || question } : keysRisk(keys.key) === 'caution' ? { label: words } : {}) },
           facts: { values: [], context: [question, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}), ...(command ? { command: true } : {}) },
           ...(command ? { command: true } : {}),
-          ...(decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : opened !== 'none' ? { why: OPENS_ADDRESS } : {}),
+          ...(ran?.runs && ran.runs !== 'harmless' ? { why: commandWhy(ran.weighed) } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : opened !== 'none' ? { why: OPENS_ADDRESS } : {}),
           once: asksEveryTime('careful', risk),
           ...(risk === 'money' ? { moneyLine: moneySummary({ label: button || words, around: question }), price: paidPrice(button, question) } : {}),
           thenRead: this.thenRead(app, press),
@@ -4504,6 +4529,57 @@ export class SystemControl {
   /** Who sent what the agent read in each app ("From:", "… wrote:"), and who else it went to ("To:", "Cc:"). */
   private readonly correspondents = new Map<number, { senders: Set<string>; others: Set<string>; names: Set<string> }>();
 
+  /** What stands at each console's prompt, as far as FriedLiver's own steps tell (consoleCommand.ts Line), by app and place. */
+  private readonly lines = new Map<string, Line>();
+  /** Apps where something was pressed, clicked or keyed since (-1: on the whole screen): a prompt not in `lines` may hold anything. */
+  private readonly linesLost = new Set<number>();
+  /** Requests that act but leave what is typed as it is: a control brought into focus, a click into the console itself. */
+  private readonly keepsLine = new WeakSet<Exec>();
+  /** One place of an app; a terminal's name goes on with what runs in it ("Terminal 1, bash"). */
+  private static readonly place = (on: { role: string; name: string }): string => `${on.role} ${on.name.split(',')[0]}`;
+  private lineOf(pid: number, on: { role: string; name: string }): Line | undefined {
+    const where = SystemControl.place(on);
+    // While a plan is prepared for its card, what its own earlier steps will have typed counts.
+    const plan = this.planApp.getStore();
+    if (plan?.line && plan.app.pid === pid) return !plan.line.where || plan.line.where === where ? plan.line : UNKNOWN_LINE;
+    return this.lines.get(`${pid} ${where}`) ?? (this.linesLost.has(pid) || this.linesLost.has(-1) ? UNKNOWN_LINE : undefined);
+  }
+  /** Pressing or clicking there only gives a console the keyboard. */
+  private intoConsole(app: RunningApp, role: string, name: string): boolean {
+    const place = name && consoleAt({ app: app.name, role, name });
+    return !!place && !place.history;
+  }
+  private loseLines(pid: number | undefined): void {
+    this.linesLost.add(pid ?? -1);
+    for (const k of [...this.lines.keys()]) if (pid === undefined || k.startsWith(`${pid} `)) this.lines.delete(k);
+  }
+
+  /** The command a Return in this console would run now, `adds` typed before it; undefined when that cannot be told. */
+  private commandNow(pid: number, place: Place, on: { role: string; name: string }, nodes: readonly Seen[], adds: string | undefined): string | undefined {
+    const at = [...nodes].reverse().find((n) => n.focused && n.role === on.role && n.name === on.name && n.value);
+    return commandAt(place, this.lineOf(pid, on), at?.value, adds);
+  }
+  private async readCommand(app: RunningApp, place: Place, on: { role: string; name: string }, adds?: string): Promise<string | undefined> {
+    const v = await this.ui<{ nodes?: UiNode[] }>(this.uiExec(['read', String(app.pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT), new AbortController().signal).catch((): { nodes?: UiNode[] } => ({}));
+    return this.commandNow(app.pid, place, on, (v.nodes ?? []).map(seenNode), adds);
+  }
+  /**
+   * What Return (or a typed line break) runs in a console, weighed as a command; undefined where it is none. In a shell, a
+   * palette and a program's place with no name of its own, only what is dangerous, or not known, is told: the rest stays
+   * weighed as before (`runs` undefined).
+   */
+  private async weighLine(app: RunningApp, on: { role: string; name: string }, adds?: string): Promise<{ place: Place; command?: string; weighed: Weighed; runs?: Weighed['verdict'] } | undefined> {
+    if (appRisk(app.name) !== 'none') return undefined;
+    const place = consoleAt({ app: app.name, title: this.seen.get(app.pid)?.title, ...on });
+    if (!place) return undefined;
+    const command = await this.readCommand(app, place, on, adds);
+    if (command === undefined) return { place, weighed: { verdict: 'unsure', why: 'can’t be read', vars: new Map() }, ...(place.unnamed ? {} : { runs: 'unsure' }) };
+    // Only what Return ends is run; what follows the last line break is typed and stays.
+    const weighed = place.kind === 'language' ? weigh(command, place.language, this.lineOf(app.pid, on)?.vars) : weighShell(command);
+    const told = place.kind === 'language' && !place.unnamed ? true : weighed.verdict !== 'unsure';
+    return { place, command, weighed, ...(told ? { runs: weighed.verdict } : {}) };
+  }
+
   private noteWritten(pid: number, text: string): void {
     const set = this.written.get(pid) ?? new Set<string>();
     if (set.size < 200) set.add(plain(text, 300));
@@ -4788,7 +4864,7 @@ export class SystemControl {
     return app;
   }
 
-  private readonly planApp = new AsyncLocalStorage<{ asked: string; app: RunningApp; at: number; described?: Map<string, object> }>();
+  private readonly planApp = new AsyncLocalStorage<{ asked: string; app: RunningApp; at: number; described?: Map<string, object>; line?: Line & { where?: string } }>();
 
   /**
    * Linux: the app a name was found to mean a moment ago, used again while that is still certain: the same process (its
@@ -5125,6 +5201,7 @@ export class SystemControl {
       const e: Exec = { file: this.deps.uiHelper!, args, ...(input !== undefined ? { input } : {}), ...(env ? { env } : {}), timeoutMs: 20_000 };
       this.execPids.set(e, Number(args[1]));
       if (acting) this.actingExecs.add(e);
+      if ((args[0] === 'act' && args[3] === 'focus') || (args[0] === 'keys' && typesNothing(args[2], args[3]))) this.keepsLine.add(e);
       return e;
     }
     const [command, pid, a, b, depth, nodes] = args;
@@ -5137,6 +5214,7 @@ export class SystemControl {
       if (op) this.uiOps.set(e, { op, data: all });
       this.execPids.set(e, Number(pid));
       if (acting) this.actingExecs.add(e);
+      if ((command === 'act' && b === 'focus') || (command === 'keys' && typesNothing(a, b))) this.keepsLine.add(e);
       return e;
     };
     switch (command) {
@@ -5499,6 +5577,7 @@ export class SystemControl {
     // What the user approved, for the helper to compare with what is there once the app is in front.
     const expected = JSON.stringify({ window: at.window, role: typeof at.role === 'string' ? at.role : '', name: typeof at.name === 'string' ? at.name : '', ...(stroke.length ? { path: stroke } : {}), ...(hold ? { hold } : {}) });
     const exec = this.uiExec(['pointer', pid, call.action, String(call.x), String(call.y), ...extra], expected);
+    if (call.action === 'click' && this.intoConsole(app, plain(at.role ?? '', 40), plain(at.name ?? '', 120))) this.keepsLine.add(exec);
     // Moving the pointer presses nothing; anything else on a control named Send, Delete or Pay does what it says (a
     // drag, at either end). In a browser, an unnamed or vaguely named spot is the browser's risk only: the owner's
     // decision of 2026-12-15 (appControlMode.ts), so careful asks and "Do it" goes on.
@@ -5590,6 +5669,7 @@ export class SystemControl {
     const pid = this.execPids.get(exec);
     if (pid !== undefined) this.execPids.set(e, pid);
     if (this.actingExecs.has(exec)) this.actingExecs.add(e);
+    if (this.keepsLine.has(exec)) this.keepsLine.add(e);
     return e;
   }
 
@@ -5639,6 +5719,9 @@ export class SystemControl {
       } catch (err) {
         if (!/not there any more/.test(String(err))) throw new Error(`Step ${i + 1}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
       }
+      // What a console's prompt holds once this step is done, for the steps after it.
+      const plan = this.planApp.getStore();
+      if (plan && step.do !== 'focus') plan.line = p?.leaves ?? (step.do === 'type' ? afterTyping(plan.line, step.text) : UNKNOWN_LINE);
       if (p?.risk && STOPS.has(p.risk)) throw new Error(`Step ${i + 1} (${p.text}) needs its own approval. Run the steps before it as a plan, then that step on its own.`);
       shown.push(p);
     }
@@ -5879,6 +5962,11 @@ export class SystemControl {
     }
   }
 
+  /** Refuses when what a console would run is no longer what was weighed: another step typed there, or the person did. */
+  private async sameCommand(app: RunningApp, was: { place: Place; command?: string }, on: { role: string; name: string }, adds?: string): Promise<void> {
+    if ((await this.readCommand(app, was.place, on, adds)) !== was.command) throw new Error(`What is typed at the prompt in ${app.name} changed since it was looked at. Nothing was run. Read the window again, then ask again.`);
+  }
+
   /** Text typed as keys into what has the keyboard focus in the app: for canvases and other places with no field to fill. */
   private async prepareType(call: Extract<PointerCall, { tool: 'system_ui_type' }>): Promise<Prepared> {
     const app = await this.uiApp(call.app);
@@ -5903,7 +5991,6 @@ export class SystemControl {
     const sight = enters && !f.blind && (f.none || !label) && blindRisk(app.name, appRisk(app.name) === 'browser', isSettingsApp(app.name)) === 'caution' ? await this.look(app) : undefined;
     const unknown = enters && blindRisk(app.name, appRisk(app.name) === 'browser', isSettingsApp(app.name)) === 'caution' && (!!f.blind || sight?.told === false);
     const newline = enters && !f.none && f.dialog !== true && (await this.startsLine(app, role, label, []));
-    const presses: UiRisk = worse(enters && !unknown && !f.none && !newline ? await this.returnPresses(app, role, label) : 'none', sight && !newline && appRisk(app.name) === 'browser' ? spotRisk(sight.page) : 'none');
     const opened = enters && !unknown ? await this.addressOpened(app, f.none ? '' : role, call.effect, call.text) : 'none';
     // Letters typed where there is nothing to write in press a dialog's buttons ("y") or are a page's own keys ("#" deletes).
     const writes = !f.none && (editsText(role) || /^(text field|search field|combo box|document)$/.test(role));
@@ -5911,12 +5998,17 @@ export class SystemControl {
     // Asked for on every system: only Windows says with what has the keyboard whether a dialog is around it.
     const asked = f.none && f.dialog !== true ? undefined : await this.ui<{ dialog?: string; default?: string }>(['describe', pid, '-'], new AbortController().signal).catch(() => undefined);
     const dialogSays = plain(typeof asked?.dialog === 'string' ? asked.dialog : '', 400);
+    // Typed where commands are run, each line of it is one: weighed as that, with what stood at the prompt before it.
+    const on = { role: f.none ? '' : role, name: label };
+    const place = f.none || f.dialog === true || dialogSays || appRisk(app.name) !== 'none' ? undefined : consoleAt({ app: app.name, title: this.seen.get(app.pid)?.title, ...on });
+    const ran = enters && place ? await this.weighLine(app, on, call.text) : undefined;
+    const presses: UiRisk = worse(enters && !unknown && !f.none && !newline && !ran?.runs ? await this.returnPresses(app, role, label) : 'none', sight && !newline && appRisk(app.name) === 'browser' ? spotRisk(sight.page) : 'none');
     // A typed Return presses the dialog's own button, as the key does.
     const button = enters && !newline && typeof asked?.default === 'string' && dialogSays ? plain(asked.default, 120) : '';
     const dialogPress: UiRisk = button ? (onlyFinds(button) ? 'none' : worse(controlRisk(button), dialogRisk(button, namesFile(label, button) ? pageQuestions(dialogSays) : dialogSays))) : enters && !newline ? questionRisk(dialogSays) : 'none';
     const answers = !writes || dialogPress !== 'none' || (await this.warnsWritten(app, dialogSays, label)) ? dialogSays : '';
-    const suspected = worse(answers ? writes ? 'caution' : worse(questionRisk(answers), asksToSave(answers) ? 'caution' : 'none') : 'none', worse(appRisk(app.name), unknown ? 'caution' : enters ? worse(returnRisk(app.name, f.none ? '' : role, label), presses) : 'none'));
-    const weighed: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers && (!enters || isPressed(role)) ? '' : label, value: call.text, base: appRisk(app.name), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app.name) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}) });
+    const suspected = worse(answers ? writes ? 'caution' : worse(questionRisk(answers), asksToSave(answers) ? 'caution' : 'none') : 'none', worse(appRisk(app.name), unknown ? 'caution' : enters && !ran?.runs ? worse(returnRisk(app.name, f.none ? '' : role, label), presses) : 'none'));
+    const weighed: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers && (!enters || isPressed(role)) ? '' : label, value: call.text, base: appRisk(app.name), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app.name) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}), ...(ran?.runs ? { runs: ran.runs } : {}) });
     const decided: Decision = opened === 'none' || GATED.has(weighed.risk) ? weighed : { risk: opened };
     const risk = decided.risk;
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.
@@ -5943,8 +6035,9 @@ export class SystemControl {
       ...(hasLineBreak(call.text) && !f.none && runsCommand(app.name, label) ? { command: true } : {}),
       summary: `Type ${call.text.length} characters in ${app.name}`,
       risk,
-      ...(unknown ? { blind: true } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : opened !== 'none' ? { why: OPENS_ADDRESS } : {}),
-      on: { role: f.none ? '' : role, name: label, keyboard: true, typed: call.text },
+      ...(unknown ? { blind: true } : ran?.runs && ran.runs !== 'harmless' ? { why: commandWhy(ran.weighed) } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : opened !== 'none' ? { why: OPENS_ADDRESS } : {}),
+      on: { ...on, keyboard: true, typed: call.text, ...(ran ? { console: ran.place } : {}) },
+      ...(place ? { leaves: { ...afterTyping(this.lineOf(app.pid, on), call.text, ran?.weighed), where: SystemControl.place(on) } } : {}),
       ...(enters && GATED.has(risk) ? { facts: { values: [call.text], context: [label, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}), ...(!f.none && runsCommand(app.name, label) ? { command: true } : {}) } } : {}),
       once: asksEveryTime('careful', risk),
       run: async (signal, hooks) => {
@@ -5969,9 +6062,20 @@ export class SystemControl {
           this.ownDocs.set(app.pid, pinned);
           return typedWrong(nodes, call.text);
         };
+        if (ran) await this.sameCommand(app, ran, on, call.text);
         this.noteWritten(app.pid, call.text);
-        this.selectedAll.delete(app.pid);
+        // Typed into a console, its prompt holds that too (not over what was selected); typed elsewhere, the prompts stay as they were.
+        const at = `${app.pid} ${SystemControl.place(on)}`;
+        const over = this.selectedAll.delete(app.pid);
+        const line = over ? UNKNOWN_LINE : this.lineOf(app.pid, on);
+        const others = new Map(this.lines);
+        const lost = this.linesLost.has(app.pid);
         const typed = await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));
+        if (!f.none && (label || place)) {
+          for (const [k, l] of others) if (k.startsWith(`${app.pid} `)) this.lines.set(k, l);
+          if (!lost) this.linesLost.delete(app.pid);
+        }
+        if (place) this.lines.set(at, afterTyping(line, call.text, ran?.weighed));
         this.noteUndo(app, { kind: 'menu', menu: this.platform === 'mac' ? 'typing' : undefined, what: 'the typing' });
         // Windows: the field was read before and after, so what arrived is known (typedCheck.ts); keys that went missing
         // in a field whose value can be set are put right once, and anything still wrong is said, never "Typed".

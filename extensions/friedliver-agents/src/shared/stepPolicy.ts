@@ -50,6 +50,11 @@ export interface Step {
   bare?: boolean;
   /** A key or typing that only moves, edits, copies or looks: nothing is asked for it when the agent did not say. */
   plain?: boolean;
+  /**
+   * Its Return runs a command in a console of its own language (consoleCommand.ts): what that was found to do. One that is
+   * not known to be harmless is asked for whatever the agent says; one that is needs no word of the agent's.
+   */
+  runs?: 'harmless' | 'unsure' | 'harmful';
   /** It opens what it is on (a double click, Ctrl+O): a program, in a file manager, is then run. */
   opens?: boolean;
   /** A list or a slider given its value: a page may take it at once. */
@@ -203,6 +208,11 @@ export function decide(given: Step): Decision {
   return worse(all.risk, alone.risk) === all.risk ? all : alone;
 }
 function weigh(given: Step): Decision {
+  // A command goes to nobody and hands in no form: only what it does counts. Never in a page, which can call any box a console.
+  if (given.runs && given.base !== 'browser' && given.base !== 'secrets') {
+    if (given.runs !== 'harmless') return { risk: 'caution' };
+    return given.effect === 'irreversible' ? { risk: 'caution', said: true } : { risk: given.base };
+  }
   // A question about unsaved work may stand in the page or the window beside its answers, where no dialog says it.
   const beside = given.question || ENTERS.has(given.how) || !saysNo(given.name) ? '' : ([...(given.form ?? []).filter((n) => /^(text|heading|static text|label|group)$/.test(n.role)).map((n) => n.name), pageQuestions(given.page)].find((t) => t.length <= 400 && asksOfWork(t)) ?? '');
   const step: Step = beside && answers(given.name, beside) === 'loses' ? { ...given, question: beside, suspected: GATED.has(given.suspected) ? given.suspected : 'caution' } : given;

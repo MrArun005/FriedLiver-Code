@@ -20,6 +20,8 @@ export interface ActedOn {
   typed?: string;
   /** The name of the control it is, or of the dialog's default button, says what it does. */
   label?: string;
+  /** It runs a command where that is typed (consoleCommand.ts): the command, when it is known. */
+  runs?: { command?: string };
 }
 export interface Inspected {
   /** What the approval is of, one line each: "To = sam@example.com", "Message = …". */
@@ -336,6 +338,15 @@ export function inspect(given: Parameters<typeof about>[0]): Inspected {
 function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; nodes: readonly Seen[]; truncated: boolean; on?: ActedOn; scope?: string }): Inspected {
   const { app, browser, risk, title, on } = o;
   const nodes = pagesNamed(o.nodes, browser);
+  // A command goes to nobody: nothing of a message can be missing from it. What runs is on the card, or that it is not known.
+  if (on?.runs) {
+    const { command } = on.runs;
+    const has = find(nodes, on);
+    return {
+      details: [`window = ${bareTitle(title)}`, ...(has?.focused ? [`keyboard = ${has.role} ${has.name}`] : []), `Command = ${command ?? 'not known'}`],
+      shows: [command === undefined ? 'Command: FriedLiver can’t read what is typed there. Look at it before you allow this.' : `Command: ${cut(command.trim(), 4000)}`],
+    };
+  }
   if (!readableWindow(nodes, browser)) return { details: [], shows: [], missing: browser ? 'what the page shows' : 'what its window shows' };
   const at = on ? find(nodes, on) : undefined;
   const label = on?.label ?? at?.name ?? on?.name ?? '';

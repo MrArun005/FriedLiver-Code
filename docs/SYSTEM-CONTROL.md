@@ -670,6 +670,15 @@ Paying, sending, deleting, submitting and changing who has access are let go in 
 - **What cannot be read is refused, with no card**: a page or window that cannot be read, a message with no recipient or
   no text to be seen, a payment with no amount, a text too long to be read to its end. The agent is told to hand that
   last step to the person.
+- **A command is weighed as a command** (`src/shared/consoleCommand.ts`), not as a message with no recipient. Where one is
+  typed: a place whose own name says so (Command Window, Console, REPL, Terminal), or one with no name in a program that is
+  worked in by commands; never a box in a page, which can call itself anything. In Octave, MATLAB, Python and R, and for
+  arithmetic in any other console, it goes on only when every name in it is known to compute, plot, show, read or set, or
+  is a variable such a command set. Anything else is asked for with the command on the card, whatever the agent says: one
+  that deletes, runs a program or a text, writes a file or reaches the network, a script or function FriedLiver does not
+  know, a text put together that may be code, and a prompt whose words it cannot read. What is typed is remembered where
+  the console does not say what it holds, and forgotten at any other key or click. In a terminal of an editor, what
+  deletes, publishes, overwrites, reaches out or hides its program is asked for; the rest is as Do it allows.
 - **An approval is for that one card's step, once, for two minutes.** It is used up by the request that acts, right after
   the window is read once more. Any difference (a recipient, a letter, a file, an amount, the address, which control has
   the keyboard, any other word shown in the dialog or the page, the button's own name) voids it; only a line
@@ -705,7 +714,7 @@ inside an attached file, only its name and size as the app shows them; and a cha
 last read and the press.
 
 Tests: `test/riskCases.test.ts` (four reviewers' blind steps and their attacks, with the agent's word, without it, and
-with an agent that always lies), `test/irreversible.test.ts` (every harm, every way to act, for the three systems, with a made-up desktop),
+with an agent that always lies), `test/consoles.test.ts` (commands), `test/irreversible.test.ts` (every harm, every way to act, for the three systems, with a made-up desktop),
 `test/safetyReal.test.ts` (a real Chrome through each system's real helper, CI's `safety` job), `test/browserShop.test.ts`
 (the built-in browser).
 
