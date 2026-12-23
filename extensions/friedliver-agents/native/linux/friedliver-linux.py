@@ -1133,6 +1133,21 @@ def drew(before, after):
     return False
 
 
+def spot_mark(w, px, py):
+    """A fingerprint of what is drawn around a point of the window (120 by 40), or ''."""
+    import hashlib  # noqa: PLC0415
+
+    now = picture(w)
+    if not now:
+        return ''
+    width, height, data = now
+    left, right = max(0, px - 60), min(width, px + 60)
+    h = hashlib.sha1()
+    for y in range(max(0, py - 20), min(height, py + 20)):
+        h.update(data[(y * width + left) * 4:(y * width + right) * 4])
+    return h.hexdigest()[:16]
+
+
 def look(w):
     """The window as it is before a key or a press, for `changed`: its picture and the windows there are."""
     now = picture(w) if w and not WAYLAND and not ENV.get('FL_UI_BACKGROUND') else None
@@ -1170,8 +1185,8 @@ def types_unchecked(front, target):
 
 
 def under(front, sx, sy):
-    """The deepest named control at a screen point, as point names it. A control that does not say where it is (a GTK
-    tab page) is looked through, to its children."""
+    """The deepest named control at a screen point, as point names it, with its id as a read gives it. A control that
+    does not say where it is (a GTK tab page) is looked through, to its children."""
     if not front:
         # Nothing of this window can be read: not "no control there", but not known.
         return {'role': '', 'name': '', 'area': True, 'secure': False, 'blind': True}
@@ -1179,42 +1194,35 @@ def under(front, sx, sy):
     def inside(r):
         return r[0] <= sx < r[0] + r[2] and r[1] <= sy < r[1] + r[3]
 
-    def deepest(node, depth):
-        if depth > 60:
+    def deepest(way):
+        """The way down to the innermost hit: [(control, its place in the one above)…]."""
+        if len(way) > 60:
             return None
-        for k in reversed(kids(node)):
+        for i, k in reversed(list(enumerate(kids(way[-1][0])))):
             if not has(k, 'SHOWING'):
                 continue
             r = extents(k)
             if r and r[0] > -1 and r[1] > -1:
                 if inside(r):
-                    return deepest(k, depth + 1) or [k]
+                    return deepest([*way, (k, i)]) or [*way, (k, i)]
             else:
-                found = deepest(k, depth + 1)
+                found = deepest([*way, (k, i)])
                 if found:
                     return found
         return None
 
-    chain, node = [], front
-    hit = deepest(front, 0)
-    # deepest returns the innermost hit; walk up from it to name the nearest named one (or a shown unnamed control).
-    node = hit[0] if hit else None
-    while node is not None and node != front:
+    # The innermost hit, then up from it to the nearest named one (or a shown unnamed control).
+    way = deepest([(front, 0)]) or []
+    while len(way) > 1:
+        node = way[-1][0]
         if is_secure(node):
             return {'secure': True}
         role = role_word(node)
         name = name_of(node, role)
         if name or role in SHOWN_UNNAMED:
-            chain.append((role, name))
-            break
-        try:
-            node = node.get_parent()
-        except Exception:  # noqa: BLE001
-            break
-    if not chain:
-        return {'role': '', 'name': '', 'area': True, 'secure': False}
-    role, name = chain[0]
-    return {'role': role, 'name': name, 'area': not name, 'secure': False}
+            return {'role': role, 'name': name, 'area': not name, 'secure': False, 'id': '.'.join(['0', *(str(i) for _, i in way[1:])])}
+        way.pop()
+    return {'role': '', 'name': '', 'area': True, 'secure': False}
 
 
 # ---- Keys and the pointer (xdotool) ----
@@ -1830,7 +1838,8 @@ def ui_main():
         found = under(front, *at)
         if found.get('secure'):
             finish({**size_of(g), 'trusted': True, 'secure': True})
-        finish({**size_of(g), 'trusted': True, **found})
+        # Of a window that says nothing, what is drawn there: an approval of a click is for that, and no other button.
+        finish({**size_of(g), 'trusted': True, **found, **({'mark': spot_mark(w, int(ARGS[2]), int(ARGS[3]))} if found.get('blind') else {})})
 
     if cmd == 'pointer':
         if len(ARGS) != 7 or not all(re.fullmatch(r'-?\d+', a) for a in ARGS[3:7]):

@@ -31,12 +31,18 @@ const MONEY = words([
 // A price: a currency sign, a currency code, or (as screen readers hear prices: Google Flights' "from 1241 US dollars")
 // the currency in words.
 const PRICE = /[$€£₹¥₩]\s?\d|\d[\d.,]*\s?(usd|eur|gbp|inr|jpy|aud|cad|(us |canadian |australian )?dollars?|euros?|(british )?pounds?( sterling)?|(indian )?rupees?|yen)\b/i;
+/** Who may see or change something: in an app and on a web page alike. */
+const ACCESS = [
+  'make (it |this )?public', 'anyone with (the|this) link', 'anyone can (view|see|edit|access)', 'change (the |their |your )?(role|permissions?|access|owner|ownership|visibility)', 'transfer ownership',
+  'make (an? |the )?(admin|administrator|owner|editor)', 'add (a )?collaborators?', '(give|allow|request|manage) access', 'general access',
+];
 const CAUTION = words([
   'delete', 'remove', 'erase', 'trash', 'discard', 'empty', 'wipe', 'format', 'reset', 'restore', 'revert', 'overwrite', 'replace', "don't save", 'dont save', 'uninstall', 'install',
   'sign out', 'log out', 'logout', 'deactivate', 'close account', 'cancel (subscription|membership|order|booking)', 'unsubscribe', 'block', 'report', 'revoke',
   'allow', 'grant', 'authori[sz]e', 'approve', 'accept', 'agree', 'confirm', 'merge', 'deploy', 'force', 'shut down', 'restart', 'erase all',
   // Closing can save or convert a file by itself (CI saw TextEdit turn a .txt into an .rtf on Close).
   'close', 'close window', 'close all', 'revert', 'revert to', 'quit', 'exit', 'move to trash',
+  ...ACCESS,
 ]);
 // Verbs only: a box named "Type a message" or "Email" is where you write, not what sends.
 const SEND = words(['send', 'send now', 'post', 'publish', 'reply', 'reply all', 'forward', 'submit', 'share', 'invite', 'tweet']);
@@ -222,7 +228,7 @@ export function aroundRisk(page: string | null, label = ''): UiRisk {
  */
 const FOR_GOOD = words([
   'delete', 'remove', 'erase', 'trash', 'discard', 'empty', 'wipe', 'format', 'reset', 'uninstall', 'permanently', 'move to trash', 'erase all', 'overwrite',
-  'close account', 'delete account', 'deactivate', 'cancel (subscription|membership|order|booking)', 'unsubscribe', 'revoke', 'authori[sz]e', 'grant', 'merge', 'deploy', 'force',
+  'close account', 'delete account', 'deactivate', 'cancel (subscription|membership|order|booking)', 'unsubscribe', 'revoke', 'authori[sz]e', 'grant', 'merge', 'deploy', 'force', ...ACCESS,
 ]);
 
 /** A control on a web page, read afresh from the page (browser.ts) just before it is asked about and again before acting. */
@@ -278,6 +284,23 @@ export function keysRisk(key: string): 'caution' | 'send' | 'none' {
 
 /** Apps where Return in the box you write in sends a message. */
 const MESSAGING = /^(slack|microsoft teams|teams|ms-teams|discord|messages|whatsapp|telegram|signal|mail|outlook|new outlook|thunderbird|skype|zoom|zoom\.us|messenger|wechat|line)$/i;
+/** Where files are kept: what is pressed there can delete them. */
+const FILES = /^(files|nautilus|org\.gnome\.nautilus|dolphin|thunar|nemo|caja|pcmanfm(-qt)?|file manager( pcmanfm)?|finder|file explorer|explorer)$/i;
+/**
+ * What pressing somewhere risks when nothing of the app's window can be read: in a browser, a messaging or mail app, the
+ * system's settings or a file manager it may pay, send, delete or allow something, so it is asked. In a drawing app, a
+ * game or a CAD window it is a stroke or a move.
+ */
+export const blindRisk = (app: string, browser: boolean, settings: boolean): 'caution' | 'none' => (browser || settings || MESSAGING.test(app.trim()) || FILES.test(app.trim()) ? 'caution' : 'none');
+
+/** A control that Return and Space press. */
+const PRESSED = /^(button|menu button|link|menu item|menu|tab|switch|checkbox|radio button|push button|toggle button|split button|dock item)$/i;
+export const isPressed = (role: string): boolean => PRESSED.test(role.trim());
+/** A box to look something up in: Return there finds, whatever else is on the page. */
+export const looksUp = (role: string, name: string): boolean => /^search field$/i.test(role.trim()) || /\b(search|find|filter|look ?up|go to|address)\b/i.test(readable(name));
+/** A place where text is edited: Backspace there takes a letter back. */
+export const editsText = (role: string): boolean => /^(text field|text area|document|search field|combo box)$/i.test(role.trim());
+
 /** A box for a message, a reply or a comment: Return there can send it. */
 const COMPOSER = /\b(message|messages|reply|compose|chat|comment|tweet|post|send|to:|subject)\b/i;
 /** Editors and word processors, where Return starts a new line and sends nothing. */
