@@ -150,7 +150,198 @@ def wait_until(ok, most_s=SETTLE_S, step_s=0.02):
         time.sleep(step_s)
 
 
+class XLib:
+    """The few questions every request asks the X server about its windows, asked through libX11 instead of starting
+    xprop, xwininfo or xdotool for each (a request asked about a dozen, 3 ms each). It answers in those tools' own
+    words, so what reads them is the same either way; anything it does not know, or cannot ask, is theirs as before."""
+
+    def __init__(self):
+        import ctypes  # noqa: PLC0415
+
+        self.c = c = ctypes
+        self.l = lib = c.CDLL('libX11.so.6')
+        lib.XOpenDisplay.restype = c.c_void_p
+        lib.XOpenDisplay.argtypes = [c.c_char_p]
+        lib.XDefaultRootWindow.restype = c.c_ulong
+        lib.XDefaultRootWindow.argtypes = [c.c_void_p]
+        lib.XInternAtom.restype = c.c_ulong
+        lib.XInternAtom.argtypes = [c.c_void_p, c.c_char_p, c.c_int]
+        lib.XGetAtomName.restype = c.c_void_p
+        lib.XGetAtomName.argtypes = [c.c_void_p, c.c_ulong]
+        lib.XFree.argtypes = [c.c_void_p]
+        lib.XGetWindowProperty.argtypes = [c.c_void_p, c.c_ulong, c.c_ulong, c.c_long, c.c_long, c.c_int, c.c_ulong] + [c.c_void_p] * 5
+        lib.XQueryPointer.argtypes = [c.c_void_p, c.c_ulong] + [c.c_void_p] * 7
+        lib.XTranslateCoordinates.argtypes = [c.c_void_p, c.c_ulong, c.c_ulong, c.c_int, c.c_int] + [c.c_void_p] * 3
+        lib.XGetWindowAttributes.argtypes = [c.c_void_p, c.c_ulong, c.c_void_p]
+        # A window that closed meanwhile is an answer ("not there"), not the end of this process (Xlib's own handler).
+        self.failed = False
+        kind = c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_void_p)
+
+        def on_error(_d, _e):
+            self.failed = True
+            return 0
+
+        self.handler = kind(on_error)
+        lib.XSetErrorHandler.argtypes = [kind]
+        lib.XSetErrorHandler.restype = c.c_void_p
+        lib.XSetErrorHandler(self.handler)
+        self.d = lib.XOpenDisplay(None)
+        if not self.d:
+            raise OSError('no display')
+        self.root = lib.XDefaultRootWindow(self.d)
+
+    def prop(self, w, name):
+        """(type, format, values or bytes), or None when the window does not have it; False when the window is gone."""
+        c = self.c
+        atom = self.l.XInternAtom(self.d, name.encode(), 1)
+        if not atom:
+            return None
+        kind, fmt, n, left, data = c.c_ulong(), c.c_int(), c.c_ulong(), c.c_ulong(), c.c_void_p()
+        self.failed = False
+        r = self.l.XGetWindowProperty(self.d, w, atom, 0, 1 << 16, 0, 0, c.byref(kind), c.byref(fmt), c.byref(n), c.byref(left), c.byref(data))
+        if r != 0 or self.failed:
+            return False
+        try:
+            if not kind.value or not data.value:
+                return None
+            if fmt.value == 32:
+                values = list((c.c_ulong * n.value).from_address(data.value))
+            elif fmt.value == 8:
+                values = c.string_at(data.value, n.value)
+            else:
+                return False
+            return self.atom(kind.value), fmt.value, values
+        finally:
+            if data.value:
+                self.l.XFree(data)
+
+    def atom(self, a):
+        name = self.l.XGetAtomName(self.d, a)
+        if not name:
+            return ''
+        try:
+            return self.c.string_at(name).decode('utf-8', 'replace')
+        finally:
+            self.l.XFree(name)
+
+    def xprop(self, w, name):
+        got = self.prop(w, name)
+        if got is False:
+            return None
+        if got is None:
+            return f'{name}:  not found.\n'
+        kind, fmt, v = got
+        if kind == 'WINDOW' and fmt == 32:
+            return f'{name}(WINDOW): window id # ' + ', '.join(hex(i) for i in v) + '\n'
+        if kind == 'CARDINAL' and fmt == 32:
+            return f'{name}(CARDINAL) = ' + ', '.join(str(i) for i in v) + '\n'
+        if kind == 'ATOM' and fmt == 32:
+            return f'{name}(ATOM) = ' + ', '.join(self.atom(i) for i in v) + '\n'
+        if name == 'WM_CLASS' and fmt == 8:
+            parts = v.decode('utf-8', 'replace').split('\0')
+            if not any('"' in q or '\\' in q for q in parts):
+                return f'{name}({kind}) = ' + ', '.join(f'"{q}"' for q in (parts[:-1] if parts[-1:] == [''] else parts)) + '\n'
+        return None
+
+    def size(self, w):
+        """xwininfo's lines for the window's place, size and whether it is shown."""
+        c = self.c
+
+        class Attributes(c.Structure):
+            _fields_ = [('x', c.c_int), ('y', c.c_int), ('width', c.c_int), ('height', c.c_int), ('border', c.c_int), ('depth', c.c_int), ('visual', c.c_void_p), ('root', c.c_ulong),
+                        ('klass', c.c_int), ('bit_gravity', c.c_int), ('win_gravity', c.c_int), ('backing_store', c.c_int), ('planes', c.c_ulong), ('pixel', c.c_ulong), ('save_under', c.c_int),
+                        ('colormap', c.c_ulong), ('map_installed', c.c_int), ('map_state', c.c_int), ('more', c.c_ulong * 8)]
+
+        at, gx, gy, child = Attributes(), c.c_int(), c.c_int(), c.c_ulong()
+        self.failed = False
+        if not self.l.XGetWindowAttributes(self.d, w, c.byref(at)) or self.failed:
+            return None
+        if not self.l.XTranslateCoordinates(self.d, w, at.root, -at.border, -at.border, c.byref(gx), c.byref(gy), c.byref(child)) or self.failed:
+            return None
+        shown = {0: 'IsUnMapped', 1: 'IsUnviewable', 2: 'IsViewable'}.get(at.map_state, '')
+        return f'  Absolute upper-left X:  {gx.value}\n  Absolute upper-left Y:  {gy.value}\n  Width: {at.width}\n  Height: {at.height}\n  Map State: {shown}\n'
+
+    def pixels(self, w, width, height):
+        """The window's pixels, 4 bytes each, or None."""
+        c = self.c
+
+        class Image(c.Structure):
+            _fields_ = [('width', c.c_int), ('height', c.c_int), ('xoffset', c.c_int), ('format', c.c_int), ('data', c.c_void_p), ('byte_order', c.c_int), ('unit', c.c_int), ('bit_order', c.c_int),
+                        ('pad', c.c_int), ('depth', c.c_int), ('row', c.c_int), ('bits', c.c_int)]
+
+        self.l.XGetImage.restype = c.POINTER(Image)
+        self.l.XGetImage.argtypes = [c.c_void_p, c.c_ulong, c.c_int, c.c_int, c.c_uint, c.c_uint, c.c_ulong, c.c_int]
+        self.l.XDestroyImage.argtypes = [c.POINTER(Image)]
+        self.failed = False
+        image = self.l.XGetImage(self.d, w, 0, 0, width, height, 0xFFFFFFFF, 2)
+        if not image:
+            return None
+        try:
+            i = image.contents
+            return c.string_at(i.data, i.row * i.height) if i.bits == 32 and i.row == width * 4 and not self.failed else None
+        finally:
+            self.l.XDestroyImage(image)
+
+    def answer(self, args):
+        """What the tool would print, or None to ask the tool itself."""
+        if args[0] == 'xprop' and len(args) == 3 and args[1] == '-root':
+            return self.xprop(self.root, args[2])
+        if args[0] == 'xprop' and len(args) == 4 and args[1] == '-id' and args[2].isdigit():
+            return self.xprop(int(args[2]), args[3])
+        if args[0] == 'xwininfo' and args[1:] == ('-root',):
+            return self.size(self.root)
+        if args[0] == 'xwininfo' and len(args) == 3 and args[1] == '-id' and args[2].isdigit():
+            return self.size(int(args[2]))
+        if args == ('xdotool', 'getactivewindow'):
+            got = self.prop(self.root, '_NET_ACTIVE_WINDOW')
+            return f'{got[2][0]}\n' if got and got[1] == 32 and got[2] and got[2][0] else None
+        if args == ('xdotool', 'getmouselocation'):
+            c = self.c
+            r, w, rx, ry, wx, wy, m = c.c_ulong(), c.c_ulong(), c.c_int(), c.c_int(), c.c_int(), c.c_int(), c.c_uint()
+            ok = self.l.XQueryPointer(self.d, self.root, *(c.byref(q) for q in (r, w, rx, ry, wx, wy, m)))
+            return f'x:{rx.value} y:{ry.value} screen:0 window:{w.value or r.value}\n' if ok else None
+        if args[:2] == ('xdotool', 'getwindowname') and len(args) == 3 and args[2].isdigit():
+            got = self.prop(int(args[2]), '_NET_WM_NAME')
+            return got[2].decode('utf-8', 'replace') + '\n' if got and got[0] == 'UTF8_STRING' and got[1] == 8 else None
+        return None
+
+
+_XLIB = None
+
+
+def xlib():
+    """This process's own connection to the X server, or None: opened at the first question, never before serve() forks."""
+    global _XLIB
+    if _XLIB is False or WAYLAND or not ENV.get('DISPLAY') or ENV.get('FL_UI_XTOOLS'):
+        return None
+    try:
+        _XLIB = _XLIB or XLib()
+    except Exception:  # noqa: BLE001
+        _XLIB = False
+    return _XLIB or None
+
+
+def ask_x(args):
+    """An X question answered without starting a program, or None."""
+    global _XLIB
+    if args[0] not in ('xprop', 'xwininfo', 'xdotool'):
+        return None
+    if args[0] == 'xdotool' and args[1] not in ('getactivewindow', 'getmouselocation', 'getwindowname'):
+        return None
+    lib = xlib()
+    if not lib:
+        return None
+    try:
+        return lib.answer(args)
+    except Exception:  # noqa: BLE001
+        _XLIB = False
+        return None
+
+
 def x(*args, data=None, timeout=TIMEOUT_S):
+    said = ask_x(args) if data is None else None
+    if said is not None:
+        return subprocess.CompletedProcess(list(args), 0, said, '')
     try:
         return subprocess.run(list(args), input=data, capture_output=True, text=True, timeout=timeout)
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
@@ -873,6 +1064,13 @@ def picture(w):
     g = geometry(w)
     if not g:
         return None
+    lib = xlib()
+    try:
+        data = lib.pixels(w, g['width'], g['height']) if lib else None
+    except Exception:  # noqa: BLE001
+        data = None
+    if data:
+        return g['width'], g['height'], data
     try:
         r = subprocess.run(['import', '-silent', '-window', str(w), '-depth', '8', 'rgba:-'], capture_output=True, timeout=TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
