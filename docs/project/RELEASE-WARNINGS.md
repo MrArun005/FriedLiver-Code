@@ -21,5 +21,9 @@ steady. (On 2026-12-22 an agent wrote that 1.0.2 "has the same weakness"; no fai
 
 ```markdown
 > [!WARNING]
-> **Known issue (added 23 December 2026): on Linux, "Hey Maya" may not be heard.** The automatic test for it failed on this version ("Hey Maya" was heard as "A Maya"), and the version should not have been released with a failed test. If Maya does not answer, click her and type. The Windows tests passed; the Mac tests were not run on this exact version.
+> **Known issues (added 23 December 2026)**
+> - **On Linux, "Hey Maya" may not be heard.** The automatic test for it failed on this version ("Hey Maya" was heard as "A Maya"), and the version should not have been released with a failed test. If Maya does not answer, click her and type.
+> - **Ubuntu 24.04: the `.deb` does not start** (it stops with "The SUID sandbox helper binary was found, but is not configured correctly"). A corrected version is being tested.
+> - **Windows: the Setup can crash on a first install.** Running it again usually works.
+> The Mac tests were not run on this exact version.
 ```

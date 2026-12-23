@@ -29,9 +29,9 @@ Linux)
   stays_up "the .deb" friedliver-companion
   sudo apt-get remove -y -qq friedliver-companion
   ! command -v friedliver-companion > /dev/null || fail "the .deb did not uninstall"
-  # The AppImage without FUSE: unpacked by itself. Its sandbox helper cannot be set up without root there.
+  # The AppImage, unpacked by itself: a CI machine has no FUSE.
   chmod +x "$image"
-  stays_up "the AppImage" env APPIMAGE_EXTRACT_AND_RUN=1 "$(realpath "$image")" --no-sandbox
+  stays_up "the AppImage" env APPIMAGE_EXTRACT_AND_RUN=1 "$(realpath "$image")"
   ;;
 MINGW* | MSYS* | CYGWIN*)
   setup=$(one "$dist"/*Setup*.exe)
@@ -48,15 +48,27 @@ MINGW* | MSYS* | CYGWIN*)
       $mine | Stop-Process -Force
       Start-Sleep 2
     }
-    $s = Start-Process $env:FL_SETUP -ArgumentList "/S" -Wait -PassThru
-    if ($s.ExitCode -ne 0) { throw "the Setup exited $($s.ExitCode)" }
+    # Five fresh installs: the Setup of electron-builder 25 crashed on some first installs (0xC0000005), not on all.
+    $exe = Join-Path $env:LOCALAPPDATA "Programs\friedliver-companion\FriedLiver Companion.exe"
+    foreach ($n in 1..5) {
+      $s = Start-Process $env:FL_SETUP -ArgumentList "/S" -Wait -PassThru
+      if ($s.ExitCode -ne 0) { throw "the Setup exited $($s.ExitCode) on fresh install $n" }
+      if (-not (Test-Path $exe)) { throw "fresh install $n left no $exe" }
+      Write-Host "fresh install ${n}: ok"
+      if ($n -eq 5) { break }
+      Get-Process | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
+      Start-Sleep 1
+      Start-Process (Join-Path (Split-Path $exe) "Uninstall FriedLiver Companion.exe") -ArgumentList "/S" -Wait
+      foreach ($i in 1..30) { if (-not (Test-Path $exe)) { break }; Start-Sleep 1 }
+      if (Test-Path $exe) { throw "it did not uninstall" }
+    }
     $keys = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*", "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*"
     $entry = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "FriedLiver Companion*" })
     if ($entry.Count -ne 1) { throw "the Setup left $($entry.Count) entries in Installed apps" }
     Write-Host "Installed: $($entry[0].DisplayName) $($entry[0].DisplayVersion)"
     Get-Process | Where-Object { $_.ProcessName -eq "FriedLiver Companion" } | Stop-Process -Force
     Start-Sleep 2
-    StaysUp "the Setup" (Join-Path $env:LOCALAPPDATA "Programs\friedliver-companion\FriedLiver Companion.exe")
+    StaysUp "the Setup" $exe
     $dir = Join-Path $env:TEMP "fl-companion-zip"
     Expand-Archive $env:FL_ZIP $dir -Force
     StaysUp "the zip" (Join-Path $dir "FriedLiver Companion.exe")
