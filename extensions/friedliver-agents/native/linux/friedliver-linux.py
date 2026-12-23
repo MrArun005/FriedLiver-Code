@@ -1004,12 +1004,16 @@ def set_number(e, value):
     if not v:
         return None
     # Only where the value is the number shown: "1.50 cm" may be counted in something else.
+    # And only where the app answers for it: Chrome says a number box has a value and gives an error when asked.
+    n = float(value)
     try:
         if abs(float((text_of(e) or '').strip()) - v.get_current_value()) > 1e-6:
             return None
-    except ValueError:
-        return None
-    n, low, high = float(value), v.get_minimum_value(), v.get_maximum_value()
+        low, high = v.get_minimum_value(), v.get_maximum_value()
+    except Exception as err:  # noqa: BLE001
+        if isinstance(err, ValueError) or app_went(err):
+            return None
+        raise
     if low < high and not low <= n <= high:
         fail(f'it takes a number from {low:g} to {high:g}')
     if not v.set_current_value(n):

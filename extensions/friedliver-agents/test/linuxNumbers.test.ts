@@ -4,14 +4,15 @@ import { describe, expect, it } from 'vitest';
 import { py, python } from './linuxPy';
 
 /** `set_number` on a control that shows `text` for the value 2, and takes 1 to 100. */
-const set = (value: string, o: { text?: string; role?: string; takes?: string } = {}) =>
+const set = (value: string, o: { text?: string; role?: string; takes?: string; answers?: string } = {}) =>
   py(`
 import io, contextlib
 held = {'v': 2.0}
+class GError(Exception): pass
 class V:
     def get_minimum_value(self): return 1.0
     def get_maximum_value(self): return 100.0
-    def get_current_value(self): return held['v']
+    def get_current_value(self): ${o.answers ?? "return held['v']"}
     def set_current_value(self, n): held['v'] = ${o.takes ?? 'n'}; return True
 class E:
     def get_role_name(self): return ${JSON.stringify(o.role ?? 'spin button')}
@@ -21,8 +22,9 @@ h.WORKER, said, r = True, io.StringIO(), 'refused'
 try:
     with contextlib.redirect_stdout(said): r = h.set_number(E(), ${JSON.stringify(value)})
 except h.Finished: pass
+except KeyError: r = 'KeyError'
 print(json.dumps({'r': r, 'v': held['v'], 'error': json.loads(said.getvalue() or '{}').get('error', '')}))
-`) as { r: boolean | null | 'refused'; v: number; error: string };
+`) as { r: boolean | null | 'refused' | 'KeyError'; v: number; error: string };
 
 describe.skipIf(!python)('a number put in a stepper', () => {
   it('is its value, and checked to be', () => {
@@ -32,6 +34,11 @@ describe.skipIf(!python)('a number put in a stepper', () => {
 
   it('is refused outside what it takes, never clipped', () => {
     expect(set('500')).toEqual({ r: 'refused', v: 2, error: 'it takes a number from 1 to 100' });
+  });
+
+  it('is filled as any field where the app gives no answer for its value (Chrome), and another error is not hidden', () => {
+    expect(set('3', { answers: "raise GError('atspi_error: Get failed (1)')" })).toEqual({ r: null, v: 2, error: '' });
+    expect(set('3', { answers: "raise KeyError('x')" })).toMatchObject({ r: 'KeyError' });
   });
 
   it('is filled as text in any other field, with units, or when it is no number', () => {
