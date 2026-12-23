@@ -465,6 +465,8 @@ themselves), the shell's processes as apps, and caution for security settings ([
 
 ## Roadmap (owner, 2026-12-23)
 
+Scope frozen by the owner, 2026-12-23: nothing is added to it without their word.
+
 The aim: match or exceed Skydive's desktop agent. FriedLiver should feel like an assistant that gets things done, not a
 chatbot operating a computer. One phase at a time; each change in its own commit, with tests and measurements before and
 after. Characters, voice, platforms and what is let go only with approval ([SYSTEM-CONTROL.md](SYSTEM-CONTROL.md),
@@ -509,7 +511,7 @@ voice recognition of the person, no enrollment, no further model and no model ca
 | Know who it is, where that matters | The system's own sign-in check (Touch ID, Windows Hello, the desktop's on Linux) |
 | Do the step | The gate there is (`src/host/authority.ts`) |
 
-An ordinary step takes a spoken yes while its approval is open. A sensitive one takes the system's check, whatever was
+A no always wins: said at any moment before the step is done, with or after a yes, it refuses the step. An ordinary step takes a spoken yes while its approval is open. A sensitive one takes the system's check, whatever was
 said.
 
 What must not pass for a yes:
