@@ -26,3 +26,9 @@ Updated 2026-12-23. In a published version unless said otherwise.
 | 20 | A nameless window of Octave's lets a typed number and Return go with nothing said, as at `8b8a4aa` | `8b8a4aa` and after | Open |
 | 21 | Two agents that ask for the same step, both allowed, do it twice | `8b8a4aa` and after | Open |
 | 22 | Average time of the 100 tasks: 29.1 s, target 25 s. Drawing (LibreCAD) and GIMP tasks take 90 to 115 s each | `49c4aef` | Open, phases B and C |
+| 23 | An app built with GTK (Audacity) froze for good after FriedLiver pressed a menu item that opens a dialog, through AT-SPI, and then a key: the item is clicked now | `8b8a4aa` to `18ffe9e` | Fixed in `cce5276`. Twice through Tone and Export by script; the benchmark task is still to show it |
+| 24 | A plan sent Return into a dialog that came up just after it was looked at (made by the speed work in `6f6720d`, found by the reviewer) | `6f6720d` to `18ffe9e`, never on `main` | Fixed in `cce5276`: compared in the moment the key goes. To be reviewed |
+| 25 | In a console, `open('links/a.txt')` goes on though the link may lead to a private file: the console's own folder is not known | `wip/a-next` | Known limit; unlikely |
+| 26 | `list.files('/home/x', all = TRUE)` (R's shortened name) lists hidden names, not what is in them; `y <- 1` then `y` may answer a question two commands back | `wip/a-next` | Known limit; unlikely |
+| 27 | No line for the person after a press that failed because the control was gone, nor when a step changed nothing and another one after it worked | `wip/a-next` | Open, small |
+| 28 | Benchmark machine: GIMP's crash files from earlier runs put "18 images were salvaged" before the next task (`gimp-scale` in the run of 24 December, `across-photo-and-note` later). They are set aside between tasks now, for every version measured from here on | the test desktop | Fixed; older runs had it |

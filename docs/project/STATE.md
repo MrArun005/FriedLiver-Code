@@ -1,6 +1,6 @@
 # Project state
 
-Updated 2026-12-24, 02:58 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
+Updated 2026-12-24, 04:15 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
 
 ## Now
 
@@ -21,8 +21,14 @@ Updated 2026-12-24, 02:58 IST. Facts are measured unless marked *estimate*. Rule
 - **All of Phase A is on `wip/a-next`**: A.1, the speed work, A.2, A.3, A.4 and the benchmark's evidence. The 100 tasks on
   `49c4aef`: 98 right, no unauthorized action, no false "done", 29.1 s on average (target 25 s). Two product changes since (`e927095`). A second reviewer's
   three rounds on A.2 to A.4 found a payment with no yes and commands that ran code; fixed, a fourth round is running.
-- **Open before Phase A closes:** all four platforms on one commit (Apple silicon has had no free machine since `8b8a4aa`), the
-  reviewer's fourth round, the 100 tasks again on the final commit, a fresh blind benchmark.
+- **Since then (`cce5276`):** the reviewer's rounds 4 to 6 found that a console command could read a private file with no card, that
+  an answer could be given to a console's question, and that the speed work could send Return into a dialog nobody was asked about; all
+  fixed, the last fixes not reviewed yet. A 7-step plan in LibreCAD went from 12.2 s to between 2.2 and 3.4 s.
+- **Four platforms on `e927095`:** safety suites passed on Windows, Linux, Intel Mac and, for the first time, Apple silicon. Windows coverage:
+  38 of 42 worked, 3 checked up to the card, 1 failed (a drawn button, since changed). The overlap scenario failed at its drawing (the test chose
+  no pen in a narrow window). The full Apple silicon job got no machine.
+- **Open before Phase A closes:** review of the last fixes, all four platforms on the final commit with the full Apple silicon job, the
+  100 tasks again on it, a fresh blind benchmark. Average time was 29.1 s on `49c4aef`; the target is under 25 s.
 - **Speed (`wip/perf`, `9b8a924`):** fewer window reads and no fixed waits, the same checks. Measured on Linux only: opening a
   text file 5.3 to 1.2 s, a LibreCAD plan of 3 steps 17.4 to 6.7 s, a Calc plan of 6 steps 8.7 to 4.6 s. To go in after A.1's fixes.
 - **Release gate:** PR #112 (`chore/release-rules`), not merged without the owner's word. Benchmark runs that say their own
