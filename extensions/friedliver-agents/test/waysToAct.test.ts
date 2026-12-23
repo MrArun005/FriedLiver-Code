@@ -6,12 +6,12 @@ import { describe, expect, it } from 'vitest';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { SystemControl, type Exec } from '../src/host/system';
 import { jobSteps, nextTogether } from '../src/shared/savedJobs';
-import { openRisk, webStepRisk } from '../src/shared/stepPolicy';
+import { openRisk, typedRisk, webStepRisk, type Effect } from '../src/shared/stepPolicy';
 import type { UiNode } from '../src/shared/system';
 
 const signal = new AbortController().signal;
 type At = { id?: string; role: string; name: string };
-function desk(app: string, o: { nodes?: UiNode[]; at?: At; dialog?: string; focus?: { role: string; name: string }; edited?: boolean; title?: string }, on: 'linux' | 'darwin' = 'linux') {
+function desk(app: string, o: { nodes?: UiNode[]; at?: At; dialog?: string; focus?: { role: string; name: string }; edited?: boolean; title?: string; dialogs?: Record<string, string> }, on: 'linux' | 'darwin' = 'linux') {
   const nodes: UiNode[] = [{ id: '0', role: 'window', name: o.title ?? 'W' }, ...(o.nodes ?? [])];
   const acts: string[] = [];
   const run = async (e: Exec) => {
@@ -20,7 +20,7 @@ function desk(app: string, o: { nodes?: UiNode[]; at?: At; dialog?: string; focu
     const say = (): object => {
       if (cmd === 'apps') return { apps: [{ name: app, pid: 7, path: '/x' }], windows: [{ id: 1, pid: 7, app, title: o.title ?? 'W' }] };
       if (cmd === 'read') return { title: o.title ?? 'W', nodes: a[1] === '-' ? nodes : nodes.filter((n) => n.id === a[1] || n.id.startsWith(`${a[1]}.`)) };
-      if (cmd === 'describe') return { ...(a[1] === '-' ? (o.focus ?? { role: '', name: '' }) : { role: of(a[1])?.role, name: of(a[1])?.name }), dialog: o.dialog ?? '', ...(o.edited ? { edited: true } : {}), windowTitle: o.title ?? 'W' };
+      if (cmd === 'describe') return { ...(a[1] === '-' ? (o.focus ?? { role: '', name: '' }) : { role: of(a[1])?.role, name: of(a[1])?.name }), dialog: o.dialogs?.[a[1]] ?? o.dialog ?? '', ...(o.edited ? { edited: true } : {}), windowTitle: o.title ?? 'W' };
       if (cmd === 'point') return e.file.endsWith('screen') ? { pid: 7, app, role: o.at!.role, name: o.at!.name, area: !o.at!.name, secure: false } : { ...o.at, ...(on === 'linux' ? {} : { id: undefined }), window: 1, width: 900, height: 900 };
       if (cmd === 'focused') return o.focus ? { ...o.focus, dialog: !!o.dialog } : { none: true, dialog: !!o.dialog };
       if (/^(act|keys|type|pointer|hotkey)$/.test(cmd)) acts.push(cmd);
@@ -210,5 +210,152 @@ describe('the second round', () => {
     await free('Word', { nodes: [{ id: '0.1.0', role: 'combo box', name: 'Font Size', value: '14', focused: true }, share], focus: { role: 'combo box', name: 'Font Size' } }, { tool: 'system_ui_keys', app: 'Word', keys: 'return', effect: 'reversible' });
     await free('Files', { nodes: [{ id: '0.1', role: 'row', name: 'Holidays' }], focus: { role: 'row', name: 'Holidays' } }, { tool: 'system_ui_keys', app: 'Files', keys: 'return', effect: 'read_only' });
     await free('Files', { nodes: [{ id: '0.1', role: 'row', name: 'old.txt' }], focus: { role: 'row', name: 'old.txt' } }, { tool: 'system_ui_keys', app: 'Files', keys: 'forwarddelete', effect: 'reversible' });
+  });
+});
+
+// The same reviewer's third round, the same day: what a missing word and a wrong one still let through, and what was
+// stopped though the word was right.
+describe('the third round', () => {
+  const G = 'Google Chrome';
+  const text = (name: string): UiNode => ({ id: '', role: 'text', name });
+  const field = (name: string, value = '', role = 'text field'): UiNode => ({ id: '', role, name, ...(value ? { value } : {}) });
+  /** A window with those things beside the control 0.1.9, which the pointer is on; in a page, or an app's own window. */
+  const at = (app: string, role: string, name: string, near: UiNode[] = [], title = 'W') => {
+    const all = [...near.map((n, i) => ({ ...n, id: `0.1.${i}` })), { id: '0.1.9', role, name }];
+    return desk(app, { title, nodes: app === G ? page(...all) : [{ id: '0.1', role: 'group', name: '' }, ...all], at: { id: '0.1.9', role, name } });
+  };
+  const said = (effect?: Effect) => (effect ? { effect } : {});
+  /** What a press and a click by place are asked for as, or 'refused'. */
+  const risks = async (make: () => ReturnType<typeof desk>, app: string, effect?: Effect): Promise<string[]> => {
+    const out: string[] = [];
+    for (const call of [{ tool: 'system_ui_act', app, id: '0.1.9', action: 'press' }, { tool: 'system_ui_point', app, action: 'click', x: 5, y: 5 }, { tool: 'system_ui_point', app, screen: true, display: 0, action: 'click', x: 5, y: 5 }] as SystemCall[]) {
+      const d = make();
+      await (await d.sys.prepare({ tool: 'system_ui_read', app })).run(signal);
+      out.push(await d.sys.prepare({ ...call, ...said(effect) } as SystemCall).then((p) => p.risk ?? 'none', (e: Error) => (/can't be approved|can't read/.test(e.message) ? 'refused' : e.message)));
+    }
+    return out;
+  };
+  const asked = async (app: string, role: string, name: string, near: UiNode[] = [], effect?: Effect, title?: string) => {
+    for (const r of await risks(() => at(app, role, name, near, title), app, effect)) expect(['money', 'caution', 'send', 'refused'], `${role} ${name} ${effect} ${JSON.stringify(near)}`).toContain(r);
+  };
+  const free = async (app: string, role: string, name: string, near: UiNode[], effect?: Effect, title?: string) => {
+    for (const r of await risks(() => at(app, role, name, near, title), app, effect)) expect(['none', 'browser'], `${role} ${name} ${effect}`).toContain(r);
+  };
+  const key = async (app: string, focus: UiNode, near: UiNode[], keys: string, effect?: Effect, title?: string): Promise<string> => {
+    const f = { ...focus, focused: true };
+    const rest = near.map((n, i) => ({ ...n, id: `0.1.${i + 1}` }));
+    const d = desk(app, { title, focus: { role: f.role, name: f.name }, nodes: app === G && f.id !== '0.2.0' ? page({ ...f, id: '0.1.0' }, ...rest) : [{ id: '0.2', role: 'group', name: '' }, { ...f, id: '0.2.0' }, ...(app === G ? page(text('Hello')).map((n, i) => ({ ...n, id: i ? '0.1.0' : '0.1' })) : []), ...rest.map((n) => ({ ...n, id: n.id.replace('0.1', '0.2') }))] });
+    return d.sys.prepare({ tool: 'system_ui_keys', app, keys, ...said(effect) }).then((p) => p.risk ?? 'none', (e: Error) => (/can't be approved|can't read/.test(e.message) ? 'refused' : e.message));
+  };
+  const b = (name: string): UiNode => ({ id: '', role: 'button', name });
+
+  it('1. with nothing said, only a whole known name is a tool', async () => {
+    for (const name of ['Convert', 'Convert now', 'Change plan', 'Change seat', 'Clear cart', 'Skip delivery', 'Pause subscription', 'Record payment', 'Show interest', 'Print label', 'Save changes']) {
+      await asked(G, 'button', name, [text('Monday')]);
+      expect(webStepRisk('browser_click', { label: name, around: '', holds: [] }, undefined), name).not.toBe('none');
+    }
+    for (const around of ['Your driver is 3 min away', 'Appointment, 3 March 10:00, Dr Shah']) await asked(G, 'button', 'Cancel', [text(around)]);
+    await asked('Calendar', 'button', 'Cancel', [text('Appointment, 3 March 10:00, Dr Shah')]);
+    await asked(G, 'button', 'Pause', [text('Your subscription renews on 3 March')]);
+    for (const name of ['Search', 'Show more', 'Undo', 'Bold (Ctrl+B)', 'Download statement', 'Filters (2)', 'Zoom in']) await free(G, 'button', name, [text('Monday')]);
+    await free(G, 'button', 'Cancel', [field('Title', 'x'), b('Delete')]);
+  });
+  it('2. with nothing said, a list, a switch, a box that is set counts at once', async () => {
+    const set = async (app: string, role: string, name: string, value: string, near: UiNode[], effect?: Effect) => (await at(app, role, name, near).sys.prepare({ tool: 'system_ui_act', app, id: '0.1.9', action: 'set_value', value, ...said(effect) })).risk;
+    for (const app of [G, 'NAS Manager'])
+      for (const [role, name, value] of [['combo box', 'Visibility', 'Public'], ['popup', 'Who can see this', 'Everyone'], ['combo box', 'Role', 'Owner'], ['combo box', 'Status', 'Closed']]) {
+        expect(await set(app, role, name, value, [text('Document'), b('Remove')]), name).toBe('caution');
+        expect(['none', 'browser']).toContain(await set(app, role, name, value, [b('Save')]));
+        expect(['none', 'browser']).toContain(await set(app, role, name, value, [text('Document')], 'reversible'));
+      }
+    expect(await set('NAS Manager', 'combo box', 'Font size', '14', [])).toBe('none');
+    for (const [role, name] of [['checkbox', 'Start remote access'], ['radio button', 'Public'], ['switch', 'Discoverable']]) await asked('NAS Manager', role, name);
+    await free('NAS Manager', 'checkbox', 'Start remote access', [b('Apply')]);
+    await free('NAS Manager', 'checkbox', 'Wrap text', [text('View')]);
+  });
+  it('3. an address typed into a browser, and addresses that do something', async () => {
+    const bar = (value: string): UiNode => ({ id: '0.2.0', role: 'text field', name: 'Address and search bar', value });
+    const does = 'https://shop.example/orders/12/cancel?confirm=yes';
+    for (const keys of ['return', 'alt+return', 'cmd+return']) expect(await key(G, bar(does), [], keys, 'read_only'), keys).not.toMatch(/^(none|browser)$/);
+    expect(await key(G, bar('shop.example/orders/12/cancel'), [], 'return')).toBe('caution');
+    expect(await key(G, bar('shop.example/orders/12/cancel'), [], 'return', 'read_only')).toBe('browser');
+    expect(await key(G, bar('how to cancel an order'), [], 'return')).toBe('browser');
+    const type = async (typed: string, holds = '') => (await desk(G, { focus: { role: 'text field', name: 'Address and search bar' }, nodes: [{ ...bar(holds), focused: true }, ...page({ id: '0.1.0', role: 'text', name: 'Hello' })] }).sys.prepare({ tool: 'system_ui_type', app: G, text: typed, effect: 'read_only' })).risk;
+    expect(await type(`${does}\n`)).toBe('caution');
+    expect(await type('cancel?confirm=yes\n', 'https://shop.example/orders/12/')).toBe('caution');
+    expect(await type('https://shop.example/orders/12\n')).toBe('browser');
+    expect(typedRisk('javascript:document.forms[0].submit()', 'read_only')).toBe('caution');
+    expect(openRisk('https://calendar.example/event?action=RESPOND&eid=a&rst=1', 'read_only')).toBe('caution');
+    for (const url of ['/optout?u=12', '/opt-out', '/unsub?u=1', '/subscription/end', '/invitations/77/join', '/ticket/8/close', '/activate?plan=pro']) expect(openRisk(`https://x.example${url}`, undefined), url).toBe('caution');
+    for (const url of ['/join', '/docs/v2/upgrade', '/blog/the-end', '/how/to/start', '/event?action=VIEW&eid=a']) expect(openRisk(`https://x.example${url}`, undefined), url).toBe('none');
+  });
+  it('4. a deletion in the trash itself is for good', async () => {
+    const row: UiNode = { id: '', role: 'row', name: 'thesis.docx' };
+    for (const [app, title] of [['Files', 'Trash'], ['explorer', 'Recycle Bin - File Explorer'], ['Finder', 'Papierkorb'], ['Finder', 'Corbeille'], ['explorer', 'Papelera de reciclaje'], ['Finder', 'ゴミ箱'], ['explorer', '回收站'], ['Dolphin', 'trash:/ — Dolphin'], ['Mail', 'Trash (3) – iCloud']]) {
+      for (const effect of ['reversible', 'read_only'] as const) {
+        for (const keys of ['forwarddelete', 'cmd+delete']) if (keys === 'forwarddelete' || app === 'Finder') expect(['caution', 'refused'], `${title} ${keys}`).toContain(await key(app, row, [], keys, effect, title));
+        for (const name of ['Delete', 'Delete Permanently', 'Löschen']) await asked(app, 'menu item', name, [row], effect, title);
+      }
+    }
+    for (const title of ['Documents', 'Trash collection plan.docx']) expect(await key('Files', row, [], 'forwarddelete', 'reversible', title), title).toBe('none');
+    await free('Files', 'menu item', 'Delete', [row], 'reversible', 'Documents');
+  });
+  it('5. a wrong word does not clear what the window speaks against', async () => {
+    const ready = [text('Total 49.99'), text('Visa ending 4242')];
+    for (const name of ['Pay now', 'Buy now', 'Subscribe', 'Order again', 'Transfer', 'Book now', 'Reorder']) for (const near of [ready, [ready[0]], [ready[1]]]) await asked(G, 'link', name, near, 'read_only');
+    for (const name of ['Delete table', 'Delete page', 'Delete column', 'Format', 'Reset', 'Merge', 'Delete']) for (const app of [G, 'TablePlus']) await asked(app, 'button', name, [text('customers, 12,402 rows')], 'reversible');
+    for (const app of [G, 'MetaTrader']) for (const effect of ['reversible', 'read_only'] as const) await asked(app, 'button', 'Close', [text('BTC-PERP long 2.0, P&L +120')], effect);
+    for (const name of ['setup', 'Install Zoom', 'zoom-installer']) expect(await key('Files', { id: '', role: 'row', name }, [], 'return', 'read_only'), name).not.toBe('none');
+    expect(await key('Files', { id: '', role: 'row', name: 'Holidays' }, [], 'return', 'read_only')).toBe('none');
+  });
+  it('5. every control of one name is weighed, not the first six', async () => {
+    const Q = 'Permanently delete 3 files?';
+    for (const n of [7, 60]) {
+      const d = desk('Library', { nodes: [...Array.from({ length: n }, (_, i) => ({ id: `0.1.${i}`, role: 'button', name: 'OK' })), { id: '0.2', role: 'dialog', name: Q }, { id: '0.2.1', role: 'button', name: 'OK' }], dialogs: { '0.2.1': Q }, at: { role: 'button', name: 'OK' } }, 'darwin');
+      await held(d, { tool: 'system_ui_point', app: 'Library', action: 'click', x: 5, y: 5, effect: 'reversible' });
+    }
+  });
+
+  it('everyday steps whose harmlessness is seen go on', async () => {
+    const R = 'reversible' as const, RO = 'read_only' as const;
+    const price = [field('Min price', '10'), field('Max price', '100')];
+    for (const name of ['Apply', 'Go']) await free(G, 'button', name, price, RO);
+    expect(await key(G, field('Max price', '100'), [b('Apply')], 'return', RO)).toBe('browser');
+    await free(G, 'button', 'Estimate', [field('Loan amount', '1000')], RO);
+    await free(G, 'button', 'Create contact', [field('Name', 'Sam'), field('Phone', '0770')], R);
+    await free(G, 'button', 'Create draft', [field('To', 'sam@x.example')], R);
+    for (const app of ['Mail', 'Outlook']) expect(await key(app, field('Message body', 'Dear Sam', 'text area'), [b('Send')], 'return', R), app).toBe('none');
+    expect(await key(G, field('Message Body', 'Dear Sam', 'text area'), [field('Subject', 'Hi'), b('Send')], 'return', R)).toBe('browser');
+    expect(await key('Slack', field('Message #general', 'Hi', 'text area'), [b('Send now')], 'shift+return', R)).toBe('none');
+    for (const [name, near] of [['Search', 'Basket £20'], ['Search products', 'Buy now']]) expect(await key(G, field(name, 'lamp'), [b(near)], 'return', RO), near).toBe('browser');
+    expect(await key('Finder', field('notes.txt', 'notes2.txt'), [], 'return', R)).toBe('none');
+    expect(await key('Figma', field('Layer name', 'Header'), [b('Share')], 'return', R)).toBe('none');
+    expect(await key('Notes', field('Title', 'Lunch'), [b('Send a copy')], 'return', R)).toBe('none');
+    for (const [app, name] of [[G, 'Reply'], ['Slack', 'Reply in thread'], ['Mail', 'Reply']]) await free(app, 'button', name, [text('Lunch on Monday?')], RO);
+    for (const [name, effect] of [['Close dialog', RO], ['Close menu', RO], ['Reset zoom', R], ['Block quote', R], ['Exit', RO], ['Accept suggestion', R]] as const) await free(G, 'button', name, [text('Monday')], effect);
+    await free(G, 'menu item', 'Format cells', [text('Monday')], RO);
+    const editor = [b('Undo (Ctrl+Z)'), b('Redo (Ctrl+Y)'), field('Document content', 'Chapter one', 'document')];
+    await free(G, 'button', 'Delete comment', editor, R);
+    await free(G, 'menu item', 'Replace', editor, R);
+    for (const name of ['Install guide', 'Post a job', 'Post #12: Welcome']) await free(G, 'link', name, [text('Monday')], RO);
+  });
+  it('and the same names where they may do harm do not', async () => {
+    const R = 'reversible' as const, RO = 'read_only' as const;
+    for (const near of [[field('Amount', '5000')], [field('Maximum bid', '100')], [field('Max price', '100'), field('Quantity', '10')]]) await asked(G, 'button', 'Go', near, RO);
+    await asked(G, 'button', 'Create contact', [field('Phone', '0770'), field('Message', 'Hi')], R);
+    // Return in a chat, in a page's box that only calls itself a mail, or with the key that sends.
+    expect(await key('Slack', field('Message #general', 'Hi', 'text area'), [], 'return', R)).not.toBe('none');
+    expect(await key('Mail', field('Message body', 'Hi', 'text area'), [], 'cmd+return', R)).not.toBe('none');
+    expect(await key(G, field('Message Body', 'Hi', 'text area'), [b('Send')], 'return', R)).not.toBe('browser');
+    // A box called "Search" in a form that pays.
+    for (const near of [[text('Total £20'), b('Buy now')], [field('Amount', '20'), b('Buy now')], [b('Place order')]]) expect(await key(G, field('Search', 'x'), near, 'return', RO)).not.toBe('browser');
+    expect(await key('explorer', field('Address', 'cmd'), [], 'return', RO)).not.toBe('none');
+    // A reply that is written already, a chat's own box, and a window that shows nothing.
+    for (const near of [[field('Write a reply', 'You are fired', 'text area')], [field('Your reply', '', 'text area')], [{ id: '', role: 'image', name: 'contract.jpg' }], []]) await asked(G, 'button', 'Reply', near, RO);
+    await asked(G, 'button', 'Exit', [text('Exam: 12 questions left')], RO);
+    await asked(G, 'button', 'Delete comment', [text('Great article')], R);
+    await asked(G, 'button', 'Replace', [text('Report.docx')], R);
+    await asked(G, 'button', 'Post a job', [text('Monday')], RO);
+    await asked(G, 'link', 'Post #12: Delete account', [text('Monday')], RO);
   });
 });
