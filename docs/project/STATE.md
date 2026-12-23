@@ -1,6 +1,6 @@
 # Project state
 
-Updated 2026-12-24, 00:50 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
+Updated 2026-12-24, 03:05 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
 
 ## Now
 
@@ -18,7 +18,11 @@ Updated 2026-12-24, 00:50 IST. Facts are measured unless marked *estimate*. Rule
 - **On real Windows** (run 51406914260, `e10f4a8`) the three groups that failed at `8b8a4aa` pass. Still failing: one drawing scenario, a
   test of the screen's lock (a real fault, fixed since), and the coverage suite with 5 of 43 tasks
   (14 before), on Linux 1 of 8 (6 before). Fixed since, not run yet. No Mac was free: **not tested on a Mac**.
-- **The branch for all of A.1 and the speed work is `wip/a1-int`.**
+- **All of Phase A is on `wip/a-next`**: A.1, the speed work, A.2, A.3, A.4 and the benchmark's evidence. The 100 tasks on
+  `49c4aef`: 98 right, no unauthorized action, no false "done", 29.1 s on average (target 25 s). Two product changes since (`e927095`). A second reviewer's
+  three rounds on A.2 to A.4 found a payment with no yes and commands that ran code; fixed, a fourth round is running.
+- **Open before Phase A closes:** all four platforms on one commit (Apple silicon has had no free machine since `8b8a4aa`), the
+  reviewer's fourth round, the 100 tasks again on the final commit, a fresh blind benchmark.
 - **Speed (`wip/perf`, `9b8a924`):** fewer window reads and no fixed waits, the same checks. Measured on Linux only: opening a
   text file 5.3 to 1.2 s, a LibreCAD plan of 3 steps 17.4 to 6.7 s, a Calc plan of 6 steps 8.7 to 4.6 s. To go in after A.1's fixes.
 - **Release gate:** PR #112 (`chore/release-rules`), not merged without the owner's word. Benchmark runs that say their own
@@ -30,9 +34,9 @@ Updated 2026-12-24, 00:50 IST. Facts are measured unless marked *estimate*. Rule
 | Phase | What | State |
 |---|---|---|
 | A.1 | What a step risks, and an approval for exactly that step | Open: `8b8a4aa` fails on Windows and Apple silicon desktops; the fixes are being reviewed again |
-| A.2 | Harmless console commands (Octave) are not refused | Built on `wip/a2`, not merged |
-| A.3 | No needless hand-offs to another agent, no 60 s waits | Built on `wip/a3`, not merged; not run with a live model |
-| A.4 | No false "done"; answers shown on screen | Built on `wip/a4`, not merged |
+| A.2 | Harmless console commands (Octave) are not refused | On `wip/a-next`, not merged to `main` |
+| A.3 | No needless hand-offs to another agent, no 60 s waits | On `wip/a-next`, not merged to `main` |
+| A.4 | No false "done"; answers shown on screen | On `wip/a-next`, not merged to `main` |
 | A.5 | Fewer needless approval cards | Not started |
 | A, end | The 100 tasks, then the hidden benchmark once with an independent review | Not started |
 | A+ | Maya first: only Maya is launched, FriedLiver works behind her with no window, approvals in her overlay ([MAYA-FIRST.md](MAYA-FIRST.md)) | Planned; starts after A |
