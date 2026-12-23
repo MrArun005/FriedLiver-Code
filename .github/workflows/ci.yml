@@ -515,7 +515,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # Two kinds of Mac: GitHub's Apple silicon ones are at times all taken, and the job is then given up.
+        os: [macos-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
