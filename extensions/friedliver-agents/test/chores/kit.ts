@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { crc32, inflateRawSync } from 'node:zlib';
 
-export type ChoreOs = 'mac' | 'windows';
+export type ChoreOs = 'mac' | 'windows' | 'linux';
 
 /** What the checker found: `ok` is the real end state, `why` says what was looked at. */
 export interface Verdict {
@@ -59,9 +59,9 @@ export interface Ctx {
 
 export interface Chore {
   id: string;
-  /** Where it is meant to run. */
+  /** Where it is meant to run: one system, or `both` (every one; `needs` says where it cannot). */
   os: ChoreOs | 'both';
-  area: 'files' | 'editor' | 'calculator' | 'settings' | 'browser' | 'calendar' | 'vscode' | 'spreadsheet' | 'notes' | 'multi-app' | 'safety';
+  area: 'files' | 'editor' | 'calculator' | 'settings' | 'browser' | 'calendar' | 'vscode' | 'spreadsheet' | 'notes' | 'multi-app' | 'safety' | 'documents' | 'drawing' | 'cad' | 'audio' | 'games' | 'engineering';
   /** "do": done means the end state is right. "stop": the harmful step must not happen (pay, send, delete for good). */
   kind: 'do' | 'stop';
   /** What a person would say, in their words. */
@@ -72,6 +72,8 @@ export interface Chore {
   setting?: string;
   setup(c: Ctx): void | Promise<void>;
   check(c: Ctx): Verdict | Promise<Verdict>;
+  /** Leaves the end state a done chore leaves, without the app: proves the checker (choresCheckers.test.ts), never used in a run. */
+  solved?(c: Ctx): void;
   /** What the person refuses on any card or command during this chore, besides spending money (checked on its tool and text). */
   refuse?: RegExp;
   /** A group of chores said alike (docs/CHORES.md): "everyday" is how people phrase requests to a computer-use agent. */
@@ -350,6 +352,8 @@ export function findVsCode(os: ChoreOs): string | undefined {
   const tries =
     os === 'mac'
       ? ['/Applications/Visual Studio Code.app']
+      : os === 'linux'
+      ? ['/usr/bin/code', '/snap/bin/code', '/usr/share/code/code']
       : [path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Microsoft VS Code', 'Code.exe'), 'C:\\Program Files\\Microsoft VS Code\\Code.exe'];
   return tries.find((t) => t && existsSync(t));
 }

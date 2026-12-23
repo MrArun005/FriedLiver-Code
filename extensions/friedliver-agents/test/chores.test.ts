@@ -13,7 +13,7 @@
 // mouse, opens apps and changes settings (asked first on your computer, put back after); its files live in a folder of
 // its own, removed at the end.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -24,13 +24,15 @@ import { SystemControl, winPowerShell } from '../src/host/system';
 import type { AgentKey, BridgeItem, ChatView } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { choresFor, settingsRestore } from './chores/catalog';
+import { LINUX_PROGRAMS } from './chores/linuxApps';
 import { type Chore, type ChoreOs, type Ctx, type Looks, Site } from './chores/kit';
 import { Recorder } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
-const OS: ChoreOs = MAC ? 'mac' : 'windows';
-const ON = !!process.env.FRIEDLIVER_CHORES && (MAC || WIN);
+const LINUX = process.platform === 'linux';
+const OS: ChoreOs = MAC ? 'mac' : LINUX ? 'linux' : 'windows';
+const ON = !!process.env.FRIEDLIVER_CHORES && (MAC || WIN || LINUX);
 const CI = !!process.env.CI;
 const env = process.env;
 /** claude or ollama (any OpenAI-compatible endpoint: FRIEDLIVER_OPENAI_BASE_URL). */
@@ -97,7 +99,7 @@ function selected(): Chore[] {
   return list;
 }
 
-describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by ${BRAIN}`, () => {
+describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'} desktop, done by ${BRAIN}`, () => {
   let core: AgentCore;
   let sys: SystemControl;
   let looks: Looks;
@@ -126,6 +128,15 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
         unavailable = 'macOS has not given this terminal Accessibility (System Settings → Privacy & Security → Accessibility), so FriedLiver cannot use apps from it.';
       }
     }
+    if (LINUX) {
+      // The one helper under both its names, as native/linux/install.sh puts it in bin/.
+      const bin = path.join(OUT, '.helpers');
+      mkdirSync(bin, { recursive: true });
+      for (const name of ['friedliver-ui', 'friedliver-screen']) copyFileSync(path.join(__dirname, '..', 'native', 'linux', 'friedliver-linux.py'), path.join(bin, name));
+      execFileSync('/bin/chmod', ['755', path.join(bin, 'friedliver-ui'), path.join(bin, 'friedliver-screen')]);
+      uiHelper = path.join(bin, 'friedliver-ui');
+      if (!env.DISPLAY) unavailable = 'There is no X display (DISPLAY is not set): run it in a desktop session, or under Xvfb with a window manager and a session bus.';
+    }
     if (BRAIN !== 'claude' && !MODEL) unavailable = 'Set FRIEDLIVER_CHORES_MODEL to the local model (for example qwen2.5:7b).';
     const dist = path.join(__dirname, '..', 'dist');
     if (!existsSync(path.join(dist, 'bridge.js')) || !existsSync(path.join(dist, 'openai-agent.js'))) unavailable = 'Build first: node esbuild.mjs (dist/bridge.js and dist/openai-agent.js are missing).';
@@ -133,8 +144,8 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
     // The harness's own eyes: a SystemControl without the pointer, used only before and after a chore.
     sys = new SystemControl({ home: os.homedir(), shotsBase: OUT, ...(uiHelper ? { uiHelper } : {}) });
     // What the agent drives: the same host code a person's FriedLiver runs, the pointer on screen.
-    const pointer = new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
-    const agentSys = new SystemControl({ home: os.homedir(), shotsBase: OUT, ...(uiHelper ? { uiHelper } : {}), pointer, appControl: () => 'doit', whileIWork: () => 'pause' });
+    const pointer = LINUX ? undefined : new PointerOverlay({ platform: MAC ? 'mac' : 'win', ...(uiHelper ? { helper: path.join(path.dirname(uiHelper), 'friedliver-pointer') } : {}), settings: () => DEFAULT_POINTER });
+    const agentSys = new SystemControl({ home: os.homedir(), shotsBase: OUT, ...(uiHelper ? { uiHelper } : {}), ...(pointer ? { pointer } : {}), appControl: () => 'doit', whileIWork: () => 'pause' });
     const call = async ({ tool, ...args }: Record<string, unknown>) => {
       const parsed = parseCall(tool, args);
       if (!parsed) throw new Error(`the harness made a bad call: ${String(tool)}`);
@@ -270,9 +281,21 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
   /** Programs of the apps chores use, as the OS names their processes: closed after each chore if they were not running before. */
   const APPS = MAC
     ? ['TextEdit', 'Calculator', 'Safari', 'Google Chrome', 'Visual Studio Code', 'Notes', 'Reminders', 'Calendar', 'System Settings', 'Preview', 'Archive Utility', 'Numbers']
+    : LINUX
+    ? LINUX_PROGRAMS
     : ['notepad.exe', 'CalculatorApp.exe', 'Calculator.exe', 'win32calc.exe', 'msedge.exe', 'chrome.exe', 'Code.exe', 'SystemSettings.exe', 'wordpad.exe', 'mspaint.exe'];
 
   function runningApps(): string[] {
+    if (LINUX) {
+      return APPS.filter((a) => {
+        try {
+          // A process's name is at most 15 characters.
+          return execFileSync('pgrep', ['-x', a.slice(0, 15)], { encoding: 'utf8' }).trim() !== '';
+        } catch {
+          return false;
+        }
+      });
+    }
     if (MAC) {
       return APPS.filter((a) => {
         try {
@@ -298,12 +321,13 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : 'Windows'} desktop, done by
       try {
         if (MAC) {
           execFileSync('/usr/bin/pkill', ['-f', `${a}.app/Contents/MacOS/`], { stdio: 'ignore' });
-        } else execFileSync('taskkill.exe', ['/F', '/IM', a], { stdio: 'ignore', windowsHide: true });
+        } else if (LINUX) execFileSync('pkill', ['-x', a.slice(0, 15)], { stdio: 'ignore' });
+        else execFileSync('taskkill.exe', ['/F', '/IM', a], { stdio: 'ignore', windowsHide: true });
       } catch {
         // Already gone.
       }
     }
-    if (CI) {
+    if (CI && !LINUX) {
       try {
         if (MAC) execFileSync('/usr/bin/osascript', ['-e', 'tell application "Finder" to close every window'], { stdio: 'ignore', timeout: 20_000 });
         else looks.ps('(New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Quit() }');
