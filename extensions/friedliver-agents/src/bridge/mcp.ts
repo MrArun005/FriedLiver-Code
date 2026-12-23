@@ -5,6 +5,7 @@
 // long as the session lives, so fifteen chats are fifteen of these processes.
 // With the MCP SDK, zod and ajv in it, each one held about 10 MB more than the
 // runtime itself; written out here, it holds next to nothing.
+import { readFileSync } from 'node:fs';
 import { AGENT_KEYS } from '../shared/model';
 import { keysRefusal, PLAN_MAX, PLAN_WAIT_MAX_MS, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
@@ -413,11 +414,12 @@ function systemTools() {
       name: 'system_screenshot_window',
       title: 'Screenshot a window',
       description:
-        'Saves a PNG of one window (an id from system_apps) to a private file and returns its path; read that file to see it. ' +
+        'Shows a picture of one window: `app` (its front window, no id needed) or `window` (an id from system_apps). The picture comes with the answer; it is also in a private file for a client that shows no pictures. ' +
         'When a label or an icon is too small to make out, ask for a closer look: `crop` a part of it (pixels of the whole screenshot) and `zoom` (2 by default, up to 4) enlarges it; the answer says how its points map back. Asked for every time.' +
         ASKS,
       inputSchema: schema(
         {
+          app: NAME,
           window: WINDOW,
           crop: {
             type: 'object',
@@ -427,7 +429,7 @@ function systemTools() {
           },
           zoom: { type: 'integer', minimum: 1, maximum: 4, description: 'With crop: each pixel shown this many times larger.' },
         },
-        ['window'],
+        [],
       ),
       annotations: { readOnlyHint: true },
     },
@@ -560,7 +562,7 @@ function annotateTool(NAME: object, schema: (properties: Record<string, object>,
 }
 
 export interface ToolResult {
-  content: { type: 'text'; text: string }[];
+  content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[];
   isError?: true;
 }
 
@@ -576,6 +578,25 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const isId = (v: unknown): v is string | number => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
 const result = (id: string | number, value: object) => ({ jsonrpc: '2.0', id, result: value });
 const error = (id: string | number, code: number, message: string) => ({ jsonrpc: '2.0', id, error: { code, message } });
+/** A picture larger than this stays in its file only. */
+const PICTURE_MAX = 4 * 1024 * 1024;
+/**
+ * A tool's answer. A window's screenshot carries the picture itself, so the model sees it at once instead of reading the
+ * file in another step. Only the file FriedLiver's own answer names on its own line, and only a PNG.
+ */
+export function toolAnswer(tool: string, text: string, read: (file: string) => Buffer = readFileSync): ToolResult {
+  const file = tool === 'system_screenshot_window' ? /^Saved to (.+?\.png)\. Read that file to see it now: /m.exec(text)?.[1] : undefined;
+  if (file) {
+    try {
+      const png = read(file);
+      if (png.length <= PICTURE_MAX && png.subarray(1, 4).toString('latin1') === 'PNG')
+        return { content: [{ type: 'text', text: text.replace('Read that file to see it now: ', 'The picture is with this answer, so there is no need to read the file: ') }, { type: 'image', data: png.toString('base64'), mimeType: 'image/png' }] };
+    } catch {
+      // Gone, or not readable from here: the answer says where it is.
+    }
+  }
+  return { content: [{ type: 'text', text }] };
+}
 export const toolError = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true });
 
 /**

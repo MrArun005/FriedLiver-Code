@@ -68,7 +68,7 @@ export type SystemCall =
   | { tool: 'system_volume'; action: 'get' | 'mute' | 'unmute' }
   | { tool: 'system_volume'; action: 'set'; level: number }
   /** `crop`: a closer look at a part of the window (pixels of its whole screenshot), each pixel `zoom` × `zoom` (1–4, 2 by default). */
-  | { tool: 'system_screenshot_window'; window: number; crop?: { x: number; y: number; width: number; height: number }; zoom?: number }
+  | { tool: 'system_screenshot_window'; window?: number; app?: string; crop?: { x: number; y: number; width: number; height: number }; zoom?: number }
   /** Inside an app (docs/APP-CONTROL-PLAN.md): its front window's controls, one action on one, or a key combination. */
   | { tool: 'system_ui_read'; app: string; from?: string; menus?: boolean; ocr?: boolean }
   /** `observation`: the read (system.ts observationLine) the id is from; refused when that read is out of date. */
@@ -240,13 +240,15 @@ export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
       if (a.action === 'set') return Number.isInteger(a.level) && (a.level as number) >= 0 && (a.level as number) <= 100 ? { tool, action: 'set', level: a.level as number } : null;
       return (a.action === 'get' || a.action === 'mute' || a.action === 'unmute') && a.level === undefined ? { tool, action: a.action } : null;
     case 'system_screenshot_window': {
-      if (!windowId(a.window)) return null;
+      // A window by its id, or an app's front one by the app's name: exactly one of them.
+      if (a.window === undefined ? !name(a.app) : a.app !== undefined || !windowId(a.window)) return null;
+      const which = a.window === undefined ? { app: a.app as string } : { window: a.window as number };
       if (a.zoom !== undefined && (a.crop === undefined || !int(a.zoom, 1, 4))) return null;
-      if (a.crop === undefined) return { tool, window: a.window };
+      if (a.crop === undefined) return { tool, ...which };
       const c = a.crop;
       const px = (v: unknown, min: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= 20_000;
       if (!isObj(c) || !only(c, ['x', 'y', 'width', 'height']) || !px(c.x, 0) || !px(c.y, 0) || !px(c.width, 1) || !px(c.height, 1)) return null;
-      return { tool, window: a.window, crop: { x: c.x as number, y: c.y as number, width: c.width as number, height: c.height as number }, ...(a.zoom !== undefined ? { zoom: a.zoom as number } : {}) };
+      return { tool, ...which, crop: { x: c.x as number, y: c.y as number, width: c.width as number, height: c.height as number }, ...(a.zoom !== undefined ? { zoom: a.zoom as number } : {}) };
     }
     case 'system_ui_read':
       if (!name(a.app) || (a.from !== undefined && !uiId(a.from)) || (a.menus !== undefined && typeof a.menus !== 'boolean') || (a.ocr !== undefined && typeof a.ocr !== 'boolean')) return null;

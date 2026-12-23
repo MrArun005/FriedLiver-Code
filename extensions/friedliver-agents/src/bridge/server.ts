@@ -5,7 +5,7 @@
 // the call against the user's setting, asks the user when it should, and does
 // the work.
 import net from 'node:net';
-import { OMIT_ENV, handle, progress, toolReply, type ToolResult } from './mcp';
+import { OMIT_ENV, handle, progress, toolAnswer, toolReply, type ToolResult } from './mcp';
 import { BRIDGE_ENV, BRIDGE_LIMITS, TOKEN_ENV, encodeRequest, type BridgeCall, type BridgeResponse } from './protocol';
 
 /** While an answer is pending, a progress note this often keeps clients that time out idle tools waiting. */
@@ -83,7 +83,7 @@ async function run(tool: BridgeCall['tool'], args: Record<string, unknown>, prog
   const timer = progressToken === undefined ? undefined : setInterval(() => write(progress(progressToken, ++n)), PROGRESS_MS);
   try {
     const r = await editor.call(tool, args);
-    return r.ok ? { content: [{ type: 'text', text: r.text }] } : { content: [{ type: 'text', text: r.error }], isError: true };
+    return r.ok ? toolAnswer(tool, r.text) : { content: [{ type: 'text', text: r.error }], isError: true };
   } finally {
     clearInterval(timer);
   }

@@ -3297,8 +3297,8 @@ export class SystemControl {
       }
       case 'system_screenshot_window': {
         if (p === 'linux' && linuxWayland(this.env)) throw new Error(LINUX_WAYLAND);
-        const w = (await this.running(new AbortController().signal)).windows.find((x) => x.id === call.window);
-        if (!w) throw new Error(`There is no window ${call.window} on screen. Use system_apps to see the windows.`);
+        const w = call.app !== undefined ? await this.frontOf(call.app) : (await this.running(new AbortController().signal)).windows.find((x) => x.id === call.window);
+        if (!w) throw new Error(call.app !== undefined ? `${call.app} has no window on screen. Open it with system_open, or see system_apps.` : `There is no window ${call.window} on screen. Name the app instead (\`app\`), or use system_apps to see the windows.`);
         const what = `${w.app}${w.title ? ` — ${w.title}` : ''}`;
         return done(`app:${w.app}`, what, `Screenshot ${w.app}`, async (signal) => {
           const file = await this.windowShotFile();
@@ -3833,6 +3833,15 @@ export class SystemControl {
     } catch {
       return '';
     }
+  }
+
+  /** An app's window to look at: the one it is worked in, else its front one. */
+  private async frontOf(name: string): Promise<RunningWindow | undefined> {
+    const app = await this.uiApp(name);
+    const { windows } = await this.running(new AbortController().signal);
+    const pin = this.windowsOf.get(app.pid);
+    // A dialog over the window worked in is what there is to see: on Linux the windows come front first.
+    return windows.find((w) => w.pid === app.pid && (!pin || (pin.known && !pin.known.includes(String(w.id))))) ?? windows.find((w) => w.pid === app.pid && String(w.id) === pin?.id) ?? windows.find((w) => w.pid === app.pid);
   }
 
   /** The last whole window each app (by pid) showed, for what changed after an action. */
