@@ -472,7 +472,11 @@ export class BrowserPanel implements vscode.Disposable {
       if (webAsksEveryTime(risk) && !expect?.approved) throw new NotAuthorized(`${tool === 'browser_click' ? 'Clicking' : 'Typing into'} ${at.what} cannot be taken back, and it was not approved: nothing was done.`, 'none');
       if (!expect) return;
       if (tool === 'browser_click' && webAsksEveryTime(risk) && expect.holds) {
-        const other = changes(expect.holds, settled(expect.holds, at.holds ?? []));
+        const now = settled(expect.holds, at.holds ?? []);
+        // The same words in another order are not the same ("From Savings to Current").
+        const swapped = now.findIndex((l, i) => l !== expect.holds![i]);
+        const other = changes(expect.holds, now);
+        if (!other.length && swapped >= 0) other.push(`moved: ${now[swapped]}`);
         if (other.length) throw new NotAuthorized(`What ${at.what} would act on changed after it was approved (${other.slice(0, 4).join('; ').replace(/\(kept private\) \w+/g, '(kept private)')}); nothing was done. Look at it again and ask again.`, 'changed');
       }
       if (at.label !== expect.label || risk !== expect.risk || (expect.origin !== undefined && at.origin !== expect.origin)) {

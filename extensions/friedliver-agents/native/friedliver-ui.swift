@@ -193,11 +193,13 @@ func nameOf(_ element: AXUIElement, role: String) -> String {
 }
 
 func nameOf(_ f: Facts, role: String) -> String {
-    if let title = text(f.title, max: 160) { return title }
-    if let description = text(f.description, max: 160) { return description }
-    if let label = f.label, let value = text(attribute(label, kAXValueAttribute as String) as String?, max: 160) { return value }
-    if role == "text" || role == "heading" || role == "link", let value = text(f.value, max: 160) { return value }
-    if let placeholder = text(f.placeholder, max: 160) { return placeholder }
+    // Read whole for an approval (FL_UI_VALUE_MAX): a change past the cut would not be seen.
+    let most = valueMax > valueShort ? 2000 : 160
+    if let title = text(f.title, max: most) { return title }
+    if let description = text(f.description, max: most) { return description }
+    if let label = f.label, let value = text(attribute(label, kAXValueAttribute as String) as String?, max: most) { return value }
+    if role == "text" || role == "heading" || role == "link", let value = text(f.value, max: most) { return value }
+    if let placeholder = text(f.placeholder, max: most) { return placeholder }
     // A window's own buttons have no title: their kind says what they are.
     switch f.subrole {
     case "AXCloseButton": return "Close window"

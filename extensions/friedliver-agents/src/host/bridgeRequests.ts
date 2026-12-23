@@ -24,6 +24,7 @@ import { needsDesktop, screenWaitText, type DesktopLock } from './desktopLock';
 import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 import { StuckWatch } from '../shared/research';
 import { openRisk, webStepRisk } from '../shared/stepPolicy';
+import { ticked } from './transaction';
 
 /** A control on the browser page as browser.ts reads it: what webRisk weighs, its site and how the card names it. */
 export type BrowserTarget = WebTarget & { origin: string; what: string; holds?: string[] };
@@ -845,7 +846,7 @@ export class BridgeRequests {
     // moved the keyboard to FriedLiver), what depends only on which app is in front may read differently: the step
     // checks it again once its app is in front (RunHooks.approved).
     const loose = waited || (answered && !!now.unfocused);
-    const same = loose && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : now.text === prepared.text;
+    const same = loose && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : ticked(prepared.text, now.text);
     if (now.target !== prepared.target || !same || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');
     if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
     // An app being opened is read as its own reads would be: in the person's mode for apps.

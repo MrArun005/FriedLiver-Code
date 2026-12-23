@@ -8,7 +8,7 @@
 //      missing, unknown or not one of these takes nothing away.
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
-import { answers, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
+import { answers, asksOfWork, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
 import { commitsAnyway, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
@@ -110,7 +110,7 @@ export function isHard(s: Step): boolean {
     if (s.web && !s.form && TAKES_AWAY.test(name)) return true;
   }
   // A dialog asks, and this is not its way out.
-  if (s.question && (answers(s.name, s.question) === 'loses' || (!backsOut(name) && !/^no$/i.test(name) && s.suspected !== 'send'))) return true;
+  if (s.question && (answers(s.name, s.question) === 'loses' || (!backsOut(name) && !(/^no$/i.test(name) && !/\b(keep|stay|recover|back ?up|save|first|before|otherwise)\b/i.test(s.question)) && s.suspected !== 'send'))) return true;
   // Money is never cleared by the agent's word on what may commit it: only by what FriedLiver itself sees, that this step
   // just prepares it. A menu, a quantity or a way back beside a price is no such thing.
   if (s.suspected === 'money' && (ENTERS.has(s.how) || (/^(button|push button|switch|toggle button)$/.test(s.role) && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, said: s.effect !== 'unknown' }) && !preparesOnly(s)))) return true;
@@ -189,7 +189,10 @@ export function openRisk(url: string, effect: unknown): 'caution' | 'none' {
 }
 
 /** Layer 2: the step's risk, from the rules and the agent's word. */
-export function decide(step: Step): Decision {
+export function decide(given: Step): Decision {
+  // A question about unsaved work may stand in the page or the window beside its answers, where no dialog says it.
+  const beside = given.question || ENTERS.has(given.how) || !saysNo(given.name) ? '' : ([...(given.form ?? []).filter((n) => /^(text|heading|static text|label|group)$/.test(n.role)).map((n) => n.name), pageQuestions(given.page)].find((t) => t.length <= 400 && asksOfWork(t)) ?? '');
+  const step: Step = beside && answers(given.name, beside) === 'loses' ? { ...given, question: beside, suspected: GATED.has(given.suspected) ? given.suspected : 'caution' } : given;
   const s: Step = (step.forGood || runs(step)) && !GATED.has(step.suspected) ? { ...step, suspected: 'caution' } : step;
   // Told from where it stands (a filled form, what the page states): evidence of its own, never taken away by a word.
   const stands = s.how === 'press' || s.how === 'select' || s.how === 'click' ? commitsAnyway({ app: s.app, web: s.web, role: s.role, name: s.name, form: s.form }) : 'none';

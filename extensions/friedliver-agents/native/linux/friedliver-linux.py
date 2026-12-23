@@ -723,22 +723,24 @@ def lines(s, limit):
 
 
 def name_of(e, role):
+    # Read whole for an approval (FL_UI_VALUE_MAX): a change past the cut would not be seen.
+    most = 2000 if value_max() > VALUE_SHORT else 160
     try:
-        n = clean(e.get_name(), 160)
+        n = clean(e.get_name(), most)
         if n:
             return n
-        d = clean(e.get_description(), 160)
+        d = clean(e.get_description(), most)
         if d:
             return d
         for rel in e.get_relation_set() or []:
             if rel.get_relation_type() == Atspi.RelationType.LABELLED_BY and rel.get_n_targets():
-                n = clean(rel.get_target(0).get_name(), 160)
+                n = clean(rel.get_target(0).get_name(), most)
                 if n:
                     return n
         if role in ('text', 'heading', 'link'):
-            return clean(text_of(e), 160)
+            return clean(text_of(e), most)
         attrs = e.get_attributes() or {}
-        return clean(attrs.get('placeholder-text', ''), 160)
+        return clean(attrs.get('placeholder-text', ''), most)
     except Exception:  # noqa: BLE001
         return ''
 

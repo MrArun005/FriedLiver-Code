@@ -30,7 +30,7 @@ function desk(app: string, o: { nodes?: UiNode[]; at?: At; dialog?: string; focu
     return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say() })}\n` };
   };
   const sys = new SystemControl({ platform: on, env: { DISPLAY: ':9' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/a/friedliver-ui', screenHelper: '/a/friedliver-screen', uiSettleMs: 0, appControl: () => 'doit', run });
-  return { sys, acts };
+  return { sys, acts, nodes };
 }
 /** Refused outright, or not done without its own approval. */
 async function held(d: ReturnType<typeof desk>, call: SystemCall): Promise<void> {
@@ -250,8 +250,10 @@ describe('an approval is of all that is shown', () => {
   });
   it('a countdown and a clock may tick; an appointment put to another hour is a change', () => {
     const now = (was: string, is: string) => settled([`reads: ${was}`], [`reads: ${is}`])[0] === `reads: ${was}`;
-    for (const [was, is] of [['Held for 04:59', 'Held for 04:12'], ['04:59', '04:12'], ['10:30', '10:31'], ['Offer ends in 45 seconds', 'Offer ends in 12 seconds'], ['Updated 2 min ago', 'Updated 3 min ago']]) expect(now(was, is), is).toBe(true);
-    for (const [was, is] of [['Appointment 10:30', 'Appointment 18:30'], ['Sam 10:30', 'Eve 10:31'], ['Total 49.99', 'Total 499.99'], ['Order 12', 'Order 13']]) expect(now(was, is), is).toBe(false);
+    for (const [was, is] of [['Held for 04:59', 'Held for 04:12'], ['10:30', '10:31'], ['13:59', '14:00'], ['Offer ends in 45 seconds', 'Offer ends in 12 seconds'], ['Updated 2 min ago', 'Updated 3 min ago'], ['Time left 1:00', 'Time left 0:41']]) expect(now(was, is), is).toBe(true);
+    // The fourth round: ten o'clock was taken for ten minutes, and a length for a time that runs.
+    for (const [was, is] of [['Appointment 10:30', 'Appointment 18:30'], ['Sam 10:30', 'Eve 10:31'], ['Total 49.99', 'Total 499.99'], ['Order 12', 'Order 13'], ['10:00', '11:00'], ['10:00', '13:00'], ['Departs 09:40', 'Departs 12:40'], ['09:40', '09:10'], ['Cable 5 m', 'Cable 8 m'], ['Session 30 min', 'Session 33 min'], ['Ratio 1:50', 'Ratio 1:90'], ['£5m', '£7m'], ['Held until 10:00', 'Held until 13:00']])
+      expect(now(was, is), `${was} → ${is}`).toBe(false);
   });
 });
 
@@ -426,5 +428,77 @@ describe('what a "No" does is in the question', () => {
     const G = 'Google Chrome';
     expect((await desk(G, { nodes }).sys.prepare({ tool: 'system_ui_act', app: G, id: '0.1.0', action: 'set_value', value: '4.20' })).risk).toBe('browser');
     expect((await desk(G, { nodes }).sys.prepare({ tool: 'system_ui_act', app: G, id: '0.1.9', action: 'press', effect: 'reversible' })).risk).toBe('send');
+  });
+});
+
+// The fourth round.
+describe('an approval is of what the person saw', () => {
+  const G = 'Google Chrome';
+  const chatWith = (who: { role: string; name: string }, more: UiNode[] = []): UiNode[] => page({ id: '0.1.0', ...who }, ...more, { id: '0.1.5', role: 'group', name: '' }, { id: '0.1.5.0', role: 'text area', name: 'Write', value: 'I quit', focused: true }, { id: '0.1.5.1', role: 'button', name: 'Send' });
+  const send: SystemCall[] = [{ tool: 'system_ui_act', app: G, id: '0.1.5.1', action: 'press' }, { tool: 'system_ui_keys', app: G, keys: 'return' }];
+  it('a chat that names whom it writes to only in a word above: not sent to another; what others write meanwhile is no change', async () => {
+    for (const call of send)
+      for (const role of ['text', 'button', 'link']) {
+        const o = { nodes: chatWith({ role, name: 'Sam' }), title: 'Acme Desk', focus: { role: 'text area', name: 'Write' } };
+        const d = desk(G, o);
+        const p = await d.sys.prepare({ ...call, effect: 'irreversible' } as SystemCall);
+        p.authorize!('person');
+        d.nodes.find((n) => n.id === '0.1.0')!.name = 'Everyone';
+        await expect(p.run(signal), `${call.tool} ${role}`).rejects.toThrow(/changed/);
+        expect(d.acts).toEqual([]);
+        const e = desk(G, { ...o, nodes: chatWith({ role, name: 'Sam' }) });
+        const q = await e.sys.prepare({ ...call, effect: 'irreversible' } as SystemCall);
+        q.authorize!('person');
+        e.nodes.splice(3, 0, { id: '0.1.3', role: 'text', name: 'Sam: are you there?' });
+        await q.run(signal);
+        expect(e.acts).toHaveLength(1);
+      }
+  });
+  it('what is chosen in a list that says it only in its name, and the end of a long text', async () => {
+    for (const [was, now, role] of [['Pay to Sam Smith', 'Pay to Eve Black', 'popup'], ['Pay to Sam Smith', 'Pay to Eve Black', 'combo box'], [`${'All the terms. '.repeat(20)}To Sam`, `${'All the terms. '.repeat(20)}To Eve`, 'text']]) {
+      const d = desk(G, { nodes: page({ id: '0.1.0', role, name: was }, { id: '0.1.1', role: 'text', name: 'Total £49.99' }, button('Pay £49.99')) });
+      const p = await d.sys.prepare({ tool: 'system_ui_act', app: G, id: '0.1.9', action: 'press' });
+      p.authorize!('person');
+      d.nodes.find((n) => n.id === '0.1.0')!.name = now;
+      await expect(p.run(signal), role).rejects.toThrow(/changed/);
+    }
+  });
+  it('a countdown in a piece of its own goes by the words before it; an hour does not run down', () => {
+    const two = (words: string, t: string) => [`reads: ${words}`, `reads: ${t}`];
+    expect(settled(two('Offer ends in', '04:59'), two('Offer ends in', '04:41'))).toEqual(two('Offer ends in', '04:59'));
+    for (const [words, was, is] of [['Departs', '04:59', '04:41'], ['Ends at', '10:00', '09:58'], ['Held until', '10:00', '09:30'], ['Offer ends in', '04:59', '09:59']]) expect(settled(two(words, was), two(words, is)), words).toEqual(two(words, is));
+    expect(settled(two('Departs', '04:59'), two('Offer ends in', '04:41'))).toEqual(two('Offer ends in', '04:41'));
+    expect(settled(['reads: Ends at 10:00'], ['reads: Ends at 09:58'])).toEqual(['reads: Ends at 09:58']);
+  });
+  it('lines put in another order are a change', () => {
+    const was = ['From', 'Savings', 'To', 'Current'].map((l) => `reads: ${l}`);
+    expect(settled(was, [was[0], was[3], was[2], was[1]])).not.toEqual(was);
+  });
+  it('a countdown that ticks while the card is up does not void it; a price that changes then does', async () => {
+    for (const [change, ok] of [[['0.1.1', 'Offer ends in 04:41'], true], [['0.1.2', 'Total £4,999'], false]] as [[string, string], boolean][]) {
+      const d = desk(G, { nodes: page({ id: '0.1.1', role: 'text', name: 'Offer ends in 04:59' }, { id: '0.1.2', role: 'text', name: 'Total £49.99' }, button('Pay £49.99')) });
+      const call: SystemCall = { tool: 'system_ui_act', app: G, id: '0.1.9', action: 'press' };
+      const card = await d.sys.prepare(call);
+      card.authorize!('person');
+      d.nodes.find((n) => n.id === change[0])!.name = change[1];
+      // Prepared again after the answer, as bridgeRequests.ts does.
+      const again = await d.sys.prepare(call);
+      again.follows!(card);
+      if (ok) await again.run(signal);
+      else await expect(again.run(signal)).rejects.toThrow(/changed/);
+      expect(d.acts).toHaveLength(ok ? 1 : 0);
+    }
+  });
+  it('"No" where the question says more, stands in the page, or is in another language', async () => {
+    const ask = (dialog: string, name: string, effect?: Effect, inPage = false) => desk('Pages', { dialog: inPage ? '' : dialog, nodes: [{ id: '0.1.0', role: 'text', name: dialog }, button(name)] }).sys.prepare({ tool: 'system_ui_act', app: 'Pages', id: '0.1.9', action: 'press', ...(effect ? { effect } : {}) });
+    expect((await ask('Send the message before closing? Otherwise it is deleted.', 'No')).risk).toBe('caution');
+    // Where the question is a line of the page, far from the button; and a "No" to a question that loses nothing goes on.
+    const far = (q: string) => desk('Google Chrome', { nodes: page({ id: '0.1.0', role: 'group', name: '' }, { id: '0.1.0.0', role: 'text', name: q }, { id: '0.1.2', role: 'group', name: '' }, { id: '0.1.2.0', role: 'button', name: 'No' }, { id: '0.1.2.1', role: 'button', name: 'Yes' }) }).sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.1.2.0', action: 'press', effect: 'reversible' });
+    expect((await far('Do you want to save changes to this draft?')).risk).toBe('caution');
+    expect((await far('Was this page helpful?')).risk).toBe('browser');
+    for (const w of [undefined, 'reversible'] as const) {
+      expect((await ask('Do you want to save changes to Report?', 'No', w, true)).risk, `in the page (${w})`).toBe('caution');
+      for (const [q, no] of [['Сохранить изменения?', 'Не сохранять'], ['Zapisać zmiany?', 'Nie zapisuj'], ['Vill du spara ändringarna?', 'Spara inte'], ['변경 내용을 저장할까요?', '저장 안 함'], ['Değişiklikleri kaydet?', 'Hayır'], ['هل تريد حفظ التغييرات؟', 'لا']]) expect((await ask(q, no, w)).risk, `${no} (${w})`).toBe('caution');
+    }
   });
 });

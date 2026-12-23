@@ -26,8 +26,8 @@ import { WORKING_TOOL_MS } from '../shared/view';
 import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from './authority';
 import { commitsAnyway, onlySearches, OPEN_POSITION, seenIn, worthALook, type InWindow } from '../shared/consequence';
 import { decide, effectOf, openRisk, typedRisk, type Decision, type Effect } from '../shared/stepPolicy';
-import { expectedChange, inspect, readableWindow, settled, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
-import { aroundRisk, blindRisk, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { expectedChange, inspect, readableWindow, settled, ticked, WHOLE_NAME, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
+import { aroundRisk, blindRisk, saysNo, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, isFileManager, asksToSave, plainKey, sendsByKey, goesByText, isMail, isMailBody, namesAThing, showsTrash, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName, OTHER_LANGUAGES } from '../shared/riskWords';
@@ -579,9 +579,11 @@ public static class FlUi {
   /// What a person would call it: its name, else the label that names it, else its help text.
   static string NameOf(AutomationElement e) {
     var c = e.Current;
-    var name = Short(c.Name, 160);
-    if (name == null && c.LabeledBy != null) { try { name = Short(c.LabeledBy.Current.Name, 160); } catch (Exception) { } }
-    if (name == null) name = Short(c.HelpText, 160);
+    // Read whole for an approval (ValueMax): a change past the cut would not be seen.
+    int most = ValueMax > 300 ? 2000 : 160;
+    var name = Short(c.Name, most);
+    if (name == null && c.LabeledBy != null) { try { name = Short(c.LabeledBy.Current.Name, most); } catch (Exception) { } }
+    if (name == null) name = Short(c.HelpText, most);
     return name ?? "";
   }
 
@@ -2582,7 +2584,7 @@ const OPENS_ADDRESS = 'Opening this address may do something that cannot be take
 const seenNode = (n: UiNode & { selected?: unknown }): Seen => ({
   id: String(n.id),
   role: plain(n.role ?? '', 40) || 'control',
-  name: plain(n.name ?? '', 160),
+  name: plain(n.name ?? '', WHOLE_NAME),
   // eslint-disable-next-line no-control-regex
   ...(n.value !== undefined && n.value !== '' ? { value: String(n.value).replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').trim() } : {}),
   ...(n.focused ? { focused: true } : {}),
@@ -3198,17 +3200,20 @@ export class SystemControl {
       return this.inspectWindow(name, risk, on, scope, keyboard);
     };
     const first = await look();
-    const refuse = strict && first.missing ? unreadable(first.missing) : undefined;
+    // Held only because nobody said what it does: said, it may need none of this.
+    const refuse = strict && first.missing ? `${unreadable(first.missing)}${prepared.why === UNSAID ? ' It is only held because you did not say what it does: if you know, make the same call with its effect (read_only, reversible or irreversible).' : ''}` : undefined;
     // In a plan, a step before it may be what fills it in: it is looked at again when it is reached.
     if (refuse && !this.planApp.getStore()) throw new NotAuthorized(refuse, 'none');
     let ticket: string = randomUUID();
     const demand = { risk, act, details: first.details, ticket, ...(prepared.command ? { command: true } : {}) } satisfies Demand;
     const { run, thenRead } = prepared;
+    /** What the person saw: this step's own first reading, or, prepared again after their answer, their card's. */
+    let shown = first.details;
     const letGo = async (): Promise<void> => {
       // What had the keyboard was not known for the card (another app was in front): only its app and words are compared.
       const known = first.details.some((d) => d.startsWith('keyboard = '));
       const read = await look(first.scope, known);
-      const now = { ...read, details: settled(first.details, read.details) };
+      const now = { ...read, details: settled(shown, read.details) };
       if (strict && now.missing) {
         this.authority.drop({ ...demand, ticket });
         throw new NotAuthorized(unreadable(now.missing), 'changed');
@@ -3240,7 +3245,13 @@ export class SystemControl {
         if (refuse) throw new NotAuthorized(refuse, 'none');
         this.authority.allow({ ...demand, ticket }, by);
       },
-      follows: (card) => void (card.demand?.ticket && (ticket = card.demand.ticket)),
+      follows: (card) => {
+        if (!card.demand?.ticket) return;
+        ticket = card.demand.ticket;
+        shown = [...card.demand.details];
+        // The card's words hold the page's too: where they only ticked, they are the card's. Any other difference voids it.
+        if (ticked(card.demand.act, act)) demand.act = card.demand.act;
+      },
       run: (signal, hooks) => gate(() => run(signal, hooks)),
       ...(thenRead ? { thenRead: { ...thenRead, run: (signal: AbortSignal, free?: () => void) => gate(() => thenRead.run(signal, free)) } } : {}),
     };
@@ -3690,7 +3701,7 @@ export class SystemControl {
         const trade = closing === 'window' && unsaved === 'clean' && OPEN_POSITION.test((await this.formAround(app.pid, call.id, true)).page);
         const committing = chooses || /^(button|push button|toggle button|switch|radio button|checkbox)$/.test(role) || (/^(menu item|combo box|popup)$/.test(role) && call.action === 'select');
         // Read afresh to take a suspicion away; to find one, what the agent read a moment ago will do.
-        const looks = !settled && (doubted ? effect === 'read_only' || effect === 'reversible' || (call.action === 'set_value' && !chooses) : (call.action !== 'set_value' || chooses) && !question && (committing || effect === 'unknown') && (this.readLately(app.pid, call.id) || effect === 'unknown' || worthALook(web, role, label)));
+        const looks = !settled && (doubted ? effect === 'read_only' || effect === 'reversible' || (call.action === 'set_value' && !chooses) : (call.action !== 'set_value' || chooses) && !question && (committing || effect === 'unknown') && (this.readLately(app.pid, call.id) || effect === 'unknown' || worthALook(web, role, label) || saysNo(label)));
         const stands = looks ? await this.formAround(app.pid, call.id, !doubted) : { form: null, page: '' };
         const decided: Decision = settled && !(effect === 'irreversible' && call.action !== 'focus')
           ? { risk: trade ? 'caution' : suspected }
@@ -4372,7 +4383,7 @@ export class SystemControl {
     const forGood = deletesHere(app.name, o.label) && (await this.inTrash(app, c?.windowTitle));
     const doubted = GATED.has(suspected);
     const sets = o.effect === 'unknown' && /^(radio button|checkbox|switch)$/.test(o.role);
-    const looks = doubted ? o.effect === 'read_only' || o.effect === 'reversible' : step.web || sets || worthALook(step.web, o.role, o.label);
+    const looks = doubted ? o.effect === 'read_only' || o.effect === 'reversible' : step.web || sets || worthALook(step.web, o.role, o.label) || saysNo(o.label);
     const stands = looks ? await this.formAround(app.pid, id, !doubted, window) : { form: null, page: '' };
     return { ...decide({ ...step, suspected, forGood, ...(question ? { question } : {}), form: stands.form, ...('seen' in stands ? { seen: stands.seen } : {}), page: stands.page || o.page || (around ?? '') }), ...(question ? { question } : {}) };
   }

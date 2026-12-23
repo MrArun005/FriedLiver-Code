@@ -2,7 +2,7 @@
 // is attached; what a payment is of; what would be deleted. An approval is of exactly this (authority.ts), and the card
 // shows it. Where it cannot be read whole, `missing` says what: such a step is refused, never asked about, since nobody
 // could know what they allow. Pure, for system.ts and the tests.
-import { controlRisk, isDeletion, isFileManager, isMessaging, isVagueControl, namesComposer, type UiRisk } from '../shared/appControlMode';
+import { controlRisk, isDeletion, isFileManager, isMessaging, isVagueControl, namesComposer, saysNo, type UiRisk } from '../shared/appControlMode';
 import type { UiNode } from '../shared/system';
 
 /** A control as read for this: with its whole text, and whether it is selected. */
@@ -34,6 +34,8 @@ export interface Inspected {
 
 /** How long one control's text may be before it counts as not read whole (the helpers' own limit). */
 export const WHOLE_TEXT = 20_000;
+/** And one control's name, when a window is read whole. */
+export const WHOLE_NAME = 2_000;
 
 const FIELD = /^(text field|text area|document|combo box|search field|editor|entry)$/;
 const HOLDS = /^(text field|text area|document|combo box|popup|stepper|checkbox|radio button|switch|slider|list box|entry|editor)$/;
@@ -84,45 +86,76 @@ export function transactionOf(title: string, nodes: readonly Seen[], most = 60):
 
 /** In front of a line of the words around a step: what the approval is held to, and not a field. */
 const READS = 'reads: ';
+/** The same beside a message: a conversation goes on, so more of it may come, but nothing that was there may be another thing. */
+const BESIDE = 'beside: ';
 /** The browser's or the system's own bars, and what comes and goes by itself (a chat's log, a ticker). */
 const BARS = /^(status ?bar|status|tool ?bar|menu ?bar|title ?bar|scroll ?bar|log|timer|marquee|tooltip)$/;
 /**
  * Every word that is shown where a step is done: the payee in a heading, the item, the address, the total in a table, the
  * file a question names, the button's own name. All of it is what the person allowed, whatever kind of control says it
  * (an independent review, 2026-12-23: a name in plain text could change after the approval). In a dialog, the dialog; in
- * a browser, the page; else the window. `headings`: only those, and the button: a conversation goes on by itself.
+ * a browser, the page; else the window.
  */
-function around(nodes: readonly Seen[], at: Seen | undefined, headings: boolean): string[] {
+function around(nodes: readonly Seen[], at: Seen | undefined, message: boolean, scope?: string): string[] {
   const up = at ? nodes.filter((n) => /^(dialog|sheet|alert|alert dialog)$/.test(n.role) && within(at.id, n.id)).sort((a, b) => b.id.length - a.id.length)[0] : undefined;
   const top = up ?? nodes.find(isPage);
   const bars = nodes.filter((n) => BARS.test(n.role)).map((n) => n.id);
   const out = at ? [`does: ${at.role} ${oneLine(at.name)}`] : [];
   for (const n of nodes) {
-    if ((top && !within(n.id, top.id)) || n === at || HOLDS.test(n.role) || n.role === 'window' || (headings && n.role !== 'heading')) continue;
-    if (bars.some((b) => within(n.id, b))) continue;
+    // A list that says what is chosen only in its name ("Pay to Sam Smith") is held by it; a field says it as its value.
+    if ((top && !within(n.id, top.id)) || n === at || n.role === 'window' || (HOLDS.test(n.role) && (FIELD.test(n.role) && n.role !== 'combo box' ? true : n.value !== undefined && n.value !== ''))) continue;
+    // The message's own part is held already, line by line (contents).
+    if (bars.some((b) => within(n.id, b)) || (message && scope && within(n.id, scope))) continue;
     const words = oneLine([n.name, n.value !== n.name ? n.value : ''].filter(Boolean).join(' '));
-    if (words && !TYPING.test(words)) out.push(`${READS}${words.replace(/ = /g, ' =')}`);
+    if (words && !TYPING.test(words)) out.push(`${message ? BESIDE : READS}${words.replace(/ = /g, ' =')}`);
   }
   return out;
 }
 const TYPING = /\bis typing\b|^\s*(saving|saved|sending|online|offline|just now)\W*$/i;
 
-const TIME = /\b(\d{1,2}):(\d\d)(?::(\d\d))?\b|\b(\d+) ?(s|m|h|secs?|seconds?|mins?|minutes?|hours?)\b/gi;
-/** The seconds each time in a line stands for: "04:59" is a clock's or a countdown's, and either ticks. */
-const times = (t: string): number[] => [...t.matchAll(TIME)].map((m) => (m[4] ? Number(m[4]) * (/^h/i.test(m[5]) ? 3600 : /^m/i.test(m[5]) ? 60 : 1) : Number(m[1]) * 60 + Number(m[2]) + (m[3] ? Number(m[3]) / 60 : 0)));
+const TIME = /\b(\d{1,2}):(\d\d)(?::(\d\d))?\b|\b(\d+)( ?)(s|m|h|secs?|seconds?|mins?|minutes?|hours?)\b/gi;
+/** Said of time that runs by itself. Without it "30 min", "5 m" and "10:00" are a length, a cable, an appointment. */
+const RUNS_BY = /\b(ends?|ending|left|remain(s|ing)?|expires?|expiring|held|holding|reserved for|ago|updated|refreshe[sd]|closes in|starts in|time ?(r|out)|countdown|endet|verbleibend|restante?s?|expire|reste)\b/i;
+const stamps = (t: string) => [...t.matchAll(TIME)].map((m) => (m[4] ? { n: Number(m[4]), unit: m[6][0].toLowerCase() } : { n: Number(m[1]) * 60 + Number(m[2]), unit: m[3] ? 'hms' : ':', s: m[3] ? Number(m[3]) : 0 }));
 /**
- * The same lines, read again, with those that only ticked given as they were: a held seat's countdown, a clock. Told by
- * how little they moved, so an appointment put to another hour is a change.
+ * Whether a line only ticked: a clock went on by a few minutes, or a line that speaks of running time moved a little.
+ * `before`: the line it follows, for a page that writes "Offer ends in" and "04:59" as two.
+ */
+export function ticked(was: string, now: string, before = ''): boolean {
+  if (was === now) return true;
+  const shape = (t: string) => t.replace(TIME, '#');
+  if (!shape(was).includes('#') || shape(was) !== shape(now)) return false;
+  const [a, b] = [stamps(was), stamps(now)];
+  const said = /^\W*#\W*$/.test(shape(was).replace(READS, '').replace(BESIDE, '')) ? `${before} #` : shape(was);
+  // "Ends at 10:00", "held until 10:00": an hour, which does not run down.
+  const running = RUNS_BY.test(said) && !/\b(at|until|till|by|um|bis|à|a las|alle)\s*:?\s*#/i.test(said);
+  return a.every((x, i) => {
+    const d = b[i].n - x.n;
+    if (x.unit === 'hms') return Math.abs(d) <= 3;
+    // As a clock's hours and minutes, on by three minutes at most. As a countdown's minutes and seconds, down by three minutes.
+    if (x.unit === ':') return (d >= 0 && d <= 3) || (running && d < 0 && d >= -180);
+    return running && Math.abs(d) <= (x.unit === 's' ? 180 : x.unit === 'm' ? 3 : 0);
+  });
+}
+/**
+ * The same lines, read again, with those that only ticked given as they were; beside a message, without what has come
+ * since, as long as all that was there still is. Anything else is a change, the order of the lines too.
  */
 export function settled(was: readonly string[], now: readonly string[]): string[] {
-  const old = was.filter((l) => l.startsWith(READS) && !now.includes(l));
-  if (!old.length) return [...now];
-  const shape = (t: string) => t.replace(TIME, '#');
-  return now.map((l) => {
-    if (!l.startsWith(READS) || was.includes(l) || !shape(l).includes('#')) return l;
-    const i = old.findIndex((o) => shape(o) === shape(l) && times(o).every((t, k) => Math.abs(t - times(l)[k]) <= (/:|\d ?m/i.test(l) ? 180 : 130)));
-    return i < 0 ? l : old.splice(i, 1)[0];
+  const prefix = (l: string) => (l.startsWith(READS) ? READS : l.startsWith(BESIDE) ? BESIDE : '');
+  const left = was.filter((l) => prefix(l) && !now.includes(l));
+  const out = now.map((l, at) => {
+    if (!prefix(l) || was.includes(l)) return l;
+    const before = at > 0 ? now[at - 1] : '';
+    const i = left.findIndex((o) => prefix(o) === prefix(l) && ticked(o, l, was[was.indexOf(o) - 1] === before ? before : ''));
+    return i < 0 ? l : left.splice(i, 1)[0];
   });
+  const old = was.filter((l) => l.startsWith(BESIDE));
+  if (!old.length) return out;
+  // Those that were there, in their order, with others among them.
+  let k = 0;
+  const kept = out.filter((l) => !l.startsWith(BESIDE) || (l === old[k] && ++k > 0));
+  return k === old.length ? kept : out;
 }
 
 function addressOf(nodes: readonly Seen[]): string {
@@ -131,15 +164,17 @@ function addressOf(nodes: readonly Seen[]): string {
   return bar ? bar.value!.split(/[?#]/)[0] : '';
 }
 
+/** A long name is cut shorter where one control is described than where the window is read whole. */
+const sameName = (whole: string, short: string): boolean => whole === short || (short.length >= 100 && whole.startsWith(short.replace(/…$/, '')));
 /** The control a step is done to, among what was read: by its id, else by what it is where only one is that. */
 function find(nodes: readonly Seen[], on: ActedOn): Seen | undefined {
   if (on.keyboard) return [...nodes].reverse().find((n) => n.focused && n.role !== 'window' && !isPage(n)) ?? alone(nodes, on);
   const byId = on.id ? nodes.find((n) => n.id === on.id) : undefined;
-  return byId && (byId.name === on.name || !on.name) ? byId : (alone(nodes, on) ?? byId);
+  return byId && (sameName(byId.name, on.name) || !on.name) ? byId : (alone(nodes, on) ?? byId);
 }
 function alone(nodes: readonly Seen[], on: ActedOn): Seen | undefined {
   if (!on.name) return undefined;
-  const all = nodes.filter((n) => n.role === on.role && n.name === on.name);
+  const all = nodes.filter((n) => n.role === on.role && sameName(n.name, on.name));
   return all.length === 1 ? all[0] : undefined;
 }
 
@@ -171,7 +206,7 @@ function contents(nodes: readonly Seen[], scope: string): { lines: string[]; who
     if (covered && n.id.startsWith(`${covered.id}.`) && covered.value!.includes(oneLine(n.value ?? n.name))) continue;
     if (writing && !n.id.startsWith(`${writing.id}.`)) writing = undefined;
     const said = n.value ?? '';
-    if (cutShort(said, WHOLE_TEXT) || (!said && cutShort(n.name, 160))) whole = false;
+    if (cutShort(said, WHOLE_TEXT) || (!said && cutShort(n.name, WHOLE_NAME))) whole = false;
     if (HOLDS.test(n.role)) {
       if (FIELD.test(n.role)) writing = n;
       if (said) covered = n;
@@ -234,9 +269,10 @@ export function inspect(o: Parameters<typeof about>[0]): Inspected {
   if (o.risk === 'secrets' || found.missing === 'what the page shows' || found.missing === 'what its window shows') return found;
   const nodes = pagesNamed(o.nodes, o.browser);
   const at = o.on ? find(nodes, o.on) : undefined;
-  // A message is held to who it goes to and what it says (above); the talk around it goes on by itself.
+  // A message is held to who it goes to and what it says (above), and to all that stands around it: a chat may say whom it
+  // writes to only in a word above it. What others write meanwhile only adds to that (settled).
   const message = found.details.some((d) => d.startsWith('To = '));
-  const words = around(nodes, at, message);
+  const words = around(nodes, at, message, found.scope);
   // What Return hands in is the form's button: the card names what it says it takes.
   const button = o.on?.keyboard && o.risk === 'money' ? nodes.filter((n) => n.role === 'button' && !n.disabled && PRICED.test(n.name)).slice(0, 3).map((n) => `Button: ${cut(oneLine(n.name), 160)}`) : [];
   return { ...found, details: [...found.details, ...words], shows: [...found.shows, ...button] };
@@ -250,7 +286,8 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
   const label = on?.label ?? at?.name ?? on?.name ?? '';
   const keyboard = on?.keyboard && at?.focused ? [`keyboard = ${at.role} ${at.name}`] : [];
   // Weighed as something worse for the words around it (or for want of them), a message is still one.
-  const says = risk === 'caution' && (on?.keyboard ? !on.label && !!at && FIELD.test(at.role) : controlRisk(label) === 'send');
+  // A "No" sends nothing, whatever its question speaks of: that is on its card.
+  const says = risk === 'caution' && (on?.keyboard ? !on.label && !!at && FIELD.test(at.role) : !saysNo(on?.name ?? at?.name ?? '') && controlRisk(label) === 'send');
   if (risk === 'send' || says) {
     const scope = o.scope && nodes.some((n) => within(n.id, o.scope!)) ? o.scope : scopeOf(nodes, at);
     const field = !!at && FIELD.test(at.role);
