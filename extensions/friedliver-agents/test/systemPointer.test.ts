@@ -372,7 +372,7 @@ describe('SystemControl: an id is used in the window it was read in', () => {
     expect(acts()[1]).toMatchObject({ args: ['act', '601', '0.4', 'set', token], input: 'v' });
     const odd = control(by({ describe: { role: 'button', name: 'Export', window: '--evil' }, act: { ok: true } }));
     await (await odd.sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal);
-    expect(odd.helper()[1].args).toEqual(['act', '601', '0.3', 'press']);
+    expect(odd.helper().find((e) => e.args[0] === 'act')!.args).toEqual(['act', '601', '0.3', 'press']);
     const gone = control(by({ describe: { role: 'button', name: 'Export', window: token }, act: { error: 'gone' } }));
     await expect((await gone.sys.prepare({ tool: 'system_ui_act', app: 'Final Cut Pro', id: '0.3', action: 'press' })).run(signal)).rejects.toThrow(/not there any more/);
   });
