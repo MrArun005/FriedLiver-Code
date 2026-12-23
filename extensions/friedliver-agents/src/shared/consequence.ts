@@ -55,6 +55,12 @@ const WHOLE = {
 
 const holdsText = (n: Near) => /^(text field|text area|document|entry|editor|combo box)$/.test(n.role) && !!n.value?.trim() && !/\b(search|find|filter|address and search bar)\b/i.test(n.name);
 const isButton = (n: Near) => /^(button|push button)$/.test(n.role);
+/**
+ * What stands around a control, as sentences to look for a warning in. Pieces of text may be one sentence; two buttons
+ * side by side never are: a calculator's "Delete" and "All Clear" do not say "delete all" (the Mac's Calculator, CI
+ * 51375172001: every digit was asked for).
+ */
+export const saidAround = (form: readonly Near[]): string => form.map((n, i) => (i && isButton(n) && isButton(form[i - 1]) ? ` · ${n.name}` : ` ${n.name}`)).join('').trim();
 /** A field that narrows down what is shown, by its name: "Max price", "Price to". Not a bid, and not what is paid at most. */
 const NARROWS = /^((min(imum)?|max(imum)?|lowest|highest)\.? (price|budget|rent)|(price|budget|rent) (from|to|min|max|range|up to))$/i;
 /** What its name says it does, the prices in it left out: "Desk lamp £24.99" says nothing, "Pay £49.00" says pay. */
@@ -214,7 +220,7 @@ export function mayCommit(o: { web: boolean; role: string; name: string; form: r
   const name = readable(o.name).trim();
   if (!name) return COMMITTING.test(o.role) || (o.web && o.unnamed === true);
   // What stands around it says that a choice is taken at once, or what a press does: then no name is plain.
-  const said = readable((o.form ?? []).map((n) => n.name).join(' '));
+  const said = readable(saidAround(o.form ?? []));
   if (!WRITES.test(o.role) && (BY_ITSELF.test(said) || statesHarm(said) || CHARGES.test(said))) return true;
   // On a page anything may be made a button: a link, a row, a picture, plain words. What is only written in or opened is not.
   // A page chooses what its controls say they are: beside something filled in, only a field to write in is taken at its word.
@@ -258,7 +264,7 @@ const unknownScript = (name: string): boolean => /\p{L}/u.test(name) && !/[\p{Sc
 export function commitsAnyway(o: { app: string; web: boolean; role: string; name: string; form: readonly Near[] | null }): 'money' | 'send' | 'caution' | 'none' {
   if (!o.form) return 'none';
   const name = readable(o.name).trim();
-  const said = o.form.map((n) => n.name).join(' ');
+  const said = saidAround(o.form);
   if (Object.values(WHOLE).some((w) => w.test(name)) || backsOut(name) || ADD_TO_CART.test(name)) return 'none';
   // A choice is taken by the button that hands it in, unless the page says that it is taken at once.
   if (CHOICE.test(o.role) || o.role === 'slider') return BY_ITSELF.test(readable(said)) || /\bto (publish|send|post|vote)\b/i.test(said) ? 'caution' : 'none';

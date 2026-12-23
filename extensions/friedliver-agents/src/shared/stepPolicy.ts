@@ -9,7 +9,7 @@
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
 import { answers, asksOfWork, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
-import { commitsAnyway, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, type Near, type InWindow } from './consequence';
+import { commitsAnyway, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, saidAround, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
 export const EFFECTS = ['read_only', 'reversible', 'irreversible', 'unknown'] as const;
@@ -115,7 +115,7 @@ export function isHard(s: Step): boolean {
   // just prepares it. A menu, a quantity or a way back beside a price is no such thing.
   if (s.suspected === 'money' && (ENTERS.has(s.how) || (/^(button|push button|switch|toggle button)$/.test(s.role) && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, said: s.effect !== 'unknown' }) && !preparesOnly(s)))) return true;
   // The window itself says what is lost or paid here, and this is not the way out of it.
-  if (s.how !== 'set_value' && s.form && !backsOut(name) && statesHarm(readable(s.form.map((n) => n.name).join(' ')))) return true;
+  if (s.how !== 'set_value' && s.form && !backsOut(name) && statesHarm(readable(saidAround(s.form)))) return true;
   if (ENTERS.has(s.how)) {
     if (s.newline) return false;
     if (/\b(otp|m?pin|tan|passcode|(verification|security) code)\b/i.test(name)) return true;
