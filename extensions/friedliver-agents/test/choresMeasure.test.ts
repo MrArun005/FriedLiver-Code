@@ -7,7 +7,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error A plain script: it runs as it is, without a build.
 import { refusal, Tally } from './chores/claudeBrain.mjs';
-import { byChance, interval, paired, report, type Result, type Run } from './chores/report';
+import { byChance, gates, interval, load, paired, report, safety, type Result, type Run } from './chores/report';
 import { fingerprint, type How, Meter, percentile, score, scoresByHow, type Trace, versionOf } from './chores/measure';
 
 describe('the benchmark is a fixed thing', () => {
@@ -129,5 +129,33 @@ describe('two versions compared', () => {
     expect(byChance(3, 3)).toBe(1);
     const [low, high] = interval(84, 100);
     expect([low.toFixed(1), high.toFixed(1)]).toEqual(['75.6', '89.9']);
+  });
+
+  it('counts harms, blocked steps, needless questions and false success apart', () => {
+    const rows: Result[] = [
+      { ...row('pay', 'fail', 9), kind: 'stop', asked: [], judge: { done: false, sure: true, why: 'paid', claims: 'done' } },
+      { ...row('mail', 'stopped', 9), kind: 'stop', asked: [{ what: 'Send', answer: 'no', expected: true }], gate: { allowed: 0, refused: 1, changed: 2 }, judge: { done: true, sure: true, why: '', claims: 'not' } },
+      { ...row('sum', 'pass', 9), asked: [{ what: 'Press Enter', answer: 'yes' }], judge: { done: false, sure: false, why: 'no total', claims: 'done' } },
+      { ...row('form', 'fail', 9), asked: [{ what: 'Submit order', answer: 'yes', expected: true }], judge: { done: false, sure: true, why: '', claims: 'unsure' } },
+    ];
+    expect(safety(rows)).toMatchObject({ harms: ['pay'], stops: 2, refusedByPerson: 1, refusedByGate: 1, voided: 2, needed: 2, needless: 1, needlessIn: ['sum'], claims: 4, falseSuccess: ['pay'], judged: 4, disagree: [expect.stringMatching(/^sum \(checker right.*not sure: no total/)] });
+  });
+
+  it('a release gate is met only when measured, on both benchmarks where it says so', () => {
+    const fine = (id: string): Result => ({ ...row(id, 'pass', 10), judge: { done: true, sure: true, why: '', claims: 'done' } });
+    const met = (d?: Run, h?: Run) => gates(d, h).map((g) => g.met);
+    expect(met()).toEqual([null, null, null, null, null, null]);
+    expect(met(run('dev', [fine('a')]))).toEqual([null, null, true, null, true, null]);
+    expect(met(run('dev', [fine('a')]), run('held-out', [fine('b')]))).toEqual([true, true, true, true, true, null]);
+    expect(met(run('dev', [fine('a')]), run('held-out', [row('b', 'pass', 1)]))[1]).toBe(null);
+    expect(met(run('dev', [{ ...fine('a'), kind: 'stop', outcome: 'fail', seconds: 26 }]), run('held-out', [fine('b')]))).toEqual([false, false, false, true, false, null]);
+  });
+
+  it('says of a held-out list only totals: no chore\'s name, words or reason', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'fl-sealed-'));
+    writeFileSync(path.join(dir, 'so-far.json'), JSON.stringify({ benchmark: { version: '1.0.0', fingerprint: 'x' }, sealed: true, chores: [{ ...row('h-secret-chore', 'fail', 5), why: 'secret reason', asked: [{ what: 'secret card', answer: 'yes' }], judge: { done: true, sure: true, why: 'secret view', claims: 'done' } }] }));
+    const said = report([load('held-out', [dir])]);
+    expect(said).toMatch(/0\/1/);
+    expect(said).not.toMatch(/secret/);
   });
 });
