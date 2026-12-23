@@ -11,7 +11,7 @@ import type { SystemCall } from '../src/bridge/protocol';
 import type { BridgeItem } from '../src/shared/model';
 import { answerCard, parseSay, wantsAnswer } from '../src/shared/say';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
-import { admits, newTurn, noteStep, unchecked, type DoneStep } from '../src/shared/unchecked';
+import { admits, newTurn, noteFailed, noteStep, unchecked, type DoneStep } from '../src/shared/unchecked';
 import { disposeCores, makeCore, tmpDir } from './helpers';
 
 const step = (tool: string, text: string, over: Partial<DoneStep> = {}): DoneStep => ({ tool, target: 'app:Sheet', text, wrote: [], ...over });
@@ -61,8 +61,23 @@ describe('what is still open when the turn ends', () => {
     expect(words.file).toBeUndefined();
   });
 
+  it('a step that was refused or failed, and a plan that stopped, are not done', () => {
+    const turn = newTurn();
+    noteFailed(turn, 'system_ui_act', 'app:Mail');
+    expect(unchecked(turn, 'Send it', () => true)).toMatch(/your last step in Mail was not done\. Look now/);
+    noteStep(turn, step('system_ui_keys', FINE, { target: 'app:Mail' }));
+    expect(unchecked(turn, 'Send it', () => true)).toBeUndefined();
+    noteFailed(turn, 'system_ui_read', 'app:Mail');
+    expect(unchecked(turn, 'Send it', () => true)).toBeUndefined();
+    expect(after(step('system_ui_plan', 'Stopped at step 2 of 5 (steps 1–1 were done): it is not there.\n\n#0 window'))).toMatch(/had no effect it could see/);
+    expect(after(step('system_ui_plan', 'Done: all 2 steps in Sheet. Nobody had read the window before them, so FriedLiver cannot tell what they changed.\n\n#0 window'))).toMatch(/was not looked at/);
+  });
+
   it('an agent that says it is not done, or asks, is left alone', () => {
     for (const s of ["I couldn't finish this. The dialog is open.", 'It is not saved yet.', 'Should I go on?', '']) expect(admits(s), s).toBe(true);
+    for (const s of ['The sheet could not be saved.', "It wasn't sent: the button is grey.", 'I stopped before the payment was sent.', 'The file is not renamed. Shall I try again?']) expect(admits(s), s).toBe(true);
+    // Said to be done, whatever stands beside it (review of 2026-12-23).
+    for (const s of ['It is saved. Anything else?', 'All done! The failed payments sheet is saved.', "Saved. It wasn't hard.", 'Saved to the not finished folder.']) expect(admits(s), s).toBe(false);
     for (const s of ['The table is saved.\n\nI did not reopen the file, and could not check its size.', 'Done.']) expect(admits(s), s).toBe(false);
   });
 });

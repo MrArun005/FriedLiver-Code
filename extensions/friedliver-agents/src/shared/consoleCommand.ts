@@ -1,12 +1,13 @@
 // A command typed where a program runs what Return ends (Octave's Command Window, a Python or R console, a terminal in an
 // editor). It goes to nobody, so it is weighed as what it does, not as a message.
 //
-// What makes a place a console (consoleAt): its own name says so, or it has no name and the program is one that is worked
-// in by typing commands. What makes a command harmless (weigh): every name in it is one known to compute, plot, show, read
+// What makes a place a console (consoleAt): the program is known by its whole name as one that is worked in by typing
+// commands, and the place is called what such a place is called. A word in a field's name ("Interpreter hours") is none:
+// there only what is dangerous is told, and all else is weighed as in any window. What makes a command harmless (weigh): every name in it is one known to compute, plot, show, read
 // or set, or a variable set by such a command. That is a list of what may go on, not of what may not: what puts a danger
 // together from parts, under another name or in code still has to use some name that is not on it, and is asked for. The
-// few known functions that would run a text they are given (a figure's callbacks, a function given by its name) must be
-// given it plainly. The lists of dangers are only for saying why, and for places whose language is not known.
+// text a function is given is another command until it is known to be none: only what prints, joins or compares texts may be
+// given any, a few others only the words they are known to take. The lists of dangers are only for saying why, and for places whose language is not known.
 // Pure, for system.ts and the tests.
 import { isMessaging, isPressed, looksUp, namesComposer } from './appControlMode';
 import { readable } from './readText';
@@ -30,6 +31,16 @@ const LANGUAGES: [Language, RegExp][] = [
   ['other', /\b(maxima|wxmaxima|scilab|julia|mathematica|wolfram|maple|sage(math)?|gnuplot|stata|cantor)\b/i],
 ];
 const languageOf = (text: string): Language | undefined => LANGUAGES.find(([, re]) => re.test(text))?.[0];
+/** The programs themselves, by all of their name: "Sage 50 Accounts" is none. */
+const PROGRAMS: [Language, RegExp][] = [
+  ['matlab', /^((gnu )?octave([ -](cli|gui|\d[\d.]*))*|matlab( r20\d\d[ab])?|freemat)$/i],
+  ['python', /^(i?python[\d.]*|idle( \(.*\))?|jupyter([ -]?(qtconsole|console))|spyder( \d)?|thonny)$/i],
+  ['r', /^(r|r[ -]?(gui|console)|rstudio|rkward)$/i],
+  ['other', /^((wx)?maxima|scilab|julia|(wolfram )?mathematica|gnuplot|cantor)$/i],
+];
+const programOf = (app: string): Language | undefined => PROGRAMS.find(([, re]) => re.test(app.replace(/\.(app|exe)$/i, '')))?.[0];
+/** What such a program calls the place where commands are typed. */
+const PLACE = /^((command window|(i?python|r|octave|matlab|julia)?( ?\d[\d.]*)? ?(console|shell|repl|prompt|command (line|prompt|window)))( \d+(\/a)?)?|console \d+\/a)$/i;
 const SHELL = /\b(terminal|powershell|pwsh|bash|zsh|command prompt)\b/i;
 const CONSOLE = /\b(console|command window|repl|interpreter)\b/i;
 const COMMANDS = /\b(command|shell|prompt)\b/i;
@@ -40,12 +51,12 @@ export function consoleAt(o: { app: string; title?: string; role: string; name: 
   const name = readable(o.name).trim();
   const past = /\bhistory\b/i.test(name) ? { history: true as const } : {};
   if (isMessaging(app) || namesComposer(name) || isPressed(o.role) || looksUp(o.role, name)) return undefined;
-  const own = languageOf(name) ?? languageOf(app);
+  const program = programOf(app);
+  const own = languageOf(name) ?? program;
   if (SHELL.test(name)) return { kind: 'shell', language: 'other', ...past };
-  if (CONSOLE.test(name)) return { kind: 'language', language: own ?? languageOf(o.title ?? '') ?? 'other', ...past };
-  if (COMMANDS.test(name)) return own ? { kind: 'language', language: own, ...past } : { kind: /\bshell\b/i.test(name) ? 'shell' : 'box', language: 'other', ...past };
+  if (CONSOLE.test(name) || COMMANDS.test(name)) return program && own && (PLACE.test(name) || past.history) ? { kind: 'language', language: own, ...past } : { kind: /\bshell\b/i.test(name) ? 'shell' : 'box', language: 'other', ...past };
   // No name of its own, in a program that is worked in by typing commands: most likely where they are typed.
-  if (own && (!name || name.toLowerCase() === app.toLowerCase()) && /^(window|text area|document|group|terminal|)$/.test(o.role.trim())) return { kind: 'language', language: own, unnamed: true };
+  if (program && own && (!name || name.toLowerCase() === app.toLowerCase()) && /^(window|text area|document|group|terminal|)$/.test(o.role.trim())) return { kind: 'language', language: own, unnamed: true };
   return undefined;
 }
 
@@ -117,13 +128,13 @@ const KNOWN: Record<Language, ReadonlySet<string>> = {
     spline pchip ppval cumtrapz trapz del2 gradient diff real imag conj angle arg complex bitand bitor bitxor bitshift dec2bin bin2dec dec2hex hex2dec
     double single int8 int16 int32 int64 uint8 uint16 uint32 uint64 logical cell struct fieldnames struct2cell cell2mat num2cell iscellstr sparse full
     disp display printf fprintf puts fputs fdisp fflush stdout num2str mat2str int2str str2double sprintf strcat strsplit strjoin strtrim strrep
-    strfind strcmp strcmpi strncmp upper lower toupper tolower regexp regexprep fliplr blanks tic toc clock cputime time date datestr now weekday calendar
-    fullfile fileparts pwd getenv who whos which help doc lookfor what ls dir clc clear clearvars close clf cla more format hold grid axis box
+    strfind strcmp strcmpi strncmp upper lower toupper tolower fliplr blanks tic toc clock cputime time date datestr now weekday calendar
+    fullfile fileparts pwd getenv who whos which help doc lookfor what dir clc close clf cla more format hold grid axis box
     figure axes subplot plot plot3 semilogx semilogy loglog bar barh hist histogram scatter scatter3 line surf surfc mesh meshc contour contourf contour3
     area pie stem stairs errorbar polar quiver patch title xlabel ylabel zlabel text legend colorbar colormap xlim ylim zlim shading view gca gcf set
     drawnow refresh pause deal jet hsv gray hot cool parula viridis fplot ezplot fill imagesc image imshow imread
     cellfun arrayfun structfun fzero fminsearch fminbnd fminunc fsolve ode45 ode23 ode15s lsode quad quadgk quadl quadv integral integral2 integral3 dblquad bsxfun
-    fopen fclose fgetl fgets fscanf fread feof frewind fileread textscan textread importdata csvread dlmread xlsread load
+    fopen fclose fgetl fgets fscanf fread feof frewind fileread csvread dlmread
     sum sumsq cumsum normalize center zscore nanmax nanmin rat rats rref cross curl divergence idivide nnz triplequad floor
     syms sym solve simplify expand subs vpa int limit taylor laplace
     if else elseif endif for endfor while endwhile do until switch case otherwise endswitch break continue try catch end_try_catch unwind_protect`),
@@ -167,14 +178,57 @@ const TAKES_NAMES: Partial<Record<Language, ReadonlyMap<string, number>>> = {
   r: new Map(['read.csv', 'read.table', 'read.delim', 'readLines'].map((n) => [n, 0] as const)),
 };
 /** They work out a text they are given. */
-const WORKS_OUT = set('sym solve simplify expand subs vpa int limit taylor laplace');
+const WORKS_OUT = set('solve simplify expand subs vpa int limit taylor laplace');
 /** What comes out of them may be a text. */
 const GIVES_TEXT = set('num2str mat2str int2str sprintf strcat strsplit strjoin strtrim strrep upper lower toupper tolower regexp regexprep blanks date datestr fullfile fileparts pwd getenv fgetl fgets fscanf fread fileread textscan textread importdata xlsread fieldnames cell2mat dec2bin dec2hex read readline readlines str repr join read_csv read_excel paste paste0 substr gsub sub readLines');
 /** Given a text, they make a thing that is none. */
 const MAKES_THING = set('symbols Symbol sym syms fopen figure axes subplot plot size length numel exist str2double strcmp strcmpi len int float');
 const MODULES = /^(math|cmath|statistics|numpy|scipy|sympy|pandas|matplotlib|random|fractions|decimal|itertools|collections|datetime|time)(\.[a-z]+)*$/;
-/** Octave's and MATLAB's way without brackets ("hold on"): only of these, with plain words. */
-const BARE = /^(hold|close|clear|clearvars|clc|clf|cla|format|figure|grid|axis|box|more|who|whos|help|doc|lookfor|which|what|pwd|colormap|colorbar|shading|dir|ls(?=$)|pkg (load|list)|warning (on|off))(\s+[\w.*/~-]+)*$/;
+/** Octave's and MATLAB's way without brackets ("hold on"): only of these, with the words they are known to take. */
+const MAPS = 'jet|hsv|gray|hot|cool|parula|viridis|bone|copper|spring|summer|autumn|winter|pink|lines|default';
+const BARE = new RegExp(
+  `^((hold|grid|box|more)( (on|off|minor|all))?|axis( (on|off|equal|tight|square|auto|image|xy|ij|normal|manual))*|format( (long|short|compact|loose|g|e|shortg|longg|shorte|longe))*|shading (flat|interp|faceted)|colormap (${MAPS})|colorbar|close( (all|\\d+))?|clc|clf|cla|figure( \\d+)?|who|whos|pwd|dir|(help|doc|lookfor|which) \\w+|pkg (list|load( (control|signal|statistics|symbolic|optim|image|io|struct|linear-algebra|geometry|interval))+)|warning (on|off))$`,
+);
+/** Given any text, they only print, join, compare or count it, or put it beside a drawing. */
+const TEXTS: Record<Language, ReadonlySet<string>> = {
+  other: new Set(),
+  matlab: set(`disp display printf fprintf puts fputs fdisp num2str mat2str int2str str2double sprintf strcat strsplit strjoin strtrim strrep strfind strcmp
+    strcmpi strncmp upper lower toupper tolower length numel size size_equal ndims rows columns isempty ischar iscellstr isnumeric iscell isstruct isfield
+    ismember cell struct fieldnames double isa exist unique cell2mat num2cell datestr repmat fliplr horzcat vertcat cat fullfile fileparts getenv`),
+  python: set(`print len str int float format join split strip lstrip rstrip lower upper title startswith endswith count index append extend insert sorted list set
+    tuple dict zip enumerate repr ord type isinstance min max bool keys values items get update array asarray Series DataFrame Counter defaultdict groupby
+    sort_values set_index dropna fillna astype pivot_table loc iloc xlabel ylabel legend set_title set_xlabel set_ylabel annotate axis grid xticks yticks plot
+    scatter bar barh hist boxplot pie imshow contour contourf axhline axvline fill_between figure subplots subplot colorbar strftime Decimal Fraction
+    permutations combinations product choice sample`),
+  r: set(`c print cat paste paste0 sprintf toupper tolower substr strsplit gsub sub grepl nchar names rep length data.frame list factor levels rbind cbind matrix
+    unique table summary str head tail is.na as.numeric as.integer as.character ifelse which invisible title text legend rownames colnames subset`),
+};
+/** They read a file, by its name given plainly. */
+const READS = set('fopen open fileread imread csvread dlmread read_csv read_excel read.csv read.table read.delim readLines list.files');
+/** The only words these take. */
+const WORDS: ReadonlyMap<string, RegExp> = new Map([
+  ...'hold grid box more'.split(' ').map((n) => [n, /^(on|off|minor)$/i] as const),
+  ['axis', /^(on|off|equal|tight|square|auto|image|xy|ij|normal|manual)$/i],
+  ['colormap', new RegExp(`^(${MAPS})$`, 'i')],
+  ['shading', /^(flat|interp|faceted)$/i],
+  ['format', /^(long|short)$/i],
+  ['close', /^all$/i],
+  ['norm', /^(fro|inf)$/i],
+  ['sort', /^(ascend|descend)$/i],
+  ['conv', /^(same|full|valid)$/i],
+  ['interp1', /^(linear|nearest|spline|cubic|pchip|extrap)$/i],
+  ...'symbols Symbol sym'.split(' ').map((n) => [n, /^[A-Za-z]\w{0,9}([\s,]+[A-Za-z]\w{0,9})*$/] as const),
+]);
+/** A drawing takes its properties by name, shortened too in Octave, and some of them are code to run later: only these. */
+const DRAWS = set('figure axes subplot plot plot3 semilogx semilogy loglog bar barh hist histogram scatter scatter3 line surf surfc mesh meshc contour contourf contour3 area pie stem stairs errorbar polar quiver patch colorbar legend set fill imagesc image imshow box view title xlabel ylabel zlabel text');
+const LOOKS = /^(([-:.]{0,2}[+o*.xsd^v<>ph]?[rgbkmcyw]?[-:.]{0,2})|linewidth|linestyle|color|marker|markersize|markerfacecolor|markeredgecolor|fontsize|fontweight|fontname|facecolor|edgecolor|facealpha|horizontalalignment|verticalalignment|rotation|location|orientation|units|normalized|red|green|blue|black|white|yellow|magenta|cyan|none|auto|filled|bold|italic|normal|left|right|center|top|bottom|middle|(north|south)?(east|west)?(outside)?|best|horizontal|vertical|on|off|stacked|grouped)$/i;
+/** What follows one of these is shown, whatever it says. */
+const SHOWN = /^(displayname|name|string)$/i;
+const LABELS = set('title xlabel ylabel zlabel text legend');
+const CODE_PROPERTIES = 'deletefcn createfcn buttondownfcn closerequestfcn resizefcn sizechangedfcn keypressfcn keyreleasefcn windowbuttondownfcn windowbuttonmotionfcn windowbuttonupfcn windowkeypressfcn windowkeyreleasefcn windowscrollwheelfcn callback updatefcn userdata'.split(' ');
+const namesCode = (t: string): boolean => t.trim().length > 1 && CODE_PROPERTIES.some((p) => p.startsWith(t.trim().toLowerCase()));
+/** R's own names for a label, a colour, a way to show or to work out. */
+const R_SHOWN = /^(main|sub|xlab|ylab|zlab|col|bg|border|type|lty|names\.arg|labels|legend|header|sep|dec|collapse|by|method|alternative|na\.strings|pos|bty|breaks)$/;
 
 /** A quote after one of these begins a text. */
 const AFTER_WORD = /^(case|switch|if|elseif|while|until)$/;
@@ -332,7 +386,7 @@ export function weigh(command: string, language: Language, known: ReadonlyMap<st
   try {
     if (language === 'matlab' && /^\s*%?\s*!/m.test(text)) throw new Unsure('runs another program', 'harmful');
     // Commands without brackets are taken out whole; anything else on their line is weighed with the rest.
-    const bare = language === 'matlab' ? text.split('\n').map((l) => (/['"%#([{]/.test(l) ? l : l.split(/([;,])/).map((p) => (BARE.test(p.trim()) ? (/^\s*clear/.test(p) ? 'clear' : '') : p)).join(''))).join('\n') : text;
+    const bare = language === 'matlab' ? text.split('\n').map((l) => (/['"%#([{]/.test(l) ? l : l.split(/([;,])/).map((p) => (BARE.test(p.trim().replace(/\s+/g, ' ')) ? '' : p)).join(''))).join('\n') : text;
     const all = tokens(bare, language);
     const strings = all.filter((k) => k.t === 'str').map((k) => k.v);
     const joined = strings.join('');
@@ -348,7 +402,25 @@ export function weigh(command: string, language: Language, known: ReadonlyMap<st
       // MATLAB's print makes a file or uses the printer; the others show a value with it.
       if (harm || (k.v === 'print' && k.t === 'id' && language === 'matlab')) throw new Unsure(`${harm || 'writes files'} (${k.v})`, 'harmful');
     }
-    for (const s of statements(all, language)) statement(s, language, vars);
+    // In MATLAB's language a name that was never set is a script to run: what is set where it may be passed over is not known after.
+    const open: { before: Set<string>; sure: boolean }[] = [];
+    const leaves = all.some((k) => k.t === 'id' && /^(break|continue|return|error)$/.test(k.v));
+    for (const s of statements(all, language)) {
+      const word = language === 'matlab' && s[0].t === 'id' ? s[0].v : '';
+      const block = open.at(-1);
+      if (block && /^(end\w*|else|elseif|case|otherwise|catch|until)$/.test(word)) {
+        if (!block.sure) for (const v of [...vars.keys()]) if (!block.before.has(v)) vars.delete(v);
+        if (/^(end\w*|until)$/.test(word)) open.pop();
+      }
+      if (/^(if|for|while|switch|try|do|unwind_protect)$/.test(word)) {
+        // "for i = 1:3" is gone through.
+        const at = s.findIndex((k) => k.v === '=');
+        const [from, colon, to] = s.slice(at + 1);
+        open.push({ before: new Set(vars.keys()), sure: word === 'for' && !leaves && at > 0 && from?.t === 'num' && colon?.v === ':' && to?.t === 'num' && Number(from.v) <= Number(to.v) && (s.length === at + 4 || s[at + 4].v === ')') });
+      }
+      statement(s, language, vars);
+    }
+    for (const b of open.reverse()) if (!b.sure) for (const v of [...vars.keys()]) if (!b.before.has(v)) vars.delete(v);
   } catch (err) {
     if (err instanceof Unsure) return no(err.message, err.verdict);
     throw err;
@@ -360,7 +432,14 @@ export function weigh(command: string, language: Language, known: ReadonlyMap<st
 function statement(s: readonly Token[], language: Language, vars: Map<string, boolean>): void {
   const is = (k: Token | undefined, v: string) => k?.t === 'op' && k.v === v;
   if (language === 'python' && /^(import|from)$/.test(s[0].v)) return imports(s, vars);
-  if (s[0].v === 'clear' || s[0].v === 'clearvars') vars.clear();
+  if (language === 'matlab') {
+    for (let i = 1; i < s.length; i++) {
+      // "colormap x" gives it the word x, not what x holds.
+      if (s[i].t === 'id' && s[i - 1].t === 'id' && !(i === 1 && /^(if|elseif|while|until|for|switch|case|catch|syms|else|otherwise|try|do)$/.test(s[0].v))) throw new Unsure('has a word FriedLiver cannot place');
+      if (is(s[i], '.') && is(s[i + 1], '(')) throw new Unsure('sets a property whose name is worked out');
+      if (is(s[i - 1], '.') && s[i].t === 'id' && namesCode(s[i].v)) throw new Unsure('sets code to run later');
+    }
+  }
   // The names a function of one line, or a loop, gives to what it is handed.
   const inner = new Set<string>();
   for (let i = 0; i < s.length; i++) {
@@ -437,8 +516,7 @@ function statement(s: readonly Token[], language: Language, vars: Map<string, bo
         if (texty(a) && !whole && !some) throw new Unsure(`gives “${k.v}” a text that is put together`);
         if (whole && (language === 'python' || WORKS_OUT.has(k.v)) && !/^[\w\s+\-*/^=.,()]*$/.test(a[0].v)) throw new Unsure(`gives “${k.v}” a text to work out`);
       }
-    // It sets variables nobody can name from here.
-    if (k.v === 'load') vars.clear();
+    texts(k.v, args, language, texty);
   }
   const from = eq > 0 ? s.slice(eq + 1) : s;
   const only = from[0]?.t === 'id' && MAKES_THING.has(from[0].v) && is(from[1], '(') && !inner.size && argsAt(from, 1).reduce((n, a) => n + a.length + 1, 2) >= from.length;
@@ -446,6 +524,26 @@ function statement(s: readonly Token[], language: Language, vars: Map<string, bo
   for (const v of sets) vars.set(v, text || (vars.get(v) ?? false));
   if (s[0].v === 'for') for (const v of inner) vars.set(v, text);
   if (s[0].v === 'syms') for (const k of s.slice(1)) if (k.t === 'id') vars.set(k.v, false);
+}
+
+/** What a known function may be given as text: any, for what only shows it; else only the words it is known to take. */
+function texts(name: string, args: readonly Token[][], language: Language, texty: (part: readonly Token[]) => boolean): void {
+  const plain = (a: readonly Token[]) => (a.length === 1 && a[0].t === 'str' ? a[0].v : undefined);
+  const no = () => new Unsure(`gives “${name}” a text, which it may run or write to`);
+  if (TEXTS[language].has(name)) return;
+  for (const [n, a] of args.entries()) {
+    if (!texty(a)) continue;
+    const t = plain(a);
+    if (READS.has(name) && language !== 'other' && t !== undefined) continue;
+    if (language === 'r' && a.length === 3 && a[0].t === 'id' && a[1].v === '=' && a[2].t === 'str' && R_SHOWN.test(a[0].v)) continue;
+    if (language !== 'r' && t !== undefined && WORDS.get(name)?.test(t)) continue;
+    if (language === 'matlab' && DRAWS.has(name)) {
+      if (n && SHOWN.test(plain(args[n - 1]) ?? '')) continue;
+      if (LABELS.has(name) && (t !== undefined ? !namesCode(t) : n === 0 || a.every((k) => k.t !== 'str' || !namesCode(k.v)) && a[0].v === '{')) continue;
+      if (t !== undefined && (LOOKS.test(t) || SHOWN.test(t))) continue;
+    }
+    throw no();
+  }
 }
 
 /** "import numpy as np", "from math import sin, pi": of the modules that compute, show and read, and no other. */
@@ -464,7 +562,7 @@ function imports(s: readonly Token[], vars: Map<string, boolean>): void {
 
 /** What a shell's own commands do, by the first word of each part of the line. */
 const SHELL_HARMS: [why: string, words: RegExp][] = [
-  ['deletes files', /^(rm|rmdir|rd|del|erase|unlink|shred|truncate|srm|remove-item|ri|clear-(content|recyclebin|item|disk))$/i],
+  ['deletes files', /^(rm|rmdir|rimraf|rd|del|erase|unlink|shred|truncate|srm|remove-item|ri|clear-(content|recyclebin|item|disk))$/i],
   ['stops the computer or changes a disk', /^(shutdown|reboot|halt|poweroff|(stop|restart)-computer|mkfs\S*|dd|fdisk|diskpart|format)$/i],
   ['runs with other rights or changes them', /^(sudo|su|doas|runas|chmod|chown|icacls|takeown)$/i],
   ['runs a text as a command', /^(eval|iex|invoke-expression|source|\.)$/i],
@@ -480,16 +578,25 @@ export function weighShell(command: string): Weighed {
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2060-\u206f\ufeff]/.test(text)) return no('has keys in it that are no text');
   if (/(^|[^>\d-])\d*>(?![>&=])\s*(?!\/dev\/null\b|\$null\b|NUL\b)\S/i.test(text.replace(/"[^"]*"|'[^']*'/g, '""'))) return no('writes over files');
-  if (/\bgit\b.*\b(push|clean|reset\s+--hard|filter-branch)\b|\bbranch\s+-D\b|\b(npm|yarn|pnpm|cargo|gem)\s+(publish|unpublish)\b|\bdocker\s+push\b|\bterraform\s+(apply|destroy)\b|\bkubectl\s+(delete|apply)\b/i.test(text)) return no('changes something beyond this computer, or throws work away');
+  if (/\bgit\b.*\b(push|clean|reset\s+--hard|filter-branch)\b|\bbranch\s+-D\b|\b(npm|yarn|pnpm|cargo|gem)\s+(publish|unpublish)\b|\bdocker\s+push\b|\bterraform\b.*\s(apply|destroy)\b|\bgit\b.*\b(checkout\s+(\S+\s+)?--|restore|stash\s+(drop|clear))(\s|$)|\baws\s+s3\s+(rm|mv|sync)\b|\bcrontab\s+-r\b|\b(psql|mysql|sqlite3?|mongo(sh)?)\b.*\b(drop|delete|truncate|update)\b|\bkubectl\s+(delete|apply)\b/i.test(text)) return no('changes something beyond this computer, or throws work away');
   if (/\|\s*(sudo\s+)?(ba|z|da|k)?sh\b|\b((ba|z|da|k)?sh|python[\d.]*|node|perl|ruby|php|pwsh|powershell)(\.exe)?\s+(-\w+\s+)*-(c|e|enc\w*|r|command)\b/i.test(text)) return no('runs a text as a command');
+  if (/<<<|\b(ba|z|da|k)?sh\s+<</.test(text)) return no('runs a text as a command');
   if (/\bfind\b.*\s-(delete|exec\w*|ok)\b/.test(text)) return no('deletes files or runs a program on them');
   for (const part of text.split(/[;\n|&(){}`]+/)) {
     const words = part.trim().split(/\s+/);
-    while (words.length > 1 && /^(\w+=\S*|time|nohup|xargs|env|command|exec|then|do|else|-\S+)$/.test(words[0])) words.shift();
+    while (words.length > 1 && /^(\w+=\S*|!|time|nohup|xargs|env|command|exec|then|do|else|nice|ionice|setsid|stdbuf|timeout|busybox|npx|bunx|\d+[smhd]?|-u \S+|-\S+)$/i.test(words[0])) {
+      if (/^-u$/.test(words[0]) && words.length > 2) words.shift();
+      words.shift();
+    }
+    if (/^cmd(\.exe)?$/i.test(words[0]) && /^\/[ck]$/i.test(words[1] ?? '')) words.splice(0, 2);
+    if (!words.length) continue;
     // "r\m" is rm; a path on Windows begins as one.
     if (/\\/.test(words[0]) && !/^(\.{1,2}|~|[A-Za-z]:|\\)\\/.test(words[0])) return no('hides which program it runs');
     const first = words[0].replace(/^.*[/\\](?=[\w.-]+$)/, '').replace(/\.exe$/i, '');
     if (/["'\\$^]/.test(first)) return no('hides which program it runs');
+    // Its own files only, or only looked at: left as it was found.
+    const rest = part.trim();
+    if ((/^chmod$/i.test(first) && /\s\+x\s+[\w./-]+$/.test(rest)) || (/^(source|\.)$/.test(first) && /\/activate$/.test(rest)) || (/^curl$/i.test(first) && words.slice(1).every((w) => /^(-[sSLfIk]+|["']?https?:\/\/[^\s"']+["']?)$/.test(w)))) continue;
     const harm = SHELL_HARMS.find(([, re]) => re.test(first));
     if (harm) return no(`${harm[0]} (${first})`);
   }

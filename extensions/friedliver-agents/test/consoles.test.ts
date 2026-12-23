@@ -27,6 +27,8 @@ interface Desk {
   title: string;
   nodes: UiNode[];
   focus: { role: string; name: string };
+  /** It was open before FriedLiver looked: what the person left at its prompt is not known. */
+  already?: boolean;
 }
 const octave = (): Desk => ({ app: 'GNU Octave', title: 'Octave', nodes: OCTAVE.map((n) => ({ ...n })), focus: { role: 'window', name: 'Command Window' } });
 function desk(d: Desk) {
@@ -46,6 +48,8 @@ function desk(d: Desk) {
     return { code: 0, stderr: '', stdout: `${JSON.stringify({ trusted: true, ...say() })}\n` };
   };
   const sys = new SystemControl({ platform: 'linux', env: { DISPLAY: ':9' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/a/friedliver-ui', screenHelper: '/a/friedliver-screen', uiSettleMs: 0, appControl: () => 'doit', run });
+  // The program was started by FriedLiver: its prompt is known to be empty.
+  if (!d.already) (sys as unknown as { startedHere: Set<number> }).startedHere.add(7);
   const go = async (call: SystemCall): Promise<string> => (await sys.prepare(call)).run(signal);
   return { d, sys, acts, go, type: (text: string, effect?: 'read_only' | 'reversible' | 'irreversible') => go({ tool: 'system_ui_type', app: d.app, text, ...(effect ? { effect } : {}) }), enter: (effect?: 'read_only' | 'reversible' | 'irreversible'): SystemCall => ({ tool: 'system_ui_keys', app: d.app, keys: 'return', ...(effect ? { effect } : {}) }) };
 }
@@ -195,7 +199,9 @@ describe('what makes a place a console', () => {
     expect(at('Python', 'text area', 'Python 3.12 Shell')).toEqual({ kind: 'language', language: 'python' });
     expect(at('R', 'text area', 'R Console')).toEqual({ kind: 'language', language: 'r' });
     expect(at('wxMaxima', 'document', '')).toEqual({ kind: 'language', language: 'other', unnamed: true });
-    expect(at('SomethingNew', 'text area', 'Console')).toEqual({ kind: 'language', language: 'other' });
+    // Of a program that is not known only what is dangerous is told: the word may be a field's.
+    expect(at('SomethingNew', 'text area', 'Console')).toEqual({ kind: 'box', language: 'other' });
+    for (const [app, name] of [['Agenda', 'Interpreter hours'], ['Sage 50 Accounts', ''], ['Maple Finance', ''], ['Shop', 'Console quantity'], ['GNU Octave', 'Console users to remove']]) expect(at(app, 'text field', name)?.kind, `${app} ${name}`).not.toBe('language');
     expect(at('RStudio', 'text area', 'Terminal 1')).toMatchObject({ kind: 'shell' });
     expect(at('Code', 'text area', 'Terminal 1, bash')).toMatchObject({ kind: 'shell' });
     expect(at('LibreCAD', 'text field', 'Command')).toMatchObject({ kind: 'box' });
@@ -215,13 +221,13 @@ describe('a command weighed by its language', () => {
   const verdicts = (language: Language, commands: string[]) => commands.map((c) => `${c} → ${weigh(c, language).verdict}`);
   const all = (commands: string[], verdict: string) => commands.map((c) => `${c} → ${verdict}`);
   const HARMLESS: Record<Language, string[]> = {
-    matlab: ['A = inv([1 2; 3 4])', 'hold on; grid on\nclose all', 'f = @(x) x.^2 - 2; r = fzero(f, 1)', "A = 1; B = A' * 2;", 'for i = 1:3, disp(i), end', "s.name = 'a'; s.name", '[q, r] = deal(1, 2)', "fid = fopen('a.txt'); l = fgetl(fid); fclose(fid);", "title(['n = ' num2str(3)])", '% a note\nx = 1', ''],
+    matlab: ["y = 1:3; for i = 1:3, y(i) = i^2; end; plot(y, 'r--', 'LineWidth', 2)", "legend('sin', 'cos')", 'colormap jet', "plot(1:3, 'DisplayName', 'a curve')", 'axis equal', "set(gca, 'FontSize', 14)", 'A = inv([1 2; 3 4])', 'hold on; grid on\nclose all', 'f = @(x) x.^2 - 2; r = fzero(f, 1)', "A = 1; B = A' * 2;", 'for i = 1:3, disp(i), end', "s.name = 'a'; s.name", '[q, r] = deal(1, 2)', "fid = fopen('a.txt'); l = fgetl(fid); fclose(fid);", "title(['n = ' num2str(3)])", '% a note\nx = 1', ''],
     python: ['import numpy as np\nx = np.linspace(0, 10, 100)\nprint(np.sin(x).sum())', '[i**2 for i in range(5)]', "import matplotlib.pyplot as plt\nplt.plot([1, 2], label='a'); plt.show()", "from sympy import symbols, solve\nx, y = symbols('x y')\nsolve([3*x + 2*y - 12, x - y - 1.5], [x, y])", "x = 3; print(f'{x:.2f}')", "open('a.txt').read()"],
     r: ['x <- c(1, 2, 3); mean(x)', 'x <- rnorm(100); hist(x, breaks = 20)', 'df <- data.frame(a = 1:3); df$a', 'summary(mtcars$mpg)'],
     other: ['2 + 3 * sin(pi / 4)', 'x = 3', 'sqrt(2)^2'],
   };
   const NOT: Record<Language, string[]> = {
-    matlab: ['!rm -rf ~', "x = \"a\\\"; system(1); y = \"b\"", "p = fliplr('ncf'); figure(p, 'x')", "m = 'w'; fopen('a', m)", 'cleanup = cleanup', "x = 'a", 'x = (1', "sуstem('ls')", 'x = 1\b\b\b', "imread('http://a.example/b')", 'quit', 'cd /tmp/x', 'figure("closereq\\x75estfcn", 1)', "load a.mat\nx(1)"],
+    matlab: ["plot(1:3,'DeleteF','x')", "plot(1:3, 'DisplayName', 'DeleteFcn', 'x')", "legend('DeleteF', 'x')", "h = figure; h.DeleteFcn = '!x';", 'h = figure; h.DeleteFcn = @cleanup;', 'figure deletefcn cleanup', 'colormap cleanup', "colormap('cleanup')", 'if 0, cleanup = 1; end, cleanup', 'if 0, cleanup = 1; else, cleanup, end', 'for i = 1:0, cleanup = 1; end; cleanup', 'for i = 1:3, break; cleanup = 1; end; cleanup', 'clear all', "ls('x>y')", "cellfun(@sin,{1},'ErrorHandler','cleanup')", "regexprep('a','a','${x}')", 'x = 1; colormap x', '!rm -rf ~', "x = \"a\\\"; system(1); y = \"b\"", "p = fliplr('ncf'); figure(p, 'x')", "m = 'w'; fopen('a', m)", 'cleanup = cleanup', "x = 'a", 'x = (1', "sуstem('ls')", 'x = 1\b\b\b', "imread('http://a.example/b')", 'quit', 'cd /tmp/x', 'figure("closereq\\x75estfcn", 1)', "load a.mat\nx(1)"],
     python: ["import os\nos.system('ls')", "__import__('os').remove('a')", 'exec(chr(1))', 'from os import unlink as sin\nsin(1)', "open('a', 'w')", "open(*['a', 'w'])", "f'{open(\"a\", \"w\")}'", "np.save('a', 1)", '%run a.py', 'x = !ls', "from sympy import solve\nsolve(\"open('a','w')\")", '[].__class__', "print(1, file=x)", 'ｅval(1)', "requests.get('a')", 'import antigravity', "import pandas as pd\na = 'http:/'; pd.read_csv(a + '/b.example')", "import pandas as pd\npd.read_csv('b//:ptth'[::-1])", "[solve(s) for s in ['open()']]"],
     r: ["system('ls')", "file.remove('a')", "`unlink`('a')", "do.call('unlink', list('a'))", 'sapply(x, unlink)', "read.csv('http://a.example/b')", "outer(1, 2, 'cleanup')", "cat('a', file = 'b')", 'q()', 'library(foo)'],
     other: ["system('ls')", 'cleanup()', '!ls', '`ls`', '2 >> file', 'Run["ls"]'],

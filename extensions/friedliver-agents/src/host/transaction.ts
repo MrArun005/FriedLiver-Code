@@ -61,7 +61,11 @@ const AMOUNT = /\b(amount|total|price|sum|bid|tip|betrag|montant|importe)\b/i;
 const HANDS_IN = /\b(submit|publish|post|share|invite|tweet|upload)\b/i;
 
 /** Hands in a form and says no more of it: "Submit", "Submit order", "Send request". An order may cost nothing; paying never does. */
-const PLAIN_SUBMIT = /^\W*(submit|send( in)?|hand in)( (the|my|your|this))?( (order|request|application|registration|entry|answers?|details))?( form)?\W*$/i;
+const PLAIN_SUBMIT = /^\W*((submit|hand in|send in)( (the|my|your|this))?( (order|request|application|registration|entry|answers?|details))?( form)?|send( (the|my|your|this))? (order|request|application|registration|entry|answers?|details|form)( form)?)\W*$/i;
+/** Money without a word or a sign FriedLiver knows it by: "CHF 49", "25.00", "24 monthly instalments", "ending 4242". */
+const MONEY_LIKE = /\b(chf|sek|nok|dkk|pln|czk|huf|aed|sar|qar|egp|zar|brl|mxn|sgd|hkd|cny|krw|thb|idr|myr|php|vnd|btc|eth|usdt|kr|zł|kč|credits?|coins?|tokens?|points?|instal(l)?ments?|weekly|monthly|yearly|quarterly|every (day|week|month|year))\b|(?<![\d.,:])\d{1,6}[.,]\d{2}(?![\d.,:]|\s?(am|pm|%|kg|km|cm|m)\b)|\bending( (in|with))? \d{3,4}\b|[•*]{2,}\s?\d{3,4}\b/i;
+/** Who a form goes to, where only words say it. */
+const GOES_TO = /^\s*(to|cc|bcc|recipients?|send to|sent to)\s*:/i;
 /** Anything on a page that has to do with money, seen or spoken of: then a form is a payment, and its amount must be read. */
 const MONEY_SIGN =
   /[$€£₹¥₩₿฿₫₺₴₦¢]|\b(pay\w*|paid|prices?|priced|pricing|costs?|total|subtotal|amount|sum|fees?|charged?s?|bill(s|ed|ing)?|invoice[ds]?|credit|debit|cards?|cvv|cvc|iban|sort code|upi|vpa|bank\w*|wallet|cash|cod|check ?out|cart|basket|buy(ing)?|bought|purchase[ds]?|sale|donat\w+|deposit|balance|fund\w*|transfer\w*|refund\w*|tax(es)?|vat|gst|shipping|delivery|postage|subscri\w+|membership|renew\w*|coupon|voucher|promo\w*|discount|tip|rent|salary|loan|invest\w*|shares?|trade|sell|bids?|due|owed?|trial|usd|eur|gbp|inr|jpy|aud|cad|rs|dollars?|euros?|pounds?|rupees?|yen|paypal|stripe|klarna)\b/i;
@@ -413,10 +417,11 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
     const inPage = nodes.filter((n) => !page || within(n.id, page.id));
     const buttons = on?.keyboard && !on.label && !(at && /button/.test(at.role)) ? inPage.filter((n) => n.role === 'button' && !backsOut(n.name) && controlRisk(n.name) !== 'none').map((n) => n.name) : [label];
     const spoken = `${title} ${addressOf(nodes)} ${words}`;
-    if (!priced && buttons.length && buttons.every((b) => PLAIN_SUBMIT.test(b)) && inPage.some((n) => HOLDS.test(n.role)) && !MONEY_SIGN.test(spoken) && !OTHER_LANGUAGES.money.test(spoken)) {
-      const held = inPage.filter((n) => HOLDS.test(n.role) && !(n.value === 'off' || (n.value === undefined && /^(checkbox|radio button|switch)$/.test(n.role))));
-      const lines = held.map((n) => `${n.name || n.role} = ${n.value ?? (CHOICES.test(n.role) ? NOT_TOLD : '(empty)')}`);
-      return { details: [...details.filter((d) => /^(window|address|keyboard) = /.test(d)), ...lines, ...details.filter((d) => /^selected = /.test(d))], shows: [...fields(lines), 'No price is shown that FriedLiver can read.'], form: true, ...(unread ? { missing: 'all of what it would submit' } : {}) };
+    if (!priced && buttons.length && buttons.every((b) => PLAIN_SUBMIT.test(b)) && inPage.some((n) => HOLDS.test(n.role)) && !MONEY_SIGN.test(spoken) && !MONEY_LIKE.test(spoken) && !OTHER_LANGUAGES.money.test(spoken)) {
+      const held = inPage.filter((n) => HOLDS.test(n.role) && n.value !== 'off');
+      const goesTo = inPage.filter((n) => TEXT.test(n.role) && (GOES_TO.test(n.name) || ADDRESS.test(n.name))).map((n) => `${GOES_TO.test(n.name) ? '' : 'Says: '}${cut(oneLine(n.name), 160)}`);
+      const lines = held.map((n) => `${n.name || n.role} = ${n.value ?? (CHOICES.test(n.role) || /^(checkbox|radio button|switch)$/.test(n.role) ? NOT_TOLD : '(empty)')}`);
+      return { details: [...details.filter((d) => /^(window|address|keyboard) = /.test(d)), ...lines, ...details.filter((d) => /^selected = /.test(d))], shows: [...goesTo.slice(0, 6), ...fields(lines), 'No price is shown that FriedLiver can read.'], form: true, ...(unread || held.length > 12 || goesTo.length > 6 ? { missing: 'all of what it would submit' } : {}) };
     }
     const missing = !priced ? 'how much it would spend' : o.truncated || details.length >= 400 || nodes.some((n) => HOLDS.test(n.role) && cutShort(n.value ?? '', WHOLE_TEXT)) ? 'all of what it would pay for' : undefined;
     return { details, shows: fields(details), ...(missing ? { missing } : {}) };

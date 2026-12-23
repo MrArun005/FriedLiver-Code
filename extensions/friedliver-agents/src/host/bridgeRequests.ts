@@ -26,7 +26,7 @@ import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 import { StuckWatch } from '../shared/research';
 import { redactSecrets } from '../shared/redact';
 import { answerCard, wantsAnswer } from '../shared/say';
-import { admits, newTurn, noteStep, unchecked, type TurnCheck } from '../shared/unchecked';
+import { admits, newTurn, noteFailed, noteStep, unchecked, type TurnCheck } from '../shared/unchecked';
 import { openRisk, webStepRisk } from '../shared/stepPolicy';
 import { ticked } from './transaction';
 
@@ -264,6 +264,9 @@ export class BridgeRequests {
     try {
       return note(await this.answered(chatId, call, signal));
     } catch (err) {
+      // A step that was refused or failed is not done, whatever the turn ends with.
+      const turn = this.turns.get(chatId);
+      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '');
       if (!this.left.has(chatId)) throw err;
       throw new Error(note(err instanceof Error ? err.message : String(err)), { cause: err });
     }

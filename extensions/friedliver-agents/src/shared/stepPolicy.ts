@@ -210,6 +210,9 @@ export function decide(given: Step): Decision {
 function weigh(given: Step): Decision {
   // A command goes to nobody and hands in no form: only what it does counts. Never in a page, which can call any box a console.
   if (given.runs && given.base !== 'browser' && given.base !== 'secrets') {
+    // What else is known of the step stays: a command never makes a payment less of one.
+    if (GATED.has(given.suspected)) return { risk: worse(given.suspected, 'caution') };
+    if (given.presses === 'money') return { risk: 'money' };
     if (given.runs !== 'harmless') return { risk: 'caution' };
     return given.effect === 'irreversible' ? { risk: 'caution', said: true } : { risk: given.base };
   }

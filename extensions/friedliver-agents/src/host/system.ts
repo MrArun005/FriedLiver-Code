@@ -3841,7 +3841,11 @@ export class SystemControl {
           // does, and what the dialog asks. One that cannot be told keeps the risk of a send.
           button = keys.key === 'return' && !keys.mods.length && question ? plain(typeof f.default === 'string' ? f.default : '', 120) : '';
           if (button) keyRisk = worse(controlRisk(button), dialogRisk(button, question));
-          else if (ran?.runs) keyRisk = 'none';
+          else if (ran?.runs) {
+            keyRisk = 'none';
+            // Whatever the place is called: beside a button that pays, Return may be that button.
+            if ((await this.returnPresses(app, focus.role, focus.name)) === 'money') presses = 'money';
+          }
           // It presses what has the keyboard, or the form's own button: that button's risk, not only a message's.
           else {
             newline = keys.key === 'return' && !question && (await this.startsLine(app, focus.role, focus.name, keys.mods));
@@ -3869,6 +3873,16 @@ export class SystemControl {
             focusFrame = f.frame;
           }
           if (question) keyRisk = worse(keyRisk, asksToSave(question) ? 'caution' : 'none');
+        }
+        // Ctrl+M, Ctrl+J and Ctrl+O end a line at a prompt as Return does.
+        if (/^[mjo]$/.test(keys.key) && (keys.mods.join() === 'ctrl' || (p !== 'mac' && keys.mods.join() === 'cmd')) && !question) {
+          const f = described ? undefined : await this.ui<{ role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined);
+          if (f) focus = { role: plain(f.role ?? '', 40), name: plain(f.name ?? '', 120) };
+          if (consoleAt({ app: app.name, title: this.seen.get(app.pid)?.title, ...focus })) {
+            described ??= f;
+            keyRisk = worse(keyRisk, 'caution');
+            presses = 'caution';
+          }
         }
         // Pasting writes in what has the keyboard, and an arrow steps a number: in a dialog that warns of what is written in it, as typing.
         const steps = !keys.mods.length && /^(up|down|left|right|pageup|pagedown|home|end)$/.test(keys.key) && [...(this.known.get(app.pid)?.values() ?? [])].some((n) => /^(stepper|slider)$/.test(n.role));
@@ -4565,12 +4579,14 @@ export class SystemControl {
   private readonly keepsLine = new WeakSet<Exec>();
   /** One place of an app; a terminal's name goes on with what runs in it ("Terminal 1, bash"). */
   private static readonly place = (on: { role: string; name: string }): string => `${on.role} ${on.name.split(',')[0]}`;
-  private lineOf(pid: number, on: { role: string; name: string }): Line | undefined {
+  /** Programs FriedLiver started itself: only there is a prompt it never typed at known to be empty. */
+  private readonly startedHere = new Set<number>();
+  private lineOf(pid: number, on: { role: string; name: string }, place?: Place): Line | undefined {
     const where = SystemControl.place(on);
     // While a plan is prepared for its card, what its own earlier steps will have typed counts.
     const plan = this.planApp.getStore();
     if (plan?.line && plan.app.pid === pid) return !plan.line.where || plan.line.where === where ? plan.line : UNKNOWN_LINE;
-    return this.lines.get(`${pid} ${where}`) ?? (this.linesLost.has(pid) || this.linesLost.has(-1) ? UNKNOWN_LINE : undefined);
+    return this.lines.get(`${pid} ${where}`) ?? (this.linesLost.has(pid) || this.linesLost.has(-1) || (place?.kind === 'language' && !this.startedHere.has(pid)) ? UNKNOWN_LINE : undefined);
   }
   /** Pressing or clicking there only gives a console the keyboard. */
   private intoConsole(app: RunningApp, role: string, name: string): boolean {
@@ -4585,7 +4601,7 @@ export class SystemControl {
   /** The command a Return in this console would run now, `adds` typed before it; undefined when that cannot be told. */
   private commandNow(pid: number, place: Place, on: { role: string; name: string }, nodes: readonly Seen[], adds: string | undefined): string | undefined {
     const at = [...nodes].reverse().find((n) => n.focused && n.role === on.role && n.name === on.name && n.value);
-    return commandAt(place, this.lineOf(pid, on), at?.value, adds);
+    return commandAt(place, this.lineOf(pid, on, place), at?.value, adds);
   }
   private async readCommand(app: RunningApp, place: Place, on: { role: string; name: string }, adds?: string): Promise<string | undefined> {
     const v = await this.ui<{ nodes?: UiNode[] }>(this.uiExec(['read', String(app.pid), '-', '0', '60', '2500'], undefined, WHOLE_TEXT), new AbortController().signal).catch((): { nodes?: UiNode[] } => ({}));
@@ -4603,7 +4619,7 @@ export class SystemControl {
     const command = await this.readCommand(app, place, on, adds);
     if (command === undefined) return { place, weighed: { verdict: 'unsure', why: 'can’t be read', vars: new Map() }, ...(place.unnamed ? {} : { runs: 'unsure' }) };
     // Only what Return ends is run; what follows the last line break is typed and stays.
-    const weighed = place.kind === 'language' ? weigh(command, place.language, this.lineOf(app.pid, on)?.vars) : weighShell(command);
+    const weighed = place.kind === 'language' ? weigh(command, place.language, this.lineOf(app.pid, on, place)?.vars) : weighShell(command);
     const told = place.kind === 'language' && !place.unnamed ? true : weighed.verdict !== 'unsure';
     return { place, command, weighed, ...(told ? { runs: weighed.verdict } : {}) };
   }
@@ -5092,6 +5108,7 @@ export class SystemControl {
         if (found && (this.platform !== 'win' || window?.title || now.windows.some((w) => /^applicationframehost$/i.test(w.app) && w.title))) {
           this.remember(asked, found);
           this.remember(name, found);
+          if (before && !old.has(found.pid)) this.startedHere.add(found.pid);
           // A moment for the window to take input once it is there.
           await this.takesInput(found, signal);
           // The window it opened (in front now) is the one later steps act in, never another window of the app.
@@ -5872,7 +5889,9 @@ export class SystemControl {
       // that follows anyway. "Done: all 3 steps" was said of a Return and a Ctrl+S that did nothing (2026-12-23).
       const after = this.seen.get(app.pid);
       if (call.steps.at(-1)?.do === 'wait' && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus') && began && after && began !== after && after.nodes.length) unmoved = sameWindow(began, after);
-      return `Done: all ${call.steps.length} steps in ${app.name}.${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : ''}\n\n${now}`;
+      // Never read before: nothing says whether anything came of them.
+      const blind = call.steps.at(-1)?.do === 'wait' && !began && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus');
+      return `Done: all ${call.steps.length} steps in ${app.name}.${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : blind ? ' Nobody had read the window before them, so FriedLiver cannot tell what they changed: check below that it is what was wanted.' : ''}\n\n${now}`;
     };
     // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
     // also gone through once more before the first one: unless a step was not there to name, or text is replaced.
@@ -6043,7 +6062,7 @@ export class SystemControl {
     const on = { role: f.none ? '' : role, name: label };
     const place = f.none || f.dialog === true || dialogSays || appRisk(app.name) !== 'none' ? undefined : consoleAt({ app: app.name, title: this.seen.get(app.pid)?.title, ...on });
     const ran = enters && place ? await this.weighLine(app, on, call.text) : undefined;
-    const presses: UiRisk = worse(enters && !unknown && !f.none && !newline && !ran?.runs ? await this.returnPresses(app, role, label) : 'none', sight && !newline && appRisk(app.name) === 'browser' ? spotRisk(sight.page) : 'none');
+    const presses: UiRisk = worse(enters && !unknown && !f.none && !newline ? await this.returnPresses(app, role, label) : 'none', sight && !newline && appRisk(app.name) === 'browser' ? spotRisk(sight.page) : 'none');
     // A typed Return presses the dialog's own button, as the key does.
     const button = enters && !newline && typeof asked?.default === 'string' && dialogSays ? plain(asked.default, 120) : '';
     const dialogPress: UiRisk = button ? (onlyFinds(button) ? 'none' : worse(controlRisk(button), dialogRisk(button, namesFile(label, button) ? pageQuestions(dialogSays) : dialogSays))) : enters && !newline ? questionRisk(dialogSays) : 'none';
@@ -6078,7 +6097,7 @@ export class SystemControl {
       risk,
       ...(unknown ? { blind: true } : ran?.runs && ran.runs !== 'harmless' ? { why: commandWhy(ran.weighed) } : decided.said ? { why: SAID_FINAL } : decided.unsaid ? { why: UNSAID } : opened !== 'none' ? { why: OPENS_ADDRESS } : {}),
       on: { ...on, keyboard: true, typed: call.text, ...(ran ? { console: ran.place } : {}) },
-      ...(place ? { leaves: { ...afterTyping(this.lineOf(app.pid, on), call.text, ran?.weighed), where: SystemControl.place(on) } } : {}),
+      ...(place ? { leaves: { ...afterTyping(this.lineOf(app.pid, on, place), call.text, ran?.weighed), where: SystemControl.place(on) } } : {}),
       ...(enters && GATED.has(risk) ? { facts: { values: [call.text], context: [label, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}), ...(!f.none && runsCommand(app.name, label) ? { command: true } : {}) } } : {}),
       once: asksEveryTime('careful', risk),
       run: async (signal, hooks) => {
@@ -6108,7 +6127,7 @@ export class SystemControl {
         // Typed into a console, its prompt holds that too (not over what was selected); typed elsewhere, the prompts stay as they were.
         const at = `${app.pid} ${SystemControl.place(on)}`;
         const over = this.selectedAll.delete(app.pid);
-        const line = over ? UNKNOWN_LINE : this.lineOf(app.pid, on);
+        const line = over ? UNKNOWN_LINE : this.lineOf(app.pid, on, place);
         const others = new Map(this.lines);
         const lost = this.linesLost.has(app.pid);
         const typed = await this.guarded(signal, shown).finally(() => this.usedShots(app.pid));

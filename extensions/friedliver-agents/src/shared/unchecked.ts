@@ -8,7 +8,7 @@ export interface TurnCheck {
   /** A reply was already shown on the screen (system_ui_say). */
   shown?: true;
   /** The last step not known to have worked. `seen`: FriedLiver looked, and it did not show; else nobody looked. */
-  open?: { target: string; seen: boolean };
+  open?: { target: string; seen: boolean; failed?: true };
   /** The agent was told what is open. */
   told?: true;
   /** The file last named by its whole path in a step (a Save box): there at the end, or the save did not happen. */
@@ -30,8 +30,8 @@ export interface DoneStep {
 const LOOKS = new Set(['system_ui_read', 'system_screenshot_window', 'system_screen']);
 const ACTS = new Set(['system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_ui_plan']);
 /** FriedLiver's own words, before the window's (system.ts notConfirmed, preparePlan, prepareType, savedNote). */
-const NOT_SEEN = /^Not (?:confirmed|done)\b|\bThe window reads the same as before them\b|\bFriedLiver could not find “/;
-const NOT_LOOKED = /\bcould not (?:be )?read\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
+const NOT_SEEN = /^Not (?:confirmed|done)\b|^Stopped at step \d|\bThe window reads the same as before them\b|\bFriedLiver could not find “/;
+const NOT_LOOKED = /\bNobody had read the window before them\b|\bcould not (?:be )?read\b|\bTake a new (?:screenshot|system_screen)\b|\bRead the window again before the next step\b/;
 /** A file by its whole path, on one line, with an extension: what a Save box is given. */
 const FILE = /^(?:\/|[A-Za-z]:\\)[^\r\n]{1,400}\.[A-Za-z0-9]{1,8}$/;
 
@@ -62,13 +62,32 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   if (!open?.seen || open.target === s.target || s.tool === 'system_screen') delete turn.open;
 }
 
+/** A step that was refused, or ended in an error: it is not done until a later one of that app is. */
+export function noteFailed(turn: TurnCheck, tool: string, target: string): void {
+  if (!ACTS.has(tool)) return;
+  turn.apps = true;
+  delete turn.shown;
+  turn.open = { target, seen: true, failed: true };
+}
+
 /** The agent already says it is not done, or asks the person something: nothing to add. */
 const ADMITS = /\b(?:(?:could|can|was|were|is|has|have)(?: not|n['’]t)|cannot|unable to|did(?: not|n['’]t) (?:work|finish|save|take)|not (?:yet )?(?:done|finished|saved|confirmed)|failed|stopped)\b/i;
 /** `last`: its last message. Its first paragraph is where a failure is said; "I did not reopen the file" at the end is not one. */
 export const admits = (last: string): boolean => {
   const said = last.trim();
-  return !said || said.endsWith('?') || ADMITS.test(said.split(/\n\s*\n/, 1)[0]);
+  if (!said) return true;
+  const first = said.split(/\n\s*\n/, 1)[0];
+  // "Saved. It wasn't hard.", "It is saved. Anything else?": said to be done, whatever else is said beside it.
+  const claims = first.split(/(?<=[.!?])\s+|\n+/).some((t) => {
+    const claim = t.trim().endsWith('?') ? null : CLAIMS.exec(t);
+    return !!claim && !DENIES.test(t.slice(0, claim.index));
+  });
+  return !claims && (said.endsWith('?') || ADMITS.test(first));
 };
+/** Says that something is done. */
+const CLAIMS = /\b(done|saved|sent|created|added|moved|deleted|removed|renamed|opened|closed|finished|completed?|updated|changed|set|filled|written|booked|paid|submitted|posted|uploaded|downloaded|installed|all set|ready)\b/i;
+/** Before the first of those: "not saved", "couldn't be sent", "I stopped before it was paid". */
+const DENIES = /\b(not|never|cannot|unable|without|nothing|failed to|before|until|if|once|almost|partly|only)\b|n['’]t\b/i;
 
 /**
  * The one line for an agent that ends its turn with something open, or undefined when all was confirmed. It carries the
@@ -77,6 +96,6 @@ export const admits = (last: string): boolean => {
  */
 export function unchecked(turn: TurnCheck, asked: string, exists: (file: string) => boolean): string | undefined {
   const { file, open } = turn;
-  const why = file && exists(file.replace(/[\\/][^\\/]*$/, '')) && !exists(file) ? `there is no file ${file}` : open && `your last step in ${open.target.replace(/^app:/, '') || 'the app'} ${open.seen ? 'had no effect it could see' : 'was not looked at'}`;
+  const why = file && exists(file.replace(/[\\/][^\\/]*$/, '')) && !exists(file) ? `there is no file ${file}` : open && `your last step in ${open.target.replace(/^app:/, '') || 'the app'} ${open.failed ? 'was not done' : open.seen ? 'had no effect it could see' : 'was not looked at'}`;
   return why && `FriedLiver checked: ${why}. Look now, and put it right if it did not work; then say what is true. Do not do again what did work. The request was: “${asked.replace(/\s+/g, ' ').trim().slice(0, 1000)}”`;
 }
