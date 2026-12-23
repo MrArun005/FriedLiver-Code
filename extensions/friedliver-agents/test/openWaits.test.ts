@@ -70,7 +70,7 @@ try:
 except fl.Finished:
     pass`;
     const t = performance.now();
-    let out = '';
+    let out: string;
     try {
       out = execFileSync('python3', ['-I', '-B', '-c', py], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: '/usr/bin:/bin', DISPLAY: ':9', FL_LINUX_REEXEC: '1' } });
     } catch (err) {
