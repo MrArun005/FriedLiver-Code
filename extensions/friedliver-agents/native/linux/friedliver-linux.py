@@ -115,6 +115,10 @@ WAYLAND_SCREEN = ('apps', 'displays')
 
 TIMEOUT_S = float(ENV.get('FL_LINUX_TIMEOUT_S', '10'))
 SETTLE_S = 0.15
+# Text up to this long, typed into something that is no text field (a calculator's display), is pressed key by key.
+SHORT_TEXT = 24
+KEY_DELAY_MS = 30
+SAME_KEY_PAUSE_S = 0.28
 TYPE_DELAY_MS = int(ENV.get('FL_LINUX_TYPE_DELAY_MS', '8'))
 RETURN_WAIT_S = 1.0  # at most, for a typed line to show in the field before Return
 RETURN_PAUSE_S = 0.1  # before Return, where the field cannot be read
@@ -721,6 +725,18 @@ def typing_steps(value):
             steps.append(('type', line))
         prev = line
     return steps
+
+
+def unhurried(line):
+    """A short text for something that is no text field, as the pieces to press with a pause between: a key that comes
+    again while its button is still going down is not taken (KCalc: 48879 was 4879 with up to 0.2 s between keys)."""
+    parts = []
+    for ch in line:
+        if parts and ch not in parts[-1]:
+            parts[-1] += ch
+        else:
+            parts.append(ch)
+    return parts
 
 
 def as_typed(text):
@@ -1575,7 +1591,13 @@ def ui_main():
                 if r.returncode != 0:
                     fail('the key events could not be made')
             else:
-                r = x('xdotool', 'type', '--clearmodifiers', '--delay', str(TYPE_DELAY_MS), '--', line, timeout=max(TIMEOUT_S, len(line) * TYPE_DELAY_MS / 1000 * 3 + 5))
+                short = unchecked and len(value) <= SHORT_TEXT and ask
+                for n, piece in enumerate(unhurried(line) if short else [line]):
+                    if n:
+                        time.sleep(SAME_KEY_PAUSE_S)
+                    r = x('xdotool', 'type', '--clearmodifiers', '--delay', str(KEY_DELAY_MS if short else TYPE_DELAY_MS), '--', piece, timeout=max(TIMEOUT_S, len(piece) * TYPE_DELAY_MS / 1000 * 3 + 5))
+                    if r.returncode != 0:
+                        break
                 if r.returncode != 0:
                     fail('the key events could not be made')
         if focused_pid() != pid and not value.endswith(('\n', '\r')):

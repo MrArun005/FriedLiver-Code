@@ -155,3 +155,9 @@ describe.skipIf(!python)('typing on Linux: lines and Return', () => {
     expect(out).toEqual(['ready', '1']);
   });
 });
+
+describe.skipIf(!python)('a short text for something that is no text field', () => {
+  it('never has the same key twice in one piece: KCalc takes no key whose button is still going down', () => {
+    expect(py('print(json.dumps([h.unhurried(t) for t in ["48879", "100200", "555", "12", ""]]))')).toEqual([['48', '879'], ['10', '02', '0', '0'], ['5', '5', '5'], ['12'], []]);
+  });
+});
