@@ -1,6 +1,6 @@
 # Project state
 
-Updated 2026-12-24, 01:00 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
+Updated 2026-12-23, 23:58 IST. Facts are measured unless marked *estimate*. Rules: [AGENTS.md](../../AGENTS.md).
 
 ## Now
 
