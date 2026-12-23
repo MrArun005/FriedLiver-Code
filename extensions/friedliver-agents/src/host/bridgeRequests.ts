@@ -105,6 +105,8 @@ export interface SystemHost {
   resume?(): void;
   /** What a control's id was when a step used it, and the controls of a window as last read (shared/savedJobs.ts). */
   controlSince?(app: string, id: string, since: number): { id: string; role: string; name: string } | undefined;
+  /** Whether an app of that name is running, as far as the window list says. */
+  runs?(app: string): Promise<boolean>;
   controlsNow?(app: string): Promise<ReadonlyMap<string, { role: string; name: string }>>;
   /**
    * Runs one chat's app-control step as a person would, whatever friedliver.system.whileIWork says

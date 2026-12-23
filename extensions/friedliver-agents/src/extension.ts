@@ -459,6 +459,7 @@ export class Controller {
         record: (e) => void this.actionHistory.add(e),
         controlSince: (app, id, since) => system.controlSince(app, id, since),
         controlsNow: (app) => system.controlsNow(app),
+        runs: (app) => system.runs(app),
         paused: () => system.paused(),
         // A chat voice started like a person: its steps in front, whatever friedliver.system.whileIWork says.
         asAPerson: (run) => system.asAPerson(run),

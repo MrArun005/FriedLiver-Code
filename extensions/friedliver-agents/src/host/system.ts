@@ -3892,6 +3892,12 @@ export class SystemControl {
     return last && seen.every((c) => c.role === last.role && c.name === last.name) ? { id, role: last.role, name: last.name } : undefined;
   }
 
+  /** Whether an app of that name is running (the window list, at most 2 s old). */
+  async runs(name: string): Promise<boolean> {
+    const now = await this.runningBefore(new AbortController().signal);
+    return !now || !!runningMatch(name, now.apps, now.windows);
+  }
+
   /** The controls of an app's window as last read (system_ui_read), by id. */
   async controlsNow(name: string): Promise<ReadonlyMap<string, { role: string; name: string }>> {
     const nodes = this.known.get((await this.uiApp(name)).pid) ?? new Map<string, UiNode>();

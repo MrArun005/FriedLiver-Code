@@ -1628,7 +1628,7 @@ export class AgentCore {
     try {
       // The window its app has open, when the job only presses things there: opening gave another calculator each time.
       const open = job.steps[0];
-      if (reusesWindow(job.steps) && open.do === 'call' && 'app' in open.call && typeof open.call.app === 'string') {
+      if (reusesWindow(job.steps) && open.do === 'call' && 'app' in open.call && typeof open.call.app === 'string' && (await system.runs?.(open.call.app)) !== false) {
         const app = open.call.app;
         try {
           await this.bridgeCall(chatId, { tool: 'system_focus', app }, signal);
