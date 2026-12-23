@@ -6,7 +6,7 @@
 // With the MCP SDK, zod and ajv in it, each one held about 10 MB more than the
 // runtime itself; written out here, it holds next to nothing.
 import { AGENT_KEYS } from '../shared/model';
-import { PLAN_MAX, PLAN_WAIT_MAX_MS, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
+import { keysRefusal, PLAN_MAX, PLAN_WAIT_MAX_MS, SYSTEM_LIMITS, SYSTEM_TOOLS, unsupportedOn, type SystemTool, UI_ACTIONS, UI_ID, WINDOW_ACTIONS } from '../shared/system';
 import { ANNOTATE_LIMITS, NOTE_SHAPES } from '../shared/annotate';
 import { SAY_LIMITS } from '../shared/say';
 import { CARD_SIZE_NAMES } from '../shared/cardStyle';
@@ -691,6 +691,12 @@ export function handle(raw: unknown, external = false, omit: readonly string[] =
       // The editor checks every call again; this is so the agent hears what is wrong at once.
       if (!isObj(args) || !parseCall(tool.name, args)) {
         const why = isObj(args) ? schemaProblems(tool.inputSchema as JsonSchema, args) : ['the arguments must be an object'];
+        // Refused for what they do, not their form: said, or a model tries the same again.
+        if (isObj(args) && !why.length) {
+          const asked = tool.name === 'system_ui_keys' ? [args.keys] : tool.name === 'system_ui_plan' && Array.isArray(args.steps) ? (args.steps as unknown[]).map((s) => (isObj(s) && s.do === 'keys' ? s.keys : undefined)) : [];
+          const bad = asked.find((k): k is string => typeof k === 'string' && !!keysRefusal(k));
+          if (bad !== undefined) why.push(`the keys "${bad.slice(0, 40)}" are not sent: ${keysRefusal(bad)}`);
+        }
         return { reply: result(id, toolError(`MCP error -32602: Input validation error: Invalid arguments for tool ${tool.name}${why.length ? `: ${why.join('; ')}` : '; see its input schema'}.`)) };
       }
       const meta = isObj(params._meta) ? params._meta : {};

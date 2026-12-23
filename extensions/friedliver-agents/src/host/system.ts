@@ -2196,6 +2196,7 @@ export function spawnRunner(platform: Platform, env: NodeJS.ProcessEnv = process
 // ---- Linux programs ----
 
 /** A window's picture by its X id (ImageMagick's import); -silent: no bell. */
+
 function linuxShot(id: number | string, file: string): Exec {
   return { file: LINUX_BIN.import, args: ['-silent', '-window', String(id), file], timeoutMs: 20_000 };
 }
@@ -2218,6 +2219,9 @@ const OPEN_WITH_ASKED = (file: string) =>
   `Windows did not open ${file}: it is asking which app should open it (its "Select an app to open this file" dialog, the app "OpenWith", is open). ` +
   'Nothing has opened the file. Ask the person which app to use (or let them answer the dialog), then open it with system_open `path` and `in` set to that app, for example "Notepad".';
 
+/** Source and settings files: opened only in a plain text editor the person or agent names, which shows them and runs nothing. */
+const CODE_EXTENSIONS = new Set('py js mjs cjs ts tsx jsx css scss c h cc cpp hpp cs java kt go rs rb php swift lua r sql yaml yml toml ini cfg conf xml svg tex'.split(' '));
+const TEXT_EDITORS = /^(mousepad|gedit|text editor|gnome text editor|kate|kwrite|geany|pluma|xed|featherpad|notepad|notepad\+\+|textedit|sublime text|bbedit)$/i;
 export const OPEN_EXTENSIONS = new Set(
   (
     'pdf txt md markdown rtf docx xlsx pptx odt ods odp key numbers pages csv tsv json log epub ' +
@@ -3150,11 +3154,13 @@ export class SystemControl {
           });
         }
         if ('path' in call) {
-          const real = await this.openablePath(call.path);
-          if (call.in !== undefined) {
+          // The app is looked up first: whether a source file may open depends on what the name really means here.
+          const named = call.in !== undefined ? await this.installedApp(call.in) : undefined;
+          const real = await this.openablePath(call.path, named?.name);
+          if (named) {
             // In exactly the app the person named, given the file directly: never the default handler (which may be
             // another app, or Windows asking "Select an app to open this file").
-            const app = await this.installedApp(call.in);
+            const app = named;
             if (isDangerousApp(app.name)) throw new Error(`FriedLiver doesn't open files in ${quote(app.name)}: it runs commands, changes settings or holds secrets. Ask the person to open it there themselves.`);
             if (storeAppId(app.path)) throw new Error(`${quote(app.name)} is a Store app, which cannot be handed a file. Open the app with system_open (app ${quote(app.name)}) and open the file from inside it.`);
             const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path, real] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path, real]) : powershell(PS.openFileIn, { path: app.path, file: real }, this.env);
@@ -4731,7 +4737,7 @@ export class SystemControl {
   }
 
   /** The real path of a document or folder an agent may open, or a message why not. */
-  private async openablePath(raw: string): Promise<string> {
+  private async openablePath(raw: string, editor?: string): Promise<string> {
     const p = this.platform!;
     const abs = p === 'win' ? path.win32.isAbsolute(raw) && /^[A-Za-z]:[\\/]/.test(raw) : raw.startsWith('/');
     if (!abs) throw new Error('Give an absolute path, like /Users/you/Documents/report.pdf or C:\\Users\\you\\report.pdf.');
@@ -4757,8 +4763,8 @@ export class SystemControl {
     }
     if (!st.isFile()) throw new Error('Only files and folders are opened.');
     const ext = path.extname(real).slice(1).toLowerCase();
-    if (!OPEN_EXTENSIONS.has(ext)) {
-      throw new Error(`FriedLiver opens documents, images, media and folders only, not ${ext ? `.${ext}` : 'extensionless'} files (they could run code).`);
+    if (!OPEN_EXTENSIONS.has(ext) && !(CODE_EXTENSIONS.has(ext) && editor !== undefined && TEXT_EDITORS.test(editor.trim()))) {
+      throw new Error(`FriedLiver opens documents, images, media and folders only, not ${ext ? `.${ext}` : 'extensionless'} files (they could run code).${CODE_EXTENSIONS.has(ext) ? ' A source file can be opened to edit it: name a plain text editor in `in` (Kate, Geany, Mousepad, Notepad++…).' : ''}`);
     }
     return real;
   }
@@ -5010,7 +5016,9 @@ export class SystemControl {
         const was = shown[i];
         // Typing's field may read differently now: after the plan put the cursor in a field, it is that field; else the
         // step looks again with its app in front and types only into the field on the card.
-        const cursorSet = call.steps.slice(0, i).some((x) => x.do === 'focus');
+        // In "Do it", where no card named the field, a shortcut of the plan's own counts too (Ctrl+S, then the name typed in
+        // the dialog it opened). A password field is still refused, and so is text that would now replace a document's.
+        const cursorSet = call.steps.slice(0, i).some((x) => x.do === 'focus' || (mode === 'doit' && x.do === 'keys'));
         const loose = !!was && was.steady !== undefined && was.steady === p.steady && was.text !== p.text;
         if (was && ((was.text !== p.text && !loose) || was.risk !== p.risk)) return `${stop(`it changed since it was approved (now: ${p.text}).`)}\n\n${await this.windowNow(app, signal)}`;
         // It would now replace words that were not there when it was approved.

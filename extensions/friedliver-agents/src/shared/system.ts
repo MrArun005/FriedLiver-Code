@@ -437,6 +437,17 @@ export function parseKeys(text: string): KeyCombo | undefined {
   return { mods: ordered, key: key === 'enter' ? 'return' : key };
 }
 
+/** Why system_ui_keys does not send this, in words an agent can act on; '' when it does. */
+export function keysRefusal(text: string): string {
+  if (parseKeys(text)) return '';
+  const parts = text.toLowerCase().replace(/\s+/g, '').split('+');
+  const key = parts.at(-1) ?? '';
+  const held = parts.slice(0, -1).some((m) => m !== 'shift');
+  if (key.length === 1 && !held) return 'a letter or digit on its own is typed with system_ui_type, not pressed';
+  if (!KEY_NAMES.has(key)) return `"${key.slice(0, 20)}" is not a key it knows (return, tab, escape, delete, up, down, home, end, pageup, pagedown, f1 to f12, a letter with ctrl, alt or cmd)`;
+  return 'it closes, quits or switches windows, which this tool never does: to close a document or a dialog, press its button or its menu item with system_ui_act';
+}
+
 const GLYPH: Record<string, string> = { cmd: '⌘', ctrl: '⌃', alt: '⌥', shift: '⇧', return: 'Return', tab: 'Tab', space: 'Space', escape: 'Esc', delete: 'Delete', forwarddelete: 'Forward Delete', up: '↑', down: '↓', left: '←', right: '→', home: 'Home', end: 'End', pageup: 'Page Up', pagedown: 'Page Down' };
 /** "⌘S", "⇧Tab", "Return": how a card names a combination. */
 export const keysWords = (k: KeyCombo): string => k.mods.map((m) => GLYPH[m]).join('') + (GLYPH[k.key] ?? k.key.toUpperCase());
