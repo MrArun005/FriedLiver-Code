@@ -810,7 +810,7 @@ export class BridgeRequests {
     const same = loose && now.steady !== undefined && prepared.steady !== undefined ? now.steady === prepared.steady : now.text === prepared.text;
     if (now.target !== prepared.target || !same || now.risk !== prepared.risk) throw new Error('What this would act on changed after the user approved it. Ask again.');
     if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && redirected()) return { text: `Not done: ${now.summary}.${this.redirect(caller!.id)}`, summary: `Not done (redirected): ${now.summary}` };
-    const covered = !!now.thenRead && this.readCovered(id, settings, mode, now.target, now.thenRead.risk);
+    const covered = !!now.thenRead && this.readCovered(id, settings, mode, now.thenRead.target ?? now.target, now.thenRead.risk);
     // Only the wording that depends on the front app may differ after a wait; the step checks the field once in front.
     const approved = loose && now.text !== prepared.text ? { approved: prepared.text } : {};
     let text: string;
@@ -834,7 +834,7 @@ export class BridgeRequests {
     }
     // FriedLiver's own notes for the agent (Do it's rules, working in the background), before the window's untrusted words.
     const progress = call.tool === 'system_ui_read' && caller ? progressNote(this.chat(caller.id)?.progress) : '';
-    const notes = call.tool === 'system_ui_read' ? [mode === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions), progress].filter(Boolean) : [];
+    const notes = call.tool === 'system_ui_read' || (call.tool === 'system_open' && covered) ? [mode === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions), progress].filter(Boolean) : [];
     // The recorded progress is the agent's own words, not the person's settings: said apart, so neither is taken for the other.
     const whose = progress ? (notes.length > 1 ? "from the user's settings, and the progress you recorded yourself" : 'the progress you recorded yourself') : "from the user's settings";
     // Said whole with the first window read, and again when they change or that was long ago (the model may have lost it

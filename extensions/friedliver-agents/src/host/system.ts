@@ -2302,7 +2302,8 @@ export interface Prepared {
    * so the agent sees the result without another call. Used only where reading that app would not have asked.
    */
   /** `screenFree`: called once the action is done, before the read: the read needs no mouse or keys (desktopLock.ts). */
-  thenRead?: { risk: UiRisk; run(signal: AbortSignal, screenFree?: () => void): Promise<string> };
+  /** `target`: what the read is of, when that is not what the step is on (a file opened in an app). */
+  thenRead?: { risk: UiRisk; target?: string; run(signal: AbortSignal, screenFree?: () => void): Promise<string> };
   /** A plan with keys or typing: it needs the screen for a moment (held in the background, like those tools). */
   screen?: boolean;
   /**
@@ -3140,12 +3141,31 @@ export class SystemControl {
     if (TEACH_REFUSES.has(tool) && this.deps.teach?.()) throw new Error(TEACH_REFUSAL);
     switch (call.tool) {
       case 'system_open': {
+        // Opened, and its window handed back as a read would (where reading it is already allowed): opening an app to
+        // use it was always followed by a look at the windows and a read.
+        const andRead = (of: Prepared, name: string, asked: string): Prepared => ({
+          ...of,
+          thenRead: {
+            risk: appRisk(name),
+            target: `app:${name}`,
+            run: async (signal) => {
+              const said = await of.run(signal);
+              if (!this.openWaitMs() || /is still starting/.test(said)) return said;
+              try {
+                const app = await this.uiApp(asked);
+                return `${said} Its window now (up to date: act on these ids without reading it again):\n\n${await this.readWindow(app, undefined, false, signal, SETTLE_MS)}`;
+              } catch {
+                return said;
+              }
+            },
+          },
+        });
         if ('app' in call) {
           const app = await this.installedApp(call.app);
           const store = storeAppId(app.path);
           const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path]) : store ? powershell(PS.openStoreApp, { id: store }, this.env) : powershell(PS.openPath, { path: app.path }, this.env);
           const named = app.name.toLowerCase() === call.app.trim().toLowerCase() ? '' : ` (the app named ${quote(call.app)})`;
-          return done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => {
+          return andRead(done(`app:${app.name}`, app.name, `Open ${app.name}`, async (signal) => {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
             // As a person opens it, where they can see it; when that does not work, directly, saying why.
             const byHand = this.byHand() ? await this.openByHand(app.name, signal) : undefined;
@@ -3157,7 +3177,7 @@ export class SystemControl {
             const why = byHand ? ` (Opened directly: ${'why' in byHand ? byHand.why : 'the visible way did not bring its window up'}.)` : '';
             if (!this.openWaitMs()) return `Opened ${app.name}${named}.${why}`;
             return `${await this.openedApp(call.app, app.name, before, signal, named)}${why}`;
-          });
+          }), app.name, call.app);
         }
         if ('path' in call) {
           // The app is looked up first: whether a source file may open depends on what the name really means here.
@@ -3170,7 +3190,12 @@ export class SystemControl {
             if (isDangerousApp(app.name)) throw new Error(`FriedLiver doesn't open files in ${quote(app.name)}: it runs commands, changes settings or holds secrets. Ask the person to open it there themselves.`);
             if (storeAppId(app.path)) throw new Error(`${quote(app.name)} is a Store app, which cannot be handed a file. Open the app with system_open (app ${quote(app.name)}) and open the file from inside it.`);
             const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', app.path, real] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', app.path, real]) : powershell(PS.openFileIn, { path: app.path, file: real }, this.env);
-            return done(`file:${real}`, `${real} in ${app.name}`, `Open ${fileName(real)} in ${app.name}`, async (signal) => (await this.checked(exec, signal), `Opened ${real} in ${app.name}.`));
+            return andRead(done(`file:${real}`, `${real} in ${app.name}`, `Open ${fileName(real)} in ${app.name}`, async (signal) => {
+              const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
+              await this.checked(exec, signal);
+              // Its window is waited for, as an app's is: the next step acts in it, not in what was there before.
+              return this.openWaitMs() ? `Opened ${real} in ${app.name}. ${await this.openedApp(call.in!, app.name, before, signal)}` : `Opened ${real} in ${app.name}.`;
+            }), app.name, call.in!);
           }
           if (p === 'mac') return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked({ file: MAC_BIN.open, args: [real] }, signal), `Opened ${real}.`));
           if (p === 'linux') return done(`file:${real}`, real, `Open ${fileName(real)}`, async (signal) => (await this.checked(linuxLaunch(this.deps.uiHelper!, ['xdg-open', real]), signal), `Opened ${real}.`));
@@ -3192,12 +3217,12 @@ export class SystemControl {
           if (appRisk(browser.name) !== 'browser') throw new Error(`${quote(browser.name)} isn't a web browser. Name one from system_apps, like "Google Chrome", or leave \`in\` out.`);
           if (storeAppId(browser.path)) throw new Error(`${quote(browser.name)} is a Store app, which cannot be handed a page. Leave \`in\` out to use the system browser.`);
           const exec = p === 'mac' ? { file: MAC_BIN.open, args: ['-a', browser.path, href] } : p === 'linux' ? linuxLaunch(this.deps.uiHelper!, ['gio', 'launch', browser.path, href]) : powershell(PS.openUrlIn, { path: browser.path, url: href }, this.env);
-          return done(`url:${siteOrigin(href)}`, href, `Open ${url.host} in ${browser.name}`, async (signal) => {
+          return andRead(done(`url:${siteOrigin(href)}`, href, `Open ${url.host} in ${browser.name}`, async (signal) => {
             const before = this.openWaitMs() ? await this.runningBefore(signal) : undefined;
             await this.checked(exec, signal);
             if (!this.openWaitMs()) return `Opened ${href} in ${browser.name}.`;
             return this.openedPage(href, call.in!, browser.name, before, signal);
-          });
+          }), browser.name, call.in);
         }
         // As a person would (asAPerson): in their own browser, which app control can read and act in. FriedLiver's
         // browser is in FriedLiver's window, which app control never acts on (uiApp).
