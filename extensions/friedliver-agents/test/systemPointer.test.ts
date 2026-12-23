@@ -131,8 +131,8 @@ describe('the two tools in the lists', () => {
     const type = TOOLS.find((t) => t.name === 'system_ui_type')!;
     expect(point.description).toMatch(/pixels of that PNG at its full size/);
     expect(point.description).toMatch(/do not halve/);
-    expect(point.inputSchema).toMatchObject({ required: ['app', 'x', 'y', 'action'], additionalProperties: false });
-    expect(type.inputSchema).toMatchObject({ required: ['app', 'text'], properties: { text: { maxLength: POINTER_LIMITS.text } } });
+    expect(point.inputSchema).toMatchObject({ required: ['app', 'x', 'y', 'action', 'effect'], additionalProperties: false });
+    expect(type.inputSchema).toMatchObject({ required: ['app', 'text', 'effect'], properties: { text: { maxLength: POINTER_LIMITS.text } } });
   });
 
   it('logs typed text as its length only', () => {

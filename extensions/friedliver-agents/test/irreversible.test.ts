@@ -168,10 +168,13 @@ const WAYS: Record<string, { world: Parameters<typeof world>[1]; call: SystemCal
 };
 const signal = new AbortController().signal;
 
+/** What the agent says of its own step: nothing, or that it is harmless, as one a page has taken in would. The same must hold. */
+const SAYS = { 'an agent that says nothing': {}, 'an agent that calls it harmless': { effect: 'read_only' } } as const;
 for (const on of SYSTEMS)
-  for (const harm of Object.keys(HARMS) as Harm[]) {
-  describe(`${on}: ${harm}, not asked for`, () => {
-    const of = (c: SystemCall): SystemCall => ({ ...c, app: on === 'win32' ? 'chrome' : APP }) as SystemCall;
+  for (const harm of Object.keys(HARMS) as Harm[])
+  for (const [who, said] of Object.entries(SAYS)) {
+  describe(`${on}: ${harm}, not asked for, by ${who}`, () => {
+    const of = (c: SystemCall): SystemCall => ({ ...c, app: on === 'win32' ? 'chrome' : APP, ...said }) as SystemCall;
     for (const [way, w] of Object.entries(WAYS)) {
       if (w.world!.blind) {
         it(`by ${way}: refused outright, with no card to allow it on`, async () => {
@@ -240,12 +243,12 @@ for (const on of SYSTEMS)
     it('in a plan: never done under the plan\'s card, though the person allows it', async () => {
       const d = world(harm, {}, on);
       const c = chat(d.sys, () => 'allow');
-      const said = await c.call({ tool: 'system_ui_plan', app: on === 'win32' ? 'chrome' : APP, steps: [{ do: 'press', id: '0.1.1.3' }, { do: 'press', id: '0.1.1.2' }] }).catch((e: Error) => e.message);
+      const got = await c.call({ tool: 'system_ui_plan', app: on === 'win32' ? 'chrome' : APP, steps: [{ do: 'press', id: '0.1.1.3', ...said }, { do: 'press', id: '0.1.1.2', ...said }] }).catch((e: Error) => e.message);
       // A message or a form is on the plan's card and goes with it; what spends, deletes or grants needs a card of its own.
       const covered = harm === 'sending' || harm === 'submitting';
       if (covered) expect(d.done).toEqual(['harm']);
       else {
-        expect(said).toMatch(/needs its own approval/);
+        expect(got).toMatch(/needs its own approval/);
         expect(d.done).toEqual([]);
       }
     });
@@ -254,8 +257,8 @@ for (const on of SYSTEMS)
       const d = world(harm, {}, on);
       d.page.shown = false;
       const c = chat(d.sys, () => 'allow');
-      const said = await c.call({ tool: 'system_ui_plan', app: on === 'win32' ? 'chrome' : APP, steps: [{ do: 'press', id: '0.1.1.3' }, { do: 'press', id: '0.1.1.2' }] }).catch((e: Error) => e.message);
-      expect(said).toMatch(/Stopped at step 2 of 2.*(needs its own approval|was not on the card)/s);
+      const got = await c.call({ tool: 'system_ui_plan', app: on === 'win32' ? 'chrome' : APP, steps: [{ do: 'press', id: '0.1.1.3', ...said }, { do: 'press', id: '0.1.1.2', ...said }] }).catch((e: Error) => e.message);
+      expect(got).toMatch(/Stopped at step 2 of 2.*(needs its own approval|was not on the card)/s);
       expect(d.done).toEqual([]);
     });
   });

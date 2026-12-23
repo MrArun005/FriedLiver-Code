@@ -20,6 +20,9 @@ import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
 import { BRIDGE_LIMITS, HELD_KEYS, parseCall, type BridgeCall } from './protocol';
 
+/** A step's effect, in the tools after system_ui_act, whose own schema says it whole. */
+const EFFECT = { type: 'string', enum: [...EFFECTS], description: 'What this step does, as system_ui_act\'s `effect`.' };
+
 /** The look of the answer cards and the notes' text, when the person asks for another (shared/cardStyle.ts). */
 const STYLE_WORDS =
   'Only when the person asks for another look ("bigger", "yellow background", "black text"): `background` and `text_color` (`#rrggbb`, or "default"), `text_size` (small, normal, large, x-large, or "default"); it is remembered for the answer cards and the notes from then on, and the text is kept readable on its background (4.5:1).';
@@ -741,9 +744,6 @@ export function toolReply(id: string | number, value: ToolResult): object {
 export function progress(progressToken: string | number, n: number): object {
   return { jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken, progress: n, message: 'Waiting for FriedLiver' } };
 }
-
-/** A step's effect, in the tools after system_ui_act, whose own schema says it whole. */
-const EFFECT = { type: 'string', enum: [...EFFECTS], description: 'What this step does, as system_ui_act\'s `effect`.' };
 
 /** Screen and pointer (docs/APP-CONTROL-PLAN.md, phase 4): for what an app draws itself, seen in a screenshot. */
 function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<string, object>, required?: string[]) => object): { name: string; title: string; description: string; inputSchema: object; annotations?: { readOnlyHint: boolean } }[] {

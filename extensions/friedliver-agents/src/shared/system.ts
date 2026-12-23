@@ -399,8 +399,23 @@ export type UiAction = (typeof UI_ACTIONS)[number];
  */
 const BROWSERS = new Set(['safari', 'google chrome', 'chrome', 'chromium', 'firefox', 'arc', 'brave browser', 'microsoft edge', 'opera', 'vivaldi', 'orion', 'duckduckgo', 'zen browser', 'zen', 'tor browser', 'safari technology preview',
   // Windows process names (system_apps there).
-  'msedge', 'brave', 'iexplore', 'opera_gx', 'waterfox', 'librewolf', 'floorp', 'thorium']);
-export const isBrowserApp = (name: string): boolean => BROWSERS.has(name.replace(/\.(app|exe)$/i, '').trim().toLowerCase());
+  'msedge', 'brave', 'iexplore', 'opera_gx', 'waterfox', 'librewolf', 'floorp', 'thorium',
+  // Linux: packages and window classes, and others.
+  'edge', 'opera gx', 'duckduckgo privacy', 'mozilla firefox', 'internet explorer', 'ungoogled chromium', 'epiphany', 'gnome web', 'falkon', 'konqueror', 'mullvad', 'comet', 'chatgpt atlas', 'dia', 'seamonkey', 'palemoon', 'pale moon', 'midori', 'yandex', 'whale', 'naver whale', 'samsung internet', 'sidekick', 'helium', 'ladybird', 'min', 'qutebrowser']);
+/**
+ * By any name it goes by: "Chromium-browser", "brave-browser-beta", "Google Chrome Canary", "firefox_firefox", "firefox-esr",
+ * "org.mozilla.firefox". One that is missed has its pages treated as an ordinary app's, and a click there that pays is
+ * then not asked for (found by the real-Chrome suite, 2026-12-23).
+ */
+export function isBrowserApp(name: string): boolean {
+  const raw = name.replace(/\.(app|exe|desktop)$/i, '').trim().toLowerCase();
+  if (BROWSERS.has(raw)) return true;
+  const last = /^(org|com|net|io|app|dev)\.[\w.-]+$/.test(raw) ? raw.split('.').at(-1)! : raw;
+  const core = last.replace(/[-_]+/g, ' ').replace(/\s*\([^)]*\)$/, '');
+  // The channel and the kind come last, in any order; a snap's name comes twice.
+  const bare = core.replace(/( (web|browser|stable|beta|dev|developer|edition|canary|nightly|unstable|snapshot|esr|bin|preview|technology))+$/, '');
+  return [core, bare, bare.replace(/^(\w+) \1$/, '$1')].some((n) => BROWSERS.has(n) || BROWSERS.has(`${n} browser`));
+}
 
 /**
  * A control whose name says it sends, deletes or pays: pressing it is asked for every time in careful

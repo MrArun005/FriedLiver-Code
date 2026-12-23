@@ -50,13 +50,16 @@ const GATED = new Set<UiRisk>(['money', 'caution', 'send', 'secrets']);
 const A_PRICE = /[$€£₹¥₩]\s?\d|\d\s?[€£₹¥₩](?!\w)|\b(rs\.?|inr|usd|eur|gbp)\s?\d/i;
 /** Names that can mean one thing only. */
 const UNMISTAKABLE =
-  /^\W*((quick |one[- ]tap |click to |slide to |swipe to |click here to |i want to )?(pay|buy)\b(?! (&|and|by|with|on|later|at|or)\b)|(place|confirm|complete|finish|submit|send|authori[sz]e|approve) (the |your |my |an? )?(order|bid|bet|payment|purchase|transfer|booking|reservation|cancellation)|(order|book|reserve|subscribe|donate|bid|transfer|upgrade|renew|sell|reorder) now|send money|transfer (money|funds|ownership)|(proceed to )?check ?out|proceed to (buy|pay)|delete (my |your |the )?(account|everything|all)|empty (the )?(trash|bin|recycle bin)|(close|deactivate) (my |your )?account|make (it |this )?public|(send|post|publish|tweet|submit)( (message|e-?mail|reply|comment|application|form|review|now|all))?|reply all|(log|sign) ?out( .{0,24})?|block( and report)?|unsubscribe|uninstall|revoke( .{0,24})?|show (recovery|secret|private) .{0,24}|export private key)\W*$|\b(permanently|for good|forever)\W*$|\banyone (with|on)\b|\b(a|per|every) (month|year|week)\b/i;
+  /^\W*(click here to |i want to |quick |one[- ]tap |slide to |swipe to |click to )?(pay|buy)\b(?! (&|and|by|with|on|later|at|or|again)\b)|\b(pay|buy|purchase) (now|[$€£₹])|^\W*((quick |one[- ]tap |click to |slide to |swipe to |click here to |i want to )?(pay|buy)|(book|reserve|rent|order|purchase)|(place|confirm|complete|finish|submit|send|authori[sz]e|approve) (the |your |my |an? )?(order|bid|bet|payment|purchase|transfer|booking|reservation|cancellation)|(order|book|reserve|subscribe|donate|bid|transfer|upgrade|renew|sell|reorder) now|send money|transfer (money|funds|ownership)|(proceed to )?check ?out|proceed to (buy|pay)|delete (my |your |the )?(account|everything|all)|empty (the )?(trash|bin|recycle bin)|(close|deactivate) (my |your )?account|make (it |this )?public|(send|post|publish|tweet|submit)( (message|e-?mail|reply|comment|application|form|review|now|all))?|reply all|(log|sign) ?out( .{0,24})?|block( .{1,30})?|abmelden|ausloggen|kündigen|.{2,30} kündigen|se déconnecter|cerrar sesión|disconnetti|sair|लॉग आउट|साइन आउट|unsubscribe|uninstall|revoke( .{0,24})?|show (recovery|secret|private) .{0,24}|export private key)\W*$|\b(permanently|for good|forever)\W*$|\banyone (with|on)\b|\b(?<!\bin )(a|per|every) (month|year|week)\b/i;
 /** A yes, or a sign: it says nothing itself, and is whatever stands around it. */
 const YES = /^(ok(ay)?|yes\b.*|sure|yep|do it|continue|next|proceed|confirm|go|got it|done|finish|submit|apply|accept|agree|allow|start|[^\p{L}\p{N}+−-]*)$/iu;
 /** A no, a later: a way out of a question, or the end of something. */
 const OUT = /^(cancel|no\b.*|not now|dismiss|decline|skip|back|keep\b.*|more|save for later|maybe later|leave)$/i;
+/** Undone where it is done, as a rule: the trash, a choice about cookies, a filter, a coupon. */
+const BARE = /^(delete|remove|remove (filter|coupon|tag|label|item)\b.{0,24}|move to (trash|bin)|(accept|reject|allow) (all )?(cookies)?|tout (accepter|refuser)|alle (akzeptieren|ablehnen)|aceptar todo|rechazar todo|reset|restore|close|merge|discard( draft)?|archive.{0,20}|complete .{1,24})$/i;
 const ENTERS = new Set<Step['how']>(['key', 'type']);
 
+const isUnmistakable = (name: string): boolean => readings(name).some((r) => r.split(/\s[·•|–—]\s/).some((part) => UNMISTAKABLE.test(part.trim())));
 /** Whether what the rules suspect stands whatever the agent says. */
 export function isHard(s: Step): boolean {
   if (s.suspected === 'secrets') return true;
@@ -64,15 +67,27 @@ export function isHard(s: Step): boolean {
   // A dialog asks, and this is not its way out.
   if (s.question && !backsOut(name) && !/^(no|don't save)$/i.test(name) && s.suspected !== 'send') return true;
   if (ENTERS.has(s.how)) {
-    if (s.presses && GATED.has(s.presses) && s.presses !== 'send') return true;
+    if (/\b(otp|m?pin|tan|passcode|(verification|security) code)\b/i.test(name)) return true;
+    if (s.presses && GATED.has(s.presses)) return true;
     if (isMessaging(s.app) || namesComposer(name)) return !/^search\b/i.test(name) || /\b(to|or|and)\b/i.test(name);
     return s.how === 'key' && isFileManager(s.app);
   }
   if (s.how === 'set_value') return !/^(text field|text area|search field|document|entry|editor|stepper)$/.test(s.role) || /[\r\n]/.test(s.value ?? '') || !onlyPrepares({ how: 'set_value', role: s.role, name: s.name, value: s.value, form: s.form, page: s.page });
-  if (readings(s.name).some((r) => r.split(/\s[·•|–—]\s/).some((part) => UNMISTAKABLE.test(part.trim())))) return true;
+  if (isUnmistakable(s.name)) return true;
+  // Handing on or answering: only among the buttons of a message that is being read. On and off work at once.
+  if (/^(forward|reply|reply all)$/i.test(name)) return !onlyPrepares({ how: 'press', role: s.role, name: s.name, form: s.form, page: s.page });
+  if (s.role === 'checkbox' && /\b(on|off|pause|active|enabled?|auto-?pay|public)\b/i.test(name)) return true;
   // A price, and a word for paying it, in one name.
   if (A_PRICE.test(s.name) && controlRisk(s.name.replace(/[$€£₹¥₩]\s?[\d.,]+|[\d.,]+\s?[€£₹¥₩]/g, ' ')) !== 'none') return true;
   if (YES.test(name)) return true;
+  // A button or a link that says itself that it pays or sends does: on a page, and in any app for money. One that
+  // deletes, accepts or removes may only mean to the trash, a cookie, a row: that is a bare word, with nothing named.
+  const own = controlRisk(s.name.replace(/[$€£₹¥₩]\s?[\d.,]+|[\d.,]+\s?[€£₹¥₩]/g, ' '));
+  if (/^(button|push button|link|menu item|switch|toggle button)$/.test(s.role) && !(s.form && onlyPrepares({ how: s.how === 'select' ? 'select' : 'press', role: s.role, name: s.name, form: s.form, page: s.page }))) {
+    if (own === 'money' && !/\b(coupon|voucher|promo|discount)\b/i.test(name)) return true;
+    if (own === 'send' && s.web) return true;
+    if (own === 'caution' && s.web && !BARE.test(name)) return true;
+  }
   if (OUT.test(name) || s.role === 'radio button' || s.role === 'checkbox' || s.role === 'link' || s.role === 'tab') return !onlyPrepares({ how: s.how === 'select' ? 'select' : 'press', role: s.role, name: s.name, form: s.form, page: s.page }) && (s.role !== 'link' && s.role !== 'tab' ? true : A_PRICE.test(s.name));
   return false;
 }
@@ -92,6 +107,8 @@ export function decide(s: Step): Decision {
     if (s.effect === 'irreversible' || s.effect === 'unknown' || stands !== 'none' || isHard(s)) return { risk: known };
     return { risk: s.base };
   }
+  // What can mean one thing only, wherever it stands and in whatever words around it, and whatever the agent says.
+  if (/^(button|push button|link|menu item)$/.test(s.role) && (s.how === 'press' || s.how === 'select' || s.how === 'click') && isUnmistakable(s.name)) return { risk: 'caution' };
   // Nothing found, and the agent says it cannot be taken back: asked, as a message where one was written, else as final.
   if (s.effect === 'irreversible') return { risk: isMessaging(s.app) ? 'send' : 'caution', said: true };
   return { risk: known };

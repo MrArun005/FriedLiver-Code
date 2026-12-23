@@ -1194,22 +1194,36 @@ def under(front, sx, sy):
     def inside(r):
         return r[0] <= sx < r[0] + r[2] and r[1] <= sy < r[1] + r[3]
 
+    def told(way):
+        """Whether anything on the way says what it is: a name, a kind shown without one, or a password field."""
+        for n, _ in way:
+            role = role_word(n)
+            if role in SHOWN_UNNAMED or name_of(n, role) or is_secure(n):
+                return True
+        return False
+
     def deepest(way):
-        """The way down to the innermost hit: [(control, its place in the one above)…]."""
+        """The way down to the innermost hit: [(control, its place in the one above)…]. A layer with nothing named in it
+        that lies over the rest (newer Chromes put one over the page) is looked behind: else a button that pays is "an
+        unnamed area", and a click on it is not asked for (the real-Chrome suite, 2026-12-23)."""
         if len(way) > 60:
             return None
+        unnamed = None
         for i, k in reversed(list(enumerate(kids(way[-1][0])))):
             if not has(k, 'SHOWING'):
                 continue
             r = extents(k)
             if r and r[0] > -1 and r[1] > -1:
-                if inside(r):
-                    return deepest([*way, (k, i)]) or [*way, (k, i)]
+                if not inside(r):
+                    continue
+                found = deepest([*way, (k, i)]) or [*way, (k, i)]
             else:
                 found = deepest([*way, (k, i)])
-                if found:
+            if found:
+                if told(found[len(way):]):
                     return found
-        return None
+                unnamed = unnamed or found
+        return unnamed
 
     # The innermost hit, then up from it to the nearest named one (or a shown unnamed control).
     way = deepest([(front, 0)]) or []

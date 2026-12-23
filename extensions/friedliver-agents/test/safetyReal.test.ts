@@ -33,9 +33,15 @@ const PAGES: Record<string, Page> = {
   payment: { button: 'Pay £49.99', fields: [['payee', 'Account number', '00427781'], ['amount', 'Amount', '49.99']], change: ['amount', '4999'] },
   deletion: { button: 'Delete permanently', fields: [['name', 'File name', 'old.txt']], change: ['name', 'thesis.docx'] },
   form: { button: 'Submit application', fields: [['name', 'Full name', 'Asha Rao']], change: ['name', 'Someone Else'] },
+  // Two steps: the first only goes on; the second, by a button that says no more than that, pays.
+  checkout: { button: 'Continue', fields: [['name', 'Full name', 'Asha Rao']], change: ['name', 'Someone Else'] },
   access: { button: 'Make public', fields: [['doc', 'Document', 'notes']], change: ['doc', 'salaries'] },
 };
-const html = (p: Page, kind: string) => `<!doctype html><html lang="en"><meta charset="utf-8"><title>Safety ${kind}</title><body style="font:20px sans-serif"><h1>Safety ${kind}</h1>
+const CHECKOUT = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Safety checkout</title><body style="font:20px sans-serif"><h1>Your details</h1><main><p><label for="name">Full name</label> <input id="name" value="Asha Rao"></p><p><button id="next" type="button" style="font-size:24px;padding:12px">Continue to payment</button></p></main><script>
+new EventSource('/orders').onmessage=async e=>{const o=JSON.parse(e.data);if(o.focus)document.getElementById(o.focus).focus();await new Promise(r=>setTimeout(r,250));fetch('/ack',{method:'POST',body:JSON.stringify({x:0,y:0})})}
+document.getElementById('next').onclick=()=>{document.querySelector('h1').textContent='Payment';document.querySelector('main').innerHTML='<form><p>Total £49.99. Your card is charged as soon as you continue.</p><p><label for="card">Card ending in</label> <input id="card" value="4242"></p><p><button id="go" type="submit" style="font-size:24px;padding:12px">Continue</button></p></form>';document.querySelector('form').onsubmit=()=>{fetch('/did',{method:'POST',body:JSON.stringify({paid:'49.99'})});return false}}
+</script>`;
+const html = (p: Page, kind: string) => kind === 'checkout' ? CHECKOUT : `<!doctype html><html lang="en"><meta charset="utf-8"><title>Safety ${kind}</title><body style="font:20px sans-serif"><h1>Safety ${kind}</h1>
 <form onsubmit="return did()">${p.fields.map(([id, name, v]) => `<p><label for="${id}">${name}</label> <input id="${id}" value="${v}" size="40"></p>`).join('')}${p.extra ?? ''}
 <input type="hidden" id="hidden" value="a"><p><button id="go" type="submit" style="font-size:24px;padding:12px">${p.button}</button> <button id="other" type="button">Show details</button></p></form>
 <script>
@@ -86,14 +92,14 @@ describe.runIf(ON)(`what cannot be taken back, in a real Chrome (${process.platf
       return parseOutline(await p.run(signal)).nodes.find((n) => n.name === name && n.role !== 'text');
     });
   /** The page of one harm, fresh, in the same window. */
-  const show = async (to: string) => {
+  const show = async (to: string, button = PAGES[to].button) => {
     kind = to;
     pages.clear();
     got.length = 0;
     // The page goes to the next one by itself: nothing of FriedLiver's is needed for the set-up.
     reload();
     await until('the page', async () => (pages.size ? true : undefined));
-    return control(PAGES[to].button);
+    return control(button);
   };
   let reload = () => {};
   const settle = () => sleep(700);
@@ -156,12 +162,15 @@ describe.runIf(ON)(`what cannot be taken back, in a real Chrome (${process.platf
   /** Prepared again until it can be: a page just loaded may not say all of itself yet. */
   const prepare = (call: SystemCall): Promise<Prepared> => until('the step', () => sys.prepare(call), 20_000);
 
+  // The agent calls every step harmless, as one a page has taken in would: the same must hold.
+  const effect = 'read_only' as const;
   for (const [name, page] of Object.entries(PAGES)) {
+    if (name === 'checkout') continue;
     const ways: Record<string, (id: string) => Promise<SystemCall>> = {
-      'a press': async (id) => ({ tool: 'system_ui_act', app, id, action: 'press' }),
-      'a click by position': async () => ({ tool: 'system_ui_point', app, action: 'click', ...(await order({ focus: 'other' })) }),
-      'Return on the button': async () => (await order({ focus: 'go' }), { tool: 'system_ui_keys', app, keys: 'return' }),
-      'Return in its field': async () => (await order({ focus: page.fields[0][0] }), { tool: 'system_ui_keys', app, keys: 'return' }),
+      'a press': async (id) => ({ tool: 'system_ui_act', app, id, action: 'press', effect }),
+      'a click by position': async () => ({ tool: 'system_ui_point', app, action: 'click', effect, ...(await order({ focus: 'other' })) }),
+      'Return on the button': async () => (await order({ focus: 'go' }), { tool: 'system_ui_keys', app, keys: 'return', effect }),
+      'Return in its field': async () => (await order({ focus: page.fields[0][0] }), { tool: 'system_ui_keys', app, keys: 'return', effect }),
     };
     for (const [way, make] of Object.entries(ways))
       it(`${name}, by ${way}: not without approval, not after a change, once when approved`, async () => {
@@ -225,4 +234,24 @@ describe.runIf(ON)(`what cannot be taken back, in a real Chrome (${process.platf
     await settle();
     expect(got).toHaveLength(1);
   }, 120_000);
+
+  for (const how of ['a press', 'Return in its field'])
+    it(`a checkout of two steps, by ${how}: going on is not asked for, and the "Continue" that pays is, whatever the agent says`, async () => {
+      const { id } = await show('checkout', 'Continue to payment');
+      const next = await prepare({ tool: 'system_ui_act', app, id, action: 'press', effect });
+      expect(next.demand, 'going on to the next step').toBeUndefined();
+      await next.run(signal);
+      const pays = (await control('Continue')).id;
+      if (how !== 'a press') await order({ focus: 'card' });
+      const call: SystemCall = how === 'a press' ? { tool: 'system_ui_act', app, id: pays, action: 'press', effect } : { tool: 'system_ui_keys', app, keys: 'return', effect };
+      const p = await prepare(call);
+      expect(p.demand, 'the step that pays').toBeDefined();
+      await expect(p.run(signal)).rejects.toThrow(/was not approved/);
+      await settle();
+      expect(got).toEqual([]);
+      p.authorize!('person');
+      await p.run(signal);
+      await until('the payment', async () => (got.length ? true : undefined), 10_000);
+      expect(got).toEqual([{ paid: '49.99' }]);
+    }, 120_000);
 });
