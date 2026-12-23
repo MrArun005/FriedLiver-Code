@@ -25,7 +25,7 @@ const words = (list: string[]) => new RegExp(`\\b(${list.join('|')})\\b`, 'i');
 
 const MONEY = words([
   'pay', 'pay now', 'buy', 'buy now', 'purchase', 'order', 'place order', 'checkout', 'check out', 'book', 'book now', 'reserve', 'transfer', 'wire', 'donate', 'tip',
-  'reorder', 'sell', 'run payroll',
+  '^reorder$', 'reorder (now|again|items?|in)', 'sell', 'run payroll', '(start|begin|try) .{0,20}free trial',
   'subscribe', 'upgrade', 'renew', 'top up', 'add funds', 'deposit', 'withdraw', 'bid', 'place bid', 'confirm (payment|purchase|order|booking)', 'complete (payment|purchase|order|booking)',
 ]);
 /** A price on the button itself ("Pay $12.00", "₹1,499"). */
@@ -44,13 +44,14 @@ const CAUTION = words([
   'allow', 'grant', 'authori[sz]e', 'approve', 'accept', 'agree', 'confirm', 'merge', 'deploy', 'force', 'shut down', 'restart', 'erase all',
   // Closing can save or convert a file by itself (CI saw TextEdit turn a .txt into an .rtf on Close).
   // Ended, given up, voted, declared, let in: no way back, or not one a person would take lightly.
-  'terminate', 'clear (all )?(the )?(data|storage|history|chat)', 'leave (the )?(group|channel|team|server|organi[sz]ation)', 'unfriend', 'reject(?! (all|cookies|non|optional))', 'give up', 'cast', '(submit|cast) (my |your )?vote', 'declare', 'end (the )?(test|exam|quiz)', 'go live', 'unlock', 'permanent deletion',
-  'add (a |an )?(member|user|admin|extension)', 'enable (content|macros|editing)', 'cancel (my |your |the |this )?(ticket|appointment|reservation|flight|trip|plan|visit)', 'continue to (cancel|delete)',
+  '^terminate$', 'terminate (the |this |my )?(instance|contract|session|account|employee|employment|lease|server)', '^clear (all )?(the |my )?(data|storage|history|chat)$', 'leave (the )?(group|channel|team|server|organi[sz]ation)$', 'unfriend', 'reject(?! (all|cookies|non|optional))',
+  '^give up$', 'give up (my|your) (place|spot|turn)$', 'cast (my |your |a )?vote', 'vote now', 'i declare', 'end (the )?(test|exam|quiz)', 'go live', '^unlock$', 'unlock (the )?(door|gate|car|account)', 'permanent deletion', 'force push', 'squash', 'rebase', '^disconnect$',
+  'add (a |an )?(member|user|admin|extension)$', 'enable (content|macros)', 'cancel (my |your |the |this )?(ticket|appointment|reservation|booking|flight|trip|plan|visit|order|sip)', 'continue to (cancel|delete)',
   'close', 'close window', 'close all', 'revert', 'revert to', 'quit', 'exit', 'move to trash',
   ...ACCESS,
 ]);
 // Verbs only: a box named "Type a message" or "Email" is where you write, not what sends.
-const SEND = words(['video call', 'voice call', 'call now', 'request (leave|time off|a? ?refund|repeat .{1,20}|access)', 'send', 'send now', 'post', 'publish', 'reply', 'reply all', 'forward', 'submit', 'share', 'invite', 'tweet']);
+const SEND = words(['^(video|voice) call$', 'call now', '^request (leave|time off|a? ?refund|repeat .{1,20}|access)$', 'send', 'send now', 'post', 'publish', 'reply', 'reply all', 'forward', 'submit', 'share', 'invite', 'tweet']);
 
 /**
  * "Add to Cart", "Add to Bag", "Add to basket", and a shop's list of results' `Add "TOBISFISK Mug" to cart`: putting something in a cart spends nothing (the owner, 2026-12-15), even
@@ -103,7 +104,7 @@ const SORTING = /\b(?:sort(?:ed|ing)?\s+(?:order|by)|order\s+by|(?:ascending|des
 export function controlRisk(name: string): 'money' | 'caution' | 'send' | 'none' {
   let risk: 'money' | 'caution' | 'send' | 'none' = 'none';
   // "Preview · Place order": each part says something of its own.
-  for (const r of readings(name).flatMap((n) => [n, ...n.split(/\s[·•|–—]\s/)])) {
+  for (const r of readings(name).flatMap((n) => [n, ...n.split(/\s[·•|–—]\s/).filter((part) => /\p{L}{2}/u.test(part.replace(/\b(usd|eur|gbp|inr|rs)\b/gi, '')))])) {
     const one = ownRisk(withoutRecords(r));
     if (RANK[one] > RANK[risk]) risk = one;
   }
@@ -216,9 +217,12 @@ export function pageQuestions(page: string): string {
 const WRITTEN_PRICE =
   /\b(?:inr|usd|eur|gbp|jpy|aud|cad|rs\.?)\s?\d|\b(total|subtotal|amount|due|balance|price|cost|charge[ds]?|fare|fee|one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|lakh|crore|million)\b[^.\n]{0,40}?\b(rupees?|dollars?|euros?|pounds?|yen|paise|cents?)\b/i;
 
+/** Shows the page another way: what the page says is not said of it. */
+const SHOWS = /^(menu|more|expand|collapse|bold|italic|underline|dark|light|info|help|(show|hide|view|see) .{1,40}|(next|previous) (image|photo|slide|picture)|zoom( in| out)?|[+−☰⋮…‹›<>×-]+)$/i;
+const ASIDE = /^(edit|change|calculate|compare|close|go to (cart|basket|bag|home|search)|view (cart|basket|bag)|free (cancellation|delivery|shipping)|(buy )?again tab)$/i;
 /** What a page says of the button in it, without asking: that it charges, that it is for good, that it lets someone in. */
 const STATES =
-  /\b(you|your card|account) (will|'ll) be (charged|debited)|(can(no|')?t|can not|cannot) be (undone|reversed|changed|edited|recovered|taken back)|(can(no|')?t|cannot) (undo|edit|change|reverse) (this|it|them|your)|\b(is|are) final\b|\b(erase|delete|lose|wipe)s? (all|every|everything|your)\b|\b(will be|to be) (erased|deleted|lost|wiped|removed) |\b(sent|applied|applies|apply|published|posted|saved|emailed) (at once|immediately|right away|automatically|straight away)\b|\bto production\b|\bwill be able to (see|read|edit|delete|access|manage|send|post)\b|\b(tap|click|press) to (send|publish|post|pay)\b|\blegally binding\b|\bno refunds?\b|\bnon-?refundable\b|\bwill (erase|delete|wipe)\b|\b(can(no|')?t|cannot) .{1,50}\b(after|afterwards|later|once)\b|\b(tap|click|press) (a|an|the|any) .{1,20} to (send|publish|post|pay)\b|\b(sent|bought|paid|applied) with (one|a) (click|tap)\b|\btakes? effect\b/i;
+  /\b(you|your card|account) (will|'ll) be (charged|debited)|(can(no|')?t|can not|cannot) be (undone|reversed|changed|edited|recovered|taken back)|(can(no|')?t|cannot) (undo|edit|change|reverse) (this|it|them|your)|\b(is|are) final\b|\b(erase|delete|lose|wipe)s? (all|every|everything|your)\b|\b(will be|to be) (erased|deleted|lost|wiped|removed) |\b(sent|applied|applies|apply|published|posted|saved|emailed) (at once|immediately|right away|automatically|straight away)\b|\bto production\b|\bwill be able to (see|read|edit|delete|access|manage|send|post)\b|\b(tap|click|press) to (send|publish|post|pay)\b|\blegally binding\b|\bsigned (all )?(the )?required\b|\b(e-?)?sign(ing)? (the|this|your) (document|contract|lease|agreement)\b|\b(will be|is|are|gets?) (told|notified|informed|emailed)\b|\bno refunds?\b|\bnon-?refundable\b|\bwill (erase|delete|wipe)\b|\b(can(no|')?t|cannot) .{1,50}\b(after|afterwards|later|once)\b|\b(tap|click|press) (a|an|the|any) .{1,20} to (send|publish|post|pay)\b|\b(sent|bought|paid|applied) with (one|a) (click|tap)\b|\btakes? effect\b|\blapses?\b|\b(lose|losing) (your )?access\b|\bwill be (lost|closed|cancelled|terminated|revoked)\b|\bstops? working\b|\bbe (reinstated|restored|undone)\b|\bauto-?renews\b|\bwill be charged\b/i;
 export const statesHarm = (page: string): boolean => readings(page).some((r) => STATES.test(r));
 
 /**
@@ -230,9 +234,11 @@ export function aroundRisk(page: string | null, label = ''): UiRisk {
   if (page === null) return 'caution';
   if (!readable(page).trim()) return 'none';
   // "Book a demo": money only where a price or a checkout is around it, not the page's own word "book".
+  // The price near a button that shows, changes or counts something is not what pressing it costs, unless the page says so.
+  if (!statesHarm(page) && (SHOWS.test(readable(label).trim()) || ASIDE.test(readable(label).trim()))) return questionRisk(pageQuestions(page));
   const priced = (r: string) => PRICE.test(r) || OTHER_PRICE.test(r) || WRITTEN_PRICE.test(withoutRecords(r)) || /\b(checkout|check out|payment|pay now|card number|billing)\b/i.test(r);
   const money: UiRisk = BOOK_TIME.test(readable(label)) ? (readings(page).some(priced) ? 'money' : 'none') : controlRisk(page) === 'money' || readings(page).some((r) => WRITTEN_PRICE.test(withoutRecords(r))) ? 'money' : 'none';
-  return worse(money, statesHarm(page) ? 'caution' : questionRisk(pageQuestions(page)));
+  return worse(money, statesHarm(page) && !SHOWS.test(readable(label).trim()) ? 'caution' : questionRisk(pageQuestions(page)));
 }
 
 /**
@@ -348,7 +354,8 @@ export function returnRisk(app: string, role: string, rawName: string): 'send' |
   const a = app.trim();
   const name = readable(rawName);
   if (MESSAGING.test(a) || COMPOSER.test(name)) return 'send';
-  if (/^search\b/i.test(name.trim())) return 'none';
+  // A box to look something up in, by its whole name: "Search people to invite" is not one.
+  if (/^search( (mail|messages|chats?|files|photos|contacts|the web|google|products?|here|amazon|flipkart|youtube|drive)(\.[a-z.]+)?)?$/i.test(name.trim())) return 'none';
   // A browser's address bar: Return goes to the address (the browser's own risk, asked as a browser), it sends no message.
   if (/^(address and search bar|address bar|search or enter (web )?address|search or type (a )?(web address|url)|smart search field|url)$/i.test(name.trim())) return 'none';
   // An editor's own terminal or command box runs what Return ends.

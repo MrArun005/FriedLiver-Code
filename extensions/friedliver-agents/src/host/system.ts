@@ -24,7 +24,7 @@ import { moneySummary } from '../shared/moneyCard';
 import { paidPrice, spendLimitOf, type SpendLimit } from '../shared/spendLimit';
 import { WORKING_TOOL_MS } from '../shared/view';
 import { Authority, changes, GATED, NotAuthorized, type By, type Demand } from './authority';
-import { commitsAnyway, onlyPrepares } from '../shared/consequence';
+import { commitsAnyway, onlyPrepares, worthALook } from '../shared/consequence';
 import { expectedChange, inspect, readableWindow, WHOLE_TEXT, type ActedOn, type Inspected, type Seen } from './transaction';
 import { aroundRisk, blindRisk, isMessaging, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
@@ -3641,8 +3641,9 @@ export class SystemControl {
         const prepares = call.action !== 'focus' && !question && closing !== 'window' && (suspected === 'money' || suspected === 'caution' || suspected === 'send') && settingsRisk(app.name, label) === 'none' && onlyPrepares({ how: call.action, role, name: label, ...(call.action === 'set_value' ? { value: call.value } : {}), ...(await this.formAround(app.pid, call.id)) });
         // Nothing in its name or question: what it stands in may still say that it hands something in (consequence.ts).
         const known = GATED.has(suspected);
-        const commits = !known && call.action !== 'set_value' && call.action !== 'focus' && !question && closing !== 'window' && /^(button|push button|toggle button|switch|radio button|checkbox)$/.test(role)
-          ? commitsAnyway({ app: app.name, web: appRisk(app.name) === 'browser', role, name: label, form: (await this.formAround(app.pid, call.id)).form })
+        const commits = !known && call.action !== 'set_value' && call.action !== 'focus' && !question && closing !== 'window' && (/^(button|push button|toggle button|switch|radio button|checkbox)$/.test(role) || (/^(menu item|combo box|popup)$/.test(role) && call.action === 'select'))
+          && (this.readLately(app.pid, call.id) || worthALook(appRisk(app.name) === 'browser' || isMessaging(app.name), role, label))
+          ? commitsAnyway({ app: app.name, web: appRisk(app.name) === 'browser', role, name: label, form: (await this.formAround(app.pid, call.id, true)).form })
           : 'none';
         const risk = prepares ? appRisk(app.name) : worse(suspected, commits);
         const closeWhy = unsaved === 'dirty' || unsaved === 'unknown' ? CLOSE_WORDS[unsaved] : undefined;
@@ -4143,21 +4144,31 @@ export class SystemControl {
     if (isPressed(role)) {
       const own = controlRisk(name);
       if (!browser || !isVagueControl(name)) return own;
-    } else if (space || !browser || looksUp(role, name)) return 'none';
+    } else if (space || !browser) return 'none';
+    // Looking something up sends nothing, unless the nearest button to the box pays or deletes.
+    const lookup = looksUp(role, name);
     let v: { nodes?: UiNode[] };
     try {
       v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], new AbortController().signal);
     } catch {
-      return 'caution';
+      return lookup ? 'none' : 'caution';
     }
-    return submitRisk(tidyNodes(v.nodes ?? []), role, name);
+    const submits = submitRisk(tidyNodes(v.nodes ?? []), role, name);
+    return lookup && submits === 'send' ? 'none' : submits;
+  }
+
+  /** Whether the agent's own last read of the window has the control, and nothing was done in the window since. */
+  private readLately(pid: number, id: string): boolean {
+    return !this.stale.has(pid) && !!this.known.get(pid)?.has(id);
   }
 
   /** The form or the part of the page a control stands in: up to where there is a button beside it, and the page's words. Null when it cannot be read whole. */
-  private async formAround(pid: number, id: string): Promise<{ form: UiNode[] | null; page: string }> {
+  private async formAround(pid: number, id: string, lately = false): Promise<{ form: UiNode[] | null; page: string }> {
     let v: { nodes?: UiNode[]; truncated?: boolean };
+    // To raise a suspicion, what the agent read a moment ago will do while nothing has changed since; to clear one, never.
+    const read = lately && this.readLately(pid, id) ? [...this.known.get(pid)!.values()] : [];
     try {
-      v = await this.ui<{ nodes?: UiNode[]; truncated?: boolean }>(['read', String(pid), '-', '0', '60', '2500'], new AbortController().signal);
+      v = read.length ? { nodes: read } : await this.ui<{ nodes?: UiNode[]; truncated?: boolean }>(['read', String(pid), '-', '0', '60', '2500'], new AbortController().signal);
     } catch {
       return { form: null, page: '' };
     }

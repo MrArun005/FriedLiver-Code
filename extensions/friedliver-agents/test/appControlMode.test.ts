@@ -135,7 +135,10 @@ describe('Return sends in a message composer, not in an editor (coordinator, 202
     expect(returnRisk('Google Chrome', 'text area', 'Message Body')).toBe('send');
     expect(returnRisk('Google Chrome', 'text area', 'Add a comment')).toBe('send');
     // Elsewhere a one-line field submits, and a text area in another app keeps its old rule.
-    expect(returnRisk('Google Chrome', 'text field', 'Search')).toBe('send');
+    expect(returnRisk('Google Chrome', 'text field', 'Phone number')).toBe('send');
+    // Looking something up sends nothing (it was asked every time once sends had no countdown, 2026-12-23).
+    expect(returnRisk('Google Chrome', 'text field', 'Search')).toBe('none');
+    expect(returnRisk('Google Chrome', 'text field', 'Search people to invite')).toBe('send');
     // The address bar goes to an address: the browser's risk, no send review.
     expect(returnRisk('Google Chrome', 'text field', 'Address and search bar')).toBe('none');
     expect(returnRisk('Safari', 'text field', 'Smart Search Field')).toBe('none');
