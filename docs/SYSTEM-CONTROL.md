@@ -679,6 +679,8 @@ Paying, sending, deleting, submitting and changing who has access are let go in 
   know, a text put together that may be code, and a prompt whose words it cannot read. What is typed is remembered where
   the console does not say what it holds, and forgotten at any other key or click. In a terminal of an editor, what
   deletes, publishes, overwrites, reaches out or hides its program is asked for; the rest is as Do it allows.
+- **A form is no payment for a word like "order"**: with a plain Submit, and nothing on the page that speaks of money, it
+  is asked for with its fields, as firmly as a payment. Any sign of money and it is a payment, refused without its amount.
 - **An approval is for that one card's step, once, for two minutes.** It is used up by the request that acts, right after
   the window is read once more. Any difference (a recipient, a letter, a file, an amount, the address, which control has
   the keyboard, any other word shown in the dialog or the page, the button's own name) voids it; only a line
@@ -714,7 +716,8 @@ inside an attached file, only its name and size as the app shows them; and a cha
 last read and the press.
 
 Tests: `test/riskCases.test.ts` (four reviewers' blind steps and their attacks, with the agent's word, without it, and
-with an agent that always lies), `test/consoles.test.ts` (commands), `test/irreversible.test.ts` (every harm, every way to act, for the three systems, with a made-up desktop),
+with an agent that always lies), `test/consoles.test.ts` (commands and
+plain forms), `test/irreversible.test.ts` (every harm, every way to act, for the three systems, with a made-up desktop),
 `test/safetyReal.test.ts` (a real Chrome through each system's real helper, CI's `safety` job), `test/browserShop.test.ts`
 (the built-in browser).
 

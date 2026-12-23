@@ -2613,6 +2613,8 @@ const SAID_FINAL = 'The agent says this step cannot be taken back: you decide.';
 const UNSAID = 'Nothing says what this step does: you decide.';
 const OPENS_ADDRESS = 'Opening this address may do something that cannot be taken back: you decide.';
 const UNKNOWN_LINE: Line = { text: undefined, vars: new Map() };
+/** Why a form is asked for that was taken for a payment, though nothing in it speaks of money. */
+const HANDS_IN = 'This hands in the form: check what it says, and that it costs nothing you did not expect. You decide.';
 /** A shortcut that neither types, pastes nor recalls anything at a prompt: Ctrl+` (an editor's terminal), Ctrl+Shift+P. Ctrl and a letter alone may (Ctrl+R, Ctrl+Y). */
 const typesNothing = (mods: string, key: string): boolean => /\b(cmd|ctrl)\b/.test(mods) && (/^[`,\-=0-9]$/.test(key) || (/\bshift\b/.test(mods) && /^[a-uw-z]$/.test(key)));
 /** Why a command is asked for. */
@@ -3278,6 +3280,7 @@ export class SystemControl {
       ...prepared,
       demand,
       ...(first.shows.length ? { shows: first.shows } : {}),
+      ...(first.form ? { why: HANDS_IN } : {}),
       ...(refuse ? { refuse } : {}),
       inspect: async () => {
         const now = await look(first.scope);

@@ -2,7 +2,8 @@
 // is attached; what a payment is of; what would be deleted. An approval is of exactly this (authority.ts), and the card
 // shows it. Where it cannot be read whole, `missing` says what: such a step is refused, never asked about, since nobody
 // could know what they allow. Pure, for system.ts and the tests.
-import { controlRisk, isDeletion, isFileManager, isMessaging, isVagueControl, namesComposer, saysNo, type UiRisk } from '../shared/appControlMode';
+import { backsOut, controlRisk, isDeletion, isFileManager, isMessaging, isVagueControl, namesComposer, saysNo, type UiRisk } from '../shared/appControlMode';
+import { OTHER_LANGUAGES } from '../shared/riskWords';
 import type { UiNode } from '../shared/system';
 
 /** A control as read for this: with its whole text, and whether it is selected. */
@@ -30,6 +31,8 @@ export interface Inspected {
   shows: string[];
   /** What could not be read; with it, the step is refused. */
   missing?: string;
+  /** Weighed as money for its words, it is a form with no sign of any. */
+  form?: true;
   /** The part of the window the step is about (a compose window, a form): looked at again in the same place. */
   scope?: string;
 }
@@ -56,6 +59,15 @@ const TARGET_WORDS = /^\s*(to|cc|bcc|recipients?|payee|pay to|account|iban|amoun
 const AMOUNT = /\b(amount|total|price|sum|bid|tip|betrag|montant|importe)\b/i;
 /** A button that sends a message to someone, not one that hands in a form or puts something up. */
 const HANDS_IN = /\b(submit|publish|post|share|invite|tweet|upload)\b/i;
+
+/** Hands in a form and says no more of it: "Submit", "Submit order", "Send request". An order may cost nothing; paying never does. */
+const PLAIN_SUBMIT = /^\W*(submit|send( in)?|hand in)( (the|my|your|this))?( (order|request|application|registration|entry|answers?|details))?( form)?\W*$/i;
+/** Anything on a page that has to do with money, seen or spoken of: then a form is a payment, and its amount must be read. */
+const MONEY_SIGN =
+  /[$€£₹¥₩₿฿₫₺₴₦¢]|\b(pay\w*|paid|prices?|priced|pricing|costs?|total|subtotal|amount|sum|fees?|charged?s?|bill(s|ed|ing)?|invoice[ds]?|credit|debit|cards?|cvv|cvc|iban|sort code|upi|vpa|bank\w*|wallet|cash|cod|check ?out|cart|basket|buy(ing)?|bought|purchase[ds]?|sale|donat\w+|deposit|balance|fund\w*|transfer\w*|refund\w*|tax(es)?|vat|gst|shipping|delivery|postage|subscri\w+|membership|renew\w*|coupon|voucher|promo\w*|discount|tip|rent|salary|loan|invest\w*|shares?|trade|sell|bids?|due|owed?|trial|usd|eur|gbp|inr|jpy|aud|cad|rs|dollars?|euros?|pounds?|rupees?|yen|paypal|stripe|klarna)\b/i;
+
+/** A list whose choice the app does not tell (Chrome on Linux): said on the card, not left out. */
+const NOT_TOLD = '(FriedLiver can’t read what is chosen)';
 
 const isPage = (n: UiNode) => n.role === 'web page' || n.role === 'web area';
 const within = (id: string, top: string) => id === top || id.startsWith(`${top}.`);
@@ -240,7 +252,8 @@ function contents(nodes: readonly Seen[], scope: string): { lines: string[]; who
     if (HOLDS.test(n.role)) {
       if (FIELD.test(n.role)) writing = n;
       if (said) covered = n;
-      if (said !== 'off' && (said || FIELD.test(n.role))) lines.push(`${n.name || n.role} = ${said}`);
+      const told = said || (CHOICES.test(n.role) && n.name ? NOT_TOLD : '');
+      if (said !== 'off' && (told || FIELD.test(n.role))) lines.push(`${n.name || n.role} = ${told}`);
       continue;
     }
     const words = oneLine(said && said !== n.name ? (n.name && !said.startsWith(n.name.replace(/…$/, '')) ? `${n.name} ${said}` : said) : n.name);
@@ -394,6 +407,17 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
     const words = nodes.filter((n) => !page || within(n.id, page.id)).map((n) => [n.name, n.value].filter(Boolean).join(' ')).join(' ');
     // A price may be read in pieces ("₹" and "2,499"): looked for in the words together.
     const priced = PRICED.test(`${label} ${words}`) || nodes.some((n) => FIELD.test(n.role) && AMOUNT.test(n.name) && /\d/.test(n.value ?? ''));
+    const unread = o.truncated || details.length >= 400 || nodes.some((n) => (n.more && !CHOICES.test(n.role)) || cutShort(n.value ?? '', WHOLE_TEXT) || (TEXT.test(n.role) && !n.value && cutShort(n.name, 160)));
+    // Taken for a payment for a word like "order", where a plain Submit hands the form in and nothing speaks of money: there
+    // is no amount to read. It is asked for as the form it is, with all it holds, and as firmly as a payment.
+    const inPage = nodes.filter((n) => !page || within(n.id, page.id));
+    const buttons = on?.keyboard && !on.label && !(at && /button/.test(at.role)) ? inPage.filter((n) => n.role === 'button' && !backsOut(n.name) && controlRisk(n.name) !== 'none').map((n) => n.name) : [label];
+    const spoken = `${title} ${addressOf(nodes)} ${words}`;
+    if (!priced && buttons.length && buttons.every((b) => PLAIN_SUBMIT.test(b)) && inPage.some((n) => HOLDS.test(n.role)) && !MONEY_SIGN.test(spoken) && !OTHER_LANGUAGES.money.test(spoken)) {
+      const held = inPage.filter((n) => HOLDS.test(n.role) && !(n.value === 'off' || (n.value === undefined && /^(checkbox|radio button|switch)$/.test(n.role))));
+      const lines = held.map((n) => `${n.name || n.role} = ${n.value ?? (CHOICES.test(n.role) ? NOT_TOLD : '(empty)')}`);
+      return { details: [...details.filter((d) => /^(window|address|keyboard) = /.test(d)), ...lines, ...details.filter((d) => /^selected = /.test(d))], shows: [...fields(lines), 'No price is shown that FriedLiver can read.'], form: true, ...(unread ? { missing: 'all of what it would submit' } : {}) };
+    }
     const missing = !priced ? 'how much it would spend' : o.truncated || details.length >= 400 || nodes.some((n) => HOLDS.test(n.role) && cutShort(n.value ?? '', WHOLE_TEXT)) ? 'all of what it would pay for' : undefined;
     return { details, shows: fields(details), ...(missing ? { missing } : {}) };
   }
