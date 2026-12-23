@@ -3,7 +3,7 @@
 // turned into words. The helper (on Windows, PowerShell) is mocked here; native/ui-check.sh drives a real TextEdit
 // window on CI's Mac, and the smoke block at the end a real WinForms window on CI's Windows.
 import os from 'node:os';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { letGo, plainWindow, weighs } from './letGo';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
@@ -40,7 +40,7 @@ function control(reply: (e: Exec) => object | undefined = () => ({ ...AREA }), o
     run: async (e): Promise<ExecResult> => {
       runs.push(e);
       if (e.file !== HELPER) return { code: 0, stdout: RUNNING, stderr: '' };
-      const answer = e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow((reply({ ...e, args: ['describe', e.args[1], last] }) ?? reply({ ...e, args: ['point', e.args[1], '0', '0'] })) as object) : reply(e);
+      const answer = e.args[0] === 'read' && weighs(e.args[4]) ? plainWindow({ ...(reply({ ...e, args: ['describe', e.args[1], last] }) ?? reply({ ...e, args: ['point', e.args[1], '0', '0'] })) as object, ...shown }) : reply(e);
       if (e.args[0] === 'describe') last = e.args[2];
       return { code: over.code ?? 0, stdout: JSON.stringify({ trusted: true, ...answer }) + '\n', stderr: '' };
     },
@@ -53,6 +53,10 @@ const by = (answers: Record<string, object | ((e: Exec) => object)>) => (e: Exec
   const a = answers[e.args[0]];
   return typeof a === 'function' ? a(e) : a;
 };
+
+/** What the page says where a step is weighed: a checkout unless a test says otherwise. */
+const shown: { words?: string } = {};
+afterEach(() => delete shown.words);
 
 describe('system_ui_point arguments (parseCall)', () => {
   it('takes an app, a pixel and one action', () => {
@@ -208,6 +212,9 @@ describe('SystemControl: the pointer', () => {
 
   it('in a browser, a spot the page does not name is the browser\'s risk only (owner, 2026-12-15): money still stops', async () => {
     const unnamed = control(by({ point: AREA }));
+    // Beside a total it may be the button that pays, drawn or left out of what can be read (review of 2026-12-23).
+    for (const action of ['click', 'double_click', 'right_click'] as const) expect(await unnamed.sys.prepare({ tool: 'system_ui_point', app: 'Safari', action, x: 1, y: 1, effect: 'read_only' }), action).toMatchObject({ risk: 'money', once: true });
+    shown.words = 'Desk lamp £12.00';
     for (const action of ['click', 'double_click', 'right_click', 'move'] as const) {
       expect(await unnamed.sys.prepare({ tool: 'system_ui_point', app: 'Safari', action, x: 1, y: 1, effect: 'read_only' }), action).toMatchObject({ risk: 'browser', once: true });
     }
@@ -413,7 +420,7 @@ function winControl(reply: (call: string, data: Record<string, unknown>) => obje
       if (script.includes('Get-Process') && !script.includes('[FlUi]::')) return { code: 0, stdout: WIN_RUNNING, stderr: '' };
       const call = /\[FlUi\]::(\w+)\(/.exec(script)![1];
       const seen = () => (reply('Describe', { ...data, id: last }) ?? reply('PtPoint', data)) as object;
-      const answer = call === 'Read' && weighs(data.depth) ? plainWindow(seen()) : reply(call, data);
+      const answer = call === 'Read' && weighs(data.depth) ? plainWindow({ ...seen(), ...shown }) : reply(call, data);
       if (call === 'Describe') last = String(data.id);
       return { code: 0, stdout: JSON.stringify({ trusted: true, ...answer }) + '\r\n', stderr: '' };
     },
@@ -501,6 +508,8 @@ describe('SystemControl: the pointer on Windows', () => {
 
   it('names the same risks: an unnamed thing clicked in a browser is the browser\'s risk only (owner, 2026-12-15)', async () => {
     const { sys } = winControl(winBy({ PtPoint: WIN_AREA }));
+    expect(await sys.prepare({ tool: 'system_ui_point', app: 'msedge', action: 'click', x: 1, y: 1, effect: 'read_only' })).toMatchObject({ risk: 'money' });
+    shown.words = 'Desk lamp £12.00';
     const p = await sys.prepare({ tool: 'system_ui_point', app: 'msedge', action: 'click', x: 1, y: 1, effect: 'read_only' });
     expect(p).toMatchObject({ risk: 'browser', once: true });
     expect(await sys.prepare({ tool: 'system_ui_point', app: 'msedge', action: 'move', x: 1, y: 1 })).toMatchObject({ risk: 'browser' });
@@ -764,7 +773,7 @@ describe('a browser page that cannot be read (Linux: no accessibility tree)', ()
       platform: 'linux', env: { DISPLAY: ':9' }, home: '/nonexistent-home', shotsBase: os.tmpdir(), appDirs: [], uiHelper: '/app/bin/friedliver-ui', uiSettleMs: 0,
       run: async (e) => ({
         code: 0, stderr: '',
-        stdout: `${JSON.stringify(e.args[0] === 'apps' ? { apps: [{ name: o.app ?? 'Google Chrome', pid: 701, path: '/usr/bin/x' }], windows: [] } : { trusted: true, ok: true, role: '', name: '', area: true, none: true, ...(o.blind === false ? plainWindow() : { blind: true }), window: 1, width: 900, height: 900 })}\n`,
+        stdout: `${JSON.stringify(e.args[0] === 'apps' ? { apps: [{ name: o.app ?? 'Google Chrome', pid: 701, path: '/usr/bin/x' }], windows: [] } : { trusted: true, ok: true, role: '', name: '', area: true, none: true, ...(o.blind === false ? plainWindow(shown) : { blind: true }), window: 1, width: 900, height: 900 })}\n`,
       }),
     });
   const click = (app = 'Google Chrome'): SystemCall => ({ tool: 'system_ui_point', app, action: 'click', x: 101, y: 507 });
@@ -776,6 +785,8 @@ describe('a browser page that cannot be read (Linux: no accessibility tree)', ()
 
   it('looking, scrolling and typing without Return are as before; so is an unnamed spot on a page that can be read, and another app', async () => {
     for (const call of [{ ...click(), action: 'move' }, { tool: 'system_ui_point', app: 'Google Chrome', action: 'scroll', x: 1, y: 1, dx: 0, dy: 3 }, { tool: 'system_ui_type', app: 'Google Chrome', text: '5000', effect: 'read_only' }] as SystemCall[]) expect((await page().prepare(call)).risk, JSON.stringify(call)).toBe('browser');
+    expect((await page({ blind: false }).prepare({ ...click(), effect: 'read_only' } as SystemCall)).risk).toBe('money');
+    shown.words = 'Desk lamp £12.00';
     expect((await page({ blind: false }).prepare({ ...click(), effect: 'read_only' } as SystemCall)).risk).toBe('browser');
     // Said nothing of: an unnamed spot of a page may be anything.
     expect((await page({ blind: false }).prepare(click())).risk).toBe('caution');

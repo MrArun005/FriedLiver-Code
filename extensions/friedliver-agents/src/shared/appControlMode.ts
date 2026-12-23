@@ -197,7 +197,7 @@ export const CLOSE_WORDS: Record<'dirty' | 'unknown', string> = {
  */
 const QUESTION = /\b(replace|replacing|overwrite|overwriting|delete|deleting|deleted|erase|erasing|discard|discarding|lose|losing|lost|don.?t save|unsaved|not saved|trash|permanently|drop(ping|ped)? (the |this )?(table|database|schema|collection|column|index|view)|(is|are|be) dropped)\b/i;
 /** That there is no way back, in the languages whose words for it the rules had none of. */
-const NO_WAY_BACK = /\bunwiderruflich\b|irréversible|\b(is|are) irreversible\b|no se puede deshacer|non può essere annullat|não pode ser desfeit|取り消せません|元に戻せません|无法撤销|無法復原/i;
+const NO_WAY_BACK = /\bunwiderruflich\b|irréversible|\b(is|are) irreversible\b|no se puede deshacer|non può essere annullat|não pode ser desfeit|取り消せません|元に戻せません|无法撤销|無法復原|niet ongedaan|kan inte ångras|kan ikke fortrydes|nie można cofnąć|нельзя отменить|необратим|वापस नहीं|पूर्ववत नहीं|لا يمكن التراجع/i;
 export const questionRisk = (question: string): 'caution' | 'none' => (readings(question).some((q) => QUESTION.test(q) || NO_WAY_BACK.test(q) || OTHER_LANGUAGES.question.test(q)) ? 'caution' : 'none');
 
 
@@ -208,23 +208,41 @@ export const dialogRisk = (label: string, question: string): 'caution' | 'none' 
 };
 
 /** The label of a field, not a question: what is found is replaced by what is written there, once a button says so. */
-const REPLACE_WITH = /^(replace( (with|by))?|ersetzen( durch)?|remplacer( par)?|reemplazar( (con|por))?|sostituisci( con)?|sostituire( con)?|substituir( por)?|置き換え後の文字列|替换为)$/i;
+const REPLACE_WITH = /^(replace( (with|by))?|ersetzen( durch)?|remplacer( par)?|reemplazar( (con|por))?|sostituisci( con)?|sostituire( con)?|substituir( por)?|vervangen( door)?|置き換え後の文字列|替换为)$/i;
+const asLabel = (t: string): string => t.trim().replace(/\s*[:：]$/, '').toLowerCase();
 /** How a dialog may say that what is written in it counts at once, and that it reaches somebody. */
 const AT_ONCE = /\b(straight away|right away|at once|immediately|instantly|automatically|as soon as|as you)\b/i;
 const REACHES = /\b(access|e-?mail(s|ed)?|sen[dt]s?|shared|published|invited|charged|paid)\b/i;
+/** Said of what is lost, in the forms that a question seldom has. */
+const TAKEN = /\b(remov(e|es|ed|ing)|erased|overwritten|discarded|replaced|wiped|dropped|purged?)\b/i;
 /**
- * Whether a dialog asks or warns about what is written in it, its fields' own "Replace with:" left out (`fields`: their
- * names). Nothing else is left out: a dialog that keeps, limits or confirms something may take it as it is written ("Days
- * to keep deleted files", "Type the name"), and words cut short may go on to say so.
+ * Whether a dialog says nothing at all but its fields' own labels (Notepad's Replace: "Find what: Replace with:"): then
+ * what is written there answers nothing. No list of words tells every way to say that it counts at once, so any other word
+ * in it is reason enough to ask. `texts`: the texts that stand in it, `fields`: the names of its fields, the one written in too.
  */
-export function asksOfWriting(question: string, fields: readonly string[]): boolean {
-  if (question.length >= 399) return true;
-  let left = question;
-  for (const f of fields) {
-    const name = f.trim().replace(/\s*:$/, '');
-    if (REPLACE_WITH.test(name)) left = left.split(name).join(' ');
-  }
-  return questionRisk(left) !== 'none' || statesHarm(left) || (AT_ONCE.test(readable(left)) && REACHES.test(readable(left)));
+export function onlyLabels(question: string, texts: readonly string[], fields: readonly string[]): boolean {
+  const labels = new Set(fields.map(asLabel).filter(Boolean));
+  if ([...labels].some((l) => !REPLACE_WITH.test(l) && (questionRisk(l) !== 'none' || TAKEN.test(l)))) return false;
+  if (texts.some((t) => t.trim() && !labels.has(asLabel(t)))) return false;
+  let left = ` ${question} `;
+  for (const t of [...new Set(texts)].sort((a, b) => b.length - a.length)) if (t.trim()) left = left.split(` ${t.trim()} `).join('  ');
+  return !/[\p{L}\p{N}]/u.test(left);
+}
+/** Where a file is named or gone to, in a dialog that saves or opens: it lists files and folders, whose names warn of nothing. */
+const FILE_BOX = /^(save as|(file )?name|file ?name|go to( the)?( folder)?|folder( path)?|path|location|address|sichern unter|dateiname|enregistrer sous|nom( du fichier)?|guardar como|nombre)$/i;
+const FILE_BUTTON = /^(save|open|select|choose|go|sichern|speichern|öffnen|enregistrer|ouvrir|guardar|abrir)$/i;
+/**
+ * Whether a dialog warns of what is written in it, or says it reaches somebody at once: for what no question of it would
+ * raise. `field`: what is written in; `near`: what else there is of the window.
+ */
+export function warnsOfWriting(question: string, field: string, near: readonly { role: string; name: string }[]): boolean {
+  // Its own name may be the warning: "Delete backups older than (days)".
+  if (!REPLACE_WITH.test(asLabel(field)) && (questionRisk(field) !== 'none' || TAKEN.test(field))) return true;
+  let left = question.replace(/[“"«][^”"»]*[”"»]|[^\s“”"]+\.[a-z0-9]{1,5}\b/gi, 'it');
+  for (const t of near) if (t.role === 'text' && REPLACE_WITH.test(asLabel(t.name))) left = left.split(t.name.trim()).join(' ');
+  if (FILE_BOX.test(asLabel(field)) && near.some((n) => n.role === 'button' && FILE_BUTTON.test(n.name.trim()))) left = pageQuestions(left);
+  const words = readable(left);
+  return questionRisk(left) !== 'none' || statesHarm(left) || TAKEN.test(words) || (AT_ONCE.test(words) && REACHES.test(words));
 }
 
 const NO = /^(no([, ]+thank(s| you))?|nein|non|nej|nee|nie|n[ãa]o|нет|hayır|아니요|لا|いいえ|否|不|नहीं)$/i;
@@ -292,14 +310,21 @@ export function aroundRisk(page: string | null, label = ''): UiRisk {
   return worse(money, statesHarm(page) && !SHOWS.test(readable(label).trim()) ? 'caution' : questionRisk(pageQuestions(page)));
 }
 
+const SUM = '(?:[$€£₹¥]\\s?\\d|\\b(?:rs\\.?|inr|usd|eur|gbp)\\s?\\d|\\d[\\d.,\\s]*(?:[$€£₹¥]|kr\\b|zł|руб))';
+/** A sum that is to be paid here: the word for it right before it, not a price in a list or a report. */
+const DUE = new RegExp(`(?<!\\bin )(\\b((sub|grand )?total|amount due|due now|to pay|pay|transfer|send|zu zahlen|gesamt(betrag|summe)?|summe|att betala|totalt|te betalen|importe|montant|totale|do zapłaty)\\b|कुल|合計|总计|итого|к оплате)[^.!?\\d$€£₹¥]{0,16}${SUM}`, 'i');
+const ORDERS = /\b(your order|order summary|place (your |the )?order|check ?out)\b/i;
+/** Asks about something else than what is done here: "How do I delete a photo?". */
+const ASKS_ABOUT = /^\W*(how|what|why|when|where|who|which|can|could|should|does|did|is|wie|was|warum|wann|comment|pourquoi|quand|cómo|por qué|qué|come|perché|como|hoe|waarom)\b/i;
 /**
- * What a place on a page that nothing names may do, from the page's words: pay, where a price stands beside a total, a
- * card or a word for ordering; and what the page warns of or asks. A price alone (a shop's list) says nothing of it.
+ * What a place on a page that nothing names may do, from the page's words: pay, where a sum stands due; and what the page
+ * warns the person of or asks them. A price, a report of a loss and a heading of a help page say nothing of it.
  */
 export function spotRisk(page: string): 'money' | 'caution' | 'none' {
-  const priced = readings(page).some((r) => PRICE.test(r) || OTHER_PRICE.test(r) || WRITTEN_PRICE.test(withoutRecords(r)));
-  if (priced && /\b((sub|grand )?total|amount due|to pay|pay (now|with|by)|your order|order summary|place (your |the )?order|check ?out|payment|transfer|card ending|ending in|summe|gesamt(betrag)?|importe|totale?|montant)\b|कुल|合計|总计/i.test(readable(page))) return 'money';
-  return statesHarm(page) || questionRisk(pageQuestions(page)) !== 'none' ? 'caution' : 'none';
+  const all = readings(page);
+  if (all.some((r) => DUE.test(r) || (ORDERS.test(r) && new RegExp(SUM, 'i').test(r)))) return 'money';
+  const warns = all.some((r) => r.split(/(?<=[.?!？。؟])\s+|\s·\s|\n+/).some((t) => NO_WAY_BACK.test(t) || (/[?？؟]\s*$/.test(t) && !ASKS_ABOUT.test(t) && questionRisk(t) !== 'none') || (statesHarm(t) && /\b(you|your|this|these|it)\b/i.test(t))));
+  return warns ? 'caution' : 'none';
 }
 
 /**

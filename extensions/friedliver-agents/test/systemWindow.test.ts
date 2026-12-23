@@ -37,7 +37,7 @@ function control(reply: (e: Exec) => object | undefined, platform: NodeJS.Platfo
       if (platform === 'win32') {
         const { script, data } = decodePs(e);
         if (script.includes('Get-Process') && !script.includes('[FlWin]') && !script.includes('[FlUi]')) return { code: 0, stdout: JSON.stringify([{ id: 701, name: 'chrome', title: 'Chrome' }, { id: 703, name: 'FriedLiver', title: 'FriedLiver' }]), stderr: '' };
-        if (script === PS.uiRead && weighs(data.depth)) return { code: 0, stdout: JSON.stringify({ trusted: true, ...plainWindow() }) + '\r\n', stderr: '' };
+        if (script === PS.uiRead && weighs(data.depth)) return { code: 0, stdout: JSON.stringify({ trusted: true, ...plainWindow({ words: 'A board to draw on' }) }) + '\r\n', stderr: '' };
         return { code: 0, stdout: JSON.stringify(reply({ ...e, input: JSON.stringify({ script, data }) }) ?? {}) + '\r\n', stderr: '' };
       }
       if (e.file !== HELPER) return { code: 0, stdout: RUNNING, stderr: '' };

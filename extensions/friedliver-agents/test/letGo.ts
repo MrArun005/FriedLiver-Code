@@ -12,7 +12,8 @@ export const letGo = (p: Prepared): Prepared => {
  * of the step (`c`) in a message with someone to go to, a text and a price. Without it such a step is refused, since what
  * it would act on cannot be read (transaction.ts); irreversible.test.ts is about that.
  */
-export const plainWindow = (c: { role?: unknown; name?: unknown } = {}): object => ({
+/** `words`: what the page says; as it is, a total to pay, beside which a place that nothing names is asked for. */
+export const plainWindow = (c: { role?: unknown; name?: unknown; words?: string } = {}): object => ({
   title: 'Page',
   nodes: [
     { id: '0', role: 'window', name: 'Page' },
@@ -20,7 +21,7 @@ export const plainWindow = (c: { role?: unknown; name?: unknown } = {}): object 
     { id: '0.1.0', role: 'group', name: '' },
     { id: '0.1.0.0', role: 'text field', name: 'To', value: 'sam@example.com' },
     { id: '0.1.0.1', role: 'text area', name: 'Message', value: 'Hello' },
-    { id: '0.1.0.2', role: 'text', name: 'Total £12.00' },
+    { id: '0.1.0.2', role: 'text', name: c.words ?? 'Total £12.00' },
     { id: '0.1.0.3', role: String(c.role || 'button'), name: String(c.name ?? 'Go'), focused: true },
   ],
 });

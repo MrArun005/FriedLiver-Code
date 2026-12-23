@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { PointerHereCall, ScreenPointerCall } from '../bridge/protocol';
-import { asksEveryTime, blindRisk, controlRisk, worse, type UiRisk } from '../shared/appControlMode';
+import { spotRisk, asksEveryTime, blindRisk, controlRisk, worse, type UiRisk } from '../shared/appControlMode';
 import { dropRisk, isOsPrompt, isSettingsApp, maskSecrets, ocrOutline, ocrRefusal, ocrRisk, ocrWordsAt, settingsRisk, SHELL_APPS, shellKey, type OcrLine, type SearchKeys, type SystemKeys } from '../shared/screenRisk';
 import { effectOf, type Decision, type Effect } from '../shared/stepPolicy';
 import { isBrowserApp, isDangerousApp } from '../shared/system';
@@ -30,8 +30,8 @@ export interface ScreenDeps {
   windowPicture(app: RunningApp, file: string, signal: AbortSignal): Promise<void>;
   /** Refused while app control is halted, cut off when the person stops it (system.ts's `guarded`). */
   guarded<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>): Promise<T>;
-  /** Whether anything of the app's window can be read (system.ts's `canRead`). */
-  canRead?(app: RunningApp): Promise<boolean>;
+  /** Whether the app's window tells what a place with no name is, and its words as they are now (system.ts's `look`). */
+  look?(app: RunningApp): Promise<{ told: boolean; page: string }>;
   /** A click on a named control weighed as a press of it in its app's window (system.ts's `weighSpot`). */
   weigh?(app: RunningApp, o: { role: string; label: string; effect: Effect; suspected: UiRisk; page: string; opens?: boolean }): Promise<Decision & { question?: string }>;
   /** Where the pictures go: a fresh 0700 folder under it (the system's temp folder when not given). */
@@ -322,13 +322,20 @@ export class ScreenControl {
     let risk = worse(appRisk(at.app), press);
     // An unnamed spot of a browser, a messaging app, the settings or a file manager that cannot be read: it may be the
     // button that pays, sends or deletes. Refused (system.ts gated).
-    const blind = call.action !== 'move' && call.action !== 'scroll' && !at.name && blindRisk(at.app, isBrowserApp(at.app), isSettingsApp(at.app)) !== 'none' && this.d.canRead !== undefined && !(await this.d.canRead({ name: at.app, pid: at.pid }));
+    const sight = call.action !== 'move' && call.action !== 'scroll' && !at.name && blindRisk(at.app, isBrowserApp(at.app), isSettingsApp(at.app)) !== 'none' ? await this.d.look?.({ name: at.app, pid: at.pid }) : undefined;
+    const blind = sight?.told === false;
     if (blind) risk = worse(risk, 'caution');
+    // On a page about paying or a loss, such a place may be the button that does it (system.ts has the same for a window).
+    const nameless = sight && !blind && isBrowserApp(at.app) ? spotRisk(sight.page) : 'none';
+    if (nameless !== 'none') {
+      risk = worse(risk, nameless);
+      text += ` on a page that says “${plain(sight!.page, 200)}”`;
+    }
     let why: string | undefined;
     if (call.action !== 'move' && call.action !== 'scroll' && call.effect === 'irreversible') risk = worse(risk, 'caution');
     // The dialog, the form and the page around it count as they do for a press in the app's own window. The person's own
     // spoken "click" where their pointer is needs nobody to say what it does; everything else counts for it too.
-    if (/^(click|double_click|drag)$/.test(call.action) && !blind && this.d.weigh) {
+    if (/^(click|double_click|drag)$/.test(call.action) && !blind && nameless === 'none' && this.d.weigh) {
       const w = await this.d.weigh({ name: at.app, pid: at.pid } as RunningApp, { role: at.role, label: at.name, effect: effectOf(call.effect), suspected: risk, page: '', opens: call.action === 'double_click' });
       if (!(w.unsaid && pointer)) {
         risk = worse(risk === 'secrets' ? risk : appRisk(at.app), w.risk);

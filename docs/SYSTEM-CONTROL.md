@@ -679,12 +679,13 @@ Paying, sending, deleting, submitting and changing who has access are let go in 
   what was there, never before or between it: a name at the top is whom the chat is with. Stopping the agent voids all of them.
 - **What a "No" does is in its question**, in a dialog or in the page: to "Save changes?" it loses the work and is asked for,
   whatever the agent calls it; to "Replace it?" it leaves everything as it is.
-- **Words written in a dialog's field answer nothing yet** only where the dialog asks and warns of nothing but its fields'
-  own "Replace with:" (Notepad's Replace) and a button beside the field takes them: then only the button is asked for. A
-  field in a dialog that deletes, limits, renames or confirms something may count as it is written ("Days to keep deleted
-  files", "Type the name"), so it is asked for, filled or typed, whatever the agent says.
-- **A place on a page that nothing names** is asked for where the page's words are about paying or warn of a loss, and
-  refused where the page shows words alone: its buttons may be drawn.
+- **Words written in a dialog's field answer nothing yet** only where the dialog says nothing but its fields' own labels
+  ("Find what: Replace with:" in Notepad's Replace) and a button beside the field takes them. Any other word in a dialog
+  that asks or warns is reason to ask: no list of words tells every way to say that a thing counts as it is written.
+  Typing, pasting and stepping a number there are asked for as well, not where a file is named in a Save or Open panel.
+- **A place on a page that nothing names** (clicked in the window or on the screen, or with the keyboard on it for Return
+  or Space) is asked for where the page, read at that moment, has a sum to pay or warns the person of a loss, and refused
+  where it shows words alone: its buttons may be drawn. To scroll there, use the scroll action, not Space.
 - **No countdown is a yes.** A card nobody answers is refused.
 
 What real Mac and Windows desktops showed wrongly (CI 51375172001), with the windows as they were read: `test/platformRuns.test.ts`; what a reviewer of those fixes wrote to break them:
