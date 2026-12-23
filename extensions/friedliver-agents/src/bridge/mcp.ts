@@ -13,6 +13,7 @@ import { SAY_LIMITS } from '../shared/say';
 import { CARD_SIZE_NAMES } from '../shared/cardStyle';
 import { APP_HABITS } from '../shared/habits';
 import { POINTER_ACTIONS, POINTER_LIMITS } from '../shared/system';
+import { EFFECTS, EFFECT_WORDS } from '../shared/stepPolicy';
 import { screenTool } from '../shared/likeAPerson';
 import { READ_LIMITS } from '../host/indexReads';
 import { SHOT } from '../host/browserRules';
@@ -471,10 +472,11 @@ function systemTools() {
           app: NAME,
           id: { type: 'string', pattern: UI_ID.source, description: 'The control\'s id from system_ui_read.' },
           action: { type: 'string', enum: [...UI_ACTIONS] },
+          effect: { type: 'string', enum: [...EFFECTS], description: EFFECT_WORDS },
           value: { type: 'string', maxLength: SYSTEM_LIMITS.uiValue, description: 'For "set_value" only.' },
           observation: { type: 'string', pattern: '^o\\d{1,9}$', description: 'The read the id is from ("o12": system_ui_read names it in its first line, "observation o12"). With it, nothing is done if that read is out of date: the window changed, the person clicked or typed, or app control was stopped since.' },
         },
-        ['app', 'id', 'action'],
+        ['app', 'id', 'action', 'effect'],
       ),
     },
     {
@@ -483,7 +485,7 @@ function systemTools() {
       description:
         'Sends one key combination to a running app: modifiers (cmd, ctrl, alt, shift) then one key, like "cmd+s", "shift+tab", "return", "escape", "down". Not for typing text (use system_ui_act set_value), and not for quitting, closing or switching apps. Return, Delete and Space are asked for every time. macOS and Windows; on Windows cmd is Ctrl. To open search: "cmd+space" (Spotlight) on a Mac, "win" or "win+s" (Start) on Windows, sent to the system; then type with system_ui_type in Spotlight or SearchHost.' +
         ASKS,
-      inputSchema: schema({ app: NAME, keys: { type: 'string', minLength: 1, maxLength: 40 } }, ['app', 'keys']),
+      inputSchema: schema({ app: NAME, keys: { type: 'string', minLength: 1, maxLength: 40 }, effect: EFFECT }, ['app', 'keys', 'effect']),
     },
     ...pointerTools(NAME, ASKS, schema),
     annotateTool(NAME, schema),
@@ -740,6 +742,9 @@ export function progress(progressToken: string | number, n: number): object {
   return { jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken, progress: n, message: 'Waiting for FriedLiver' } };
 }
 
+/** A step's effect, in the tools after system_ui_act, whose own schema says it whole. */
+const EFFECT = { type: 'string', enum: [...EFFECTS], description: 'What this step does, as system_ui_act\'s `effect`.' };
+
 /** Screen and pointer (docs/APP-CONTROL-PLAN.md, phase 4): for what an app draws itself, seen in a screenshot. */
 function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<string, object>, required?: string[]) => object): { name: string; title: string; description: string; inputSchema: object; annotations?: { readOnlyHint: boolean } }[] {
   const PIXEL = { type: 'integer', minimum: 0, maximum: POINTER_LIMITS.coord };
@@ -759,6 +764,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
         ASKS,
       inputSchema: schema(
         {
+          effect: EFFECT,
           app: { ...NAME, description: 'The app whose window the point is in. With screen: true, the app you expect under the point (Dock, Finder, explorer, …): anything else there is refused.' },
           screen: { type: 'boolean', description: 'A point anywhere on the desktop: x and y in pixels of a system_screen PNG.' },
           display: { type: 'integer', minimum: 0, maximum: 15, description: 'With screen: true: which display (system_screen numbers them; 0 is the main one).' },
@@ -780,7 +786,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
             description: 'Modifier keys held down for this one action and let go right after it (shift-click to select a range, cmd- or ctrl-click to add to a selection, option- or alt-drag to copy). Not for move, not with screen: true. On Windows cmd is Ctrl. macOS and Windows.',
           },
         },
-        ['app', 'x', 'y', 'action'],
+        ['app', 'x', 'y', 'action', 'effect'],
       ),
     },
     {
@@ -790,7 +796,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
         'Types text as keystrokes into whatever has the keyboard focus in a running app (click there first with system_ui_point), for apps with no field system_ui_act can fill. ' +
         `Prefer system_ui_act set_value for a text field. Up to ${POINTER_LIMITS.text.toLocaleString('en-US')} characters; a newline presses Return and is asked for every time. Password fields are refused. Take a new screenshot afterwards. macOS and Windows.` +
         ASKS,
-      inputSchema: schema({ app: NAME, text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text } }, ['app', 'text']),
+      inputSchema: schema({ app: NAME, text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text }, effect: EFFECT }, ['app', 'text', 'effect']),
     },
     {
       name: 'system_ui_plan',
@@ -815,6 +821,7 @@ function pointerTools(NAME: object, ASKS: string, schema: (properties: Record<st
                 value: { type: 'string', maxLength: SYSTEM_LIMITS.uiValue },
                 keys: { type: 'string', maxLength: 40 },
                 text: { type: 'string', minLength: 1, maxLength: POINTER_LIMITS.text },
+                effect: EFFECT,
                 expect: {
                   type: 'object',
                   properties: { id: { type: 'string', pattern: UI_ID.source }, role: { type: 'string' }, name: { type: 'string' }, value: { type: 'string' }, title: { type: 'string' } },

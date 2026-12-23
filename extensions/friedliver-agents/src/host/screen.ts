@@ -321,6 +321,8 @@ export class ScreenControl {
     // button that pays, sends or deletes. Refused (system.ts gated).
     const blind = call.action !== 'move' && call.action !== 'scroll' && !at.name && blindRisk(at.app, isBrowserApp(at.app), isSettingsApp(at.app)) !== 'none' && this.d.canRead !== undefined && !(await this.d.canRead({ name: at.app, pid: at.pid }));
     if (blind) risk = worse(risk, 'caution');
+    // The agent's word only adds here: a spot on the whole screen shows no form to weigh.
+    if (call.action !== 'move' && call.action !== 'scroll' && call.effect === 'irreversible') risk = worse(risk, 'caution');
     let why: string | undefined;
     if (end) {
       const drop = dropRisk(at.app, end.app, `${end.role} ${end.name}`.trim(), isBrowserApp(end.app));

@@ -7,6 +7,7 @@ import { SHOT } from '../host/browserRules';
 import { SNAPSHOT_LIMITS } from '../host/pageText';
 import type { IndexCall } from '../host/projectIndex';
 import { isAgentKey, type AgentKey } from '../shared/model';
+import { effectOf, type Effect } from '../shared/stepPolicy';
 import { SYSTEM_LIMITS, parseKeys, PLAN_MAX, PLAN_WAIT_MAX_MS, type PlanCheck, type PlanStep, UI_ID } from '../shared/system';
 import { POINTER_ACTIONS, POINTER_LIMITS, type PointerAction, WINDOW_ACTIONS, type WindowAction } from '../shared/system';
 import { parseAnnotate, type AnnotateCall } from '../shared/annotate';
@@ -72,9 +73,9 @@ export type SystemCall =
   /** Inside an app (docs/APP-CONTROL-PLAN.md): its front window's controls, one action on one, or a key combination. */
   | { tool: 'system_ui_read'; app: string; from?: string; menus?: boolean; ocr?: boolean }
   /** `observation`: the read (system.ts observationLine) the id is from; refused when that read is out of date. */
-  | { tool: 'system_ui_act'; app: string; id: string; action: 'press' | 'select' | 'focus'; observation?: string }
-  | { tool: 'system_ui_act'; app: string; id: string; action: 'set_value'; value: string; observation?: string }
-  | { tool: 'system_ui_keys'; app: string; keys: string }
+  | { tool: 'system_ui_act'; app: string; id: string; action: 'press' | 'select' | 'focus'; observation?: string; effect?: Effect }
+  | { tool: 'system_ui_act'; app: string; id: string; action: 'set_value'; value: string; observation?: string; effect?: Effect }
+  | { tool: 'system_ui_keys'; app: string; keys: string; effect?: Effect }
   | { tool: 'system_ui_plan'; app: string; steps: PlanStep[] }
   | { tool: 'system_window'; app: string; action: WindowAction }
   | PointerCall
@@ -138,9 +139,18 @@ const int = (v: unknown, min: number, max: number) => v === undefined || (Number
 const relPath = (v: unknown): v is string => query(v) && !/^([/\\]|[A-Za-z]:)/.test(v) && !v.split(/[/\\]/).includes('..');
 
 /** The tool call in a request, or null when anything about it is off. */
+/** The tools that act in an app: each says what its step does (shared/stepPolicy.ts). */
+const ACTS = new Set<unknown>(['system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point']);
+
 export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
   const a = args === undefined ? {} : args;
   if (!isObj(a)) return null;
+  if (ACTS.has(tool) && a.effect !== undefined) {
+    // Never a reason to refuse the call: a word that is none of them is unknown, which takes no suspicion away.
+    const { effect, ...rest } = a;
+    const call = parseCall(tool, rest);
+    return call && ({ ...call, effect: effectOf(effect) } as BridgeCall);
+  }
   switch (tool) {
     case 'list_agents':
     case 'list_chats':
@@ -322,22 +332,24 @@ export function encodeRequest(id: number, token: string, tool: BridgeCall['tool'
  * The pointer in an app's front window, at a pixel of its screenshot (top-left origin), and text typed as
  * keys there. `to` for a drag; `dx`/`dy` lines for a scroll (positive is right and down).
  */
-export type PointerCall =
+export type PointerCall = { effect?: Effect } & (
   | { tool: 'system_ui_point'; app: string; action: Exclude<PointerAction, 'drag' | 'scroll' | 'path'>; x: number; y: number; hold?: HeldKey[] }
   /** A drawn stroke: down at the first point, through each (smoothed), up at the last; `x`, `y` are the first. */
   | { tool: 'system_ui_point'; app: string; action: 'path'; x: number; y: number; points: [number, number][]; hold?: HeldKey[] }
   | { tool: 'system_ui_point'; app: string; action: 'drag'; x: number; y: number; toX: number; toY: number; hold?: HeldKey[] }
   | { tool: 'system_ui_point'; app: string; action: 'scroll'; x: number; y: number; dx: number; dy: number; hold?: HeldKey[] }
-  | { tool: 'system_ui_type'; app: string; text: string };
+  | { tool: 'system_ui_type'; app: string; text: string }
+);
 
 /**
  * The pointer anywhere on the desktop (docs/ACTION-COVERAGE.md): a pixel of one display's system_screen PNG. For the
  * Dock and the taskbar, menu bar extras and the tray, notifications, and a drag from one app into another.
  */
-export type ScreenPointerCall =
+export type ScreenPointerCall = { effect?: Effect } & (
   | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: Exclude<PointerAction, 'drag' | 'scroll' | 'path'>; x: number; y: number }
   | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: 'drag'; x: number; y: number; toDisplay: number; toX: number; toY: number }
-  | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: 'scroll'; x: number; y: number; dx: number; dy: number };
+  | { tool: 'system_ui_point'; app: string; screen: true; display: number; action: 'scroll'; x: number; y: number; dx: number; dy: number }
+);
 
 /** The clicks that may be done where the person's pointer is: never a move, a drag, a scroll, a stroke or held keys. */
 export const POINTER_HERE_ACTIONS = ['click', 'double_click', 'right_click'] as const;
@@ -397,6 +409,11 @@ const plainText = (v: unknown, max = 200): v is string => fieldText(v, max) && !
 /** One step of system_ui_plan, checked as the single tools check theirs; null for anything else. */
 function planStep(raw: unknown): PlanStep | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  if ('effect' in raw && raw.effect !== undefined) {
+    const { effect, ...rest } = raw;
+    const step = planStep(rest);
+    return step && { ...step, effect: effectOf(effect) };
+  }
   const s = raw as Obj;
   let check: PlanCheck | undefined;
   if (s.expect !== undefined) {

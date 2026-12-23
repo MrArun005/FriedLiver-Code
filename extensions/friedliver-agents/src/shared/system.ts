@@ -3,6 +3,7 @@
 import type { SecondCheck } from './secondCheck';
 import { controlRisk, keysRisk, type UiMode, type WorkMode } from './appControlMode';
 import { isSettingsApp } from './screenRisk';
+import type { Effect } from './stepPolicy';
 import { BACK_TO, LOOKING_UP } from './likeAPerson';
 import { DEFAULT_RESEARCH, likeAPersonOwnTools, NO_RESEARCH, researchSteps, type ResearchMode, type ResearchSettings } from './research';
 
@@ -368,13 +369,14 @@ export interface PlanCheck {
   /** Words the window's title must contain. */
   title?: string;
 }
-export type PlanStep =
+export type PlanStep = { effect?: Effect } & (
   | { do: 'press' | 'select' | 'focus'; id: string; expect?: PlanCheck }
   | { do: 'set_value'; id: string; value: string; expect?: PlanCheck }
   | { do: 'keys'; keys: string; expect?: PlanCheck }
   | { do: 'type'; text: string; expect?: PlanCheck }
   /** A bounded wait: until `expect` holds (a window, a field, a value), or `ms` with nothing to wait for. */
-  | { do: 'wait'; ms: number; expect?: PlanCheck };
+  | { do: 'wait'; ms: number; expect?: PlanCheck }
+);
 /** A plan's wait step lasts at most this long. */
 export const PLAN_WAIT_MAX_MS = 10_000;
 export const isUiTool = (tool: SystemTool): boolean => (UI_TOOLS as readonly SystemTool[]).includes(tool);
