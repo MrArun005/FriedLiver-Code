@@ -137,6 +137,8 @@ function agent() {
       '--model', process.env.FRIEDLIVER_CHORES_MODEL || 'haiku',
       ...(process.env.FRIEDLIVER_CHORES_EFFORT ? ['--effort', process.env.FRIEDLIVER_CHORES_EFFORT] : []),
       '--tools', builtin, '--allowedTools', `${builtin},${Object.keys(servers).map((k) => `mcp__${k}`).join(',')}`,
+      // FriedLiver's own browser is part of the editor, which is not here.
+      '--disallowedTools', Object.keys(servers).flatMap((k) => ['open', 'snapshot', 'click', 'type', 'screenshot', 'console', 'back', 'reload'].map((b) => `mcp__${k}__browser_${b}`)).join(','),
       '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: servers }),
       '--append-system-prompt', policy(t),
       '--settings', JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Read|Bash', hooks: [hook] }] } }),
