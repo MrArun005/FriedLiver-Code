@@ -338,7 +338,7 @@ export function urlRisk(url: string): { risk: 'caution' | 'none'; sure: boolean 
 }
 
 /** Apps where Return in the box you write in sends a message. */
-const MESSAGING = /^(slack|microsoft teams|teams|ms-teams|discord|messages|whatsapp|telegram|signal|mail|outlook|new outlook|thunderbird|skype|zoom|zoom\.us|messenger|wechat|line)$/i;
+const MESSAGING = /^(slack|microsoft teams|teams|ms-teams|discord|messages|whatsapp|telegram|signal|mail|outlook|new outlook|thunderbird|skype|zoom|zoom\.us|messenger|wechat|line|viber|kakaotalk|google chat|element|threema|mattermost|rocket\.chat|zulip|spark|em client|proton mail)$/i;
 /** Where files are kept: what is pressed there can delete them. */
 const FILES = /^(files|nautilus|org\.gnome\.nautilus|dolphin|thunar|nemo|caja|pcmanfm(-qt)?|file manager( pcmanfm)?|finder|file explorer|explorer)$/i;
 export const isMessaging = (app: string): boolean => MESSAGING.test(app.trim());

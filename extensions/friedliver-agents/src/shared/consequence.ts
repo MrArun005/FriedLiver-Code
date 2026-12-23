@@ -121,15 +121,20 @@ const PASSIVE = /^(text field|text area|search field|document|entry|editor|headi
 /**
  * Whether a control may commit something for all FriedLiver can tell, asked only when the agent did not say what the step
  * does: anything pressed on a page or in an app for messages that is not plainly a tool, a way back or a way to look; in
- * another app a yes nobody can place, and what stands with words that were filled in.
+ * another app any button that is not one of those, and a link or a menu item nobody can place.
  */
 export function mayCommit(o: { web: boolean; role: string; name: string; form: readonly Near[] | null; unnamed?: boolean }): boolean {
   const name = readable(o.name).trim();
-  if (!name) return o.web && (o.unnamed === true || COMMITTING.test(o.role));
+  if (!name) return COMMITTING.test(o.role) || (o.web && o.unnamed === true);
+  // What stands around it says that a choice is taken at once, or what a press does: then no name is plain.
+  const said = readable((o.form ?? []).map((n) => n.name).join(' '));
+  if (!WRITES.test(o.role) && (BY_ITSELF.test(said) || statesHarm(said) || CHARGES.test(said))) return true;
   // On a page anything may be made a button: a link, a row, a picture, plain words. What is only written in or opened is not.
-  if (/^[+−–-]$/.test(name) || (o.web ? PASSIVE.test(o.role) : !COMMITTING.test(o.role) && !/^(link|menu item|menu button|split button)$/.test(o.role))) return false;
+  if (o.web ? PASSIVE.test(o.role) : !COMMITTING.test(o.role) && !/^(link|menu item|menu button|split button)$/.test(o.role)) return false;
+  // A calculator's keys, a page's number, plus and minus.
+  if (/^([\p{N}.,+−–×÷=%/*-]{1,4}|\p{L})$/u.test(name)) return false;
   if (TOOLS.test(name) || backsOut(name) || ADD_TO_CART.test(name) || Object.values(WHOLE).some((w) => w.test(name))) return false;
-  return o.web || worthALook(false, o.role, name) || !!o.form?.some(holdsText);
+  return o.web || COMMITTING.test(o.role) || worthALook(false, o.role, name) || !!o.form?.some(holdsText);
 }
 const CHOICE = /^(radio button|checkbox|menu item|combo box|popup)$/;
 /** Fields of what is handed over to someone: who gets it, how much, the words, a signature. */

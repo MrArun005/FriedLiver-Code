@@ -46,7 +46,7 @@ function desk(controls: Record<string, Control>, over: { app?: string; onPress?:
   const count = (cmd: string) => state.runs.filter((r) => r.args[0] === cmd).length;
   const signal = new AbortController().signal;
   const read = async () => (await sys.prepare({ tool: 'system_ui_read', app: state.apps[0]!.name })).run(signal);
-  const plan = (ids: string[]) => sys.prepare({ tool: 'system_ui_plan', app: state.apps[0]!.name, steps: ids.map((id) => ({ do: 'press' as const, id })) });
+  const plan = (ids: string[]) => sys.prepare({ tool: 'system_ui_plan', app: state.apps[0]!.name, steps: ids.map((id) => ({ do: 'press' as const, id, effect: 'reversible' as const })) });
   return { sys, state, count, read, plan, signal };
 }
 const keys = (): Record<string, Control> => ({ '0.1': { role: 'button', name: 'One' }, '0.2': { role: 'button', name: 'Two' }, '0.3': { role: 'button', name: 'Three' } });

@@ -44,7 +44,7 @@ const NOTES: Node[] = [
   { id: '0.3', role: 'button', name: 'Bold' },
 ];
 const read = async (sys: SystemControl) => (await sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal);
-const press = async (sys: SystemControl, id: string) => (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id, action: 'press' })).run(signal);
+const press = async (sys: SystemControl, id: string) => (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id, action: 'press', effect: 'reversible' })).run(signal);
 const fill = async (sys: SystemControl, id: string, value: string) => (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id, action: 'set_value', value })).run(signal);
 
 describe('a press or keys that changed nothing is not reported as done', () => {
@@ -73,7 +73,7 @@ describe('a press or keys that changed nothing is not reported as done', () => {
     it('with the window read back to the agent, the same: "Not confirmed" before what it shows', async () => {
     const { sys } = app(NOTES);
     await read(sys);
-    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.3', action: 'press' });
+    const p = await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.3', action: 'press', effect: 'reversible' });
     expect(await p.thenRead!.run(signal)).toMatch(/^Not confirmed: Press button “Bold” in Notes, but nothing[\s\S]*Nothing changed\.$/);
   });
 });
@@ -185,10 +185,10 @@ describe('the window changed during a step: the next one checks its id first', (
     const { sys } = app(NOTES, (e, n) => (e.args[2] === '0.2' && e.args[0] === 'act' ? [n[0], n[1], n[2], { id: '0.3', role: 'row', name: 'milk' }, { id: '0.4', role: 'button', name: 'Bold' }] : n));
     await read(sys);
     expect(await press(sys, '0.2')).toMatch(/^Done: /);
-    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.3', action: 'press' })).rejects.toThrow(/^Notes's window changed after the last step: #0\.3 is now row “milk”, not the button “Bold” you read\. Nothing was done\. Read the window again/);
+    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.3', action: 'press', effect: 'reversible' })).rejects.toThrow(/^Notes's window changed after the last step: #0\.3 is now row “milk”, not the button “Bold” you read\. Nothing was done\. Read the window again/);
     // Add is still Add.
-    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'press' })).resolves.toBeDefined();
+    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.2', action: 'press', effect: 'reversible' })).resolves.toBeDefined();
     await read(sys);
-    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).resolves.toBeDefined();
+    await expect(sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press', effect: 'reversible' })).resolves.toBeDefined();
   });
 });
