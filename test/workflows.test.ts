@@ -239,14 +239,12 @@ describe('GitHub workflows', () => {
     expect(job(ci, 'extensions-windows')).not.toMatch(/^\s+needs:/m);
   });
 
-  it('runs the app-control coverage suite on a Linux desktop, on ubuntu-24.04, without failing CI, and keeps its report', () => {
+  it('runs the app-control coverage suite on a Linux desktop, on ubuntu-24.04, failing CI when a task fails, and keeps its report', () => {
     const linux = job(read('ci.yml'), 'app-control-linux');
     expect(linux).toContain('runs-on: ubuntu-24.04');
     expect(linux).toContain("if: github.event_name != 'pull_request'");
-    // Not a release gate, and its failure while it settles does not fail the run.
-    // It doesn't fail CI, but a release needs it to have passed.
     expect(REQUIRED.editor['ci.yml']).toContain('app-control-linux');
-    expect(linux).toMatch(/^ {4}continue-on-error: true$/m);
+    expect(linux).not.toContain('continue-on-error');
     expect(linux).not.toMatch(/^\s+needs:/m);
     expect(linux).not.toMatch(/secrets\./);
     // What the helper needs, the desktop it works in, and the helper put in bin/ by its own install script.
