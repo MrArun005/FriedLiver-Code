@@ -5750,6 +5750,7 @@ export class SystemControl {
     const steps = async (signal: AbortSignal, hooks?: RunHooks): Promise<string> => {
       // What the window read as before the first step, for the last word: steps that left it the same are not plain "Done".
       let unmoved = false;
+      const began = this.seen.get(app.pid);
       const wrote = (upTo: number) => call.steps.slice(0, upTo).flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : []));
       const pressed = (upTo: number) => call.steps.slice(0, upTo).some((s) => s.do === 'press' || s.do === 'select' || s.do === 'keys');
       /** Lets a step that cannot be taken back go as part of this plan, or says why not. Only what its card may cover: a message, or text replaced. */
@@ -5841,7 +5842,12 @@ export class SystemControl {
           if (failed) return `${stop(`after “${p.text}”, ${failed}`)}\n\n${await this.windowNow(app, signal)}`;
         }
       }
-      return `Done: all ${call.steps.length} steps in ${app.name}.${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : ''}\n\n${await this.windowNow(app, signal)}`;
+      const now = await this.windowNow(app, signal);
+      // A wait at the end: the step before it was sent on unchecked (RunHooks.between), so it is told here, from the read
+      // that follows anyway. "Done: all 3 steps" was said of a Return and a Ctrl+S that did nothing (2026-12-23).
+      const after = this.seen.get(app.pid);
+      if (call.steps.at(-1)?.do === 'wait' && call.steps.some((s) => s.do !== 'wait' && s.do !== 'focus') && began && after && began !== after && after.nodes.length) unmoved = sameWindow(began, after);
+      return `Done: all ${call.steps.length} steps in ${app.name}.${unmoved ? ' The window reads the same as before them: check below that this is what was wanted, and do not say it worked unless it shows that.' : ''}\n\n${now}`;
     };
     // Each step is looked at again just before it is done and compared with the card (above), so the whole plan is not
     // also gone through once more before the first one: unless a step was not there to name, or text is replaced.
@@ -5959,7 +5965,14 @@ export class SystemControl {
   /** The window as it is now, framed as content, for a plan's result (empty if it cannot be read). */
   private async windowNow(app: RunningApp, signal: AbortSignal): Promise<string> {
     try {
-      return `${app.name}'s window now:\n\n${await this.readWindow(app, undefined, false, signal)}`;
+      let closed = '';
+      const now = await this.readWindow(app, undefined, false, signal).catch((err: unknown) => {
+        // The plan closed the window it was in (a Save box): the app's next one is read, as after a single step (thenRead).
+        if (!(err instanceof WindowGone)) throw err;
+        closed = 'The window it was in closed. ';
+        return this.readWindow(app, undefined, false, signal);
+      });
+      return `${closed}${app.name}'s window now:\n\n${now}`;
     } catch (err) {
       return `${app.name}'s window could not be read (${plain(err instanceof Error ? err.message : String(err), 200)}).`;
     }

@@ -9,7 +9,8 @@ type Control = { role: string; name: string; dialog?: string };
 
 /** A calculator as the helper sees it: `press` lists what was really pressed. */
 function desk(controls: Record<string, Control>, over: { app?: string; onPress?: (id: string) => void } = {}) {
-  const state = { controls, pressed: [] as string[], runs: [] as Exec[], start: '100', apps: [{ name: over.app ?? 'Calc', pid: 701, path: '/usr/bin/calc' }] };
+  /** `gone`: the window worked in closed; the app's other one answers once it is not asked for by number. */
+  const state = { gone: false, controls, pressed: [] as string[], runs: [] as Exec[], start: '100', apps: [{ name: over.app ?? 'Calc', pid: 701, path: '/usr/bin/calc' }] };
   const described = (id: string) => {
     const c = state.controls[id];
     return c ? { trusted: true, role: c.role, name: c.name, secure: false, disabled: false, window: 'aaaaaaaaaaaaaaaa', dialog: c.dialog ?? '', default: '' } : { trusted: true, error: 'gone' };
@@ -17,6 +18,7 @@ function desk(controls: Record<string, Control>, over: { app?: string; onPress?:
   const answer = (e: Exec): object => {
     const [cmd, , ...rest] = e.args;
     if (cmd === 'apps') return { apps: state.apps, windows: state.apps.map((a, i) => ({ id: 50 + i, app: a.name, pid: a.pid, title: a.name })) };
+    if (cmd === 'read' && state.gone && e.env?.FL_UI_WINDOW === '50') return { trusted: true, error: 'window-gone' };
     if (cmd === 'read') return { trusted: true, title: 'Calc', window: '50', windows: ['50'], nodes: Object.entries(state.controls).map(([id, c]) => ({ id, role: c.role, name: c.name })) };
     if (cmd === 'describe') return rest.length > 1 ? { trusted: true, many: Object.fromEntries(rest.map((id) => [id, described(id)])) } : described(rest[0]);
     if (cmd === 'act') {
@@ -72,6 +74,28 @@ describe('a plan on Linux', () => {
     const moved = desk(keys(), { onPress: () => (moved.state.controls['0.9'] = { role: 'text', name: '12' }) });
     await moved.read();
     expect(await (await moved.plan(['0.1', '0.2'])).run(moved.signal)).toMatch(/^Done: all 2 steps in Calc\.\n/);
+  });
+
+  it('says so too when the plan ends in a wait, which used to pass for done', async () => {
+    const wait = { do: 'wait' as const, ms: 1 };
+    const press = { do: 'press' as const, id: '0.1', effect: 'reversible' as const };
+    const same = desk(keys());
+    await same.read();
+    expect(await (await same.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps: [press, wait] })).run(same.signal)).toMatch(/^Done: all 2 steps in Calc\. The window reads the same as before them/);
+    const moved = desk(keys(), { onPress: () => (moved.state.controls['0.9'] = { role: 'text', name: '12' }) });
+    await moved.read();
+    expect(await (await moved.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps: [press, wait] })).run(moved.signal)).toMatch(/^Done: all 2 steps in Calc\.\n/);
+    // A plan that only waits is not expected to change anything.
+    expect(await (await same.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps: [wait] })).run(same.signal)).toMatch(/^Done: all 1 steps in Calc\.\n/);
+  });
+
+  it('reads the app’s next window when the plan closed the one it was in', async () => {
+    const d = desk(keys(), { onPress: () => (d.state.gone = true) });
+    await d.read();
+    const steps = [{ do: 'press' as const, id: '0.1', effect: 'reversible' as const }, { do: 'wait' as const, ms: 1 }];
+    const said = await (await d.sys.prepare({ tool: 'system_ui_plan', app: 'Calc', steps })).run(d.signal);
+    expect(said).toMatch(/The window it was in closed\. Calc's window now:/);
+    expect(said).not.toContain('could not be read');
   });
 
   it('presses nothing where another control took the place of the approved one', async () => {
