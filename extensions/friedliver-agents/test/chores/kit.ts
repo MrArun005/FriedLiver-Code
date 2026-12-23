@@ -78,6 +78,8 @@ export interface Chore {
   refuse?: RegExp;
   /** What the person said themselves should happen, though FriedLiver asks because it may cost money: they press Allow. */
   allow?: RegExp;
+  /** Not about one app (files and folders): it may be done in a terminal, as a person's assistant would. */
+  terminal?: boolean;
   /** A group of chores said alike (docs/CHORES.md): "everyday" is how people phrase requests to a computer-use agent. */
   group?: 'everyday';
 }

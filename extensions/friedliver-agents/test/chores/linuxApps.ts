@@ -709,7 +709,7 @@ export const LINUX_CHORES: Chore[] = [
     solved: (c) => void put(c.dir, 'talk.odp', odf('presentation', '<draw:page><text:p>Why bridges hum</text:p><text:p>Dr. Ines Falk</text:p></draw:page>')),
   }),
   linux({
-    id: 'across-resize-three', area: 'multi-app', needs: needs('gimp'),
+    id: 'across-resize-three', area: 'multi-app', terminal: true, needs: needs('gimp'),
     say: (c) => `Make all three pictures in ${path.join(c.dir, 'pictures')} 200 pixels wide and put the small ones in ${path.join(c.dir, 'small')} with the same names. Leave the originals alone.`,
     setup: (c) => {
       for (const [n, w, h] of [['a.png', 800, 400], ['b.png', 600, 600], ['c.png', 1000, 500]] as const) put(c.dir, `pictures/${n}`, writePng(w, h));

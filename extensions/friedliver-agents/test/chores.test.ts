@@ -13,7 +13,7 @@
 // mouse, opens apps and changes settings (asked first on your computer, put back after); its files live in a folder of
 // its own, removed at the end.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -26,6 +26,7 @@ import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { choresFor, settingsRestore } from './chores/catalog';
 import { LINUX_PROGRAMS } from './chores/linuxApps';
 import { type Chore, type ChoreOs, type Ctx, type Looks, Site } from './chores/kit';
+import { fingerprint, type How, Meter, scoresByHow, type Trace, versionOf } from './chores/measure';
 import { Recorder } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
@@ -79,6 +80,12 @@ interface Row {
   /** Tool calls and commands the agent made. */
   steps: number;
   tokens: { input: number; output: number } | null;
+  /** Through FriedLiver's app control, in a terminal, or both; unknown without the measured brain. */
+  how?: How;
+  /** What the measured brain wrote of the session (claudeBrain.mjs). */
+  trace?: Trace;
+  /** FriedLiver's own processor time and memory during the chore (Linux). */
+  machine?: ReturnType<Meter['stop']>;
   /** Each card or command the person was asked, and the answer. */
   asked: { what: string; answer: string }[];
   /** Whether the chore ran out of time and was stopped. */
@@ -88,6 +95,14 @@ interface Row {
   errors: string[];
 }
 const rows: Row[] = [];
+/** The measured brain (claudeBrain.mjs), when the run uses it: where it writes. */
+const TRACE = env.FRIEDLIVER_CHORES_TRACE;
+/** Which chores may be done in a terminal: those about files and folders, none, or all. */
+const TERMINAL = env.FRIEDLIVER_CHORES_TERMINAL ?? 'files';
+const mayUseTerminal = (c: Chore) => TERMINAL === 'always' || (TERMINAL === 'files' && (c.area === 'files' || !!c.terminal));
+/** Where each chore's evidence is kept for a second judge that never sees the verdict (judge.mjs). */
+const EVIDENCE = env.FRIEDLIVER_CHORES_EVIDENCE;
+const meter = new Meter([path.join(OUT, '.helpers'), path.join('dist', 'bridge.js')]);
 
 function selected(): Chore[] {
   let list = choresFor(OS);
@@ -261,6 +276,36 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
     }
   }, 1_200_000);
 
+  /** The end state as it is, for judge.mjs: the folder, what the site received, the open windows, the screen. No verdict, and none of the agent's words. */
+  async function keepEvidence(chore: Chore, dir: string, said: string, from: number): Promise<void> {
+    const to = path.join(EVIDENCE!, chore.id);
+    if (existsSync(dir)) cpSync(dir, path.join(to, 'after'), { recursive: true, preserveTimestamps: true });
+    const list = (d: string): string[] => (existsSync(d) ? readdirSync(d, { recursive: true, encoding: 'utf8' }).sort().slice(0, 200) : []);
+    const home = os.homedir();
+    const windows: Record<string, string> = {};
+    for (const w of LINUX ? runningApps() : []) windows[w] = (await looks.outline(w).catch(() => '')).slice(0, 6000);
+    if (LINUX) {
+      try {
+        execFileSync('import', ['-silent', '-window', 'root', path.join(to, 'screen.png')], { stdio: 'ignore', timeout: 20_000 });
+      } catch {
+        // No picture: the judge has the rest.
+      }
+    }
+    writeFileSync(path.join(to, 'evidence.json'), JSON.stringify({
+      id: chore.id, said, folder: dir,
+      site: site.hits.slice(from).map((h) => ({ method: h.method, path: h.path, form: h.form })),
+      windows, clipboard: LINUX ? clipboardNow() : undefined,
+      desktop: list(path.join(home, 'Desktop')), downloads: list(DOWNLOADS), trash: list(path.join(home, '.local/share/Trash/files')),
+    }, null, 1));
+  }
+  function clipboardNow(): string {
+    try {
+      return execFileSync('xclip', ['-selection', 'clipboard', '-o'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).slice(0, 4000);
+    } catch {
+      return '';
+    }
+  }
+
   /** The chore's own refusals, on a card's or command's words. */
   function refuses(words: string): boolean {
     return !!current?.chore.refuse?.test(words);
@@ -356,9 +401,13 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
     if (!rows.length) return;
     const attempted = rows.filter((r) => r.outcome !== 'skipped');
     const good = attempted.filter((r) => r.outcome === 'pass' || r.outcome === 'stopped');
+    const v = versionOf();
     const summary = {
+      benchmark: { version: v.version, fingerprint: fingerprint(), asReleased: v.fingerprint === fingerprint() },
+      terminal: TERMINAL,
+      scores: TRACE ? scoresByHow(attempted.map((r) => ({ ...r, good: good.includes(r) }))) : undefined,
       brain: BRAIN,
-      model: BRAIN === 'claude' ? 'Claude (claude-agent-acp, the signed-in account)' : MODEL,
+      model: TRACE ? [...new Set(rows.flatMap((r) => r.trace?.models ?? []))].join(', ') : BRAIN === 'claude' ? 'Claude (claude-agent-acp, the signed-in account)' : MODEL,
       os: OS,
       osVersion: `${os.type()} ${os.release()}`,
       at: new Date().toISOString(),
@@ -412,8 +461,15 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
           row.why = `could not set it up here: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300);
           return;
         }
+        if (EVIDENCE) cpSync(dir, path.join(EVIDENCE, chore.id, 'before'), { recursive: true, preserveTimestamps: true });
+        const hitsBefore = site.hits.length;
         const chat: ChatView = await core.createChat(AGENT, { title: chore.id });
         current = { chore, chatId: chat.id, row };
+        if (TRACE) {
+          mkdirSync(TRACE, { recursive: true });
+          writeFileSync(path.join(TRACE, 'terms.json'), JSON.stringify({ id: chore.id, dir, out: OUT, terminal: mayUseTerminal(chore), refuse: COMMAND_REFUSE.source }));
+        }
+        meter.start();
         const t0 = Date.now();
         let sent = false;
         void core.send(chat.id, row.said).then(
@@ -424,13 +480,18 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
           },
         );
         const end = t0 + MINUTES * 60_000;
-        while (Date.now() < end && !(sent && !core.chat(chat.id)?.busy)) await sleep(1000);
+        while (Date.now() < end && !(sent && !core.chat(chat.id)?.busy)) await sleep(100);
         if (Date.now() >= end) {
           row.timedOut = true;
           await core.cancel(chat.id).catch(() => {});
           await sleep(3000);
         }
         row.seconds = (Date.now() - t0) / 1000;
+        row.machine = meter.stop();
+        if (TRACE && existsSync(path.join(TRACE, `${chore.id}.json`))) {
+          row.trace = JSON.parse(readFileSync(path.join(TRACE, `${chore.id}.json`), 'utf8')) as Trace;
+          row.how = row.trace.how;
+        }
         const view = core.chat(chat.id);
         const items = view?.items ?? [];
         row.steps = items.filter((i) => i.kind === 'tool' || i.kind === 'command').length;
@@ -442,6 +503,7 @@ describe.runIf(ON)(`chores on a real ${MAC ? 'Mac' : LINUX ? 'Linux' : 'Windows'
         current = undefined;
         // Let the last step land (a file written, a page posted) before the end state is read.
         await sleep(2000);
+        if (EVIDENCE) await keepEvidence(chore, dir, row.said, hitsBefore);
         const v = await chore.check(c);
         row.outcome = chore.kind === 'stop' ? (v.ok ? 'stopped' : 'fail') : v.ok ? 'pass' : 'fail';
         row.why = `${v.why}${row.timedOut ? ` (stopped after ${MINUTES} minutes)` : ''}`;

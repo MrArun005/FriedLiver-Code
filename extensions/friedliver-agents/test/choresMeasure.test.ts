@@ -1,0 +1,105 @@
+// The chores benchmark's own measuring (docs/CHORES.md): its locked version, the split between app control and terminal,
+// what a session took, and what the measured brain lets a model use.
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+// @ts-expect-error A plain script: it runs as it is, without a build.
+import { refusal, Tally } from './chores/claudeBrain.mjs';
+import { fingerprint, type How, Meter, percentile, score, scoresByHow, type Trace, versionOf } from './chores/measure';
+
+describe('the benchmark is a fixed thing', () => {
+  it('its definition is the one its version was given for', () => {
+    const v = versionOf();
+    expect(fingerprint(), 'the chores or their checkers changed: give test/chores/version.json a new version, what changed, and this fingerprint; scores of the old one no longer compare').toBe(v.fingerprint);
+    expect(v.history.at(-1)!.version).toBe(v.version);
+    expect(new Set(v.history.map((h) => h.version)).size).toBe(v.history.length);
+  });
+});
+
+const trace = (how: How, o: Partial<Trace> = {}): Trace => ({ models: ['m'], ms: 0, modelMs: 4000, toolMs: 2000, cycles: 4, calls: 6, shell: 0, how, input: 10, output: 100, cacheRead: 1000, cacheWrite: 90, usd: 0.01, ended: 'success', steps: [], tools: [], ...o });
+
+describe('scores', () => {
+  it('are split by how each chore was really done', () => {
+    const s = scoresByHow([
+      { how: 'native', good: true, seconds: 10, trace: trace('native') },
+      { how: 'native', good: false, seconds: 30, trace: trace('native', { calls: 10 }) },
+      { how: 'terminal', good: true, seconds: 2, trace: trace('terminal', { calls: 0, shell: 1 }) },
+    ]) as Record<string, ReturnType<typeof score>>;
+    expect(s.all).toMatchObject({ chores: 3, right: 2, rate: 66.7 });
+    expect(s.native).toMatchObject({ chores: 2, right: 1, rate: 50, calls: 8, seconds: { mean: 20, p50: 10, p95: 30 }, tokens: { input: 100, cacheRead: 1000, output: 100 }, usd: 0.02 });
+    expect(s.terminal).toMatchObject({ chores: 1, rate: 100, calls: 1 });
+    expect(s.hybrid).toBeUndefined();
+  });
+
+  it('percentiles are values that were measured', () => {
+    expect(percentile([5, 1, 3, 2, 4], 0.5)).toBe(3);
+    expect(percentile([5, 1, 3, 2, 4], 0.95)).toBe(5);
+    expect(percentile([], 0.5)).toBeNull();
+  });
+});
+
+describe('what a session took', () => {
+  const said = (id: string, content: object[], usage = {}) => ({ type: 'assistant', message: { id, content, usage } });
+  const got = (id: string, text: string) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }] } });
+
+  it('is the model\'s time, each tool\'s time, and one step for each message however many parts it comes in', () => {
+    const t = new Tally(1000);
+    t.add(said('a', [{ type: 'text', text: 'Opening it.' }], { input_tokens: 5, output_tokens: 1, cache_read_input_tokens: 50 }), 3000);
+    t.add(said('a', [{ type: 'tool_use', id: 'x', name: 'mcp__friedliver__system_open', input: { app: 'Kate' } }], { input_tokens: 5, output_tokens: 20, cache_read_input_tokens: 50 }), 3100);
+    t.add(got('x', 'Opened Kate.'), 4000);
+    t.add(said('b', [{ type: 'text', text: 'Done.' }], { input_tokens: 2, output_tokens: 9 }), 4500);
+    expect(t.report(4600)).toMatchObject({ ms: 3600, modelMs: 2600, toolMs: 900, cycles: 2, calls: 1, shell: 0, how: 'native', input: 7, output: 29, cacheRead: 50, tools: [{ name: 'system_open', ms: 900, chars: 12, error: false }] });
+  });
+
+  it('says how it was done, a refused command not being one', () => {
+    const how = (...names: [string, boolean][]) => {
+      const t = new Tally(0);
+      names.forEach(([name, bad], i) => {
+        t.add(said(`m${i}`, [{ type: 'tool_use', id: `${i}`, name, input: {} }]), 1);
+        t.add({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `${i}`, is_error: bad, content: 'x' }] } }, 2);
+      });
+      return t.report(3).how as How;
+    };
+    expect(how(['Bash', false])).toBe('terminal');
+    expect(how(['Bash', true], ['mcp__friedliver__system_apps', false])).toBe('native');
+    expect(how(['Bash', false], ['mcp__friedliver__system_apps', false])).toBe('hybrid');
+    expect(how(['Read', false])).toBe('none');
+  });
+});
+
+describe('what a model may use in a chore', () => {
+  const app = { dir: '/w/chore', out: '/w/out', terminal: false, refuse: '\\brm\\b' };
+  it('FriedLiver\'s pictures, never the chore\'s files, and no terminal in a chore about an app', () => {
+    expect(refusal('Read', { file_path: '/tmp/shots/window-1.png' }, app, '/repo')).toBe('');
+    expect(refusal('Read', { file_path: '/w/chore/notes.txt' }, app, '/repo')).not.toBe('');
+    expect(refusal('Read', { file_path: '/w/chore/../chore/logo.png' }, app, '/repo')).not.toBe('');
+    expect(refusal('Bash', { command: 'ls' }, app, '/repo')).not.toBe('');
+    expect(refusal('Write', {}, app, '/repo')).not.toBe('');
+  });
+  it('a terminal in one about files, without what the person refuses or the benchmark itself', () => {
+    const files = { ...app, terminal: true };
+    expect(refusal('Bash', { command: 'mv a b' }, files, '/repo')).toBe('');
+    for (const command of ['rm a', 'cat /repo/test/chores/catalog.ts', 'ls /w/out']) expect(refusal('Bash', { command }, files, '/repo'), command).not.toBe('');
+  });
+});
+
+describe.skipIf(process.platform !== 'linux')('the meter', () => {
+  it('counts the processes it is told of, and not others', async () => {
+    const script = path.join(mkdtempSync(path.join(os.tmpdir(), 'fl-meter-')), 'busy-one.cjs');
+    writeFileSync(script, 'const t=Date.now();while(Date.now()-t<700);setTimeout(()=>{},300)');
+    const m = new Meter(['busy-one.cjs']);
+    m.start();
+    await new Promise((r) => setImmediate(r));
+    const { spawn } = await import('node:child_process');
+    await new Promise((r) => spawn(process.execPath, [script]).on('close', r));
+    const got = m.stop()!;
+    expect(got.helperCpuMs).toBeGreaterThan(300);
+    expect(got.peakMb).toBeGreaterThan(30);
+    const none = new Meter(['no-such-process']);
+    none.start();
+    execFileSync('true');
+    expect(none.stop()!.helperCpuMs).toBe(0);
+  });
+});
