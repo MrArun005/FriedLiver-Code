@@ -2,6 +2,7 @@
 // logs have them: what they were taken for, and, beside each, the step like it that must still be asked for. Only the
 // desktop is made up.
 import { describe, expect, it } from 'vitest';
+import { inspect, readableWindow, type Seen } from '../src/host/transaction';
 import { seenIn, type Near } from '../src/shared/consequence';
 import { controlRisk, dialogRisk, worse } from '../src/shared/appControlMode';
 import { decide, EFFECTS } from '../src/shared/stepPolicy';
@@ -71,5 +72,27 @@ describe("Notepad's Replace dialog", () => {
       expect(step([...dialog, { id: '1', role: 'text', name: 'Replaced as soon as you type' }], 'Replace with:', effect, 'x'), effect).toBe('caution');
       expect(step(dialog.filter((n) => n.role !== 'button'), 'Replace with:', effect, 'x'), effect).toBe('caution');
     }
+  });
+});
+
+describe('a page of nothing but words, in Edge on Windows', () => {
+  const window = (page: Seen[]): Seen[] => [
+    { id: '0', role: 'window', name: 'FL tab one and 1 more page - [InPrivate] - Microsoft Edge' },
+    { id: '0.1.0.0.1.0.0.2.1', role: 'text field', name: 'Address and search bar', value: '127.0.0.1:49388/tab1.html' },
+    ...page,
+    { id: '0.1.0.0.1.2.1.0.0', role: 'tab', name: 'FL tab one - Memory usage - 19.5 MB' },
+    { id: '0.1.0.0.1.2.1.0.0.0', role: 'button', name: 'Close tab' },
+  ];
+  const at = '0.1.0.0.1.1.0.0.0.0.1';
+  const close = (nodes: Seen[]) => inspect({ app: 'msedge', browser: true, risk: 'caution', title: nodes[0].name, nodes, truncated: false, on: { id: '0.1.0.0.1.2.1.0.0.0', role: 'button', name: 'Close tab' } });
+  it('is read as the page it is: closing its tab gets a card, not a refusal', () => {
+    const nodes = window([{ id: at, role: 'text area', name: 'FL tab one', value: 'http://127.0.0.1:49388/tab1.html' }, { id: `${at}.0`, role: 'text', name: 'Tab one' }]);
+    expect(readableWindow(nodes, true)).toBe(true);
+    const seen = close(nodes);
+    expect(seen.missing).toBeUndefined();
+    expect(seen.details).toEqual(expect.arrayContaining(['address = 127.0.0.1:49388/tab1.html', 'reads: Tab one']));
+  });
+  it('one that shows nothing to read (a canvas), or a lone field that holds an address, is still refused', () => {
+    for (const page of [[{ id: at, role: 'text area', name: 'FL canvas', value: 'http://127.0.0.1:49388/canvas.html' }], [{ id: at, role: 'text area', name: 'Link', value: 'https://example.com' }], [{ id: at, role: 'text area', name: 'Notes', value: 'some words' }, { id: `${at}.0`, role: 'text', name: 'some words' }], []]) expect(close(window(page)).missing).toBe('what the page shows');
   });
 });

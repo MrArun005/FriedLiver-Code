@@ -285,11 +285,15 @@ export const readableWindow = (all: readonly UiNode[], browser: boolean): boolea
 
 /**
  * Windows calls a web page a document, as it calls a text editor's: in a browser, one that holds other controls is the
- * page (its value, all of the page's text, is no field of it).
+ * page (its value, all of the page's text, is no field of it). One that holds nothing but words says so by its value,
+ * the page's own address; one that holds nothing at all (a canvas) stays unread.
  */
 function pagesNamed<T extends UiNode>(nodes: readonly T[], browser: boolean): readonly T[] {
   if (!browser || nodes.some(isPage)) return nodes;
-  return nodes.map((n) => (/^(text area|document)$/.test(n.role) && nodes.some((k) => k.id.startsWith(`${n.id}.`) && !TEXT.test(k.role)) ? { ...n, role: 'web page', value: undefined } : n));
+  const holds = (n: T, what: (k: T) => boolean) => /^(text area|document)$/.test(n.role) && nodes.some((k) => k.id.startsWith(`${n.id}.`) && what(k));
+  const pages = nodes.filter((n) => holds(n, (k) => !TEXT.test(k.role)));
+  const words = pages.length ? undefined : nodes.find((n) => /^(https?|file):\/\/\S+$/i.test(n.value ?? '') && holds(n, (k) => !!(k.name || k.value)));
+  return nodes.map((n) => (n === words || pages.includes(n) ? { ...n, role: 'web page', value: undefined } : n));
 }
 
 export function inspect(o: Parameters<typeof about>[0]): Inspected {
