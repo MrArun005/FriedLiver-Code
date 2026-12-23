@@ -3885,6 +3885,11 @@ export class SystemControl {
     if (!node) return `Not confirmed (FriedLiver could not read ${thing} back to check it)`;
     const now = node.value ?? '';
     if (holds(now, value)) return 'Done';
+    // A paragraph (Impress, Writer) gives its words as its name, with no value: "Paragraph: 0 Next steps".
+    if (!now && node.name) {
+      if (value.trim() && holds(node.name.replace(/^[^:]{1,40}: ?\d+ /, ''), value)) return 'Done';
+      if (node.role === 'text') return `Not confirmed (${thing} now reads ${quote(plain(node.name, 120), 120)})`;
+    }
     throw new Error(`Filled ${thing} in ${app.name}, but read back it holds ${now ? quote(plain(now, 120), 120) : 'nothing'}, not what was filled: the app did not take it. Read the window again before going on.`);
   }
   /** What was read of each app's window (by pid) since its last whole read, by id. */

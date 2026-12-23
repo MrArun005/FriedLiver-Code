@@ -163,6 +163,13 @@ describe('a filled field is read back', () => {
     await expect(fill(refuses.sys, '0.1', 'milk')).rejects.toThrow(/^Filled text field “Title” in Notes, but read back it holds “tea”, not what was filled: the app did not take it/);
   });
 
+  it('a paragraph that gives its words as its name (LibreOffice Impress) is read there: done, or what it reads now', async () => {
+    const slide = [{ id: '0', role: 'window', name: 'Impress' }, { id: '0.1', role: 'text', name: 'Paragraph: 0 Click to add Title' }];
+    const named = (say: (e: Exec) => string) => app(slide, (e, n) => (e.args[3] === 'set' ? n.map((x) => (x.id === '0.1' ? { ...x, name: say(e) } : x)) : n));
+    expect(await fill(named((e) => `Paragraph: 0 ${e.input}`).sys, '0.1', 'Next steps')).toMatch(/^Done: /);
+    expect(await fill(named(() => 'Paragraph: 0 Nxet').sys, '0.1', 'Next steps')).toMatch(/^Not confirmed \(.* now reads “Paragraph: 0 Nxet”\)/);
+  });
+
   it('a field that formats what it is given (a phone number) or cuts it short (…) still holds it', async () => {
     const phone = app(NOTES, (e, n) => (e.args[3] === 'set' ? n.map((x) => (x.id === '0.1' ? { ...x, value: '(555) 123-4567' } : x)) : n));
     expect(await fill(phone.sys, '0.1', '5551234567')).toMatch(/^Done: /);
