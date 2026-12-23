@@ -299,6 +299,44 @@ export function keysRisk(key: string): 'caution' | 'send' | 'none' {
   return 'none';
 }
 
+/**
+ * A key that only moves, edits, copies, finds, zooms or opens something of the app's own. Any other combination may do
+ * anything ("Ctrl+Shift+D" sends in one app and draws in another): asked for when nobody says what it does.
+ */
+export function plainKey(k: { mods: readonly string[]; key: string }, app: string): boolean {
+  if (/^(up|down|left|right|home|end|pageup|pagedown|tab|escape)$/.test(k.key)) return true;
+  if (/^f\d+$/.test(k.key)) return !k.mods.length;
+  const mods = k.mods.filter((m) => m !== 'shift');
+  if (!mods.length || !mods.every((m) => m === 'cmd' || m === 'ctrl')) return false;
+  const shift = k.mods.includes('shift');
+  if (/^[-=0-9[\],]$/.test(k.key)) return true;
+  if (isMessaging(app)) return (shift ? /^[zv]$/ : /^[acxvzyfnbius]$/).test(k.key);
+  if (isFileManager(app)) return (shift ? /^[zn]$/ : /^[acxvzyfntl]$/).test(k.key);
+  return (shift ? /^[zstnpvf]$/ : /^[acxvzyfgsbiuntlpork]$/).test(k.key);
+}
+/** An app's own keys for sending the message being written: Mail's and Thunderbird's, Outlook's access key, Ctrl+Return anywhere. */
+export const sendsByKey = (k: { mods: readonly string[]; key: string }, app: string): boolean =>
+  isMessaging(app) && ((k.key === 'd' && k.mods.includes('shift') && k.mods.some((m) => m === 'cmd' || m === 'ctrl')) || (k.key === 's' && k.mods.length === 1 && k.mods[0] === 'alt'));
+/** Whether a question is about work that would be lost: "Do you want to save changes?" */
+export const asksToSave = (question: string): boolean => readings(question).some((q) => /\b(save|keep|discard) (the |your |these |any )?(changes|edits|document|file|draft)|\bunsaved\b|\bsave .{0,60}\?/i.test(q));
+/**
+ * An address that does something by being opened: "…/orders/12/cancel?confirm=yes". `sure` when it says that it is
+ * confirmed; a last part that is only a verb ("/unsubscribe") may be the page that asks.
+ */
+export function urlRisk(url: string): { risk: 'caution' | 'none'; sure: boolean } {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return { risk: 'none', sure: false };
+  }
+  const verb = /^(cancel|delete|remove|unsubscribe|confirm|pay|purchase|buy|approve|accept|reject|revoke|deactivate|transfer|vote|publish|send|submit|checkout|destroy|terminate|close-account|place-order)$/i;
+  const parts = u.pathname.split('/').filter(Boolean);
+  const said = [...u.searchParams].some(([k, v]) => /^(confirm(ed)?|really|sure|force|execute)$/i.test(k) && !/^(0|no|false)?$/i.test(v)) || [...u.searchParams].some(([k, v]) => /^(action|do|cmd|op|method|_method)$/i.test(k) && verb.test(v));
+  const does = verb.test(parts.at(-1) ?? '');
+  return said ? { risk: 'caution', sure: true } : { risk: does ? 'caution' : 'none', sure: false };
+}
+
 /** Apps where Return in the box you write in sends a message. */
 const MESSAGING = /^(slack|microsoft teams|teams|ms-teams|discord|messages|whatsapp|telegram|signal|mail|outlook|new outlook|thunderbird|skype|zoom|zoom\.us|messenger|wechat|line)$/i;
 /** Where files are kept: what is pressed there can delete them. */

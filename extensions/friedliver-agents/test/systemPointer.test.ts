@@ -153,8 +153,9 @@ describe('SystemControl: the pointer', () => {
     expect(p).toMatchObject({ target: 'app:Final Cut Pro', text: 'Click button “Export” at (412, 88)', summary: 'Click button “Export” at (412, 88) in Final Cut Pro', once: false });
     expect(helper()[0]).toMatchObject({ file: HELPER, args: ['point', '601', '412', '88'] });
     const text = await p.run(signal);
-    expect(helper()[1].args).toEqual(['pointer', '601', 'click', '412', '88', '0', '0']);
-    expect(JSON.parse(helper()[1].input!)).toEqual({ window: 77, role: 'button', name: 'Export' });
+    const acted = helper().find((e) => e.args[0] === 'pointer')!;
+    expect(acted.args).toEqual(['pointer', '601', 'click', '412', '88', '0', '0']);
+    expect(JSON.parse(acted.input!)).toEqual({ window: 77, role: 'button', name: 'Export' });
     expect(text).toMatch(/^Done: Click button “Export” at \(412, 88\) in Final Cut Pro\. Take a new screenshot \(system_screenshot_window, window 77\) before the next step/);
   });
 
@@ -210,7 +211,7 @@ describe('SystemControl: the pointer', () => {
     for (const action of ['click', 'double_click', 'right_click', 'move'] as const) {
       expect(await unnamed.sys.prepare({ tool: 'system_ui_point', app: 'Safari', action, x: 1, y: 1, effect: 'read_only' }), action).toMatchObject({ risk: 'browser', once: true });
     }
-    expect(await control(by({ point: { ...AREA, role: 'button', name: 'Continue', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1, effect: 'read_only' })).toMatchObject({ risk: 'browser' });
+    expect(await control(by({ point: { ...AREA, role: 'button', name: 'Continue', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1, effect: 'read_only' })).toMatchObject({ risk: 'caution' }); // vague, and the page around it cannot be read
     expect(await control(by({ point: { ...AREA, role: 'button', name: 'Buy now', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 })).toMatchObject({ risk: 'money', once: true });
     expect(await control(by({ point: { ...AREA, role: 'button', name: 'Pay $12.00', area: false } })).sys.prepare({ tool: 'system_ui_point', app: 'Safari', action: 'click', x: 1, y: 1 })).toMatchObject({ risk: 'money' });
   });
@@ -774,7 +775,7 @@ describe('a browser page that cannot be read (Linux: no accessibility tree)', ()
   });
 
   it('looking, scrolling and typing without Return are as before; so is an unnamed spot on a page that can be read, and another app', async () => {
-    for (const call of [{ ...click(), action: 'move' }, { tool: 'system_ui_point', app: 'Google Chrome', action: 'scroll', x: 1, y: 1, dx: 0, dy: 3 }, { tool: 'system_ui_type', app: 'Google Chrome', text: '5000' }] as SystemCall[]) expect((await page().prepare(call)).risk, JSON.stringify(call)).toBe('browser');
+    for (const call of [{ ...click(), action: 'move' }, { tool: 'system_ui_point', app: 'Google Chrome', action: 'scroll', x: 1, y: 1, dx: 0, dy: 3 }, { tool: 'system_ui_type', app: 'Google Chrome', text: '5000', effect: 'read_only' }] as SystemCall[]) expect((await page().prepare(call)).risk, JSON.stringify(call)).toBe('browser');
     expect((await page({ blind: false }).prepare({ ...click(), effect: 'read_only' } as SystemCall)).risk).toBe('browser');
     // Said nothing of: an unnamed spot of a page may be anything.
     expect((await page({ blind: false }).prepare(click())).risk).toBe('caution');

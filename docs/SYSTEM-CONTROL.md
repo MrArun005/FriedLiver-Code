@@ -648,8 +648,13 @@ changed after you approved, nothing happens. Agent-to-agent "allow" and
    lost, or what Return presses. No answer, or one that is none of the four, takes nothing away.
 3. Nothing is let go without its own approval, as below.
 
-An agent that is fully taken in, and calls a paying button harmless, can still get past where the button's name and window
-say nothing FriedLiver knows: 35 of 120 in the last blind test (24 when it says nothing, 0 with a small model's real answers).
+Every way to act is weighed the same (`test/waysToAct.test.ts`): a press, a click by place in a window or on the whole
+screen, keys and letters typed into a dialog, plans, saved workflows (which keep only that a step cannot be taken back),
+Shortcuts, addresses that do something by being opened, and the built-in browser. A request to act that did not come
+through this is refused where it would be sent.
+
+An agent that is fully taken in, and calls a step harmless, can still get past where nothing FriedLiver reads says
+otherwise; one that says nothing is asked about instead.
 
 Paying, sending, deleting, submitting and changing who has access are let go in one place, where they are done
 (`src/host/authority.ts`), whatever an agent says:

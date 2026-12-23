@@ -11,6 +11,7 @@ import path from 'node:path';
 import type { PointerHereCall, ScreenPointerCall } from '../bridge/protocol';
 import { asksEveryTime, blindRisk, controlRisk, worse, type UiRisk } from '../shared/appControlMode';
 import { dropRisk, isOsPrompt, isSettingsApp, maskSecrets, ocrOutline, ocrRefusal, ocrRisk, ocrWordsAt, settingsRisk, SHELL_APPS, shellKey, type OcrLine, type SearchKeys, type SystemKeys } from '../shared/screenRisk';
+import { effectOf, type Decision, type Effect } from '../shared/stepPolicy';
 import { isBrowserApp, isDangerousApp } from '../shared/system';
 import type { Exec, Platform, Prepared, Runner, RunningApp } from './system';
 
@@ -31,6 +32,8 @@ export interface ScreenDeps {
   guarded<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>): Promise<T>;
   /** Whether anything of the app's window can be read (system.ts's `canRead`). */
   canRead?(app: RunningApp): Promise<boolean>;
+  /** A click on a named control weighed as a press of it in its app's window (system.ts's `weighSpot`). */
+  weigh?(app: RunningApp, o: { role: string; label: string; effect: Effect; suspected: UiRisk; page: string; opens?: boolean }): Promise<Decision & { question?: string }>;
   /** Where the pictures go: a fresh 0700 folder under it (the system's temp folder when not given). */
   base?: string;
   /** FriedLiver's own helper processes with windows (the pointer overlay): left out of pictures, refused as targets. */
@@ -321,9 +324,19 @@ export class ScreenControl {
     // button that pays, sends or deletes. Refused (system.ts gated).
     const blind = call.action !== 'move' && call.action !== 'scroll' && !at.name && blindRisk(at.app, isBrowserApp(at.app), isSettingsApp(at.app)) !== 'none' && this.d.canRead !== undefined && !(await this.d.canRead({ name: at.app, pid: at.pid }));
     if (blind) risk = worse(risk, 'caution');
-    // The agent's word only adds here: a spot on the whole screen shows no form to weigh.
-    if (call.action !== 'move' && call.action !== 'scroll' && call.effect === 'irreversible') risk = worse(risk, 'caution');
     let why: string | undefined;
+    if (call.action !== 'move' && call.action !== 'scroll' && call.effect === 'irreversible') risk = worse(risk, 'caution');
+    // The dialog, the form and the page around it count as they do for a press in the app's own window. The person's own
+    // spoken "click" where their pointer is needs nobody to say what it does; everything else counts for it too.
+    if (/^(click|double_click)$/.test(call.action) && !blind && this.d.weigh) {
+      const w = await this.d.weigh({ name: at.app, pid: at.pid } as RunningApp, { role: at.role, label: at.name, effect: effectOf(call.effect), suspected: risk, page: '', opens: call.action === 'double_click' });
+      if (!(w.unsaid && pointer)) {
+        risk = worse(risk === 'secrets' ? risk : appRisk(at.app), w.risk);
+        if (w.question) text += ` in a dialog that says “${plain(w.question, 200)}”`;
+        if (w.said) why = 'The agent says this step cannot be taken back: you decide.';
+        else if (w.unsaid) why = 'Nothing says what this step does: you decide.';
+      }
+    }
     if (end) {
       const drop = dropRisk(at.app, end.app, `${end.role} ${end.name}`.trim(), isBrowserApp(end.app));
       risk = worse(worse(risk, appRisk(end.app)), drop);

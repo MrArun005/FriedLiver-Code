@@ -777,7 +777,7 @@ describe('SystemControl: inside an app, on Windows', () => {
       ['forwarddelete', '{DELETE}', 'Delete', true],
     ];
     for (const [keys, send, words, once] of cases) {
-      const p = await sys.prepare({ tool: 'system_ui_keys', app: 'notepad', keys });
+      const p = await sys.prepare({ tool: 'system_ui_keys', app: 'notepad', keys, ...(keys === 'ctrl+f12' ? { effect: 'read_only' } : {}) });
       expect(p, keys).toMatchObject({ text: `Press ${words}`, once });
       expect(await letGo(p).run(signal)).toBe(`Pressed ${words} in notepad.`);
       // The last keys sent (the window is read after them, to check they did something).

@@ -157,7 +157,7 @@ describe('a control that says what it is keeps its own risk (a store\'s product 
       { id: '0.0.3', role: 'button', name: 'Add to Bag' },
     ];
     const { sys } = control({ read: readFrom('Search', STORE), describe: describeFrom(STORE) });
-    expect(await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.0', action: 'press' })).toMatchObject({ risk: 'browser', text: 'Press link “USB-C to MagSafe 3 Cable (2 m) - Sky Blue”' });
+    expect(await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.0', action: 'press', effect: 'read_only' })).toMatchObject({ risk: 'browser', text: 'Press link “USB-C to MagSafe 3 Cable (2 m) - Sky Blue”' });
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.2', action: 'press' })).risk).toBe('money');
     expect((await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.3', action: 'press' })).risk).toBe('browser');
   });
@@ -176,7 +176,7 @@ describe('a flight result with a price, whatever its role (Google Flights in Chr
       }
       expect(acts()).toEqual([]);
       // The tab without a price is the browser's risk only.
-      expect((await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.0', action: 'press' })).risk).toBe('browser');
+      expect((await sys.prepare({ tool: 'system_ui_act', app: 'Google Chrome', id: '0.0.0', action: 'press', effect: 'read_only' })).risk).toBe('browser');
     }
   });
 });

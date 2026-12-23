@@ -360,10 +360,11 @@ const stoppedAt = (said: string): number | undefined => {
 
 /** One plan step as a call of its own. */
 const single = (app: string, s: PlanStep): SystemCall => {
-  if (s.do === 'keys') return { tool: 'system_ui_keys', app, keys: s.keys };
-  if (s.do === 'type') return { tool: 'system_ui_type', app, text: s.text };
+  const said = s.effect ? { effect: s.effect } : {};
+  if (s.do === 'keys') return { tool: 'system_ui_keys', app, keys: s.keys, ...said };
+  if (s.do === 'type') return { tool: 'system_ui_type', app, text: s.text, ...said };
   if (s.do === 'wait') return { tool: 'system_ui_plan', app, steps: [s] };
-  return s.do === 'set_value' ? { tool: 'system_ui_act', app, id: s.id, action: 'set_value', value: s.value } : { tool: 'system_ui_act', app, id: s.id, action: s.do };
+  return s.do === 'set_value' ? { tool: 'system_ui_act', app, id: s.id, action: 'set_value', value: s.value, ...said } : { tool: 'system_ui_act', app, id: s.id, action: s.do, ...said };
 };
 
 export class AgentCore {

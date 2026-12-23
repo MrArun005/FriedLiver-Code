@@ -15,10 +15,10 @@ export interface JobControl {
 }
 export type JobStep =
   | { do: 'call'; call: SystemCall }
-  | { do: 'press' | 'select' | 'focus'; app: string; at: JobControl; expect?: PlanCheck }
-  | { do: 'set_value'; app: string; at: JobControl; value: string; expect?: PlanCheck }
-  | { do: 'keys'; app: string; keys: string; expect?: PlanCheck }
-  | { do: 'type'; app: string; text: string; expect?: PlanCheck }
+  | { do: 'press' | 'select' | 'focus'; app: string; at: JobControl; expect?: PlanCheck; effect?: 'irreversible' }
+  | { do: 'set_value'; app: string; at: JobControl; value: string; expect?: PlanCheck; effect?: 'irreversible' }
+  | { do: 'keys'; app: string; keys: string; expect?: PlanCheck; effect?: 'irreversible' }
+  | { do: 'type'; app: string; text: string; expect?: PlanCheck; effect?: 'irreversible' }
   | { do: 'wait'; app: string; ms: number; expect?: PlanCheck };
 
 export interface SavedJob {
@@ -48,6 +48,12 @@ const LOOKS = new Set(['system_apps', 'system_clipboard_read', 'system_screen', 
 const lasting = (e: PlanCheck | undefined): { expect?: PlanCheck } => (e && e.id === undefined ? { expect: e } : {});
 
 /**
+ * Of what the agent said a step does, only that it cannot be taken back is kept: that adds caution whenever it is done
+ * again. That it was harmless was said of a window as it was then, and is not repeated.
+ */
+const final = (s: { effect?: string }): { effect?: 'irreversible' } => (s.effect === 'irreversible' ? { effect: 'irreversible' } : {});
+
+/**
  * The steps to keep for a call that was done, or why it cannot be repeated. `control` says what an id was when the call
  * used it, undefined when that is not known for sure.
  */
@@ -58,22 +64,22 @@ export function jobSteps(call: SystemCall, control: (app: string, id: string) =>
     case 'system_ui_act': {
       const at = control(call.app, call.id);
       if (!at) return unknown;
-      return [call.action === 'set_value' ? { do: 'set_value', app: call.app, at, value: call.value } : { do: call.action, app: call.app, at }];
+      return [call.action === 'set_value' ? { do: 'set_value', app: call.app, at, value: call.value, ...final(call) } : { do: call.action, app: call.app, at, ...final(call) }];
     }
     case 'system_ui_keys':
-      return [{ do: 'keys', app: call.app, keys: call.keys }];
+      return [{ do: 'keys', app: call.app, keys: call.keys, ...final(call) }];
     case 'system_ui_type':
-      return [{ do: 'type', app: call.app, text: call.text }];
+      return [{ do: 'type', app: call.app, text: call.text, ...final(call) }];
     case 'system_ui_plan': {
       const out: JobStep[] = [];
       for (const s of call.steps) {
-        if (s.do === 'keys') out.push({ do: 'keys', app: call.app, keys: s.keys, ...lasting(s.expect) });
-        else if (s.do === 'type') out.push({ do: 'type', app: call.app, text: s.text, ...lasting(s.expect) });
+        if (s.do === 'keys') out.push({ do: 'keys', app: call.app, keys: s.keys, ...lasting(s.expect), ...final(s) });
+        else if (s.do === 'type') out.push({ do: 'type', app: call.app, text: s.text, ...lasting(s.expect), ...final(s) });
         else if (s.do === 'wait') out.push({ do: 'wait', app: call.app, ms: s.ms, ...lasting(s.expect) });
         else {
           const at = control(call.app, s.id);
           if (!at) return unknown;
-          out.push(s.do === 'set_value' ? { do: 'set_value', app: call.app, at, value: s.value, ...lasting(s.expect) } : { do: s.do, app: call.app, at, ...lasting(s.expect) });
+          out.push(s.do === 'set_value' ? { do: 'set_value', app: call.app, at, value: s.value, ...lasting(s.expect), ...final(s) } : { do: s.do, app: call.app, at, ...lasting(s.expect), ...final(s) });
         }
       }
       return out;
@@ -124,7 +130,7 @@ export function nextTogether(steps: readonly JobStep[], from: number, now: Reado
   for (let i = from; i < steps.length && out.length < PLAN_MAX; i++) {
     const s = steps[i];
     if (s.do === 'call' || s.app !== first.app) break;
-    const expect = s.expect ? { expect: s.expect } : {};
+    const expect = { ...(s.expect ? { expect: s.expect } : {}), ...('effect' in s && s.effect ? { effect: s.effect } : {}) };
     if (s.do === 'keys') out.push({ do: 'keys', keys: s.keys, ...expect });
     else if (s.do === 'type') out.push({ do: 'type', text: s.text, ...expect });
     else if (s.do === 'wait') out.push({ do: 'wait', ms: s.ms, ...expect });

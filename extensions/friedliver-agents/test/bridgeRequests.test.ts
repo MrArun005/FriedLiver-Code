@@ -581,7 +581,7 @@ describe('browser money, sending, deleting for good and passwords: asked every t
     }
     // A harmless click is no money card.
     const { h, requests, signal } = setup('ask', () => target('Gift wrap', 'Wrap parcels.'));
-    void requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap' }, signal).catch(() => {});
+    void requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap', effect: 'read_only' }, signal).catch(() => {});
     await tick();
     await tick();
     expect(items(h)[0]).not.toHaveProperty('money');
@@ -607,10 +607,10 @@ describe('browser money, sending, deleting for good and passwords: asked every t
   it('a harmless click goes through in Full auto; a page that could not be read asks; a page that changed refuses', async () => {
     let read: Read = target('Gift wrap', 'Wrap parcels in recycled paper.');
     const { h, done, requests, signal } = setup('full', () => read);
-    await expect(requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap' }, signal)).resolves.toBe('ok');
+    await expect(requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap', effect: 'read_only' }, signal)).resolves.toBe('ok');
     expect(items(h).at(-1)).toMatchObject({ state: 'allowed' });
     read = null;
-    const unread = requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap' }, signal);
+    const unread = requests.call('chat-1', { tool: 'browser_click', text: 'Gift wrap', effect: 'read_only' }, signal);
     await tick();
     await tick();
     expect(items(h).at(-1)).toMatchObject({ state: 'awaiting', once: true, guard: expect.stringMatching(/could not read the page/) });

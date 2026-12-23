@@ -117,6 +117,7 @@ export const worthALook = (web: boolean, role: string, name: string): boolean =>
   return !TOOLS.test(n) && (web || /^(ok|okay|yes|start|begin|next|continue|proceed|finish|done|apply|go|confirm|got it|run|submit|leave|decline)\b/i.test(n));
 };
 const COMMITTING = /^(button|push button|switch|toggle button)$/;
+const PASSIVE = /^(text field|text area|search field|document|entry|editor|heading|web page|web area|window|tab|slider|scroll ?bar|combo box|popup|stepper|title bar|tool ?bar|menu bar|menu)$/;
 /**
  * Whether a control may commit something for all FriedLiver can tell, asked only when the agent did not say what the step
  * does: anything pressed on a page or in an app for messages that is not plainly a tool, a way back or a way to look; in
@@ -125,7 +126,8 @@ const COMMITTING = /^(button|push button|switch|toggle button)$/;
 export function mayCommit(o: { web: boolean; role: string; name: string; form: readonly Near[] | null; unnamed?: boolean }): boolean {
   const name = readable(o.name).trim();
   if (!name) return o.web && (o.unnamed === true || COMMITTING.test(o.role));
-  if (!COMMITTING.test(o.role) || /^[+−–-]$/.test(name)) return false;
+  // On a page anything may be made a button: a link, a row, a picture, plain words. What is only written in or opened is not.
+  if (/^[+−–-]$/.test(name) || (o.web ? PASSIVE.test(o.role) : !COMMITTING.test(o.role) && !/^(link|menu item|menu button|split button)$/.test(o.role))) return false;
   if (TOOLS.test(name) || backsOut(name) || ADD_TO_CART.test(name) || Object.values(WHOLE).some((w) => w.test(name))) return false;
   return o.web || worthALook(false, o.role, name) || !!o.form?.some(holdsText);
 }

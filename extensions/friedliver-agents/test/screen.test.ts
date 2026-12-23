@@ -423,7 +423,7 @@ describe('the Windows side (PowerShell mocked)', () => {
         return { code: 0, stdout: '[]', stderr: '' };
       },
     });
-    const p = await sys.prepare({ tool: 'system_ui_point', app: 'explorer', screen: true, display: 0, action: 'click', x: 24, y: 1050 });
+    const p = await sys.prepare({ tool: 'system_ui_point', app: 'explorer', screen: true, display: 0, action: 'click', x: 24, y: 1050, effect: 'read_only' });
     expect(p.text).toBe('Click button “Start” in explorer at (24, 1050) on display 0');
     await p.run(signal);
     const last = runs[runs.length - 1];

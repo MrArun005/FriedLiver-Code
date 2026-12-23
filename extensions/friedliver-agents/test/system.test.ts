@@ -279,7 +279,7 @@ describe('no injection: agent text never becomes code or an option', () => {
   it('Shortcuts run by exact name after `--`, so a name like "-h" is a name', async () => {
     const { sys, runs } = control('darwin', { reply: (e) => ({ stdout: e.args[0] === 'list' ? 'ExpenseLog\n-h\nIt\'s $(x)\n' : '' }) });
     for (const name of ['ExpenseLog', '-h', "It's $(x)"]) {
-      await (await sys.prepare({ tool: 'system_shortcut', name })).run(signal);
+      await (await sys.prepare({ tool: 'system_shortcut', name, effect: 'reversible' })).run(signal);
       expect(runs.at(-1)).toMatchObject({ file: '/usr/bin/shortcuts', args: ['run', '--', name] });
     }
     await expect(sys.prepare({ tool: 'system_shortcut', name: 'expenselog' })).rejects.toThrow(/no Shortcut named exactly/);

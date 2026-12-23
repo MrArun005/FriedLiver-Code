@@ -23,6 +23,7 @@ import { meterLine, NO_BUDGET, reportedFor, share, UsageMeter, type Budget } fro
 import { needsDesktop, screenWaitText, type DesktopLock } from './desktopLock';
 import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 import { StuckWatch } from '../shared/research';
+import { openRisk, webStepRisk } from '../shared/stepPolicy';
 
 /** A control on the browser page as browser.ts reads it: what webRisk weighs, its site and how the card names it. */
 export type BrowserTarget = WebTarget & { origin: string; what: string; holds?: string[] };
@@ -189,6 +190,8 @@ type Answer = 'allowed' | 'denied' | 'timeout';
 const NOTES_AGAIN_READS = 15;
 const NOTES_AGAIN_MS = 10 * 60_000;
 
+const OPENS_TO_DO = 'Opening this address may do something that cannot be taken back: asked every time.';
+
 /**
  * Requests agents make through the FriedLiver tools. Listing agents and chats
  * is always fine; asking an agent, messaging a chat or reading one waits for
@@ -331,7 +334,9 @@ export class BridgeRequests {
     const web = this.weighs(call) ? await this.webStep(caller, call, signal) : undefined;
     const text = web?.text ?? (call.tool === 'browser_open' ? call.url : call.tool === 'browser_click' ? (call.selector ?? `"${call.text}"`) : call.tool === 'browser_type' ? `${call.selector} ← ${call.text}` : '');
     // Money, sending, deleting for good, passwords, or a step the person never asked for: every time, in every mode.
-    const always = !!web?.always;
+    // An address that does something by being opened is asked for as the click that would do it (not on this computer: a dev server).
+    const does = this.opensToDo(call);
+    const always = !!web?.always || does;
     // A purchase or a form submit by its words asks every time outside Full auto: never "this chat" or a remembered site.
     // So does a remote page steering it onto this computer or its network: not even Full auto.
     const careful = !!guard || always || !!web?.money || browserRisk(call.tool, call.tool === 'browser_click' ? `${call.selector ?? ''} ${call.text ?? ''}` : text).tone === 'careful';
@@ -341,7 +346,7 @@ export class BridgeRequests {
     const remembered = origin && !careful ? this.host.permissions?.site(origin) : undefined;
     const auto = allowed || !!remembered;
     if (!auto) this.room(caller.id);
-    const why = guard ?? web?.why;
+    const why = guard ?? web?.why ?? (does ? OPENS_TO_DO : undefined);
     const item: BridgeItem = {
       kind: 'bridge',
       requestId: this.host.id('bridge'),
@@ -367,6 +372,10 @@ export class BridgeRequests {
     return this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect);
   }
 
+  private opensToDo(call: BrowserCall): boolean {
+    return call.tool === 'browser_open' && isLocalName(call.url) !== true && openRisk(call.url, call.effect) !== 'none';
+  }
+
   /** Whether webStep weighs this call: a click or typing, with a host that can read the page. */
   private weighs(call: BrowserCall): boolean {
     return (call.tool === 'browser_click' || call.tool === 'browser_type') && !!this.host.browserTarget;
@@ -385,12 +394,13 @@ export class BridgeRequests {
     if ((call.tool !== 'browser_click' && call.tool !== 'browser_type') || !this.host.browserTarget) return undefined;
     const t = await this.host.browserTarget(call).catch(() => null);
     if (t && 'missing' in t) throw new Error(t.missing);
-    const risk = webRisk(call.tool, t);
+    const effect = call.tool === 'browser_click' ? call.effect : undefined;
+    const risk = webStepRisk(call.tool, t, effect);
     const what = t ? clean(t.what, 120) : call.tool === 'browser_click' ? clean(call.selector ?? `“${call.text ?? ''}”`, 120) : clean(call.selector, 120);
     // The card says what it does and where, and the page's words when they raised the risk; never a password typed.
     const typed = call.tool === 'browser_type' ? (risk === 'secrets' ? `•••••••• (${call.text.length} characters)` : `“${clean(call.text, 200)}”`) : '';
     const site = t ? ` on ${clean(t.origin.replace(/^https?:\/\//, ''), 80)}` : '';
-    const raised = t && call.tool === 'browser_click' && risk !== 'none' && risk !== 'browser' && webRisk(call.tool, { ...t, around: '', paymentForm: false, paymentPage: false }) === 'none';
+    const raised = t && call.tool === 'browser_click' && webRisk(call.tool, t) !== 'none' && webRisk(call.tool, { ...t, around: '', paymentForm: false, paymentPage: false }) === 'none';
     const page = raised ? ` on a page that says “${clean(t!.around, 160)}”` : !t ? ' (FriedLiver could not read the page around it)' : '';
     const text = call.tool === 'browser_click' ? `Click ${what}${site}${page}` : `Type ${typed} into ${what}${site}`;
     const always = webAsksEveryTime(risk);
@@ -416,7 +426,7 @@ export class BridgeRequests {
     if ((call.tool !== 'browser_click' && call.tool !== 'browser_type') || !this.host.browserTarget) return;
     const now = await this.host.browserTarget(call).catch(() => null);
     const t = now && !('missing' in now) ? now : null;
-    const risk = t ? webRisk(call.tool, t) : undefined;
+    const risk = t ? webStepRisk(call.tool, t, call.tool === 'browser_click' ? call.effect : undefined) : undefined;
     if (t && web.expect.origin === undefined && risk === 'none') {
       web.expect = { label: t.label, risk: risk, origin: t.origin };
       return;
@@ -516,7 +526,7 @@ export class BridgeRequests {
       const site = siteOrigin(origin);
       // Money, sending, deleting for good and passwords: every time, even with externalAutoApprove (no person's words here to ground it).
       const web = this.weighs(call) ? await this.webStep(undefined, call, signal) : undefined;
-      const always = !!web && webAsksEveryTime(web.expect.risk);
+      const always = (!!web && webAsksEveryTime(web.expect.risk)) || this.opensToDo(call);
       // A purchase or a form submit asks every time, once only: never this session's OK or a remembered site.
       const careful = always || (call.tool === 'browser_click' && browserRisk(call.tool, `${call.selector ?? ''} ${call.text ?? ''}`).tone === 'careful');
       const autoApprove = !!this.host.externalAutoApprove?.() && !always;

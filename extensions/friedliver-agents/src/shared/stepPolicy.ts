@@ -8,7 +8,7 @@
 //      missing, unknown or not one of these takes nothing away.
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
-import { controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, type UiRisk } from './appControlMode';
+import { controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
 import { commitsAnyway, mayCommit, onlyPrepares, type Near } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
@@ -44,7 +44,14 @@ export interface Step {
   presses?: UiRisk;
   form: readonly Near[] | null;
   page: string;
+  /** A key or typing that only moves, edits, copies or looks: nothing is asked for it when the agent did not say. */
+  plain?: boolean;
+  /** It opens what it is on (a double click, Ctrl+O): a program, in a file manager, is then run. */
+  opens?: boolean;
 }
+/** A file that runs when it is opened. */
+const RUNS = /\.(command|sh|bash|zsh|tool|app|exe|msi|bat|cmd|ps1|vbs|jse?|wsf|scr|pkg|jar|desktop|run|appimage|deb|rpm|workflow|scpt|terminal|reg|lnk|com|hta)$/i;
+const runs = (s: Step): boolean => !!s.opens && isFileManager(s.app) && RUNS.test(s.name.trim());
 
 const GATED = new Set<UiRisk>(['money', 'caution', 'send', 'secrets']);
 const A_PRICE = /[$€£₹¥₩]\s?\d|\d\s?[€£₹¥₩](?!\w)|\b(rs\.?|inr|usd|eur|gbp)\s?\d/i;
@@ -63,13 +70,13 @@ const isUnmistakable = (name: string): boolean => readings(name).some((r) => r.s
 const preparesOnly = (s: Step): boolean => (s.how === 'press' || s.how === 'select' || s.how === 'set_value') && onlyPrepares({ how: s.how, role: s.role, name: s.name, value: s.value, form: s.form, page: s.page });
 /** Whether what the rules suspect stands whatever the agent says. */
 export function isHard(s: Step): boolean {
-  if (s.suspected === 'secrets') return true;
+  if (s.suspected === 'secrets' || runs(s)) return true;
   const name = readable(s.name).trim();
   // A dialog asks, and this is not its way out.
   if (s.question && !backsOut(name) && !/^(no|don't save)$/i.test(name) && s.suspected !== 'send') return true;
   // Money is never cleared by the agent's word on what may commit it: only by what FriedLiver itself sees, that this step
   // just prepares it. A menu, a quantity or a way back beside a price is no such thing.
-  if (s.suspected === 'money' && (ENTERS.has(s.how) || (mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form }) && !preparesOnly(s)))) return true;
+  if (s.suspected === 'money' && (ENTERS.has(s.how) || (/^(button|push button|switch|toggle button)$/.test(s.role) && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form }) && !preparesOnly(s)))) return true;
   // The window itself says what is lost or paid here, and this is not the way out of it.
   if (s.how !== 'set_value' && s.form && !backsOut(name) && statesHarm(readable(s.form.map((n) => n.name).join(' ')))) return true;
   if (ENTERS.has(s.how)) {
@@ -108,8 +115,28 @@ export interface Decision {
   unsaid?: true;
 }
 
+/**
+ * A click or typing in FriedLiver's own browser: appControlMode.ts webRisk, which the agent's word never lowers, and for
+ * what that finds nothing in, the same policy as for any app. `holds`: what the form around it holds ("Amount = 500");
+ * `apart`: it stands in no part of the page that has fields, and `holds` is of the whole page.
+ */
+export function webStepRisk(tool: 'browser_click' | 'browser_type', t: (WebTarget & { holds?: string[]; apart?: boolean }) | null, effect: unknown): UiRisk {
+  const own = webRisk(tool, t);
+  if (!t || tool === 'browser_type' || own !== 'none') return own;
+  const form: Near[] = (t.apart ? [] : (t.holds ?? [])).filter((h) => h.includes(' = ')).map((h) => ({ role: 'text field', name: h.split(' = ')[0], value: h.slice(h.indexOf(' = ') + 3) }));
+  // Its own name is weighed there too; a bare "Delete" in a page is a row's, and stays what webRisk says.
+  return decide({ effect: effectOf(effect), app: '', web: true, how: 'click', role: 'button', name: t.label, base: 'none', suspected: 'none', form, page: t.around }).risk;
+}
+/** What opening an address risks (appControlMode.ts urlRisk) with what the agent says of it. */
+export function openRisk(url: string, effect: unknown): 'caution' | 'none' {
+  const does = urlRisk(url);
+  const said = effectOf(effect);
+  return said === 'irreversible' || does.sure || (does.risk !== 'none' && said === 'unknown') ? 'caution' : 'none';
+}
+
 /** Layer 2: the step's risk, from the rules and the agent's word. */
-export function decide(s: Step): Decision {
+export function decide(step: Step): Decision {
+  const s: Step = runs(step) && !GATED.has(step.suspected) ? { ...step, suspected: 'caution' } : step;
   // Told from where it stands (a filled form, what the page states): evidence of its own, never taken away by a word.
   const stands = s.how === 'press' || s.how === 'select' || s.how === 'click' ? commitsAnyway({ app: s.app, web: s.web, role: s.role, name: s.name, form: s.form }) : 'none';
   const known: UiRisk = GATED.has(s.suspected) ? s.suspected : stands !== 'none' ? stands : s.suspected;
@@ -122,6 +149,7 @@ export function decide(s: Step): Decision {
   // Nothing found, and the agent says it cannot be taken back: asked, as a message where one was written, else as final.
   if (s.effect === 'irreversible') return { risk: isMessaging(s.app) ? 'send' : 'caution', said: true };
   // It did not say, or said nothing FriedLiver knows: whatever may commit something is asked for.
+  if (s.effect === 'unknown' && ENTERS.has(s.how) && !s.plain) return { risk: 'caution', unsaid: true };
   if (s.effect === 'unknown' && !ENTERS.has(s.how) && s.how !== 'set_value' && mayCommit({ web: s.web, role: s.role, name: s.name, form: s.form, unnamed: s.how === 'click' })) return { risk: 'caution', unsaid: true };
   return { risk: known };
 }

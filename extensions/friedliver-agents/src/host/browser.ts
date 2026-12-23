@@ -14,7 +14,8 @@ import { userSetting } from './settings';
 import { estimateTokens } from '../shared/tokens';
 import { extractPage, PageMemory, toSelector, type PageData } from './pageText';
 import { commandsApi, withAgentDownloads, type DownloadInfo, type DownloadsApi } from './browserDownloads';
-import { webAsksEveryTime, webRisk, type UiRisk, type WebTarget } from '../shared/appControlMode';
+import { webStepRisk } from '../shared/stepPolicy';
+import { webAsksEveryTime, type UiRisk, type WebTarget } from '../shared/appControlMode';
 import { changes, NotAuthorized } from './authority';
 import { ConsoleLog, clampBrowserWidth, imageTokens, ownTab, saveScreenshot, shotParams, relaxLocalhostCors, type PausedResponse } from './browserRules';
 
@@ -302,7 +303,7 @@ function locate(selector: string | undefined, text: string | undefined, focus: b
   const kind = el.tagName.toLowerCase() + (el.tagName === 'INPUT' ? '[' + (el.type || 'text') + ']' : '');
   return {
     origin: location.origin, label: name.slice(0, 200), around: around.slice(0, 800),
-    field: isField(el) ? fieldFacts(el) : undefined, paymentForm, paymentPage, editable: isField(el), holds,
+    field: isField(el) ? fieldFacts(el) : undefined, paymentForm, paymentPage, editable: isField(el), holds, apart: /^(BODY|MAIN)$/.test(part.tagName),
     x: r.left + r.width / 2, y: r.top + r.height / 2,
     what: kind + ' “' + (name.slice(0, 60) || (el.getAttribute('data-fl') ? 'e' + el.getAttribute('data-fl') : 'unnamed')) + '”',
   };
@@ -461,7 +462,7 @@ export class BrowserPanel implements vscode.Disposable {
     };
     // What was weighed (and asked about) is what it acts on: the control read again just now, its name and its risk.
     const sameTarget = (tool: 'browser_click' | 'browser_type', at: PageTarget) => {
-      const risk = webRisk(tool, at);
+      const risk = webStepRisk(tool, at, 'effect' in call ? call.effect : undefined);
       // What spends, sends, deletes, grants or takes a password is done here only when exactly it was approved; a caller
       // that did not ask gets no further than one that was refused.
       if (webAsksEveryTime(risk) && !expect?.approved) throw new NotAuthorized(`${tool === 'browser_click' ? 'Clicking' : 'Typing into'} ${at.what} cannot be taken back, and it was not approved: nothing was done.`, 'none');

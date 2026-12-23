@@ -294,6 +294,7 @@ function browserTools() {
   return [
     tool('browser_open', 'Open a page', 'Opens an http or https URL in FriedLiver\'s browser (opening the browser if needed) and waits for it to load. localhost:3000 works too.' + ASKS + DOWNLOADS, {
       url: { type: 'string', minLength: 1, maxLength: BRIDGE_LIMITS.url, description: 'http://, https://, or a bare localhost:<port> address.' },
+      effect: EFFECT,
     }, ['url']),
     tool(
       'browser_snapshot',
@@ -311,7 +312,8 @@ function browserTools() {
     tool('browser_click', 'Click', 'Clicks an element on the open page, found by CSS selector or by its visible text (give one of the two).' + ASKS + DOWNLOADS, {
       selector: SELECTOR,
       text: { type: 'string', minLength: 1, maxLength: BRIDGE_LIMITS.url, description: 'Visible text of a link, button or label.' },
-    }),
+      effect: { type: 'string', enum: [...EFFECTS], description: EFFECT_WORDS },
+    }, ['effect']),
     tool('browser_type', 'Type', 'Focuses a field on the open page and types text into it, replacing what it held.' + ASKS, {
       selector: SELECTOR,
       text: { type: 'string', maxLength: BRIDGE_LIMITS.text, description: 'What to type.' },
@@ -382,7 +384,7 @@ function systemTools() {
       name: 'system_shortcut',
       title: 'Run an Apple Shortcut',
       description: 'macOS only: runs one of the user\'s Shortcuts by its exact name.' + ASKS,
-      inputSchema: schema({ name: { ...NAME, description: 'The Shortcut\'s exact name.' } }, ['name']),
+      inputSchema: schema({ name: { ...NAME, description: 'The Shortcut\'s exact name.' }, effect: EFFECT }, ['name', 'effect']),
     },
     {
       name: 'system_clipboard_read',

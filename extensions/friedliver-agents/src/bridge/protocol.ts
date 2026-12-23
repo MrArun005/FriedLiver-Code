@@ -46,8 +46,8 @@ export type BridgeCall =
   /** Verified progress of the chat's task (model.ts Checkpoint), or `clear` for a new goal. Kept here; never asks. */
   | { tool: 'task_checkpoint'; done: string; evidence: string }
   | { tool: 'task_checkpoint'; clear: true }
-  | { tool: 'browser_open'; url: string }
-  | { tool: 'browser_click'; selector?: string; text?: string }
+  | { tool: 'browser_open'; url: string; effect?: Effect }
+  | { tool: 'browser_click'; selector?: string; text?: string; effect?: Effect }
   | { tool: 'browser_type'; selector: string; text: string }
   | { tool: 'browser_snapshot'; elements?: boolean; budget?: number; full?: boolean }
   | { tool: 'browser_screenshot'; selector?: string; maxWidth?: number }
@@ -59,11 +59,11 @@ export type BridgeCall =
 export type SystemCall =
   | { tool: 'system_open'; app: string }
   | { tool: 'system_open'; path: string; in?: string }
-  | { tool: 'system_open'; url: string; in?: string }
+  | { tool: 'system_open'; url: string; in?: string; effect?: Effect }
   | { tool: 'system_apps' | 'system_clipboard_read' | 'system_screen' }
   | { tool: 'system_focus'; app: string }
   | { tool: 'system_focus'; window: number }
-  | { tool: 'system_shortcut'; name: string }
+  | { tool: 'system_shortcut'; name: string; effect?: Effect }
   | { tool: 'system_clipboard_write'; text: string }
   | { tool: 'system_notify'; title: string; body: string }
   | { tool: 'system_volume'; action: 'get' | 'mute' | 'unmute' }
@@ -140,7 +140,7 @@ const relPath = (v: unknown): v is string => query(v) && !/^([/\\]|[A-Za-z]:)/.t
 
 /** The tool call in a request, or null when anything about it is off. */
 /** The tools that act in an app: each says what its step does (shared/stepPolicy.ts). */
-const ACTS = new Set<unknown>(['system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point']);
+const ACTS = new Set<unknown>(['system_ui_act', 'system_ui_keys', 'system_ui_type', 'system_ui_point', 'system_open', 'system_shortcut', 'browser_open', 'browser_click']);
 
 export function parseCall(tool: unknown, args: unknown): BridgeCall | null {
   const a = args === undefined ? {} : args;
