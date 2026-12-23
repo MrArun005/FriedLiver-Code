@@ -679,7 +679,12 @@ Paying, sending, deleting, submitting and changing who has access are let go in 
   what was there, never before or between it: a name at the top is whom the chat is with. Stopping the agent voids all of them.
 - **What a "No" does is in its question**, in a dialog or in the page: to "Save changes?" it loses the work and is asked for,
   whatever the agent calls it; to "Replace it?" it leaves everything as it is.
+- **Words written in a dialog's field answer nothing yet**, where a button beside the field takes them ("Replace with:" in
+  Notepad's Replace): only the button is asked for. A line break, a code typed to confirm, a dialog with no such button,
+  and one that says it acts by itself are asked for as before.
 - **No countdown is a yes.** A card nobody answers is refused.
+
+What real Mac and Windows desktops showed wrongly (CI 51375172001), with the windows as they were read: `test/platformRuns.test.ts`.
 
 Known limits (the closing review, 2026-12-23): on a page too long to read whole, an agent that wrongly says a step can be
 undone lets through a button whose name says nothing by itself ("IMPS now"); the same wrong word lets through "No" to "Keep
