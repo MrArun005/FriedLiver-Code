@@ -262,6 +262,11 @@ describe('typing or filling over a document\'s words asks', () => {
 });
 
 describe('a window the app opens itself is followed', () => {
+  it('from the taskbar too, which stands above every window: a folder opened since is taken wherever it stands (Windows)', () => {
+    // The desktop's own process shows both. The rule is the script's (compiled by Windows itself), so its text is held here.
+    expect(PS.uiRead).toMatch(/bool shell = ShellFrames\.Contains\(ClassOf\(ph\)\);\s+foreach \(var h in TopWindows\(pid\)\) \{\s+if \(h == ph\) \{ if \(shell\) continue; break; \}\s+if \(shell && ClassOf\(h\) != "CabinetWClass"\) continue;/);
+    expect(PS.uiRead).toMatch(/ShellFrames = new List<string> \{ "Shell_TrayWnd"/);
+  });
   it('Duplicate or New: the helper is told the windows seen, follows a new one, and later steps act in it', async () => {
     const runs: Exec[] = [];
     let reads = 0;

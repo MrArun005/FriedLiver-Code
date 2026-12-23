@@ -346,8 +346,13 @@ public static class FlUi {
       var ph = new IntPtr(Pin);
       // A window the app opened since FriedLiver last looked (Duplicate, New), in front of the pinned one: that one now.
       if (Known != null) {
+        // The taskbar is above every window, so nothing is ever in front of it: from there, a folder's window that came
+        // since is taken wherever it stands (CI 51375172001: with the taskbar read once, each folder opened after it was
+        // read as the taskbar, and a folder's name was typed at its Start button).
+        bool shell = ShellFrames.Contains(ClassOf(ph));
         foreach (var h in TopWindows(pid)) {
-          if (h == ph) break;
+          if (h == ph) { if (shell) continue; break; }
+          if (shell && ClassOf(h) != "CabinetWClass") continue;
           if (PopupWindow(h) || Owns(ph, h) || Known.Contains("," + h.ToInt64().ToString(CultureInfo.InvariantCulture) + ",")) continue;
           var nw = FromHandle(h);
           if (nw != null) { Followed = h.ToInt64(); return nw; }
