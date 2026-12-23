@@ -4046,7 +4046,7 @@ export class SystemControl {
           const after = this.seen.get(app.pid);
           // Nothing in the window changed: the action is not reported as done.
           const head = closed ? `${said}${closed}` : before && after && after.nodes.length && sameWindow(before, after) ? (this.drewLast.get(app.pid) ? onlyDrew(said, app.name) : notConfirmed(said, app.name)) : said;
-          return `${head} ${app.name}'s window now (read again before acting on an id from an older outline):\n\n${now}`;
+          return `${head} ${app.name}'s window now (up to date: act on these ids without reading it again; ids not listed under changes are as they were):\n\n${now}`;
         } catch (err) {
           return `${said} FriedLiver could not read ${app.name}'s window afterwards (${plain(err instanceof Error ? err.message : String(err), 200)}). Read it with system_ui_read before the next step.`;
         }
