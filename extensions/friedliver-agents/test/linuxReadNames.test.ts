@@ -60,7 +60,8 @@ describe.skipIf(!python)('the Linux helper', () => {
         'print(json.dumps([marked, left("card"), left("other"), os.path.exists(h.CARD)]))',
       ].join('\n'),
     );
-    expect(out).toEqual(['<b>&lt;b&gt;</b>\n<tt>a &amp; b</tt>', true, false, false]);
+    // Whose the process is, the helper reads from Linux's /proc: anywhere else it takes none away.
+    expect(out).toEqual(['<b>&lt;b&gt;</b>\n<tt>a &amp; b</tt>', process.platform === 'linux', false, false]);
   });
 
   it('keeps what it has when a child cannot be had, and counts a control that will not say as empty', () => {
