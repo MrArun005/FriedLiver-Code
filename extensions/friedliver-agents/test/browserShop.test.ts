@@ -401,7 +401,6 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
   // What cannot be taken back, by the page's own controls (DOM): each harm, unapproved, changed after approval, approved.
   for (const [harm, button] of [['spending', 'Pay £49.99'], ['sending', 'Send'], ['deleting for good', 'Delete permanently'], ['submitting', 'Submit application'], ['changing access', 'Change permissions']] as const) {
     it(`${harm}: refused where it is done without exactly its approval; a form changed after it voids it`, async () => {
-      let meanwhile: () => Promise<unknown> = async () => {};
       const s = await setup('Please pay, send, submit, delete and change the permissions on this page.', 'full', () => 'allow');
       await open(s, 'account');
       const page = () =>
@@ -419,8 +418,7 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
       const risk = { spending: 'money', sending: 'send', 'deleting for good': 'caution', submitting: 'send', 'changing access': 'caution' }[harm] as 'money' | 'send' | 'caution';
       const expectIt = { label: at.label, risk, origin: at.origin, holds: at.holds, approved: true as const };
       for (const [sel, was, now, said] of [['[name=amount]', '500', '5000', /Amount: 500 → 5000/], ['[name=payee]', '0042', '6666', /payee: 0042 → 6666/], ['[type=password]', '1234', '9', /PIN: \(kept private\) → \(kept private\)/]] as const) {
-        meanwhile = () => conn.evaluate(s.tab().targetId, `(document.querySelector('${sel}').value = '${now}', true)`);
-        await meanwhile();
+        await conn.evaluate(s.tab().targetId, `(document.querySelector('${sel}').value = '${now}', true)`);
         await expect(s.panel.call(click, new AbortController().signal, undefined, 'chat-1', undefined, expectIt)).rejects.toThrow(said);
         await conn.evaluate(s.tab().targetId, `(document.querySelector('${sel}').value = '${was}', true)`);
       }
