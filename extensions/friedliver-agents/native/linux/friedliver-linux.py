@@ -1467,6 +1467,111 @@ def copy_text():
     finish({'trusted': True, 'ok': True})
 
 
+# ---- A reply on the screen (system_ui_say) ----
+# A small card at the bottom right, drawn by a process of its own (GTK 3): it never takes the focus, and goes at a click,
+# after its seconds, or before the next picture or step in an app, so it is never in the way of one.
+
+CARD = os.path.expanduser('~/.friedliver/card.pid')
+CARD_WAIT_S = 5
+
+
+def card_away():
+    """The card that is up, if any, taken away."""
+    try:
+        with open(CARD, encoding='utf8') as f:
+            pid = int(f.read())
+        os.unlink(CARD)
+    except (OSError, ValueError):
+        return
+
+    def its_command():
+        try:
+            with open(f'/proc/{pid}/cmdline', 'rb') as f:
+                return f.read().split(b'\0')
+        except OSError:
+            return []
+
+    # The number may be another program's by now.
+    if b'card' not in its_command()[2:]:
+        return
+    try:
+        os.kill(pid, 15)
+    except OSError:
+        return
+    wait_until(lambda: b'card' not in its_command(), 0.5)
+
+
+def say():
+    """Shows stdin's {"runs", "seconds", "back", "fore", "size"} and answers once it is drawn."""
+    given = read_stdin()
+    card_away()
+    try:
+        p = subprocess.Popen([sys.executable, '-I', os.path.abspath(__file__), 'card'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, start_new_session=True, env={**ENV, 'FL_LINUX_REEXEC': '1', 'FL_LINUX_MODE': 'ui', 'NO_AT_BRIDGE': '1'})
+        p.stdin.write(given.encode())
+        p.stdin.close()
+        import select  # noqa: PLC0415
+
+        shown = bool(select.select([p.stdout], [], [], CARD_WAIT_S)[0]) and p.stdout.readline() == b'shown\n'
+    except OSError:
+        fail('nocard')
+    if not shown:
+        p.kill()
+        fail('nocard')
+    try:
+        os.makedirs(os.path.dirname(CARD), mode=0o700, exist_ok=True)
+        with open(CARD, 'w', encoding='utf8') as f:
+            f.write(str(p.pid))
+    except OSError:
+        pass
+    finish({'trusted': True, 'ok': True})
+
+
+def card_markup(runs, escape):
+    out = []
+    for r in runs:
+        t = '\n' if r.get('br') else escape(str(r.get('text', '')))
+        out.append(f'<b>{t}</b>' if r.get('bold') else f'<tt>{t}</tt>' if r.get('code') else t)
+    return ''.join(out)
+
+
+def card():
+    import gi  # noqa: PLC0415
+
+    gi.require_version('Gtk', '3.0')
+    from gi.repository import GLib, Gtk  # noqa: PLC0415
+
+    given = json.loads(read_stdin())
+    colour = re.compile(r'#[0-9a-fA-F]{6}')
+    back, fore = (given.get(k) if colour.fullmatch(str(given.get(k))) else d for k, d in (('back', '#1b1d23'), ('fore', '#ffffff')))
+    win = Gtk.Window(type=Gtk.WindowType.POPUP)
+    label = Gtk.Label(wrap=True, max_width_chars=46, xalign=0)
+    label.set_markup(card_markup(given['runs'], GLib.markup_escape_text))
+    look = Gtk.CssProvider()
+    look.load_from_data(f'window {{ background: {back}; border-left: 4px solid #2457e6; }} label {{ color: {fore}; padding: 14px 18px; font-size: {float(given.get("size") or 15)}px; }}'.encode())
+    for w in (win, label):
+        w.get_style_context().add_provider(look, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+    win.add(label)
+    win.connect('button-press-event', lambda *_: Gtk.main_quit())
+    win.add_events(256)  # Gdk.EventMask.BUTTON_PRESS_MASK
+
+    def drawn(*_):
+        win.disconnect(first)
+        GLib.idle_add(lambda: print('shown', flush=True))
+
+    first = win.connect_after('draw', drawn)
+    label.show()
+    # Its least width too: a popup is as high as its least width needs, which left the text low in an empty box.
+    label.set_size_request(label.get_preferred_width()[1], -1)
+    size = win.get_preferred_size()[1]
+    area = workarea()
+    win.move(area['x'] + area['width'] - size.width - 24, area['y'] + area['height'] - size.height - 24)
+    win.show()
+    GLib.timeout_add_seconds(max(1, min(60, int(given.get('seconds') or 12))), Gtk.main_quit)
+    Gtk.main()
+    end(0)
+
+
 # The programs `launch` may start (system_open): an app by its .desktop file, or a file or address with its default app.
 LAUNCHERS = {'gio': '/usr/bin/gio', 'xdg-open': '/usr/bin/xdg-open'}
 LAUNCH_WAIT_S = float(ENV.get('FL_LINUX_LAUNCH_WAIT_S', '5'))
@@ -1675,6 +1780,10 @@ def ui_main():
         copy_text()
     if ARGS[:1] == ['launch']:
         launch()
+    if ARGS[:1] in (['say'], ['card']):
+        if WAYLAND:
+            fail('wayland')
+        say() if ARGS[0] == 'say' else card()
     if len(ARGS) < 2:
         usage()
     cmd = ARGS[0]
@@ -1686,6 +1795,8 @@ def ui_main():
         usage()
     if cmd == 'release':
         release_held()
+    if cmd in INPUT['ui']:
+        card_away()
     pid = int(ARGS[1])
     if not os.path.exists(f'/proc/{pid}'):
         fail('gone')
@@ -2300,6 +2411,8 @@ def screen_main():
         finish({'apps': list(apps.values()), 'windows': windows})
     if cmd == 'displays':
         finish({'displays': displays()})
+    if cmd in ('window', 'shot', 'pointer'):
+        card_away()
     if cmd == 'window':
         # A picture of one window (an X window id), its own menus and lists included.
         if len(ARGS) != 3 or not ARGS[1].isdigit() or not os.path.isabs(ARGS[2]):

@@ -42,7 +42,7 @@ import { isSensitive } from './permissions';
 import { userSetting, type InspectedSetting } from './settings';
 import { actShow, CARD_BACK, keysShow, pointed, pointShow, resolveCardStyle, typeShow, type PointerOverlay } from './pointerOverlay';
 import { prepareAnnotate } from './annotate';
-import { SAY_LIMITS, sayRuns } from '../shared/say';
+import { SAY_LIMITS, sayRuns, type SayRun } from '../shared/say';
 import { PS_SCREEN, ScreenControl } from './screen';
 import { setLinuxControl } from './controlPlatform';
 import { isSettingsApp, searchKeys, settingsRisk, shellKey, SHELL_APPS, systemKeys } from '../shared/screenRisk';
@@ -3979,6 +3979,7 @@ export class SystemControl {
           risk: 'none',
           run: async () => {
             const pointer = this.deps.pointer;
+            if (this.platform === 'linux') return this.sayOnLinux(text, runs, seconds, style ? this.restyle(style, CARD_BACK) : undefined);
             if (!pointer) return 'Nothing was shown: this FriedLiver has no pointer overlay here. Say it in the chat.';
             // The person asked for another look: remembered for the cards and the notes from now on.
             const look = style ? this.restyle(style, CARD_BACK) : undefined;
@@ -3988,6 +3989,27 @@ export class SystemControl {
           },
         };
       }
+    }
+  }
+
+  /**
+   * Linux has no overlay: the card is the helper's own (friedliver-linux.py `say`), else a notification of the desktop's.
+   * An answer there was never on the screen (2026-12-23), whatever the agent did.
+   */
+  private async sayOnLinux(text: string, runs: SayRun[], seconds: number, look: { card: CardStyle; words: string } | undefined): Promise<string> {
+    if (this.deps.pointer?.wanted() === false) return 'Nothing was shown: the person turned the FriedLiver pointer off (friedliver.system.showPointer). Say it in the chat.';
+    const signal = AbortSignal.timeout(10_000);
+    try {
+      await this.ui(this.uiExec(['say'], JSON.stringify({ runs, seconds, ...resolveCardStyle(look?.card ?? this.deps.cardStyle?.(), CARD_BACK, '#ffffff') })), signal);
+      return `Shown on the screen for ${seconds} seconds (or until the person clicks it away, or your next step in an app). Say it in the chat too if it matters later.${look?.words ?? ''}`;
+    } catch {
+      // No GTK, or Wayland, where no app places its own window.
+    }
+    try {
+      await this.checked(linuxNotify({ title: 'FriedLiver', body: text.replace(/\*\*|`/g, '') }), signal);
+      return 'Shown as a notification of the desktop. Say it in the chat too if it matters later.';
+    } catch {
+      return 'Nothing was shown: this desktop shows neither FriedLiver\'s card nor a notification. Say it in the chat.';
     }
   }
 

@@ -41,6 +41,28 @@ describe.skipIf(!python)('the Linux helper', () => {
     expect(out).toBe('close the gate\nmind the dog');
   });
 
+  it('draws a card’s words as text, and takes away only a card of its own', () => {
+    const out = py(
+      [
+        'import html, os, subprocess, tempfile',
+        'marked = h.card_markup([{"text": "<b>", "bold": True}, {"br": True}, {"text": "a & b", "code": True}], html.escape)',
+        'h.CARD = os.path.join(tempfile.mkdtemp(), "card.pid")',
+        'h.card_away()',
+        'def left(*args):',
+        '    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)", *args])',
+        '    with open(h.CARD, "w") as f: f.write(str(p.pid))',
+        '    time.sleep(0.3)',
+        '    h.card_away()',
+        '    time.sleep(0.1)',
+        '    ended = p.poll() is not None',
+        '    p.kill(); p.wait()',
+        '    return ended',
+        'print(json.dumps([marked, left("card"), left("other"), os.path.exists(h.CARD)]))',
+      ].join('\n'),
+    );
+    expect(out).toEqual(['<b>&lt;b&gt;</b>\n<tt>a &amp; b</tt>', true, false, false]);
+  });
+
   it('keeps what it has when a child cannot be had, and counts a control that will not say as empty', () => {
     const out = py(
       [

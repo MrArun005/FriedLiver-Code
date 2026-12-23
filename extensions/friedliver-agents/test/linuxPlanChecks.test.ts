@@ -9,15 +9,16 @@ const UI = '/app/bin/friedliver-ui';
 type Control = { role: string; name: string; value?: string; dialog?: string };
 
 /** A calculator as the helper sees it: `press` lists what was really pressed. */
-function desk(controls: Record<string, Control>, over: { app?: string; onPress?: (id: string) => void } = {}) {
+function desk(controls: Record<string, Control>, over: { app?: string; onPress?: (id: string) => void; notifies?: boolean } = {}) {
   /** `gone`: the window worked in closed; the app's other one answers once it is not asked for by number. */
-  const state = { gone: false, controls, pressed: [] as string[], runs: [] as Exec[], start: '100', apps: [{ name: over.app ?? 'Calc', pid: 701, path: '/usr/bin/calc' }] };
+  const state = { gone: false, card: 'ok' as 'ok' | 'nocard', controls, pressed: [] as string[], runs: [] as Exec[], start: '100', apps: [{ name: over.app ?? 'Calc', pid: 701, path: '/usr/bin/calc' }] };
   const described = (id: string) => {
     const c = state.controls[id];
     return c ? { trusted: true, role: c.role, name: c.name, secure: false, disabled: false, window: 'aaaaaaaaaaaaaaaa', dialog: c.dialog ?? '', default: '' } : { trusted: true, error: 'gone' };
   };
   const answer = (e: Exec): object => {
     const [cmd, , ...rest] = e.args;
+    if (cmd === 'say') return state.card === 'ok' ? { trusted: true, ok: true } : { trusted: true, error: 'nocard' };
     if (cmd === 'apps') return { apps: state.apps, windows: state.apps.map((a, i) => ({ id: 50 + i, app: a.name, pid: a.pid, title: a.name })) };
     if (cmd === 'read' && state.gone && e.env?.FL_UI_WINDOW === '50') return { trusted: true, error: 'window-gone' };
     if (cmd === 'read') return { trusted: true, title: 'Calc', window: '50', windows: ['50'], nodes: Object.entries(state.controls).map(([id, c]) => ({ id, role: c.role, name: c.name, ...(c.value ? { value: c.value } : {}) })) };
@@ -43,6 +44,7 @@ function desk(controls: Record<string, Control>, over: { app?: string; onPress?:
     processStart: () => state.start,
     run: async (e): Promise<ExecResult> => {
       state.runs.push(e);
+      if (e.file.endsWith('notify-send')) return { code: over.notifies ? 0 : 1, stdout: '', stderr: '' };
       return { code: 0, stdout: `${JSON.stringify(answer(e))}\n`, stderr: '' };
     },
   });
@@ -148,6 +150,28 @@ describe('a text of several lines, read on one', () => {
     const said = await d.read();
     expect(said).toMatch(/#0\.1 text area = "one"$/m);
     expect(said).toMatch(/…" \(2\+ lines\)$/m);
+  });
+});
+
+describe('a reply on the screen', () => {
+  const say = async (d: ReturnType<typeof desk>) => (await d.sys.prepare({ tool: 'system_ui_say', text: '**30 days** from `delivery`', seconds: 20 })).run(d.signal);
+
+  it('is the helper’s own card: the words as data, never in the arguments', async () => {
+    const d = desk(keys());
+    expect(await say(d)).toMatch(/^Shown on the screen for 20 seconds/);
+    const [run] = d.state.runs.filter((r) => r.args[0] === 'say');
+    expect(run.args).toEqual(['say']);
+    expect(JSON.parse(run.input!)).toEqual({ runs: [{ text: '30 days', bold: true }, { text: ' from ' }, { text: 'delivery', code: true }], seconds: 20 });
+  });
+
+  it('is a notification where no card can be drawn, and is not said to be shown where neither is', async () => {
+    const d = desk(keys(), { notifies: true });
+    d.state.card = 'nocard';
+    expect(await say(d)).toMatch(/^Shown as a notification/);
+    expect(d.state.runs.at(-1)).toMatchObject({ file: '/usr/bin/notify-send', args: ['--app-name=FriedLiver', '--', 'FriedLiver', '30 days from delivery'] });
+    const none = desk(keys());
+    none.state.card = 'nocard';
+    expect(await say(none)).toMatch(/^Nothing was shown/);
   });
 });
 
