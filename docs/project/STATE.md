@@ -15,7 +15,8 @@ Updated 2026-12-24, 00:50 IST. Facts are measured unless marked *estimate*. Rule
 - **The 14 changes made for that (`21911ca`) made safety worse**, an independent review found; no existing test saw it. Five
   rounds of review and fixes followed, each with new cases. All of them are kept as tests (`test/reviewedSteps*.test.ts`):
   against them the branch lets through nothing that `8b8a4aa` stopped. The fixes after the fifth round were not reviewed again.
-- **On real Windows** (run 51406914260, `e10f4a8`) all but two groups pass; five did not before. The coverage suite fails 5 of 43 tasks
+- **On real Windows** (run 51406914260, `e10f4a8`) the three groups that failed at `8b8a4aa` pass. Still failing: one drawing scenario, a
+  test of the screen's lock (a real fault, fixed since), and the coverage suite with 5 of 43 tasks
   (14 before), on Linux 1 of 8 (6 before). Fixed since, not run yet. No Mac was free: **not tested on a Mac**.
 - **The branch for all of A.1 and the speed work is `wip/a1-int`.**
 - **Speed (`wip/perf`, `9b8a924`):** fewer window reads and no fixed waits, the same checks. Measured on Linux only: opening a
