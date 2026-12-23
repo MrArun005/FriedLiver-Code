@@ -210,7 +210,7 @@ describe('preparing it (screen.ts): the app under the pointer decides', () => {
         const d = data(e);
         const script = Buffer.from((e.input ?? '').split('\n')[0] ?? '', 'base64').toString('utf8');
         if (/\[FlScreen\]::Cursor\(\)/.test(script)) return { code: 0, stdout: JSON.stringify({ display: 1, x: 30, y: 40 }), stderr: '' };
-        if ('display' in d && !('action' in d)) return { code: 0, stdout: JSON.stringify({ pid: 4000, app: 'notepad', role: 'button', name: 'Save', area: false, secure: false }), stderr: '' };
+        if ('display' in d && !('action' in d)) return { code: 0, stdout: JSON.stringify({ pid: 4_999_999, app: 'notepad', role: 'button', name: 'Save', area: false, secure: false }), stderr: '' };
         if ('action' in d) return { code: 0, stdout: JSON.stringify({ ok: true }), stderr: '' };
         return { code: 0, stdout: '[]', stderr: '' };
       },
@@ -219,7 +219,7 @@ describe('preparing it (screen.ts): the app under the pointer decides', () => {
     expect(p.text).toBe('Right-click button “Save” in notepad under the pointer at (30, 40) on display 1');
     expect(p.target).toBe('app:notepad');
     await p.run(signal);
-    expect(data(runs.at(-1)!)).toMatchObject({ action: 'right_click', display: 1, x: 30, y: 40, expected: { pid: 4000, role: 'button', name: 'Save' } });
+    expect(data(runs.at(-1)!)).toMatchObject({ action: 'right_click', display: 1, x: 30, y: 40, expected: { pid: 4_999_999, role: 'button', name: 'Save' } });
   });
 });
 
