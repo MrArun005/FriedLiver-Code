@@ -111,12 +111,20 @@ export class MachineLock {
     const token = randomBytes(12).toString('hex');
     let told = '';
     let refusedSince: number | undefined;
+    let cleared = false;
     const platform = this.opts.platform ?? process.platform;
     for (;;) {
       if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped while waiting for the screen.');
       const mine: MachineLockFile = { pid: this.pid, token, name, since: this.now(), beat: this.now() };
       try {
         await (this.opts.create ?? createNew)(this.file, JSON.stringify(mine));
+        // Several windows may have cleared the same dead lock, one of them this new one: it is this window's if it still
+        // is a moment later.
+        if (cleared) {
+          await new Promise((r) => setTimeout(r, Math.max(50, this.pollMs)));
+          cleared = false;
+          if ((await this.read())?.token !== token) continue;
+        }
         return this.held(mine);
       } catch (err) {
         // On Windows a lock let go of a moment ago is still there, and refuses to be made anew (CI 51406914260): waited for
@@ -128,8 +136,11 @@ export class MachineLock {
         else refusedSince = undefined;
       }
       const other = await this.read();
-      if (!other) await this.clearBlank();
-      if (other && this.stale(other)) await this.takeStale(other);
+      if (!other) cleared = (await this.clearBlank()) || cleared;
+      if (other && this.stale(other)) {
+        await this.takeStale(other);
+        cleared = true;
+      }
       else if (other && other.token !== told) {
         told = other.token;
         try {
@@ -146,10 +157,11 @@ export class MachineLock {
   }
 
   /** A lock that says nothing: being written, or left so by a window that ended just then. Old enough, it is taken away. */
-  private async clearBlank(): Promise<void> {
+  private async clearBlank(): Promise<boolean> {
     const s = await stat(this.file).catch(() => undefined);
-    if (!s || Date.now() - s.mtimeMs <= this.staleMs || (await this.read())) return;
+    if (!s || Date.now() - s.mtimeMs <= this.staleMs || (await this.read())) return false;
     await unlink(this.file).catch(() => {});
+    return true;
   }
 
   /** Moves a stale lock aside; if another window took it over in between, puts that one back. */
