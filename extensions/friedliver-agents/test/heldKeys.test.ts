@@ -6,7 +6,7 @@ import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { letGo, plainWindow, weighs } from './letGo';
 import { parseCall } from '../src/bridge/protocol';
-import { PS, SystemControl, type Exec, type ExecResult } from '../src/host/system';
+import { lookAgainMs, PS, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import { PLAN_WAIT_MAX_MS, type SystemTool } from '../src/shared/system';
 
 const HELPER = '/app/bin/friedliver-ui';
@@ -114,6 +114,27 @@ describe('system_ui_plan: a bounded wait', () => {
     const t0 = Date.now();
     expect(await p.run(signal)).toMatch(/^Done: all 1 steps in Notes\./);
     expect(Date.now() - t0).toBeLessThan(3000);
+  });
+
+  it('a step\'s check, and a wait, are looked at again soon, then less often, and for no longer than before', async () => {
+    expect([0, 1, 2, 3, 9].map(lookAgainMs)).toEqual([40, 80, 160, 250, 250]);
+    const run = async (saved: number, step: object) => {
+      const from = Date.now();
+      let looks = 0;
+      const { sys } = mac((e) => (e.args[0] === 'read' ? (looks++, window(Date.now() - from >= saved ? 'Saved' : 'Saving…')) : { ok: true }));
+      const said = await (await sys.prepare(parseCall('system_ui_plan', { app: 'Notes', steps: [step] }) as never)).run(signal);
+      return { said, ms: Date.now() - from, looks };
+    };
+    const keys = { do: 'keys', keys: 'cmd+s', expect: { title: 'Saved' } };
+    const soon = await run(100, keys);
+    expect(soon.said).toMatch(/^Done: all 1 steps/);
+    expect(soon.ms).toBeLessThan(290);
+    expect((await run(100, { do: 'wait', ms: 5000, expect: { title: 'Saved' } })).ms).toBeLessThan(240);
+    // One that never comes is still waited for as long, looked at as often, and said to be wrong.
+    const never = await run(1e9, keys);
+    expect(never.said).toMatch(/^Stopped at step 1 of 1: .*not one with “Saved”/);
+    expect(never.ms).toBeGreaterThanOrEqual(900);
+    expect(never.looks).toBeGreaterThanOrEqual(4);
   });
 
   it('stops the plan when it does not come in time, saying what the window shows', async () => {

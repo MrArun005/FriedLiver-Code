@@ -2386,6 +2386,12 @@ export interface Prepared {
 const PLAN_CATCH_UP_MS = 1500;
 /** How long a plan goes on with the app it found before it is looked up again. */
 const PLAN_APP_MS = 3000;
+/** How long a file that was just saved is looked for. */
+const SAVED_MS = 6000;
+/** How long a plan's check is asked again for, before what it found wrong is said. */
+const PLAN_CHECK_MS = 900;
+/** How long until something is looked at again that is about to be there: soon at first, then less often. */
+export const lookAgainMs = (tries: number): number => Math.min(250, 40 * 2 ** tries);
 /** How long the app a name was found to mean is used without listing the windows again (SystemControl.identity). */
 const IDENTITY_MS = 3000;
 
@@ -4038,9 +4044,13 @@ export class SystemControl {
     const valueMax = from && !menus ? SYSTEM_LIMITS.uiReadValue : undefined;
     let v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(this.uiExec(args, undefined, valueMax), signal);
     // A browser behind other windows (working in the background) builds its page's tree only once something asks for
-    // it: a first read can show the frame alone (a tester's run: Chrome looked empty to the agent). Asked again, twice.
-    for (let again = 0; again < 2 && !from && appRisk(app.name) === 'browser' && (v.nodes?.length ?? 0) < 12; again++) {
-      await new Promise((r) => setTimeout(r, this.deps.uiSettleMs === 0 ? 0 : 700));
+    // it: a first read can show the frame alone (a tester's run: Chrome looked empty to the agent). Asked again
+    // until it is there, soon at first, for at most 1.4 s.
+    const most = this.deps.uiSettleMs === 0 ? 0 : 1400;
+    for (let again = 0, waited = 0; (again < 2 || waited < most) && !from && appRisk(app.name) === 'browser' && (v.nodes?.length ?? 0) < 12; again++) {
+      const wait = most ? lookAgainMs(again) : 0;
+      waited += wait;
+      await new Promise((r) => setTimeout(r, wait));
       v = await this.ui<{ title?: string; nodes?: UiNode[]; truncated?: boolean; window?: unknown; windows?: unknown }>(args, signal);
     }
     const nodes = tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes), valueMax);
@@ -4675,14 +4685,14 @@ export class SystemControl {
       }
       return undefined;
     };
-    for (let i = 0; i < 24 && !signal.aborted; i++) {
+    for (let i = 0, waited = 0; waited < SAVED_MS && !signal.aborted; i++) {
       const found = await look();
       if (found) {
         this.saves.delete(app.pid);
         return [kept, savedNote(want.asked, found.folder, found.real)].filter(Boolean).join(' ');
       }
       // The Mac asks when a name's extension is not the type's own ("Use .py" / "Use .txt"): the person's, always.
-      if (this.platform === 'mac' && !kept && i >= 1) {
+      if (this.platform === 'mac' && !kept && waited >= 250) {
         try {
           const v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], signal);
           const use = (v.nodes ?? []).find((n) => n.role === 'button' && n.name.trim().toLowerCase() === `use .${want.ext}` && !n.disabled);
@@ -4694,7 +4704,9 @@ export class SystemControl {
           // Read again next time round.
         }
       }
-      await new Promise((r) => setTimeout(r, 250));
+      const wait = lookAgainMs(i);
+      waited += wait;
+      await new Promise((r) => setTimeout(r, wait));
     }
     if (want.checks >= 3 || kept) {
       this.saves.delete(app.pid);
@@ -5740,12 +5752,12 @@ export class SystemControl {
       return '';
     }
     let last = '';
-    while (Date.now() < deadline) {
+    for (let tries = 0; Date.now() < deadline; tries++) {
       last = await this.checkOnce(app, step.expect, both).catch((err: unknown) => {
         throw both.aborted ? reason() : err;
       });
       if (!last) return '';
-      await pause(Math.min(250, deadline - Date.now()));
+      await pause(Math.min(lookAgainMs(tries), deadline - Date.now()));
     }
     if (both.aborted) throw reason();
     return last || (await this.checkOnce(app, step.expect, both));
@@ -5767,13 +5779,13 @@ export class SystemControl {
   /** What a plan's check found wrong, or '' when the window shows what it should. */
   private async check(app: RunningApp, want: PlanCheck, signal: AbortSignal): Promise<string> {
     // A moment for the window to catch up, a few times: a check is of where the window settles.
-    let last = '';
-    for (let tries = 0; tries < 4; tries++) {
-      if (tries) await new Promise((r) => setTimeout(r, 300));
-      last = await this.checkOnce(app, want, signal);
-      if (!last) return '';
+    for (let tries = 0, waited = 0; ; tries++) {
+      const last = await this.checkOnce(app, want, signal);
+      if (!last || waited >= PLAN_CHECK_MS) return last;
+      const wait = lookAgainMs(tries);
+      waited += wait;
+      await new Promise((r) => setTimeout(r, wait));
     }
-    return last;
   }
 
   /** One look at the window for a check: '' when it shows what it should, else what is wrong. */
