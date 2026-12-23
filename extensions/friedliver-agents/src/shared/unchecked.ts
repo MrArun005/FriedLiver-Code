@@ -13,8 +13,8 @@ export interface TurnCheck {
   refused?: { target: string; byPerson: boolean; since?: true };
   /** The app where the last step had no effect that could be seen, until one there has. */
   still?: string;
-  /** Steps that were not done, by app, for the person's own line at the end: whatever the agent says of them. */
-  notDone?: Map<string, 'person' | 'refused'>;
+  /** Steps that were not done, for the person's own line at the end, whatever the agent says of them: by their words on the card, else by app. */
+  notDone?: Map<string, 'person' | 'nobody' | 'refused'>;
   /** The agent was told what is open. */
   told?: true;
   /** The file last named by its whole path in a step (a Save box): there at the end, or the save did not happen. */
@@ -27,6 +27,8 @@ export interface DoneStep {
   tool: string;
   /** "app:Gnumeric". */
   target: string;
+  /** Its words on the card ("Press button “Send” in Mail"). */
+  what?: string;
   /** What it answered the agent. */
   text: string;
   /** It needed a yes, and had one. */
@@ -51,7 +53,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   // What was shown before another step was not the answer it ends with.
   delete turn.shown;
   if (s.gated && turn.refused?.target === s.target) delete turn.refused;
-  if (s.gated && turn.notDone?.get(s.target) === 'refused') turn.notDone.delete(s.target);
+  if (s.what) turn.notDone?.delete(s.what);
   if (s.tool.startsWith('system_ui_') || s.tool === 'system_screenshot_window' || s.tool === 'system_open') turn.apps = true;
   const open = turn.open;
   // Only what FriedLiver says, never the window's words after it: a page cannot open or close anything here.
@@ -80,13 +82,13 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
 }
 
 /** A step that was refused, or ended in an error: it is not done until a later one of that app is. */
-export function noteFailed(turn: TurnCheck, tool: string, target: string, why = ''): void {
+export function noteFailed(turn: TurnCheck, tool: string, target: string, why = '', what = ''): void {
   if (!ACTS.has(tool) && !OTHERS.test(tool)) return;
   delete turn.shown;
   const byPerson = /\b(user|person) (said no|declined|denied|did not allow|didn['’]t allow)\b|\bdenied by the (user|person)\b/i.test(why);
   if (byPerson || /can['’]t (tell|be approved)|was not approved|Nobody answered/.test(why)) {
     turn.refused = { target, byPerson };
-    (turn.notDone ??= new Map()).set(target, byPerson || turn.notDone.get(target) === 'person' ? 'person' : 'refused');
+    (turn.notDone ??= new Map()).set(what || target, byPerson ? 'person' : /Nobody answered/.test(why) ? 'nobody' : 'refused');
   }
   if (byPerson) return;
   if (ACTS.has(tool)) turn.apps = true;
@@ -147,17 +149,23 @@ export function unchecked(turn: TurnCheck, asked: string, exists: (file: string)
 }
 
 /**
- * What FriedLiver tells the person itself when a turn ends, whatever the agent said and in whatever words: which app had a
- * step that they said no to or that was refused, or where the last step changed nothing that could be seen.
+ * What FriedLiver tells the person itself when a turn ends, whatever the agent said and in whatever words: which steps they
+ * said no to and that were not done after all, which were stopped, and where the last step changed nothing that could be
+ * seen. Only what is so whatever came after it: a step that was stopped may have been done later in another way.
  */
 export function notDoneLine(turn: TurnCheck): string | undefined {
-  const name = (target: string) => target.replace(/^app:/, '') || 'an app';
-  const by = (who: 'person' | 'refused') => [...(turn.notDone ?? [])].filter(([, w]) => w === who).map(([t]) => name(t)).join(', ');
-  const [person, refused] = [by('person'), by('refused')];
+  const app = (target: string) => target.replace(/^app:/, '') || 'an app';
+  const name = (key: string) => (!key || key.startsWith('app:') ? `a step in ${app(key)}` : `“${key.length > 120 ? `${key.slice(0, 120)}…` : key}”`);
+  const by = (who: 'person' | 'nobody' | 'refused') => {
+    const all = [...(turn.notDone ?? [])].filter(([, w]) => w === who).map(([k]) => name(k));
+    return all.length > 3 ? `${all.slice(0, 3).join(', ')} and ${all.length - 3} more` : all.join(', ');
+  };
+  const [person, nobody, refused] = [by('person'), by('nobody'), by('refused')];
   const lines = [
-    person && `You said no to a step in ${person}. That step was not done.`,
-    refused && `FriedLiver refused a step in ${refused}. That step was not done.`,
-    turn.still && !turn.notDone?.has(turn.still) && `FriedLiver saw no change after the last step in ${name(turn.still)}. It may not have worked.`,
+    person && `You said no to ${person}. FriedLiver did not do it.`,
+    nobody && `Nobody answered the card for ${nobody}. FriedLiver did not do it.`,
+    refused && `FriedLiver stopped ${refused}, because it could not tell what it would do.`,
+    turn.still && `FriedLiver saw no change after the last step in ${app(turn.still)}. It may not have worked.`,
   ].filter(Boolean);
   return lines.length ? lines.join(' ') : undefined;
 }

@@ -104,7 +104,7 @@ describe('a page of nothing but words, in Edge on Windows', () => {
     const page = (...more: Seen[]): Seen[] => window([{ id: at, role: 'web page', name: 'FL upload' }, { id: `${at}.0`, role: 'heading', name: 'Upload a file' }, ...more, { id: `${at}.8`, role: 'text field', name: 'Password', value: '' }, { id: `${at}.9`, role: 'button', name: 'Send' }]);
     const send = (nodes: Seen[]) => inspect({ app: 'msedge', browser: true, risk: 'send', title: 'FL upload', nodes, truncated: false, on: { id: `${at}.9`, role: 'button', name: 'Send' } });
     const file: Seen = { id: `${at}.1`, role: 'button', name: 'Choose file: upload me.txt' };
-    expect(send(page(file))).toMatchObject({ shows: ['To: 127.0.0.1:49388/tab1.html', 'File: upload me.txt', 'Says: Upload a file', 'Field: Password (empty)'] });
+    expect(send(page(file))).toMatchObject({ shows: ['To: 127.0.0.1:49388/tab1.html', 'File: upload me.txt', 'Page: FL upload', 'Says: Upload a file', 'Field: Password (empty)'] });
     expect(send(page(file)).missing).toBeUndefined();
     for (const more of [[{ ...file, name: 'Choose file: No file chosen' }], [file, { id: `${at}.2`, role: 'text area', name: 'Message', value: 'I quit' }], [file, { id: `${at}.2`, role: 'text field', name: 'To', value: '' }], [file, { id: `${at}.2`, role: 'text', name: 'Goes to boss@x.example' }]] as Seen[][]) expect(send(page(...more)).shows, more.at(-1)!.name).not.toContain('File: upload me.txt');
   });

@@ -257,6 +257,9 @@ export class BridgeRequests {
   /** Chats told to do it themselves first: at which of the person's messages, and whether they tried since. */
   private readonly sentBack = new Map<string, { request: number; tried: boolean }>();
 
+  /** What each step says on its card, once it is known. */
+  private readonly words = new WeakMap<BridgeCall, string>();
+
   constructor(private readonly host: ToolHost) {}
 
   async call(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
@@ -269,7 +272,7 @@ export class BridgeRequests {
     } catch (err) {
       // A step that was refused or failed is not done, whatever the turn ends with.
       const turn = this.turns.get(chatId);
-      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '', err instanceof Error ? err.message : String(err));
+      if (turn) noteFailed(turn, call.tool, 'app' in call && typeof call.app === 'string' ? `app:${call.app}` : '', err instanceof Error ? err.message : String(err), this.words.get(call));
       if (!this.left.has(chatId)) throw err;
       throw new Error(note(err instanceof Error ? err.message : String(err)), { cause: err });
     }
@@ -827,6 +830,7 @@ export class BridgeRequests {
     const auto = drawsOnly || (!once && (fullAuto || this.allowedChats.has(allowKey) || !!remembered || doit));
     // For the history: what it was, and who let it go (the person on its card unless something standing covered it).
     const final = cannotUndo(prepared.risk, prepared.text);
+    this.words.set(call, prepared.summary);
     Object.assign(info, { summary: prepared.summary, risk: prepared.risk ?? 'none', target: prepared.target, final, by: (doit ? 'doit' : auto ? 'auto' : 'you') satisfies ApprovedBy });
     // Why it stops, in the owner's words, on the card.
     const riskWords = unasked ?? overwrite ?? offSite ?? (once && prepared.risk && prepared.risk !== 'none' ? (prepared.why ?? RISK_WORDS[prepared.risk]) : undefined);
@@ -967,7 +971,7 @@ export class BridgeRequests {
       if (isUiTool(call.tool) && call.tool !== 'system_ui_read' && sys.paused?.()) throw new Error(`${err instanceof Error ? err.message : String(err)} ${CUT_OFF_WORDS}`, { cause: err });
       throw err;
     }
-    if (turn) noteStep(turn, { tool: call.tool, target: now.target, text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? '') });
+    if (turn) noteStep(turn, { tool: call.tool, target: now.target, what: this.words.get(call), text, wrote, gated: /^(money|caution|send)$/.test(now.risk ?? '') });
     if (resumedNow) text = `Resumed by itself after the person took over: this step was checked again against the window as it is now. ${text}`;
     if (isUiTool(call.tool) && redirected()) text += this.redirect(caller!.id);
     sys.done(now.summary);

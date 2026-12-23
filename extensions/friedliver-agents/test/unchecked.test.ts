@@ -217,20 +217,28 @@ describe('through a chat', () => {
 });
 
 describe('what FriedLiver tells the person itself', () => {
-  const no = 'The user said no to this.';
-  it('names the app of a step they said no to, whatever was done after it', () => {
+  const no = 'The user did not allow this.';
+  const send = 'Press button “Send” in Mail';
+  const did = (what: string, more: Partial<DoneStep> = {}): DoneStep => ({ tool: 'system_ui_act', target: 'app:Mail', text: 'Pressed it.', what, wrote: [], ...more });
+  it('names a step they said no to, whatever was done after it, until that same step is done', () => {
     const turn = newTurn();
     expect(notDoneLine(turn)).toBeUndefined();
-    noteFailed(turn, 'system_ui_act', 'app:Mail', no);
-    noteStep(turn, { tool: 'system_ui_act', target: 'app:Mail', text: 'Pressed “Bold”.', gated: true, wrote: [] });
-    expect(notDoneLine(turn)).toBe('You said no to a step in Mail. That step was not done.');
+    noteFailed(turn, 'system_ui_act', 'app:Mail', no, send);
+    noteStep(turn, did('Press button “Bold” in Mail', { gated: true }));
+    expect(notDoneLine(turn)).toBe(`You said no to “${send}”. FriedLiver did not do it.`);
+    noteStep(turn, did(send, { gated: true }));
+    expect(notDoneLine(turn)).toBeUndefined();
   });
-  it('says so of a refused step until one of that app had a yes, and of a last step that changed nothing', () => {
+  it('says only what is so of one that was stopped or that nobody answered', () => {
     const turn = newTurn();
     noteFailed(turn, 'system_ui_act', 'app:Chrome', 'FriedLiver can’t tell who it goes to.');
-    expect(notDoneLine(turn)).toBe('FriedLiver refused a step in Chrome. That step was not done.');
-    noteStep(turn, { tool: 'system_ui_act', target: 'app:Chrome', text: 'Pressed “Send”.', gated: true, wrote: [] });
-    expect(notDoneLine(turn)).toBeUndefined();
+    expect(notDoneLine(turn)).toBe('FriedLiver stopped a step in Chrome, because it could not tell what it would do.');
+    const late = newTurn();
+    noteFailed(late, 'system_ui_act', 'app:Mail', 'Nobody answered within 10 minutes, so FriedLiver did not allow it.', send);
+    expect(notDoneLine(late)).toBe(`Nobody answered the card for “${send}”. FriedLiver did not do it.`);
+  });
+  it('tells of a last step that changed nothing', () => {
+    const turn = newTurn();
     noteStep(turn, { tool: 'system_ui_keys', target: 'app:Sheet', text: 'Not confirmed: nothing changed.', wrote: [] });
     expect(notDoneLine(turn)).toBe('FriedLiver saw no change after the last step in Sheet. It may not have worked.');
   });

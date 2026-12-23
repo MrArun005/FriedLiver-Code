@@ -66,6 +66,8 @@ const PLAIN_SUBMIT = /^\W*((submit|hand in|send in)( (the|my|your|this))?( (orde
 const MONEY_LIKE = /\b(chf|sek|nok|dkk|pln|czk|huf|aed|sar|qar|egp|zar|brl|mxn|sgd|hkd|cny|krw|thb|idr|myr|php|vnd|btc|eth|usdt|kr|zł|kč|credits?|coins?|tokens?|points?|instal(l)?ments?|weekly|monthly|yearly|quarterly|every (day|week|month|year))\b|(?<![\d.,:])\d{1,6}[.,]\d{2}(?![\d.,:]|\s?(am|pm|%|kg|km|cm|m)\b)|\bending( (in|with))? \d{3,4}\b|[•*]{2,}\s?\d{3,4}\b|\b\d+([.,]-|\s?(each|apiece|per (person|head|item)))(?!\w)|\b(rm|r|fr\.?|ft)\s?\d+\b|\b\d+\s?(rm|ft|fr)\b|\bon (file|(your|the|my) tab)\b|\bone[- ]click\b|\b\d+ (a|per) (piece|seat|head|person|ticket|unit)\b|\b(rp|lei|quid|bucks?)\b|лв|\b(on|to) (your|my|the) (account|room|bill|phone bill)\b|\b(visa|amex|mastercard|maestro|rupay|paypal)\b/i;
 /** A page's file box, once a file is in it: "Choose file: report.pdf". */
 const CHOSEN = /^(?:choose|browse|select|upload)(?: (?:an?|the|your))? ?files?\b[^:]*:\s*(\S.*\.\w{1,8})\s*$/i;
+/** What browsers put after a page's title. */
+const BROWSER_NAME = /\s[-–—|]\s(google chrome|chromium|mozilla firefox|firefox|microsoft edge|brave|safari|opera|vivaldi)$/i;
 /** Who a form goes to, where only words say it. */
 const GOES_TO = /^\s*(to|cc|bcc|recipients?|send to|sent to)\s*:/i;
 /** Anything on a page that has to do with money, seen or spoken of: then a form is a payment, and its amount must be read. */
@@ -290,7 +292,7 @@ function recipients(nodes: readonly Seen[], scope: string, title: string, app: s
   const line = nodes.find((n) => TEXT.test(n.role) && /^\s*(to|recipients?)\s*:?\s+\S/i.test([n.name, n.value].filter(Boolean).join(' ')));
   if (line) return { to: oneLine([line.name, line.value].filter(Boolean).join(' ')).replace(/^(to|recipients?)\s*:?\s+/i, '') };
   // Else what the window or the page is: a conversation's name, a site's contact form. Never only the app's own name.
-  const what = bareTitle(title).replace(/\s[-–—|]\s(google chrome|chromium|mozilla firefox|firefox|microsoft edge|brave|safari|opera|vivaldi)$/i, '');
+  const what = bareTitle(title).replace(BROWSER_NAME, '');
   const alone_ = what.split(/\s[-–—|]\s/).filter((p) => p && p.toLowerCase() !== app.toLowerCase() && !isMessaging(p) && !/^(inbox|new message|compose|write|chats?|messages|home|untitled)$/i.test(p));
   if (!alone_.length) return { to: '' };
   const address = browser ? addressOf(nodes) : '';
@@ -359,14 +361,16 @@ export function inspect(given: Parameters<typeof about>[0]): Inspected {
  * at most, and words, which are all on the card. Undefined for any other: a second file, a box, a list, a field, another
  * button, more words than a card shows, or an address that says more than the site and its page. Those stay refused.
  */
-function fileOf(nodes: readonly Seen[], page: Seen, send: Seen): { to: string; shows: string[] } | undefined {
+function fileOf(nodes: readonly Seen[], page: Seen, send: Seen, title: string): { to: string; shows: string[] } | undefined {
   const to = addressOf(nodes);
   const bar = nodes.find((n) => !within(n.id, page.id) && /\baddress\b/i.test(n.name) && n.value)?.value ?? '';
-  if (!to || /[?@]/.test(bar) || to.length > 158 || !/^\W*(send|submit|upload)( (the |this |my )?file)?\W*$/i.test(send.name)) return undefined;
+  if (!to || /[?@#]/.test(bar) || to.length > 158 || !/^\W*(send|submit|upload)( (the |this |my )?file)?\W*$/i.test(send.name)) return undefined;
   const inPage = nodes.filter((n) => n !== page && within(n.id, page.id));
   const chosen = inPage.filter((n) => /button$/.test(n.role) && CHOSEN.test(n.name));
   if (chosen.length !== 1 || !within(send.id, page.id)) return undefined;
-  const words: string[] = [];
+  const called = [...new Set([title, page.name].map((t) => oneLine(bareTitle(t)).replace(BROWSER_NAME, '')).filter(Boolean))];
+  if (called.some((t) => t.length > 150 || cutShort(t, 160))) return undefined;
+  const words = called.map((t) => `Page: ${t}`);
   for (const n of inPage) {
     if (n.more || n.selected) return undefined;
     if (n === chosen[0] || n === send) continue;
@@ -378,6 +382,8 @@ function fileOf(nodes: readonly Seen[], page: Seen, send: Seen): { to: string; s
       words.push(`Field: ${oneLine(n.name)} (empty)`);
     } else if (/button|menu|tab|switch|toggle|option|image|picture|canvas|frame/.test(n.role) || cutShort(n.name, 160) || said.length > 158 || FILE.test(said) || TO.test(said) || COPY.test(said) || GOES_TO.test(said) || ADDRESS.test(said)) return undefined;
     else if (said) words.push(`Says: ${said}`);
+    // Something with no name that is no plain part of a page may be a box the page draws itself.
+    else if (!/^(group|section|form|paragraph|list|list item|table|row|cell|separator|pane|region|article|text|heading|static text|label)$/.test(n.role)) return undefined;
   }
   const shown = [...new Set(words)];
   return shown.length > 8 ? undefined : { to, shows: [`To: ${to}`, `File: ${CHOSEN.exec(chosen[0].name)![1].trim()}`, ...shown] };
@@ -411,7 +417,7 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
     const all = transactionOf(title, nodes, 400);
     // A field in a paragraph of its own says nothing of what its form hands in: then the whole window is what it is about.
     const page = browser && message && !on?.keyboard ? nodes.find(isPage) : undefined;
-    const file = page && at && !o.truncated ? fileOf(nodes, page, at) : undefined;
+    const file = page && at && !o.truncated ? fileOf(nodes, page, at, title) : undefined;
     if (file) return { details: [`To = ${file.to}`, ...all], shows: file.shows };
     if (!scope || (!message && !near.length)) {
       if (message) return { details: all, shows: [], missing: 'who it goes to and what it says' };

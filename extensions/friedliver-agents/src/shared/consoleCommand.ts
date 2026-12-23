@@ -101,7 +101,7 @@ export interface Weighed {
   verdict: 'harmless' | 'unsure' | 'harmful';
   /** What it does or may do, to go after "This command". */
   why: string;
-  /** All that was typed is harmless; only what stood at the prompt before it is not known. */
+  /** What was typed is harmless in itself; only what stood at the prompt, or whether something is asked there, is not known. */
   alone?: true;
   /** The variables there are after it, when it is harmless. */
   vars: ReadonlyMap<string, boolean>;
@@ -200,28 +200,23 @@ const BARE = new RegExp(
   `^((hold|grid|box|more)( (on|off|minor|all))?|axis( (on|off|equal|tight|square|auto|image|xy|ij|normal|manual))*|format( (long|short|compact|loose|g|e|shortg|longg|shorte|longe))*|shading (flat|interp|faceted)|colormap (${MAPS})|colorbar|close( (all|\\d+))?|clc|clf|cla|figure( \\d+)?|who|whos|pwd|dir|(help|doc|lookfor|which) \\w+|ls|pkg (list|load( (control|signal|statistics|symbolic|optim|image|io|struct|linear-algebra|geometry|interval))+)|warning (on|off))$`,
 );
 /** Given any text, they only print, join, compare or count it, or put it beside a drawing. */
-/** The first line, without what is in its texts and without a remark: "1 # max(2)" says 1. */
-const firstLine = (command: string): string =>
-  command
-    .split(/\r\n?|\n/, 1)[0]
-    .replace(/"[^"]*"|'[^']*'/g, '""')
-    .replace(/[#%].*$/, '');
 /** Nothing in it but numbers, texts and yes or no. */
-const BARE_VALUE = /^(?:TRUE|FALSE|true|false|True|False|T|F|[\s\d.,:;+\-*/^()[\]{}"'])*$/;
-/** What shows something, and gives back nothing that could be an answer. */
-const SHOWS = /^\s*(disp|display|print|printf|fprintf|puts|fdisp|cat|(plt\.)?(show|figure|plot|bar|hist|scatter|title|xlabel|ylabel|legend|grid)|help|import\b|from\b)/;
+const BARE_VALUE = /^(?:TRUE|FALSE|true|false|True|False|T|F|[\s\d.,:;+\-*/^()[\]{}"'=!<>&|~eE])*$/;
 /**
- * Whether a line may be taken for the answer to something that is asked. After a command that may well be asking
- * (`likely`), all but one that shows something, or that calls something with more than plain values ("max(1)" is 1,
- * "x = 1" too); else (`maybe`) only a bare value.
+ * Whether a command may be taken for the answer to something that is asked. Right after one that may well be asking
+ * (`likely`) anything may: "Press Enter to delete" takes any line. After that (`maybe`), a line that is only a value
+ * ("1", "1 # max(2)"), wherever it stands among the others.
  */
 export function mayAnswer(command: string, asks: 'likely' | 'maybe'): boolean {
-  const line = firstLine(command);
-  if (BARE_VALUE.test(line)) return true;
-  if (asks === 'maybe') return false;
-  if (SHOWS.test(line)) return !/^\s*(import|from)\s+\w|\(/.test(line);
-  const call = /^\s*(?:[A-Za-z_]\w*\s*(?:=|<-)\s*)?[A-Za-z_][\w.]*\s*(\(.*)$/.exec(line);
-  return !call || BARE_VALUE.test(call[1].replace(/[A-Za-z_][\w.]*\s*(?=\()/g, ''));
+  if (asks === 'likely' || !command.trim()) return true;
+  let deep = 0;
+  return command.split(/\r\n?|\n/).some((l) => {
+    const line = l.replace(/"[^"]*"|'[^']*'/g, '""').replace(/[#%].*$/, '');
+    // The rows of a matrix, the rest of a call.
+    const goesOn = deep > 0;
+    deep += (line.match(/[([{]/g)?.length ?? 0) - (line.match(/[)\]}]/g)?.length ?? 0);
+    return !goesOn && !!line.trim() && BARE_VALUE.test(line);
+  });
 }
 const TEXTS: Record<Language, ReadonlySet<string>> = {
   other: new Set(),
@@ -240,7 +235,7 @@ const TEXTS: Record<Language, ReadonlySet<string>> = {
 const READS = set('fopen open fileread imread csvread dlmread read_csv read_excel read.csv read.table read.delim readLines list.files');
 /** A file of figures, words or a picture, by its ending. What has another, or none, may be a key or a program's own settings. */
 const DATA_FILE = /\.(csv|tsv|tab|dat|data|txt|asc|xlsx?|ods|png|jpe?g|gif|bmp|tiff?|webp|md|log|out)$/i;
-const SECRET_NAME = /passw|passphrase|secret|credential|token|api.?key|private.?key|recovery|seed.?phrase|wallet|id_(rsa|dsa|ecdsa|ed25519)/i;
+const SECRET_NAME = /passw|passphrase|secret|credential|token(?!s_)|api.?key|private.?key|recovery|seed.?phrase|wallet|id_(rsa|dsa|ecdsa|ed25519)/i;
 /** Whether a file that a command names plainly may hold what is private: a hidden file or folder, the system's own, one named for a secret, or of a kind that is not known. */
 export const privateFile = (file: string): boolean =>
   !DATA_FILE.test(file) || SECRET_NAME.test(file) || file.split(/[\\/]/).some((p) => /^\.(?!\.?$)/.test(p.trim())) || /^\s*(\/(etc|proc|sys|dev|root|var|private|Library|System)\/|[A-Za-z]:[\\/](Windows|ProgramData)\b)|[\\/](AppData|Library)[\\/]|%\w+%|\$/i.test(file);
@@ -558,7 +553,7 @@ function statement(s: readonly Token[], language: Language, vars: Map<string, bo
     if (language === 'r' && !called && deep && columns.has(i)) continue;
     // An argument by its name ("bins=20"): but not one that says where to write or what to run.
     if (deep && is(s[i + 1], '=') && (language === 'python' || language === 'r')) {
-      if (/^(f|fi|fil|file\w*|con\w*|out\w*|append|key|func\w*|FUN|default\w*|callback\w*|\w*picker|picker|allow_pickle|converters|engine|backend|cmd)$/.test(k.v)) throw new Unsure(`gives “${k.v}” to a function, which FriedLiver cannot weigh`);
+      if (/^(f|fi|fil|file\w*|con\w*|out\w*|append|key|func\w*|FUN|default\w*|callback\w*|\w*picker|picker|allow_pickle|all\.files|converters|engine|backend|cmd)$/.test(k.v)) throw new Unsure(`gives “${k.v}” to a function, which FriedLiver cannot weigh`);
       continue;
     }
     const mine = !is(s[i - 1], '.') && (inner.has(k.v) || vars.has(k.v));
@@ -614,8 +609,8 @@ function texts(name: string, args: readonly Token[][], language: Language, texty
   for (const [n, a] of args.entries()) {
     if (!texty(a)) continue;
     const t = plain(a);
-    // Its place may be told by a name (file=…) that is not taken anywhere below: the first is the file.
-    if (READS.has(name) && n === 0 && t !== undefined && (name === 'list.files' ? /(^|[\\/])\.[^.\\/]/.test(t) : privateFile(t) || isPrivate(t))) throw new Unsure('may read a private file');
+    // Wherever it stands: R takes read.csv(header = FALSE, 'a.csv') too. One given by name (file=…) is not taken below.
+    if (READS.has(name) && t !== undefined && !(n === 1 && /^f?open$/.test(name) && /^r[bt]?$/.test(t)) && (name === 'list.files' ? /(^|[\\/])\.[^.\\/]/.test(t) : privateFile(t) || isPrivate(t))) throw new Unsure('may read a private file');
     if (name === 'getenv' && !(t !== undefined && WORDS.get(name)!.test(t))) throw new Unsure('may read a password or a key kept on this computer');
     if (READS.has(name) && language !== 'other' && (t !== undefined || (a.length === 3 && a[0].t === 'id' && a[1].v === '=' && a[2].t === 'str' && /^(sep|delimiter|decimal|dec|encoding|header)$/.test(a[0].v)))) continue;
     if (language === 'r' && a.length === 3 && a[0].t === 'id' && a[1].v === '=' && a[2].t === 'str' && R_SHOWN.test(a[0].v)) continue;
@@ -695,7 +690,7 @@ export function afterTyping(line: Line | undefined, text: string, weighed?: Weig
   if (nl >= 0) {
     const fine = weighed?.verdict === 'harmless';
     // A harmless command may itself have been taken as the answer, and the question asked again.
-    const asks = !weighed ? was.asks : fine ? was.asks && ('maybe' as const) : weighed.alone && was.asks !== 'likely' ? ('maybe' as const) : ('likely' as const);
+    const asks = !weighed ? was.asks : fine ? was.asks && ('maybe' as const) : weighed.alone ? ('maybe' as const) : ('likely' as const);
     return { text: text.slice(nl + 1), vars: fine ? weighed.vars : new Map(), ...(asks ? { asks } : {}) };
   }
   return { text: was.text === undefined ? undefined : was.text + text, ...(was.text === undefined ? { after: (was.after ?? '') + text } : {}), vars: was.vars, ...(was.asks ? { asks: was.asks } : {}) };

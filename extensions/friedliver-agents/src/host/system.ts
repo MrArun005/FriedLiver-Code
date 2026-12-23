@@ -3907,8 +3907,10 @@ export class SystemControl {
         const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), async (s) => this.noteDrew(app.pid, await this.ui<{ drew?: boolean }>(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s)));
         const press = async (signal: AbortSignal) => {
           if (ran) await this.sameCommand(app, ran, focus);
+          // Before the key: doing it forgets the lines.
+          const line = ran && this.lineOf(app.pid, focus, ran.place);
           await this.guarded(signal, shown);
-          if (ran) this.lines.set(`${app.pid} ${SystemControl.place(focus)}`, afterTyping(this.lineOf(app.pid, focus, ran.place), '\n', ran.weighed));
+          if (ran) this.lines.set(`${app.pid} ${SystemControl.place(focus)}`, afterTyping(line, '\n', ran.weighed));
           // Select all: typing next replaces the whole text (an overwrite, asked unless the person said so).
           if (isSelectAll(keys)) this.selectedAll.add(app.pid);
           else this.selectedAll.delete(app.pid);
@@ -4626,7 +4628,7 @@ export class SystemControl {
       return { place, weighed: { verdict: 'unsure', why: 'can’t be read', vars: new Map(), ...(alone ? { alone: true as const } : {}) }, ...(place.unnamed ? {} : { runs: 'unsure' }) };
     }
     // Only what Return ends is run; what follows the last line break is typed and stays.
-    const weighed: Weighed = place.kind !== 'language' ? weighShell(command) : line?.asks && mayAnswer(command, line.asks) ? { verdict: 'unsure', why: 'may answer something the last command asks', vars: new Map() } : weigh(command, place.language, line?.vars, isPrivate);
+    const weighed: Weighed = place.kind !== 'language' ? weighShell(command) : line?.asks && mayAnswer(command, line.asks) ? { verdict: 'unsure', why: 'may answer something the last command asks', vars: new Map(), ...(command.trim() && weigh(command, place.language, line.vars, isPrivate).verdict === 'harmless' ? { alone: true as const } : {}) } : weigh(command, place.language, line?.vars, isPrivate);
     // What a program's place with no name is, nobody says: a program written in Python runs as "python" too.
     const told = place.kind === 'language' && !place.unnamed ? true : place.kind === 'language' ? weighed.verdict === 'harmful' : weighed.verdict !== 'unsure';
     return { place, command, weighed, ...(told ? { runs: weighed.verdict } : {}) };
