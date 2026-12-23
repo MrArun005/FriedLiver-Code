@@ -11,7 +11,7 @@ import type { SystemCall } from '../src/bridge/protocol';
 import type { BridgeItem } from '../src/shared/model';
 import { answerCard, parseSay, wantsAnswer } from '../src/shared/say';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
-import { admits, newTurn, noteFailed, noteStep, unchecked, type DoneStep } from '../src/shared/unchecked';
+import { admits, newTurn, noteFailed, noteStep, unchecked, type DoneStep, notDoneLine } from '../src/shared/unchecked';
 import { disposeCores, makeCore, tmpDir } from './helpers';
 
 const step = (tool: string, text: string, over: Partial<DoneStep> = {}): DoneStep => ({ tool, target: 'app:Sheet', text, wrote: [], ...over });
@@ -175,7 +175,7 @@ describe('through a chat', () => {
     answers = () => NOTHING;
     await turn('Save it', async () => (await act(keys), 'It is saved.'), async () => (await act(keys), 'It is saved now.'));
     expect(prompts).toEqual(['Save it', expect.stringMatching(/^FriedLiver checked: your last step in Sheet had no effect/)]);
-    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toEqual(['FriedLiver asked it to check its last step in an app.']);
+    expect(items().filter((i) => i.kind === 'notice').map((i) => i.text)).toEqual(['FriedLiver asked it to check its last step in an app.', 'FriedLiver saw no change after the last step in Sheet. It may not have worked.']);
     expect(core.chat(chatId)!.busy).toBe(false);
   });
 
@@ -213,5 +213,25 @@ describe('through a chat', () => {
     answers = (c) => (c.tool === 'system_ui_say' ? 'Nothing was shown: off.' : FINE);
     await turn('What is the total?', async () => (await act(read), 'The total is 42.'));
     expect(says()).toEqual([]);
+  });
+});
+
+describe('what FriedLiver tells the person itself', () => {
+  const no = 'The user said no to this.';
+  it('names the app of a step they said no to, whatever was done after it', () => {
+    const turn = newTurn();
+    expect(notDoneLine(turn)).toBeUndefined();
+    noteFailed(turn, 'system_ui_act', 'app:Mail', no);
+    noteStep(turn, { tool: 'system_ui_act', target: 'app:Mail', text: 'Pressed “Bold”.', gated: true, wrote: [] });
+    expect(notDoneLine(turn)).toBe('You said no to a step in Mail. That step was not done.');
+  });
+  it('says so of a refused step until one of that app had a yes, and of a last step that changed nothing', () => {
+    const turn = newTurn();
+    noteFailed(turn, 'system_ui_act', 'app:Chrome', 'FriedLiver can’t tell who it goes to.');
+    expect(notDoneLine(turn)).toBe('FriedLiver refused a step in Chrome. That step was not done.');
+    noteStep(turn, { tool: 'system_ui_act', target: 'app:Chrome', text: 'Pressed “Send”.', gated: true, wrote: [] });
+    expect(notDoneLine(turn)).toBeUndefined();
+    noteStep(turn, { tool: 'system_ui_keys', target: 'app:Sheet', text: 'Not confirmed: nothing changed.', wrote: [] });
+    expect(notDoneLine(turn)).toBe('FriedLiver saw no change after the last step in Sheet. It may not have worked.');
   });
 });

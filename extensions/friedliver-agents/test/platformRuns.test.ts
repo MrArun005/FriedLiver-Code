@@ -104,9 +104,9 @@ describe('a page of nothing but words, in Edge on Windows', () => {
     const page = (...more: Seen[]): Seen[] => window([{ id: at, role: 'web page', name: 'FL upload' }, { id: `${at}.0`, role: 'heading', name: 'Upload a file' }, ...more, { id: `${at}.8`, role: 'text field', name: 'Password', value: '' }, { id: `${at}.9`, role: 'button', name: 'Send' }]);
     const send = (nodes: Seen[]) => inspect({ app: 'msedge', browser: true, risk: 'send', title: 'FL upload', nodes, truncated: false, on: { id: `${at}.9`, role: 'button', name: 'Send' } });
     const file: Seen = { id: `${at}.1`, role: 'button', name: 'Choose file: upload me.txt' };
-    expect(send(page(file))).toMatchObject({ shows: ['To: 127.0.0.1:49388/tab1.html', 'File: upload me.txt'] });
+    expect(send(page(file))).toMatchObject({ shows: ['To: 127.0.0.1:49388/tab1.html', 'File: upload me.txt', 'Says: Upload a file', 'Field: Password (empty)'] });
     expect(send(page(file)).missing).toBeUndefined();
-    for (const more of [[{ ...file, name: 'Choose file: No file chosen' }], [file, { id: `${at}.2`, role: 'text area', name: 'Message', value: 'I quit' }], [file, { id: `${at}.2`, role: 'text field', name: 'To', value: '' }], [file, { id: `${at}.2`, role: 'text', name: 'Goes to boss@x.example' }]] as Seen[][]) expect(send(page(...more)).shows, more.at(-1)!.name).not.toEqual(['To: 127.0.0.1:49388/tab1.html', 'File: upload me.txt']);
+    for (const more of [[{ ...file, name: 'Choose file: No file chosen' }], [file, { id: `${at}.2`, role: 'text area', name: 'Message', value: 'I quit' }], [file, { id: `${at}.2`, role: 'text field', name: 'To', value: '' }], [file, { id: `${at}.2`, role: 'text', name: 'Goes to boss@x.example' }]] as Seen[][]) expect(send(page(...more)).shows, more.at(-1)!.name).not.toContain('File: upload me.txt');
   });
   it("the system's own Open dialog over it is read as the window it is; a page's own dialog still needs its page", () => {
     const open: Seen[] = [{ id: '0', role: 'dialog', name: 'Open' }, { id: '0.1', role: 'combo box', name: 'File name:' }, { id: '0.2', role: 'button', name: 'Open' }, { id: '0.3', role: 'button', name: 'Cancel' }];

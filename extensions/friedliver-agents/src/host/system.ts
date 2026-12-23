@@ -39,6 +39,7 @@ import { PS_HOST_IDLE_MS, PsHost, wasCutOff, type PsChild } from './psHost';
 import { parseBudget, type Budget } from '../shared/usageMeter';
 import { applyStyle, describeStyle, type CardStyle, type StyleChange } from '../shared/cardStyle';
 import { isSensitive } from './permissions';
+import { realPath } from './paths';
 import { userSetting, type InspectedSetting } from './settings';
 import { actShow, CARD_BACK, keysShow, pointed, pointShow, resolveCardStyle, typeShow, type PointerOverlay } from './pointerOverlay';
 import { prepareAnnotate } from './annotate';
@@ -3907,7 +3908,7 @@ export class SystemControl {
         const press = async (signal: AbortSignal) => {
           if (ran) await this.sameCommand(app, ran, focus);
           await this.guarded(signal, shown);
-          if (ran) this.lines.set(`${app.pid} ${SystemControl.place(focus)}`, afterTyping(undefined, '\n', ran.weighed));
+          if (ran) this.lines.set(`${app.pid} ${SystemControl.place(focus)}`, afterTyping(this.lineOf(app.pid, focus, ran.place), '\n', ran.weighed));
           // Select all: typing next replaces the whole text (an overwrite, asked unless the person said so).
           if (isSelectAll(keys)) this.selectedAll.add(app.pid);
           else this.selectedAll.delete(app.pid);
@@ -3936,7 +3937,7 @@ export class SystemControl {
           }),
           risk,
           // A key that presses or deletes acts on what has the keyboard; a dialog's default button, or the key's own name, says what it does.
-          ...(ran ? { leaves: { ...afterTyping(undefined, '\n', ran.weighed), where: SystemControl.place(focus) } } : {}),
+          ...(ran ? { leaves: { ...afterTyping(this.lineOf(app.pid, focus, ran.place), '\n', ran.weighed), where: SystemControl.place(focus) } } : {}),
           on: { ...focus, keyboard: true, ...(ran ? { console: ran.place } : {}), ...(button || question ? { label: button || question } : keysRisk(keys.key) === 'caution' ? { label: words } : {}) },
           facts: { values: [], context: [question, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}), ...(command ? { command: true } : {}) },
           ...(command ? { command: true } : {}),
@@ -4617,13 +4618,27 @@ export class SystemControl {
     const place = consoleAt({ app: app.name, title: this.seen.get(app.pid)?.title, ...on });
     if (!place) return undefined;
     const command = await this.readCommand(app, place, on, adds);
-    if (command === undefined) return { place, weighed: { verdict: 'unsure', why: 'can’t be read', vars: new Map() }, ...(place.unnamed ? {} : { runs: 'unsure' }) };
-    // Only what Return ends is run; what follows the last line break is typed and stays.
     const line = this.lineOf(app.pid, on, place);
-    const weighed: Weighed = place.kind !== 'language' ? weighShell(command) : line?.asks && mayAnswer(command) ? { verdict: 'unsure', why: 'may answer something the last command asks', vars: new Map() } : weigh(command, place.language, line?.vars);
+    const isPrivate = (file: string) => this.privatePlace(file);
+    if (command === undefined) {
+      const typed = `${line?.text === undefined ? (line?.after ?? '') : ''}${adds ?? ''}`;
+      const alone = place.kind === 'language' && !place.history && !!typed.trim() && weigh(typed, place.language, undefined, isPrivate).verdict === 'harmless';
+      return { place, weighed: { verdict: 'unsure', why: 'can’t be read', vars: new Map(), ...(alone ? { alone: true as const } : {}) }, ...(place.unnamed ? {} : { runs: 'unsure' }) };
+    }
+    // Only what Return ends is run; what follows the last line break is typed and stays.
+    const weighed: Weighed = place.kind !== 'language' ? weighShell(command) : line?.asks && mayAnswer(command, line.asks) ? { verdict: 'unsure', why: 'may answer something the last command asks', vars: new Map() } : weigh(command, place.language, line?.vars, isPrivate);
     // What a program's place with no name is, nobody says: a program written in Python runs as "python" too.
     const told = place.kind === 'language' && !place.unnamed ? true : place.kind === 'language' ? weighed.verdict === 'harmful' : weighed.verdict !== 'unsure';
     return { place, command, weighed, ...(told ? { runs: weighed.verdict } : {}) };
+  }
+
+  /** A file a command names, in a place system_open refuses too. One named from the console's own folder is weighed by its name alone. */
+  private privatePlace(file: string): boolean {
+    const home = this.deps.home;
+    const whole = /^~(?=$|[\\/])/.test(file) ? path.join(home, file.slice(1)) : file;
+    if (!path.isAbsolute(whole)) return false;
+    const real = realPath(whole) ?? path.resolve(whole);
+    return isSensitive(real, home, [...(this.deps.sensitive ?? []), ...this.winSensitive()], 'read');
   }
 
   private noteWritten(pid: number, text: string): void {

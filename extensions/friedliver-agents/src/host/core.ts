@@ -2323,6 +2323,8 @@ export class AgentCore {
     const refused = said.length < 1000 ? modelProblem(said) : undefined;
     if (!notice && refused) notice = this.modelNotice(chatId, agent, refused, said);
     if (notice) this.items(chatId, [notice]);
+    const undone = this.requests.notDone(chatId);
+    if (undone) this.items(chatId, [{ kind: 'notice', tone: 'info', text: undone }]);
     const chat = this.chat(chatId);
     if (chat) {
       this.options.ui.turnEnded?.({ chatId, agent: chat.agent, title: chat.title, stopReason, failure: notice?.kind === 'notice' && notice.tone === 'error' ? notice : undefined, files: files.length, byUser });

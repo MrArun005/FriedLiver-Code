@@ -66,8 +66,14 @@ export interface Line {
   text: string | undefined;
   /** The variables that commands weighed harmless have set, and whether each may hold a text. */
   vars: ReadonlyMap<string, boolean>;
-  /** What ran last was not known to be harmless: it may be asking something now, and a word typed here answers it. */
-  asks?: true;
+  /**
+   * What ran last was not known to be harmless: it may be asking something now, and what is typed here answers it.
+   * `maybe`: a harmless command went after it, or only what stood at the prompt before was not known: a bare value alone
+   * is taken for an answer then.
+   */
+  asks?: 'likely' | 'maybe';
+  /** With `text` not known: what was typed there since. */
+  after?: string;
 }
 export const EMPTY_LINE: Line = { text: '', vars: new Map() };
 
@@ -95,6 +101,8 @@ export interface Weighed {
   verdict: 'harmless' | 'unsure' | 'harmful';
   /** What it does or may do, to go after "This command". */
   why: string;
+  /** All that was typed is harmless; only what stood at the prompt before it is not known. */
+  alone?: true;
   /** The variables there are after it, when it is harmless. */
   vars: ReadonlyMap<string, boolean>;
 }
@@ -185,20 +193,41 @@ const WORKS_OUT = set('solve simplify expand subs vpa int limit taylor laplace')
 const GIVES_TEXT = set('names colnames rownames letters LETTERS dict keys columns index weekday calendar who whos which help dir what doc class pkg num2str mat2str int2str sprintf strcat strsplit strjoin strtrim strrep upper lower toupper tolower regexp regexprep blanks date datestr fullfile fileparts pwd getenv fgetl fgets fscanf fread fileread textscan textread importdata xlsread fieldnames cell2mat dec2bin dec2hex read readline readlines str repr join read_csv read_excel paste paste0 substr gsub sub readLines');
 /** Given a text, they make a thing that is none. */
 const MAKES_THING = set('csvread dlmread imread symbols Symbol sym syms fopen figure axes subplot plot size length numel exist str2double strcmp strcmpi len int float');
-const MODULES = /^(math|cmath|statistics|random|fractions|decimal|itertools|collections|datetime|time|numpy(\.(linalg|random|fft))?|scipy(\.(stats|optimize|integrate|linalg|signal|interpolate|constants))?|sympy|pandas|matplotlib(\.pyplot)?)$/;
+const MODULES = /^(math|cmath|statistics|random|fractions|decimal|itertools|collections|datetime|time|json|numpy(\.(linalg|random|fft))?|scipy(\.(stats|optimize|integrate|linalg|signal|interpolate|constants))?|sympy|pandas|matplotlib(\.pyplot)?)$/;
 /** Octave's and MATLAB's way without brackets ("hold on"): only of these, with the words they are known to take. */
 const MAPS = 'jet|hsv|gray|hot|cool|parula|viridis|bone|copper|spring|summer|autumn|winter|pink|lines|default';
 const BARE = new RegExp(
-  `^((hold|grid|box|more)( (on|off|minor|all))?|axis( (on|off|equal|tight|square|auto|image|xy|ij|normal|manual))*|format( (long|short|compact|loose|g|e|shortg|longg|shorte|longe))*|shading (flat|interp|faceted)|colormap (${MAPS})|colorbar|close( (all|\\d+))?|clc|clf|cla|figure( \\d+)?|who|whos|pwd|dir|(help|doc|lookfor|which) \\w+|pkg (list|load( (control|signal|statistics|symbolic|optim|image|io|struct|linear-algebra|geometry|interval))+)|warning (on|off))$`,
+  `^((hold|grid|box|more)( (on|off|minor|all))?|axis( (on|off|equal|tight|square|auto|image|xy|ij|normal|manual))*|format( (long|short|compact|loose|g|e|shortg|longg|shorte|longe))*|shading (flat|interp|faceted)|colormap (${MAPS})|colorbar|close( (all|\\d+))?|clc|clf|cla|figure( \\d+)?|who|whos|pwd|dir|(help|doc|lookfor|which) \\w+|ls|pkg (list|load( (control|signal|statistics|symbolic|optim|image|io|struct|linear-algebra|geometry|interval))+)|warning (on|off))$`,
 );
 /** Given any text, they only print, join, compare or count it, or put it beside a drawing. */
-/** Calls nothing by its name: where something is asked, it may be the answer ("1 2", "y", "x = 1"). */
-export const mayAnswer = (command: string): boolean => !/[A-Za-z_][\w.]*\s*\(|^\s*(import|from)\s+\w/.test(command.split('\n', 1)[0]);
+/** The first line, without what is in its texts and without a remark: "1 # max(2)" says 1. */
+const firstLine = (command: string): string =>
+  command
+    .split(/\r\n?|\n/, 1)[0]
+    .replace(/"[^"]*"|'[^']*'/g, '""')
+    .replace(/[#%].*$/, '');
+/** Nothing in it but numbers, texts and yes or no. */
+const BARE_VALUE = /^(?:TRUE|FALSE|true|false|True|False|T|F|[\s\d.,:;+\-*/^()[\]{}"'])*$/;
+/** What shows something, and gives back nothing that could be an answer. */
+const SHOWS = /^\s*(disp|display|print|printf|fprintf|puts|fdisp|cat|(plt\.)?(show|figure|plot|bar|hist|scatter|title|xlabel|ylabel|legend|grid)|help|import\b|from\b)/;
+/**
+ * Whether a line may be taken for the answer to something that is asked. After a command that may well be asking
+ * (`likely`), all but one that shows something, or that calls something with more than plain values ("max(1)" is 1,
+ * "x = 1" too); else (`maybe`) only a bare value.
+ */
+export function mayAnswer(command: string, asks: 'likely' | 'maybe'): boolean {
+  const line = firstLine(command);
+  if (BARE_VALUE.test(line)) return true;
+  if (asks === 'maybe') return false;
+  if (SHOWS.test(line)) return !/^\s*(import|from)\s+\w|\(/.test(line);
+  const call = /^\s*(?:[A-Za-z_]\w*\s*(?:=|<-)\s*)?[A-Za-z_][\w.]*\s*(\(.*)$/.exec(line);
+  return !call || BARE_VALUE.test(call[1].replace(/[A-Za-z_][\w.]*\s*(?=\()/g, ''));
+}
 const TEXTS: Record<Language, ReadonlySet<string>> = {
   other: new Set(),
   matlab: set(`disp display printf fprintf puts fputs fdisp num2str mat2str int2str str2double sprintf strcat strsplit strjoin strtrim strrep strfind strcmp
     strcmpi strncmp upper lower toupper tolower length numel size size_equal ndims rows columns isempty ischar iscellstr isnumeric iscell isstruct isfield
-    ismember cell struct fieldnames double isa exist unique cell2mat num2cell datestr repmat fliplr horzcat vertcat cat fullfile fileparts getenv`),
+    ismember cell struct fieldnames double isa exist unique cell2mat num2cell datestr repmat fliplr horzcat vertcat cat fullfile fileparts`),
   python: set(`print len str int float format join split strip lstrip rstrip lower upper title startswith endswith count index append extend insert sorted list set
     tuple dict zip enumerate repr ord type isinstance min max bool keys values items get update array asarray Series DataFrame Counter defaultdict groupby
     sort_values set_index dropna fillna astype pivot_table loc iloc xlabel ylabel legend set_title set_xlabel set_ylabel annotate axis grid xticks yticks
@@ -209,6 +238,13 @@ const TEXTS: Record<Language, ReadonlySet<string>> = {
 };
 /** They read a file, by its name given plainly. */
 const READS = set('fopen open fileread imread csvread dlmread read_csv read_excel read.csv read.table read.delim readLines list.files');
+/** A file of figures, words or a picture, by its ending. What has another, or none, may be a key or a program's own settings. */
+const DATA_FILE = /\.(csv|tsv|tab|dat|data|txt|asc|xlsx?|ods|png|jpe?g|gif|bmp|tiff?|webp|md|log|out)$/i;
+const SECRET_NAME = /passw|passphrase|secret|credential|token|api.?key|private.?key|recovery|seed.?phrase|wallet|id_(rsa|dsa|ecdsa|ed25519)/i;
+/** Whether a file that a command names plainly may hold what is private: a hidden file or folder, the system's own, one named for a secret, or of a kind that is not known. */
+export const privateFile = (file: string): boolean =>
+  !DATA_FILE.test(file) || SECRET_NAME.test(file) || file.split(/[\\/]/).some((p) => /^\.(?!\.?$)/.test(p.trim())) || /^\s*(\/(etc|proc|sys|dev|root|var|private|Library|System)\/|[A-Za-z]:[\\/](Windows|ProgramData)\b)|[\\/](AppData|Library)[\\/]|%\w+%|\$/i.test(file);
+
 /** The only words these take. */
 const WORDS: ReadonlyMap<string, RegExp> = new Map([
   ...'hold grid box more'.split(' ').map((n) => [n, /^(on|off|minor)$/i] as const),
@@ -220,6 +256,7 @@ const WORDS: ReadonlyMap<string, RegExp> = new Map([
   ...'cellfun arrayfun structfun'.split(' ').map((n) => [n, /^uniformoutput$/i] as const),
   ...'sum max min'.split(' ').map((n) => [n, /^all$/i] as const),
   ...'zeros ones'.split(' ').map((n) => [n, /^(u?int(8|16|32|64)|single|double)$/i] as const),
+  ['getenv', /^(HOME|USER|LANG|PWD|TMPDIR)$/],
   ['norm', /^(fro|inf)$/i],
   ['sort', /^(ascend|descend)$/i],
   ['conv', /^(same|full|valid)$/i],
@@ -379,7 +416,7 @@ function statements(all: readonly Token[], language: Language): Token[][] {
 }
 
 /** Weighs a command in a language's own console. `known`: the variables harmless commands before it have set. */
-export function weigh(command: string, language: Language, known: ReadonlyMap<string, boolean> = new Map()): Weighed {
+export function weigh(command: string, language: Language, known: ReadonlyMap<string, boolean> = new Map(), isPrivate: (file: string) => boolean = () => false): Weighed {
   const text = command.replace(/\r\n?/g, '\n');
   const vars = new Map(known);
   const no = (why: string, verdict: Weighed['verdict'] = 'unsure'): Weighed => ({ verdict, why, vars: new Map() });
@@ -425,7 +462,7 @@ export function weigh(command: string, language: Language, known: ReadonlyMap<st
         const [from, colon, to] = s.slice(at + 1);
         open.push({ before: new Set(vars.keys()), sure: word === 'for' && !leaves && at > 0 && from?.t === 'num' && colon?.v === ':' && to?.t === 'num' && Number(from.v) <= Number(to.v) && (s.length === at + 4 || s[at + 4].v === ')') });
       }
-      statement(s, language, vars);
+      statement(s, language, vars, isPrivate);
     }
     for (const b of open.reverse()) if (!b.sure) for (const v of [...vars.keys()]) if (!b.before.has(v)) vars.delete(v);
   } catch (err) {
@@ -436,7 +473,7 @@ export function weigh(command: string, language: Language, known: ReadonlyMap<st
 }
 
 /** One statement: every name in it must be known. What it sets is added to `vars` when it is done, not before. */
-function statement(s: readonly Token[], language: Language, vars: Map<string, boolean>): void {
+function statement(s: readonly Token[], language: Language, vars: Map<string, boolean>, isPrivate: (file: string) => boolean): void {
   const is = (k: Token | undefined, v: string) => k?.t === 'op' && k.v === v;
   if (language === 'python' && /^(import|from)$/.test(s[0].v)) return imports(s, vars);
   // "hold on" on a line with other commands.
@@ -548,7 +585,7 @@ function statement(s: readonly Token[], language: Language, vars: Map<string, bo
         if (texty(a) && !whole && !some) throw new Unsure(`gives “${k.v}” a text that is put together`);
         if (whole && (language === 'python' || WORKS_OUT.has(k.v)) && !READS.has(k.v) && !/^[\w\s+\-*/^=.,()]*$/.test(a[0].v)) throw new Unsure(`gives “${k.v}” a text to work out`);
       }
-    texts(k.v, args, language, texty);
+    texts(k.v, args, language, texty, isPrivate);
   }
   const from = eq > 0 ? s.slice(eq + 1) : s;
   const only = from[0]?.t === 'id' && MAKES_THING.has(from[0].v) && is(from[1], '(') && !inner.size && argsAt(from, 1).reduce((n, a) => n + a.length + 1, 2) >= from.length;
@@ -568,19 +605,22 @@ const VALUES: Partial<Record<Language, ReadonlySet<string>>> = {
 /** What a drawing in Python is told by name. */
 const PY_SHOWN = /^(label|labels|color|c|linestyle|ls|marker|title|xlabel|ylabel|loc|fontsize|alpha|edgecolor|facecolor|cmap|align|ha|va|fmt|by|on|name|columns|index)$/;
 /** A property of a drawing that is a text. */
-const TEXT_PROPERTY = /^(name|tag|string|title|userdata|type|filename|fontname|units|pointer|tooltip\w*|\w*label\w*)$/i;
+const TEXT_PROPERTY = /^(name|displayname|tag|string|title|userdata|type|filename|fontname|units|pointer|tooltip\w*|\w*label\w*)$/i;
 /** What a known function may be given as text: any, for what only shows it; else only the words it is known to take. */
-function texts(name: string, args: readonly Token[][], language: Language, texty: (part: readonly Token[]) => boolean): void {
+function texts(name: string, args: readonly Token[][], language: Language, texty: (part: readonly Token[]) => boolean, isPrivate: (file: string) => boolean): void {
   const plain = (a: readonly Token[]) => (a.length === 1 && a[0].t === 'str' ? a[0].v : undefined);
   const no = () => new Unsure(`gives “${name}” a text, which it may run or write to`);
   if (TEXTS[language].has(name)) return;
   for (const [n, a] of args.entries()) {
     if (!texty(a)) continue;
     const t = plain(a);
+    // Its place may be told by a name (file=…) that is not taken anywhere below: the first is the file.
+    if (READS.has(name) && n === 0 && t !== undefined && (name === 'list.files' ? /(^|[\\/])\.[^.\\/]/.test(t) : privateFile(t) || isPrivate(t))) throw new Unsure('may read a private file');
+    if (name === 'getenv' && !(t !== undefined && WORDS.get(name)!.test(t))) throw new Unsure('may read a password or a key kept on this computer');
     if (READS.has(name) && language !== 'other' && (t !== undefined || (a.length === 3 && a[0].t === 'id' && a[1].v === '=' && a[2].t === 'str' && /^(sep|delimiter|decimal|dec|encoding|header)$/.test(a[0].v)))) continue;
     if (language === 'r' && a.length === 3 && a[0].t === 'id' && a[1].v === '=' && a[2].t === 'str' && R_SHOWN.test(a[0].v)) continue;
     if (language !== 'r' && t !== undefined && WORDS.get(name)?.test(t)) continue;
-    if (language === 'python' && a.length === 3 && a[0].t === 'id' && a[1].v === '=' && a[2].t === 'str' && PY_SHOWN.test(a[0].v)) continue;
+    if (language === 'python' && a.length === 3 && a[0].t === 'id' && a[1].v === '=' && a[2].t === 'str' && (PY_SHOWN.test(a[0].v) || (name === 'plot' && /^[xy]$/.test(a[0].v)))) continue;
     if (language === 'python' && name === 'plot' && n && t !== undefined && LOOKS.test(t)) continue;
     if (language === 'matlab' && DRAWS.has(name)) {
       if (n && SHOWN.test(plain(args[n - 1]) ?? '')) continue;
@@ -651,8 +691,12 @@ export function weighShell(command: string): Weighed {
 /** What is there after `text` was typed at a prompt that held `line`: the last line of it, when Return was among it. */
 export function afterTyping(line: Line | undefined, text: string, weighed?: Weighed): Line {
   const nl = Math.max(text.lastIndexOf('\n'), text.lastIndexOf('\r'));
-  if (nl >= 0) return { text: text.slice(nl + 1), vars: weighed?.verdict === 'harmless' ? weighed.vars : new Map(), ...(weighed && weighed.verdict !== 'harmless' ? { asks: true as const } : {}) };
   const was = line ?? EMPTY_LINE;
-  const asks = was.asks ? { asks: true as const } : {};
-  return { text: was.text === undefined ? undefined : was.text + text, vars: was.vars, ...asks };
+  if (nl >= 0) {
+    const fine = weighed?.verdict === 'harmless';
+    // A harmless command may itself have been taken as the answer, and the question asked again.
+    const asks = !weighed ? was.asks : fine ? was.asks && ('maybe' as const) : weighed.alone && was.asks !== 'likely' ? ('maybe' as const) : ('likely' as const);
+    return { text: text.slice(nl + 1), vars: fine ? weighed.vars : new Map(), ...(asks ? { asks } : {}) };
+  }
+  return { text: was.text === undefined ? undefined : was.text + text, ...(was.text === undefined ? { after: (was.after ?? '') + text } : {}), vars: was.vars, ...(was.asks ? { asks: was.asks } : {}) };
 }

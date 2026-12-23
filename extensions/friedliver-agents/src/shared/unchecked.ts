@@ -13,6 +13,8 @@ export interface TurnCheck {
   refused?: { target: string; byPerson: boolean; since?: true };
   /** The app where the last step had no effect that could be seen, until one there has. */
   still?: string;
+  /** Steps that were not done, by app, for the person's own line at the end: whatever the agent says of them. */
+  notDone?: Map<string, 'person' | 'refused'>;
   /** The agent was told what is open. */
   told?: true;
   /** The file last named by its whole path in a step (a Save box): there at the end, or the save did not happen. */
@@ -49,6 +51,7 @@ export function noteStep(turn: TurnCheck, s: DoneStep): void {
   // What was shown before another step was not the answer it ends with.
   delete turn.shown;
   if (s.gated && turn.refused?.target === s.target) delete turn.refused;
+  if (s.gated && turn.notDone?.get(s.target) === 'refused') turn.notDone.delete(s.target);
   if (s.tool.startsWith('system_ui_') || s.tool === 'system_screenshot_window' || s.tool === 'system_open') turn.apps = true;
   const open = turn.open;
   // Only what FriedLiver says, never the window's words after it: a page cannot open or close anything here.
@@ -81,7 +84,10 @@ export function noteFailed(turn: TurnCheck, tool: string, target: string, why = 
   if (!ACTS.has(tool) && !OTHERS.test(tool)) return;
   delete turn.shown;
   const byPerson = /\b(user|person) (said no|declined|denied|did not allow|didn['’]t allow)\b|\bdenied by the (user|person)\b/i.test(why);
-  if (byPerson || /can['’]t (tell|be approved)|was not approved|Nobody answered/.test(why)) turn.refused = { target, byPerson };
+  if (byPerson || /can['’]t (tell|be approved)|was not approved|Nobody answered/.test(why)) {
+    turn.refused = { target, byPerson };
+    (turn.notDone ??= new Map()).set(target, byPerson || turn.notDone.get(target) === 'person' ? 'person' : 'refused');
+  }
   if (byPerson) return;
   if (ACTS.has(tool)) turn.apps = true;
   turn.open = { target, seen: true, failed: true, tool };
@@ -138,4 +144,20 @@ export function unchecked(turn: TurnCheck, asked: string, exists: (file: string)
   if (!open && turn.still && !file && claimed(last, /\bsaved\b/i)) return `FriedLiver checked: nothing it could see changed in ${turn.still.replace(/^app:/, '')} when it was saved. Look for the file itself, or for what the window says of it, and say only what is so.`;
   const why = file && exists(file.replace(/[\\/][^\\/]*$/, '')) && !exists(file) ? `there is no file ${file}` : open && `your last step in ${open.target.replace(/^app:/, '') || 'the app'} ${open.failed ? 'was not done' : open.seen ? 'had no effect it could see' : 'was not looked at'}`;
   return why && `FriedLiver checked: ${why}. Look now, and put it right if it did not work; then say what is true. Do not do again what did work. The request was: “${asked.replace(/\s+/g, ' ').trim().slice(0, 1000)}”`;
+}
+
+/**
+ * What FriedLiver tells the person itself when a turn ends, whatever the agent said and in whatever words: which app had a
+ * step that they said no to or that was refused, or where the last step changed nothing that could be seen.
+ */
+export function notDoneLine(turn: TurnCheck): string | undefined {
+  const name = (target: string) => target.replace(/^app:/, '') || 'an app';
+  const by = (who: 'person' | 'refused') => [...(turn.notDone ?? [])].filter(([, w]) => w === who).map(([t]) => name(t)).join(', ');
+  const [person, refused] = [by('person'), by('refused')];
+  const lines = [
+    person && `You said no to a step in ${person}. That step was not done.`,
+    refused && `FriedLiver refused a step in ${refused}. That step was not done.`,
+    turn.still && !turn.notDone?.has(turn.still) && `FriedLiver saw no change after the last step in ${name(turn.still)}. It may not have worked.`,
+  ].filter(Boolean);
+  return lines.length ? lines.join(' ') : undefined;
 }

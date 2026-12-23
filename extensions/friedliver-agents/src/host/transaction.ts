@@ -354,6 +354,35 @@ export function inspect(given: Parameters<typeof about>[0]): Inspected {
   return { ...found, details: [...found.details, ...words], shows: [...found.shows, ...button] };
 }
 
+/**
+ * A page that hands one chosen file to its own site, and does nothing else: one file button, "Send", an empty password box
+ * at most, and words, which are all on the card. Undefined for any other: a second file, a box, a list, a field, another
+ * button, more words than a card shows, or an address that says more than the site and its page. Those stay refused.
+ */
+function fileOf(nodes: readonly Seen[], page: Seen, send: Seen): { to: string; shows: string[] } | undefined {
+  const to = addressOf(nodes);
+  const bar = nodes.find((n) => !within(n.id, page.id) && /\baddress\b/i.test(n.name) && n.value)?.value ?? '';
+  if (!to || /[?@]/.test(bar) || to.length > 158 || !/^\W*(send|submit|upload)( (the |this |my )?file)?\W*$/i.test(send.name)) return undefined;
+  const inPage = nodes.filter((n) => n !== page && within(n.id, page.id));
+  const chosen = inPage.filter((n) => /button$/.test(n.role) && CHOSEN.test(n.name));
+  if (chosen.length !== 1 || !within(send.id, page.id)) return undefined;
+  const words: string[] = [];
+  for (const n of inPage) {
+    if (n.more || n.selected) return undefined;
+    if (n === chosen[0] || n === send) continue;
+    const said = oneLine([n.name, n.value].filter(Boolean).join(' '));
+    // The file box's own label and its file's name, told again as its parts.
+    if (within(n.id, chosen[0].id) && TEXT.test(n.role) && chosen[0].name.includes(said)) continue;
+    if (HOLDS.test(n.role) || FIELD.test(n.role)) {
+      if (n.role !== 'text field' || n.value?.trim() || !/^\W*password\W*$/i.test(n.name)) return undefined;
+      words.push(`Field: ${oneLine(n.name)} (empty)`);
+    } else if (/button|menu|tab|switch|toggle|option|image|picture|canvas|frame/.test(n.role) || cutShort(n.name, 160) || said.length > 158 || FILE.test(said) || TO.test(said) || COPY.test(said) || GOES_TO.test(said) || ADDRESS.test(said)) return undefined;
+    else if (said) words.push(`Says: ${said}`);
+  }
+  const shown = [...new Set(words)];
+  return shown.length > 8 ? undefined : { to, shows: [`To: ${to}`, `File: ${CHOSEN.exec(chosen[0].name)![1].trim()}`, ...shown] };
+}
+
 function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; nodes: readonly Seen[]; truncated: boolean; on?: ActedOn; scope?: string }): Inspected {
   const { app, browser, risk, title, on } = o;
   const nodes = pagesNamed(o.nodes, browser);
@@ -381,11 +410,9 @@ function about(o: { app: string; browser: boolean; risk: UiRisk; title: string; 
     const message = field || on?.keyboard ? sends(on?.label ?? '') || isMessaging(app) || namesComposer(at?.name ?? on?.name ?? '') || near.some((n) => sends(n.name)) : sends(label);
     const all = transactionOf(title, nodes, 400);
     // A field in a paragraph of its own says nothing of what its form hands in: then the whole window is what it is about.
-    // A page's "Send" beside a file that was chosen, with nothing written and no field for whom: it hands that file to the site.
     const page = browser && message && !on?.keyboard ? nodes.find(isPage) : undefined;
-    const files = page ? nodes.filter((n) => within(n.id, page.id) && CHOSEN.test(n.name)).map((n) => CHOSEN.exec(n.name)![1].trim()) : [];
-    const site = addressOf(nodes);
-    if (page && files.length && site && !o.truncated && !nodes.some((n) => within(n.id, page.id) && ((FIELD.test(n.role) && (!!n.value?.trim() || !/\bpassword\b/i.test(n.name))) || TO.test(n.name) || COPY.test(n.name) || GOES_TO.test(n.name) || ADDRESS.test(n.name)))) return { details: [`To = ${site}`, ...all], shows: [`To: ${site}`, `File: ${files.join(', ')}`] };
+    const file = page && at && !o.truncated ? fileOf(nodes, page, at) : undefined;
+    if (file) return { details: [`To = ${file.to}`, ...all], shows: file.shows };
     if (!scope || (!message && !near.length)) {
       if (message) return { details: all, shows: [], missing: 'who it goes to and what it says' };
       return { details: [...keyboard, ...all], shows: fields(all), ...(o.truncated ? { missing: 'all of the window' } : {}) };
