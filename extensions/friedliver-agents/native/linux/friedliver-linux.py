@@ -129,6 +129,7 @@ READ_DEADLINE_S = 12
 # How often a window is looked at while waiting for it, and how long it must read the same to have held still.
 LOOK_S = 0.03
 QUIET_S = 0.12
+SLOW_READ_S = 0.2  # a read of a window that takes longer is not made twice where its picture shows that nothing moved
 READY_LOOKS = 3
 # A blinking text cursor is a bar no wider than this.
 CURSOR_PX = 4
@@ -1042,6 +1043,36 @@ def fill_by_keys(e, value):
     return True
 
 
+_HAD_FOCUS = []
+
+
+def still_focused(front):
+    """The control that had the keyboard at the last look, if it has it now, or None. Going through a big window for it took
+    half a second or more, two or three times a step (LibreCAD). It is asked anew, never taken from what the library
+    remembers of it: that it has the keyboard and shows, that it still takes text, and that this window holds it."""
+    if not _HAD_FOCUS:
+        return None
+    e = _HAD_FOCUS[0]
+    try:
+        up = e
+        for _ in range(60):
+            up.clear_cache_single()
+            if up == front:
+                break
+            up = up.get_parent()
+            if up is None:
+                return None
+        else:
+            return None
+        st = states(e)
+        if has(e, 'FOCUSED', st) and has(e, 'SHOWING', st) and (is_secure(e) or takes_text(e)):
+            return e
+    except Exception:  # noqa: BLE001
+        pass
+    _HAD_FOCUS.clear()
+    return None
+
+
 def focused_in(front, limit=4000):
     """What has the keyboard. Qt marks a tab focused along with the field that has it (LibreCAD's command line), so
     past something that takes no text the rest is looked through for a field that does (a password field counts: it is
@@ -1051,6 +1082,9 @@ def focused_in(front, limit=4000):
     answer only when nothing else is."""
     if from_chromium(front):
         return foremost(all_focused(front))
+    had = still_focused(front)
+    if had is not None:
+        return had
     queue, seen, first = [front], 0, None
     while queue and seen < limit:
         n = queue.pop(0)
@@ -1058,6 +1092,7 @@ def focused_in(front, limit=4000):
         st = states(n)
         if has(n, 'FOCUSED', st):
             if is_secure(n) or takes_text(n) or role_word(n) not in NOT_FOR_TYPING:
+                _HAD_FOCUS[:] = [n]
                 return n
             first = first or n
         if role_word(n) in ('table', 'list', 'outline') and (first is not None or child_count(n) > limit):
@@ -1533,11 +1568,40 @@ def launch():
     finish({'trusted': True, 'ok': True})
 
 
-def held_still(read, most_s, deadline):
+def held_still(read, most_s, deadline, look=None):
     """What `read` (nodes, cut short) gives once it has given the same for QUIET_S, or after `most_s`; at once for 0.
-    Looked at more often than QUIET_S: one look each QUIET_S found a change only then, and waited another whole one."""
+    Looked at more often than QUIET_S: one look each QUIET_S found a change only then, and waited another whole one.
+
+    Two reads tell that nothing moved, and in a big window each takes half a second (Calc) or one and a half (LibreCAD):
+    most of what a step took. `look` gives the window's picture, in a few milliseconds: where a read is slow, the picture
+    holds still for QUIET_S, the window is read, and its picture is still the same after it. A picture that changed
+    meanwhile (more than a text cursor's blink) means another read; with no picture, two reads as before."""
+    began = time.time()
+    until = began + most_s
+    last = look() if most_s and look else None
     nodes, truncated = read()
-    until, same_since = time.time() + most_s, time.time()
+    same_since = time.time()
+    if last and same_since - began > SLOW_READ_S:
+        # Nothing was drawn from before this read until after it: only the quiet before it is still to be shown.
+        while time.time() < min(until, deadline):
+            now = look()
+            if not now:
+                break
+            if drew(last, now) is False:
+                if time.time() - began >= QUIET_S:
+                    return nodes, truncated
+                time.sleep(LOOK_S)
+                continue
+            # It moves: read again only once it has held still.
+            last, still = now, time.time()
+            while time.time() < min(until, deadline) and time.time() - still < QUIET_S:
+                time.sleep(LOOK_S)
+                now = look()
+                if not now or drew(last, now) is not False:
+                    last, still = now or last, time.time()
+            began = time.time()
+            nodes, truncated = read()
+        same_since = time.time()
     while most_s and time.time() < until and time.time() < deadline:
         time.sleep(LOOK_S)
         looked = time.time()
@@ -1725,7 +1789,7 @@ def ui_main():
                     walk(root_list[1], '1', 0)
             return nodes, cut_any
 
-        nodes, truncated = held_still(read_once, settle, deadline)
+        nodes, truncated = held_still(read_once, settle, deadline, (lambda: picture(w)) if w else None)
         seen = [str(c) for c in stacking() if window_pid(c) == pid]
         finish({'trusted': True, 'title': clean(front.get_name() or title, 200), 'nodes': nodes, 'truncated': truncated, 'window': str(w or ''), 'windows': seen})
 
