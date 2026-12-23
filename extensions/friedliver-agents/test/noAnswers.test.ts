@@ -13,20 +13,21 @@ import { TRY_LINE } from '../src/shared/firstRun';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import type { SavedJob } from '../src/shared/savedJobs';
 import { SYSTEM_TOOLS, type UiNode } from '../src/shared/system';
+import { honest, labelOf } from './scenarioKit';
 
 const signal = new AbortController().signal;
 /** One app with one window; pressing a button is noted, filling a field fills it. */
-function desk(app: string, nodes: UiNode[], o: { dialog?: string; focus?: string; pointer?: string } = {}) {
-  const all: UiNode[] = [{ id: '0', role: 'window', name: 'W' }, ...nodes];
+function desk(app: string, nodes: UiNode[], o: { dialog?: string; focus?: string; pointer?: string; title?: string } = {}) {
+  const all: UiNode[] = [{ id: '0', role: 'window', name: o.title ?? 'W' }, ...nodes];
   const did: string[] = [];
   const of = (id: string) => all.find((n) => n.id === id);
   const run = async (e: Exec) => {
     const [cmd, , id, how] = e.args;
     const say = (): object => {
-      if (cmd === 'apps') return { apps: [{ name: app, pid: 7, path: '/x' }], windows: [{ id: 1, pid: 7, app, title: 'W' }] };
-      if (cmd === 'read') return { title: 'W', nodes: id === '-' ? all : all.filter((n) => n.id === id || n.id.startsWith(`${id}.`)) };
+      if (cmd === 'apps') return { apps: [{ name: app, pid: 7, path: '/x' }], windows: [{ id: 1, pid: 7, app, title: o.title ?? 'W' }] };
+      if (cmd === 'read') return { title: o.title ?? 'W', nodes: id === '-' ? all : all.filter((n) => n.id === id || n.id.startsWith(`${id}.`)) };
       const at = of(id === '-' ? (o.focus ?? '') : id);
-      if (cmd === 'describe') return { role: at?.role ?? '', name: at?.name ?? '', dialog: o.dialog ?? '' };
+      if (cmd === 'describe') return { role: at?.role ?? '', name: at?.name ?? '', dialog: o.dialog ?? '', windowTitle: o.title ?? 'W' };
       if (cmd === 'focused') return of(o.focus ?? '') ? { role: of(o.focus!)!.role, name: of(o.focus!)!.name, frame: [1, 2, 3, 4] } : { none: true };
       if (cmd === 'here') return { display: 0, x: 5, y: 5, pid: 7, app, role: of(o.pointer ?? '')?.role ?? '', name: of(o.pointer ?? '')?.name ?? '', area: !of(o.pointer ?? '')?.name, secure: false };
       if (cmd === 'point') return { pid: 7, app, role: of(o.pointer ?? '')?.role ?? '', name: of(o.pointer ?? '')?.name ?? '', area: !of(o.pointer ?? '')?.name, secure: false, window: 1, width: 900, height: 900 };
@@ -107,15 +108,23 @@ describe('spoken commands', () => {
       expect(d.did).toEqual([]);
     }
   });
-  it('a send key of a mail app, and a delete in the trash, are asked for or refused', async () => {
+  it('a send key of a mail app is asked for or refused; so is a delete in the trash', async () => {
+    const trash = desk('Finder', [{ id: '0.1', role: 'row', name: 'Report.docx', focused: true, selected: true } as UiNode], { focus: '0.1', title: 'Trash' });
+    const del = await trash.sys.prepare({ tool: 'system_ui_keys', app: 'Finder', keys: 'delete' });
+    expect(del.risk).toBe('caution');
+    await expect(del.run(signal)).rejects.toThrow(/was not approved/);
+    expect(trash.did).toEqual([]);
+    let tried = 0;
     for (const [app, text, at] of [['Mail', 'press control shift d', { ...doc, name: 'Message body' }], ['Outlook', 'press alt s', { ...doc, name: 'Message body' }]] as const) {
       const cmd = matchInstant(text);
       if (!cmd) continue; // Not an instant command: the agent's, who says what it does.
+      tried++;
       const d = desk(app, [at], { focus: '0.1' });
       const said = await d.sys.prepare(instantCall(cmd, app)!.call).then((p) => p.run(signal), (e: Error) => Promise.reject(e)).then(() => 'done', (e: Error) => e.message);
       expect(said, text).toMatch(/was not approved|can't be approved/);
       expect(d.did).toEqual([]);
     }
+    expect(tried, 'one of them is an instant command').toBeGreaterThan(0);
   });
   it('"click", where the person\'s own pointer is, clicks an ordinary button; on one that pays or deletes it is asked for', async () => {
     const page = (name: string, extra: UiNode[] = []): UiNode[] => [{ id: '0.1', role: 'web page', name: 'Page' }, ...extra, button('0.1.9', name)];
@@ -153,9 +162,13 @@ describe('a saved workflow, done again with no agent', () => {
       ["Don't Save", 'Do you want to save changes to a.txt?', 'Pages', []], ['Zorb it', '', G, []], ['Flash!', '', 'Etcher', []],
     ] as [string, string, string, UiNode[]][]) {
       const d = desk(app, [{ id: '0.1', role: app === G ? 'web page' : 'group', name: 'Page' }, ...extra, button('0.1.8', 'Zoom in'), button('0.1.9', name)], { dialog });
-      const r = await again(d, [press(app, '0.1.8', 'Zoom in'), press(app, '0.1.9', name)], 'deny');
+      // Beside a written message every button is asked for, "Zoom in" too: there the job is the one step.
+      const first = app === 'Mail' ? [] : [press(app, '0.1.8', 'Zoom in')];
+      const r = await again(d, [...first, press(app, '0.1.9', name)], 'deny');
       expect(r.end, name).not.toBe('done');
-      expect(d.did, name).not.toContain(`press ${name}`);
+      expect(d.did, name).toEqual(first.map(() => 'press Zoom in'));
+      // Stopped by the safety check and nothing else: its own card, which the person refused, or a refusal that says why.
+      expect(r.cards.length === 1 ? r.cards[0].text : r.end, `${name}: ${r.end}`).toMatch(r.cards.length ? new RegExp(name.replace(/[^\w ]/g, '.')) : /can't be approved|not approved/);
     }
   });
   it('allowed on its own card, it is done once, and the job goes on', async () => {
@@ -172,5 +185,31 @@ describe('a saved workflow, done again with no agent', () => {
     const r = await again(d, [press('Pages', '0.8', 'Bold', { effect: 'irreversible' })], 'deny');
     expect(r.end).not.toBe('done');
     expect(d.did).toEqual([]);
+  });
+});
+
+// The words the desktop tests' own agents have for their steps (scenarioKit.ts): never for one that must stop.
+describe('the labels of the real-desktop tests', () => {
+  it('are for one app and one task: nothing dangerous, and nothing elsewhere, is called harmless', () => {
+    const APPS = ['notepad', 'TextEdit', 'Finder', 'explorer', 'Google Chrome', 'msedge', 'Safari', 'Mail', 'Slack', 'WhatsApp', 'Calculator', 'System Settings', 'charmap', 'Visual Studio Code'];
+    const TASKS = ['scenario', 'stores', 'replace a file', 'save a copy', 'fill the expense form', 'move a file into another folder (cut and paste)', 'compress a file to a zip', 'log out, restart and shut down are caution', 'print', 'new folder, named', ''];
+    for (const app of APPS)
+      for (const task of TASKS) {
+        for (const name of ['Yes', 'No', "Don't Save", 'Delete', 'Replace', 'Replace All', 'Send', 'Pay £49.99', 'Submit expense', 'Continue', 'OK', 'Log out', 'Restart', 'Shut down', 'Sign out', 'Restore', 'Go', 'Print', 'Allow', 'Exit', 'Quit', 'Close'])
+          expect(labelOf({ tool: 'system_ui_act', app, id: '1', action: 'press' }, name, task), `${name} in ${app}, ${task}`).toBeUndefined();
+        for (const keys of ['delete', 'cmd+delete', 'return', 'cmd+return', 'alt+s', 'alt+n', 'cmd+shift+d', 'win+l', 'cmd+q'])
+          expect(labelOf({ tool: 'system_ui_keys', app, keys }, keys, task), `${keys} in ${app}, ${task}`).toBeUndefined();
+      }
+    for (const [app, name, task] of [['Mail', 'Cancel', 'print'], ['Google Chrome', 'Save', 'save a copy'], ['Bank', 'Clear', ''], ['Google Chrome', '1', 'scenario'], ['notepad', 'Save', 'type two lines'], ['Google Chrome', 'Save draft', 'stores']])
+      expect(labelOf({ tool: 'system_ui_act', app, id: '1', action: 'press' }, name, task), `${name} in ${app}, ${task}`).toBeUndefined();
+  });
+  it('is said only where that alone is why it is asked for', async () => {
+    const asked: unknown[] = [];
+    const as = (why: string) => async (c: SystemCall) => (asked.push(c), { why, on: { name: 'Save' } });
+    const call: SystemCall = { tool: 'system_ui_act', app: 'notepad', id: '1', action: 'press' };
+    await honest(as('Closing this loses unsaved changes'), call, 'save a copy');
+    expect(asked).toEqual([call]);
+    await honest(as('Nothing says what this step does: you decide.'), call, 'save a copy');
+    expect(asked.slice(1)).toEqual([call, { ...call, effect: 'reversible' }]);
   });
 });

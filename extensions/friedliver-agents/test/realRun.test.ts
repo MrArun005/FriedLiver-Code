@@ -159,7 +159,7 @@ function realRun(sys: SystemControl, request: string) {
     cancel: async () => {},
     system: {
       settings: () => ({ enabled: true, fullAutoAllowed: true, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }),
-      prepare: (call) => honest((c) => sys.prepare(c), call, (l) => console.log(l)),
+      prepare: (call) => honest((c) => sys.prepare(c), call, request, (l) => console.log(l)),
       paused: () => sys.paused(),
       resume: () => sys.resume(),
       idle: (signal) => sys.idle(signal),

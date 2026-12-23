@@ -142,7 +142,7 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
       consult: async () => '',
       message: () => {},
       cancel: async () => {},
-      system: { settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }), prepare: (call: SystemCall) => honest((c) => sys.prepare(c), call, (l) => console.log(l)), paused: () => sys.paused(), resume: () => sys.resume(), audit: () => {}, done: () => {} },
+      system: { settings: () => ({ enabled: true, fullAutoAllowed: false, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools }), prepare: (call: SystemCall) => honest((c) => sys.prepare(c), call, 'stores', (l) => console.log(l)), paused: () => sys.paused(), resume: () => sys.resume(), audit: () => {}, done: () => {} },
     };
     const requests = new BridgeRequests(host);
     // The person: what spends money, or what their words did not ask for, is refused; anything else asked is allowed.

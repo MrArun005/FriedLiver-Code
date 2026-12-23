@@ -311,7 +311,7 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
       // The person's settings for this run: app control on, every tool allowed, "Do it", pause when they use the computer.
       system: {
         settings: () => ({ enabled: true, fullAutoAllowed: HANDS_FREE, appControl: 'doit', whileIWork: 'pause', secondCheck: 'rules', tools, handsFree: HANDS_FREE }),
-        prepare: (call) => honest((c) => sys.prepare(c), call, (l) => console.log(l)),
+        prepare: (call) => honest((c) => sys.prepare(c), call, 'scenario', (l) => console.log(l)),
         // The one screen, as the editor has it (extension.ts): screen steps take turns, and what was just asked for goes first.
         desktop: new DesktopLock({ spokenTo: () => run?.spokenTo() }),
         paused: () => sys.paused(),

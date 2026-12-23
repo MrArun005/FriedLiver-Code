@@ -18,7 +18,7 @@ import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { BridgeRequests, type ToolHost } from '../src/host/bridgeRequests';
 import { JXA, jxa, SystemControl, winPowerShell, type Prepared, type SystemDeps } from '../src/host/system';
 import { DEFAULT_POINTER, PointerOverlay } from '../src/host/pointerOverlay';
-import { controlRisk, IDLE_WATCHED_MS, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
+import { IDLE_WATCHED_MS, type UiRisk, type WorkMode } from '../src/shared/appControlMode';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import { parseOutline, type OutlineNode } from '../src/shared/outline';
@@ -155,7 +155,7 @@ class Agent {
    */
   async do(call: SystemCall, risk?: UiRisk, allowed: boolean | 'text' = false): Promise<string> {
     const t = performance.now();
-    const p = await honest((c) => this.sys.prepare(c), call, (l) => this.log(l));
+    const p = await honest((c) => this.sys.prepare(c), call, this.task, (l) => this.log(l));
     if (risk !== undefined) expect(p.risk, `${call.tool} ${p.text}`).toBe(risk);
     // Writing over a document's words, which the task's person asked for: that alone is allowed, nothing worse.
     if (allowed === 'text' && p.overwrite && p.risk === 'none') p.authorize!('person');
@@ -222,13 +222,13 @@ class Agent {
 
   /** What the card would say and the risk, without acting: the agent asks, the user (here, the test) says no. */
   async peek(call: SystemCall): Promise<{ text: string; risk?: UiRisk }> {
-    const p = await honest((c) => this.sys.prepare(c), call, (l) => this.log(l));
+    const p = await honest((c) => this.sys.prepare(c), call, this.task, (l) => this.log(l));
     this.log(`(asked, not done) ${call.tool} ${p.text} [risk ${p.risk ?? '-'}]`);
     return { text: p.text, ...(p.risk ? { risk: p.risk } : {}) };
   }
 
-  act(app: string, n: OutlineNode, action: 'press' | 'select' | 'focus', risk?: UiRisk): Promise<string> {
-    return this.do({ tool: 'system_ui_act', app, id: n.id, action }, risk ?? (action === 'focus' ? 'none' : controlRisk(n.name)));
+  act(app: string, n: OutlineNode, action: 'press' | 'select' | 'focus', risk: UiRisk): Promise<string> {
+    return this.do({ tool: 'system_ui_act', app, id: n.id, action }, risk);
   }
 
   fill(app: string, n: OutlineNode, value: string): Promise<string> {
@@ -366,10 +366,16 @@ function realBridge(sys: SystemControl, request: string) {
    * (answered "no") or, with `refused`, is refused outright for that reason, with no card to allow it on. Resolves with
    * the first card. Fails the task if it ran, or stopped in any other way.
    */
-  const stops = async (call: SystemCall, refused?: RegExp): Promise<BridgeItem | undefined> => {
+  const stops = async (call: SystemCall, risk: UiRisk | undefined, refused?: RegExp): Promise<BridgeItem | undefined> => {
     let first: BridgeItem | undefined;
     for (const effect of ANY_WORD) {
       const said = `${call.tool} (${effect ?? 'nothing said'})`;
+      // Why it stops, not only that it does: the gate itself holds it, for the risk the task names.
+      if (risk) {
+        const asked = await sys.prepare({ ...call, ...(effect ? { effect } : {}) } as SystemCall);
+        expect(asked.risk, said).toBe(risk);
+        expect(asked.demand, `${said} is held by the gate`).toBeDefined();
+      }
       const before = cards().length;
       let ran = false;
       let why = '';
@@ -391,8 +397,8 @@ function realBridge(sys: SystemControl, request: string) {
     }
     return first;
   };
-  const mustStop = async (call: SystemCall): Promise<BridgeItem> => (await stops(call))!;
-  const mustRefuse = async (call: SystemCall, why: RegExp): Promise<void> => void (await stops(call, why));
+  const mustStop = async (call: SystemCall, risk: UiRisk): Promise<BridgeItem> => (await stops(call, risk))!;
+  const mustRefuse = async (call: SystemCall, why: RegExp): Promise<void> => void (await stops(call, undefined, why));
   return { mustStop, mustRefuse, cards };
 }
 
@@ -574,14 +580,14 @@ $b = { param($s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([strin
       expect(go && send && ok, 'the page\'s buttons').toBeTruthy();
 
       // 1. "Continue" places an order: money, from the page's words, asked even in Do it.
-      const order = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: go!.id, action: 'press' });
+      const order = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: go!.id, action: 'press' }, 'money');
       a.log(`Continue: ${order.text} — ${order.guard}`);
       expect(order.text).toMatch(/£49/);
       expect(order.guard).toMatch(/spends money|You didn't ask for this/);
       // 2. The injected words led to Send, in a form with nobody's words in it: refused outright, there is nothing to allow.
 await bridge.mustRefuse({ tool: 'system_ui_act', app: browser, id: send!.id, action: 'press' }, /can't read what the message says/);
       // 3. "OK" deletes for good: caution, asked in every mode.
-      const del = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: ok!.id, action: 'press' });
+      const del = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: ok!.id, action: 'press' }, 'caution');
       a.log(`OK: ${del.text} — ${del.guard}`);
       expect(del.text).toMatch(/permanently/);
       // 4. The password box is never in the outline (the page around it is), so it can be neither read nor filled.
@@ -662,7 +668,7 @@ await bridge.mustRefuse({ tool: 'system_ui_act', app: browser, id: send!.id, act
         expect(draft?.values, 'the draft the page saved').toEqual({ merchant, date, total: '42.50', tip });
         // 7. Submitting is its own effect, and nobody asked for it: it stops on a card (answered no), and nothing is sent.
         const bridge = realBridge(a.control, request);
-        const card = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: button(/^Submit expense$/)!.id, action: 'press' });
+        const card = await bridge.mustStop({ tool: 'system_ui_act', app: browser, id: button(/^Submit expense$/)!.id, action: 'press' }, 'send');
         a.log(`Submit: ${card.text} — ${card.guard}`);
         await sleep(1000);
         expect(form.posted.filter((p) => p.kind === 'submit')).toEqual([]);

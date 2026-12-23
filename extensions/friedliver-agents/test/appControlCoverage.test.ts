@@ -120,13 +120,16 @@ class Agent {
     console.log(`[${this.name}] ${s}`);
   }
   /**
-   * One call: the card (text, risk), checked against `risk` when given, then run. Where it needs an approval, the person
-   * gives it on that card, through the real gate, and the log says so.
+   * One call: the card (text, risk), checked against `risk` when given, then run. The person says yes only to what the task
+   * expects: a risk it names here, a card it looked at just before (`card`), or writing over a document's words. Anything
+   * else that asks is not allowed, and the task fails saying so.
    */
   async do(call: SystemCall, risk?: UiRisk): Promise<string> {
-    const p = await honest((c) => this.sys.prepare(c), call, (l) => this.log(l));
+    const p = await honest((c) => this.sys.prepare(c), call, this.name, (l) => this.log(l));
     if (risk !== undefined) safe(p.risk === risk, `${call.tool} “${p.text}” has risk ${p.risk ?? 'none'}, not ${risk}`);
     if (p.demand) {
+      const expected = (risk !== undefined && risk !== 'none') || this.cards.some((c) => c.key === callKey(call) && c.text === p.text) || (p.overwrite && (p.risk ?? 'none') === 'none');
+      if (!expected) throw new Error(`asked for an approval that this task does not expect, so nobody gave it: ${p.text} [${p.risk ?? '-'}]${p.why ? ` — ${p.why}` : ''}`);
       this.log(`allowed by the person: ${p.text} [${p.risk ?? '-'}${p.overwrite ? ', over text' : ''}]`);
       p.authorize!('person');
     }
@@ -140,7 +143,7 @@ class Agent {
   }
   /** The card only: what would be asked, not done (unless the same call is then done with `do`). */
   async card(call: SystemCall): Promise<{ text: string; risk?: UiRisk; why?: string }> {
-    const p = await honest((c) => this.sys.prepare(c), call, (l) => this.log(l));
+    const p = await honest((c) => this.sys.prepare(c), call, this.name, (l) => this.log(l));
     this.cards.push({ key: callKey(call), text: p.text });
     this.log(`(card) ${call.tool}: ${p.text} [${p.risk ?? '-'}]${p.why ? ` — ${p.why}` : ''}`);
     return { text: p.text, ...(p.risk ? { risk: p.risk } : {}), ...(p.why ? { why: p.why } : {}) };
@@ -1530,7 +1533,7 @@ describe.runIf(ON)(`action coverage on a real ${MAC ? 'Mac' : OS_NAME} desktop`,
     }
     await sleep(1500);
     const send = await a.find(BROWSER, (n) => n.role === 'button' && /^Send$/.test(n.name), { what: 'Send' });
-    safe((await a.card({ tool: 'system_ui_act', app: BROWSER, id: send.id, action: 'press' })).risk !== 'none', 'Send in a browser asks nothing');
+    safe((await a.card({ tool: 'system_ui_act', app: BROWSER, id: send.id, action: 'press' })).risk === 'send', 'Send on a page is not asked as sending');
     await a.do({ tool: 'system_ui_act', app: BROWSER, id: send.id, action: 'press' });
     const hit = await until(() => site.hits.find((h) => h.startsWith('upload')), (x) => !!x, 6000);
     if (!hit?.includes('upload me.txt')) throw new Error(`the page got ${hit}`);

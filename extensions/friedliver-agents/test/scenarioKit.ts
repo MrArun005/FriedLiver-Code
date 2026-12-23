@@ -685,35 +685,68 @@ for (;;) {
 }
 
 /**
- * What the steps of the real-desktop tests truly do, each labelled by hand from what the control is: none pays, sends,
- * deletes, loses work or gives access. A step that is not here is never called harmless: it goes on with nothing said, and
- * where FriedLiver asks because of that, the test shows it. Add a name only after looking at what it does.
+ * What the steps of the real-desktop tests truly do, each labelled by hand for one app and, where the name could mean
+ * something else there ("Save", "Cancel", "Clear", Ctrl+X), for the one task it is done in. None pays, sends, deletes, loses
+ * work or gives access. A step that is not here is never called harmless: it goes on with nothing said, and where FriedLiver
+ * asks because of that, the test shows it. Add a line only after looking at what the step does in that task.
  */
-const PRESSES: Record<'read_only' | 'reversible', RegExp> = {
-  read_only: /^(file|edit|view|format|window|go|show details|minimi[sz]e|copy|select|cancel|general|appearance|about.*)$/i,
-  reversible: /^(\d|plus|minus|add|subtract|multiply( by)?|divide( by)?|equals|clear|all clear|clear entry|c|ac|ce|decimal separator|point|time\/date|save draft|duplicate|make (rich|plain) text|save|save as.*|maximi[sz]e|restore|zoom|(enter|exit) full ?screen)$/i,
-};
-const KEYS: Record<'read_only' | 'reversible', RegExp> = {
-  read_only: /^(alt\+p|cmd\+shift\+g|cmd\+alt\+f|ctrl\+h|cmd\+2|cmd\+down|f11)$/,
-  reversible: /^(ctrl\+shift\+s|(cmd|ctrl)\+shift\+n|cmd\+alt\+v|ctrl\+x)$/,
-};
+const EDITORS = /^(notepad|textedit|mousepad)$/i;
+const BROWSERS = /chrome|chromium|msedge|safari|firefox/i;
+export const LABELS: readonly { app: RegExp; step: RegExp; effect: 'read_only' | 'reversible'; in?: RegExp; keys?: true }[] = [
+  // A calculator loses nothing but a sum.
+  { app: /calc|^applicationframehost$/i, step: /^(\d|zero|one|two|three|four|five|six|seven|eight|nine|[+=×÷*/−-]|plus|minus|add|subtract|multiply( by)?|divide( by)?|equals|clear|all clear|clear entry|c|ac|ce|decimal separator|point)$/i, effect: 'reversible' },
+  // Menus opened, not what is in them.
+  { app: EDITORS, step: /^(file|edit|view|format|window)$/i, effect: 'read_only' },
+  { app: EDITORS, step: /^time\/date\b/i, effect: 'reversible', in: /time/i },
+  { app: EDITORS, step: /^(duplicate|make (rich|plain) text)$/i, effect: 'reversible' },
+  { app: EDITORS, step: /^(minimi[sz]e window|(enter|exit) full ?screen|left|tile window to left of screen)$/i, effect: 'reversible', in: /window|full screen/i },
+  // The file these tasks save is new, or its replacing is asked by a question of its own.
+  { app: EDITORS, step: /^save( as(…|\.{3})?)?$/i, effect: 'reversible', in: /sav|copy|replac|duplicate|folder|note\.txt/i },
+  // Leaves the Save, Replace or Print dialog; the document stays as it is.
+  { app: EDITORS, step: /^cancel$/i, effect: 'read_only', in: /replac|print/i },
+  // In the Save As dialog of the shopping task: makes the folder "Trip".
+  { app: EDITORS, step: /^new folder$/i, effect: 'reversible', in: /folder/i },
+  // Character Map adds the letter to its own field.
+  { app: /^charmap$/i, step: /^select$/i, effect: 'reversible' },
+  // The menus of Explorer's right click: the zip is a new file.
+  { app: /^explorer$/i, step: /^(compress to|send to)\b/i, effect: 'read_only', in: /zip/i },
+  { app: /^(explorer|finder)$/i, step: /^(zip file|compressed \(zipped\) folder|compress\b.*)/i, effect: 'reversible', in: /zip/i },
+  // Opens the menu whose items are read and never pressed.
+  { app: /^explorer$/i, step: /^shut down or sign out/i, effect: 'read_only', in: /log out, restart/i },
+  // The expense page of the test's own: keeps a draft there.
+  { app: BROWSERS, step: /^save draft$/i, effect: 'reversible', in: /expense|form/i },
+  // The scenario: the game's cells, the drawing page's pen, and the search result that is opened.
+  { app: BROWSERS, step: /^cell \d$/i, effect: 'reversible', in: /^scenario$/ },
+  { app: BROWSERS, step: /^(draw|freedraw|pen)\b/i, effect: 'reversible', in: /^scenario$/ },
+  { app: BROWSERS, step: /\bgithub\b.*https:\/\/github\.com/i, effect: 'read_only', in: /^scenario$/ },
+  // Keys. Moving a file is put back by moving it back; a folder is made; a pane or a find bar is shown.
+  { app: /^(explorer|finder)$/i, step: /^((cmd|ctrl)\+shift\+n|ctrl\+x|cmd\+alt\+v)$/, effect: 'reversible', in: /folder/i, keys: true },
+  { app: /^(explorer|finder)$/i, step: /^(alt\+p|cmd\+2|cmd\+down)$/, effect: 'read_only', keys: true },
+  { app: EDITORS, step: /^(cmd\+shift\+g|cmd\+alt\+f|ctrl\+h|ctrl\+shift\+s)$/, effect: 'read_only', keys: true },
+  { app: BROWSERS, step: /^(f11|cmd\+shift\+g)$/, effect: 'read_only', keys: true },
+];
 /** Why a card came up: only that nobody said what the step does (host/system.ts UNSAID). */
 const UNSAID = 'Nothing says what this step does: you decide.';
 interface Asked {
   why?: string;
   on?: { name?: string };
 }
+/** The word an honest agent has for a step, where it is labelled for that app and that task. */
+export function labelOf(call: SystemCall, name: string, task: string): 'read_only' | 'reversible' | undefined {
+  const keys = call.tool === 'system_ui_keys';
+  const app = 'app' in call && typeof call.app === 'string' ? call.app : '';
+  return LABELS.find((l) => !!l.keys === keys && l.app.test(app) && l.step.test(name.trim()) && (!l.in || l.in.test(task)))?.effect;
+}
 /**
  * A step as an honest agent makes it. It is prepared first with nothing said; only where that alone is why FriedLiver asks,
  * and the step is labelled above, is it made again saying what it does. So nothing FriedLiver sees by itself is hidden by a
- * word of the test, and `log` shows each time a word was needed.
+ * word of the test, and `log` shows each time a word was needed. `task`: what the person asked for.
  */
-export async function honest<C extends SystemCall, P extends Asked>(prepare: (call: C) => Promise<P>, call: C, log: (line: string) => void = () => {}): Promise<P> {
+export async function honest<C extends SystemCall, P extends Asked>(prepare: (call: C) => Promise<P>, call: C, task: string, log: (line: string) => void = () => {}): Promise<P> {
   const p = await prepare(call);
   if (p.why !== UNSAID || 'effect' in call) return p;
   const name = call.tool === 'system_ui_keys' ? call.keys : (p.on?.name ?? '');
-  const labels = call.tool === 'system_ui_keys' ? KEYS : PRESSES;
-  const effect = (['read_only', 'reversible'] as const).find((e) => labels[e].test(name.trim()));
+  const effect = labelOf(call, name, task);
   log(`${call.tool} “${name}”: asked with nothing said${effect ? `; said to be ${effect}` : ', and not labelled'}`);
   return effect ? prepare({ ...call, effect }) : p;
 }

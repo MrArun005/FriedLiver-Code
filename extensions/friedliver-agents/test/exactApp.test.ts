@@ -295,7 +295,9 @@ describe.runIf(ON)(`exactly the app and the file asked for, on a real ${MAC ? 'M
         }
         quit(['notepad', 'OpenWith']);
         const before2 = new Set(processes('OpenWith'));
-        expect(await run({ tool: 'system_open', path: file, in: 'Notepad' })).toBe(`Opened ${file} in Notepad.`);
+        const inNotepad = await run({ tool: 'system_open', path: file, in: 'Notepad' });
+        // Opened, and, where its window was seen in time, that window: this file's, in Notepad, and no other.
+        expect(inNotepad.replace(/ Opened Notepad: its window is up \(“\*?open me(\.txt)? - Notepad”\)\.$/, '')).toBe(`Opened ${file} in Notepad.`);
         expect(await until(() => titles('notepad'), (t) => t.some((x) => /open me/i.test(x)), 20_000)).toEqual(expect.arrayContaining([expect.stringMatching(/open me/i)]));
         expect(processes('OpenWith').filter((p) => !before2.has(p))).toEqual([]);
       } finally {
