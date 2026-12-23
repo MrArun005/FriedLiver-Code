@@ -2,6 +2,7 @@
 // two the host tells from the person's latest words: "don't click" (show only) and "don't send" (a send is asked).
 import { describe, expect, it } from 'vitest';
 import { instructionsFor } from '../src/bridge/mcp';
+import { multiplies } from '../src/shared/appControlMode';
 import { APP_HABITS, holdsSend, onlyFills, showOnly } from '../src/shared/habits';
 
 describe('the app-control habits the agent gets', () => {
@@ -39,5 +40,15 @@ describe('a step that only fills', () => {
     const plan = (...steps: { do: string; text?: string }[]) => ({ tool: 'system_ui_plan', steps });
     for (const c of [{ tool: 'system_ui_act', action: 'set_value' }, { tool: 'system_ui_type', text: 'hi' }, plan({ do: 'focus' }, { do: 'type', text: 'hi' }, { do: 'set_value' }, { do: 'wait' })]) expect(onlyFills(c), JSON.stringify(c)).toBe(true);
     for (const c of [{ tool: 'system_ui_act', action: 'press' }, { tool: 'system_ui_type', text: 'hi\n' }, { tool: 'system_ui_keys' }, { tool: 'system_ui_point' }, plan(), plan({ do: 'set_value' }, { do: 'press' }), plan({ do: 'keys' }), plan({ do: 'type', text: 'hi\n' })]) expect(onlyFills(c), JSON.stringify(c)).toBe(false);
+  });
+});
+
+describe('a calculator\'s "×"', () => {
+  it('multiplies among all ten digits; anywhere else it closes', () => {
+    const digits = [...'0123456789'];
+    expect(multiplies('×', digits)).toBe(true);
+    expect(multiplies('×', digits.slice(1))).toBe(false);
+    expect(multiplies('×', ['Save', 'Page 1'])).toBe(false);
+    expect(multiplies('Close', digits)).toBe(false);
   });
 });

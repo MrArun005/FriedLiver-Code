@@ -146,6 +146,13 @@ export function closingKind(label: string, role = ''): 'window' | 'app' | undefi
   return undefined;
 }
 
+/** A calculator's "×" among its digits multiplies: not the cross that closes a window. `names`: the window's buttons. */
+export function multiplies(label: string, names: Iterable<string>): boolean {
+  if (!/^[×✕xX]$/.test(label.trim())) return false;
+  const digits = new Set([...names].map((n) => n.trim()).filter((n) => /^\d$/.test(n)));
+  return digits.size === 10;
+}
+
 export type Unsaved = 'dirty' | 'clean' | 'unknown';
 /** The marks apps put in a window's title for unsaved work: "*notes.txt - Notepad", "● app.ts — Code", "Report — Edited". */
 const DIRTY_TITLE = /^\s*\*|\*\s*[-–—]\s|[●•]|[-–—]\s*edited\b|\bedited\s*$|\((modified|unsaved)\)|\bunsaved changes\b/i;

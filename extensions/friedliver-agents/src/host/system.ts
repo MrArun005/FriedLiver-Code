@@ -22,7 +22,7 @@ import { appKey, matchRunningApp, processNamesFor } from '../shared/appNames';
 import { moneySummary } from '../shared/moneyCard';
 import { paidPrice, spendLimitOf, type SpendLimit } from '../shared/spendLimit';
 import { WORKING_TOOL_MS } from '../shared/view';
-import { aroundRisk, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { aroundRisk, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName } from '../shared/riskWords';
@@ -3435,7 +3435,7 @@ export class SystemControl {
         // Closing a window or a tab (its close button, Close, Close Tab): caution when the window shows unsaved changes, or
         // when FriedLiver cannot tell; a window with nothing unsaved closes as any control acts. Quitting or exiting the
         // app (it may hold unsaved work elsewhere) stays caution by its name, in every mode.
-        const closing = call.action === 'focus' ? undefined : closingKind(label, role);
+        const closing = call.action === 'focus' || multiplies(label, [...(this.known.get(app.pid)?.values() ?? [])].filter((n) => n.role === 'button').map((n) => n.name)) ? undefined : closingKind(label, role);
         const unsaved: Unsaved | undefined = closing === 'window' ? await this.unsaved(app, c) : undefined;
         const nameRisk: UiRisk = closing === 'window' ? worse(unsaved === 'clean' ? 'none' : 'caution', controlRisk(label.replace(/^\s*close\b/i, ''))) : controlRisk(label);
         // A focus moves nothing; the rest of a risky control's actions do what its name says, or what its dialog asks.
