@@ -49,16 +49,20 @@ jobs:
             exit 1
           fi
       # All history and tags: the version comes from the tags, the notes from the commits since the last one.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: ${{ !cancelled() }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - if: ${{ !cancelled() }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+      # (Run also after a refusal above, so that a run says every reason at once; the job has failed all the same.)
       # Every mandatory test on this commit, the measured results, and an environment that waits for the owner. Run again
       # by build.yml right before publishing.
       - name: Only when every check holds (no override)
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

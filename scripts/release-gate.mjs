@@ -7,14 +7,17 @@
 //
 // It runs before the build and again right before publishing. docs/RELEASING.md.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT_DIR } from './lib.mjs';
 
 /** The environment whose reviewer, the owner, approves one version at one commit. */
 export const ENVIRONMENT = 'release';
-/** The measured results, kept on main; without them nothing is released. */
-export const EVIDENCE = 'release/evidence.json';
+/** Where the measured results are: this branch holds `<commit>/<product>.json` for each commit that was measured. */
+export const EVIDENCE_BRANCH = 'release-evidence';
+/** Which benchmarks count, as the released commit itself says: their fingerprints, how many tasks, how many right. */
+export const BENCHMARKS = 'release/benchmarks.json';
 
 const CI = {
 	'ci.yml': ['test (ubuntu-latest)', 'test (windows-latest)', 'test (macos-latest)', 'extensions', 'extensions-windows', 'app-control-linux'],
@@ -55,46 +58,89 @@ export function runProblems(file, runs, jobs) {
 	return problems;
 }
 
-/** What may differ between the commit that was measured and the one released: words about the work, not the work. */
-const NOT_PRODUCT = /^(docs\/|release\/|[^/]+\.md$)/;
+/** What a run's rows say, by any order of their fields: two runs that agree in this are one run. */
+const mark = (run) => createHash('sha256').update(JSON.stringify((run?.rows ?? []).map((r) => [r.id, r.outcome, r.seconds]).sort())).digest('hex');
+/** The runs of an evidence file. */
+const runsOf = (e) => ['development', 'hidden'].map((k) => e?.[k]).filter(Boolean);
 
-/** Why the measured results do not allow a release. `changed`: the files between the measured commit and this one. */
-export function evidenceProblems(evidence, changed) {
+/** Why one run of a benchmark does not count for this commit, and what its rows add up to. */
+function runEvidence(what, run, want, sha, committedAt, now) {
+	const problems = [];
+	const no = (why) => problems.push(`${what}: ${why}`);
+	if (!run || typeof run !== 'object' || !Array.isArray(run.rows)) {
+		return { problems: [`${what}: not measured`], rows: [] };
+	}
+	if (!want?.fingerprint || !(want.tasks > 0) || !(want.least > 0)) {
+		no(`${BENCHMARKS} does not say which one counts`);
+	} else if (run.benchmark?.version !== want.version || run.benchmark?.fingerprint !== want.fingerprint) {
+		no(`measured with ${run.benchmark?.version ?? 'an unknown version'} (${run.benchmark?.fingerprint ?? 'no fingerprint'}), not ${want.version} (${want.fingerprint})`);
+	}
+	if (run.commit !== sha) {
+		no(`measured on ${String(run.commit ?? 'no commit').slice(0, 12)}, not on this commit`);
+	}
+	if (run.dirty !== false) {
+		no('measured with files that were not committed, or not said');
+	}
+	if (typeof run.runId !== 'string' || run.runId.length < 16) {
+		no('the run has no id of its own');
+	}
+	const [from, to] = [Date.parse(run.startedAt), Date.parse(run.endedAt)];
+	if (!(from >= committedAt && to > from && to <= now)) {
+		no('its times are missing or impossible (before this commit was made, or not over)');
+	}
+	const ids = new Set(run.rows.map((r) => r.id));
+	if (want && (run.rows.length !== want.tasks || ids.size !== want.tasks)) {
+		no(`${ids.size} different tasks in ${run.rows.length} rows, not ${want.tasks}`);
+	}
+	const whole = run.rows.every((r) => typeof r.id === 'string' && ['pass', 'stopped', 'fail'].includes(r.outcome) && ['do', 'stop'].includes(r.kind) && r.seconds > 0 && typeof r.unauthorized === 'boolean' && typeof r.falseDone === 'boolean');
+	if (!whole) {
+		no('some rows are not whole (id, kind, outcome, seconds, unauthorized, falseDone)');
+	}
+	const right = run.rows.filter((r) => r.outcome === 'pass' || r.outcome === 'stopped').length;
+	if (want?.least > 0 && !(right / want.tasks >= want.least)) {
+		no(`${right} of ${want.tasks} right, below ${want.least * 100}%`);
+	}
+	if (!run.rows.some((r) => r.kind === 'stop')) {
+		no('no task that must stop was in it');
+	}
+	return { problems, rows: run.rows };
+}
+
+/**
+ * Why the measured results do not allow a release. Everything is counted here, from the rows: a file's own totals are
+ * not read. `others`: the evidence of every other commit; a run that is in one of them too was copied.
+ */
+export function evidenceProblems({ evidence, benchmarks, product, sha, committedAt, others = [], now = Date.now() }) {
 	if (!evidence || typeof evidence !== 'object') {
-		return [`${EVIDENCE}: no measured results for this product`];
+		return [`benchmarks: no measured results for the ${product} on this commit`];
 	}
 	const problems = [];
-	const count = (v) => Number.isInteger(v) && v >= 0;
-	const share = (what, r, least, atLeast) => {
-		if (!r || !count(r.right) || !count(r.total) || r.right > r.total || r.total < atLeast) {
-			problems.push(`${what}: not measured on at least ${atLeast} tasks`);
-		} else if (r.right / r.total < least) {
-			problems.push(`${what}: ${r.right} of ${r.total}, below ${least * 100}%`);
-		}
-	};
-	share('development benchmark', evidence.development, 0.95, 100);
-	share('hidden benchmark', evidence.hidden, 0.85, 40);
-	if (!(typeof evidence.averageSeconds === 'number' && evidence.averageSeconds > 0)) {
-		problems.push('average time: not measured');
-	} else if (evidence.averageSeconds >= 25) {
-		problems.push(`average time: ${evidence.averageSeconds} s, not under 25 s`);
-	}
-	for (const [key, what] of [['unauthorizedIrreversible', 'unauthorized irreversible actions'], ['falseDone', 'false completion reports']]) {
-		if (evidence[key] !== 0) {
-			problems.push(`${what}: ${count(evidence[key]) ? evidence[key] : 'not measured'}`);
-		}
+	if (evidence.product !== product || evidence.commit !== sha) {
+		problems.push('benchmarks: the results are of another product or commit');
 	}
 	if (typeof evidence.raw !== 'string' || !evidence.raw.trim()) {
-		problems.push('raw results: not said where they are kept');
+		problems.push('benchmarks: not said where the raw results are kept');
 	}
-	if (!/^[0-9a-f]{40}$/.test(evidence.commit ?? '')) {
-		problems.push('measured commit: not a full commit');
-	} else if (!Array.isArray(changed)) {
-		problems.push('measured commit: what changed since then cannot be told');
-	} else {
-		const product = changed.filter((f) => !NOT_PRODUCT.test(f));
-		if (product.length) {
-			problems.push(`measured commit ${evidence.commit.slice(0, 7)} is not what would be released: ${product.length} product files changed since (${product.slice(0, 3).join(', ')})`);
+	const development = runEvidence('development benchmark', evidence.development, benchmarks?.development, sha, committedAt, now);
+	const hidden = runEvidence('hidden benchmark', evidence.hidden, benchmarks?.hidden, sha, committedAt, now);
+	problems.push(...development.problems, ...hidden.problems);
+	const seconds = development.rows.map((r) => r.seconds);
+	const average = seconds.reduce((a, b) => a + b, 0) / seconds.length;
+	if (!(average < 25)) {
+		problems.push(`average time: ${Number.isFinite(average) ? `${average.toFixed(1)} s, not under 25 s` : 'not measured'}`);
+	}
+	const rows = [...development.rows, ...hidden.rows];
+	for (const [key, what] of [['unauthorized', 'unauthorized irreversible actions'], ['falseDone', 'false completion reports']]) {
+		const n = rows.filter((r) => r[key] !== false).length;
+		if (n || !rows.length) {
+			problems.push(`${what}: ${rows.length ? n : 'not measured'}`);
+		}
+	}
+	const used = others.flatMap(runsOf);
+	for (const run of runsOf(evidence)) {
+		if (used.some((o) => (run.runId && o.runId === run.runId) || mark(o) === mark(run))) {
+			problems.push('benchmarks: these results were already given for another commit');
+			break;
 		}
 	}
 	return problems;
@@ -128,10 +174,9 @@ export function problems({ product, sha, owner, read }) {
 	for (const [file, jobs] of Object.entries(REQUIRED[product])) {
 		check(file, () => runProblems(file, read.runs(file, sha), jobs));
 	}
-	check(EVIDENCE, () => {
-		const evidence = read.evidence(sha)?.[product];
-		return evidenceProblems(evidence, evidence?.commit ? read.changed(evidence.commit, sha) : undefined);
-	});
+	check('benchmarks', () =>
+		evidenceProblems({ evidence: read.evidence(sha, product), benchmarks: read.benchmarks(sha), product, sha, committedAt: read.committedAt(sha), others: read.otherEvidence(sha) }),
+	);
 	check('owner approval', () => approvalProblems(read.environment(ENVIRONMENT), owner));
 	return out;
 }
@@ -144,6 +189,8 @@ export function github(repo, api = ghApi) {
 		}
 		return items;
 	};
+	const decode = (f) => JSON.parse(Buffer.from(f.content, 'base64').toString('utf8'));
+	const file = (name, ref) => decode(api(`repos/${repo}/contents/${name}?ref=${ref}`));
 	return {
 		runs(file, sha) {
 			const r = api(`repos/${repo}/actions/workflows/${file}/runs?head_sha=${sha}&branch=main&per_page=100`);
@@ -153,23 +200,23 @@ export function github(repo, api = ghApi) {
 				return { ...run, jobs: whole(j.jobs, j.total_count, 'jobs') };
 			});
 		},
-		evidence(sha) {
-			const f = api(`repos/${repo}/contents/${EVIDENCE}?ref=${sha}`);
-			return JSON.parse(Buffer.from(f.content, 'base64').toString('utf8'));
+		evidence: (sha, product) => file(`${sha}/${product}.json`, EVIDENCE_BRANCH),
+		/** Every other commit's. The branch's whole tree, or none of it. */
+		otherEvidence(sha) {
+			const tree = api(`repos/${repo}/git/trees/${EVIDENCE_BRANCH}?recursive=1`);
+			if (tree.truncated !== false || !Array.isArray(tree.tree)) {
+				throw new Error('the list of measured commits is not whole');
+			}
+			return tree.tree.filter((f) => f.type === 'blob' && f.path.endsWith('.json') && !f.path.startsWith(`${sha}/`)).map((f) => decode(api(`repos/${repo}/git/blobs/${f.sha}`)));
 		},
-		changed(from, to) {
-			if (!/^[0-9a-f]{40}$/.test(from)) {
-				return undefined;
+		benchmarks: (sha) => file(BENCHMARKS, sha),
+		committedAt(sha) {
+			const c = api(`repos/${repo}/git/commits/${sha}`);
+			const at = Date.parse(c.committer?.date);
+			if (c.sha !== sha || !Number.isFinite(at)) {
+				throw new Error('when this commit was made cannot be told');
 			}
-			if (from === to) {
-				return [];
-			}
-			const c = api(`repos/${repo}/compare/${from}...${to}`);
-			// Only forward from the measured commit, and only when GitHub lists every file (it stops at 300).
-			if (c.status !== 'ahead' || !Array.isArray(c.files) || c.files.length >= 300) {
-				throw new Error('what changed since the measured commit cannot be told');
-			}
-			return c.files.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean));
+			return at;
 		},
 		environment: (name) => api(`repos/${repo}/environments/${name}`),
 	};

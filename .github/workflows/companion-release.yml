@@ -50,10 +50,13 @@ jobs:
             echo "::error::companion-v$VERSION is already released; pick the next version."
             exit 1
           fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Also after a refusal above, so that a run says every reason at once; the job has failed all the same.
+      - if: ${{ !cancelled() }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Only when every check holds (no override)
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -118,6 +121,8 @@ jobs:
             echo "::error::The app is ad-hoc signed; running copies could not check this release."
             exit 1
           fi
+      - name: The zip installs and starts
+        run: scripts/install-check.sh dist/Companion-macos.zip
       - name: Remove the signing keychain
         if: always()
         working-directory: .
@@ -198,15 +203,9 @@ jobs:
             scripts/check-glibc.sh 2.39 "$w/whisper-cli" "$ort/onnxruntime_binding.node" "$ort"/libonnxruntime.so*
             if ls "$ort" | grep -E 'providers_(cuda|tensorrt)'; then echo "::error::onnxruntime's GPU providers are shipped though Maya runs on the CPU"; exit 1; fi
           fi
-      # As people install it: from the .deb, started, and still up after 20 seconds.
-      - name: The .deb installs and the app stays up (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb ./dist/*.deb
-          code=0
-          timeout 20 xvfb-run -a friedliver-companion || code=$?
-          if [ "$code" -ne 124 ]; then echo "::error::the installed Companion ended by itself (exit $code)"; exit 1; fi
+      # As people install it, started, and still up.
+      - name: The package installs and starts
+        run: scripts/install-check.sh dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: companion-release-${{ matrix.name }}

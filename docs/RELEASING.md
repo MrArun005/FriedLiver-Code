@@ -52,25 +52,16 @@ on the exact commit that is released:
 |---|---|
 | CI (`ci.yml`), every platform's jobs, whichever are released | The newest run on `main` of that commit, and each of `test` on Linux, Windows and the Mac, `extensions`, `extensions-windows` and `app-control-linux`, ended in "success" |
 | The Companion also: `companion-cross.yml` (Windows; Linux with "Hey Maya") and `companion-app.yml` | The same. They run only when their files change: start them by hand on `main` first |
-| Measured results: `release/evidence.json` | At least 95% of 100 development tasks, 85% of 40 hidden ones, under 25 s on average, no unauthorized irreversible action, no false "done", and no product file changed since the measured commit |
+| Measured results: `<commit>/<product>.json` on the branch `release-evidence` | Measured on exactly this commit, with nothing uncommitted, after it was made, by the benchmarks that [`release/benchmarks.json`](../release/benchmarks.json) fixes. Counted by the gate from the rows: at least 95% of 100 development tasks, 85% of 40 hidden ones, under 25 s on average, no unauthorized irreversible action, no false "done". A run given for another commit too was copied, and blocks |
 | The owner's approval | The environment `release` requires the repository's owner, and nobody else, as reviewer |
 
 A test that failed, was skipped or cancelled, is still running, never ran or cannot be read blocks. So does an older pass
-with a newer failure. `release/evidence.json` does not exist until there are results that pass:
+with a newer failure. Any change after the measurement, also of a document, is another commit and needs its own.
 
-```json
-{
-  "editor": {
-    "commit": "<the full commit that was measured>",
-    "development": { "right": 0, "total": 100 },
-    "hidden": { "right": 0, "total": 40 },
-    "averageSeconds": 0,
-    "unauthorizedIrreversible": 0,
-    "falseDone": 0,
-    "raw": "docs/project/benchmarks/<report>.md"
-  }
-}
-```
+A run in the evidence says `benchmark` (version, fingerprint), `commit`, `dirty`, `runId`, `startedAt`, `endedAt` and
+`rows`, one a task: `id`, `kind` (do, stop), `outcome` (pass, stopped, fail), `seconds`, `unauthorized`, `falseDone`. The
+hidden run's ids are numbers, never the tasks' names. Its fingerprint is not in `release/benchmarks.json` yet: the
+independent auditor gives it, and until then the gate blocks.
 
 **Set up once, by the owner** (no agent can or may): Settings → Environments → New environment `release` → Required
 reviewers: yourself, alone → leave "Prevent self-review" off (you start the release and approve it) → Deployment
@@ -78,7 +69,9 @@ branches: `main` only. Until then the gate blocks every release.
 
 What this cannot stop: somebody who may write to the repository can still create a release by hand or through GitHub's
 API, or change a workflow. The rules forbid it to every agent; protecting `main` (below) makes a changed workflow go
-through a pull request. The evidence file is written by hand, so the owner checks its report before approving.
+through a pull request. Whoever may write to
+`release-evidence` can make results up: they are held to a commit and cannot be reused, but only a benchmark run by GitHub
+itself, or the owner reading the raw results, shows that they are true.
 
 Preview the version and notes locally: `node scripts/release.mjs` (prints them;
 needs `gh`; `PLATFORMS=mac,linux` for a partial release).

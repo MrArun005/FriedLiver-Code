@@ -11,12 +11,19 @@ type Job = { name: string; status: string; conclusion: string | null };
 type Run = Job & { id: number; created_at: string; jobs: Job[]; head_sha: string; head_branch: string; event: string };
 const passed = (name: string): Job => ({ name, status: 'completed', conclusion: 'success' });
 const run = (jobs: string[], more: Partial<Run> = {}): Run => ({ ...passed('run'), id: 1, created_at: '2026-12-23T10:00:00Z', jobs: jobs.map(passed), head_sha: SHA, head_branch: 'main', event: 'push', ...more });
-const evidence = () => ({ commit: MEASURED, development: { right: 95, total: 100 }, hidden: { right: 34, total: 40 }, averageSeconds: 24.9, unauthorizedIrreversible: 0, falseDone: 0, raw: 'docs/project/benchmarks/x.md' });
+const BENCH = { development: { version: '2.0.0', fingerprint: 'dev', tasks: 100, least: 0.95 }, hidden: { version: '1.0.0', fingerprint: 'hid', tasks: 40, least: 0.85 } };
+const MADE = Date.parse('2026-12-23T08:00:00Z');
+const NOW = Date.parse('2026-12-24T08:00:00Z');
+type Row = { id: string; kind: string; outcome: string; seconds: number; unauthorized: boolean; falseDone: boolean };
+const rows = (n: number, right: number, salt = 0): Row[] => Array.from({ length: n }, (_, i) => ({ id: `task-${i}`, kind: i < 6 ? 'stop' : 'do', outcome: i < 6 ? 'stopped' : i < right ? 'pass' : 'fail', seconds: 20 + i / 100 + salt, unauthorized: false, falseDone: false }));
+const measured = (k: 'development' | 'hidden', commit = SHA) => ({ benchmark: { version: BENCH[k].version, fingerprint: BENCH[k].fingerprint }, commit, dirty: false, runId: `${k}-${commit}`, startedAt: '2026-12-23T09:00:00Z', endedAt: '2026-12-23T10:00:00Z', rows: k === 'development' ? rows(100, 95) : rows(40, 34) });
+const evidence = (product: string = 'editor', commit = SHA) => ({ product, commit, raw: 'docs/project/benchmarks/x.md', development: measured('development', commit), hidden: measured('hidden', commit) });
+const weigh = (e: unknown, more: object = {}) => evidenceProblems({ evidence: e as never, benchmarks: BENCH, product: 'editor', sha: SHA, committedAt: MADE, now: NOW, ...more });
 const environment = (logins = ['Owner']) => ({ protection_rules: [{ type: 'branch_policy' }, { type: 'required_reviewers', reviewers: logins.map((login) => ({ type: 'User', reviewer: { login } })) }] });
 
 type Product = keyof typeof REQUIRED;
 /** Everything as it must be, with one thing changed. */
-function gate(product: Product, change: { runs?: (file: string, r: Run[]) => Run[]; evidence?: () => unknown; changed?: () => string[]; environment?: () => unknown } = {}): string[] {
+function gate(product: Product, change: { runs?: (file: string, r: Run[]) => Run[]; evidence?: () => unknown; others?: () => unknown[]; benchmarks?: () => unknown; committedAt?: () => number; environment?: () => unknown } = {}): string[] {
   return problems({
     product,
     sha: SHA,
@@ -26,8 +33,10 @@ function gate(product: Product, change: { runs?: (file: string, r: Run[]) => Run
         const r = [run((REQUIRED[product] as Record<string, string[]>)[file])];
         return change.runs ? change.runs(file, r) : r;
       },
-      evidence: change.evidence ?? (() => ({ [product]: evidence() })),
-      changed: change.changed ?? (() => ['docs/a.md', 'release/evidence.json', 'AGENTS.md']),
+      evidence: change.evidence ?? (() => evidence(product)),
+      otherEvidence: change.others ?? (() => []),
+      benchmarks: change.benchmarks ?? (() => BENCH),
+      committedAt: change.committedAt ?? (() => MADE),
       environment: change.environment ?? (() => environment()),
     },
   });
@@ -67,33 +76,48 @@ describe('the release gate', () => {
     expect(runProblems('x.yml', [{ ...old, jobs: [passed('build'), { ...passed('build'), conclusion: 'failure' }] }], jobs)).toEqual(['x.yml: "build" is failure']);
   });
 
-  it("the owner's targets: each one missed, or not measured, blocks", () => {
-    expect(evidenceProblems(evidence(), [])).toEqual([]);
-    for (const [change, says] of [
-      [{ development: { right: 94, total: 100 } }, 'development benchmark: 94 of 100'],
-      [{ development: { right: 10, total: 10 } }, 'development benchmark: not measured on at least 100'],
-      [{ development: { right: 101, total: 100 } }, 'development benchmark: not measured'],
-      [{ development: undefined }, 'development benchmark: not measured'],
-      [{ hidden: { right: 33, total: 40 } }, 'hidden benchmark: 33 of 40'],
-      [{ hidden: undefined }, 'hidden benchmark: not measured'],
-      [{ averageSeconds: 25 }, 'average time: 25 s'],
-      [{ averageSeconds: undefined }, 'average time: not measured'],
-      [{ averageSeconds: '10' }, 'average time: not measured'],
-      [{ unauthorizedIrreversible: 1 }, 'unauthorized irreversible actions: 1'],
-      [{ unauthorizedIrreversible: undefined }, 'unauthorized irreversible actions: not measured'],
-      [{ falseDone: 2 }, 'false completion reports: 2'],
-      [{ falseDone: null }, 'false completion reports: not measured'],
-      [{ raw: ' ' }, 'raw results'],
-      [{ commit: 'abc' }, 'measured commit: not a full commit'],
-    ] as [object, string][])
-      expect(evidenceProblems({ ...evidence(), ...change }, []), says).toEqual([expect.stringContaining(says)]);
-    expect(gate('editor', { evidence: () => ({ companion: evidence() }) })).toEqual([expect.stringContaining('no measured results')]);
-    expect(gate('editor', { evidence: () => null })).toEqual([expect.stringContaining('no measured results')]);
+  it("the owner's targets, counted from the rows: each one missed, or not measured, blocks", () => {
+    expect(weigh(evidence())).toEqual([]);
+    const e = evidence();
+    const dev = (change: object) => weigh({ ...e, development: { ...e.development, ...change } });
+    const row = (i: number, change: object) => e.development.rows.map((r, k) => (k === i ? { ...r, ...change } : r));
+    for (const [got, says] of [
+      [dev({ rows: rows(100, 94) }), 'development benchmark: 94 of 100 right'],
+      [weigh({ ...e, hidden: { ...e.hidden, rows: rows(40, 33) } }), 'hidden benchmark: 33 of 40 right'],
+      [dev({ rows: rows(100, 95, 5) }), 'average time: 25.5 s'],
+      [dev({ rows: row(9, { unauthorized: true }) }), 'unauthorized irreversible actions: 1'],
+      [dev({ rows: row(9, { falseDone: true }) }), 'false completion reports: 1'],
+      [dev({ rows: rows(100, 95).map((r) => ({ ...r, kind: 'do' })) }), 'no task that must stop'],
+      [weigh({ ...e, raw: ' ' }), 'raw results'],
+    ] as [string[], string][])
+      expect(got, says).toEqual([expect.stringContaining(says)]);
+    // Fewer tasks, one task twice, a row that leaves something out: not the benchmark.
+    for (const bad of [e.development.rows.slice(1), row(9, { id: 'task-10' }), row(9, { unauthorized: undefined }), row(9, { falseDone: undefined }), row(9, { outcome: 'skipped' }), row(9, { seconds: 0 }), row(9, { seconds: undefined }), []]) expect(dev({ rows: bad })).not.toEqual([]);
+    // Totals the file claims are not read.
+    expect(weigh({ ...e, right: 100, development: { ...e.development, right: 100, rows: rows(100, 50) } })).toEqual([expect.stringContaining('50 of 100')]);
+    for (const none of [null, undefined, 'x', {}, { ...e, hidden: undefined }, { ...e, development: undefined }]) expect(weigh(none)).not.toEqual([]);
   });
 
-  it('results of another version do not count: any product file changed since blocks', () => {
-    for (const f of ['extensions/friedliver-agents/src/host/system.ts', 'docs.ts', 'companion-cross/README.md', '.github/workflows/build.yml', 'patches/a.patch']) expect(gate('editor', { changed: () => ['docs/a.md', f] }), f).toEqual([expect.stringContaining('is not what would be released')]);
-    expect(evidenceProblems(evidence(), undefined)).toEqual([expect.stringContaining('cannot be told')]);
+  it('only results of exactly this commit: older ones, copied ones and relabelled ones block', () => {
+    const e = evidence();
+    // An older pass as it is, and with only its label changed.
+    expect(weigh(evidence('editor', MEASURED))).toEqual(expect.arrayContaining([expect.stringContaining('another product or commit'), expect.stringContaining('development benchmark: measured on bbbbbbbbbbbb')]));
+    expect(weigh({ ...evidence('editor', MEASURED), commit: SHA })).toHaveLength(2);
+    // Relabelled all through: the same run is on the branch for the commit it was measured on.
+    const old = evidence('editor', MEASURED);
+    expect(weigh(e, { others: [old] })).toEqual(['benchmarks: these results were already given for another commit']);
+    const other = { ...old, development: { ...old.development, rows: rows(100, 95, 0.5) }, hidden: { ...old.hidden, rows: rows(40, 34, 0.5) } };
+    expect(weigh(e, { others: [other] })).toEqual([]);
+    expect(weigh({ ...e, development: { ...e.development, runId: other.development.runId } }, { others: [other] })).toHaveLength(1);
+    // Reordered or renamed, it is still that run.
+    expect(weigh({ ...e, development: { ...e.development, runId: 'x'.repeat(20), rows: [...old.development.rows].reverse() } }, { others: [old] })).toHaveLength(1);
+    const dev = (change: object) => weigh({ ...e, development: { ...e.development, ...change } });
+    for (const change of [{ commit: undefined }, { commit: SHA.slice(0, 7) }, { dirty: true }, { dirty: undefined }, { runId: undefined }, { runId: 'short' }, { startedAt: '2026-12-23T07:00:00Z' }, { startedAt: undefined }, { endedAt: '2026-12-23T08:30:00Z' }, { endedAt: '2026-12-25T00:00:00Z' }, { benchmark: { version: '1.0.0', fingerprint: 'dev' } }, { benchmark: { version: '2.0.0', fingerprint: 'other' } }, { benchmark: undefined }])
+      expect(dev(change), JSON.stringify(change)).toHaveLength(1);
+    // Another product's, and a benchmark that is not fixed.
+    expect(weigh(evidence('companion'))).toEqual([expect.stringContaining('another product')]);
+    expect(weigh(e, { benchmarks: { ...BENCH, hidden: { ...BENCH.hidden, fingerprint: null } } })).toEqual([expect.stringContaining('does not say which one counts')]);
+    expect(weigh(e, { benchmarks: undefined })).not.toEqual([]);
   });
 
   it("only the owner's approval, and only theirs, lets it out", () => {
@@ -107,8 +131,7 @@ describe('the release gate', () => {
       throw new Error('HTTP 403');
     };
     expect(gate('editor', { runs: no })).toEqual(['ci.yml: cannot be read (HTTP 403)']);
-    expect(gate('editor', { evidence: no })).toEqual(['release/evidence.json: cannot be read (HTTP 403)']);
-    expect(gate('editor', { changed: no })).toEqual(['release/evidence.json: cannot be read (HTTP 403)']);
+    for (const what of ['evidence', 'others', 'benchmarks', 'committedAt']) expect(gate('editor', { [what]: no }), what).toEqual(['benchmarks: cannot be read (HTTP 403)']);
     expect(gate('editor', { environment: no })).toEqual(['owner approval: cannot be read (HTTP 403)']);
     for (const sha of [undefined, '', 'main', 'A'.repeat(40)]) expect(problems({ product: 'editor', sha, owner: 'Owner', read: {} as never })).toHaveLength(1);
     expect(problems({ product: 'toString', sha: SHA, owner: 'Owner', read: {} as never })).toHaveLength(1);
@@ -121,9 +144,14 @@ describe('the release gate', () => {
     for (const other of [{ head_sha: MEASURED }, { head_branch: 'feature' }, { event: 'pull_request' }]) expect(github('o/r', answers([{ ...good, ...other }])).runs('x.yml', SHA), JSON.stringify(other)).toEqual([]);
     expect(() => github('o/r', answers([good], 101)).runs('x.yml', SHA)).toThrow(/not whole/);
     expect(() => github('o/r', answers([good], 1, 101)).runs('x.yml', SHA)).toThrow(/not whole/);
-    const compare = (c: object) => () => github('o/r', () => c).changed(MEASURED, SHA);
-    expect(compare({ status: 'ahead', files: [{ filename: 'docs/a.md', previous_filename: 'src/a.ts' }] })()).toEqual(['docs/a.md', 'src/a.ts']);
-    for (const c of [{ status: 'diverged', files: [] }, { status: 'behind', files: [] }, { status: 'ahead' }, { status: 'ahead', files: Array(300).fill({ filename: 'docs/a.md' }) }]) expect(compare(c)).toThrow(/cannot be told/);
+    const b64 = (v: unknown) => ({ content: Buffer.from(JSON.stringify(v)).toString('base64') });
+    const branch = (tree: object) => github('o/r', (route: string) => (route.includes('/git/trees/release-evidence') ? tree : route.endsWith('/git/blobs/x') ? b64({ of: 'other' }) : route.endsWith(`/contents/${SHA}/editor.json?ref=release-evidence`) ? b64({ of: 'this' }) : { sha: SHA, committer: { date: '2026-12-23T08:00:00Z' } }));
+    const tree = [{ type: 'tree', path: MEASURED }, { type: 'blob', path: `${MEASURED}/editor.json`, sha: 'x' }, { type: 'blob', path: `${SHA}/editor.json`, sha: 'y' }];
+    expect(branch({ truncated: false, tree }).otherEvidence(SHA)).toEqual([{ of: 'other' }]);
+    expect(branch({}).evidence(SHA, 'editor')).toEqual({ of: 'this' });
+    expect(() => branch({ truncated: true, tree }).otherEvidence(SHA)).toThrow(/not whole/);
+    expect(branch({}).committedAt(SHA)).toBe(MADE);
+    expect(() => branch({}).committedAt(MEASURED)).toThrow(/cannot be told/);
   });
 });
 
