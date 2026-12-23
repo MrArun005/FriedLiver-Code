@@ -99,6 +99,11 @@ The setting applies to agent sessions started after the change. Switching to
 - With app control on, an agent that asks another before trying the work
   itself is told once to try first, without a card. Not when you spoke of
   another agent, nor in a chat that edits files or runs commands.
+- When the asked agent waits for your answer for 10 seconds, the asking one is
+  told what for and what was done, and goes on. The card stays yours for its
+  whole 10 minutes; nothing is allowed by waiting.
+- An agent answering another one can't ask a third, or message a chat, if that
+  would need your OK: it answers with what it did instead.
 
 ## Saved chats
 

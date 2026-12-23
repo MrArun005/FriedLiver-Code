@@ -5,7 +5,7 @@ import type { IndexCall } from './projectIndex';
 import { browserNeedsApproval, checkBrowserUrl } from './browserRules';
 import { describeForApproval, LARGE_DOWNLOAD_BYTES, type DownloadInfo } from './browserDownloads';
 import { isLocalName, isLocalTarget, STILL_ASKS, type Lookup } from './fullAutoGuards';
-import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, MAX_LINK_DEPTH, progressNote, type Action, type AgentKey, type AppState, type BridgeItem, type ChatView } from '../shared/model';
+import { agentFace, BRIDGE_TIMEOUT_MS, BROWSER_VERBS, bridgeTitle, decisionOf, lastReply, MAX_LINK_DEPTH, progressNote, waitingItems, type Action, type AgentKey, type AppState, type BridgeItem, type ChatView } from '../shared/model';
 import { siteOrigin, type Grant, type ToolGrant } from '../shared/permissions';
 import { browserRisk } from '../shared/risk';
 import { moneySummary } from '../shared/moneyCard';
@@ -46,8 +46,17 @@ export const MAX_WAITING_PER_CHAT = 3;
 /** Said after a step in an app that was stopped or taken over while it acted: it may have partly happened. */
 export const CUT_OFF_WORDS =
   'It was cut off part way, so it may or may not have taken effect: read the window before trying it again, and never repeat it blindly.';
+/** How long an agent waits on another one that waits on the person, before it hears so and goes on: they may be about to answer. */
+export const BLOCKED_AFTER_MS = 10_000;
+const BLOCKED_LOOK_MS = 500;
 /** Own tools (ACP ToolKind) that change or run something: a chat that used them is not one doing its work in apps. */
 const HANDS_ON: ReadonlySet<string> = new Set(['edit', 'delete', 'move', 'execute']);
+/** Said to an agent that would need the person's OK to pass on what another agent asked it: its chat is not the one they look at. */
+export const ANSWER_YOURSELF =
+  "Another agent asked you this and waits for you, so don't pass it on: do what you can with your own tools, then answer with what you did and what is missing.";
+/** In front of each answer to a consulted agent once the one that asked went on without it: neither may do the other's work again. */
+export const WENT_ON =
+  '(FriedLiver: the agent that asked you went on by itself while you waited. Look at how things are now, repeat nothing it did, and finish soon.)';
 /** Shown on the chat's card while a hands-free step waits for the person to leave mouse and keys alone. */
 export const HANDS_FREE_IDLE_WORDS = 'Waiting for you to pause: this step needs the mouse and keys for a moment.';
 
@@ -233,12 +242,24 @@ export class BridgeRequests {
   /** For each chat, the chats it is waiting on through ask_agent. */
   private readonly waits = new Map<string, Set<string>>();
 
+  /** Consulted chats whose asker went on while they waited for the person, until their turn ends: who asked. */
+  private readonly left = new Map<string, string>();
   /** Chats told to do it themselves first: at which of the person's messages, and whether they tried since. */
   private readonly sentBack = new Map<string, { request: number; tried: boolean }>();
 
   constructor(private readonly host: ToolHost) {}
 
   async call(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
+    const note = <T>(said: T) => (this.left.has(chatId) ? `${WENT_ON}\n\n${said}` : said);
+    try {
+      return note(await this.answered(chatId, call, signal));
+    } catch (err) {
+      if (!this.left.has(chatId)) throw err;
+      throw new Error(note(err instanceof Error ? err.message : String(err)), { cause: err });
+    }
+  }
+
+  private async answered(chatId: string, call: BridgeCall, signal: AbortSignal): Promise<string> {
     if (this.host.policy() === 'off') throw new Error('The user turned off agent-to-agent connections in FriedLiver.');
     if (isExternal(chatId)) {
       // The computer itself (system_*) stays with FriedLiver's own chats, where each call is asked for in context.
@@ -276,7 +297,9 @@ export class BridgeRequests {
     };
     // Reading the chat that handed this one its task, or that consulted it, when the user turned that on (friedliver.chat.autoAllowLinkedReads).
     const linked = call.tool === 'read_chat' && this.host.autoAllowLinkedReads?.() === true && this.host.state.links.some((l) => (l.kind === 'handoff' || l.kind === 'consult') && l.from === call.chatId && l.to === caller.id);
-    settled(await this.approve(caller, item, linked || this.host.policy() === 'allow' || this.allowedChats.has(caller.id), signal, this.toolGrant(call.tool)));
+    const auto = linked || this.host.policy() === 'allow' || this.allowedChats.has(caller.id);
+    if (!auto && call.tool !== 'read_chat' && !this.host.permissions?.tool(call.tool) && this.askedByAgent(chatId)) throw new Error(ANSWER_YOURSELF);
+    settled(await this.approve(caller, item, auto, signal, this.toolGrant(call.tool)));
     // The state may have changed while the user decided.
     this.check(caller, call);
 
@@ -287,12 +310,25 @@ export class BridgeRequests {
           if (target) void this.host.cancel(target);
         };
         signal.addEventListener('abort', stop, { once: true });
+        let watch: ReturnType<typeof setInterval> | undefined;
         try {
-          return await this.host.consult(chatId, call.agent, call.prompt, call.chatId, (id) => {
+          const blocked = new Promise<{ blocked: string }>((resolve) => {
+            watch = setInterval(this.watcher(() => target, resolve), BLOCKED_LOOK_MS);
+            watch.unref?.();
+          });
+          const answer = this.host.consult(chatId, call.agent, call.prompt, call.chatId, (id) => {
             target = id;
             this.wait(chatId, id, true);
           });
+          const got = await Promise.race([answer, blocked]);
+          if (typeof got === 'string') return got;
+          // Its card stays with the person for its whole time, and its answer still lands in this chat.
+          const id = target!;
+          this.left.set(id, chatId);
+          void answer.catch(() => {}).finally(() => this.left.delete(id));
+          return got.blocked;
         } finally {
+          clearInterval(watch);
           signal.removeEventListener('abort', stop);
           if (target) this.wait(chatId, target, false);
         }
@@ -305,6 +341,11 @@ export class BridgeRequests {
       case 'read_chat':
         return renderChat(this.chat(call.chatId)!, call.last ?? DEFAULT_READ);
     }
+  }
+
+  /** Whether another agent asked this chat what it works on now, and waits for it or went on without it. */
+  private askedByAgent(chatId: string): boolean {
+    return this.left.has(chatId) || [...this.waits.values()].some((targets) => targets.has(chatId));
   }
 
   /**
@@ -325,6 +366,22 @@ export class BridgeRequests {
     if (sent?.request === asks.length && sent.tried) return;
     this.sentBack.set(caller.id, { request: asks.length, tried: false });
     throw new Error(DO_IT_FIRST);
+  }
+
+  /** Looks at the consulted chat: `tell` hears once it has waited on one answer of the person's for BLOCKED_AFTER_MS. */
+  private watcher(target: () => string | undefined, tell: (got: { blocked: string }) => void): () => void {
+    let on: { id: string; since: number } | undefined;
+    const from = Date.now();
+    return () => {
+      const chat = this.chat(target() ?? '');
+      // One that answers itself (a routine permission's countdown) is not waiting on anybody.
+      const item = chat && waitingItems(chat.items).find((i) => !(i.kind === 'permission' && i.autoAt));
+      const card = item && decisionOf(this.host.state, chat, item);
+      if (!chat || !item || !card) return void (on = undefined);
+      if (on?.id !== card.id) on = { id: card.id, since: Date.now() };
+      if (Date.now() - on.since < BLOCKED_AFTER_MS) return;
+      tell({ blocked: blockedWords(chat, item.kind === 'bridge' && item.text ? `${card.title}: ${item.text}` : card.title, from) });
+    };
   }
 
   /**
@@ -1008,6 +1065,7 @@ export class BridgeRequests {
     for (const p of [...this.pending.values()]) if (p.chatId === chatId) p.resolve('denied');
     if (!stopped) return;
     for (const target of this.waits.get(chatId) ?? []) void this.host.cancel(target);
+    for (const [target, asker] of this.left) if (asker === chatId) void this.host.cancel(target);
   }
 
   /** The tools were turned off: nothing still waiting on the user goes ahead. */
@@ -1165,6 +1223,24 @@ function alwaysWords(g: Grant): string {
   if (g.kind === 'site') return g.origin;
   if (g.kind === 'system' && g.target) return describeTarget(g.target);
   return 'in every chat';
+}
+
+/** For the agent that asked: the other one waits on the person, for what, and what it did since `from`. */
+function blockedWords(chat: ChatView, card: string, from: number): string {
+  const turn = chat.items.slice(chat.items.findLastIndex((i) => i.kind === 'link' && i.role === 'consulted') + 1);
+  const steps = turn
+    .flatMap((i) => (i.kind === 'bridge' && i.state === 'allowed' && i.text ? [i.text] : i.kind === 'tool' && HANDS_ON.has(i.toolKind ?? '') && i.status === 'completed' ? [i.title] : []))
+    .slice(-8)
+    .map((t) => clean(t));
+  const seen = (chat.progress ?? []).filter((p) => p.at >= from).map((p) => clean(p.done));
+  const words = lastReply(chat);
+  return [
+    `${chatRef(chat)} (${chat.id}) has not finished: it waits for the person to answer “${clean(card, 300)}”.`,
+    steps.length ? `Steps it began: ${steps.join('; ')}.` : 'It began no step.',
+    seen.length ? `It checked: ${seen.join('; ')}.` : '',
+    words ? `It said: ${clean(words.slice(-600), 600)}` : '',
+    `Don't wait for it or ask another agent: look at how things are and do the rest yourself. Leave only what that card is for to the person, and say so at the end. If they allow it, ${chat.id} goes on.`,
+  ].filter(Boolean).join('\n');
 }
 
 /** Throws, for the agent, unless the user allowed it. */
