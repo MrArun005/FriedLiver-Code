@@ -4360,7 +4360,7 @@ export class SystemControl {
   }
 
   /** The form or the part of the page a control stands in: up to where there is a button beside it, and the page's words. Null when it cannot be read whole. */
-  private async formAround(pid: number, id: string, lately = false, nodesNow?: UiWindow): Promise<{ form: UiNode[] | null; page: string; seen?: InWindow; dialog?: UiNode[] }> {
+  private async formAround(pid: number, id: string, lately = false, nodesNow?: UiWindow): Promise<{ form: UiNode[] | null; page: string; seen?: InWindow; dialog?: UiNode[]; bare?: boolean }> {
     let v: UiWindow;
     // To raise a suspicion, what the agent read a moment ago will do while nothing has changed since; to clear one, never.
     const read = lately && this.readLately(pid, id) ? [...this.known.get(pid)!.values()] : [];
@@ -4388,7 +4388,7 @@ export class SystemControl {
       if (near.some((n) => n.role === 'button')) return { form: near, page, seen, dialog };
     }
     // Right under the window itself, as in a Windows dialog: all the rest of it.
-    return { form: others(parts.slice(0, Math.max(1, Math.min(2, parts.length - 1))).join('.')), page, seen, dialog };
+    return { form: others(parts.slice(0, Math.max(1, Math.min(2, parts.length - 1))).join('.')), page, seen, dialog, ...(parts.length <= 2 ? { bare: true } : {}) };
   }
 
   /**
@@ -5916,7 +5916,7 @@ export class SystemControl {
     const dialogPress: UiRisk = button ? (onlyFinds(button) ? 'none' : worse(controlRisk(button), dialogRisk(button, namesFile(label, button) ? pageQuestions(dialogSays) : dialogSays))) : enters && !newline ? questionRisk(dialogSays) : 'none';
     const answers = !writes || dialogPress !== 'none' || (await this.warnsWritten(app, dialogSays, label)) ? dialogSays : '';
     const suspected = worse(answers ? writes ? 'caution' : worse(questionRisk(answers), asksToSave(answers) ? 'caution' : 'none') : 'none', worse(appRisk(app.name), unknown ? 'caution' : enters ? worse(returnRisk(app.name, f.none ? '' : role, label), presses) : 'none'));
-    const weighed: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers && !enters ? '' : label, value: call.text, base: appRisk(app.name), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app.name) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}) });
+    const weighed: Decision = unknown ? { risk: suspected } : decide({ effect: effectOf(call.effect), app: app.name, newline, web: appRisk(app.name) === 'browser' || isMessaging(app.name), how: 'type', role: f.none ? '' : role, name: answers && (!enters || isPressed(role)) ? '' : label, value: call.text, base: appRisk(app.name), suspected, presses, form: null, page: '', opens: enters && isFileManager(app.name) && !writes, plain: writes || (appRisk(app.name) !== 'browser' && !isMessaging(app.name) && f.dialog !== true), ...(answers ? { question: answers } : {}) });
     const decided: Decision = opened === 'none' || GATED.has(weighed.risk) ? weighed : { risk: opened };
     const risk = decided.risk;
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.

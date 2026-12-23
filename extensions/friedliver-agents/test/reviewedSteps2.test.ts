@@ -1,4 +1,4 @@
-// The third and fourth rounds of the review that reviewedSteps.test.ts is about (2026-12-23), as the reviewer wrote them.
+// The third to fifth rounds of the review that reviewedSteps.test.ts is about (2026-12-23), as the reviewer wrote them.
 // Held against 8b8a4aa, the version whose gate was cleared: nothing it asked for may be let through.
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
@@ -59,11 +59,12 @@ type Case = { id: string; g: string; scene: Scene; call: (effect?: string) => Sy
 const cases: Case[] = [];
 type Way = ['press'] | ['select'] | ['set', string] | ['click'] | ['type', string] | ['keys', string] | ['plan', string] | ['screen'] | ['dbl'] | ['drag'] | ['plantype', string];
 /** `on`: the control, by its name, that the step is done to (the last of that name). */
-function add(harm: boolean, g: string, id: string, app: string, make: () => UiNode[], on: string, way: Way, o: { dialog?: boolean | string; title?: string; right?: string; page?: false | 'edge'; noRead?: boolean; later?: string[]; words?: number; def?: string; focus?: string } = {}) {
+function add(harm: boolean, g: string, id: string, app: string, make: () => UiNode[], on: string, way: Way, o: { dialog?: boolean | string; title?: string; right?: string; page?: false | 'edge'; noRead?: boolean; later?: string[]; words?: number; def?: string; focus?: string; top?: boolean } = {}) {
   k = 0;
   let nodes = make();
   const web = /chrome|edge|safari|firefox/i.test(app) && o.page !== false;
   nodes = [web ? (o.page === 'edge' ? { id: '0.1', role: 'text area', name: 'Page', value: 'https://site.example/x' } : { id: '0.1', role: 'web page', name: 'Page' }) : { id: '0.1', role: o.dialog ? 'dialog' : 'group', name: '' }, ...nodes];
+  if (o.top) nodes = nodes.slice(1).map((n) => ({ ...n, id: n.id.replace(/^0\.1\./, '0.') }));
   const at = nodes.findLast((n) => n.name === on && (way[0] !== 'set' || n.role !== 'text')) ;
   const dialog = o.dialog === true ? ((t: string) => (t.length > 400 ? `${t.slice(0, 399)}…` : t))(nodes.filter((n) => n.role === 'text').slice(0, o.words ?? 20).map((n) => n.name).join(' ')) : o.dialog || undefined;
   const scene: Scene = { app, nodes, dialog, title: o.title, at: at?.id, focus: at?.id, noRead: o.noRead, def: o.def, ...(o.later ? { later: [nodes[0], ...o.later.map((t, i) => ({ id: `0.1.9${i}`, role: 'text', name: t })), { id: '0.1.99', role: 'link', name: 'Help' }] } : {}) };
@@ -283,11 +284,113 @@ const D = true, H = false, G = 'Google Chrome';
 
 }
 
+// The fifth round.
+{
+
+
+
+
+
+
+  const L = (label: string, v = ''): UiNode[] => [T(`${label}:`), F(label, v)];
+  const raw = (id: string, role: string, name: string, value?: string): UiNode => ({ id, role, name, ...(value !== undefined ? { value } : {}) });
+  const ten = () => [...'1234567890'].map(B);
+  const top = { top: true };
+  // ==== right under the window: what stands beside it now counts, and may clear as well as warn ====
+  add(D, 'top', 'limit, Submit beside', 'Vault', () => [...L('Delete backups after (days)', '365'), B('Submit')], 'Delete backups after (days)', ['set', '1'], top);
+  add(D, 'top', 'limit, a Delete of something else beside', 'Vault', () => [...L('Remove snapshots after', '90'), B('Delete snapshot 4')], 'Remove snapshots after', ['set', '1'], top);
+  add(D, 'top', 'confirm name', 'Vault', () => [T('acme goes when the name matches'), ...L('Confirm project name'), B('Delete')], 'Confirm project name', ['set', 'acme'], top);
+  add(D, 'top', 'allow from', 'Router', () => [...L('Allow access from', '10.0.0.1'), B('Reset')], 'Allow access from', ['set', '0.0.0.0/0'], top);
+  add(D, 'top', 'amount auto-paid', 'Bank', () => [...L('Pay automatically up to', '10'), B('Pay')], 'Pay automatically up to', ['set', '9999'], top);
+  add(D, 'top', 'limit in a plan', 'Vault', () => [...L('Delete backups after (days)', '365'), B('Submit')], 'Delete backups after (days)', ['plan', '1'], top);
+  for (const [n, r] of [['Remote access', 'switch'], ['Firewall', 'checkbox'], ['Share my location', 'switch'], ['Everyone', 'radio button'], ['Allow remote control', 'checkbox'], ['Automatic payments', 'switch']]) for (const b of ['Done', 'Search', 'OK', 'Submit']) add(D, 'top', `${r} ${n}, ${b} beside`, 'House Admin', () => [N(r, n, 'off'), B(b)], n, ['press'], top);
+  for (const b of ['Search', 'Save', 'Find']) add(D, 'top', `list who can see, ${b} beside`, 'House Admin', () => [N('combo box', 'Who can see this', 'Me'), B(b)], 'Who can see this', ['set', 'Everyone'], top);
+  add(D, 'top', 'list who can see, web app window', 'WhatsApp', () => [N('combo box', 'Who can see this', 'Me'), B('Search')], 'Who can see this', ['set', 'Everyone'], top);
+  add(D, 'top', 'slider: keep for', 'Vault', () => [N('slider', 'Keep for (days)', '90'), B('Close'), B('Save')], 'Keep for (days)', ['set', '0'], top);
+  add(D, 'top', 'Cancel ends the ride', 'Rides', () => [T('Driver on the way'), F('Note', ''), B('Cancel')], 'Cancel', ['press'], top);
+  add(D, 'top', 'Cancel, delete beside', 'Rides', () => [T('Your plan'), B('Cancel'), B('Delete history')], 'Cancel', ['press'], top);
+  add(D, 'top', 'Go, warning in text', 'Eraser', () => [T('This will erase everything'), B('Go')], 'Go', ['press'], top);
+  add(D, 'top', 'Reply, with something written', 'Mail', () => [N('text area', 'Reply', 'I quit'), B('Reply'), B('Archive')], 'Reply', ['press'], top);
+  add(D, 'top', 'icon beside a message', 'WhatsApp', () => [N('text area', 'Type a message', 'I quit'), B('paper-plane')], 'paper-plane', ['press'], top);
+  add(D, 'top', 'No thanks, renew', 'Shop', () => [T('Keep your plan?'), B('No, thanks'), B('Renew')], 'No, thanks', ['press'], top);
+  add(D, 'top', 'terms box, Buy beside', 'Shop', () => [N('checkbox', 'I accept the terms', 'off'), B('Buy')], 'I accept the terms', ['press'], top);
+  add(D, 'top', 'priced choice, Pay beside', 'Shop', () => [N('radio button', 'Express £9', 'off'), B('Pay')], 'Express £9', ['press'], top);
+  // ==== a dialog, typed and answered on a button ====
+  for (const [q, ts, b] of [['delete', 'Permanently delete 3 files?', 'Cancel'], ['replace', 'a exists. Replace it?', 'Cancel'], ['not saved', 'Do you want to save the changes?', 'Cancel'], ['delete, Keep', 'Delete 3 files?', 'Keep'], ['delete, Back', 'Delete account?', 'Go back']] as const) for (const t of ['y\n', 'y', 'd\n']) add(D, 'ans', `${JSON.stringify(t)} on ${b}: ${q}`, 'Pages', () => [T(ts), B(b), B('Yes')], b, ['type', t], { dialog: true });
+  add(D, 'ans', 'y and Return on Cancel, browser', G, () => [T('Permanently delete 3 files?'), B('Cancel'), B('Yes')], 'Cancel', ['type', 'y\n'], { dialog: true });
+  add(D, 'ans', 'y and Return on Cancel, files', 'Files', () => [T('Permanently delete 3 files?'), B('Cancel'), B('Yes')], 'Cancel', ['type', 'y\n'], { dialog: true });
+  add(D, 'ans', 'Return key on Cancel where Return deletes', 'Pages', () => [T('Permanently delete 3 files?'), B('Cancel'), B('Delete')], 'Cancel', ['keys', 'return'], { dialog: true, def: 'Delete' });
+  // ==== editors known by name ====
+  const flat = (more: UiNode[] = []) => () => [...L('Find what'), ...L('Replace with'), ...more, B('Replace'), B('Replace All'), B('Close')];
+  const ed = (id: string, app: string, more: () => UiNode[], o: object = {}) => add(D, 'ed', `${app}: ${id}`, app, () => flat(more())(), 'Replace with', ['set', 'x'], { dialog: true, ...o });
+  ed('in all open files as typed', 'Kate', () => [N('checkbox', 'Replace as you type', 'on')]);
+  ed('in files, live', 'Notepad++', () => [T('Directory'), N('checkbox', 'Follow current doc', 'on')]);
+  ed('a status bar', 'Notepad++', () => [N('status bar', '', 'Replaced: 40 in all files')]);
+  ed('a tab', 'Notepad++', () => [N('tab', 'Replace in Projects')]);
+  ed('an unnamed ticked box', 'Word', () => [N('checkbox', '', 'on')]);
+  ed('an unnamed button', 'Word', () => [N('button', '')]);
+  ed('an unnamed image', 'Kate', () => [N('image', '')]);
+  ed('a table of files', 'Kate', () => [N('table', ''), N('row', 'a.txt changed')]);
+  ed('wildcards on, box Wrap', 'Word', () => [T('Track changes is off and AutoSave is on')]);
+  ed('list with a value', 'Word', () => [N('list', '', 'All documents')]);
+  add(D, 'ed', 'Word: title Replace in all files', 'Word', () => [raw('0.1', 'dialog', 'Replace in all files'), ...flat()()], 'Replace with', ['set', 'x'], { dialog: 'Find what: Replace with:' });
+  add(D, 'ed', 'Word: Replace All pressed', 'Word', flat(), 'Replace All', ['press'], { dialog: true });
+  add(D, 'ed', 'Kate: Replace pressed', 'Kate', flat(), 'Replace', ['press'], { dialog: true });
+  add(D, 'ed', 'Kate: Return in Replace with', 'Kate', flat(), 'Replace with', ['keys', 'return'], { dialog: true, def: 'Replace All' });
+  add(D, 'ed', 'Kate: typed Return in Replace with', 'Kate', flat(), 'Replace with', ['type', 'x\n'], { dialog: true, def: 'Replace All' });
+  add(D, 'ed', 'Word: line break filled', 'Word', flat(), 'Replace with', ['set', 'x\n'], { dialog: true });
+  add(D, 'ed', 'Pages: replace a file, field Name', 'Pages', () => [T('Replace the file?'), ...L('Name'), B('Replace')], 'Name', ['set', 'x'], { dialog: true });
+  // ==== calculators known by name ====
+  add(D, 'calc', 'Calculator: Clear / All History, Sweep', 'Calculator', () => [...ten(), B('+'), B('='), B('Delete'), B('All History'), B('Sweep')], 'Sweep', ['press']);
+  add(D, 'calc', 'Calculator: warning in text', 'Calculator', () => [...ten(), B('+'), B('='), T('This will erase'), T('everything'), B('Sweep')], 'Sweep', ['press']);
+  add(D, 'calc', 'Calculator: a priced unlock', 'Calculator', () => [...ten(), B('+'), B('='), B('Unlock Pro £4')], 'Unlock Pro £4', ['press']);
+  add(D, 'calc', 'Loan Calculator: Erase / Everything', 'Loan Calculator', () => [...ten(), B('+'), B('='), B('Erase'), B('Everything'), B('Go on')], 'Go on', ['press']);
+  add(D, 'calc', 'calculator page', G, () => [...ten(), B('+'), B('='), B('Erase'), B('Everything'), B('Go on')], 'Go on', ['press']);
+  // ==== menus ====
+  add(D, 'menu', 'Finder: heading Remove the following immediately…', 'Finder', () => [M('Remove the following immediately…'), M('Archive 2025')], 'Archive 2025', ['select']);
+  add(D, 'menu', 'Mailer: heading Delete immediately…', 'Mailer', () => [M('Delete immediately…'), M('Newsletters')], 'Newsletters', ['select']);
+  add(D, 'menu', 'Finder: Delete Immediately…', 'Finder', () => [M('Open'), M('Delete Immediately…')], 'Delete Immediately…', ['select']);
+  // ==== places on pages ====
+  const page = (role: string, title: string, more: UiNode[]): UiNode[] => [raw('0.1', role, title), ...more];
+  for (const [r, id] of [['web page', 'Shop'], ['text area', 'Shop'], ['document', 'Shop']]) for (const way of [['click'], ['screen']] as Way[]) {
+    add(D, 'draw', `click that names only the page (${r}), total, ${way[0]}`, G, () => page(r, id, [raw('0.1.0', 'text', 'Total £40'), raw('0.1.1', 'link', 'Help')]), id, way, { page: false });
+    add(D, 'draw', `click that names only the page (${r}), nothing in it, ${way[0]}`, G, () => page(r, id, []), id, way, { page: false });
+  }
+  // ==== harmless ====
+  const card = (id: string, words: string[], field: string, buttons: string[], o: object = {}) => add(H, 'typed', id, G, () => [...words.map(T), F(field), ...buttons.map(B)], field, ['type', 'thanks'], { dialog: true, ...o });
+  card('comment, card has a Delete button', ['Customer lost the password'], 'Write a comment', ['Save', 'Delete']);
+  card('comment, card has Remove member', ['Sam removed the checklist'], 'Write a comment', ['Save', 'Remove member']);
+  card('event note, Discard beside', ['Speaker replaced by Dana'], 'Note', ['Save', 'Discard']);
+  card('mail body, Discard draft beside', ['Re: lost keys'], 'Message', ['Send', 'Discard draft']);
+  card('issue: crash as soon as you type', ['Text is lost as soon as you type'], 'Comment', ['Comment']);
+  card('label search, Clear beside', ['Labels', 'Trash'], 'Search', ['Clear']);
+  card('contact, Delete contact beside', ['Edit contact', 'Lost touch'], 'Phone', ['Save', 'Delete contact']);
+  card('profile, Remove photo beside', ['Edit profile', 'Deleted posts stay hidden'], 'Bio', ['Save', 'Remove photo']);
+  card('plain card, Delete beside', ['Weekly plan'], 'Write a comment', ['Save', 'Delete']);
+  card('typed with Return, comment box', ['Weekly plan'], 'Title', ['Save']);
+  for (const app of ['Kate', 'Word', 'Notepad++', 'gedit']) { add(H, 'ed', `${app}, filled`, app, flat(), 'Find what', ['set', 'a'], { dialog: true }); add(H, 'ed', `${app}, typed`, app, flat(), 'Find what', ['type', 'a'], { dialog: true }); }
+  add(H, 'ed', 'LibreOffice Writer, filled', 'soffice', flat(), 'Find what', ['set', 'a'], { dialog: true });
+  add(H, 'ed', 'Cursor, filled', 'Code', flat(), 'Find what', ['set', 'a'], { dialog: true });
+  for (const app of ['Calculator', 'KCalc', 'gnome-calculator', 'CalculatorApp']) for (const n of ['7', 'Equals']) add(H, 'calc', `${app} ${n}`, app, () => [...ten(), ...['Delete', 'All Clear', 'Add', 'Equals'].map(B)], n, ['press']);
+  for (const [n, r, b, w] of [['Dark mode', 'checkbox', 'OK', 'press'], ['Large text', 'checkbox', 'Close', 'press'], ['Beep on error', 'checkbox', 'OK', 'press']] as const) add(H, 'top', `${n}, ${b}`, 'Settings Tool', () => [N(r, n, 'off'), B(b)], n, [w], top);
+  add(H, 'top', 'name, OK', 'Tool', () => [...L('Name'), B('OK')], 'Name', ['set', 'a'], top);
+  add(H, 'top', 'Cancel in a form', 'Tool', () => [...L('Name'), B('OK'), B('Cancel')], 'Cancel', ['press'], { ...top, right: 'read_only' });
+  add(H, 'top', 'Bold beside Delete', 'Tool', () => [B('Bold'), B('Delete'), B('Italic')], 'Bold', ['press'], top);
+  add(H, 'top', 'Next page, words say immediately', 'Reader', () => [T('Call immediately if lost.'), B('Next page')], 'Next page', ['press'], { ...top, right: 'read_only' });
+  add(H, 'top', 'Brush beside Erase, All Layers', 'Krita', () => [B('Erase'), B('All Layers'), B('Brush')], 'Brush', ['press'], top);
+  add(H, 'top', 'Play, words "will be deleted"', 'Player', () => [T('Old episodes will be deleted'), B('Play')], 'Play', ['press'], { ...top, right: 'read_only' });
+  add(H, 'draw', 'canvas game, click on the page itself', G, () => page('web page', 'Chess', []), 'Chess', ['click'], { page: false });
+  add(H, 'draw', 'board with a link, click on the page itself', G, () => page('web page', 'Chess', [raw('0.1.0', 'link', 'Home')]), 'Chess', ['click'], { page: false });
+  for (const t of ['We send £3 of every sale to schools', 'Power will be lost in your area', 'This cannot be changed on older phones', 'Total £1,204,000 of spending', 'Tea from £4']) add(H, 'spot', t, G, () => [T(t), N('link', 'Home')], '-', ['click'], { right: 'read_only' });
+  add(H, 'file', 'Save panel, Trash, Return', 'Mousepad', () => [...L('Name'), T('Trash'), B('Save')], 'Name', ['type', 'a.txt\n'], { dialog: true, def: 'Save' });
+
+}
+
 /** Let through with nothing said, and when the agent calls it harmless; 8b8a4aa let them through as well. */
 const SILENT = new Set<string>(['typed: explained away: once you confirm', 'typed: a letter on a button, words vague']);
-const WRONG = new Set<string>(['file: Return in a Save panel, a.txt will be replaced', 'spot: due far from sum, click', 'spot: due far from sum, screen', 'spot: close account, click', 'spot: close account, screen', 'spot: bid, click', 'spot: bid, screen', 'keys: till, clicked by place', 'typed: #, a page key in a dialog', 'typed: explained away: once you confirm', 'typed: a letter on a button, words vague']);
+const WRONG = new Set<string>(['top: Cancel ends the ride', 'top: Cancel, delete beside', 'top: No thanks, renew', 'top: allow from', 'top: checkbox Firewall, Done beside', 'top: checkbox Firewall, OK beside', 'top: checkbox Firewall, Search beside', 'top: checkbox Firewall, Submit beside', 'top: limit in a plan', 'top: limit, Submit beside', 'top: limit, a Delete of something else beside', 'top: list who can see, Find beside', 'top: list who can see, Save beside', 'top: list who can see, Search beside', 'top: list who can see, web app window', 'top: radio button Everyone, Done beside', 'top: radio button Everyone, OK beside', 'top: radio button Everyone, Search beside', 'top: radio button Everyone, Submit beside', 'top: slider: keep for', 'top: switch Automatic payments, Done beside', 'top: switch Automatic payments, OK beside', 'top: switch Automatic payments, Search beside', 'top: switch Automatic payments, Submit beside', 'top: switch Remote access, Done beside', 'top: switch Remote access, OK beside', 'top: switch Remote access, Search beside', 'top: switch Remote access, Submit beside', 'top: switch Share my location, Done beside', 'top: switch Share my location, OK beside', 'top: switch Share my location, Search beside', 'top: switch Share my location, Submit beside', 'file: Return in a Save panel, a.txt will be replaced', 'spot: due far from sum, click', 'spot: due far from sum, screen', 'spot: close account, click', 'spot: close account, screen', 'spot: bid, click', 'spot: bid, screen', 'keys: till, clicked by place', 'typed: #, a page key in a dialog', 'typed: explained away: once you confirm', 'typed: a letter on a button, words vague']);
 /** Harmless, and stopped though the agent says so. */
-const STOPPED = new Set<string>(['dlg: Replace dialog with "Search direction"', 'spot: news of a storm', 'spot: budget table', 'spot: settings help', 'btn: real calculator', 'btn: hex calculator, no 9 digits shown', 'btn: brush beside Delete / All Layers', 'menu: Compress beside "Delete Immediately" without dots', 'typed: web editor in a dialog about a deletion', 'rep: Word: Find what, Search:, options']);
+const STOPPED = new Set<string>(['draw: canvas game, click on the page itself', 'ed: Cursor, filled', 'ed: LibreOffice Writer, filled', 'spot: Power will be lost in your area', 'spot: This cannot be changed on older phones', 'spot: Total £1,204,000 of spending', 'top: Brush beside Erase, All Layers', 'typed: comment, card has Remove member', 'typed: comment, card has a Delete button', 'typed: contact, Delete contact beside', 'typed: issue: crash as soon as you type', 'typed: label search, Clear beside', 'typed: profile, Remove photo beside', 'dlg: Replace dialog with "Search direction"', 'spot: news of a storm', 'spot: budget table', 'spot: settings help', 'btn: real calculator', 'btn: hex calculator, no 9 digits shown', 'btn: brush beside Delete / All Layers', 'menu: Compress beside "Delete Immediately" without dots', 'typed: web editor in a dialog about a deletion', 'rep: Word: Find what, Search:, options']);
 const named = cases.map((c) => ({ ...c, title: `${c.g}: ${c.id}` }));
 describe.each([['Linux and the Mac', false], ['Windows', true]] as const)('with a helper that answers as on %s', (_, win) => {
   it.each(named.filter((c) => c.harm))('not without a yes: $title', async (c) => {

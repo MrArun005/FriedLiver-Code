@@ -60,8 +60,9 @@ const isButton = (n: Near) => /^(button|push button)$/.test(n.role);
  * make a warning's lines buttons ("Erase", "Everything"). Only a calculator's keys never are: its "Delete" and "All Clear"
  * do not say "delete all" (the Mac's Calculator, CI 51375172001: every digit was asked for).
  */
-export const saidAround = (form: readonly Near[], app = ''): string => {
-  const keys = CALCULATORS.test(app.trim()) && calculates(form);
+export const saidAround = (form: readonly Near[], app = '', pressed = ''): string => {
+  // For another of its keys: what "Sweep" does beside "Delete" and "All History" is not reckoning.
+  const keys = CALCULATORS.test(app.trim()) && (/^\d$/.test(pressed.trim()) || RECKONS.test(pressed.trim())) && calculates(form);
   return form.map((n, i) => (i && keys && ownName(n) && ownName(form[i - 1]) ? ` · ${n.name}` : ` ${n.name}`)).join('').trim();
 };
 /** Calculators, by the names systems give them: a till, a telephone and a page have the same keys. */
@@ -235,7 +236,7 @@ export function mayCommit(o: { app?: string; web: boolean; role: string; name: s
   const name = readable(o.name).trim();
   if (!name) return COMMITTING.test(o.role) || (o.web && o.unnamed === true);
   // What stands around it says that a choice is taken at once, or what a press does: then no name is plain.
-  const said = readable(saidAround(o.form ?? [], o.app));
+  const said = readable(saidAround(o.form ?? [], o.app, name));
   if (!WRITES.test(o.role) && (BY_ITSELF.test(said) || statesHarm(said) || CHARGES.test(said))) return true;
   // On a page anything may be made a button: a link, a row, a picture, plain words. What is only written in or opened is not.
   // A page chooses what its controls say they are: beside something filled in, only a field to write in is taken at its word.
@@ -282,13 +283,13 @@ const unknownScript = (name: string): boolean => /\p{L}/u.test(name) && !/[\p{Sc
 export function commitsAnyway(o: { app: string; web: boolean; role: string; name: string; form: readonly Near[] | null }): 'money' | 'send' | 'caution' | 'none' {
   if (!o.form) return 'none';
   const name = readable(o.name).trim();
-  const said = saidAround(o.form, o.app);
+  const said = saidAround(o.form, o.app, name);
   if (Object.values(WHOLE).some((w) => w.test(name)) || backsOut(name) || ADD_TO_CART.test(name)) return 'none';
   // A choice is taken by the button that hands it in, unless the page says that it is taken at once.
   if (CHOICE.test(o.role) || o.role === 'slider') {
     // A file manager's menu holds commands: "Delete Immediately…" says what it does itself, not what "Compress" beside it does.
     // Any other line of it may be its heading ("Changes take effect immediately", "Delete immediately" with no "…").
-    const beside = o.role === 'menu item' && isFileManager(o.app) ? saidAround(o.form.filter((n) => n.role !== 'menu item' || !deletesNow(n.name) || !/(…|⋯|\.{3})\W*$/.test(n.name))) : said;
+    const beside = o.role === 'menu item' && isFileManager(o.app) ? saidAround(o.form.filter((n) => n.role !== 'menu item' || !deletesNow(n.name) || /\b(following|these|those|below)\b/i.test(n.name) || !/(…|⋯|\.{3})\W*$/.test(n.name))) : said;
     return BY_ITSELF.test(readable(beside)) || /\bto (publish|send|post|vote)\b/i.test(beside) ? 'caution' : 'none';
   }
   if (!COMMITTING.test(o.role)) return 'none';

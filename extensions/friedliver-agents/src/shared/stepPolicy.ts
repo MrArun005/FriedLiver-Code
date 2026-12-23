@@ -8,7 +8,7 @@
 //      missing, unknown or not one of these takes nothing away.
 //   3. Where the step is done, nothing is let go without its own approval (host/authority.ts).
 // Pure, for system.ts and the tests.
-import { answers, asksOfWork, onlyReplaces, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
+import { worse, answers, asksOfWork, onlyReplaces, warnsOfWriting, pageQuestions, saysNo, controlRisk, isFileManager, isMessaging, namesComposer, statesHarm, urlRisk, webRisk, type UiRisk, type WebTarget } from './appControlMode';
 import { commitsAnyway, deletesNow, goesSomewhere, handsIn, KEPT_RECORDS, mayCommit, mayTakeAtOnce, onlyPrepares, OPEN_POSITION, opensReply, saidAround, type Near, type InWindow } from './consequence';
 import { backsOut, readable, readings } from './readText';
 
@@ -46,6 +46,8 @@ export interface Step {
   /** All that the dialog it stands in holds, itself too, where the window was read whole. */
   dialog?: readonly Near[];
   page: string;
+  /** It stands right under its window. */
+  bare?: boolean;
   /** A key or typing that only moves, edits, copies or looks: nothing is asked for it when the agent did not say. */
   plain?: boolean;
   /** It opens what it is on (a double click, Ctrl+O): a program, in a file manager, is then run. */
@@ -119,7 +121,7 @@ export function isHard(s: Step): boolean {
   // just prepares it. A menu, a quantity or a way back beside a price is no such thing.
   if (s.suspected === 'money' && (ENTERS.has(s.how) || (/^(button|push button|switch|toggle button)$/.test(s.role) && mayCommit({ app: s.app, web: s.web, role: s.role, name: s.name, form: s.form, said: s.effect !== 'unknown' }) && !preparesOnly(s)))) return true;
   // The window itself says what is lost or paid here, and this is not the way out of it.
-  if (s.how !== 'set_value' && s.form && !backsOut(name) && statesHarm(readable(saidAround(s.form, s.app)))) return true;
+  if (s.how !== 'set_value' && s.form && !backsOut(name) && statesHarm(readable(saidAround(s.form, s.app, name)))) return true;
   if (ENTERS.has(s.how)) {
     if (s.newline) return false;
     if (/\b(otp|m?pin|tan|passcode|(verification|security) code)\b/i.test(name)) return true;
@@ -194,6 +196,13 @@ export function openRisk(url: string, effect: unknown): 'caution' | 'none' {
 
 /** Layer 2: the step's risk, from the rules and the agent's word. */
 export function decide(given: Step): Decision {
+  // (An editor's find and replace is known by all that it holds: there is nothing to know without it.)
+  if (!given.bare || (given.how === 'set_value' && onlyReplaces(given.app, given.question ?? '', given.dialog))) return weigh(given);
+  // What stands beside a control right under its window may only add caution to what is known without it.
+  const [all, alone] = [weigh(given), weigh({ ...given, form: [] })];
+  return worse(all.risk, alone.risk) === all.risk ? all : alone;
+}
+function weigh(given: Step): Decision {
   // A question about unsaved work may stand in the page or the window beside its answers, where no dialog says it.
   const beside = given.question || ENTERS.has(given.how) || !saysNo(given.name) ? '' : ([...(given.form ?? []).filter((n) => /^(text|heading|static text|label|group)$/.test(n.role)).map((n) => n.name), pageQuestions(given.page)].find((t) => t.length <= 400 && asksOfWork(t)) ?? '');
   const step: Step = beside && answers(given.name, beside) === 'loses' ? { ...given, question: beside, suspected: GATED.has(given.suspected) ? given.suspected : 'caution' } : given;

@@ -272,7 +272,7 @@ export function warnsOfWriting(question: string, field: string, near: readonly {
   if ((FILE_BOX.test(own) && near.some((n) => n.role === 'button' && FILE_BUTTON.test(n.name.trim()))) || (FOLDER_BOX.test(own) && near.some((n) => n.role === 'button' && /^(go|select|choose)$/i.test(n.name.trim())))) left = pageQuestions(left);
   // People write about losing and deleting all day (a comment, a commit): it is about what is written only where the dialog
   // says so, or has a button that takes something away.
-  const takes = near.some((n) => /^(button|push button)$/.test(n.role) && (questionRisk(n.name) !== 'none' || /^(clear|empty|remove|erase|wipe|purge|drop|unin)/i.test(n.name.trim())));
+  const takes = near.some((n) => /^(button|push button)$/.test(n.role) && !/^discard( draft)?$/i.test(n.name.trim()) && (questionRisk(n.name) !== 'none' || /^(clear|empty|remove|erase|wipe|purge|drop|unin)/i.test(n.name.trim())));
   return left.split(/(?<=[.?!。？！])\s+/).some((t) => {
     if (ASKS_ABOUT.test(t) || EXPLAINS.test(t)) return false;
     const words = readable(t);
