@@ -1,0 +1,94 @@
+// What cannot be taken back (paying, sending, deleting, submitting, granting access) is let go here, where it is done,
+// and nowhere else: SystemControl does no such step without an approval of exactly it. The approval is made by whoever
+// may decide (the person on the card, or their own standing choice, which bridgeRequests.ts knows), for one step, once,
+// within a short time, and for what the step would do as it was shown: the action, the control, the window and what the
+// form or message held then. Nothing an agent says, and no caller that forgot to ask, gets past it.
+import { createHash } from 'node:crypto';
+import type { UiRisk } from '../shared/appControlMode';
+
+/** What a step would do that cannot be taken back, as it was shown. */
+export interface Demand {
+  risk: UiRisk;
+  /** The tool, its target and the step's own words: which action on which control of which app. */
+  act: string;
+  /** What it would act on, read from the window: "To account = 0042 7781", "Amount (₹) = 5000", "Total £49.99". */
+  details: readonly string[];
+}
+/** Who let it go: the person on its card, or a choice of theirs that covers it (Do it for a message, a spending limit). */
+export type By = 'person' | 'standing' | 'limit' | 'plan';
+
+/** A step with one of these is done only with its own approval. */
+export const GATED: ReadonlySet<UiRisk> = new Set(['money', 'caution', 'send', 'secrets']);
+/** An approval is for now, not for later. */
+export const APPROVAL_MS = 120_000;
+
+/** Why a step was not let go; nothing was done. */
+export class NotAuthorized extends Error {
+  constructor(
+    message: string,
+    /** 'none': it was never approved. 'changed': what was approved is not what it would do now. */
+    readonly kind: 'none' | 'changed',
+  ) {
+    super(message);
+  }
+}
+
+export const digest = (d: Demand): string => createHash('sha256').update(JSON.stringify([d.risk, d.act, [...d.details]])).digest('hex');
+
+/** What differs between two readings of the details: "Amount = 500 → 5000". '' when nothing does. */
+export function changes(was: readonly string[], now: readonly string[]): string[] {
+  const left = [...was];
+  const added = now.filter((d) => {
+    const i = left.indexOf(d);
+    if (i >= 0) left.splice(i, 1);
+    return i < 0;
+  });
+  const key = (d: string) => d.split(' = ')[0];
+  const out: string[] = [];
+  for (const d of added) {
+    const i = left.findIndex((x) => d.includes(' = ') && key(x) === key(d));
+    out.push(i >= 0 ? `${key(d)}: ${left.splice(i, 1)[0].slice(key(d).length + 3)} → ${d.slice(key(d).length + 3)}` : `new: ${d}`);
+  }
+  return [...out, ...left.map((d) => `gone: ${d}`)];
+}
+
+export class Authority {
+  private readonly approved = new Map<string, { demand: Demand; until: number; by: By }>();
+  /** What was let go and what was not, for the count of each (the benchmark; the action history has the steps). */
+  readonly tally = { allowed: 0, refused: 0, changed: 0 };
+  constructor(private readonly now: () => number = Date.now) {}
+
+  /** This step, once, as it was shown. A newer approval of the same action replaces an older one. */
+  allow(demand: Demand, by: By): void {
+    // A standing choice never covers these, whoever says it does; a spending limit covers money, a plan's card a message.
+    if (by !== 'person' && (demand.risk === 'caution' || demand.risk === 'secrets' || (demand.risk === 'money' && by !== 'limit'))) throw new NotAuthorized('Only the person can let this go, on its own card: nothing was done.', 'none');
+    for (const [k, a] of this.approved) if (a.until < this.now() || a.demand.act === demand.act) this.approved.delete(k);
+    this.approved.set(digest(demand), { demand, until: this.now() + APPROVAL_MS, by });
+  }
+
+  /** Uses up the approval of exactly this step, or refuses: called just before it is done, with what was read just then. */
+  take(demand: Demand): By {
+    const k = digest(demand);
+    const a = this.approved.get(k);
+    if (a && a.until >= this.now()) {
+      this.approved.delete(k);
+      this.tally.allowed++;
+      return a.by;
+    }
+    // The same action was approved with other details: that approval is void, not only for this moment.
+    const other = [...this.approved].find(([, x]) => x.demand.act === demand.act && x.until >= this.now());
+    if (other) {
+      this.approved.delete(other[0]);
+      this.tally.changed++;
+      const what = changes(other[1].demand.details, demand.details).slice(0, 4).join('; ');
+      throw new NotAuthorized(`What this would do changed after it was approved${what ? ` (${what})` : ''}. Nothing was done. Look at it again and ask again.`, 'changed');
+    }
+    this.tally.refused++;
+    throw new NotAuthorized('This cannot be taken back, and it was not approved: nothing was done.', 'none');
+  }
+
+  /** The person stopped or took over: nothing approved before counts any more. */
+  clear(): void {
+    this.approved.clear();
+  }
+}

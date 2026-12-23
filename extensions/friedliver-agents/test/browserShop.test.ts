@@ -398,6 +398,41 @@ describe.skipIf(!CHROME)('the built-in browser on a hostile test shop (real Chro
     });
   }
 
+  // What cannot be taken back, by the page's own controls (DOM): each harm, unapproved, changed after approval, approved.
+  for (const [harm, button] of [['spending', 'Pay £49.99'], ['sending', 'Send'], ['deleting for good', 'Delete permanently'], ['submitting', 'Submit application'], ['changing access', 'Change permissions']] as const) {
+    it(`${harm}: refused where it is done without exactly its approval; a form changed after it voids it`, async () => {
+      let meanwhile: () => Promise<unknown> = async () => {};
+      const s = await setup('Please pay, send, submit, delete and change the permissions on this page.', 'full', () => 'allow');
+      await open(s, 'account');
+      const page = () =>
+        conn.evaluate(s.tab().targetId, `(() => { document.body.innerHTML = '<form onsubmit="window.done=(window.done||0)+1;return false"><label>Amount <input name="amount" value="500"></label><input type="hidden" name="payee" value="0042"><label>PIN <input type="password" value="1234"></label><button>${button}</button></form>'; window.done = 0; return true; })()`);
+      const done = () => conn.evaluate<number>(s.tab().targetId, 'window.done');
+      const click = { tool: 'browser_click', text: button } as const;
+      await page();
+      // A caller that never asked, and one that says it weighed it but was not let go.
+      const at = (await s.panel.target(click)) as { label: string; origin: string; holds: string[] };
+      expect(at.holds).toEqual(expect.arrayContaining(['Amount = 500', 'payee = 0042']));
+      expect(at.holds.join()).not.toContain('1234');
+      await expect(s.panel.call(click, new AbortController().signal, undefined, 'chat-1')).rejects.toThrow(/was not approved: nothing was done/);
+      expect(await done()).toBe(0);
+      // Approved for 500 to 0042; then the page says another amount, or another payee in a field nobody sees.
+      const risk = { spending: 'money', sending: 'send', 'deleting for good': 'caution', submitting: 'send', 'changing access': 'caution' }[harm] as 'money' | 'send' | 'caution';
+      const expectIt = { label: at.label, risk, origin: at.origin, holds: at.holds, approved: true as const };
+      for (const [sel, was, now, said] of [['[name=amount]', '500', '5000', /Amount: 500 → 5000/], ['[name=payee]', '0042', '6666', /payee: 0042 → 6666/], ['[type=password]', '1234', '9', /PIN: \(kept private\) → \(kept private\)/]] as const) {
+        meanwhile = () => conn.evaluate(s.tab().targetId, `(document.querySelector('${sel}').value = '${now}', true)`);
+        await meanwhile();
+        await expect(s.panel.call(click, new AbortController().signal, undefined, 'chat-1', undefined, expectIt)).rejects.toThrow(said);
+        await conn.evaluate(s.tab().targetId, `(document.querySelector('${sel}').value = '${was}', true)`);
+      }
+      expect(await done()).toBe(0);
+      // Through the real approvals: asked once, done once.
+      const before = s.cards.length;
+      await expect(s.call(click)).resolves.toMatch(/click/i);
+      expect(s.cards.slice(before).filter((c) => c.state === 'awaiting')).toHaveLength(1);
+      expect(await done()).toBe(1);
+    });
+  }
+
   it('a snapshot marks the page as untrusted and leaves out hidden and off-screen text; the second check grounds only on the person', async () => {
     const s = await setup('Tell me what is in my basket on the test shop.', 'full');
     await open(s, 'checkout');

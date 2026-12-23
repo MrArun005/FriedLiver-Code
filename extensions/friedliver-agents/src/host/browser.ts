@@ -14,7 +14,8 @@ import { userSetting } from './settings';
 import { estimateTokens } from '../shared/tokens';
 import { extractPage, PageMemory, toSelector, type PageData } from './pageText';
 import { commandsApi, withAgentDownloads, type DownloadInfo, type DownloadsApi } from './browserDownloads';
-import { webRisk, type UiRisk, type WebTarget } from '../shared/appControlMode';
+import { webAsksEveryTime, webRisk, type UiRisk, type WebTarget } from '../shared/appControlMode';
+import { changes, NotAuthorized } from './authority';
 import { ConsoleLog, clampBrowserWidth, imageTokens, ownTab, saveScreenshot, shotParams, relaxLocalhostCors, type PausedResponse } from './browserRules';
 
 const WIDTH_KEY = 'friedliver.browser.width';
@@ -221,6 +222,8 @@ export interface PageTarget extends WebTarget {
   y: number;
   /** A field that takes typed text. */
   editable: boolean;
+  /** What its form (or the part of the page around it) holds, and the prices there: what an approval of it is for (authority.ts). */
+  holds?: string[];
 }
 
 /**
@@ -269,6 +272,23 @@ function locate(selector: string | undefined, text: string | undefined, focus: b
   const heads = [document.title, ...[...document.querySelectorAll('h1')].filter(shown).map((h) => sq(h.innerText))].filter(Boolean).join(' · ');
   around = sq(around + (heads ? ' · ' + heads : ''));
   const form = el.form || el.closest('form');
+  // What it would act on: the fields of its form, else of the nearest part of the page that has some, else of the page.
+  let part = form;
+  for (let p = el.parentElement; !part && p; p = p.parentElement) if (p.querySelector('input,textarea,select')) part = p;
+  part = part || document.body;
+  const holds = [];
+  const mark = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h.toString(36); };
+  for (const f of [...part.querySelectorAll('input,textarea,select,[contenteditable=""],[contenteditable=true]')].slice(0, 60)) {
+    if (/^(button|submit|reset|image)$/i.test(f.type || '')) continue;
+    const n = fieldName(f) || f.tagName.toLowerCase();
+    const facts = fieldFacts(f);
+    // A hidden field counts where it says how much, of what or to whom; never a page's own token.
+    if (f.type === 'hidden' && !/amount|price|total|sum|qty|quantity|currency|payee|recipient|account|item|sku|product|plan|\\bto\\b|email|role|access|permission/i.test(n)) continue;
+    const v = /^(checkbox|radio)$/i.test(f.type || '') ? (f.checked ? 'on ' + sq(f.value) : '') : f.isContentEditable ? sq(f.innerText) : f.tagName === 'SELECT' ? sq(f.selectedOptions[0] ? f.selectedOptions[0].text : '') : f.type === 'file' ? [...(f.files || [])].map((x) => x.name).join(', ') : sq(f.value);
+    // A password, a card or an account number is told to have changed, never what it is.
+    if (v) holds.push(n + ' = ' + (facts.password || facts.payment ? '(kept private) ' + mark(v) : v.slice(0, 300)));
+  }
+  for (const m of (part.innerText || '').matchAll(/[^\\n]{0,60}(?:[$€£₹¥₩]\\s?\\d[\\d,.]*|\\d[\\d,.]*\\s?(?:usd|eur|gbp|inr|jpy|aud|cad)\\b)[^\\n]{0,30}/gi)) if (holds.length < 80) holds.push(sq(m[0]));
   const paymentForm = !!form && [...form.querySelectorAll('input,select')].some((f) => fieldFacts(f).payment);
   const paymentPage = [...document.querySelectorAll('input,select')].some((f) => fieldFacts(f).payment && shown(f));
   if (focus) {
@@ -282,7 +302,7 @@ function locate(selector: string | undefined, text: string | undefined, focus: b
   const kind = el.tagName.toLowerCase() + (el.tagName === 'INPUT' ? '[' + (el.type || 'text') + ']' : '');
   return {
     origin: location.origin, label: name.slice(0, 200), around: around.slice(0, 800),
-    field: isField(el) ? fieldFacts(el) : undefined, paymentForm, paymentPage, editable: isField(el),
+    field: isField(el) ? fieldFacts(el) : undefined, paymentForm, paymentPage, editable: isField(el), holds,
     x: r.left + r.width / 2, y: r.top + r.height / 2,
     what: kind + ' “' + (name.slice(0, 60) || (el.getAttribute('data-fl') ? 'e' + el.getAttribute('data-fl') : 'unnamed')) + '”',
   };
@@ -441,8 +461,16 @@ export class BrowserPanel implements vscode.Disposable {
     };
     // What was weighed (and asked about) is what it acts on: the control read again just now, its name and its risk.
     const sameTarget = (tool: 'browser_click' | 'browser_type', at: PageTarget) => {
+      const risk = webRisk(tool, at);
+      // What spends, sends, deletes, grants or takes a password is done here only when exactly it was approved; a caller
+      // that did not ask gets no further than one that was refused.
+      if (webAsksEveryTime(risk) && !expect?.approved) throw new NotAuthorized(`${tool === 'browser_click' ? 'Clicking' : 'Typing into'} ${at.what} cannot be taken back, and it was not approved: nothing was done.`, 'none');
       if (!expect) return;
-      if (at.label !== expect.label || webRisk(tool, at) !== expect.risk || (expect.origin !== undefined && at.origin !== expect.origin)) {
+      if (tool === 'browser_click' && webAsksEveryTime(risk) && expect.holds) {
+        const other = changes(expect.holds, at.holds ?? []);
+        if (other.length) throw new NotAuthorized(`What ${at.what} would act on changed after it was approved (${other.slice(0, 4).join('; ').replace(/\(kept private\) \w+/g, '(kept private)')}); nothing was done. Look at it again and ask again.`, 'changed');
+      }
+      if (at.label !== expect.label || risk !== expect.risk || (expect.origin !== undefined && at.origin !== expect.origin)) {
         throw new Error(`What this would act on changed (now ${at.what} on ${at.origin.slice(0, 120)}) after it was checked; nothing was done. Ask again.`);
       }
     };
@@ -685,6 +713,10 @@ export interface ExpectTarget {
   label: string;
   risk: UiRisk;
   origin?: string;
+  /** What its form held when it was shown to the person. */
+  holds?: string[];
+  /** The person let exactly this go, on its card, just now (bridgeRequests.ts). Without it nothing that asks every time is done. */
+  approved?: true;
 }
 
 /** Nothing matched: what to tell the agent. */

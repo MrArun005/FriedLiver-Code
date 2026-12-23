@@ -596,7 +596,7 @@ describe('browser money, sending, deleting for good and passwords: asked every t
     expect(item).toMatchObject({ state: 'awaiting', once: true, guard: 'This spends money: asked every time, in every mode.' });
     if (item.kind === 'bridge') requests.answer(item.requestId, 'allow');
     await expect(click).resolves.toBe('ok');
-    expect(done).toEqual([{ tool: 'browser_click', expect: { label: 'Pay ₹2,499 now', risk: 'money', origin: 'http://127.0.0.1:8080' } }]);
+    expect(done).toEqual([{ tool: 'browser_click', expect: { label: 'Pay ₹2,499 now', risk: 'money', origin: 'http://127.0.0.1:8080', approved: true } }]);
     // And the next one asks again: nothing is remembered.
     void requests.call('chat-1', { tool: 'browser_click', text: 'Pay ₹2,499 now' }, signal).catch(() => {});
     await tick();

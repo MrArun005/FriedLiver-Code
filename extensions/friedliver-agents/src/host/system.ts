@@ -22,7 +22,8 @@ import { appKey, matchRunningApp, processNamesFor } from '../shared/appNames';
 import { moneySummary } from '../shared/moneyCard';
 import { paidPrice, spendLimitOf, type SpendLimit } from '../shared/spendLimit';
 import { WORKING_TOOL_MS } from '../shared/view';
-import { aroundRisk, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
+import { Authority, changes, GATED, type By, type Demand } from './authority';
+import { aroundRisk, blindRisk, editsText, isPressed, looksUp, runsCommand, dialogRisk, isSelectAll, isVagueControl, asksEveryTime, autoResumeFrom, cleanInstructions, closingKind, multiplies, CLOSE_WORDS, replacesText, pageQuestions, controlRisk, unsavedState, type Unsaved, IDLE_MS, idleLeft, isUiMode, isWorkMode, keysRisk, questionRisk, RESUME_GRACE_MS, returnRisk, worse, type AutoResume, type UiMode, type UiRisk, type WorkMode } from '../shared/appControlMode';
 import { checkBrowserUrl } from './browserRules';
 import { isSecondCheck, type SecondCheck } from '../shared/secondCheck';
 import { isSecretName } from '../shared/riskWords';
@@ -2317,6 +2318,14 @@ export interface Prepared {
    * card, has the keyboard): only `steady` is comparable then, and the step checks its field again once in front.
    */
   unfocused?: boolean;
+  /** What it does that cannot be taken back, as it was shown (authority.ts): `run` does it only once that was approved. */
+  demand?: Demand;
+  /** Approves exactly this step, once: called by whoever decided (the person on the card, or a standing choice of theirs). */
+  authorize?(by: By): void;
+  /** Typing: the control that has the keyboard, by its kind and place (RunHooks.approvedSpot). */
+  spot?: string;
+  /** Inside SystemControl: what to read again just before acting, where it is not the window's fields. */
+  look?(): Promise<string[]>;
   /** In a browser: the site its window showed when last read (doitSites.ts); absent when it cannot be told. */
   site?: string;
   /**
@@ -2351,6 +2360,11 @@ export interface RunHooks {
    * field there is the one on the card.
    */
   approved?: string;
+  /**
+   * In a plan, after steps of its own that changed the window: typing goes on in the control it was approved for, told by
+   * its kind and place, though its name reads otherwise now (a calculator's display is named by what it shows).
+   */
+  approvedSpot?: string;
   /**
    * More steps of a plan come right after this one: the window is not read back after it (0.5 s and more a step, and the
    * plan never used it). The next step looks at its own control afresh, and the last one reads the window as ever.
@@ -2686,6 +2700,7 @@ export class SystemControl {
     this.endResume(false);
     this.identities.clear();
     this.halted = reason;
+    this.authority.clear();
     this.haltKind = kind;
     this.expireObservations(kind === 'takeover' ? 'the person took over since' : 'app control was stopped since');
     const old = this.stopper;
@@ -3100,7 +3115,52 @@ export class SystemControl {
           ? out
           : undefined;
     }
-    return prepared;
+    return this.gated(call, prepared);
+  }
+
+  /** What was let go and what was refused here, since the start. */
+  readonly authority = new Authority();
+
+  /**
+   * The gate (authority.ts): a step that cannot be taken back is done only when exactly it was approved. What it would act
+   * on is read when it is prepared (for the card) and again at the moment it is done; a difference voids the approval.
+   */
+  private async gated(call: SystemCall, prepared: Prepared): Promise<Prepared> {
+    const acts = (call.tool === 'system_ui_act' && call.action !== 'focus') || call.tool === 'system_ui_keys' || call.tool === 'system_ui_type' || (call.tool === 'system_ui_point' && call.action !== 'move' && call.action !== 'scroll') || call.tool === 'system_ui_plan';
+    if (!acts || !((prepared.risk && GATED.has(prepared.risk)) || prepared.overwrite)) return prepared;
+    const risk = prepared.risk ?? 'none';
+    const act = `${call.tool} ${prepared.target} ${prepared.steady ?? prepared.text}`;
+    // A plan's own steps are each looked at where they are done (planLetsGo); an app of secrets is not read for this.
+    const details = async () => (call.tool === 'system_ui_plan' || risk === 'secrets' ? [] : prepared.look ? await prepared.look() : 'app' in call && call.app ? await this.transaction(call.app) : []);
+    const demand: Demand = { risk, act, details: await details() };
+    const { run, thenRead } = prepared;
+    const letGo = async () => this.authority.take({ risk, act, details: await details() });
+    const out: Prepared = {
+      ...prepared,
+      demand,
+      authorize: (by) => this.authority.allow(demand, by),
+      run: async (signal, hooks) => (await letGo(), run(signal, hooks)),
+      ...(thenRead ? { thenRead: { ...thenRead, run: async (signal: AbortSignal, free?: () => void) => (await letGo(), thenRead.run(signal, free)) } } : {}),
+    };
+    // The cheap second look hands back the step itself: this one, with its gate.
+    const again = prepared.again;
+    if (again) out.again = async () => ((await again()) ? out : undefined);
+    return out;
+  }
+
+  /**
+   * What a payment, a message or a deletion in this window would be of: what its fields, boxes and lists hold now, the
+   * prices it shows and the site. A browser's own buttons are no part of it. Never a password (the helper leaves them out).
+   */
+  private async transaction(name: string): Promise<string[]> {
+    let v: { title?: string; nodes?: UiNode[] };
+    try {
+      const app = await this.uiApp(name);
+      v = await this.ui<{ title?: string; nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], new AbortController().signal);
+    } catch {
+      return ['its window cannot be read'];
+    }
+    return transactionOf(plain(v.title ?? '', 200), tidyNodes((v.nodes ?? []).slice(0, SYSTEM_LIMITS.uiNodes)));
   }
 
   /**
@@ -3516,6 +3576,12 @@ export class SystemControl {
         let keyRisk: UiRisk = keysRisk(keys.key);
         let command = false;
         let described: object | undefined;
+        // Backspace and Delete where text is edited take letters back, and undo brings them again. Of everything that is
+        // selected, in a list of files, or with Shift, they delete.
+        if (keyRisk === 'caution' && !keys.mods.length && !this.selectedAll.has(app.pid)) {
+          const f = await this.ui<{ role?: string }>(['describe', String(app.pid), '-'], new AbortController().signal).catch(() => undefined);
+          if (f && editsText(plain(f.role ?? '', 40))) keyRisk = 'none';
+        }
         if (keyRisk === 'send') {
           const f = await this.ui<{ dialog?: string; default?: string; frame?: unknown; role?: string; name?: string }>(['describe', String(app.pid), '-'], new AbortController().signal);
           described = f;
@@ -3530,6 +3596,8 @@ export class SystemControl {
           // does, and what the dialog asks. One that cannot be told keeps the risk of a send.
           button = keys.key === 'return' && !keys.mods.length && question ? plain(typeof f.default === 'string' ? f.default : '', 120) : '';
           if (button) keyRisk = worse(controlRisk(button), dialogRisk(button, question));
+          // It presses what has the keyboard, or the form's own button: that button's risk, not only a message's.
+          else keyRisk = worse(keyRisk, await this.returnPresses(app, plain(f.role ?? '', 40), plain(f.name ?? '', 120), keys.key === 'space'));
         }
         const text = `Press ${words}${question ? ` in a dialog that says ${quote(question, 200)}` : ''}`;
         const shown = pointed(this.deps.pointer, keysShow({ pid: app.pid, app: app.name }, words, focusFrame), async (s) => this.noteDrew(app.pid, await this.ui<{ drew?: boolean }>(['keys', String(app.pid), keys.mods.join(',') || '-', keys.key], s)));
@@ -3938,6 +4006,31 @@ export class SystemControl {
     }
     throw new Error(`Filled ${thing} in ${app.name}, but read back it holds ${now ? quote(plain(now, 120), 120) : 'nothing'}, not what was filled: the app did not take it. Read the window again before going on.`);
   }
+  /** The words of the last whole read of an app's window. */
+  private pageWords(pid: number): string {
+    return plain([...(this.known.get(pid)?.values() ?? [])].filter((n) => /^(text|heading|static text|label)$/.test(n.role)).map((n) => [n.name, n.value].filter(Boolean).join(' ')).join(' · '), 4000);
+  }
+
+  /**
+   * What Return (or Space) presses beyond sending: the button or link that has the keyboard, by its own name and, where
+   * that is vague, the words around it; in a page's field, the form's nearest buttons, since Return submits it ("Transfer
+   * now" under an amount). In a box that looks something up it finds.
+   */
+  private async returnPresses(app: RunningApp, role: string, name: string, space = false): Promise<UiRisk> {
+    const browser = appRisk(app.name) === 'browser';
+    if (isPressed(role)) {
+      const own = controlRisk(name);
+      if (!browser || !isVagueControl(name)) return own;
+    } else if (space || !browser || looksUp(role, name)) return 'none';
+    let v: { nodes?: UiNode[] };
+    try {
+      v = await this.ui<{ nodes?: UiNode[] }>(['read', String(app.pid), '-', '0', String(SYSTEM_LIMITS.uiDepth), String(SYSTEM_LIMITS.uiNodes)], new AbortController().signal);
+    } catch {
+      return 'caution';
+    }
+    return submitRisk(tidyNodes(v.nodes ?? []), role, name);
+  }
+
   /** What was read of each app's window (by pid) since its last whole read, by id. */
   private readonly known = new Map<number, Map<string, UiNode>>();
 
@@ -4348,7 +4441,13 @@ export class SystemControl {
     // and check it, so the app is opened directly and the answer says so (the setting is on, nothing is hidden).
     if (this.platform === 'linux') return { why: 'each Linux desktop has its own app launcher, and FriedLiver does not drive them yet' };
     const mac = this.platform === 'mac';
-    const step = async (call: SystemCall) => (await this.prepare(call)).run(signal);
+    const step = async (call: SystemCall) => {
+      const p = await this.prepare(call);
+      // Part of the open that was approved: the Return in the search box, once the app's own name is what it lists.
+      // Never anything that spends, deletes or grants (authority.ts refuses those from a plan).
+      p.authorize?.('plan');
+      return p.run(signal);
+    };
     const pause = (ms: number) => new Promise((r) => setTimeout(r, this.deps.uiSettleMs === 0 ? 0 : ms));
     let host = '';
     try {
@@ -4932,8 +5031,15 @@ export class SystemControl {
     if (said) text += ` (the screen says ${quote(said, 80)} there)`;
     // In a browser whose page cannot be read, any spot may be the button that pays or deletes: asked each time. The
     // decision of 2026-12-15 is about a spot known to have no name.
-    const unknown: UiRisk = at.blind && appRisk(app.name) === 'browser' && call.action !== 'move' && call.action !== 'scroll' ? 'caution' : 'none';
-    const risk = worse(worse(appRisk(app.name), unknown), call.action === 'move' ? 'none' : worse(worse(controlRisk(label), controlRisk(endName)), worse(ScreenControl.risk(said), ScreenControl.risk(saidEnd))));
+    const presses = call.action !== 'move' && call.action !== 'scroll';
+    const unknown: UiRisk = at.blind && presses ? blindRisk(app.name, appRisk(app.name) === 'browser', isSettingsApp(app.name)) : 'none';
+    // A vaguely named button takes the risk of the words around it, however it is pressed (system_ui_act does the same):
+    // "Continue" under "Place order £49" spends.
+    const page = presses && !at.blind && !at.area && appRisk(app.name) === 'browser' && isPressed(role) && isVagueControl(label) ? (at.id ? await this.freshAround(app.pid, at.id) : this.pageWords(app.pid)) : '';
+    const pageRisk: UiRisk = page === null ? 'caution' : page ? aroundRisk(page, label) : 'none';
+    if (page && pageRisk !== 'none') text += ` on a page that says ${quote(page, 200)}`;
+    const settings: UiRisk = presses ? settingsRisk(app.name, label) : 'none';
+    const risk = worse(worse(worse(appRisk(app.name), unknown), worse(pageRisk, settings)), call.action === 'move' ? 'none' : worse(worse(controlRisk(label), controlRisk(endName)), worse(ScreenControl.risk(said), ScreenControl.risk(saidEnd))));
     const shown = pointed(this.deps.pointer, pointShow({ pid: app.pid, app: app.name }, call, at.area || !at.role ? '' : role, label), (s) => this.pointer<PointUnder>(exec, app.name, call, s));
     return {
       tool: call.tool,
@@ -4942,6 +5048,17 @@ export class SystemControl {
       summary: `${text} in ${app.name}`,
       risk,
       ...(risk === 'caution' && unknown === 'caution' ? { why: BLIND_PAGE } : {}),
+      // Weighed against the person's own words like a press of the same control (secondCheck.ts).
+      ...(GATED.has(risk) ? { facts: { values: [], context: [label, page ?? '', ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}) } } : {}),
+      // Of a window that cannot be read: what is drawn there, and the window's title.
+      ...(at.blind
+        ? {
+            look: async () => {
+              const now = await this.pointer<PointUnder>(this.uiExec(['point', pid, String(call.x), String(call.y)]), app.name, call, new AbortController().signal);
+              return [`spot = ${now.mark || 'unknown'}`, `window = ${now.window ?? ''}`];
+            },
+          }
+        : {}),
       once: asksEveryTime('careful', risk),
       run: async (signal) => {
         // Words read from a picture are checked again from a new picture just before acting.
@@ -5050,6 +5167,19 @@ export class SystemControl {
     const steps = async (signal: AbortSignal, hooks?: RunHooks): Promise<string> => {
       // What the window read as before the first step, for the last word: steps that left it the same are not plain "Done".
       let unmoved = false;
+      const wrote = (upTo: number) => call.steps.slice(0, upTo).flatMap((s) => (s.do === 'set_value' ? [s.value] : s.do === 'type' ? [s.text] : []));
+      const pressed = (upTo: number) => call.steps.slice(0, upTo).some((s) => s.do === 'press' || s.do === 'select' || s.do === 'keys');
+      /** Lets a step that cannot be taken back go as part of this plan, or says why not. Only what its card may cover: a message, or text replaced. */
+      const letsGo = async (p: Prepared, was: Prepared | undefined): Promise<string> => {
+        if (!p.demand) return '';
+        if (!was?.demand) return `${p.text} cannot be taken back and was not on the card: ask for it on its own.`;
+        const n = shown.indexOf(was);
+        const now = { ...p.demand, details: p === was ? await this.transaction(call.app) : p.demand.details };
+        const other = changes(was.demand.details, now.details).filter((c) => !expectedChange(c, wrote(n), pressed(n)));
+        if (other.length) return `what ${p.text} would act on changed in a way no step of this plan made (${other.slice(0, 4).join('; ')}).`;
+        this.authority.allow(now, 'plan');
+        return '';
+      };
       for (const [i, step] of call.steps.entries()) {
         const stop = (why: string) => `Stopped at step ${i + 1} of ${call.steps.length}${i ? ` (steps 1–${i} were done)` : ''}: ${why}`;
         // A new instruction from the person: the steps not started are dropped, and the agent plans again.
@@ -5063,6 +5193,8 @@ export class SystemControl {
         // itself in the request that acts, with no moment between the two. Anything different, and it is prepared again.
         const card = shown[i];
         if (card?.still?.()) {
+          const unlike = await letsGo(card, card);
+          if (unlike) return `${stop(unlike)}\n\n${await this.windowNow(app, signal)}`;
           try {
             const said = await card.run(signal, { asDescribed: true, ...(i < call.steps.length - 1 ? { between: true } : {}) });
             unmoved = /^Not confirmed\b/.test(said);
@@ -5100,13 +5232,17 @@ export class SystemControl {
         if (was && ((was.text !== p.text && !loose) || was.risk !== p.risk)) return `${stop(`it changed since it was approved (now: ${p.text}).`)}\n\n${await this.windowNow(app, signal)}`;
         // It would now replace words that were not there when it was approved.
         if (p.overwrite && !overwrite) return `${stop(`${p.text} would now replace text already in the document. Ask for it on its own.`)}\n\n${await this.windowNow(app, signal)}`;
+        // What cannot be taken back is let go by the plan's card only as that card showed it, but for what the plan's own
+        // steps before it put there.
+        const unlike = await letsGo(p, was);
+        if (unlike) return `${stop(unlike)}\n\n${await this.windowNow(app, signal)}`;
         // A step that was not on the card, and would be asked for on its own in this mode, is not done unseen.
         if (!was && p.risk && asksEveryTime(mode, p.risk) && worse(p.risk, risk) !== risk) return stop(`${p.text} was not on the card and is asked for on its own: ask for it.`);
         try {
           // Read back only where it is used: after the last step, and before a check or a wait, which look for themselves.
           const between = i < call.steps.length - 1;
           let failed = '';
-          const said = await p.run(signal, { failed: (why) => (failed = why), ...(loose && !cursorSet ? { approved: was.text } : {}), ...(between ? { between } : {}) });
+          const said = await p.run(signal, { failed: (why) => (failed = why), ...(loose && !cursorSet ? { approved: was.text, ...(i > 0 && was.spot && was.spot === p.spot ? { approvedSpot: was.spot } : {}) } : {}), ...(between ? { between } : {}) });
           unmoved = /^Not confirmed\b/.test(said);
           // Sent, and it did not do what it should: the steps after it were meant for a window where it did.
           if (failed) return `${stop(failed)}\n\n${await this.windowNow(app, signal)}`;
@@ -5253,17 +5389,19 @@ export class SystemControl {
       const role = plain(f.role ?? '', 40);
       const label = plain(f.name ?? '', 120);
       if (isSecretName(label)) throw new Error(PASSWORD_FIELD);
-      return { f, role, label, where: f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}` };
+      const spot = !f.none && role && Array.isArray(f.frame) ? `${role} ${f.frame.map(Number).join(',')}` : undefined;
+      return { f, role, label, spot, where: f.none || !role ? 'where the keyboard focus is' : label ? `in ${role} ${quote(label)}` : `in the focused ${role}` };
     };
     const memo = this.uiMemo(app);
-    const { f, role, label, where } = await focused(new AbortController().signal);
+    const { f, role, label, where, spot } = await focused(new AbortController().signal);
     const steady = `Type ${quote(call.text, 400)}`;
     const text = `${steady} ${where}`;
     const exec = this.uiExec(['type', pid], call.text);
     const shown = pointed(this.deps.pointer, typeShow({ pid: app.pid, app: app.name }, f.none ? '' : role, label, f.frame), (s) => this.pointer<TypedReply>(exec, app.name, call, s));
     // A newline is the Return key: it sends in a chat and submits a form, but in an editor it is a new line.
-    const unknown = !!f.blind && hasLineBreak(call.text) && appRisk(app.name) === 'browser';
-    const risk = worse(appRisk(app.name), unknown ? 'caution' : hasLineBreak(call.text) ? returnRisk(app.name, f.none ? '' : role, label) : 'none');
+    const enters = hasLineBreak(call.text);
+    const unknown = !!f.blind && enters && blindRisk(app.name, appRisk(app.name) === 'browser', isSettingsApp(app.name)) === 'caution';
+    const risk = worse(appRisk(app.name), unknown ? 'caution' : enters ? worse(returnRisk(app.name, f.none ? '' : role, label), f.none ? 'none' : await this.returnPresses(app, role, label)) : 'none');
     // After select all, typing replaces the whole text: unless the window last read held no words in a text area.
     // Select all in a one-line field of a dialog (Save As's file name) selects only that field: typing replaces a name,
     // not the document behind it, so it is not asked about as replacing text (a hands-free save stopped there).
@@ -5282,12 +5420,14 @@ export class SystemControl {
       target: `app:${app.name}`,
       text,
       steady,
+      ...(spot ? { spot } : {}),
       ...(overwrite ? { overwrite: true, writes: [call.text] } : {}),
       ...(f.none ? { unfocused: true } : {}),
       ...(hasLineBreak(call.text) && !f.none && runsCommand(app.name, label) ? { command: true } : {}),
       summary: `Type ${call.text.length} characters in ${app.name}`,
       risk,
       ...(unknown ? { why: BLIND_PAGE } : {}),
+      ...(enters && GATED.has(risk) ? { facts: { values: [call.text], context: [label, ...this.fieldFacts(app.pid)].filter(Boolean), ...(this.replyTo(app.pid) ? { replyTo: this.replyTo(app.pid)! } : {}), ...(!f.none && runsCommand(app.name, label) ? { command: true } : {}) } } : {}),
       once: asksEveryTime('careful', risk),
       run: async (signal, hooks) => {
         if (hooks?.approved !== undefined && hooks.approved !== text) {
@@ -5296,7 +5436,8 @@ export class SystemControl {
           const there = await focused(signal);
           // A card that named no field ("where the keyboard focus is") approved typing at the focus, whatever it is.
           const anyField = hooks.approved === `${steady} where the keyboard focus is`;
-          if (!anyField && `${steady} ${there.where}` !== hooks.approved) throw new Error(`What this would type into changed after the user approved it (now: ${there.where}). Nothing was typed. Ask again.`);
+          const samePlace = !!hooks.approvedSpot && there.spot === hooks.approvedSpot;
+          if (!anyField && !samePlace && `${steady} ${there.where}` !== hooks.approved) throw new Error(`What this would type into changed after the user approved it (now: ${there.where}). Nothing was typed. Ask again.`);
         }
         // Typed into an empty document (read empty, or never read and holding no more than this afterwards): afterwards
         // it should hold just what was typed, so a key the app took wrong shows; and it is the agent's own document.
@@ -5741,6 +5882,10 @@ interface PointUnder {
   area?: boolean;
   /** Linux: nothing of the window can be read, so what is there is not known (never "no control there"). */
   blind?: boolean;
+  /** With `blind`: a fingerprint of what is drawn at the point. */
+  mark?: string;
+  /** The control's id, as a read gives it. */
+  id?: string;
   secure?: boolean;
   /** Linux: whether the window's picture changed, or a window opened or closed, after the pointer step. */
   drew?: boolean;
@@ -5796,6 +5941,63 @@ function pointerRefusal(v: PointerReply, app: string, call: PointerCall): string
     default:
       return `The app did not take it: ${plain(v.error ?? '', 200)}${call.tool === 'system_ui_type' ? '' : '. Take a new screenshot before trying again.'}`;
   }
+}
+
+const HOLDS = /^(text field|text area|document|combo box|popup|stepper|checkbox|radio button|switch|slider|list box)$/;
+/** A window's fields and prices, one line each: what an approval of something in it is for (authority.ts). */
+export function transactionOf(title: string, nodes: readonly UiNode[]): string[] {
+  // In a browser, only the page: its toolbar's switches are not what is paid for. The address is, up to its query.
+  const page = nodes.find((n) => n.role === 'web page' || n.role === 'web area');
+  const inside = (n: UiNode) => !page || n.id.startsWith(`${page.id}.`);
+  const out = [`window = ${title.replace(/^[*•●]\s*|\s*[*•●]$/g, '')}`];
+  const address = page && nodes.find((n) => !inside(n) && /\baddress\b/i.test(n.name) && n.value);
+  if (address) out.push(`address = ${address.value!.split(/[?#]/)[0]}`);
+  for (const n of nodes) {
+    if (!inside(n)) continue;
+    if (HOLDS.test(n.role)) {
+      if (n.value !== undefined && !(n.value === 'off' && /^(checkbox|radio button|switch)$/.test(n.role))) out.push(`${n.name || n.role} = ${n.value}`);
+    } else if (/^(text|heading|static text|label)$/.test(n.role)) {
+      const words = [n.name, n.value].filter(Boolean).join(' ');
+      if (words.length <= 200 && (PRICED.test(words) || TARGET_WORDS.test(words))) out.push(words);
+    }
+    if (out.length >= 60) break;
+  }
+  return out;
+}
+const PRICED = /[$€£₹¥₩]\s?\d|\d[\d.,]*\s?(usd|eur|gbp|inr|jpy|aud|cad|dollars?|euros?|pounds?|rupees?|yen)\b/i;
+const TARGET_WORDS = /^\s*(to|cc|bcc|recipients?|payee|pay to|account|iban|amount|total|quantity)\s*:?\s+\S/i;
+
+/**
+ * Whether a difference (authority.ts changes) is one the plan's own steps made: a field that now holds what a step wrote,
+ * or, after a step that pressed something, a box, a list or a switch that was set. A price, an address, a window or a
+ * recipient the plan did not write is never expected.
+ */
+export function expectedChange(change: string, wrote: readonly string[], pressed: boolean): boolean {
+  const flat = (t: string) => t.replace(/…$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const m = /^(?:new: (.+?) = |(.+?): .* → )(.*)$/s.exec(change);
+  if (!m) return false;
+  const [, added, changed, value] = m;
+  const field = added ?? changed;
+  if (/^(window|address|spot)$/.test(field)) return false;
+  if (wrote.some((w) => flat(value) !== '' && (flat(w) === flat(value) || flat(w).startsWith(flat(value))))) return true;
+  return pressed && /^(on|off)$/.test(value);
+}
+
+/** What Return in `role` `name` submits, in a page read as `nodes`: the risk of the nearest buttons around the focused field. */
+export function submitRisk(nodes: readonly UiNode[], role: string, name: string): UiRisk {
+  const at = nodes.find((n) => n.focused && n.role === role && n.name === name) ?? nodes.find((n) => n.role === role && n.name === name);
+  if (!at) return 'none';
+  const parts = at.id.split('.');
+  const page = nodes.find((n) => n.role === 'web page' || n.role === 'web area');
+  const top = page ? page.id.split('.').length : 1;
+  for (let up = 1; parts.length - up >= top; up++) {
+    const near = nodes.filter((n) => n.id.startsWith(`${parts.slice(0, parts.length - up).join('.')}.`));
+    const buttons = near.filter((n) => n.role === 'button' && !n.disabled);
+    if (!buttons.length) continue;
+    const said = near.filter((n) => /^(text|heading|static text|label)$/.test(n.role)).map((n) => [n.name, n.value].filter(Boolean).join(' ')).join(' · ').slice(0, 400);
+    return buttons.reduce<UiRisk>((r, b) => worse(r, worse(controlRisk(b.name), isVagueControl(b.name) ? aroundRisk(said, b.name) : 'none')), isPressed(role) ? aroundRisk(said, name) : 'none');
+  }
+  return 'none';
 }
 
 /** At most `max` bytes of UTF-8, cut on a character. */

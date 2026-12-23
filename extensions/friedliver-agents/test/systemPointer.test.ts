@@ -4,6 +4,7 @@
 // window on CI's Mac, and the smoke block at the end a real WinForms window on CI's Windows.
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { letGo } from './letGo';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
 import { SystemControl, systemSettings, auditArgs, type Exec, type ExecResult } from '../src/host/system';
@@ -454,7 +455,7 @@ describe('SystemControl: the pointer on Windows', () => {
     const p = await sys.prepare({ tool: 'system_ui_type', app: 'mspaint', text: nasty });
     expect(p).toMatchObject({ text: `Type “${nasty}” in text field “Title”`, risk: 'send', once: true });
     expect(ui()[0]).toMatchObject({ script: PS.uiFocused, data: { pid: 701 } });
-    expect(await p.run(signal)).toMatch(/^Typed \d+ characters in mspaint\. Take a new screenshot/);
+    expect(await letGo(p).run(signal)).toMatch(/^Typed \d+ characters in mspaint\. Take a new screenshot/);
     // The typing (the window is read after it, to check it did something).
     const typed = ui().filter((c) => c.script === PS.uiType).at(-1)!;
     expect(typed.script).toBe(PS.uiType);

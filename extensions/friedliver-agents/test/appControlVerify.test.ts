@@ -4,6 +4,7 @@
 // does or does not react; the real desktops run the same code in the coverage suite on CI's Mac and Windows.
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
+import { letGo } from './letGo';
 import { JXA, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 
 const signal = new AbortController().signal;
@@ -83,7 +84,7 @@ describe('typing into an empty document is read back', () => {
     { id: '0.0', role: 'text area', name: 'Text editor', value: '' },
   ];
   const typing = (shows: (typed: string) => string) => app(NOTE, (e, nodes) => nodes.map((x) => (x.id === '0.0' ? { ...x, value: shows(e.input ?? '') } : x)));
-  const type = async (sys: SystemControl, text: string) => (await sys.prepare({ tool: 'system_ui_type', app: 'Notes', text })).run(signal);
+  const type = async (sys: SystemControl, text: string) => letGo(await sys.prepare({ tool: 'system_ui_type', app: 'Notes', text })).run(signal);
   const TIPS = '1. Arrive a little early and get settled.\n2. Introduce yourself.';
 
   it('holds what was typed (line breaks and spacing aside): typed, no warning', async () => {

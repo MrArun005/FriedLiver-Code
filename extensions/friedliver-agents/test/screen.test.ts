@@ -3,6 +3,7 @@
 // test/appControlCoverage.test.ts (CI's Mac and Windows runners).
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
+import { letGo } from './letGo';
 import { parseCall } from '../src/bridge/protocol';
 import { TOOLS } from '../src/bridge/mcp';
 import { SystemControl, systemSettings, type Exec, type ExecResult } from '../src/host/system';
@@ -189,7 +190,7 @@ describe('the whole screen on a Mac (the helper mocked)', () => {
     expect(p.text).toBe('Drag row “report.pdf” from Finder at (10, 20) on display 0 to text area “Message body” in Mail at (900, 500) on display 0');
     expect(p.risk).toBe('caution');
     expect(p.why).toMatch(/attach or upload/);
-    await p.run(signal);
+    await letGo(p).run(signal);
     const pointer = screen().find((e) => e.args[0] === 'pointer')!;
     expect(pointer.args.slice(0, 8)).toEqual(['pointer', 'drag', '0', '10', '20', '0', '900', '500']);
     expect(JSON.parse(pointer.input!)).toMatchObject({ endPid: 702, endName: 'Message body' });

@@ -4,6 +4,7 @@
 // The helpers are mocked here; the Mac helper's Swift is built and checked on CI's Mac.
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
+import { letGo } from './letGo';
 import { parseCall } from '../src/bridge/protocol';
 import { PS, SystemControl, type Exec, type ExecResult } from '../src/host/system';
 import { PLAN_WAIT_MAX_MS, type SystemTool } from '../src/shared/system';
@@ -54,7 +55,7 @@ describe('system_ui_point with keys held', () => {
     const { sys, helper } = mac((e) => (e.args[0] === 'pointer' ? { ok: true, window: 77 } : AREA));
     const p = await sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'click', x: 10, y: 20, hold: ['cmd', 'shift'] });
     expect(p.text).toBe('Click cell “report.pdf” at (10, 20) holding ⌘+Shift');
-    await p.run(signal);
+    await letGo(p).run(signal);
     const pointer = helper().find((e) => e.args[0] === 'pointer')!;
     expect(JSON.parse(pointer.input!)).toEqual({ window: 77, role: 'cell', name: 'report.pdf', hold: ['cmd', 'shift'] });
     // It went: no release was needed.
@@ -64,18 +65,18 @@ describe('system_ui_point with keys held', () => {
   it('a held step whose helper was cut off (no answer) is followed by a release of only what that step held', async () => {
     const { sys, helper } = mac((e) => (e.args[0] === 'pointer' ? 'killed' : e.args[0] === 'release' ? { ok: true } : AREA) as object);
     const p = await sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'drag', x: 10, y: 20, toX: 90, toY: 20, hold: ['alt'] });
-    await expect(p.run(signal)).rejects.toThrow(/did not answer|failed/);
+    await expect(letGo(p).run(signal)).rejects.toThrow(/did not answer|failed/);
     // Its key, and the left button after its drag: never every key and button that happens to be down.
     expect(helper().find((e) => e.args[0] === 'release')?.args).toEqual(['release', '601', 'alt', '1']);
     const click = mac((e) => (e.args[0] === 'pointer' ? 'killed' : e.args[0] === 'release' ? { ok: true } : AREA) as object);
-    await expect((await click.sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'click', x: 10, y: 20, hold: ['shift', 'cmd'] })).run(signal)).rejects.toThrow();
+    await expect(letGo(await click.sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'click', x: 10, y: 20, hold: ['shift', 'cmd'] })).run(signal)).rejects.toThrow();
     expect(click.helper().find((e) => e.args[0] === 'release')?.args).toEqual(['release', '601', 'shift,cmd', '0']);
   });
 
   it('a clean refusal (pressed nothing, or let go itself) is not followed by a release; nor is a step that held nothing', async () => {
     for (const error of ['changed', 'covered', 'outside', 'the mouse event could not be made']) {
       const c = mac((e) => (e.args[0] === 'pointer' ? { error } : AREA));
-      await expect((await c.sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'drag', x: 10, y: 20, toX: 90, toY: 20, hold: ['alt'] })).run(signal), error).rejects.toThrow();
+      await expect(letGo(await c.sys.prepare({ tool: 'system_ui_point', app: 'Finder', action: 'drag', x: 10, y: 20, toX: 90, toY: 20, hold: ['alt'] })).run(signal), error).rejects.toThrow();
       expect(c.helper().some((e) => e.args[0] === 'release'), error).toBe(false);
     }
     const plain = mac((e) => (e.args[0] === 'pointer' ? 'killed' : AREA) as object);

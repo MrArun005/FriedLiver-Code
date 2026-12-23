@@ -1,3 +1,4 @@
+import type { ExpectTarget } from './browser';
 import { isBrowserCall, isExternal, isIndexCall, isSystemCall, type BridgeCall, type BrowserCall, type SystemCall } from '../bridge/protocol';
 import { chatRef } from '../shared/names';
 import type { IndexCall } from './projectIndex';
@@ -24,7 +25,7 @@ import { screenOnlyRefusal, screenTool } from '../shared/likeAPerson';
 import { StuckWatch } from '../shared/research';
 
 /** A control on the browser page as browser.ts reads it: what webRisk weighs, its site and how the card names it. */
-export type BrowserTarget = WebTarget & { origin: string; what: string };
+export type BrowserTarget = WebTarget & { origin: string; what: string; holds?: string[] };
 
 /** Whether agents may reach other agents and chats through the FriedLiver tools. */
 export type AgentToAgent = 'ask' | 'allow' | 'off';
@@ -66,7 +67,7 @@ export interface ToolHost {
   cancel(chatId: string): Promise<void>;
   /** Does a browser tool call for the chat (browser.ts); absent when the editor has no built-in browser. */
   /** `expect`: the control weighed before asking (its name, risk and site); browser.ts reads it again just before acting and refuses if it changed. */
-  browser?(chatId: string, call: BrowserCall, signal: AbortSignal, expectOrigin?: string, askDownload?: (d: DownloadInfo) => Promise<boolean>, expect?: { label: string; risk: UiRisk; origin?: string }): Promise<string>;
+  browser?(chatId: string, call: BrowserCall, signal: AbortSignal, expectOrigin?: string, askDownload?: (d: DownloadInfo) => Promise<boolean>, expect?: ExpectTarget): Promise<string>;
   /** The control a browser_click or browser_type would act on, read afresh from the page (browser.ts); null when it could not be read. */
   browserTarget?(call: BrowserCall): Promise<BrowserTarget | { missing: string } | null>;
   /** Appends a fact to the project's memory (sharedRules.ts remember); absent when there is no trusted folder. */
@@ -363,6 +364,7 @@ export class BridgeRequests {
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
     if (!this.chat(caller.id)) throw new Error('This chat was closed in FriedLiver.');
     // What the person saw is what it acts on: read again now, and by browser.ts once more just before acting.
+    if (web && !auto) web.expect.approved = true;
     if (web) await this.sameWeb(call, web);
     return this.host.browser(caller.id, call, signal, origin && call.tool !== 'browser_open' ? origin : undefined, askDownload, web?.expect);
   }
@@ -381,7 +383,7 @@ export class BridgeRequests {
     caller: ChatView | undefined,
     call: BrowserCall,
     signal: AbortSignal,
-  ): Promise<{ text: string; always: boolean; why?: string; final: boolean; money: boolean; moneyLine?: string; expect: { label: string; risk: UiRisk; origin?: string } } | undefined> {
+  ): Promise<{ text: string; always: boolean; why?: string; final: boolean; money: boolean; moneyLine?: string; expect: ExpectTarget } | undefined> {
     if ((call.tool !== 'browser_click' && call.tool !== 'browser_type') || !this.host.browserTarget) return undefined;
     const t = await this.host.browserTarget(call).catch(() => null);
     if (t && 'missing' in t) throw new Error(t.missing);
@@ -405,14 +407,14 @@ export class BridgeRequests {
     const why = unasked ?? (always ? WEB_RISK_WORDS[risk as keyof typeof WEB_RISK_WORDS] : undefined);
     // A money card leads with one line, "Book · ₹9,028 · EaseMyTrip"; the page's words go behind "Details".
     const moneyLine = risk === 'money' ? clean(moneySummary({ label: t?.label || what, around: t?.around ?? '', ...(t ? { site: t.origin } : {}) }), 160) : undefined;
-    return { text, always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', money: risk === 'money', ...(moneyLine ? { moneyLine } : {}), expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}) } };
+    return { text, always: always || !!unasked, ...(why ? { why } : {}), final: risk === 'money' || risk === 'send' || risk === 'caution', money: risk === 'money', ...(moneyLine ? { moneyLine } : {}), expect: { label: t?.label ?? '', risk, ...(t ? { origin: t.origin } : {}), ...(t?.holds ? { holds: t.holds } : {}) } };
   }
 
   /**
    * The control read again after the person answered: the same name, site and risk, or nothing happens. A page that
    * could not be read before was asked about as caution: now it must be readable and risk nothing.
    */
-  private async sameWeb(call: BrowserCall, web: { expect: { label: string; risk: UiRisk; origin?: string } }): Promise<void> {
+  private async sameWeb(call: BrowserCall, web: { expect: ExpectTarget }): Promise<void> {
     if ((call.tool !== 'browser_click' && call.tool !== 'browser_type') || !this.host.browserTarget) return;
     const now = await this.host.browserTarget(call).catch(() => null);
     const t = now && !('missing' in now) ? now : null;
@@ -528,6 +530,7 @@ export class BridgeRequests {
         settled(await this.waitFor(id, allowKey, title, clean(detail, 300), signal, grant, careful, always));
         if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
       }
+      if (web && always) web.expect.approved = true;
       if (web) await this.sameWeb(call, web);
       if (!autoApprove && call.tool !== 'browser_open') {
         // The OK was for this origin: if the page moved on meanwhile, nothing happens. browser.ts checks again just before it acts.
@@ -765,6 +768,8 @@ export class BridgeRequests {
     }
     if (budgetPause) this.meter.continued(meterKey, budgetPause.at);
     if (this.host.policy() === 'off') throw new Error('The user turned off the FriedLiver tools.');
+    // Decided: exactly this step may be done, once (authority.ts). Where it is done, nothing else is let go.
+    prepared.authorize?.(!auto && !review ? 'person' : spend ? 'limit' : 'standing');
     on();
     // Hands-free: a step that needs mouse and keys waits, without a card, until the person leaves them alone.
     let idled = false;

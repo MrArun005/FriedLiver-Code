@@ -4,6 +4,7 @@
 // real window is used by native/ui-check.sh on CI's Mac and by the smoke block at the end on CI's Windows.
 import os from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { letGo } from './letGo';
 import { handle } from '../src/bridge/mcp';
 import { parseCall, type SystemCall } from '../src/bridge/protocol';
 import { auditLine, JXA, PS, PS_LOADER, SystemControl, systemSettings, WIN_KEYS, winSendKeys, type Exec, type ExecResult } from '../src/host/system';
@@ -239,7 +240,9 @@ describe('SystemControl: inside an app', () => {
     // question, if any); Escape did not need to.
     expect(helper()[1].args[0]).toBe('read');
     expect(helper()[2].args).toEqual(['describe', '501', '-']);
-    expect(helper()[3].args).toEqual(['keys', '501', '-', 'escape']);
+    // And what the window holds, for the approval to be of (authority.ts).
+    expect(helper()[3].args[0]).toBe('read');
+    expect(helper()[4].args).toEqual(['keys', '501', '-', 'escape']);
   });
 
   it('Return: a new line in an editor, a send in a Teams or Slack composer, and a dialog\'s answer keeps its question', async () => {
@@ -331,7 +334,7 @@ describe('what acting risks, and the window read again after acting', () => {
 
   it('the action stands when the window cannot be read afterwards, and says so', async () => {
     const { sys } = control((e) => (e.args[0] === 'describe' ? { role: 'button', name: 'Close' } : e.args[0] === 'read' ? { error: 'gone' } : { ok: true }));
-    const text = await (await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).thenRead!.run(signal);
+    const text = await letGo(await sys.prepare({ tool: 'system_ui_act', app: 'Notes', id: '0.4', action: 'press' })).thenRead!.run(signal);
     expect(text).toMatch(/^Done: Press button “Close” in Notes\. FriedLiver could not read Notes's window afterwards \(.*\)\. Read it with system_ui_read/);
   });
 
@@ -345,7 +348,7 @@ describe('what acting risks, and the window read again after acting', () => {
       return e.args[0] === 'describe' ? { role: 'text field', name: 'Name' } : { ok: true };
     });
     await (await sys.prepare({ tool: 'system_ui_read', app: 'Notes' })).run(signal);
-    const text = await (await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'return' })).thenRead!.run(signal);
+    const text = await letGo(await sys.prepare({ tool: 'system_ui_keys', app: 'Notes', keys: 'return' })).thenRead!.run(signal);
     expect(text).toMatch(/The window it was in \(“Save As”\) closed\. Notes's window now/);
     expect(text).toContain('list.txt');
     expect(text).not.toMatch(/Nothing was done|Not confirmed|could not read/);
@@ -508,7 +511,7 @@ describe('system_ui_plan: several steps, one approval, checked as it goes', () =
       if (e.args[0] === 'act') opened = true;
       return { ok: true, nodes: [] };
     });
-    expect(await (await sys.prepare(plan([{ do: 'press', id: '0.2' }, { do: 'press', id: '0.4' }]))).run(signal)).toMatch(/Stopped at step 2 of 2 .*Press button “Send” was not on the card/);
+    expect(await (await sys.prepare(plan([{ do: 'press', id: '0.2' }, { do: 'press', id: '0.4' }]))).run(signal)).toMatch(/Stopped at step 2 of 2 .*Press button “Send” cannot be taken back and was not on the card/);
   });
 
   it('logs filled and typed text in a plan as its length only', () => {
@@ -769,7 +772,7 @@ describe('SystemControl: inside an app, on Windows', () => {
     for (const [keys, send, words, once] of cases) {
       const p = await sys.prepare({ tool: 'system_ui_keys', app: 'notepad', keys });
       expect(p, keys).toMatchObject({ text: `Press ${words}`, once });
-      expect(await p.run(signal)).toBe(`Pressed ${words} in notepad.`);
+      expect(await letGo(p).run(signal)).toBe(`Pressed ${words} in notepad.`);
       // The last keys sent (the window is read after them, to check they did something).
       expect(ui().filter((c) => c.script === PS.uiKeys).at(-1), keys).toMatchObject({ command: PS_LOADER, script: PS.uiKeys, data: { pid: 601, send } });
     }
