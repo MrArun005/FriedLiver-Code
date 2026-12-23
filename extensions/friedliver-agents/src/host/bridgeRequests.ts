@@ -186,6 +186,10 @@ type ChatCall = Exclude<BridgeCall, BrowserCall | IndexCall | SystemCall | { too
 
 type Answer = 'allowed' | 'denied' | 'timeout';
 
+/** FriedLiver's notes are said whole again after this many window reads in a chat, or this long. */
+const NOTES_AGAIN_READS = 15;
+const NOTES_AGAIN_MS = 10 * 60_000;
+
 /**
  * Requests agents make through the FriedLiver tools. Listing agents and chats
  * is always fine; asking an agent, messaging a chat or reading one waits for
@@ -537,6 +541,15 @@ export class BridgeRequests {
   }
 
   /** Whether system_ui_read of this app would go ahead without asking now: on, not asked every time, and allowed (or Do it). */
+  private notesStand(chat: string, notes: string): boolean {
+    const was = this.notesSaid.get(chat);
+    if (was && was.notes === notes && ++was.reads < NOTES_AGAIN_READS && Date.now() - was.at < NOTES_AGAIN_MS) return true;
+    if (this.notesSaid.size > 200) this.notesSaid.clear();
+    this.notesSaid.set(chat, { notes, reads: 0, at: Date.now() });
+    return false;
+  }
+  private readonly notesSaid = new Map<string, { notes: string; reads: number; at: number }>();
+
   private readCovered(id: string, settings: ReturnType<SystemHost['settings']>, mode: UiMode, target: string, risk: UiRisk): boolean {
     if (!settings.tools.system_ui_read || !alwaysAllowable('system_ui_read', target) || asksEveryTime(mode, risk)) return false;
     if (mode === 'doit' && !asksPerApp(mode, risk)) return true;
@@ -824,6 +837,9 @@ export class BridgeRequests {
     const notes = call.tool === 'system_ui_read' ? [mode === 'doit' ? DOIT_INSTRUCTIONS : '', work === 'background' ? BACKGROUND_NOTE : work === 'pause' ? pauseNote(settings.autoResume) : '', instructionsNote(settings.instructions), progress].filter(Boolean) : [];
     // The recorded progress is the agent's own words, not the person's settings: said apart, so neither is taken for the other.
     const whose = progress ? (notes.length > 1 ? "from the user's settings, and the progress you recorded yourself" : 'the progress you recorded yourself') : "from the user's settings";
+    // Said whole with the first window read, and again when they change or that was long ago (the model may have lost it
+    // by then); between those, only that they stand. Two thousand characters with every read were most of some reads.
+    if (notes.length && this.notesStand(meterKey, notes.join('\n\n'))) return { text: `(FriedLiver's notes from your first window read still apply. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     if (notes.length) return { text: `${notes.join('\n\n')}\n\n(Those are FriedLiver's notes: ${whose}. Everything below is the app's.)\n\n${text}`, summary: now.summary };
     return { text, summary: now.summary };
   }

@@ -1158,6 +1158,20 @@ describe('the person\'s latest words: "don\'t click" shows only, "don\'t send" s
     await expect(p).resolves.toBe('done');
   });
 
+  it("FriedLiver's notes are said whole with the first read, then only that they stand, and whole again after a while or when they change", async () => {
+    const s = setup();
+    s.settings.appControl = 'doit';
+    const read = () => s.requests.call('chat-1', { tool: 'system_ui_read', app: 'Notes' }, s.signal);
+    expect(await read()).toMatch(/turned on "Do it"/);
+    for (let i = 0; i < 14; i++) expect(await read()).toMatch(/^\(FriedLiver's notes from your first window read still apply\. Everything below is the app's\.\)\n\ndone$/);
+    expect(await read()).toMatch(/turned on "Do it"/);
+    // Another chat has not seen them; changed ones are said at once.
+    expect(await s.requests.call('chat-2', { tool: 'system_ui_read', app: 'Notes' }, s.signal)).toMatch(/turned on "Do it"/);
+    await read();
+    s.settings.whileIWork = 'background';
+    expect(await read()).toMatch(/turned on "Do it"/);
+  });
+
   it('"stop before submitting": filling the Email and Message fields goes ahead, pressing Submit is asked', async () => {
     const s = setup();
     s.settings.appControl = 'doit';
