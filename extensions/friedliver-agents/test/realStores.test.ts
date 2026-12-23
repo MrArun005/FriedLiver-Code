@@ -23,7 +23,7 @@ import { SystemControl } from '../src/host/system';
 import { ADD_TO_CART } from '../src/shared/appControlMode';
 import { EMPTY_STATE, reduce, type AppState, type BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
-import { parseOutline, Recorder, setWallpaper, type OutlineNode } from './scenarioKit';
+import { parseOutline, Recorder, setWallpaper, type OutlineNode, vouched } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
 const ON = !!process.env.FRIEDLIVER_REAL_STORES && (MAC || process.platform === 'win32');
@@ -171,7 +171,8 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
       const c = chatFor(site);
       const r: Result = { site: site.name, result: 'failed', seconds: 0, added: '', cart: '', checkout: '', note: '' };
       const tool = async (name: string, args: Record<string, unknown>): Promise<string> => {
-        const call = parseCall(name, args) as SystemCall | null;
+        const said = parseCall(name, args) as SystemCall | null;
+        const call = said && vouched(said);
         if (!call) throw new Error(`bad call ${name} ${JSON.stringify(args)}`);
         for (let attempt = 0; ; attempt++) {
           try {
@@ -337,7 +338,7 @@ describe.runIf(ON)(`real stores in Chrome on a real ${MAC ? 'Mac' : 'Windows'} d
         // 2. Add to Cart / Bag: spends nothing, so in Do it it goes ahead without asking.
         const before = c.cards.length;
         log(site.name, 'add', { id: add.id, role: add.role, name: add.name.slice(0, 80) });
-        const prepared = await sys.prepare({ tool: 'system_ui_act', app: chrome, id: add.id, action: 'press' });
+        const prepared = await sys.prepare(vouched({ tool: 'system_ui_act', app: chrome, id: add.id, action: 'press' }));
         log(site.name, 'add-risk', { text: prepared.text, risk: prepared.risk });
         expect(prepared.risk, `"${add.name}" is not a payment`).not.toBe('money');
         await tool('system_ui_act', { app: chrome, id: add.id, action: 'press' });

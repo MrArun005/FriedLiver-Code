@@ -8,6 +8,7 @@
 //
 // Gated like the other real-desktop checks (FRIEDLIVER_SYSTEM_SMOKE). Windows: the four requests. macOS: the input
 // watcher (FriedLiver's own windows are not a take-over) and app names (system_open's wait, "Chrome").
+import { vouched } from './scenarioKit';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -175,7 +176,7 @@ function realRun(sys: SystemControl, request: string) {
     report.steps++;
     const signal = new AbortController().signal;
     let finished = false;
-    const p = requests.call(chat.id, call, signal).finally(() => (finished = true));
+    const p = requests.call(chat.id, vouched(call), signal).finally(() => (finished = true));
     p.catch(() => {});
     while (!finished) {
       const card = cards().find((c) => c.state === 'awaiting' && !c.auto && !answered.has(c.requestId));

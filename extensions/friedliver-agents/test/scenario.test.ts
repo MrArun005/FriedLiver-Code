@@ -33,7 +33,7 @@ import type { BridgeItem } from '../src/shared/model';
 import { SYSTEM_TOOLS, type SystemTool } from '../src/shared/system';
 import type { VoiceOut } from '../src/shared/voice';
 import { installed as installedApp } from './release/installed';
-import { muxVoice, setWallpaper, TitleWatch, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
+import { vouched, muxVoice, setWallpaper, TitleWatch, type VoiceClip, WHITEBOARD_PAGE, changedPixels, EDITOR_SETTINGS, natureStrokes, parseOutline, plain, readPng, Recorder, TICTACTOE, type OutlineNode } from './scenarioKit';
 
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
@@ -596,7 +596,8 @@ describe.runIf(ON)(`the owner's scenario on a real ${MAC ? 'Mac' : 'Windows'} de
 
   /** One tool call through FriedLiver (approvals, the second check, redirects). The person's new words extend the plan. */
   async function tool(name: string, args: Record<string, unknown>): Promise<string> {
-    const call = parseCall(name, args) as BridgeCall | null;
+    const said = parseCall(name, args) as BridgeCall | null;
+    const call = said && vouched(said);
     if (!call) throw new Error(`The planner made a bad call: ${name} ${JSON.stringify(args)}`);
     for (let attempt = 0; ; attempt++) {
       let text: string;

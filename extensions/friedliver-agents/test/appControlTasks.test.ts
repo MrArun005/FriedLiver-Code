@@ -6,6 +6,7 @@
 //
 // Gated like the other real-machine checks (FRIEDLIVER_SYSTEM_SMOKE): it opens TextEdit, Calculator, Notepad.
 // Only files in a fresh temp folder are touched, and what it opens is closed.
+import { vouched } from './scenarioKit';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -151,7 +152,7 @@ class Agent {
   /** One tool call, as the host makes it after approval: prepare, then run (with the window read again where offered). */
   async do(call: SystemCall, risk?: UiRisk): Promise<string> {
     const t = performance.now();
-    const p = await this.sys.prepare(call);
+    const p = await this.sys.prepare(vouched(call));
     if (risk !== undefined) expect(p.risk, `${call.tool} ${p.text}`).toBe(risk);
     const text = p.thenRead ? await p.thenRead.run(signal) : await p.run(signal);
     this.last = text;
@@ -212,7 +213,7 @@ class Agent {
 
   /** What the card would say and the risk, without acting: the agent asks, the user (here, the test) says no. */
   async peek(call: SystemCall): Promise<{ text: string; risk?: UiRisk }> {
-    const p = await this.sys.prepare(call);
+    const p = await this.sys.prepare(vouched(call));
     this.log(`(asked, not done) ${call.tool} ${p.text} [risk ${p.risk ?? '-'}]`);
     return { text: p.text, ...(p.risk ? { risk: p.risk } : {}) };
   }

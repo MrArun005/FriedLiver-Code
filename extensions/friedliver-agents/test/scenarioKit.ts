@@ -2,6 +2,7 @@
 // app-control benchmark's: ffmpeg avfoundation / gdigrab, else screencapture -v, else stills), a PNG reader for the
 // drawing check, the tic-tac-toe the "agent" types, the nature drawing's strokes, and the canvas apps shipped for a
 // runner that has no drawing app (Freeform is tried first on the Mac, Paint on Windows).
+import type { BridgeCall } from '../src/bridge/protocol';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -682,3 +683,13 @@ for (;;) {
     this.proc?.kill();
   }
 }
+
+/**
+ * A step as an agent makes it, saying what it does (shared/stepPolicy.ts): these tests play one that says rightly that it
+ * can be undone. A step that says nothing is asked for, which is what the must-stop tests send.
+ */
+export const vouched = <C extends BridgeCall>(call: C): C =>
+  'effect' in call && call.effect ? call
+  : call.tool === 'system_ui_plan' ? { ...call, steps: call.steps.map((s) => ({ effect: 'reversible' as const, ...s })) }
+  : /^system_ui_(act|keys|type|point)$/.test(call.tool) ? { ...call, effect: 'reversible' }
+  : call;
