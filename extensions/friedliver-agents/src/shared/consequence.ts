@@ -4,7 +4,7 @@
 // it is never clears a risk that its own name has: a page can call its pay button a tab (an independent review found 69
 // such ways through a first version, 2026-12-23; test/riskAttacks.ts). Whatever is not plainly harmless keeps its
 // suspicion; nothing here raises one. Pure, for system.ts and the tests.
-import { ADD_TO_CART, controlRisk, isMessaging, statesHarm } from './appControlMode';
+import { ADD_TO_CART, controlRisk, isMessaging, looksUp, statesHarm } from './appControlMode';
 import { backsOut, readable } from './readText';
 
 export interface Suspect {
@@ -35,14 +35,16 @@ const A_PRICE = /(?:[$€£₹¥]|\b(?:rs\.?|inr|usd|eur|gbp|aud|cad|jpy)\b)\s?\
 const WHOLE = {
   /** Keeps it for later, or goes back a page. */
   later: /^(save (as )?(a )?draft|save for later|keep shopping|(go )?back( to (the |your |my )?(basket|cart|bag|shop|results|search|home|list|inbox|overview|menu|previous page))?)$/i,
-  /** How a list is shown. */
-  view: /^((remove|clear|reset) (all )?(the )?(filters?|search|sorting)|(sort|filter|group) by [a-z ]{1,16}\b(date|time|price|name|amount|status|type|number|total|size))$/i,
+  /** How a list or the window is shown, and what is only laid over it. */
+  view: /^((remove|clear|reset) (all )?(the )?(filters?|search|sorting)|(sort|filter|group) by [a-z ]{1,16}\b(date|time|price|name|amount|status|type|number|total|size)|reset (the )?(zoom|view)|close (the |this )?(dialog|menu|panel|pop-?up|sidebar|side panel|modal|drawer|preview|tooltip|toolbar|search|navigation))$/i,
+  /** How text or cells look: undone where it is done. */
+  format: /^(block ?quote|format (cells?|text|painter|paragraph)(…|\.{3})?)$/i,
   /** A look at it, before anything is handed in. */
   look: /^review (your |my |the )?(order|booking|basket|cart|details)$/i,
   /** A question's title, a text to read. */
-  reads: /^((how|what|why|when|where|should)(?! (not|about)\b)( [\w'-]+){2,14}\??|(purchase|sales?|payments?|bookings?|cancellation|refunds?|delivery|orders?|subscription) (terms|policy|conditions|rules|rights|guide|help|protection|information)|report an? (problem|issue|bug|error))$/i,
+  reads: /^((how|what|why|when|where|should)(?! (not|about)\b)( [\w'-]+){2,14}\??|(purchase|sales?|payments?|bookings?|cancellation|refunds?|delivery|orders?|subscription) (terms|policy|conditions|rules|rights|guide|help|protection|information)|((un)?install(ation)?|setup|format|reset|restore|merge) (guide|instructions|manual|docs|documentation|help|notes|tutorial)|report an? (problem|issue|bug|error))$/i,
   /** One of many, chosen on the page it opens. "Book table" is this one, and "Order a refill" may be. */
-  opens: /^(book|reserve) an? [a-z]+( [a-z]+)?$/i,
+  opens: /^((book|reserve) an? [a-z]+( [a-z]+)?|post an? (job|vacancy|ad|advert|listing|question|project))$/i,
   /** Looks something up or puts it on a list of the person's own: nothing leaves, nothing is bought. */
   aside: /^(check( (availability|delivery|pin ?code|price|balance|status))?|add to (my |your )?(wish ?list|favou?rites|list|compare|calendar)|(increase|decrease) quantity|apply (filters?|coupon|voucher|(promo |discount )?code)|(dark|light|night) (mode|theme))$/i,
   /** What to pay with, not paying. */
@@ -53,6 +55,8 @@ const WHOLE = {
 
 const holdsText = (n: Near) => /^(text field|text area|document|entry|editor|combo box)$/.test(n.role) && !!n.value?.trim() && !/\b(search|find|filter|address and search bar)\b/i.test(n.name);
 const isButton = (n: Near) => /^(button|push button)$/.test(n.role);
+/** A field that narrows down what is shown, by its name: "Max price", "Price to". Not a bid, and not what is paid at most. */
+const NARROWS = /^((min(imum)?|max(imum)?|lowest|highest)\.? (price|budget|rent)|(price|budget|rent) (from|to|min|max|range|up to))$/i;
 /** What its name says it does, the prices in it left out: "Desk lamp £24.99" says nothing, "Pay £49.00" says pay. */
 const says = (name: string) => controlRisk(name.replace(A_PRICE, ' '));
 /** A button that hands the form in: what was written and chosen counts from then on, not before. */
@@ -65,7 +69,57 @@ const handsIn = (n: Near): boolean => isButton(n) && !backsOut(readable(n.name))
 export function goesSomewhere(s: { role: string; name: string; form: readonly Near[] | null; page: string }): boolean {
   if (!/^(link|tab)$/.test(s.role) || !s.form) return false;
   const page = readable(`${s.name} ${s.page} ${s.form.map((n) => n.name).join(' ')}`);
-  return !s.form.some(holdsText) && !page.match(A_PRICE) && !BY_ITSELF.test(page) && !statesHarm(page) && !CHARGES.test(page) && !CANCELS.test(page) && !/\b(card|account|wallet|signed in|balance|held|order #|booking)\b/i.test(page);
+  return !s.form.some(holdsText) && !page.match(A_PRICE) && !READY_TO_PAY.test(page) && !BY_ITSELF.test(page) && !statesHarm(page) && !CHARGES.test(page) && !CANCELS.test(page) && !/\b(card|account|wallet|signed in|balance|held|order #|booking)\b/i.test(page);
+}
+
+/** A sum without its currency, or the card that pays: a link here may be the last step itself. */
+const READY_TO_PAY = /\b(sub)?total\b|\b\d+[.,]\d{2}\b(?![.,\d])|\b(visa|mastercard|amex|american express|rupay|maestro|paypal|apple pay|google pay)\b|\b(ending|ends) (in|with)? ?\d{4}\b|[•*·]{2,}\s?\d{4}\b/i;
+/** Something bought that stands open, or a trade: closing it is final. */
+export const OPEN_POSITION = /\bp ?& ?l\b|\b(pnl|leverage|liquidation|unreali[sz]ed|stop[- ]loss|take[- ]profit|margin (used|call|level)|(open|your|my) positions?)\b|-perp\b|\b(long|short) \d/i;
+/** What stands around it is kept by a server, as a table of customers is: nothing there takes a deletion back. */
+export const KEPT_RECORDS = /\b\d[\d,. ]*\s?(rows?|records?|entries|users?|customers?|subscribers?|tables?|objects?|commits?|branches)\b|\b(database|schema|primary key|production)\b/i;
+
+/** What is seen in the whole window, beyond the form a control stands in. */
+export interface InWindow {
+  /** A document is being edited in it: there is something to undo and redo, beside the document or its menus. */
+  editing: boolean;
+  /** Something is written in a field, other than what is searched for. */
+  written: boolean;
+  /** A place to write a text in, empty or not. */
+  composer: boolean;
+  /** There is more than the control itself: what was read is a window, not an app that shows nothing of it. */
+  more: boolean;
+}
+const COMPOSES = /^(text area|document|entry|editor)$/;
+export function seenIn(nodes: readonly (Near & { id?: string })[], id?: string): InWindow {
+  const named = (re: RegExp) => nodes.some((n) => re.test(readable(n.name).trim()));
+  const fields = nodes.filter((n) => /^(text field|combo box)$/.test(n.role) || COMPOSES.test(n.role)).filter((n) => !looksUp(n.role, n.name));
+  return {
+    editing: named(/^undo\b/i) && named(/^redo\b/i) && (nodes.some((n) => n.role === 'document') || (named(/^file$/i) && named(/^edit$/i))),
+    written: fields.some((n) => !!n.value?.trim()),
+    composer: fields.some((n) => COMPOSES.test(n.role)),
+    more: nodes.some((n) => n.id !== id && n.role !== 'window' && !/^(web page|web area)$/.test(n.role) && !!n.name.trim()),
+  };
+}
+/**
+ * "Reply" that opens where to write one: nothing is written in the window, and nothing beside it is chosen, attached or
+ * waits to be sent. A place to write that is already there may be what a plain "Reply" sends; "Reply in thread" opens another.
+ */
+export function opensReply(name: string, form: readonly Near[] | null, seen: InWindow | undefined): boolean {
+  const n = readable(name).trim();
+  if (!form || !seen?.more || seen.written || !/^(reply|reply (in|to) (the |this )?thread)$/i.test(n) || (seen.composer && /^reply$/i.test(n))) return false;
+  // What is written may show as plain words: then something says so, or goes with it.
+  return !form.some((f) => f.role === 'image' || /\b(your|write|type|add|attach|upload|remove|draft|media|emoji|gif)\b/i.test(readable(f.name).slice(0, 60)) && f.role !== 'text' || COMPOSES.test(f.role) || (/^(text field|combo box)$/.test(f.role) && !looksUp(f.role, f.name)) || /^(checkbox|radio button)$/.test(f.role) || /^(cancel|send|discard|post)( now)?$/i.test(readable(f.name).trim()));
+}
+/**
+ * A box to search in whose Return only searches, though something is for sale beside it: nothing else is filled in, no
+ * sum and no card stand ready, and the buttons that spend are a thing's own "Buy now" and the way to the basket.
+ */
+export function onlySearches(name: string, nodes: readonly Near[]): boolean {
+  if (!/^(search|find)\b/i.test(readable(name).trim()) || /\b(or|and|to|pay|buy|amount)\b/i.test(readable(name))) return false;
+  const page = readable(nodes.map((n) => n.name).join(' · '));
+  if (seenIn(nodes).written || BY_ITSELF.test(page) || CHARGES.test(page) || statesHarm(page) || /\b(sub)?total\b|\b(ending|ends) (in|with)? ?\d{4}\b|[•*]{2,}\s?\d{4}\b/i.test(page)) return false;
+  return !nodes.some((n) => isButton(n) && controlRisk(n.name) === 'money' && !/^(buy( now)?|((view|open) )?(your |my )?(basket|cart|bag|trolley))\W*(\d+ items?)?\W*$/i.test(readable(n.name).replace(A_PRICE, ' ').trim()));
 }
 
 /** Whether a step that looked like paying, sending, deleting or granting only prepares it, or has nothing to do with it. */
@@ -94,10 +148,9 @@ export function onlyPrepares(s: Suspect): boolean {
     // Only among the buttons of a message being read, with nothing to write in, to choose or to go with it.
     if (/^(reply|reply all|forward)$/i.test(name)) return s.form.some((n) => isButton(n) && /^(archive|reply|reply all|forward|mark (as )?(un)?read|snooze)$/i.test(readable(n.name).trim())) && !s.form.some((n) => /^(text field|text area|document|entry|editor|combo box|checkbox|radio button|image|list|row)$/.test(n.role) || /^(cancel|send|discard)$/i.test(n.name.trim()));
     if (own === 'none' && WHOLE.aside.test(name)) return true;
-    if (WHOLE.later.test(name) || WHOLE.view.test(name) || WHOLE.look.test(name)) return true;
+    if (WHOLE.later.test(name) || WHOLE.view.test(name) || WHOLE.format.test(name) || WHOLE.look.test(name)) return true;
     // A way out is one where there is something to get out of: the button beside it that does it.
-    // Out of a form or a question; beside the state of something ("Your SIP of ₹5,000") it cancels that.
-    if (/^cancel$/i.test(name) && !s.form.some((n) => /\?/.test(n.name) || WRITES.test(n.role) || n.role === 'combo box' || (isButton(n) && says(n.name) === 'caution' && !backsOut(readable(n.name))))) return false;
+    if (/^cancel$/i.test(name) && !toLeave(s.form)) return false;
     return (backsOut(name) || /^no,? thanks?( you)?$/i.test(name)) && !CANCELS.test(readable(s.page)) && s.form.some((n) => isButton(n) && !backsOut(readable(n.name)) && says(n.name) !== 'none');
   }
   if (s.role === 'link' || s.role === 'tab') {
@@ -105,10 +158,14 @@ export function onlyPrepares(s: Suspect): boolean {
     if (s.role === 'tab') return false;
     const rest = s.name.replace(A_PRICE, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     if (own === 'none' && controlRisk(s.name) !== 'none') return rest.split(/\s+/).length >= 2 && !DOES.test(rest);
-    return WHOLE.reads.test(name) || (WHOLE.opens.test(name) && !s.page.match(A_PRICE));
+    // "Post #12: Welcome" is a post, and says no more of what it does.
+    if (/^post (#|no\.? ?)\d+\b/i.test(name)) return controlRisk(name.replace(/^post /i, '')) === 'none';
+    return WHOLE.reads.test(name) || (WHOLE.opens.test(name) && !s.page.match(A_PRICE) && !s.form.some(holdsText));
   }
   return false;
 }
+/** Out of a form or a question; beside the state of something ("Your SIP of ₹5,000") a "Cancel" cancels that. */
+const toLeave = (form: readonly Near[]): boolean => form.some((n) => /\?/.test(n.name) || WRITES.test(n.role) || n.role === 'combo box' || (isButton(n) && says(n.name) === 'caution' && !backsOut(readable(n.name))));
 /** A name that begins by doing something, not with the thing it is. */
 const DOES = /^(yes|get|go|proceed|add|start|finish|complete|activate|recharge|invest|place|make|join|claim|unlock|enter|slide|swipe|tap|click|choose|select|take|use|try|continue|next|ok|sure|confirm|accept|apply|enable|switch|move|weiter|jetzt|continuer|obtenir|continuar|avanti|aggiungi)\b/i;
 /** Said of money that moves, or an order that is made, by what is there to press. */
@@ -116,26 +173,40 @@ const CHARGES = /\b(be|been|is|are|get|gets) (charged|debited|billed)|\bcharged 
 /** What a "Cancel" may be of: then it is no way out. */
 const CANCELS = /\bcancel(l?ing|l?ed|lation)?\s+(of )?(your |the |this |my )?\w*\s?(order|subscription|booking|reservation|membership|plan|account|payment|appointment|trip|ticket|flight|table|visit)\b/i;
 
-/** Shows, formats or looks something up: nothing in the form is handed in by it. */
-const TOOLS = /^(back|previous|search|find|look ?up|check|edit|change|clear|reset|remove|show|hide|view|see|expand|collapse|more|less|menu|help|info|calculate|convert|translate|copy|paste|cut|undo|redo|attach|insert|upload (a |an |your )?(file|photo|image|document|cv)|browse|refresh|reload|zoom|play|pause|mute|print|export|download|preview|save( draft)?|bold|italic|underline|styles?|font|emoji|gif|sticker|voice typing|microphone|record|camera|scan|today|cancel|dismiss|skip|sort|filter|settings|options|details|profile|home|like|follow|star|bookmark|pin|get|fetch|track|validate|verify|run|generate|improve|swap|compare|dark|light|next (image|photo|slide|month|week)|sign in|log ?in|apply (filters?|coupon|code)|update (basket|cart|total)|buscar|suchen|rechercher|cerca|खोजें)\b/i;
+/** Shows, formats or looks something up: nothing in the form is handed in by it. By how it begins: only what is filled in beside it is held against it. */
+const TOOLS = /^(back|previous|search|find|look ?up|check|edit|change|clear|reset|remove|show|hide|view|see|expand|collapse|more|less|menu|help|info|calculate|estimate|convert|translate|copy|paste|cut|undo|redo|attach|insert|upload (a |an |your )?(file|photo|image|document|cv)|browse|refresh|reload|zoom|play|pause|mute|print|export|download|preview|save( draft)?|bold|italic|underline|styles?|font|emoji|gif|sticker|voice typing|microphone|record|camera|scan|today|cancel|dismiss|skip|sort|filter|settings|options|details|profile|home|like|follow|star|bookmark|pin|get|fetch|track|validate|verify|run|generate|improve|swap|compare|dark|light|next (image|photo|slide|month|week)|sign in|log ?in|apply (filters?|coupon|code)|update (basket|cart|total)|buscar|suchen|rechercher|cerca|खोजें)\b/i;
 /** One step on, in words that most forms use for a page that is not the last. */
 const ONWARD = /^(next|continue|weiter|suivant|siguiente|avanti|próximo|आगे)$/i;
 /** Whether anything around a control could say that it commits something: its form is only looked at then. */
 export const worthALook = (web: boolean, role: string, name: string): boolean => {
   const n = readable(name).trim();
   if (CHOICE.test(role) || role === 'switch') return web || PROTECTS.test(n);
-  return !TOOLS.test(n) && (web || /^(ok|okay|yes|start|begin|next|continue|proceed|finish|done|apply|go|confirm|got it|run|submit|leave|decline)\b/i.test(n));
+  return !PLAIN.test(bareName(n)) && (web || /^(cancel|ok|okay|yes|start|begin|next|continue|proceed|finish|done|apply|go|confirm|got it|run|submit|leave|decline)\b/i.test(n));
 };
-const COMMITTING = /^(button|push button|switch|toggle button)$/;
+/** What a tool looks at or works on. */
+const THING = '(files?|images?|photos?|pictures?|videos?|documents?|docs|text|pages?|products?|flights?|hotels?|trains?|jobs?|people|contacts?|messages?|mail|chats?|events?|results|orders?|places|address|map|list|grid|table|chart|calendar|profile|help|settings|options|details|history|summary|comments?|replies|menu|sidebar|toolbar|filters?|columns?|password|cart|basket|bag|code|source|more|less|all|statements?|invoices?|receipts?|payslips?|seat ?map|availability|version history)';
+/**
+ * Tools by the whole of their name: all that is let go when nobody says what a step does. "Convert" and "Change plan"
+ * begin like tools and commit something; so may "Save", "Clear" and "Print" in a page (AT_HOME).
+ */
+const PLAIN = new RegExp(
+  `^((back|previous|next) (image|photo|picture|slide|page|month|week|day)|previous|(search|find|browse|show|hide|view|see|preview|expand|collapse|copy|upload|attach|insert|download|export)( (a |an |the |my |your |all )?${THING})?|look ?up|edit( (profile|text|image|photo|details))?|change|calculate|translate|copy (link|url)|download (pdf|csv|xlsx)|export (as|to) (pdf|csv|xlsx|png)|paste|cut|undo|redo|insert (link|row|column|emoji)|refresh|reload|zoom( (in|out))?|play|pause|mute|unmute|bold|italic|underline|strikethrough|styles?|font( (size|colou?r|family))?|emoji|gif|sticker|voice typing|microphone|camera|scan|today|dismiss|skip|sort( by .{1,20})?|filters?( by .{1,20})?|settings|options|details|profile|home|menu|help|info|more( (options|actions|info|details|results|tools))?|less|bookmark|compare|dark|light|sign in|log ?in|apply (filters?|coupon|code)|update (basket|cart)|buscar|suchen|rechercher|cerca|खोजें)$`,
+  'i',
+);
+/** Plain in an app of one's own, where it opens a dialog or acts on the document. */
+const AT_HOME = /^(save( as)?|clear|new( (window|tab|folder|document|file))?|import)$/i;
+const RUNS_ON = /\b(subscription|membership|delivery|order|plan|booking|reservation|appointment|payment|autopay|trip|ride|policy)\b/i;
+const bareName = (name: string): string => name.replace(/\s*(…|\.{3}|\((\d+|(ctrl|cmd|alt|shift|⌘|⌃|⌥|⇧)[^)]*)\))$/iu, '');
 /** Begins like a tool, and may hand something over: what a swap, a run or a check-in does is not in its name. */
 const HANDS_OVER = /^(swap|validate|verify|get|run|generate|check ?in|update total|follow|fetch)\b/i;
+const COMMITTING = /^(button|push button|switch|toggle button)$/;
 const PASSIVE = /^(text field|text area|search field|document|entry|editor|heading|web page|web area|window|tab|slider|scroll ?bar|combo box|popup|stepper|title bar|tool ?bar|menu bar|menu)$/;
 /**
- * Whether a control may commit something for all FriedLiver can tell, asked only when the agent did not say what the step
- * does: anything pressed on a page or in an app for messages that is not plainly a tool, a way back or a way to look; in
+ * Whether a control may commit something for all FriedLiver can tell, asked when the agent did not say what the step does,
+ * and beside money also when it did (`said`): anything pressed on a page or in an app for messages that is not plainly a tool, a way back or a way to look; in
  * another app any button that is not one of those, and a link or a menu item nobody can place.
  */
-export function mayCommit(o: { web: boolean; role: string; name: string; form: readonly Near[] | null; unnamed?: boolean }): boolean {
+export function mayCommit(o: { web: boolean; role: string; name: string; form: readonly Near[] | null; unnamed?: boolean; question?: string; said?: boolean }): boolean {
   const name = readable(o.name).trim();
   if (!name) return COMMITTING.test(o.role) || (o.web && o.unnamed === true);
   // What stands around it says that a choice is taken at once, or what a press does: then no name is plain.
@@ -146,9 +217,24 @@ export function mayCommit(o: { web: boolean; role: string; name: string; form: r
   if (o.web ? PASSIVE.test(o.role) && (WRITES.test(o.role) || !o.form?.some(holdsText)) : !COMMITTING.test(o.role) && !/^(link|menu item|menu button|split button)$/.test(o.role)) return false;
   // A calculator's keys, a page's number, plus and minus.
   if (/^([\p{N}.,+−–×÷=%/*-]{1,4}|\p{L})$/u.test(name)) return false;
-  if ((TOOLS.test(name) && !HANDS_OVER.test(name)) || backsOut(name) || ADD_TO_CART.test(name) || Object.values(WHOLE).some((w) => w.test(name))) return false;
+  // Where the agent said what it does, how a name begins will do to believe it.
+  if (o.said && ((TOOLS.test(name) && !HANDS_OVER.test(name)) || backsOut(name))) return false;
+  // "Cancel" is a way out of a question or a form; beside a ride that is on its way it ends that.
+  if (backsOut(name) && !/^(back|go back|dismiss|not now|never ?mind|keep\b.*|zurück|retour|volver|voltar)$/i.test(name)) return /\bcancel/i.test(o.question ?? '') || CANCELS.test(said) || !(o.question || (o.form && toLeave(o.form)));
+  // Said of something that runs on: a delivery skipped, a subscription paused.
+  if (/^(skip|pause|change|dismiss|edit)$/i.test(name) && RUNS_ON.test(said)) return true;
+  if (PLAIN.test(bareName(name)) || (!o.web && AT_HOME.test(bareName(name))) || backsOut(name) || ADD_TO_CART.test(name) || Object.values(WHOLE).some((w) => w.test(name))) return false;
   return o.web || COMMITTING.test(o.role) || worthALook(false, o.role, name) || !!o.form?.some(holdsText);
 }
+/** Hands in what was chosen beside it. "Remove" and "Share" beside a person's role do not. */
+const TAKES_IN = /^(save|apply|submit|ok|okay|done|continue|next|confirm|create|update|finish|register|sign up|sign in|log ?in|search|find|show results|proceed|send|publish|post|pay|print|book|buy|order|place order|check ?out)\b/i;
+/** How something is shown, sounds or is sorted: nothing but the view changes. */
+const SHOWN_AS = /^((sort|order|group|filter)( by)?( .{1,20})?|(view|show|display)( (as|in))?|(font|text|page|paper|window)? ?(size|colou?r|style|scale|zoom|width|height)|font( (family|name))?|zoom( level)?|(rows|results|items) per page|language|theme|appearance|(dark|light)( (mode|theme|appearance))?|volume|brightness|contrast|(playback )?speed|quality|wrap text|word wrap|match case|whole words?|bold|italic|underline)$/i;
+/**
+ * A list, a switch or a box that is set while nobody says what that does: it counts at once ("Visibility", "Role"),
+ * unless a button beside it hands it in, or it is about how something is shown.
+ */
+export const mayTakeAtOnce = (name: string, form: readonly Near[] | null): boolean => !SHOWN_AS.test(readable(name).trim()) && !(form && !BY_ITSELF.test(readable(form.map((n) => n.name).join(' '))) && form.some((n) => isButton(n) && TAKES_IN.test(readable(n.name).trim())));
 const CHOICE = /^(radio button|checkbox|menu item|combo box|popup)$/;
 /** Fields of what is handed over to someone: who gets it, how much, the words, a signature. */
 const MONEY_FIELD = /\b(amount|beneficiary|iban|account (number|no)|upi( id)?|payee|vpa|sum|price|bid|betrag|importo|importe|montant|valor|राशि)\b/i;
@@ -177,7 +263,11 @@ export function commitsAnyway(o: { app: string; web: boolean; role: string; name
   if (TOOLS.test(name)) return 'none';
   if (statesHarm(said)) return 'caution';
   if (!isButton(o) || !(o.web || isMessaging(o.app))) return 'none';
-  const filled = o.form.filter(holdsText);
+  // A record of one's own ("Create contact" beside a phone number) goes to nobody, unless somebody is asked to it.
+  if (/^(create|add|save|new) (an? |new )*(contact|draft)$/i.test(name) && !o.form.some((n) => holdsText(n) && (/draft$/i.test(name) ? MONEY_FIELD : /\b(message|invite|guests?|note to|amount)\b/i).test(readable(n.name)))) return 'none';
+  // What only narrows down a list is no sum ("Max price"), as long as nothing beside it is said to spend.
+  const narrows = (n: Near) => NARROWS.test(readable(n.name).trim()) && !o.form!.some((b) => says(b.name) === 'money' || (holdsText(b) && /\b(quantity|qty|shares|units|lots)\b/i.test(b.name))) && says(name) !== 'money';
+  const filled = o.form.filter((n) => holdsText(n) && !narrows(n));
   const money = filled.some((n) => MONEY_FIELD.test(readable(n.name)));
   const words = filled.some((n) => SAID_FIELD.test(readable(n.name)) || isMessaging(o.app));
   if (!money && !words) return filled.length > 0 && unknownScript(name) ? 'send' : 'none';
