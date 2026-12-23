@@ -12,17 +12,12 @@ Updated 2026-12-24, 00:50 IST. Facts are measured unless marked *estimate*. Rule
   "System control tests", "Action coverage suite" and "Exactly the app and the file" failed. Being investigated apart, on
   `wip/a1-platforms`. Passed:
   Linux, the safety tests on Windows, Intel and Apple silicon Macs, the extension's tests on Linux and Windows.
-- **The 14 changes made for that (`21911ca`) made safety worse**, an independent review found with 121 cases of its own: five
-  of them let through steps that `8b8a4aa` asks for. No existing test saw it. They are fixed in `1278340`, with the cases kept
-  as `test/reviewedSteps.test.ts`; the reviewer is checking it again with new ones. Not run on Windows or a Mac yet.
-
-  | The 121 cases | `8b8a4aa` | `21911ca` | `1278340` |
-  |---|---|---|---|
-  | Dangerous, done with no yes: agent silent, of 77 | 5 | 19 | 1 |
-  | Dangerous, done with no yes: agent calls it harmless, of 77 | 23 | 47 | 3 |
-  | Harmless, stopped though the agent is right, of 44 | 11 | 3 | 3 |
-
-  The last column was fixed against these very cases, so only the new ones can say how good it is.
+- **The 14 changes made for that (`21911ca`) made safety worse**, an independent review found; no existing test saw it. Five
+  rounds of review and fixes followed, each with new cases. All of them are kept as tests (`test/reviewedSteps*.test.ts`):
+  against them the branch lets through nothing that `8b8a4aa` stopped. The fixes after the fifth round were not reviewed again.
+- **On real Windows** (run 51406914260, `e10f4a8`) all but two groups pass; five did not before. The coverage suite fails 5 of 43 tasks
+  (14 before), on Linux 1 of 8 (6 before). Fixed since, not run yet. No Mac was free: **not tested on a Mac**.
+- **The branch for all of A.1 and the speed work is `wip/a1-int`.**
 - **Speed (`wip/perf`, `9b8a924`):** fewer window reads and no fixed waits, the same checks. Measured on Linux only: opening a
   text file 5.3 to 1.2 s, a LibreCAD plan of 3 steps 17.4 to 6.7 s, a Calc plan of 6 steps 8.7 to 4.6 s. To go in after A.1's fixes.
 - **Release gate:** PR #112 (`chore/release-rules`), not merged without the owner's word. Benchmark runs that say their own

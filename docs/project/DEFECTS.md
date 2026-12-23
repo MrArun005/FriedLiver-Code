@@ -19,3 +19,6 @@ Updated 2026-12-23. In a published version unless said otherwise.
 | 10 | The A.2 agent searched a folder that also holds hidden benchmark results; it says it saw nothing. Not checked independently | Benchmark | The owner may ask for a new hidden set |
 | 14 | A limit that counts as it is set, outside a dialog ("Keep for (days)" beside "Delete old recordings"), is set with no approval | `8b8a4aa` and after | Open |
 | 15 | A menu whose heading says a payment goes out at once: pressing (not selecting) a name in it is let through when the agent calls it harmless | `8b8a4aa` and after | Open |
+| 16 | A window's screenshot can show an old picture: Chrome on Windows, a drawing that was on the screen was not in it (run 51406914260, 1 of 3 drawings) | `e10f4a8`, Windows | Cause unknown; the next run keeps both pictures |
+| 17 | Two windows can hold the screen at once for a moment, only when several wait just after one of them crashed (3 of 600 turns in a stress test with shortened times; 41 before) | After `ebb8109` | Known limit |
+| 18 | Typing a comment that speaks of losing or deleting is asked for in a dialog that also has a button that removes something | After `ebb8109` | Open, A.5. Safe |
