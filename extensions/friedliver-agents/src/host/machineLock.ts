@@ -27,7 +27,24 @@ export interface MachineLockOptions {
   now?(): number;
   /** Whether a process runs (tests). */
   alive?(pid: number): boolean;
+  platform?: NodeJS.Platform;
+  /** Makes the lock file, failing when there is one, and takes it away (tests). */
+  create?(file: string, words: string): Promise<void>;
+  remove?(file: string): Promise<void>;
 }
+
+async function createNew(file: string, words: string): Promise<void> {
+  const h = await open(file, 'wx', 0o600);
+  try {
+    await h.writeFile(words);
+  } finally {
+    await h.close();
+  }
+}
+
+/** What Windows says of a file that is being taken away, or read by another program, at that moment. */
+const PASSING = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const passing = (err: unknown, platform: NodeJS.Platform): boolean => platform === 'win32' && PASSING.has((err as NodeJS.ErrnoException).code ?? '');
 
 /** One file per user: the temp folder is the user's own on macOS and Windows; on Linux the uid keeps it so. */
 export function machineLockPath(): string {
@@ -89,19 +106,22 @@ export class MachineLock {
   async acquire(name: string, signal: AbortSignal, onWait?: (holder: string) => void): Promise<() => Promise<void>> {
     const token = randomBytes(12).toString('hex');
     let told = '';
+    let refusedSince: number | undefined;
+    const platform = this.opts.platform ?? process.platform;
     for (;;) {
       if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Stopped while waiting for the screen.');
       const mine: MachineLockFile = { pid: this.pid, token, name, since: this.now(), beat: this.now() };
       try {
-        const h = await open(this.file, 'wx', 0o600);
-        try {
-          await h.writeFile(JSON.stringify(mine));
-        } finally {
-          await h.close();
-        }
+        await (this.opts.create ?? createNew)(this.file, JSON.stringify(mine));
         return this.held(mine);
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+        // On Windows a lock let go of a moment ago is still there, and refuses to be made anew (CI 51406914260): waited for
+        // like a held one, but a folder that may not be written in says the same for good.
+        if (passing(err, platform)) {
+          refusedSince ??= Date.now();
+          if (Date.now() - refusedSince > this.staleMs) throw err;
+        } else if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+        else refusedSince = undefined;
       }
       const other = await this.read();
       if (other && this.stale(other)) await this.takeStale(other);
@@ -154,8 +174,17 @@ export class MachineLock {
       if (done) return;
       done = true;
       clearInterval(beat);
-      const o = await this.read();
-      if (o?.token === mine.token) await unlink(this.file).catch(() => {});
+      // Read by another window at that moment, Windows does not let it go: tried again, or everybody waits until it is stale.
+      for (let again = 0; again < 10; again++) {
+        const o = await this.read();
+        if (o?.token !== mine.token) return;
+        try {
+          return await (this.opts.remove ?? unlink)(this.file);
+        } catch (err) {
+          if (!passing(err, this.opts.platform ?? process.platform)) return;
+        }
+        await new Promise((r) => setTimeout(r, 20));
+      }
     };
   }
 }
